@@ -9090,6 +9090,7 @@ name = "nativeview-text-input-web"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "js-sys",
  "nativeview-abi",
  "nativeview-app",
  "nativeview-backend-web",
@@ -9101,6 +9102,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-workspace-hack",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
 ]

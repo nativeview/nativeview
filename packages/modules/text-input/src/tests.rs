@@ -10,7 +10,7 @@ nativeview_test_support::install_counting_allocator!();
 fn text_input_table_key_words_defaults_and_roundtrip() {
     assert_eq!(TextInput::DESC.name, "nv.text_input");
     assert_eq!(TextInput::DESC.key, Key64::of("nv.text_input"));
-    assert_eq!(TextInput::DESC.words(), 20);
+    assert_eq!(TextInput::DESC.words(), 21);
     assert_eq!(TextInput::DESC.events_word, 0);
     assert_eq!(TextInput::DESC.realization_priority, 40);
     assert_ne!(
@@ -45,6 +45,7 @@ fn text_input_table_key_words_defaults_and_roundtrip() {
             ("selection_gen", 16, 0, 32),
             ("conversation_context", 17, 0, 32),
             ("placeholder_color", 18, 0, 1),
+            ("rich", 20, 0, 1),
         ]
     );
 
@@ -171,6 +172,7 @@ fn text_input_row_write_and_event_batch_roundtrip() {
         selection_gen: 3,
         conversation_context: None,
         placeholder_color: Some(Rgba::new(12, 34, 56, 200)),
+        rich: true,
     };
     let node = {
         let mut tx = store.tx();
@@ -198,6 +200,7 @@ fn text_input_row_write_and_event_batch_roundtrip() {
     assert_eq!(r.selection_start(), 1);
     assert_eq!(r.selection_end(), 4);
     assert_eq!(r.selection_gen(), 3);
+    assert!(r.rich());
     assert!(store.inherits_typography_slots().contains(TextInput::slot()));
 
     // Wire & FFI event batch round-trip for Change / Submit / Composition* / SelectionChange.

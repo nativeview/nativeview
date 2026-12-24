@@ -87,6 +87,8 @@ pub fn NativeTextInput(
 ) -> impl View {
     let value_copy = value.into_copy();
     let value_gen_copy = value_gen.into_copy();
+    // Known from the start and for good: spans that come later must not replace the element.
+    let rich = !matches!(spans, OptProp::Static(None));
     let spans_copy = spans.into_copy();
     let conversation_context_copy = conversation_context.into_copy();
     let selection_copy = selection.into_copy();
@@ -154,6 +156,7 @@ pub fn NativeTextInput(
             selection_start: selection_copy.get().map_or(0, |s| s.anchor),
             selection_end: selection_copy.get().map_or(0, |s| s.focus),
             selection_gen: selection_gen_copy.get(),
+            rich,
         }
     }));
 

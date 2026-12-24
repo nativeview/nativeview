@@ -237,6 +237,13 @@ pub struct TextInput {
     /// Optional placeholder ink color (`None` = platform default / muted text ink).
     #[effect(paint)]
     pub placeholder_color: Option<Rgba>,
+    /// Whether the field may carry [`Self::spans`], now or later. Say so from the start: on Web a
+    /// field with formatted text is another element than a plain one, and a first bold word must
+    /// not replace the element that has the focus. Web shows no spans without it, and none in
+    /// passwords, numbers, addresses, and fields with an [`Self::autofill`] hint, which stay
+    /// `<input>`s.
+    #[effect(realize)]
+    pub rich: bool,
 }
 
 /// Extension helpers for emitting [`TextInputEvent`] records into an [`EventBatchBuf`].
@@ -470,9 +477,9 @@ pub fn effective_conversation_context<'a>(
 }
 
 const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nv.text_input").0);
-const _: () = assert!(TextInput::DESC.words() == 20);
+const _: () = assert!(TextInput::DESC.words() == 21);
 const _: () = assert!(TextInput::DESC.events_word == 0);
-const _: () = assert!(TextInput::DESC.fields.len() == 19);
+const _: () = assert!(TextInput::DESC.fields.len() == 20);
 const _: () = assert!(
     (TextInput::DESC.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0
 );

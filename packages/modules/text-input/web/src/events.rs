@@ -12,7 +12,8 @@ use nativeview_text_input::{
 };
 use wasm_bindgen::JsCast;
 
-use crate::spans::SpanBackdropStore;
+use crate::rich::dom::RichFields;
+use crate::rich::events::{Rich, live_selection, live_value, lock, select};
 use crate::sync::{
     read_dom_control_value, web_composition_end, web_composition_start, web_composition_update,
     write_dom_control_value, CompositionEndReplay, ImeCompositionGuard, InputSyncTracker,
@@ -72,13 +73,33 @@ pub(crate) fn write_dom_control_selection(
     }
 }
 
+/// Shows a value that waited for the end of a composition.
+pub(crate) fn write_value(
+    fields: &Mutex<RichFields>,
+    node: NodeId,
+    el: &web_sys::Element,
+    value: &str,
+) -> bool {
+    match lock(fields).get_mut(node) {
+        Some(field) => field.show_late(value),
+        None => write_dom_control_value(el, value),
+    }
+}
+
 pub(crate) fn attach_root_listeners(
     ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>,
     sync_tracker: &Arc<Mutex<InputSyncTracker>>,
     mounted_nodes: &Arc<Mutex<HashSet<NodeId>>>,
     ime_guard: &Arc<ImeCompositionGuard>,
-    backdrop_store: &Arc<Mutex<SpanBackdropStore>>,
+    rich_fields: &Arc<Mutex<RichFields>>,
 ) {
+    let rich = Rich {
+        fields: Arc::clone(rich_fields),
+        tracker: Arc::clone(sync_tracker),
+        ime: Arc::clone(ime_guard),
+        sinks: ctx.sinks.clone(),
+    };
+    crate::rich::events::attach(ctx, &rich);
     let slot = TextInput::slot();
     let change_ev = TextInputEvent::Change.event_id();
     let submit_ev = TextInputEvent::Submit.event_id();
@@ -94,7 +115,6 @@ pub(crate) fn attach_root_listeners(
         let sync = Arc::clone(sync_tracker);
         let mounted = Arc::clone(mounted_nodes);
         let ime = Arc::clone(ime_guard);
-        let backdrops = Arc::clone(backdrop_store);
         ctx.on_root("input", false, move |ev| {
             let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
                 return;
@@ -109,7 +129,11 @@ pub(crate) fn attach_root_listeners(
             if ime.is_composing_node(*id) {
                 return;
             }
-            backdrops.lock().unwrap_or_else(|e| e.into_inner()).sync_scroll(*id, target_el);
+            if lock(&rich.fields).get(*id).is_some() {
+                // The browser wrote it, because the event could not be canceled.
+                rich.settle(*id);
+                return;
+            }
             let value = read_dom_control_value(target_el).unwrap_or_default();
             let live_sel = read_dom_control_selection(target_el, &value);
             let mut tracker = sync.lock().unwrap_or_else(|e| e.into_inner());
@@ -134,49 +158,21 @@ pub(crate) fn attach_root_listeners(
         });
     }
 
-    // 1b. capture `scroll` listener to keep span backdrops scroll-aligned with `<input>`/`<textarea>`
-    {
-        let r = ctx.root.clone();
-        let sinks = ctx.sinks.clone();
-        let mounted = Arc::clone(mounted_nodes);
-        let backdrops = Arc::clone(backdrop_store);
-        ctx.on_root("scroll", true, move |ev| {
-            let guard = backdrops.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.is_empty() {
-                return;
-            }
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                return;
-            };
-            let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-            if let Some((id, target_el)) = sinks.find(&chain, |_st, id| {
-                mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
-            }) {
-                guard.sync_scroll(*id, target_el);
-            }
-        });
-    }
-
     // 2. `compositionstart`
     {
         let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
         let mounted = Arc::clone(mounted_nodes);
         let ime = Arc::clone(ime_guard);
-        let backdrops = Arc::clone(backdrop_store);
         ctx.on_root("compositionstart", false, move |ev| {
             let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
                 return;
             };
             let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-            if let Some((id, target_el)) = sinks.find(&chain, |st, id| {
+            if let Some((id, _)) = sinks.find(&chain, |st, id| {
                 mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
                     || st.listens_slot(slot, id, comp_start_ev)
             }) {
-                backdrops
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .set_composing(*id, Some(target_el), true);
                 sinks.emit(|q, sid, ts| web_composition_start(&ime, sid, *id, ts, q));
             }
         });
@@ -188,20 +184,15 @@ pub(crate) fn attach_root_listeners(
         let sinks = ctx.sinks.clone();
         let mounted = Arc::clone(mounted_nodes);
         let ime = Arc::clone(ime_guard);
-        let backdrops = Arc::clone(backdrop_store);
         ctx.on_root("compositionupdate", false, move |ev| {
             let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
                 return;
             };
             let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-            if let Some((id, target_el)) = sinks.find(&chain, |st, id| {
+            if let Some((id, _)) = sinks.find(&chain, |st, id| {
                 mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
                     || st.listens_slot(slot, id, comp_update_ev)
             }) {
-                backdrops
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .set_composing(*id, Some(target_el), true);
                 let data = ev
                     .dyn_ref::<web_sys::CompositionEvent>()
                     .and_then(web_sys::CompositionEvent::data)
@@ -218,7 +209,7 @@ pub(crate) fn attach_root_listeners(
         let sync = Arc::clone(sync_tracker);
         let mounted = Arc::clone(mounted_nodes);
         let ime = Arc::clone(ime_guard);
-        let backdrops = Arc::clone(backdrop_store);
+        let fields = Arc::clone(rich_fields);
         ctx.on_root("compositionend", false, move |ev| {
             let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
                 return;
@@ -228,16 +219,15 @@ pub(crate) fn attach_root_listeners(
                 mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
                     || st.listens_slot(slot, id, comp_end_ev)
             }) {
-                backdrops
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .set_composing(*id, Some(target_el), false);
                 let committed = ev
                     .dyn_ref::<web_sys::CompositionEvent>()
                     .and_then(web_sys::CompositionEvent::data)
                     .unwrap_or_default();
-                let full = read_dom_control_value(target_el).unwrap_or_default();
-                let live_sel = read_dom_control_selection(target_el, &full);
+                let full = live_value(&fields, *id, target_el);
+                let live_sel = live_selection(&fields, *id, target_el, &full);
+                if let Some(field) = lock(&fields).get_mut(*id) {
+                    field.adopt(&full);
+                }
                 let mut replay = CompositionEndReplay::default();
                 sinks.emit(|q, sid, ts| {
                     let mut tracker = sync.lock().unwrap_or_else(|e| e.into_inner());
@@ -257,11 +247,11 @@ pub(crate) fn attach_root_listeners(
                 let value_written = replay
                     .value
                     .as_deref()
-                    .is_some_and(|v| write_dom_control_value(target_el, v));
+                    .is_some_and(|v| write_value(&fields, *id, target_el, v));
                 if let Some(sel) = replay.selection {
-                    write_dom_control_selection(target_el, effective, sel);
+                    select(&fields, *id, target_el, effective, sel);
                 } else if value_written
-                    && let Some(actual) = read_dom_control_selection(target_el, effective)
+                    && let Some(actual) = live_selection(&fields, *id, target_el, effective)
                 {
                     sync.lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -312,6 +302,7 @@ pub(crate) fn attach_root_listeners(
         let sinks = ctx.sinks.clone();
         let sync = Arc::clone(sync_tracker);
         let ime = Arc::clone(ime_guard);
+        let fields = Arc::clone(rich_fields);
         let handler = move |ev: web_sys::Event| {
             let el = if on_document {
                 nativeview_backend_web::root_active_element(&r)
@@ -330,8 +321,8 @@ pub(crate) fn attach_root_listeners(
             if ime.is_composing_node(*id) {
                 return;
             }
-            let val = read_dom_control_value(target_el).unwrap_or_default();
-            let Some(sel) = read_dom_control_selection(target_el, &val) else {
+            let val = live_value(&fields, *id, target_el);
+            let Some(sel) = live_selection(&fields, *id, target_el, &val) else {
                 return;
             };
             let emit_sel = sync
@@ -350,7 +341,10 @@ pub(crate) fn attach_root_listeners(
     }
 }
 
-pub(crate) fn handle_key_before_app(ctx: &mut nativeview_backend_web::WebKeyBeforeAppCtx<'_>) -> bool {
+pub(crate) fn handle_key_before_app(
+    ctx: &mut nativeview_backend_web::WebKeyBeforeAppCtx<'_>,
+    fields: &Mutex<RichFields>,
+) -> bool {
     let flags = ctx.down.flags();
     let command = flags.meta() || flags.ctrl() || flags.alt();
     let slot = TextInput::slot();
@@ -359,13 +353,16 @@ pub(crate) fn handle_key_before_app(ctx: &mut nativeview_backend_web::WebKeyBefo
         && !command
         && !ctx.down.is_composing
         && let Some(target_el) = ctx.target
-        && target_el.dyn_ref::<web_sys::HtmlInputElement>().is_some()
+        && let rich_line = lock(fields).line_of(target_el)
+        && (rich_line.is_some() || target_el.dyn_ref::<web_sys::HtmlInputElement>().is_some())
         && let Some(&(submit_id, _)) = ctx
             .sinks
             .find(ctx.chain, |st, id| st.listens_slot(slot, id, submit_ev))
     {
         ctx.ev.prevent_default();
-        let value = read_dom_control_value(target_el).unwrap_or_default();
+        let value = rich_line
+            .or_else(|| read_dom_control_value(target_el))
+            .unwrap_or_default();
         ctx.sinks
             .emit(|q, sid, ts| q.push_submit(sid, submit_id, ts, &value));
         return true;

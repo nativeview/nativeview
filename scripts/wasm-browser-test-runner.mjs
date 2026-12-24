@@ -44,6 +44,8 @@ async function runBrowser(url) {
     await cdp.send("Page.navigate", { url });
 
     const deadline = Date.now() + TIMEOUT_MS;
+    let seen = "";
+    let reloadAt = Date.now() + 10_000;
     while (Date.now() < deadline) {
       const state = await evalJs(
         cdp,
@@ -54,6 +56,12 @@ async function runBrowser(url) {
         })()`
       );
       const text = state?.text || "";
+      seen = text;
+      // Now and then the test server never answers the request for the scripts; a new one it does.
+      if (text.startsWith("Loading scripts") && Date.now() > reloadAt) {
+        reloadAt = Date.now() + 10_000;
+        await cdp.send("Page.navigate", { url });
+      }
       if (text.includes("test result: ok.") || text.includes("test result: FAILED.")) {
         process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
         return text.includes("test result: ok.") && !text.includes("test result: FAILED.");
@@ -65,7 +73,7 @@ async function runBrowser(url) {
       }
       await new Promise((r) => setTimeout(r, 50));
     }
-    console.error(`Timed out after ${TIMEOUT_MS}ms waiting for wasm-bindgen-test results at ${url}`);
+    console.error(`Timed out after ${TIMEOUT_MS}ms waiting for wasm-bindgen-test results at ${url}, the page shows:\n${seen || "(nothing yet)"}`);
     return false;
   } finally {
     try {

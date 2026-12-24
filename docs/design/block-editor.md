@@ -60,6 +60,7 @@ The last column is built, on these terms:
 
 - **The model writes, the browser does not.** Every event that can be canceled is canceled and becomes a command; what decides is `event.cancelable`, not the name of the input type.
 - **Composition is the usual case, not the exception**: keyboards on Android compose nearly every word. The text being composed belongs to the browser until `compositionend`; then the model holds again. This is the only exception to the rule that the backend owns the DOM.
+  Checked with real keyboards on the shape of § 4.3: Japanese on an iPhone (Safari, iOS 27), inside a bold word and over two blocks; HeliBoard on Android (Chrome 124), which composes and corrects every word. Two things follow. Putting the caret into a word already starts a composition there, so changes by others wait only once something was typed. Taking back a correction right after Enter sends text with a line break, which has to become a block again.
 - **Others write too**: spell checkers, translators, dictation. A change to the text of a block is taken over as typing; anything else is restored from the model.
 - **The form of a field is fixed when it is mounted.** Fields that may carry spans take the new form, also single-line ones; `<input>` and `<textarea>` stay for plain text, passwords, and autofill. A first bold word must not replace the element that has the focus.
 - **All blocks stay mounted**, so that find in page, printing, "Select all", and screen readers work by themselves.
@@ -397,7 +398,30 @@ Enter splits, Backspace at the start joins, arrows and Home/End cross blocks at 
 
 ### 4.3 Selection across blocks
 
-A drag or Shift+Arrow leaving a block turns the selection into a document selection from anchor to anchor. The editor draws it, takes over copy, cut, delete, typing, and marks, and returns to native selection when it collapses into one block. Touch uses block handles.
+**`TextRegion`** is a table on the container of the blocks (in `nativeview-text-input`, next to `TextInput`). It says: the text fields inside are read as one text. An editor with one field needs none.
+
+| | Without a region | In a region |
+| :-- | :-- | :-- |
+| Who takes input on Web | the field (`contenteditable`) | the container; the fields are plain elements in it |
+| Who takes input on Skia | the field with the focus | the same; the region routes what leaves a field |
+| Selection | inside one field | from a place in one field to a place in another |
+
+Two events, on the container:
+
+- **`SelectionChange`**: anchor and focus, each a field and a byte offset. A caret is both at the same place.
+- **`Command`**: something the fields cannot do alone, with the range it is about and its text: insert, break, delete, paste, undo, redo, copy, cut. The app answers with a transaction of the editor and a new selection.
+
+**Who does what.** Typing and deleting inside one field stays a `Change` of that field, as without a region; most keys never reach the app as a command. A command is sent when the range spans fields, when Enter splits, when Backspace or Delete stands at the edge of a field, and always for undo, redo, and paste, because the document has one history and a paste may bring several blocks. Moving never reaches the app: on Web the browser moves the caret through the region, on Skia the region keeps the horizontal place across fields as `FieldText` does across lines.
+
+**An input method over several fields.** The browser would merge the elements. At `compositionstart` the region therefore collapses the selection to its start and sends the deletion as a command; the composition goes on in the first field.
+
+**When a command is about nothing**, it is still sent: Backspace at the very start of a field without one before it has an empty range, and an app may turn a list item into a paragraph. Shift+Enter stays in the field as a line break.
+
+**Clipboard.** On copy and cut the region writes the plain text of the range at once, inside the browser's event, and sends the command; an app that has more to give writes HTML and Markdown with the clipboard module while the user's action still allows it. A paste command carries both forms, plain text and HTML.
+
+**What is no text**: bullets, numbers, buttons, and comments between the fields are not editable (`contenteditable="false"`), so the caret passes over them. A place the browser reports in one of them counts as the nearest place in a field.
+
+Touch uses the browser's own handles on Web and block handles elsewhere (slice 7).
 
 ### 4.4 Clipboard
 

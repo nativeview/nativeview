@@ -17,9 +17,9 @@ use nativeview_store::NvTable;
 use nativeview_tables::tables::{Accessibility, AriaRole, Display, Interaction, Layout};
 use nativeview_text_input::{
     effective_multiline, is_password_input, InputKind, TextInput as TextInputTable, TextInputEvent,
-    TextInputEventBufExt,
+    TextInputEventBufExt, TextInputSpans,
 };
-use nativeview_ui::{Button, Input, ModifierList, NativeTextInput, Theme, ThemeProvider};
+use nativeview_ui::{AutoResizeTextarea, Button, Input, ModifierList, NativeTextInput, Theme, ThemeProvider};
 use nativeview_view::{component, table_fn, view, View};
 
 #[test]
@@ -308,4 +308,37 @@ fn text_input_disabled_read_only_secure_multiline_and_modifier_chaining() {
         .try_row::<nativeview_image::Image>(sec_id)
         .expect("chained modifier must land on the exact same TextInput node");
     assert_eq!(chained_img.alt(), "chained-icon");
+}
+
+/// Whether a field may show formatted text is settled when it is built: on Web that decides which
+/// element it is. Only a field that was never given `spans` is a plain one.
+#[test]
+fn a_field_is_rich_exactly_when_it_was_given_spans() {
+    #[component]
+    fn RichApp() -> impl View {
+        let none = || None::<TextInputSpans>;
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                NativeTextInput(test_id: "plain", value: "a")
+                NativeTextInput(test_id: "rich", value: "a", spans: none)
+                Input(test_id: "input-plain", value: "a")
+                Input(test_id: "input-rich", value: "a", spans: none)
+                AutoResizeTextarea(test_id: "grows-plain", value: "a")
+                AutoResizeTextarea(test_id: "grows-rich", value: "a", spans: none)
+            }
+        }
+    }
+
+    let h = UiHarness::new(|| RichApp::builder().build());
+    for (field, rich) in [
+        ("plain", false),
+        ("rich", true),
+        ("input-plain", false),
+        ("input-rich", true),
+        ("grows-plain", false),
+        ("grows-rich", true),
+    ] {
+        let row = h.surface.store().try_row::<TextInputTable>(h.find(field));
+        assert_eq!(row.expect("field").rich(), rich, "{field}");
+    }
 }

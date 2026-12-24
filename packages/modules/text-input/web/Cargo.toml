@@ -22,10 +22,13 @@ nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
+    "CharacterData",
+    "ClipboardEvent",
     "CompositionEvent",
-    "CssStyleDeclaration",
+    "DataTransfer",
     "Document",
     "Element",
     "Event",
@@ -33,7 +36,16 @@ web-sys = { workspace = true, features = [
     "HtmlInputElement",
     "HtmlSelectElement",
     "HtmlTextAreaElement",
+    "InputEvent",
+    "KeyboardEvent",
+    "MutationObserver",
+    "MutationObserverInit",
+    "MutationRecord",
     "Node",
+    "Selection",
+    "ShadowRoot",
+    "StaticRange",
+    "Text",
     "Window",
 ] }
 
@@ -46,8 +58,18 @@ nativeview-tables = { workspace = true }
 nativeview-app = { workspace = true }
 nativeview-backend-web-runtime = { workspace = true }
 nativeview-view = { workspace = true }
+js-sys = { workspace = true }
+wasm-bindgen-futures = "0.4.80"
 wasm-bindgen-test = { workspace = true }
 web-sys = { workspace = true, features = [
+  "CaretPosition",
+  "ClipboardEventInit",
+  "DomRect",
+  "InputEventInit",
+  "Range",
+  "StaticRangeInit",
+  "TreeWalker",
+  "HtmlCollection",
   "CompositionEventInit",
   "EventInit",
   "EventTarget",

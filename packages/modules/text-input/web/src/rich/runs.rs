@@ -1,0 +1,324 @@
+//! The text of a rich field as runs of one style each, and what an edit does to its spans.
+
+use core::fmt::Write as _;
+use core::ops::Range;
+
+use nativeview_abi::ColorRgba;
+use nativeview_backend_web::html::push_text_escaped;
+use nativeview_text_input::{TextInputSpan, clamp_span_to_text};
+
+/// Font stack of monospace spans.
+const MONOSPACE: &str = "ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace";
+
+/// Attribute of the line break that keeps an empty last line visible. It is not part of the text.
+pub(crate) const FILLER: &str = "data-nv-filler";
+
+/// A stretch of text in one style; `css` is empty where nothing differs from the field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Run {
+    pub(crate) text: Range<usize>,
+    pub(crate) css: String,
+}
+
+fn write_color(c: ColorRgba, out: &mut String) {
+    let alpha = f32::from(c.a) / 255.0;
+    let _ = match c.a {
+        255 => write!(out, "rgb({},{},{})", c.r, c.g, c.b),
+        _ => write!(out, "rgba({},{},{},{alpha:.3})", c.r, c.g, c.b),
+    };
+}
+
+fn span_css(span: TextInputSpan) -> String {
+    let mut out = String::new();
+    if let Some(color) = span.color() {
+        out.push_str("color:");
+        write_color(color, &mut out);
+        out.push(';');
+    }
+    if let Some(background) = span.background() {
+        out.push_str("background-color:");
+        write_color(background, &mut out);
+        out.push_str(";border-radius:3px;");
+    }
+    if span.font_weight > 0 {
+        let _ = write!(out, "font-weight:{};", span.font_weight);
+    }
+    if span.flags.italic() {
+        out.push_str("font-style:italic;");
+    }
+    if span.flags.monospace() {
+        let _ = write!(out, "font-family:{MONOSPACE};");
+    }
+    out.push_str(match (span.flags.underline(), span.flags.strikethrough()) {
+        (true, true) => "text-decoration:underline line-through;",
+        (true, false) => "text-decoration:underline;",
+        (false, true) => "text-decoration:line-through;",
+        (false, false) => "",
+    });
+    out
+}
+
+/// Cuts `text` into runs. Spans that overlap an earlier one or reach past the text are cut to what
+/// is left; neighbors of one style are one run.
+pub(crate) fn runs(text: &str, spans: &[TextInputSpan]) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::with_capacity(spans.len() * 2 + 1);
+    let mut push = |text: Range<usize>, css: String| match out.last_mut() {
+        _ if text.is_empty() => {}
+        Some(last) if last.css == css => last.text.end = text.end,
+        _ => out.push(Run { text, css }),
+    };
+    let mut at = 0;
+    for &span in spans {
+        let Some((start, end)) = clamp_span_to_text(span, text) else {
+            continue;
+        };
+        let start = start.max(at);
+        if start >= end {
+            continue;
+        }
+        push(at..start, String::new());
+        push(start..end, span_css(span));
+        at = end;
+    }
+    push(at..text.len(), String::new());
+    out
+}
+
+/// Whether the text needs a line break behind it to show its last line.
+pub(crate) fn needs_filler(text: &str) -> bool {
+    text.is_empty() || text.ends_with('\n')
+}
+
+/// The markup the browser shows for `text`: what [`super::dom`] keeps up to date once it is live.
+pub fn write_rich_html(text: &str, spans: &[TextInputSpan], out: &mut String) {
+    for run in runs(text, spans) {
+        out.push_str("<span");
+        if !run.css.is_empty() {
+            let _ = write!(out, " style=\"{}\"", run.css);
+        }
+        out.push('>');
+        push_text_escaped(&text[run.text], out);
+        out.push_str("</span>");
+    }
+    if needs_filler(text) {
+        let _ = write!(out, "<br {FILLER}=\"1\">");
+    }
+}
+
+/// What differs between two texts: the bytes `at..old_end` of `old` became `at..new_end` of `new`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Change {
+    pub(crate) at: usize,
+    pub(crate) old_end: usize,
+    pub(crate) new_end: usize,
+}
+
+/// The one stretch in which `new` differs from `old`. Where several fit ("aa" with an "a" typed),
+/// it ends at `caret`, where the edit was made.
+pub(crate) fn change(old: &str, new: &str, caret: Option<usize>) -> Option<Change> {
+    if old == new {
+        return None;
+    }
+    let same = |a: &mut dyn Iterator<Item = char>, b: &mut dyn Iterator<Item = char>| {
+        a.zip(b)
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum::<usize>()
+    };
+    let mut tail = same(&mut old.chars().rev(), &mut new.chars().rev());
+    if let Some(caret) = caret.filter(|&at| new.is_char_boundary(at)) {
+        tail = tail.min(new.len() - caret.min(new.len()));
+    }
+    let head = same(
+        &mut old[..old.len() - tail].chars(),
+        &mut new[..new.len() - tail].chars(),
+    );
+    Some(Change {
+        at: head,
+        old_end: old.len() - tail,
+        new_end: new.len() - tail,
+    })
+}
+
+/// Moves `spans` along with an edit, until the app sends its own. Text typed inside a span or right
+/// behind it looks like the span; replaced text looks like what it replaces.
+pub(crate) fn shift(spans: &mut Vec<TextInputSpan>, change: Change) {
+    let Change {
+        at,
+        old_end,
+        new_end,
+    } = change;
+    let owner = spans.iter().position(|span| {
+        let (start, end) = (span.start_byte as usize, span.end_byte as usize);
+        if old_end > at || at == 0 {
+            start <= at && at < end
+        } else {
+            start < at && at <= end
+        }
+    });
+    let behind = |offset: usize| offset - old_end + new_end;
+    let mut ix = 0;
+    spans.retain_mut(|span| {
+        let (start, end) = (span.start_byte as usize, span.end_byte as usize);
+        let (start, end) = if owner == Some(ix) {
+            (start, if end >= old_end { behind(end) } else { new_end })
+        } else {
+            let start = match start {
+                _ if start >= old_end => behind(start),
+                _ if start > at => new_end,
+                _ => start,
+            };
+            let end = match end {
+                _ if end <= at => end,
+                _ if end >= old_end => behind(end),
+                _ => at,
+            };
+            (start, end)
+        };
+        ix += 1;
+        span.start_byte = start as u32;
+        span.end_byte = end as u32;
+        start < end
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_text_input::TextInputSpanFlags;
+
+    fn bold(start: u32, end: u32) -> TextInputSpan {
+        TextInputSpan {
+            start_byte: start,
+            end_byte: end,
+            color_rgba: 0,
+            background_rgba: 0,
+            font_weight: 700,
+            flags: TextInputSpanFlags::EMPTY,
+        }
+    }
+
+    fn after(old: &str, new: &str, caret: usize, spans: &[TextInputSpan]) -> Vec<(u32, u32)> {
+        let mut spans = spans.to_vec();
+        if let Some(change) = change(old, new, Some(caret)) {
+            shift(&mut spans, change);
+        }
+        assert!(spans.windows(2).all(|s| s[0].end_byte <= s[1].start_byte));
+        spans.iter().map(|s| (s.start_byte, s.end_byte)).collect()
+    }
+
+    #[test]
+    fn a_change_is_found_where_the_caret_was() {
+        assert_eq!(
+            change("aa", "aaa", Some(1)),
+            Some(Change {
+                at: 0,
+                old_end: 0,
+                new_end: 1
+            })
+        );
+        assert_eq!(
+            change("aa", "aaa", None),
+            Some(Change {
+                at: 0,
+                old_end: 0,
+                new_end: 1
+            })
+        );
+        assert_eq!(
+            change("aa", "aaa", Some(3)),
+            Some(Change {
+                at: 2,
+                old_end: 2,
+                new_end: 3
+            })
+        );
+        assert_eq!(
+            change("hallo welt", "hallo", Some(5)),
+            Some(Change {
+                at: 5,
+                old_end: 10,
+                new_end: 5
+            })
+        );
+        assert_eq!(change("gleich", "gleich", Some(2)), None);
+        // Letters that share bytes ("ä" and "å") are never cut in half.
+        assert_eq!(
+            change("xäy", "xåy", Some(3)),
+            Some(Change {
+                at: 1,
+                old_end: 3,
+                new_end: 3
+            })
+        );
+        assert_eq!(
+            change("", "neu", Some(3)),
+            Some(Change {
+                at: 0,
+                old_end: 0,
+                new_end: 3
+            })
+        );
+    }
+
+    #[test]
+    fn typed_text_looks_like_the_span_it_continues() {
+        // "ab[cd]ef"
+        assert_eq!(after("abcdef", "abcXdef", 4, &[bold(2, 4)]), [(2, 5)]);
+        assert_eq!(after("abcdef", "abcdXef", 5, &[bold(2, 4)]), [(2, 5)]);
+        assert_eq!(after("abcdef", "abXcdef", 3, &[bold(2, 4)]), [(3, 5)]);
+        assert_eq!(after("abcdef", "Xabcdef", 1, &[bold(2, 4)]), [(3, 5)]);
+        assert_eq!(after("abcdef", "abcdefX", 7, &[bold(2, 4)]), [(2, 4)]);
+        // At the start of the text there is nothing to continue but what follows.
+        assert_eq!(after("abcdef", "Xabcdef", 1, &[bold(0, 4)]), [(0, 5)]);
+        // Between two spans the front one goes on.
+        assert_eq!(
+            after("abcdef", "abcXdef", 4, &[bold(0, 3), bold(3, 6)]),
+            [(0, 4), (4, 7)]
+        );
+    }
+
+    #[test]
+    fn deleting_and_replacing_keep_what_is_left() {
+        assert_eq!(after("abcdef", "abef", 2, &[bold(2, 4)]), []);
+        assert_eq!(after("abcdef", "abcef", 3, &[bold(2, 4)]), [(2, 3)]);
+        assert_eq!(after("abcdef", "af", 1, &[bold(2, 4)]), []);
+        assert_eq!(after("abcdef", "aXf", 2, &[bold(2, 4)]), []);
+        assert_eq!(after("abcdef", "abXYef", 4, &[bold(2, 4)]), [(2, 4)]);
+        assert_eq!(after("abcdef", "abcXf", 4, &[bold(2, 4)]), [(2, 4)]);
+        assert_eq!(after("abcdef", "", 0, &[bold(0, 2), bold(4, 6)]), []);
+    }
+
+    #[test]
+    fn markup_escapes_text_and_shows_the_last_empty_line() {
+        let mut out = String::new();
+        write_rich_html("a<b>&c", &[bold(1, 4)], &mut out);
+        assert_eq!(
+            out,
+            "<span>a</span><span style=\"font-weight:700;\">&lt;b&gt;</span><span>&amp;c</span>"
+        );
+        for (text, filler) in [("", true), ("a\n", true), ("a\nb", false)] {
+            let mut out = String::new();
+            write_rich_html(text, &[], &mut out);
+            assert_eq!(
+                out.ends_with("<br data-nv-filler=\"1\">"),
+                filler,
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn runs_tile_the_text_whatever_the_spans() {
+        let text = "aé🌍b\nc";
+        let wild = [bold(0, 2), bold(1, 4), bold(4, 900), bold(5, 6)];
+        let runs = runs(text, &wild);
+        assert_eq!(runs.first().map(|r| r.text.start), Some(0));
+        assert_eq!(runs.last().map(|r| r.text.end), Some(text.len()));
+        assert!(
+            runs.windows(2)
+                .all(|r| r[0].text.end == r[1].text.start && r[0].css != r[1].css)
+        );
+        assert!(runs.iter().all(|r| text.get(r.text.clone()).is_some()));
+    }
+}

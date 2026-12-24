@@ -107,6 +107,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web fields with formatted text are edited in place
+
+- **`TextInput::rich`** says that a field may carry spans. On Web such a field is a `<div contenteditable>` showing the real bold, italic, and monospace letters. `NativeTextInput` sets it when `spans` is given.
+- Before, an invisible `<textarea>` lay over the formatted text. It cannot draw bold letters and measured plain ones: the caret stood up to 96 px beside the text in bold, up to 208 px in monospace, and lines broke elsewhere. The layer behind the field and `render_spans_backdrop_html`, `write_backdrop_node_css`, `SPANS_STYLESHEET_RULES` are gone.
+- **The model writes, the browser does not**: every input event that can be canceled becomes an edit of the text. Composed text belongs to the browser until the composition ends. What spell checkers, translators, or dictation change is taken over as typing; anything else they leave behind is put right.
+- Passwords, numbers, addresses, and fields with an autofill hint stay `<input>`s, plain text without spans stays `<input>` / `<textarea>`.
+
+---
+
 ## Multiline text fields edit by the lines on screen (Skia, terminal)
 
 - **`TextMeasurer::text_layout`** lays a text out once, with bold, italic, and monospace parts, and returns lines and character positions (`TextLayout`). Caret, pointer hits, selection boxes, and movement between lines are read from it.

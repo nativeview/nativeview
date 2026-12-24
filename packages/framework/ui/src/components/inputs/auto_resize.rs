@@ -118,6 +118,8 @@ pub fn AutoResizeTextarea(
 ) -> impl View {
     let value = value.into_copy();
     let placeholder = placeholder.into_copy();
+    // `NativeTextInput` tells by a static `None` that the text never carries spans.
+    let formatted = !matches!(spans, OptProp::Static(None));
     let spans = spans.into_copy();
     let text_style = text_style.into_copy();
     // What is typed counts at once, also when the owner of `value` answers later or not at all.
@@ -139,7 +141,11 @@ pub fn AutoResizeTextarea(
         .multiline(true)
         .value(value)
         .value_gen(value_gen)
-        .spans(spans)
+        .spans(if formatted {
+            OptProp::Derived(Box::new(move || spans.get()))
+        } else {
+            OptProp::Static(None)
+        })
         .selection(selection)
         .selection_gen(selection_gen)
         .placeholder(placeholder)

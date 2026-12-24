@@ -261,10 +261,7 @@ fn cancelled_composition_replays_deferred_selection_into_dom() {
     assert_eq!(d.dom_range(), (1, 3));
     assert_eq!(
         d.drain(),
-        vec![
-            (TextInputEvent::CompositionEnd, String::new(), None),
-            (TextInputEvent::Change, "hello".into(), Some(TextSelection::new(1, 3))),
-        ]
+        vec![(TextInputEvent::CompositionEnd, String::new(), None)]
     );
     assert_eq!(d.sys.lock_sync_tracker().applied_selection_gen(d.inp), 1);
 }
@@ -429,9 +426,6 @@ fn shadow_root_surface_resolves_focused_control_and_ime_defer() {
     assert_eq!(d.dom_range(), (0, 1));
     assert_eq!(
         d.drain(),
-        vec![
-            (TextInputEvent::CompositionEnd, String::new(), None),
-            (TextInputEvent::Change, "a🚀b".into(), Some(TextSelection::new(0, 1))),
-        ]
+        vec![(TextInputEvent::CompositionEnd, String::new(), None)]
     );
 }
