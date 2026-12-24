@@ -95,7 +95,7 @@ pub use behavior::{
     SnapPhysics, SnapQuery, SpringReturn, WheelPhysics,
 };
 pub use nativeview_layout::{
-    AxisSnapParams, ResolvedSnapTarget, SceneSnapItemIter, SnapItemSpan, item_snap_offset,
+    AxisSnapParams, ResolvedSnapTarget, SceneSnapItemIter, SnapItemSpan, SnapItemStyle, item_snap_offset,
     resolve_axis_snap, resolve_axis_snap_iter, resolve_scene_active_snap_index,
     resolve_scene_axis_snap, scroll_snap_proximity_threshold,
 };

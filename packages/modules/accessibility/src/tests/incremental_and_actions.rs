@@ -147,7 +147,7 @@ fn incremental_updates_emit_minimal_diffs_and_scroll_mutates_only_scroll_contain
             tx.commit_into(&mut changes);
             id
         };
-        assert_eq!(crate::resolve_node_role(&s, n), expected);
+        assert_eq!(crate::resolve_node_role(&s, n, |n| nativeview_tables::tables::is_node_display_none(&s, n)), expected);
     }
 }
 
@@ -293,7 +293,7 @@ fn secure_text_input_never_leaks_plaintext_with_explicit_non_textbox_aria_roles(
             };
 
             assert_eq!(
-                crate::resolve_node_role(&store, pw),
+                crate::resolve_node_role(&store, pw, |n| nativeview_tables::tables::is_node_display_none(&store, n)),
                 Role::PasswordInput,
                 "secure TextInput must keep Role::PasswordInput even with {explicit_role:?}"
             );

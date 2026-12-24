@@ -108,8 +108,12 @@ pub fn text_input_role(ti: TextInputRef<'_>) -> Role {
 /// Resolves the final [`accesskit::Role`] for `id` in `store`, combining
 /// [`nativeview_engine::semantics::resolve_node_role`] with `nv.text_input` role refinement.
 #[inline]
-pub fn resolve_node_role(store: &NodeStore, id: NodeId) -> Role {
-    let resolved = semantics::resolve_node_role(store, id);
+pub fn resolve_node_role(
+    store: &NodeStore,
+    id: NodeId,
+    is_display_none: impl Fn(NodeId) -> bool,
+) -> Role {
+    let resolved = semantics::resolve_node_role(store, id, is_display_none);
     if id != NodeId::ROOT
         && let Some(ti) = store.try_row::<TextInput>(id)
     {

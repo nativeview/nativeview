@@ -16,7 +16,11 @@ const MAX_INLINE_WALK_DEPTH: usize = 512;
 /// (skipping non-accessible containers, `AriaRole::Presentation`, `TextInput`, and nodes that
 /// already carry an explicit label or `value_text`).
 #[inline]
-pub(crate) fn node_derives_inline_text(store: &NodeStore, id: NodeId) -> bool {
+pub(crate) fn node_derives_inline_text(
+    store: &NodeStore,
+    geo: &dyn A11yGeometryProvider,
+    id: NodeId,
+) -> bool {
     if store.has::<TextInput>(id) {
         return false;
     }
@@ -24,7 +28,7 @@ pub(crate) fn node_derives_inline_text(store: &NodeStore, id: NodeId) -> bool {
     if a11y.is_some_and(|a| !a.value_text().is_empty()) {
         return false;
     }
-    let role = resolve_node_role(store, id);
+    let role = resolve_node_role(store, id, |n| geo.is_display_none(store, n));
     if role == accesskit::Role::Label || role == accesskit::Role::Paragraph {
         return true;
     }
@@ -34,8 +38,12 @@ pub(crate) fn node_derives_inline_text(store: &NodeStore, id: NodeId) -> bool {
 
 /// Returns `true` if paragraph root `id` has any `Accessibility::hidden` (`aria-hidden="true"`)
 /// inline descendant whose text must be omitted from the paragraph's accessible name.
-pub(crate) fn has_a11y_hidden_inline_descendant(store: &NodeStore, id: NodeId) -> bool {
-    walk_inline_descendants(store, id, false, |cur| {
+pub(crate) fn has_a11y_hidden_inline_descendant(
+    store: &NodeStore,
+    geo: &dyn A11yGeometryProvider,
+    id: NodeId,
+) -> bool {
+    walk_inline_descendants(store, id, |n| geo.is_display_none(store, n), false, |cur| {
         store
             .try_row::<Accessibility>(cur)
             .is_some_and(|a| a.hidden())
@@ -46,10 +54,11 @@ pub(crate) fn has_a11y_hidden_inline_descendant(store: &NodeStore, id: NodeId) -
 /// updates so sibling inline `Link` bounds refresh even when the paragraph box rect is unchanged).
 pub(crate) fn for_each_semantic_inline_descendant(
     store: &NodeStore,
+    geo: &dyn A11yGeometryProvider,
     id: NodeId,
     mut on_node: impl FnMut(NodeId),
 ) {
-    let _ = walk_inline_descendants(store, id, true, |cur| {
+    let _ = walk_inline_descendants(store, id, |n| geo.is_display_none(store, n), true, |cur| {
         if is_semantic_inline_node(store, cur) {
             on_node(cur);
         }
@@ -209,8 +218,14 @@ pub(crate) fn resolve_inline_or_paragraph_text_into<'a>(
         return None;
     }
     if store.is_inline_context_root(id) {
-        if !has_a11y_hidden_inline_descendant(store, id)
-            && !walk_inline_descendants(store, id, true, |c| is_node_visibility_hidden(store, geo, c))
+        if !has_a11y_hidden_inline_descendant(store, geo, id)
+            && !walk_inline_descendants(
+                store,
+                id,
+                |n| geo.is_display_none(store, n),
+                true,
+                |c| is_node_visibility_hidden(store, geo, c),
+            )
             && let Some(txt) = geo.paragraph_text(id)
         {
             return (!txt.is_empty()).then_some(txt);

@@ -72,7 +72,7 @@ pub use scroll::engine::{
     default_px_per_line, normalize_shift_wheel,
 };
 pub use scroll::snap::{
-    AxisSnapParams, ResolvedSnapTarget, SceneSnapItemIter, SnapItemSpan, item_snap_offset,
+    AxisSnapParams, ResolvedSnapTarget, SceneSnapItemIter, SnapItemSpan, SnapItemStyle, item_snap_offset,
     resolve_axis_snap, resolve_axis_snap_iter, resolve_scene_active_snap_index,
     resolve_scene_axis_snap, scroll_snap_proximity_threshold,
 };

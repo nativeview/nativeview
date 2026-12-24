@@ -6,7 +6,7 @@ use nativeview_abi::{InteractionEvent, NodeId};
 use nativeview_store::NodeStore;
 
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, Interaction, Scroll, TextContent, is_node_display_none,
+    Accessibility, AriaRole, Interaction, Scroll, TextContent,
 };
 
 const MAX_INLINE_WALK_DEPTH: usize = 512;
@@ -30,10 +30,12 @@ pub fn is_semantic_inline_node(store: &NodeStore, id: NodeId) -> bool {
 }
 
 /// Stack-buffered DFS over inline descendants of `id` (zero heap allocations for <= 64 frontier
-/// entries, spilling to a `Vec` only for deeper/wider subtrees up to depth 512).
+/// entries, spilling to a `Vec` only for deeper/wider subtrees up to depth 512). `is_display_none`
+/// is the effective `display` of the scene: rules of the base row alone would miss `@media`.
 pub fn walk_inline_descendants(
     store: &NodeStore,
     id: NodeId,
+    is_display_none: impl Fn(NodeId) -> bool,
     skip_excluded: bool,
     mut visit: impl FnMut(NodeId) -> bool,
 ) -> bool {
@@ -67,8 +69,7 @@ pub fn walk_inline_descendants(
     } else {
         None
     } {
-        if depth > MAX_INLINE_WALK_DEPTH || !store.is_live(cur) || is_node_display_none(store, cur)
-        {
+        if depth > MAX_INLINE_WALK_DEPTH || !store.is_live(cur) || is_display_none(cur) {
             continue;
         }
         if skip_excluded
@@ -90,8 +91,12 @@ pub fn walk_inline_descendants(
 
 /// Returns `true` if paragraph root `id` contains at least one live, visible semantic inline
 /// descendant (distinguishing [`NativeRole::Paragraph`] from plain [`AriaRole::Text`]).
-pub fn has_semantic_inline_descendant(store: &NodeStore, id: NodeId) -> bool {
-    walk_inline_descendants(store, id, true, |cur| is_semantic_inline_node(store, cur))
+pub fn has_semantic_inline_descendant(
+    store: &NodeStore,
+    id: NodeId,
+    is_display_none: impl Fn(NodeId) -> bool,
+) -> bool {
+    walk_inline_descendants(store, id, is_display_none, true, |cur| is_semantic_inline_node(store, cur))
 }
 
 /// Native platform refinement of a [`ResolvedRole`] beyond its WAI-ARIA role (AccessKit / UIA /
@@ -203,10 +208,15 @@ pub fn is_presentational_conflict_focusable(store: &NodeStore, id: NodeId) -> bo
     })
 }
 
-/// Canonical single-source role resolution for `id` in `store`.
+/// Canonical single-source role resolution for `id` in `store`. A paragraph is only one while an
+/// inline descendant that carries meaning is displayed, hence `is_display_none`.
 #[inline]
-pub fn resolve_node_role(store: &NodeStore, id: NodeId) -> ResolvedRole {
-    resolve_role(store, id, true)
+pub fn resolve_node_role(
+    store: &NodeStore,
+    id: NodeId,
+    is_display_none: impl Fn(NodeId) -> bool,
+) -> ResolvedRole {
+    resolve_role(store, id, || has_semantic_inline_descendant(store, id, is_display_none))
 }
 
 /// Resolves the semantic [`AriaRole`] of `id` (`None` for root `Window` and `GenericContainer`).
@@ -215,10 +225,10 @@ pub fn resolve_node_role(store: &NodeStore, id: NodeId) -> ResolvedRole {
 /// plain text share [`AriaRole::Text`], keeping role queries O(N).
 #[inline]
 pub fn resolve_semantic_role(store: &NodeStore, id: NodeId) -> Option<AriaRole> {
-    resolve_role(store, id, false).aria
+    resolve_role(store, id, || false).aria
 }
 
-fn resolve_role(store: &NodeStore, id: NodeId, refine_paragraph: bool) -> ResolvedRole {
+fn resolve_role(store: &NodeStore, id: NodeId, is_paragraph: impl FnOnce() -> bool) -> ResolvedRole {
     if let Some(a11y) = store.try_row::<Accessibility>(id)
         && let Some(aria_role) = a11y.role()
     {
@@ -237,10 +247,7 @@ fn resolve_role(store: &NodeStore, id: NodeId, refine_paragraph: bool) -> Resolv
         return ResolvedRole::aria(AriaRole::ScrollArea);
     }
     if store.has::<TextContent>(id) {
-        if refine_paragraph
-            && store.is_inline_context_root(id)
-            && has_semantic_inline_descendant(store, id)
-        {
+        if store.is_inline_context_root(id) && is_paragraph() {
             return ResolvedRole::refined(AriaRole::Text, NativeRole::Paragraph);
         }
         return ResolvedRole::aria(AriaRole::Text);

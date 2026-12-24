@@ -80,7 +80,7 @@ pub(crate) fn build_a11y_node(
     inline_stack: &mut Vec<(NodeId, usize)>, inline_text_buf: &mut String,
 ) -> BuiltA11yNode {
     let mut h = Xxh64Hasher::new(0xA117_0001);
-    let role = resolve_node_role(store, id);
+    let role = resolve_node_role(store, id, |n| geo.is_display_none(store, n));
     let mut node = Node::new(role);
     hash_u32(&mut h, role as u32);
 

@@ -1,6 +1,5 @@
 //! Deep unit & zero-alloc tests for `nativeview_engine::snapshots`: `LayoutSnapshot`,
-//! `VisualSnapshot`, `apply_patch_to_*`, `apply_patch_view_to_*`, `transform_from_patch*`,
-//! and `paint_of_box`.
+//! `VisualSnapshot`, `apply_patch_to_*`, `apply_patch_view_to_*`, and `transform_from_patch*`.
 
 use std::hint::black_box;
 
@@ -8,7 +7,7 @@ use nativeview_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection,
 use nativeview_engine::snapshots::{
     apply_patch_to_layout, apply_patch_to_layout_ext, apply_patch_to_visual,
     apply_patch_view_to_layout, apply_patch_view_to_layout_ext, apply_patch_view_to_visual,
-    paint_of_box, transform_from_patch, transform_from_patch_view, LayoutSnapshot, VisualSnapshot,
+    transform_from_patch, transform_from_patch_view, LayoutSnapshot, VisualSnapshot,
 };
 use nativeview_store::{ChangeSet, FlatResource, NodeStore, RowPatch, RowPatchView, ValidatedWords};
 use nativeview_tables::interaction::{visit_state_style_rules_in_cascade, InteractionState};
@@ -280,19 +279,7 @@ fn outline_state_rules_cascade_with_positive_and_negative_offsets() {
 }
 
 #[test]
-fn paint_of_box_strips_box_paint_for_display_contents_and_none() {
-    register_core_tables();
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let (boxed, contents) = {
-        let mut tx = store.tx();
-        let b = tx.create();
-        let c = tx.create();
-        tx.edit::<Layout>(c).display(Display::Contents);
-        tx.commit_into(&mut changes);
-        (b, c)
-    };
-
+fn without_box_paint_keeps_only_what_text_inherits() {
     let vis = VisualSnapshot {
         background: ColorRgba::rgb(255, 0, 0),
         text_color: ColorRgba::rgb(12, 34, 56),
@@ -301,8 +288,7 @@ fn paint_of_box_strips_box_paint_for_display_contents_and_none() {
         ..VisualSnapshot::default()
     };
 
-    assert_eq!(paint_of_box(&store, boxed, vis), vis);
-    let stripped = paint_of_box(&store, contents, vis);
+    let stripped = vis.without_box_paint();
     assert_eq!(stripped.background, ColorRgba::TRANSPARENT);
     assert_eq!(stripped.opacity, 1.0);
     assert_eq!(stripped.text_color, ColorRgba::rgb(12, 34, 56));

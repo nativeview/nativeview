@@ -214,7 +214,8 @@ fn collect_name<O: SemanticStyleOracle>(
     if append_own_label(store, id, out, pending_space) {
         return;
     }
-    if in_labelledby || resolve_node_role(store, id).supports_name_from_content() {
+    let is_display_none = |n| oracle.is_display_none(store, n);
+    if in_labelledby || resolve_node_role(store, id, is_display_none).supports_name_from_content() {
         if let Some(tc) = store.try_row::<TextContent>(id) {
             append_normalized(out, pending_space, tc.text(), !store.is_inline(id));
         }

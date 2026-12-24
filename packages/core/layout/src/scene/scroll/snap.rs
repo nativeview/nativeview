@@ -8,7 +8,7 @@ use nativeview_abi::{
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    Display, Layout, Scroll, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
+    Display, Scroll, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
 };
 
 use super::engine::ScrollAxis;
@@ -16,6 +16,17 @@ use super::engine::ScrollAxis;
 const SNAP_EPS: f32 = 0.5;
 const TIE_EPS: f32 = 1e-4;
 const MAX_CONTENTS_DEPTH: usize = 16;
+
+/// The cascaded style that decides whether and how a child takes part in item snapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SnapItemStyle {
+    /// Effective `display`: `None` skips the child, `Contents` visits its children instead.
+    pub display: Display,
+    /// Effective `scroll-snap-align`.
+    pub align: ScrollSnapAlign,
+    /// Effective `scroll-snap-stop`.
+    pub stop: ScrollSnapStop,
+}
 
 /// One snap-eligible child span along a single scroll axis (logical pixels, container-relative).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -278,10 +289,10 @@ pub fn resolve_axis_snap(
 
 /// Zero-allocation iterator over a scroll container's direct box children (flattening
 /// `Display::Contents` and skipping `Display::None`) yielding [`SnapItemSpan`] records along `axis`.
-pub struct SceneSnapItemIter<'a, FL, FD> {
+pub struct SceneSnapItemIter<'a, FL, FS> {
     store: &'a NodeStore,
     layout_of: FL,
-    display_of: FD,
+    style_of: FS,
     origin_x: f32,
     origin_y: f32,
     axis: ScrollAxis,
@@ -290,13 +301,13 @@ pub struct SceneSnapItemIter<'a, FL, FD> {
     next_index: u32,
 }
 
-impl<'a, FL, FD> SceneSnapItemIter<'a, FL, FD> {
+impl<'a, FL, FS> SceneSnapItemIter<'a, FL, FS> {
     /// Creates a stack-only child span iterator rooted at `container_id`.
     #[inline]
     pub fn new(
         store: &'a NodeStore,
         layout_of: FL,
-        display_of: FD,
+        style_of: FS,
         container_id: NodeId,
         origin_x: f32,
         origin_y: f32,
@@ -307,7 +318,7 @@ impl<'a, FL, FD> SceneSnapItemIter<'a, FL, FD> {
         Self {
             store,
             layout_of,
-            display_of,
+            style_of,
             origin_x,
             origin_y,
             axis,
@@ -318,10 +329,10 @@ impl<'a, FL, FD> SceneSnapItemIter<'a, FL, FD> {
     }
 }
 
-impl<FL, FD> Iterator for SceneSnapItemIter<'_, FL, FD>
+impl<FL, FS> Iterator for SceneSnapItemIter<'_, FL, FS>
 where
     FL: Fn(NodeId) -> Option<LayoutRect>,
-    FD: Fn(NodeId) -> Display,
+    FS: Fn(NodeId) -> SnapItemStyle,
 {
     type Item = SnapItemSpan;
 
@@ -337,7 +348,8 @@ where
             if !self.store.is_live(cid) {
                 continue;
             }
-            match (self.display_of)(cid) {
+            let style = (self.style_of)(cid);
+            match style.display {
                 Display::None => continue,
                 Display::Contents => {
                     if self.depth < MAX_CONTENTS_DEPTH {
@@ -348,11 +360,7 @@ where
                 }
                 _ => {}
             }
-            let Some(layout) = self.store.try_row::<Layout>(cid) else {
-                continue;
-            };
-            let align = layout.scroll_snap_align();
-            if align == ScrollSnapAlign::None {
+            if style.align == ScrollSnapAlign::None {
                 continue;
             }
             let Some(rect) = (self.layout_of)(cid) else {
@@ -367,8 +375,8 @@ where
             return Some(SnapItemSpan {
                 start,
                 extent,
-                align,
-                stop: layout.scroll_snap_stop(),
+                align: style.align,
+                stop: style.stop,
                 index,
             });
         }
@@ -382,7 +390,7 @@ where
 pub fn resolve_scene_axis_snap(
     store: &NodeStore,
     layout_of: impl Fn(NodeId) -> Option<LayoutRect>,
-    display_of: impl Fn(NodeId) -> Display,
+    style_of: impl Fn(NodeId) -> SnapItemStyle,
     is_rtl: bool,
     container_id: NodeId,
     axis: ScrollAxis,
@@ -429,7 +437,7 @@ pub fn resolve_scene_axis_snap(
     let iter = SceneSnapItemIter::new(
         store,
         layout_of,
-        display_of,
+        style_of,
         container_id,
         container_rect.x,
         container_rect.y,
@@ -461,7 +469,7 @@ pub fn resolve_scene_axis_snap(
 pub fn resolve_scene_active_snap_index(
     store: &NodeStore,
     layout_of: impl Fn(NodeId) -> Option<LayoutRect> + Copy,
-    display_of: impl Fn(NodeId) -> Display + Copy,
+    style_of: impl Fn(NodeId) -> SnapItemStyle + Copy,
     is_rtl: bool,
     container_id: NodeId,
     offset_x: f32,
@@ -506,7 +514,7 @@ pub fn resolve_scene_active_snap_index(
         let iter = SceneSnapItemIter::new(
             store,
             layout_of,
-            display_of,
+            style_of,
             container_id,
             container_rect.x,
             container_rect.y,

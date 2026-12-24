@@ -507,7 +507,7 @@ impl AccessKitTreeBridge {
                     structural_bail = true;
                     return;
                 }
-                if semantic || node_derives_inline_text(store, owner) {
+                if semantic || node_derives_inline_text(store, geo, owner) {
                     bridge.push_dirty_unique(owner, mark);
                     if semantic { bridge.push_dirty_unique(id, mark); }
                 } else if bridge.is_tracked_live(owner)
@@ -548,7 +548,7 @@ impl AccessKitTreeBridge {
         for i in 0..initial_dirty {
             let pid = self.dirty_list[i];
             if !store.is_inline(pid) && store.is_inline_context_root(pid) {
-                crate::inline::for_each_semantic_inline_descendant(store, pid, |cid| {
+                crate::inline::for_each_semantic_inline_descendant(store, geo, pid, |cid| {
                     if self.is_tracked_live(cid) {
                         self.push_dirty_unique(cid, mark);
                     }

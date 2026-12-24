@@ -436,7 +436,7 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
     /// Resolves both the WAI-ARIA and native platform role of `id`.
     #[inline]
     pub fn resolved_role(&self, id: NodeId) -> ResolvedRole {
-        resolve_node_role(self.store, id)
+        resolve_node_role(self.store, id, |n| self.oracle.is_display_none(self.store, n))
     }
 
     /// Formats a human-readable summary of visible semantic nodes for query diagnostics.
@@ -450,7 +450,8 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
             false,
             &mut scratch,
             |cur, _, scratch| {
-                let Some(role) = resolve_node_role(self.store, cur).aria else {
+                let displayed_none = |n| self.oracle.is_display_none(self.store, n);
+                let Some(role) = resolve_node_role(self.store, cur, displayed_none).aria else {
                     return ControlFlow::Continue(());
                 };
                 if count >= MAX_SUMMARY_NODES {

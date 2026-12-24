@@ -531,11 +531,11 @@ fn role_resolution_presentational_conflict_and_state_filters_and_errors() {
     };
 
     assert_eq!(
-        resolve_node_role(&store, NodeId::ROOT),
+        resolve_node_role(&store, NodeId::ROOT, |_| false),
         ResolvedRole::WINDOW
     );
     assert_eq!(
-        resolve_node_role(&store, pres_non_focusable_press),
+        resolve_node_role(&store, pres_non_focusable_press, |_| false),
         ResolvedRole::GENERIC
     );
     assert_eq!(
@@ -543,11 +543,11 @@ fn role_resolution_presentational_conflict_and_state_filters_and_errors() {
         None
     );
     assert_eq!(
-        resolve_node_role(&store, pres_focusable_link),
+        resolve_node_role(&store, pres_focusable_link, |_| false),
         ResolvedRole::aria(AriaRole::Button)
     );
     assert_eq!(
-        resolve_node_role(&store, secure_with_pres),
+        resolve_node_role(&store, secure_with_pres, |_| false),
         ResolvedRole::aria(AriaRole::Button)
     );
     assert_eq!(

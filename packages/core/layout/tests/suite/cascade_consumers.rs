@@ -8,8 +8,8 @@ use std::cell::Cell;
 use nativeview_abi::InteractionEvent;
 use nativeview_engine::{FocusAnchor, FocusRecoveryResult, Viewport, first_focusable_in_subtree};
 use nativeview_layout::{
-    LaidOutScene, ResponsivePatches, SceneStackingStyleSource, SizeConstraints, StackingPlan,
-    StyleCascade, TaffyStoreLayout,
+    LaidOutScene, ResponsivePatches, SceneStackingStyleSource, ScrollAxis, SizeConstraints,
+    StackingPlan, StyleCascade, TaffyStoreLayout,
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, RowPatchView, Transaction};
 use nativeview_tables::StylePatchExt;
@@ -19,7 +19,8 @@ use nativeview_tables::media::{ConditionalTier, MediaEnv, MediaQuery};
 use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     ContainerType, Display, FlexDirection, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
-    Responsive, Scroll, Visual, core_realization_order,
+    Responsive, Scroll, ScrollAxes, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStrictness, Visual,
+    core_realization_order,
 };
 
 fn vp(width: f32) -> Viewport {
@@ -641,4 +642,36 @@ fn border_style_toggle_invalidates_layout_and_child_base_beats_parent_divide() {
     { let mut tx = store.tx(); tx.edit::<Visual>(host).border_style(BorderStyle::Solid); tx.commit_into(&mut changes); }
     scene.commit_frame(&store, &changes);
     assert_eq!(scene.layout_of(inner).unwrap().x - hr.x, 8.0, "BorderStyle::Solid restores 8px inset");
+}
+
+#[test]
+fn snap_alignment_of_an_active_rule_decides_which_child_snaps() {
+    // A carousel only on wide windows: the second child snaps by its rule alone.
+    let (store, mut scene, scroller) = scene_with(800.0, |tx| {
+        let scroller = sized(tx, 300.0, 100.0);
+        tx.edit::<Layout>(scroller).flex_direction(FlexDirection::Row);
+        tx.edit::<Scroll>(scroller)
+            .axes(ScrollAxes::Horizontal)
+            .scroll_snap_axis(ScrollSnapAxis::X)
+            .scroll_snap_strictness(ScrollSnapStrictness::Mandatory);
+        let first = sized(tx, 200.0, 100.0);
+        let second = sized(tx, 200.0, 100.0);
+        media(
+            tx,
+            second,
+            MediaQuery::min_width(500),
+            with(Layout::SCROLL_SNAP_ALIGN, ScrollSnapAlign::Start),
+        );
+        let third = sized(tx, 200.0, 100.0);
+        tx.set_children(scroller, &[first, second, third]);
+        tx.set_children(NodeId::ROOT, &[scroller]);
+        scroller
+    });
+    let target = |scene: &LaidOutScene<TaffyStoreLayout>| {
+        scene.resolve_scroll_snap(&store, scroller, ScrollAxis::X, 0.0, 120.0, 0.0)
+    };
+    assert_eq!(target(&scene).map(|t| (t.offset, t.item_index)), Some((200.0, 0)));
+
+    relayout(&store, &mut scene, 400.0);
+    assert_eq!(target(&scene), None);
 }

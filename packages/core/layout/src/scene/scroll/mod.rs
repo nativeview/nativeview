@@ -501,7 +501,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_scene_axis_snap(
             store,
             |n| self.layout.layout_of(n),
-            |n| cascade.display(store, n),
+            |n| cascade.snap_item(store, n),
             is_rtl,
             node_id,
             axis,
@@ -521,7 +521,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_scene_active_snap_index(
             store,
             |n| self.layout.layout_of(n),
-            |n| cascade.display(store, n),
+            |n| cascade.snap_item(store, n),
             is_rtl,
             node_id,
             ox,

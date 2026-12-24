@@ -72,7 +72,7 @@ impl<L: StoreLayoutEngine> ScrollBoundsLookup for SceneScrollBounds<'_, L> {
             let computed = compute_scroll_content_size_rtl(
                 store,
                 |n| self.layout.layout_of(n),
-                |n| cascade.display(store, n),
+                |n| cascade.snap_item(store, n),
                 id,
                 cascade.is_rtl(store, id),
             );
@@ -131,7 +131,7 @@ impl<L: StoreLayoutEngine> ScrollBoundsLookup for SceneScrollBounds<'_, L> {
         super::snap::resolve_scene_axis_snap(
             store,
             |n| self.layout.layout_of(n),
-            |n| cascade.display(store, n),
+            |n| cascade.snap_item(store, n),
             is_rtl,
             node,
             axis,

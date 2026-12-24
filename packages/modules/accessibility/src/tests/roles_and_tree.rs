@@ -222,12 +222,12 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
     }
     assert_eq!(cases.len(), 52 + 9 + 11);
 
-    assert_eq!(crate::resolve_node_role(&store, NodeId::ROOT), Role::Window);
+    assert_eq!(crate::resolve_node_role(&store, NodeId::ROOT, |n| nativeview_tables::tables::is_node_display_none(&store, n)), Role::Window);
     assert_eq!(resolve_semantic_role(&store, NodeId::ROOT), None);
-    assert_eq!(crate::resolve_node_role(&store, hidden_input), Role::TextInput);
+    assert_eq!(crate::resolve_node_role(&store, hidden_input, |n| nativeview_tables::tables::is_node_display_none(&store, n)), Role::TextInput);
     assert_eq!(resolve_semantic_role(&store, hidden_input), None);
     for &(nid, role, aria) in &cases {
-        assert_eq!(crate::resolve_node_role(&store, nid), role, "accesskit role of {nid:?}");
+        assert_eq!(crate::resolve_node_role(&store, nid, |n| nativeview_tables::tables::is_node_display_none(&store, n)), role, "accesskit role of {nid:?}");
         assert_eq!(resolve_semantic_role(&store, nid), aria, "semantic query role of {nid:?}");
     }
 

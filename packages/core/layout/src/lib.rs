@@ -147,7 +147,7 @@ pub use scene::{
     SceneStackingStyleSource, ScopeIdx, ScopeKind, ScopeSpatialGrid, AxisAnchorTarget, ScrollAxis, ScrollBoundsLookup, ScrollChainOutcome,
     ScrollContainerCtx, ScrollDeltaResult, ScrollGestureEnd, ScrollInputKind, ScrollOffsets,
     ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase, AxisSnapParams, ResolvedSnapTarget,
-    SceneSnapItemIter, SnapItemSpan, item_snap_offset, resolve_axis_snap, resolve_axis_snap_iter,
+    SceneSnapItemIter, SnapItemSpan, SnapItemStyle, item_snap_offset, resolve_axis_snap, resolve_axis_snap_iter,
     resolve_scene_active_snap_index, resolve_scene_axis_snap, scroll_snap_proximity_threshold,
     StackingBucket, StackingItem,
     StackingNodeRole, StackingOverrides, StackingPlan, StackingScope, StackingStyleSource,

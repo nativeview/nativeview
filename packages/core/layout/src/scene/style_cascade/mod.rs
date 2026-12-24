@@ -30,6 +30,7 @@ use nativeview_tables::transform::Transform2D;
 
 use crate::responsive::eval::resolve_effective_state;
 use crate::scene::OverlayState;
+use crate::scene::scroll::snap::SnapItemStyle;
 
 pub use super::cascade_support::{NoResponsivePatches, ResponsivePatches, state_rules_patch_box};
 pub(crate) use super::cascade_support::{
@@ -289,6 +290,15 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     #[inline]
     pub fn display(&self, store: &NodeStore, id: NodeId) -> Display {
         self.effective_box(store, id).display
+    }
+
+    /// How `id` takes part in the item snapping of its scroll container.
+    pub fn snap_item(&self, store: &NodeStore, id: NodeId) -> SnapItemStyle {
+        SnapItemStyle {
+            display: self.display(store, id),
+            align: self.scalar(store, id, Layout::SCROLL_SNAP_ALIGN),
+            stop: self.scalar(store, id, Layout::SCROLL_SNAP_STOP),
+        }
     }
 
     /// Returns `id`'s own cascaded `Layout::direction` (`Direction::Inherit` if unset/dead).

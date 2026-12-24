@@ -137,6 +137,7 @@ fn scene_consumers_read_style_only_through_the_cascade() {
         "packages/backends/skia-desktop/src/",
         "hosts/skia-shell/src/",
     ];
+    const ORACLE_DEFINITION: &str = "packages/core/engine/src/semantics/mod.rs";
     const BASE_DISPLAY_READS: &[&str] = &[
         "is_node_display_none(",
         "is_subtree_display_none(",
@@ -144,9 +145,13 @@ fn scene_consumers_read_style_only_through_the_cascade() {
         "generates_box(",
         "box_visual(",
         "node_clips_overflow(",
-        "paint_of_box(",
     ];
-    let is_test = |rel: &str| rel.contains("/tests/") || rel.ends_with("tests.rs");
+    let is_test = |rel: &str| {
+        rel.contains("/tests/")
+            || rel.ends_with("tests.rs")
+            // The Kitchen Sink sessions of the Skia shell are `#[cfg(test)]` modules.
+            || rel.starts_with("hosts/skia-shell/src/window/kitchen_sink/")
+    };
     // A free-function call: not a method (`.name(` / `SemanticStyleOracle::name(`), definition
     // (`fn name(`) or longer ident.
     let calls_free_fn = |src: &str, name: &str| {
@@ -162,6 +167,8 @@ fn scene_consumers_read_style_only_through_the_cascade() {
     /// ratchet (a new read fails; a removed one must lower its count). Each either seeds a cascade
     /// fold, or is a known bypass tracked in `docs/BACKLOG.md`.
     const BASE_STYLE_ROW_READS: &[(&str, usize)] = &[
+        // The definition of `SemanticStyleOracle`: its base-row defaults, which `StyleCascade` replaces.
+        ("packages/core/engine/src/semantics/mod.rs", 1),
         // Seeds every bypass-free fold inside `StyleCascade`.
         ("packages/core/layout/src/scene/style_cascade/mod.rs", 9),
         ("packages/core/layout/src/scene/style_cascade/borders.rs", 2),
@@ -203,7 +210,9 @@ fn scene_consumers_read_style_only_through_the_cascade() {
                         "{rel}: {reads} base Layout/Visual row reads, audited {audited} (route new reads through the cascade; lower the count when one is removed)"
                     ));
                 }
-                for name in BASE_DISPLAY_READS {
+                // The defaults of the oracle are the one place that may call them.
+                let names = if rel == ORACLE_DEFINITION { &[] } else { BASE_DISPLAY_READS };
+                for name in names {
                     if calls_free_fn(&src, name) {
                         offenders.push(format!("{rel}: base-only `{name}..)`"));
                     }
