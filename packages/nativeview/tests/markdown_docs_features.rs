@@ -13,13 +13,13 @@ fn markdown_feature_exposes_compile_and_highlight_surface() {
     let _ = core::any::type_name::<StreamingMarkdownView>();
     let _ = core::any::type_name::<StreamingMarkdownHandle>();
     let _ = core::any::type_name::<MarkdownInput>();
-    let _ = editor::DEFAULT_MAX_HISTORY;
+    let _ = core::any::type_name::<editor::TextSnapshot>();
 
-    let lines = LimnHighlighter
+    let code = LimnHighlighter
         .highlight(Some("rust"), "let x = 1;", &[])
         .expect("LimnHighlighter returns highlighted lines");
-    assert_eq!(lines.len(), 1);
-    assert!(lines[0].tokens.len() > 1, "highlight-core should tokenize Rust");
+    assert_eq!(code.len(), 1);
+    assert!(code.line_spans(&code.lines[0]).len() > 1, "highlight-core should tokenize Rust");
 }
 
 #[cfg(feature = "docs")]

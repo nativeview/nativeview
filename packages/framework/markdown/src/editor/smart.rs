@@ -1,13 +1,10 @@
-//! Smart `Enter` list / task / blockquote continuation ([`apply_smart_enter`]) and detection of
-//! single native text insertions ([`locate_insertion`]) used by [`super::MarkdownInput`] to turn
-//! host-inserted `\n` / `\t` into smart edits on every platform (hardware keyboards, soft
-//! keyboards, and IMEs that never emit key events alike).
+//! Smart `Enter`: list, task, and blockquote continuation ([`apply_smart_enter`]).
 
 use std::fmt::Write as _;
 
 use nativeview_text_input::TextSelection;
+use nativeview_ui::text_editing::{TextSnapshot, line_end, line_start, selected_range};
 
-use super::edit::{MarkdownEdit, line_end, line_start, sel_range};
 use super::lines::{ListMarker, in_code_fence, parse_line_prefix};
 
 /// Computes the edit for pressing `Enter` with `selection` in `text`, or `None` when a plain
@@ -22,8 +19,8 @@ use super::lines::{ListMarker, in_code_fence, parse_line_prefix};
 /// Line endings follow the caret line (`\r\n` lines continue with `\r\n`; a final unterminated
 /// line follows the line before it).
 #[must_use]
-pub fn apply_smart_enter(text: &str, selection: TextSelection) -> Option<MarkdownEdit> {
-    let (s, e) = sel_range(text, selection);
+pub fn apply_smart_enter(text: &str, selection: TextSelection) -> Option<TextSnapshot> {
+    let (s, e) = selected_range(text, selection);
     let ls = line_start(text, s);
     let le = line_end(text, s);
     if e > le {
@@ -68,7 +65,7 @@ pub fn apply_smart_enter(text: &str, selection: TextSelection) -> Option<Markdow
         let mut out = String::with_capacity(text.len());
         out.push_str(&text[..cut]);
         out.push_str(&text[le..]);
-        return Some(MarkdownEdit::caret(out, cut));
+        return Some(TextSnapshot::caret(out, cut));
     }
     let mut insert = String::with_capacity(newline.len() + p.marker_end + 4);
     insert.push_str(newline);
@@ -90,49 +87,11 @@ pub fn apply_smart_enter(text: &str, selection: TextSelection) -> Option<Markdow
     Some(replace(text, s, e, &insert))
 }
 
-fn replace(text: &str, s: usize, e: usize, insert: &str) -> MarkdownEdit {
+fn replace(text: &str, s: usize, e: usize, insert: &str) -> TextSnapshot {
     let mut out = String::with_capacity(text.len() + insert.len());
     out.push_str(&text[..s]);
     out.push_str(insert);
     let caret = out.len();
     out.push_str(&text[e..]);
-    MarkdownEdit::caret(out, caret)
-}
-
-/// Detects whether `next` equals `prev` with one range `s..e` replaced by exactly `inserted`,
-/// returning `(s, e)` in `prev`.
-///
-/// `caret_hints` are candidate post-insertion caret offsets in `next` (the host-reported caret,
-/// and the pre-edit selection start + `inserted.len()`); they disambiguate repeated characters
-/// (`"a\n|\n"`). Falls back to a common prefix / suffix diff. Zero allocations.
-#[must_use]
-pub fn locate_insertion(
-    prev: &str,
-    next: &str,
-    inserted: &str,
-    caret_hints: [usize; 2],
-) -> Option<(usize, usize)> {
-    let n = inserted.len();
-    if next.len() < n || next.len() > prev.len() + n {
-        return None;
-    }
-    let removed = prev.len() + n - next.len();
-    let check = |c: usize| -> Option<(usize, usize)> {
-        let s = c.checked_sub(n)?;
-        (c <= next.len()
-            && s + removed <= prev.len()
-            && next.as_bytes()[s..c] == *inserted.as_bytes()
-            && prev.as_bytes()[..s] == next.as_bytes()[..s]
-            && prev.as_bytes()[s + removed..] == next.as_bytes()[c..])
-            .then_some((s, s + removed))
-    };
-    if let Some(found) = caret_hints.into_iter().find_map(check) {
-        return Some(found);
-    }
-    let prefix = prev
-        .bytes()
-        .zip(next.bytes())
-        .take_while(|(a, b)| a == b)
-        .count();
-    check(prefix + n)
+    TextSnapshot::caret(out, caret)
 }

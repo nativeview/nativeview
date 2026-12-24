@@ -127,6 +127,8 @@
 //!   (`ShortcutProvider`, `ShortcutScope`, `use_shortcut`, `ShortcutHint`).
 //! - [`surface`] — Zero-allocation atomic [`TypedSurfaceStyle`] and [`TypedTextStyle`] helpers on
 //!   [`TypedStyle`].
+//! - `text_editing` (`feature = "text-input"`) — What every editor on a native text input shares:
+//!   selection, undo steps, IME and key guards, input rules, and mentions (`TextEditorState`).
 //! - [`undo_redo`] — Bounded, coalescing, transactional [`UndoRedoStack`] and reactive
 //!   [`use_undo_redo`] / [`UndoRedoHandle`].
 //! - [`audit`] — Rendered-tree WCAG contrast and Forced Colors accessibility audits.
@@ -164,6 +166,8 @@ pub mod spatial_focus {
     };
 }
 pub mod surface;
+#[cfg(feature = "text-input")]
+pub mod text_editing;
 pub mod theme;
 pub mod typeahead;
 pub mod undo_redo;

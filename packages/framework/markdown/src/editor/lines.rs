@@ -4,8 +4,8 @@
 
 use nativeview_text_input::TextSelection;
 
-use super::edit::{MarkdownEdit, line_end, line_start, sel_range, to_u32};
 use super::highlight::parse_fence_line;
+use nativeview_ui::text_editing::{TextSnapshot, line_end, line_start, selected_range, to_u32};
 
 /// List marker parsed from the start of a Markdown line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,9 +210,9 @@ pub(crate) fn rewrite_lines(
     text: &str,
     selection: TextSelection,
     mut edit: impl FnMut(usize, &str, &mut String) -> Option<(usize, usize)>,
-) -> MarkdownEdit {
+) -> TextSnapshot {
     let clamped = selection.clamp(text);
-    let (s, e) = sel_range(text, clamped);
+    let (s, e) = selected_range(text, clamped);
     let (ls, le) = selected_lines(text, s, e);
     let skip_blank = text.as_bytes()[ls..le].contains(&b'\n');
     let (anchor, focus) = (clamped.anchor as usize, clamped.focus as usize);
@@ -246,7 +246,7 @@ pub(crate) fn rewrite_lines(
         }
     }
     out.push_str(&text[copied..]);
-    MarkdownEdit::new(
+    TextSnapshot::new(
         out,
         TextSelection::new(to_u32(new_anchor), to_u32(new_focus)),
     )
@@ -257,7 +257,7 @@ pub(crate) fn rewrite_lines(
 ///
 /// Blank lines inside a multi-line selection are left untouched.
 #[must_use]
-pub fn apply_indent(text: &str, selection: TextSelection, outdent: bool) -> MarkdownEdit {
+pub fn apply_indent(text: &str, selection: TextSelection, outdent: bool) -> TextSnapshot {
     rewrite_lines(text, selection, |_, line, insert| {
         if !outdent {
             insert.push_str("  ");

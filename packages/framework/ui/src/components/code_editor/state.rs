@@ -9,7 +9,7 @@ use crate::undo_redo::{coalesce_key, match_undo_redo_key, UndoRedoKeyAction};
 use super::piece_table::PieceTable;
 use super::tokens::{CodeEditorAction, CodeEditorConfig, CodeSelection};
 
-const TYPING_COALESCE_BASE: u64 = coalesce_key("code_editor.typing");
+const TYPING: u64 = coalesce_key("code_editor.typing");
 
 #[inline]
 fn is_printable_key(key: &str) -> bool {
@@ -54,7 +54,6 @@ pub struct CodeEditorState {
     preferred_col: Option<usize>,
     config: CodeEditorConfig,
     tab_moves_focus: bool,
-    typing_burst_id: u64,
 }
 
 impl Default for CodeEditorState {
@@ -82,13 +81,7 @@ impl CodeEditorState {
                 ..config
             },
             tab_moves_focus: !config.tab_inserts_indent,
-            typing_burst_id: 0,
         }
-    }
-
-    #[inline]
-    fn break_typing_burst(&mut self) {
-        self.typing_burst_id = self.typing_burst_id.wrapping_add(1);
     }
 
     /// Returns `true` when `Tab` moves focus out of the editor instead of indenting (WCAG 2.1.2).
@@ -138,7 +131,6 @@ impl CodeEditorState {
         self.anchor_byte = 0;
         self.focus_byte = 0;
         self.preferred_col = None;
-        self.break_typing_burst();
     }
 
     /// Moves the caret to UTF-8 `byte_offset` (snapped to char boundary), optionally extending selection.
@@ -149,7 +141,7 @@ impl CodeEditorState {
         self.focus_byte = next;
         self.anchor_byte = next_anchor;
         self.preferred_col = None;
-        if changed { self.break_typing_burst(); }
+        if changed { self.buffer.end_burst(); }
         changed
     }
 
@@ -166,7 +158,7 @@ impl CodeEditorState {
         self.anchor_byte = 0;
         self.focus_byte = end;
         self.preferred_col = None;
-        if changed { self.break_typing_burst(); }
+        if changed { self.buffer.end_burst(); }
         changed
     }
 
@@ -298,7 +290,7 @@ impl CodeEditorState {
         self.focus_byte = next_byte;
         self.anchor_byte = next_anchor;
         self.preferred_col = Some(pref);
-        if changed { self.break_typing_burst(); }
+        if changed { self.buffer.end_burst(); }
         changed
     }
 
@@ -338,7 +330,6 @@ impl CodeEditorState {
         if self.config.read_only || (text.is_empty() && self.selection().is_collapsed()) {
             return false;
         }
-        self.break_typing_burst();
         let before = self.selection();
         let start = self.buffer.replace_range_with_selection(before.range(), text, before);
         let next = start + text.len();
@@ -358,11 +349,10 @@ impl CodeEditorState {
         if !before.is_collapsed() {
             return self.insert_text(text);
         }
-        let group_key = TYPING_COALESCE_BASE.wrapping_add(self.typing_burst_id);
         let start = self.buffer.insert_coalesced_with_selection(
             before.focus_byte,
             text,
-            group_key,
+            TYPING,
             now_ms,
             before,
         );
@@ -407,7 +397,6 @@ impl CodeEditorState {
             self.anchor_byte = after.anchor_byte;
             self.focus_byte = after.focus_byte;
             self.preferred_col = None;
-            self.break_typing_burst();
             true
         } else {
             false
@@ -431,7 +420,6 @@ impl CodeEditorState {
             self.anchor_byte = after.anchor_byte;
             self.focus_byte = after.focus_byte;
             self.preferred_col = None;
-            self.break_typing_burst();
             true
         } else {
             false
@@ -450,7 +438,6 @@ impl CodeEditorState {
         if before.is_collapsed() {
             return self.insert_text(&unit);
         }
-        self.break_typing_burst();
         let (start_line, _) = self.buffer.byte_to_line_col(before.start_byte());
         let (mut end_line, end_col) = self.buffer.byte_to_line_col(before.end_byte());
         if end_line > start_line && end_col == 0 { end_line -= 1; }
@@ -490,7 +477,6 @@ impl CodeEditorState {
             if remove_bytes > 0 { removals.push((ls, remove_bytes)); }
         }
         if removals.is_empty() { return false; }
-        self.break_typing_burst();
         self.buffer.begin_transaction_with_selection(before);
         let (mut new_anchor, mut new_focus) = (self.anchor_byte, self.focus_byte);
         for &(ls, count) in removals.iter().rev() {
@@ -513,7 +499,6 @@ impl CodeEditorState {
         self.anchor_byte = self.buffer.clamp_char_boundary(sel.anchor_byte);
         self.focus_byte = self.buffer.clamp_char_boundary(sel.focus_byte);
         self.preferred_col = None;
-        self.break_typing_burst();
         true
     }
 
@@ -524,7 +509,6 @@ impl CodeEditorState {
         self.anchor_byte = self.buffer.clamp_char_boundary(sel.anchor_byte);
         self.focus_byte = self.buffer.clamp_char_boundary(sel.focus_byte);
         self.preferred_col = None;
-        self.break_typing_burst();
         true
     }
 

@@ -43,11 +43,9 @@ pub use cards::CardsGridView;
 pub use directives::{CalloutView, DirectiveBlockView, StepsView, TabsDirectiveView};
 #[cfg(feature = "compile")]
 pub use editor::{
-    active_markdown_formats, active_mention_query, apply_indent, apply_markdown_format,
-    apply_mention_completion, apply_smart_enter, highlight_markdown_spans, locate_insertion,
-    markdown_shortcut_modifier, toggle_task_checkbox, ActiveMarkdownFormats, MarkdownEdit,
-    MarkdownEditKind, MarkdownEditorHistory, MarkdownFormatAction, MarkdownInput,
-    MarkdownInputMode, MarkdownMentionProvider, TextSelection, DEFAULT_MAX_HISTORY,
+    active_markdown_formats, apply_indent, apply_markdown_format, apply_smart_enter,
+    highlight_markdown_spans, toggle_task_checkbox, ActiveMarkdownFormats, MarkdownFormatAction,
+    MarkdownInput, MarkdownInputMode, TextSelection, TextSnapshot,
 };
 pub use host::{
     provide_markdown_host_context, try_use_markdown_host_context, CodeReference, MarkdownHost,

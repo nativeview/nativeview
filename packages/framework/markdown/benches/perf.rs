@@ -15,12 +15,13 @@ mod native {
         CalloutRecipe, CalloutRecipeProps, CodeBlockRecipe, CodeBlockRecipeProps,
         MarkdownFormatAction, MarkdownInputMode, MarkdownInputRecipe, MarkdownInputRecipeProps,
         MarkdownProseRecipe, MarkdownProseRecipeProps, TextSelection, active_markdown_formats,
-        active_mention_query, apply_markdown_format, callout_tone, highlight_markdown_spans,
+        apply_markdown_format, callout_tone, highlight_markdown_spans,
         syntax_color,
     };
     use nativeview_mdx::{CalloutKind, MdxTokenKind};
     use nativeview_style::SlotRecipe;
     use nativeview_ui::Theme;
+    use nativeview_ui::text_editing::active_mention_query;
 
     const SAMPLE_DOC: &str = concat!(
         "# NativeView Markdown Benchmark\n\n",

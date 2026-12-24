@@ -13,7 +13,7 @@ use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::AriaTriState;
 use nativeview_text_input::TextInputEventBufExt;
 
-use super::harness::{Harness, Log, editor, last, mention_editor};
+use super::harness::{Harness, Log, editor, last, mention_editor, primary};
 use super::ops::{caret, sel};
 
 const PLAIN: EventFlags = EventFlags::EMPTY;
@@ -330,4 +330,68 @@ fn hovering_a_mention_option_makes_it_the_single_active_option() {
     assert_eq!(selected(&h, "bob"), Some(AriaTriState::True));
     h.key("Enter", PLAIN);
     assert_eq!(last(&log), "@bob ");
+}
+
+/// Types `text` one character at a time at the end, as a host reports it.
+fn type_at_end(h: &mut Harness, before: &str, text: &str) -> String {
+    let mut now = before.to_owned();
+    for c in text.chars() {
+        now.push(c);
+        h.type_text(&now, caret(now.len()));
+    }
+    now
+}
+
+#[test]
+fn typing_undoes_word_by_word_and_a_command_or_undo_ends_the_run() {
+    let log = Log::default();
+    let l = Rc::clone(&log);
+    let mut h = Harness::new(move || editor("", &l));
+    let typed = type_at_end(&mut h, "", "ein 🚀e\u{301} עוד");
+    for expected in ["ein 🚀e\u{301} ", "ein ", ""] {
+        h.key("z", primary());
+        assert_eq!(last(&log), expected);
+        assert_eq!(h.row().1, caret(expected.len()));
+    }
+    let count = log.borrow().len();
+    h.key("z", primary());
+    assert_eq!(log.borrow().len(), count, "nothing left to undo");
+    for _ in 0..3 {
+        h.key("y", primary());
+    }
+    assert_eq!(last(&log), typed);
+
+    // After an undo, typing starts a new step and drops the redo branch.
+    h.key("z", primary());
+    let base = last(&log);
+    type_at_end(&mut h, &base, "ab");
+    h.key("y", primary());
+    assert_eq!(last(&log), format!("{base}ab"));
+    h.key("z", primary());
+    assert_eq!(last(&log), base);
+
+    // A command between two letters keeps them in separate steps.
+    let one = type_at_end(&mut h, &base, "c");
+    h.key("Tab", PLAIN);
+    let indented = last(&log);
+    type_at_end(&mut h, &indented, "d");
+    for expected in [indented.as_str(), one.as_str(), base.as_str()] {
+        h.key("z", primary());
+        assert_eq!(last(&log), expected);
+    }
+}
+
+#[test]
+fn the_history_keeps_127_steps() {
+    let log = Log::default();
+    let l = Rc::clone(&log);
+    let mut h = Harness::new(move || editor("", &l));
+    for _ in 0..200 {
+        h.key("Tab", PLAIN);
+    }
+    let full = last(&log).len();
+    for _ in 0..200 {
+        h.key("z", primary());
+    }
+    assert_eq!((full, last(&log).len()), (400, 400 - 2 * 127));
 }

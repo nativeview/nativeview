@@ -1,7 +1,7 @@
 # Block Editor & Shared Rich Text
 
 > **Status:** Slices 1 and 2 built, the rest proposed
-> **Scope:** `packages/core/crdt` (text sequence), `packages/framework/sync*` (rooms), new `packages/framework/editor`, `packages/modules/text-input` (peer carets), `packages/framework/markdown` (shared editing state)
+> **Scope:** `packages/core/crdt` (text sequence), `packages/framework/sync*` (rooms), new `packages/framework/editor`, `packages/modules/text-input` (peer carets), `packages/framework/ui/src/text_editing` (shared editing state)
 > **Backlog:** WYSIWYG / Block Rich-Text Editor
 
 ---
@@ -19,7 +19,7 @@ Document workspaces need both at once: several people write together, comments h
 | Native multi-line input with IME, selection, autofill, accessibility on every host | `packages/modules/text-input` | the editing surface of one block |
 | Styled spans inside that input: color, background, weight, italic, underline, strikethrough, monospace | `text-input/src/spans.rs` | inline marks, suggestions, highlights |
 | Controlled-text echo handling | `text-input/src/controlled.rs` | remote edits while the user types |
-| Undo grouping, shortcuts, mentions, IME guards, selection restore | `packages/framework/markdown/src/editor` | extract, share, stop owning it in `markdown` |
+| Undo grouping, shortcuts, mentions, IME guards, selection restore | `nativeview_ui::text_editing` (`packages/framework/ui`) | reuse |
 | Version vectors, HLC, `RgaList`, `NvCrdtDelta` wire | `packages/core/crdt` | extend with a text sequence |
 | Rooms, per-record authorization, presence | `packages/framework/sync` | transport, permissions, peer selections |
 
@@ -142,7 +142,7 @@ Each lands on its own with tests, docs, and a live check.
 | --: | :-- | :-- |
 | 1 (built) | `TextSeq`, anchors, marks, undo, records, wire | random concurrent histories converge under reordering and duplication; `loro` oracle agrees on surviving text; warm insert allocates nothing; benchmark against `RgaList<char>` |
 | 2 (built) | Text slots in `SyncDoc`, rooms, `use_synced_text`, selections in presence | two clients over `MemorySyncHub` with loss and delay; a rejected record rolls back locally |
-| 3 | Shared editing state moved out of `markdown` | `MarkdownInput` behaves as before on top of it; no second copy |
+| 3 (built) | Shared editing state moved out of `markdown` into `nativeview_ui::text_editing` | `MarkdownInput` behaves as before on top of it; no second copy |
 | 4 | `nativeview-editor` model: blocks, commands, undo, suggestions, rewrite rule | headless tests for every command at block edges, with emoji, combining marks, RTL |
 | 5 | `BlockEditor` on Web and Skia: structure keys, toolbar, clipboard | live check including IME (Japanese, German dead keys), VoiceOver, 300 blocks |
 | 6 | Peer carets and decorations on every leaf | live check on each locally runnable host |

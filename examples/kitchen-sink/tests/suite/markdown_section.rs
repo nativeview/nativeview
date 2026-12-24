@@ -73,7 +73,7 @@ impl Gallery {
             timestamp: TimestampUs(self.frame * 16_000),
             key: "Enter",
             code: "Enter",
-            flags: nativeview_markdown::markdown_shortcut_modifier(),
+            flags: nativeview_ui::text_editing::editor_shortcut_modifier(),
             key_code: 0,
         });
         self.dispatch(&batch);

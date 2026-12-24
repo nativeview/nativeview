@@ -8,43 +8,39 @@
 //! byte offsets with [`TextSelection`] and are usable without the component.
 
 mod actions;
-mod edit;
 mod formats;
 pub mod highlight;
-mod history;
 mod inline;
 mod keys;
 mod lines;
-mod mentions;
 mod scan;
 mod smart;
-mod state;
 mod tasks;
 mod toolbar;
 
 use std::rc::Rc;
 
+use nativeview_abi::EventFlags;
 use nativeview_reactive::{Callback, LocalSignal, Memo};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState};
 pub use nativeview_text_input::TextSelection;
-use nativeview_text_input::{TextInput as TextInputTable, TextInputEvent, text_input_selection};
+use nativeview_ui::text_editing::{
+    MentionListNames, MentionProvider, Mentions, TextEditorState, to_u32,
+};
+pub use nativeview_ui::text_editing::TextSnapshot;
 use nativeview_ui::{NativeTextInput, Separator, use_theme};
 use nativeview_view::{
-    AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TypedEventModifier, View,
+    AnyView, Node, OptProp, OptTextProp, Prop, Show, Text, View,
     component,
 };
 
 pub use actions::{MarkdownFormatAction, apply_markdown_format};
-pub use edit::MarkdownEdit;
 pub use formats::{ActiveMarkdownFormats, active_markdown_formats};
 pub use highlight::highlight_markdown_spans;
-pub use history::{DEFAULT_MAX_HISTORY, MarkdownEditKind, MarkdownEditorHistory};
-pub use keys::markdown_shortcut_modifier;
 pub use lines::apply_indent;
-pub use mentions::{active_mention_query, apply_mention_completion};
-pub use smart::{apply_smart_enter, locate_insertion};
+pub use smart::apply_smart_enter;
 pub use tasks::toggle_task_checkbox;
 
 use nativeview_ui::recipes::merge_slot_and_class;
@@ -55,8 +51,6 @@ use crate::recipes::{
     try_use_markdown_recipe_theme,
 };
 use crate::view::{MarkdownCallbacks, MarkdownView};
-use mentions::{Mentions, active_descendant, mention_listbox};
-use state::EditorState;
 use tasks::toggle_task_checkbox_with_demo_fallback;
 use toolbar::{ToolbarClasses, toolbar};
 
@@ -71,9 +65,6 @@ pub enum MarkdownInputMode {
     /// Side-by-side editor and live [`MarkdownView`] preview.
     Split,
 }
-
-/// Suggestion provider invoked with the active `@mention` query (without leading `@`).
-pub type MarkdownMentionProvider = Rc<dyn Fn(&str) -> Vec<String>>;
 
 /// `(words, characters)` of `text` (Unicode scalar values, whitespace-separated words).
 fn text_stats(text: &str) -> (usize, usize) {
@@ -114,7 +105,7 @@ pub fn MarkdownInput(
     callbacks: Option<MarkdownCallbacks>,
     /// Optional `@mention` completion provider returning handle suggestions for a query.
     #[prop(default)]
-    mention_provider: Option<MarkdownMentionProvider>,
+    mention_provider: Option<MentionProvider>,
     /// Optional explicit layout direction (`LayoutDirection::Rtl` / `Ltr`).
     #[prop(default)]
     direction: OptProp<LayoutDirection>,
@@ -138,7 +129,7 @@ pub fn MarkdownInput(
         OptProp::Static(None) => None,
         other => Some(other.into_copy()),
     };
-    let state = EditorState::new(initial_value, external, on_change);
+    let state = TextEditorState::new(initial_value, external, on_change);
     let mode_sig = LocalSignal::new(initial_mode);
     let direction = direction.into_copy();
     let show_stats = show_stats.into_copy();
@@ -147,8 +138,8 @@ pub fn MarkdownInput(
     let prefix: Rc<str> = Rc::from(id_prefix);
     let mentions = mention_provider.map(|p| Mentions::new(p, state));
     let active = Memo::new(move || {
-        let sel = state.selection.get();
-        state.text.with(|t| active_markdown_formats(t, sel))
+        let sel = state.selection();
+        state.with_text(|t| active_markdown_formats(t, sel))
     });
     let slots = Rc::new(slots);
 
@@ -187,10 +178,13 @@ pub fn MarkdownInput(
 
     let mentions_view = mentions.clone().map(|m| {
         let slots_opt = Rc::clone(&slots);
-        mention_listbox(
-            m,
+        m.listbox(
             state,
-            Rc::clone(&prefix),
+            MentionListNames {
+                id_prefix: Rc::clone(&prefix),
+                list_slot: "md-input-mentions",
+                option_slot: "md-input-mention-option",
+            },
             slot_class(|s| &s.mentions_bar, |r| r.mentions_bar),
             move |on| {
                 resolve(on)
@@ -212,66 +206,43 @@ pub fn MarkdownInput(
         },
         move || {
             let pfx = Rc::clone(&pfx_editor);
-            let (m_open, m_desc, m_change, m_key) = (
+            let (m_open, m_ctl, m_desc, m_change, m_key) = (
+                mentions_editor.clone(),
                 mentions_editor.clone(),
                 mentions_editor.clone(),
                 mentions_editor.clone(),
                 mentions_editor.clone(),
             );
             let has_mentions = mentions_editor.is_some();
-            let is_open = Rc::new(move || m_open.as_ref().is_some_and(Mentions::is_open));
-            let (is_open_exp, is_open_ctl) = (Rc::clone(&is_open), is_open);
+            let is_open = move || m_open.as_ref().is_some_and(Mentions::is_open);
             let pfx_ctl = Rc::clone(&pfx);
-            // Change and SelectionChange are handled directly so a change and the selection the
-            // host reported with it arrive together.
-            let events = ModifierList::new()
-                .with(TypedEventModifier::<TextInputTable> {
-                    event: TextInputEvent::Change,
-                    listener: Rc::new(move |cx| {
-                        let reported = text_input_selection(cx.event());
-                        let next = cx.event().text().to_owned();
-                        let m_rule = m_change.clone();
-                        state.native_change(next, reported, move |prev, inserted, s, e| {
-                            if let Some(done) = m_rule
-                                .as_ref()
-                                .and_then(|m| m.complete_inserted(prev, s, e))
-                            {
-                                return Some(done);
-                            }
-                            let sel = TextSelection::new(edit::to_u32(s), edit::to_u32(e));
-                            if inserted == "\t" {
-                                Some(apply_indent(prev, sel, false))
-                            } else {
-                                apply_smart_enter(prev, sel)
-                            }
-                        });
-                    }),
-                })
-                .with(TypedEventModifier::<TextInputTable> {
-                    event: TextInputEvent::SelectionChange,
-                    listener: Rc::new(move |cx| {
-                        if let Some(sel) = text_input_selection(cx.event()) {
-                            state.native_selection(sel);
-                        }
-                    }),
-                });
+            let rule = move |prev: &str, inserted: &str, s: usize, e: usize| {
+                if let Some(done) = m_change
+                    .as_ref()
+                    .and_then(|m| m.complete_inserted(prev, s, e))
+                {
+                    return Some(done);
+                }
+                let sel = TextSelection::new(to_u32(s), to_u32(e));
+                if inserted == "\t" {
+                    Some(apply_indent(prev, sel, false))
+                } else {
+                    apply_smart_enter(prev, sel)
+                }
+            };
+            let on_key = move |s: TextEditorState, key: &str, flags: EventFlags| {
+                keys::handle_key(s, m_key.as_ref(), key, flags, on_submit)
+            };
             Node::new()
                 .data_slot("md-input-editor-pane")
                 .class(editor_class.clone())
-                .child(
+                .child(state.bind(
                     NativeTextInput::new()
                         .test_id(format!("{pfx}-textarea"))
                         .multiline(true)
-                        .value(move || state.text.get())
-                        .value_gen(move || state.value_gen.get())
-                        .selection(move || {
-                            state.selection_gen.get();
-                            Some(state.selection.peek())
-                        })
-                        .selection_gen(move || state.selection_gen.get())
                         .spans(move || {
                             let theme = use_theme();
-                            let spans = state.text.with(|t| highlight_markdown_spans(t, &theme));
+                            let spans = state.with_text(|t| highlight_markdown_spans(t, &theme));
                             (!spans.is_empty()).then_some(spans)
                         })
                         .placeholder(placeholder.clone())
@@ -283,7 +254,7 @@ pub fn MarkdownInput(
                         .aria_haspopup(has_mentions.then_some(AriaHasPopup::Listbox))
                         .aria_expanded(move || {
                             has_mentions.then(|| {
-                                if is_open_exp() {
+                                if is_open() {
                                     AriaTriState::True
                                 } else {
                                     AriaTriState::False
@@ -291,12 +262,15 @@ pub fn MarkdownInput(
                             })
                         })
                         .aria_controls(OptTextProp::Derived(Box::new(move || {
-                            is_open_ctl().then(|| format!("{pfx_ctl}-mentions").into())
+                            m_ctl
+                                .as_ref()
+                                .and_then(|m| m.controls(&pfx_ctl))
+                                .map(Into::into)
                         })))
                         .aria_activedescendant(OptTextProp::Derived(Box::new(move || {
                             m_desc
                                 .as_ref()
-                                .and_then(|m| active_descendant(m, &pfx))
+                                .and_then(|m| m.active_descendant(&pfx))
                                 .map(Into::into)
                         })))
                         .nv_style(move || {
@@ -316,19 +290,10 @@ pub fn MarkdownInput(
                                 st = st.direction(dir);
                             }
                             st
-                        })
-                        .with(events)
-                        .on_composition_start(move |_: String| state.composing.set(true))
-                        .on_composition_end(move |_: String| state.composing.set(false))
-                        .on_pointer_down(Rc::new(move |_| state.unpin()))
-                        .on_key_down(Rc::new(move |cx| {
-                            let (key, flags) = (cx.event().key(), cx.event().flags());
-                            if keys::handle_key_down(state, m_key.as_ref(), key, flags, on_submit) {
-                                cx.prevent_default();
-                                cx.stop_propagation();
-                            }
-                        })),
-                )
+                        }),
+                    rule,
+                    on_key,
+                ))
         },
     );
 
@@ -338,13 +303,13 @@ pub fn MarkdownInput(
         // The preview numbers its checkboxes under this scope's host context.
         let demo_fallback = demo_fallback_rendered();
         cbs.on_toggle_task = Some(Rc::new(move |index: usize, checked: bool| {
-            let toggled = state.text.with_untracked(|t| {
+            let toggled = state.peek_text(|t| {
                 toggle_task_checkbox_with_demo_fallback(t, index, checked, demo_fallback)
             });
             if let Some(text) = toggled {
                 // Same-length edit: the selection stays valid.
-                let selection = state.selection.peek().clamp(&text);
-                state.commit(MarkdownEdit::new(text, selection));
+                let selection = state.peek_selection().clamp(&text);
+                state.commit(TextSnapshot::new(text, selection));
             }
             if let Some(cb) = &app_toggle {
                 cb(index, checked);
@@ -366,7 +331,7 @@ pub fn MarkdownInput(
                 .data_slot("md-input-preview-pane")
                 .class(preview_class.clone())
                 .child(
-                    MarkdownView::new(move || state.text.get())
+                    MarkdownView::new(move || state.with_text(str::to_owned))
                         .callbacks(Some(preview_callbacks.clone()))
                         .scope_prefix(format!("{pfx_preview}-preview"))
                         .test_id(Some(format!("{pfx_preview}-preview")))
@@ -380,7 +345,7 @@ pub fn MarkdownInput(
     let stats_view = Show::new(
         move || show_stats.get(),
         move || {
-            let stats = Memo::new(move || state.text.with(|t| text_stats(t)));
+            let stats = Memo::new(move || state.with_text(|t| text_stats(t)));
             Node::new()
                 .test_id(format!("{pfx_stats}-stats"))
                 .data_slot("md-input-status-bar")

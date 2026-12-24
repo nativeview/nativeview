@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Shared text editing state
+
+- **`nativeview_ui::text_editing` (`packages/framework/ui/src/text_editing/`)**: what every editor on a native text input needs, taken out of `MarkdownInput`: `TextEditorState` (controlled or uncontrolled value, selection, undo steps, IME and key guards; `bind` connects a `NativeTextInput`), `Mentions`, `TextKeyCommand`, and `TextSnapshot`. `MarkdownInput` keeps only what Markdown means.
+  - Undo steps use `UndoRedoStack`. `MarkdownEditorHistory`, a second history, is gone; the stack gained `end_burst`, `peek_undo`, and `peek_redo`, and `CodeEditor` ends its typing runs the same way.
+  - Renamed: `MarkdownEdit` is `TextSnapshot`, `MarkdownMentionProvider` is `MentionProvider`, `markdown_shortcut_modifier` is `editor_shortcut_modifier`; the mention and insertion helpers moved with them.
+
+---
+
 ## One Swift Host Runtime
 
 The watchOS backend carried its own copy of the Swift host runtime. It now uses `packages/core/host-swift`, like every other Swift host, and holds only SwiftUI rendering.
