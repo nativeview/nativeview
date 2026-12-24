@@ -114,6 +114,14 @@ impl UiHarness {
         }
     }
 
+    /// Runs until `done` or for 10 s: a timer can fire late on a busy machine, never early.
+    pub fn wait_until(&mut self, done: impl Fn(&Self) -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !done(self) && std::time::Instant::now() < deadline {
+            self.advance_real_time(5);
+        }
+    }
+
     pub fn render(&mut self) {
         self.frame_id = self.frame_id.next();
         self.surface

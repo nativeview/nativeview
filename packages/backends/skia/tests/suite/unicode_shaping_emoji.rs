@@ -614,11 +614,13 @@ fn color_emoji_preserves_rgba_color_adjacent_text_tinting_and_inline_baseline_st
         ColorRgba::rgb(0, 0, 255),
         ColorRgba::WHITE,
     );
-    // Derive Latin and Emoji x-bands directly from `runs.glyphs` positions (portable across OS fonts).
-    let emoji_g = runs.glyphs.iter().find(|g| g.font_id == emoji_font_id).expect("emoji glyph");
-    let latin_end = (8.0 + emoji_g.x - 1.0).clamp(12.0, 320.0) as u32;
-    let emoji_start = (8.0 + emoji_g.x - 1.0).clamp(0.0, 319.0) as u32;
-    let emoji_end = (8.0 + emoji_g.x + 30.0).clamp(emoji_start as f32 + 1.0, 320.0) as u32;
+    // Derive Latin and Emoji x-bands from the caret before the emoji (portable across OS fonts).
+    let mixed = "Hello 😀 日本語";
+    let layout = engine.text_layout(mixed, &TextStyle::sized(24.0), &[], None);
+    let emoji_x = layout.caret(mixed, "Hello ".len()).x;
+    let latin_end = (8.0 + emoji_x - 1.0).clamp(12.0, 320.0) as u32;
+    let emoji_start = (8.0 + emoji_x - 1.0).clamp(0.0, 319.0) as u32;
+    let emoji_end = (8.0 + emoji_x + 30.0).clamp(emoji_start as f32 + 1.0, 320.0) as u32;
     let latin_y = vertical_ink_bounds(&mixed_buf, 8..latin_end, 0..60).expect("latin ink");
     let emoji_y = vertical_ink_bounds(&mixed_buf, emoji_start..emoji_end, 0..60).expect("emoji ink");
     eprintln!("[ink-y] latin={latin_y:?} (x=8..{latin_end}), emoji={emoji_y:?} (x={emoji_start}..{emoji_end}) inside rect y=[12..46]");

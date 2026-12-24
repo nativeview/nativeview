@@ -202,8 +202,10 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
 
     let mut desktop_over_1px = 0usize;
     for &id in &node_ids {
-        let tr = taffy_backend.layout_of(id).unwrap();
-        let yr = yoga_backend.layout_of(id).unwrap();
+        let (tr, yr) = match (taffy_backend.layout_of(id), yoga_backend.layout_of(id)) {
+            (Some(taffy), Some(yoga)) => (taffy, yoga),
+            (taffy, yoga) => panic!("only one engine laid out {}: {taffy:?} {yoga:?}", place_of(store, id)),
+        };
         let max_d = (tr.x - yr.x)
             .abs()
             .max((tr.y - yr.y).abs())

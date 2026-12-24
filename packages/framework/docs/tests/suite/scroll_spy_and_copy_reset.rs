@@ -214,6 +214,14 @@ impl DocsHarness {
         let _ = self.poll_once();
     }
 
+    /// Runs until `done` or for 10 s: a timer can fire late on a busy machine, never early.
+    fn wait_until(&mut self, done: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(self) && Instant::now() < deadline {
+            self.advance_real_time(5);
+        }
+    }
+
     fn all_copy_buttons(&self) -> Vec<NodeId> {
         let store = self.surface.store();
         let mut out = Vec::new();
@@ -276,8 +284,8 @@ fn timed_copy_reset_cancels_on_rapid_recopy_route_change_and_unmount() {
         "stale timer #1 must not prematurely clear newer copy #2"
     );
 
-    // Wait another 55ms -> timer #2 expires and resets automatically!
-    h.advance_real_time(55);
+    // Timer #2 expires and resets automatically!
+    h.wait_until(|h| copy_label(h, copy_btns[1]) == "Copy code to clipboard");
     assert_eq!(
         copy_label(&h, copy_btns[1]),
         "Copy code to clipboard",

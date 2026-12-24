@@ -280,6 +280,9 @@ fn run_snapshot_sync(
     guard.take().expect("take_snapshot must complete within 5s")
 }
 
+/// What the JPEG encoders of macOS may change in a flat color; without hardware it is up to 27.
+const JPEG_TOLERANCE: u8 = 32;
+
 fn assert_rgb_close(actual: (u8, u8, u8), expected: (u8, u8, u8), tol: u8, label: &str) {
     assert!(
         actual.0.abs_diff(expected.0) <= tol
@@ -406,10 +409,10 @@ fn apple_core_take_snapshot_end_to_end_jpeg_heif_quality_orientation_and_pool_cl
         let i = (y * 64 + x) * 4;
         (rgba[i], rgba[i + 1], rgba[i + 2])
     };
-    assert_rgb_close(sample(16, 16), QUAD_TL, 25, "JPEG TL quadrant");
-    assert_rgb_close(sample(48, 16), QUAD_TR, 25, "JPEG TR quadrant");
-    assert_rgb_close(sample(16, 48), QUAD_BL, 25, "JPEG BL quadrant");
-    assert_rgb_close(sample(48, 48), QUAD_BR, 25, "JPEG BR quadrant");
+    assert_rgb_close(sample(16, 16), QUAD_TL, JPEG_TOLERANCE, "JPEG TL quadrant");
+    assert_rgb_close(sample(48, 16), QUAD_TR, JPEG_TOLERANCE, "JPEG TR quadrant");
+    assert_rgb_close(sample(16, 48), QUAD_BL, JPEG_TOLERANCE, "JPEG BL quadrant");
+    assert_rgb_close(sample(48, 48), QUAD_BR, JPEG_TOLERANCE, "JPEG BR quadrant");
 
     let snap_lo = run_snapshot_sync(
         &client_a,

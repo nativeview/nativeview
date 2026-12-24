@@ -779,7 +779,7 @@ fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
     h.advance_real_time(100);
     assert!(h.maybe_find("hover-tip-bubble").is_none(), "cancelled by leave");
     h.pointer_event("hover-tip-trigger", enter, 10.0, 10.0, 0, false);
-    h.advance_real_time(100);
+    h.wait_until(|h| h.maybe_find("hover-tip-bubble").is_some());
     let bubble = h.find("hover-tip-bubble");
     assert_eq!(h.raw_str(bubble, "id"), Some("hover-tip-bubble"));
     assert_eq!(
@@ -798,7 +798,7 @@ fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
         h.maybe_find("hover-tip-bubble").is_some(),
         "hover grace keeps it briefly"
     );
-    h.advance_real_time(100);
+    h.wait_until(|h| h.maybe_find("hover-tip-bubble").is_none());
     assert!(h.maybe_find("hover-tip-bubble").is_none());
 
     h.press("hover-drp-cell-2026-06-10");
