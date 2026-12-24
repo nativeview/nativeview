@@ -283,6 +283,7 @@ pub(crate) fn normalize_asset_base(raw: &str, allow_local_dev: bool) -> Result<S
 /// Enforces `SsrfPolicy` on a host literal (IPv4/IPv6/loopback hostname) without allocation.
 pub(crate) fn check_host_ssrf(host: &str, allow_local_dev: bool) -> bool {
     let stripped = host.trim_start_matches('[').trim_end_matches(']');
+    let stripped = stripped.strip_suffix('.').unwrap_or(stripped);
     if !allow_local_dev && is_loopback_host(stripped) {
         return false;
     }
@@ -294,7 +295,19 @@ pub(crate) fn check_host_ssrf(host: &str, allow_local_dev: bool) -> bool {
         };
         return nativeview_http::is_ip_allowed(ip, ssrf);
     }
-    true
+    is_plain_hostname(stripped)
+}
+
+/// Whether every URL parser reads `host` as this name. WebViews and media players also take
+/// `127.1`, `2130706433`, `0x7f.1`, percent-encoded and full-width digits for an IP address, so a
+/// name has only unreserved ASCII, and its last label is no number (WHATWG URL, "ends in a number").
+fn is_plain_hostname(host: &str) -> bool {
+    let last = host.rsplit('.').next().unwrap_or(host);
+    let number = last.bytes().all(|b| b.is_ascii_digit())
+        || last.strip_prefix(['0']).and_then(|rest| rest.strip_prefix(['x', 'X'])).is_some_and(|hex| {
+            hex.bytes().all(|b| b.is_ascii_hexdigit())
+        });
+    !number && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
 /// Zero-allocation syntax + scheme + SSRF validation for `https://` / `http://` URLs.

@@ -345,17 +345,30 @@ fn p0_6_and_p1_2_3_4_6_http_redirects_app_scene_webview_camera_storage_quota() {
 
     // P1 #3: webview SSRF blocked in create_session & navigate.
     perms.grant(proxy.origin_id(), Capability::WebView);
-    let mut wv_ssrf = ByteWriter::new();
-    wv_ssrf.put_str("https://169.254.169.254/latest").unwrap();
-    wv_ssrf.put_bool(true).unwrap();
-    wv_ssrf.put_bool(true).unwrap();
-    Option::<String>::None.encode(&mut wv_ssrf).unwrap();
-    Option::<String>::None.encode(&mut wv_ssrf).unwrap();
-    wv_ssrf.put_bool(false).unwrap();
-    assert!(matches!(
-        proxy.evaluate_call(SVC_WEBVIEW, 2, &wv_ssrf.into_bytes()),
-        ProxyAction::Deny(NvModStatus::PermissionDenied)
-    ));
+    let refused = |url: &str| {
+        let mut req = ByteWriter::new();
+        req.put_str(url).unwrap();
+        req.put_bool(true).unwrap();
+        req.put_bool(true).unwrap();
+        Option::<String>::None.encode(&mut req).unwrap();
+        Option::<String>::None.encode(&mut req).unwrap();
+        req.put_bool(false).unwrap();
+        matches!(
+            proxy.evaluate_call(SVC_WEBVIEW, 2, &req.into_bytes()),
+            ProxyAction::Deny(NvModStatus::PermissionDenied)
+        )
+    };
+    for url in [
+        "https://169.254.169.254/latest",
+        "https://169.254.43518/latest",
+        "https://2852039166/latest",
+        "https://localhost./",
+        "https://%31%32%37.0.0.1/",
+        "https://\u{ff11}\u{ff12}\u{ff17}.0.0.1/",
+    ] {
+        assert!(refused(url), "{url}");
+    }
+    assert!(!refused("https://example.com/"));
 
     // P1 #6: camera check_permission/open_session/configure_session mic checks + thermal event 4.
     perms.grant(proxy.origin_id(), Capability::Camera);
