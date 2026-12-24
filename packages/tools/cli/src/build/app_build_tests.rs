@@ -322,8 +322,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     )
     .expect("camera ios-sim dry-run");
     assert!(cam_ios.contains("camera"));
-    assert!(cam_ios.contains("time-picker"));
-    assert!(cam_ios.contains("stepper"));
+    assert!(cam_ios.contains("button+camera+context-menu+glass+svg+text-input"), "{cam_ios}");
     assert!(cam_ios.contains("--target aarch64-apple-ios-sim"));
     assert!(cam_ios.contains("-DCMAKE_SYSTEM_NAME=iOS"));
     assert!(cam_ios.contains("-DNV_MODULES="));
@@ -469,9 +468,8 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     )
     .expect("app-scene macos dry-run");
     assert!(scene_macos.contains("-DNV_MODULES="));
-    assert!(scene_macos.contains("button"));
-    assert!(scene_macos.contains("time-picker"));
-    assert!(scene_macos.contains("stepper"));
+    assert!(scene_macos.contains("button") && scene_macos.contains("glass"), "{scene_macos}");
+    assert!(!scene_macos.contains("time-picker"), "{scene_macos}");
 
     // Kitchen Sink collects all 11 native controls + camera automatically for ios-sim.
     let ks_ios = run_build_command(
