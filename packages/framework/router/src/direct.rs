@@ -323,7 +323,7 @@ const fn map_nav_action_to_core(a: NavigationAction) -> CoreNavAction {
 #[inline]
 fn map_nav_error(err: NavigationError) -> NvModStatus {
     match err {
-        NavigationError::Blocked => NvModStatus::PermissionDenied,
+        NavigationError::Blocked | NavigationError::Held => NvModStatus::PermissionDenied,
         NavigationError::RedirectCycle { .. }
         | NavigationError::CannotPopRoot
         | NavigationError::HistoryOutOfBounds { .. }

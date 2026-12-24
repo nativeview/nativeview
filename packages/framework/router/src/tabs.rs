@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use crate::devtools::{RouterEventKind, RouterEventLog};
 use crate::guard::{guard_fn, GuardChain, GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
-use crate::stack::{NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState, ViewId};
+use crate::stack::{
+    Edit, NavigationAction, NavigationError, NavigationTransition, Plan, Planner, RouteEntry, RouterState, Step, ViewId,
+};
 
 /// Registration descriptor for one tab inside [`TabRouterState`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,13 +133,6 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
         self.event_log.clear();
     }
 
-    #[cfg(feature = "devtools")]
-    fn mirror_tab_events(&mut self, tab_idx: usize, after_seq: u64) {
-        let slot = &self.tabs[tab_idx];
-        self.event_log
-            .mirror_since(slot.stack.event_log(), after_seq, Some(&slot.id));
-    }
-
     /// Configures the maximum redirect hops allowed for shared guards.
     pub fn with_max_redirect_hops(mut self, max_hops: usize) -> Self {
         self.guards.set_max_redirect_hops(max_hops);
@@ -160,17 +155,6 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
     /// Removes a guard. Returns whether it was registered.
     pub fn remove_guard(&mut self, id: GuardId) -> bool {
         self.guards.remove(id)
-    }
-
-    /// The route shown after switching to tab `index`: its current one, or its root when the tab is
-    /// active already.
-    pub(crate) fn route_after_switch(&self, index: usize) -> Option<R> {
-        let stack = &self.tabs.get(index)?.stack;
-        Some(if index == self.active_index {
-            stack.entries()[0].route.clone()
-        } else {
-            stack.current_route().clone()
-        })
     }
 
     /// Returns a reference to the shared guard chain.
@@ -304,12 +288,6 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
         !self.modals.is_empty()
     }
 
-    fn stamp_tab(&self, mut tr: NavigationTransition<R>) -> NavigationTransition<R> {
-        tr.active_tab_index = self.active_index as u32;
-        tr.active_tab_id = self.tabs[self.active_index].id.clone();
-        tr
-    }
-
     /// Returns a snapshot of the active tab and modal state without mutating state.
     pub fn snapshot(&self) -> NavigationTransition<R> {
         let top = self.top();
@@ -328,290 +306,140 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
         }
     }
 
+    /// Where `step` leads, with every guard asked. Changes nothing.
+    pub fn plan(&mut self, step: Step<R>) -> Result<Plan<R>, NavigationError> {
+        let mut planner = Planner {
+            guards: &self.guards,
+            #[cfg(feature = "devtools")]
+            event_log: &mut self.event_log,
+            next_id: self.next_entry_id,
+        };
+        let active = self.active_index;
+        let base = self.tabs[active].stack.current();
+        if let Some(plan) = planner.plan_modal(&self.modals, base, &step) {
+            return plan.map(|plan| Plan { tab: active, ..plan });
+        }
+        let Step::SwitchTab(tab) = step else {
+            let plan = self.tabs[active].stack.plan_with(&mut planner, step)?;
+            return Ok(Plan { tab: active, ..plan });
+        };
+        let Some(slot) = self.tabs.get(tab) else { return Err(NavigationError::UnknownTab) };
+        if tab == active {
+            // Like tab bars do: the active tab goes back to its root.
+            let plan = self.tabs[active].stack.plan_with(&mut planner, Step::PopToRoot)?;
+            return Ok(Plan { tab, again: step, ..plan });
+        }
+        let shown = slot.stack.current();
+        let action = NavigationAction::SwitchTab;
+        let (target, hops) = planner.resolve(&base.route, shown.route.clone(), action)?;
+        let redirected = target != shown.route;
+        let (edit, entry) = if redirected {
+            (Edit::Append { before: None }, RouteEntry::following(planner.next_id, target, Some(shown)))
+        } else {
+            (Edit::Stay, shown.clone())
+        };
+        Ok(Plan { edit, entry, action, hops, redirected, tab, position: None, arrived: None, again: step })
+    }
+
+    /// Carries out a plan made for the tabs as they are.
+    pub fn commit(&mut self, plan: Plan<R>) -> NavigationTransition<R> {
+        #[cfg(feature = "devtools")]
+        if plan.action == NavigationAction::SwitchTab {
+            let (from, to) = (self.current_route().to_path(), plan.entry.route.to_path());
+            self.event_log.record(RouterEventKind::Replace, from, to, format!("switch tab -> {}", self.tabs[plan.tab].id));
+        }
+        self.next_entry_id = self.next_entry_id.max(plan.entry.entry_id.saturating_add(1));
+        self.active_index = plan.tab;
+        let modal = plan.is_modal();
+        let slot = &mut self.tabs[plan.tab];
+        #[cfg(feature = "devtools")]
+        let mark = slot.stack.event_log().last_seq();
+        let mut transition = if modal {
+            slot.stack.commit_modals(plan, &mut self.modals)
+        } else {
+            slot.stack.commit(plan)
+        };
+        #[cfg(feature = "devtools")]
+        self.event_log.mirror_since(slot.stack.event_log(), mark, Some(&slot.id));
+        transition.active_tab_index = self.active_index as u32;
+        transition.active_tab_id.clone_from(&slot.id);
+        transition
+    }
+
+    fn step(&mut self, step: Step<R>) -> Result<NavigationTransition<R>, NavigationError> {
+        let plan = self.plan(step)?;
+        Ok(self.commit(plan))
+    }
+
     /// Switches to `tab`, preserving both tabs' independent back-stacks.
     ///
     /// Re-selecting the already-active tab pops its stack back to root (Expo Router /
     /// `UITabBarController` convention).
     pub fn select_tab(&mut self, tab: T) -> Result<NavigationTransition<R>, NavigationError> {
-        let Some(&target_idx) = self.index_by_key.get(&tab) else {
-            return Err(NavigationError::UnknownTab);
-        };
-        self.select_tab_index(target_idx)
+        let index = *self.index_by_key.get(&tab).ok_or(NavigationError::UnknownTab)?;
+        self.step(Step::SwitchTab(index))
     }
 
     /// Selects a tab by its zero-based registration index.
-    pub fn switch_tab_by_index(
-        &mut self,
-        index: usize,
-    ) -> Result<NavigationTransition<R>, NavigationError> {
-        if index >= self.tabs.len() {
-            return Err(NavigationError::UnknownTab);
-        }
-        self.select_tab_index(index)
+    pub fn switch_tab_by_index(&mut self, index: usize) -> Result<NavigationTransition<R>, NavigationError> {
+        self.step(Step::SwitchTab(index))
     }
 
     /// Selects a tab by its wire `tab_id` string.
-    pub fn switch_tab_by_id(
-        &mut self,
-        tab_id: &str,
-    ) -> Result<NavigationTransition<R>, NavigationError> {
-        let Some(index) = self.tabs.iter().position(|slot| slot.id == tab_id) else {
-            return Err(NavigationError::UnknownTab);
-        };
-        self.select_tab_index(index)
-    }
-
-    fn select_tab_index(
-        &mut self,
-        target_idx: usize,
-    ) -> Result<NavigationTransition<R>, NavigationError> {
-        if target_idx == self.active_index {
-            return self.pop_to_root();
-        }
-
-        let from_route = self.current_route().clone();
-        let target_route = self.tabs[target_idx].stack.current_route().clone();
-
-        let (resolved, hops) = RouterState::resolve_guard_logged(
-            &self.guards,
-            #[cfg(feature = "devtools")]
-            &mut self.event_log,
-            Some(&from_route),
-            target_route.clone(),
-            NavigationAction::SwitchTab,
-        )?;
-
-        self.active_index = target_idx;
-        if hops > 0 && resolved != target_route {
-            let empty_guards = GuardChain::new();
-            #[cfg(feature = "devtools")]
-            let mark = self.tabs[self.active_index].stack.event_log().last_seq();
-            let res = self.tabs[self.active_index].stack.push_with_action(
-                resolved,
-                NavigationAction::SwitchTab,
-                Some(&empty_guards),
-                Some(&mut self.next_entry_id),
-            );
-            #[cfg(feature = "devtools")]
-            self.mirror_tab_events(self.active_index, mark);
-            let tr = res?;
-            let mut tr = self.stamp_tab(tr);
-            tr.redirect_hops = hops;
-            return Ok(tr);
-        }
-
-        #[cfg(feature = "devtools")]
-        self.event_log.record(
-            RouterEventKind::Replace,
-            from_route.to_path(),
-            self.tabs[self.active_index].stack.current_route().to_path(),
-            format!("switch tab -> {}", self.tabs[self.active_index].id),
-        );
-
-        let current = self.tabs[self.active_index].stack.current();
-        Ok(NavigationTransition {
-            action: NavigationAction::SwitchTab,
-            entry_id: current.entry_id,
-            route: current.route.clone(),
-            views: current.views.clone(),
-            stack_depth: self.depth() as u32,
-            can_go_back: self.can_go_back(),
-            can_go_forward: self.can_go_forward(),
-            is_modal: false,
-            active_tab_index: self.active_index as u32,
-            active_tab_id: self.tabs[self.active_index].id.clone(),
-            redirect_hops: hops,
-        })
+    pub fn switch_tab_by_id(&mut self, tab_id: &str) -> Result<NavigationTransition<R>, NavigationError> {
+        let index = self.tabs.iter().position(|slot| slot.id == tab_id).ok_or(NavigationError::UnknownTab)?;
+        self.step(Step::SwitchTab(index))
     }
 
     /// Pushes `route` onto the active tab's stack.
     pub fn push(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
-        let idx = self.active_index;
-        #[cfg(feature = "devtools")]
-        let mark = self.tabs[idx].stack.event_log().last_seq();
-        let res = self.tabs[idx].stack.push_with_action(
-            route,
-            NavigationAction::Push,
-            Some(&self.guards),
-            Some(&mut self.next_entry_id),
-        );
-        #[cfg(feature = "devtools")]
-        self.mirror_tab_events(idx, mark);
-        Ok(self.stamp_tab(res?))
+        self.step(Step::Push(route))
     }
 
     /// Applies a deep-link route onto the active tab's stack.
     pub fn apply_deep_link(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
-        let idx = self.active_index;
-        #[cfg(feature = "devtools")]
-        let mark = self.tabs[idx].stack.event_log().last_seq();
-        let res = self.tabs[idx].stack.push_with_action(
-            route,
-            NavigationAction::DeepLink,
-            Some(&self.guards),
-            Some(&mut self.next_entry_id),
-        );
-        #[cfg(feature = "devtools")]
-        self.mirror_tab_events(idx, mark);
-        Ok(self.stamp_tab(res?))
+        self.step(Step::DeepLink(route))
     }
 
     /// Replaces the active tab's current route entry.
     pub fn replace(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
-        let idx = self.active_index;
-        #[cfg(feature = "devtools")]
-        let mark = self.tabs[idx].stack.event_log().last_seq();
-        let res = self.tabs[idx].stack.replace_inner(
-            route,
-            Some(&self.guards),
-            Some(&mut self.next_entry_id),
-        );
-        #[cfg(feature = "devtools")]
-        self.mirror_tab_events(idx, mark);
-        Ok(self.stamp_tab(res?))
+        self.step(Step::Replace(route))
     }
 
     /// Pops one entry from the active tab's stack.
     pub fn pop(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
-        let idx = self.active_index;
-        #[cfg(feature = "devtools")]
-        let mark = self.tabs[idx].stack.event_log().last_seq();
-        let res = self.tabs[idx]
-            .stack
-            .pop_inner(Some(&self.guards), Some(&mut self.next_entry_id));
-        #[cfg(feature = "devtools")]
-        self.mirror_tab_events(idx, mark);
-        Ok(self.stamp_tab(res?))
+        self.step(Step::Pop)
     }
 
     /// Pops the active tab's stack back to its root entry.
     pub fn pop_to_root(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
-        let idx = self.active_index;
-        #[cfg(feature = "devtools")]
-        let mark = self.tabs[idx].stack.event_log().last_seq();
-        let res = self.tabs[idx]
-            .stack
-            .pop_to_root_inner(Some(&self.guards), Some(&mut self.next_entry_id));
-        #[cfg(feature = "devtools")]
-        self.mirror_tab_events(idx, mark);
-        Ok(self.stamp_tab(res?))
+        self.step(Step::PopToRoot)
     }
 
     /// Moves the active tab's history cursor by `delta`.
     pub fn go(&mut self, delta: isize) -> Result<NavigationTransition<R>, NavigationError> {
-        let idx = self.active_index;
-        #[cfg(feature = "devtools")]
-        let mark = self.tabs[idx].stack.event_log().last_seq();
-        let res = self.tabs[idx].stack.go_inner(
-            delta,
-            Some(&self.guards),
-            Some(&mut self.next_entry_id),
-        );
-        #[cfg(feature = "devtools")]
-        self.mirror_tab_events(idx, mark);
-        Ok(self.stamp_tab(res?))
+        self.step(Step::Go(delta))
     }
 
     /// Opens a modal overlay shared across all tabs without mutating any tab's back-stack.
     pub fn open_modal(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
-        let from = Some(self.top().route.clone());
-        #[cfg(feature = "devtools")]
-        let from_path = from.as_ref().map(Routable::to_path).unwrap_or_default();
-        let (resolved, hops) = RouterState::resolve_guard_logged(
-            &self.guards,
-            #[cfg(feature = "devtools")]
-            &mut self.event_log,
-            from.as_ref(),
-            route,
-            NavigationAction::OpenModal,
-        )?;
-
-        let entry_id = self.next_entry_id;
-        self.next_entry_id = self.next_entry_id.saturating_add(1);
-        #[cfg(feature = "devtools")]
-        let to_path = resolved.to_path();
-        self.modals.push(RouteEntry::following(entry_id, resolved, None));
-        #[cfg(feature = "devtools")]
-        self.event_log.record(
-            RouterEventKind::ModalPush,
-            from_path,
-            to_path,
-            format!("modal depth {}", self.modals.len()),
-        );
-        let top = self.modals.last().expect("just pushed modal");
-        Ok(NavigationTransition {
-            action: NavigationAction::OpenModal,
-            entry_id: top.entry_id,
-            route: top.route.clone(),
-            views: top.views.clone(),
-            stack_depth: self.depth() as u32,
-            can_go_back: self.can_go_back(),
-            can_go_forward: self.can_go_forward(),
-            is_modal: true,
-            active_tab_index: self.active_index as u32,
-            active_tab_id: self.tabs[self.active_index].id.clone(),
-            redirect_hops: hops,
-        })
+        self.step(Step::OpenModal(route))
     }
 
     /// Dismisses the top-most shared modal overlay.
     pub fn dismiss_modal(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
-        let Some(dismissed) = self.modals.pop() else {
-            return Err(NavigationError::NoActiveModal);
-        };
-        let is_modal = !self.modals.is_empty();
-        #[cfg(feature = "devtools")]
-        {
-            let to_path = self.top().route.to_path();
-            self.event_log.record(
-                RouterEventKind::ModalPop,
-                dismissed.route.to_path(),
-                to_path,
-                format!("remaining modals: {}", self.modals.len()),
-            );
-        }
-        #[cfg(not(feature = "devtools"))]
-        let _ = dismissed;
-        let exposed = self.top();
-        Ok(NavigationTransition {
-            action: NavigationAction::DismissModal,
-            entry_id: exposed.entry_id,
-            route: exposed.route.clone(),
-            views: exposed.views.clone(),
-            stack_depth: self.depth() as u32,
-            can_go_back: self.can_go_back(),
-            can_go_forward: self.can_go_forward(),
-            is_modal,
-            active_tab_index: self.active_index as u32,
-            active_tab_id: self.tabs[self.active_index].id.clone(),
-            redirect_hops: 0,
-        })
+        self.step(Step::DismissModal)
     }
 
     /// Dismisses the top-most shared modal if one is open, otherwise pops the active tab's stack.
     pub fn pop_or_dismiss(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
-        if !self.modals.is_empty() {
-            self.dismiss_modal()
-        } else {
-            self.pop()
-        }
+        if self.has_modal() { self.dismiss_modal() } else { self.pop() }
     }
 
     /// Dismisses all open shared modals without touching any tab's back-stack.
     pub fn dismiss_all_modals(&mut self) -> usize {
         let count = self.modals.len();
-        #[cfg(feature = "devtools")]
-        if let Some(top_modal) = self.modals.last() {
-            let from_path = top_modal.route.to_path();
-            let to_path = self.current_route().to_path();
-            self.event_log.record(
-                RouterEventKind::ModalPop,
-                from_path,
-                to_path,
-                format!("dismissed {count} modal(s)"),
-            );
-        }
-        self.modals.clear();
+        let _ = self.step(Step::DismissAllModals);
         count
     }
 }

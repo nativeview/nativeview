@@ -10,14 +10,16 @@ pub struct EntryState {
     pub entry_id: u64,
     /// Zero-based position among the entries of this app in the browser's history.
     pub position: u32,
+    /// Position of the last entry of this app, as far as it was known when this was written.
+    pub last: u32,
     /// [`Views::serials`](crate::stack::Views::serials) of the entry.
     pub serials: Vec<u64>,
 }
 
 impl EntryState {
-    /// Compact text form: `entry_id.position.serial[.serial…]`.
+    /// Compact text form: `entry_id.position.last.serial[.serial…]`.
     pub fn encode(&self) -> String {
-        let mut out = format!("{}.{}", self.entry_id, self.position);
+        let mut out = format!("{}.{}.{}", self.entry_id, self.position, self.last);
         for serial in &self.serials {
             let _ = write!(out, ".{serial}");
         }
@@ -29,7 +31,8 @@ impl EntryState {
         let mut parts = raw.split('.');
         let entry_id = parts.next()?.parse().ok().filter(|&id| id > 0)?;
         let position = parts.next()?.parse().ok()?;
+        let last = parts.next()?.parse().ok()?;
         let serials = parts.map(|v| v.parse().ok()).collect::<Option<Vec<u64>>>()?;
-        (!serials.is_empty()).then_some(Self { entry_id, position, serials })
+        (!serials.is_empty()).then_some(Self { entry_id, position, last, serials })
     }
 }

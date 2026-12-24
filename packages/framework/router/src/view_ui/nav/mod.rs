@@ -21,12 +21,12 @@ use crate::deeplink::{DeepLinkConfig, DeepLinkError, UnmatchedDeepLink};
 use crate::drain::linking::{drain_matching_routes, drain_matching_routes_with_fallback};
 use crate::guard::{guard_fn, GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
-use crate::stack::{HistoryMode, NavigationError, NavigationTransition, RouteEntry, ViewId};
+use crate::stack::{HistoryMode, NavigationError, NavigationTransition, Plan, RouteEntry, Step, ViewId};
 
 use super::driver::{NavDriver, SharedDriver};
 
 pub use leave::{use_leave_guard, use_leave_guard_while, LeaveAttempt};
-pub(crate) use leave::{CurrentView, LeaveGuards};
+pub(crate) use leave::{CurrentView, LeaveGuards, Leaving};
 pub(crate) use scope::{try_use_route_scope, Destination, RouteOps, RouteScope};
 pub use scope::{use_params, use_route, use_url_state, RoutePart, UrlState};
 pub(crate) use scroll::ScrollHistory;
@@ -45,6 +45,7 @@ struct Shared<R> {
     scroll: ScrollHistory,
     turn: RefCell<Option<Turn<R>>>,
     links: Option<DeepLinkConfig>,
+    tab_index: Option<Signal<u32>>,
 }
 
 /// Copyable reactive navigation controller provided by [`super::RouterProvider`] and
@@ -86,6 +87,13 @@ impl fmt::Display for OpenLinkError {
 
 impl std::error::Error for OpenLinkError {}
 
+/// What the user agreed to: the place, and what is gone there.
+#[derive(Clone, PartialEq)]
+struct Leads<R> {
+    to: R,
+    left: Vec<ViewId>,
+}
+
 type NavResult<R> = Result<NavigationTransition<R>, NavigationError>;
 
 impl<R: Routable> Navigator<R> {
@@ -96,14 +104,16 @@ impl<R: Routable> Navigator<R> {
         driver: LocalSignal<SharedDriver<R>>,
         route_uri: Signal<FlatStr>,
         links: Option<DeepLinkConfig>,
+        tab_index: Option<Signal<u32>>,
     ) -> Self {
         let entry = driver.with_untracked(|d| d.borrow().current_entry());
         let _ = route_uri.set_str(&entry.route.to_path());
         let shared = Rc::new(Shared {
-            leave: LeaveGuards::default(),
+            leave: LeaveGuards::new_in_scope(scope),
             scroll: ScrollHistory::default(),
             turn: RefCell::new(None),
             links,
+            tab_index,
         });
         // The operations of the navigator need the navigator: tie the knot with its handles.
         let ops: LocalSignal<Rc<dyn RouteOps<R>>> = LocalSignal::new_in_scope(scope, Rc::new(NoOps));
@@ -143,6 +153,9 @@ impl<R: Routable> Navigator<R> {
         batch(|| {
             let _ = self.route_uri.set_str(&entry.route.to_path());
             self.scope.show(&entry);
+            if let Some(tab_index) = self.shared().tab_index {
+                tab_index.set(self.with_driver(NavDriver::active_tab_index));
+            }
             self.rev.set(self.rev.peek().wrapping_add(1));
         });
     }
@@ -158,35 +171,94 @@ impl<R: Routable> Navigator<R> {
         f(&*borrowed)
     }
 
-    /// Runs one step on the history and tells the views.
-    pub(super) fn step<Out>(
-        &self,
-        f: impl FnOnce(&mut (dyn NavDriver<R> + 'static)) -> Result<Out, NavigationError>,
-    ) -> Result<Out, NavigationError> {
-        let rc = self.driver.with_untracked(Rc::clone);
-        let (done, going) = {
-            let mut driver = rc.borrow_mut();
-            let done = f(&mut *driver);
-            (done, driver.is_going())
-        };
-        if !going {
-            self.shared().leave.close();
-        }
-        if done.is_ok() {
-            self.notify_transition();
-        }
-        done
+    /// Goes where `step` leads once every guard of what is left agrees.
+    pub(super) fn run(&self, step: Step<R>) -> NavResult<R> {
+        self.go_on(Vec::new(), None, self.plan(step)?)
     }
 
-    /// Whether the views may be left for `target`; `again` repeats the step otherwise.
-    pub(super) fn may_leave(&self, target: Option<&R>, again: impl Fn(Self) + 'static) -> Result<(), NavigationError> {
-        let nav = *self;
-        match target {
-            Some(to) if !self.shared().leave.may_leave(&self.current_entry(), to, move || again(nav)) => {
-                Err(NavigationError::Blocked)
-            }
-            _ => Ok(()),
+    fn plan(&self, step: Step<R>) -> Result<Plan<R>, NavigationError> {
+        self.driver.with_untracked(Rc::clone).borrow_mut().plan(step)
+    }
+
+    /// Carries out `plan`, after asking the leave guards that did not agree yet. They agreed to
+    /// `agreed_to`; a plan that leads elsewhere by now asks everyone again.
+    fn go_on(
+        &self,
+        mut agreed: Vec<u64>,
+        agreed_to: Option<&Leads<R>>,
+        plan: Plan<R>,
+    ) -> NavResult<R> {
+        let driver = self.driver.with_untracked(Rc::clone);
+        let shown = self.shown();
+        let left = plan.left(shown.iter());
+        let stay: Vec<ViewId> = shown.iter().flat_map(|e| e.views.iter()).filter(|v| !left.contains(v)).copied().collect();
+        let to = if plan.is_modal() { shown[0].route.clone() } else { plan.route().clone() };
+        let leads = Leads { to: plan.route().clone(), left };
+        if agreed_to.is_some_and(|before| *before != leads) {
+            agreed.clear();
         }
+        let (nav, before) = (*self, self.rev.peek());
+        let again: Rc<dyn Fn(Vec<u64>) -> bool> = {
+            let (step, leads) = (plan.again.clone(), leads.clone());
+            Rc::new(move |agreed| nav.plan(step.clone()).and_then(|plan| nav.go_on(agreed, Some(&leads), plan)).is_ok())
+        };
+        let shared = self.shared();
+        let leaving = Leaving { left: &leads.left, stay: &stay, to: &to };
+        if !shared.leave.all_agree(&leaving, &mut agreed, &again) {
+            driver.borrow_mut().refuse(&plan);
+            return Err(NavigationError::Held);
+        }
+        if self.rev.peek() != before {
+            // A guard went somewhere itself while it was asked: the plan is of the past.
+            driver.borrow_mut().refuse(&plan);
+            return Err(NavigationError::Blocked);
+        }
+        let done = driver.borrow_mut().commit(plan);
+        if !leads.left.is_empty() {
+            shared.leave.has_left(&leads.left);
+        }
+        self.notify_transition();
+        Ok(done)
+    }
+
+    /// The current entry, then the open modals.
+    fn shown(&self) -> Vec<RouteEntry<R>> {
+        self.with_driver(|d| std::iter::once(d.current_entry()).chain(d.modals()).collect())
+    }
+
+    fn shown_views(&self) -> Vec<ViewId> {
+        self.shown().iter().flat_map(|e| e.views.iter()).copied().collect()
+    }
+
+    /// Whether a [`use_leave_guard`] of anything on screen would ask before it is left. Tracks the
+    /// reader.
+    pub fn has_unsaved(&self) -> bool {
+        let _ = self.rev.get();
+        self.shared().leave.holding(&self.shown_views())
+    }
+
+    /// Runs `end`, which ends the app or closes its window, once every [`use_leave_guard`] of what is
+    /// on screen agrees. Returns whether it ran right away.
+    ///
+    /// System Back and the close button of a window get here by themselves; call it for a "Quit"
+    /// of your own.
+    pub fn end_app(&self, end: impl Fn() + 'static) -> bool {
+        self.end_with(Vec::new(), Rc::new(end))
+    }
+
+    fn end_with(&self, mut agreed: Vec<u64>, end: Rc<dyn Fn()>) -> bool {
+        let (nav, left, to) = (*self, self.shown_views(), self.current_route());
+        let again: Rc<dyn Fn(Vec<u64>) -> bool> = {
+            let end = Rc::clone(&end);
+            Rc::new(move |agreed| nav.end_with(agreed, Rc::clone(&end)))
+        };
+        let leave = self.shared().leave.clone();
+        if !leave.all_agree(&Leaving { left: &left, stay: &[], to: &to }, &mut agreed, &again) {
+            return false;
+        }
+        leave.let_go(agreed);
+        end();
+        true
     }
 
     /// Flat revision signal bumped on every committed transition.
@@ -227,7 +299,11 @@ impl<R: Routable> Navigator<R> {
 
     /// Returns the top-most open modal route, if any.
     pub fn active_modal(&self) -> Option<R> {
-        self.with_driver(NavDriver::active_modal)
+        self.top_modal_entry().map(|e| e.route)
+    }
+
+    pub(crate) fn top_modal_entry(&self) -> Option<RouteEntry<R>> {
+        self.with_driver(NavDriver::modals).pop()
     }
 
     /// Returns `true` if at least one modal overlay is open.
@@ -265,17 +341,13 @@ impl<R: Routable> Navigator<R> {
     /// Goes to `route` as a new history entry. Views it has in common with the current route stay
     /// mounted.
     pub fn push(&self, route: R) -> NavResult<R> {
-        let again = route.clone();
-        self.may_leave(Some(&route), move |nav| drop(nav.push(again.clone())))?;
-        self.step(|d| d.push(route))
+        self.run(Step::Push(route))
     }
 
     /// Goes to `route` in place of the current history entry. Views it has in common with the
     /// current route stay mounted.
     pub fn replace(&self, route: R) -> NavResult<R> {
-        let again = route.clone();
-        self.may_leave(Some(&route), move |nav| drop(nav.replace(again.clone())))?;
-        self.step(|d| d.replace(route))
+        self.run(Step::Replace(route))
     }
 
     /// Changes parts of the current route with `f` in one step.
@@ -293,13 +365,6 @@ impl<R: Routable> Navigator<R> {
         if next == current.route {
             return Ok(());
         }
-        let again = next.clone();
-        self.may_leave(Some(&next), move |nav| {
-            let _ = match mode {
-                HistoryMode::Replace => nav.replace(again.clone()),
-                HistoryMode::Push => nav.push(again.clone()),
-            };
-        })?;
         let shared = self.shared();
         let turn = shared.turn.take().filter(|t| t.entry_id == current.entry_id);
         let (before, pushed) = match turn {
@@ -310,11 +375,9 @@ impl<R: Routable> Navigator<R> {
         // Updating the views ends the turn; whether that happened during the step tells whether
         // later edits still belong to this one.
         shared.turn.replace(Some(Turn { entry_id: current.entry_id, before: before.clone(), pushed }));
-        let done = self.step(|d| {
-            if new_entry && d.current_entry().route != before {
-                d.replace(before.clone())?;
-            }
-            if new_entry { d.push(next) } else { d.replace(next) }
+        let done = self.run(match new_entry {
+            true => Step::Branch { before, next },
+            false => Step::Replace(next),
         })?;
         if let Some(turn) = shared.turn.borrow_mut().as_mut() {
             turn.entry_id = done.entry_id;
@@ -323,10 +386,9 @@ impl<R: Routable> Navigator<R> {
         Ok(())
     }
 
-    /// Pops the top route from the history stack.
+    /// Goes back by one entry.
     pub fn pop(&self) -> NavResult<R> {
-        self.may_leave(self.previous_route().as_ref(), |nav| drop(nav.pop()))?;
-        self.step(NavDriver::pop)
+        self.run(Step::Pop)
     }
 
     /// Dismisses the top-most modal if one is open, otherwise pops the top route from the stack.
@@ -334,25 +396,19 @@ impl<R: Routable> Navigator<R> {
         if self.has_modal() { self.dismiss_modal() } else { self.pop() }
     }
 
-    /// Pops all entries above the root route.
+    /// Goes back to the first entry.
     pub fn pop_to_root(&self) -> NavResult<R> {
-        let root = self.with_driver(|d| d.entry_at(1 - d.depth() as isize));
-        self.may_leave(root.map(|e| e.route).as_ref(), |nav| drop(nav.pop_to_root()))?;
-        self.step(NavDriver::pop_to_root)
+        self.run(Step::PopToRoot)
     }
 
-    /// Moves the history cursor by `delta` without truncating forward history.
+    /// Goes back (`delta < 0`) or forward by a number of entries.
     pub fn go(&self, delta: isize) -> NavResult<R> {
-        let target = self.with_driver(|d| d.entry_at(delta)).map(|e| e.route);
-        self.may_leave(target.as_ref(), move |nav| drop(nav.go(delta)))?;
-        self.step(|d| d.go(delta))
+        self.run(Step::Go(delta))
     }
 
     /// Applies an inbound deep-link route onto the stack.
     pub fn apply_deep_link(&self, route: R) -> NavResult<R> {
-        let again = route.clone();
-        self.may_leave(Some(&route), move |nav| drop(nav.apply_deep_link(again.clone())))?;
-        self.step(|d| d.apply_deep_link(route))
+        self.run(Step::DeepLink(route))
     }
 
     /// The link to `route` for other people and devices.
@@ -421,22 +477,18 @@ impl<R: Routable> Navigator<R> {
 
     /// Opens `route` inside the isolated modal overlay stack.
     pub fn open_modal(&self, route: R) -> NavResult<R> {
-        self.step(|d| d.open_modal(route))
+        self.run(Step::OpenModal(route))
     }
 
     /// Dismisses the top-most modal overlay.
     pub fn dismiss_modal(&self) -> NavResult<R> {
-        self.step(NavDriver::dismiss_modal)
+        self.run(Step::DismissModal)
     }
 
     /// Dismisses all open modal overlays, returning the count dismissed.
     pub fn dismiss_all_modals(&self) -> usize {
-        let rc = self.driver.with_untracked(Rc::clone);
-        let count = rc.borrow_mut().dismiss_all_modals();
-        if count > 0 {
-            self.notify_transition();
-        }
-        count
+        let count = self.with_driver(NavDriver::modals).len();
+        self.run(Step::DismissAllModals).map_or(0, |_| count)
     }
 
     /// Registers a synchronous [`NavigationGuard`] for as long as the router lives, or until
@@ -459,29 +511,11 @@ impl<R: Routable> Navigator<R> {
         self.driver.try_with_untracked(Rc::clone).is_ok_and(|d| d.borrow_mut().remove_guard(id))
     }
 
-    /// Synchronizes an external browser `popstate` event into the active history-backed driver.
+    /// Follows the browser to where it went by itself (`popstate`).
     pub fn handle_popstate(&self) -> Option<R> {
-        if let Some((target, distance)) = self.with_driver(NavDriver::popstate_target)
-            && self.may_leave(Some(&target), move |nav| nav.travel(distance)).is_err()
-        {
-            let rc = self.driver.with_untracked(Rc::clone);
-            rc.borrow_mut().travel(-distance);
-            return None;
-        }
-        self.step(|d| d.handle_popstate().ok_or(NavigationError::Blocked)).ok()
-    }
-
-    /// Steps `distance` entries in the browser's history; `popstate` brings the result.
-    fn travel(&self, distance: isize) {
-        let rc = self.driver.with_untracked(Rc::clone);
-        let going = {
-            let mut driver = rc.borrow_mut();
-            driver.travel(distance);
-            driver.is_going()
-        };
-        if !going {
-            let _ = self.handle_popstate();
-        }
+        let driver = self.driver.with_untracked(Rc::clone);
+        let plan = driver.borrow_mut().plan_arrival()?.ok()?;
+        self.go_on(Vec::new(), None, plan).ok().map(|done| done.route)
     }
 }
 

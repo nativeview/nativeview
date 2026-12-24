@@ -7,7 +7,7 @@ use std::rc::Rc;
 use nativeview_reactive::{current_scope_id, current_surface_waker, register_drain_hook, SurfaceWaker};
 
 use crate::route::Routable;
-use crate::stack::{NavigationError, NavigationTransition, RouterState};
+use crate::stack::{NavigationError, NavigationTransition, RouterState, Step};
 use crate::tabs::TabRouterState;
 use crate::view_ui::{Navigator, SharedDriver};
 
@@ -144,6 +144,12 @@ impl<R: Routable> ReactiveRouterHandle<R> {
         }
     }
 
+    fn step(&self, step: Step<R>) -> Result<NavigationTransition<R>, NavigationError> {
+        let done = self.driver.borrow_mut().step(step)?;
+        self.wake_app();
+        Ok(done)
+    }
+
     fn wake_app(&self) {
         self.pending_sync.set(true);
         self.waker.wake();
@@ -167,39 +173,19 @@ impl<R: Routable> RouterDevToolsBackend<R> for ReactiveRouterHandle<R> {
         build_snapshot(&entries, cursor, &modals, events, tab_info)
     }
     fn push(&self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
-        let res = self.driver.borrow_mut().push(route);
-        if res.is_ok() {
-            self.wake_app();
-        }
-        res
+        self.step(Step::Push(route))
     }
     fn replace(&self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
-        let res = self.driver.borrow_mut().replace(route);
-        if res.is_ok() {
-            self.wake_app();
-        }
-        res
+        self.step(Step::Replace(route))
     }
     fn go(&self, delta: isize) -> Result<NavigationTransition<R>, NavigationError> {
-        let res = self.driver.borrow_mut().go(delta);
-        if res.is_ok() {
-            self.wake_app();
-        }
-        res
+        self.step(Step::Go(delta))
     }
     fn apply_deep_link(&self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
-        let res = self.driver.borrow_mut().apply_deep_link(route);
-        if res.is_ok() {
-            self.wake_app();
-        }
-        res
+        self.step(Step::DeepLink(route))
     }
     fn dismiss_modal(&self) -> Result<NavigationTransition<R>, NavigationError> {
-        let res = self.driver.borrow_mut().dismiss_modal();
-        if res.is_ok() {
-            self.wake_app();
-        }
-        res
+        self.step(Step::DismissModal)
     }
     fn clear_event_log(&self) {
         self.driver.borrow_mut().devtools_clear_event_log();

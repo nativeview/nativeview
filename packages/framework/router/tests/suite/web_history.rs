@@ -223,12 +223,12 @@ fn popstate_sync_preserves_forward_history_and_prevents_push_loops() {
     assert!(adapter.sync_transition(&router.push(api.clone()).unwrap()));
     assert_eq!((adapter.backend().push_count(), adapter.backend().replace_count()), (2, replaced));
 
-    // Back -> `intro`: preserves forward history, zero duplicate push/replace.
+    // Back -> `intro`: preserves forward history, and the entry notes that another one follows.
     adapter.backend_mut().clear_scroll_events();
     assert_eq!(adapter.backend_mut().go_back(), Some("/native-view-engine/guide/intro"));
     assert_eq!(adapter.handle_popstate(&mut router), Some(intro.clone()));
     assert_eq!((router.cursor(), router.can_go_back(), router.can_go_forward()), (1, true, true));
-    assert_eq!((adapter.backend().push_count(), adapter.backend().replace_count()), (2, replaced));
+    assert_eq!((adapter.backend().push_count(), adapter.backend().replace_count()), (2, replaced + 1));
 
     // Handling the same `popstate` again changes nothing.
     assert_eq!(adapter.handle_popstate(&mut router), None);
@@ -248,7 +248,8 @@ fn popstate_sync_preserves_forward_history_and_prevents_push_loops() {
     assert_eq!(adapter.handle_popstate(&mut router), Some(api));
     assert_eq!(router.cursor(), 2);
     assert_eq!(adapter.backend().scroll_events(), &[ScrollTarget::Anchor("methods".into())]);
-    assert_eq!((adapter.backend().push_count(), adapter.backend().replace_count()), (2, replaced));
+    // `Home` has noted it as well; no entry does twice.
+    assert_eq!((adapter.backend().push_count(), adapter.backend().replace_count()), (2, replaced + 2));
 
     // Same-route browser `#hash` popstate scrolls to anchor without mutating history.
     let mut same_router = RouterState::new(intro.clone());

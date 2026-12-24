@@ -54,13 +54,13 @@ Name a part of the route once:
 - `set(value)` changes the current history entry. Use it for a selection or a filter.
 - `push(value)` adds a history entry, so Back returns to the old value. Use it for a tab or a panel.
 
-Changes made in one event handler make one history entry together. Browsers limit how often an app may change the address. The router writes each change at once and combines them only when they come faster than that.
+Changes made in one event handler make one history entry together. Browsers limit how often an app may change the address. The router writes each change at once. Only after about thirty in quick succession does it combine them, for up to half a second; a reload in that moment loses the last one.
 
 The screen passed to `RouterProvider::new` or `Outlet::nested` is built once per view. Read query parameters with `use_url_state` or `use_params` there, not from the route argument.
 
 ## Link to a place
 
-`Link` renders `<a href>` on the web, so the browser's own ways to open, copy, and announce a link work. Register `nativeview_linking_web::register_linking_web_tables` on the web backend.
+`Link` renders `<a href>` on the web, so the browser's own ways to open, copy, and announce a link work. It is announced as the current one while its page is shown, whatever is selected there; `exact(true)` is for links that are the tabs of one page. Register `nativeview_linking_web::register_linking_web_tables` on the web backend.
 
 `Navigator::current_link()` returns the link to the current place, and `open_link(link)` goes to one. On hosts without an address bar, links use the scheme or universal host given to `with_deep_links`.
 
@@ -73,7 +73,15 @@ Back and Forward restore the route and every scroll offset of the entry, in inne
 ```rust file=../example/src/app.rs region=leave
 ```
 
-`use_leave_guard(when, on_leave)` holds up every navigation away from its view while `when` returns `true`, and ends with the view. These notes are the panel of a tab, so another tab leaves them as well; `use_leave_guard_while` takes the routes that show them as its first closure. `LeaveAttempt::proceed()` continues the navigation. In a browser, closing or reloading the window asks as well.
+`use_leave_guard(when, on_leave)` holds up every navigation away from its view while `when` returns `true`, and ends with the view. These notes are the panel of a tab, so another tab leaves them as well; `use_leave_guard_while` takes the routes that show them as its first closure.
+
+- Nothing changes until the user has decided: the address, the entries before and after it, and the view stay. The call that wanted to leave returns `NavigationError::Held`.
+- `LeaveAttempt::proceed()` goes on, inside of `on_leave` or later. To stay, drop the attempt.
+- With several guards on what is left, each one is asked, innermost first.
+- An answer counts once and for the place it was given for. After the user has gone somewhere else, `proceed()` does nothing and returns `false`.
+- A guard in a modal is asked when the modal closes.
+
+Ending the app asks, too: closing or reloading the window in a browser (in the browser's words), system Back at the first entry, and the close button of a window. Call `Navigator::end_app` for a "Quit" of your own.
 
 `use_guard` registers a `NavigationGuard` for as long as a view lives.
 

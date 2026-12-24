@@ -109,3 +109,69 @@ fn the_style_of_a_link_follows_its_signals() {
     let _ = surface.reconcile(FrameId(2));
     assert_eq!(opacity(&surface), 1.0);
 }
+
+#[test]
+fn a_link_inside_of_a_frame_follows_the_state_of_the_frame() {
+    define_routes! {
+        enum Outer {
+            #[route("/list/*page")]
+            List { #[query] filter: Option<u32>, #[nest] page: Inner },
+        }
+    }
+    define_routes! {
+        enum Inner {
+            #[route("/")]
+            All,
+            #[route("/item")]
+            Item,
+        }
+    }
+    let nav: Slot<Navigator<Outer>> = Rc::default();
+    let n = Rc::clone(&nav);
+    let mut surface = ReactiveSurface::new(SID, move || {
+        let n = Rc::clone(&n);
+        RouterProvider::new(Outer::List { filter: Some(1), page: Inner::All }, move |_: &Outer| {
+            n.borrow_mut().replace(use_router::<Outer>());
+            Outlet::nested(
+                |route: &mut Outer| match route {
+                    Outer::List { page, .. } => Some(page),
+                },
+                |_: &Inner| Link::new(Inner::Item, Text("item")).test_id("item"),
+            )
+        })
+    });
+    let nav = {
+        let _ = surface.reconcile(FrameId(1));
+        nav.borrow().unwrap()
+    };
+    for (frame, filter) in [(2, 1), (4, 2)] {
+        surface.runtime().run(|| nav.replace(Outer::List { filter: Some(filter), page: Inner::All }).unwrap());
+        let _ = surface.reconcile(FrameId(frame));
+        let node = surface.store().find_by_test_id("item").unwrap();
+        let href = surface.store().try_row::<nativeview_linking::Link>(node).unwrap().href().to_owned();
+        assert_eq!(href, format!("/list/item?filter={filter}"), "the address a click leads to");
+    }
+}
+
+#[test]
+fn links_that_are_tabs_say_which_one_is_open() {
+    let mut surface = ReactiveSurface::new(SID, || {
+        let open = App::Project { id: 7, page: Page::Document { name: "a".parse().unwrap(), side: Some("notes".into()), selected: None } };
+        let tab = open.clone();
+        let other = App::Project { id: 7, page: Page::Document { name: "a".parse().unwrap(), side: Some("search".into()), selected: None } };
+        RouterProvider::new(open, |_: &App| Text("x")).child(nativeview_view::LazyChildren::new(move || {
+            Node::new()
+                .child(Link::new(doc("a"), Text("page")).test_id("page"))
+                .child(Link::new(doc("a"), Text("details")).exact(true).test_id("details"))
+                .child(Link::new(tab.clone(), Text("notes")).exact(true).test_id("notes"))
+                .child(Link::new(other.clone(), Text("other")).test_id("other"))
+        }))
+    });
+    let _ = surface.reconcile(FrameId(1));
+    let current = |id| {
+        let node = surface.store().find_by_test_id(id).unwrap();
+        surface.store().try_row::<Accessibility>(node).unwrap().current().is_some()
+    };
+    assert_eq!((current("page"), current("details"), current("notes")), (true, false, true));
+    assert!(!current("other"), "what the link says is not in the address");
+}

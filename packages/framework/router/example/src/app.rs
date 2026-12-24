@@ -282,13 +282,20 @@ fn document_pane() -> impl View {
                 .child(tab_button("tab-details", Tab::Details, "Details"))
                 .child(tab_button("tab-notes", Tab::Notes, "Notes")),
         )
-        .child(Match::new(move || tab.get(), move |tab: &Tab| {
-            built(3);
-            match tab {
-                Tab::Details => AnyView::new(details()),
-                Tab::Notes => AnyView::new(notes()),
-            }
-        }))
+        .child(Match::new(
+            // Notes belong to a document: another one has its own.
+            move || match tab.get() {
+                Tab::Details => None,
+                Tab::Notes => Some(selected.get()),
+            },
+            move |notes_of: &Option<Option<String>>| {
+                built(3);
+                match notes_of {
+                    None => AnyView::new(details()),
+                    Some(document) => AnyView::new(notes(document.clone())),
+                }
+            },
+        ))
 }
 
 fn details() -> impl View {
@@ -309,12 +316,14 @@ fn details() -> impl View {
 }
 
 /// Notes are saved with a button; until then leaving asks.
-fn notes() -> impl View {
+fn notes(of: Option<String>) -> impl View {
     let dirty = Signal::new(false);
     let question: LocalSignal<Option<LeaveAttempt>> = LocalSignal::new(None);
     // #region leave
     use_leave_guard_while(
-        |page: &ProjectPage| matches!(page, ProjectPage::Documents { tab: Tab::Notes, .. }),
+        move |page: &ProjectPage| {
+            matches!(page, ProjectPage::Documents { tab: Tab::Notes, document } if *document == of)
+        },
         move || dirty.get(),
         move |attempt| question.set(Some(attempt)),
     );

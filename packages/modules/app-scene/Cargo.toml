@@ -4,7 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Multi-window and multi-surface lifecycle, process presence, anchored flyouts, modal sheets, Picture-in-Picture, app badges, and display metrics for Native View Engine"
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "build.rs", "docs/*.mdx", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewAppSceneAppleCore/**"]
+
+[package.metadata.docs.rs]
+features = ["spec"]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["spec"]
@@ -25,7 +34,7 @@ nativeview-codegen = { workspace = true }
 nativeview-module-build = { workspace = true }
 
 [dev-dependencies]
-nativeview-app-scene = { workspace = true, features = ["native"] }
+nativeview-app-scene = { path = ".", features = ["native"] }
 nativeview-codec = { workspace = true }
 nativeview-test-support = { workspace = true }
 

@@ -1,6 +1,7 @@
 //! History stack and modal overlay state machine (`RouterState<R>`).
 
 mod entry;
+mod plan;
 mod views;
 
 use crate::guard::{guard_fn, GuardChain, GuardDecision, GuardId, NavigationContext, NavigationGuard};
@@ -8,6 +9,8 @@ use crate::route::Routable;
 #[cfg(feature = "devtools")]
 use crate::devtools::{RouterEventKind, RouterEventLog};
 
+pub use plan::{Plan, Step, Visit};
+pub(crate) use plan::{Edit, Planner};
 pub use views::{ViewId, Views};
 pub use entry::{
     HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouteEntry,
@@ -64,19 +67,6 @@ impl<R: Routable> RouterState<R> {
     #[inline]
     pub fn clear_event_log(&mut self) {
         self.event_log.clear();
-    }
-
-    pub(crate) fn alloc_id_from(&mut self, external_next_id: Option<&mut u64>) -> u64 {
-        if let Some(counter) = external_next_id {
-            let id = *counter;
-            *counter = counter.saturating_add(1);
-            self.next_entry_id = self.next_entry_id.max(*counter);
-            id
-        } else {
-            let id = self.next_entry_id;
-            self.next_entry_id = self.next_entry_id.saturating_add(1);
-            id
-        }
     }
 
     /// Sets the maximum redirect hops permitted for guards on this router.
@@ -244,244 +234,140 @@ impl<R: Routable> RouterState<R> {
         }
     }
 
-    pub(crate) fn resolve_guard_logged(
-        guards: &GuardChain<R>,
-        #[cfg(feature = "devtools")] event_log: &mut RouterEventLog,
-        from: Option<&R>,
-        target: R,
-        action: NavigationAction,
-    ) -> Result<(R, usize), NavigationError> {
-        #[cfg(not(feature = "devtools"))]
-        {
-            guards.evaluate(from, target, action).into_result()
-        }
-        #[cfg(feature = "devtools")]
-        {
-            event_log.evaluate_guards(guards, from, target, action)
-        }
-    }
-
-    fn eval_guard(
-        &mut self,
-        extra_guards: Option<&GuardChain<R>>,
-        from: Option<&R>,
-        target: R,
-        action: NavigationAction,
-    ) -> Result<(R, usize), NavigationError> {
-        let guards = extra_guards.unwrap_or(&self.guards);
-        Self::resolve_guard_logged(
-            guards,
-            #[cfg(feature = "devtools")]
-            &mut self.event_log,
-            from,
-            target,
-            action,
-        )
-    }
-
-    fn make_transition(
-        &self,
-        action: NavigationAction,
-        entry: &RouteEntry<R>,
-        is_modal: bool,
-        redirect_hops: usize,
-    ) -> NavigationTransition<R> {
+    fn transition(&self, plan: &Plan<R>) -> NavigationTransition<R> {
         NavigationTransition {
-            action,
-            entry_id: entry.entry_id,
-            route: entry.route.clone(),
-            views: entry.views.clone(),
+            action: plan.action,
+            entry_id: plan.entry.entry_id,
+            route: plan.entry.route.clone(),
+            views: plan.entry.views.clone(),
             stack_depth: self.depth() as u32,
             can_go_back: self.can_go_back(),
             can_go_forward: self.can_go_forward(),
-            is_modal,
+            is_modal: plan.is_modal() && !self.modals.is_empty(),
             active_tab_index: 0,
             active_tab_id: String::new(),
-            redirect_hops,
+            redirect_hops: plan.hops,
         }
     }
 
-    /// Pushes `route` onto the stack, truncating any forward history after `cursor`.
+    /// Where `step` leads, with every guard asked. Changes nothing.
+    pub fn plan(&mut self, step: Step<R>) -> Result<Plan<R>, NavigationError> {
+        let mut planner = Planner {
+            guards: &self.guards,
+            #[cfg(feature = "devtools")]
+            event_log: &mut self.event_log,
+            next_id: self.next_entry_id,
+        };
+        let base = &self.entries[self.cursor];
+        match planner.plan_modal(&self.modals, base, &step) {
+            Some(plan) => plan,
+            None => planner.plan(&self.entries, self.cursor, step),
+        }
+    }
+
+    /// [`Self::plan`] with the guards and ids of a tab router.
+    pub(crate) fn plan_with(&mut self, planner: &mut Planner<'_, R>, step: Step<R>) -> Result<Plan<R>, NavigationError> {
+        planner.plan(&self.entries, self.cursor, step)
+    }
+
+    /// Carries out a plan made for the history as it is.
+    pub fn commit(&mut self, plan: Plan<R>) -> NavigationTransition<R> {
+        #[cfg(feature = "devtools")]
+        self.record_event(&plan);
+        self.next_entry_id = self.next_entry_id.max(plan.entry.entry_id.saturating_add(1));
+        match &plan.edit {
+            Edit::Stay | Edit::Travel(_) => {}
+            Edit::Append { before } => {
+                if let Some(before) = before {
+                    self.entries[self.cursor].route = before.clone();
+                }
+                self.entries.truncate(self.cursor + 1);
+                self.entries.push(plan.entry.clone());
+                self.cursor += 1;
+            }
+            Edit::Set => self.entries[self.cursor] = plan.entry.clone(),
+            &Edit::Move { index, truncate } => {
+                self.cursor = index;
+                if truncate {
+                    self.entries.truncate(index + 1);
+                }
+                self.entries[index] = plan.entry.clone();
+            }
+            &Edit::Insert { index } => {
+                self.entries.insert(index, plan.entry.clone());
+                self.cursor = index;
+            }
+            Edit::OpenModal => self.modals.push(plan.entry.clone()),
+            Edit::CloseModals(count) => self.modals.truncate(self.modals.len() - count),
+        }
+        self.transition(&plan)
+    }
+
+    /// [`Self::commit`] of a plan about `modals` that lie above this stack and others.
+    pub(crate) fn commit_modals(&mut self, plan: Plan<R>, modals: &mut Vec<RouteEntry<R>>) -> NavigationTransition<R> {
+        std::mem::swap(&mut self.modals, modals);
+        let transition = self.commit(plan);
+        std::mem::swap(&mut self.modals, modals);
+        transition
+    }
+
+    fn step(&mut self, step: Step<R>) -> Result<NavigationTransition<R>, NavigationError> {
+        let plan = self.plan(step)?;
+        Ok(self.commit(plan))
+    }
+
+    #[cfg(feature = "devtools")]
+    fn record_event(&mut self, plan: &Plan<R>) {
+        let (kind, detail) = match (&plan.edit, plan.action) {
+            (Edit::Travel(_), _) | (Edit::Stay, _) => return,
+            (Edit::Append { .. }, NavigationAction::DeepLink) => (RouterEventKind::DeepLink, format!("entry #{}", plan.entry.entry_id)),
+            (Edit::Append { .. }, _) => (RouterEventKind::Push, format!("entry #{}", plan.entry.entry_id)),
+            (Edit::Set, _) => (RouterEventKind::Replace, format!("entry #{}", plan.entry.entry_id)),
+            (Edit::Move { .. }, NavigationAction::PopToRoot) => (RouterEventKind::Pop, "pop_to_root".to_owned()),
+            (&Edit::Move { index, truncate: true }, _) => (RouterEventKind::Pop, format!("depth {}", index + 1)),
+            (&(Edit::Move { index, .. } | Edit::Insert { index }), _) => {
+                let delta = index as isize - self.cursor as isize;
+                let kind = if delta < 0 { RouterEventKind::Back } else { RouterEventKind::Forward };
+                (kind, format!("delta {delta:+} (cursor {index})"))
+            }
+            (Edit::OpenModal, _) => (RouterEventKind::ModalPush, format!("modal depth {}", self.modals.len() + 1)),
+            (Edit::CloseModals(1), _) => (RouterEventKind::ModalPop, format!("remaining modals: {}", self.modals.len() - 1)),
+            (Edit::CloseModals(count), _) => (RouterEventKind::ModalPop, format!("dismissed {count} modal(s)")),
+        };
+        let from = if plan.is_modal() { self.top() } else { self.current() };
+        let (from, to) = (from.route.to_path(), plan.entry.route.to_path());
+        self.event_log.record(kind, from, to, detail);
+    }
+
+    /// Goes to `route` in a new entry; the entries after the current one end.
     pub fn push(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
-        self.push_with_action(route, NavigationAction::Push, None, None)
+        self.step(Step::Push(route))
     }
 
     /// Applies an inbound deep-link route onto the stack (`NavigationAction::DeepLink`).
     pub fn apply_deep_link(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
-        self.push_with_action(route, NavigationAction::DeepLink, None, None)
+        self.step(Step::DeepLink(route))
     }
 
-    pub(crate) fn push_with_action(
-        &mut self,
-        route: R,
-        action: NavigationAction,
-        extra_guards: Option<&GuardChain<R>>,
-        external_id: Option<&mut u64>,
-    ) -> Result<NavigationTransition<R>, NavigationError> {
-        #[cfg(feature = "devtools")]
-        let from_path = self.current_route().to_path();
-        let from = self.entries[self.cursor].clone();
-        let (target, hops) = self.eval_guard(extra_guards, Some(&from.route), route, action)?;
-        if target == from.route {
-            // Like a browser: going where one already is adds no entry.
-            return Ok(self.make_transition(NavigationAction::Replace, &from, false, hops));
-        }
-        self.entries.truncate(self.cursor + 1);
-        let entry_id = self.alloc_id_from(external_id);
-        self.entries.push(RouteEntry::following(entry_id, target, Some(&from)));
-        self.cursor = self.entries.len() - 1;
-        #[cfg(feature = "devtools")]
-        {
-            let kind = if action == NavigationAction::DeepLink {
-                RouterEventKind::DeepLink
-            } else {
-                RouterEventKind::Push
-            };
-            let to_path = self.entries[self.cursor].route.to_path();
-            self.event_log.record(kind, from_path, to_path, format!("entry #{entry_id}"));
-        }
-        Ok(self.make_transition(action, &self.entries[self.cursor], false, hops))
-    }
-
-    /// Replaces the current entry at `cursor` with `route` without altering stack depth. The entry
-    /// keeps its identity while `route` shows the same views.
+    /// Goes to `route` in place of the current entry, which keeps its identity while `route` shows
+    /// the same views.
     pub fn replace(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
-        self.replace_inner(route, None, None)
+        self.step(Step::Replace(route))
     }
 
-    pub(crate) fn replace_inner(
-        &mut self,
-        route: R,
-        extra_guards: Option<&GuardChain<R>>,
-        external_id: Option<&mut u64>,
-    ) -> Result<NavigationTransition<R>, NavigationError> {
-        #[cfg(feature = "devtools")]
-        let from_path = self.current_route().to_path();
-        let from = self.entries[self.cursor].clone();
-        let (target, hops) =
-            self.eval_guard(extra_guards, Some(&from.route), route, NavigationAction::Replace)?;
-        let same_view = from.views.then(&target, u64::MAX) == from.views;
-        let entry_id = if same_view { from.entry_id } else { self.alloc_id_from(external_id) };
-        self.entries[self.cursor] = RouteEntry::following(entry_id, target, Some(&from));
-        #[cfg(feature = "devtools")]
-        {
-            let to_path = self.entries[self.cursor].route.to_path();
-            self.event_log.record(RouterEventKind::Replace, from_path, to_path, format!("entry #{entry_id}"));
-        }
-        Ok(self.make_transition(NavigationAction::Replace, &self.entries[self.cursor], false, hops))
-    }
-
-    /// Pops the top stack entry (`cursor -= 1`) and removes popped entries above the new cursor.
+    /// Goes back by one entry; the entries after it end.
     pub fn pop(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
-        self.pop_inner(None, None)
+        self.step(Step::Pop)
     }
 
-    pub(crate) fn pop_inner(
-        &mut self,
-        extra_guards: Option<&GuardChain<R>>,
-        external_id: Option<&mut u64>,
-    ) -> Result<NavigationTransition<R>, NavigationError> {
-        if self.cursor == 0 {
-            return Err(NavigationError::CannotPopRoot);
-        }
-        #[cfg(feature = "devtools")]
-        let from_path = self.current_route().to_path();
-        let candidate = self.entries[self.cursor - 1].route.clone();
-        let from = self.entries[self.cursor].route.clone();
-        let (resolved, hops) =
-            self.eval_guard(extra_guards, Some(&from), candidate.clone(), NavigationAction::Pop)?;
-        self.cursor -= 1;
-        self.entries.truncate(self.cursor + 1);
-        if hops > 0 && resolved != candidate {
-            let entry_id = self.alloc_id_from(external_id);
-            self.entries[self.cursor] = RouteEntry::following(entry_id, resolved, None);
-        }
-        #[cfg(feature = "devtools")]
-        {
-            let to_path = self.entries[self.cursor].route.to_path();
-            self.event_log.record(RouterEventKind::Pop, from_path, to_path, format!("depth {}", self.depth()));
-        }
-        Ok(self.make_transition(NavigationAction::Pop, &self.entries[self.cursor], false, hops))
-    }
-
-    /// Pops all entries above the root entry (`cursor = 0`), truncating the stack to `[root]`.
+    /// Goes back to the first entry; the entries after it end.
     pub fn pop_to_root(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
-        self.pop_to_root_inner(None, None)
+        self.step(Step::PopToRoot)
     }
 
-    pub(crate) fn pop_to_root_inner(
-        &mut self,
-        extra_guards: Option<&GuardChain<R>>,
-        external_id: Option<&mut u64>,
-    ) -> Result<NavigationTransition<R>, NavigationError> {
-        if self.cursor == 0 {
-            self.entries.truncate(1);
-            return Ok(self.make_transition(NavigationAction::PopToRoot, &self.entries[0], false, 0));
-        }
-        #[cfg(feature = "devtools")]
-        let from_path = self.current_route().to_path();
-        let root_route = self.entries[0].route.clone();
-        let from = self.entries[self.cursor].route.clone();
-        let (resolved, hops) = self.eval_guard(
-            extra_guards,
-            Some(&from),
-            root_route.clone(),
-            NavigationAction::PopToRoot,
-        )?;
-        self.entries.truncate(1);
-        self.cursor = 0;
-        if hops > 0 && resolved != root_route {
-            let entry_id = self.alloc_id_from(external_id);
-            self.entries[0] = RouteEntry::following(entry_id, resolved, None);
-        }
-        #[cfg(feature = "devtools")]
-        {
-            let to_path = self.entries[0].route.to_path();
-            self.event_log.record(RouterEventKind::Pop, from_path, to_path, "pop_to_root");
-        }
-        Ok(self.make_transition(NavigationAction::PopToRoot, &self.entries[0], false, hops))
-    }
-
-    /// Moves the history cursor by `delta` (negative = back, positive = forward) without truncating
-    /// forward history.
+    /// Goes back (`delta < 0`) or forward without ending any entry.
     pub fn go(&mut self, delta: isize) -> Result<NavigationTransition<R>, NavigationError> {
-        self.go_inner(delta, None, None)
-    }
-
-    pub(crate) fn go_inner(
-        &mut self,
-        delta: isize,
-        extra_guards: Option<&GuardChain<R>>,
-        external_id: Option<&mut u64>,
-    ) -> Result<NavigationTransition<R>, NavigationError> {
-        let Some(target_idx) = self.cursor.checked_add_signed(delta).filter(|&i| i < self.entries.len()) else {
-            return Err(NavigationError::HistoryOutOfBounds {
-                cursor: self.cursor,
-                len: self.entries.len(),
-                delta,
-            });
-        };
-        if delta == 0 {
-            return Ok(self.make_transition(NavigationAction::Snapshot, &self.entries[self.cursor], false, 0));
-        }
-        #[cfg(feature = "devtools")]
-        let from_path = self.current_route().to_path();
-        let action = if delta < 0 { NavigationAction::Pop } else { NavigationAction::Push };
-        let candidate = self.entries[target_idx].route.clone();
-        let from = self.entries[self.cursor].route.clone();
-        let (resolved, hops) = self.eval_guard(extra_guards, Some(&from), candidate.clone(), action)?;
-        self.cursor = target_idx;
-        if hops > 0 && resolved != candidate {
-            let entry_id = self.alloc_id_from(external_id);
-            self.entries[self.cursor] = RouteEntry::following(entry_id, resolved, None);
-        }
-        #[cfg(feature = "devtools")]
-        {
-            let kind = if delta < 0 { RouterEventKind::Back } else { RouterEventKind::Forward };
-            let to_path = self.entries[self.cursor].route.to_path();
-            self.event_log.record(kind, from_path, to_path, format!("delta {delta:+} (cursor {})", self.cursor));
-        }
-        Ok(self.make_transition(action, &self.entries[self.cursor], false, hops))
+        self.step(Step::Go(delta))
     }
 
     /// Gives the current entry the identity it had in an earlier document, and starts new
@@ -499,64 +385,14 @@ impl<R: Routable> RouterState<R> {
         }
     }
 
-    /// Goes to `entry`, which exists in the browser's history but not here yet, by inserting it at
-    /// `index`.
-    pub(crate) fn go_to_new(
-        &mut self,
-        index: usize,
-        entry: RouteEntry<R>,
-    ) -> Result<NavigationTransition<R>, NavigationError> {
-        let index = index.min(self.entries.len());
-        let action = if index <= self.cursor { NavigationAction::Pop } else { NavigationAction::Push };
-        let from = self.current_route().clone();
-        let (resolved, hops) = self.eval_guard(None, Some(&from), entry.route.clone(), action)?;
-        let entry = if hops > 0 && resolved != entry.route {
-            RouteEntry::following(entry.entry_id, resolved, None)
-        } else {
-            entry
-        };
-        self.entries.insert(index, entry);
-        self.cursor = index;
-        Ok(self.make_transition(action, &self.entries[index], false, hops))
-    }
-
-    /// Pushes `route` onto the isolated modal overlay stack without modifying main history.
+    /// Opens `route` on the modal stack; the history stays as it is.
     pub fn open_modal(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
-        #[cfg(feature = "devtools")]
-        let from_path = self.top().route.to_path();
-        let from = self.top().route.clone();
-        let (resolved, hops) =
-            self.eval_guard(None, Some(&from), route, NavigationAction::OpenModal)?;
-        let entry_id = self.alloc_id_from(None);
-        self.modals.push(RouteEntry::following(entry_id, resolved, None));
-        #[cfg(feature = "devtools")]
-        {
-            let to_path = self.modals.last().expect("just pushed modal").route.to_path();
-            self.event_log.record(RouterEventKind::ModalPush, from_path, to_path, format!("modal depth {}", self.modals.len()));
-        }
-        let top = self.modals.last().expect("just pushed modal");
-        Ok(self.make_transition(NavigationAction::OpenModal, top, true, hops))
+        self.step(Step::OpenModal(route))
     }
 
     /// Dismisses the top-most modal without altering main history.
     pub fn dismiss_modal(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
-        let Some(dismissed) = self.modals.pop() else {
-            return Err(NavigationError::NoActiveModal);
-        };
-        let is_modal = !self.modals.is_empty();
-        #[cfg(feature = "devtools")]
-        {
-            let to_path = self.top().route.to_path();
-            self.event_log.record(
-                RouterEventKind::ModalPop,
-                dismissed.route.to_path(),
-                to_path,
-                format!("remaining modals: {}", self.modals.len()),
-            );
-        }
-        #[cfg(not(feature = "devtools"))]
-        let _ = dismissed;
-        Ok(self.make_transition(NavigationAction::DismissModal, self.top(), is_modal, 0))
+        self.step(Step::DismissModal)
     }
 
     /// Dismisses the top-most modal if one is open, otherwise pops the top route from the stack.
@@ -567,13 +403,7 @@ impl<R: Routable> RouterState<R> {
     /// Dismisses all open modals without altering main history, returning the number dismissed.
     pub fn dismiss_all_modals(&mut self) -> usize {
         let count = self.modals.len();
-        #[cfg(feature = "devtools")]
-        if let Some(top_modal) = self.modals.last() {
-            let from_path = top_modal.route.to_path();
-            let to_path = self.entries[self.cursor].route.to_path();
-            self.event_log.record(RouterEventKind::ModalPop, from_path, to_path, format!("dismissed {count} modal(s)"));
-        }
-        self.modals.clear();
+        let _ = self.step(Step::DismissAllModals);
         count
     }
 }

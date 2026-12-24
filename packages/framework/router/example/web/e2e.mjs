@@ -121,6 +121,12 @@ class Page {
 const el = (id) => `document.querySelector('[data-testid=${JSON.stringify(id)}]')`;
 const field = (id) => `(${el(id)}.matches("input,textarea") ? ${el(id)} : ${el(id)}.querySelector("input,textarea"))`;
 const DOCS = "/app/projects/1/documents";
+/** Writes a note without saving it. */
+async function draft(page) {
+  await page.click("notes-input");
+  await page.type("draft");
+  await page.until("dirty", `!${el("notes-save")}.disabled`);
+}
 const loaded = (page) => page.until("the documents", el("row-Document 1"));
 
 const tests = {
@@ -362,6 +368,108 @@ const tests = {
     await page.until("notes", el("notes"));
     await page.reload();
     assert.deepEqual(page.dialogs, ["beforeunload"]);
+  },
+
+  async "notes of one document never stand under another"(page) {
+    await page.open(`${DOCS}?doc=Document%201&tab=notes`);
+    await loaded(page);
+    await draft(page);
+    await page.click("row-Document 2");
+    await page.until("the question", el("leave-question"));
+    assert.equal(await page.text("pane-title"), "Document 1");
+    await page.click("leave-discard");
+    await page.until("document 2", `${el("pane-title")}.textContent === "Document 2"`);
+    assert.equal(await page.js(`${field("notes-input")}.value`), "");
+  },
+
+  async "a jump to another visit of the same page asks, and goes there"(page) {
+    await page.open(`${DOCS}?tab=notes`);
+    await page.click("nav-home");
+    await page.until("home", el("home"));
+    await page.click("nav-p1");
+    await loaded(page);
+    await page.click("tab-notes");
+    await page.until("notes", el("notes"));
+    await draft(page);
+    await page.js("history.go(-3)");
+    await page.until("the question", el("leave-question"));
+    await page.until("the address again", "history.state.__nv_entry.split('.')[1] === '3'");
+    assert.equal(await page.js(`${field("notes-input")}.value`), "draft");
+    await page.click("leave-discard");
+    await page.until("the first entry", "history.state.__nv_entry.split('.')[1] === '0'");
+    assert.equal(await page.address(), `${DOCS}?tab=notes`);
+    assert.equal(await page.js(`${field("notes-input")}.value`), "");
+  },
+
+  async "back pressed again and again while the question is open"(page) {
+    for (const pause of [0, 5, 30]) {
+      await page.open("/app/projects/2");
+      await page.click("nav-p1");
+      await loaded(page);
+      await page.click("tab-notes");
+      await page.until("notes", el("notes"));
+      await page.click("page-overview");
+      await page.until("overview", el("overview"));
+      await page.js("history.back()");
+      await page.until("notes", el("notes"));
+      await draft(page);
+      const [here, state, length] = await page.js("[location.href, history.state.__nv_entry, history.length]");
+      await page.js(`(async () => { for (let n = 0; n < 3; n++) { history.back(); if (${pause}) await new Promise((r) => setTimeout(r, ${pause})); } })()`);
+      await page.until("the question", el("leave-question"));
+      await page.until("the entry again", `history.state.__nv_entry === ${JSON.stringify(state)}`);
+      await sleep(200);
+      assert.deepEqual(await page.js("[location.href, history.state.__nv_entry, history.length]"), [here, state, length]);
+      assert.equal(await page.js(`${field("notes-input")}.value`), "draft");
+      await page.click("notes-save");
+      await page.js("history.forward()");
+      await page.until("the entry after it", el("overview"));
+    }
+  },
+
+  async "a #part the browser follows, a selection, and Back"(page) {
+    await page.open(`${DOCS}?doc=Document%201`);
+    await loaded(page);
+    await page.js("location.hash = 'part'");
+    await page.until("the part", "history.state?.__nv_entry");
+    await page.click("row-Document 7");
+    await page.until("document 7", `${el("pane-title")}.textContent === "Document 7"`);
+    await page.js("history.back()");
+    await page.until("document 1", `${el("pane-title")}.textContent === "Document 1"`);
+    assert.equal(await page.address(), `${DOCS}?doc=Document%201`);
+  },
+
+  async "a burst of selections stays with its entry"(page) {
+    const burst = `for (let n = 1; n <= 45; n++) document.querySelector('[data-testid="row-Document ' + n + '"]').click()`;
+    // Another page right after it: the last selection is still in the entry left behind.
+    await page.open("/app/");
+    await page.click("nav-p1");
+    await loaded(page);
+    await page.js(`${burst}; ${el("tab-notes")}.click()`);
+    await page.until("notes", el("notes"));
+    await page.js("window.__old = true; history.back()");
+    await page.until("the last selection", `location.search === "?doc=Document%2045"`);
+    // Back right after it: nothing reaches the entry before.
+    await sleep(4000);
+    await page.js(`${burst}; history.back()`);
+    await page.until("home", el("home"));
+    await sleep(700);
+    assert.equal(await page.address(), "/app/");
+  },
+
+  async "a page after a reload has entries of its own"(page) {
+    await page.open("/app/");
+    await page.click("nav-p1");
+    await loaded(page);
+    await page.click("page-overview");
+    await page.until("overview", el("overview"));
+    await page.reload();
+    await page.click("nav-p2");
+    await page.until("project 2", `${el("project-title")}.textContent === "Project 2"`);
+    await page.js("history.go(-2)");
+    await page.until("the documents of project 1", `location.pathname === ${JSON.stringify(DOCS)} && ${el("documents")} && ${el("project-title")}.textContent === "Project 1"`);
+    // An entry says how many follow it, for the page after a reload.
+    const [, position, last] = (await page.js("history.state.__nv_entry")).split(".");
+    assert.deepEqual([position, last], ["1", "3"]);
   },
 };
 

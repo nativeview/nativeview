@@ -4,27 +4,27 @@ use std::rc::Rc;
 
 #[cfg(feature = "devtools")]
 use nativeview_reactive::on_cleanup;
-use nativeview_reactive::{current_scope_id, try_use_context, Memo, ScopeId};
+use nativeview_reactive::{current_scope_id, provide_context_in_scope, try_use_context, Memo};
 use nativeview_style::TypedStyle;
 use nativeview_linking::LinkValue;
 use nativeview_tables::tables::{
     AriaCurrent, AriaRole, HeroTransitionMode, Interaction, SharedTransitionRole,
 };
-use nativeview_view::{table_fn, AnyView, AriaProps, ChildTarget, IntoProp, Match, MountCx, Node, View};
+use nativeview_view::{table_effect, table_fn, AnyView, AriaProps, ChildTarget, IntoProp, Match, MountCx, Node, View};
 
 #[cfg(feature = "devtools")]
 use crate::devtools::{track_router_node, untrack_router_node, RouterNodeKind};
 use crate::query::QueryParams;
 use crate::route::Routable;
-use crate::stack::HistoryMode;
+use crate::stack::{HistoryMode, RouteEntry};
 
 use super::back::{wrap_edge_swipe_container, BackGestureState};
 use super::hero_transition::{ReactiveSharedTransition, ZoomSlotContext};
-use super::nav::{try_use_route_scope, Destination, RoutePart};
+use super::nav::{try_use_route_scope, CurrentView, Destination, RoutePart};
 use super::retention::{
     NestedOutlet, OutletSource, RetainedOutlet, RetentionPolicy, ScreenBuilder,
 };
-use super::{use_active_modal, Navigator, RouteRenderer};
+use super::{use_router, Navigator, RouteRenderer};
 
 #[derive(Clone)]
 pub(crate) struct OutletContext {
@@ -105,52 +105,42 @@ pub(crate) fn make_outlet_context<R: Routable>(
     }
 }
 
-pub(crate) fn make_modal_context<R: Routable>(
-    scope: ScopeId,
-    nav: Navigator<R>,
-    renderer: RouteRenderer<R>,
-) -> ModalContext {
-    let modal_memo = Memo::new_in_scope(scope, move || {
+pub(crate) fn make_modal_context<R: Routable>(nav: Navigator<R>, renderer: RouteRenderer<R>) -> ModalContext {
+    ModalContext { render: Rc::new(move || top_modal(nav, renderer.clone())) }
+}
+
+/// The top modal of `nav`, shown with `renderer`.
+fn top_modal<R: Routable>(nav: Navigator<R>, renderer: RouteRenderer<R>) -> AnyView {
+    let top = Memo::new(move || {
         let _ = nav.rev.get();
-        nav.active_modal()
+        nav.top_modal_entry()
     });
-    ModalContext {
-        render: Rc::new(move || {
-            let r = renderer.clone();
-            AnyView::new(Match::new(modal_memo, move |modal| match modal {
-                Some(m) => {
-                    let modal_scope = current_scope_id();
-                    let zoom_slot = ZoomSlotContext::new_in_scope(modal_scope);
-                    zoom_slot.provide_in_scope(modal_scope);
-                    let dialog = Node::new()
-                        .aria(AriaProps::new().role(AriaRole::Dialog).modal(true))
-                        .with(ReactiveSharedTransition(move || {
-                            zoom_slot.tag().map(|tag| {
-                                (
-                                    tag,
-                                    HeroTransitionMode::Native,
-                                    SharedTransitionRole::ZoomDestination,
-                                )
-                            })
-                        }))
-                        .child(r.render(m));
-                    #[cfg(feature = "devtools")]
-                    {
-                        AnyView::new(TrackRouterNodeView {
-                            kind: RouterNodeKind::Modal,
-                            target_path: Some(m.to_path()),
-                            inner: dialog,
-                        })
-                    }
-                    #[cfg(not(feature = "devtools"))]
-                    {
-                        AnyView::new(dialog)
-                    }
-                }
-                None => AnyView::empty(),
+    AnyView::new(Match::new(top, move |modal: &Option<RouteEntry<R>>| {
+        let Some(modal) = modal else { return AnyView::empty() };
+        let scope = current_scope_id();
+        // Leaving the modal is leaving a view of its own.
+        provide_context_in_scope(scope, CurrentView(modal.views[0]));
+        let zoom_slot = ZoomSlotContext::new_in_scope(scope);
+        zoom_slot.provide_in_scope(scope);
+        let dialog = Node::new()
+            .aria(AriaProps::new().role(AriaRole::Dialog).modal(true))
+            .with(ReactiveSharedTransition(move || {
+                zoom_slot.tag().map(|tag| (tag, HeroTransitionMode::Native, SharedTransitionRole::ZoomDestination))
             }))
-        }),
-    }
+            .child(renderer.render(&modal.route));
+        #[cfg(feature = "devtools")]
+        {
+            AnyView::new(TrackRouterNodeView {
+                kind: RouterNodeKind::Modal,
+                target_path: Some(modal.route.to_path()),
+                inner: dialog,
+            })
+        }
+        #[cfg(not(feature = "devtools"))]
+        {
+            AnyView::new(dialog)
+        }
+    }))
 }
 
 /// Renders the currently matched route from the enclosing [`super::RouterProvider`] or
@@ -246,31 +236,7 @@ impl ModalHost {
     ) -> Self {
         let renderer = RouteRenderer::new(render);
         Self {
-            custom_render: Some(Box::new(move || {
-                let modal_memo = use_active_modal::<R>();
-                AnyView::new(Match::new(modal_memo, move |modal| match modal {
-                    Some(m) => {
-                        let modal_scope = current_scope_id();
-                        let zoom_slot = ZoomSlotContext::new_in_scope(modal_scope);
-                        zoom_slot.provide_in_scope(modal_scope);
-                        AnyView::new(
-                            Node::new()
-                                .aria(AriaProps::new().role(AriaRole::Dialog).modal(true))
-                                .with(ReactiveSharedTransition(move || {
-                                    zoom_slot.tag().map(|tag| {
-                                        (
-                                            tag,
-                                            HeroTransitionMode::Native,
-                                            SharedTransitionRole::ZoomDestination,
-                                        )
-                                    })
-                                }))
-                                .child(renderer.render(m)),
-                        )
-                    }
-                    None => AnyView::empty(),
-                }))
-            })),
+            custom_render: Some(Box::new(move || top_modal(use_router::<R>(), renderer))),
         }
     }
 }
@@ -297,6 +263,7 @@ pub struct Link<R: Routable> {
     to: R,
     replace: bool,
     modal: bool,
+    exact: bool,
     style: Option<Box<dyn FnOnce(Node) -> Node>>,
     test_id: Option<String>,
     accessibility_label: Option<String>,
@@ -311,6 +278,7 @@ impl<R: Routable> Link<R> {
             to,
             replace: false,
             modal: false,
+            exact: false,
             style: None,
             test_id: None,
             accessibility_label: None,
@@ -330,6 +298,15 @@ impl<R: Routable> Link<R> {
     #[inline]
     pub fn modal(mut self, modal: bool) -> Self {
         self.modal = modal;
+        self
+    }
+
+    /// A link is announced as the current one when it leads to the page shown, whatever is selected
+    /// or open there. When `true`, only if everything in its address is the same: for links that are
+    /// the tabs of one page.
+    #[inline]
+    pub fn exact(mut self, exact: bool) -> Self {
+        self.exact = exact;
         self
     }
 
@@ -378,7 +355,8 @@ impl<R: Routable> View for Link<R> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let scope = try_use_route_scope::<R>()
             .expect("Link mounted outside a router of its route type");
-        let href = scope.ops().href(&self.to);
+        let linked = self.to.clone();
+        let href = Memo::new(move || scope.ops().map_or_else(String::new, |ops| ops.href(&linked)));
         #[cfg(feature = "devtools")]
         let tracked_href = self.to.to_path();
         let to = match (self.modal, self.replace) {
@@ -386,11 +364,11 @@ impl<R: Routable> View for Link<R> {
             (false, true) => Destination::History(HistoryMode::Replace),
             (false, false) => Destination::History(HistoryMode::Push),
         };
-        let destination = self.to.clone();
+        let (destination, exact) = (self.to.clone(), self.exact);
         let current = Memo::new(move || {
             scope
                 .entry
-                .with(|e| leads_to_current(&destination, &e.route))
+                .with(|e| if exact { destination == e.route } else { leads_to_current(&destination, &e.route) })
                 .then_some(AriaCurrent::Page)
         });
         let route = self.to;
@@ -406,10 +384,12 @@ impl<R: Routable> View for Link<R> {
             .aria(aria)
             .with(table_fn(move |tx, node| {
                 tx.edit::<Interaction>(node).focusable(true);
-                LinkValue::new(href).write(tx, node);
             }))
+            .with(table_effect(href, |tx, node, href: &String| LinkValue::new(href.as_str()).write(tx, node)))
             .on_press(move |_ev| {
-                let _ = scope.ops().navigate(route.clone(), to);
+                if let Some(ops) = scope.ops() {
+                    let _ = ops.navigate(route.clone(), to);
+                }
             })
             .child(self.child);
 

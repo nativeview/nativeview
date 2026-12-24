@@ -346,6 +346,15 @@ fn a_view_that_is_not_shown_cannot_change_the_address() {
 }
 
 #[test]
+fn a_kept_page_cannot_write_into_the_address_of_the_page_shown_in_its_frame() {
+    let mut b = Bench::new(doc("a"), RetentionPolicy::KeepStack { max_alive: 8 });
+    let behind = b.turn(|h| h.selected);
+    b.turn(|h| h.nav.push(doc("b")).unwrap());
+    assert!(!b.turn(|_| behind.set(Some(4))));
+    assert_eq!(b.uri(), "/projects/7/documents/b");
+}
+
+#[test]
 fn a_page_in_the_background_keeps_its_own_route() {
     let mut b = Bench::new(doc("a"), RetentionPolicy::KeepStack { max_alive: 8 });
     b.turn(|h| h.selected.set(Some(3)));

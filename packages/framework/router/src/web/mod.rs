@@ -12,6 +12,8 @@ mod browser;
 mod entry_state;
 mod memory;
 #[cfg(any(test, all(target_arch = "wasm32", feature = "web-dom")))]
+mod outbox;
+#[cfg(any(test, all(target_arch = "wasm32", feature = "web-dom")))]
 mod throttle;
 mod url;
 
@@ -21,7 +23,8 @@ use std::marker::PhantomData;
 use crate::query::{split_uri, QueryParams};
 use crate::route::Routable;
 use crate::stack::{
-    HistoryMode, NavigationAction, NavigationTransition, RouteEntry, RouterState, Views,
+    Edit, HistoryMode, NavigationAction, NavigationError, NavigationTransition, Plan, RouteEntry, RouterState, Step,
+    Views, Visit,
 };
 
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
@@ -109,6 +112,8 @@ pub struct WebHistoryAdapter<R: Routable, H: HistoryBackend> {
     /// Position of every router entry that exists in the browser.
     positions: Vec<(u64, u32)>,
     position: u32,
+    /// Position of the last entry of this app.
+    last: u32,
     /// Views of the current entry, to tell a new view from a change of state.
     views: Option<Views>,
     _route: PhantomData<fn() -> R>,
@@ -122,6 +127,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             backend,
             positions: Vec::new(),
             position: 0,
+            last: 0,
             views: None,
             _route: PhantomData,
         }
@@ -137,6 +143,8 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
     #[inline] pub fn into_backend(self) -> H { self.backend }
     /// Whether the browser has an entry of this app before the current one.
     #[inline] pub fn has_earlier_entry(&self) -> bool { self.position > 0 }
+    /// Whether the browser has an entry of this app after the current one.
+    #[inline] pub fn has_later_entry(&self) -> bool { self.position < self.last }
 
     /// Formats the browser-facing `href` for `route`, prefixing `base_path` consistently for SSR
     /// `<a href="...">` links and client History API updates.
@@ -201,6 +209,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
     pub fn resume(&mut self, router: &mut RouterState<R>) {
         let state = self.backend.current_state();
         self.position = state.as_ref().map_or(0, |s| s.position);
+        self.last = state.as_ref().map_or(0, |s| s.last.max(s.position));
         router.resume_current(
             self.backend.first_entry_id(),
             state.map(|s| (s.entry_id, s.serials)),
@@ -254,11 +263,12 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             HistoryMode::Push => {
                 let position = self.position;
                 self.positions.retain(|&(_, at)| at <= position);
+                let last = std::mem::replace(&mut self.last, position + 1);
                 self.position += 1;
                 if self.backend.push(&url, &self.state_of(entry_id, views)) {
                     self.remember(entry_id);
                 } else {
-                    self.position = position;
+                    (self.position, self.last) = (position, last);
                 }
             }
         }
@@ -275,110 +285,184 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         true
     }
 
-    /// Follows a step of `router` through its history (`pop`, `go`) to entry `target` in the
-    /// browser.
-    pub(crate) fn step(&mut self, router: &RouterState<R>, target: Option<u64>) {
-        let entry = router.current();
-        if let Some(position) = target.and_then(|id| self.position_of(id)) {
-            let delta = position as isize - self.position as isize;
-            self.position = position;
-            self.views = Some(entry.views.clone());
-            if delta != 0 {
-                self.backend.go(delta);
+    /// Where `step` leads in the history of the browser, which may have entries `router` has not
+    /// (those of the page before a reload). Changes nothing.
+    pub fn plan(&self, router: &mut RouterState<R>, step: Step<R>) -> Result<Plan<R>, NavigationError> {
+        let (delta, step) = match step {
+            Step::Pop => (-1, step),
+            Step::Go(delta) if delta != 0 => (delta, step),
+            // The app may have started with entries the browser does not have.
+            Step::PopToRoot if self.position_of(router.entries()[0].entry_id).is_some() && self.position > 0 => {
+                (-(self.position as isize), step)
             }
-            if target == Some(entry.entry_id) {
-                return;
-            }
+            Step::Visit(visit) => return self.plan_visit(router, visit),
+            step => return router.plan(step),
+        };
+        let target = i64::from(self.position) + delta as i64;
+        let known = self.entry_at(router, delta).map(|e| e.entry_id);
+        if let Some(position) = known.and_then(|id| self.position_of(id)) {
+            let index = router.entries().iter().position(|e| Some(e.entry_id) == known).unwrap_or(router.cursor());
+            let mut plan = router.plan(Step::Go(index as isize - router.cursor() as isize))?;
+            plan.position = Some(position);
+            return Ok(plan);
         }
-        // A guard led elsewhere, or the browser never had the entry (of a stack the app started
-        // with).
-        self.write_current(router);
+        if known.is_none() && (0..=i64::from(self.last)).contains(&target) {
+            let mut plan = router.plan(Step::Go(0))?;
+            plan.edit = Edit::Travel(delta);
+            return Ok(plan);
+        }
+        router.plan(step)
     }
 
-    /// Synchronizes browser Back/Forward `popstate` into `router` without re-pushing history.
-    ///
-    /// Returns the new route, or `None` when nothing changed or a guard refused; a refused step is
-    /// undone in the browser.
-    pub fn handle_popstate(&mut self, router: &mut RouterState<R>) -> Option<R> {
-        if let Some(state) = self.backend.current_state()
-            && state.entry_id == router.current().entry_id
-        {
-            // Our own step arrived, or the browser went between two entries it made for one place
-            // (`#anchor` links on a route without a fragment).
-            if std::mem::replace(&mut self.position, state.position) != state.position
-                && let Some(id) = self.current_anchor()
-            {
-                self.backend.scroll_to_anchor(&id);
-            }
+    /// The entry `delta` steps from the current one in the browser, if `router` knows it.
+    pub(crate) fn entry_at<'a>(&self, router: &'a RouterState<R>, delta: isize) -> Option<&'a RouteEntry<R>> {
+        let target = i64::from(self.position) + delta as i64;
+        let entries = router.entries();
+        entries.iter().find(|e| self.position_of(e.entry_id).is_some_and(|p| i64::from(p) == target)).or_else(|| {
+            router.entry_at(delta).filter(|e| self.position_of(e.entry_id).is_none())
+        })
+    }
+
+    fn plan_visit(&self, router: &mut RouterState<R>, mut visit: Visit<R>) -> Result<Plan<R>, NavigationError> {
+        let id = visit.entry.entry_id;
+        if let Some(position) = self.position_of(id) {
+            visit.position = Some(position);
+        } else if let Some(position) = visit.position {
+            // Something else may stand there by now.
+            let gone = position > self.last || self.positions.iter().any(|&(_, at)| at == position);
+            visit.index = (!gone).then(|| self.index_for(router, position));
+        }
+        let position = visit.position;
+        let mut plan = router.plan(Step::Visit(visit))?;
+        plan.position = position;
+        if let Step::Visit(again) = &mut plan.again {
+            again.position = position;
+        }
+        Ok(plan)
+    }
+
+    /// Where the browser went by itself, as a plan. `None` if it is where the router already is, or
+    /// at an address of someone else. A step the guards refuse is undone in the browser.
+    pub fn plan_arrival(&mut self, router: &mut RouterState<R>) -> Option<Result<Plan<R>, NavigationError>> {
+        if self.backend.is_going() {
             return None;
         }
-        let Arrival { target, anchor, state } = self.arrival(router)?;
-        let from = self.position;
-        let outcome = match (state, target) {
-            // The browser made this entry itself (an edited address, a `#hash` link).
-            (None, target) => {
-                let outcome = router.push(target.clone());
-                if let Ok(tr) = &outcome {
-                    self.position = from + 1;
-                    self.positions.retain(|&(_, at)| at <= from);
-                    self.remember(tr.entry_id);
-                    self.backend.replace(
-                        &self.landing_url(&tr.route, &target),
-                        &self.state_of(tr.entry_id, &tr.views),
-                    );
-                } else {
-                    self.backend.go(-1);
-                }
-                outcome.map(|tr| (tr, target))
-            }
-            (Some(state), target) => {
-                let known = router.entries().iter().position(|e| e.entry_id == state.entry_id);
-                let outcome = if let Some(index) = known {
-                    router.go(index as isize - router.cursor() as isize)
-                } else {
-                    let index = self.index_for(router, state.position);
-                    let entry = RouteEntry {
-                        entry_id: state.entry_id,
-                        views: Views::of(&target, &state.serials, state.entry_id),
-                        route: target.clone(),
-                    };
-                    router.go_to_new(index, entry)
-                };
-                match outcome {
-                    Ok(tr) => {
-                        self.position = state.position;
-                        self.remember(tr.entry_id);
-                        // A guard redirected, or the last change of the entry was not written yet.
-                        if tr.route != target || tr.entry_id != state.entry_id {
-                            let url = self.href_for(&tr.route);
-                            self.backend.replace(&url, &self.state_of(tr.entry_id, &tr.views));
-                        }
-                        Ok((tr, target))
-                    }
-                    Err(err) => {
-                        self.backend.go(from as isize - state.position as isize);
-                        Err(err)
-                    }
-                }
+        let state = self.backend.current_state();
+        if state.as_ref().is_some_and(|s| s.entry_id == router.current().entry_id) {
+            // Our own step has arrived.
+            self.note_last(router.current());
+            return None;
+        }
+        let (target, anchor) = self.parse_href(&self.backend.current_href())?;
+        // An entry without a state is one the browser made after the current one.
+        let position = state.as_ref().map_or(self.position + 1, |s| s.position);
+        let plan = match state {
+            None => router.plan(Step::Adopt(target.clone())),
+            Some(state) => {
+                let views = Views::of(&target, &state.serials, state.entry_id);
+                let entry = RouteEntry { entry_id: state.entry_id, route: target.clone(), views };
+                let index = Some(self.index_for(router, position));
+                router.plan(Step::Visit(Visit { entry, position: Some(position), index, truncate: false }))
             }
         };
-        let (tr, target) = outcome.ok()?;
-        self.views = Some(tr.views.clone());
-        if tr.route == target
-            && let Some(id) = anchor
-        {
-            self.backend.scroll_to_anchor(&id);
-        }
-        Some(tr.route)
+        Some(match plan {
+            Ok(mut plan) => {
+                plan.position = Some(position);
+                if let Step::Visit(again) = &mut plan.again {
+                    again.position = Some(position);
+                }
+                // What the browser has may be older than what the router knows.
+                plan.redirected |= plan.entry.route != target;
+                plan.arrived = Some(anchor);
+                Ok(plan)
+            }
+            Err(err) => {
+                self.travel_from(position);
+                Err(err)
+            }
+        })
     }
 
-    /// Where a `popstate` leads: the route and its distance in the router's history.
-    pub(crate) fn popstate_target(&self, router: &RouterState<R>) -> Option<(R, isize)> {
-        let arrival = self.arrival(router)?;
-        let distance = arrival
-            .state
-            .map_or(1, |s| s.position as isize - self.position as isize);
-        Some((arrival.target, distance))
+    /// Notes in the entry the browser shows how many follow it. After a reload nothing else tells,
+    /// and what is written while a page goes away may be lost.
+    fn note_last(&mut self, entry: &RouteEntry<R>) {
+        if self.backend.current_state().is_some_and(|s| s.last != self.last) {
+            self.identify_current(entry);
+        }
+    }
+
+    /// Leaves the entry of a plan nobody carries out, if the browser is there already.
+    pub fn refuse(&mut self, plan: &Plan<R>) {
+        if let (Some(_), Some(position)) = (&plan.arrived, plan.position) {
+            self.travel_from(position);
+        }
+    }
+
+    fn travel_from(&mut self, position: u32) {
+        let delta = self.position as isize - position as isize;
+        if delta != 0 {
+            self.backend.go(delta);
+        }
+    }
+
+    /// Carries out a plan in `router` and in the browser.
+    pub fn commit(&mut self, router: &mut RouterState<R>, plan: Plan<R>) -> NavigationTransition<R> {
+        if let Edit::Append { before: Some(before) } = &plan.edit {
+            let entry = router.current().clone();
+            self.record(HistoryMode::Replace, before, entry.entry_id, &entry.views);
+        }
+        let (edit, position, redirected, arrived) =
+            (plan.edit.clone(), plan.position, plan.redirected, plan.arrived.clone());
+        let transition = router.commit(plan);
+        match edit {
+            Edit::Travel(delta) => self.backend.go(delta),
+            Edit::OpenModal | Edit::CloseModals(_) => {}
+            Edit::Append { .. } if arrived.is_some() => {
+                self.positions.retain(|&(_, at)| at <= self.position);
+                self.position += 1;
+                self.last = self.position;
+                // The address stays as the browser made it, `#part` included.
+                let url = if redirected { self.href_for(&transition.route) } else { self.backend.current_href() };
+                self.remember(transition.entry_id);
+                self.backend.replace(&url, &self.state_of(transition.entry_id, &transition.views));
+            }
+            Edit::Append { .. } | Edit::Set | Edit::Stay => {
+                self.sync_transition(&transition);
+            }
+            Edit::Move { .. } | Edit::Insert { .. } => {
+                let Some(position) = position else {
+                    // The browser never had the entry (of a stack the app started with).
+                    self.write_current(router);
+                    return transition;
+                };
+                let delta = position as isize - std::mem::replace(&mut self.position, position) as isize;
+                if arrived.is_none() && delta != 0 {
+                    self.backend.go(delta);
+                }
+                self.positions.retain(|&(id, at)| at != position || id == transition.entry_id);
+                self.remember(transition.entry_id);
+                if redirected {
+                    let url = self.href_for(&transition.route);
+                    self.backend.replace(&url, &self.state_of(transition.entry_id, &transition.views));
+                } else if arrived.is_some() {
+                    self.note_last(router.current());
+                }
+            }
+        }
+        if let Some(anchor) = arrived.flatten().filter(|_| !redirected) {
+            self.backend.scroll_to_anchor(&anchor);
+        }
+        if !transition.is_modal {
+            self.views = Some(router.current().views.clone());
+        }
+        transition
+    }
+
+    /// Follows the browser to where it went by itself (`popstate`). Returns the new route, or `None`
+    /// when nothing changed or a guard refused.
+    pub fn handle_popstate(&mut self, router: &mut RouterState<R>) -> Option<R> {
+        let plan = self.plan_arrival(router)?.ok()?;
+        Some(self.commit(router, plan).route)
     }
 
     /// The route `link` leads to, if it is an address of this app: a path below the base path, or
@@ -391,21 +475,6 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         self.parse_href(&relative).map(|(route, _)| route)
     }
 
-    /// `None` when the browser is where the router already is.
-    fn arrival(&self, router: &RouterState<R>) -> Option<Arrival<R>> {
-        let state = self.backend.current_state();
-        if state.as_ref().is_some_and(|s| s.entry_id == router.current().entry_id) {
-            return None;
-        }
-        let (target, anchor) = self.parse_href(&self.backend.current_href())?;
-        Some(Arrival { target, anchor, state })
-    }
-
-    /// The address of an entry the browser made: kept as it is unless a guard redirected.
-    fn landing_url(&self, route: &R, target: &R) -> String {
-        if route == target { self.backend.current_href() } else { self.href_for(route) }
-    }
-
     /// Where an entry at browser position `position` belongs among the entries of `router`.
     fn index_for(&self, router: &RouterState<R>, position: u32) -> usize {
         router
@@ -416,7 +485,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
     }
 
     fn state_of(&self, entry_id: u64, views: &Views) -> EntryState {
-        EntryState { entry_id, position: self.position, serials: views.serials().to_vec() }
+        EntryState { entry_id, position: self.position, last: self.last, serials: views.serials().to_vec() }
     }
 
     fn position_of(&self, entry_id: u64) -> Option<u32> {
@@ -492,10 +561,4 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
     pub fn scroll_to_anchor(&mut self, id: &str) -> bool { self.backend.scroll_to_anchor(id) }
     /// Delegates top-of-page scrolling to the underlying [`HistoryBackend`].
     pub fn scroll_to_top(&mut self) { self.backend.scroll_to_top(); }
-}
-
-struct Arrival<R> {
-    target: R,
-    anchor: Option<String>,
-    state: Option<EntryState>,
 }

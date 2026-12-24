@@ -168,7 +168,7 @@ pub use route::{normalize_path, Routable};
 pub use segment::{NoSegment, Segment};
 pub use stack::{
     HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState,
-    ViewId, Views,
+    Plan, Step, ViewId, Views, Visit,
 };
 pub use tabs::{TabRouterState, TabSpec};
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]

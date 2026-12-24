@@ -1,19 +1,16 @@
 //! Browser [`HistoryBackend`] backed by `web_sys::Window`, `History` and `Location`.
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
-use super::throttle::{Offer, WriteThrottle};
+use super::outbox::{Act, Outbox};
 use super::{EntryState, HistoryBackend, WebHistoryError, HISTORY_STATE_KEY};
 
-/// A `history.go` whose `popstate` did not arrive after this long went nowhere.
-const GO_TIMEOUT_MS: f64 = 1000.0;
-
+#[derive(Debug, Clone)]
 struct Write {
-    push: bool,
     url: String,
     state: EntryState,
 }
@@ -22,66 +19,44 @@ struct Inner {
     window: web_sys::Window,
     history: web_sys::History,
     location: web_sys::Location,
-    throttle: WriteThrottle<Write>,
-    /// Start of a `history.go` that has not arrived.
-    going_since: Option<f64>,
-    /// Writes for the entry a `history.go` leads to.
-    held: Vec<Write>,
+    wake: js_sys::Function,
+    outbox: Outbox<Write>,
 }
 
-impl Inner {
-    fn is_going(&self) -> bool {
-        self.going_since.is_some_and(|at| (js_sys::Date::now() - at).abs() < GO_TIMEOUT_MS)
-    }
+/// Runs `$call` of the outbox and does in the browser what it says. The value tells whether the
+/// browser accepted every change.
+macro_rules! through_outbox {
+    ($inner:expr, $method:ident $(, $arg:expr)*) => {{
+        let Inner { window, history, wake, outbox, .. } = &mut *$inner;
+        let mut accepted = true;
+        outbox.$method(js_sys::Date::now() $(, $arg)*, &mut |act| accepted &= perform(window, history, wake, act));
+        accepted
+    }};
+}
 
-    /// The write the entry will have, if it is not made yet.
-    fn pending(&self) -> Option<&Write> {
-        self.held.last().or_else(|| self.throttle.waiting())
-    }
-
-    fn write(&self, write: &Write) -> bool {
-        // Other properties of a changed entry belong to someone else; a new entry starts empty.
-        let object = js_sys::Object::new();
-        if !write.push
-            && let Ok(existing) = self.history.state()
-            && existing.is_object()
-        {
-            let _ = js_sys::Object::assign(&object, existing.unchecked_ref());
+fn perform(window: &web_sys::Window, history: &web_sys::History, wake: &js_sys::Function, act: Act<Write>) -> bool {
+    match act {
+        Act::Push(write) => history.push_state_with_url(&state_object(None, &write), "", Some(&write.url)).is_ok(),
+        Act::Replace(write) => {
+            // Other properties of the entry belong to someone else.
+            let object = state_object(history.state().ok(), &write);
+            history.replace_state_with_url(&object, "", Some(&write.url)).is_ok()
         }
-        let _ = js_sys::Reflect::set(
-            &object,
-            &JsValue::from_str(HISTORY_STATE_KEY),
-            &JsValue::from_str(&write.state.encode()),
-        );
-        if write.push {
-            self.history.push_state_with_url(&object, "", Some(&write.url))
-        } else {
-            self.history.replace_state_with_url(&object, "", Some(&write.url))
-        }
-        .is_ok()
-    }
-
-    /// Makes the write that waits for the rate limit, before its entry is left.
-    fn flush(&mut self) {
-        if let Some(write) = self.throttle.take(js_sys::Date::now()) {
-            self.write(&write);
+        Act::Go(delta) => history.go_with_delta(delta as i32).is_ok(),
+        Act::WakeIn(ms) => {
+            window.set_timeout_with_callback_and_timeout_and_arguments_0(wake, ms.ceil() as i32).is_ok()
         }
     }
+}
 
-    fn arrive(&mut self) {
-        self.going_since = None;
-        // The entry it was meant for is no longer the current one.
-        self.throttle.discard();
-        for write in std::mem::take(&mut self.held) {
-            self.write(&write);
-        }
+fn state_object(existing: Option<JsValue>, write: &Write) -> js_sys::Object {
+    let object = js_sys::Object::new();
+    if let Some(existing) = existing.filter(JsValue::is_object) {
+        let _ = js_sys::Object::assign(&object, existing.unchecked_ref());
     }
-
-    fn settle(&mut self) {
-        if self.going_since.is_some() && !self.is_going() {
-            self.arrive();
-        }
-    }
+    let state = JsValue::from_str(&write.state.encode());
+    let _ = js_sys::Reflect::set(&object, &JsValue::from_str(HISTORY_STATE_KEY), &state);
+    object
 }
 
 /// `target.addEventListener` for as long as this lives.
@@ -114,12 +89,11 @@ impl Drop for Listener {
 }
 
 /// Browser [`HistoryBackend`]. Changes of the current entry that follow each other faster than
-/// browsers allow are combined; everything written while a `go` is under way waits for its arrival.
+/// browsers allow are combined; everything asked for while a `go` is under way waits for its arrival.
 pub struct BrowserHistoryBackend {
     inner: Rc<RefCell<Inner>>,
-    wake: Closure<dyn FnMut()>,
+    _wake: Closure<dyn FnMut()>,
     popstate: Option<Listener>,
-    _pagehide: Option<Listener>,
 }
 
 impl BrowserHistoryBackend {
@@ -134,30 +108,21 @@ impl BrowserHistoryBackend {
         let history = window.history().map_err(|_| WebHistoryError::HistoryUnavailable)?;
         let _ = history.set_scroll_restoration(web_sys::ScrollRestoration::Manual);
         let location = window.location();
-        let inner = Rc::new(RefCell::new(Inner {
-            window: window.clone(),
-            history,
-            location,
-            throttle: WriteThrottle::new(js_sys::Date::now()),
-            going_since: None,
-            held: Vec::new(),
-        }));
-        let woken = Rc::downgrade(&inner);
-        let wake = Closure::<dyn FnMut()>::new(move || {
-            if let Some(inner) = woken.upgrade() {
-                let mut inner = inner.borrow_mut();
-                if let Some(write) = inner.throttle.woke(js_sys::Date::now()) {
-                    inner.write(&write);
+        let mut wake = None;
+        let inner = Rc::new_cyclic(|this: &Weak<RefCell<Inner>>| {
+            let this = this.clone();
+            let woken = Closure::<dyn FnMut()>::new(move || {
+                if let Some(inner) = this.upgrade() {
+                    through_outbox!(inner.borrow_mut(), woke);
                 }
-            }
+            });
+            let function = woken.as_ref().unchecked_ref::<js_sys::Function>().clone();
+            wake = Some(woken);
+            let outbox = Outbox::new(js_sys::Date::now());
+            RefCell::new(Inner { window: window.clone(), history, location, wake: function, outbox })
         });
-        let hidden = Rc::downgrade(&inner);
-        let pagehide = Listener::new(&window, "pagehide", move |_| {
-            if let Some(inner) = hidden.upgrade() {
-                inner.borrow_mut().flush();
-            }
-        });
-        Ok(Self { inner, wake, popstate: None, _pagehide: pagehide })
+        let _wake = wake.ok_or(WebHistoryError::HistoryUnavailable)?;
+        Ok(Self { inner, _wake, popstate: None })
     }
 
     /// Registers a `window` `"popstate"` listener, detaching any previous listener first.
@@ -169,10 +134,14 @@ impl BrowserHistoryBackend {
         let window = self.inner.borrow().window.clone();
         let inner = Rc::downgrade(&self.inner);
         self.popstate = Listener::new(&window, "popstate", move |_| {
-            if let Some(inner) = inner.upgrade() {
-                inner.borrow_mut().arrive();
+            let on_the_way = inner.upgrade().is_some_and(|inner| {
+                let mut inner = inner.borrow_mut();
+                through_outbox!(inner, arrived);
+                inner.outbox.is_going(js_sys::Date::now())
+            });
+            if !on_the_way {
+                callback();
             }
-            callback();
         });
         if self.popstate.is_some() {
             Ok(())
@@ -196,7 +165,7 @@ impl BrowserHistoryBackend {
 impl HistoryBackend for BrowserHistoryBackend {
     fn current_href(&self) -> String {
         let inner = self.inner.borrow();
-        if let Some(write) = inner.pending() {
+        if let Some(write) = inner.outbox.pending() {
             return write.url.clone();
         }
         let path = inner.location.pathname().unwrap_or_else(|_| "/".to_owned());
@@ -207,7 +176,7 @@ impl HistoryBackend for BrowserHistoryBackend {
 
     fn current_state(&self) -> Option<EntryState> {
         let inner = self.inner.borrow();
-        if let Some(write) = inner.pending() {
+        if let Some(write) = inner.outbox.pending() {
             return Some(write.state.clone());
         }
         let state = inner.history.state().ok().filter(JsValue::is_object)?;
@@ -216,51 +185,21 @@ impl HistoryBackend for BrowserHistoryBackend {
     }
 
     fn push(&mut self, url: &str, state: &EntryState) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        inner.settle();
-        let write = Write { push: true, url: url.to_owned(), state: state.clone() };
-        if inner.is_going() {
-            inner.held.push(write);
-            return true;
-        }
-        inner.flush();
-        inner.throttle.wrote(js_sys::Date::now());
-        inner.write(&write)
+        let write = Write { url: url.to_owned(), state: state.clone() };
+        through_outbox!(self.inner.borrow_mut(), ask, Act::Push(write))
     }
 
     fn replace(&mut self, url: &str, state: &EntryState) {
-        let mut inner = self.inner.borrow_mut();
-        inner.settle();
-        let write = Write { push: false, url: url.to_owned(), state: state.clone() };
-        if inner.is_going() {
-            inner.held.push(write);
-            return;
-        }
-        match inner.throttle.offer(js_sys::Date::now(), write) {
-            Offer::Write(write) => {
-                inner.write(&write);
-            }
-            Offer::WakeIn(ms) => {
-                let _ = inner.window.set_timeout_with_callback_and_timeout_and_arguments_0(
-                    self.wake.as_ref().unchecked_ref(),
-                    ms.ceil() as i32,
-                );
-            }
-            Offer::Wait => {}
-        }
+        let write = Write { url: url.to_owned(), state: state.clone() };
+        through_outbox!(self.inner.borrow_mut(), ask, Act::Replace(write));
     }
 
     fn go(&mut self, delta: isize) {
-        let mut inner = self.inner.borrow_mut();
-        inner.settle();
-        inner.flush();
-        if inner.history.go_with_delta(delta as i32).is_ok() {
-            inner.going_since = Some(js_sys::Date::now());
-        }
+        through_outbox!(self.inner.borrow_mut(), ask, Act::Go(delta));
     }
 
     fn is_going(&self) -> bool {
-        self.inner.borrow().is_going()
+        self.inner.borrow().outbox.is_going(js_sys::Date::now())
     }
 
     fn first_entry_id(&self) -> u64 {

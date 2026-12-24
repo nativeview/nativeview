@@ -120,10 +120,10 @@ fn a_guard_of_a_panel_holds_up_the_change_that_hides_it() {
     assert!(turn(&|h| h.side.push(Some("notes".into()))));
     assert!(turn(&|h| h.selected.set(Some(4))), "the panel stays for another selection");
     assert!(!turn(&|h| h.side.push(None)));
-    assert!(!turn(&|h| h.nav.pop().is_ok()), "Back would hide it as well");
     assert!(!turn(&|h| h.nav.push(App::Home).is_ok()));
+    assert!(!turn(&|h| h.nav.pop().is_ok()), "Back would hide it as well");
     assert_eq!(asked.borrow().len(), 3);
-    let attempt = asked.borrow()[1].clone();
+    let attempt = asked.borrow()[2].clone();
     turn(&|_| {
         attempt.proceed();
         true

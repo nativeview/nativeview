@@ -11,6 +11,7 @@
 //!   [`Outlet`], [`NestedOutlet`], [`ModalHost`], and [`Link`].
 
 mod back;
+mod closing;
 mod components;
 mod driver;
 mod elements;

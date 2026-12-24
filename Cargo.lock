@@ -7779,6 +7779,7 @@ dependencies = [
  "js-sys",
  "nativeview-abi",
  "nativeview-app",
+ "nativeview-app-scene",
  "nativeview-backend-headless",
  "nativeview-codec",
  "nativeview-codegen",

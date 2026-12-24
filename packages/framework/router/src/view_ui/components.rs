@@ -276,7 +276,7 @@ impl<R: Routable> View for RouterProvider<R> {
             // Navigation contexts exist before the first drain, so `on_notification_event` hooks
             // can use `use_router()`; the subtree mounts after it and renders the linked route.
             let links = self.deep_links.config.clone();
-            let nav = Navigator::provide_in_scope(router_scope, driver, route_uri, links);
+            let nav = Navigator::provide_in_scope(router_scope, driver, route_uri, links, None);
 
             if let Some(hook) = self.history_hook {
                 hook(router_scope, nav, &shared_driver);
@@ -513,7 +513,7 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
             );
 
             let links = self.deep_links.config.clone();
-            let nav = Navigator::provide_in_scope(router_scope, driver_sig, route_uri, links);
+            let nav = Navigator::provide_in_scope(router_scope, driver_sig, route_uri, links, Some(active_tab_index));
             let tab_nav = TabNavigator { nav, state: tab_state_sig, active_tab_index };
             provide_context_in_scope(router_scope, tab_nav);
             self.deep_links.install(move |route| {
