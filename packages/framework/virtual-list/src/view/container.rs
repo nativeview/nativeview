@@ -311,6 +311,8 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
                     }
                 }
             };
+            // The absolute layout mark belongs to the list, not to the next positioned ancestor.
+            base = base.position(Position::Relative);
             if eff_direction == InlineDirection::Rtl {
                 base = base.direction(LayoutDirection::Rtl);
             }
