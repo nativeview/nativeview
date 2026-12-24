@@ -159,21 +159,20 @@ fn cpp20_asan_ubsan_batch_bidirectional_lifecycle_and_fuzz() {
         "-Wall",
         "-Wextra",
         "-Werror",
-        "-fsanitize=address,undefined",
         "-fno-omit-frame-pointer",
         "-Demit=",
         "-Dslots=",
         "-Dsignals=",
         "-Dforeach=",
     ])
+    .args(crate::common::native::SANITIZE)
     .arg(format!("-I{}", dir.display()))
     .arg(format!("-I{}", host_cxx_inc.display()))
     .arg(&main_cpp)
     .arg(&staticlib)
     .arg("-o")
     .arg(&exe);
-    #[cfg(target_os = "linux")]
-    cmd.args(["-lpthread", "-ldl", "-lm"]);
+    crate::common::native::link_rust_std(&mut cmd);
     let cpp_build = cmd.output().expect("compile C++20 batch test");
     assert!(
         cpp_build.status.success(),

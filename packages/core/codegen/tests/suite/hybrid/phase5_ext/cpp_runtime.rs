@@ -307,24 +307,21 @@ fn cpp20_ext2_ext3_ext4_ext5_real_runtime() {
     std::fs::write(&driver_cpp, CPP_DRIVER_SRC).expect("write driver.cpp");
     let exe = dir.join("phase5_ext_cpp");
     let host_cxx_inc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host-cxx/include");
-    let mut cmd = Command::new("c++");
+    let mut cmd = crate::common::native::cxx();
     cmd.args([
         "-std=c++20",
         "-Wall",
         "-Wextra",
         "-Werror",
-        "-fsanitize=address,undefined",
-        "-fno-sanitize-recover=all",
     ])
+    .args(crate::common::native::SANITIZE)
     .arg(format!("-I{}", dir.display()))
     .arg(format!("-I{}", host_cxx_inc.display()))
     .arg(&driver_cpp)
     .arg(&staticlib)
     .arg("-o")
     .arg(&exe);
-    if cfg!(target_os = "linux") {
-        cmd.args(["-lpthread", "-ldl", "-lm"]);
-    }
+    crate::common::native::link_rust_std(&mut cmd);
     let build = cmd.output().expect("compile C++20 phase5_ext driver");
     assert!(
         build.status.success(),

@@ -251,20 +251,14 @@ fn camera_c11_rust_byte_identical_roundtrip_and_adversarial() {
         "-Wsign-conversion",
         "-Wshadow",
     ]);
-    if cfg!(any(target_os = "macos", target_os = "linux")) {
-        cmd.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]);
-    }
+    cmd.args(crate::common::native::SANITIZE);
     cmd.arg(format!("-I{}", inc.display()))
         .arg(format!("-I{}", dir.display()))
         .arg(&c_driver)
         .arg(&rust_lib)
         .arg("-o")
         .arg(&exe);
-    if cfg!(target_os = "linux") {
-        cmd.args(["-lpthread", "-ldl", "-lm"]);
-    } else if cfg!(target_os = "macos") {
-        cmd.args(["-framework", "Security", "-framework", "CoreFoundation"]);
-    }
+    crate::common::native::link_rust_std(&mut cmd);
     let build = cmd.output().expect("compile C11 + Rust staticlib parity harness");
     assert!(
         build.status.success(),

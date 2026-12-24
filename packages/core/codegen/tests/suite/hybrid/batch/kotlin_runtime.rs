@@ -587,7 +587,7 @@ fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
             ));
             let helper_cpp = dir.join("test_jni_helper.cpp");
             std::fs::write(&helper_cpp, TEST_JNI_HELPER_CPP).unwrap();
-            let mut cmd = Command::new("c++");
+            let mut cmd = crate::common::native::cxx();
             cmd.args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fPIC"]);
             if cfg!(target_os = "macos") {
                 cmd.arg("-dynamiclib");
@@ -603,9 +603,7 @@ fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
                 .arg(&staticlib)
                 .arg("-o")
                 .arg(&dylib);
-            if cfg!(target_os = "linux") {
-                cmd.args(["-lpthread", "-ldl", "-lm"]);
-            }
+            crate::common::native::link_rust_std(&mut cmd);
             let out = cmd.output().expect("compile real JNI dylib");
             assert!(
                 out.status.success(),
@@ -683,14 +681,14 @@ fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
         let harness = dir.join("fake_jni_batch_harness.cpp");
         std::fs::write(&harness, FAKE_JNI_BATCH_HARNESS_CPP).unwrap();
         let exe = dir.join("batch_checkjni_e2e");
-        let mut cmd = Command::new("c++");
+        let mut cmd = crate::common::native::cxx();
         cmd.args([
             "-std=c++20",
             "-Wall",
             "-Wextra",
             "-Werror",
-            "-fsanitize=address,undefined",
         ])
+        .args(crate::common::native::SANITIZE)
         .arg(format!("-I{}", fake_dir.display()))
         .arg(format!("-I{}", dir.display()))
         .arg(format!("-I{}", host_cxx_inc.display()))
@@ -698,9 +696,7 @@ fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
         .arg(&staticlib)
         .arg("-o")
         .arg(&exe);
-        if cfg!(target_os = "linux") {
-            cmd.args(["-lpthread", "-ldl", "-lm"]);
-        }
+        crate::common::native::link_rust_std(&mut cmd);
         let b = cmd.output().expect("compile CheckJNI harness");
         assert!(
             b.status.success(),
@@ -822,7 +818,7 @@ int32_t nv_mod_hostile_kv_submit_batch(
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_EXTENSION
     ));
-    let mut cc = Command::new("c++");
+    let mut cc = crate::common::native::cxx();
     cc.args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fPIC"]);
     if cfg!(target_os = "macos") { cc.arg("-dynamiclib"); } else { cc.arg("-shared"); }
     cc.arg(format!("-I{}", jdk_inc.display()))

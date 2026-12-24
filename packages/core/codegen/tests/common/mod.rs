@@ -6,6 +6,7 @@
 
 #![allow(dead_code)]
 
+pub mod native;
 pub mod rustc;
 pub mod specs;
 pub mod table_desc;

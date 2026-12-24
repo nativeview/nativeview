@@ -404,7 +404,7 @@ fn kotlin_ext2_ext3_ext4_ext5_real_runtime() {
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_EXTENSION
     ));
-    let mut cxx = Command::new("c++");
+    let mut cxx = crate::common::native::cxx();
     cxx.args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fPIC"]);
     if cfg!(target_os = "macos") {
         cxx.arg("-dynamiclib");
@@ -420,9 +420,7 @@ fn kotlin_ext2_ext3_ext4_ext5_real_runtime() {
         .arg(&staticlib)
         .arg("-o")
         .arg(&dylib);
-    if cfg!(target_os = "linux") {
-        cxx.args(["-lpthread", "-ldl", "-lm"]);
-    }
+    crate::common::native::link_rust_std(&mut cxx);
     let b = cxx.output().expect("compile JNI dylib");
     assert!(
         b.status.success(),

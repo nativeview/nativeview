@@ -91,7 +91,8 @@ fn cpp20_fixed_arrays_cross_the_codec_c_abi_and_live_provider() {
     let exe = dir.join(format!("driver{}", std::env::consts::EXE_SUFFIX));
     run_ok(
         Command::new("clang++")
-            .args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined"])
+            .args(["-std=c++20", "-Wall", "-Wextra", "-Werror"])
+            .args(crate::common::native::SANITIZE)
             .arg(format!("-I{}", dir.display()))
             .arg(&driver)
             .arg(&staticlib)

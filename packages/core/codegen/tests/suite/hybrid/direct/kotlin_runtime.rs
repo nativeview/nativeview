@@ -602,7 +602,7 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
                  }\n",
             )
             .unwrap();
-            let mut cmd = Command::new("c++");
+            let mut cmd = crate::common::native::cxx();
             cmd.args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fPIC"]);
             if cfg!(target_os = "macos") {
                 cmd.arg("-dynamiclib");
@@ -618,9 +618,7 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
                 .arg(&staticlib)
                 .arg("-o")
                 .arg(&dylib);
-            if cfg!(target_os = "linux") {
-                cmd.args(["-lpthread", "-ldl", "-lm"]);
-            }
+            crate::common::native::link_rust_std(&mut cmd);
             let out = cmd.output().expect("compile real JNI shared library");
             assert!(
                 out.status.success(),
@@ -698,14 +696,14 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
         let harness = dir.join("jni_direct_harness.cpp");
         std::fs::write(&harness, JNI_DIRECT_HARNESS_CPP).unwrap();
         let exe = dir.join("direct_jni_e2e");
-        let mut cmd = Command::new("c++");
+        let mut cmd = crate::common::native::cxx();
         cmd.args([
             "-std=c++20",
             "-Wall",
             "-Wextra",
             "-Werror",
-            "-fsanitize=address,undefined",
         ])
+        .args(crate::common::native::SANITIZE)
         .arg(format!("-I{}", fake_dir.display()))
         .arg(format!("-I{}", dir.display()))
         .arg(format!("-I{}", host_cxx_inc.display()))
@@ -713,9 +711,7 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
         .arg(&staticlib)
         .arg("-o")
         .arg(&exe);
-        if cfg!(target_os = "linux") {
-            cmd.args(["-lpthread", "-ldl", "-lm"]);
-        }
+        crate::common::native::link_rust_std(&mut cmd);
         let b = cmd.output().expect("compile JNI direct harness");
         assert!(
             b.status.success(),

@@ -163,7 +163,7 @@ guard ping == UInt32(truncatingIfNeeded: expectedCounter), replyBytes > 0 else {
             std::env::consts::DLL_PREFIX,
             std::env::consts::DLL_EXTENSION
         ));
-        let mut cc = Command::new("c++");
+        let mut cc = crate::common::native::cxx();
         cc.args(["-std=c++20", "-O2", "-fPIC"]);
         if cfg!(target_os = "macos") { cc.arg("-dynamiclib"); } else { cc.arg("-shared"); }
         cc.arg(format!("-I{}", jdk_inc.display()))

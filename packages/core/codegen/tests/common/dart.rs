@@ -31,7 +31,9 @@ linter:
 /// The `file:` URI of `p`: Dart package configurations and Node's `--import` take no Windows path.
 pub fn to_file_uri(p: &Path) -> String {
     let canonical = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    // Windows canonicalizes to a verbatim path (`\\?\C:\dir`), which is no part of a URI.
     let s = canonical.to_string_lossy().replace('\\', "/");
+    let s = s.strip_prefix("//?/").unwrap_or(&s);
     if s.starts_with('/') {
         format!("file://{s}")
     } else {

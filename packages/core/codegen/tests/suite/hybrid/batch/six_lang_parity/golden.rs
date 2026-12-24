@@ -36,7 +36,7 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
         let cpp_src = dir.join("cpp_parity.cpp");
         std::fs::write(&cpp_src, CPP_PARITY_CPP).unwrap();
         let cpp_exe = dir.join("cpp_parity");
-        let out = Command::new("c++")
+        let out = crate::common::native::cxx()
             .args(["-std=c++20", "-Wall", "-Wextra", "-Werror"])
             .arg(format!("-I{}", dir.display()))
             .arg(format!("-I{}", host_cxx_inc.display()))

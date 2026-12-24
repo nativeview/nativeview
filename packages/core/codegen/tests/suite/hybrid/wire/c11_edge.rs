@@ -34,20 +34,14 @@ fn compile_and_run_c11_with_rust(dir: &Path, inc: &Path, mod_inc: &Path, c_src: 
         "-Wsign-conversion",
         "-Wshadow",
     ]);
-    if cfg!(any(target_os = "macos", target_os = "linux")) {
-        cmd.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]);
-    }
+    cmd.args(crate::common::native::SANITIZE);
     cmd.arg(format!("-I{}", inc.display()))
         .arg(format!("-I{}", mod_inc.display()))
         .arg(&c_driver)
         .arg(rust_lib)
         .arg("-o")
         .arg(&exe);
-    if cfg!(target_os = "linux") {
-        cmd.args(["-lpthread", "-ldl", "-lm"]);
-    } else if cfg!(target_os = "macos") {
-        cmd.args(["-framework", "Security", "-framework", "CoreFoundation"]);
-    }
+    crate::common::native::link_rust_std(&mut cmd);
     let build = cmd.output().expect("compile C11 + Rust parity driver");
     assert!(
         build.status.success(),

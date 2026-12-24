@@ -692,7 +692,7 @@ fn c11_and_cpp20_direct_ffi_compile_with_qt_macros_and_run_bidirectional_e2e() {
     let cpp_main = dir.join("main.cpp");
     std::fs::write(&cpp_main, CPP_HARNESS_SRC).unwrap();
     let exe = dir.join("direct_cpp_e2e");
-    let mut build = Command::new("c++");
+    let mut build = crate::common::native::cxx();
     build
         .args([
             "-std=c++20",
@@ -703,17 +703,15 @@ fn c11_and_cpp20_direct_ffi_compile_with_qt_macros_and_run_bidirectional_e2e() {
             "-Dslots=",
             "-Dsignals=",
             "-Dforeach=",
-            "-fsanitize=address,undefined",
         ])
+        .args(crate::common::native::SANITIZE)
         .arg(format!("-I{}", dir.display()))
         .arg(format!("-I{}", host_cxx_inc.display()))
         .arg(&cpp_main)
         .arg(&staticlib)
         .arg("-o")
         .arg(&exe);
-    if cfg!(target_os = "linux") {
-        build.args(["-lpthread", "-ldl", "-lm"]);
-    }
+    crate::common::native::link_rust_std(&mut build);
     let b_out = build.output().expect("compile C++20 direct E2E");
     assert!(
         b_out.status.success(),
