@@ -21,11 +21,13 @@ const MICROTASK_BORROW_RETRY_LIMIT: u8 = 4;
 const MAX_BORROW_RETRIES: u8 = 16;
 
 type WakeTrampoline = Box<dyn Fn(bool)>;
+/// `(owner key, session, whether the owner is active)`.
+type SyncSession = (usize, Weak<RefCell<WebAppSession>>, Rc<Cell<bool>>);
 
 thread_local! {
     static WAKE_TRAMPOLINES: RefCell<Vec<(usize, WakeTrampoline)>> =
         const { RefCell::new(Vec::new()) };
-    static SYNC_SESSIONS: RefCell<Vec<(usize, Weak<RefCell<WebAppSession>>, Rc<Cell<bool>>)>> =
+    static SYNC_SESSIONS: RefCell<Vec<SyncSession>> =
         const { RefCell::new(Vec::new()) };
 }
 

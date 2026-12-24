@@ -35,6 +35,8 @@ use crate::wasm::triggers::{
     HoistedSlot, find_node_element, focus_active_item, focus_in_place, hoist_node_into_slot, viewport_size,
 };
 
+type EventClosure = Closure<dyn FnMut(web_sys::Event)>;
+
 pub(crate) struct ActivePopover {
     pub node_id: NodeId,
     pub open_dismiss_revision: u32,
@@ -54,16 +56,16 @@ pub(crate) struct ActivePopover {
     pub(crate) hoisted_accessories: Vec<(usize, HoistedSlot)>,
     preview_snapshot: Option<PreviewConfig>,
     pub(crate) accessories_snapshot: Vec<MenuAccessory>,
-    preview_click_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
+    preview_click_cb: Option<EventClosure>,
     pub cascade: CascadeDom,
     pub sinks: WebRootEventSinks,
     pub requested_deferred: Vec<u32>,
     pub previous_focus: Option<web_sys::HtmlElement>,
-    click_cb: Closure<dyn FnMut(web_sys::Event)>,
-    move_cb: Closure<dyn FnMut(web_sys::Event)>,
+    click_cb: EventClosure,
+    move_cb: EventClosure,
     key_cb: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
     stack_key_cb: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
-    doc_pointerdown: Option<(web_sys::Document, Closure<dyn FnMut(web_sys::Event)>)>,
+    doc_pointerdown: Option<(web_sys::Document, EventClosure)>,
 }
 
 impl ActivePopover {
@@ -166,7 +168,7 @@ fn mount_hoisted_extras(
     sinks: &WebRootEventSinks,
 ) -> (
     Option<PreviewMount>,
-    Option<Closure<dyn FnMut(web_sys::Event)>>,
+    Option<EventClosure>,
     Vec<(usize, HoistedSlot)>,
 ) {
     let mut used = Vec::with_capacity(1 + spec.accessories.len());

@@ -249,10 +249,11 @@ fn deliver(session: &mut WebAppSession, prev: &WindowEnv, next: &WindowEnv) {
 pub(super) fn accepts_text(el: &web_sys::Element) -> bool {
     match el.tag_name().as_str() {
         "TEXTAREA" => true,
-        "INPUT" => !matches!(
-            el.get_attribute("type").map(|t| t.to_ascii_lowercase()).as_deref(),
-            Some("button" | "checkbox" | "color" | "file" | "hidden" | "image" | "radio" | "range" | "reset" | "submit")
-        ),
+        "INPUT" => !el.get_attribute("type").is_some_and(|given| {
+            ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"]
+                .iter()
+                .any(|without_text| given.eq_ignore_ascii_case(without_text))
+        }),
         _ => el.dyn_ref::<web_sys::HtmlElement>().is_some_and(web_sys::HtmlElement::is_content_editable),
     }
 }

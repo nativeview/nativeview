@@ -423,6 +423,7 @@ pub(crate) trait StyleSheetHook {
     fn class_naming(&self) -> crate::CssClassNaming;
     fn clear(&mut self);
     fn rule_count(&self) -> usize;
+    #[cfg(feature = "hydrate")]
     fn seed_ssr_hashes_csv(&mut self, hashes_csv: &str);
     fn resolve_node(
         &mut self,
@@ -459,6 +460,7 @@ impl StyleSheetHook for crate::StyleSheetCache {
     fn rule_count(&self) -> usize {
         crate::StyleSheetCache::rule_count(self)
     }
+    #[cfg(feature = "hydrate")]
     fn seed_ssr_hashes_csv(&mut self, hashes_csv: &str) {
         crate::StyleSheetCache::seed_ssr_hashes(self, hashes_csv.split(','));
     }

@@ -61,6 +61,7 @@ impl WebDevToolsController {
 }
 
 impl WebDevToolsController {
+    #[expect(clippy::disallowed_methods, reason = "the session holds its app type-erased")]
     fn run_state<R>(&self, f: impl FnOnce(&DevToolsState) -> R) -> R {
         let mut f = Some(f);
         let res = self

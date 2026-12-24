@@ -4,13 +4,17 @@ use std::cell::Cell;
 
 use wasm_bindgen::prelude::*;
 
+/// Calls back with the service slots of one surface.
+pub type WithServiceSlots =
+    fn(nativeview_abi::SurfaceId, &mut dyn FnMut(&nativeview_host_services::ServiceSlots));
+
 /// Host-shell callbacks wired by `hosts/web-shell` at WASM startup so `dev-probes` can inspect
 /// active surface host guards without `packages/tools/web-probes` depending on `hosts/web-shell`.
 #[derive(Clone, Copy)]
 pub struct HostServicesProbeHooks {
     pub delivered_theme: fn(nativeview_abi::SurfaceId) -> Option<(u32, Option<nativeview_system_env::ThemeSnapshot>)>,
     pub direct_env: fn(nativeview_abi::SurfaceId) -> Option<nativeview_abi::NvDirectHostEnv>,
-    pub with_service_slots: fn(nativeview_abi::SurfaceId, &mut dyn FnMut(&nativeview_host_services::ServiceSlots)),
+    pub with_service_slots: WithServiceSlots,
 }
 
 thread_local! {

@@ -5,7 +5,7 @@ use nativeview_backend_web::css::box_shape::{
 use nativeview_backend_web::WebCap;
 use nativeview_backend_web::css::patch::write_row_patch_view_decls;
 use nativeview_backend_web::{
-    SHAPE_CHROME_ATTR, WebBackend, write_css_border_shape, write_css_clip_shape, write_path_data,
+    WebBackend, write_css_border_shape, write_css_clip_shape, write_path_data,
     write_path_data_view,
 };
 use nativeview_engine::shape::{BoxShapeExt, Cutout};
@@ -329,6 +329,8 @@ fn state_and_responsive_patches_emit_and_reset_border_shape() {
 #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
 #[test]
 fn hydration_adopts_shaped_nodes_and_ignores_shape_chrome_svg() {
+    use nativeview_backend_web::SHAPE_CHROME_ATTR;
+
     register_core_tables();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
