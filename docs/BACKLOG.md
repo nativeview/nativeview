@@ -18,7 +18,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
 ## P1 — Live Bugs & Regressions
 
 - [ ] **Skia shell `kitchen_sink_skia_angular_drag_bounded_rubber_band_and_inertial_spinner` red on `main`** (seen 24.12.2026 at `c9f7ffd240`): the spinner has no velocity after the release and does not coast.
-- [ ] **Android `HostConformanceTest` red on `main`** (seen 24.12.2026 with the backend of `f4fa3ef0a1`): `components/progress_bar_value_and_paint #9` gets no event, expects `[5, 0]`.
 - [ ] **Skia context-menu preview and accessories**: `context-menu/skia` flattens the `Preview` and `MenuAccessory` subtrees to text lines and estimated cells (`paint_extras.rs`, `overlay.rs`, `layout::estimate_node_size`) instead of laying out and painting the live scene subtree. Give `PaintLayer` a way to paint a laid-out subtree at a position, then delete the estimates. The popup should also lift the preview for touch only, like the web.
 - [ ] **Touch type sizes of the Skia context menu**: rows opened by a finger are 44 px high, labels and icons keep the desktop size (the web uses 16 px / 20 px).
 - [ ] **Hold → drag → release (`TouchScrubber`) on the remaining context-menu leaves**: the core state machine and its C++ entry point (`HostSession::dispatch_pointer_scrub`) exist; these leaves do not feed it yet.
