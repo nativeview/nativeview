@@ -1,5 +1,5 @@
 use crate::TaffyStoreLayout;
-use nativeview_tables::tables::{Display, FlexDirection, Layout, Position, Visual};
+use nativeview_tables::tables::{Display, FlexDirection, Layout, Overlay, OverlayFlags, OverlayLayer, Position, Visual};
 use nativeview_engine::Viewport;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 
@@ -96,6 +96,46 @@ fn empty_tree_and_dead_root_hoist_nothing() {
     assert_eq!(layout.hoisted.pool_len(), 0);
     layout.compute_layout(&store, NodeId::ROOT, VP);
     assert_matches_fresh_layout(&store, &layout);
+}
+
+/// The top layer does not change the containing block: a fixed box in an open overlay is placed and
+/// sized in the viewport, however small the overlay is.
+#[test]
+fn fixed_box_in_an_open_overlay_is_laid_out_in_the_viewport() {
+    let mut store = NodeStore::new();
+    let mut layout = TaffyStoreLayout::new();
+    let mut changes = ChangeSet::default();
+    let (overlay, fixed) = {
+        let mut tx = store.tx();
+        let [overlay, fixed] = [(); 2].map(|_| tx.create());
+        tx.set_children(NodeId::ROOT, &[overlay]);
+        tx.set_children(overlay, &[fixed]);
+        tx.edit::<Overlay>(overlay).layer(OverlayLayer::Menu).options(OverlayFlags::OPEN);
+        tx.edit::<Layout>(overlay)
+            .position(Position::Fixed)
+            .inset_left(Length::points(30.0))
+            .inset_top(Length::points(40.0))
+            .width(Length::points(0.0))
+            .height(Length::points(0.0));
+        tx.edit::<Layout>(fixed)
+            .position(Position::Fixed)
+            .inset_left(Length::points(10.0))
+            .inset_top(Length::points(20.0))
+            .width(Length::percent(50.0))
+            .height(Length::points(8.0));
+        tx.commit_into(&mut changes);
+        (overlay, fixed)
+    };
+    layout_once(&mut store, &changes, &mut layout);
+    let r = layout.layout_of(fixed).expect("fixed laid out");
+    assert_eq!((r.x, r.y, r.width), (10.0, 20.0, 200.0));
+
+    // A transform (an entrance animation) makes the overlay the containing block, as in CSS.
+    let mut tx = store.tx();
+    tx.edit::<nativeview_tables::tables::Transform>(overlay).translate_x(4.0);
+    tx.commit_into(&mut changes);
+    layout_once(&mut store, &changes, &mut layout);
+    assert_eq!(layout.layout_of(fixed).expect("fixed laid out").width, 0.0);
 }
 
 #[test]

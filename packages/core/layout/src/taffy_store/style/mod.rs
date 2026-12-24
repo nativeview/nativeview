@@ -316,16 +316,16 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn is_containing_block(&self) -> ContainingBlockClaims {
-        let is_open_ov = self.is_hoisted_open_overlay();
         let is_contents = !self.is_root() && self.effective_display() == NvDisplay::Contents;
         let has_tf =
             !self.is_hidden() && !is_contents && self.flags.contains(StyleViewFlags::HAS_TRANSFORM);
         ContainingBlockClaims {
+            // An open overlay is `Fixed`, so it is one for `absolute` boxes; as in CSS, only a
+            // transform makes a box the containing block of `fixed` ones.
             absolute: has_tf
-                || is_open_ov
                 || self.position().is_positioned()
                 || self.flags.contains(StyleViewFlags::LIST_ITEM),
-            fixed: has_tf || is_open_ov,
+            fixed: has_tf,
         }
     }
 
