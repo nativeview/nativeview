@@ -421,6 +421,11 @@ Two events, on the container:
 
 **What is no text**: bullets, numbers, buttons, and comments between the fields are not editable (`contenteditable="false"`), so the caret passes over them. A place the browser reports in one of them counts as the nearest place in a field.
 
+**Built on Web** (`nativeview-text-input-web`, `src/rich/region.rs`); Skia follows. Two things browsers taught us:
+
+- What is no text is not selectable either (`user-select: none`). Where a region begins or ends with something that is only not editable, Chrome and Safari answer "select all" with a caret.
+- "Cancelable" is not a promise. Chrome on Android deletes after the event was canceled. Until the end of the task, every change that comes from no commit is undone in reverse.
+
 Touch uses the browser's own handles on Web and block handles elsewhere (slice 7).
 
 ### 4.4 Clipboard

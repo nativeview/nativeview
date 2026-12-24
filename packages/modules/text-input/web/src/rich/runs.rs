@@ -177,6 +177,7 @@ pub(crate) fn change(old: &str, new: &str, caret: Option<usize>) -> Option<Chang
 #[cfg(any(target_arch = "wasm32", test))]
 /// Moves `spans` along with an edit, until the app sends its own. Text typed inside a span or right
 /// behind it looks like the span; replaced text looks like what it replaces.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn shift(spans: &mut Vec<TextInputSpan>, change: Change) {
     let Change {
         at,

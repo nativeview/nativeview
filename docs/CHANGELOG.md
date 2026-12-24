@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Several text fields as one text on the web
+
+- **`TextRegion` (`packages/modules/text-input/`)** on a container reads the fields inside as one text. A selection goes over several of them, by mouse, touch, and keys, and arrows cross from one to the next. Typing in one field stays a `Change` of it; Enter, a deletion over fields, undo, copy, cut, and paste arrive at the container as a `RegionCommand`.
+- **An input method over several fields** starts in the first: the app deletes the selection before the browser composes, which would otherwise merge elements of the renderer.
+- **What a browser does after an event was canceled is taken back (`web/src/rich/guard.rs`)**: Chrome on Android calls the deletion a keyboard asks for cancelable and makes it anyway. Backspace in the middle of a word took two letters.
+- **Enter in a formatted field of one line** wrote a space when the app listened for no `Submit`.
+- **A web system can bring others along** (`WebTableSystem::register_companions`), for tables that only work together.
+- **Closing a surface** no longer leaves an observer behind that called into freed code.
+- **Speed**, unoptimized build in Chrome: a key takes 0.6 ms in a document of 300 and of 2,000 blocks, Enter 2.3 and 7.5 ms, building the page 30 and 141 ms.
+
+---
+
 ## Text fields on the web: writing together, and undo from the menu
 
 - **What others write into a field while its user composes stays**: text that arrived during a composition (Japanese, but also nearly every word on Android) was overwritten as soon as the composition ended. Now both changes are kept, in plain fields and in fields with formatted text. Where both changed the same words, both texts stay, and the user sees it.

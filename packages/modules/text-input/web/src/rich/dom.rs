@@ -6,9 +6,11 @@ use nativeview_text_input::{
     TextInputSpan, TextSelection, utf8_byte_to_utf16_offset, utf16_offset_to_utf8_byte,
 };
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Element, Node, Text};
+use web_sys::{Element, HtmlElement, Node, Text};
 
 use super::Rules;
+use super::guard::Guard;
+use super::region::RichRegion;
 use super::runs::{Change, FILLER, change, needs_filler, runs, shift};
 
 /// Steps a field remembers for undo.
@@ -20,7 +22,24 @@ const PAUSE_MS: f64 = 1_000.0;
 #[derive(Debug, Default)]
 pub(crate) struct RichFields {
     fields: HashMap<NodeId, RichField>,
+    /// The field of every element, to find the one an event is in without asking them all.
+    nodes: Elements,
+    pub(super) regions: HashMap<NodeId, RichRegion>,
+    /// Takes back what a browser does after an event was canceled.
+    pub(super) guard: Guard,
+    /// Whether the nodes in the regions have changed.
+    pub(super) unsealed: bool,
     observer: Option<web_sys::MutationObserver>,
+}
+
+/// Elements with the raw id of their node.
+#[derive(Debug)]
+struct Elements(js_sys::WeakMap);
+
+impl Default for Elements {
+    fn default() -> Self {
+        Self(js_sys::WeakMap::new())
+    }
 }
 
 #[derive(Debug)]
@@ -39,6 +58,9 @@ pub(crate) struct RichField {
     /// Spans the app sent while the browser owned the text.
     late_spans: Option<Vec<TextInputSpan>>,
     pub(crate) rules: Rules,
+    /// A region reads the field together with others: it has the focus and takes the input, and the
+    /// app keeps the history.
+    pub(crate) in_region: bool,
     /// Selection to make once the field has the focus: the browser would give it the focus.
     wanted: Option<TextSelection>,
     /// Undo steps of the user, for apps that keep none themselves.
@@ -59,15 +81,26 @@ impl RichFields {
 
     /// The field whose element is `el`.
     pub(crate) fn node_of(&self, el: &Node) -> Option<NodeId> {
-        self.fields
-            .iter()
-            .find(|(_, f)| f.el.contains(Some(el)))
-            .map(|(&node, _)| node)
+        let mut at = Some(el.clone());
+        while let Some(el) = at {
+            if let Some(raw) = self.nodes.0.get(&el).as_f64() {
+                let node = NodeId::from_raw(raw as u32)?;
+                return self.get(node).filter(|f| *f.el == el).map(|_| node);
+            }
+            at = el.parent_node();
+        }
+        None
+    }
+
+    pub(super) fn for_each(&mut self, mut change: impl FnMut(NodeId, &mut RichField)) {
+        for (&node, field) in &mut self.fields {
+            change(node, field);
+        }
     }
 
     /// The field with the focus, and what the user may do in it.
     pub(crate) fn focused(&self) -> Option<(NodeId, Rules)> {
-        let (&node, field) = self.fields.iter().find(|(_, f)| f.has_focus())?;
+        let (&node, field) = self.fields.iter().find(|(_, f)| !f.in_region && f.has_focus())?;
         Some((node, field.rules))
     }
 
@@ -83,6 +116,7 @@ impl RichFields {
             if let Some(observer) = &self.observer {
                 observe(observer, el);
             }
+            self.nodes.0.set(el, &JsValue::from(node.raw()));
             self.fields.insert(node, RichField::new(el.clone()));
         }
         self.fields.get_mut(&node).expect("just mounted")
@@ -94,6 +128,7 @@ impl RichFields {
 
     pub(crate) fn clear(&mut self) {
         self.fields.clear();
+        self.regions.clear();
     }
 
     /// Reports changes others make to the fields to `observer`.
@@ -127,6 +162,7 @@ impl RichField {
             spans: Vec::new(),
             late_spans: None,
             rules: Rules::default(),
+            in_region: false,
             wanted: None,
             past: Vec::new(),
             future: Vec::new(),
@@ -219,6 +255,9 @@ impl RichField {
     }
 
     fn remember(&mut self, typed_at: Option<usize>) {
+        if self.in_region {
+            return;
+        }
         self.future.clear();
         let goes_on = self
             .typing
@@ -368,7 +407,13 @@ impl RichField {
             Some(shadow) => shadow.active_element(),
             None => self.el.owner_document().and_then(|d| d.active_element()),
         };
-        active.as_ref() == Some(&self.el)
+        match active {
+            Some(active) if self.in_region => {
+                let takes_input = active.dyn_ref().is_some_and(HtmlElement::is_content_editable);
+                takes_input && active.contains(Some(&self.el))
+            }
+            active => active.as_ref() == Some(&self.el),
+        }
     }
 
     /// Makes the selection that was asked for before the field had the focus.
@@ -382,7 +427,8 @@ impl RichField {
     pub(crate) fn select(&mut self, selection: TextSelection) {
         let selection = selection.clamp(&self.shown);
         if !self.has_focus() {
-            self.wanted = Some(selection);
+            // A region is asked for its own selection.
+            self.wanted = Some(selection).filter(|_| !self.in_region);
             return;
         }
         if self.selection() == Some(selection) {
@@ -407,7 +453,7 @@ impl RichField {
     }
 
     /// The place in the element before a byte of the text.
-    fn place(&self, offset: usize) -> (Node, u32) {
+    pub(super) fn place(&self, offset: usize) -> (Node, u32) {
         let mut left = utf8_byte_to_utf16_offset(&self.shown, offset) as u32;
         let mut child = self.el.first_child();
         while let Some(node) = child {
@@ -424,7 +470,7 @@ impl RichField {
 }
 
 /// The selection of the tree `el` is in. In a shadow tree the document only knows its host.
-fn selection_of(el: &Element) -> Option<web_sys::Selection> {
+pub(super) fn selection_of(el: &Element) -> Option<web_sys::Selection> {
     let tree = el.get_root_node();
     let own = js_sys::Reflect::get(&tree, &JsValue::from_str("getSelection"))
         .ok()

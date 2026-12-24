@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::hash::HashSet;
-use nativeview_abi::NodeId;
+use nativeview_abi::{EventId, NodeId};
 use nativeview_store::NvTable;
 use nativeview_text_input::{
     utf16_offset_to_utf8_byte, utf8_byte_to_utf16_offset, TextInput, TextInputEvent,
@@ -111,51 +111,64 @@ pub(crate) fn attach_root_listeners(
     let comp_end_ev = TextInputEvent::CompositionEnd.event_id();
     let sel_ev = TextInputEvent::SelectionChange.event_id();
 
+    // The field an event is in: in a region, the one the user composes in.
+    let field_of = {
+        let (r, sinks) = (ctx.root.clone(), ctx.sinks.clone());
+        let (mounted, rich) = (Arc::clone(mounted_nodes), rich.clone());
+        move |ev: &web_sys::Event, event: EventId| {
+            if rich.region_at(ev).is_some() {
+                return rich.composes_in(ev, event == comp_start_ev);
+            }
+            let el = nativeview_backend_web::target_to_element(ev.target())?;
+            let chain = nativeview_backend_web::collect_ancestors(&el, &r);
+            let found = sinks.find(&chain, |st, id| {
+                mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
+                    || st.listens_slot(slot, id, event)
+            });
+            found.cloned()
+        }
+    };
+
     // 1. `input` listener
     {
-        let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
         let sync = Arc::clone(sync_tracker);
-        let mounted = Arc::clone(mounted_nodes);
         let ime = Arc::clone(ime_guard);
+        let field_of = field_of.clone();
         ctx.on_root("input", false, move |ev| {
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+            if let Some(region) = rich.region_at(&ev) {
+                return rich.settle_region(region);
+            }
+            let Some((id, target_el)) = field_of(&ev, change_ev) else {
                 return;
             };
-            let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-            let Some((id, target_el)) = sinks.find(&chain, |st, id| {
-                mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
-                    || st.listens_slot(slot, id, change_ev)
-            }) else {
-                return;
-            };
-            if ime.is_composing_node(*id) {
+            if ime.is_composing_node(id) {
                 return;
             }
-            if lock(&rich.fields).get(*id).is_some() {
+            if lock(&rich.fields).get(id).is_some() {
                 // The browser wrote it, because the event could not be canceled.
-                rich.settle(*id);
+                rich.settle(id);
                 return;
             }
-            let value = read_dom_control_value(target_el).unwrap_or_default();
-            let live_sel = read_dom_control_selection(target_el, &value);
+            let value = read_dom_control_value(&target_el).unwrap_or_default();
+            let live_sel = read_dom_control_selection(&target_el, &value);
             let mut tracker = sync.lock().unwrap_or_else(|e| e.into_inner());
-            let changed = tracker.on_input_event(*id, value, false);
+            let changed = tracker.on_input_event(id, value, false);
             // Only a `Change` carries the selection; an unchanged value must leave the baseline
             // alone so the following `selectionchange`/`keyup` still reports the caret move.
             if changed.is_some()
                 && let Some(sel) = live_sel
             {
-                tracker.record_selection(*id, sel);
+                tracker.record_selection(id, sel);
             }
             drop(tracker);
             if let Some(changed) = changed {
                 if let Some(sel) = live_sel {
                     sinks.emit(|q, sid, ts| {
-                        q.push_text_change_with_selection(sid, *id, ts, &changed, sel);
+                        q.push_text_change_with_selection(sid, id, ts, &changed, sel);
                     });
                 } else {
-                    sinks.emit(|q, sid, ts| q.push_text_change(sid, *id, ts, &changed));
+                    sinks.emit(|q, sid, ts| q.push_text_change(sid, id, ts, &changed));
                 }
             }
         });
@@ -163,72 +176,48 @@ pub(crate) fn attach_root_listeners(
 
     // 2. `compositionstart`
     {
-        let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
-        let mounted = Arc::clone(mounted_nodes);
         let ime = Arc::clone(ime_guard);
+        let field_of = field_of.clone();
         ctx.on_root("compositionstart", false, move |ev| {
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                return;
-            };
-            let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-            if let Some((id, _)) = sinks.find(&chain, |st, id| {
-                mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
-                    || st.listens_slot(slot, id, comp_start_ev)
-            }) {
-                sinks.emit(|q, sid, ts| web_composition_start(&ime, sid, *id, ts, q));
+            if let Some((id, _)) = field_of(&ev, comp_start_ev) {
+                sinks.emit(|q, sid, ts| web_composition_start(&ime, sid, id, ts, q));
             }
         });
     }
 
     // 3. `compositionupdate`
     {
-        let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
-        let mounted = Arc::clone(mounted_nodes);
         let ime = Arc::clone(ime_guard);
+        let field_of = field_of.clone();
         ctx.on_root("compositionupdate", false, move |ev| {
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                return;
-            };
-            let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-            if let Some((id, _)) = sinks.find(&chain, |st, id| {
-                mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
-                    || st.listens_slot(slot, id, comp_update_ev)
-            }) {
+            if let Some((id, _)) = field_of(&ev, comp_update_ev) {
                 let data = ev
                     .dyn_ref::<web_sys::CompositionEvent>()
                     .and_then(web_sys::CompositionEvent::data)
                     .unwrap_or_default();
-                sinks.emit(|q, sid, ts| web_composition_update(&ime, sid, *id, ts, &data, q));
+                sinks.emit(|q, sid, ts| web_composition_update(&ime, sid, id, ts, &data, q));
             }
         });
     }
 
     // 4. `compositionend`
     {
-        let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
         let sync = Arc::clone(sync_tracker);
-        let mounted = Arc::clone(mounted_nodes);
         let ime = Arc::clone(ime_guard);
         let fields = Arc::clone(rich_fields);
+        let field_of = field_of.clone();
         ctx.on_root("compositionend", false, move |ev| {
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                return;
-            };
-            let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-            if let Some((id, target_el)) = sinks.find(&chain, |st, id| {
-                mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
-                    || st.listens_slot(slot, id, comp_end_ev)
-            }) {
+            if let Some((id, target_el)) = field_of(&ev, comp_end_ev) {
                 let committed = ev
                     .dyn_ref::<web_sys::CompositionEvent>()
                     .and_then(web_sys::CompositionEvent::data)
                     .unwrap_or_default();
-                let full = live_value(&fields, *id, target_el);
-                let live_sel = live_selection(&fields, *id, target_el, &full);
-                if let Some(field) = lock(&fields).get_mut(*id) {
+                let full = live_value(&fields, id, &target_el);
+                let live_sel = live_selection(&fields, id, &target_el, &full);
+                if let Some(field) = lock(&fields).get_mut(id) {
                     field.adopt(&full);
                 }
                 sinks.emit(|q, sid, ts| {
@@ -237,7 +226,7 @@ pub(crate) fn attach_root_listeners(
                         &ime,
                         &mut tracker,
                         sid,
-                        *id,
+                        id,
                         ts,
                         &committed,
                         &full,
@@ -247,13 +236,13 @@ pub(crate) fn attach_root_listeners(
                     // Before the app hears of it: what it answers comes on top.
                     let value = replay.value.as_deref();
                     let effective = value.unwrap_or(&full);
-                    let written = value.is_some_and(|v| write_value(&fields, *id, target_el, v));
+                    let written = value.is_some_and(|v| write_value(&fields, id, &target_el, v));
                     if let Some(sel) = replay.selection {
-                        select(&fields, *id, target_el, effective, sel);
+                        select(&fields, id, &target_el, effective, sel);
                     } else if written
-                        && let Some(actual) = live_selection(&fields, *id, target_el, effective)
+                        && let Some(actual) = live_selection(&fields, id, &target_el, effective)
                     {
-                        tracker.record_selection(*id, actual);
+                        tracker.record_selection(id, actual);
                     }
                 });
             }

@@ -75,7 +75,7 @@ pub(crate) struct Rich {
 }
 
 impl Rich {
-    fn fields(&self) -> MutexGuard<'_, RichFields> {
+    pub(super) fn fields(&self) -> MutexGuard<'_, RichFields> {
         lock(&self.fields)
     }
 
@@ -111,7 +111,7 @@ impl Rich {
         }
     }
 
-    fn replace(&self, node: NodeId, range: TextSelection, text: &str, rules: Rules) {
+    pub(super) fn replace(&self, node: NodeId, range: TextSelection, text: &str, rules: Rules) {
         let (start, end) = range.ordered();
         let text = clean(text, rules.lines);
         {
@@ -144,9 +144,12 @@ impl Rich {
 
     /// Undo from a menu. Safari sends one event for every step it recorded itself, to whatever field
     /// each was made in; the user asked for one step, in the field with the caret.
-    fn menu_step(&self, at: f64, forward: bool) {
+    pub(super) fn menu_step(&self, at: f64, forward: bool) {
         if at - self.stepped_at.replace(at) < SAME_CLICK_MS {
             return;
+        }
+        if let Some(region) = self.focused_region() {
+            return self.region_undo(region, forward);
         }
         let field = self.fields().focused();
         if let Some((node, _)) = field.filter(|(_, rules)| rules.editable) {
@@ -157,6 +160,20 @@ impl Rich {
     /// `beforeinput`: everything that can be canceled becomes an edit of the text. What cannot be
     /// (a composition, whatever a browser calls it) is written by the browser and read afterwards.
     fn before_input(&self, ev: &web_sys::Event) {
+        let guard = self.fields().guard.clone();
+        guard.disarm();
+        self.answer(ev);
+        if let Ok(host) = ev.composed_path().get(0).dyn_into::<web_sys::Element>()
+            && ev.default_prevented()
+        {
+            guard.arm(&host);
+        }
+    }
+
+    fn answer(&self, ev: &web_sys::Event) {
+        if let Some(region) = self.region_at(ev) {
+            return self.region_input(region, ev);
+        }
         let Some((node, rules)) = self.field_at(ev) else {
             return;
         };
@@ -181,12 +198,11 @@ impl Rich {
             return;
         };
         let text = match kind.as_str() {
+            // Enter in a field of one line is the app's: it hears the key.
+            "insertParagraph" | "insertLineBreak" if !rules.lines => return,
             "insertParagraph" | "insertLineBreak" => "\n".to_owned(),
             _ if kind.starts_with("delete") => String::new(),
-            _ if kind.starts_with("insert") => input
-                .data()
-                .or_else(|| input.data_transfer()?.get_data("text/plain").ok())
-                .unwrap_or_default(),
+            _ if kind.starts_with("insert") => inserted(input),
             // Formatting is the app's: it hears the keys.
             _ => return,
         };
@@ -218,6 +234,7 @@ impl Rich {
         }
         {
             let mut fields = self.fields();
+            fields.guard.take_back();
             let Some(field) = fields.get_mut(node) else {
                 return;
             };
@@ -235,6 +252,9 @@ impl Rich {
 
     /// Copies the text itself; the browser would add the looks of the page around it.
     fn copy(&self, ev: &web_sys::Event, cut: bool) {
+        if self.region_copy(ev, cut) {
+            return;
+        }
         let Some((node, rules)) = self.field_at(ev) else {
             return;
         };
@@ -276,6 +296,13 @@ impl Rich {
             "y" if key.ctrl_key() => true,
             _ => return,
         };
+        if let Some(region) = self.region_at(ev) {
+            ev.prevent_default();
+            if !self.ime.is_composing() {
+                self.region_undo(region, forward);
+            }
+            return;
+        }
         let Some((node, rules)) = self.field_at(ev) else {
             return;
         };
@@ -284,6 +311,12 @@ impl Rich {
             self.undo(node, forward);
         }
     }
+}
+
+/// The text an input event brings.
+pub(super) fn inserted(input: &web_sys::InputEvent) -> String {
+    let dropped = || input.data_transfer()?.get_data("text/plain").ok();
+    input.data().or_else(dropped).unwrap_or_default()
 }
 
 fn units(text: &str) -> usize {
@@ -325,16 +358,28 @@ pub(crate) fn attach(ctx: &mut WebRootEventsCtx<'_>, rich: &Rich) {
     };
     ctx.on_root("beforeinput", false, on(Rich::before_input));
     ctx.on_root(
+        "compositionstart",
+        true,
+        on(|rich, _| {
+            let guard = rich.fields().guard.clone();
+            guard.disarm();
+        }),
+    );
+    ctx.on_root(
         "focusin",
         false,
         on(|rich, ev| {
-            if let Some((node, _)) = rich.field_at(ev)
+            if rich.region_at(ev).is_some() {
+                rich.fields().select_wanted();
+            } else if let Some((node, _)) = rich.field_at(ev)
                 && let Some(field) = rich.fields().get_mut(node)
             {
                 field.focused();
             }
         }),
     );
+    ctx.on_root("mouseup", false, on(Rich::whole_field));
+    ctx.on_document("selectionchange", false, on(|rich, _| rich.report_region()));
     ctx.on_root("copy", false, on(|rich, ev| rich.copy(ev, false)));
     ctx.on_root("cut", false, on(|rich, ev| rich.copy(ev, true)));
     // Behind the app's own key handling, which may prevent the default.
@@ -366,14 +411,30 @@ fn watch(ctx: &mut WebRootEventsCtx<'_>, rich: &Rich, keeper: &web_sys::Window) 
     let Ok(observer) = web_sys::MutationObserver::new(function) else {
         return;
     };
-    rich.fields().watch(observer);
-    // The closure lives as long as the listeners do.
+    rich.fields().watch(observer.clone());
+    let watch = Watch {
+        observer,
+        _on_change: on_change,
+    };
+    // It ends together with the listeners.
     ctx.on_target(
         keeper.clone().into(),
         "nv-rich-observer",
         false,
         move |_| {
-            let _ = &on_change;
+            let _ = &watch;
         },
     );
+}
+
+/// What was changed last is not reported any more: nobody is left to hear it.
+struct Watch {
+    observer: web_sys::MutationObserver,
+    _on_change: Closure<dyn Fn(js_sys::Array)>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.observer.disconnect();
+    }
 }

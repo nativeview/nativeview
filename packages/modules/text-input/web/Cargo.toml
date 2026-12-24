@@ -42,10 +42,12 @@ web-sys = { workspace = true, features = [
     "MutationObserverInit",
     "MutationRecord",
     "Node",
+    "NodeList",
     "Selection",
     "ShadowRoot",
     "StaticRange",
     "Text",
+    "UiEvent",
     "Window",
 ] }
 
@@ -76,6 +78,8 @@ web-sys = { workspace = true, features = [
   "EventTarget",
   "KeyboardEvent",
   "KeyboardEventInit",
+  "MouseEvent",
+  "MouseEventInit",
   "ShadowRoot",
   "ShadowRootInit",
   "ShadowRootMode",

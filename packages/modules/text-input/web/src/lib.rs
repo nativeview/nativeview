@@ -23,6 +23,7 @@
 
 #[cfg(target_arch = "wasm32")]
 mod events;
+mod region;
 pub mod rich;
 pub mod sync;
 
@@ -33,7 +34,7 @@ use nativeview_abi::hash::HashSet;
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_web::html::{push_text_escaped, write_attr};
 use nativeview_backend_web::{
-    ResolvedNodeStyle, WebEventState, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
+    ResolvedNodeStyle, WebEventState, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
 use nativeview_store::{NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Interaction, paint_watched_slots};
@@ -42,6 +43,7 @@ use nativeview_text_input::{
     TextInputEventBufExt, TextInputRef, TextSelection,
 };
 
+pub use region::TextRegionWebSystem;
 pub use rich::{RICH_STYLE_KEY, RICH_STYLE_RULES, is_rich, write_rich_html};
 pub use sync::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
@@ -212,6 +214,10 @@ impl WebTableSystem for TextInputWebSystem {
         TextInput::slot()
     }
 
+    fn register_companions(&self, registry: &mut WebTableRegistry) {
+        registry.register(TextRegionWebSystem::new(self.clone()));
+    }
+
     #[inline]
     fn priority(&self) -> u8 {
         40
@@ -267,7 +273,8 @@ impl WebTableSystem for TextInputWebSystem {
             return;
         };
         if rich::is_rich(ti) {
-            for (name, value) in rich::rich_attrs(ti) {
+            let in_region = region::region_of(store, node).is_some();
+            for (name, value) in rich::rich_attrs(ti, in_region) {
                 if let Some(value) = value {
                     write_attr(name, value, out);
                 }
@@ -426,6 +433,11 @@ impl WebTableSystem for TextInputWebSystem {
         ts: TimestampUs,
         out: &mut EventBatchBuf,
     ) -> bool {
+        // A region loses the focus, and one of its fields the composition.
+        #[cfg(target_arch = "wasm32")]
+        let field = rich::events::lock(&self.rich_fields).composing_in(node, &self.ime);
+        #[cfg(target_arch = "wasm32")]
+        let (node, el) = field.as_ref().map_or((node, el), |(node, el)| (*node, el));
         if !web_composition_cancel_on_blur(&self.ime, surface_id, node, ts, out) {
             return false;
         }
@@ -474,14 +486,20 @@ impl WebTableSystem for TextInputWebSystem {
         };
         self.lock_mounted().insert(node);
         let is_rich = rich::is_rich(ti);
+        let in_region = is_rich && region::region_of(store, node).is_some();
         if is_rich {
-            for (name, value) in rich::rich_attrs(ti) {
+            for (name, value) in rich::rich_attrs(ti, in_region) {
                 sync_attr(ctx, node, name, value.unwrap_or(""));
             }
             let disabled = is_disabled(store, node);
-            ctx.set_attr(node, "contenteditable", if disabled { "false" } else { "true" });
+            // In a region, the region takes the input.
+            match (disabled, in_region) {
+                (true, _) => ctx.set_attr(node, "contenteditable", "false"),
+                (false, false) => ctx.set_attr(node, "contenteditable", "true"),
+                (false, true) => ctx.remove_attr(node, "contenteditable"),
+            }
         } else if ctx.is_retagged() {
-            for (name, _) in rich::rich_attrs(ti) {
+            for (name, _) in rich::rich_attrs(ti, in_region) {
                 ctx.remove_attr(node, name);
             }
             ctx.remove_attr(node, "contenteditable");
