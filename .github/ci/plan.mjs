@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 const LINUX = "ubuntu-latest";
 // GitHub cancels a job that got no runner within 15 minutes. The arm64 pool often has none during US
 // working hours (all jobs of 24 December 2026, on macos-15 and macos-26), the Intel pool does.
+// Its four old cores need 50 minutes to compile the workspace, hence the `timeout` of those jobs.
 const MACOS = "macos-15-intel";
 // The iOS simulator slices the suites build are arm64 only.
 const MACOS_ARM = "macos-26";
@@ -16,7 +17,8 @@ const JOBS = [
   { id: "arch-debt", os: LINUX, suites: "arch-debt", setup: "history" },
   { id: "rust-linux", os: LINUX, suites: "abi,workspace", setup: "disk" },
   { id: "rust-linux-e2e", os: LINUX, suites: "workspace-e2e", setup: "disk" },
-  { id: "rust-macos", os: MACOS, suites: "workspace,workspace-e2e,skia", setup: "" },
+  { id: "rust-macos", os: MACOS, suites: "workspace", setup: "", timeout: 150 },
+  { id: "rust-macos-e2e", os: MACOS, suites: "workspace-e2e,skia", setup: "", timeout: 150 },
   { id: "rust-windows", os: WINDOWS, suites: "workspace,skia", setup: "" },
   { id: "rust-windows-e2e", os: WINDOWS, suites: "workspace-e2e", setup: "" },
   { id: "clippy", os: LINUX, suites: "clippy,skia,tui", setup: "disk" },
@@ -51,4 +53,4 @@ if (unknown.length > 0) fail(`unknown suites: ${unknown.join(", ")}`);
 const only = (process.env.ONLY ?? "").split(",").map((id) => id.trim()).filter(Boolean);
 for (const id of only) if (!JOBS.some((job) => job.id === id)) fail(`unknown job '${id}' (known: ${JOBS.map((job) => job.id).join(", ")})`);
 const include = only.length > 0 ? JOBS.filter((job) => only.includes(job.id)) : JOBS;
-console.log(`matrix=${JSON.stringify({ include })}`);
+console.log(`matrix=${JSON.stringify({ include: include.map((job) => ({ timeout: 90, ...job })) })}`);

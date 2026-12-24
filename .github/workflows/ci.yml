@@ -45,11 +45,41 @@ jobs:
           node --test .github/ci/*.test.mjs
           node .github/ci/plan.mjs >> "$GITHUB_OUTPUT"
 
+  # The host ABI, tables, and codecs are generated and not committed; nearly every suite reads them.
+  # Generating them takes 5 minutes here and 25 on the Intel Macs, so it happens once.
+  generated:
+    name: generated
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Rust toolchain
+        uses: ./.github/actions/setup-rust
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+      - name: Generate
+        run: |
+          cargo build --locked -p nativeview-xtask
+          for what in abi specs; do
+            target/debug/nativeview-xtask codegen "$what"
+            target/debug/nativeview-xtask codegen "$what" --check
+          done
+          git diff --exit-code
+          git ls-files --others --ignored --exclude-standard -- ':!target' > "$RUNNER_TEMP/files.txt"
+          grep -qx packages/core/host-cxx/include/nv/generated/nv_abi.generated.h "$RUNNER_TEMP/files.txt"
+          tar -czf "$RUNNER_TEMP/generated.tar.gz" -T "$RUNNER_TEMP/files.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-sources
+          path: ${{ runner.temp }}/generated.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
   suites:
     name: ${{ matrix.id }}
-    needs: plan
+    needs: [plan, generated]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -60,6 +90,27 @@ jobs:
           # The placement growth guard compares its tables with the PR base commit and reads
           # `Placement-Growth:` trailers from the commits since (arch-invariants `placement::growth`).
           fetch-depth: ${{ contains(matrix.setup, 'history') && '0' || '1' }}
+
+      - name: Download the generated sources
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-sources
+          path: ${{ runner.temp }}/generated
+
+      - name: Unpack the generated sources
+        shell: bash
+        run: |
+          tar -xzf - < "$RUNNER_TEMP/generated/generated.tar.gz"
+          echo "NV_GENERATED_ABI=1" >> "$GITHUB_ENV"
+
+      # The Liquid Glass views need the SDK of macOS 26 and iOS 26; the images select an older Xcode.
+      - name: Select the newest Xcode 26
+        if: runner.os == 'macOS'
+        run: |
+          xcode="$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -n 1)"
+          test -n "$xcode" || { ls /Applications; echo "::error::no Xcode 26 on this image"; exit 1; }
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
 
       # `rust-toolchain.toml` lists the components and cross targets every suite needs.
       - name: Setup Rust toolchain
