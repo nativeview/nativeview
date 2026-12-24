@@ -111,9 +111,7 @@ pub use events::pointer::{hold as menu_request, pointer_ext as pointer_event_ext
 pub(crate) use hydrate::{native as hydrate_native, native_parse as hydrate_native_parse};
 #[cfg(feature = "ssr")]
 pub use ssr::{
-    decode_island_props, encode_island_props, view_transition_script_tag, DiscoveredIsland,
-    SsrIslandMode, SsrRenderOptions, NV_VIEW_TRANSITION_CSS, VIEW_TRANSITION_SCRIPT_FN,
-    islands as ssr_islands, ssg, stream as ssr_stream, streaming, variants as ssr_variants,
+    view_transition_script_tag, NV_VIEW_TRANSITION_CSS, VIEW_TRANSITION_SCRIPT_FN, ssg, stream as ssr_stream, streaming, variants as ssr_variants,
 };
 pub use table as table_system;
 #[cfg(target_arch = "wasm32")]

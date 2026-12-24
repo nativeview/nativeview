@@ -7039,9 +7039,11 @@ name = "nativeview-island-web"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-abi",
  "nativeview-backend-web",
  "nativeview-island",
  "nativeview-store",
+ "nativeview-tables",
  "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",

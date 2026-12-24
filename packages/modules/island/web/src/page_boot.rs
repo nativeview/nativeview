@@ -1,22 +1,23 @@
 //! Universal tiny (< 2.5 KiB minified, < 1.1 KiB brotli) island runtime bootstrapper.
 //!
-//! Observes `[data-nv-island]` elements via `IntersectionObserver` (`visible`),
+//! Observes the elements carrying [`attr::ISLAND`] via `IntersectionObserver` (`visible`),
 //! `requestIdleCallback` (`idle`), or first `pointerdown`/`focusin`/`keydown` (`interaction`),
 //! loads only the required island chunk via `document.__nvHost.loadChunk` (working with both
 //! `wasm-split` and `rustc-codegen-js` dynamic ESM chunks) or `data-nv-src` / `data-nv-js-src`,
 //! hydrates only that island's DOM subtree, and optionally prefetches same-origin static links
 //! alongside CSS `@view-transition { navigation: auto }`.
 
-use crate::manifest::{contains_header_control_chars, escape_attr};
+use nativeview_backend_web::html::write_attr;
+use nativeview_island::attr;
 
 /// Configuration for [`render_island_bootstrap_script`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IslandBootstrapOptions {
     /// Optional CSP `nonce="..."` stamped onto the emitted `<script>` tag.
-    pub script_nonce: Option<String>,
+    script_nonce: Option<String>,
     /// When `true` (default), enables tiny hover/focus same-origin link prefetching (automatically
     /// skipped on `constrained` / `saveData` clients).
-    pub enable_prefetch: bool,
+    enable_prefetch: bool,
 }
 
 impl Default for IslandBootstrapOptions {
@@ -40,7 +41,7 @@ impl IslandBootstrapOptions {
     pub fn with_script_nonce(mut self, nonce: impl Into<String>) -> Self {
         let raw = nonce.into();
         let trimmed = raw.trim();
-        self.script_nonce = (!trimmed.is_empty() && !contains_header_control_chars(trimmed))
+        self.script_nonce = (!trimmed.is_empty() && !trimmed.contains(char::is_control))
             .then(|| trimmed.to_owned());
         self
     }
@@ -53,7 +54,8 @@ impl IslandBootstrapOptions {
     }
 }
 
-/// Minified universal island bootstrapper core (< 2.5 KiB raw, < 1.1 KiB brotli).
+/// Minified universal island bootstrapper core (< 2.5 KiB raw, < 1.1 KiB brotli). `@island` and
+/// `@event` stand for [`attr::ISLAND`] and [`attr::HYDRATED_EVENT`].
 const ISLAND_BOOT_CORE_JS: &str = concat!(
     "const d=document,h=()=>(d.__nvHost??={}),I=()=>(h().islands??={}),M=()=>(h().modules??={}),",
     "G=(e,k)=>e.getAttribute(\"data-nv-\"+k)||\"\",S=(e,k,v)=>e.setAttribute(\"data-nv-\"+k,v),st=(s,v)=>S(s.el,\"island-state\",s.state=v);",
@@ -68,7 +70,7 @@ const ISLAND_BOOT_CORE_JS: &str = concat!(
     "const load=async s=>{",
     "const{el:e,id}=s,pr=G(e,\"props\"),ck=G(e,\"chunk\"),src=G(e,\"src\"),js=G(e,\"js-src\");",
     "S(e,\"hydrated\",\"true\");",
-    "e.dispatchEvent(new CustomEvent(\"nv:island-hydrated\",{bubbles:1,detail:{islandId:id,trigger:s.tn,props:pr}}));",
+    "e.dispatchEvent(new CustomEvent(\"@event\",{bubbles:1,detail:{islandId:id,trigger:s.tn,props:pr}}));",
     "if(!ck&&!src&&!js)return st(s,\"mounted\");",
     "st(s,\"loading\");",
     "try{",
@@ -78,7 +80,7 @@ const ISLAND_BOOT_CORE_JS: &str = concat!(
     "else return st(s,\"static\");",
     "st(s,\"mounted\")",
     "}catch(x){st(s,\"failed\");console.error(\"[nv] island \"+id,x)}};",
-    "const boot=sc=>{const out=[],all=I();for(const e of(sc||d).querySelectorAll(\"[data-nv-island]\")){const id=G(e,\"island\");if(!id||all[id])continue;const[tr,tn]=P[G(e,\"hydrate\").trim().toLowerCase()]||[0,\"load\"];const s=all[id]={owner:0,el:e,id,tr,tn,state:\"pending\",ctrl:null,cancel:null};st(s,\"pending\");s.cancel=w(e,tr,()=>{s.cancel=null;load(s)});out.push(s)}return out};",
+    "const boot=sc=>{const out=[],all=I();for(const e of(sc||d).querySelectorAll(\"[@island]\")){const id=G(e,\"island\");if(!id||all[id])continue;const[tr,tn]=P[G(e,\"hydrate\").trim().toLowerCase()]||[0,\"load\"];const s=all[id]={owner:0,el:e,id,tr,tn,state:\"pending\",ctrl:null,cancel:null};st(s,\"pending\");s.cancel=w(e,tr,()=>{s.cancel=null;load(s)});out.push(s)}return out};",
     "h().islandApi=Object.assign(h().islandApi||{},{boot,get:id=>I()[id]||null});",
     "d.readyState===\"loading\"?d.addEventListener(\"DOMContentLoaded\",()=>boot(),{once:1}):boot();"
 );
@@ -93,25 +95,19 @@ const ISLAND_PREFETCH_JS: &str = concat!(
     "[\"pointerenter\",\"focusin\"].forEach(x=>d.addEventListener(x,go,1))}"
 );
 
-/// Emits the self-contained `<script type="module" data-nv-island-boot>` universal island
+/// Emits the self-contained `<script type="module">` (marked [`attr::BOOT_SCRIPT`]) universal island
 /// bootstrapper (`< 2.4 KiB` raw, `< 1.1 KiB` brotli).
 #[must_use]
 pub fn render_island_bootstrap_script(opts: &IslandBootstrapOptions) -> String {
-    let nonce_attr = opts
-        .script_nonce
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !contains_header_control_chars(s))
-        .map(|n| format!(" nonce=\"{}\"", escape_attr(n)))
-        .unwrap_or_default();
-    let prefetch = if opts.enable_prefetch {
-        ISLAND_PREFETCH_JS
-    } else {
-        ""
-    };
-    format!(
-        "<script type=\"module\" data-nv-island-boot{nonce_attr}>{ISLAND_BOOT_CORE_JS}{prefetch}</script>"
-    )
+    let mut nonce = String::new();
+    if let Some(n) = &opts.script_nonce {
+        write_attr("nonce", n, &mut nonce);
+    }
+    let core = ISLAND_BOOT_CORE_JS
+        .replace("@island", attr::ISLAND)
+        .replace("@event", attr::HYDRATED_EVENT);
+    let prefetch = if opts.enable_prefetch { ISLAND_PREFETCH_JS } else { "" };
+    format!("<script type=\"module\" {boot}{nonce}>{core}{prefetch}</script>", boot = attr::BOOT_SCRIPT)
 }
 
 #[cfg(test)]
@@ -154,5 +150,11 @@ mod tests {
         let with_nonce =
             render_island_bootstrap_script(&IslandBootstrapOptions::new().with_script_nonce("abc123"));
         assert!(with_nonce.contains(" nonce=\"abc123\""));
+        for unsafe_nonce in ["", "  ", "a\nb"] {
+            let script = render_island_bootstrap_script(
+                &IslandBootstrapOptions::new().with_script_nonce(unsafe_nonce),
+            );
+            assert!(!script.contains("nonce="), "{unsafe_nonce:?}");
+        }
     }
 }

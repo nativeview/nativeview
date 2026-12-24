@@ -72,6 +72,8 @@ pub mod attr {
     pub const SRC: &str = "data-nv-src";
     /// Opaque / percent-encoded island configuration (`data-nv-config`).
     pub const CONFIG: &str = "data-nv-config";
+    /// Serialized state of the island, unpadded base64url (`data-nv-props`).
+    pub const PROPS: &str = "data-nv-props";
     /// Set to `"true"` when the island starts suspended (`data-nv-suspended`).
     pub const SUSPENDED: &str = "data-nv-suspended";
     /// Set to `"true"` once the island's trigger fired.

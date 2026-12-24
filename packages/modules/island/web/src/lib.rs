@@ -28,10 +28,17 @@ use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 mod controller;
 #[cfg(target_arch = "wasm32")]
 mod loader;
+mod page_boot;
+mod partition;
 mod region;
 mod standalone;
 #[cfg(target_arch = "wasm32")]
 pub use controller::{ClearIslandStorageFn, IslandController, IslandMountHandle, MountIslandFn};
+pub use page_boot::{render_island_bootstrap_script, IslandBootstrapOptions};
+pub use partition::{
+    decode_island_props, discover_islands, encode_island_props, hydration_roots, DiscoveredIsland,
+    IslandDiscoveryOptions,
+};
 pub use region::IslandRegionWebSystem;
 pub use standalone::standalone_island_boot_script;
 

@@ -49,7 +49,6 @@ fn hostile_ssr(style_css: &str) -> SsrOutput {
         rule_hashes: vec!["abc".into(), "d\"e".into()],
         html: "<p>ok</p>".into(),
         root_hash: 7,
-        discovered_islands: Vec::new(),
     }
 }
 

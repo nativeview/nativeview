@@ -8,10 +8,9 @@
 
 use crate::document::escape_inline_js_string;
 use nativeview_island::attr as island_attr;
+use nativeview_island_web::{IslandBootstrapOptions, render_island_bootstrap_script};
 use nativeview_mdx::{API_MANIFEST_FILE_NAME, Block, CompiledPage};
-use nativeview_web_delivery::boot_plan::{
-    IslandBootstrapOptions, initial_chunks_statement, render_island_bootstrap_script,
-};
+use nativeview_web_delivery::boot_plan::initial_chunks_statement;
 use nativeview_web_delivery::manifest::{AssetManifest, resolve_asset_url};
 
 /// Returns `true` when `page` declares an interactive stage (`frontmatter.stage`) or embeds an
