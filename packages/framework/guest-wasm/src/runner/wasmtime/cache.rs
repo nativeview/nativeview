@@ -262,7 +262,17 @@ fn open_verified_regular_file(path: &Path) -> Option<File> {
     if link_meta.file_type().is_symlink() || !link_meta.is_file() {
         return None;
     }
-    let file = File::open(path).ok()?;
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Wasmtime maps the file as code, which Windows allows only for a handle opened for it.
+        const FILE_GENERIC_READ: u32 = 0x0012_0089;
+        const FILE_GENERIC_EXECUTE: u32 = 0x0012_00A0;
+        options.access_mode(FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
+    }
+    let file = options.open(path).ok()?;
     let open_meta = file.metadata().ok()?;
     if !open_meta.is_file() {
         return None;
