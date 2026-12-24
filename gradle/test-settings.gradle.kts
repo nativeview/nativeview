@@ -4,6 +4,9 @@
 // Usage:
 //   ./scripts/test-android.sh
 //   ./gradlew -c gradle/test-settings.gradle.kts testDebugUnitTest --parallel --no-daemon
+//
+// Google's mirror stands before Maven Central: Gradle asks the next repository after a 404 or a 429, but
+// a repository that times out or answers 5xx ends the resolution, and the mirror would never be asked.
 
 pluginManagement {
     plugins {
@@ -14,6 +17,7 @@ pluginManagement {
     }
     repositories {
         google()
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") } // Google's mirror of Maven Central
         mavenCentral()
         gradlePluginPortal()
     }
@@ -23,6 +27,7 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") } // Google's mirror of Maven Central
         mavenCentral()
         maven { url = uri("https://storage.googleapis.com/download.flutter.io") }
     }
