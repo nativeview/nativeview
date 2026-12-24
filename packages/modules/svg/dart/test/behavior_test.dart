@@ -5,7 +5,9 @@ import 'package:test/test.dart';
 import 'src/picture_suite.dart';
 
 List<(int, int, int)> _loadRoundingVectors() {
-  final file = File('../tests/fixtures/native_paint.expect');
+  // The SDK check runs a copy of this package and says where the repository is.
+  final root = Platform.environment['NV_REPO_ROOT'] ?? '../../../..';
+  final file = File('$root/packages/modules/svg/tests/fixtures/native_paint.expect');
   return file
       .readAsLinesSync()
       .where((l) => l.startsWith('round '))

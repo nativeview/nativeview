@@ -1,6 +1,7 @@
 #pragma once
 
 #include <nv/qt/quick_item.hpp>
+#include "../accessibility.hpp"
 #include "../helpers.hpp"
 
 #include <QAccessible>
@@ -89,10 +90,10 @@ struct A11yRecorder {
     events.clear();
     QAccessible::installUpdateHandler(&record);
     QAccessible::installRootObjectHandler(&ignore_root);
-    QAccessible::setActive(true);
+    nv::qt::test::set_accessibility_active(true);
   }
   ~A11yRecorder() {
-    QAccessible::setActive(false);
+    nv::qt::test::set_accessibility_active(false);
     QAccessible::installUpdateHandler(nullptr);
     QAccessible::installRootObjectHandler(nullptr);
   }

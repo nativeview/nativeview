@@ -30,7 +30,7 @@ suite_macos_appkit() {
   local empty_dir="$BUILD_ROOT/macos-shell-empty"
   cmake_configure hosts/macos-shell "$empty_dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} -DNV_SKIP_CODEGEN=ON -DNV_MODULES="" || return 1
   cmake --build "$empty_dir" --target nv_macos_shell || return 1
-  if otool -L "$empty_dir/nv_macos_shell" | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
+  if otool -L "$empty_dir/nv_macos_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
     echo "error: empty nv_macos_shell unexpectedly linked optional module frameworks" >&2
     return 1
   fi
@@ -73,10 +73,11 @@ suite_ios_simulator_sdk() {
   )
 
   # 1. Default iOS Simulator host (`-DNV_MODULES=""`): proves zero optional module coupling.
+  # ImageIO belongs to the backend itself: it writes the screenshots (`OffscreenCapture`).
   cmake_configure hosts/ios-shell "$base_dir" "${common_cmake[@]}" -DNV_MODULES="" || return 1
   if [ "$can_link" -eq 1 ]; then
     cmake --build "$base_dir" --target nv_ios_shell --parallel || return 1
-    if otool -L "$base_dir/nv_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
+    if otool -L "$base_dir/nv_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
       echo "error: default nv_ios_shell unexpectedly linked optional module frameworks" >&2
       return 1
     fi

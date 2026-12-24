@@ -120,8 +120,9 @@ void test_top_layer_contract() {
   if (host.press_top_layer(10.0f, 10.0f) || app.close_count() != 0u) {  // the trigger's box: its anchor
     GtkWidget* const picked = gtk_widget_pick(host.host_widget(), 10.0, 10.0, GTK_PICK_DEFAULT);
     graphene_rect_t box = GRAPHENE_RECT_INIT_ZERO;
-    (void)gtk_widget_compute_bounds(host.widget_for_node_id(S::kTrigger), host.host_widget(), &box);
-    std::fprintf(stderr, "picked %s, trigger at %g,%g %gx%g\n", picked != nullptr ? G_OBJECT_TYPE_NAME(picked) : "nothing",
+    const bool placed = gtk_widget_compute_bounds(host.widget_for_node_id(S::kTrigger), host.host_widget(), &box);
+    std::fprintf(stderr, "picked %s, trigger %s at %g,%g %gx%g\n", picked != nullptr ? G_OBJECT_TYPE_NAME(picked) : "nothing",
+                 placed ? "placed" : "unplaced",
                  double(box.origin.x), double(box.origin.y), double(box.size.width), double(box.size.height));
   }
   NV_CHECK(app.close_count() == 0u);

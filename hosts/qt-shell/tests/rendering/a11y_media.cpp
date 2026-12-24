@@ -3,6 +3,7 @@
 // URL, invalid, LRU cache hits, fit, tint), box visuals (border, radius, opacity, outer / inset
 // shadows), inherited typography, visibility, z-index restacking, rounded clipping, and removal.
 #include <nv/qt/widget_internal.hpp>
+#include "../accessibility.hpp"
 #include "nv_host_modules.generated.h"
 #include "../helpers.hpp"
 
@@ -181,7 +182,7 @@ void test_a11y_images_and_visuals() {
   // Semantics changes post accessibility events.
   QAccessible::installUpdateHandler(&record_update);
   QAccessible::installRootObjectHandler(&record_root);
-  QAccessible::setActive(true);
+  nv::qt::test::set_accessibility_active(true);
   g_events.clear();
   (void)w.set_str(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_LABEL, "Agreed");
   w.set(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_CHECKED, NV_ARIA_TRI_STATE_FALSE);
@@ -395,7 +396,7 @@ void test_a11y_relations_live_modal_keys_and_frame0() {
   // Live region posts QAccessible::Announcement on text change.
   QAccessible::installUpdateHandler(&record_update);
   QAccessible::installRootObjectHandler(&record_root);
-  QAccessible::setActive(true);
+  nv::qt::test::set_accessibility_active(true);
   g_events.clear();
   (void)w.set_str(kLive, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "Done!");
   flush(host);
