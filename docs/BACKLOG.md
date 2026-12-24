@@ -55,6 +55,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
 
 ## P1 — Styling, Layout, Effects & Rendering Engine
 
+- [ ] **Balanced headings and visual order**: `TypedStyle` has neither `text-wrap: balance | pretty` nor `order`. Pages set the first in a document stylesheet and rebuild a flex row as a grid for the second (moving a navigation row below the brand on a narrow screen).
 - [ ] **Style IR v2 Deferred Follow-Ups (`before:`/`after:`, SVG `clip-path: path(...)`)**:
   - Evaluate cross-platform `before:` / `after:` pseudo-elements (explicitly deferred from Style IR v2).
   - Add arbitrary SVG path `clip-path: path(...)` across Web, Skia, SVG, and native hosts.
