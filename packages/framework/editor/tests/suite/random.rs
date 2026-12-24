@@ -114,16 +114,15 @@ fn act<P: RoomPolicy>(
 }
 
 fn assert_expected(result: Result<(), EditorError>) {
-    match result {
+    let expected = matches!(
+        result,
         Ok(())
-        | Err(
-            EditorError::Locked(_)
-            | EditorError::NoText
-            | EditorError::UnknownBlock
-            | EditorError::OpenPassage,
-        ) => {}
-        Err(error) => panic!("{error:?}"),
-    }
+            | Err(EditorError::Locked(_)
+                | EditorError::NoText
+                | EditorError::UnknownBlock
+                | EditorError::OpenPassage)
+    );
+    assert!(expected, "{result:?}");
 }
 
 fn rewrite_or_choose<P: RoomPolicy>(

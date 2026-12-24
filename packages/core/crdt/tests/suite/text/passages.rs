@@ -16,7 +16,7 @@ fn pair(text: &str) -> (Peer, Peer) {
 fn whole(p: &Peer) -> TextPassage {
     p.text
         .passage_between(TextAnchor::START, TextAnchor::END)
-        .unwrap()
+        .expect("the edges are always known")
 }
 
 #[test]

@@ -21,7 +21,7 @@ fn send(ops: &[TextOp], to: &mut Peer) {
 }
 
 fn between<'a>(p: &'a Peer, start: &TextAnchor, end: &TextAnchor) -> &'a str {
-    &p.text.as_str()[p.text.resolve_range(start, end).unwrap()]
+    &p.text.as_str()[p.text.resolve_range(start, end).expect("known")]
 }
 
 #[test]

@@ -183,10 +183,15 @@ impl Peer {
     pub fn delete(&mut self, range: core::ops::Range<usize>, log: &mut Vec<TextOp>) {
         let expected = self.text.as_str()[range.clone()].to_owned();
         let delete = self.text.delete(range, self.next_id()).expect("delete");
-        let TextUndo::TakeBack { chars, .. } = &delete.undo else {
-            panic!("a delete is undone by taking it back");
+        let taken_back = match &delete.undo {
+            TextUndo::TakeBack { chars, .. } => Some(self.text.text_of(chars)),
+            TextUndo::Remove(_) => None,
         };
-        assert_eq!(self.text.text_of(chars), expected);
+        assert_eq!(
+            taken_back,
+            Some(expected),
+            "a delete is undone by taking it back"
+        );
         self.record(delete.undo, delete.op.op_ids());
         self.committed(delete.op, log);
     }

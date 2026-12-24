@@ -145,7 +145,9 @@ fn parts_of_a_refused_undo_come_back_in_their_order() {
     let mut p = Panel::new();
     p.edit(3, false);
     p.shift(false); // 4, 5, 6
-    [4, 5, 6].map(|id| p.refuse(id));
+    for id in [4, 5, 6] {
+        p.refuse(id);
+    }
     p.shift(false);
     let last = [0, 1, 2].map(|lamp| p.ops[lamp].last().map(|&(id, _)| id));
     assert_eq!(last, [Some(9), Some(8), Some(7)]);

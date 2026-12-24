@@ -68,9 +68,8 @@ impl Undoable for Undo {
     }
 
     fn renumber(&mut self, shift: &OpIdShift) {
-        match self {
-            Self::Text(_, text) => text.renumber(shift),
-            _ => {}
+        if let Self::Text(_, text) = self {
+            text.renumber(shift);
         }
     }
 }

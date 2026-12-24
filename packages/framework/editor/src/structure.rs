@@ -217,10 +217,7 @@ impl Structure {
             if entry.suggested.is_some() {
                 // Nobody has decided yet.
                 let waits = Change::Reopen { entry: *id };
-                let none = latest.get(&Aspect::Declined(*id)).is_none();
-                if none {
-                    latest.insert(Aspect::Declined(*id), (*id, waits));
-                }
+                latest.entry(Aspect::Declined(*id)).or_insert((*id, waits));
             }
         }
         let replacements = replace::read(doc, key, &logged, &voices);

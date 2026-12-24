@@ -359,18 +359,24 @@ impl TextOp {
     /// Every id this operation refers to but does not create. It waits for the characters among
     /// them; a statement about a delete that has not arrived counts once it does.
     pub fn references(&self) -> impl Iterator<Item = TextReference> + '_ {
-        let (single, chars, ops, fill): ([Option<OpId>; 2], &[IdSpan], &[IdSpan], &[TextFill]) =
-            match self {
-                Self::Insert { parent, .. } => ([*parent, None], &[], &[], &[]),
-                Self::Delete { spans, .. } => ([None, None], spans, &[], &[]),
-                Self::Mark { start, end, .. } => (
-                    [start, end].map(|a| (!a.is_edge()).then_some(a.id)),
-                    &[],
-                    &[],
-                    &[],
-                ),
-                Self::TakeBack { targets, fill, .. } => ([None, None], &[], targets, fill),
-            };
+        let mut single: [Option<OpId>; 2] = [None, None];
+        let (mut chars, mut ops): (&[IdSpan], &[IdSpan]) = (&[], &[]);
+        let mut fill: &[TextFill] = &[];
+        match self {
+            Self::Insert { parent, .. } => single[0] = *parent,
+            Self::Delete { spans, .. } => chars = spans,
+            Self::Mark { start, end, .. } => {
+                single = [start, end].map(|a| (!a.is_edge()).then_some(a.id));
+            }
+            Self::TakeBack {
+                targets,
+                fill: texts,
+                ..
+            } => {
+                ops = targets;
+                fill = texts;
+            }
+        }
         let single = single.into_iter().flatten();
         single
             .map(|id| TextReference::Chars(IdSpan::new(id, 1)))

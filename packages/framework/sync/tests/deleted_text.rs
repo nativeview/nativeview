@@ -293,7 +293,8 @@ fn a_second_server_knows_deleted_text_and_keeps_it_to_itself() {
             near.drain_peer_outbound(one, &mut out);
             for packet in out {
                 if packet.channel == OutboundChannel::ReliableSync {
-                    a.handle_sync_bytes(&packet.payload, 16 << 20, now).unwrap();
+                    a.handle_sync_bytes(&packet.payload, 16 << 20, now)
+                        .expect("handled");
                 }
             }
             let mut out = Vec::new();
@@ -301,12 +302,12 @@ fn a_second_server_knows_deleted_text_and_keeps_it_to_itself() {
             for packet in out {
                 if packet.channel == OutboundChannel::ReliableSync {
                     seen.push(packet.payload.to_vec());
-                    b.handle_sync_bytes(&packet.payload, 16 << 20, now).unwrap();
+                    b.handle_sync_bytes(&packet.payload, 16 << 20, now)
+                        .expect("handled");
                 }
             }
         }
-        let leaked = seen.iter().any(|bytes| holds(bytes, "between servers"));
-        leaked
+        seen.iter().any(|bytes| holds(bytes, "between servers"))
     };
     exchange(&mut a, &mut b, &mut far, 1);
     let typed = TextCommand::Insert {

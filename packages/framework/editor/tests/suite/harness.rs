@@ -125,7 +125,8 @@ impl<P: RoomPolicy> Desk<P> {
             .blocks(who)
             .into_iter()
             .find_map(|b| Some(Position::new(b.id, b.text(doc).find(text)?)));
-        found.unwrap_or_else(|| panic!("no {text:?} in {:?}", self.texts(who)))
+        assert!(found.is_some(), "no {text:?} in {:?}", self.texts(who));
+        found.expect("found")
     }
 
     /// The place behind `text`.
