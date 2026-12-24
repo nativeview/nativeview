@@ -763,7 +763,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.4",
  "shlex 2.0.1",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -10185,7 +10185,10 @@ dependencies = [
  "wasmtime-internal-core",
  "wayland-sys",
  "windows",
+ "windows-collections",
  "windows-core 0.62.2",
+ "windows-future",
+ "windows-numerics",
  "windows-sys 0.61.2",
  "winnow",
  "writeable",

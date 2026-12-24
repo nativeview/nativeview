@@ -34,6 +34,8 @@ allow = [
     "CDLA-Permissive-2.0",
     "BlueOak-1.0.0",
 ]
+# The bundled Inter and JetBrains Mono files are OFL; the crate that carries them is never published.
+exceptions = [{ crate = "nativeview-export-fonts", allow = ["OFL-1.1"] }]
 
 [bans]
 multiple-versions = "warn"
