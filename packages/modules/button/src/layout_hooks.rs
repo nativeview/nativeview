@@ -1,7 +1,6 @@
 //! Opt-in zero-allocation [`LeafMeasureHook`] for standalone [`Button`] (`nv.button`) nodes.
 
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size};
-use nativeview_store::Length;
 use nativeview_tables::tables::{Layout, Typography, Visual, has_visual_children};
 
 use crate::policy::{button_font_size, button_height, button_padding_x, button_padding_y};

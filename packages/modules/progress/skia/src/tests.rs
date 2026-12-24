@@ -1,6 +1,6 @@
 use super::*;
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
-use nativeview_store::{ChangeSet, Rgba};
+use nativeview_store::{ChangeSet, Length, Rgba};
 
 nativeview_test_support::install_counting_allocator!();
 
