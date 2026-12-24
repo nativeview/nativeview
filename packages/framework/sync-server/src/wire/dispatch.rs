@@ -9,8 +9,7 @@ use bytes::{Bytes, BytesMut};
 use nativeview_sync::{OutboundChannel, OutboundPacket, RoomPolicy, SessionId};
 use nativeview_wire::{NvWireServer, NvWireTransportError};
 use nativeview_wire_core::{
-    encode_wire_frame_into_slice, NvWireChannel, NvWireHeader, NvWireKind,
-    NV_WIRE_FLAG_DATAGRAM,
+    NV_WIRE_FLAG_DATAGRAM, NvWireChannel, NvWireHeader, NvWireKind, encode_wire_frame_into_slice,
 };
 
 use crate::registry::{PacketFate, RoomRegistry};

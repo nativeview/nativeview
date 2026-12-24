@@ -33,10 +33,10 @@
 //!
 //! ```rust
 //! use nativeview_editor::{BlockContent, Editor, Position, Schema};
-//! use nativeview_sync::{PeerId, RoomId, StateKey, SyncClient};
+//! use nativeview_sync::{RoomId, StateKey, SyncClient};
 //!
 //! let schema = Schema::new().with("paragraph", BlockContent::Text);
-//! let mut client = SyncClient::new(RoomId::of("notes"), PeerId::new(1));
+//! let mut client = SyncClient::new(RoomId::of("notes"));
 //! let mut editor = Editor::new(StateKey::of("notes.body"), schema);
 //!
 //! let first = editor.insert_block(&mut client, 0, None, "paragraph", "Hello world")?;

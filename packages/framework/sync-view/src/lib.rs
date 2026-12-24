@@ -40,7 +40,7 @@
 //! const TITLE: SyncKey<String> = SyncKey::of("doc.title");
 //! const LIKES: SyncCounterKey = SyncCounterKey::of("doc.likes");
 //!
-//! let room = RoomHandle::local_client(RoomId::of("lobby"), PeerId::new(1));
+//! let room = RoomHandle::local_client(RoomId::of("lobby"));
 //! room.set_lww(TITLE, &"Roadmap".to_owned()).unwrap();
 //!
 //! let mut surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(1), move || {
@@ -92,60 +92,58 @@ pub mod text_hook;
 pub use nativeview_sync::{clock, presence_state, runtime};
 
 pub use bridge::{
-    use_room, use_room_status, use_sync_room, ReactiveRoomProvider, RoomProvider, SyncBridge,
-    UseRoomStatus,
+    ReactiveRoomProvider, RoomProvider, SyncBridge, UseRoomStatus, use_room, use_room_status,
+    use_sync_room,
 };
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use clock::SystemSyncClock;
 pub use clock::{ManualSyncClock, SyncClock};
 pub use hooks::{
-    use_synced_counter, use_synced_list, use_synced_state, use_synced_value, UseSyncedCounter,
-    UseSyncedList, UseSyncedState,
+    UseSyncedCounter, UseSyncedList, UseSyncedState, use_synced_counter, use_synced_list,
+    use_synced_state, use_synced_value,
 };
 pub use live_slot::{
-    LiveInputSlot, LiveSlot, StreamBoundary, StreamBoundaryView, StreamSlot,
-    StreamSlotRole, NV_STREAM_SLOT_ATTR, NV_STREAM_SLOT_ROLE_ATTR,
+    LiveInputSlot, LiveSlot, NV_STREAM_SLOT_ATTR, NV_STREAM_SLOT_ROLE_ATTR, StreamBoundary,
+    StreamBoundaryView, StreamSlot, StreamSlotRole,
 };
 pub use nativeview_sync::{
-    OpId, PeerId, PeerRole, Person, PersonId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey, SyncKey, SyncKeyScope,
-    SyncListKey, SyncRejectReason, SyncSlotId, SyncSlotKind, SyncTextKey, SyncValue,
-    SyncedSelection, SyncedTextChange, TextUpdate,
+    OpId, PeerId, PeerRole, Person, PersonId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey,
+    SyncKey, SyncKeyScope, SyncListKey, SyncRejectReason, SyncSlotId, SyncSlotKind, SyncTextKey,
+    SyncValue, SyncedSelection, SyncedTextChange, TextUpdate,
 };
-pub use people_hook::{use_people, UsePeople};
-pub use presence_hooks::{
-    use_presence, use_presence_reader, UsePresence, UsePresenceReader,
-};
+pub use people_hook::{UsePeople, use_people};
+pub use presence_hooks::{UsePresence, UsePresenceReader, use_presence, use_presence_reader};
 pub use presence_state::{PeerCursor, PeerMeta, PeerPresence, PresentPerson};
 pub use runtime::{
     DirtyUiSnapshot, OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomRuntime, SyncRuntime,
     TextEditor,
 };
-pub use text_hook::{use_synced_text, UseSyncedText};
+pub use text_hook::{UseSyncedText, use_synced_text};
 
 /// Commonly used `nativeview-sync-view` providers, hooks, presence types, and CRDT keys.
 pub mod prelude {
     pub use crate::bridge::{
-        use_room, use_room_status, use_sync_room, ReactiveRoomProvider, RoomProvider, SyncBridge,
-        UseRoomStatus,
+        ReactiveRoomProvider, RoomProvider, SyncBridge, UseRoomStatus, use_room, use_room_status,
+        use_sync_room,
     };
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub use crate::clock::SystemSyncClock;
     pub use crate::clock::{ManualSyncClock, SyncClock};
     pub use crate::hooks::{
-        use_synced_counter, use_synced_list, use_synced_state, use_synced_value, UseSyncedCounter,
-        UseSyncedList, UseSyncedState,
+        UseSyncedCounter, UseSyncedList, UseSyncedState, use_synced_counter, use_synced_list,
+        use_synced_state, use_synced_value,
     };
     pub use crate::live_slot::{LiveInputSlot, LiveSlot, StreamSlotRole};
-    pub use crate::people_hook::{use_people, UsePeople};
+    pub use crate::people_hook::{UsePeople, use_people};
     pub use crate::presence_hooks::{
-        use_presence, use_presence_reader, UsePresence, UsePresenceReader,
+        UsePresence, UsePresenceReader, use_presence, use_presence_reader,
     };
     pub use crate::presence_state::{PeerCursor, PeerMeta, PeerPresence, PresentPerson};
     pub use crate::runtime::{OutboundWakeKind, RoomHandle, SyncListItem, SyncRuntime};
+    pub use crate::text_hook::{UseSyncedText, use_synced_text};
     pub use nativeview_sync::{
-        OpId, PeerId, PeerRole, Person, PersonId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey, SyncKey, SyncKeyScope,
-        SyncListKey, SyncRejectReason, SyncTextKey, SyncValue, SyncedSelection, SyncedTextChange,
-        TextUpdate,
+        OpId, PeerId, PeerRole, Person, PersonId, RoomId, RoomStatus, Shared, StateKey,
+        SyncCounterKey, SyncKey, SyncKeyScope, SyncListKey, SyncRejectReason, SyncTextKey,
+        SyncValue, SyncedSelection, SyncedTextChange, TextUpdate,
     };
-    pub use crate::text_hook::{use_synced_text, UseSyncedText};
 }

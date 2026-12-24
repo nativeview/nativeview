@@ -11,15 +11,15 @@ use std::rc::Rc;
 use common::{deliver_hub_to_rooms, pump_surface};
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_web::WebBackend;
-use nativeview_reactive::{create_effect, LocalSignal};
+use nativeview_reactive::{LocalSignal, create_effect};
 use nativeview_sync::{
-    decode_presence_meta, AuthorityMode, CrdtRecord, CrdtValue, MemorySyncHub, OpId, PeerId,
-    PeerPrincipal, PresenceTable, RoomConfig, RoomId, RoomPolicy, RoomStatus, SessionId, SyncBody,
-    SyncClient, SyncCounterKey, SyncDoc, SyncFrame, SyncKey, SyncListKey, SyncRejectReason,
-    VersionVector,
+    AuthorityMode, CrdtRecord, CrdtValue, MemorySyncHub, OpId, PeerId, PeerPrincipal,
+    PresenceTable, RoomConfig, RoomId, RoomPolicy, RoomStatus, SessionId, SyncBody, SyncClient,
+    SyncCounterKey, SyncDoc, SyncFrame, SyncKey, SyncListKey, SyncRejectReason,
+    decode_presence_meta,
 };
-use nativeview_sync_view::prelude::*;
 use nativeview_sync_view::StreamBoundary;
+use nativeview_sync_view::prelude::*;
 use nativeview_tables::TestIdExt;
 use nativeview_view::{Node, ReactiveSurface, Text};
 
@@ -130,8 +130,8 @@ fn two_mounted_surfaces_converge_and_rollback_server_validated_rejects() {
         42,
     );
 
-    let mut c1 = SyncClient::new(ROOM_ID, PeerId::new(1));
-    let mut c2 = SyncClient::new(ROOM_ID, PeerId::new(2));
+    let mut c1 = SyncClient::with_peer_id(ROOM_ID, PeerId::new(1));
+    let mut c2 = SyncClient::with_peer_id(ROOM_ID, PeerId::new(2));
     c1.connect();
     c2.connect();
     let r1 = RoomHandle::from_client_with_clock(c1, clock.clone());
@@ -225,7 +225,10 @@ fn two_mounted_surfaces_converge_and_rollback_server_validated_rejects() {
     pump_surface(&mut surf2, &mut f2);
 
     assert_eq!(*obs1.title.borrow(), "Roadmap v1");
-    assert_eq!(obs1.last_rejected.get(), Some(SyncRejectReason::Unauthorized));
+    assert_eq!(
+        obs1.last_rejected.get(),
+        Some(SyncRejectReason::Unauthorized)
+    );
     assert!(!obs1.pending_ack.get());
     assert_eq!(*obs2.title.borrow(), "Roadmap v1");
 }
@@ -295,18 +298,22 @@ fn in_process_doc_room_handle_and_live_slots_emit_stream_boundary_roles() {
     surface
         .commit_to(FrameId(2), &mut web)
         .expect("updated commit");
-    assert!(web
-        .render_html(surface.store())
-        .contains("Connected:Updated Live"));
+    assert!(
+        web.render_html(surface.store())
+            .contains("Connected:Updated Live")
+    );
 }
 
 #[test]
-fn reactive_room_provider_swap_idle_wakes_and_join_ack_rebind() {
+fn reactive_room_provider_swap_idle_wakes_and_join_ack() {
     assert_eq!(decode_presence_meta::<String>(b""), Some(String::new()));
     assert_eq!(decode_presence_meta::<Vec<u8>>(b""), Some(Vec::new()));
 
     let room_id = RoomId::of("test.view.regressions");
-    let room = RoomHandle::local_client(room_id, PeerId::new(1));
+    let room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        room_id,
+        PeerId::new(1),
+    ));
     let wakes = Shared::new(AtomicUsize::new(0));
     let wakes_cb = Shared::clone(&wakes);
     let wake_tok = room.set_ui_wake_callback(Shared::new(move || {
@@ -325,25 +332,33 @@ fn reactive_room_provider_swap_idle_wakes_and_join_ack_rebind() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinAck {
-                assigned_peer_id: PeerId::new(42),
                 role: nativeview_sync::PeerRole::CrdtPeer,
                 authority_mode: AuthorityMode::CrdtPeer,
                 presence_hz: 30,
                 max_presence_bytes: 256,
                 room_epoch: 1,
-                version_vector: VersionVector::new(),
+                seen: 0,
+                acked: 0,
+                behind: Vec::new(),
+                takes_over: false,
             },
         ),
         1_000,
     )
     .expect("join ack");
     assert!(wakes.load(Ordering::Relaxed) > wakes_before);
-    assert_eq!(room.peers_meta::<String>()[0].peer_id, PeerId::new(42));
+    assert_eq!(room.peers_meta::<String>()[0].peer_id, PeerId::new(1));
     room.clear_ui_wake_callback(wake_tok);
 
     // ReactiveRoomProvider cleanly swaps rooms and detaches old room wake callback.
-    let room_a = RoomHandle::local_client(RoomId::of("swap.a"), PeerId::new(1));
-    let room_b = RoomHandle::local_client(RoomId::of("swap.b"), PeerId::new(2));
+    let room_a = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        RoomId::of("swap.a"),
+        PeerId::new(1),
+    ));
+    let room_b = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        RoomId::of("swap.b"),
+        PeerId::new(2),
+    ));
     let _ = room_a.set_lww(TITLE_KEY, &"Room A".to_owned());
     let _ = room_b.set_lww(TITLE_KEY, &"Room B".to_owned());
 
@@ -371,10 +386,7 @@ fn reactive_room_provider_swap_idle_wakes_and_join_ack_rebind() {
     assert_eq!(*observed_title.borrow(), "Room A");
 
     surface.run_in_runtime(|| {
-        active_room_sig
-            .borrow()
-            .expect("sig")
-            .set(room_b.clone());
+        active_room_sig.borrow().expect("sig").set(room_b.clone());
     });
     pump_surface(&mut surface, &mut frame);
     assert_eq!(*observed_title.borrow(), "Room B");

@@ -22,15 +22,16 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
 use nativeview_sync::{RoomConfig, RoomId};
 use nativeview_sync_server::{
-    RoomRegistry, SyncWireServer, SyncWireServerConfig, UiHostPool, UiHostPoolConfig,
-    UiHostAppFactory,
+    RoomRegistry, SyncWireServer, SyncWireServerConfig, UiHostAppFactory, UiHostPool,
+    UiHostPoolConfig,
 };
 use nativeview_wire::{NvWireServer, NvWireServerConfig, generate_bearer_token};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 use nativeview_studio_workspace_app::{
-    DEFAULT_STUDIO_ROOM_NAME, STUDIO_ROOM_ID, demo_login_person, make_studio_live_room_surface, parse_sha256_hex,
+    DEFAULT_STUDIO_ROOM_NAME, STUDIO_ROOM_ID, demo_login_person, make_studio_live_room_surface,
+    parse_sha256_hex,
 };
 
 use http_service::{LoopbackOriginWsPolicy, build_composite_service, build_https_h2_tls_config};
@@ -89,7 +90,9 @@ async fn run() -> Result<(), String> {
             "--https-bind" => {
                 i += 1;
                 let v = args.get(i).ok_or("missing value for --https-bind")?;
-                https_bind = v.parse().map_err(|e| format!("invalid --https-bind: {e}"))?;
+                https_bind = v
+                    .parse()
+                    .map_err(|e| format!("invalid --https-bind: {e}"))?;
             }
             "--wss-bind" => {
                 i += 1;
@@ -141,10 +144,9 @@ async fn run() -> Result<(), String> {
 
     let thin_token = thin_token.unwrap_or_else(|| format!("{token}-thin"));
     let web_dir = match web_dir {
-        Some(dir) => Some(Arc::new(
-            std::fs::canonicalize(&dir)
-                .map_err(|e| format!("failed to canonicalize --web-dir {}: {e}", dir.display()))?,
-        )),
+        Some(dir) => Some(Arc::new(std::fs::canonicalize(&dir).map_err(|e| {
+            format!("failed to canonicalize --web-dir {}: {e}", dir.display())
+        })?)),
         None => None,
     };
 
@@ -378,7 +380,6 @@ async fn run_native_peer_cli(args: &[String]) -> Result<(), String> {
     let mut cert_sha256: Option<[u8; 32]> = None;
     let mut token = String::new();
     let mut room_name = DEFAULT_STUDIO_ROOM_NAME.to_owned();
-    let mut peer_id: u64 = 301;
     let mut peer_name = "NativeRust".to_owned();
 
     let mut i = 0;
@@ -410,11 +411,6 @@ async fn run_native_peer_cli(args: &[String]) -> Result<(), String> {
                 i += 1;
                 room_name = args.get(i).ok_or("missing --room")?.clone();
             }
-            "--peer-id" => {
-                i += 1;
-                let v = args.get(i).ok_or("missing --peer-id")?;
-                peer_id = v.parse().map_err(|e| format!("invalid --peer-id: {e}"))?;
-            }
             "--peer-name" => {
                 i += 1;
                 peer_name = args.get(i).ok_or("missing --peer-name")?.clone();
@@ -430,7 +426,6 @@ async fn run_native_peer_cli(args: &[String]) -> Result<(), String> {
         cert_sha256: cert_sha256.ok_or("missing required --cert-sha256")?,
         token,
         room_name,
-        peer_id,
         peer_name,
     })
     .await

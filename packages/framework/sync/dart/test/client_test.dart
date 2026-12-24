@@ -66,8 +66,8 @@ void main() {
           }
         });
 
-        final alice = client.createRoom('design-review', 1);
-        final bob = client.createRoom('design-review', 2);
+        final alice = client.createRoom('design-review');
+        final bob = client.createRoom('design-review');
         expect(client.liveRoomCount(), 2);
         expect(client.status(alice), RoomStatus.offline);
 
@@ -84,7 +84,7 @@ void main() {
         for (var i = 0; i < variants.length; i++) {
           final (k, v) = variants[i];
           final op = client.setLww(alice, k, v, 1000 + i);
-          expect(op.peerId, 1);
+          expect(op.peerId, client.peerId(alice));
           expect(client.getLww(alice, k), v);
         }
 

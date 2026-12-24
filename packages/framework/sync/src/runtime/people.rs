@@ -52,7 +52,12 @@ impl RoomHandle {
     pub fn present_people(&self) -> Vec<PresentPerson> {
         self.0.state.with(|st| {
             let me = st.backend.peer_id();
-            let mut peers: Vec<PeerId> = st.backend.presence().iter_active().map(|(s, _)| s.peer_id).collect();
+            let mut peers: Vec<PeerId> = st
+                .backend
+                .presence()
+                .iter_active()
+                .map(|(s, _)| s.peer_id)
+                .collect();
             if st.local_presence.registered {
                 peers.push(me);
             }
@@ -81,6 +86,31 @@ impl RoomHandle {
             out.sort_by_key(|p| !p.is_self);
             out
         })
+    }
+
+    /// What others wrote and the room does not have any more, as `(text, author, words)`: its server
+    /// went on from an older copy ([`crate::SyncClient::set_aside`]). Show it to the user, who may
+    /// remember it, and offer it to the room or let it go.
+    pub fn set_aside_texts(&self) -> Vec<(StateKey, PeerId, String)> {
+        self.with_client(crate::SyncClient::set_aside_texts)
+            .unwrap_or_default()
+    }
+
+    /// Offers it to the room under the names of its authors
+    /// ([`crate::SyncClient::offer_set_aside`]).
+    pub fn offer_set_aside(&self) -> bool {
+        let offered = self.with_client_mut(crate::SyncClient::offer_set_aside);
+        if offered == Some(true)
+            && let Some(cb) = self.0.state.with(|st| st.outbound_cb())
+        {
+            cb(super::OutboundWakeKind::SyncDelta);
+        }
+        offered == Some(true)
+    }
+
+    /// Lets it go.
+    pub fn drop_set_aside(&self) {
+        self.with_client_mut(|c| drop(c.take_set_aside()));
     }
 
     /// Tells an in-process handle for whom it works and who the people of the room are.
@@ -147,6 +177,9 @@ impl RoomHandle {
                     ip.doc.retract_text(key, op);
                 }
                 ip.key_rejections.insert(key, *reason);
+            }
+            for RefusedRecord { record, .. } in refused {
+                ip.doc.units.remove(record.op_ids());
             }
             for (key, slot) in slots {
                 ip.doc.restore_slot(key, slot);

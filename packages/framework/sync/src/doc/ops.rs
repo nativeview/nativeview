@@ -6,7 +6,7 @@ use nativeview_crdt::{CrdtRecord, CrdtValue, HlcTimestamp, LwwRegister, OpId};
 use super::delta::record_slot_spec;
 use super::text::apply_text_op;
 use super::{
-    SyncDoc, SyncSlotData, SyncSlotKind, SyncSlotMeta, SyncSlotPayload, SLOT_FLAG_HAS_VALUE,
+    SLOT_FLAG_HAS_VALUE, SyncDoc, SyncSlotData, SyncSlotKind, SyncSlotMeta, SyncSlotPayload,
 };
 use crate::error::SyncError;
 use crate::handles::{StateKey, SyncSlotId};
@@ -212,6 +212,16 @@ pub(crate) fn apply_record_to_slot_inner(
                 stamp_slot_op(meta, op.op_ids().last());
             }
             Ok(changed)
+        }
+        CrdtRecord::RgaRefused { id, after_id, .. } => {
+            let SyncSlotData::RgaList { list } = &mut payload.data else {
+                return Err(SyncError::SlotKindMismatch {
+                    key,
+                    expected: SyncSlotKind::RgaList,
+                    actual: meta.kind,
+                });
+            };
+            Ok(list.insert_refused(*after_id, *id, CrdtValue::Unit))
         }
         CrdtRecord::Skipped { .. } => Ok(false),
     }

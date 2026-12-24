@@ -162,7 +162,7 @@ class SyncClientTest {
             }
             letCollectorsRun()
 
-            client.createRoom("design-review", 1L).use { room ->
+            client.createRoom("design-review").use { room ->
                 assertEquals(1, client.liveRoomCount())
                 val vText: SyncValue = SyncValue.Text("Launch Plan")
                 val vBytes: SyncValue = SyncValue.Bytes(byteArrayOf(1, 2, 3))
@@ -224,8 +224,8 @@ class SyncClientTest {
                     }
                     letCollectorsRun()
 
-                    val alice = client.createRoom("design-review", 1L)
-                    val bob = client.createRoom("design-review", 2L)
+                    val alice = client.createRoom("design-review")
+                    val bob = client.createRoom("design-review")
                     try {
                         assertEquals(RoomStatus.Offline, client.status(alice))
                         client.setLww(alice, "title", SyncValue.Text("Launch Plan"), 1_000L)

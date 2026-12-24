@@ -7,8 +7,7 @@ use common::{BODY, Desk, ROOM};
 use nativeview_sync::text::IdSpan;
 use nativeview_sync::{
     MemorySyncHub, OpId, PeerId, PeerRole, Person, RoomConfig, RoomId, RoomPolicy, RoomStatus,
-    SyncBody,
-    SyncClient, SyncError, SyncFrame, SyncRejectReason, TextCommand, SYNC_FRAME_VERSION,
+    SYNC_FRAME_VERSION, SyncBody, SyncClient, SyncError, SyncFrame, SyncRejectReason, TextCommand,
 };
 
 /// Lets in the only member.
@@ -29,7 +28,7 @@ impl RoomPolicy for Members {
 }
 
 fn client(peer: u64) -> SyncClient {
-    SyncClient::new(ROOM, PeerId::new(peer))
+    SyncClient::with_peer_id(ROOM, PeerId::new(peer))
 }
 
 fn member() -> Person {
@@ -46,7 +45,13 @@ fn a_refused_join_says_why_and_can_be_tried_again() {
     let refusal = refused.join_refusal().expect("refusal");
     assert_eq!(refusal.reason, SyncRejectReason::Unauthorized);
     // What is typed meanwhile stays local and is not lost.
-    desk.edit(sid, &TextCommand::Insert { at: 0, text: "draft" });
+    desk.edit(
+        sid,
+        &TextCommand::Insert {
+            at: 0,
+            text: "draft",
+        },
+    );
     desk.pump();
     assert_eq!(desk.client(sid).pending_ack_count(), 1);
     assert!(desk.hub.room().doc().read_text(BODY).is_none());
@@ -118,8 +123,8 @@ fn a_join_in_another_version_is_answered_in_that_version() {
         let join = join_in_version(version);
         let error = SyncFrame::decode(&join, 1 << 20).expect_err("another version");
         assert_eq!(error, SyncError::UnsupportedVersion(version));
-        let answer = SyncFrame::refuse_join(&join, SyncRejectReason::UnsupportedVersion)
-            .expect("an answer");
+        let answer =
+            SyncFrame::refuse_join(&join, SyncRejectReason::UnsupportedVersion).expect("an answer");
         assert_eq!(answer[0], version, "the client reads its own version");
         let frame = SyncFrame::decode(&answer, 1 << 20).expect("readable in every version");
         assert_eq!(frame.room_id, ROOM);

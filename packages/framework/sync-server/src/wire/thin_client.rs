@@ -14,12 +14,12 @@ use nativeview_wire_core::{
 };
 use tokio::sync::{mpsc, watch};
 
-use super::dispatch::{encode_into_bytes, WireDispatchCtx};
-use crate::host_session::{UiHostAppFactory, UiHostPool};
-use crate::host_session::UiHostControl;
+use super::dispatch::{WireDispatchCtx, encode_into_bytes};
 use crate::SyncServerError;
+use crate::host_session::UiHostControl;
+use crate::host_session::{UiHostAppFactory, UiHostPool};
 use crate::projection::{NvWireProjection, ProjectionOutput};
-use crate::registry::{current_epoch_ms, PresenceSubscription};
+use crate::registry::{PresenceSubscription, current_epoch_ms};
 
 pub(super) struct ThinSessionEntry {
     pub(super) control_tx: mpsc::Sender<UiHostControl>,

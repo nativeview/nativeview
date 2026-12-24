@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use nativeview_crdt::MAX_WIRE_BYTES;
-use nativeview_sync::{PresenceOp, SyncError, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN};
+use nativeview_sync::{PRESENCE_SINGLE_UPDATE_BUF_LEN, PresenceOp, SyncError, SyncFrame};
 use nativeview_wire::{
     NvWireClientConfig, NvWireTransportKind, ReconnectConfig, ReconnectingWireClient,
     WireInboundItem, WireWakeCallback,
@@ -33,6 +33,7 @@ pub struct TransportPumpStats {
 
 trait TransportRoomHandle {
     fn connect(&self);
+    fn tick(&self, now_ms: u64);
     fn on_reconnect(&self);
     fn enqueue_digest(&self);
     fn disconnect(&self);
@@ -48,6 +49,9 @@ trait TransportRoomHandle {
 impl TransportRoomHandle for nativeview_sync::RoomHandle {
     fn connect(&self) {
         let _ = self.with_client_mut(|c| c.connect());
+    }
+    fn tick(&self, now_ms: u64) {
+        let _ = self.with_client_mut(|c| c.tick(now_ms));
     }
     fn on_reconnect(&self) {
         let _ = self.with_client_mut(|c| c.on_reconnect());
@@ -137,11 +141,7 @@ impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
         Ok(Self::from_parts(room, Some(client), outbound_cb_token))
     }
 
-    fn from_parts(
-        room: R,
-        client: Option<ReconnectingWireClient>,
-        outbound_cb_token: u64,
-    ) -> Self {
+    fn from_parts(room: R, client: Option<ReconnectingWireClient>, outbound_cb_token: u64) -> Self {
         Self {
             client,
             room,
@@ -201,6 +201,7 @@ impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
             return Ok(stats);
         }
 
+        self.room.tick(now_ms);
         while let Some(sf) = self.room.pop_sync_outbound() {
             sf.encode_into(&mut self.sync_buf)?;
             let seq = self.wire_seq.fetch_add(1, Ordering::Relaxed);
@@ -213,7 +214,10 @@ impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
             stats.sync_out += 1;
         }
 
-        if let Some(plen) = self.room.poll_presence_into(now_ms, &mut self.presence_buf)? {
+        if let Some(plen) = self
+            .room
+            .poll_presence_into(now_ms, &mut self.presence_buf)?
+        {
             let payload = &self.presence_buf[..plen];
             let is_leaving = payload.get(1).copied() == Some(PresenceOp::PeerLeft as u8);
             let seq = self.wire_seq.fetch_add(1, Ordering::Relaxed);

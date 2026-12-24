@@ -5,9 +5,10 @@ mod common;
 use common::people::{Notebook, Rights, person};
 use common::{BODY, Desk, ROOM};
 use nativeview_sync::{
-    CrdtRecord, PeerPrincipal, People, RoomPolicy, MAX_IDLE_PEERS_PER_PERSON, MAX_PERSON_ID_BYTES, MAX_PERSON_NAME_BYTES, PeerId, PeerOwner,
-    PeopleUpdate, Person, PersonId, PersonRecord, Room, RoomConfig, RoomHandle, RoomStatus,
-    SessionId, SyncBody, SyncClient, SyncError, SyncFrame, SyncRejectReason, TextCommand,
+    CrdtRecord, MAX_IDLE_PEERS_PER_PERSON, MAX_PERSON_ID_BYTES, MAX_PERSON_NAME_BYTES, PeerId,
+    PeerOwner, PeerPrincipal, People, PeopleUpdate, Person, PersonId, PersonRecord, Room,
+    RoomConfig, RoomHandle, RoomPolicy, RoomStatus, SessionId, SyncBody, SyncClient, SyncError,
+    SyncFrame, SyncRejectReason, TextCommand,
 };
 
 fn desk(people: &[&str]) -> Desk<Notebook> {
@@ -46,7 +47,9 @@ fn nobody_can_pass_as_someone_else_in_presence() {
     let mut desk = desk(&["ann", "mal"]);
     let ann = desk.join_person(&person("ann"), 1);
     let mal = desk.join_person(&person("mal"), 2);
-    desk.client(mal).set_presence_meta(b"Name of ann").expect("meta");
+    desk.client(mal)
+        .set_presence_meta(b"Name of ann")
+        .expect("meta");
     desk.client(mal).set_cursor(1.0, 2.0);
     desk.now += 100;
     desk.hub.tick_presence(desk.now).expect("tick");
@@ -113,14 +116,13 @@ fn a_peer_belongs_to_its_person_for_good() {
 #[test]
 fn a_restart_between_joining_and_writing_changes_nothing() {
     let rights = Rights::of(&["ann", "mal"]);
-    let config = RoomConfig::new(ROOM);
-    let mut desk = Desk::with_policy(Notebook(rights.clone()), 1);
+    let config = RoomConfig::new(ROOM).with_storage(nativeview_sync::RoomStorage::App);
+    let mut desk = Desk::with_config(config, Notebook(rights.clone()), 1);
     let ann = desk.join_person(&person("ann"), 1);
     let saved = desk.hub.room().save().expect("save");
     let client = desk.hub.disconnect_client(ann, 2_000).expect("client");
 
-    *desk.hub.room_mut() =
-        Room::restore(config, Notebook(rights), &saved, 2_100).expect("restore");
+    *desk.hub.room_mut() = Room::restore(config, Notebook(rights), &saved.bytes, 2_100).expect("restore");
     let mal = desk.join_person(&person("mal"), 1);
     assert_eq!(reason(&mut desk, mal), SyncRejectReason::PeerIdTaken);
     let mut client = client;
@@ -154,7 +156,10 @@ fn a_person_with_two_tabs_is_one_person_with_two_cursors() {
     let ann = present[0].person.as_ref().expect("known");
     assert_eq!(ann.id().as_str(), "ann");
     let cursors = room.remote_cursors();
-    assert_eq!(cursors.iter().map(|c| c.x).collect::<Vec<_>>(), [10.0, 20.0]);
+    assert_eq!(
+        cursors.iter().map(|c| c.x).collect::<Vec<_>>(),
+        [10.0, 20.0]
+    );
     assert_eq!(room.me().expect("me").id().as_str(), "bob");
     let meta = room.peers_meta::<String>();
     assert!(meta.iter().all(|m| m.person.as_ref() == Some(ann)));
@@ -174,7 +179,10 @@ fn people_with_the_same_name_stay_two_people() {
     let people = desk.client(one).people();
     assert!(!people.is_same_person(PeerId::new(1), PeerId::new(2)));
     assert_eq!(people.iter().count(), 2);
-    assert_ne!(people.of_peer(PeerId::new(1)), people.of_peer(PeerId::new(2)));
+    assert_ne!(
+        people.of_peer(PeerId::new(1)),
+        people.of_peer(PeerId::new(2))
+    );
     // Unknown people are never "the same".
     let mut desk = Desk::with_policy(nativeview_sync::AllowAllPolicy, 1);
     let sid = desk.join(1);
@@ -222,7 +230,10 @@ fn visitors_who_never_wrote_do_not_make_the_room_heavier() {
     assert_eq!(known, MAX_IDLE_PEERS_PER_PERSON + 1);
     let room = desk.hub.room().people();
     assert!(room.of_peer(PeerId::new(1)).is_some(), "authors stay");
-    assert!(room.of_peer(PeerId::new(1_000)).is_none(), "the oldest visit goes");
+    assert!(
+        room.of_peer(PeerId::new(1_000)).is_none(),
+        "the oldest visit goes"
+    );
     // Clients hear about authors and those who are here.
     let bob = desk.join_person(&person("bob"), 2);
     let seen = desk.client(bob).people();
@@ -253,7 +264,10 @@ fn a_person_can_undo_in_one_tab_what_they_deleted_in_another() {
     let gone = desk.room_seq().deletions()[0].chars.clone();
     desk.edit(bob, &TextCommand::Restore(&gone));
     desk.pump();
-    assert_eq!((desk.text(bob), desk.room_text()), ("one".into(), "one".into()));
+    assert_eq!(
+        (desk.text(bob), desk.room_text()),
+        ("one".into(), "one".into())
+    );
     let refused = desk.client(bob).rejections()[0].reason;
     assert_eq!(refused, SyncRejectReason::ConflictRejected);
     desk.edit(second, &TextCommand::Restore(&gone));
@@ -293,7 +307,10 @@ fn own_text_is_not_foreign_on_a_second_device() {
     desk.pump();
     desk.edit(bob, &TextCommand::Delete(0..3));
     desk.pump();
-    assert_eq!((desk.text(bob), desk.room_text()), ("one two".into(), "one two".into()));
+    assert_eq!(
+        (desk.text(bob), desk.room_text()),
+        ("one two".into(), "one two".into())
+    );
     desk.edit(laptop, &TextCommand::Delete(3..7));
     desk.pump();
     for sid in [phone, laptop, bob] {
@@ -319,7 +336,7 @@ fn a_connection_that_lingers_does_not_lock_its_person_out() {
     let first = desk.join_person(&Person::anonymous(), 5);
     let second = desk.join_person(&Person::anonymous(), 5);
     assert_eq!(desk.client(first).status(), RoomStatus::Connected);
-    assert_eq!(reason(&mut desk, second), SyncRejectReason::PeerIdTaken);
+    assert_eq!(reason(&mut desk, second), SyncRejectReason::PeerIdBusy);
 }
 
 #[test]
@@ -359,7 +376,10 @@ fn update(persons: &[(&str, &str, u64)], peers: &[(u64, u32, u64)]) -> PeopleUpd
 #[test]
 fn a_people_frame_is_read_as_written_and_nothing_else_is() {
     let frame = |update| SyncFrame::new(ROOM, SyncBody::People(update));
-    let good = frame(update(&[("a", "Ann", 5), ("b", "", 0)], &[(1, 0, 7), (2, 1, 8)]));
+    let good = frame(update(
+        &[("a", "Ann", 5), ("b", "", 0)],
+        &[(1, 0, 7), (2, 1, 8)],
+    ));
     let bytes = good.encode().expect("encode");
     assert_eq!(SyncFrame::decode(&bytes, 1 << 20), Ok(good));
     for len in 0..bytes.len() {
@@ -376,7 +396,10 @@ fn server_nodes_agree_on_people_whatever_the_order() {
     // Both nodes gave peer 1 away while they could not reach each other.
     let updates = [
         update(&[("a", "Ann", 5)], &[(1, 0, 70)]),
-        update(&[("b", "Bob", 5), ("a", "Ann C.", 9)], &[(1, 0, 60), (2, 1, 10)]),
+        update(
+            &[("b", "Bob", 5), ("a", "Ann C.", 9)],
+            &[(1, 0, 60), (2, 1, 10)],
+        ),
         update(&[("a", "Ann B.", 9)], &[(2, 0, 10)]),
     ];
     for order in [[0, 1, 2], [2, 1, 0], [1, 0, 2], [0, 2, 1]] {
@@ -388,7 +411,11 @@ fn server_nodes_agree_on_people_whatever_the_order() {
             let person = room.people().of_peer(PeerId::new(peer)).expect("owner");
             (person.id().as_str().to_owned(), person.name().to_owned())
         };
-        assert_eq!(owner(1), ("b".into(), "Bob".into()), "the earlier one keeps it");
+        assert_eq!(
+            owner(1),
+            ("b".into(), "Bob".into()),
+            "the earlier one keeps it"
+        );
         assert_eq!(owner(2), ("a".into(), "Ann C.".into()));
     }
 }
@@ -411,6 +438,6 @@ fn an_own_peer_is_known_before_the_first_word() {
     let mut desk = desk(&["ann"]);
     let ann = desk.join_person(&person("ann"), 1);
     assert_eq!(name_of(&mut desk, ann, 1).as_deref(), Some("Name of ann"));
-    let offline = SyncClient::new(ROOM, PeerId::new(4));
+    let offline = SyncClient::with_peer_id(ROOM, PeerId::new(4));
     assert!(RoomHandle::from_client(offline).me().is_none());
 }

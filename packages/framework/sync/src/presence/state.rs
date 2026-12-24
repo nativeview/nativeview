@@ -8,8 +8,8 @@ use nativeview_codec::canonical_f32_bits;
 
 use crate::handles::SharedAny;
 use crate::{
-    decode_presence_meta, MaybeSend, MaybeSync, PeerId, People, Person, PresenceTable, Shared, SyncError,
-    SyncValue, MAX_PRESENCE_PAYLOAD_BYTES,
+    MAX_PRESENCE_PAYLOAD_BYTES, MaybeSend, MaybeSync, PeerId, People, Person, PresenceTable,
+    Shared, SyncError, SyncValue, decode_presence_meta,
 };
 
 /// Lightweight POD remote cursor entry returned by `presence.cursors()` (zero CBOR decoding).
@@ -97,8 +97,12 @@ impl Default for LocalPresenceState {
 impl LocalPresenceState {
     #[inline]
     pub(crate) fn cursor(&self) -> Option<(f32, f32)> {
-        self.has_cursor
-            .then(|| (f32::from_bits(self.cursor_x_bits), f32::from_bits(self.cursor_y_bits)))
+        self.has_cursor.then(|| {
+            (
+                f32::from_bits(self.cursor_x_bits),
+                f32::from_bits(self.cursor_y_bits),
+            )
+        })
     }
 
     #[inline]
@@ -262,7 +266,8 @@ impl PresenceSnapshotCaches {
 
         // Join against cached `peers_meta` so 30 Hz cursor moves perform ZERO CBOR decodes
         // while `meta_ver` is unchanged (`peers_meta` is already sorted by `(!is_self, peer_id)`).
-        let peers_meta = self.get_or_build_peers_meta::<P>(meta_ver, local_peer, local, table, people);
+        let peers_meta =
+            self.get_or_build_peers_meta::<P>(meta_ver, local_peer, local, table, people);
         let mut list = Vec::with_capacity(peers_meta.len());
         for pm in peers_meta.iter() {
             if pm.is_self {
@@ -305,7 +310,8 @@ impl PresenceSnapshotCaches {
             return Shared::clone(&*hit);
         }
 
-        let peers_meta = self.get_or_build_peers_meta::<P>(meta_ver, local_peer, local, table, people);
+        let peers_meta =
+            self.get_or_build_peers_meta::<P>(meta_ver, local_peer, local, table, people);
         let mut list = Vec::with_capacity(peers_meta.len());
         for pm in peers_meta.iter() {
             let cursor = if pm.is_self && local.registered {

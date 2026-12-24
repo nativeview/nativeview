@@ -236,6 +236,34 @@ impl SyncDoc {
         Ok(edit)
     }
 
+    /// Inserts own text again under the ids it had, behind the character `after` or at the start.
+    pub(crate) fn insert_text_behind(
+        &mut self,
+        key: StateKey,
+        after: Option<OpId>,
+        id: OpId,
+        words: &str,
+    ) -> Result<CrdtRecord, SyncError> {
+        let slot = self.ensure_slot(key, SyncSlotKind::Text, 0, key.raw(), 0)?;
+        let anchor = after.map_or(TextAnchor::START, TextAnchor::after);
+        let at = self
+            .resolve_text_anchor(key, &anchor)
+            .map_or(0, |p| p.offset);
+        let Some((_, text)) = self.text_slot_mut(key) else {
+            return Err(SyncError::InvalidValue("no text to insert into"));
+        };
+        let op = text.seq.insert(at, words, id)?.into_op(words);
+        text.scratch.push(TextChange::Splice {
+            at,
+            removed: 0,
+            inserted: words.len(),
+        });
+        text.publish(true);
+        self.observe_ops(op.op_ids());
+        self.finish_slot_op(slot, op.op_ids().last());
+        Ok(text_record(key, op))
+    }
+
     /// Takes back a local text operation the room refused.
     pub(crate) fn retract_text(&mut self, key: StateKey, op: &TextOp) {
         if let Some((slot, text)) = self.text_slot_mut(key) {
@@ -263,6 +291,15 @@ impl SyncDoc {
         };
         let text = self.read_text(record_state_key(rec)?)?;
         Some(like(rec, text.outgoing(op)?))
+    }
+
+    /// Whether the text under `key` can take all of `ops`, one after the other ([`TextSeq::check`]).
+    pub(crate) fn check_text(&self, key: StateKey, ops: &[&TextOp]) -> Result<(), SyncError> {
+        match self.read_text(key) {
+            Some(text) => text.check(ops)?,
+            None => TextSeq::new().check(ops)?,
+        }
+        Ok(())
     }
 
     /// Text that became visible again since the last call and still is, for participants who have
@@ -303,18 +340,6 @@ impl SyncDoc {
         {
             text.seq.settle(op.op_ids().id, through);
         }
-    }
-
-    /// Characters in `missing` that operations in some text wait for.
-    pub(crate) fn awaited_text(&self, missing: IdSpan) -> Vec<(StateKey, Vec<IdSpan>)> {
-        let texts = self.meta.iter().zip(&self.payloads);
-        texts
-            .filter_map(|(meta, payload)| match &payload.data {
-                SyncSlotData::Text(text) => Some((meta.state_key, text.seq.awaited(missing))),
-                _ => None,
-            })
-            .filter(|(_, awaited)| !awaited.is_empty())
-            .collect()
     }
 
     /// Creates a stable position in the text under `key`.

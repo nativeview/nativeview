@@ -1,16 +1,17 @@
 //! Internal encoding, presence snapshot seeding, scratch buffers, and overflow-safe subscriber
 //! notification helpers for [`crate::registry`].
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use nativeview_crdt::{CrdtRecord, NvCrdtDelta, PeerId, VersionVector};
 use nativeview_sync::{
-    encode_single_presence_into, PeerPrincipal, PeerRole, PresenceEntryHeader, PresenceEntryRef, PresenceFrameView,
-    PresenceOp, PresenceTable, PresenceTickScratch, RoomId, SessionId, SyncBody, SyncError,
-    SyncFrame, MAX_PRESENCE_FRAME_BYTES, PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    MAX_PRESENCE_FRAME_BYTES, PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerPrincipal,
+    PeerRole, PresenceEntryHeader, PresenceEntryRef, PresenceFrameView, PresenceOp, PresenceTable,
+    PresenceTickScratch, RoomId, SessionId, SyncBody, SyncError, SyncFrame,
+    encode_single_presence_into,
 };
 use nativeview_wire_core::{NV_WIRE_HEADER_SIZE, NV_WIRE_TRAILER_SIZE};
 use tokio::sync::{mpsc, watch};
@@ -157,7 +158,11 @@ pub(crate) fn encode_peer_left_into_stack(
     encode_single_presence_into(room_id, PresenceOp::PeerLeft, now_ms as u32, entry, stack).ok()
 }
 
-pub(crate) fn encode_peer_left_bytes(room_id: RoomId, peer_id: PeerId, now_ms: u64) -> Option<Bytes> {
+pub(crate) fn encode_peer_left_bytes(
+    room_id: RoomId,
+    peer_id: PeerId,
+    now_ms: u64,
+) -> Option<Bytes> {
     let mut stack = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
     let written = encode_peer_left_into_stack(room_id, peer_id, now_ms, &mut stack)?;
     Some(Bytes::copy_from_slice(&stack[..written]))
@@ -210,11 +215,7 @@ pub(crate) fn notify_ui_sync(
     });
 }
 
-pub(crate) fn notify_ui_presence(
-    subs: &mut Vec<UiSubscriber>,
-    bytes: Bytes,
-    meta_changed: bool,
-) {
+pub(crate) fn notify_ui_presence(subs: &mut Vec<UiSubscriber>, bytes: Bytes, meta_changed: bool) {
     subs.retain(|sub| {
         let deliver = match sub.presence_sub {
             PresenceSubscription::None => false,

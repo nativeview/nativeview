@@ -240,12 +240,14 @@ impl<'a> RoomBrokerPacketView<'a> {
                 max: MAX_ROOM_BROKER_FRAME_BYTES,
             });
         }
-        let Ok(hdr_bytes) = <[u8; ROOM_BROKER_HEADER_LEN]>::try_from(
-            bytes.get(..ROOM_BROKER_HEADER_LEN).ok_or(CodecError::Truncated {
-                needed: ROOM_BROKER_HEADER_LEN,
-                remaining: bytes.len(),
-            })?,
-        ) else {
+        let Ok(hdr_bytes) =
+            <[u8; ROOM_BROKER_HEADER_LEN]>::try_from(bytes.get(..ROOM_BROKER_HEADER_LEN).ok_or(
+                CodecError::Truncated {
+                    needed: ROOM_BROKER_HEADER_LEN,
+                    remaining: bytes.len(),
+                },
+            )?)
+        else {
             return Err(CodecError::Truncated {
                 needed: ROOM_BROKER_HEADER_LEN,
                 remaining: bytes.len(),
@@ -275,12 +277,11 @@ fn validate_encode_inputs(
     if kind == RoomBrokerKind::ResyncRequest && payload_len != 0 {
         return Err(RoomBrokerCodecError::InvalidResyncPayload);
     }
-    let payload_len_u32 = u32::try_from(payload_len).map_err(|_| {
-        RoomBrokerCodecError::PayloadTooLarge {
+    let payload_len_u32 =
+        u32::try_from(payload_len).map_err(|_| RoomBrokerCodecError::PayloadTooLarge {
             len: payload_len,
             max: MAX_ROOM_BROKER_PAYLOAD_BYTES,
-        }
-    })?;
+        })?;
     Ok((ROOM_BROKER_HEADER_LEN + payload_len, payload_len_u32))
 }
 

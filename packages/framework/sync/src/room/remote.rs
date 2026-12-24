@@ -9,24 +9,23 @@ use nativeview_crdt::NvCrdtDelta;
 
 use super::{OutboundChannel, Room, RoomPolicy};
 use crate::error::SyncError;
-use crate::presence::{seq_is_newer, PresenceIngestOutcome};
+use crate::presence::{PresenceIngestOutcome, seq_is_newer};
 use crate::wire::{
-    PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SYNC_FLAG_AUTHORITATIVE_OVERRIDE,
+    PresenceFrameView, PresenceOp, SYNC_FLAG_AUTHORITATIVE_OVERRIDE, SyncBody, SyncFrame,
 };
 
 impl<P: RoomPolicy> Room<P> {
     /// Merges a CRDT `SyncDelta` or `StateSnapshot` [`SyncFrame`] received from a peer server node
-    /// into `self.doc` idempotently and fans `raw_bytes` out to all locally connected wire peers
-    /// iff at least one CRDT record changed logical state.
+    /// into `self.doc` idempotently and passes it on to all locally connected wire peers iff at least
+    /// one CRDT record changed logical state. `encoded` is the same frame as bytes.
     ///
-    /// Returns `Ok(true)` when logical document state changed (and local peers were enqueued), or
-    /// `Ok(false)` when the incoming delta/snapshot was already fully observed.
+    /// Returns the frame for sessions this node hosts itself, or `None` when nothing in it was new.
     pub fn apply_remote_sync_frame(
         &mut self,
         frame: SyncFrame,
-        raw_bytes: Bytes,
+        encoded: &[u8],
         now_ms: u64,
-    ) -> Result<bool, SyncError> {
+    ) -> Result<Option<Bytes>, SyncError> {
         if frame.room_id != self.config.room_id {
             return Err(SyncError::RoomMismatch {
                 expected: self.config.room_id,
@@ -36,15 +35,9 @@ impl<P: RoomPolicy> Room<P> {
         let flags = frame.flags;
         let is_catchup = frame.completes(self.doc.version_vector());
         let since = frame.since.clone();
-        let SyncBody::SyncDelta { room_epoch, delta } = frame.body else {
-            return Ok(false);
+        let SyncBody::SyncDelta { delta, .. } = frame.body else {
+            return Ok(None);
         };
-        if room_epoch != self.room_epoch {
-            return Err(SyncError::EpochMismatch {
-                expected: self.room_epoch,
-                actual: room_epoch,
-            });
-        }
         self.announce_new(delta.records.iter().map(|rec| rec.op_ids().id.peer));
         // The origin node names operations it did not pass on (`CrdtRecord::Skipped`), so a gap here
         // means that a packet between the nodes got lost, which the next resync has to repair.
@@ -52,10 +45,14 @@ impl<P: RoomPolicy> Room<P> {
             .doc
             .apply_delta_with_frontier(&delta, now_ms, is_catchup)?;
         if applied == 0 {
-            return Ok(false);
+            return Ok(None);
         }
+        // Every node has an epoch of its own, and everyone here goes by this one's.
+        let mut own = encoded.to_vec();
+        SyncFrame::restamp_epoch(&mut own, self.room_epoch);
+        let own = Bytes::from(own);
         // Between servers, deleted text travels along. Participants get it when it returns.
-        let mut bytes = raw_bytes;
+        let mut bytes = own.clone();
         let returned = self.doc.take_returned_text();
         if let Some(records) = self.outgoing(&delta.records, returned) {
             let outgoing = SyncFrame {
@@ -63,7 +60,7 @@ impl<P: RoomPolicy> Room<P> {
                 room_id: self.config.room_id,
                 since,
                 body: SyncBody::SyncDelta {
-                    room_epoch,
+                    room_epoch: self.room_epoch,
                     delta: NvCrdtDelta { records, ..delta },
                 },
             };
@@ -78,7 +75,7 @@ impl<P: RoomPolicy> Room<P> {
                 session.push_reliable_delta(bytes.clone(), cap);
             }
         }
-        Ok(true)
+        Ok(Some(own))
     }
 
     /// Applies a `PresenceFrame` (`Update`, `BatchSnapshot`, or `PeerLeft`) received from a peer

@@ -4,6 +4,28 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## What a user does in one go is accepted or refused as a whole
+
+- **Units (`SyncClient::unit`, `RoomHandle::unit`)**: everything written inside reaches the room as one. It accepts all of it or nothing, everybody else gets it at once, and if the action fails halfway, nobody ever sees it. Before, a refused record left the rest of the action behind: a card gone from one list and in no other, or a passage deleted without the text that replaces it.
+- **`RoomPolicy::validate_unit`** gets the records together with the document before them, for rules about how they belong together. By default it asks `validate_record` for each.
+- **The commands of `nativeview-editor`** and each call of `RoomHandle::edit_text` are units.
+- **A list entry behind a refused one** keeps its place, also for people who join later.
+- **`MAX_UNIT_BYTES`** (4 MiB) limits one unit; a larger one is an error for its author (`SyncError::PayloadTooLarge`), and nothing of it is written.
+- **Changed API**: wire version 7, `NvCrdtDelta::units` (version 3), `CrdtRecord::RgaRefused`, and `Room::commit_hosted_records` takes the units (`RoomHandle::units_among`).
+
+---
+
+## Rooms survive an older copy, and nobody loses work without knowing
+
+- **A `PeerId` belongs to one local state** (wire version 6). `SyncClient::new(room)` draws it at random; whoever starts without state is a new peer of the same person. Before, an app chose the id, and a client that had lost its state had to renumber what it did before joining. That is gone: `take_renumbered`, `OpIdShift`, `Undoable::renumber`. A second state with the same id is refused (`PeerIdTaken`) instead of mixing both texts.
+- **The room confirms what is stored.** With `RoomStorage::App`, authors hear that their work is safe after `confirm_saved`, not when the server has it in memory. `unsaved_rooms`, `save_room`, and `confirm_saved` are the steps.
+- **A server that goes on from an older copy** is noticed: every start of a room has an epoch of its own. Clients send their own work again, also words typed inside or behind text that is gone. What others wrote is set aside, shown with `set_aside_texts`, and taken back only if `RoomPolicy::accept_offer` allows it. Before, clients kept text the room did not have, and later edits next to it never arrived.
+- **Refusals that pass are retried**: a full room, a room that does not exist yet, or a peer id whose old connection lingers (`PeerIdBusy`), after 1 to 30 seconds. `SyncClient::tick` drives it.
+- **Changed API**: `SyncClient::new` and `RoomHandle::local_client` take no peer id, `with_role` and `with_presence_limits` replace `with_options`, `Room::save` returns `SavedRoom`. `createRoom` in the generated SDKs takes only the name; `peerId`, `setAside`, `offerSetAside`, and `dropSetAside` are new.
+- **Limit**: a room can have 65,536 peers that wrote something; a join could name 4,096.
+
+---
+
 ## People and access in rooms
 
 - **The server says who is behind a peer (`packages/framework/sync/src/people.rs`, wire version 5)**. Rooms used to know only what a client sent: a token, and in presence a name of its own choice.

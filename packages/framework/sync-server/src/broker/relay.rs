@@ -15,8 +15,8 @@ use tokio::task::{AbortHandle, JoinHandle};
 
 use super::codec::{MAX_ROOM_BROKER_FRAME_BYTES, ROOM_BROKER_HEADER_LEN};
 use super::tcp::{
-    read_broker_frame, write_broker_frame, DEFAULT_TCP_BROKER_QUEUE_CAP,
-    DEFAULT_TCP_FRAME_READ_TIMEOUT,
+    DEFAULT_TCP_BROKER_QUEUE_CAP, DEFAULT_TCP_FRAME_READ_TIMEOUT, read_broker_frame,
+    write_broker_frame,
 };
 use crate::SyncServerError;
 
@@ -274,9 +274,14 @@ async fn run_relay_accept_loop(
         let reader_task = tokio::spawn(async move {
             let mut reader = reader;
             let mut read_buf = Vec::with_capacity(512);
-            while read_broker_frame(&mut reader, max_frame_bytes, frame_read_timeout, &mut read_buf)
-                .await
-                .is_ok()
+            while read_broker_frame(
+                &mut reader,
+                max_frame_bytes,
+                frame_read_timeout,
+                &mut read_buf,
+            )
+            .await
+            .is_ok()
             {
                 let frame = Bytes::copy_from_slice(&read_buf);
                 fanout_relay_frame(&reader_state, &reader_count, peer_id, frame);
@@ -328,11 +333,7 @@ fn fanout_relay_frame(
     }
 }
 
-fn evict_relay_peer(
-    state: &Arc<Mutex<RelayState>>,
-    peer_count: &Arc<AtomicUsize>,
-    peer_id: u64,
-) {
+fn evict_relay_peer(state: &Arc<Mutex<RelayState>>, peer_count: &Arc<AtomicUsize>, peer_id: u64) {
     let removed = {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
         let peer = guard.peers.remove(&peer_id);

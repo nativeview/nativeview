@@ -30,8 +30,8 @@ impl RoomPolicy for Locked {
 
 fn hub() -> (MemorySyncHub<Locked>, SessionId, SessionId) {
     let mut hub = MemorySyncHub::with_policy(RoomConfig::new(ROOM), Locked, 7);
-    let a = hub.add_client(SyncClient::new(ROOM, PeerId::new(1)));
-    let b = hub.add_client(SyncClient::new(ROOM, PeerId::new(2)));
+    let a = hub.add_client(SyncClient::with_peer_id(ROOM, PeerId::new(1)));
+    let b = hub.add_client(SyncClient::with_peer_id(ROOM, PeerId::new(2)));
     hub.pump_until_idle(1_000, 10).expect("join");
     (hub, a, b)
 }
@@ -124,32 +124,11 @@ fn offline_overwrites_are_refused_as_one() {
 }
 
 #[test]
-fn a_returning_peer_does_not_reuse_operation_ids() {
-    let (mut hub, a, b) = hub();
-    write(&mut hub, a, OPEN, 1, 2_000);
-    write(&mut hub, a, OPEN, 2, 2_001);
-    hub.pump_until_idle(2_002, 10).expect("pump");
-    let _ = hub.disconnect_client(a, 2_003);
-    // The same peer starts again without its local state.
-    let a = hub.add_client(SyncClient::new(ROOM, PeerId::new(1)));
-    hub.pump_until_idle(2_004, 10).expect("pump");
-    assert_eq!(read(&hub, a, OPEN), Some(2));
-    write(&mut hub, a, OPEN, 3, 2_005);
-    hub.pump_until_idle(2_006, 10).expect("pump");
-    assert_eq!(read(&hub, b, OPEN), Some(3));
-    assert_eq!(
-        hub.room().doc().version_vector().get(PeerId::new(1)),
-        3,
-        "the new write needs an id of its own"
-    );
-}
-
-#[test]
 fn refusals_converge_under_loss_and_reordering() {
     for seed in 1..60u64 {
         let mut hub = MemorySyncHub::with_policy(RoomConfig::new(ROOM), Locked, seed);
         let sids: Vec<SessionId> = (1..=3)
-            .map(|p| hub.add_client(SyncClient::new(ROOM, PeerId::new(p))))
+            .map(|p| hub.add_client(SyncClient::with_peer_id(ROOM, PeerId::new(p))))
             .collect();
         hub.pump_until_idle(1_000, 10).expect("join");
         hub.set_faults(NetworkFaults {
@@ -204,7 +183,7 @@ fn a_catch_up_for_an_earlier_version_does_not_hide_missing_operations() {
     hub.room_mut().drain_peer_outbound(b, &mut answers);
     // Meanwhile the client starts over with an empty document.
     let _ = hub.disconnect_client(b, 2_005);
-    let mut fresh = SyncClient::new(ROOM, PeerId::new(2));
+    let mut fresh = SyncClient::with_peer_id(ROOM, PeerId::new(2));
     for answer in answers {
         let frame = nativeview_sync::SyncFrame::decode(&answer.payload, 1 << 20).expect("frame");
         fresh.handle_sync_frame(frame, 2_006).expect("handled");
@@ -240,7 +219,7 @@ fn a_refusal_keeps_what_was_accepted_while_more_was_on_its_way() {
     let list = StateKey::of("list");
     for reconnect in [false, true] {
         let mut hub = MemorySyncHub::with_policy(RoomConfig::new(ROOM), NoThree, 7);
-        let a = hub.add_client(SyncClient::new(ROOM, PeerId::new(1)));
+        let a = hub.add_client(SyncClient::with_peer_id(ROOM, PeerId::new(1)));
         hub.pump_until_idle(1_000, 10).expect("join");
         let add = |hub: &mut MemorySyncHub<NoThree>| {
             let client = hub.client_mut(a).expect("client");

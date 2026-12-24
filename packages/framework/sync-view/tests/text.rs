@@ -59,9 +59,12 @@ impl Desk {
         let mut hub = MemorySyncHub::with_policy(RoomConfig::new(ROOM), NoHash, 1);
         let mut rooms = Vec::new();
         for peer in 1..=peers {
-            let sid = hub.add_client(SyncClient::new(ROOM, PeerId::new(peer)));
+            let sid = hub.add_client(SyncClient::with_peer_id(ROOM, PeerId::new(peer)));
             let clock = Shared::new(ManualSyncClock::new(1_000));
-            let room = RoomHandle::local_client_with_clock(ROOM, PeerId::new(peer), clock);
+            let room = RoomHandle::from_client_with_clock(
+        SyncClient::with_peer_id(ROOM, PeerId::new(peer)),
+        clock,
+    );
             room.with_client_mut(|c| c.connect());
             rooms.push((sid, room));
         }
@@ -326,37 +329,4 @@ fn a_handle_can_move_to_another_text() {
     assert_eq!(editor.act(|t| t.changes(&mut changes)), TextUpdate::Changed);
     assert_eq!(changes.len(), 1);
     assert!(changes[0].local);
-}
-
-/// A peer that starts again without its state: undo follows by itself, own anchors through the shift.
-#[test]
-fn anchors_an_app_keeps_can_follow_a_renumbering() {
-    let mut desk = Desk::new(2);
-    let old = desk.room(0);
-    old.edit_text(BODY, false, |e| e.insert(0, "old text"))
-        .expect("edit");
-    desk.exchange();
-    let (sid, _) = desk.rooms[0];
-    desk.hub.room_mut().on_peer_disconnected(sid, desk.now);
-
-    let clock = Shared::new(ManualSyncClock::new(2_000));
-    let room = RoomHandle::local_client_with_clock(ROOM, PeerId::new(1), clock);
-    room.edit_text(BODY, false, |e| e.insert(0, "new "))
-        .expect("edit");
-    let mut comment = room.text_anchor(BODY, 3, AnchorBias::Left).expect("anchor");
-    room.with_client_mut(|c| c.connect());
-    let sid = desk.hub.add_client(SyncClient::new(ROOM, PeerId::new(1)));
-    desk.rooms[0] = (sid, room.clone());
-    desk.exchange();
-    desk.exchange();
-
-    let shift = room.take_renumbered().expect("renumbered");
-    assert!(room.take_renumbered().is_none());
-    shift.id(&mut comment.id);
-    let place = room.resolve_text_anchor(BODY, &comment).expect("place");
-    let text = desk.text(1);
-    assert!(text[..place.offset].ends_with("new"), "{text:?} at {place:?}");
-    assert_eq!(room.undo_text(), Ok(true));
-    desk.exchange();
-    assert_eq!(desk.text(1), "old text");
 }

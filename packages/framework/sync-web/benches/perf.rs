@@ -11,27 +11,26 @@ fn main() {}
 mod native {
     use std::hint::black_box;
 
-    use criterion::{criterion_group, Criterion};
+    use criterion::{Criterion, criterion_group};
     use nativeview_sync::{
-        encode_single_presence_into, CrdtRecord, CrdtValue, HlcTimestamp, NvCrdtDelta, OpId,
+        CrdtRecord, CrdtValue, HlcTimestamp, NvCrdtDelta, OpId, PRESENCE_SINGLE_UPDATE_BUF_LEN,
         PeerId, PresenceEntryRef, PresenceOp, RoomId, StateKey, SyncBody, SyncClient, SyncFrame,
-        VersionVector, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+        VersionVector, encode_single_presence_into,
     };
     use nativeview_sync_web::{
-        BrowserCapabilities, WebSyncConfig, WebSyncDriver, WireStreamDeframer,
-        PRESENCE_WIRE_BUF_LEN,
+        BrowserCapabilities, PRESENCE_WIRE_BUF_LEN, WebSyncConfig, WebSyncDriver,
+        WireStreamDeframer,
     };
     use nativeview_wire_core::{
-        encode_wire_frame_into_slice, NvWireChannel, NvWireFrame, NvWireHeader,
-        NvWireHelloAck, NvWireKind, DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_DATAGRAMS,
-        NV_WIRE_FLAG_DATAGRAM,
+        DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_DATAGRAMS, NV_WIRE_FLAG_DATAGRAM, NvWireChannel,
+        NvWireFrame, NvWireHeader, NvWireHelloAck, NvWireKind, encode_wire_frame_into_slice,
     };
 
     fn ready_driver(room_id: RoomId, peer: PeerId) -> (WebSyncDriver, SyncClient) {
         let cfg = WebSyncConfig::new("wss://bench.invalid/nativeview-wire")
             .with_webtransport_url("https://bench.invalid:4433/nativeview-wire");
         let mut driver = WebSyncDriver::new(cfg, BrowserCapabilities::webtransport_and_websocket());
-        let mut client = SyncClient::new(room_id, peer);
+        let mut client = SyncClient::with_peer_id(room_id, peer);
         let tr = driver.begin_connect().expect("begin");
         let _ = driver.on_transport_open(tr, 1_000).expect("open");
         let ack = NvWireFrame::new(
@@ -47,18 +46,24 @@ mod native {
         )
         .encode()
         .expect("ack");
-        let _ = driver.on_reliable_bytes(&ack, &mut client, 1_005).expect("ready");
-        let _ = driver.drain_outbound_sync(&mut client, |_| {}).expect("drain join");
+        let _ = driver
+            .on_reliable_bytes(&ack, &mut client, 1_005)
+            .expect("ready");
+        let _ = driver
+            .drain_outbound_sync(&mut client, |_| {})
+            .expect("drain join");
         let join_ack = SyncFrame::new(
             room_id,
             SyncBody::JoinAck {
-                assigned_peer_id: peer,
                 role: nativeview_sync::PeerRole::CrdtPeer,
                 authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
                 presence_hz: 30,
                 max_presence_bytes: 256,
                 room_epoch: 1,
-                version_vector: VersionVector::new(),
+                seen: 0,
+                acked: 0,
+                behind: Vec::new(),
+                takes_over: false,
             },
         )
         .to_wire_frame(2)
@@ -200,8 +205,9 @@ mod native {
         let mut deframer = WireStreamDeframer::default();
         let entry = PresenceEntryRef::new(PeerId::new(2), 99, Some((1.0, 2.0)), false, b"p2")
             .expect("entry");
-        let plen = encode_single_presence_into(room_id, PresenceOp::Update, 1_000, entry, &mut p_payload)
-            .expect("encode");
+        let plen =
+            encode_single_presence_into(room_id, PresenceOp::Update, 1_000, entry, &mut p_payload)
+                .expect("encode");
         let wlen = encode_wire_frame_into_slice(
             NvWireHeader {
                 channel: NvWireChannel::Presence,

@@ -6,7 +6,7 @@ use common::people::{Notebook, Rights, person};
 use common::{BODY, Desk, ROOM};
 use nativeview_sync::{
     MemorySyncHub, NetworkFaults, OutboundChannel, PeerId, PeerRole, PersonId, PresenceTable, Room,
-    RoomConfig, RoomHandle, RoomStatus, SessionId, StateKey, SyncBody, SyncClient, SyncDoc,
+    RoomConfig, RoomHandle, RoomStatus, RoomStorage, SessionId, StateKey, SyncBody, SyncClient, SyncDoc,
     SyncError, SyncFrame, SyncKey, SyncRejectReason, SyncTextKey, TextCommand,
 };
 
@@ -23,14 +23,20 @@ fn id(id: &str) -> PersonId {
 fn nothing_goes_out_after_access_was_taken_away() {
     let (mut desk, rights) = desk(&["ann", "bob"]);
     let ann = desk.join_person(&person("ann"), 1);
-    let tabs = [desk.join_person(&person("bob"), 2), desk.join_person(&person("bob"), 3)];
+    let tabs = [
+        desk.join_person(&person("bob"), 2),
+        desk.join_person(&person("bob"), 3),
+    ];
     // A burst is on its way to Bob, and he is typing himself.
     for at in 0..50 {
         desk.insert(ann, at, "x");
         desk.client(ann).flush_local_deltas();
         while let Some(frame) = desk.client(ann).pop_sync_outbound() {
             let now = desk.now;
-            desk.hub.room_mut().handle_sync_frame(ann, frame, now).expect("delta");
+            desk.hub
+                .room_mut()
+                .handle_sync_frame(ann, frame, now)
+                .expect("delta");
         }
     }
     desk.insert(tabs[0], 0, "sent too late");
@@ -54,7 +60,9 @@ fn nothing_goes_out_after_access_was_taken_away() {
             panic!("expected the reason, got {frame:?}");
         };
         assert_eq!(*reason, SyncRejectReason::AccessRevoked);
-        desk.client(sid).handle_sync_frame(frame, 5_001).expect("handled");
+        desk.client(sid)
+            .handle_sync_frame(frame, 5_001)
+            .expect("handled");
     }
     desk.insert(ann, 0, "secret ");
     desk.pump();
@@ -172,7 +180,9 @@ fn hosted(room: &Room<Notebook>, who: &str, peer: u64) -> RoomHandle {
         .expect("admitted");
     let mut doc = SyncDoc::new(peer);
     doc.set_room_epoch(room.room_epoch());
-    let all = room.doc().full_delta_since(&nativeview_sync::VersionVector::new());
+    let all = room
+        .doc()
+        .full_delta_since(&nativeview_sync::VersionVector::new());
     doc.apply_delta(&all, 1_000).expect("seed");
     let handle = RoomHandle::from_doc(ROOM, doc, PresenceTable::new(8, 1_000));
     handle.set_in_process_people(person, principal.role, room.people().clone());
@@ -198,6 +208,7 @@ fn a_session_the_server_hosts_obeys_the_same_rules() {
     let commit = |desk: &mut Desk<Notebook>, who: &str| {
         let mut records = Vec::new();
         handle.take_host_records(&mut records);
+        let units = handle.units_among(&records);
         let principal =
             desk.hub
                 .room()
@@ -205,15 +216,19 @@ fn a_session_the_server_hosts_obeys_the_same_rules() {
         let room = desk.hub.room_mut();
         let mut frames = Vec::new();
         let refused =
-            room.commit_hosted_records(&principal?, records, 2_000, &mut frames)?;
+            room.commit_hosted_records(&principal?, records, units, 2_000, &mut frames)?;
         handle.take_back_refused(room, &refused);
         Ok::<_, SyncError>(refused.len())
     };
     let body = SyncTextKey::of("body");
     assert_eq!(body.state_key(), BODY);
 
-    handle.edit_text(body, false, |e| e.insert(5, "!")).expect("edit");
-    handle.set_lww(TITLE, &"Bob's plan".to_owned()).expect("title");
+    handle
+        .edit_text(body, false, |e| e.insert(5, "!"))
+        .expect("edit");
+    handle
+        .set_lww(TITLE, &"Bob's plan".to_owned())
+        .expect("title");
     assert_eq!(commit(&mut desk, "bob").expect("commit"), 0);
     desk.pump();
     assert_eq!(desk.text(ann), "Ann's!");
@@ -226,7 +241,10 @@ fn a_session_the_server_hosts_obeys_the_same_rules() {
         .edit_text(body, false, |e| e.restore(&gone))
         .expect("edit");
     assert_eq!(commit(&mut desk, "bob").expect("commit"), 1);
-    assert_eq!(handle.with_doc(|d| d.read_text(BODY).expect("text").as_str().to_owned()), "Ann's!");
+    assert_eq!(
+        handle.with_doc(|d| d.read_text(BODY).expect("text").as_str().to_owned()),
+        "Ann's!"
+    );
     assert!(!handle.undo_text().is_ok_and(|_| {
         handle.with_doc(|d| d.read_text(BODY).expect("text").as_str() == "Ann's text!")
     }));
@@ -244,10 +262,16 @@ fn a_session_the_server_hosts_obeys_the_same_rules() {
     // Nobody writes under the author id of someone else.
     handle.set_lww(TITLE, &"Forged".to_owned()).expect("title");
     let forged = commit(&mut desk, "ann");
-    assert_eq!(forged, Err(SyncError::Unauthorized(SyncRejectReason::PeerIdTaken)));
+    assert_eq!(
+        forged,
+        Err(SyncError::Unauthorized(SyncRejectReason::PeerIdTaken))
+    );
     rights.revoke("bob");
     let refused = commit(&mut desk, "bob");
-    assert_eq!(refused, Err(SyncError::Unauthorized(SyncRejectReason::Unauthorized)));
+    assert_eq!(
+        refused,
+        Err(SyncError::Unauthorized(SyncRejectReason::Unauthorized))
+    );
 }
 
 struct Rng(u64);
@@ -269,7 +293,7 @@ fn everyone_agrees_on_text_and_people_in_the_end() {
     for seed in 1..=60 {
         let mut rng = Rng(seed * 0x9E37_79B9);
         let rights = Rights::of(&PEOPLE);
-        let config = RoomConfig::new(ROOM);
+        let config = RoomConfig::new(ROOM).with_storage(RoomStorage::App);
         let mut desk = Desk {
             hub: MemorySyncHub::with_policy(config, Notebook(rights.clone()), seed),
             now: 1_000,
@@ -313,13 +337,18 @@ fn everyone_agrees_on_text_and_people_in_the_end() {
                 8 => {
                     let renamed = nativeview_sync::Person::new(who, &format!("{who} {step}"));
                     let renamed = renamed.expect("person");
-                    desk.hub.room_mut().describe_person(&renamed, desk.now + step);
+                    desk.hub
+                        .room_mut()
+                        .describe_person(&renamed, desk.now + step);
                 }
                 _ => {
                     let saved = desk.hub.room().save().expect("save");
                     let policy = Notebook(rights.clone());
-                    let room = Room::restore(config, policy, &saved, desk.now).expect("restore");
-                    assert_eq!(room.doc().canonical_digest(), desk.hub.room().doc().canonical_digest());
+                    let room = Room::restore(config, policy, &saved.bytes, desk.now).expect("restore");
+                    assert_eq!(
+                        room.doc().canonical_digest(),
+                        desk.hub.room().doc().canonical_digest()
+                    );
                     *desk.hub.room_mut() = room;
                     for &(sid, _) in &sids {
                         desk.client(sid).on_transport_lost();
@@ -328,7 +357,9 @@ fn everyone_agrees_on_text_and_people_in_the_end() {
                 }
             }
             desk.now += 1;
-            desk.hub.pump_until_idle(desk.now, 1 + rng.below(3) as usize).expect("pump");
+            desk.hub
+                .pump_until_idle(desk.now, 1 + rng.below(3) as usize)
+                .expect("pump");
         }
         desk.hub.set_faults(NetworkFaults::default());
         for who in PEOPLE {
@@ -343,9 +374,15 @@ fn everyone_agrees_on_text_and_people_in_the_end() {
             desk.pump();
             desk.hub.trigger_anti_entropy();
         }
+        let saved = desk.hub.room().save().expect("save");
+        desk.hub.room_mut().confirm_saved(&saved.mark);
         desk.pump();
         for &(sid, who) in &sids {
-            assert_eq!(desk.client(sid).status(), RoomStatus::Connected, "seed {seed}");
+            assert_eq!(
+                desk.client(sid).status(),
+                RoomStatus::Connected,
+                "seed {seed}"
+            );
             assert_eq!(desk.client(sid).pending_ack_count(), 0, "seed {seed}");
             assert_eq!(desk.text(sid), desk.room_text(), "seed {seed}");
             let peer = desk.client(sid).peer_id();
@@ -361,7 +398,9 @@ fn everyone_agrees_on_text_and_people_in_the_end() {
 
 #[test]
 fn a_saved_room_keeps_what_was_refused_and_goes_on_counting() {
-    let (mut desk, rights) = desk(&["ann", "bob"]);
+    let rights = Rights::of(&["ann", "bob"]);
+    let config = RoomConfig::new(ROOM).with_storage(RoomStorage::App);
+    let mut desk = Desk::with_config(config, Notebook(rights.clone()), 1);
     let ann = desk.join_person(&person("ann"), 1);
     let bob = desk.join_person(&person("bob"), 2);
     desk.insert(ann, 0, "kept ");
@@ -377,11 +416,13 @@ fn a_saved_room_keeps_what_was_refused_and_goes_on_counting() {
     rights.grant("bob", PeerRole::ReadOnly);
     desk.hub.room_mut().recheck_access(None, 2_000);
     let now = desk.now;
-    desk.hub.room_mut().handle_sync_frame(bob, edit, now).expect("handled");
+    desk.hub
+        .room_mut()
+        .handle_sync_frame(bob, edit, now)
+        .expect("handled");
     let saved = desk.hub.room().save().expect("save");
-    let config = RoomConfig::new(ROOM);
     let policy = || Notebook(rights.clone());
-    *desk.hub.room_mut() = Room::restore(config, policy(), &saved, 3_000).expect("restore");
+    *desk.hub.room_mut() = Room::restore(config, policy(), &saved.bytes, 3_000).expect("restore");
     for sid in [ann, bob] {
         desk.client(sid).on_transport_lost();
         desk.client(sid).on_reconnect();
@@ -391,8 +432,12 @@ fn a_saved_room_keeps_what_was_refused_and_goes_on_counting() {
     assert_eq!(desk.client(bob).rejections().len(), 1);
     let next = desk.hub.room_mut().doc_mut();
     let next = next.set_lww(key, &2u32, 3_000).expect("write");
-    assert!(next.op_ids().id > first.op_ids().id, "numbers are not used twice");
+    assert!(
+        next.op_ids().id > first.op_ids().id,
+        "numbers are not used twice"
+    );
 
+    let saved = saved.bytes;
     let other = RoomConfig::new(nativeview_sync::RoomId::of("other"));
     assert!(Room::restore(other, policy(), &saved, 1).is_err());
     for len in 0..saved.len() {
@@ -412,11 +457,17 @@ fn a_saved_room_keeps_what_was_refused_and_goes_on_counting() {
 fn a_client_keeps_asking_for_what_it_missed_about_people() {
     let (mut desk, _) = desk(&["ann", "bob"]);
     let ann = desk.join_person(&person("ann"), 1);
-    desk.hub.add_client_of(person("bob"), SyncClient::new(ROOM, PeerId::new(2)));
+    desk.hub.add_client_of(
+        person("bob"),
+        SyncClient::with_peer_id(ROOM, PeerId::new(2)),
+    );
     let bob = SessionId::new(2).expect("session");
     let join = desk.client(bob).pop_sync_outbound().expect("join");
     let from = nativeview_sync::Connection::new(bob, person("bob"), 5);
-    desk.hub.room_mut().handle_sync_frame(from, join, 2_000).expect("join");
+    desk.hub
+        .room_mut()
+        .handle_sync_frame(from, join, 2_000)
+        .expect("join");
     let mut lost = Vec::new();
     desk.hub.room_mut().drain_peer_outbound(ann, &mut lost);
     assert!(!lost.is_empty(), "Ann misses that Bob came");

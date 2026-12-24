@@ -46,13 +46,14 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         let is_join = matches!(frame.body, SyncBody::JoinRoom { .. });
         let has_broker = self.has_broker();
 
-        let (deltas, people, left) = {
+        let (deltas, people, left, wants_siblings) = {
             let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
             let from = guard.connections.get(&session_id).cloned();
             let Some(entry) = guard.rooms.get_mut(&room_id) else {
                 refuse(SyncRejectReason::RoomNotFound, outbound);
                 return Err(SyncServerError::RoomNotFound(room_id));
             };
+            entry.room.set_has_siblings(has_broker);
             let before = entry.room.peer_for_session(session_id);
             let from = from.unwrap_or_else(|| session_id.into());
             let mut deltas = Vec::new();
@@ -77,6 +78,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
                 left.push((room_id, peer));
             }
             let _ = entry.room.take_presence_ui_dirty();
+            let wants_siblings = entry.room.take_wants_siblings();
 
             if after.is_none() {
                 if guard.session_to_room.get(&session_id) == Some(&room_id) {
@@ -100,10 +102,13 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
                 }
                 return Err(error.into());
             }
-            (deltas, people, left)
+            (deltas, people, left, wants_siblings)
         };
 
         if has_broker {
+            if wants_siblings {
+                self.publish_broker_packet(RoomBrokerKind::ResyncRequest, room_id, &[]);
+            }
             for bytes in people.into_iter().chain(deltas) {
                 self.publish_broker_packet(RoomBrokerKind::CrdtDelta, room_id, &bytes);
             }
@@ -135,7 +140,9 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
                 .get_mut(&room_id)
                 .ok_or(SyncServerError::RoomNotFound(room_id))?;
 
-            let accepted = entry.room.handle_presence_bytes(session_id, payload, now_ms)?;
+            let accepted = entry
+                .room
+                .handle_presence_bytes(session_id, payload, now_ms)?;
             let _ = entry.room.drain_all_outbound(outbound);
             // Always consume `ui_meta_dirty` / `ui_cursor_dirty` even when `ui_subs` is empty so
             // earlier joins/meta edits never leak stale `meta_dirty` into future `MetaOnly` sessions.
@@ -188,9 +195,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
             }
             (room_id, evicted)
         };
-        if has_broker
-            && let Some(peer_id) = evicted_peer
-        {
+        if has_broker && let Some(peer_id) = evicted_peer {
             self.publish_broker_peer_left(room_id, peer_id, now_ms);
         }
         Some(room_id)

@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 use nativeview_crdt::text::IdSpan;
-use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, VersionVector};
+use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, Unit, VersionVector};
 
 use super::{PeerPrincipal, RefusedRecord, Room, RoomPolicy};
 use crate::error::SyncError;
@@ -96,6 +96,29 @@ impl<P: RoomPolicy> Room<P> {
         let _ = self.enqueue_unjoined_reject(session_id, whole, reason, detail);
     }
 
+    /// Asks sessions of an earlier room under the same id to join this one.
+    pub fn ask_to_join(&mut self, sessions: impl IntoIterator<Item = SessionId>) {
+        for sid in sessions {
+            let whole = IdSpan::new(OpId::ZERO, 1);
+            // See above.
+            let _ = self.enqueue_unjoined_reject(sid, whole, SyncRejectReason::NotJoined, "");
+        }
+    }
+
+    /// Tells whether other server nodes have this room as well. A client that knows more than this
+    /// node then waits a little for them, before it takes the room to have lost something.
+    #[inline]
+    pub fn set_has_siblings(&mut self, has_siblings: bool) {
+        self.has_siblings = has_siblings;
+    }
+
+    /// Whether a client knows more than this node since the last call, so that it should ask the
+    /// other ones.
+    #[inline]
+    pub fn take_wants_siblings(&mut self) -> bool {
+        core::mem::take(&mut self.wants_siblings)
+    }
+
     /// Takes over a new description of a person this room knows, for example after a change of
     /// name. Everyone in the room gets to see it. Returns whether anything changed.
     pub fn describe_person(&mut self, person: &Person, as_of_ms: u64) -> bool {
@@ -116,11 +139,7 @@ impl<P: RoomPolicy> Room<P> {
 
     /// Joins what another server node knows about people. Returns the sessions that had to go
     /// because their peer turned out to belong to someone else.
-    pub fn merge_people(
-        &mut self,
-        update: &PeopleUpdate,
-        now_ms: u64,
-    ) -> Vec<(SessionId, PeerId)> {
+    pub fn merge_people(&mut self, update: &PeopleUpdate, now_ms: u64) -> Vec<(SessionId, PeerId)> {
         let mut people = core::mem::take(&mut self.people);
         let moved = people.merge(update, |peer| self.is_live(peer));
         self.people = people;
@@ -210,12 +229,14 @@ impl<P: RoomPolicy> Room<P> {
 
     /// Judges and merges what a hosted session wrote, like the records of any other peer.
     ///
+    /// `units` says which records belong together ([`crate::RoomHandle::units_among`]).
     /// `applied_out` receives the frames for other hosted sessions. Returns the refused records; the
     /// session has to take them back ([`crate::RoomHandle::take_back_refused`]).
     pub fn commit_hosted_records(
         &mut self,
         principal: &PeerPrincipal,
         records: Vec<CrdtRecord>,
+        units: Vec<Unit>,
         now_ms: u64,
         applied_out: &mut Vec<Bytes>,
     ) -> Result<Vec<RefusedRecord>, SyncError> {
@@ -230,7 +251,7 @@ impl<P: RoomPolicy> Room<P> {
         for record in &records {
             version.observe(record.op_ids().last());
         }
-        let delta = NvCrdtDelta::new(peer, version, records);
+        let delta = NvCrdtDelta::new(peer, version, records).with_units(units);
         self.judge(principal, false, delta, now_ms, Some(applied_out))
     }
 }

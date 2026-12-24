@@ -16,16 +16,16 @@ use std::rc::Rc;
 use nativeview_abi::SurfaceId;
 use nativeview_reactive::try_use_context;
 use nativeview_sync::{
-    encode_single_presence_into, PeerId, PresenceEntryRef, PresenceOp, RoomId, StateKey,
-    SyncCounterKey, SyncKey, SyncSlotKind, SyncTextKey, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerId, PresenceEntryRef, PresenceOp, RoomId, StateKey,
+    SyncClient, SyncCounterKey, SyncKey, SyncSlotKind, SyncTextKey, encode_single_presence_into,
 };
 use nativeview_sync_view::{
-    use_presence, use_presence_reader, use_synced_counter, use_synced_state, ManualSyncClock,
-    RoomHandle, RoomProvider, Shared, SyncBridge, UsePresence, UseSyncedCounter, UseSyncedState,
+    ManualSyncClock, RoomHandle, RoomProvider, Shared, SyncBridge, UsePresence, UseSyncedCounter,
+    UseSyncedState, use_presence, use_presence_reader, use_synced_counter, use_synced_state,
 };
-use nativeview_tables::tables::{Transform, Visual};
 use nativeview_tables::TestIdExt;
-use nativeview_view::{table_effect, Node, ReactiveSurface};
+use nativeview_tables::tables::{Transform, Visual};
+use nativeview_view::{Node, ReactiveSurface, table_effect};
 
 use nativeview_test_support::count_allocs;
 nativeview_test_support::install_counting_allocator!();
@@ -40,7 +40,10 @@ fn counting_alloc_positive_probe_observes_heap_alloc() {
 fn end_to_end_sync_delta_and_30hz_cursor_reconcile_are_true_zero_alloc() {
     let room_id = RoomId::of("zero_alloc.view.bridge");
     let clock = Shared::new(ManualSyncClock::new(10_000));
-    let room = RoomHandle::local_client_with_clock(room_id, PeerId::new(1), clock);
+    let room = RoomHandle::from_client_with_clock(
+        SyncClient::with_peer_id(room_id, PeerId::new(1)),
+        clock,
+    );
 
     // Pre-create 256 LWW scalar slots so slot slab & hash map are fully warmed.
     let mut keys = Vec::with_capacity(256);
@@ -59,9 +62,14 @@ fn end_to_end_sync_delta_and_30hz_cursor_reconcile_are_true_zero_alloc() {
     let mut remote_buf = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
     let seed_entry =
         PresenceEntryRef::new(PeerId::new(2), 1, Some((1.0, 2.0)), false, b"peer2").expect("entry");
-    let seed_len =
-        encode_single_presence_into(room_id, PresenceOp::Update, 10_000, seed_entry, &mut remote_buf)
-            .expect("encode seed");
+    let seed_len = encode_single_presence_into(
+        room_id,
+        PresenceOp::Update,
+        10_000,
+        seed_entry,
+        &mut remote_buf,
+    )
+    .expect("encode seed");
     let _ = room
         .ingest_presence_bytes(&remote_buf[..seed_len], 10_000)
         .expect("ingest seed");
@@ -95,42 +103,31 @@ fn end_to_end_sync_delta_and_30hz_cursor_reconcile_are_true_zero_alloc() {
                 *cap_inner.borrow_mut() = Some((bridge, presence, state, counter));
 
                 Node::new()
-                    .child(
-                        Node::new()
-                            .test_id("synced-scalar")
-                            .with(table_effect(
-                                move || state.get_copy(),
-                                |tx, node, &val: &u64| {
-                                    tx.edit::<Visual>(node).opacity((val % 100) as f32 * 0.01);
-                                },
-                            )),
-                    )
-                    .child(
-                        Node::new()
-                            .test_id("synced-counter")
-                            .with(table_effect(
-                                move || counter.value(),
-                                |tx, node, &val: &i64| {
-                                    tx.edit::<Visual>(node).opacity((val.rem_euclid(100)) as f32 * 0.01);
-                                },
-                            )),
-                    )
-                    .child(
-                        Node::new()
-                            .test_id("remote-cursor")
-                            .with(table_effect(
-                                move || {
-                                    let mut pos = (0.0f32, 0.0f32);
-                                    reader.for_each_cursor(|c| {
-                                        pos = (c.x, c.y);
-                                    });
-                                    pos
-                                },
-                                |tx, node, &(x, y)| {
-                                    tx.edit::<Transform>(node).translate_x(x).translate_y(y);
-                                },
-                            )),
-                    )
+                    .child(Node::new().test_id("synced-scalar").with(table_effect(
+                        move || state.get_copy(),
+                        |tx, node, &val: &u64| {
+                            tx.edit::<Visual>(node).opacity((val % 100) as f32 * 0.01);
+                        },
+                    )))
+                    .child(Node::new().test_id("synced-counter").with(table_effect(
+                        move || counter.value(),
+                        |tx, node, &val: &i64| {
+                            tx.edit::<Visual>(node)
+                                .opacity((val.rem_euclid(100)) as f32 * 0.01);
+                        },
+                    )))
+                    .child(Node::new().test_id("remote-cursor").with(table_effect(
+                        move || {
+                            let mut pos = (0.0f32, 0.0f32);
+                            reader.for_each_cursor(|c| {
+                                pos = (c.x, c.y);
+                            });
+                            pos
+                        },
+                        |tx, node, &(x, y)| {
+                            tx.edit::<Transform>(node).translate_x(x).translate_y(y);
+                        },
+                    )))
             }
         })
     });
@@ -150,7 +147,9 @@ fn end_to_end_sync_delta_and_30hz_cursor_reconcile_are_true_zero_alloc() {
             let _ = doc
                 .set_lww(subscribed_key.state_key(), &warm, 15_000 + warm)
                 .expect("warm lww");
-            let _ = doc.pn_increment(counter_key.state_key(), 1).expect("warm pn");
+            let _ = doc
+                .pn_increment(counter_key.state_key(), 1)
+                .expect("warm pn");
         });
         let warm_entry = PresenceEntryRef::new(
             PeerId::new(2),
@@ -341,7 +340,10 @@ fn end_to_end_sync_delta_and_30hz_cursor_reconcile_are_true_zero_alloc() {
 
 #[test]
 fn warm_text_reads_and_polls_for_changes_are_zero_alloc() {
-    let room = RoomHandle::local_client(RoomId::of("zero_alloc.view.text"), PeerId::new(1));
+    let room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        RoomId::of("zero_alloc.view.text"),
+        PeerId::new(1),
+    ));
     let key = SyncTextKey::of("body");
     let (slot, _) = room
         .ensure_slot(key.state_key(), SyncSlotKind::Text)
@@ -357,5 +359,8 @@ fn warm_text_reads_and_polls_for_changes_are_zero_alloc() {
             black_box(room.text_changes_slot(slot, &mut seen, &mut changes));
         }
     });
-    assert_eq!(allocs, 0, "an editor that polls must not allocate (saw {allocs})");
+    assert_eq!(
+        allocs, 0,
+        "an editor that polls must not allocate (saw {allocs})"
+    );
 }

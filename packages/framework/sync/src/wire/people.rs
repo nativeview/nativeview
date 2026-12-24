@@ -68,7 +68,9 @@ pub(crate) fn decode_people(r: &mut ByteReader<'_>) -> Result<PeopleUpdate, Sync
             since_ms: r.read_u64()?,
         };
         if owner.person as usize >= persons.len() {
-            return Err(SyncError::InvalidValue("peer of a person that is not listed"));
+            return Err(SyncError::InvalidValue(
+                "peer of a person that is not listed",
+            ));
         }
         peers.push(owner);
     }

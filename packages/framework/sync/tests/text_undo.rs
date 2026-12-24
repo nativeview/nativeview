@@ -231,6 +231,32 @@ fn nobody_can_decide_about_text_that_does_not_exist_yet() {
     }
 }
 
+/// Only what came before can be missing because a frame got lost.
+#[test]
+fn an_own_statement_about_own_later_operations_is_refused() {
+    let mut desk = Desk::with_policy(AllowAllPolicy, 1);
+    let (a, b) = (desk.join(1), desk.join(2));
+    desk.insert(a, 0, "text");
+    desk.pump();
+    // About the delete with number 9, and about characters 8 and 9. What is about itself does not
+    // even pass the decoder.
+    let early = [
+        statement(5, span(1, 9, 1), span(1, 1, 4)),
+        wipe(1, 6, vec![span(1, 8, 2)]),
+    ];
+    for (op, refused) in early.into_iter().zip(1..) {
+        desk.send_raw(a, BODY, op).expect("handled");
+        desk.pump();
+        assert_eq!(desk.client(a).rejections().len(), refused);
+    }
+    assert_eq!(desk.room_seq().waiting_ops(), 0);
+    desk.send_raw(a, BODY, wipe(1, 9, vec![span(1, 1, 4)]))
+        .expect("handled");
+    desk.pump();
+    assert_eq!(desk.room_text(), "", "the delete counts");
+    assert_eq!(desk.text(b), "");
+}
+
 #[test]
 fn a_flood_of_unknown_ids_does_not_stop_others_from_deleting() {
     let mut desk = Desk::with_policy(Owner, 1);

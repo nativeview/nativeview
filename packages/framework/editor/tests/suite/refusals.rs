@@ -1,12 +1,14 @@
 //! A room that refuses edits: text and structure go back together, and so does the history.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
-use nativeview_editor::Position;
+use nativeview_crdt::text::TextOp;
+use nativeview_editor::{Edit, EditorError, Entry, Fragment, FragmentBlock, Position};
 use nativeview_sync::{CrdtRecord, PeerPrincipal, RoomPolicy, SyncRejectReason};
 
 use super::harness::{Desk, TEXT};
+use super::rewrites::{passage, rewrite, seen, undo};
 
 /// Refuses everything while it is closed.
 #[derive(Clone, Default)]
@@ -121,4 +123,141 @@ fn a_text_that_was_refused_leaves_the_same_blocks_to_everybody() {
     desk.join_late();
     desk.check();
     assert_eq!(desk.texts(0).len(), 1);
+}
+
+/// Which records of a user action a rule does not allow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum No {
+    Insert,
+    Delete,
+    Entry,
+    Nothing,
+}
+
+/// Refuses one kind of record to person 2.
+#[derive(Clone)]
+struct Rule(Arc<Mutex<No>>);
+
+impl RoomPolicy for Rule {
+    fn validate_record(
+        &self,
+        principal: &PeerPrincipal,
+        record: &CrdtRecord,
+        _people: &nativeview_sync::People,
+    ) -> Result<(), (SyncRejectReason, &'static str)> {
+        let kind = match record {
+            CrdtRecord::Text {
+                op: TextOp::Insert { .. },
+                ..
+            } => No::Insert,
+            CrdtRecord::Text {
+                op: TextOp::Delete { .. },
+                ..
+            } => No::Delete,
+            CrdtRecord::RgaInsert { value, .. } => {
+                assert!(Entry::from_value(value).is_some());
+                No::Entry
+            }
+            _ => No::Nothing,
+        };
+        if principal.peer_id.as_u64() == 2 && kind == *self.0.lock().expect("rule") {
+            return Err((SyncRejectReason::Unauthorized, "not allowed"));
+        }
+        Ok(())
+    }
+}
+
+/// P12: whichever part of an action a rule refuses, the document is as before, for everybody.
+#[test]
+fn an_action_that_is_refused_in_part_is_refused_as_a_whole() {
+    type Act = fn(&mut Desk<Rule>);
+    let actions: [(&str, Act); 6] = [
+        ("rewrite", |desk| rewrite(desk, 1, "14", "30")),
+        ("split", |desk| {
+            let at = desk.behind(1, "within ");
+            desk.act(1, |e, c, now| e.split(c, now, at, Some("heading")));
+        }),
+        ("new block", |desk| {
+            let after = desk.id(1, "Payment");
+            desk.act(1, |e, c, now| {
+                e.insert_block(c, now, Some(after), TEXT, "new")
+            });
+        }),
+        ("remove", |desk| {
+            let block = desk.id(1, "Payment");
+            desk.act(1, |e, c, now| e.remove_block(c, now, block));
+        }),
+        ("suggest", |desk| {
+            let edit = Edit::Rewrite {
+                passage: passage(desk, 1, "14"),
+                text: "30".into(),
+            };
+            desk.act(1, |e, c, now| e.suggest(c, now, &[edit]));
+        }),
+        ("delete over blocks", |desk| {
+            let (from, to) = (desk.behind(1, "Payment"), desk.behind(1, "Thank"));
+            desk.act(1, |e, c, now| e.delete(c, now, from, to, false));
+        }),
+    ];
+    for (name, act) in actions {
+        for no in [No::Insert, No::Delete, No::Entry] {
+            let rule = Rule(Arc::new(Mutex::new(No::Nothing)));
+            let mut desk = Desk::with_policy(3, 1, rule.clone());
+            let first = desk.act(0, |e, c, now| {
+                e.insert_block(c, now, None, TEXT, "Payment is due within 14 days.")
+            });
+            desk.act(0, |e, c, now| {
+                e.insert_block(c, now, Some(first), TEXT, "Thank you.")
+            });
+            desk.sync();
+            let before = desk.blocks(0);
+            *rule.0.lock().expect("rule") = no;
+            act(&mut desk);
+            let wanted = seen(&desk, 1);
+            desk.sync();
+            desk.join_late();
+            desk.check();
+            let refused = !desk.client(1).rejections().is_empty();
+            if refused {
+                assert_eq!(desk.blocks(2), before, "{name} without {no:?}");
+                assert!(!undo(&mut desk, 1), "{name}: it did not happen");
+            } else {
+                assert_eq!(seen(&desk, 2), wanted, "{name} without {no:?}");
+            }
+        }
+    }
+}
+
+/// P11, P10: a command that fails sends nothing.
+#[test]
+fn a_failed_command_leaves_nothing_behind() {
+    let mut desk = Desk::with(2, &["a 14 b"]);
+    let base = passage(&desk, 1, "14");
+    rewrite(&mut desk, 0, "14", "30");
+    desk.sync();
+    desk.act(1, |e, c, now| e.rewrite(c, now, &base, "7 working"));
+    desk.sync();
+    let before = desk.blocks(0);
+    let entries = |desk: &Desk| {
+        let log = desk.hub.room().doc().read_rga(super::harness::DOC);
+        log.map_or(0, |log| log.total_nodes())
+    };
+    let count = entries(&desk);
+    let block = before[0].id;
+    let two = FragmentBlock {
+        kind: TEXT.into(),
+        ..FragmentBlock::default()
+    };
+    let pasted = Fragment {
+        blocks: vec![two.clone(), two],
+    };
+    let failed = desk.try_act(1, |e, c, now| {
+        e.paste(c, now, Position::new(block, 2), &pasted)
+    });
+    assert_eq!(failed.map(drop), Err(EditorError::OpenPassage));
+    desk.sync();
+    desk.join_late();
+    desk.check();
+    assert_eq!(desk.blocks(1), before);
+    assert_eq!(entries(&desk), count);
 }

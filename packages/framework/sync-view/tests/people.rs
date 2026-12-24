@@ -10,7 +10,7 @@ use common::pump_surface;
 use nativeview_abi::SurfaceId;
 use nativeview_reactive::create_effect;
 use nativeview_sync::{
-    Connection, PeopleUpdate, PersonRecord, PeerOwner, RoomConfig, RoomPolicy, SessionId, SyncBody,
+    Connection, PeerOwner, PeopleUpdate, PersonRecord, RoomConfig, RoomPolicy, SessionId, SyncBody,
     SyncFrame, SyncRejectReason,
 };
 use nativeview_sync_view::prelude::*;
@@ -33,7 +33,11 @@ impl RoomPolicy for Lockable {
         _peer: PeerId,
         requested: PeerRole,
     ) -> Result<PeerRole, SyncRejectReason> {
-        Ok(if self.locked { PeerRole::ReadOnly } else { requested })
+        Ok(if self.locked {
+            PeerRole::ReadOnly
+        } else {
+            requested
+        })
     }
 }
 
@@ -67,7 +71,7 @@ impl Net {
 
 #[test]
 fn an_author_name_and_the_own_role_follow_the_server() {
-    let reader = RoomHandle::local_client(ROOM, READER);
+    let reader = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(ROOM, READER));
     let seen: Rc<RefCell<Vec<(Option<String>, PeerRole)>>> = Rc::default();
     let (mounted, log) = (reader.clone(), Rc::clone(&seen));
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
@@ -97,8 +101,12 @@ fn an_author_name_and_the_own_role_follow_the_server() {
         role: PeerRole::CrdtPeer,
         version_vector: Default::default(),
         last_seq: 0,
+        room_epoch: 0,
+        accept_less: false,
     };
-    let joined = net.room.handle_sync_frame(author, SyncFrame::new(ROOM, join), 1_000);
+    let joined = net
+        .room
+        .handle_sync_frame(author, SyncFrame::new(ROOM, join), 1_000);
     joined.expect("join");
     net.pump();
     pump_surface(&mut surface, &mut frame);
@@ -124,12 +132,23 @@ fn an_author_name_and_the_own_role_follow_the_server() {
     let again = PeopleUpdate {
         since: 99,
         revision: 100,
-        persons: vec![PersonRecord { person: person("x", "X"), as_of_ms: 0 }],
-        peers: vec![PeerOwner { peer: AUTHOR, person: 0, since_ms: 0 }],
+        persons: vec![PersonRecord {
+            person: person("x", "X"),
+            as_of_ms: 0,
+        }],
+        peers: vec![PeerOwner {
+            peer: AUTHOR,
+            person: 0,
+            since_ms: 0,
+        }],
     };
     let gap = SyncFrame::new(ROOM, SyncBody::People(again));
     net.reader.ingest_sync_frame(gap, 4_000).expect("ingest");
     pump_surface(&mut surface, &mut frame);
-    assert_eq!(seen.borrow().len(), runs, "an update with a gap before it is asked for again");
+    assert_eq!(
+        seen.borrow().len(),
+        runs,
+        "an update with a gap before it is asked for again"
+    );
     assert!(net.reader.pop_sync_outbound().is_some());
 }

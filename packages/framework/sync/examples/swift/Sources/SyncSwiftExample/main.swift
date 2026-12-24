@@ -84,7 +84,7 @@ struct SyncSwiftExampleMain {
 
         // #region quickstart
         let sync = SyncClient()
-        let room = try sync.createRoom(roomName: "design-review", peerId: 1)
+        let room = try sync.createRoom(roomName: "design-review")
 
         _ = try sync.setLww(room: room, key: "doc.title", value: .text("Launch Plan"), nowMs: 1_000)
         let title = try sync.getLww(room: room, key: "doc.title")

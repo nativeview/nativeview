@@ -27,6 +27,8 @@ pub(super) fn map_reason(reason: SyncRejectReason) -> RefusalReason {
         SyncRejectReason::RoomFull => RefusalReason::RoomFull,
         SyncRejectReason::RoomNotFound => RefusalReason::RoomNotFound,
         SyncRejectReason::UnsupportedVersion => RefusalReason::UnsupportedVersion,
+        // The client joins again by itself.
+        SyncRejectReason::NotJoined | SyncRejectReason::PeerIdBusy => RefusalReason::Busy,
         SyncRejectReason::InvalidSchema
         | SyncRejectReason::RateLimited
         | SyncRejectReason::ConflictRejected
@@ -72,9 +74,7 @@ pub(super) fn from_crdt_value(v: &CrdtValue) -> SyncValue {
 pub(super) fn map_sync_error(err: SyncError) -> NvModStatus {
     match err {
         SyncError::Unauthorized(_) => NvModStatus::PermissionDenied,
-        SyncError::Codec(_) | SyncError::CrdtWire(_) | SyncError::Wire(_) => {
-            NvModStatus::Codec
-        }
+        SyncError::Codec(_) | SyncError::CrdtWire(_) | SyncError::Wire(_) => NvModStatus::Codec,
         SyncError::PayloadTooLarge { .. }
         | SyncError::SlotLimitExceeded { .. }
         | SyncError::OutOfOrderGapLimitExceeded { .. }

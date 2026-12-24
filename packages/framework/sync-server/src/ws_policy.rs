@@ -6,10 +6,10 @@ use core::marker::PhantomData;
 use std::any::Any;
 use std::sync::Arc;
 
-use http::header::COOKIE;
 use http::Method;
+use http::header::COOKIE;
 use nativeview_server::{AuthResolver, CsrfPolicy};
-use nativeview_wire::{ws_http, WsUpgradeDecision, WsUpgradePolicy, WsUpgradeVerifyFuture};
+use nativeview_wire::{WsUpgradeDecision, WsUpgradePolicy, WsUpgradeVerifyFuture, ws_http};
 use nativeview_wire_core::NvWireRejectReason;
 
 /// Authenticated principal attached to [`nativeview_wire::NvWireServerEvent::PeerConnected::upgrade_context`]

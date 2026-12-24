@@ -10,8 +10,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use nativeview_crdt::CrdtRecord;
 use nativeview_sync::{
-    AllowAllPolicy, OutboundPacket, Person, PersonId, RoomId, RoomPolicy, SessionId, SyncDoc,
-    SyncError,
+    AllowAllPolicy, OutboundPacket, Person, PersonId, RoomId, RoomPolicy, SaveMark, SessionId,
+    SyncDoc, SyncError,
 };
 use nativeview_wire::{NvWireServer, NvWireServerEvent, NvWireTransportKind};
 use nativeview_wire_core::NvWireKind;
@@ -19,14 +19,14 @@ use tokio::sync::{mpsc, watch};
 
 use super::dispatch::WireDispatchCtx;
 use super::thin_client::attach_thin_client_session;
-use super::thin_client::{retry_thin_client_keyframes, ThinSessionsState};
+use super::thin_client::{ThinSessionsState, retry_thin_client_keyframes};
+use crate::SyncServerError;
 use crate::broker::{RoomBroker, RoomBrokerBridgeGuard};
 use crate::host_session::UiHostAppFactory;
-use crate::host_session::{UiHostControl, UiHostPool, DEFAULT_UI_HOST_CHANNEL_CAP};
+use crate::host_session::{DEFAULT_UI_HOST_CHANNEL_CAP, UiHostControl, UiHostPool};
 use crate::registry::{
-    current_epoch_ms, RoomRegistry, SyncPresenceTickScratch, WireOutboundHookGuard,
+    RoomRegistry, SyncPresenceTickScratch, WireOutboundHookGuard, current_epoch_ms,
 };
-use crate::SyncServerError;
 use crate::ws_policy::UpgradePrincipal;
 
 /// Default presence broadcast tick interval (`33 ms` ≈ 30 Hz).
@@ -189,9 +189,11 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
             .ok_or(SyncServerError::LaneAlreadyTaken("server_events"))?;
         let ctx = WireDispatchCtx::new(Arc::clone(&wire), registry);
         let hook_ctx = ctx.clone();
-        let wire_hook_guard = ctx.registry.install_wire_outbound_hook(Arc::new(move |out| {
-            hook_ctx.flush_outbound(out);
-        }));
+        let wire_hook_guard = ctx
+            .registry
+            .install_wire_outbound_hook(Arc::new(move |out| {
+                hook_ctx.flush_outbound(out);
+            }));
         let broker_guard = match (&config.broker, config.broker_node_id) {
             (Some(broker), Some(node_id)) => Some(
                 ctx.registry
@@ -261,7 +263,10 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
         f: impl FnOnce(&mut SyncDoc) -> Result<Vec<CrdtRecord>, SyncError>,
     ) -> Result<usize, SyncServerError> {
         let mut outbound = Vec::new();
-        let count = self.ctx.registry.mutate_room_doc(room_id, f, &mut outbound)?;
+        let count = self
+            .ctx
+            .registry
+            .mutate_room_doc(room_id, f, &mut outbound)?;
         if !outbound.is_empty() {
             self.ctx.flush_outbound(&mut outbound);
         }
@@ -280,6 +285,16 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
             .recheck_access(person, room, now_ms, &mut outbound);
         self.ctx.flush_outbound(&mut outbound);
         gone
+    }
+
+    /// Notes that a saved room is stored, and tells the authors that their work is safe. See
+    /// [`RoomRegistry::save_room`].
+    pub fn confirm_saved(&self, room_id: RoomId, mark: &SaveMark) {
+        let mut outbound = Vec::new();
+        self.ctx
+            .registry
+            .confirm_saved(room_id, mark, &mut outbound);
+        self.ctx.flush_outbound(&mut outbound);
     }
 
     /// Shows a new name or picture of a person to everyone. See [`RoomRegistry::describe_person`].
@@ -517,8 +532,8 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
 mod tests {
     use super::super::thin_client::ThinSessionEntry;
     use super::*;
-    use std::sync::atomic::AtomicBool;
     use nativeview_wire::{NvWireClient, NvWireClientConfig, NvWireServerConfig};
+    use std::sync::atomic::AtomicBool;
 
     #[tokio::test]
     async fn retry_thin_client_keyframes_preserves_flag_when_control_tx_is_full() {

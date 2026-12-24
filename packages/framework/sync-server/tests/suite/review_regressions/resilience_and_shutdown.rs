@@ -96,7 +96,10 @@ async fn p2_16_and_p2_17_dsd_resync_guard_slot_style_parity_and_wire_transport_r
     )
     .expect("attach");
 
-    let room = RoomHandle::local_client(room_id, PeerId::new(77));
+    let room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        room_id,
+        PeerId::new(77),
+    ));
     let mut transport = WireSyncTransport::connect_sync(
         room.clone(),
         quic_uri(wire.quic_addr().port(), &token, wire.cert_sha256()),
@@ -122,14 +125,20 @@ async fn p2_16_and_p2_17_dsd_resync_guard_slot_style_parity_and_wire_transport_r
     let after_val = "AfterMalformed".to_owned();
     sync_srv
         .mutate_room_doc(room_id, |doc| {
-            Ok(vec![doc.set_lww(TITLE_KEY.state_key(), &after_val, now_ms())?])
+            Ok(vec![doc.set_lww(
+                TITLE_KEY.state_key(),
+                &after_val,
+                now_ms(),
+            )?])
         })
         .expect("mutate");
 
     let mut total_malformed = 0usize;
     let wait_val = Instant::now() + Duration::from_secs(2);
     while Instant::now() < wait_val {
-        let stats = transport.pump(now_ms()).expect("pump must survive malformed frame");
+        let stats = transport
+            .pump(now_ms())
+            .expect("pump must survive malformed frame");
         total_malformed += stats.malformed_in;
         let cur = room.with_doc(|d| d.read_lww_str(TITLE_KEY.state_key()).map(str::to_owned));
         if total_malformed >= 1 && cur.as_deref() == Some("AfterMalformed") {
@@ -191,7 +200,10 @@ async fn r2_p1_1_disconnect_graceful_flushes_queued_sync_delta_and_leave_room_in
 
     // Repeat 5 rounds across QUIC & WS so any rpc_out_tx/outbound_rx shutdown race surfaces.
     for round in 0..5u64 {
-        let room = RoomHandle::local_client(room_id, PeerId::new(500 + round));
+        let room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+            room_id,
+            PeerId::new(500 + round),
+        ));
         let uri = if round % 2 == 0 {
             quic_uri(wire.quic_addr().port(), &token, wire.cert_sha256())
         } else {
@@ -285,7 +297,12 @@ async fn r2_p1_2_close_unblocks_saturated_output_tx_and_stalled_http2_stream_imm
     })
     .expect("pool");
     let sub = registry
-        .open_ui_subscription(room_id, &nativeview_sync::Person::anonymous(), PresenceSubscription::None, now_ms())
+        .open_ui_subscription(
+            room_id,
+            &nativeview_sync::Person::anonymous(),
+            PresenceSubscription::None,
+            now_ms(),
+        )
         .expect("sub");
     let (_init, handle) = pool
         .spawn_session(

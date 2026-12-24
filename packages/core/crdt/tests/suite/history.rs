@@ -1,7 +1,7 @@
 //! Undo stacks when a room refuses edits, undos, and redos, in every order.
 
 use nativeview_crdt::text::IdSpan;
-use nativeview_crdt::{History, OpId, OpIdShift, PeerId, Undoable};
+use nativeview_crdt::{History, OpId, PeerId, Undoable};
 
 fn ids(seq: u64, len: u32) -> IdSpan {
     IdSpan::new(OpId::new(PeerId(1), seq), len)
@@ -21,7 +21,6 @@ impl Undoable for Lamp {
     fn forget(&mut self, _: IdSpan) -> bool {
         true
     }
-    fn renumber(&mut self, _: &OpIdShift) {}
 }
 
 /// Each step switches one lamp of its own on. The room may refuse every operation.

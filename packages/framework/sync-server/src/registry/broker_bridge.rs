@@ -5,11 +5,10 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
 use bytes::Bytes;
-use nativeview_crdt::{PeerId, VersionVector, MAX_WIRE_BYTES};
+use nativeview_crdt::{MAX_WIRE_BYTES, PeerId, VersionVector};
 use nativeview_sync::{
-    OutboundPacket, PeopleUpdate, PersonId, RoomId, RoomPolicy, SessionId, SyncBody, SyncError,
-    SyncFrame,
-    PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    OutboundPacket, PRESENCE_SINGLE_UPDATE_BUF_LEN, PeopleUpdate, PersonId, RoomId, RoomPolicy,
+    SessionId, SyncBody, SyncError, SyncFrame,
 };
 
 use super::access::encode_people;
@@ -18,11 +17,11 @@ use super::encode::{
     notify_ui_presence_if_interested, notify_ui_sync,
 };
 use super::{BrokerAttachment, RegistryShared, RoomRegistry, WireOutboundHook};
-use crate::broker::{
-    next_broker_node_id, with_encoded_room_packet, RoomBroker, RoomBrokerBridgeGuard,
-    RoomBrokerKind, RoomBrokerNotification, RoomBrokerPacketView,
-};
 use crate::SyncServerError;
+use crate::broker::{
+    RoomBroker, RoomBrokerBridgeGuard, RoomBrokerKind, RoomBrokerNotification,
+    RoomBrokerPacketView, next_broker_node_id, with_encoded_room_packet,
+};
 
 /// Debounce window suppressing duplicate identical `StateSnapshot` broadcasts when multiple peer
 /// nodes reconnect and send `ResyncRequest` simultaneously (`250 ms`).
@@ -73,11 +72,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
             .next_attachment_id
             .fetch_add(1, Ordering::Relaxed);
         {
-            let mut guard = self
-                .shared
-                .broker
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut guard = self.shared.broker.lock().unwrap_or_else(|e| e.into_inner());
             *guard = Some(BrokerAttachment {
                 attachment_id,
                 node_id,
@@ -92,18 +87,22 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         }));
 
         let weak_detach = Arc::downgrade(&self.shared);
-        Ok(RoomBrokerBridgeGuard::new(node_id, subscription, move || {
-            if let Some(shared) = weak_detach.upgrade() {
-                let mut guard = shared.broker.lock().unwrap_or_else(|e| e.into_inner());
-                if guard
-                    .as_ref()
-                    .is_some_and(|a| a.attachment_id == attachment_id)
-                {
-                    *guard = None;
-                    shared.broker_attached.store(false, Ordering::Release);
+        Ok(RoomBrokerBridgeGuard::new(
+            node_id,
+            subscription,
+            move || {
+                if let Some(shared) = weak_detach.upgrade() {
+                    let mut guard = shared.broker.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard
+                        .as_ref()
+                        .is_some_and(|a| a.attachment_id == attachment_id)
+                    {
+                        *guard = None;
+                        shared.broker_attached.store(false, Ordering::Release);
+                    }
                 }
-            }
-        }))
+            },
+        ))
     }
 
     /// Returns `true` if a [`RoomBroker`] is currently attached to this registry.
@@ -164,12 +163,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
     }
 
     #[inline]
-    pub(crate) fn publish_broker_peer_left(
-        &self,
-        room_id: RoomId,
-        peer_id: PeerId,
-        now_ms: u64,
-    ) {
+    pub(crate) fn publish_broker_peer_left(&self, room_id: RoomId, peer_id: PeerId, now_ms: u64) {
         if !self.shared.broker_attached.load(Ordering::Acquire) {
             return;
         }
@@ -333,7 +327,6 @@ fn apply_remote_sync_packet<P: RoomPolicy + Send + 'static>(
         return;
     }
     let now_ms = current_epoch_ms();
-    let raw_bytes = Bytes::copy_from_slice(view.payload);
     let wire_hook = clone_wire_hook(shared);
     let mut outbound: Vec<(SessionId, OutboundPacket)> = Vec::new();
     let mut request_resync = false;
@@ -344,22 +337,22 @@ fn apply_remote_sync_packet<P: RoomPolicy + Send + 'static>(
         };
         match entry
             .room
-            .apply_remote_sync_frame(frame, raw_bytes.clone(), now_ms)
+            .apply_remote_sync_frame(frame, view.payload, now_ms)
         {
-            Ok(true) => {
+            Ok(Some(bytes)) => {
                 let _ = entry.announce_people(view.room_id, false);
                 if !entry.ui_subs.is_empty() {
-                    notify_ui_sync(&mut entry.ui_subs, raw_bytes, None);
+                    notify_ui_sync(&mut entry.ui_subs, bytes, None);
                 }
                 if wire_hook.is_some() && entry.room.has_pending_outbound() {
                     let _ = entry.room.drain_all_outbound(&mut outbound);
                 }
             }
-            Ok(false) => {}
-            Err(SyncError::OutOfOrderGapLimitExceeded { .. } | SyncError::EpochMismatch { .. }) => {
-                let allow = entry.last_resync_request_ms.is_none_or(|prev| {
-                    now_ms.saturating_sub(prev) >= RESYNC_REQUEST_COOLDOWN_MS
-                });
+            Ok(None) => {}
+            Err(SyncError::OutOfOrderGapLimitExceeded { .. }) => {
+                let allow = entry
+                    .last_resync_request_ms
+                    .is_none_or(|prev| now_ms.saturating_sub(prev) >= RESYNC_REQUEST_COOLDOWN_MS);
                 if allow {
                     entry.last_resync_request_ms = Some(now_ms);
                     request_resync = true;
@@ -428,10 +421,7 @@ fn apply_remote_presence_packet<P: RoomPolicy + Send + 'static>(
         let Some(entry) = guard.rooms.get_mut(&view.room_id) else {
             return;
         };
-        let Ok(accepted) = entry
-            .room
-            .apply_remote_presence_bytes(view.payload, now_ms)
-        else {
+        let Ok(accepted) = entry.room.apply_remote_presence_bytes(view.payload, now_ms) else {
             return;
         };
         let _ = entry.announce_people(view.room_id, false);
@@ -479,7 +469,10 @@ fn build_room_snapshot_bytes<P: RoomPolicy>(
     let presence_snaps =
         encode_local_presence_snapshot_bytes(room_id, room.presence(), now_ms).unwrap_or_default();
     // People first: they own what follows.
-    (people.into_iter().chain(sync_snap).collect(), presence_snaps)
+    (
+        people.into_iter().chain(sync_snap).collect(),
+        presence_snaps,
+    )
 }
 
 fn respond_to_resync_request<P: RoomPolicy + Send + 'static>(

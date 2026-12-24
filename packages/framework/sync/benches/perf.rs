@@ -5,14 +5,14 @@ fn main() {}
 mod native_bench {
     use std::hint::black_box;
 
-    use criterion::{criterion_group, Criterion};
+    use criterion::{Criterion, criterion_group};
     use nativeview_sync::{
-        encode_presence_frame_into, encode_single_presence_into, NvCrdtDelta, PeerId, PeerRole,
-        PresenceEntryHeader, PresenceEntryRef, PresenceFrameHeader, PresenceFrameView, PresenceOp,
-        PresenceTable, PresenceTickScratch, Room, RoomConfig, RoomId, SessionId, StateKey,
-        SyncBody, SyncDoc, SyncFrame, VersionVector, MAX_PRESENCE_FRAME_BYTES,
-        MAX_PRESENCE_PAYLOAD_BYTES, PRESENCE_FLAG_HAS_CURSOR, PRESENCE_FLAG_HAS_META,
-        PRESENCE_SINGLE_UPDATE_BUF_LEN,
+        MAX_PRESENCE_FRAME_BYTES, MAX_PRESENCE_PAYLOAD_BYTES, NvCrdtDelta,
+        PRESENCE_FLAG_HAS_CURSOR, PRESENCE_FLAG_HAS_META, PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerId,
+        PeerRole, PresenceEntryHeader, PresenceEntryRef, PresenceFrameHeader, PresenceFrameView,
+        PresenceOp, PresenceTable, PresenceTickScratch, Room, RoomConfig, RoomId, SessionId,
+        StateKey, SyncBody, SyncDoc, SyncFrame, VersionVector, encode_presence_frame_into,
+        encode_single_presence_into,
     };
 
     fn bench_presence_frames(c: &mut Criterion) {
@@ -20,14 +20,9 @@ mod native_bench {
         let entry1 = PresenceEntryRef::new(PeerId::new(1), 42, Some((128.5, 64.25)), false, &[])
             .expect("single cursor entry");
         let mut single_buf = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
-        let single_len = encode_single_presence_into(
-            room,
-            PresenceOp::Update,
-            1_000,
-            entry1,
-            &mut single_buf,
-        )
-        .expect("encode 1 peer");
+        let single_len =
+            encode_single_presence_into(room, PresenceOp::Update, 1_000, entry1, &mut single_buf)
+                .expect("encode 1 peer");
 
         c.bench_function("presence_frame_1_peer_encode", |b| {
             let mut dst = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
@@ -76,12 +71,9 @@ mod native_bench {
         c.bench_function("presence_frame_32_peers_encode", |b| {
             let mut dst = [0u8; MAX_PRESENCE_FRAME_BYTES];
             b.iter(|| {
-                let n = encode_presence_frame_into(
-                    black_box(hdr32),
-                    black_box(&entries32),
-                    &mut dst,
-                )
-                .expect("encode 32");
+                let n =
+                    encode_presence_frame_into(black_box(hdr32), black_box(&entries32), &mut dst)
+                        .expect("encode 32");
                 black_box(n)
             });
         });
@@ -229,14 +221,18 @@ mod native_bench {
                 for i in 0..1_000u32 {
                     let _ = d.rga_push(black_box(k_rga), &black_box(i)).expect("push");
                 }
-                black_box(d.read_rga_visible_ids(black_box(k_rga)).map_or(0, <[ _ ]>::len))
+                black_box(
+                    d.read_rga_visible_ids(black_box(k_rga))
+                        .map_or(0, <[_]>::len),
+                )
             });
         });
 
         // Build a 1,000-node multi-peer interleaved RGA list and benchmark full join snapshot
         // extraction (`delta_since`) + batched application (`apply_delta_with_frontier`).
         let mut server_rga = SyncDoc::new(PeerId::new(999));
-        let mut peer_docs: Vec<SyncDoc> = (1..=4u64).map(|p| SyncDoc::new(PeerId::new(p))).collect();
+        let mut peer_docs: Vec<SyncDoc> =
+            (1..=4u64).map(|p| SyncDoc::new(PeerId::new(p))).collect();
         for step in 0..1_000u32 {
             let p_idx = (step as usize) % peer_docs.len();
             let anchor = server_rga
@@ -245,7 +241,9 @@ mod native_bench {
             let (_, rec) = peer_docs[p_idx]
                 .rga_insert_after(k_rga, anchor, &step)
                 .expect("peer insert");
-            let _ = server_rga.apply_record(&rec, 1_000 + u64::from(step)).expect("server apply");
+            let _ = server_rga
+                .apply_record(&rec, 1_000 + u64::from(step))
+                .expect("server apply");
         }
         let join_snapshot = server_rga.delta_since(&VersionVector::new());
         c.bench_function("rga_multi_peer_join_snapshot_1k", |b| {
@@ -256,7 +254,7 @@ mod native_bench {
                     .expect("apply 1k snapshot");
                 black_box((
                     applied,
-                    joining.read_rga_visible_ids(k_rga).map_or(0, <[ _ ]>::len),
+                    joining.read_rga_visible_ids(k_rga).map_or(0, <[_]>::len),
                 ))
             });
         });
@@ -272,6 +270,8 @@ mod native_bench {
                     room_id,
                     SyncBody::JoinRoom {
                         last_seq: 0,
+                        room_epoch: 0,
+                        accept_less: false,
                         peer_id: PeerId::new(u64::from(i)),
                         role: PeerRole::CrdtPeer,
                         version_vector: VersionVector::new(),
@@ -304,7 +304,7 @@ mod native_bench {
                     SyncFrame::new(
                         room_id,
                         SyncBody::SyncDelta {
-                            room_epoch: 1,
+                            room_epoch: room.room_epoch(),
                             delta,
                         },
                     ),
@@ -314,7 +314,8 @@ mod native_bench {
                 let mut total_pkts = 0usize;
                 for i in 1..=64u32 {
                     drain_buf.clear();
-                    total_pkts += room.drain_peer_outbound(SessionId::new(i).expect("sid"), &mut drain_buf);
+                    total_pkts +=
+                        room.drain_peer_outbound(SessionId::new(i).expect("sid"), &mut drain_buf);
                 }
                 black_box(total_pkts)
             });

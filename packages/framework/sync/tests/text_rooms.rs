@@ -365,15 +365,16 @@ fn a_refused_delete_does_not_bring_back_text_nobody_else_has() {
     desk.edit(a, &TextCommand::Delete(0..15));
     desk.insert(a, 0, "note ");
     let catch_up = {
-        let now_vv = desk.hub.room().doc().version_vector().clone();
         let ack = nativeview_sync::SyncBody::JoinAck {
-            assigned_peer_id: PeerId::new(1),
             role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
             room_epoch: 1,
-            version_vector: now_vv,
+            seen: 0,
+            acked: 0,
+            behind: Vec::new(),
+            takes_over: false,
         };
         let client = desk.client(a);
         client
@@ -522,12 +523,13 @@ fn random_room(seed: u64) {
     sids.push(desk.join(9));
     let reader = desk.join_as(20, PeerRole::ReadOnly);
     sids.push(reader);
-    desk.hub.set_faults(NetworkFaults {
+    let faults = NetworkFaults {
         drop_sync_percent: 15,
         duplicate_sync_percent: 15,
         reorder_sync: true,
         drop_datagram_percent: 0,
-    });
+    };
+    desk.hub.set_faults(faults);
     let mut offline: Option<SessionId> = None;
     let mut undos: Vec<(SessionId, TextUndo)> = Vec::new();
     for _ in 0..60 {
@@ -601,9 +603,14 @@ fn random_room(seed: u64) {
         }
         // Somebody starts again without the local state and types before the room answers.
         if rng.below(40) == 0 && offline != Some(sid) {
+            // Not while something of theirs is lost on the way: nobody else could bring it.
+            desk.client(sid).on_reconnect();
+            desk.hub.set_faults(NetworkFaults::default());
+            desk.pump();
+            desk.hub.set_faults(faults);
             let old = desk.hub.disconnect_client(sid, desk.now).expect("known");
-            let mut fresh =
-                SyncClient::with_options(ROOM, old.peer_id(), old.role(), 64, 60_000);
+            let peer = PeerId::new(1_000 + desk.now);
+            let mut fresh = SyncClient::with_peer_id(ROOM, peer).with_role(old.role());
             for text in ["fresh ", "b"] {
                 let typed = TextCommand::Insert { at: 0, text };
                 fresh.edit_text(BODY, &typed, desk.now).expect("edit");
@@ -611,7 +618,9 @@ fn random_room(seed: u64) {
             let first = TextCommand::Delete(0..1);
             fresh.edit_text(BODY, &first, desk.now).expect("edit");
             let new = desk.hub.add_client(fresh);
-            sids.iter_mut().filter(|s| **s == sid).for_each(|s| *s = new);
+            sids.iter_mut()
+                .filter(|s| **s == sid)
+                .for_each(|s| *s = new);
             undos.retain(|(s, _)| *s != sid);
         }
         desk.assert_bounded(&sids);
@@ -713,7 +722,7 @@ fn refused_text_that_refers_to_itself_is_refused() {
     let records = vec![insert(1, 2, "#"), insert(2, 1, "#"), insert(3, 2, "x")];
     let delta = NvCrdtDelta::new(PeerId::new(1), VersionVector::new(), records);
     let body = SyncBody::SyncDelta {
-        room_epoch: 1,
+        room_epoch: desk.hub.room().room_epoch(),
         delta,
     };
     let now = desk.now;

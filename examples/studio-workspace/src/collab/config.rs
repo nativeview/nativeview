@@ -16,7 +16,6 @@ pub struct StudioSyncConfig {
     pub bearer_token: String,
     pub room_name: String,
     pub peer_name: String,
-    pub peer_id: Option<u64>,
 }
 
 impl Default for StudioSyncConfig {
@@ -35,7 +34,6 @@ impl StudioSyncConfig {
             bearer_token: String::new(),
             room_name: DEFAULT_STUDIO_ROOM_NAME.to_owned(),
             peer_name: "Local Peer".to_owned(),
-            peer_id: Some(1),
         }
     }
 
@@ -46,7 +44,6 @@ impl StudioSyncConfig {
         if trimmed.is_empty() {
             return cfg;
         }
-        let mut explicit_peer_id = None;
         for pair in trimmed.split('&') {
             let Some((raw_k, raw_v)) = pair.split_once('=') else {
                 continue;
@@ -86,26 +83,11 @@ impl StudioSyncConfig {
                 "peer" | "name" => {
                     cfg.peer_name = v.to_owned();
                 }
-                "peer_id" => {
-                    if let Ok(id) = v.parse::<u64>()
-                        && id > 0
-                    {
-                        explicit_peer_id = Some(id);
-                    }
-                }
                 _ => {}
             }
         }
-        if cfg.has_remote_endpoint() {
-            cfg.peer_id = explicit_peer_id;
-            if cfg.peer_name == "Local Peer" {
-                cfg.peer_name = match explicit_peer_id {
-                    Some(id) => format!("Peer-{id}"),
-                    None => "Browser Peer".to_owned(),
-                };
-            }
-        } else if let Some(id) = explicit_peer_id {
-            cfg.peer_id = Some(id);
+        if cfg.has_remote_endpoint() && cfg.peer_name == "Local Peer" {
+            cfg.peer_name = "Browser Peer".to_owned();
         }
         cfg
     }
@@ -179,13 +161,12 @@ mod tests {
         assert_eq!(local.peer_name, "Local Peer");
 
         let live = StudioSyncConfig::from_query_string(
-            "?app=studio&sync=wss%3A%2F%2F127.0.0.1%3A9443%2Fwire&sync_token=tok-1&peer=Alice%20Dev&peer_id=42",
+            "?app=studio&sync=wss%3A%2F%2F127.0.0.1%3A9443%2Fwire&sync_token=tok-1&peer=Alice%20Dev",
         );
         assert!(live.has_remote_endpoint());
         assert_eq!(live.ws_url.as_deref(), Some("wss://127.0.0.1:9443/wire"));
         assert_eq!(live.bearer_token, "tok-1");
         assert_eq!(live.peer_name, "Alice Dev");
-        assert_eq!(live.peer_id, Some(42));
     }
 
     #[test]

@@ -1,15 +1,15 @@
 //! Whoever cannot join gets an answer, also when the server cannot read the frame.
 
 use nativeview_sync::{
-    PeerId, RoomConfig, RoomId, RoomStatus, SessionId, SyncClient, SyncRejectReason,
-    SYNC_FRAME_VERSION,
+    PeerId, RoomConfig, RoomId, RoomStatus, SYNC_FRAME_VERSION, SessionId, SyncClient,
+    SyncRejectReason,
 };
 use nativeview_sync_server::RoomRegistry;
 
 const ROOM: RoomId = RoomId::of("join-refusal");
 
 fn join() -> (SyncClient, Vec<u8>) {
-    let mut client = SyncClient::new(ROOM, PeerId::new(1));
+    let mut client = SyncClient::with_peer_id(ROOM, PeerId::new(1));
     client.connect();
     let frame = client.pop_sync_outbound().expect("join");
     (client, frame.encode().expect("encode"))

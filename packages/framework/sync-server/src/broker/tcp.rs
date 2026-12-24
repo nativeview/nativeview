@@ -4,20 +4,20 @@
 use core::fmt;
 use std::io::IoSlice;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, watch, Notify};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::AbortHandle;
 
 use super::codec::{
-    RoomBrokerHeader, RoomBrokerPacketView, MAX_ROOM_BROKER_FRAME_BYTES, ROOM_BROKER_HEADER_LEN,
+    MAX_ROOM_BROKER_FRAME_BYTES, ROOM_BROKER_HEADER_LEN, RoomBrokerHeader, RoomBrokerPacketView,
 };
-pub use super::relay::{TcpRoomRelay, TcpRoomRelayConfig, DEFAULT_TCP_RELAY_MAX_PEERS};
+pub use super::relay::{DEFAULT_TCP_RELAY_MAX_PEERS, TcpRoomRelay, TcpRoomRelayConfig};
 use super::{RoomBroker, RoomBrokerCallback, RoomBrokerSubscription, SubscriberList};
 
 /// Default bounded per-peer outbound frame queue capacity on [`TcpRoomRelay`] and [`TcpRoomBroker`].
@@ -348,9 +348,13 @@ async fn run_tcp_broker_supervisor(
 
         let read_loop = async {
             let mut read_buf = Vec::with_capacity(512);
-            while let Ok(hdr) =
-                read_broker_frame(&mut reader, max_frame_bytes, frame_read_timeout, &mut read_buf)
-                    .await
+            while let Ok(hdr) = read_broker_frame(
+                &mut reader,
+                max_frame_bytes,
+                frame_read_timeout,
+                &mut read_buf,
+            )
+            .await
             {
                 read_exchanged.store(true, Ordering::Release);
                 if let Ok(view) = hdr.into_view(&read_buf[ROOM_BROKER_HEADER_LEN..]) {

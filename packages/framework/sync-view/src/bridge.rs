@@ -6,9 +6,9 @@ use core::marker::PhantomData;
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    create_child_scope, current_scope_id, current_surface_waker, in_scope, notify_triggers,
-    on_cleanup_in_scope, provide_context_in_scope, register_drain_hook, try_use_context, ScopeId,
-    SlotTriggerTable, StoredValue, Trigger,
+    ScopeId, SlotTriggerTable, StoredValue, Trigger, create_child_scope, current_scope_id,
+    current_surface_waker, in_scope, notify_triggers, on_cleanup_in_scope,
+    provide_context_in_scope, register_drain_hook, try_use_context,
 };
 use nativeview_sync::{PeerRole, RejectedOp, RoomStatus, Shared, SyncSlotId};
 use nativeview_view::{ChildTarget, IntoProp, KeyedRemount, MountCx, Prop, View};
@@ -242,9 +242,7 @@ impl UseRoomStatus {
     /// document or presence updates).
     #[inline]
     pub fn get(&self) -> RoomStatus {
-        let (room, trig) = self
-            .bridge
-            .with(|b| (b.room().clone(), b.status_trigger()));
+        let (room, trig) = self.bridge.with(|b| (b.room().clone(), b.status_trigger()));
         trig.track();
         room.status()
     }

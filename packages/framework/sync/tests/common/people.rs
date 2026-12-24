@@ -69,7 +69,10 @@ impl RoomPolicy for Notebook {
                 .iter()
                 .all(|t| people.is_same_person(t.id.peer, principal.peer_id))
         {
-            return Err((SyncRejectReason::ConflictRejected, "someone else deleted it"));
+            return Err((
+                SyncRejectReason::ConflictRejected,
+                "someone else deleted it",
+            ));
         }
         Ok(())
     }

@@ -163,12 +163,10 @@ fn direct_sync_wire_zero_alloc_and_full_crdt_event_lifecycle() {
     // 1. Create two rooms (Alice and Bob) using EXT-4 handles.
     let mut w = ByteWriter::new();
     "design-review".encode(&mut w).unwrap();
-    1u64.encode(&mut w).unwrap();
     let alice: SyncRoomHandle = call_wire(&mut engine, NV_MOD_SYNC_METHOD_CREATE_ROOM, w.as_slice()).unwrap();
 
     let mut w = ByteWriter::new();
     "design-review".encode(&mut w).unwrap();
-    2u64.encode(&mut w).unwrap();
     let bob: SyncRoomHandle = call_wire(&mut engine, NV_MOD_SYNC_METHOD_CREATE_ROOM, w.as_slice()).unwrap();
 
     let live: u32 = call_wire(&mut engine, NV_MOD_SYNC_METHOD_LIVE_ROOM_COUNT, &[]).unwrap();
@@ -184,6 +182,7 @@ fn direct_sync_wire_zero_alloc_and_full_crdt_event_lifecycle() {
         ("k.text", SyncValue::Text("Launch Plan".to_owned())),
         ("k.bytes", SyncValue::Bytes(vec![0xde, 0xad, 0xbe, 0xef])),
     ];
+    let mut author = None;
     for (idx, (k, v)) in variants.iter().enumerate() {
         let mut w = ByteWriter::new();
         alice.encode(&mut w).unwrap();
@@ -191,7 +190,8 @@ fn direct_sync_wire_zero_alloc_and_full_crdt_event_lifecycle() {
         v.encode(&mut w).unwrap();
         (1_000u64 + idx as u64).encode(&mut w).unwrap();
         let op: SyncOpId = call_wire(&mut engine, NV_MOD_SYNC_METHOD_SET_LWW, w.as_slice()).unwrap();
-        assert_eq!(op.peer_id, 1);
+        let author = *author.get_or_insert(op.peer_id);
+        assert_eq!((op.peer_id, op.seq), (author, idx as u64 + 1));
 
         let mut rw = ByteWriter::new();
         alice.encode(&mut rw).unwrap();
@@ -298,7 +298,7 @@ fn direct_sync_wire_zero_alloc_and_full_crdt_event_lifecycle() {
     bob.encode(&mut w).unwrap();
     let peers: Vec<PeerPresence> = call_wire(&mut engine, NV_MOD_SYNC_METHOD_PEERS, w.as_slice()).unwrap();
     assert_eq!(peers.len(), 1);
-    assert_eq!(peers[0].peer_id, 1);
+    assert_eq!(peers[0].peer_id, author.expect("author"));
     assert_eq!(peers[0].meta, b"alice-meta");
     assert_eq!(peers[0].cursor_x, Some(120.5));
     assert_eq!(peers[0].cursor_y, Some(240.25));

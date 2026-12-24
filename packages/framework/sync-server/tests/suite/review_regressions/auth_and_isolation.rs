@@ -25,7 +25,8 @@ async fn p0_2_live_path_auth_async_resolver_and_bearer_strips_cookie() {
             &'a self,
             _state: &'a (),
             headers: &'a HeaderMap,
-        ) -> Pin<Box<dyn core::future::Future<Output = Result<String, AuthError>> + Send + 'a>> {
+        ) -> Pin<Box<dyn core::future::Future<Output = Result<String, AuthError>> + Send + 'a>>
+        {
             let saw_cookie = Arc::clone(&self.saw_cookie_on_bearer);
             let auth_hdr = headers
                 .get(AUTHORIZATION)
@@ -83,7 +84,11 @@ async fn p0_2_live_path_auth_async_resolver_and_bearer_strips_cookie() {
         .expect("req");
     let unauth_resp = live_svc.call(unauth_req).await.expect("infallible");
     assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(pool.available_permits(), 2, "401 must not allocate a UiHostPool session");
+    assert_eq!(
+        pool.available_permits(),
+        2,
+        "401 must not allocate a UiHostPool session"
+    );
 
     // 2. Duplicate Authorization header -> fails closed 403 Forbidden (consistent with CsrfPolicy).
     let dup_req = Request::builder()
@@ -144,15 +149,21 @@ async fn p0_4_and_p1_9_multi_user_live_isolation_body_drop_and_full_control_shut
             let mut out = Vec::new();
             let _ = cx.state.mutate_room_doc(
                 RoomId::of("reg-multi-user"),
-                |doc| Ok(vec![doc.set_lww(TITLE_KEY.state_key(), &req.title, now_ms())?]),
+                |doc| {
+                    Ok(vec![doc.set_lww(
+                        TITLE_KEY.state_key(),
+                        &req.title,
+                        now_ms(),
+                    )?])
+                },
                 &mut out,
             );
             Ok(OkRes { ok: true })
         },
     );
     let rpc = rpc_builder.build();
-    let cfg =
-        ServerConfig::default().with_form_route::<UpdateTitle>("/rooms/update-title", "/rooms/live");
+    let cfg = ServerConfig::default()
+        .with_form_route::<UpdateTitle>("/rooms/update-title", "/rooms/live");
     let server = Server::new(
         registry.clone(),
         rpc,
@@ -253,7 +264,9 @@ async fn p0_4_and_p1_9_multi_user_live_isolation_body_drop_and_full_control_shut
             Request::builder()
                 .method(Method::POST)
                 .version(Version::HTTP_2)
-                .uri(format!("/rooms/update-title?{DEFAULT_LIVE_SESSION_QUERY}={tok_b}"))
+                .uri(format!(
+                    "/rooms/update-title?{DEFAULT_LIVE_SESSION_QUERY}={tok_b}"
+                ))
                 .header(ORIGIN, "https://app.example")
                 .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
                 .header(COOKIE, format!("{DEFAULT_LIVE_SESSION_COOKIE}=bogus"))
@@ -292,8 +305,16 @@ async fn p0_4_and_p1_9_multi_user_live_isolation_body_drop_and_full_control_shut
     {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(pool.available_permits(), 3, "dropped HTTP/2 stream must reclaim UiHostPool permit");
-    assert_eq!(svc.live_sessions().len(), 1, "dropped HTTP/2 stream must unregister live token");
+    assert_eq!(
+        pool.available_permits(),
+        3,
+        "dropped HTTP/2 stream must reclaim UiHostPool permit"
+    );
+    assert_eq!(
+        svc.live_sessions().len(),
+        1,
+        "dropped HTTP/2 stream must unregister live token"
+    );
 
     // User A's next POST with old cookie now cleanly gets 303 See Other.
     let post_a_after = svc
@@ -329,7 +350,12 @@ async fn p0_4_and_p1_9_multi_user_live_isolation_body_drop_and_full_control_shut
     })
     .expect("tiny pool");
     let sub = registry
-        .open_ui_subscription(room_id, &nativeview_sync::Person::anonymous(), PresenceSubscription::None, now_ms())
+        .open_ui_subscription(
+            room_id,
+            &nativeview_sync::Person::anonymous(),
+            PresenceSubscription::None,
+            now_ms(),
+        )
         .expect("sub");
     let (_init, handle) = tiny_pool
         .spawn_session(
@@ -344,7 +370,11 @@ async fn p0_4_and_p1_9_multi_user_live_isolation_body_drop_and_full_control_shut
         .expect("spawn");
     assert_eq!(tiny_pool.available_permits(), 0);
     for _ in 0..128 {
-        if handle.control_tx.try_send(UiHostControl::KeyframeRequest).is_err() {
+        if handle
+            .control_tx
+            .try_send(UiHostControl::KeyframeRequest)
+            .is_err()
+        {
             break;
         }
     }
@@ -383,7 +413,9 @@ async fn p0_5_and_p1_10_thin_client_backpressure_evicts_and_pool_overload_does_n
         "127.0.0.1:0".parse().expect("wss"),
         "",
     )
-    .with_token_verifier(Arc::new(|tok: &str| tok == "thin-peer" || tok == "crdt-peer"))
+    .with_token_verifier(Arc::new(|tok: &str| {
+        tok == "thin-peer" || tok == "crdt-peer"
+    }))
     .with_peer_outbound_cap(2)
     .with_slow_peer_timeout(Duration::from_millis(200));
 
@@ -411,7 +443,9 @@ async fn p0_5_and_p1_10_thin_client_backpressure_evicts_and_pool_overload_does_n
     .encode()
     .expect("enc");
     ws_stalled
-        .send(tokio_tungstenite::tungstenite::Message::Binary(hello.into()))
+        .send(tokio_tungstenite::tungstenite::Message::Binary(
+            hello.into(),
+        ))
         .await
         .expect("send hello");
     let _ack = tokio::time::timeout(Duration::from_secs(2), ws_stalled.next())
@@ -433,7 +467,10 @@ async fn p0_5_and_p1_10_thin_client_backpressure_evicts_and_pool_overload_does_n
     .await
     .expect("ws connect thin2");
 
-    let crdt_room = RoomHandle::local_client(room_id, PeerId::new(42));
+    let crdt_room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        room_id,
+        PeerId::new(42),
+    ));
     let mut crdt = WireSyncTransport::connect_sync(
         crdt_room.clone(),
         quic_uri(wire.quic_addr().port(), "crdt-peer", wire.cert_sha256()),
@@ -453,7 +490,10 @@ async fn p0_5_and_p1_10_thin_client_backpressure_evicts_and_pool_overload_does_n
     while thin2.is_connected() && Instant::now() < evict_thin2 {
         let _ = thin2.recv_frame_async(Duration::from_millis(25)).await;
     }
-    assert!(!thin2.is_connected(), "PoolOverloaded thin client must be evicted");
+    assert!(
+        !thin2.is_connected(),
+        "PoolOverloaded thin client must be evicted"
+    );
 
     // 3. Flood 64 KiB mutations while stalled thin1 never reads so the loopback TCP buffer fills,
     //    backpressure coalesces without spinning, and thin1 evicts at slow_peer_timeout!
@@ -476,11 +516,14 @@ async fn p0_5_and_p1_10_thin_client_backpressure_evicts_and_pool_overload_does_n
         1,
         "stalled thin client must increment slow_peers_evicted exactly once"
     );
-    assert_eq!(pool.available_permits(), 1, "evicted thin client must release UiHostPool permit");
+    assert_eq!(
+        pool.available_permits(),
+        1,
+        "evicted thin client must release UiHostPool permit"
+    );
 
     drop(ws_stalled);
     let _ = crdt.disconnect_graceful(now_ms());
     sync_srv.shutdown();
     wire.shutdown();
 }
-

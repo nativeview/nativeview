@@ -135,8 +135,8 @@ int main() {
       require(sub2_res.has_value(), "subscribe sub2");
       auto sub2 = std::move(sub2_res.value());
 
-      auto alice_res = client.create_room("design-review", 1u);
-      auto bob_res = client.create_room("design-review", 2u);
+      auto alice_res = client.create_room("design-review");
+      auto bob_res = client.create_room("design-review");
       require(alice_res.has_value() && bob_res.has_value(), "create rooms");
       SyncRoomHandle alice = std::move(alice_res.value());
       SyncRoomHandle bob = std::move(bob_res.value());
@@ -154,7 +154,7 @@ int main() {
       };
       for (size_t i = 0; i < variants.size(); ++i) {
         auto op = client.set_lww(alice, variants[i].first, variants[i].second, 1000u + i);
-        require(op.has_value() && op.value().peerId == 1u, "set_lww ok");
+        require(op.has_value() && op.value().peerId == client.peer_id(alice).value(), "set_lww ok");
         auto got = client.get_lww(alice, variants[i].first);
         require(got.has_value() && got.value().has_value(), "get_lww present");
         require(*got.value() == variants[i].second, "SyncValue exact round-trip");
@@ -194,7 +194,7 @@ int main() {
       // 4. Presence push event + 40-event stress burst.
       std::atomic<int> presence_count{0};
       auto sub_p = client.on_presence_changed([&](const SyncPresenceChangedEvent& ev) {
-        if (ev.peers.size() == 1u && ev.peers[0].peerId == 1u) {
+        if (ev.peers.size() == 1u && ev.peers[0].peerId != 0u) {
           presence_count.fetch_add(1, std::memory_order_relaxed);
         }
       });

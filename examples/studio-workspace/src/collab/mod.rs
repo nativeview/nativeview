@@ -4,9 +4,7 @@
 
 mod config;
 
-pub use config::{
-    StudioSyncConfig, demo_login_person, demo_login_token, parse_sha256_hex,
-};
+pub use config::{StudioSyncConfig, demo_login_person, demo_login_token, parse_sha256_hex};
 
 use core::cell::RefCell;
 
@@ -134,20 +132,6 @@ pub enum SyncConnectionAction {
     Unavailable,
 }
 
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-fn generate_browser_peer_id() -> u64 {
-    let mut bytes = [0u8; 8];
-    if let Some(crypto) = web_sys::window().and_then(|w| w.crypto().ok())
-        && crypto.get_random_values_with_u8_array(&mut bytes).is_ok()
-    {
-        return (u64::from_le_bytes(bytes) & 0x7FFF_FFFF_FFFF_FFFF).max(2);
-    }
-    let clock = nativeview_sync_web::BrowserSyncClock::new();
-    let seed =
-        nativeview_sync_view::SyncClock::now_ms(&clock) ^ clock.monotonic_now_ms().rotate_left(17);
-    (xxh64(&seed.to_le_bytes(), 0x57AD_1001) & 0x7FFF_FFFF_FFFF_FFFF).max(2)
-}
-
 struct SyncControllerInner {
     room: RoomHandle,
     room_name: String,
@@ -240,8 +224,7 @@ impl StudioSyncController {
 
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         if cfg.has_remote_endpoint() {
-            let peer_raw = cfg.peer_id.unwrap_or_else(generate_browser_peer_id);
-            let room = RoomHandle::local_client(room_id, PeerId::new(peer_raw));
+            let room = RoomHandle::local_client(room_id);
             let ws_url = cfg.ws_url.clone().unwrap_or_default();
             let mut web_cfg = nativeview_sync_web::WebSyncConfig::new(ws_url)
                 .with_bearer_token(demo_login_token(&cfg.bearer_token, &cfg.peer_name))
@@ -290,10 +273,9 @@ impl StudioSyncController {
             };
         }
 
-        let peer = PeerId::new(cfg.peer_id.unwrap_or(1));
         let room = RoomHandle::from_doc(
             room_id,
-            SyncDoc::new(peer),
+            SyncDoc::new(PeerId::new(1)),
             PresenceTable::new(64, DEFAULT_PRESENCE_TTL_MS),
         );
         if let Ok(me) = Person::new("local", &cfg.peer_name) {

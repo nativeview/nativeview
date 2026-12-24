@@ -8,8 +8,8 @@ fn r2_p0_1_offline_coalesced_lww_counter_reconnect_exceeds_gap_cap() {
 
     // Tight gap cap = 4; offline client will coalesce writes and create 10+ distinct slots.
     let mut hub = MemorySyncHub::new(RoomConfig::new(room_id).with_max_out_of_order_gaps(4));
-    let sa = hub.add_client(SyncClient::new(room_id, p_a));
-    let sb = hub.add_client(SyncClient::new(room_id, p_b));
+    let sa = hub.add_client(SyncClient::with_peer_id(room_id, p_a));
+    let sb = hub.add_client(SyncClient::with_peer_id(room_id, p_b));
     hub.pump_until_idle(1_000, 16).unwrap();
 
     // Partition peer A and perform coalesced LWW/GCounter/PnCounter writes + 10 distinct slots
@@ -49,11 +49,15 @@ fn r2_p0_1_offline_coalesced_lww_counter_reconnect_exceeds_gap_cap() {
         Some(3)
     );
     assert_eq!(
-        hub.room().doc().read_g_counter(StateKey::of("coalesced.gc")),
+        hub.room()
+            .doc()
+            .read_g_counter(StateKey::of("coalesced.gc")),
         Some(10)
     );
     assert_eq!(
-        hub.room().doc().read_pn_counter(StateKey::of("coalesced.pn")),
+        hub.room()
+            .doc()
+            .read_pn_counter(StateKey::of("coalesced.pn")),
         Some(15)
     );
     assert_eq!(
@@ -91,6 +95,8 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
                 room_id,
                 SyncBody::JoinRoom {
                     last_seq: 0,
+                    room_epoch: 0,
+                    accept_less: false,
                     peer_id: pid,
                     role: PeerRole::CrdtPeer,
                     version_vector: VersionVector::new(),
@@ -119,7 +125,7 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
         SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
-                room_epoch: 1,
+                room_epoch: room.room_epoch(),
                 delta: NvCrdtDelta::new(p1, VersionVector::new(), reverse_records),
             },
         ),
@@ -142,7 +148,9 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
         if pkt.channel == OutboundChannel::ReliableSync {
             let f = SyncFrame::decode(&pkt.payload, 1024 * 1024).unwrap();
             if let SyncBody::SyncDelta { delta, .. } = f.body {
-                peer2_doc.apply_delta_with_frontier(&delta, 1_060, false).unwrap();
+                peer2_doc
+                    .apply_delta_with_frontier(&delta, 1_060, false)
+                    .unwrap();
             }
         }
     }
@@ -185,7 +193,11 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
         atomic_doc.apply_delta_with_frontier(&conflict_delta, 1_010, false),
         Err(SyncError::SlotKindMismatch { .. })
     ));
-    assert_eq!(atomic_doc.slot_count(), 0, "mid-delta SlotKindMismatch must be atomic");
+    assert_eq!(
+        atomic_doc.slot_count(),
+        0,
+        "mid-delta SlotKindMismatch must be atomic"
+    );
     assert_eq!(atomic_doc.version_vector().get(p1), 0);
 
     let cap_delta = NvCrdtDelta::new(
@@ -220,23 +232,29 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
         atomic_doc.apply_delta_with_frontier(&cap_delta, 1_020, false),
         Err(SyncError::SlotLimitExceeded { max_slots: 2 })
     ));
-    assert_eq!(atomic_doc.slot_count(), 0, "mid-delta SlotLimitExceeded must be atomic");
+    assert_eq!(
+        atomic_doc.slot_count(),
+        0,
+        "mid-delta SlotLimitExceeded must be atomic"
+    );
     assert_eq!(atomic_doc.version_vector().get(p1), 0);
 
     // 3. P2-3: Failed SyncDelta on SyncClient must NOT pollute `optimistic_backups`.
-    let mut client = SyncClient::new(room_id, p2);
+    let mut client = SyncClient::with_peer_id(room_id, p2);
     let my_key = StateKey::of("client.optimistic");
     let local_op = client.set_lww(my_key, &42u64, 1_000).unwrap();
     // The write is on its way: only then can the room refuse it.
     client.connect();
     let joined = SyncBody::JoinAck {
-        assigned_peer_id: p2,
         role: nativeview_sync::PeerRole::CrdtPeer,
         authority_mode: AuthorityMode::CrdtPeer,
         presence_hz: 30,
         max_presence_bytes: 256,
         room_epoch: 0,
-        version_vector: VersionVector::new(),
+        seen: 0,
+        acked: 0,
+        behind: Vec::new(),
+        takes_over: false,
     };
     client
         .handle_sync_frame(SyncFrame::new(room_id, joined), 1_001)
@@ -338,6 +356,8 @@ fn r2_p0_2_server_validated_reject_rga_orset_wrong_slot_and_full_room() {
                 room_id,
                 SyncBody::JoinRoom {
                     last_seq: 0,
+                    room_epoch: 0,
+                    accept_less: false,
                     peer_id: pid,
                     role: PeerRole::CrdtPeer,
                     version_vector: VersionVector::new(),
@@ -361,7 +381,7 @@ fn r2_p0_2_server_validated_reject_rga_orset_wrong_slot_and_full_room() {
         SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
-                room_epoch: 1,
+                room_epoch: room.room_epoch(),
                 delta: NvCrdtDelta::new(admin, admin_doc.version_vector().clone(), vec![r1, r2]),
             },
         ),
@@ -422,7 +442,7 @@ fn r2_p0_2_server_validated_reject_rga_orset_wrong_slot_and_full_room() {
         SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
-                room_epoch: 1,
+                room_epoch: room.room_epoch(),
                 delta: NvCrdtDelta::new(user, VersionVector::new(), mixed),
             },
         ),
@@ -482,8 +502,8 @@ fn r2_p1_2_quick_peer_reload_rejoin_same_peer_id_propagates_immediately() {
     let p2 = PeerId::new(42);
 
     let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
-    let s1 = hub.add_client(SyncClient::new(room_id, p1));
-    let s2 = hub.add_client(SyncClient::new(room_id, p2));
+    let s1 = hub.add_client(SyncClient::with_peer_id(room_id, p1));
+    let s2 = hub.add_client(SyncClient::with_peer_id(room_id, p2));
     hub.pump_until_idle(1_000, 16).unwrap();
 
     // Advance Peer 1 presence seq to 5 so `recently_left` will record a high `last_seq`.
@@ -529,7 +549,7 @@ fn r2_p1_2_quick_peer_reload_rejoin_same_peer_id_propagates_immediately() {
 
     // Quick reload (+100 ms, well inside 15s TTL): brand-new SyncClient under SAME PeerId(41)
     // starts its PresenceThrottler back at `seq = 1`.
-    let s1_reloaded = hub.add_client(SyncClient::new(room_id, p1));
+    let s1_reloaded = hub.add_client(SyncClient::with_peer_id(room_id, p1));
     hub.pump_until_idle(1_400, 16).unwrap();
 
     hub.client_mut(s1_reloaded)
@@ -560,12 +580,9 @@ fn r2_p1_2_quick_peer_reload_rejoin_same_peer_id_propagates_immediately() {
     assert_eq!(p2_meta, b"reloaded");
 
     // Subsequent normal UDP updates (`seq = 2`) must also propagate immediately!
-    hub.client_mut(s1_reloaded)
-        .unwrap()
-        .set_cursor(99.0, 101.0);
+    hub.client_mut(s1_reloaded).unwrap().set_cursor(99.0, 101.0);
     hub.tick_presence(1_500).unwrap();
     let (p2_slot2, _) = hub.client(s2).unwrap().presence().get(p1).unwrap();
     assert_eq!(p2_slot2.seq, 2);
     assert_eq!(p2_slot2.cursor(), Some((99.0, 101.0)));
 }
-

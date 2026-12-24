@@ -97,36 +97,36 @@ pub use wire::transport as wire_transport;
 pub mod ws_policy;
 
 pub use broker::{
-    encode_room_packet, encode_room_packet_into, next_broker_node_id, with_encoded_room_packet,
-    MemoryRoomBroker, RoomBroker, RoomBrokerBridgeGuard, RoomBrokerCallback, RoomBrokerCodecError,
-    RoomBrokerHeader, RoomBrokerKind, RoomBrokerNotification, RoomBrokerPacketView,
-    RoomBrokerSubscription, TcpRoomBroker, TcpRoomBrokerConfig, TcpRoomRelay, TcpRoomRelayConfig,
     DEFAULT_TCP_FRAME_READ_TIMEOUT, DEFAULT_TCP_RESYNC_COOLDOWN, MAX_ROOM_BROKER_FRAME_BYTES,
-    MAX_ROOM_BROKER_PAYLOAD_BYTES, ROOM_BROKER_HEADER_LEN, ROOM_BROKER_MAGIC,
-    ROOM_BROKER_STACK_BUF_LEN, ROOM_BROKER_VERSION,
+    MAX_ROOM_BROKER_PAYLOAD_BYTES, MemoryRoomBroker, ROOM_BROKER_HEADER_LEN, ROOM_BROKER_MAGIC,
+    ROOM_BROKER_STACK_BUF_LEN, ROOM_BROKER_VERSION, RoomBroker, RoomBrokerBridgeGuard,
+    RoomBrokerCallback, RoomBrokerCodecError, RoomBrokerHeader, RoomBrokerKind,
+    RoomBrokerNotification, RoomBrokerPacketView, RoomBrokerSubscription, TcpRoomBroker,
+    TcpRoomBrokerConfig, TcpRoomRelay, TcpRoomRelayConfig, encode_room_packet,
+    encode_room_packet_into, next_broker_node_id, with_encoded_room_packet,
 };
 pub use error::SyncServerError;
-pub use host_session::{reconcile_surface_quiescent, UiHostAppFactory};
 pub use host_session::{
-    UiHostControl, UiHostPool, UiHostPoolConfig, UiHostSessionHandle, DEFAULT_UI_HOST_CHANNEL_CAP,
+    DEFAULT_UI_HOST_CHANNEL_CAP, UiHostControl, UiHostPool, UiHostPoolConfig, UiHostSessionHandle,
 };
-pub use http_live::open_html_dsd_stream;
+pub use host_session::{UiHostAppFactory, reconcile_surface_quiescent};
 pub use http_live::SyncLiveHttpService;
+pub use http_live::open_html_dsd_stream;
 pub use http_live::{
-    live_form_outcome_to_response, LiveSessionGuard, LiveSessionRegistry, LiveStreamHandle,
-    SyncLiveHttpConfig, DEFAULT_LIVE_SESSION_COOKIE, DEFAULT_LIVE_SESSION_QUERY,
-    DEFAULT_MAX_LIVE_SESSIONS,
+    DEFAULT_LIVE_SESSION_COOKIE, DEFAULT_LIVE_SESSION_QUERY, DEFAULT_MAX_LIVE_SESSIONS,
+    LiveSessionGuard, LiveSessionRegistry, LiveStreamHandle, SyncLiveHttpConfig,
+    live_form_outcome_to_response,
 };
 pub use projection::{
     HtmlDsdConfig, HtmlDsdProjection, NvWireProjection, ProjectionOutput, UiProjection,
 };
 pub use registry::{
-    current_epoch_ms, PresenceSubscription, RoomRegistry, RoomUiEvent, SyncPresenceTickScratch,
-    UiRoomSubscription,
+    PresenceSubscription, RoomRegistry, RoomUiEvent, SyncPresenceTickScratch, UiRoomSubscription,
+    current_epoch_ms,
 };
 pub use wire_server::ThinClientSelector;
 pub use wire_server::{
-    PeerConnectInfo, PersonResolver, SyncWireServer, SyncWireServerConfig, DEFAULT_PRESENCE_TICK_MS,
+    DEFAULT_PRESENCE_TICK_MS, PeerConnectInfo, PersonResolver, SyncWireServer, SyncWireServerConfig,
 };
 pub use wire_transport::TransportPumpStats;
 pub use wire_transport::WireSyncTransport;

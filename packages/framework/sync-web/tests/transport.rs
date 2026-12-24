@@ -20,9 +20,9 @@ use nativeview_sync_web::{
     WireStreamDeframer,
 };
 use nativeview_wire_core::{
+    DEFAULT_MAX_WIRE_FRAME_BYTES, DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_DATAGRAMS,
     NvWireChannel, NvWireFrame, NvWireFrameRef, NvWireHello, NvWireHelloAck, NvWireKind,
-    NvWireRejectReason, DEFAULT_MAX_WIRE_FRAME_BYTES, DEFAULT_WIRE_SCHEMA_VERSION,
-    NV_WIRE_CAP_DATAGRAMS,
+    NvWireRejectReason,
 };
 
 fn build_hello_ack(session_id: u32, caps: u32) -> Vec<u8> {
@@ -52,10 +52,13 @@ fn end_to_end_wire_driver_and_authoritative_room_sync_and_presence_datagrams() {
         .with_webtransport_url("https://sync.example:4433/nativeview-wire")
         .with_bearer_token("secret-bearer");
 
-    let mut d1 = WebSyncDriver::new(cfg.clone(), BrowserCapabilities::webtransport_and_websocket());
-    let mut c1 = SyncClient::new(room_id, PeerId::new(1));
+    let mut d1 = WebSyncDriver::new(
+        cfg.clone(),
+        BrowserCapabilities::webtransport_and_websocket(),
+    );
+    let mut c1 = SyncClient::with_peer_id(room_id, PeerId::new(1));
     let mut d2 = WebSyncDriver::new(cfg, BrowserCapabilities::websocket_only());
-    let mut c2 = SyncClient::new(room_id, PeerId::new(2));
+    let mut c2 = SyncClient::with_peer_id(room_id, PeerId::new(2));
 
     let s1 = SessionId::new(1).expect("s1");
     let s2 = SessionId::new(2).expect("s2");
@@ -141,7 +144,9 @@ fn end_to_end_wire_driver_and_authoritative_room_sync_and_presence_datagrams() {
                     .expect("room dgram");
             }
         }
-        let _ = room.flush_presence_tick(now_ms, &mut scratch).expect("tick");
+        let _ = room
+            .flush_presence_tick(now_ms, &mut scratch)
+            .expect("tick");
         let mut out = Vec::new();
         let _ = room.drain_all_outbound(&mut out);
         for (sid, pkt) in out {
@@ -196,7 +201,10 @@ fn end_to_end_wire_driver_and_authoritative_room_sync_and_presence_datagrams() {
 
     pump(&mut room, &mut d1, &mut c1, &mut d2, &mut c2, 1_060);
     assert_eq!(c2.doc().read_lww_str(title_key), Some("Live WebTransport"));
-    let (p1_meta, p1_bytes) = c2.presence().get(PeerId::new(1)).expect("peer 1 presence on peer 2");
+    let (p1_meta, p1_bytes) = c2
+        .presence()
+        .get(PeerId::new(1))
+        .expect("peer 1 presence on peer 2");
     assert_eq!(p1_meta.cursor(), Some((142.5, 88.25)));
     assert_eq!(p1_bytes, b"alice");
 }
@@ -208,14 +216,27 @@ fn webtransport_failure_falls_back_to_websocket_and_backoff_is_bounded_determini
         .with_reconnect_backoff(250, 4_000)
         .with_jitter_seed(0xBEEF);
 
-    let mut d = WebSyncDriver::new(cfg.clone(), BrowserCapabilities::webtransport_and_websocket());
-    let mut client = SyncClient::new(RoomId::of("test.fallback"), PeerId::new(1));
+    let mut d = WebSyncDriver::new(
+        cfg.clone(),
+        BrowserCapabilities::webtransport_and_websocket(),
+    );
+    let mut client = SyncClient::with_peer_id(RoomId::of("test.fallback"), PeerId::new(1));
 
     // Attempt 1 selects WebTransport, fails before HelloAck -> falls back to WebSocket!
-    assert_eq!(d.begin_connect().unwrap(), ActiveTransportKind::WebTransport);
-    let _ = d.on_transport_open(ActiveTransportKind::WebTransport, 1_000).unwrap();
-    let delay = d.on_transport_closed(&mut client, 1_050).expect("retry scheduled");
-    assert!((125..=250).contains(&delay), "first jittered delay out of [125, 250]: {delay}");
+    assert_eq!(
+        d.begin_connect().unwrap(),
+        ActiveTransportKind::WebTransport
+    );
+    let _ = d
+        .on_transport_open(ActiveTransportKind::WebTransport, 1_000)
+        .unwrap();
+    let delay = d
+        .on_transport_closed(&mut client, 1_050)
+        .expect("retry scheduled");
+    assert!(
+        (125..=250).contains(&delay),
+        "first jittered delay out of [125, 250]: {delay}"
+    );
 
     let mut next_transport = None;
     d.tick(&mut client, 1_050 + delay, |act| {
@@ -238,7 +259,10 @@ fn webtransport_failure_falls_back_to_websocket_and_backoff_is_bounded_determini
         let d2 = b2.next_delay_ms();
         assert_eq!(d1, d2);
         let exp = (250u64 << i.min(20)).min(4_000);
-        assert!(d1 >= exp / 2 && d1 <= exp && d1 <= 4_000, "attempt {i}: {d1} vs {exp}");
+        assert!(
+            d1 >= exp / 2 && d1 <= exp && d1 <= 4_000,
+            "attempt {i}: {d1} vs {exp}"
+        );
     }
     b1.reset();
     assert_eq!(b1.attempt(), 0);
@@ -249,7 +273,7 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
     let room_id = RoomId::of("test.lifecycle");
     let cfg = WebSyncConfig::new("wss://sync.example/nativeview-wire").with_heartbeat(5_000, 2_000);
     let mut driver = WebSyncDriver::new(cfg, BrowserCapabilities::websocket_only());
-    let mut client = SyncClient::new(room_id, PeerId::new(9));
+    let mut client = SyncClient::with_peer_id(room_id, PeerId::new(9));
 
     let tr = driver.begin_connect().unwrap();
     let _ = driver.on_transport_open(tr, 1_000).unwrap();
@@ -273,7 +297,9 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
     assert_eq!(ping_wf.header.kind, NvWireKind::Ping);
 
     // Server Pong keeps connection alive.
-    let pong = NvWireFrame::new(NvWireKind::Pong, 2, Vec::new()).encode().unwrap();
+    let pong = NvWireFrame::new(NvWireKind::Pong, 2, Vec::new())
+        .encode()
+        .unwrap();
     assert_eq!(
         driver.on_reliable_bytes(&pong, &mut client, 6_100).unwrap(),
         DriverIngestResult::ControlPong
@@ -283,13 +309,15 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
     let join_ack = SyncFrame::new(
         room_id,
         SyncBody::JoinAck {
-            assigned_peer_id: PeerId::new(9),
             role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
             room_epoch: 1,
-            version_vector: nativeview_sync::VersionVector::new(),
+            seen: 0,
+            acked: 0,
+            behind: Vec::new(),
+            takes_over: false,
         },
     );
     let join_ack_wf = join_ack.to_wire_frame(3).unwrap().encode().unwrap();
@@ -308,7 +336,11 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
             }
         })
         .unwrap();
-    assert_eq!(vis_frames.len(), 1, "hiding page must flush cleared cursor immediately");
+    assert_eq!(
+        vis_frames.len(),
+        1,
+        "hiding page must flush cleared cursor immediately"
+    );
     let cleared_wf = NvWireFrameRef::decode(&vis_frames[0], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
     let cleared_pv = PresenceFrameView::from_wire_frame(cleared_wf).unwrap();
     assert!(!cleared_pv.entries().next().unwrap().header.has_cursor());
@@ -338,11 +370,18 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
         .unwrap();
     assert!(closed_transport);
     assert_eq!(driver.phase(), DriverPhase::Closed);
-    assert_eq!(exit_reliable.len(), 3, "pagehide must flush PeerLeft + LeaveRoom + Bye");
+    assert_eq!(
+        exit_reliable.len(),
+        3,
+        "pagehide must flush PeerLeft + LeaveRoom + Bye"
+    );
 
     let f0 = NvWireFrameRef::decode(&exit_reliable[0], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
     assert_eq!(f0.header.kind, NvWireKind::Presence);
-    assert!(!f0.header.is_datagram(), "PeerLeft must ride reliable stream");
+    assert!(
+        !f0.header.is_datagram(),
+        "PeerLeft must ride reliable stream"
+    );
     let pv0 = PresenceFrameView::from_wire_frame(f0).unwrap();
     assert_eq!(pv0.header.op, PresenceOp::PeerLeft);
 
@@ -358,7 +397,7 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
         WebSyncConfig::new("wss://sync.example/nativeview-wire").with_heartbeat(1_000, 500),
         BrowserCapabilities::websocket_only(),
     );
-    let mut c_to = SyncClient::new(room_id, PeerId::new(10));
+    let mut c_to = SyncClient::with_peer_id(room_id, PeerId::new(10));
     let tr_to = d_to.begin_connect().unwrap();
     let _ = d_to.on_transport_open(tr_to, 0).unwrap();
     let _ = d_to
@@ -380,7 +419,7 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
         WebSyncConfig::new("wss://sync.example/nativeview-wire"),
         BrowserCapabilities::websocket_only(),
     );
-    let mut c_rej = SyncClient::new(room_id, PeerId::new(11));
+    let mut c_rej = SyncClient::with_peer_id(room_id, PeerId::new(11));
     let tr_rej = d_rej.begin_connect().unwrap();
     let _ = d_rej.on_transport_open(tr_rej, 0).unwrap();
     let rej_bytes = NvWireFrame::new(
@@ -447,7 +486,10 @@ fn room_driver_adapter_bridges_web_driver_into_room_handle() {
     let room_id = RoomId::of("test.web.adapter");
     let key: SyncKey<String> = SyncKey::of("doc.banner");
     let clock = Shared::new(ManualSyncClock::new(2_000));
-    let room = RoomHandle::local_client_with_clock(room_id, PeerId::new(1), clock);
+    let room = RoomHandle::from_client_with_clock(
+        SyncClient::with_peer_id(room_id, PeerId::new(1)),
+        clock,
+    );
 
     let cfg = WebSyncConfig::new("wss://sync.example/nativeview-wire");
     let driver = WebSyncDriver::new(cfg, BrowserCapabilities::websocket_only());
@@ -463,13 +505,15 @@ fn room_driver_adapter_bridges_web_driver_into_room_handle() {
     let join_ack = SyncFrame::new(
         room_id,
         SyncBody::JoinAck {
-            assigned_peer_id: PeerId::new(1),
             role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
             room_epoch: 1,
-            version_vector: nativeview_sync::VersionVector::new(),
+            seen: 0,
+            acked: 0,
+            behind: Vec::new(),
+            takes_over: false,
         },
     )
     .to_wire_frame(2)
@@ -504,7 +548,7 @@ fn room_driver_adapter_bridges_web_driver_into_room_handle() {
 fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     use core::sync::atomic::{AtomicUsize, Ordering};
     use nativeview_sync::{
-        encode_single_presence_into, PresenceEntryRef, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+        PRESENCE_SINGLE_UPDATE_BUF_LEN, PresenceEntryRef, encode_single_presence_into,
     };
 
     // P1-1a: Slow-path coalesced multi-frame chunk after a partial carry whose total length
@@ -578,9 +622,15 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
         .with_webtransport_url("https://sync.example:4433/nativeview-wire")
         .with_handshake_timeout_ms(500)
         .with_reconnect_backoff(100, 1_000);
-    let mut d = WebSyncDriver::new(cfg.clone(), BrowserCapabilities::webtransport_and_websocket());
-    let mut c = SyncClient::new(room_id, PeerId::new(1));
-    assert_eq!(d.begin_connect().unwrap(), ActiveTransportKind::WebTransport);
+    let mut d = WebSyncDriver::new(
+        cfg.clone(),
+        BrowserCapabilities::webtransport_and_websocket(),
+    );
+    let mut c = SyncClient::with_peer_id(room_id, PeerId::new(1));
+    assert_eq!(
+        d.begin_connect().unwrap(),
+        ActiveTransportKind::WebTransport
+    );
     // Start Connecting timer at t=1000, expire at t=1500 -> CloseTransport + Reconnecting + WS fallback!
     let mut closed = false;
     d.tick(&mut c, 1_000, |act| {
@@ -620,9 +670,11 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     assert_eq!(d.phase(), DriverPhase::Closed);
 
     // P2-2: Runtime WebTransport `has_dgrams = false` disables `uses_datagrams()`.
-    let mut d_nodg =
-        WebSyncDriver::new(cfg.clone(), BrowserCapabilities::webtransport_and_websocket());
-    let mut c_nodg = SyncClient::new(room_id, PeerId::new(2));
+    let mut d_nodg = WebSyncDriver::new(
+        cfg.clone(),
+        BrowserCapabilities::webtransport_and_websocket(),
+    );
+    let mut c_nodg = SyncClient::with_peer_id(room_id, PeerId::new(2));
     assert_eq!(
         d_nodg.begin_connect().unwrap(),
         ActiveTransportKind::WebTransport
@@ -644,8 +696,11 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     assert!(!d_nodg.uses_datagrams());
 
     // P1-5 & P1-6: Phase/channel/HelloAck validation + presence gated until JoinAck + re-announce!
-    let mut d5 = WebSyncDriver::new(cfg.clone(), BrowserCapabilities::webtransport_and_websocket());
-    let mut c5 = SyncClient::new(room_id, PeerId::new(5));
+    let mut d5 = WebSyncDriver::new(
+        cfg.clone(),
+        BrowserCapabilities::webtransport_and_websocket(),
+    );
+    let mut c5 = SyncClient::with_peer_id(room_id, PeerId::new(5));
     let tr5 = d5.begin_connect().unwrap();
     let _ = d5.on_transport_open(tr5, 1_000).unwrap();
 
@@ -664,16 +719,10 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     assert!(d5.on_reliable_bytes(&sample_sync, &mut c5, 1_005).is_err());
 
     let mut p_payload = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
-    let p_entry =
-        PresenceEntryRef::new(PeerId::new(6), 1, Some((1.0, 2.0)), false, b"p6").unwrap();
-    let p_len = encode_single_presence_into(
-        room_id,
-        PresenceOp::Update,
-        1_005,
-        p_entry,
-        &mut p_payload,
-    )
-    .unwrap();
+    let p_entry = PresenceEntryRef::new(PeerId::new(6), 1, Some((1.0, 2.0)), false, b"p6").unwrap();
+    let p_len =
+        encode_single_presence_into(room_id, PresenceOp::Update, 1_005, p_entry, &mut p_payload)
+            .unwrap();
     let dg_frame = NvWireFrame::new(NvWireKind::Presence, 2, p_payload[..p_len].to_vec())
         .with_channel(NvWireChannel::Presence)
         .with_datagram(true)
@@ -727,12 +776,14 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     );
 
     // Datagram lane MUST reject a Presence frame lacking `NV_WIRE_FLAG_DATAGRAM`.
-    let non_dg_presence =
-        NvWireFrame::new(NvWireKind::Presence, 3, p_payload[..p_len].to_vec())
-            .with_channel(NvWireChannel::Presence)
-            .encode()
-            .unwrap();
-    assert!(d5.on_datagram_bytes(&non_dg_presence, &mut c5, 1_012).is_err());
+    let non_dg_presence = NvWireFrame::new(NvWireKind::Presence, 3, p_payload[..p_len].to_vec())
+        .with_channel(NvWireChannel::Presence)
+        .encode()
+        .unwrap();
+    assert!(
+        d5.on_datagram_bytes(&non_dg_presence, &mut c5, 1_012)
+            .is_err()
+    );
 
     // P1-6: Before JoinAck (`status == Connecting`), normal PresenceOp::Update is gated (`None`).
     c5.set_presence_meta(b"alice").unwrap();
@@ -746,13 +797,15 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     let join_ack = SyncFrame::new(
         room_id,
         SyncBody::JoinAck {
-            assigned_peer_id: PeerId::new(5),
             role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
             room_epoch: 1,
-            version_vector: nativeview_sync::VersionVector::new(),
+            seen: 0,
+            acked: 0,
+            behind: Vec::new(),
+            takes_over: false,
         },
     )
     .to_wire_frame(4)
@@ -762,7 +815,10 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     let _ = d5.on_reliable_bytes(&join_ack, &mut c5, 1_025).unwrap();
     assert_eq!(c5.status(), RoomStatus::Connected);
     let polled = d5.poll_presence_wire(&mut c5, 1_030).unwrap();
-    assert!(polled.is_some(), "JoinAck must re-announce buffered presence");
+    assert!(
+        polled.is_some(),
+        "JoinAck must re-announce buffered presence"
+    );
 
     // P1-4: Unexpected `on_transport_closed` transitions client to Offline and clears presence.
     let _ = d5.on_datagram_bytes(&dg_frame, &mut c5, 1_035).unwrap();
@@ -785,7 +841,10 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     // P1-3 & P1-7: Idle `RoomDriverAdapter::tick` triggers 0 UI wakes; `on_visibility_change(true)`
     // clears BOTH `LocalPresenceState` (`presence.all()`) and `SyncClient::throttler`.
     let clock = Shared::new(ManualSyncClock::new(5_000));
-    let room_h = RoomHandle::local_client_with_clock(room_id, PeerId::new(7), clock);
+    let room_h = RoomHandle::from_client_with_clock(
+        SyncClient::with_peer_id(room_id, PeerId::new(7)),
+        clock,
+    );
     let mut adapter = RoomDriverAdapter::new(
         WebSyncDriver::new(cfg, BrowserCapabilities::websocket_only()),
         room_h.clone(),
@@ -798,13 +857,15 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     let ja7 = SyncFrame::new(
         room_id,
         SyncBody::JoinAck {
-            assigned_peer_id: PeerId::new(7),
             role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
             room_epoch: 1,
-            version_vector: nativeview_sync::VersionVector::new(),
+            seen: 0,
+            acked: 0,
+            behind: Vec::new(),
+            takes_over: false,
         },
     )
     .to_wire_frame(2)
@@ -830,10 +891,11 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
 
     room_h.set_local_meta(&"local".to_owned()).unwrap();
     room_h.set_local_cursor(10.0, 20.0);
-    assert_eq!(room_h.all_presence::<String>()[0].cursor, Some((10.0, 20.0)));
-    adapter
-        .on_visibility_change(true, 6_500, |_| {})
-        .unwrap();
+    assert_eq!(
+        room_h.all_presence::<String>()[0].cursor,
+        Some((10.0, 20.0))
+    );
+    adapter.on_visibility_change(true, 6_500, |_| {}).unwrap();
     assert_eq!(
         room_h.all_presence::<String>()[0].cursor,
         None,
@@ -846,7 +908,7 @@ fn manual_go_offline_pauses_reconnect_and_reconnect_triggers_digest_catchup() {
     let room_id = RoomId::of("test.web.manual_offline");
     let cfg = WebSyncConfig::new("wss://sync.example/wire");
     let mut driver = WebSyncDriver::new(cfg, BrowserCapabilities::websocket_only());
-    let mut client = SyncClient::new(room_id, PeerId::new(1));
+    let mut client = SyncClient::with_peer_id(room_id, PeerId::new(1));
 
     let tr = driver.begin_connect().unwrap();
     let _hello = driver.on_transport_open(tr, 1_000).unwrap();
@@ -856,13 +918,15 @@ fn manual_go_offline_pauses_reconnect_and_reconnect_triggers_digest_catchup() {
     let join_ack = SyncFrame::new(
         room_id,
         SyncBody::JoinAck {
-            assigned_peer_id: PeerId::new(1),
             role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
             room_epoch: 1,
-            version_vector: nativeview_sync::VersionVector::new(),
+            seen: 0,
+            acked: 0,
+            behind: Vec::new(),
+            takes_over: false,
         },
     )
     .to_wire_frame(2)

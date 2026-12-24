@@ -3,7 +3,8 @@
 use bytes::Bytes;
 use nativeview_sync::{
     Connection, OutboundChannel, OutboundPacket, PeerId, PeopleUpdate, Person, PersonId,
-    PresenceFrameView, RoomId, RoomPolicy, SessionId, SyncBody, SyncFrame, SyncOp,
+    PresenceFrameView, RoomId, RoomPolicy, SaveMark, SavedRoom, SessionId, SyncBody, SyncFrame,
+    SyncOp,
 };
 
 use super::encode::{encode_peer_left_bytes, notify_ui_presence, notify_ui_sync};
@@ -237,17 +238,44 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
 
     /// Encodes `room_id` for the server's own storage, with everything that has to survive a
     /// restart ([`nativeview_sync::Room::save`]).
-    pub fn save_room(&self, room_id: RoomId) -> Result<Vec<u8>, SyncServerError> {
+    ///
+    /// A server that keeps rooms goes through these steps again and again:
+    ///
+    /// 1. ask [`Self::unsaved_rooms`] which rooms changed,
+    /// 2. call this,
+    /// 3. store the bytes so that they survive a crash,
+    /// 4. call [`Self::confirm_saved`]. **Only now authors hear that their work is safe.**
+    pub fn save_room(&self, room_id: RoomId) -> Result<SavedRoom, SyncServerError> {
         let guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         let entry = guard.rooms.get(&room_id);
         let entry = entry.ok_or(SyncServerError::RoomNotFound(room_id))?;
         Ok(entry.room.save()?)
     }
 
-    /// Changes whenever [`Self::save_room`] would give something else.
-    pub fn room_revision(&self, room_id: RoomId) -> Option<u64> {
+    /// Notes that the bytes of [`Self::save_room`] are stored and survive a crash
+    /// ([`nativeview_sync::Room::confirm_saved`]).
+    pub fn confirm_saved(
+        &self,
+        room_id: RoomId,
+        mark: &SaveMark,
+        outbound: &mut Vec<(SessionId, OutboundPacket)>,
+    ) {
+        let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.rooms.get_mut(&room_id) {
+            entry.room.confirm_saved(mark);
+            entry.room.drain_all_outbound(outbound);
+        }
+    }
+
+    /// Rooms kept by the app ([`nativeview_sync::RoomStorage::App`]) that changed since the last
+    /// [`Self::confirm_saved`].
+    pub fn unsaved_rooms(&self) -> Vec<RoomId> {
         let guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.rooms.get(&room_id).map(|e| e.room.revision())
+        let rooms = guard.rooms.iter();
+        rooms
+            .filter(|(_, entry)| entry.room.has_unsaved_changes())
+            .map(|(&room_id, _)| room_id)
+            .collect()
     }
 
     /// Decides what happens to outgoing packets, for all at the same moment.

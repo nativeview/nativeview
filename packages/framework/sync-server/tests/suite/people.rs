@@ -179,14 +179,18 @@ fn connect(node: &Node1, kind: NvWireTransportKind, who: &str, peer: u64) -> Wir
         width: None,
         height: None,
     };
-    let mut config = NvWireClientConfig::new(token, "test").with_cert_sha256(node.wire.cert_sha256());
+    let mut config =
+        NvWireClientConfig::new(token, "test").with_cert_sha256(node.wire.cert_sha256());
     if is_ws {
         config = config
             .with_ws_header("Origin", "http://localhost")
             .with_ws_header("Sec-Fetch-Site", "same-origin")
             .with_ws_header("Cookie", &format!("user={who}"));
     }
-    let room = RoomHandle::local_client(ROOM, PeerId::new(peer));
+    let room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        ROOM,
+        PeerId::new(peer),
+    ));
     WireSyncTransport::connect_sync(room, uri, config, ReconnectConfig::default(), None)
         .expect("connect")
 }
@@ -230,33 +234,47 @@ async fn the_server_names_the_person_over_every_transport_and_can_send_them_away
         let (a, b) = (ann.room().clone(), bob.room().clone());
         // He can say about himself what he wants.
         b.set_local_meta(&"I am Ann".to_owned()).expect("meta");
-        let known = || a.person_of(PeerId::new(2)).is_some() && b.person_of(PeerId::new(1)).is_some();
+        let known =
+            || a.person_of(PeerId::new(2)).is_some() && b.person_of(PeerId::new(1)).is_some();
         pump_until(&mut [&mut ann, &mut bob], "both joined", known).await;
         assert_eq!(a.person_of(PeerId::new(2)), Some(person("bob")), "{kind:?}");
         assert_eq!(b.me(), Some(person("bob")));
 
-        b.edit_text(BODY, false, |e| e.insert(0, "by Bob")).expect("edit");
+        b.edit_text(BODY, false, |e| e.insert(0, "by Bob"))
+            .expect("edit");
         pump_until(&mut [&mut ann, &mut bob], "text", || text(&a) == "by Bob").await;
 
-        node.sync.describe_person(&Person::new("bob", "Bob B.").expect("person"));
-        let renamed = || a.person_of(PeerId::new(2)).is_some_and(|p| p.name() == "Bob B.");
+        node.sync
+            .describe_person(&Person::new("bob", "Bob B.").expect("person"));
+        let renamed = || {
+            a.person_of(PeerId::new(2))
+                .is_some_and(|p| p.name() == "Bob B.")
+        };
         pump_until(&mut [&mut ann, &mut bob], "new name", renamed).await;
 
         rights.revoke("bob");
         assert_eq!(node.sync.recheck_access(Some(&id("bob")), None), 1);
-        a.edit_text(BODY, false, |e| e.insert(0, "secret ")).expect("edit");
-        b.edit_text(BODY, false, |e| e.insert(0, "draft ")).expect("edit");
+        a.edit_text(BODY, false, |e| e.insert(0, "secret "))
+            .expect("edit");
+        b.edit_text(BODY, false, |e| e.insert(0, "draft "))
+            .expect("edit");
         let refused = || b.status() == RoomStatus::Refused;
         pump_until(&mut [&mut ann, &mut bob], "sent away", refused).await;
         let why = b.join_refusal().expect("reason").reason;
         assert_eq!(why, SyncRejectReason::AccessRevoked);
         for _ in 0..40 {
             let stats = bob.pump(now_ms()).expect("pump");
-            assert_eq!((stats.sync_in, stats.presence_in, stats.sync_out), (0, 0, 0));
+            assert_eq!(
+                (stats.sync_in, stats.presence_in, stats.sync_out),
+                (0, 0, 0)
+            );
             ann.pump(now_ms()).expect("pump");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        assert!(bob.is_connected(), "a closed connection would only be opened again");
+        assert!(
+            bob.is_connected(),
+            "a closed connection would only be opened again"
+        );
         assert_eq!(text(&b), "draft by Bob");
         assert_eq!(text(&a), "secret by Bob");
         node.wire.shutdown();
@@ -267,22 +285,36 @@ async fn the_server_names_the_person_over_every_transport_and_can_send_them_away
 async fn a_backlog_on_the_way_out_is_withdrawn() {
     let rights = Rights::of(&["ann", "bob"]);
     let node = serve(&rights, true, |c| c.with_peer_outbound_cap(512)).await;
-    let mut request = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
-        format!("ws://127.0.0.1:{}/wire", node.wire.wss_addr().port()),
-    )
-    .expect("request");
+    let mut request =
+        tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(format!(
+            "ws://127.0.0.1:{}/wire",
+            node.wire.wss_addr().port()
+        ))
+        .expect("request");
     let headers = request.headers_mut();
     headers.insert("Origin", "http://localhost".parse().expect("header"));
     headers.insert("Cookie", "user=bob".parse().expect("header"));
-    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("connect");
+    let (mut socket, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .expect("connect");
     let mut session = NvWireClientSession::new("token-bob", "stalled");
     let hello = session.build_hello().expect("hello");
-    socket.send(Message::Binary(hello.into())).await.expect("hello");
-    let mut client = SyncClient::new(ROOM, PeerId::new(2));
+    socket
+        .send(Message::Binary(hello.into()))
+        .await
+        .expect("hello");
+    let mut client = SyncClient::with_peer_id(ROOM, PeerId::new(2));
     client.connect();
     let join = client.pop_sync_outbound().expect("join");
-    let join = join.to_wire_frame(1).expect("frame").encode().expect("encode");
-    socket.send(Message::Binary(join.into())).await.expect("join");
+    let join = join
+        .to_wire_frame(1)
+        .expect("frame")
+        .encode()
+        .expect("encode");
+    socket
+        .send(Message::Binary(join.into()))
+        .await
+        .expect("join");
     let deadline = Instant::now() + Duration::from_secs(5);
     while node.sync.registry().room_peer_count(ROOM) == 0 {
         assert!(Instant::now() < deadline, "joined");
@@ -295,7 +327,11 @@ async fn a_backlog_on_the_way_out_is_withdrawn() {
         let title = format!("{round} {big}");
         node.sync
             .mutate_room_doc(ROOM, |doc| {
-                Ok(vec![doc.set_lww(TITLE.state_key(), &title, 1_000 + round)?])
+                Ok(vec![doc.set_lww(
+                    TITLE.state_key(),
+                    &title,
+                    1_000 + round,
+                )?])
             })
             .expect("write");
     }
@@ -305,7 +341,13 @@ async fn a_backlog_on_the_way_out_is_withdrawn() {
         .registry()
         .mutate_room_doc(
             ROOM,
-            |doc| Ok(vec![doc.set_lww(TITLE.state_key(), &"late".to_owned(), 9_000)?]),
+            |doc| {
+                Ok(vec![doc.set_lww(
+                    TITLE.state_key(),
+                    &"late".to_owned(),
+                    9_000,
+                )?])
+            },
             &mut late,
         )
         .expect("write");
@@ -352,7 +394,7 @@ impl Desk {
     fn new(registry: &RoomRegistry<Rights>, sid: u32, who: &str, peer: u64) -> Self {
         let sid = SessionId::new(sid).expect("session");
         registry.connect(sid, person(who), now_ms());
-        let mut client = SyncClient::new(ROOM, PeerId::new(peer));
+        let mut client = SyncClient::with_peer_id(ROOM, PeerId::new(peer));
         client.connect();
         let registry = registry.clone();
         let mut desk = Self {
@@ -366,10 +408,10 @@ impl Desk {
 
     fn deliver(&mut self, packets: Outbound) {
         for (sid, packet) in packets {
-            if sid == self.sid
-                && packet.channel == nativeview_sync::OutboundChannel::ReliableSync
-            {
-                let _ = self.client.handle_sync_bytes(&packet.payload, 1 << 24, now_ms());
+            if sid == self.sid && packet.channel == nativeview_sync::OutboundChannel::ReliableSync {
+                let _ = self
+                    .client
+                    .handle_sync_bytes(&packet.payload, 1 << 24, now_ms());
             }
         }
     }
@@ -398,7 +440,9 @@ impl Desk {
 
 fn title(registry: &RoomRegistry<Rights>) -> Option<String> {
     registry
-        .with_room_doc(ROOM, |d| d.read_lww_str(TITLE.state_key()).map(str::to_owned))
+        .with_room_doc(ROOM, |d| {
+            d.read_lww_str(TITLE.state_key()).map(str::to_owned)
+        })
         .flatten()
 }
 
@@ -419,7 +463,10 @@ fn server_nodes_share_people_and_access() {
             registry
         })
         .collect();
-    let _guards: Vec<_> = nodes.iter().map(|n| n.attach_broker(broker.clone())).collect();
+    let _guards: Vec<_> = nodes
+        .iter()
+        .map(|n| n.attach_broker(broker.clone()))
+        .collect();
     let mut ann = Desk::new(&nodes[0], 1, "ann", 1);
     let mut bob = Desk::new(&nodes[1], 1, "bob", 2);
     ann.write("by Ann");
@@ -452,7 +499,11 @@ fn server_nodes_share_people_and_access() {
     broker.set_partitioned(true);
     rights.revoke("ann");
     nodes[1].recheck_access(Some(&id("ann")), None, now_ms(), &mut Outbound::new());
-    assert_eq!(nodes[0].room_peer_count(ROOM), 1, "the other node has not heard");
+    assert_eq!(
+        nodes[0].room_peer_count(ROOM),
+        1,
+        "the other node has not heard"
+    );
     broker.set_partitioned(false);
     broker.trigger_resync_all();
     assert_eq!(nodes[0].room_peer_count(ROOM), 0);
@@ -462,16 +513,19 @@ fn server_nodes_share_people_and_access() {
 fn a_restarted_server_knows_whose_text_it_has() {
     let rights = Rights::of(&["ann", "mal"]);
     let registry = RoomRegistry::with_rooms();
-    registry.create_room(RoomConfig::new(ROOM), rights.clone());
-    let before = registry.room_revision(ROOM);
+    let config = RoomConfig::new(ROOM).with_storage(nativeview_sync::RoomStorage::App);
+    registry.create_room(config, rights.clone());
+    let empty = registry.save_room(ROOM).expect("save");
+    registry.confirm_saved(ROOM, &empty.mark, &mut Vec::new());
+    assert!(registry.unsaved_rooms().is_empty());
     let mut ann = Desk::new(&registry, 1, "ann", 1);
-    assert_ne!(registry.room_revision(ROOM), before, "joining is worth saving");
+    assert_eq!(registry.unsaved_rooms(), [ROOM], "joining is worth saving");
     ann.write("by Ann");
     let saved = registry.save_room(ROOM).expect("save");
 
     let registry = RoomRegistry::with_rooms();
     registry
-        .restore_room(RoomConfig::new(ROOM), rights, &saved, now_ms())
+        .restore_room(config, rights, &saved.bytes, now_ms())
         .expect("restore");
     let thief = Desk::new(&registry, 1, "mal", 1);
     assert_eq!(thief.client.status(), RoomStatus::Refused);
@@ -522,10 +576,16 @@ async fn hosted_sessions_obey_the_policy_and_end_with_the_access() {
             .room_handle
             .with_doc(|d| d.read_lww_str(TITLE.state_key()).map(str::to_owned))
     };
-    hosted.room_handle.set_lww(TITLE, &"forbidden".to_owned()).expect("write");
+    hosted
+        .room_handle
+        .set_lww(TITLE, &"forbidden".to_owned())
+        .expect("write");
     assert_eq!(commit(&hosted).expect("commit"), 0);
     assert_eq!(shown(&hosted).as_deref(), Some("Plan"), "taken back");
-    hosted.room_handle.set_lww(TITLE, &"by Bob".to_owned()).expect("write");
+    hosted
+        .room_handle
+        .set_lww(TITLE, &"by Bob".to_owned())
+        .expect("write");
     assert_eq!(commit(&hosted).expect("commit"), 1);
     assert_eq!(title(&registry).as_deref(), Some("by Bob"));
 
@@ -533,12 +593,18 @@ async fn hosted_sessions_obey_the_policy_and_end_with_the_access() {
     rights.grant("bob", PeerRole::ReadOnly);
     registry.recheck_access(Some(&id("bob")), None, now_ms(), &mut out);
     assert_eq!(*hosted.access.borrow_and_update(), Some(PeerRole::ReadOnly));
-    hosted.room_handle.set_lww(TITLE, &"again".to_owned()).expect("write");
+    hosted
+        .room_handle
+        .set_lww(TITLE, &"again".to_owned())
+        .expect("write");
     assert_eq!(commit(&hosted).expect("commit"), 0);
     rights.revoke("bob");
     registry.recheck_access(Some(&id("bob")), None, now_ms(), &mut out);
     assert_eq!(*hosted.access.borrow(), None);
-    hosted.room_handle.set_lww(TITLE, &"still".to_owned()).expect("write");
+    hosted
+        .room_handle
+        .set_lww(TITLE, &"still".to_owned())
+        .expect("write");
     assert!(commit(&hosted).is_err());
     let author = hosted.host_peer.as_u64();
     assert_eq!(name(&mut ann, author).as_deref(), Some("Name of bob"));

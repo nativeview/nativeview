@@ -6,11 +6,11 @@ use std::collections::VecDeque;
 use bytes::Bytes;
 use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES, PeerId};
 
-use crate::doc::{DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS};
+use crate::doc::{DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS, SyncDoc};
 use crate::handles::{RoomId, SessionId};
 use crate::people::{People, Person};
 use crate::presence::{DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_TTL_MS};
-use crate::wire::{AuthorityMode, PeerRole, SyncRejectReason, MAX_PRESENCE_PAYLOAD_BYTES};
+use crate::wire::{AuthorityMode, MAX_PRESENCE_PAYLOAD_BYTES, PeerRole, SyncRejectReason};
 
 /// Default HLC future clock drift tolerance (`60_000 ms` = 60 seconds).
 pub const DEFAULT_MAX_CLOCK_DRIFT_MS: u64 = 60_000;
@@ -51,6 +51,22 @@ pub const fn is_reserved_server_peer(peer_id: PeerId) -> bool {
     peer_id.as_u64() >= RESERVED_SERVER_PEER_MIN
 }
 
+/// Who keeps a room when the server stops, and so when a room may tell an author that something is
+/// safe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RoomStorage {
+    /// Nobody. The room is gone when the server stops, and confirms at once whatever it judged.
+    /// Clients that stay open bring back what they wrote themselves, nothing more.
+    #[default]
+    None,
+    /// The app. **The room confirms only what the app has stored:** take the bytes from
+    /// [`super::Room::save`], write them so that they survive a crash, then call
+    /// [`super::Room::confirm_saved`]. Until then authors see their work as pending
+    /// ([`crate::SyncClient::pending_ack_count`]) and send it again after a restart. Others get it
+    /// right away in any case.
+    App,
+}
+
 /// Configuration for a sans-I/O [`super::Room`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomConfig {
@@ -78,6 +94,8 @@ pub struct RoomConfig {
     pub max_delta_bytes: usize,
     /// Bounded reliable delta outbox queue depth per connected peer.
     pub per_peer_outbox_cap: usize,
+    /// Who keeps the room when the server stops.
+    pub storage: RoomStorage,
 }
 
 impl RoomConfig {
@@ -97,7 +115,15 @@ impl RoomConfig {
             max_clock_drift_ms: DEFAULT_MAX_CLOCK_DRIFT_MS,
             max_delta_bytes: MAX_WIRE_BYTES,
             per_peer_outbox_cap: DEFAULT_PER_PEER_OUTBOX_CAP,
+            storage: RoomStorage::None,
         }
+    }
+
+    /// Sets who keeps the room when the server stops.
+    #[inline]
+    pub const fn with_storage(mut self, storage: RoomStorage) -> Self {
+        self.storage = storage;
+        self
     }
 
     /// Sets the room's [`AuthorityMode`] (`CrdtPeer` or `ServerValidated`).
@@ -221,6 +247,42 @@ pub trait RoomPolicy {
         _people: &People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         Ok(())
+    }
+
+    /// Decides about what a user did in one go: one record, or several that count together or not at
+    /// all ([`crate::SyncClient::unit`]). `doc` is the document before it. A refusal takes back all
+    /// of it.
+    ///
+    /// By default every record is judged by itself, and one refusal refuses all. Implement this
+    /// for a rule about how records belong together, for example that whoever takes a card out of
+    /// one list has to put it into another.
+    fn validate_unit(
+        &self,
+        principal: &PeerPrincipal,
+        _doc: &SyncDoc,
+        records: &[CrdtRecord],
+        people: &People,
+    ) -> Result<(), (SyncRejectReason, &'static str)> {
+        records
+            .iter()
+            .try_for_each(|record| self.validate_record(principal, record, people))
+    }
+
+    /// Decides about a record that `principal` offers in the name of someone else, after the server
+    /// went on from an older copy and lost it.
+    ///
+    /// The room cannot tell whether the named author really wrote it. Whoever may offer can put
+    /// words into the mouth of others, so by default nobody may.
+    fn accept_offer(
+        &self,
+        _principal: &PeerPrincipal,
+        _record: &CrdtRecord,
+        _people: &People,
+    ) -> Result<(), (SyncRejectReason, &'static str)> {
+        Err((
+            SyncRejectReason::Unauthorized,
+            "only the author can bring this back",
+        ))
     }
 }
 

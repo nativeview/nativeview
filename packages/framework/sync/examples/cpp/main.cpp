@@ -98,7 +98,7 @@ int main() {
 
   // #region quickstart
   nv::hybrid::SyncClient sync;
-  auto room = sync.create_room("design-review", 1u).value();
+  auto room = sync.create_room("design-review").value();
 
   (void)sync.set_lww(room, "doc.title", nv::hybrid::SyncValue{nv::hybrid::SyncValue::Text{"Launch Plan"}}, 1000u).value();
   auto title = sync.get_lww(room, "doc.title").value();

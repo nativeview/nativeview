@@ -3,20 +3,20 @@
 //! zero-alloc presence ticks.
 
 use std::hint::black_box;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use nativeview_backend_web::WebBackend;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_sync::{
-    encode_single_presence_into, PeerId, PeerRole, PresenceEntryHeader, PresenceEntryRef,
-    PresenceOp, RoomConfig, RoomId, SessionId, SyncBody, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerId, PeerRole, PresenceEntryHeader, PresenceEntryRef,
+    PresenceOp, RoomConfig, RoomId, SessionId, SyncBody, SyncFrame, encode_single_presence_into,
 };
 use nativeview_sync_server::{
-    with_encoded_room_packet, HtmlDsdConfig, HtmlDsdProjection, MemoryRoomBroker,
-    NvWireProjection, RoomBroker, RoomBrokerKind, RoomBrokerNotification, RoomBrokerPacketView,
-    RoomRegistry, SyncPresenceTickScratch, UiProjection,
+    HtmlDsdConfig, HtmlDsdProjection, MemoryRoomBroker, NvWireProjection, RoomBroker,
+    RoomBrokerKind, RoomBrokerNotification, RoomBrokerPacketView, RoomRegistry,
+    SyncPresenceTickScratch, UiProjection, with_encoded_room_packet,
 };
 use nativeview_tables::tables::TextContent;
 use nativeview_web_html::{StreamBoundary, StreamSlotRole};
@@ -111,7 +111,10 @@ fn bench_projections_500_nodes(c: &mut Criterion) {
     );
 
     group.bench_function(
-        BenchmarkId::new("nv_wire_encode_commit_slice", format!("{delta_wire_bytes}B")),
+        BenchmarkId::new(
+            "nv_wire_encode_commit_slice",
+            format!("{delta_wire_bytes}B"),
+        ),
         |b| {
             b.iter(|| {
                 flip = !flip;
@@ -155,7 +158,10 @@ fn bench_projections_500_nodes(c: &mut Criterion) {
 
     let mut dsd_flip = false;
     group.bench_function(
-        BenchmarkId::new("html_dsd_incremental_slot_delta", format!("{delta_dsd_bytes}B")),
+        BenchmarkId::new(
+            "html_dsd_incremental_slot_delta",
+            format!("{delta_dsd_bytes}B"),
+        ),
         |b| {
             b.iter(|| {
                 dsd_flip = !dsd_flip;
@@ -206,6 +212,8 @@ fn bench_presence_tick_64_peers(c: &mut Criterion) {
             room_id,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: pid,
                 role: PeerRole::CrdtPeer,
                 version_vector: Default::default(),

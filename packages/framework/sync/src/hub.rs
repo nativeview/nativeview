@@ -11,7 +11,7 @@ use crate::handles::SessionId;
 use crate::people::{Connection, Person};
 use crate::presence::PresenceTickScratch;
 use crate::room::{AllowAllPolicy, OutboundChannel, OutboundPacket, Room, RoomConfig, RoomPolicy};
-use crate::wire::{SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN};
+use crate::wire::{PRESENCE_SINGLE_UPDATE_BUF_LEN, SyncFrame};
 
 /// Programmable network fault model for deterministic property and convergence testing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -141,7 +141,8 @@ impl<P: RoomPolicy> MemorySyncHub<P> {
             SessionId::from_non_zero(core::num::NonZeroU32::MIN)
         });
         client.connect();
-        self.connections.insert(sid, Connection::new(sid, person, u64::from(raw)));
+        self.connections
+            .insert(sid, Connection::new(sid, person, u64::from(raw)));
         self.clients.insert(sid, client);
         sid
     }
@@ -192,6 +193,7 @@ impl<P: RoomPolicy> MemorySyncHub<P> {
                 if self.partitioned.contains(&sid) {
                     continue;
                 }
+                client.tick(now_ms);
                 while let Some(frame) = client.pop_sync_outbound() {
                     let bytes = frame.encode_bytes()?;
                     if self.rng.percent(self.faults.drop_sync_percent) {
@@ -208,7 +210,11 @@ impl<P: RoomPolicy> MemorySyncHub<P> {
             }
             for (sid, bytes) in client_to_room {
                 let decoded = SyncFrame::decode(&bytes, max_delta)?;
-                let from = self.connections.get(&sid).cloned().unwrap_or_else(|| sid.into());
+                let from = self
+                    .connections
+                    .get(&sid)
+                    .cloned()
+                    .unwrap_or_else(|| sid.into());
                 let _ = self.room.handle_sync_frame(from, decoded, now_ms);
                 round_work += 1;
             }

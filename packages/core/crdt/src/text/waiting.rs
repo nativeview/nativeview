@@ -3,7 +3,8 @@
 use super::op::{IdSpan, TextReference, push_span};
 use super::order::key;
 use super::{
-    MAX_WAITING_BYTES, MAX_WAITING_OPS, TextApply, TextChange, TextError, TextOp, TextSeq, id_add,
+    MAX_EARLY_STATEMENTS, MAX_WAITING_BYTES, MAX_WAITING_OPS, TextApply, TextChange, TextError,
+    TextOp, TextSeq, id_add,
 };
 use crate::hlc::{OpId, PeerId};
 use crate::ranges::IdSet;
@@ -17,24 +18,6 @@ pub(super) struct Progress(usize, u64);
 pub(super) struct Waiting {
     pub(super) op: TextOp,
     progress: Progress,
-}
-
-fn bytes_of(op: &TextOp) -> usize {
-    let spans = |spans: &[IdSpan]| core::mem::size_of_val(spans);
-    match op {
-        TextOp::Insert { body, .. } => match body {
-            super::TextBody::Text(text) => text.len(),
-            _ => 0,
-        },
-        TextOp::Delete { spans: chars, .. } => spans(chars),
-        TextOp::Mark { value, .. } => value.as_ref().map_or(0, |v| v.heap_bytes()),
-        TextOp::TakeBack {
-            targets,
-            chars,
-            fill,
-            ..
-        } => spans(targets) + spans(chars) + fill.iter().map(|f| f.text.len()).sum::<usize>(),
-    }
 }
 
 impl TextSeq {
@@ -125,7 +108,7 @@ impl TextSeq {
         if queue.is_some_and(|ops| ops.iter().any(|w| w.op == *op)) {
             return Ok(TextApply::Waiting);
         }
-        let bytes = bytes_of(op);
+        let bytes = op.heap_bytes();
         if self.waiting_ops >= MAX_WAITING_OPS || self.waiting_bytes + bytes > MAX_WAITING_BYTES {
             return Err(TextError::TooManyWaiting);
         }
@@ -178,7 +161,7 @@ impl TextSeq {
             out.append(&mut self.waiting.remove(&k).unwrap_or_default());
         }
         self.waiting_ops -= out.len();
-        self.waiting_bytes -= out.iter().map(|w| bytes_of(&w.op)).sum::<usize>();
+        self.waiting_bytes -= out.iter().map(|w| w.op.heap_bytes()).sum::<usize>();
         out
     }
 
@@ -209,7 +192,7 @@ impl TextSeq {
         }
         self.waiting.retain(|_, queue| !queue.is_empty());
         self.waiting_ops = self.waiting.values().map(Vec::len).sum();
-        self.waiting_bytes = self.waiting().map(bytes_of).sum();
+        self.waiting_bytes = self.waiting().map(TextOp::heap_bytes).sum();
         // The remaining parts may need less than the whole did.
         for op in rest {
             if let Ok(TextApply::Applied) = self.apply_one(&op, Progress::default(), changes) {
@@ -238,6 +221,49 @@ impl TextSeq {
             }
         }
         out
+    }
+
+    /// Whether all of `ops`, applied in this order, would be taken. An operation can be refused for
+    /// what it says, or because too much waits already.
+    #[doc(hidden)]
+    pub fn check(&self, ops: &[&TextOp]) -> Result<(), TextError> {
+        let mut arrived = [IdSet::default(), IdSet::default()];
+        let (mut waiting, mut bytes, mut early) = (0, 0, 0);
+        for op in ops {
+            op.validate()?;
+            let (mut waits, mut is_early) = (false, false);
+            for reference in op.references() {
+                let known: IdSet = self.known_parts(reference).iter().collect();
+                let kind = usize::from(matches!(reference, TextReference::Ops(_)));
+                let missing = known.outside(reference.ids());
+                if missing
+                    .iter()
+                    .any(|&gap| !arrived[kind].outside(gap).is_empty())
+                {
+                    match reference {
+                        TextReference::Chars(_) => waits = true,
+                        TextReference::Ops(_) => is_early = true,
+                    }
+                }
+            }
+            if waits {
+                waiting += 1;
+                bytes += op.heap_bytes();
+            } else {
+                early += usize::from(is_early);
+                arrived[usize::from(!matches!(op, TextOp::Insert { .. }))].insert(op.op_ids());
+            }
+        }
+        let author = ops.first().map(|op| op.op_ids().id.peer.0);
+        let open = || self.early.keys().filter(|(_, (by, _))| Some(*by) == author);
+        if (waiting > 0
+            && (self.waiting_ops + waiting > MAX_WAITING_OPS
+                || self.waiting_bytes + bytes > MAX_WAITING_BYTES))
+            || (early > 0 && open().count() + early > MAX_EARLY_STATEMENTS)
+        {
+            return Err(TextError::TooManyWaiting);
+        }
+        Ok(())
     }
 
     /// Characters and other operations that wait.

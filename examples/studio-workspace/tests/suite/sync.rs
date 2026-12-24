@@ -158,9 +158,9 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
     let sid1 = SessionId::new(1).expect("sid 1");
     let sid2 = SessionId::new(2).expect("sid 2");
 
-    let mut c1 = SyncClient::new(STUDIO_ROOM_ID, PeerId::new(1));
+    let mut c1 = SyncClient::with_peer_id(STUDIO_ROOM_ID, PeerId::new(1));
     c1.connect();
-    let mut c2 = SyncClient::new(STUDIO_ROOM_ID, PeerId::new(2));
+    let mut c2 = SyncClient::with_peer_id(STUDIO_ROOM_ID, PeerId::new(2));
     c2.connect();
 
     let room1 = RoomHandle::from_client_with_clock(c1, Shared::clone(&clock_dyn));

@@ -16,7 +16,7 @@ mod native_bench {
     /// A document where the first `rewrites` blocks have a replaced word, and as many again a
     /// suggested one.
     fn document(rewrites: usize) -> Result<(SyncClient, Editor), EditorError> {
-        let mut client = SyncClient::new(RoomId::of("bench"), PeerId::new(1));
+        let mut client = SyncClient::with_peer_id(RoomId::of("bench"), PeerId::new(1));
         let schema = Schema::new().with("paragraph", BlockContent::Text);
         let mut editor = Editor::new(StateKey::of("bench.doc"), schema);
         let line = "a line of text with some words. ".repeat(6);

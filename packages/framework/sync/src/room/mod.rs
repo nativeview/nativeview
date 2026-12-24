@@ -7,6 +7,8 @@ mod access;
 mod config;
 mod handlers;
 mod join;
+mod judge;
+mod offer;
 mod outbound;
 mod refusals;
 mod remote;
@@ -18,28 +20,29 @@ use std::collections::{HashMap, VecDeque};
 
 use bytes::Bytes;
 use nativeview_crdt::text::IdSpan;
-use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId};
+use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId, VersionVector};
 
-pub use config::{
-    is_reserved_server_peer, AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal,
-    RoomConfig, RoomPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP,
-    MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX,
-    RESERVED_SERVER_NODE_PEER_MIN, RESERVED_SERVER_PEER_MIN,
-};
 pub(crate) use config::PeerSession;
+pub use config::{
+    AllowAllPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP,
+    MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX, OutboundChannel,
+    OutboundPacket, PeerPrincipal, RESERVED_SERVER_NODE_PEER_MIN, RESERVED_SERVER_PEER_MIN,
+    RoomConfig, RoomPolicy, RoomStorage, is_reserved_server_peer,
+};
 pub use handlers::RefusedRecord;
+pub use state::{SaveMark, SavedRoom};
 
-use crate::doc::{SyncDoc, HARD_MAX_SYNC_SLOTS};
+use crate::doc::{HARD_MAX_SYNC_SLOTS, SyncDoc};
 use crate::error::SyncError;
 use crate::handles::{RoomId, SeededKeyBuildHasher, SessionId};
 use crate::people::{Connection, People};
 use crate::presence::{
-    PresenceIngestOutcome, PresenceTable, PresenceTickScratch, HARD_MAX_PRESENCE_PEERS,
+    HARD_MAX_PRESENCE_PEERS, PresenceIngestOutcome, PresenceTable, PresenceTickScratch,
 };
 use crate::wire::{
-    encode_single_presence_into, PresenceEntryHeader, PresenceEntryRef, PresenceFrameView,
-    PresenceOp, SyncBody, SyncFrame, SyncRejectReason, MAX_PRESENCE_PAYLOAD_BYTES,
-    PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN, SYNC_FLAG_FULL_SNAPSHOT,
+    MAX_PRESENCE_PAYLOAD_BYTES, PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    PresenceEntryHeader, PresenceEntryRef, PresenceFrameView, PresenceOp, SYNC_FLAG_FULL_SNAPSHOT,
+    SyncBody, SyncFrame, SyncRejectReason, encode_single_presence_into,
 };
 
 /// Sans-I/O room engine coordinating CRDT state synchronization and bounded presence across peers.
@@ -52,6 +55,12 @@ pub struct Room<P: RoomPolicy = AllowAllPolicy> {
     pub(crate) peer_id_to_session: HashMap<PeerId, SessionId, SeededKeyBuildHasher>,
     pub(crate) unjoined_outbox: VecDeque<(SessionId, OutboundPacket)>,
     pub(crate) room_epoch: u32,
+    /// What the app has stored, with [`RoomStorage::App`].
+    saved: VersionVector,
+    saved_revision: Option<u64>,
+    /// Other server nodes have this room as well.
+    has_siblings: bool,
+    wants_siblings: bool,
     pub(crate) people: People,
     /// Latest encoded people frame, `(since, revision, frame)`: all peers need the same one.
     people_frame: Option<(u64, u64, Bytes)>,
@@ -84,7 +93,9 @@ impl<P: RoomPolicy> Room<P> {
             config.max_slots,
             config.max_out_of_order_gaps,
         );
-        doc.set_room_epoch(1);
+        // Never the epoch of an earlier start: what was sent to that one is not about this one.
+        let room_epoch = (crate::entropy::random_u64() as u32).max(1);
+        doc.set_room_epoch(room_epoch);
         Self {
             presence: PresenceTable::new(cap, config.presence_ttl_ms),
             peers: HashMap::with_capacity_and_hasher(cap, SeededKeyBuildHasher::new_random()),
@@ -96,7 +107,11 @@ impl<P: RoomPolicy> Room<P> {
             doc,
             config,
             policy,
-            room_epoch: 1,
+            room_epoch,
+            saved: VersionVector::new(),
+            saved_revision: None,
+            has_siblings: false,
+            wants_siblings: false,
             people: People::default(),
             people_frame: None,
             refusals: refusals::Refusals::default(),
@@ -115,7 +130,8 @@ impl<P: RoomPolicy> Room<P> {
         self.config.room_id
     }
 
-    /// Returns the active monotonic room epoch.
+    /// Returns the epoch of this room, a random number that is new whenever the server creates or
+    /// restores it.
     #[inline]
     pub const fn room_epoch(&self) -> u32 {
         self.room_epoch
@@ -181,9 +197,7 @@ impl<P: RoomPolicy> Room<P> {
     /// Returns the cumulative count of reliable deltas shed for `session_id` under backpressure.
     #[inline]
     pub fn peer_dropped_deltas(&self, session_id: SessionId) -> u64 {
-        self.peers
-            .get(&session_id)
-            .map_or(0, |s| s.dropped_deltas)
+        self.peers.get(&session_id).map_or(0, |s| s.dropped_deltas)
     }
 
     /// Returns the number of queued reliable deltas waiting in `session_id`'s outbox.
@@ -280,9 +294,15 @@ impl<P: RoomPolicy> Room<P> {
                 version_vector,
                 people,
             } => self.handle_digest(session_id, sender, room_epoch, version_vector, people),
-            SyncBody::SyncDelta { room_epoch, delta } => {
-                self.handle_delta(session_id, is_catchup, room_epoch, delta, now_ms, applied_out)
-            }
+            SyncBody::SyncDelta { room_epoch, delta } => self.handle_delta(
+                session_id,
+                is_catchup,
+                room_epoch,
+                delta,
+                now_ms,
+                applied_out,
+            ),
+            SyncBody::Offer(delta) => self.handle_offer(session_id, delta, now_ms, applied_out),
             // Only the room says these.
             SyncBody::SyncAck { .. }
             | SyncBody::JoinAck { .. }

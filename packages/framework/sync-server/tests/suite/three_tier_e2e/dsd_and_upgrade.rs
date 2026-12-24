@@ -55,7 +55,11 @@ fn html_dsd_http1_degrades_to_closed_prg_shell_and_303() {
         tx.edit::<TextContent>(child_id).text("Count: 1");
         tx.commit_into(&mut changes);
     }
-    assert!(proj.emit_commit(&store, &changes).expect("closed commit").is_none());
+    assert!(
+        proj.emit_commit(&store, &changes)
+            .expect("closed commit")
+            .is_none()
+    );
 }
 
 #[test]
@@ -93,7 +97,8 @@ fn html_dsd_csp_style_nonce_input_immutability_and_compaction_cap() {
         .with_max_live_updates(2)
         .try_with_compaction_redirect("/board/reload")
         .expect("valid redirect");
-    let mut proj = HtmlDsdProjection::with_live_flag(WebBackend::new(), cfg, Arc::clone(&live_flag));
+    let mut proj =
+        HtmlDsdProjection::with_live_flag(WebBackend::new(), cfg, Arc::clone(&live_flag));
 
     let init = proj
         .emit_initial(&store)
@@ -105,7 +110,10 @@ fn html_dsd_csp_style_nonce_input_immutability_and_compaction_cap() {
     assert!(shell.contains("name=\"nv-sink\""));
     assert!(!shell.contains("<script"));
     assert!(live_flag.load(Ordering::Acquire));
-    assert_eq!(proj.form_action_response(), FormActionResponse::NoContent204);
+    assert_eq!(
+        proj.form_action_response(),
+        FormActionResponse::NoContent204
+    );
 
     // Mutate ONLY the Input slot -> MUST emit None and keep live_update_count == 0.
     {
@@ -113,7 +121,11 @@ fn html_dsd_csp_style_nonce_input_immutability_and_compaction_cap() {
         tx.edit::<TextContent>(in_child).text("User Typed More");
         tx.commit_into(&mut changes);
     }
-    assert!(proj.emit_commit(&store, &changes).expect("input commit").is_none());
+    assert!(
+        proj.emit_commit(&store, &changes)
+            .expect("input commit")
+            .is_none()
+    );
     assert_eq!(proj.live_update_count(), 0);
     assert!(live_flag.load(Ordering::Acquire));
 
@@ -145,7 +157,10 @@ fn html_dsd_csp_style_nonce_input_immutability_and_compaction_cap() {
         .emit_commit(&store, &changes)
         .expect("output commit 2")
         .expect("chunk2");
-    assert!(matches!(chunk2, nativeview_sync_server::ProjectionOutput::Final(_)));
+    assert!(matches!(
+        chunk2,
+        nativeview_sync_server::ProjectionOutput::Final(_)
+    ));
     let c2_html = std::str::from_utf8(chunk2.as_bytes()).expect("utf8");
     assert!(c2_html.contains("Status 2"));
     assert!(c2_html.ends_with(NV_STREAM_END_TRAILER));
@@ -182,7 +197,9 @@ impl AuthResolver<(), CookieUser> for CookieAuth {
             Some("valid-session") => Some(Ok(CookieUser {
                 name: "alice".to_owned(),
             })),
-            _ => Some(Err(AuthError::unauthenticated("missing or invalid session cookie"))),
+            _ => Some(Err(AuthError::unauthenticated(
+                "missing or invalid session cookie",
+            ))),
         }
     }
 
@@ -210,7 +227,10 @@ async fn raw_ws_upgrade_status(addr: SocketAddr, extra_headers: &str) -> String 
          Sec-WebSocket-Version: 13\r\n\
          {extra_headers}\r\n"
     );
-    stream.write_all(req.as_bytes()).await.expect("write upgrade");
+    stream
+        .write_all(req.as_bytes())
+        .await
+        .expect("write upgrade");
     let mut buf = [0u8; 512];
     let n = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut buf))
         .await
@@ -232,7 +252,9 @@ async fn ws_upgrade_policy_rejects_cross_origin_cswsh_before_101_and_allows_same
     .with_ws_upgrade_policy(policy);
     cfg.allow_plain_loopback_ws = true;
 
-    let server = NvWireServer::bind_async(cfg).await.expect("bind wire server");
+    let server = NvWireServer::bind_async(cfg)
+        .await
+        .expect("bind wire server");
     let mut events_rx = server.take_server_events().expect("take server events");
     let ws_addr = server.wss_addr();
 
@@ -319,4 +341,3 @@ async fn ws_upgrade_policy_rejects_cross_origin_cswsh_before_101_and_allows_same
     drop(client);
     server.shutdown();
 }
-

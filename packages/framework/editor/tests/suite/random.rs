@@ -12,7 +12,7 @@ use nativeview_sync::{
     CrdtRecord, NetworkFaults, PeerPrincipal, RoomPolicy, StateKey, SyncRejectReason,
 };
 
-use super::harness::{Desk, TEXT, characters, check_partition};
+use super::harness::{DOC, Desk, TEXT, characters, check_partition};
 
 struct Rng(u64);
 
@@ -229,7 +229,7 @@ fn each(spans: impl IntoIterator<Item = IdSpan>) -> impl Iterator<Item = OpId> {
 /// Whatever somebody typed and nobody deleted can be found: in a block, in a version of an open
 /// passage, or in a suggestion that waits. It looks at every text the room has, so a text that the
 /// structure has lost sight of does not go unnoticed.
-fn assert_nothing_hidden<P: RoomPolicy>(desk: &Desk<P>) {
+fn assert_nothing_hidden<P: RoomPolicy>(desk: &Desk<P>, refusals: bool) {
     let structure = desk.structure(0);
     let shown = characters(desk.client(0), &structure);
     let mut found: BTreeSet<OpId> = shown.iter().map(|c| c.0).collect();
@@ -257,15 +257,28 @@ fn assert_nothing_hidden<P: RoomPolicy>(desk: &Desk<P>) {
         CrdtRecord::Text { text_id, .. } => Some(StateKey(*text_id)),
         _ => None,
     });
+    let entries = room.read_rga(DOC).expect("log").visible_ids();
+    let text_of = |id: &OpId| format!("{:016x}/{:x}.{:x}", DOC.raw(), id.peer.0, id.seq);
+    let made_by = entries
+        .iter()
+        .map(|id| (StateKey::of(&text_of(id)), id.peer.0));
+    let made_by: BTreeMap<StateKey, u64> = made_by.collect();
     let mut hidden = Vec::new();
     for text in texts.collect::<BTreeSet<StateKey>>() {
         let Some(seq) = room.read_text(text) else {
             continue;
         };
+        // After a refusal, people can miss words they typed into a text of their own: the block was
+        // refused and what they typed into it was not, or the undo of the text was accepted and
+        // that of their typing was not. Nobody ever misses the words of others.
+        let first = seq.visible_spans().next().map(|span| span.id.peer.0);
+        let own = made_by.get(&text).copied().or(first).filter(|_| refusals);
         let suggested_by = waiting.get(&text);
         let chars = each(seq.visible_spans()).zip(seq.as_str().chars());
         let chars = chars.filter(|(id, c)| {
-            *c != SEPARATOR && !found.contains(id) && suggested_by != Some(&id.peer.0)
+            let peer = Some(id.peer.0);
+            let is_own = peer == own || peer == suggested_by.copied();
+            *c != SEPARATOR && !found.contains(id) && !is_own
         });
         hidden.extend(chars);
     }
@@ -371,15 +384,16 @@ fn run(seed: u64, deletes: bool, faults: bool, refused: u64) -> Desk<Moody> {
 #[test]
 fn everybody_sees_the_same_blocks_and_every_segment_once() {
     for_seeds(80, |seed| {
-        assert_nothing_hidden(&run(seed, true, seed % 2 == 0, 0));
+        assert_nothing_hidden(&run(seed, true, seed % 2 == 0, 0), false);
     });
 }
 
-/// A rule refuses one record in twenty, whatever it belongs to, on a good and on a bad network.
+/// A rule refuses one record in twenty, whatever it belongs to, on a good and on a bad network. What
+/// the room accepted of somebody else is still there.
 #[test]
 fn everybody_sees_the_same_blocks_after_refusals() {
     for_seeds(60, |seed| {
-        run(seed, true, seed % 2 == 0, 5);
+        assert_nothing_hidden(&run(seed, true, seed % 2 == 0, 5), true);
     });
 }
 

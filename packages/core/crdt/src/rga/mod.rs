@@ -11,7 +11,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::hlc::{OpId, VersionVector};
+mod order;
+
+use crate::hlc::{OpId, VersionVector};
+use order::RgaRebuildScratch;
 
 /// One element in an [`RgaList`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +36,9 @@ pub struct RgaDelta<T> {
     pub inserts: Vec<(OpId, Option<OpId>, T)>,
     /// `(target_id, remove_op)` tombstones not yet observed by the remote peer.
     pub deletes: Vec<(OpId, OpId)>,
+    /// `(id, after_id, value)` of refused elements whose place is kept, always all of them: a version
+    /// vector counts them as seen whether or not their place is known.
+    pub refused: Vec<(OpId, Option<OpId>, T)>,
 }
 
 impl<T> Default for RgaDelta<T> {
@@ -40,30 +46,17 @@ impl<T> Default for RgaDelta<T> {
         Self {
             inserts: Vec::new(),
             deletes: Vec::new(),
+            refused: Vec::new(),
         }
     }
 }
 
 impl<T> RgaDelta<T> {
-    /// Returns `true` when this delta contains neither inserts nor deletes.
+    /// Returns `true` when this delta contains nothing.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.inserts.is_empty() && self.deletes.is_empty()
+        self.inserts.is_empty() && self.deletes.is_empty() && self.refused.is_empty()
     }
-}
-
-/// Reusable flat-index scratch buffers for [`RgaList::rebuild_order`] (zero heap allocations on
-/// warm rebuilds; stays empty until a rebuild is actually required).
-#[derive(Debug, Clone, Default)]
-struct RgaRebuildScratch {
-    keys: Vec<OpId>,
-    deleted_flags: Vec<bool>,
-    after_ids: Vec<Option<OpId>>,
-    first_child: Vec<usize>,
-    next_sibling: Vec<usize>,
-    is_root: Vec<bool>,
-    visited: Vec<bool>,
-    stack: Vec<usize>,
 }
 
 /// Scoped batch mutator for [`RgaList`] that defers order linearization until the batch completes
@@ -82,6 +75,16 @@ impl<T> RgaBatch<'_, T> {
             self.needs_rebuild = true;
         }
         added
+    }
+
+    /// Queues the place of a refused element ([`RgaList::insert_refused`]).
+    #[inline]
+    pub fn insert_refused(&mut self, after_id: Option<OpId>, id: OpId, value: T) -> bool {
+        let added = !self.list.nodes.contains_key(&id);
+        if added {
+            self.list.note_refused(id);
+        }
+        self.insert_after(after_id, id, value)
     }
 
     /// Queues one idempotent tombstone delete into the batch; returns `true` if newly tombstoned.
@@ -104,6 +107,8 @@ pub struct RgaList<T> {
     /// `remove_op` that tombstoned the node here. A later delete of the same node changes nothing
     /// and is not passed on, so deltas must keep naming the one that was.
     tombstone_ops: BTreeMap<OpId, OpId>,
+    /// Elements nobody ever saw. Only their place counts, for what hangs below them.
+    refused: BTreeSet<OpId>,
     /// Eagerly maintained complete pre-order linearization (including tombstones).
     all_order: Vec<OpId>,
     /// Eagerly maintained visible-only pre-order linearization (`!node.deleted`).
@@ -139,6 +144,7 @@ impl<T> RgaList<T> {
             nodes: BTreeMap::new(),
             tombstones: BTreeSet::new(),
             tombstone_ops: BTreeMap::new(),
+            refused: BTreeSet::new(),
             all_order: Vec::new(),
             visible_order: Vec::new(),
             orphan_parents: BTreeSet::new(),
@@ -185,6 +191,24 @@ impl<T> RgaList<T> {
             self.rebuild_order();
         }
         true
+    }
+
+    /// Keeps the place of an element whose insert was refused, so that accepted ones below it stay
+    /// where their authors put them. It is never visible; `value` is only stored. Returns `false`
+    /// when `id` is known.
+    pub fn insert_refused(&mut self, after_id: Option<OpId>, id: OpId, value: T) -> bool {
+        self.apply_batch(|batch| batch.insert_refused(after_id, id, value))
+    }
+
+    fn note_refused(&mut self, id: OpId) {
+        self.refused.insert(id);
+        self.tombstones.insert(id);
+    }
+
+    /// Whether an element hangs below `id`, which has not arrived.
+    #[inline]
+    pub fn is_awaited(&self, id: OpId) -> bool {
+        self.orphan_parents.contains(&id)
     }
 
     /// Applies multiple insertions and deletes in a scoped batch, running at most one
@@ -303,84 +327,6 @@ impl<T> RgaList<T> {
         out
     }
 
-    fn try_find_fast_insert_pos(
-        &self,
-        after_id: Option<OpId>,
-        id: OpId,
-        parent_exists: bool,
-    ) -> Option<usize> {
-        match after_id {
-            None => {
-                if self
-                    .all_order
-                    .first()
-                    .is_none_or(|&first_root| id > first_root || self.cycle_nodes.contains(&first_root))
-                {
-                    Some(0)
-                } else {
-                    None
-                }
-            }
-            Some(parent) => {
-                if !parent_exists {
-                    return None;
-                }
-                let parent_idx = if self.all_order.last() == Some(&parent) {
-                    self.all_order.len() - 1
-                } else {
-                    self.all_order.iter().rposition(|&x| x == parent)?
-                };
-                let pos = parent_idx + 1;
-                if pos == self.all_order.len() {
-                    return Some(pos);
-                }
-                let next_id = self.all_order[pos];
-                let next_after = self.nodes.get(&next_id)?.after_id;
-                if next_after != Some(parent) || id > next_id {
-                    Some(pos)
-                } else {
-                    None
-                }
-            }
-        }
-    }
-
-    fn insert_into_cached_orders(&mut self, insert_pos: usize, id: OpId, deleted: bool) {
-        if !deleted {
-            if insert_pos == self.all_order.len() {
-                self.visible_order.push(id);
-            } else if insert_pos == 0 {
-                self.visible_order.insert(0, id);
-            } else {
-                let prev_visible = self.all_order[..insert_pos]
-                    .iter()
-                    .rev()
-                    .copied()
-                    .find(|prev_id| self.nodes.get(prev_id).is_some_and(|n| !n.deleted));
-                match prev_visible {
-                    None => self.visible_order.insert(0, id),
-                    Some(prev_id) => {
-                        if self.visible_order.last() == Some(&prev_id) {
-                            self.visible_order.push(id);
-                        } else if let Some(vis_idx) =
-                            self.visible_order.iter().rposition(|&x| x == prev_id)
-                        {
-                            self.visible_order.insert(vis_idx + 1, id);
-                        } else {
-                            self.visible_order.push(id);
-                        }
-                    }
-                }
-            }
-        }
-
-        if insert_pos == self.all_order.len() {
-            self.all_order.push(id);
-        } else {
-            self.all_order.insert(insert_pos, id);
-        }
-    }
-
     fn record_delete(&mut self, target_id: OpId, remove_op: OpId) -> (bool, bool) {
         let newly = self.tombstones.insert(target_id);
         if remove_op.seq > 0 {
@@ -420,138 +366,6 @@ impl<T> RgaList<T> {
         );
         true
     }
-
-    /// Flat-index iterative pre-order DFS over the anchor forest with descending `OpId`
-    /// sibling order. Reuses `all_order`, `visible_order`, and `scratch` buffers in place and
-    /// guarantees termination even when out-of-order orphan nodes or malformed anchor cycles exist.
-    fn rebuild_order(&mut self) {
-        self.all_order.clear();
-        self.visible_order.clear();
-        self.orphan_parents.clear();
-        self.cycle_nodes.clear();
-
-        let n = self.nodes.len();
-        if n == 0 {
-            return;
-        }
-
-        const NONE: usize = usize::MAX;
-        let sc = self
-            .scratch
-            .get_or_insert_with(|| Box::new(RgaRebuildScratch::default()));
-        sc.keys.clear();
-        sc.deleted_flags.clear();
-        sc.after_ids.clear();
-        sc.keys.reserve(n);
-        sc.deleted_flags.reserve(n);
-        sc.after_ids.reserve(n);
-        for (&id, node) in &self.nodes {
-            sc.keys.push(id);
-            sc.deleted_flags.push(node.deleted);
-            sc.after_ids.push(node.after_id);
-        }
-
-        sc.first_child.clear();
-        sc.first_child.resize(n, NONE);
-        sc.next_sibling.clear();
-        sc.next_sibling.resize(n, NONE);
-        sc.is_root.clear();
-        sc.is_root.resize(n, false);
-        sc.visited.clear();
-        sc.visited.resize(n, false);
-        sc.stack.clear();
-
-        // Iterate descending so prepending to each parent's child list stores children in
-        // ascending OpId order; pushing onto the LIFO stack pops highest OpId first.
-        for i in (0..n).rev() {
-            match sc.after_ids[i] {
-                Some(parent) => match sc.keys.binary_search(&parent) {
-                    Ok(p_idx) => {
-                        sc.next_sibling[i] = sc.first_child[p_idx];
-                        sc.first_child[p_idx] = i;
-                    }
-                    Err(_) => {
-                        self.orphan_parents.insert(parent);
-                        sc.is_root[i] = true;
-                    }
-                },
-                None => {
-                    sc.is_root[i] = true;
-                }
-            }
-        }
-
-        let mut visited_count = 0usize;
-        for (i, &root) in sc.is_root.iter().enumerate() {
-            if root {
-                sc.stack.push(i);
-            }
-        }
-
-        self.all_order.reserve(n);
-        let keys = &sc.keys;
-        let deleted_flags = &sc.deleted_flags;
-        let first_child = &sc.first_child;
-        let next_sibling = &sc.next_sibling;
-        let stack = &mut sc.stack;
-        let visited = &mut sc.visited;
-
-        let drain_stack = |stack: &mut Vec<usize>,
-                           visited: &mut [bool],
-                           visited_count: &mut usize,
-                           all_order: &mut Vec<OpId>,
-                           visible_order: &mut Vec<OpId>,
-                           mut cycle_sink: Option<&mut BTreeSet<OpId>>| {
-            while let Some(idx) = stack.pop() {
-                if visited[idx] {
-                    continue;
-                }
-                visited[idx] = true;
-                *visited_count += 1;
-                let id = keys[idx];
-                if let Some(sink) = cycle_sink.as_deref_mut() {
-                    sink.insert(id);
-                }
-                all_order.push(id);
-                if !deleted_flags[idx] {
-                    visible_order.push(id);
-                }
-                let mut child = first_child[idx];
-                while child != NONE {
-                    stack.push(child);
-                    child = next_sibling[child];
-                }
-            }
-        };
-
-        drain_stack(
-            stack,
-            visited,
-            &mut visited_count,
-            &mut self.all_order,
-            &mut self.visible_order,
-            None,
-        );
-
-        // Defensive fallback: if any cyclic component had no external root, visit remaining
-        // nodes deterministically from highest OpId downward.
-        if visited_count < n {
-            for i in (0..n).rev() {
-                if visited[i] {
-                    continue;
-                }
-                stack.push(i);
-                drain_stack(
-                    stack,
-                    visited,
-                    &mut visited_count,
-                    &mut self.all_order,
-                    &mut self.visible_order,
-                    Some(&mut self.cycle_nodes),
-                );
-            }
-        }
-    }
 }
 
 impl<T: Clone> RgaList<T> {
@@ -567,11 +381,17 @@ impl<T: Clone> RgaList<T> {
     pub fn delta_since(&self, since: &VersionVector) -> RgaDelta<T> {
         let mut delta = RgaDelta::default();
         for &id in &self.all_order {
-            if !since.contains(id)
-                && let Some(node) = self.nodes.get(&id)
-            {
-                delta.inserts.push((id, node.after_id, node.value.clone()));
-            }
+            let Some(node) = self.nodes.get(&id) else {
+                continue;
+            };
+            let out = if self.refused.contains(&id) {
+                &mut delta.refused
+            } else if since.contains(id) {
+                continue;
+            } else {
+                &mut delta.inserts
+            };
+            out.push((id, node.after_id, node.value.clone()));
         }
         for &target_id in &self.tombstones {
             let remove_op = self
@@ -588,11 +408,11 @@ impl<T: Clone> RgaList<T> {
 
     /// Applies an [`RgaDelta`] idempotently. Returns `true` if logical state changed.
     pub fn merge_delta(&mut self, delta: &RgaDelta<T>) -> bool {
-        if delta.deletes.is_empty() && delta.inserts.len() == 1 {
+        if delta.deletes.is_empty() && delta.refused.is_empty() && delta.inserts.len() == 1 {
             let (id, after_id, value) = &delta.inserts[0];
             return self.insert_after(*after_id, *id, value.clone());
         }
-        if delta.inserts.is_empty() && delta.deletes.len() == 1 {
+        if delta.inserts.is_empty() && delta.refused.is_empty() && delta.deletes.len() == 1 {
             let (target_id, remove_op) = delta.deletes[0];
             return self.delete_with_op(target_id, remove_op);
         }
@@ -603,6 +423,9 @@ impl<T: Clone> RgaList<T> {
                 if batch.delete_with_op(target_id, remove_op) {
                     changed = true;
                 }
+            }
+            for (id, after_id, value) in &delta.refused {
+                changed |= batch.insert_refused(*after_id, *id, value.clone());
             }
             for (id, after_id, value) in &delta.inserts {
                 if batch.insert_after(*after_id, *id, value.clone()) {
@@ -629,7 +452,9 @@ impl<T: Clone> RgaList<T> {
                 }
             }
             for (&id, node) in &other.nodes {
-                if batch.insert_after(node.after_id, id, node.value.clone()) {
+                if other.refused.contains(&id) {
+                    changed |= batch.insert_refused(node.after_id, id, node.value.clone());
+                } else if batch.insert_after(node.after_id, id, node.value.clone()) {
                     changed = true;
                 }
             }

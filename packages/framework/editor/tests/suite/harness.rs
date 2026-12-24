@@ -68,7 +68,7 @@ impl<P: RoomPolicy> Desk<P> {
         for peer in 1..=people {
             let sid = desk
                 .hub
-                .add_client(SyncClient::new(ROOM, PeerId::new(peer)));
+                .add_client(SyncClient::with_peer_id(ROOM, PeerId::new(peer)));
             let editor = Editor::new(DOC, schema());
             desk.people.push(Person { sid, editor });
         }
@@ -142,7 +142,7 @@ impl<P: RoomPolicy> Desk<P> {
     /// Somebody joins now, with nothing but what the room tells.
     pub fn join_late(&mut self) {
         let peer = PeerId::new(100 + self.people.len() as u64);
-        let sid = self.hub.add_client(SyncClient::new(ROOM, peer));
+        let sid = self.hub.add_client(SyncClient::with_peer_id(ROOM, peer));
         let editor = Editor::new(DOC, schema());
         self.people.push(Person { sid, editor });
         self.sync();

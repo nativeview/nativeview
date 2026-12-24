@@ -1,24 +1,24 @@
 //! Unified UI-session room subscription ([`UiRoomSubscription`]) backed by
 //! [`nativeview_sync::RoomHandle`] for `nativeview-view` host sessions.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytes::Bytes;
 use nativeview_crdt::{CrdtRecord, PeerId, VersionVector};
 use nativeview_sync::{
     AllowAllPolicy, OutboundPacket, PeerPrincipal, PeerRole, People, Person, PresenceFrameView,
-    PresenceTable, RoomHandle, RoomId, RoomPolicy, SessionId, SyncBody, SyncDoc, SyncError,
-    SyncFrame, SyncRejectReason, RESERVED_SERVER_PEER_MIN,
+    PresenceTable, RESERVED_SERVER_PEER_MIN, RoomHandle, RoomId, RoomPolicy, SessionId, SyncBody,
+    SyncDoc, SyncError, SyncFrame, SyncRejectReason,
 };
 use tokio::sync::{mpsc, watch};
 
 use super::encode::{
-    encode_presence_snapshot_bytes, notify_ui_sync, snapshot_presence_into_table, UiSubscriber,
+    UiSubscriber, encode_presence_snapshot_bytes, notify_ui_sync, snapshot_presence_into_table,
 };
 use super::{PresenceSubscription, RoomRegistry, RoomUiEvent};
-use crate::broker::RoomBrokerKind;
 use crate::SyncServerError;
+use crate::broker::RoomBrokerKind;
 
 /// Bounded per-UI-session room notification queue capacity.
 const UI_SUBSCRIPTION_CAP: usize = 128;
@@ -77,7 +77,8 @@ impl<P: RoomPolicy + Send + 'static> UiRoomSubscription<P> {
         now_ms: u64,
         outbound: &mut Vec<(SessionId, OutboundPacket)>,
     ) -> Result<usize, SyncServerError> {
-        self.registry.commit_host_records(self, records, now_ms, outbound)
+        self.registry
+            .commit_host_records(self, records, now_ms, outbound)
     }
 
     /// Catches up `room_handle` from authoritative `Room::doc` / `PresenceTable` whenever the
@@ -285,6 +286,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         let room_id = sub.room_id;
         let has_broker = self.has_broker();
         let count = records.len();
+        let units = sub.room_handle.units_among(&records);
         let mut frames = Vec::new();
         let (accepted, people) = {
             let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -297,9 +299,10 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
                 let reason = SyncRejectReason::AccessRevoked;
                 return Err(SyncError::Unauthorized(reason).into());
             };
-            let refused = entry
-                .room
-                .commit_hosted_records(&principal, records, now_ms, &mut frames)?;
+            let refused =
+                entry
+                    .room
+                    .commit_hosted_records(&principal, records, units, now_ms, &mut frames)?;
             if !refused.is_empty() {
                 sub.room_handle.take_back_refused(&entry.room, &refused);
                 sub.needs_sync_resync.store(true, Ordering::Release);

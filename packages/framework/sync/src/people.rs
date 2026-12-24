@@ -327,9 +327,10 @@ impl People {
     }
 
     fn forget_idle(&mut self, person: &PersonId, is_live: impl Fn(PeerId) -> bool) {
-        let idle = self.peers.iter().filter(|(peer, owned)| {
-            owned.person == *person && !is_live(**peer)
-        });
+        let idle = self
+            .peers
+            .iter()
+            .filter(|(peer, owned)| owned.person == *person && !is_live(**peer));
         let mut idle: Vec<(u64, PeerId)> = idle.map(|(&p, o)| (o.since_ms, p)).collect();
         if idle.len() < MAX_IDLE_PEERS_PER_PERSON {
             return;

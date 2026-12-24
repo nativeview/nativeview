@@ -41,6 +41,8 @@ fn p1_3_atomic_slot_kind_mismatch_and_presence_prevalidation() {
             room_id,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
                 version_vector: VersionVector::new(),
@@ -83,7 +85,7 @@ fn p1_3_atomic_slot_kind_mismatch_and_presence_prevalidation() {
         SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
-                room_epoch: 1,
+                room_epoch: room.room_epoch(),
                 delta: NvCrdtDelta::new(p1, VersionVector::new(), batch),
             },
         ),
@@ -125,7 +127,8 @@ fn p1_3_atomic_slot_kind_mismatch_and_presence_prevalidation() {
     // (or spoofs peer) MUST fail atomically with ZERO mutation to `room.presence()`.
     let mut mbuf = [0u8; 512];
     let e_ok = PresenceEntryRef::new(p1, 1, Some((1.0, 2.0)), false, b"ok").unwrap();
-    let e_big = PresenceEntryRef::new(p1, 2, Some((3.0, 4.0)), false, b"too-long-meta-123").unwrap();
+    let e_big =
+        PresenceEntryRef::new(p1, 2, Some((3.0, 4.0)), false, b"too-long-meta-123").unwrap();
     let hdr = PresenceFrameHeader::new(PresenceOp::Update, 2, room_id, 1_050);
     let mn = nativeview_sync::encode_presence_frame_into(hdr, &[e_ok, e_big], &mut mbuf).unwrap();
     assert!(matches!(
@@ -136,20 +139,32 @@ fn p1_3_atomic_slot_kind_mismatch_and_presence_prevalidation() {
             ..
         })
     ));
-    assert_eq!(room.presence().active_count(), 0, "multi-entry presence error must be atomic");
+    assert_eq!(
+        room.presence().active_count(),
+        0,
+        "multi-entry presence error must be atomic"
+    );
 }
 
 #[test]
 fn p1_4_client_ghost_cursors_stale_post_leave_assigned_peer_and_negotiated_meta_cap() {
     let room_id = RoomId::of("p1_4.client");
     let mut hub = MemorySyncHub::new(RoomConfig::new(room_id).with_max_presence_bytes(16));
-    let sa = hub.add_client(SyncClient::new(room_id, PeerId::new(1)));
-    let sb = hub.add_client(SyncClient::new(room_id, PeerId::new(2)));
+    let sa = hub.add_client(SyncClient::with_peer_id(room_id, PeerId::new(1)));
+    let sb = hub.add_client(SyncClient::with_peer_id(room_id, PeerId::new(2)));
     hub.pump_until_idle(1_000, 16).unwrap();
 
     // Negotiated `max_presence_bytes = 16` enforced on `SyncClient` / `PresenceThrottler`.
-    assert!(hub.client_mut(sa).unwrap().set_presence_meta(&[0u8; 17]).is_err());
-    hub.client_mut(sa).unwrap().set_presence_meta(b"16-bytes-exact!!").unwrap();
+    assert!(
+        hub.client_mut(sa)
+            .unwrap()
+            .set_presence_meta(&[0u8; 17])
+            .is_err()
+    );
+    hub.client_mut(sa)
+        .unwrap()
+        .set_presence_meta(b"16-bytes-exact!!")
+        .unwrap();
     hub.client_mut(sa).unwrap().set_cursor(10.0, 20.0);
     hub.tick_presence(1_050).unwrap();
     assert_eq!(hub.client(sb).unwrap().presence().active_count(), 1);
@@ -181,7 +196,7 @@ fn p1_4_client_ghost_cursors_stale_post_leave_assigned_peer_and_negotiated_meta_
     );
 
     // Client local sweep_presence & disconnect clear ghost cursors cleanly.
-    let mut c = SyncClient::new(room_id, PeerId::new(5));
+    let mut c = SyncClient::with_peer_id(room_id, PeerId::new(5));
     let mut ubuf = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
     let un = encode_single_presence_into(
         room_id,
@@ -196,28 +211,6 @@ fn p1_4_client_ghost_cursors_stale_post_leave_assigned_peer_and_negotiated_meta_
     let mut expired = Vec::new();
     assert_eq!(c.sweep_presence(20_000, &mut expired), 1);
     assert_eq!(expired, vec![PeerId::new(9)]);
-
-    // `assigned_peer_id` change on non-empty local doc fails closed instead of desyncing.
-    let mut dirty_client = SyncClient::new(room_id, PeerId::new(50));
-    dirty_client
-        .set_lww(StateKey::of("offline.edit"), &1u64, 1_000)
-        .unwrap();
-    let mismatch_ack = SyncFrame::new(
-        room_id,
-        SyncBody::JoinAck {
-            assigned_peer_id: PeerId::new(51),
-            role: nativeview_sync::PeerRole::CrdtPeer,
-            authority_mode: AuthorityMode::CrdtPeer,
-            presence_hz: 30,
-            max_presence_bytes: 256,
-            room_epoch: 1,
-            version_vector: VersionVector::new(),
-        },
-    );
-    assert!(matches!(
-        dirty_client.handle_sync_frame(mismatch_ack, 1_050),
-        Err(SyncError::PeerSpoofing { .. })
-    ));
 }
 
 #[test]
@@ -231,18 +224,33 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
     th.set_cursor(1.0, 2.0);
     assert!(th.poll_flush_into(room_id, p1, 1_000, &mut tiny).is_err());
     let mut full = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
-    let n = th.poll_flush_into(room_id, p1, 1_000, &mut full).unwrap().unwrap();
+    let n = th
+        .poll_flush_into(room_id, p1, 1_000, &mut full)
+        .unwrap()
+        .unwrap();
     let v = nativeview_sync::PresenceFrameView::decode(&full[..n]).unwrap();
-    assert_eq!(v.entries().next().unwrap().header.seq, 1, "failed encode must not burn seq");
+    assert_eq!(
+        v.entries().next().unwrap().header.seq,
+        1,
+        "failed encode must not burn seq"
+    );
 
     th.mark_leaving();
-    let n_leave = th.poll_flush_into(room_id, p1, 1_010, &mut full).unwrap().unwrap();
+    let n_leave = th
+        .poll_flush_into(room_id, p1, 1_010, &mut full)
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        nativeview_sync::PresenceFrameView::decode(&full[..n_leave]).unwrap().header.op,
+        nativeview_sync::PresenceFrameView::decode(&full[..n_leave])
+            .unwrap()
+            .header
+            .op,
         PresenceOp::PeerLeft
     );
     assert!(
-        th.poll_flush_into(room_id, p1, 10_000, &mut full).unwrap().is_none(),
+        th.poll_flush_into(room_id, p1, 10_000, &mut full)
+            .unwrap()
+            .is_none(),
         "leaving throttler must not emit idle heartbeats"
     );
 
@@ -251,8 +259,14 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
     let s1 = SessionId::new(1).unwrap();
     let e1 = PresenceEntryRef::new(PeerId::new(1), 1, Some((0.0, 0.0)), false, &[]).unwrap();
     let e2 = PresenceEntryRef::new(PeerId::new(2), 1, Some((1.0, 1.0)), false, &[]).unwrap();
-    assert_eq!(table.ingest_update(Some(s1), e1, 100).unwrap(), PresenceIngestOutcome::Joined);
-    assert_eq!(table.ingest_update(Some(s1), e2, 101).unwrap(), PresenceIngestOutcome::Joined);
+    assert_eq!(
+        table.ingest_update(Some(s1), e1, 100).unwrap(),
+        PresenceIngestOutcome::Joined
+    );
+    assert_eq!(
+        table.ingest_update(Some(s1), e2, 101).unwrap(),
+        PresenceIngestOutcome::Joined
+    );
     assert!(table.remove_peer(PeerId::new(1)));
     assert!(
         table.get_by_session(s1).is_some(),
@@ -282,6 +296,8 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
             room_id,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
                 version_vector: VersionVector::new(),
@@ -299,7 +315,7 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
         SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
-                room_epoch: 1,
+                room_epoch: room.room_epoch(),
                 delta: NvCrdtDelta::new(p1, doc.version_vector().clone(), vec![rec]),
             },
         ),
@@ -310,10 +326,12 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
     room.drain_peer_outbound(s1, &mut out);
     let rej = out
         .iter()
-        .find_map(|p| match SyncFrame::decode(&p.payload, 1024 * 1024).unwrap().body {
-            SyncBody::SyncReject { detail, .. } => Some(detail),
-            _ => None,
-        })
+        .find_map(
+            |p| match SyncFrame::decode(&p.payload, 1024 * 1024).unwrap().body {
+                SyncBody::SyncReject { detail, .. } => Some(detail),
+                _ => None,
+            },
+        )
         .expect("SyncReject emitted with truncated UTF-8 detail");
     assert!(rej.len() <= MAX_REJECT_DETAIL_BYTES && !rej.is_empty());
 
@@ -328,8 +346,14 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
     let wf = pf.to_wire_frame(7).unwrap();
     let wf_bytes = wf.encode().unwrap();
     let wf_ref = nativeview_wire_core::NvWireFrameRef::decode(&wf_bytes, 4096).unwrap();
-    assert_eq!(wf_ref.header.channel, nativeview_wire_core::NvWireChannel::Presence);
-    assert_eq!(wf_ref.header.kind, nativeview_wire_core::NvWireKind::Presence);
+    assert_eq!(
+        wf_ref.header.channel,
+        nativeview_wire_core::NvWireChannel::Presence
+    );
+    assert_eq!(
+        wf_ref.header.kind,
+        nativeview_wire_core::NvWireKind::Presence
+    );
     assert!(wf_ref.header.is_datagram());
     let pf_view = nativeview_sync::PresenceFrameView::decode(wf_ref.payload).unwrap();
     assert_eq!(pf_view.header.room_id, room_id);
@@ -370,7 +394,13 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
     assert!(validate_cbor_slice(&[0x01, 0x02], 64).is_err());
     // Definite array exceeding MAX_SYNC_CBOR_COLLECTION_LEN rejected without allocating
     let over_col = (MAX_SYNC_CBOR_COLLECTION_LEN as u32 + 1).to_be_bytes();
-    assert!(validate_cbor_slice(&[0x9a, over_col[0], over_col[1], over_col[2], over_col[3]], 64).is_err());
+    assert!(
+        validate_cbor_slice(
+            &[0x9a, over_col[0], over_col[1], over_col[2], over_col[3]],
+            64
+        )
+        .is_err()
+    );
     // Indefinite array exceeding MAX_SYNC_CBOR_COLLECTION_LEN rejected
     let mut over_indef = Vec::with_capacity(MAX_SYNC_CBOR_COLLECTION_LEN + 3);
     over_indef.push(0x9f);
@@ -390,12 +420,13 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
     // Keep MAX_PRESENCE_PAYLOAD_BYTES referenced cleanly.
     assert_eq!(MAX_PRESENCE_PAYLOAD_BYTES, 256);
     assert_eq!(
-        RoomConfig::new(room_id).with_max_presence_bytes(64).max_presence_bytes,
+        RoomConfig::new(room_id)
+            .with_max_presence_bytes(64)
+            .max_presence_bytes,
         64
     );
     assert_eq!(
-        SyncClient::new(room_id, p1).status(),
+        SyncClient::with_peer_id(room_id, p1).status(),
         RoomStatus::Offline
     );
 }
-

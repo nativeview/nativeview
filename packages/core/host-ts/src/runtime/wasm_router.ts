@@ -57,6 +57,27 @@ export async function instantiateWasmModule(
   return instance;
 }
 
+/** Most bytes one call of `crypto.getRandomValues` may ask for. */
+const MAX_RANDOM_CHUNK = 65_536;
+
+/**
+ * Fills `len` bytes of `memory` at `ptr` with random numbers from the browser or Node, as a module
+ * import. Returns `0`, or `-1` when there is no memory yet or no source of random numbers.
+ */
+export function fillWasmRandom(
+  memory: WebAssembly.Memory | null,
+  ptr: number,
+  len: number,
+): number {
+  const source = globalThis.crypto;
+  if (!memory || typeof source?.getRandomValues !== 'function') return -1;
+  const view = new Uint8Array(memory.buffer, ptr >>> 0, len >>> 0);
+  for (let at = 0; at < view.length; at += MAX_RANDOM_CHUNK) {
+    source.getRandomValues(view.subarray(at, at + MAX_RANDOM_CHUNK));
+  }
+  return 0;
+}
+
 /**
  * Single shared Web/WASM `NvServiceTransport` onto which per-module `.wasm` libraries register
  * their services at load time.

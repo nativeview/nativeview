@@ -1,10 +1,10 @@
 //! Framework-agnostic HTTP/1.1 & HTTP/2 `hyper::service::Service` ([`SyncLiveHttpService`]) and
 //! its configuration ([`SyncLiveHttpConfig`]).
 
-use core::time::Duration;
 use core::convert::Infallible;
 use core::future::Future;
 use core::pin::Pin;
+use core::time::Duration;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -12,20 +12,18 @@ use http::header::{AUTHORIZATION, SET_COOKIE};
 use http::{HeaderValue, Method, Request, Response};
 use hyper::body::Body;
 use nativeview_backend_web::WebBackend;
-use nativeview_http_hyper::{body_read_error_response, collect_body_limited_timeout, HttpBody};
+use nativeview_http_hyper::{HttpBody, body_read_error_response, collect_body_limited_timeout};
 use nativeview_rpc::{CborCodec, CodecFormat, RpcStatus};
-use nativeview_server::{extract_cookie_value, protocol_error_response, AuthResolver, Server};
+use nativeview_server::{AuthResolver, Server, extract_cookie_value, protocol_error_response};
 use nativeview_sync::{AllowAllPolicy, Person, RoomId, RoomPolicy, SyncError};
 
-use super::{
-    live_form_outcome_to_response, open_html_dsd_stream_inner, LiveSessionRegistry,
-};
 use super::{DEFAULT_LIVE_SESSION_COOKIE, DEFAULT_LIVE_SESSION_QUERY, DEFAULT_MAX_LIVE_SESSIONS};
+use super::{LiveSessionRegistry, live_form_outcome_to_response, open_html_dsd_stream_inner};
+use crate::SyncServerError;
 use crate::host_session::DEFAULT_UI_HOST_CHANNEL_CAP;
 use crate::host_session::{UiHostAppFactory, UiHostPool};
 use crate::projection::HtmlDsdConfig;
 use crate::registry::RoomRegistry;
-use crate::SyncServerError;
 
 /// Configuration for [`SyncLiveHttpService`].
 #[derive(Clone)]
@@ -223,7 +221,10 @@ where
             let person = match self.server.authenticate_headers(req.headers()).await {
                 Ok(user) => (self.person_of)(&user),
                 Err(err) => {
-                    return self.server.preflight_error_response(err).map(HttpBody::full);
+                    return self
+                        .server
+                        .preflight_error_response(err)
+                        .map(HttpBody::full);
                 }
             };
             let web_factory = Arc::clone(&self.web_backend_factory);
@@ -281,7 +282,10 @@ where
         let prepared = match self.server.preflight_request(&mut parts, false).await {
             Ok(p) => p,
             Err(err) => {
-                return self.server.preflight_error_response(err).map(HttpBody::full);
+                return self
+                    .server
+                    .preflight_error_response(err)
+                    .map(HttpBody::full);
             }
         };
         let cors = prepared.cors_token();

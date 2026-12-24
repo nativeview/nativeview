@@ -195,8 +195,6 @@ export async function startNativeQuicPeer(serverInfo) {
       serverInfo.SYNC_TOKEN,
       "--room",
       serverInfo.ROOM_NAME,
-      "--peer-id",
-      "301",
       "--peer-name",
       "NativeRust",
     ],

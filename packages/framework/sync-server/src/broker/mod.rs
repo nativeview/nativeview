@@ -11,14 +11,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub use self::codec::{
-    encode_room_packet, encode_room_packet_into, with_encoded_room_packet, RoomBrokerCodecError,
-    RoomBrokerHeader, RoomBrokerKind, RoomBrokerPacketView, MAX_ROOM_BROKER_FRAME_BYTES,
-    MAX_ROOM_BROKER_PAYLOAD_BYTES, ROOM_BROKER_HEADER_LEN, ROOM_BROKER_MAGIC,
-    ROOM_BROKER_STACK_BUF_LEN, ROOM_BROKER_VERSION,
+    MAX_ROOM_BROKER_FRAME_BYTES, MAX_ROOM_BROKER_PAYLOAD_BYTES, ROOM_BROKER_HEADER_LEN,
+    ROOM_BROKER_MAGIC, ROOM_BROKER_STACK_BUF_LEN, ROOM_BROKER_VERSION, RoomBrokerCodecError,
+    RoomBrokerHeader, RoomBrokerKind, RoomBrokerPacketView, encode_room_packet,
+    encode_room_packet_into, with_encoded_room_packet,
 };
 pub use self::tcp::{
-    TcpRoomBroker, TcpRoomBrokerConfig, TcpRoomRelay, TcpRoomRelayConfig,
-    DEFAULT_TCP_FRAME_READ_TIMEOUT, DEFAULT_TCP_RESYNC_COOLDOWN,
+    DEFAULT_TCP_FRAME_READ_TIMEOUT, DEFAULT_TCP_RESYNC_COOLDOWN, TcpRoomBroker,
+    TcpRoomBrokerConfig, TcpRoomRelay, TcpRoomRelayConfig,
 };
 
 /// Inline subscriber snapshot capacity ensuring 0 heap allocations during steady-state fanout for

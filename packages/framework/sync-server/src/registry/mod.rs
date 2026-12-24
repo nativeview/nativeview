@@ -3,8 +3,8 @@
 //! abrupt disconnect eviction, horizontal [`crate::broker::RoomBroker`] bridging, and
 //! presence-isolated subscriptions for server-side `UiHostSession`s.
 
-use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
+use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -15,7 +15,7 @@ use nativeview_sync::{
     SyncDoc, SyncError,
 };
 use nativeview_wire_core::{
-    encode_wire_frame_into_vec, NvWireChannel, NvWireHeader, NvWireKind, NV_WIRE_FLAG_DATAGRAM,
+    NV_WIRE_FLAG_DATAGRAM, NvWireChannel, NvWireHeader, NvWireKind, encode_wire_frame_into_vec,
 };
 
 mod access;
@@ -27,15 +27,14 @@ mod ui_sub;
 pub(crate) use self::access::PacketFate;
 pub(crate) use self::broker_bridge::WireOutboundHookGuard;
 pub use self::encode::{
-    current_epoch_ms, PresenceSubscription, RoomUiEvent, SyncPresenceTickScratch,
+    PresenceSubscription, RoomUiEvent, SyncPresenceTickScratch, current_epoch_ms,
+};
+use self::encode::{
+    UiSubscriber, encode_peer_left_bytes, encode_ui_delta_bytes, notify_ui_presence, notify_ui_sync,
 };
 pub use self::ui_sub::UiRoomSubscription;
-use self::encode::{
-    encode_peer_left_bytes, encode_ui_delta_bytes, notify_ui_presence,
-    notify_ui_sync, UiSubscriber,
-};
-use crate::broker::{RoomBroker, RoomBrokerKind};
 use crate::SyncServerError;
+use crate::broker::{RoomBroker, RoomBrokerKind};
 
 /// Draws a per-registry 16-bit prefix in `0..=0xFFFE` (strictly excluding `0xFFFF`, which is
 /// reserved for `RESERVED_SERVER_NODE_PEER_MIN..=u64::MAX` node `server_peer_id`s).
@@ -87,8 +86,7 @@ pub(crate) struct BrokerAttachment {
     pub(crate) broker: Arc<dyn RoomBroker>,
 }
 
-pub(crate) type WireOutboundHook =
-    Arc<dyn Fn(&mut Vec<(SessionId, OutboundPacket)>) + Send + Sync>;
+pub(crate) type WireOutboundHook = Arc<dyn Fn(&mut Vec<(SessionId, OutboundPacket)>) + Send + Sync>;
 
 pub(crate) struct RegistryShared<P: RoomPolicy + Send + 'static> {
     pub(crate) inner: Mutex<RegistryInner<P>>,
@@ -177,8 +175,14 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         Ok(room_id)
     }
 
-    fn insert_room(&self, room_id: RoomId, room: Room<P>) {
+    /// Whoever takes part in a room that is replaced has to join the new one. Clients do that by
+    /// themselves once they are told; sessions the server hosts end.
+    fn insert_room(&self, room_id: RoomId, mut room: Room<P>) {
         let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(old) = guard.rooms.remove(&room_id) {
+            room.ask_to_join(old.room.joined_sessions());
+            guard.session_to_room.retain(|_, room| *room != room_id);
+        }
         guard.rooms.insert(room_id, RoomEntry::new(room));
     }
 

@@ -24,11 +24,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
     .with_token_verifier(Arc::new(|tok| {
         tok == "peer-a-crdt" || tok == "peer-b-thin" || tok == "peer-d-crdt"
     }));
-    let wire_server = Arc::new(
-        NvWireServer::bind_async(wire_cfg)
-            .await
-            .expect("bind wire"),
-    );
+    let wire_server = Arc::new(NvWireServer::bind_async(wire_cfg).await.expect("bind wire"));
 
     let sync_wire = Arc::new(
         SyncWireServer::attach(
@@ -70,7 +66,8 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
         rpc_registry,
         AnonymousAuth,
         CsrfPolicy::allow_origins(["http://localhost", "http://127.0.0.1"]),
-        ServerConfig::default().with_form_route::<UpdateTitle>("/rooms/update-title", "/rooms/live"),
+        ServerConfig::default()
+            .with_form_route::<UpdateTitle>("/rooms/update-title", "/rooms/live"),
     );
 
     let mut live_cfg = SyncLiveHttpConfig::new("/rooms/live", room_id);
@@ -98,7 +95,10 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
     // =========================================================================
     // Peer A: Offline-first CRDT peer edits BEFORE connecting over QUIC
     // =========================================================================
-    let peer_a_room = RoomHandle::local_client(room_id, PeerId::new(101));
+    let peer_a_room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        room_id,
+        PeerId::new(101),
+    ));
     peer_a_room
         .set_lww(TITLE_KEY, &"Offline Title".to_owned())
         .expect("offline title");
@@ -174,8 +174,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
         None,
     )
     .expect("peer B connect QUIC");
-    let mut replica_b =
-        StoreWireReplica::new(HeadlessBackend::new(), RealizationOrder::default());
+    let mut replica_b = StoreWireReplica::new(HeadlessBackend::new(), RealizationOrder::default());
     let mut resync_b = WireResyncState::new();
     let mut peer_b_session = 0u64;
 
@@ -192,9 +191,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
                     peer_b_session = session_id;
                     resync_b.on_session_started(session_id, reconnected, got_initial_kf);
                 }
-                WireInboundItem::Frame { frame, .. }
-                    if frame.kind == NvWireKind::SceneKeyframe =>
-                {
+                WireInboundItem::Frame { frame, .. } if frame.kind == NvWireKind::SceneKeyframe => {
                     replica_b
                         .submit_nv02_keyframe(&frame.payload)
                         .expect("apply initial keyframe");
@@ -218,7 +215,13 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
     // Peer B clicks the button -> sends upstream NV0V v2 EventBatch -> mutates Room::doc!
     let button_node = find_pressable_node(replica_b.store()).expect("button node in NV02 store");
     let mut ev_buf = EventBatchBuf::new();
-    ev_buf.push_press(test_surface_id(), button_node, TimestampUs(1_000), 10.0, 10.0);
+    ev_buf.push_press(
+        test_surface_id(),
+        button_node,
+        TimestampUs(1_000),
+        10.0,
+        10.0,
+    );
     let mut ev_wire = Vec::new();
     ev_buf.encode_wire(&mut ev_wire);
     peer_b.send_events(ev_wire).expect("send EventBatch");
@@ -257,7 +260,10 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(peer_a_saw_click, "Peer A (QUIC CRDT) must see Peer B click");
-    assert!(peer_b_saw_click, "Peer B (NV02) must receive CommandDelta for its click");
+    assert!(
+        peer_b_saw_click,
+        "Peer B (NV02) must receive CommandDelta for its click"
+    );
 
     // Verify Peer B WireResyncState KeyframeRequest recovery!
     resync_b.on_overflowed(peer_b_session, || peer_b.request_keyframe().is_ok());
@@ -285,12 +291,10 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
     //         (real Set-Cookie token, zero custom `x-nv-live-session` header!)
     // =========================================================================
     let h2_tcp = TcpStream::connect(http_addr).await.expect("connect h2");
-    let (mut h2_tx, h2_conn) = hyper::client::conn::http2::handshake(
-        TokioExecutor::new(),
-        TokioIo::new(h2_tcp),
-    )
-    .await
-    .expect("h2 handshake");
+    let (mut h2_tx, h2_conn) =
+        hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(h2_tcp))
+            .await
+            .expect("h2 handshake");
     tokio::spawn(async move {
         let _ = h2_conn.await;
     });
@@ -304,11 +308,17 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
     let live_resp = h2_tx.send_request(get_live).await.expect("send GET live");
     assert_eq!(live_resp.status(), StatusCode::OK);
     assert_eq!(
-        live_resp.headers().get("x-accel-buffering").and_then(|v| v.to_str().ok()),
+        live_resp
+            .headers()
+            .get("x-accel-buffering")
+            .and_then(|v| v.to_str().ok()),
         Some("no")
     );
-    let live_cookie = extract_cookie_pair(&live_resp, nativeview_sync_server::DEFAULT_LIVE_SESSION_COOKIE)
-        .expect("HTTP/2 GET /rooms/live must mint Set-Cookie live session token");
+    let live_cookie = extract_cookie_pair(
+        &live_resp,
+        nativeview_sync_server::DEFAULT_LIVE_SESSION_COOKIE,
+    )
+    .expect("HTTP/2 GET /rooms/live must mint Set-Cookie live session token");
     assert_eq!(live_service.live_sessions().len(), 1);
     let mut live_body = live_resp.into_body();
     let initial_html = read_body_until(&mut live_body, "clicks=1", Duration::from_secs(2))
@@ -429,7 +439,10 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
                 } else if frame.kind == NvWireKind::SceneKeyframe {
                     let _ = replica_b.submit_nv02_keyframe(&frame.payload);
                 }
-                if live_texts(replica_b.store()).join("|").contains("title=From ZeroJS H2") {
+                if live_texts(replica_b.store())
+                    .join("|")
+                    .contains("title=From ZeroJS H2")
+                {
                     b_conv = true;
                 }
             }
@@ -443,7 +456,10 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
     // 0-JS Cursor Guard + Abrupt Disconnect PeerLeft Verification
     // =========================================================================
     // Connect observer Peer D over QUIC to verify Peer A's cursor presence & abrupt eviction.
-    let peer_d_room = RoomHandle::local_client(room_id, PeerId::new(104));
+    let peer_d_room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        room_id,
+        PeerId::new(104),
+    ));
     let peer_d_uri = NvWireUri {
         host: "127.0.0.1".to_owned(),
         quic_port: Some(quic_port),
@@ -580,14 +596,20 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
         .header(http::header::COOKIE, &live_cookie)
         .body(Full::new(Bytes::from_static(b"title=After+Compaction")))
         .expect("post after");
-    let resp_after = h2_tx.send_request(post_after).await.expect("send post after");
+    let resp_after = h2_tx
+        .send_request(post_after)
+        .await
+        .expect("send post after");
     assert_eq!(
         resp_after.status(),
         StatusCode::SEE_OTHER,
         "POST after compaction cap must flip from 204 to 303 See Other"
     );
     assert_eq!(
-        resp_after.headers().get(LOCATION).and_then(|v| v.to_str().ok()),
+        resp_after
+            .headers()
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok()),
         Some("/rooms/live")
     );
 

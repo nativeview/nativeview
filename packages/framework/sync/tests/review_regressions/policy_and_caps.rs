@@ -73,8 +73,8 @@ fn p0_1_policy_rejection_frontier_rollback_empty_slot_and_non_compensable_conver
         },
         777,
     );
-    let s_admin = hub.add_client(SyncClient::new(room_id, admin));
-    let s_user = hub.add_client(SyncClient::new(room_id, user));
+    let s_admin = hub.add_client(SyncClient::with_peer_id(room_id, admin));
+    let s_user = hub.add_client(SyncClient::with_peer_id(room_id, user));
     hub.pump_until_idle(1_000, 16).unwrap();
 
     // Seed confirmed baseline across GCounter, PnCounter, OrSet, and RgaList from admin.
@@ -97,7 +97,9 @@ fn p0_1_policy_rejection_frontier_rollback_empty_slot_and_non_compensable_conver
         let u = hub.client_mut(s_user).unwrap();
         let _ = u.set_lww(empty_locked, &"spoof".to_owned(), 1_200).unwrap();
         let _ = u.rga_push(rga_key, &"FORBIDDEN".to_owned()).unwrap();
-        let _ = u.set_lww(ok_key, &"valid-after-reject".to_owned(), 1_210).unwrap();
+        let _ = u
+            .set_lww(ok_key, &"valid-after-reject".to_owned(), 1_210)
+            .unwrap();
         let _ = u.gcounter_increment(gcounter_key, 99).unwrap();
         let _ = u.pn_decrement(pncounter_key, 4).unwrap();
         u.orset_remove_string(NS, "keep-me").unwrap();
@@ -110,7 +112,13 @@ fn p0_1_policy_rejection_frontier_rollback_empty_slot_and_non_compensable_conver
 
     // (c) Room empty slot MUST remain None (zero fabricated CrdtValue::Unit!), and client rolled back to None!
     assert_eq!(hub.room().doc().read_lww_scalar(empty_locked), None);
-    assert_eq!(hub.client(s_user).unwrap().doc().read_lww_scalar(empty_locked), None);
+    assert_eq!(
+        hub.client(s_user)
+            .unwrap()
+            .doc()
+            .read_lww_scalar(empty_locked),
+        None
+    );
 
     // (a) Causal VersionVector on server MUST advance past ALL ops (rejected + valid = 8 ops)!
     let user_vv_on_room = hub.room().doc().version_vector().get(user);
@@ -120,16 +128,27 @@ fn p0_1_policy_rejection_frontier_rollback_empty_slot_and_non_compensable_conver
         "server frontier must advance past rejected ops without freezing"
     );
     assert_eq!(user_vv_on_room, 8);
-    assert_eq!(hub.room().doc().read_lww_str(ok_key), Some("valid-after-reject"));
+    assert_eq!(
+        hub.room().doc().read_lww_str(ok_key),
+        Some("valid-after-reject")
+    );
 
     // (d) All 4 non-compensable ops rolled back cleanly on user and match room & admin!
     let u = hub.client(s_user).unwrap();
     assert_eq!(u.rejections().len(), 6);
     assert_eq!(u.doc().read_g_counter(gcounter_key), Some(5));
     assert_eq!(u.doc().read_pn_counter(pncounter_key), Some(10));
-    assert!(u.doc().read_orset_string(NS).unwrap().contains(&"keep-me".to_owned()));
+    assert!(
+        u.doc()
+            .read_orset_string(NS)
+            .unwrap()
+            .contains(&"keep-me".to_owned())
+    );
     assert_eq!(u.doc().read_rga_visible_ids(rga_key).unwrap().len(), 2);
-    assert_eq!(u.doc().canonical_digest(), hub.room().doc().canonical_digest());
+    assert_eq!(
+        u.doc().canonical_digest(),
+        hub.room().doc().canonical_digest()
+    );
     assert_eq!(
         hub.client(s_admin).unwrap().doc().canonical_digest(),
         hub.room().doc().canonical_digest()
@@ -182,6 +201,8 @@ fn p0_2_dos_caps_out_of_order_gaps_and_max_slots_fail_closed() {
             room_id,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
                 version_vector: VersionVector::new(),
@@ -211,14 +232,21 @@ fn p0_2_dos_caps_out_of_order_gaps_and_max_slots_fail_closed() {
         SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
-                room_epoch: 1,
+                room_epoch: room.room_epoch(),
                 delta: NvCrdtDelta::new(p1, VersionVector::new(), gap_records),
             },
         ),
         1_050,
     );
-    assert!(matches!(err, Err(SyncError::OutOfOrderGapLimitExceeded { max_gaps: 4, .. })));
-    assert_eq!(room.doc().slot_count(), 0, "atomic reject must not allocate slots");
+    assert!(matches!(
+        err,
+        Err(SyncError::OutOfOrderGapLimitExceeded { max_gaps: 4, .. })
+    ));
+    assert_eq!(
+        room.doc().slot_count(),
+        0,
+        "atomic reject must not allocate slots"
+    );
 
     // 2. Slot cap (`max_slots = 3`): first 3 slots succeed; 4th is rejected cleanly via SyncReject.
     let mut cdoc = SyncDoc::new(p1);
@@ -234,7 +262,7 @@ fn p0_2_dos_caps_out_of_order_gaps_and_max_slots_fail_closed() {
         SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
-                room_epoch: 1,
+                room_epoch: room.room_epoch(),
                 delta: NvCrdtDelta::new(p1, cdoc.version_vector().clone(), recs),
             },
         ),
@@ -284,6 +312,8 @@ fn p1_1_join_blocks_reserved_peers_and_rejoin_evicts_old_bindings() {
                 room_id,
                 SyncBody::JoinRoom {
                     last_seq: 0,
+                    room_epoch: 0,
+                    accept_less: false,
                     peer_id: reserved,
                     role: PeerRole::CrdtPeer,
                     version_vector: VersionVector::new(),
@@ -308,6 +338,8 @@ fn p1_1_join_blocks_reserved_peers_and_rejoin_evicts_old_bindings() {
             room_id,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: p10,
                 role: PeerRole::CrdtPeer,
                 version_vector: VersionVector::new(),
@@ -334,6 +366,8 @@ fn p1_1_join_blocks_reserved_peers_and_rejoin_evicts_old_bindings() {
             room_id,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: p11,
                 role: PeerRole::CrdtPeer,
                 version_vector: VersionVector::new(),
@@ -342,7 +376,11 @@ fn p1_1_join_blocks_reserved_peers_and_rejoin_evicts_old_bindings() {
         1_020,
     )
     .unwrap();
-    assert_eq!(room.presence().active_count(), 0, "old peer presence must be evicted on re-join");
+    assert_eq!(
+        room.presence().active_count(),
+        0,
+        "old peer presence must be evicted on re-join"
+    );
 
     // s2 can now cleanly claim PeerId(10) (proving peer_id_to_session did not leak).
     room.handle_sync_frame(
@@ -351,6 +389,8 @@ fn p1_1_join_blocks_reserved_peers_and_rejoin_evicts_old_bindings() {
             room_id,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: p10,
                 role: PeerRole::CrdtPeer,
                 version_vector: VersionVector::new(),
@@ -378,6 +418,8 @@ fn p1_2_outbox_cap_1_preserves_control_frames_and_bounds_unjoined_ring() {
                 room_id,
                 SyncBody::JoinRoom {
                     last_seq: 0,
+                    room_epoch: 0,
+                    accept_less: false,
                     peer_id: PeerId::new(pid),
                     role: PeerRole::CrdtPeer,
                     version_vector: VersionVector::new(),
@@ -399,7 +441,7 @@ fn p1_2_outbox_cap_1_preserves_control_frames_and_bounds_unjoined_ring() {
             SyncFrame::new(
                 room_id,
                 SyncBody::SyncDelta {
-                    room_epoch: 1,
+                    room_epoch: room.room_epoch(),
                     delta: NvCrdtDelta::new(
                         PeerId::new(1),
                         fast_doc.version_vector().clone(),
@@ -460,7 +502,10 @@ fn p1_2_outbox_cap_1_preserves_control_frames_and_bounds_unjoined_ring() {
     assert!(saw_join_ack, "JoinAck must survive delta backpressure");
     assert!(saw_reject, "SyncReject must survive delta backpressure");
     assert!(saw_peer_left, "PeerLeft must survive delta backpressure");
-    assert!(saw_digest, "coalesced SyncDigest must be emitted after delta drop");
+    assert!(
+        saw_digest,
+        "coalesced SyncDigest must be emitted after delta drop"
+    );
 
     // Unjoined outbox flood stays bounded at MAX_UNJOINED_OUTBOX.
     for i in 100..(100 + MAX_UNJOINED_OUTBOX as u32 + 64) {
@@ -470,6 +515,8 @@ fn p1_2_outbox_cap_1_preserves_control_frames_and_bounds_unjoined_ring() {
                 room_id,
                 SyncBody::JoinRoom {
                     last_seq: 0,
+                    room_epoch: 0,
+                    accept_less: false,
                     peer_id: PeerId::SEED,
                     role: PeerRole::CrdtPeer,
                     version_vector: VersionVector::new(),
@@ -480,4 +527,3 @@ fn p1_2_outbox_cap_1_preserves_control_frames_and_bounds_unjoined_ring() {
     }
     assert!(room.unjoined_outbox_len() <= MAX_UNJOINED_OUTBOX);
 }
-

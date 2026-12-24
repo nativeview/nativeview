@@ -633,6 +633,7 @@ fn wire_crdt_delta_roundtrip_and_adversarial_fuzzing() {
     huge_vv.extend_from_slice(&NV_CRDT_DELTA_VERSION.to_le_bytes());
     huge_vv.extend_from_slice(&1u64.to_le_bytes()); // sender
     huge_vv.extend_from_slice(&u32::MAX.to_le_bytes()); // vv_len
+    huge_vv.extend_from_slice(&0u32.to_le_bytes()); // unit_count
     huge_vv.extend_from_slice(&0u32.to_le_bytes()); // record_count
     assert!(matches!(
         NvCrdtDelta::decode(&frame_with_valid_checksum(huge_vv)),
@@ -645,11 +646,32 @@ fn wire_crdt_delta_roundtrip_and_adversarial_fuzzing() {
     huge_recs.extend_from_slice(&NV_CRDT_DELTA_VERSION.to_le_bytes());
     huge_recs.extend_from_slice(&1u64.to_le_bytes());
     huge_recs.extend_from_slice(&0u32.to_le_bytes());
+    huge_recs.extend_from_slice(&0u32.to_le_bytes()); // unit_count
     huge_recs.extend_from_slice(&u32::MAX.to_le_bytes());
     assert!(matches!(
         NvCrdtDelta::decode(&frame_with_valid_checksum(huge_recs)),
         Err(CrdtWireError::LimitExceeded { .. })
     ));
+
+    // 4b'. Units that overlap, or claim no ids.
+    for units in [vec![(1u64, 3u32), (3, 2)], vec![(4, 0)], vec![(0, 2)]] {
+        let mut bad = Vec::new();
+        bad.extend_from_slice(&NV_CRDT_DELTA_MAGIC);
+        bad.extend_from_slice(&NV_CRDT_DELTA_VERSION.to_le_bytes());
+        bad.extend_from_slice(&1u64.to_le_bytes());
+        bad.extend_from_slice(&0u32.to_le_bytes());
+        bad.extend_from_slice(&(units.len() as u32).to_le_bytes());
+        for (seq, len) in units {
+            let id = OpId::new(PeerId(1), seq);
+            bad.extend_from_slice(&nativeview_codec::NvEncode::encode_to_vec(&id).unwrap());
+            bad.extend_from_slice(&len.to_le_bytes());
+        }
+        bad.extend_from_slice(&0u32.to_le_bytes());
+        assert!(matches!(
+            NvCrdtDelta::decode(&frame_with_valid_checksum(bad)),
+            Err(CrdtWireError::InvalidPayload(_))
+        ));
+    }
 
     // 4c. Huge record_len with valid checksum.
     let mut huge_rec_len = Vec::new();
@@ -657,6 +679,7 @@ fn wire_crdt_delta_roundtrip_and_adversarial_fuzzing() {
     huge_rec_len.extend_from_slice(&NV_CRDT_DELTA_VERSION.to_le_bytes());
     huge_rec_len.extend_from_slice(&1u64.to_le_bytes());
     huge_rec_len.extend_from_slice(&0u32.to_le_bytes());
+    huge_rec_len.extend_from_slice(&0u32.to_le_bytes()); // unit_count
     huge_rec_len.extend_from_slice(&1u32.to_le_bytes()); // 1 record
     huge_rec_len.extend_from_slice(&0x0FFF_FFFFu32.to_le_bytes()); // huge record_len
     huge_rec_len.push(1);
@@ -671,6 +694,7 @@ fn wire_crdt_delta_roundtrip_and_adversarial_fuzzing() {
     bogus_tag.extend_from_slice(&NV_CRDT_DELTA_VERSION.to_le_bytes());
     bogus_tag.extend_from_slice(&1u64.to_le_bytes());
     bogus_tag.extend_from_slice(&0u32.to_le_bytes());
+    bogus_tag.extend_from_slice(&0u32.to_le_bytes()); // unit_count
     bogus_tag.extend_from_slice(&1u32.to_le_bytes());
     bogus_tag.extend_from_slice(&1u32.to_le_bytes()); // record_len = 1
     bogus_tag.push(0xEE);
@@ -685,6 +709,7 @@ fn wire_crdt_delta_roundtrip_and_adversarial_fuzzing() {
     bad_utf8.extend_from_slice(&NV_CRDT_DELTA_VERSION.to_le_bytes());
     bad_utf8.extend_from_slice(&1u64.to_le_bytes());
     bad_utf8.extend_from_slice(&0u32.to_le_bytes());
+    bad_utf8.extend_from_slice(&0u32.to_le_bytes()); // unit_count
     bad_utf8.extend_from_slice(&1u32.to_le_bytes());
     // record: tag(1) + ns(2) + str_len(4) + bad_bytes(2) + op_id(16) = 25
     bad_utf8.extend_from_slice(&25u32.to_le_bytes());

@@ -22,16 +22,16 @@ use nativeview_sync::{
     AllowAllPolicy, PeerId, RoomConfig, RoomId, RoomStatus, SyncCounterKey, SyncKey,
 };
 use nativeview_sync_server::{
-    open_html_dsd_stream, HtmlDsdConfig, NvWireProjection, PresenceSubscription, RoomRegistry,
-    SyncWireServer, SyncWireServerConfig, ThinClientSelector, UiHostAppFactory, UiHostPool,
-    UiHostPoolConfig, WireSyncTransport,
+    HtmlDsdConfig, NvWireProjection, PresenceSubscription, RoomRegistry, SyncWireServer,
+    SyncWireServerConfig, ThinClientSelector, UiHostAppFactory, UiHostPool, UiHostPoolConfig,
+    WireSyncTransport, open_html_dsd_stream,
 };
 use nativeview_sync_view::{
-    use_synced_counter, use_synced_state, LiveInputSlot, LiveSlot, RoomHandle, RoomProvider,
+    LiveInputSlot, LiveSlot, RoomHandle, RoomProvider, use_synced_counter, use_synced_state,
 };
-use nativeview_test_support::text::live_texts;
 use nativeview_tables::TestIdExt;
-use nativeview_view::{table_effect, Node, ReactiveSurface, Text};
+use nativeview_test_support::text::live_texts;
+use nativeview_view::{Node, ReactiveSurface, Text, table_effect};
 use nativeview_wire::{
     NvWireClientConfig, NvWireKind, NvWireServer, NvWireServerConfig, NvWireTransportKind,
     NvWireUri, ReconnectConfig, ReconnectingWireClient, WireInboundItem,
@@ -236,15 +236,11 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
         width: None,
         height: None,
     };
-    let thin_cfg = NvWireClientConfig::new("view-thin-tok", "thin-view-client")
-        .with_cert_sha256(cert_sha);
-    let mut thin_client = ReconnectingWireClient::connect_sync(
-        thin_uri,
-        thin_cfg,
-        ReconnectConfig::default(),
-        None,
-    )
-    .expect("connect thin client");
+    let thin_cfg =
+        NvWireClientConfig::new("view-thin-tok", "thin-view-client").with_cert_sha256(cert_sha);
+    let mut thin_client =
+        ReconnectingWireClient::connect_sync(thin_uri, thin_cfg, ReconnectConfig::default(), None)
+            .expect("connect thin client");
 
     let mut replica = StoreWireReplica::new(HeadlessBackend::new(), RealizationOrder::default());
     let mut saw_initial = false;
@@ -265,7 +261,10 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
                     }
                     _ => {}
                 }
-                if live_texts(replica.store()).join("|").contains("Title: Initial Board (0)") {
+                if live_texts(replica.store())
+                    .join("|")
+                    .contains("Title: Initial Board (0)")
+                {
                     saw_initial = true;
                 }
             }
@@ -281,7 +280,10 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
     );
 
     // 2. Connect a `WireSyncTransport` CRDT peer (`nativeview_sync_view::RoomHandle`) and mutate!
-    let peer_room = RoomHandle::local_client(room_id, PeerId::new(42));
+    let peer_room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        room_id,
+        PeerId::new(42),
+    ));
     let peer_uri = NvWireUri {
         host: "127.0.0.1".to_owned(),
         quic_port: Some(quic_port),
@@ -528,7 +530,12 @@ async fn non_visual_reactive_wake_flushes_host_records_immediately() {
     });
 
     let sub = registry
-        .open_ui_subscription(room_id, &nativeview_sync::Person::anonymous(), PresenceSubscription::Full, now_ms())
+        .open_ui_subscription(
+            room_id,
+            &nativeview_sync::Person::anonymous(),
+            PresenceSubscription::Full,
+            now_ms(),
+        )
         .expect("open_ui_subscription");
     let (_initial, session) = pool
         .spawn_session(sub, factory, NvWireProjection::new, 16, None, |_out| {})
@@ -540,7 +547,13 @@ async fn non_visual_reactive_wake_flushes_host_records_immediately() {
     let _ = registry
         .mutate_room_doc(
             room_id,
-            |doc| Ok(vec![doc.set_lww(TRIGGER_KEY.state_key(), &42u64, now_ms())?]),
+            |doc| {
+                Ok(vec![doc.set_lww(
+                    TRIGGER_KEY.state_key(),
+                    &42u64,
+                    now_ms(),
+                )?])
+            },
             &mut outbound,
         )
         .expect("mutate trigger");

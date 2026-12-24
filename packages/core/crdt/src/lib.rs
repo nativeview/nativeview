@@ -91,11 +91,11 @@ pub use hlc::{
 };
 pub use lww::{GCounter, LwwRegister, PnCounter};
 pub use orset::{OrSet, OrSetDelta};
-pub use ranges::{OpIdShift, SeqRanges};
+pub use ranges::{IdSet, SeqRanges};
 pub use rga::{RgaBatch, RgaDelta, RgaList, RgaNode};
 pub use text::{TextOp, TextSeq};
 pub use wire::{
     CrdtRecord, CrdtValue, CrdtWireError, MAX_FIELD_BYTES, MAX_RECORDS, MAX_VV_ENTRIES,
     MAX_WIRE_BYTES, NV_CRDT_DELTA_MAGIC, NV_CRDT_DELTA_MIN_LEN, NV_CRDT_DELTA_VERSION,
-    NV_CRDT_XXH64_SEED, NvCrdtDelta, crdt_xxh64,
+    NV_CRDT_XXH64_SEED, NvCrdtDelta, Unit, crdt_xxh64,
 };

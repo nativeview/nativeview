@@ -20,8 +20,8 @@ use crate::projection::{ProjectionOutput, UiProjection};
 
 pub use runner::reconcile_surface_quiescent;
 use runner::run_ui_host_session_core;
-use runner::{SessionAccess, access_lost};
 pub(crate) use runner::wait_session_shutdown;
+use runner::{SessionAccess, access_lost};
 
 /// Default bounded output queue depth per server-side `UiHostSession`.
 pub const DEFAULT_UI_HOST_CHANNEL_CAP: usize = 64;

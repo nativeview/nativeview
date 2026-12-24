@@ -65,6 +65,7 @@ impl WebSyncDriver {
         }
 
         // 3. Drain outbound reliable control/sync frames.
+        client.tick(now_ms);
         let _ = self.drain_outbound_sync(client, |bytes| {
             emit(DriverAction::SendReliable(bytes));
         })?;
@@ -160,11 +161,7 @@ impl WebSyncDriver {
     /// Handles an unexpected transport drop or connect failure, transitioning `client` to
     /// [`nativeview_sync::RoomStatus::Offline`], falling back from WebTransport to WebSocket if
     /// WebTransport failed before `HelloAck`, and scheduling exponential-jitter retry.
-    pub fn on_transport_closed(
-        &mut self,
-        client: &mut SyncClient,
-        now_ms: u64,
-    ) -> Option<u64> {
+    pub fn on_transport_closed(&mut self, client: &mut SyncClient, now_ms: u64) -> Option<u64> {
         if matches!(self.phase, DriverPhase::Disconnected | DriverPhase::Closed) {
             return None;
         }

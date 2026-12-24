@@ -11,19 +11,19 @@ use bytes::Bytes;
 use http::header::CACHE_CONTROL;
 use http::{Response, StatusCode, Version};
 use nativeview_backend_web::{
-    streaming_http_headers, StreamingMode, WebBackend, NV_STREAM_KEEPALIVE_COMMENT,
+    NV_STREAM_KEEPALIVE_COMMENT, StreamingMode, WebBackend, streaming_http_headers,
 };
 use nativeview_http_hyper::HttpBody;
 use nativeview_rpc::RpcStatus;
-use nativeview_server::{form_outcome_to_response, protocol_error_response, FormOutcome};
+use nativeview_server::{FormOutcome, form_outcome_to_response, protocol_error_response};
 use nativeview_sync::{Person, RoomId, RoomPolicy};
 use nativeview_wire::generate_bearer_token;
 use tokio::sync::{mpsc, watch};
 
-use crate::host_session::{wait_session_shutdown, UiHostAppFactory, UiHostPool};
-use crate::projection::{HtmlDsdConfig, HtmlDsdProjection, ProjectionOutput};
-use crate::registry::{current_epoch_ms, PresenceSubscription, RoomRegistry};
 use crate::SyncServerError;
+use crate::host_session::{UiHostAppFactory, UiHostPool, wait_session_shutdown};
+use crate::projection::{HtmlDsdConfig, HtmlDsdProjection, ProjectionOutput};
+use crate::registry::{PresenceSubscription, RoomRegistry, current_epoch_ms};
 
 pub use service::SyncLiveHttpConfig;
 pub use service::SyncLiveHttpService;
@@ -285,15 +285,21 @@ where
         move || HtmlDsdProjection::with_live_flag(make_web_backend(), config, proj_flag);
 
     // Critical 0-JS Guard: never wake HTML DSD sessions on 20–30 Hz cursor-only ticks.
-    let sub =
-        registry.open_ui_subscription(
-            room_id,
-            person,
-            PresenceSubscription::MetaOnly,
-            current_epoch_ms(),
-        )?;
+    let sub = registry.open_ui_subscription(
+        room_id,
+        person,
+        PresenceSubscription::MetaOnly,
+        current_epoch_ms(),
+    )?;
     let (initial, mut session) = ui_pool
-        .spawn_session(sub, factory, make_proj, channel_cap.max(2), keepalive, |_| {})
+        .spawn_session(
+            sub,
+            factory,
+            make_proj,
+            channel_cap.max(2),
+            keepalive,
+            |_| {},
+        )
         .await?;
 
     let shutdown_tx = session.shutdown_tx.clone();

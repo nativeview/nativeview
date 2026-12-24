@@ -10,10 +10,10 @@
 
 use core::marker::PhantomData;
 
-use nativeview_reactive::{on_cleanup, StoredValue};
+use nativeview_reactive::{StoredValue, on_cleanup};
 use nativeview_sync::{MaybeSend, MaybeSync, Shared, SyncError, SyncValue};
 
-use crate::bridge::{consume_bridge, SyncBridge};
+use crate::bridge::{SyncBridge, consume_bridge};
 use crate::presence_state::{PeerCursor, PeerMeta, PeerPresence};
 
 /// `Copy` read-only presence handle returned by [`use_presence_reader`].

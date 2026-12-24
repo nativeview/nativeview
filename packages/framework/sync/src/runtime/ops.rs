@@ -6,10 +6,10 @@ use crate::doc::record_state_key;
 use crate::handles::SharedAny;
 use crate::presence::state::{PeerCursor, PeerMeta, PeerPresence};
 use crate::{
-    decode_presence_meta, encode_presence_meta_into, CrdtRecord, MaybeSend, MaybeSync, OpId,
-    PeerId, PresenceFrameView, PresenceOp, PresenceTable, RoomId, Shared, StateKey, SyncClient,
-    SyncDoc, SyncError, SyncFrame, SyncKey, SyncListKey, SyncRejectReason, SyncSlotId, SyncValue,
-    MAX_PRESENCE_PAYLOAD_BYTES,
+    CrdtRecord, MAX_PRESENCE_PAYLOAD_BYTES, MaybeSend, MaybeSync, OpId, PeerId, PresenceFrameView,
+    PresenceOp, PresenceTable, RoomId, Shared, StateKey, SyncClient, SyncDoc, SyncError, SyncFrame,
+    SyncKey, SyncListKey, SyncRejectReason, SyncSlotId, SyncValue, decode_presence_meta,
+    encode_presence_meta_into,
 };
 
 use super::{OutboundWakeKind, RoomHandle, RuntimeState, SyncListItem, SyncRoomBackend};
@@ -151,6 +151,7 @@ impl RoomHandle {
     /// Commits one record through the client, or directly into an in-process document.
     fn commit_record(
         &self,
+        key: StateKey,
         on_client: impl FnOnce(&mut SyncClient, u64) -> Result<OpId, SyncError>,
         on_doc: impl FnOnce(&mut SyncDoc, u64) -> Result<CrdtRecord, SyncError>,
     ) -> Result<OpId, SyncError> {
@@ -159,6 +160,7 @@ impl RoomHandle {
             match &mut st.backend {
                 SyncRoomBackend::Client(c) => on_client(c, now_ms),
                 SyncRoomBackend::InProcess(ip) => {
+                    ip.note_before(key);
                     let rec = on_doc(&mut ip.doc, now_ms)?;
                     let op = rec.op_ids().id;
                     ip.host_records.push(rec);
@@ -171,6 +173,7 @@ impl RoomHandle {
     /// Writes a typed LWW register value optimistically (or directly in `InProcess` mode).
     pub fn set_lww<T: SyncValue>(&self, key: SyncKey<T>, value: &T) -> Result<OpId, SyncError> {
         self.commit_record(
+            key.state_key(),
             |c, now_ms| c.set_lww(key.state_key(), value, now_ms),
             |d, now_ms| d.set_lww(key.state_key(), value, now_ms),
         )
@@ -228,8 +231,13 @@ impl RoomHandle {
     }
 
     /// Appends `value` to the synced RGA list at `key`.
-    pub fn rga_push<T: SyncValue>(&self, key: SyncListKey<T>, value: &T) -> Result<OpId, SyncError> {
+    pub fn rga_push<T: SyncValue>(
+        &self,
+        key: SyncListKey<T>,
+        value: &T,
+    ) -> Result<OpId, SyncError> {
         self.commit_record(
+            key.state_key(),
             |c, _| c.rga_push(key.state_key(), value),
             |d, _| Ok(d.rga_push(key.state_key(), value)?.1),
         )
@@ -243,6 +251,7 @@ impl RoomHandle {
         value: &T,
     ) -> Result<OpId, SyncError> {
         self.commit_record(
+            key.state_key(),
             |c, _| c.rga_insert_at(key.state_key(), index, value),
             |d, _| Ok(d.rga_insert_at(key.state_key(), index, value)?.1),
         )
@@ -256,6 +265,7 @@ impl RoomHandle {
         value: &T,
     ) -> Result<OpId, SyncError> {
         self.commit_record(
+            key.state_key(),
             |c, _| c.rga_insert_after(key.state_key(), after, value),
             |d, _| Ok(d.rga_insert_after(key.state_key(), after, value)?.1),
         )
@@ -264,6 +274,7 @@ impl RoomHandle {
     /// Tombstones the item identified by `target` in the synced RGA list at `key`.
     pub fn rga_remove<T>(&self, key: SyncListKey<T>, target: OpId) -> Result<OpId, SyncError> {
         self.commit_record(
+            key.state_key(),
             |c, _| c.rga_delete(key.state_key(), target),
             |d, _| d.rga_delete(key.state_key(), target),
         )
@@ -280,6 +291,7 @@ impl RoomHandle {
     /// Increments the synced `PnCounter` at `key` by `delta`.
     pub fn pn_increment(&self, key: StateKey, delta: u64) -> Result<OpId, SyncError> {
         self.commit_record(
+            key,
             |c, _| c.pn_increment(key, delta),
             |d, _| d.pn_increment(key, delta),
         )
@@ -288,6 +300,7 @@ impl RoomHandle {
     /// Decrements the synced `PnCounter` at `key` by `delta`.
     pub fn pn_decrement(&self, key: StateKey, delta: u64) -> Result<OpId, SyncError> {
         self.commit_record(
+            key,
             |c, _| c.pn_decrement(key, delta),
             |d, _| d.pn_decrement(key, delta),
         )

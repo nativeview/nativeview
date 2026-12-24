@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use nativeview_codec::canonical_f32_bits;
 use nativeview_crdt::CrdtValue;
 
-use crate::doc::{SyncSlotData, SyncSlotKind, SLOT_FLAG_HAS_VALUE};
+use crate::doc::{SLOT_FLAG_HAS_VALUE, SyncSlotData, SyncSlotKind};
 use crate::runtime::{OutboundWakeKind, SyncRoomBackend};
 use crate::{
     AuthorityMode, PresenceTable, RejectedOp, RoomHandle, RoomStatus, StateKey, SyncClient,
@@ -98,12 +98,7 @@ impl SyncDevToolsLog {
     }
 
     /// Appends a diagnostic record with an explicit [`SyncLogKind`].
-    pub fn record(
-        &self,
-        kind: SyncLogKind,
-        summary: impl Into<String>,
-        detail: impl Into<String>,
-    ) {
+    pub fn record(&self, kind: SyncLogKind, summary: impl Into<String>, detail: impl Into<String>) {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let seq = st.next_seq;
         st.next_seq = st.next_seq.saturating_add(1);
@@ -281,26 +276,27 @@ impl SyncDevToolsTarget {
     pub(crate) fn flush_or_resync(&self, log: &SyncDevToolsLog) -> String {
         match self {
             Self::Room(handle) => {
-                let (summary, wake_ui, wake_out) = handle.0.state.with(|st| match &mut st.backend {
-                    SyncRoomBackend::Client(c) => {
-                        let before = c.sync_outbox.len();
-                        c.flush_local_deltas();
-                        c.enqueue_digest();
-                        let after = c.sync_outbox.len();
-                        let msg = format!(
-                            "Flushed local deltas & queued digest (outbox {before} -> {after})"
-                        );
-                        (msg, st.ui_cb(), st.outbound_cb())
-                    }
-                    SyncRoomBackend::InProcess(ip) => {
-                        let msg = format!(
-                            "In-process room sync check (dirty slots: {}, host records: {})",
-                            ip.doc.dirty_slots.len(),
-                            ip.host_records.len()
-                        );
-                        (msg, st.ui_cb(), None)
-                    }
-                });
+                let (summary, wake_ui, wake_out) =
+                    handle.0.state.with(|st| match &mut st.backend {
+                        SyncRoomBackend::Client(c) => {
+                            let before = c.sync_outbox.len();
+                            c.flush_local_deltas();
+                            c.enqueue_digest();
+                            let after = c.sync_outbox.len();
+                            let msg = format!(
+                                "Flushed local deltas & queued digest (outbox {before} -> {after})"
+                            );
+                            (msg, st.ui_cb(), st.outbound_cb())
+                        }
+                        SyncRoomBackend::InProcess(ip) => {
+                            let msg = format!(
+                                "In-process room sync check (dirty slots: {}, host records: {})",
+                                ip.doc.dirty_slots.len(),
+                                ip.host_records.len()
+                            );
+                            (msg, st.ui_cb(), None)
+                        }
+                    });
                 if let Some(cb) = wake_out {
                     cb(OutboundWakeKind::SyncDelta);
                 }

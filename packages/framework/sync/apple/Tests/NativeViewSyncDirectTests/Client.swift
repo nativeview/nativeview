@@ -25,7 +25,7 @@ private func findRepoRoot() -> URL? {
 }
 
 private func runScopedRoom(_ client: SyncClient) throws {
-    let scoped = try client.createRoom(roomName: "scoped-room", peerId: 99)
+    let scoped = try client.createRoom(roomName: "scoped-room")
     XCTAssertEqual(try client.liveRoomCount(), 1)
     _ = scoped
 }
@@ -101,8 +101,8 @@ final class SyncClientTests: XCTestCase {
         }
         try await Task.sleep(nanoseconds: 20_000_000)
 
-        let alice = try client.createRoom(roomName: "design-review", peerId: 1)
-        let bob = try client.createRoom(roomName: "design-review", peerId: 2)
+        let alice = try client.createRoom(roomName: "design-review")
+        let bob = try client.createRoom(roomName: "design-review")
         XCTAssertEqual(try client.liveRoomCount(), 2)
         XCTAssertEqual(try client.status(alice), .offline)
 
@@ -118,7 +118,7 @@ final class SyncClientTests: XCTestCase {
         ]
         for (i, (k, v)) in variants.enumerated() {
             let op = try client.setLww(room: alice, key: k, value: v, nowMs: 1_000 + UInt64(i))
-            XCTAssertEqual(op.peerId, 1)
+            XCTAssertEqual(op.peerId, try client.peerId(alice))
             XCTAssertEqual(try client.getLww(room: alice, key: k), v)
         }
         try await t1.value

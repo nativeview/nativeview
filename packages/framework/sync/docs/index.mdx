@@ -18,7 +18,7 @@ Create a room, write to a Last-Write-Wins register, and synchronize convergent s
 
 ```rust
 use nativeview_sync::{
-    MemorySyncHub, PeerId, RoomConfig, RoomId, SyncClient, SyncKey,
+    MemorySyncHub, RoomConfig, RoomId, SyncClient, SyncKey,
 };
 
 fn main() {
@@ -27,8 +27,8 @@ fn main() {
     let room_id = RoomId::of("design-review");
     let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
 
-    let alice = hub.add_client(SyncClient::new(room_id, PeerId::new(1)));
-    let bob = hub.add_client(SyncClient::new(room_id, PeerId::new(2)));
+    let alice = hub.add_client(SyncClient::new(room_id));
+    let bob = hub.add_client(SyncClient::new(room_id));
     hub.pump_until_idle(1_000, 8).unwrap();
 
     hub.client_mut(alice)
@@ -67,7 +67,7 @@ The Rust example runs an in-memory `MemorySyncHub` with two `SyncClient` peers a
 
 ## People and access
 
-A peer id names one device or tab, and it is the author of everything written there. Whose it is, only the server says: your app logs people in as usual, and the server tells the room who is behind each connection. Every client can then name the author of a piece of text, even years after they left, and nobody can pretend to be someone else.
+A peer id names one local copy of a room: whoever starts without one gets a new id, and it is the author of everything written there. Whose it is, only the server says: your app logs people in as usual, and the server tells the room who is behind each connection. Every client can then name the author of a piece of text, even years after they left, and nobody can pretend to be someone else.
 
 <LangOnly lang="rust">
 
@@ -102,19 +102,32 @@ let mut hub = MemorySyncHub::with_policy(RoomConfig::new(room), Notebook, 1);
 // A real server finds the person in its login session.
 let ann = Person::new("user-1", "Ann").unwrap();
 let gus = Person::new("guest-7", "Gus").unwrap();
-hub.add_client_of(ann, SyncClient::new(room, PeerId::new(1)));
-let guest = hub.add_client_of(gus, SyncClient::new(room, PeerId::new(2)));
+let anns = SyncClient::new(room);
+let author = anns.peer_id();
+hub.add_client_of(ann, anns);
+let guest = hub.add_client_of(gus, SyncClient::new(room));
 hub.pump_until_idle(1_000, 8).unwrap();
 
 let guest = hub.client(guest).unwrap();
 assert_eq!(guest.role(), PeerRole::ReadOnly);
-assert_eq!(guest.people().of_peer(PeerId::new(1)).unwrap().name(), "Ann");
+assert_eq!(guest.people().of_peer(author).unwrap().name(), "Ann");
 ```
 
 - **On the server**, `SyncWireServerConfig::with_person_resolver` answers who is behind a connection. Call `SyncWireServer::recheck_access` after rights change: the room asks your policy again, readers can no longer write, and whoever lost access receives nothing more.
 - **On the client**, `join_refusal` says why a room refuses it. Edits that never reached the room stay on the device and are sent if access returns.
 - **A new name** goes to everyone with `describe_person`, also on old texts.
-- **Restarts**: `save_room` and `restore_room` keep the document together with its people. A peer id stays with its person for good.
+- **A full room** is tried again by itself, with growing pauses. A person without access is not.
+
+## Keep a room when the server stops
+
+A client keeps its own edits until the room confirms them. A server that keeps rooms sets `RoomStorage::App`, and then the room confirms only what your storage has:
+
+1. `unsaved_rooms` names the rooms that changed.
+2. `save_room` gives you the bytes, with the people of the room, and a mark.
+3. Write the bytes so that they survive a crash.
+4. `confirm_saved` with the mark. Only now do the authors hear that their work is safe.
+
+`restore_room` brings a room back. If its copy is older than what people have on their devices, nobody keeps a second version without knowing: everyone's own edits are sent again, and what others wrote is set aside. `set_aside_texts` shows it, and `offer_set_aside` offers it to the room, where `RoomPolicy::accept_offer` decides. By default a room takes nothing back in somebody else's name.
 
 </LangOnly>
 
@@ -122,18 +135,48 @@ Presence metadata is different: a peer sets it for itself, for example to show w
 
 <LangOnly lang="rust">
 
+## Several changes as one
+
+Moving a card takes it out of one list and puts it into another. `unit` makes both one change: the room accepts all of it or nothing, everyone gets it at once, and if your code fails halfway, nothing of it stays.
+
+```rust
+use nativeview_sync::{RoomHandle, RoomId, SyncError, SyncListKey};
+
+const TODO: SyncListKey<String> = SyncListKey::of("board.todo");
+const DONE: SyncListKey<String> = SyncListKey::of("board.done");
+
+let room = RoomHandle::local_client(RoomId::of("board"));
+let title = "Write the report".to_owned();
+let card = room.rga_push(TODO, &title).unwrap();
+
+room.unit(|room| {
+    room.rga_remove(TODO, card)?;
+    room.rga_push(DONE, &title)
+})
+.unwrap();
+
+// Something went wrong after the first half: the card is still where it was.
+let failed = room.unit(|room| {
+    room.rga_push(TODO, &title)?;
+    Err::<(), _>(SyncError::InvalidValue("the report is not finished"))
+});
+assert!(failed.is_err());
+```
+
+`RoomPolicy::validate_unit` sees the changes of a unit together, with the document before them. A unit can take 4 MiB, about 1,300 pages of plain text.
+
 ## Collaborative text
 
 A text slot merges by character, so several people can type into it at the same time. Offsets are UTF-8 bytes on character boundaries.
 
 ```rust
 use nativeview_sync::text::{AnchorBias, MarkExpand, MarkKind};
-use nativeview_sync::{CrdtValue, PeerId, RoomHandle, RoomId, SyncTextKey};
+use nativeview_sync::{CrdtValue, RoomHandle, RoomId, SyncTextKey};
 
 const BODY: SyncTextKey = SyncTextKey::of("doc.body");
 const BOLD: MarkKind = MarkKind::new(1, MarkExpand::After);
 
-let room = RoomHandle::local_client(RoomId::of("design-review"), PeerId::new(1));
+let room = RoomHandle::local_client(RoomId::of("design-review"));
 
 // One call is one step of the undo history.
 room.edit_text(BODY, false, |text| {
