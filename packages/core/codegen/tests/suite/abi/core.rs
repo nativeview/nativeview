@@ -195,8 +195,8 @@ fn c_headers_carry_their_schema_hashes_and_no_hand_written_layout_cases() {
         nativeview_abi::NV_RUNTIME_SCHEMA_HASH
     )));
     assert!(!rt.contains("NvTableCommand"));
-    assert!(rt.contains("offsetof(NvSceneView, rows) == 72u"));
-    assert!(rt.contains("offsetof(NvSceneView, tables) == (sizeof(void*) == 8u ? 120u : 96u)"));
+    assert!(rt.contains("offsetof(NvSceneView, rows) == 88u"));
+    assert!(rt.contains("offsetof(NvSceneView, tables) == (sizeof(void*) == 8u ? 136u : 112u)"));
 }
 
 /// The validation message `t` must be rejected with, or the unexpected outcome.

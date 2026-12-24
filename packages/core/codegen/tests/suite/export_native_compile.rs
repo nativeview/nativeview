@@ -456,7 +456,7 @@ fn real_swiftc_typechecks_generated_swiftui_and_nitro_ui() {
     let run = Command::new(&swiftui_bin).output().expect("run the generated SwiftUI view");
     assert!(run.status.success(), "generated SwiftUI view misbehaves:\n{}", String::from_utf8_lossy(&run.stderr));
 
-    // 2. Nitro UI Swift typecheck against REAL `NativeViewHost/BinCodec.swift` + minimal NitroUI/UIKit stubs!
+    // 2. Nitro UI Swift typecheck against REAL `NativeViewHost/codec/Bin.swift` + minimal NitroUI/UIKit stubs!
     let nitro_dir = dir.join("nitro");
     std::fs::create_dir_all(&nitro_dir).unwrap();
     let nitro_gen = nitro_dir.join("HybridNativeRichCard.swift");
@@ -536,7 +536,7 @@ public final class RCTNvComponentView: UIView {
         .expect("invoke swiftc for Nitro UI Swift");
     assert!(
         out2.status.success(),
-        "Generated Nitro UI Swift file failed `swiftc -typecheck` against real BinCodec.swift:\n{}\n--- source ---\n{}",
+        "Generated Nitro UI Swift file failed `swiftc -typecheck` against real Bin.swift:\n{}\n--- source ---\n{}",
         String::from_utf8_lossy(&out2.stderr),
         nitro.ios_hybrid_swift.content
     );
