@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## NativeView builds as a Cargo `git` dependency
+
+- **`nativeview-module-build`**: its `build.rs` collects the core C runtime headers from the checkout. Before, a fresh clone or a `git` dependency failed on macOS, Windows, and Linux with `'nv/host/api.h' file not found` until `cargo xtask codegen abi` had run, which an app that depends on NativeView cannot do.
+- **`nativeview-virtual-list`**: compiles with stable Rust again.
+
+---
+
 ## Rewriting a passage without losing anybody's change
 
 - **`Editor::passage`, `Editor::rewrite` (`packages/framework/editor/src/rewrite.rs`)**: replace a passage as it was when somebody read it. "14" replaced by "30" and by "7 working" at the same time gives two versions side by side, not "307 working".

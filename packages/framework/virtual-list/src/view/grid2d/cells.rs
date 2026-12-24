@@ -74,7 +74,7 @@ fn build_cell(
             None => Node::new().into_any_view(),
         },
         has_placeholder: move |_| ctx.render_placeholder.is_some(),
-        on_show: move |_, waits| {
+        on_show: move |_, waits: bool| {
             if !waits {
                 slot.stale.set(false);
             }

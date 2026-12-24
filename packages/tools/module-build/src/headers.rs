@@ -1,4 +1,4 @@
-//! The core C runtime headers shipped in this crate's `include/` and the shared `cc::Build` seed
+//! The core C runtime headers this crate provides and the shared `cc::Build` seed
 //! that puts them on every OS core's include path.
 
 use std::path::{Path, PathBuf};
@@ -9,24 +9,25 @@ use crate::rerun_if_changed;
 /// include: `<nv/host/api.h>`, `<nv/host/xxh64.h>`, `<nv/host/monotonic.h>`,
 /// `<nv/generated/nv_abi.generated.h>`, `<nv/generated/nv_wire_c11.generated.h>`, and the headers
 /// they include. The compile helpers
-/// already pass it to the compiler (after the module's own include directories); it ships with
-/// this crate, so a module never reaches outside its own crate root for them.
+/// already pass it to the compiler (after the module's own include directories). In a checkout or a
+/// Cargo `git` dependency this crate's `build.rs` collects them, the crates.io package ships them, so
+/// a module never reaches outside its own crate root for them.
 ///
 /// # Examples
 ///
 /// ```rust
 /// use nativeview_module_build::core_include_dir;
 ///
-/// assert!(core_include_dir().ends_with("include"));
+/// assert!(core_include_dir().join("nv/generated/nv_abi.generated.h").is_file());
 /// ```
 #[must_use]
 pub fn core_include_dir() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/include"))
+    Path::new(concat!(env!("NV_CORE_C_RUNTIME"), "/include"))
 }
 
-/// A shared C / Objective-C core source mirrored into this crate (`rel` relative to the mirror
+/// A shared C / Objective-C core source this crate provides (`rel` relative to the core C runtime's
 /// root, e.g. `"apple/fast_launch.m"`), compiled by the `build.rs` that needs it against
-/// [`core_include_dir`]. Like the headers, it ships with this crate, so the caller never reaches
+/// [`core_include_dir`]. Like the headers, it comes with this crate, so the caller never reaches
 /// outside its own crate root.
 ///
 /// # Examples
@@ -34,15 +35,15 @@ pub fn core_include_dir() -> &'static Path {
 /// ```rust
 /// use nativeview_module_build::core_source;
 ///
-/// assert!(core_source("apple/fast_launch.m").ends_with("apple/fast_launch.m"));
+/// assert!(core_source("apple/fast_launch.m").is_file());
 /// ```
 #[must_use]
 pub fn core_source(rel: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+    Path::new(env!("NV_CORE_C_RUNTIME")).join(rel)
 }
 
-/// A required header that does not exist yet. Generated headers (`*.generated.h`) are gitignored,
-/// so a fresh checkout has none until `cargo xtask codegen abi` writes them. `Debug` prints the
+/// A required header that does not exist yet. A module's own generated headers
+/// (`*.generated.h`) are gitignored, so a fresh checkout has none until `cargo xtask codegen abi` writes them. `Debug` prints the
 /// same message as `Display`, so `fn main() -> Result<(), _>` in a `build.rs` shows the hint.
 #[derive(Clone, PartialEq, Eq)]
 pub struct MissingHeader(pub PathBuf);

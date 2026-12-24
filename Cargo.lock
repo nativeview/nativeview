@@ -7336,6 +7336,7 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "criterion",
+ "nativeview-codegen",
  "nativeview-test-support",
  "nativeview-workspace-hack",
 ]
