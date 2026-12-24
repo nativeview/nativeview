@@ -61,9 +61,9 @@ impl SyncClient {
             .or_insert_with(|| self.doc.snapshot_slot(key));
     }
 
-    /// Mirrors an authoritative remote record directly onto any active confirmed slot backup
-    /// in place (zero temporary `SyncDoc`/`HashMap` allocation).
-    pub(crate) fn mirror_remote_record_to_backup(&mut self, rec: &CrdtRecord) {
+    /// Applies a record the room has accepted, somebody else's or an own one, to the confirmed state
+    /// of its slot, if there is a backup of it.
+    pub(crate) fn mirror_to_backup(&mut self, rec: &CrdtRecord) {
         let Some(backup_entry) =
             record_state_key(rec).and_then(|key| self.optimistic_backups.get_mut(&key))
         else {
@@ -82,6 +82,8 @@ impl SyncClient {
         self.unacked_records = waiting;
         for rec in &confirmed {
             self.doc.settle_text(rec, acked_seq);
+            // Others may still be on their way. If one of them is refused, this one stays.
+            self.mirror_to_backup(rec);
         }
         self.settle(&confirmed);
     }
@@ -107,6 +109,10 @@ impl SyncClient {
         // verdict long ago, so there is nothing to wait for or to replay.
         let open = delta.records.iter().filter(|rec| !is_placeholder(rec));
         let before = core::mem::replace(&mut self.unacked_records, open.cloned().collect());
+        let judged = room_vv.get(self.peer_id);
+        for rec in before.iter().filter(|r| r.op_ids().last().seq <= judged) {
+            self.mirror_to_backup(rec);
+        }
         self.settle(&before);
         delta
     }

@@ -212,3 +212,65 @@ fn a_catch_up_for_an_earlier_version_does_not_hide_missing_operations() {
     hub.pump_until_idle(2_007, 10).expect("pump");
     assert_eq!(read(&hub, b, OPEN), Some(1));
 }
+
+/// Refuses the list entry 3.
+struct NoThree;
+
+impl RoomPolicy for NoThree {
+    fn validate_record(
+        &self,
+        _: &PeerPrincipal,
+        record: &CrdtRecord,
+    ) -> Result<(), (SyncRejectReason, &'static str)> {
+        match record {
+            CrdtRecord::RgaInsert { id, .. } if id.seq == 3 => {
+                Err((SyncRejectReason::Unauthorized, "not three"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The first entry is accepted while the second one is on its way, then the third one is refused.
+/// Taking that one back must not take the first one along.
+#[test]
+fn a_refusal_keeps_what_was_accepted_while_more_was_on_its_way() {
+    let list = StateKey::of("list");
+    for reconnect in [false, true] {
+        let mut hub = MemorySyncHub::with_policy(RoomConfig::new(ROOM), NoThree, 7);
+        let a = hub.add_client(SyncClient::new(ROOM, PeerId::new(1)));
+        hub.pump_until_idle(1_000, 10).expect("join");
+        let add = |hub: &mut MemorySyncHub<NoThree>| {
+            let client = hub.client_mut(a).expect("client");
+            client.rga_push(list, &1i64).expect("push");
+        };
+        add(&mut hub);
+        let first = hub.client_mut(a).expect("client").pop_sync_outbound();
+        add(&mut hub);
+        // The frame with the second entry gets lost.
+        while let Some(lost) = hub.client_mut(a).expect("client").pop_sync_outbound() {
+            drop(lost);
+        }
+        let room = hub.room_mut();
+        room.handle_sync_frame(a, first.expect("frame"), 1_001)
+            .expect("handled");
+        if reconnect {
+            // The acknowledgement gets lost as well, and joining again makes up for it.
+            room.drain_peer_outbound(a, &mut Vec::new());
+            hub.client_mut(a).expect("client").on_transport_lost();
+            hub.client_mut(a).expect("client").on_reconnect();
+            hub.set_faults(NetworkFaults::default());
+        }
+        hub.pump_until_idle(1_002, 1).expect("pump");
+        add(&mut hub);
+        hub.pump_until_idle(1_003, 20).expect("pump");
+        hub.trigger_anti_entropy();
+        hub.pump_until_idle(1_004, 20).expect("pump");
+        let entries = |doc: &nativeview_sync::SyncDoc| -> Vec<u64> {
+            let list = doc.read_rga(list).expect("list");
+            list.iter_visible().map(|node| node.id.seq).collect()
+        };
+        assert_eq!(entries(hub.room().doc()), [1, 2]);
+        assert_eq!(entries(hub.client(a).expect("client").doc()), [1, 2]);
+    }
+}

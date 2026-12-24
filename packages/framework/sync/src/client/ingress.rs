@@ -189,7 +189,7 @@ impl SyncClient {
                 }
                 if !self.optimistic_backups.is_empty() {
                     for rec in &delta.records {
-                        self.mirror_remote_record_to_backup(rec);
+                        self.mirror_to_backup(rec);
                     }
                 }
             }
