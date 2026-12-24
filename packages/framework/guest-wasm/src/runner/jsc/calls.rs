@@ -16,6 +16,7 @@ use super::JscBackend;
 
 pub(super) fn classify_jsc_exception(ctx: JSContextRef, exc: JSValueRef) -> BackendTrap {
     let message = js_value_to_string(ctx, exc);
+    #[expect(clippy::disallowed_methods, reason = "once, when a guest has failed")]
     let lower = message.to_ascii_lowercase();
     let kind = if lower.contains("fuel") {
         GuestTrapKind::FuelExhausted

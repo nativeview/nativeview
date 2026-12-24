@@ -157,6 +157,7 @@ pub(super) enum CommitOutcome {
     CancelledBeforePending(CallerEntry),
 }
 
+#[allow(clippy::large_enum_variant, reason = "returned once per call, never stored; boxing would allocate")]
 pub(super) enum DirectFinish {
     Sync(i32),
     Failed,

@@ -178,6 +178,7 @@ pub(crate) fn resolve_family_paths(family: &str) -> Vec<PathBuf> {
     if let Some(p) = known_system_family_path(trimmed) {
         return vec![p.to_path_buf()];
     }
+    #[expect(clippy::disallowed_methods, reason = "the cache owns its keys")]
     let key = trimmed.to_ascii_lowercase();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock()

@@ -95,6 +95,9 @@ fn resolve_style(styles: &'static [fn() -> StyleSpec], idx: u16) -> Option<fn() 
     }
 }
 
+/// Mounts what the app puts into one slot of a template.
+pub type TemplateSlot<'a> = &'a mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>);
+
 /// An element whose children are still being mounted: its node, their nodes, and its region.
 type OpenElement = (NodeId, SmallVec<[NodeId; 8]>, Option<RegionId>);
 
@@ -105,7 +108,7 @@ pub fn mount_template(
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
     tpl: &'static StaticTemplate,
-    slots: &mut [&mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>)],
+    slots: &mut [TemplateSlot<'_>],
 ) {
     let mut stack: SmallVec<[OpenElement; 8]> =
         SmallVec::new();
