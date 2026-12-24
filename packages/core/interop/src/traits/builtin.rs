@@ -220,6 +220,23 @@ impl Default for BuiltinTraits {
     }
 }
 
+impl PointerKind {
+    /// The primary pointer of `os` until its host reports another one.
+    pub const fn primary_of(os: PlatformOs) -> Self {
+        match os {
+            PlatformOs::TvOs | PlatformOs::AndroidTv => Self::Remote,
+            PlatformOs::WatchOs => Self::Crown,
+            PlatformOs::VisionOs => Self::Gaze,
+            PlatformOs::Ios | PlatformOs::Android => Self::Coarse,
+            PlatformOs::MacOs
+            | PlatformOs::Windows
+            | PlatformOs::Linux
+            | PlatformOs::Web
+            | PlatformOs::Unknown => Self::Fine,
+        }
+    }
+}
+
 impl BuiltinTraits {
     /// Initializes built-in traits with the active runtime host OS ([`PlatformOs::runtime`]) and
     /// sensible platform input defaults.
@@ -229,17 +246,7 @@ impl BuiltinTraits {
 
     /// Initializes built-in traits for an explicit [`PlatformOs`] and [`HostToolkit`].
     pub fn for_platform(os: PlatformOs, toolkit: HostToolkit) -> Self {
-        let pointer_kind = match os {
-            PlatformOs::TvOs | PlatformOs::AndroidTv => PointerKind::Remote,
-            PlatformOs::WatchOs => PointerKind::Crown,
-            PlatformOs::VisionOs => PointerKind::Gaze,
-            PlatformOs::Ios | PlatformOs::Android => PointerKind::Coarse,
-            PlatformOs::MacOs
-            | PlatformOs::Windows
-            | PlatformOs::Linux
-            | PlatformOs::Web
-            | PlatformOs::Unknown => PointerKind::Fine,
-        };
+        let pointer_kind = PointerKind::primary_of(os);
         let can_hover = match os {
             PlatformOs::VisionOs => true,
             PlatformOs::TvOs

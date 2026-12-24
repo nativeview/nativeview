@@ -137,6 +137,13 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_DISPLAY_CUTOUT_HEADER_BYTES: u32 = 20;
     /// Byte length of one `NvDisplayCutoutRect` record (`5 × f32 + u8 + u8 + u16`).
     pub const NV_DISPLAY_CUTOUT_RECT_BYTES: u32 = 24;
+    /// `NV_SERVICE_WINDOW` push event carrying the kind of the primary pointing device: a 4-byte
+    /// little-endian `u32` with a `PointerKind` value. Hosts push it when the kind differs from
+    /// the platform default or changes (a mouse connected to a tablet); it is latched and replayed
+    /// like `NV_EVENT_WINDOW_REDUCED_MOTION`.
+    pub const NV_EVENT_WINDOW_POINTER_KIND: u32 = 6;
+    /// Exact byte length of an `NV_EVENT_WINDOW_POINTER_KIND` payload (`u32`).
+    pub const NV_WINDOW_POINTER_KIND_BYTES: u32 = 4;
     /// Maximum cutout bounding rectangles carried in one `NV_EVENT_WINDOW_DISPLAY_CUTOUT` payload.
     pub const NV_DISPLAY_CUTOUT_MAX_RECTS: u32 = 4;
     /// Maximum byte length of an `NV_EVENT_WINDOW_DISPLAY_CUTOUT` payload (`20 + 4 × 24 = 116`).

@@ -1,17 +1,18 @@
 //! Decoding and dispatch of canonical `SERVICE_WINDOW` push events: insets (`KeyboardInsets`,
 //! `SafeAreaInsets`, zero allocations), the host environment (`HostToolkit`,
-//! `RealizedTables`) and the OS reduced-motion preference (`ReducedMotion`).
+//! `RealizedTables`), the OS reduced-motion preference (`ReducedMotion`) and the primary pointer
+//! (`PointerKind`).
 
 use nativeview_abi::codec::{ByteReader, NvDecode};
 use nativeview_abi::{
     finite_non_neg_f32, DisplayCutout, HostEnvironmentRef, NvHostEventBatchRef, NvHostEventKind,
     NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_HOST_ENVIRONMENT,
-    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_REDUCED_MOTION,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_REDUCED_MOTION,
     NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_WINDOW_KEYBOARD_INSETS_BYTES,
-    NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+    NV_WINDOW_POINTER_KIND_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 
-use super::{HostToolkit, KeyboardInsets, RealizedTables, SafeAreaInsets};
+use super::{HostToolkit, KeyboardInsets, PointerKind, RealizedTables, SafeAreaInsets};
 
 /// Decodes an 8-byte little-endian `NV_EVENT_WINDOW_KEYBOARD_INSETS` payload into a sanitized
 /// [`KeyboardInsets`] value (`None` when `payload.len() != 8`).
@@ -60,6 +61,14 @@ pub fn decode_reduced_motion_payload(payload: &[u8]) -> Option<bool> {
     Some(u32::from_le_bytes(bytes) != 0)
 }
 
+/// Decodes a 4-byte little-endian `NV_EVENT_WINDOW_POINTER_KIND` payload (`None` when malformed or
+/// the kind is unknown).
+#[inline]
+pub fn decode_pointer_kind_payload(payload: &[u8]) -> Option<PointerKind> {
+    let bytes = <[u8; NV_WINDOW_POINTER_KIND_BYTES as usize]>::try_from(payload).ok()?;
+    PointerKind::try_from_u8(u8::try_from(u32::from_le_bytes(bytes)).ok()?)
+}
+
 /// Decodes a canonical `NV_EVENT_WINDOW_DISPLAY_CUTOUT` payload (`20 + rect_count * 24` bytes,
 /// zero heap allocations) into a sanitized [`DisplayCutout`].
 #[inline]
@@ -86,6 +95,8 @@ pub trait WindowEventSink {
     fn set_host_environment(&self, toolkit: HostToolkit, tables: RealizedTables) -> bool;
     /// Applies the OS reduced-motion preference, returning `true` if the stored value changed.
     fn set_reduced_motion(&self, reduced: bool) -> bool;
+    /// Applies the kind of the primary pointer, returning `true` if the stored value changed.
+    fn set_pointer_kind(&self, kind: PointerKind) -> bool;
     /// Applies updated hardware [`DisplayCutout`] geometry, returning `true` if it changed.
     fn set_display_cutout(&self, cutout: DisplayCutout) -> bool;
 }
@@ -122,6 +133,12 @@ pub fn dispatch_window_records(
                 NV_EVENT_WINDOW_REDUCED_MOTION => {
                     if let Some(reduced) = decode_reduced_motion_payload(rec.payload) {
                         out.any_trait_changed |= sink.set_reduced_motion(reduced);
+                    }
+                    continue;
+                }
+                NV_EVENT_WINDOW_POINTER_KIND => {
+                    if let Some(kind) = decode_pointer_kind_payload(rec.payload) {
+                        out.any_trait_changed |= sink.set_pointer_kind(kind);
                     }
                     continue;
                 }

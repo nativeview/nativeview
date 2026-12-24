@@ -44,7 +44,7 @@ pub use resolver::TraitResolver;
 pub use store::{TraitStore, ViewportChangeMask};
 pub use window::{
     decode_display_cutout_payload, decode_host_environment_payload, decode_keyboard_insets_payload,
-    decode_reduced_motion_payload, decode_safe_area_insets_payload, dispatch_window_records,
+    decode_pointer_kind_payload, decode_reduced_motion_payload, decode_safe_area_insets_payload, dispatch_window_records,
     WindowEventSink, WindowTraitDispatch,
 };
 pub use types::{

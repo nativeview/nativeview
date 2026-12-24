@@ -16,6 +16,7 @@ use nativeview_engine::drag::DragPayloadContributor;
 use nativeview_engine::ext::frame::{FrameTickRegistry, TickPriority};
 use nativeview_engine::ext::input::{InputKinds, InputPriority};
 use nativeview_engine::Viewport;
+use nativeview_interop::traits::{PlatformOs, PointerKind};
 use nativeview_layout::{
     DynLayoutEngine, FocusTraversalPolicy, LaidOutScene, LeafHitTestHook, LeafMeasureHook,
     GestureEngine, ScrollPhysicsEngine, TaffyStoreLayout, TextMeasurer,
@@ -365,6 +366,10 @@ impl RuntimeBuilder {
                 None => LaidOutScene::new(layout),
             };
             s.set_viewport(self.viewport);
+            // The app's `PointerKind` trait starts from the same rule.
+            let mut media = s.media_env();
+            media.coarse_pointer = PointerKind::primary_of(PlatformOs::runtime()) == PointerKind::Coarse;
+            let _ = s.set_media_env(media);
             s.set_overlay_scrollbars(self.overlay_scrollbars);
             if let Some(policy) = self.focus_traversal_policy {
                 s.set_focus_traversal_policy(policy);

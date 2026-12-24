@@ -6,6 +6,7 @@ use nativeview_abi::DeviceTier;
 use nativeview_tables::media::MediaEnv;
 
 /// DOM attribute on `<html>` corresponding to `document.documentElement.dataset.nvTier`.
+#[cfg(target_arch = "wasm32")]
 pub const DEVICE_TIER_ATTR: &str = "data-nv-tier";
 
 /// Resolves the active [`DeviceTier`] from `document.__nvHost.deviceTier` (preferred) and
