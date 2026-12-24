@@ -51,7 +51,7 @@ suite_native_modules() {
 native_module_ctest() {
   local mod="$1"
   shift
-  cmake_build_host "packages/$mod" "$mod" -DNV_HOST_CXX_BUILD_TESTS=OFF "$@" &&
+  cmake_build_host "packages/$mod" "$mod" -DNV_HOST_CXX_BUILD_TESTS=OFF -DNV_SKIP_CODEGEN=ON "$@" &&
     with_display ctest --test-dir "$BUILD_ROOT/$mod" --no-tests=error --output-on-failure
 }
 
