@@ -1,13 +1,15 @@
 //! Fetched (browser) / build-time-embedded (native hosts and WASM guests) `benchmarks/baseline.json` &
 //! `benchmarks/history.jsonl` dataset store plus `nativeview-charts` `ChartSpec` builders.
 
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::Arc;
 
 use nativeview_charts::axes::truncate_label;
 use nativeview_charts::{
     AxisFormat, AxisScale, ChartColorSlot, ChartPoint, ChartReferenceLine, ChartSeries, ChartSpec,
 };
 use nativeview_reactive::SharedSignal;
+
+use crate::dataset::DatasetStore;
 
 pub use super::codec::{
     BaselineEntry, BenchHistoryMetric, BenchHistorySnapshot, BenchmarksDataError,
@@ -63,49 +65,35 @@ fn build_embedded_dataset() -> BenchmarksDataset {
     }
 }
 
-static BENCH_STORE: OnceLock<RwLock<Option<Arc<BenchmarksDataset>>>> = OnceLock::new();
-static BENCH_REV: OnceLock<SharedSignal<u64>> = OnceLock::new();
-
-fn store_lock() -> &'static RwLock<Option<Arc<BenchmarksDataset>>> {
-    BENCH_STORE.get_or_init(|| {
-        #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
-        {
-            RwLock::new(Some(Arc::new(build_embedded_dataset())))
-        }
-        #[cfg(all(target_arch = "wasm32", feature = "web"))]
-        {
-            RwLock::new(None)
-        }
-    })
-}
+static STORE: DatasetStore<BenchmarksDataset> = DatasetStore::new(|| {
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    {
+        Some(build_embedded_dataset())
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        None
+    }
+});
 
 /// Reactive revision signal bumped whenever [`install_benchmarks_dataset_bytes`] installs data.
 pub fn benchmarks_data_rev() -> SharedSignal<u64> {
-    BENCH_REV.get_or_init(|| SharedSignal::new(0)).clone()
+    STORE.rev()
 }
 
 /// Returns `true` when the benchmarks dataset is loaded (always `true` on native/SSR).
 pub fn is_benchmarks_dataset_loaded() -> bool {
-    store_lock()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_some()
+    STORE.is_loaded()
 }
 
 /// Returns the active [`BenchmarksDataset`] (or an empty default while `wasm32` fetches it).
 pub fn benchmarks_dataset() -> Arc<BenchmarksDataset> {
-    store_lock()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or_else(|| Arc::new(BenchmarksDataset::default()))
+    STORE.get()
 }
 
 /// Decodes a binary `data/benchmarks.<h>.nv-data` payload, installs it, and notifies subscribers.
 pub fn install_benchmarks_dataset_bytes(bytes: &[u8]) -> Result<(), BenchmarksDataError> {
-    let decoded = Arc::new(BenchmarksDataset::decode(bytes)?);
-    *store_lock().write().unwrap_or_else(|e| e.into_inner()) = Some(decoded);
-    benchmarks_data_rev().with_mut(|v| *v = v.wrapping_add(1));
+    STORE.install(BenchmarksDataset::decode(bytes)?);
     Ok(())
 }
 

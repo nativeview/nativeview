@@ -2,13 +2,15 @@
 //! `docs/progress-history.jsonl` dataset store plus shared `nativeview-charts` `ChartSpec`
 //! builders for `/progress` and landing teasers.
 
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::Arc;
 
 use nativeview_charts::{
     AxisFormat, AxisScale, ChartColorSlot, ChartPoint, ChartReferenceLine, ChartSelection,
     ChartSeries, ChartSpec, ChartTreemapGroup, ChartTreemapItem, TreemapWeighting,
 };
 use nativeview_reactive::SharedSignal;
+
+use crate::dataset::DatasetStore;
 
 pub use super::codec::{
     ArchTrap, ModuleEntry, PackageEntry, ProgressDataError, ProgressDataset, ProgressHistoryPoint,
@@ -126,49 +128,35 @@ fn build_embedded_dataset() -> ProgressDataset {
     }
 }
 
-static PROGRESS_STORE: OnceLock<RwLock<Option<Arc<ProgressDataset>>>> = OnceLock::new();
-static PROGRESS_REV: OnceLock<SharedSignal<u64>> = OnceLock::new();
-
-fn store_lock() -> &'static RwLock<Option<Arc<ProgressDataset>>> {
-    PROGRESS_STORE.get_or_init(|| {
-        #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
-        {
-            RwLock::new(Some(Arc::new(build_embedded_dataset())))
-        }
-        #[cfg(all(target_arch = "wasm32", feature = "web"))]
-        {
-            RwLock::new(None)
-        }
-    })
-}
+static STORE: DatasetStore<ProgressDataset> = DatasetStore::new(|| {
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    {
+        Some(build_embedded_dataset())
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        None
+    }
+});
 
 /// Reactive revision signal bumped whenever [`install_progress_dataset_bytes`] installs fresh data.
 pub fn progress_data_rev() -> SharedSignal<u64> {
-    PROGRESS_REV.get_or_init(|| SharedSignal::new(0)).clone()
+    STORE.rev()
 }
 
 /// Returns `true` when the progress dataset is loaded (always `true` on native/SSR).
 pub fn is_progress_dataset_loaded() -> bool {
-    store_lock()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_some()
+    STORE.is_loaded()
 }
 
 /// Returns the active [`ProgressDataset`] (or an empty default while `wasm32` fetches it).
 pub fn progress_dataset() -> Arc<ProgressDataset> {
-    store_lock()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or_else(|| Arc::new(ProgressDataset::default()))
+    STORE.get()
 }
 
 /// Decodes a binary `data/progress.<h>.nv-data` payload, installs it, and notifies subscribers.
 pub fn install_progress_dataset_bytes(bytes: &[u8]) -> Result<(), ProgressDataError> {
-    let decoded = Arc::new(ProgressDataset::decode(bytes)?);
-    *store_lock().write().unwrap_or_else(|e| e.into_inner()) = Some(decoded);
-    progress_data_rev().with_mut(|v| *v = v.wrapping_add(1));
+    STORE.install(ProgressDataset::decode(bytes)?);
     Ok(())
 }
 
