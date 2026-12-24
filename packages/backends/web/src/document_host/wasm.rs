@@ -114,11 +114,14 @@ extern "C" {
     fn set_caps(this: &DocumentHost, value: &Array);
 }
 
+/// Receives the bytes of one message on a channel.
+type ByteHandler = Rc<dyn Fn(&[u8])>;
+
 struct LocalSub {
     sub_id: u64,
     doc: web_sys::Document,
     channel_id: u32,
-    handler: Rc<dyn Fn(&[u8])>,
+    handler: ByteHandler,
 }
 
 thread_local! {
@@ -159,8 +162,8 @@ fn copy_js_bytes_and_call(bytes: &js_sys::Uint8Array, handler: &dyn Fn(&[u8])) {
 }
 
 fn dispatch_local_subs(doc: &web_sys::Document, id: u32, bytes: &[u8]) {
-    let mut single: Option<Rc<dyn Fn(&[u8])>> = None;
-    let mut many: Vec<Rc<dyn Fn(&[u8])>> = Vec::new();
+    let mut single: Option<ByteHandler> = None;
+    let mut many: Vec<ByteHandler> = Vec::new();
     LOCAL_SUBS.with(|subs| {
         for sub in subs.borrow().iter() {
             if sub.channel_id == id && Object::is(doc.as_ref(), sub.doc.as_ref()) {
@@ -290,7 +293,7 @@ pub fn subscribe_channel_bytes(
     handler: impl Fn(&[u8]) + 'static,
 ) -> ChannelSubscription {
     let host = document_host(doc);
-    let shared: Rc<dyn Fn(&[u8])> = Rc::new(handler);
+    let shared: ByteHandler = Rc::new(handler);
     let sub_id = next_local_sub_id();
     LOCAL_SUBS.with(|subs| {
         subs.borrow_mut().push(LocalSub {

@@ -12,6 +12,7 @@ use nativeview_tables::tables::{
     is_node_display_none, DebugId, DragDrop, Interaction, Layout, Overlay, PointerCaptureMode,
     Scroll, TextContent, Transform, Typography, Visibility, Visual,
 };
+#[cfg(feature = "ssr")]
 use crate::css::ViewTransitionNameScope;
 
 #[cfg(feature = "ssr")]

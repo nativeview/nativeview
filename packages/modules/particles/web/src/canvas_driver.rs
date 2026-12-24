@@ -69,20 +69,11 @@ struct MountedEmitter {
     last_reported_active: Option<bool>,
 }
 
+#[derive(Default)]
 struct DriverState {
     emitters: HashMap<(u64, NodeId), MountedEmitter>,
     raf_closure: Option<Closure<dyn FnMut(f64) -> bool>>,
     raf_armed: bool,
-}
-
-impl Default for DriverState {
-    fn default() -> Self {
-        Self {
-            emitters: HashMap::new(),
-            raf_closure: None,
-            raf_armed: false,
-        }
-    }
 }
 
 thread_local! {

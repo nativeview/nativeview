@@ -186,7 +186,7 @@ impl WebBackend {
         let active = self.renderer.registry().active_mask(store, id);
         let mut inline = String::new();
         let (classes_owned, compositor_in_stylesheet);
-        let resolved_rc;
+        let resolved;
         let classes_ref: &str;
         if let Some(sheet) = crate::wasm::hooks::ensure_stylesheet(
             &mut self.stylesheet,
@@ -194,8 +194,7 @@ impl WebBackend {
             self.class_naming,
             self.naming_explicit,
         ) {
-            resolved_rc = Some(sheet.resolve_node_with_active(store, id, self.renderer.registry(), active));
-            let resolved = resolved_rc.as_deref().unwrap();
+            resolved = sheet.resolve_node_with_active(store, id, self.renderer.registry(), active);
             inline.push_str(&resolved.inline_fallback);
             classes_ref = &resolved.classes;
             compositor_in_stylesheet = resolved.compositor_in_stylesheet;

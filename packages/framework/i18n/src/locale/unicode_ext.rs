@@ -301,8 +301,7 @@ impl UnicodeExtensions {
         target_os = "macos",
         target_os = "ios",
         target_os = "windows",
-        target_os = "android",
-        test
+        target_os = "android"
     ))]
     pub(crate) fn fmt_icu_keywords(&self, f: &mut impl fmt::Write) -> fmt::Result {
         if self.is_empty() {

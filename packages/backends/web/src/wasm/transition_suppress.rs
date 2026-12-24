@@ -8,6 +8,9 @@ use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
+/// Keeps a frame callback alive until it has run.
+type CallbackSlot = Rc<Cell<Option<Closure<dyn FnMut()>>>>;
+
 /// CSS class toggled on the mount root during a `ChangeSet::suppress_transitions` commit frame.
 pub(crate) const NO_TRANSITION_CLASS: &str = "nv-no-transition";
 
@@ -48,14 +51,14 @@ pub(crate) fn schedule_clear(
     };
     let root = mount_root.clone();
     let epoch_ref = Rc::clone(epoch_cell);
-    let outer_slot: Rc<Cell<Option<Closure<dyn FnMut()>>>> = Rc::new(Cell::new(None));
+    let outer_slot: CallbackSlot = Rc::new(Cell::new(None));
     let outer_drop = Rc::clone(&outer_slot);
     let outer_cb = Closure::once(move || {
         if epoch_ref.get() == epoch {
             if let Some(win2) = web_sys::window() {
                 let root2 = root.clone();
                 let epoch_ref2 = Rc::clone(&epoch_ref);
-                let inner_slot: Rc<Cell<Option<Closure<dyn FnMut()>>>> = Rc::new(Cell::new(None));
+                let inner_slot: CallbackSlot = Rc::new(Cell::new(None));
                 let inner_drop = Rc::clone(&inner_slot);
                 let inner_cb = Closure::once(move || {
                     if epoch_ref2.get() == epoch {

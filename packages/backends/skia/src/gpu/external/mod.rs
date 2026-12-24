@@ -314,11 +314,11 @@ impl ExternalTextureCache {
     pub(crate) fn retired_len(&self) -> usize { self.retired.len() }
     #[cfg(test)] pub(crate) fn entries_len(&self) -> usize { self.entries.len() }
     #[cfg(test)] pub(crate) fn has_texture(&self, id: ExternalTextureId) -> bool { self.entries.iter().any(|e| e.texture_id == id) }
-    #[cfg(all(test, any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
+    #[cfg(all(test, feature = "skia-metal"))]
     pub(crate) fn entry_flags(&self, id: ExternalTextureId) -> Option<(bool, bool, bool, bool)> {
         self.entries.iter().find(|e| e.texture_id == id).map(|e| (e.gpu_backed, e.is_yuva, e.image.has_mipmaps(), e.mipmap_upgrade_failed))
     }
-    #[cfg(all(test, any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
+    #[cfg(all(test, feature = "skia-metal"))]
     pub(crate) fn try_upgrade_with_for_test(&mut self, id: ExternalTextureId, needs_mipmaps: bool, f: impl FnOnce(&Image) -> Option<Image>) -> Option<bool> {
         self.entries.iter_mut().find(|e| e.texture_id == id).map(|e| maybe_upgrade_entry_mipmaps_with(e, needs_mipmaps, f))
     }

@@ -24,18 +24,10 @@ use crate::events::layout_tracker::{
 use crate::events::{EventSinks, WebEventState};
 use crate::wasm::scroll_dom::read_scroll_xy_f64;
 
+#[derive(Default)]
 struct SharedObserverState {
     map: LayoutObservationMap<web_sys::Element>,
     element_to_id: Option<js_sys::WeakMap>,
-}
-
-impl Default for SharedObserverState {
-    fn default() -> Self {
-        Self {
-            map: LayoutObservationMap::default(),
-            element_to_id: None,
-        }
-    }
 }
 
 struct ActiveResizeObserver {
@@ -294,7 +286,8 @@ fn handle_resize_entries(
         let mut origins = ContentOrigins::new(mount_root);
         positioned.into_iter().map(|(id, el, size)| (id, origins.of(&el), size)).collect()
     };
-    let mut batch: Vec<(NodeId, (f32, f32), (f32, f32))> = Vec::with_capacity(measured.len());
+    type Moved = (NodeId, (f32, f32), (f32, f32));
+    let mut batch: Vec<Moved> = Vec::with_capacity(measured.len());
     {
         let Ok(mut guard) = shared.try_borrow_mut() else { return; };
         for (id, (x, y), size) in measured {

@@ -73,6 +73,9 @@ pub(crate) fn patch_stepper_in_place(el: &web_sys::Element, state: CommittedStep
     }
 }
 
+/// An element and the elements around it, innermost first.
+type AncestorChain = Vec<(NodeId, web_sys::Element)>;
+
 /// The standalone stepper an event inside it targets: its ancestor chain (`chain[0]` is the
 /// stepper), committed state, and the step of the button containing the target (`-1` for the
 /// decrement button, `1` for the increment button, `0` elsewhere).
@@ -80,7 +83,7 @@ fn stepper_target(
     committed: &SharedNodeSlotTable<CommittedStepperState>,
     ev: &web_sys::Event,
     root: &web_sys::Element,
-) -> Option<(Vec<(NodeId, web_sys::Element)>, CommittedStepperState, i32)> {
+) -> Option<(AncestorChain, CommittedStepperState, i32)> {
     let el = nativeview_backend_web::target_to_element(ev.target())?;
     let chain = nativeview_backend_web::collect_ancestors(&el, root);
     let (id, group) = chain.first()?;

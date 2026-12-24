@@ -116,10 +116,10 @@ impl AnchorFallbackHook for AnchorFallbackState {
                                 .try_row::<Responsive>(anc)
                                 .is_some_and(|r| r.has_anchor_target()))
                     {
-                        if let Some(ael) = live_elements.get(&anc) {
-                            if self.manager.sync_node(store, anc, ael) == FallbackSyncState::Exited {
-                                dom_shadow.invalidate_attr(anc, "style");
-                            }
+                        if let Some(ael) = live_elements.get(&anc)
+                            && self.manager.sync_node(store, anc, ael) == FallbackSyncState::Exited
+                        {
+                            dom_shadow.invalidate_attr(anc, "style");
                         }
                         break;
                     }

@@ -2,9 +2,8 @@
 //! reload, and snapshot persistence for any [`DesktopApp`]. Interactive click/scroll/focus/
 //! keyboard/IME dispatch methods live in [`crate::input`].
 
-use std::cell::Cell;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, SurfaceToken, TimestampUs};
 use nativeview_backend_skia::gpu::{FrameTelemetry, MemoryPressureLevel};
@@ -16,9 +15,12 @@ use nativeview_tables::tables::{core_realization_order, register_core_tables};
 
 use crate::debug_overlay::{DebugOverlayHost, NoopDebugOverlay, TransientOverlayHost};
 use crate::host_bridge::{DesktopHostBridge, DesktopHostEvent};
+pub use input_clock::set_input_time_us;
+pub(crate) use input_clock::now_us;
 pub use crate::session_raster::prewarm_frame0_into_replica;
 
 mod accessors;
+mod input_clock;
 pub(crate) mod raster;
 #[cfg(test)]
 mod pair_tests;
@@ -44,29 +46,6 @@ pub enum OffscreenMode {
     /// persistent offscreen `GpuSurface` or `PixelBuffer` — frames render directly into
     /// `softbuffer`'s pixel slice via `present_to_softbuffer_pixels` (screenshots render on demand).
     CpuOnly,
-}
-
-thread_local! {
-    static INPUT_TIME_US: Cell<Option<u64>> = const { Cell::new(None) };
-}
-
-/// Stamps the input this thread handles with `us` instead of the wall clock, until it is called
-/// with `None`. For tests of gestures whose result depends on their speed: how long a machine takes
-/// to render between two moves must not change the velocity of a flick.
-#[doc(hidden)]
-pub fn set_input_time_us(us: Option<u64>) {
-    INPUT_TIME_US.set(us);
-}
-
-#[inline]
-pub(crate) fn now_us() -> u64 {
-    if let Some(us) = INPUT_TIME_US.get() {
-        return us;
-    }
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_micros() as u64)
-        .unwrap_or(0)
 }
 
 /// Creates a module-free [`StoreWireReplica<ShellSkiaBackend>`] configured with core tables, an

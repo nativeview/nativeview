@@ -317,8 +317,7 @@ impl LocaleId {
         target_os = "macos",
         target_os = "ios",
         target_os = "windows",
-        target_os = "android",
-        test
+        target_os = "android"
     ))]
     pub(crate) fn write_icu_identifier(&self, out: &mut impl fmt::Write) -> fmt::Result {
         out.write_str(self.language.as_str())?;

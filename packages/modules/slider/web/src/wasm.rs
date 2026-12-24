@@ -25,7 +25,7 @@ struct ActiveFluidDrag {
 }
 
 #[inline]
-fn format_px<'a>(buf: &'a mut [u8; 32], px: f32) -> &'a str {
+fn format_px(buf: &mut [u8; 32], px: f32) -> &str {
     let mut num = [0u8; 24];
     let s = format_f64_fixed(&mut num, f64::from(px), 2);
     let n = s.len();
