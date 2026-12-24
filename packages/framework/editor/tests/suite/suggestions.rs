@@ -386,3 +386,46 @@ fn a_part_is_whole_even_when_an_earlier_one_is_missing() {
     desk.sync();
     assert_eq!(seen(&desk, 0), ["one"]);
 }
+
+/// Taking back an acceptance never takes along what somebody else has written since.
+#[test]
+fn words_of_others_in_an_accepted_suggestion_stay_when_it_is_taken_back() {
+    let mut desk = Desk::with(3, &["a", SENTENCE, "z"]);
+    let edits = [
+        rewriting(&desk, 0, "14", "30"),
+        Edit::Insert {
+            after: Some(desk.id(0, "a")),
+            blocks: vec![
+                (TEXT.into(), "Clause.".into()),
+                (TEXT.into(), "Other.".into()),
+            ],
+        },
+    ];
+    let id = suggest(&mut desk, 0, &edits);
+    accept(&mut desk, 1, id);
+    desk.sync();
+    type_behind(&mut desk, 2, "30", " working");
+    type_behind(&mut desk, 2, "Clause.", " Mine.");
+    let behind = desk.id(2, "Clause.");
+    desk.act(2, |e, c, now| {
+        e.insert_block(c, now, Some(behind), TEXT, "Mine too.")
+    });
+    desk.sync();
+    undo(&mut desk, 1);
+    desk.sync();
+    desk.check();
+    let open = "Payment is due within {14|30 working} days.";
+    assert_eq!(
+        seen(&desk, 0),
+        ["a", "Clause. Mine.", "Mine too.", open, "z"]
+    );
+    assert_eq!(statuses(&desk, 0), [SuggestionStatus::Open; 2]);
+    redo(&mut desk, 1);
+    desk.sync();
+    desk.check();
+    let new = "Payment is due within 30 working days.";
+    assert_eq!(
+        seen(&desk, 2),
+        ["a", "Clause. Mine.", "Mine too.", "Other.", new, "z"]
+    );
+}

@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Block Editor and Rooms: After a Review with Refusals and Lost Frames
+
+- **A refusal keeps what the room has accepted (`packages/framework/sync/src/client/rollback.rs`)**: an accepted value or list entry did not reach the confirmed state while a later one was on its way. When that one was refused, its author lost the accepted one for good and saw another document than everybody else.
+- **Deleted text of an insert that waits (`packages/core/crdt/src/text/delta.rs`)** stays in the room as well. It reached whoever joined before the frame in front of it had arrived.
+- **`Editor::rewrite` in an empty block** fills the block. The text became a block of its own at the end that nobody could edit, and after a refusal not for everybody.
+- **Entries no editor would write (`Entry::from_value`)**: one that claims to come after everything has no effect, and one about billions of characters costs nothing to read. Before, a single entry could keep everybody from reading the document. `EditorError::PassageTooLong` is new.
+- **Taking back an accepted suggestion** keeps what others have written into it, and blocks behind it stay in place.
+- **`Block::text_with_versions`** returns whether that is all of the text, like `Version::text`.
+- **Failed commands change nothing**: pasting blocks next to an open passage left an empty block behind, and `Editor::suggest` with a part that inserts no block made the next part mean something else (`EditorError::NothingToInsert`).
+- **The random test of the editor** also refuses records, and looks for lost words in every text of the room instead of those the blocks know about. A long run: `NV_TEXT_SEED=1-5000`.
+
+---
+
 ## Tests that do not run no longer look like tests that pass
 
 - **Gradle (`gradle/test-build.gradle.kts`, JUnit 5.14.5)**: a test task fails when JUnit ignores a `@Test` method (it returns a value, is `private`, or is `static`) and when no engine ran anything. Skipped tests are listed after each task; with `NV_REQUIRE_LIVE_TESTS=1` they fail it.

@@ -417,6 +417,12 @@ pub(crate) fn text_of_entry(doc: StateKey, id: Id) -> u64 {
     StateKey::of(&format!("{:016x}/{:x}.{:x}", doc.raw(), id.peer, id.seq)).raw()
 }
 
+/// Whether somebody else has written in the text that the entry `id` brought.
+pub(crate) fn has_words_of_others(doc: &SyncDoc, key: StateKey, id: Id) -> bool {
+    let text = doc.read_text(StateKey(text_of_entry(key, id)));
+    text.is_some_and(|text| text.visible_spans().any(|span| span.id.peer.0 != id.peer))
+}
+
 /// An entry with its place in the log.
 pub(crate) type Logged = (Order, Entry);
 
@@ -475,8 +481,11 @@ pub(crate) fn voices(entries: &[Logged]) -> HashMap<Id, Vec<(Order, &Change)>> {
 }
 
 /// What is in effect: every entry nobody only suggested, and accepted ones as of the moment they
-/// were accepted.
+/// were accepted. A suggested block that is not accepted any more stays while others have written in
+/// it.
 pub(crate) fn in_effect(
+    doc: &SyncDoc,
+    key: StateKey,
     entries: &[Logged],
     voices: &HashMap<Id, Vec<(Order, &Change)>>,
 ) -> Vec<(Order, Change)> {
@@ -485,7 +494,15 @@ pub(crate) fn in_effect(
         .filter_map(|((rank, id), entry)| {
             let rank = match entry.suggested {
                 None => *rank,
-                Some(_) => voices.get(id)?.first()?.0.0,
+                Some(_) => match voices.get(id).and_then(|voices| voices.first()) {
+                    Some((accepted, _)) => accepted.0,
+                    None if matches!(entry.change, Change::New { .. })
+                        && has_words_of_others(doc, key, *id) =>
+                    {
+                        *rank
+                    }
+                    None => return None,
+                },
             };
             Some(((rank, *id), entry.change.clone()))
         })

@@ -201,7 +201,7 @@ impl Structure {
     pub fn read(doc: &SyncDoc, key: StateKey) -> Self {
         let (logged, unknown_entries) = log::read(doc, key);
         let voices = log::voices(&logged);
-        let entries = log::in_effect(&logged, &voices);
+        let entries = log::in_effect(doc, key, &logged, &voices);
         let own = |order: &Order| SegmentId::start(log::text_of_entry(key, order.1));
         let mut latest: HashMap<Aspect, (Id, Change)> = HashMap::new();
         let mut first_kinds = HashMap::new();

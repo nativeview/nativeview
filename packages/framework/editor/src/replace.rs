@@ -8,7 +8,7 @@ use nativeview_crdt::text::IdSpan;
 use nativeview_sync::{StateKey, SyncDoc};
 
 use crate::SEPARATOR;
-use crate::log::{Change, Id, Logged, Order, Stretch, text_of_entry};
+use crate::log::{Change, Id, Logged, Order, Stretch, has_words_of_others, text_of_entry};
 
 /// A passage that somebody replaced by a text of its own.
 #[derive(Debug, Clone)]
@@ -83,13 +83,16 @@ pub(crate) fn read(
             (*voice, deletes.iter().map(|&ids| ids.into()).collect())
         });
         let voices: Vec<(Id, Vec<IdSpan>)> = known.collect();
-        // A suggestion that is not in effect keeps its text, whoever wrote it.
+        // A suggestion that is not in effect keeps its own text.
         let text = doc.read_text(StateKey(text_of_entry(key, *id)));
-        let has_text = text.is_some_and(|t| t.as_str().chars().any(|c| c != SEPARATOR));
+        let has_text = match entry.suggested {
+            None => text.is_some_and(|t| t.as_str().chars().any(|c| c != SEPARATOR)),
+            Some(_) => has_words_of_others(doc, key, *id),
+        };
         out.push(Replacement {
             id: *id,
             stretches: stretches.clone(),
-            is_left: voices.is_empty() && entry.suggested.is_none() && has_text,
+            is_left: voices.is_empty() && has_text,
             is_suggested: entry.suggested.is_some(),
             voices,
             is_beside,

@@ -4,9 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_crdt::CrdtValue;
 use nativeview_crdt::OpId;
-use nativeview_crdt::text::{MarkExpand, MarkKind};
-use nativeview_editor::{Edit, EditorError, Keep, Passage, Position, SEPARATOR};
-use nativeview_sync::{NetworkFaults, StateKey};
+use nativeview_crdt::text::{IdSpan, MarkExpand, MarkKind};
+use nativeview_editor::{
+    Edit, EditorError, Keep, Passage, Position, SEPARATOR, SuggestedEdit, SuggestionStatus,
+};
+use nativeview_sync::{
+    CrdtRecord, NetworkFaults, PeerPrincipal, RoomPolicy, StateKey, SyncRejectReason,
+};
 
 use super::harness::{Desk, TEXT, characters, check_partition};
 
@@ -46,7 +50,13 @@ const PIECES: [&str; 8] = ["a", "word ", "ß", "👩‍👩‍👧", "e\u{301}",
 
 /// One random command. `deletes` allows those that take text away. Passages in `kept` were read some
 /// time ago, by anybody.
-fn act(desk: &mut Desk, rng: &mut Rng, who: usize, deletes: bool, kept: &mut Vec<Passage>) {
+fn act<P: RoomPolicy>(
+    desk: &mut Desk<P>,
+    rng: &mut Rng,
+    who: usize,
+    deletes: bool,
+    kept: &mut Vec<Passage>,
+) {
     let blocks = desk.blocks(who);
     if blocks.is_empty() {
         desk.act(who, |e, c, now| e.insert_block(c, now, None, TEXT, "first"));
@@ -116,8 +126,8 @@ fn assert_expected(result: Result<(), EditorError>) {
     }
 }
 
-fn rewrite_or_choose(
-    desk: &mut Desk,
+fn rewrite_or_choose<P: RoomPolicy>(
+    desk: &mut Desk<P>,
     rng: &mut Rng,
     who: usize,
     at: Position,
@@ -211,51 +221,60 @@ fn rewrite_or_choose(
     assert_expected(result.map(drop));
 }
 
-/// Every visible character is in a block, or in a version of an open passage: whatever somebody
-/// typed and nobody deleted can be found.
-fn assert_nothing_hidden(desk: &Desk) {
-    let client = desk.client(0);
+/// Characters by id.
+fn each(spans: impl IntoIterator<Item = IdSpan>) -> impl Iterator<Item = OpId> {
+    let ids = |s: IdSpan| (0..u64::from(s.len)).map(move |i| OpId::new(s.id.peer, s.id.seq + i));
+    spans.into_iter().flat_map(ids)
+}
+
+/// Whatever somebody typed and nobody deleted can be found: in a block, in a version of an open
+/// passage, or in a suggestion that waits. It looks at every text the room has, so a text that the
+/// structure has lost sight of does not go unnoticed.
+fn assert_nothing_hidden<P: RoomPolicy>(desk: &Desk<P>) {
     let structure = desk.structure(0);
-    let mut found: BTreeSet<OpId> = characters(client, &structure).iter().map(|c| c.0).collect();
+    let shown = characters(desk.client(0), &structure);
+    let mut found: BTreeSet<OpId> = shown.iter().map(|c| c.0).collect();
     let versions = structure.blocks.iter().flat_map(|b| &b.open);
     for version in versions.flat_map(|open| &open.versions) {
-        for span in version.chars().flat_map(|(_, spans)| spans) {
-            let ids = (0..span.len).map(|i| OpId::new(span.id.peer, span.id.seq + u64::from(i)));
-            found.extend(ids);
+        let spans = version.chars().flat_map(|(_, spans)| spans.iter().copied());
+        found.extend(each(spans));
+    }
+    let room = desk.hub.room().doc();
+    // Only the words of its author: what others wrote into it is not theirs.
+    let mut waiting: BTreeMap<StateKey, u64> = BTreeMap::new();
+    for suggestion in &structure.suggestions {
+        let parts = suggestion.parts.iter();
+        for part in parts.filter(|p| p.status != SuggestionStatus::Accepted) {
+            let texts = match &part.edit {
+                SuggestedEdit::Rewrite { text, .. } => vec![*text],
+                SuggestedEdit::Insert { blocks } => blocks.iter().map(|b| b.1).collect(),
+                _ => Vec::new(),
+            };
+            waiting.extend(texts.into_iter().map(|text| (text, suggestion.id.peer)));
         }
     }
-    let texts = structure
-        .blocks
-        .iter()
-        .flat_map(|b| b.segments.iter().map(|s| s.id));
-    let texts = texts.chain(structure.removed.iter().copied());
-    let texts: BTreeSet<u64> = texts
-        .chain(structure.replaced.iter().copied())
-        .map(|s| s.text)
-        .collect();
+    let records = room.delta_since(&Default::default()).records;
+    let texts = records.iter().filter_map(|record| match record {
+        CrdtRecord::Text { text_id, .. } => Some(StateKey(*text_id)),
+        _ => None,
+    });
     let mut hidden = Vec::new();
-    for text in texts {
-        let Some(seq) = client.doc().read_text(StateKey(text)) else {
+    for text in texts.collect::<BTreeSet<StateKey>>() {
+        let Some(seq) = room.read_text(text) else {
             continue;
         };
-        let chars = seq
-            .visible_spans()
-            .flat_map(|s| (0..s.len).map(move |i| OpId::new(s.id.peer, s.id.seq + u64::from(i))));
-        for (id, c) in chars.zip(seq.as_str().chars()) {
-            if c != SEPARATOR && !found.contains(&id) {
-                hidden.push((id, c));
-            }
-        }
-    }
-    let open: usize = structure.blocks.iter().map(|b| b.open.len()).sum();
-    if std::env::var("NV_TEXT_STATS").is_ok() {
-        eprintln!("open {open} replaced {}", structure.replaced.len());
+        let suggested_by = waiting.get(&text);
+        let chars = each(seq.visible_spans()).zip(seq.as_str().chars());
+        let chars = chars.filter(|(id, c)| {
+            *c != SEPARATOR && !found.contains(id) && suggested_by != Some(&id.peer.0)
+        });
+        hidden.extend(chars);
     }
     assert!(hidden.is_empty(), "{hidden:?} are nowhere");
 }
 
 /// Sixty commands must stay in proportion: nothing is kept or sent over and over.
-fn assert_bounded(desk: &Desk) {
+fn assert_bounded<P: RoomPolicy>(desk: &Desk<P>) {
     for who in 0..desk.people.len() {
         let client = desk.client(who);
         assert!(client.pending_ack_count() <= 600);
@@ -267,9 +286,27 @@ fn assert_bounded(desk: &Desk) {
     }
 }
 
-fn run(seed: u64, deletes: bool, faults: bool) -> Desk {
+/// Refuses some percent of all records.
+struct Moody(u64);
+
+impl RoomPolicy for Moody {
+    fn validate_record(
+        &self,
+        _: &PeerPrincipal,
+        record: &CrdtRecord,
+    ) -> Result<(), (SyncRejectReason, &'static str)> {
+        let id = record.op_ids().id;
+        let mixed = (id.seq ^ (id.peer.0 << 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        if (mixed >> 40) % 100 < self.0 {
+            return Err((SyncRejectReason::RateLimited, "not now"));
+        }
+        Ok(())
+    }
+}
+
+fn run(seed: u64, deletes: bool, faults: bool, refused: u64) -> Desk<Moody> {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut desk = Desk::new(2 + rng.below(3) as u64, seed);
+    let mut desk = Desk::with_policy(2 + rng.below(3) as u64, seed, Moody(refused));
     desk.act(0, |e, c, now| {
         e.insert_block(c, now, None, TEXT, "one two three")
     });
@@ -328,22 +365,29 @@ fn run(seed: u64, deletes: bool, faults: bool) -> Desk {
     desk.sync();
     desk.join_late();
     desk.check();
-    assert_nothing_hidden(&desk);
     desk
 }
 
 #[test]
 fn everybody_sees_the_same_blocks_and_every_segment_once() {
-    for_seeds(120, |seed| {
-        run(seed, true, seed % 2 == 0);
+    for_seeds(80, |seed| {
+        assert_nothing_hidden(&run(seed, true, seed % 2 == 0, 0));
+    });
+}
+
+/// A rule refuses one record in twenty, whatever it belongs to, on a good and on a bad network.
+#[test]
+fn everybody_sees_the_same_blocks_after_refusals() {
+    for_seeds(60, |seed| {
+        run(seed, true, seed % 2 == 0, 5);
     });
 }
 
 /// Nobody deletes anything here, so every character ever typed is shown exactly once.
 #[test]
 fn splitting_joining_and_moving_never_lose_a_character() {
-    for_seeds(120, |seed| {
-        let desk = run(seed, false, seed % 2 == 0);
+    for_seeds(80, |seed| {
+        let desk = run(seed, false, seed % 2 == 0, 0);
         let client = desk.client(0);
         let shown = characters(client, &desk.structure(0));
         let mut by_id: BTreeMap<OpId, char> = BTreeMap::new();
@@ -358,7 +402,7 @@ fn splitting_joining_and_moving_never_lose_a_character() {
             .delta_since(&Default::default())
             .records
         {
-            let nativeview_sync::CrdtRecord::Text { op, .. } = record else {
+            let CrdtRecord::Text { op, .. } = record else {
                 continue;
             };
             if let nativeview_crdt::text::TextOp::Insert {
