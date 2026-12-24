@@ -57,9 +57,12 @@ pub fn configure_rust_module_cdylib(lib_stem: &str) {
     if let Some(dir) = runtime_dir {
         println!("cargo:rustc-link-search=native={}", dir.display());
     }
-    println!("cargo:rustc-link-lib=dylib=nv_runtime");
-
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    // On Windows `nv_runtime.lib` in that directory is the static library; the import library of the
+    // DLL is `nv_runtime.dll.lib` (MSVC) or `libnv_runtime.dll.a` (GNU).
+    let runtime_lib = if target_os == "windows" { "nv_runtime.dll" } else { "nv_runtime" };
+    println!("cargo:rustc-link-lib=dylib={runtime_lib}");
+
     match target_os.as_str() {
         "macos" | "ios" | "tvos" | "watchos" | "visionos" => {
             let install_name = env::var("NV_MODULE_INSTALL_NAME")
