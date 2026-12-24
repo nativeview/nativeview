@@ -116,6 +116,14 @@ case "$OS_NAME" in
     STUDIO_DYLIB="$CARGO_TARGET_ROOT/debug/libnativeview_studio_workspace.dylib"
     ;;
   MINGW*|MSYS*|CYGWIN*)
+    # Tests that call `rustc` themselves look for `link.exe` on PATH, where Git Bash puts its own
+    # `/usr/bin/link` first.
+    if [ -n "${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER:-}" ]; then
+      PATH="$(cygpath -u "$(dirname "$(cygpath -u "$CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER")")"):$PATH"
+      export PATH
+    fi
+    # Microsoft's library refuses a Clang older than the one it was released with.
+    export CCC_OVERRIDE_OPTIONS="+-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
     KITCHEN_SINK_DYLIB="$CARGO_TARGET_ROOT/debug/nativeview_example_kitchen_sink.dll"
     STUDIO_DYLIB="$CARGO_TARGET_ROOT/debug/nativeview_studio_workspace.dll"
     ;;
@@ -327,6 +335,12 @@ elif command -v cargo >/dev/null 2>&1; then
   run_suite "Rust workspace" suite_rust_workspace "test --workspace + feature variants"
 else
   skip_suite "Rust workspace" "cargo not found"
+fi
+if unselected workspace-e2e; then :
+elif command -v cargo >/dev/null 2>&1; then
+  run_suite "Rust end-to-end packages" suite_rust_workspace_e2e "CLI, codegen, docs site, guest wasm, Skia shell, xtask"
+else
+  skip_suite "Rust end-to-end packages" "cargo not found"
 fi
 if unselected module-examples; then :
 elif command -v cargo >/dev/null 2>&1; then

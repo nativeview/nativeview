@@ -88,7 +88,7 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
             "[INV:golden-artifacts-out-of-tree] {krate} holds golden references but is not run by `cargo test --workspace --exclude nativeview-arch-invariants`"
         );
     }
-    const GOLDEN_SUITE: &str = "cargo_test_workspace --exclude nativeview-arch-invariants";
+    const GOLDEN_SUITE: &str = "cargo_test_all --workspace --exclude nativeview-arch-invariants";
     let path = "scripts/suites/rust.sh";
     let text = idx.read_text(path).unwrap_or_else(|| panic!("read {path}"));
     assert!(

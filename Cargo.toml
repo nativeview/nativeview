@@ -314,6 +314,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(nv_js_codegen)"] }
 [workspace.lints.cargo]
 # The table lists every crate of the workspace, also one no other crate uses yet.
 unused_workspace_dependencies = "allow"
+# Judged per platform and feature set: what one build leaves unused, another needs.
+unused_dependencies = "allow"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"

@@ -81,18 +81,39 @@ suite_rust_clippy() {
   yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
   # Cargo, not rustc, fails on a warning: with `-D warnings` no crate behind the first finding is
   # checked, so every run showed the findings of one more crate only.
-  RN_REACT_COMMON_DIR="$yoga_dir" CARGO_BUILD_WARNINGS=deny \
-    attempt cargo clippy --locked --keep-going --workspace --all-targets -- --cap-lints warn
+  export RN_REACT_COMMON_DIR="$yoga_dir" CARGO_BUILD_WARNINGS=deny
+  attempt cargo clippy --locked --keep-going --workspace -- --cap-lints warn
+  # Tests may `unwrap` and `panic!` (clippy.toml), but Clippy takes helpers outside a `#[test]`
+  # function for production code, so the second pass leaves those two lints to the first.
+  attempt cargo clippy --locked --keep-going --workspace --all-targets -- \
+    --cap-lints warn -A clippy::unwrap_used -A clippy::panic
+  unset CARGO_BUILD_WARNINGS
   attempt cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
+}
+
+# Packages whose tests build further programs or drive windows and browsers. They take as long as all
+# others together, so they are a suite of their own.
+E2E_PACKAGES="nativeview-cli nativeview-codegen nativeview-docs-site nativeview-guest-wasm nativeview-skia-shell nativeview-xtask"
+
+suite_rust_workspace_e2e() {
+  cd "$REPO_ROOT"
+  local pkg
+  local -a selected=()
+  for pkg in $E2E_PACKAGES; do selected+=(-p "$pkg"); done
+  build_host_cdylibs
+  cargo_test_all "${selected[@]}"
 }
 
 suite_rust_workspace() {
   cd "$REPO_ROOT"
+  local pkg
+  local -a others=()
+  for pkg in $E2E_PACKAGES; do others+=(--exclude "$pkg"); done
   local yoga_dir
   yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
   build_host_cdylibs  # the cdylib leaves have `test = false`: only a build links them
   RN_REACT_COMMON_DIR="$yoga_dir" NV_REQUIRE_YOGA=1 \
-    attempt cargo_test_workspace --exclude nativeview-arch-invariants
+    attempt cargo_test_all --workspace --exclude nativeview-arch-invariants "${others[@]}"
   attempt cargo test --locked --no-fail-fast -p nativeview-backend-web-runtime --all-features
   attempt cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
   case "$OS_NAME" in
@@ -112,19 +133,36 @@ uncompiled_packages() {
       -e 's/^error: failed to run custom build command for `([^ `]+) .*/\1/p' | sort -u
 }
 
-# Tests the workspace; arguments are extra cargo options. Cargo runs no test at all while one target
-# does not compile, so then every compile error is listed and the remaining packages are tested.
-cargo_test_workspace() {
-  local log="$BUILD_ROOT/workspace-test.log" pkg
+# Runs `cargo test` on the packages the arguments select (`--workspace --exclude a`, or `-p a -p b`).
+# Cargo runs no test at all while one target does not compile, so then every compile error is listed
+# and the remaining packages are tested.
+cargo_test_all() {
+  local log="$BUILD_ROOT/workspace-test.log" failed pkg
   local -a rest=()
-  cargo test --locked --no-fail-fast --workspace "$@" 2>&1 | tee "$log"
+  cargo test --locked --no-fail-fast "$@" 2>&1 | tee "$log"
   [ "${PIPESTATUS[0]}" -ne 0 ] || return 0
   [ -n "$(uncompiled_packages <"$log")" ] || return 1
-  cargo build --locked --keep-going --tests --workspace "$@" 2>&1 | tee "$log"
-  while IFS= read -r pkg; do rest+=(--exclude "$pkg"); done < <(uncompiled_packages <"$log")
-  echo "error: not compiled, so not tested: ${rest[*]}" >&2
-  cargo test --locked --no-fail-fast --workspace "$@" ${rest[@]+"${rest[@]}"}
+  cargo build --locked --keep-going --tests "$@" 2>&1 | tee "$log"
+  failed="$(uncompiled_packages <"$log")"
+  while IFS= read -r pkg; do rest+=("$pkg"); done < <(without_packages "$failed" "$@")
+  echo "error: not compiled, so not tested:" $failed >&2
+  [ "${#rest[@]}" -eq 0 ] || cargo test --locked --no-fail-fast "${rest[@]}"
   return 1
+}
+
+# The package selection in `$2…` without the packages named in `$1`, one argument per line.
+without_packages() {
+  local failed=" $(printf '%s' "$1" | tr '\n' ' ') " pkg
+  shift
+  if [ "$1" = "--workspace" ]; then
+    printf '%s\n' "$@"
+    for pkg in $failed; do printf '%s\n' --exclude "$pkg"; done
+    return 0
+  fi
+  while [ "$#" -gt 1 ]; do
+    case "$failed" in *" $2 "*) ;; *) printf '%s\n' "$1" "$2" ;; esac
+    shift 2
+  done
 }
 
 suite_module_examples() {
