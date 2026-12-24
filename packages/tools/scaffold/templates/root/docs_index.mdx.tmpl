@@ -19,6 +19,113 @@ order: 0
 - Declares the Direct-FFI host specification in `src/spec.rs` (`spec::{{pascal}}Backend` and `Direct{{pascal}}Client`).
 {{/direct}}
 
+## Quickstart
+
+{{#direct}}
+Construct the client and check whether the platform supports `{{pascal}}`; [Getting Started](./getting-started) continues from there.
+
+<LangTabs>
+
+```rust,ignore
+use nativeview_{{snake}}::Direct{{pascal}}Client;
+
+fn supported(client: &Direct{{pascal}}Client) -> bool {
+    client.is_supported().unwrap_or(false)
+}
+```
+
+```swift
+import NativeView{{pascal}}
+
+let supported = try {{pascal}}Client().isSupported()
+```
+
+```kotlin
+import io.github.nativeview.{{flat}}.{{pascal}}Client
+
+val supported = {{pascal}}Client().isSupported()
+```
+
+```dart
+import 'package:nativeview_{{snake}}/api.dart';
+
+final supported = {{pascal}}Client().isSupported();
+```
+
+```cpp
+#include <nv/{{snake}}/client.hpp>
+
+bool supported = nv::{{snake}}::{{pascal}}Client{}.is_supported();
+```
+
+```typescript
+import { {{pascal}}Client } from '@nativeview/{{cap}}';
+
+const supported = await new {{pascal}}Client().isSupported();
+```
+
+</LangTabs>
+{{/direct}}
+{{#table}}
+A Rust view writes the `{{pascal}}` table; every other language embeds the surface that shows it.
+
+<LangTabs>
+
+```rust
+use nativeview_{{snake}}::{{pascal}};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.edit::<{{pascal}}>(node).value(1);
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.commit_into(&mut ChangeSet::default());
+}
+```
+
+```swift
+import NativeViewStandardSwift
+import NativeViewSwiftUI
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin
+import io.github.nativeview.compose.NvStandardAndroidComponents
+
+val components = NvStandardAndroidComponents.composeRegistry()
+```
+
+```dart
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp
+// GTK4; the Qt 6 and Windows hosts register components the same way.
+void register_{{snake}}(nv::gtk::NvGtkHost& host, nv::gtk::NvGtkComponent component) {
+  host.register_component(std::move(component));
+}
+```
+
+```typescript
+// `nv build --target web-pkg` packages the Rust surface for the browser,
+// `nv build --target rn-pkg` packages it for React Native.
+```
+
+</LangTabs>
+{{/table}}
+
 ## Leaves
 
 {{leaf_list}}

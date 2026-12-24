@@ -204,6 +204,7 @@ pub fn render_module(
                 ("backend", backend),
                 ("registry", registry),
                 ("system", system),
+                ("lookup", if resolved_leaf == Leaf::Skia { "registry.retained()" } else { "registry" }),
                 ("leaf_imports", leaf_imports),
                 ("leaf_impl", leaf_impl.as_str()),
             ]);

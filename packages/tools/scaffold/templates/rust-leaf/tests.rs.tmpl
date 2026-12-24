@@ -27,11 +27,11 @@ fn register_installs_the_{{snake}}_table_system() {
     let (found, allocs) = count_allocs(|| (0..64).all(|_| registry.contains(black_box({{pascal}}::slot()))));
 {{/leaf_web}}
 {{^leaf_web}}
-    assert_eq!(registry.iter().len(), 1);
-    let system = registry.get({{pascal}}::slot()).expect("the {{cap}} {{leaf}} leaf is registered");
+    assert_eq!({{lookup}}.iter().len(), 1);
+    let system = {{lookup}}.get({{pascal}}::slot()).expect("the {{cap}} {{leaf}} leaf is registered");
     assert_eq!(system.slot(), {{pascal}}::slot());
 
-    let (found, allocs) = count_allocs(|| (0..64).all(|_| registry.get(black_box({{pascal}}::slot())).is_some()));
+    let (found, allocs) = count_allocs(|| (0..64).all(|_| {{lookup}}.get(black_box({{pascal}}::slot())).is_some()));
 {{/leaf_web}}
     assert!(found);
     assert_eq!(allocs, 0, "table-system lookup must make 0 heap allocations");

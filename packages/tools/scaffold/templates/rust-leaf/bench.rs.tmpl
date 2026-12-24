@@ -19,7 +19,7 @@ fn main() {
         b.iter(|| registry.contains(black_box({{pascal}}::slot())));
 {{/leaf_web}}
 {{^leaf_web}}
-        b.iter(|| registry.get(black_box({{pascal}}::slot())).is_some());
+        b.iter(|| {{lookup}}.get(black_box({{pascal}}::slot())).is_some());
 {{/leaf_web}}
     });
     c.final_summary();
