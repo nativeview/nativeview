@@ -310,6 +310,12 @@ impl VersionVector {
             .all(|(&peer, &seq)| self.get(peer) >= seq)
     }
 
+    /// Drops what is known about `peer`.
+    #[inline]
+    pub fn forget(&mut self, peer: PeerId) {
+        self.entries.remove(&peer);
+    }
+
     /// Iterates over all `(peer, max_seq)` entries in canonical ascending [`PeerId`] order.
     #[inline]
     pub fn iter(&self) -> impl Iterator<Item = (PeerId, u64)> + '_ {

@@ -12,7 +12,8 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - Deleted characters keep their text. Text deleted before it was ever sent stays with its author.
   - `deletions` and `restore` bring back what someone else deleted; the room policy sees whose delete it is and decides.
   - `passage` and `is_current` replace `changed_since`, which compared with a version vector: it missed text that had arrived but was not visible yet, and reported a change where a delete had been undone.
-- **Rooms (`packages/framework/sync/`, wire version 3)**:
+- **Rooms (`packages/framework/sync/`, wire version 4)**:
+  - A peer that lost its local state can edit before it is connected. Its new operations took numbers it had used before, so everyone took them for the old ones, and the text was gone without a message. Now the room notices that it knows more than the client ever sent, and the client numbers its work behind that; undo steps and counters follow.
   - A refused edit leaves the undo history. Before, the next undo reverted an older edit instead. An undo without visible effect is a step of its own and does not go on to the one before.
   - A delete of characters that do not exist yet is refused. Before, a peer could make another one's future text disappear, or fill a table that blocked deleting for everyone.
 - **Speed**: typing directly behind 10,000 deleted runs that end a link takes 19 µs per key instead of 880 µs, and a delete with 100,000 ranges no longer looks at every waiting operation for each of them.

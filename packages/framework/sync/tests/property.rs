@@ -253,6 +253,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
                 token: String::new(),
@@ -760,6 +761,7 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: PeerId::new(1),
                 role: PeerRole::CrdtPeer,
                 token: "tok-123".into(),

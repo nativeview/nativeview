@@ -504,6 +504,9 @@ impl RoomHandle {
         let (res, wake, outbound) = self.0.state.with(|st| match &mut st.backend {
             SyncRoomBackend::Client(c) => {
                 let res = c.handle_sync_frame(frame, now_ms);
+                if let Some(shift) = c.take_renumbered() {
+                    st.text_history.renumber(&shift);
+                }
                 for (key, ids) in c.take_refused_text() {
                     st.text_history.forget(&key, ids);
                 }

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::IdSpan;
 use super::order::{IdKey, key};
+use crate::hlc::OpId;
 
 /// Pieces are joined up to this size: a held-down Backspace would otherwise leave one allocation
 /// per character, and joining without a limit would copy the whole passage per keystroke.
@@ -61,23 +62,32 @@ impl HiddenText {
         self.pieces.insert(key(span.id), piece);
     }
 
-    /// Appends the text of `span` to `out`. Returns the number of characters it is known for.
-    pub(super) fn read(&self, span: IdSpan, out: &mut String) -> u32 {
+    /// The parts of `span` whose text is known.
+    pub(super) fn parts(&self, span: IdSpan) -> impl Iterator<Item = (IdSpan, &str)> {
         let (start, end) = (span.id.seq, span.id.seq + u64::from(span.len));
-        let peer = span.id.peer.0;
+        let peer = span.id.peer;
         let first = self
             .pieces
             .range(..=key(span.id))
             .next_back()
-            .filter(|((p, seq), piece)| *p == peer && seq + u64::from(piece.len) > start)
+            .filter(|((p, seq), piece)| *p == peer.0 && seq + u64::from(piece.len) > start)
             .map_or(start, |(&(_, seq), _)| seq);
-        let mut found = 0;
-        for (&(_, seq), piece) in self.pieces.range((peer, first)..(peer, end)) {
+        let pieces = self.pieces.range((peer.0, first)..(peer.0, end));
+        pieces.map(move |(&(_, seq), piece)| {
             let lo = start.saturating_sub(seq) as u32;
             let hi = (end - seq).min(u64::from(piece.len)) as u32;
             let text = &piece.text[byte_of(&piece.text, lo)..byte_of(&piece.text, hi)];
+            let id = OpId::new(peer, seq + u64::from(lo));
+            (IdSpan::new(id, hi - lo), text)
+        })
+    }
+
+    /// Appends the text of `span` to `out`, as far as it is known. Returns the number of characters.
+    pub(super) fn read(&self, span: IdSpan, out: &mut String) -> u32 {
+        let mut found = 0;
+        for (part, text) in self.parts(span) {
             out.push_str(text);
-            found += hi - lo;
+            found += part.len;
         }
         found
     }

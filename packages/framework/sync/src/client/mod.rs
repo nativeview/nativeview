@@ -9,7 +9,7 @@ mod text;
 use std::collections::{HashMap, VecDeque};
 
 use nativeview_crdt::text::IdSpan;
-use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, SeqRanges, VersionVector};
+use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, OpIdShift, PeerId, SeqRanges, VersionVector};
 
 use crate::doc::{record_state_key, SlotSnapshot, SyncDoc};
 use crate::error::SyncError;
@@ -58,6 +58,13 @@ pub struct SyncClient {
     pub(crate) pending_records: Vec<CrdtRecord>,
     /// Local records without a verdict from the room, oldest first.
     pub(crate) unacked_records: Vec<CrdtRecord>,
+    /// A delta overtook the acknowledgement of joining and was dropped.
+    pub(crate) missed_delta: bool,
+    /// How the operations made before joining were renumbered, until somebody asks.
+    pub(crate) renumbered: Option<OpIdShift>,
+    /// Counts made before joining by a peer that lost its local state, to be added once it knows
+    /// what it had counted before.
+    pub(crate) owed_counts: Vec<CrdtRecord>,
     /// Refused text operations nobody has asked for yet.
     pub(crate) refused_text: Vec<(StateKey, IdSpan)>,
     /// Highest own operation the room confirmed to have judged.
@@ -77,6 +84,9 @@ pub struct SyncClient {
 
 impl SyncClient {
     /// Creates a new offline-ready `SyncClient` for `(room_id, peer_id)`.
+    ///
+    /// `peer_id` names one connection: two at the same time need two ids, also when one person has
+    /// both open. The same id may come back later, with or without its local state.
     pub fn new(room_id: RoomId, peer_id: PeerId) -> Self {
         Self::with_options(
             room_id,
@@ -111,6 +121,9 @@ impl SyncClient {
             ),
             pending_records: Vec::new(),
             unacked_records: Vec::new(),
+            missed_delta: false,
+            renumbered: None,
+            owed_counts: Vec::new(),
             refused_text: Vec::new(),
             judged_through: 0,
             sent_through: 0,
@@ -208,6 +221,7 @@ impl SyncClient {
                 role: self.role,
                 token: self.token.clone(),
                 version_vector: self.doc.version_vector().clone(),
+                last_seq: self.sent_through,
             },
         ));
     }

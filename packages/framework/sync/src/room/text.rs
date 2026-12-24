@@ -1,12 +1,12 @@
 //! Text records in a [`Room`]: merging accepted ones and dealing with references to refused text.
 
 use bytes::Bytes;
-use nativeview_crdt::text::{IdSpan, TextOp, TextReference, TextSeq};
-use nativeview_crdt::{CrdtRecord, PeerId};
+use nativeview_crdt::text::{IdSpan, TextBody, TextOp, TextReference, TextSeq, TextSide};
+use nativeview_crdt::{CrdtRecord, NvCrdtDelta, PeerId, VersionVector};
 
 use super::handlers::{Refused, slot_refusal};
 use super::{Room, RoomPolicy};
-use crate::doc::record_state_key;
+use crate::doc::{record_state_key, text_record};
 use crate::error::SyncError;
 use crate::handles::StateKey;
 use crate::wire::{SyncBody, SyncFrame, SyncRejectReason};
@@ -161,7 +161,10 @@ impl<P: RoomPolicy> Room<P> {
             text_id,
             op: TextOp::Insert { .. },
         } = rec
-            && self.doc.read_text(key).is_some_and(|t| t.waits_for(ids))
+            && self
+                .doc
+                .read_text(key)
+                .is_some_and(|t| !t.awaited(ids).is_empty())
             && let Some(op) = self.refusals.placeholder_in(key, ids)
         {
             let placeholder = CrdtRecord::Text {
@@ -172,6 +175,60 @@ impl<P: RoomPolicy> Room<P> {
             if let Ok(true) = self.accept_text(&placeholder, now_ms, placeholders) {
                 placeholders.push(placeholder);
             }
+        }
+        Ok(())
+    }
+
+    /// Closes the gaps in the operations of `peer`, who lost its local state and cannot send them
+    /// any more. Its next ones are numbered behind everything known.
+    ///
+    /// Text that hangs below a lost character is not lost with it: the character gets a placeholder
+    /// at the end of the document, because nobody knows where it was.
+    pub(super) fn abandon_lost_operations(
+        &mut self,
+        peer: PeerId,
+        now_ms: u64,
+    ) -> Result<(), SyncError> {
+        let mut records = Vec::new();
+        for gap in self.doc.gaps_of(peer) {
+            for (key, awaited) in self.doc.awaited_text(gap) {
+                for span in awaited {
+                    records.push(text_record(
+                        key,
+                        TextOp::Insert {
+                            id: span.id,
+                            parent: None,
+                            side: TextSide::Right,
+                            body: TextBody::Refused(span.len),
+                        },
+                    ));
+                }
+            }
+            self.refusals.skip(gap);
+            self.doc.observe_ops(gap);
+        }
+        for record in &records {
+            self.doc.apply_record_data(record, now_ms)?;
+        }
+        self.refusals.take_skipped(peer, &mut records);
+        if records.is_empty() {
+            return Ok(());
+        }
+        let mut seen = VersionVector::new();
+        for record in &records {
+            seen.observe(record.op_ids().last());
+        }
+        let frame = SyncFrame::new(
+            self.config.room_id,
+            SyncBody::SyncDelta {
+                room_epoch: self.room_epoch,
+                delta: NvCrdtDelta::new(peer, seen, records),
+            },
+        )
+        .encode_bytes()?;
+        let cap = self.config.per_peer_outbox_cap;
+        for session in self.peers.values_mut() {
+            session.push_reliable_delta(frame.clone(), cap);
         }
         Ok(())
     }

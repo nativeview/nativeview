@@ -4,6 +4,7 @@ use std::fmt;
 
 use nativeview_codec::CodecError;
 
+use crate::ranges::OpIdShift;
 use super::hlc::{HlcTimestamp, OpId, PeerId};
 use super::text::{IdSpan, TextOp};
 
@@ -267,6 +268,36 @@ impl CrdtRecord {
             Self::RgaInsert { id, .. } => IdSpan::new(*id, 1),
             Self::Text { op, .. } => op.op_ids(),
             Self::Skipped { ids } => *ids,
+        }
+    }
+
+    /// Moves every id in this record, for renumbering operations nobody else has seen.
+    pub fn renumber(&mut self, shift: &OpIdShift) {
+        match self {
+            Self::LwwSet { op_id, .. }
+            | Self::GCounterSet { op_id, .. }
+            | Self::PnCounterSet { op_id, .. }
+            | Self::OrSetAddU64 { op_id, .. }
+            | Self::OrSetAddString { op_id, .. } => shift.id(op_id),
+            Self::OrSetRemove {
+                removed_tag: target,
+                remove_op,
+                ..
+            }
+            | Self::RgaDelete {
+                target_id: target,
+                remove_op,
+                ..
+            } => {
+                shift.id(target);
+                shift.id(remove_op);
+            }
+            Self::RgaInsert { id, after_id, .. } => {
+                shift.id(id);
+                after_id.iter_mut().for_each(|id| shift.id(id));
+            }
+            Self::Text { op, .. } => op.renumber(shift),
+            Self::Skipped { ids } => shift.id(&mut ids.id),
         }
     }
 }

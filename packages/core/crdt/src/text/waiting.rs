@@ -127,16 +127,16 @@ impl TextSeq {
         self.waiting.values().flatten().map(|w| &w.op)
     }
 
-    /// Returns `true` when a waiting operation refers to a character in `span`, whether or not
-    /// that is what it waits for right now.
-    pub fn waits_for(&self, span: IdSpan) -> bool {
-        self.waiting().flat_map(TextOp::references).any(|r| {
-            let ids = r.ids();
-            matches!(r, TextReference::Chars(_))
-                && ids.id.peer == span.id.peer
-                && ids.id.seq <= span.last().seq
-                && span.id.seq <= ids.last().seq
-        })
+    /// Characters in `span` that waiting operations refer to, whether or not that is what they wait
+    /// for right now.
+    pub fn awaited(&self, span: IdSpan) -> Vec<IdSpan> {
+        let mut out = IdSet::default();
+        for reference in self.waiting().flat_map(TextOp::references) {
+            if let TextReference::Chars(ids) = reference {
+                out.insert(ids);
+            }
+        }
+        out.within(span).collect()
     }
 
     /// Applies everything that waited for one of `arrived`, and whatever that unblocks.

@@ -180,6 +180,7 @@ fn p0_2_dos_caps_out_of_order_gaps_and_max_slots_fail_closed() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
                 token: String::new(),
@@ -282,6 +283,7 @@ fn p1_1_join_blocks_reserved_peers_and_rejoin_evicts_old_bindings() {
             SyncFrame::new(
                 room_id,
                 SyncBody::JoinRoom {
+                    last_seq: 0,
                     peer_id: reserved,
                     role: PeerRole::CrdtPeer,
                     token: String::new(),
@@ -306,6 +308,7 @@ fn p1_1_join_blocks_reserved_peers_and_rejoin_evicts_old_bindings() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: p10,
                 role: PeerRole::CrdtPeer,
                 token: String::new(),
@@ -332,6 +335,7 @@ fn p1_1_join_blocks_reserved_peers_and_rejoin_evicts_old_bindings() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: p11,
                 role: PeerRole::CrdtPeer,
                 token: String::new(),
@@ -349,6 +353,7 @@ fn p1_1_join_blocks_reserved_peers_and_rejoin_evicts_old_bindings() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: p10,
                 role: PeerRole::CrdtPeer,
                 token: String::new(),
@@ -376,6 +381,7 @@ fn p1_2_outbox_cap_1_preserves_control_frames_and_bounds_unjoined_ring() {
             SyncFrame::new(
                 room_id,
                 SyncBody::JoinRoom {
+                    last_seq: 0,
                     peer_id: PeerId::new(pid),
                     role: PeerRole::CrdtPeer,
                     token: String::new(),
@@ -467,6 +473,7 @@ fn p1_2_outbox_cap_1_preserves_control_frames_and_bounds_unjoined_ring() {
             SyncFrame::new(
                 room_id,
                 SyncBody::JoinRoom {
+                    last_seq: 0,
                     peer_id: PeerId::SEED,
                     role: PeerRole::CrdtPeer,
                     token: String::new(),

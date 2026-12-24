@@ -129,6 +129,34 @@ impl SeqRanges {
     }
 }
 
+/// Moves the ids of one peer from some sequence number on, for operations that nobody else has seen
+/// yet: a peer that lost its local state starts numbering anew and learns later which numbers it
+/// used before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpIdShift {
+    /// Whose ids.
+    pub peer: PeerId,
+    /// First sequence number that moves.
+    pub from: u64,
+    /// How far.
+    pub by: u64,
+}
+
+impl OpIdShift {
+    /// Moves one id.
+    #[inline]
+    pub fn id(&self, id: &mut OpId) {
+        if id.peer == self.peer && id.seq >= self.from {
+            id.seq += self.by;
+        }
+    }
+
+    /// Moves spans. None may begin before [`Self::from`] and end behind it.
+    pub fn spans(&self, spans: &mut [IdSpan]) {
+        spans.iter_mut().for_each(|span| self.id(&mut span.id));
+    }
+}
+
 /// Set of operation or character ids of any number of peers.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct IdSet(BTreeMap<u64, SeqRanges>);

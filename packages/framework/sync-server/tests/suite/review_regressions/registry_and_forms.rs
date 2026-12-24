@@ -27,6 +27,7 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
         let bad_join = SyncFrame::new(
             room_a,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: PeerId::new(bad_peer),
                 role: PeerRole::CrdtPeer,
                 token: String::new(),
@@ -52,6 +53,7 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
         let join = SyncFrame::new(
             room_a,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: PeerId::new(pid),
                 role: PeerRole::CrdtPeer,
                 token: String::new(),
@@ -226,6 +228,7 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
     let join_s3 = SyncFrame::new(
         room_a,
         SyncBody::JoinRoom {
+            last_seq: 0,
             peer_id: PeerId::new(30),
             role: PeerRole::CrdtPeer,
             token: String::new(),
@@ -241,6 +244,7 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
     let join_b = SyncFrame::new(
         room_b,
         SyncBody::JoinRoom {
+            last_seq: 0,
             peer_id: PeerId::new(10),
             role: PeerRole::CrdtPeer,
             token: String::new(),
@@ -330,6 +334,7 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
     let join1 = SyncFrame::new(
         room_id,
         SyncBody::JoinRoom {
+            last_seq: 0,
             peer_id: PeerId::new(101),
             role: PeerRole::CrdtPeer,
             token: String::new(),

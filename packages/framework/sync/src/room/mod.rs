@@ -5,6 +5,7 @@
 
 mod config;
 mod handlers;
+mod join;
 mod refusals;
 mod remote;
 mod security;
@@ -252,12 +253,7 @@ impl<P: RoomPolicy> Room<P> {
         let is_catchup = (frame.flags & SYNC_FLAG_FULL_SNAPSHOT) != 0
             && frame.since.get(author) <= self.doc.version_vector().get(author);
         match frame.body {
-            SyncBody::JoinRoom {
-                peer_id,
-                role,
-                token,
-                version_vector,
-            } => self.handle_join(session_id, peer_id, role, token, version_vector, now_ms),
+            join @ SyncBody::JoinRoom { .. } => self.handle_join(session_id, join, now_ms),
             SyncBody::LeaveRoom { peer_id } => {
                 let Some(session) = self.peers.get(&session_id) else {
                     return Err(SyncError::SessionNotFound(session_id));

@@ -6,6 +6,7 @@ use super::anchor::{AnchorBias, TextAnchor};
 use super::votes::Votes;
 use super::{TextError, id_add};
 use crate::hlc::{HlcTimestamp, OpId};
+use crate::ranges::OpIdShift;
 use crate::records::CrdtValue;
 
 /// Side on which a run hangs below its Fugue parent character.
@@ -282,6 +283,37 @@ impl TextOp {
                 joined
             }
             _ => false,
+        }
+    }
+
+    /// Moves every id in this operation, for renumbering operations nobody else has seen.
+    pub fn renumber(&mut self, shift: &OpIdShift) {
+        match self {
+            Self::Insert { id, parent, .. } => {
+                shift.id(id);
+                parent.iter_mut().for_each(|id| shift.id(id));
+            }
+            Self::Delete { op, spans, .. } => {
+                shift.id(op);
+                shift.spans(spans);
+            }
+            Self::Mark { op, start, end, .. } => {
+                for id in [op, &mut start.id, &mut end.id] {
+                    shift.id(id);
+                }
+            }
+            Self::TakeBack {
+                op,
+                targets,
+                chars,
+                fill,
+                ..
+            } => {
+                shift.id(op);
+                shift.spans(targets);
+                shift.spans(chars);
+                fill.iter_mut().for_each(|f| shift.id(&mut f.span.id));
+            }
         }
     }
 

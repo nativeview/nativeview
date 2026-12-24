@@ -316,6 +316,12 @@ impl SyncDoc {
         op
     }
 
+    /// Sequence number of the latest local operation (`0` before the first one).
+    #[inline]
+    pub(crate) fn last_local_seq(&self) -> u64 {
+        self.next_seq - 1
+    }
+
     /// Makes sure that no new local operation takes an id up to `seq`. A peer that lost its local
     /// state and comes back learns this way which ids it used before.
     #[inline]

@@ -51,6 +51,9 @@ impl SyncClient {
                 self.status = RoomStatus::Connected;
 
                 let server_seen_local = server_vv.get(self.peer_id);
+                if server_seen_local > self.sent_through {
+                    self.renumber_unsent(server_seen_local, now_ms);
+                }
                 if server_seen_local > 0 {
                     self.confirm_ops_through(server_seen_local);
                     self.doc.reserve_local_seq(server_seen_local);
@@ -71,6 +74,9 @@ impl SyncClient {
                         )
                         .as_catch_up(server_vv),
                     );
+                }
+                if core::mem::take(&mut self.missed_delta) {
+                    self.enqueue_digest_frame();
                 }
             }
             SyncBody::SyncDigest {
@@ -107,6 +113,11 @@ impl SyncClient {
                     self.enqueue_digest_frame();
                 }
             }
+            // Only the acknowledgement tells which of its own operations the room already knows, so
+            // nothing can be merged before it.
+            SyncBody::SyncDelta { .. } if self.status == RoomStatus::Connecting => {
+                self.missed_delta = true;
+            }
             SyncBody::SyncDelta { room_epoch, delta } => {
                 if self.room_epoch != 0 && room_epoch != self.room_epoch {
                     return Err(SyncError::EpochMismatch {
@@ -126,6 +137,7 @@ impl SyncClient {
                             && delta.version_vector.get(self.peer_id) >= self.judged_through =>
                     {
                         self.doc.close_own_gaps();
+                        self.settle_owed_counts()?;
                     }
                     Ok(_) => {}
                     // Too much is missing to keep more: ask for a complete catch-up instead of

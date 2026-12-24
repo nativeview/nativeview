@@ -8,10 +8,10 @@
 //! see `text.rs`.
 
 use nativeview_crdt::text::{IdSpan, TextBody, TextOp};
-use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, SeqRanges, VersionVector};
+use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, OpIdShift, SeqRanges, VersionVector};
 
 use super::{RoomStatus, SyncClient};
-use crate::doc::{record_state_key, SlotSnapshot};
+use crate::doc::{SlotSnapshot, record_state_key};
 use crate::error::SyncError;
 use crate::handles::StateKey;
 use crate::value::SyncValue;
@@ -92,9 +92,8 @@ impl SyncClient {
         // What was typed and deleted before anyone saw it stays with its author.
         self.doc.withhold_deleted_text(self.sent_through);
         let delta = self.doc.delta_since_for_peer(self.peer_id, room_vv);
-        self.sent_through = self
-            .sent_through
-            .max(self.doc.version_vector().get(self.peer_id));
+        // Everything there is goes along. The own version may lag behind that after a reset.
+        self.sent_through = self.doc.last_local_seq();
         // Placeholders of refused text go along for a room that lost its state. They got their
         // verdict long ago, so there is nothing to wait for or to replay.
         let open = delta.records.iter().filter(|rec| !is_placeholder(rec));
@@ -119,9 +118,13 @@ impl SyncClient {
         self.prune_unused_backups();
     }
 
-    /// Returns `true` when the refusal of `ids` was handled before. The room repeats its refusals
-    /// after a reconnect.
+    /// Returns `true` when there is nothing to do about the refusal of `ids`: it was handled before
+    /// (the room repeats its refusals after a reconnect), or it is about operations this client
+    /// never sent, from before the peer lost its local state.
     pub(crate) fn is_retracted(&self, ids: IdSpan) -> bool {
+        if ids.id.peer == self.peer_id && ids.id.seq > self.sent_through {
+            return true;
+        }
         self.retracted_ops
             .range_at_or_after(ids.id.seq)
             .is_some_and(|(from, to)| from <= ids.id.seq && to > ids.last().seq)
@@ -204,6 +207,76 @@ impl SyncClient {
             keys.push(key);
         }
         keys
+    }
+
+    /// Gives the operations made before joining numbers behind `used`, the last one the room knows
+    /// from this peer.
+    ///
+    /// The room can only know more than this client ever sent when the peer lost its local state.
+    /// Its new operations then carry numbers it has used before, and everyone would take them for
+    /// the old ones. Nobody has seen them yet, so they can still change.
+    pub(crate) fn renumber_unsent(&mut self, used: u64, now_ms: u64) {
+        let from = self.sent_through + 1;
+        let shift = OpIdShift {
+            peer: self.peer_id,
+            from,
+            by: used - self.sent_through,
+        };
+        self.sent_through = used;
+        self.judged_through = used;
+        // Refusals of the old operations concern a state that is gone.
+        self.retracted_ops.insert(from, used + 1);
+        self.doc.reserve_local_seq(used);
+        if self.unacked_records.is_empty() {
+            return;
+        }
+        self.pending_records.clear();
+        let mut last = used;
+        for mut rec in core::mem::take(&mut self.unacked_records) {
+            rec.renumber(&shift);
+            last = last.max(rec.op_ids().last().seq);
+            match rec {
+                CrdtRecord::GCounterSet { .. } | CrdtRecord::PnCounterSet { .. } => {
+                    // A total that starts at zero says nothing about the one from before.
+                    self.owed_counts
+                        .retain(|owed| record_state_key(owed) != record_state_key(&rec));
+                    self.owed_counts.push(rec);
+                }
+                rec => self.unacked_records.push(rec),
+            }
+        }
+        self.doc.reserve_local_seq(last);
+        self.renumbered = Some(shift);
+        self.resync_from_scratch(now_ms);
+    }
+
+    /// Adds what was counted before joining to what this peer had counted earlier.
+    pub(crate) fn settle_owed_counts(&mut self) -> Result<(), SyncError> {
+        for rec in core::mem::take(&mut self.owed_counts) {
+            let Some(key) = record_state_key(&rec) else {
+                continue;
+            };
+            match rec {
+                CrdtRecord::GCounterSet { count, .. } => {
+                    self.gcounter_increment(key, count)?;
+                }
+                CrdtRecord::PnCounterSet { pos, neg, .. } => {
+                    self.pn_increment(key, pos)?;
+                    if neg > 0 {
+                        self.pn_decrement(key, neg)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// How operations made before joining were renumbered, once. Whoever keeps ids of them, for
+    /// example an undo history or an anchor, has to follow
+    /// ([`nativeview_crdt::text::TextHistory::renumber`]).
+    pub fn take_renumbered(&mut self) -> Option<OpIdShift> {
+        self.renumbered.take()
     }
 
     /// Drops all document state and asks for it again, for a refusal that can no longer be matched

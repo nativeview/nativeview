@@ -40,6 +40,7 @@ fn p1_3_atomic_slot_kind_mismatch_and_presence_prevalidation() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
                 token: String::new(),
@@ -279,6 +280,7 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
                 token: String::new(),

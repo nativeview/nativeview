@@ -10,7 +10,7 @@ use super::op::push_span;
 use super::order::RunBody;
 use super::{IdSpan, TextChange, TextError, TextInsert, TextOp, TextReference, TextSeq};
 use crate::hlc::OpId;
-use crate::ranges::IdSet;
+use crate::ranges::{IdSet, OpIdShift};
 
 /// Undo groups kept by a [`TextHistory`].
 const MAX_GROUPS: usize = 1_000;
@@ -202,6 +202,19 @@ impl<K: Clone + PartialEq> TextHistory<K> {
                 group.retain_mut(|(k, entry)| k != key || entry.forget(&ids));
                 !group.is_empty()
             });
+        }
+    }
+
+    /// Follows operations that got other ids before anyone else saw them.
+    pub fn renumber(&mut self, shift: &OpIdShift) {
+        for (_, entry) in self.undo.iter_mut().chain(&mut self.redo).flatten() {
+            match entry {
+                TextUndo::Remove(spans) => shift.spans(spans),
+                TextUndo::TakeBack { targets, chars, .. } => {
+                    shift.spans(targets);
+                    shift.spans(chars);
+                }
+            }
         }
     }
 

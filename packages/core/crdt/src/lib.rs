@@ -89,7 +89,7 @@ pub use hlc::{
 };
 pub use lww::{GCounter, LwwRegister, PnCounter};
 pub use orset::{OrSet, OrSetDelta};
-pub use ranges::SeqRanges;
+pub use ranges::{OpIdShift, SeqRanges};
 pub use rga::{RgaBatch, RgaDelta, RgaList, RgaNode};
 pub use text::{TextOp, TextSeq};
 pub use wire::{

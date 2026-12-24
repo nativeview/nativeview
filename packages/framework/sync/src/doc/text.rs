@@ -261,6 +261,18 @@ impl SyncDoc {
         }
     }
 
+    /// Characters in `missing` that operations in some text wait for.
+    pub(crate) fn awaited_text(&self, missing: IdSpan) -> Vec<(StateKey, Vec<IdSpan>)> {
+        let texts = self.meta.iter().zip(&self.payloads);
+        texts
+            .filter_map(|(meta, payload)| match &payload.data {
+                SyncSlotData::Text(text) => Some((meta.state_key, text.seq.awaited(missing))),
+                _ => None,
+            })
+            .filter(|(_, awaited)| !awaited.is_empty())
+            .collect()
+    }
+
     /// Creates a stable position in the text under `key`.
     pub fn text_anchor(
         &self,

@@ -82,6 +82,33 @@ impl SyncDoc {
         }
     }
 
+    /// Highest sequence number known from `peer`, behind any gaps.
+    pub(crate) fn last_known_seq(&self, peer: PeerId) -> u64 {
+        let ahead = self.out_of_order_seqs.get(&peer);
+        let last = ahead.and_then(|pending| pending.iter().last());
+        last.map_or(self.version_vector.get(peer), |(_, end)| end - 1)
+    }
+
+    /// Operations of `peer` that are missing below the highest known one.
+    pub(crate) fn gaps_of(&self, peer: PeerId) -> Vec<IdSpan> {
+        let mut out = Vec::new();
+        let mut at = self.version_vector.get(peer) + 1;
+        for (start, end) in self
+            .out_of_order_seqs
+            .get(&peer)
+            .into_iter()
+            .flat_map(SeqRanges::iter)
+        {
+            while at < start {
+                let len = u32::try_from(start - at).unwrap_or(u32::MAX);
+                out.push(IdSpan::new(OpId::new(peer, at), len));
+                at += u64::from(len);
+            }
+            at = end;
+        }
+        out
+    }
+
     /// Counts every local operation as seen.
     pub(crate) fn close_own_gaps(&mut self) {
         self.advance_causal_peer(self.local_peer, self.next_seq - 1);

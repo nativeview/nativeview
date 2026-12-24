@@ -596,6 +596,21 @@ fn random_room(seed: u64) {
         if rng.below(10) == 0 {
             desk.hub.trigger_anti_entropy();
         }
+        // Somebody starts again without the local state and types before the room answers.
+        if rng.below(40) == 0 && offline != Some(sid) {
+            let old = desk.hub.disconnect_client(sid, desk.now).expect("known");
+            let mut fresh =
+                SyncClient::with_options(ROOM, old.peer_id(), old.role(), "", 64, 60_000);
+            for text in ["fresh ", "b"] {
+                let typed = TextCommand::Insert { at: 0, text };
+                fresh.edit_text(BODY, &typed, desk.now).expect("edit");
+            }
+            let first = TextCommand::Delete(0..1);
+            fresh.edit_text(BODY, &first, desk.now).expect("edit");
+            let new = desk.hub.add_client(fresh);
+            sids.iter_mut().filter(|s| **s == sid).for_each(|s| *s = new);
+            undos.retain(|(s, _)| *s != sid);
+        }
         desk.assert_bounded(&sids);
     }
     desk.hub.set_faults(NetworkFaults::default());

@@ -1,7 +1,7 @@
 //! Undo, redo, and restoring: operations that switch deletes and marks off and on again.
 
 use super::anchor::AnchorSide;
-use super::op::{DeleteEntry, IdSpan, TextFill, push_span};
+use super::op::{DeleteEntry, IdSpan, TextFill};
 use super::order::{IdKey, RunBody, RunState, key};
 use super::votes::Votes;
 use super::{
@@ -241,25 +241,20 @@ impl TextSeq {
         if targets.is_empty() {
             return Ok(None);
         }
-        let mut withheld: Vec<IdSpan> = Vec::new();
+        let mut fill: Vec<TextFill> = Vec::new();
         if taken {
             for span in chars.iter().filter(|s| s.id.peer == op.peer) {
                 self.for_each_piece(*span, |piece| {
                     if piece.state.body == RunBody::Withheld {
-                        push_span(&mut withheld, piece.span);
+                        let known = self.hidden.parts(piece.span);
+                        fill.extend(known.map(|(span, text)| TextFill {
+                            span,
+                            text: text.to_owned(),
+                        }));
                     }
                 });
             }
         }
-        let fill = withheld
-            .into_iter()
-            .map(|span| TextFill {
-                text: self.text_of(&[span]),
-                span,
-            })
-            // Whoever lost the local state of these characters cannot supply their text.
-            .filter(|f: &TextFill| f.text.chars().count() == f.span.len as usize)
-            .collect();
         let undo = TextUndo::TakeBack {
             targets: targets.clone(),
             chars: chars.clone(),
@@ -374,10 +369,8 @@ impl TextSeq {
         let mut fresh = Self::new();
         for (_, run) in self.store.iter() {
             if run.state.body == RunBody::Withheld {
-                let span = IdSpan::new(run.id, run.len);
-                let text = self.text_of(&[span]);
-                if !text.is_empty() {
-                    fresh.hidden.put(span, &text);
+                for (span, text) in self.hidden.parts(IdSpan::new(run.id, run.len)) {
+                    fresh.hidden.put(span, text);
                 }
             }
         }
