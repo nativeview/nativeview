@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Text fields on the web: writing together, and undo from the menu
+
+- **What others write into a field while its user composes stays**: text that arrived during a composition (Japanese, but also nearly every word on Android) was overwritten as soon as the composition ended. Now both changes are kept, in plain fields and in fields with formatted text. Where both changed the same words, both texts stay, and the user sees it.
+- **Undo from the context menu** in a field with formatted text undoes one step in that field. Safari sends one event for every edit it recorded, to every field it recorded it in, and all of them were obeyed. Chrome and Firefox gray the item out as long as they recorded no edit of their own, which only composed text is; the keys always work.
+- **A field of one line with formatted text** says so to screen readers. Chrome announced it as a field of several lines.
+
+---
+
 ## One place for window insets and for the key of a cached first frame
 
 - **Insets**: hosts copy what the OS reports into the generated records `NvKeyboardInsets`, `NvSafeAreaInsets` and the new `NvDisplayCutoutReport`. `WindowStateLatch` in `nativeview-abi`, which every push already passed, cleans the values and derives the display cutout. The encoders and cutout rules written by hand in C++, Swift, Java and Dart are gone.

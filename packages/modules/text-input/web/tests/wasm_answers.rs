@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::SurfaceId;
+use nativeview_abi::{InteractionEvent, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::WebBackend;
 use nativeview_backend_web_runtime::WebAppSession;
@@ -70,7 +70,7 @@ impl Chat {
                 }),
                 ..TextInputValue::default()
             }));
-            Node::new()
+            let field = Node::new()
                 .with(table_value::<TextInputValue, _>(row))
                 .on_event::<TextInput>(TextInputEvent::Change, move |cx| {
                     cx.event().text().clone_into(&mut latest.borrow_mut());
@@ -79,7 +79,12 @@ impl Chat {
                 .on_event::<TextInput>(TextInputEvent::Submit, move |cx| {
                     outbox.borrow_mut().push(cx.event().text().to_owned());
                     value.set(String::new());
-                })
+                });
+            // Stands in for a second person who writes.
+            let others = Node::new().on_key(InteractionEvent::KeyUp, move |cx| {
+                value.set(cx.event().key().to_owned());
+            });
+            Node::new().child(field).child(others)
         });
         let mut backend = WebBackend::mount_into(host.clone());
         backend.register_table_system(TextInputWebSystem::new());
@@ -156,6 +161,21 @@ impl Chat {
         self.fire(&event.expect("event"));
     }
 
+    fn others_write(&self, text: &str) {
+        let init = web_sys::KeyboardEventInit::new();
+        init.set_bubbles(true);
+        init.set_key(text);
+        let event = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keyup", &init);
+        let others = self.field().next_element_sibling().expect("others");
+        others
+            .dispatch_event(&event.expect("event"))
+            .expect("dispatch");
+        self.session
+            .borrow_mut()
+            .pump_events()
+            .expect("the session survived");
+    }
+
     fn compose(&self, name: &str, data: &str) {
         let init = web_sys::CompositionEventInit::new();
         init.set_bubbles(true);
@@ -182,6 +202,39 @@ fn enter_sends_and_the_app_may_empty_the_field_at_once() {
             assert_eq!(chat.shown(), "", "rich {rich}");
         }
         assert_eq!(chat.sent.borrow().len(), 2);
+    }
+}
+
+/// Two people write in one field, one of them with an input method.
+#[wasm_bindgen_test]
+fn what_others_write_while_the_user_composes_stays() {
+    for rich in [false, true] {
+        let chat = Chat::new(rich);
+        chat.field().focus().expect("focus");
+        chat.input("insertText", Some("hello"));
+        chat.compose("compositionstart", "");
+        match chat.field().dyn_ref::<web_sys::HtmlInputElement>() {
+            Some(input) => input.set_value("helloに"),
+            None => chat
+                .field()
+                .last_child()
+                .expect("run")
+                .set_text_content(Some("elloに")),
+        }
+        chat.compose("compositionupdate", "に");
+        chat.others_write("NEW hello");
+        assert_eq!(
+            chat.shown(),
+            "helloに",
+            "rich {rich}: the browser owns the text"
+        );
+        chat.compose("compositionend", "に");
+        let known = chat.text.borrow().clone();
+        assert_eq!(
+            (chat.shown().as_str(), known.as_str()),
+            ("NEW helloに", "NEW helloに"),
+            "rich {rich}"
+        );
     }
 }
 

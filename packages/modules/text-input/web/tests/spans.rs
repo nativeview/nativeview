@@ -70,7 +70,7 @@ fn an_empty_rich_field_shows_its_placeholder() {
     let (html, _) = render(|tx, node| {
         tx.edit::<TextInput>(node).rich(true).placeholder("Search");
     });
-    assert!(html.contains("data-nv-rich=\"line\"") && html.contains("data-nv-empty=\"1\""), "{html}");
+    assert!(html.contains("data-nv-rich=\"line\"") && html.contains("aria-multiline=\"false\"") && html.contains("data-nv-empty=\"1\""), "{html}");
 }
 
 #[test]

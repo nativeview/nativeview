@@ -1,5 +1,7 @@
 //! What the user does in a rich field: canceled in the browser, applied to the text of the field.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use nativeview_abi::NodeId;
@@ -58,6 +60,9 @@ pub(crate) fn lock(fields: &Mutex<RichFields>) -> MutexGuard<'_, RichFields> {
     fields.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Events that come this close together come from one click.
+const SAME_CLICK_MS: f64 = 50.0;
+
 /// What the handlers of rich fields share.
 #[derive(Clone)]
 pub(crate) struct Rich {
@@ -65,6 +70,8 @@ pub(crate) struct Rich {
     pub(crate) tracker: Arc<Mutex<InputSyncTracker>>,
     pub(crate) ime: Arc<ImeCompositionGuard>,
     pub(crate) sinks: WebRootEventSinks,
+    /// When a menu last asked for undo or redo.
+    pub(crate) stepped_at: Rc<Cell<f64>>,
 }
 
 impl Rich {
@@ -135,6 +142,18 @@ impl Rich {
         }
     }
 
+    /// Undo from a menu. Safari sends one event for every step it recorded itself, to whatever field
+    /// each was made in; the user asked for one step, in the field with the caret.
+    fn menu_step(&self, at: f64, forward: bool) {
+        if at - self.stepped_at.replace(at) < SAME_CLICK_MS {
+            return;
+        }
+        let field = self.fields().focused();
+        if let Some((node, _)) = field.filter(|(_, rules)| rules.editable) {
+            self.undo(node, forward);
+        }
+    }
+
     /// `beforeinput`: everything that can be canceled becomes an edit of the text. What cannot be
     /// (a composition, whatever a browser calls it) is written by the browser and read afterwards.
     fn before_input(&self, ev: &web_sys::Event) {
@@ -153,8 +172,9 @@ impl Rich {
         };
         let kind = input.input_type();
         match kind.as_str() {
-            "historyUndo" => return self.undo(node, false),
-            "historyRedo" => return self.undo(node, true),
+            "historyUndo" | "historyRedo" => {
+                return self.menu_step(ev.time_stamp(), kind == "historyRedo");
+            }
             _ => {}
         }
         let Some(range) = self.target(node, input) else {

@@ -7,6 +7,8 @@ use nativeview_abi::hash::HashMap;
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_text_input::{ControlledText, TextInputEvent, TextInputEventBufExt, TextSelection};
 
+use crate::rich::{change, merge};
+
 pub use nativeview_backend_web::IME_PROCESS_KEY_CODE;
 #[cfg(target_arch = "wasm32")]
 pub use nativeview_backend_web::{read_dom_control_value, write_dom_control_value};
@@ -215,6 +217,15 @@ impl InputSyncTracker {
         }
     }
 
+    /// The text the user composed together with what the app published meanwhile. `None` when it
+    /// published nothing, or asked for its own text with a new `value_gen`.
+    fn merge_pending_value(&self, node_id: NodeId, composed: &str) -> Option<String> {
+        let ctrl = self.controlled.get(&node_id)?;
+        let (theirs, value_gen) = ctrl.pending_publish()?;
+        (value_gen == ctrl.last_value_gen() && theirs != ctrl.dispatched())
+            .then(|| merge(ctrl.dispatched(), composed, theirs))
+    }
+
     /// Commits a backend-driven controlled selection. Returns `true` when the caller must write
     /// `selection` into the DOM control now. `selection_gen == 0` (no request) resets the applied
     /// baseline so a later `0 -> n` request applies again; a new request while `composing` is
@@ -386,8 +397,8 @@ pub fn web_composition_update(
 /// on Android begin one as soon as the caret stands in a word. It reports at most that the caret
 /// moved, and any controlled value and selection
 /// deferred while composing are returned in [`CompositionEndReplay`] for the caller to write into
-/// the DOM control. One that committed text records the user edit and consumes the deferred
-/// selection request instead.
+/// the DOM control. One that committed text consumes the deferred selection request instead, and a
+/// deferred value is merged with what the user composed: both stay.
 #[allow(clippy::too_many_arguments)]
 pub fn web_composition_end(
     guard: &ImeCompositionGuard,
@@ -402,6 +413,15 @@ pub fn web_composition_end(
 ) -> CompositionEndReplay {
     guard.on_composition_end(node_id);
     let committed_text = tracker.value_differs(node_id, full_value);
+    let merged = committed_text
+        .then(|| tracker.merge_pending_value(node_id, full_value))
+        .flatten();
+    let moved = merged.as_deref().and_then(|text| change(full_value, text, None));
+    let live_selection = live_selection.map(|sel| match moved {
+        Some(moved) => TextSelection::new(moved.follow(sel.anchor), moved.follow(sel.focus)),
+        None => sel,
+    });
+    let full_value = merged.as_deref().unwrap_or(full_value);
     let replay_value = tracker.settle_pending_value(node_id, full_value, committed_text);
     let replay_selection = tracker.settle_pending_selection(node_id, committed_text);
     out.push_composition(
@@ -427,8 +447,8 @@ pub fn web_composition_end(
         None => {}
     }
     CompositionEndReplay {
-        value: replay_value,
-        selection: replay_selection,
+        selection: replay_selection.or(live_selection.filter(|_| merged.is_some())),
+        value: replay_value.or(merged),
     }
 }
 

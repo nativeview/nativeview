@@ -1,6 +1,8 @@
 //! Live `wasm32` root DOM listener attachment (`input`, capture `scroll`, `composition*`,
 //! `submit`) and single-line `Enter` submit handling for [`crate::TextInputWebSystem`].
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::hash::HashSet;
@@ -16,7 +18,7 @@ use crate::rich::dom::RichFields;
 use crate::rich::events::{Rich, live_selection, live_value, lock, select};
 use crate::sync::{
     read_dom_control_value, web_composition_end, web_composition_start, web_composition_update,
-    write_dom_control_value, CompositionEndReplay, ImeCompositionGuard, InputSyncTracker,
+    write_dom_control_value, ImeCompositionGuard, InputSyncTracker,
 };
 
 /// Reads the live DOM selection range on an `<input>` or `<textarea>`, converting UTF-16 code-unit
@@ -98,6 +100,7 @@ pub(crate) fn attach_root_listeners(
         tracker: Arc::clone(sync_tracker),
         ime: Arc::clone(ime_guard),
         sinks: ctx.sinks.clone(),
+        stepped_at: Rc::new(Cell::new(f64::NEG_INFINITY)),
     };
     crate::rich::events::attach(ctx, &rich);
     let slot = TextInput::slot();
@@ -228,10 +231,9 @@ pub(crate) fn attach_root_listeners(
                 if let Some(field) = lock(&fields).get_mut(*id) {
                     field.adopt(&full);
                 }
-                let mut replay = CompositionEndReplay::default();
                 sinks.emit(|q, sid, ts| {
                     let mut tracker = sync.lock().unwrap_or_else(|e| e.into_inner());
-                    replay = web_composition_end(
+                    let replay = web_composition_end(
                         &ime,
                         &mut tracker,
                         sid,
@@ -242,21 +244,18 @@ pub(crate) fn attach_root_listeners(
                         live_sel,
                         q,
                     );
+                    // Before the app hears of it: what it answers comes on top.
+                    let value = replay.value.as_deref();
+                    let effective = value.unwrap_or(&full);
+                    let written = value.is_some_and(|v| write_value(&fields, *id, target_el, v));
+                    if let Some(sel) = replay.selection {
+                        select(&fields, *id, target_el, effective, sel);
+                    } else if written
+                        && let Some(actual) = live_selection(&fields, *id, target_el, effective)
+                    {
+                        tracker.record_selection(*id, actual);
+                    }
                 });
-                let effective = replay.value.as_deref().unwrap_or(&full);
-                let value_written = replay
-                    .value
-                    .as_deref()
-                    .is_some_and(|v| write_value(&fields, *id, target_el, v));
-                if let Some(sel) = replay.selection {
-                    select(&fields, *id, target_el, effective, sel);
-                } else if value_written
-                    && let Some(actual) = live_selection(&fields, *id, target_el, effective)
-                {
-                    sync.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .record_selection(*id, actual);
-                }
             }
         });
     }

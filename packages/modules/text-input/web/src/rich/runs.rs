@@ -113,6 +113,40 @@ pub(crate) struct Change {
     pub(crate) new_end: usize,
 }
 
+impl Change {
+    /// Where a place in the old text is in the new one. A place inside the change moves behind it.
+    pub(crate) fn follow(self, offset: u32) -> u32 {
+        let at = offset as usize;
+        let moved = if at <= self.at {
+            at
+        } else if at >= self.old_end {
+            at - self.old_end + self.new_end
+        } else {
+            self.new_end
+        };
+        moved as u32
+    }
+}
+
+/// `theirs` with the user's change from `base` to `mine` made in it as well. Where both changed the
+/// same stretch, both texts stay, theirs first.
+pub(crate) fn merge(base: &str, mine: &str, theirs: &str) -> String {
+    let Some(own) = change(base, mine, None) else {
+        return theirs.to_owned();
+    };
+    let Some(other) = change(base, theirs, Some(own.at)) else {
+        return mine.to_owned();
+    };
+    let (their_text, my_text) = (&theirs[other.at..other.new_end], &mine[own.at..own.new_end]);
+    if own.at < other.old_end && other.at < own.old_end {
+        let (start, end) = (own.at.min(other.at), own.old_end.max(other.old_end));
+        return [&base[..start], their_text, my_text, &base[end..]].concat();
+    }
+    let start = other.follow(own.at as u32) as usize;
+    let end = other.follow(own.old_end as u32) as usize;
+    [&theirs[..start], my_text, &theirs[end..]].concat()
+}
+
 /// The one stretch in which `new` differs from `old`. Where several fit ("aa" with an "a" typed),
 /// it ends at `caret`, where the edit was made.
 pub(crate) fn change(old: &str, new: &str, caret: Option<usize>) -> Option<Change> {
@@ -259,6 +293,35 @@ mod tests {
                 new_end: 3
             })
         );
+    }
+
+    #[test]
+    fn two_changes_of_one_text_both_stay() {
+        for (base, mine, theirs, both) in [
+            ("one two", "one twoX", "NEW one two", "NEW one twoX"),
+            ("one two", "Xone two", "one two NEW", "Xone two NEW"),
+            (
+                "one two three",
+                "one three",
+                "one two three four",
+                "one three four",
+            ),
+            ("one two three", "one 2 three", "one two 3", "one 2 3"),
+            ("same", "same", "theirs", "theirs"),
+            ("same", "mine", "same", "mine"),
+            // The same stretch: nothing anybody wrote is dropped.
+            ("a 14 b", "a 30 b", "a 7 b", "a 730 b"),
+            ("one two three", "one X three", "one three", "one Xthree"),
+            ("abcdef", "aXf", "abYef", "aYXf"),
+            ("a", "aä", "a🌍", "aä🌍"),
+            ("", "x", "y", "xy"),
+        ] {
+            assert_eq!(
+                merge(base, mine, theirs),
+                both,
+                "{base:?} {mine:?} {theirs:?}"
+            );
+        }
     }
 
     #[test]
