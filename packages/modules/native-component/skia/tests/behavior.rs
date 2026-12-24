@@ -38,7 +38,7 @@ fn registered_painter_gets_props_and_unregistered_paints_placeholder() {
     });
     let mut registry = SkiaTableRegistry::new();
     nativeview_native_component_skia::register(&mut registry, system);
-    let system = registry.get(NativeComponent::slot()).expect("registered");
+    let system = registry.retained().get(NativeComponent::slot()).expect("registered");
 
     let (store, nodes) = store_with(&["Dial", "Missing"]);
     let mut surf = CpuSkiaSurface::new_with_scale(120, 40, 1.0).expect("cpu surface");
