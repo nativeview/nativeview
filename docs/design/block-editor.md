@@ -1,6 +1,6 @@
 # Block Editor & Shared Rich Text
 
-> **Status:** Slices 1 and 2 built, the rest proposed
+> **Status:** Slices 1 to 4 built, § 3.4 and the rest proposed
 > **Scope:** `packages/core/crdt` (text sequence), `packages/framework/sync*` (rooms), new `packages/framework/editor`, `packages/modules/text-input` (peer carets), `packages/framework/ui/src/text_editing` (shared editing state)
 > **Backlog:** WYSIWYG / Block Rich-Text Editor
 
@@ -212,6 +212,179 @@ Rejected: writing the new text into the same sequence. Both versions then stand 
 - **Undo** reverts the local user's transactions in place, never someone else's text.
 - Block kinds state what they allow. An unknown kind from a newer peer is kept and shown as locked, never dropped.
 
+### 3.4 Statements (planned)
+
+This replaces how § 3.3 replaces passages, decides about suggestions, and undoes. Nothing of it is built yet.
+
+**The problem.** A rewrite is two things today: deletes in the old text and an entry in the log. Each has its own rule for who switched it off (`Votes` in the text, voices in the log), and both travel and are judged on their own. Whenever the two disagree, words are lost or a sentence appears that nobody wrote: two people who decide differently at the same time leave two empty versions, a refused entry leaves its deletes behind, and undoing a rewrite below another one puts the old words next to the new ones.
+
+**The rule.** What a document says follows from the statements in effect, and from nothing else.
+
+1. **No statement hides a character it does not name.** A statement names what its author saw. Whatever else shows up in the same place was written by somebody who did not know of it, so it stays visible or stands there as a version.
+2. **A statement is in effect or not, as a whole.** Its deletes, its formatting, and its entries have one state, kept in one place.
+3. **A statement says which earlier ones it answers.** Two that do not answer each other were made at the same time. No clock and no rank is involved.
+
+#### Units: all or nothing
+
+`CrdtRecord::Unit` holds the records of one user action with consecutive ids of one author. The room gives one verdict for it, everybody applies it in one go, and a refusal names all its ids, so the author takes all of it back. This belongs in `nativeview-sync`, not in the editor: moving a card from one list to another or a booking with its counter have the same problem.
+
+- `RoomPolicy::validate_unit(principal, doc, records)` judges it. By default it asks `validate_record` for each record, and one refusal refuses all. A policy that wants "text of this peer only with its origin" can now see both together; `nativeview_editor::names_its_origin(records, kind)` answers that question.
+- The room checks everything that could fail (kind of the slot, limits, references) before it applies the first record.
+- A single record, such as a keystroke, is its own unit and travels as today. Typing does not join a unit.
+- The author remembers where its units begin and end, so a catch-up sends them whole again. A unit larger than a frame is an error for its author before anything is written.
+- A refused list entry that accepted ones hang below becomes a placeholder, as refused text does today.
+
+#### Saying what is in effect
+
+`CrdtRecord::Say { op, targets, chars, value, answers }`, also in `nativeview-sync`, replaces `TextOp::TakeBack` and five kinds of log entries.
+
+- `targets` are operations, by the key of their slot. Deletes, formatting, and list entries can be switched; `chars` limits it to some characters of a delete, for restoring part of a passage. Inserted characters are not switched: whoever wants them gone names them in a delete (rule 1).
+- `value` is `On`, `Off`, or `Open` (as if nobody had said anything).
+- `answers` names the earlier says about the same target that this one replaces. Those that nobody has answered count. If they agree, that is the state; `Open` counts only when it is alone. If `On` and `Off` stand against each other, the target is **contested**. A contested delete hides nothing.
+- Without any say, an operation is in effect, except in a unit marked as **proposed**.
+- An answered say is dropped once the room has judged the answer, so undoing and redoing a thousand times leaves one.
+- An author's say that is still on its way may be refused. Until then the next one repeats what that one answered.
+
+Undo and redo of anything is then one unit: `Off` or `On` for the deletes, the formatting, and the entries of a step, and a delete of the own characters it had inserted. An undo answers only the own say, so the decision of somebody else stands. A choice answers all it knows.
+
+#### Replacing a passage
+
+One unit: a delete that names the old characters, an entry `Replace { from, to }` with the place, the insert of the new text into a text of its own, and its formatting. The entry repeats neither the characters nor the deletes: they are in the same unit.
+
+**The place** is what is read between two characters outside, in the order of the block, whatever text it is in. It has **changed** when there is something in it that the unit does not name: a character (a separator is one), a delete or a formatting that begins or ends in it, or another rewrite. An insertion is a rewrite that names no character.
+
+- Two rewrites are in conflict when they name a common character, or when one names none and stands in the other's place or at its edge. Two that replace neighboring words are not.
+- What is typed exactly between two neighboring places belongs to the front one.
+- Deleting or replacing the word next to a passage does not change it. Typing directly next to it does.
+- Formatting that reaches beyond the place on both sides also covers the new text. Formatting or a comment that begins or ends in it is a change.
+
+**One question, one function.** `TextSeq::passage` keeps edges and characters, `TextSeq::passage_state` answers `Same` or `Changed`, and the editor asks it for every text the place runs through. `EdgeChanged`, the neighbors, and the second implementation in `parts.rs` go.
+
+**An open passage** has a version for every rewrite that nobody has turned down, and one for the old passage if it has changed. A version is turned down by a choice that names it, unless there is something in it that the choice did not know. Each version tells who wrote its characters (from their ids), who chose it, and who only wrote the rewrite.
+
+**A choice** is a unit: an entry `Choose { place, version, seen }` and one say per rewrite, `On` for the chosen one and `Off` for the others, answering all earlier ones. It deletes nothing: the text of a version nobody chose is not read because its rewrite is off. `seen` are the operations in the place its author knew, so whatever arrives later opens it again.
+
+**A rewrite whose ground is gone.** A rewrite made inside another one stands and falls with the place it is in. If the outer one is taken back, the inner one is a change in it that its author did not name, so the outer text stays as a version, with the inner rewrite in it. If somebody chooses against the outer one and knew the inner one, both are gone. A rewrite never becomes a block of its own.
+
+#### Suggestions
+
+A suggestion is a unit marked as proposed: the same records as the change itself, with no effect until somebody says `On`. One part is one unit, so a part that was refused is missing as a whole, and parts are named by the id of their unit and not by their number.
+
+- **Accept** is one `On`. Two people who accept at once say the same thing, and one of them can take it back alone.
+- **Decline** is `Off`. `On` against `Off` at the same time leaves the passage open, with both names. Today the acceptance silently wins.
+- **Keep both** says `On` for the entry and `Off` for the delete, with an entry `Beside { order, joint }`. `order` puts the new text in front or behind. `joint` is a text of its own that holds a space or nothing, chosen by what the two sides end and begin with. If several people do this at once, the joint that comes first in the log is read, so there is one space.
+- **What is out of date.** Every part has a state, not only rewrites: `Changed` also when the kind of the block is not the one its author saw, when the block it should follow has been removed, or when the place now runs over two blocks.
+- **Taking back an acceptance** can leave words of others in the accepted text. A rewrite then is an open passage with that text and the old one. An inserted block stays where it is, as an open passage with its text on one side and nothing on the other. What was put behind it stays there, because a slot stays a slot whether its entry is in effect or not.
+- **`Editor::withdraw`**, and undo by its author, say `Off` and delete the characters of the proposal in one unit. From then on the room keeps them to itself like all deleted text. If somebody has accepted it without knowing that, the acceptance and the withdrawal are contested: the text stays readable until a person decides.
+
+#### Text of replaced passages
+
+Replaced characters are deleted characters, so nobody who joins later gets them, and `nativeview-sync` needs to know nothing about passages. One case needs more: an open passage shows the old words next to the new ones, and a late reader has to see the same versions as everybody else.
+
+- `SyncClient::request_text(key, spans)` asks the room for characters without text. `RoomPolicy::may_read_hidden(principal, doc, key, spans)` decides, and refuses by default.
+- `nativeview_editor::is_in_open_passage(doc, key, spans)` is the answer for documents. It reads the document once per request, and requests come only from people who joined while a passage was open.
+
+| Way | Why not |
+| :-- | :-- |
+| The room computes what is hidden from the log, through a hook for every catch-up | every server has to run the editor's code to send anything, a forgotten hook leaks silently, and each join reads all documents |
+| A mark "do not send" next to the text, separate from what is in effect | two states again. When they disagree, text is missing or leaks |
+| Keep the old words in the entry | the log goes to everybody |
+| **A delete that is in effect while its unit is** (chosen) | one state for the document and for what travels. Costs the request above |
+
+#### Order in the log
+
+An entry is appended behind the last one its author sees, so the order of the list is an order in which every entry comes after all its author knew, on every replica. The later entry about a slot, a kind, or an attribute wins by that order. `Entry::rank` goes, and with it the limit for ranks far ahead: an entry can only point at entries that exist.
+
+Undoing a move, a split, a join, or a kind is `Off` for its entries. The one before counts again by itself, and one that somebody wrote since still wins.
+
+#### At the same time
+
+P1 to P24 are the cases of the review these rules come from.
+
+| | At the same time, or in this order | Today | Then |
+| :-- | :-- | :-- | :-- |
+| P1 | A inserts "30", B "7 working" at one place | 307 working | {30 \| 7 working}; the second of two suggestions is `Changed` once the first is accepted |
+| P2 | A: "14" → "30", B inserts "0" behind or inside "14" | 300 | {30 \| 140}, {30 \| 104} |
+| P3 | A: "14" → "30". B, knowing it: "within 30 days" → "at once". A undoes | {at once \| within  days}14 | {at once \| within 14 days} |
+| P4 | A accepts "30", B types " working" behind it, A undoes | B's word is in the open suggestion | {30 working \| 14}, with B among its authors |
+| P4 | A accepts a block, B writes in it and adds one behind it, A undoes | the block is gone, B's own is at the end | {Clause. B's words \| } where it was, B's block behind it |
+| P5 | a passage over two joined parts, then somebody parts them there | `Same`; text goes from both blocks | `Changed`. Accepted: {1+2 \| one} in the first block, " two omega" untouched |
+| P6 | A and B write "30", one of them bold or as a program | one of the two formats is lost | {30 \| **30**}. Once only if words, formatting, and origin are the same |
+| P7 | A chooses "30", B "7 working" | { \| \| 14} | {30 (A) \| 7 working (B)}, open until somebody who knows both chooses |
+| P7 | A chooses "30", B the typed "140" | { \| 14} | {30 (A) \| 140 (B)} |
+| P7 | both choose the same | it | it |
+| P7 | A accepts, B declines | accepted | {30 (A) \| 14 (B)} |
+| P7 | A accepts instead of, B next to the passage | " 30" | {30 (A) \| 14 30 (B)} |
+| P7 | both accept next to it | 14  30 | 14 30 |
+| P8 | B rewrites "long" in A's new text, A undoes A's | B's word is a locked block at the end | {30 working days \| 14 days} |
+| P9 | A: "14" → "30", B: " days" → " weeks", C types "0" between them | the "0" is in two passages | {30 \| 140} weeks |
+| P10 | a suggestion with a part that inserts nothing | the next part changes its meaning | refused before anything is written |
+| P11 | pasting blocks next to an open passage | an error, and an empty block | an error, and nothing else: a failed command never sends its unit |
+| P12 | a rule refuses the text, the entry, or the origin of a rewrite | the old words are gone, or a program's words look like a person's | the document is as before, for everybody |
+| P13 | an entry that claims to be the last word for good | no effect, by a limit | cannot be written |
+| P14 | an entry about billions of characters | read at once | read at once |
+| P15 | somebody marks a program's words with the program's mark | they are no longer the program's | a mark of an origin kind on foreign characters has no effect; clearing it does |
+| P16 | the author takes a suggestion back | everybody who joins reads it | nobody new gets it |
+| P17 | keep "14" and "(30)", "–30", "„30“" | 14(30) | 14 (30), 14 –30, 14 „30“ |
+| P18 | a kind is suggested, then somebody changes it. A block is to follow one that is removed | `Same` | `Changed`. Accepting still works: it is a decision of the one who sees it |
+| P19 | a rewrite of an empty block | in the block | the same |
+| P20 | P7 for two accepted suggestions | {30 \| 7 working \| 14} | {30 (A) \| 7 working (B)} |
+| P21 | one accepts a rewrite of a word, the other the removal of the block | open, both versions | the same: { \| Fee: 200 EUR} |
+| P22 | an entry behind one that was refused | works through its rank | works through a placeholder |
+| P23 | a split is refused, text typed behind it is not | the text is there, the split is not | the same |
+| P24 | A: "two" → "2", B splits inside "two" | {2 \| tw¶o} | the same. Choosing one gives exactly what it showed |
+| | A comments on "14" or makes it bold, B: "14" → "30" | comment and bold are gone | {**14** \| 30} |
+| | A makes the whole paragraph bold, B: "14" → "30" | "30" is not bold | all bold |
+
+#### What goes
+
+`TextOp::TakeBack` and `Votes`, `fill` moves to `Say`; `Change::Accept`, `Withdraw`, `Decline`, `Reopen`, `Return`, `Show`; `Replace::deletes` and the characters in `Stretch`; `Entry::rank` and `Entry::suggested`; `Replacement`, `voices`, `known`, `drop_replacement`, `deletes_on_passage`, `revive`, `StandsFor`, and the restoring entries of undo; `PassageState::EdgeChanged`; `Passage::block`, which nobody reads. Older documents cannot be read.
+
+#### What changes for a surface
+
+| Now | Then |
+| :-- | :-- |
+| `Block::{id, kind, attributes, segments, split_from, open}`, offsets, `text`, `marked` | the same |
+| `OpenPassage { id, at, versions }` | the same, and `at` as before |
+| `Version::{replacement, author(), text(doc), chars()}` | `Version::{id, authors(), chosen_by(), text(doc), chars()}`. `id: Option<Id>`, `None` is the old passage |
+| `Editor::choose(passage, index)` | `choose(passage, version: Option<Id>)`: an index can mean another version by the time somebody clicks |
+| `SuggestedPart` by index, `accept(id, parts, keep)` | `SuggestedPart::id`, `accept(&[part ids], keep)`, `Keep::{New, Before, After}` |
+| `SuggestionStatus::{Open, Accepted, Declined}` | and `Contested`, `Withdrawn` |
+| `SuggestedPart::passage` | `state`, for every kind of part |
+| `Editor::undo`, `redo` | the same |
+| | `Editor::withdraw`, `Editor::missing_text(doc)` with what to pass to `request_text` |
+
+#### What it costs
+
+Measured today, optimized, on a desktop that was busy with other work, so the times are upper bounds and a comparison and not a promise:
+
+| Document | Reading it | One keystroke |
+| :-- | --: | --: |
+| 300 blocks | 1.1 ms | 0.9 ms |
+| 300 blocks, 100 rewrites | 1.4 ms | 3.2 ms |
+| 2,000 blocks | 22 ms | 38 ms |
+| 2,000 blocks, 500 rewrites | 22 ms | 22 ms |
+
+A keystroke costs a whole read, and seven times the blocks cost twenty times as much: `Structure::fill` looks through every latest entry for the attributes of each block. Rewrites do not add much.
+
+**Keystroke.** Typing stays a plain text operation: no unit, no entry, no say. Every command reads the whole structure today. The editor keeps the structure it has read, with the revision of the log and of each text. While the log is the same, a change in a text moves only the ranges of the segments of that text, and the places that run through it are asked again. That is O(segments of the text), a handful, whatever the length of the document.
+
+**Reading.** The effect of an operation is looked up and not computed from all entries. Finding the conflicts takes one walk over what is read, with the places that are open at that point, so O(entries + segments + rewrites · log rewrites) and no comparison of every rewrite with every segment.
+
+**Traffic.** Accepting is one say of about 30 bytes instead of one delete per text and an entry that names them all. The rewrite names its characters once instead of twice.
+
+**Goal, checked by a benchmark and an allocation test:** 2,000 blocks with 500 rewrites read in under 5 ms, and one keystroke in them under 50 µs, optimized on a desktop.
+
+#### Order of building
+
+Each step lands alone, green, with the table above as tests that are red first.
+
+1. `Unit` and `validate_unit` in `nativeview-crdt` and `nativeview-sync`, placeholders for refused list entries. The editor sends its transactions as units. This closes P12.
+2. `Say` in both crates, `History` on top of it, `TakeBack` goes. The editor's undo becomes `Say`, `rank` goes.
+3. One `passage_state`, places, conflicts, `Choose`, versions with authors and choices. This closes P1 to P9, P20, P21.
+4. Proposed units, `withdraw`, `Beside`, states for every part. This closes P16 to P18.
+5. `request_text`, the cached structure, and attributes looked up by block.
+
 ## 4. Editing surface
 
 ### 4.1 Between blocks
@@ -244,6 +417,7 @@ Each lands on its own with tests, docs, and a live check.
 | 2 (built) | Text slots in `SyncDoc`, rooms, `use_synced_text`, selections in presence | two clients over `MemorySyncHub` with loss and delay; a rejected record rolls back locally |
 | 3 (built) | Shared editing state moved out of `markdown` into `nativeview_ui::text_editing` | `MarkdownInput` behaves as before on top of it; no second copy. A value set from outside begins the undo steps anew, so nobody can undo what others wrote |
 | 4 (built) | `nativeview-editor` model: blocks, commands, undo, suggestions, rewrite rule, origin, copies | headless tests for every command at block edges, with emoji, combining marks, RTL |
+| 4b | Statements (§ 3.4) | the table in § 3.4 as tests, and a random test in which refusals, lost frames, and undo lose no word of anybody |
 | 5 | `BlockEditor` on Web and Skia: structure keys, toolbar, clipboard | live check including IME (Japanese, German dead keys), VoiceOver, 300 blocks |
 | 6 | Peer carets and decorations on every leaf | live check on each locally runnable host |
 | 7 | Cross-block selection, touch handles | live check with mouse, keyboard, and touch |
