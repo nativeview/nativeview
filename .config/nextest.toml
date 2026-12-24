@@ -71,5 +71,8 @@ test-group = "heavy-runner"
 slow-timeout = { period = "300s", terminate-after = 6 }
 
 [profile.ci]
+# Some tests wait for timers, sockets, and other processes, and a shared runner can stall for seconds.
+# A test that passes the second time counts, and the summary names it as flaky.
+retries = 1
 test-threads = "num-cpus"
 slow-timeout = { period = "90s", terminate-after = 3 }

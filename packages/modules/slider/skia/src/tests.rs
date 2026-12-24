@@ -330,7 +330,7 @@ fn slider_skia_fluid_capsule_expands_on_press_and_has_no_thumb() {
     // no circular white thumb at x=80, and y=8 stays black (clear).
     surf.canvas().clear(Color::BLACK);
     let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
-    // The first paint of a thread sets up its thread-local storage, which allocates on Linux.
+    // The very first paint allocates once when the whole workspace is built together.
     let _ = SliderSkiaSystem.paint(&store, rest, &target);
     surf.canvas().clear(Color::BLACK);
     let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
@@ -436,7 +436,7 @@ fn slider_skia_bidirectional_neutral_fill_and_ticks_zero_alloc() {
     let mut buf = PixelBuffer::new(160, 28);
 
     // Fluid bidirectional fill.
-    // The first paint of a thread sets up its thread-local storage, which allocates on Linux.
+    // The very first paint allocates once when the whole workspace is built together.
     let _ = SliderSkiaSystem.paint(
         &store,
         fluid_neutral,
