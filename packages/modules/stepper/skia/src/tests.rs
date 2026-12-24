@@ -122,6 +122,8 @@ fn stepper_skia_paints_ltr_rtl_boundary_dimming_zero_alloc_and_hit_tests() {
     assert_eq!(allocs, 0);
 
     // Display::None child still paints (0 alloc).
+    // The first paint of a thread sets up its thread-local storage, which allocates on Linux.
+    let _ = StepperSkiaSystem.paint(&store, with_hidden, &target);
     let (drew_hid, allocs) = nativeview_test_support::count_allocs(|| {
         StepperSkiaSystem.paint(&store, with_hidden, &target)
     });

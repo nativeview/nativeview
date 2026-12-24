@@ -93,6 +93,8 @@ fn time_picker_skia_paints_ltr_rtl_disabled_dark_zero_alloc_and_defers_on_childr
     assert_eq!(allocs, 0);
 
     // Display::None child still paints (0 alloc).
+    // The first paint of a thread sets up its thread-local storage, which allocates on Linux.
+    let _ = TimePickerSkiaSystem.paint(&store, with_hidden, &target);
     let (drew_hid, allocs) = nativeview_test_support::count_allocs(|| {
         TimePickerSkiaSystem.paint(&store, with_hidden, &target)
     });
