@@ -95,6 +95,8 @@ test('NvShaderElement and React NvShader wrapper apply props cleanly at 0 Hz idl
   for (const fn of effects) fn();
   assert.equal(el.preset, NvShaderPreset.RIPPLE_WAVE);
   assert.equal(el.isRunning, false);
+  assert.equal(el.animating, true);
+  assert.equal((el as { animate?: unknown }).animate, undefined, 'the element does not shadow Element.animate');
 
   const standalone = NvShader({ react: fakeReact, preset: 'noise-grain' }) as { type: string };
   assert.equal(standalone.type, 'nv-shader');

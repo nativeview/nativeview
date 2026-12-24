@@ -63,7 +63,7 @@ export class NvShaderElement extends BaseHTMLElement {
   get preset(): number {
     return this._preset;
   }
-  set preset(value: ShaderPresetInput) {
+  set preset(value: ShaderPresetInput | (string & {})) {
     const next = parseShaderPreset(value);
     if (this._preset === next) return;
     this._preset = next;
@@ -108,10 +108,11 @@ export class NvShaderElement extends BaseHTMLElement {
     this.renderFrame();
   }
 
-  get animate(): boolean {
+  /** The `animate` attribute; `animate` itself is a method of every DOM element. */
+  get animating(): boolean {
     return this._animate;
   }
-  set animate(value: boolean) {
+  set animating(value: boolean) {
     const next = Boolean(value);
     if (this._animate === next) return;
     this._animate = next;
@@ -180,7 +181,7 @@ export class NvShaderElement extends BaseHTMLElement {
         this.timeS = parseNumAttr(newValue, 0);
         break;
       case 'animate':
-        this.animate = parseBoolAttr(newValue, false);
+        this.animating = parseBoolAttr(newValue, false);
         break;
       case 'paused':
         this.paused = parseBoolAttr(newValue, false);

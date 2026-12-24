@@ -33,7 +33,8 @@ export function sanitizeShaderF32(v: number): number {
   return Math.fround(v);
 }
 
-export function parseShaderPreset(value: ShaderPresetInput | null | undefined): number {
+/** The preset of a number or a name; anything unknown, as in a mistyped attribute, is the default. */
+export function parseShaderPreset(value: ShaderPresetInput | (string & {}) | null | undefined): number {
   if (typeof value === 'number' && Number.isFinite(value)) {
     const v = value | 0;
     if (v >= NvShaderPreset.CUSTOM && v <= NvShaderPreset.CHROMATIC_GLASS) return v;
