@@ -29,7 +29,9 @@
 #endif
 
 #if NV_HOST_TEST_HAS_ASAN
-#include <sanitizer/allocator_interface.h>
+// Declared here: GCC links this function but does not ship `sanitizer/allocator_interface.h`.
+extern "C" int __sanitizer_install_malloc_and_free_hooks(
+    void (*malloc_hook)(const volatile void*, size_t), void (*free_hook)(const volatile void*));
 #endif
 
 namespace nv::host::testing {
