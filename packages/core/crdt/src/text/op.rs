@@ -199,6 +199,7 @@ impl TextOp {
     /// The part of this operation that takes the ids `skip..skip + take` of [`Self::op_ids`].
     ///
     /// `skip` must be smaller than their number.
+    #[doc(hidden)]
     pub fn slice(&self, skip: u32, take: u32) -> Self {
         match self {
             Self::Insert {
@@ -243,6 +244,7 @@ impl TextOp {
     /// Joins `next` into this operation when it directly continues it: more characters typed at
     /// the end, or another step of a held-down delete key. Returns `false` and changes nothing
     /// otherwise.
+    #[doc(hidden)]
     pub fn try_append(&mut self, next: &Self) -> bool {
         let ids = self.op_ids();
         let more = next.op_ids();

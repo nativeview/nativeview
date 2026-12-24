@@ -71,10 +71,8 @@ pub fn apply_markdown_format(
             set_heading(text, selection, level.clamp(1, 6), true)
         }
         MarkdownFormatAction::HeadingCycle => {
-            let ls = nativeview_ui::text_editing::line_start(text, s);
-            let current =
-                parse_line_prefix(&text[ls..nativeview_ui::text_editing::line_end(text, s)])
-                    .heading;
+            let ls = super::lines::line_start(text, s);
+            let current = parse_line_prefix(&text[ls..super::lines::line_end(text, s)]).heading;
             let next = match current {
                 0 => 1,
                 1 => 2,

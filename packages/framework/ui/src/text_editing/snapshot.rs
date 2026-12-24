@@ -48,9 +48,8 @@ impl TextSnapshot {
 }
 
 /// Saturating `usize` to `u32` offset conversion, for [`TextSelection`].
-#[must_use]
 #[inline]
-pub fn to_u32(v: usize) -> u32 {
+pub(super) fn to_u32(v: usize) -> u32 {
     u32::try_from(v).unwrap_or(u32::MAX)
 }
 
@@ -60,42 +59,6 @@ pub fn to_u32(v: usize) -> u32 {
 pub fn selected_range(text: &str, sel: TextSelection) -> (usize, usize) {
     let (a, b) = sel.clamp(text).ordered();
     (a as usize, b as usize)
-}
-
-/// Returns `text[..start] + insert + text[end..]` with a single allocation.
-#[must_use]
-pub fn splice(text: &str, start: usize, end: usize, insert: &str) -> String {
-    let mut out = String::with_capacity(text.len() - (end - start) + insert.len());
-    out.push_str(&text[..start]);
-    out.push_str(insert);
-    out.push_str(&text[end..]);
-    out
-}
-
-/// Byte offset of the start of the line containing `pos`.
-#[must_use]
-#[inline]
-pub fn line_start(text: &str, pos: usize) -> usize {
-    text.as_bytes()[..pos]
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |i| i + 1)
-}
-
-/// Byte offset of the end of the line containing `pos` (excluding `\n` and a trailing `\r`).
-#[must_use]
-#[inline]
-pub fn line_end(text: &str, pos: usize) -> usize {
-    let bytes = text.as_bytes();
-    let nl = bytes[pos..]
-        .iter()
-        .position(|&b| b == b'\n')
-        .map_or(text.len(), |i| pos + i);
-    if nl > pos && bytes[nl - 1] == b'\r' {
-        nl - 1
-    } else {
-        nl
-    }
 }
 
 /// Detects whether `next` equals `prev` with one range `s..e` replaced by exactly `inserted`,

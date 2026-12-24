@@ -2,8 +2,9 @@
 
 use std::fmt::Write as _;
 
+use super::lines::{line_end, line_start};
 use nativeview_text_input::TextSelection;
-use nativeview_ui::text_editing::{TextSnapshot, line_end, line_start, selected_range};
+use nativeview_ui::text_editing::{TextSnapshot, selected_range};
 
 use super::lines::{ListMarker, in_code_fence, parse_line_prefix};
 

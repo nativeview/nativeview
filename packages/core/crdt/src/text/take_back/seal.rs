@@ -9,6 +9,7 @@ impl TextSeq {
     /// The own operation `op`, which has not been sent yet, as it leaves its author, or `None` when
     /// it goes as it is. Characters that are deleted by now keep their text here: they travel as
     /// [`super::TextBody::Withheld`], also in every later delta.
+    #[doc(hidden)]
     pub fn seal(&mut self, op: &TextOp) -> Option<Vec<TextOp>> {
         match op {
             TextOp::Insert { .. } => {
@@ -58,6 +59,7 @@ impl TextSeq {
 
     /// Removes text from a [`TextOp::TakeBack`] for characters whose text is known here already: a
     /// room takes no one's word for what it knows itself.
+    #[doc(hidden)]
     pub fn drop_known_fill(&self, op: &mut TextOp) {
         let TextOp::TakeBack { fill, .. } = op else {
             return;

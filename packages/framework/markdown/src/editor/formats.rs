@@ -1,8 +1,9 @@
 //! Zero-allocation active-format detection ([`active_markdown_formats`]) at the caret /
 //! selection, backed by the single-line inline span scanner in [`super::scan`].
 
+use super::lines::{line_end, line_start};
 use nativeview_text_input::TextSelection;
-use nativeview_ui::text_editing::{line_end, line_start, selected_range};
+use nativeview_ui::text_editing::selected_range;
 
 use super::actions::MarkdownFormatAction;
 use super::lines::{ListMarker, in_code_fence, parse_line_prefix};

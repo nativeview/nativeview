@@ -14,8 +14,5 @@ pub use keys::{TextKeyCommand, editor_shortcut_modifier, shortcut_letter};
 pub use mentions::{
     MentionListNames, MentionProvider, Mentions, active_mention_query, apply_mention_completion,
 };
-pub use snapshot::{
-    TextSnapshot, caret_after_change, line_end, line_start, locate_insertion, selected_range,
-    splice, to_u32,
-};
+pub use snapshot::{TextSnapshot, caret_after_change, locate_insertion, selected_range};
 pub use state::{TextEditKind, TextEditorState};

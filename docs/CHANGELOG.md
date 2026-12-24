@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Smaller public surface for text editing
+
+- **`TextEditorState`, `MarkdownInput`**: a controlled value that changes from outside begins the undo steps anew. Before, every such change was a step of its own, so with a value other people edit, undo took back what they had written.
+- **`nativeview_ui::text_editing`** no longer exports `splice`, `line_start`, `line_end`, and `to_u32`; they live in `markdown`, their only user.
+- Methods of `TextSeq` and `TextOp` that only rooms need are hidden from the documentation.
+
+---
+
 ## Undo that survives refusals
 
 - **`History<E>` (`packages/core/crdt/src/history.rs`)** is the one undo history for texts (`TextHistory`) and for the block editor, which had its own with the same gaps.

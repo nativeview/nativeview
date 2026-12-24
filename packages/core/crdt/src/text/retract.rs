@@ -128,6 +128,7 @@ impl TextSeq {
     }
 
     /// Reports whether refused characters are kept because something refers to them.
+    #[doc(hidden)]
     #[inline]
     pub fn has_placeholders(&self) -> bool {
         !self.retracted.is_empty()

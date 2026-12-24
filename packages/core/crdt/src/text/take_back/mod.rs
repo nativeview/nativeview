@@ -451,6 +451,7 @@ impl TextSeq {
     }
 
     /// Forgets everything, to receive it again. Withheld text stays: nobody else has it.
+    #[doc(hidden)]
     pub fn reset(&mut self) {
         let mut fresh = Self::new();
         for (_, run) in self.store.iter() {

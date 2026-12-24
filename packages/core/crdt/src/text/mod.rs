@@ -48,6 +48,9 @@
 //! # Ok::<(), nativeview_crdt::text::TextError>(())
 //! ```
 
+// Methods hidden from the docs are the interface to `nativeview-sync`: what a room and its clients
+// do with refusals, gaps, and text that must not travel. Applications have no use for them.
+
 mod anchor;
 mod apply;
 mod delta;

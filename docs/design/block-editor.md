@@ -37,6 +37,8 @@ A document is an ordered list of blocks; each text block is one `TextInput`. The
 | Selection across blocks | must be built (§ 4.3) | native on Web only |
 | Mixed font sizes inside one paragraph | not supported | possible |
 
+`TextEditorState` keeps snapshots of a value only this editor changes, and forgets them when the value changes from outside. A block shows a text others edit too, so `BlockEditor` (slice 5) connects the input to ranges and to the history of `nativeview-editor` instead.
+
 One input per block wins on every host except for cross-block selection, which § 4.3 covers. Font size belongs to the block type.
 
 ### 2.2 The text CRDT extends `nativeview-crdt`
@@ -194,7 +196,7 @@ Each lands on its own with tests, docs, and a live check.
 | --: | :-- | :-- |
 | 1 (built) | `TextSeq`, anchors, marks, undo, records, wire | random concurrent histories converge under reordering and duplication; `loro` oracle agrees on surviving text; warm insert allocates nothing; benchmark against `RgaList<char>` |
 | 2 (built) | Text slots in `SyncDoc`, rooms, `use_synced_text`, selections in presence | two clients over `MemorySyncHub` with loss and delay; a rejected record rolls back locally |
-| 3 (built) | Shared editing state moved out of `markdown` into `nativeview_ui::text_editing` | `MarkdownInput` behaves as before on top of it; no second copy |
+| 3 (built) | Shared editing state moved out of `markdown` into `nativeview_ui::text_editing` | `MarkdownInput` behaves as before on top of it; no second copy. A value set from outside begins the undo steps anew, so nobody can undo what others wrote |
 | 4 (blocks, commands, undo built) | `nativeview-editor` model: blocks, commands, undo, suggestions, rewrite rule | headless tests for every command at block edges, with emoji, combining marks, RTL |
 | 5 | `BlockEditor` on Web and Skia: structure keys, toolbar, clipboard | live check including IME (Japanese, German dead keys), VoiceOver, 300 blocks |
 | 6 | Peer carets and decorations on every leaf | live check on each locally runnable host |

@@ -72,6 +72,7 @@ impl TextSeq {
     ///
     /// Statements the room may still refuse have to stay, because the one before counts again
     /// then: for the own replica of a client, `through` is what the room has judged.
+    #[doc(hidden)]
     pub fn settle(&mut self, op: OpId, through: u64) {
         let Some(entry) = self.taken_back.get(&key(op)) else {
             return;

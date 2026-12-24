@@ -113,6 +113,7 @@ impl TextSeq {
     /// The applied operation `op` as other participants get it now, or `None` when it travels as
     /// it is: characters that are deleted in the meantime lose their text, and text that a
     /// [`TextOp::TakeBack`] brings along follows separately ([`Self::returned`]).
+    #[doc(hidden)]
     pub fn outgoing(&self, op: &TextOp) -> Option<Vec<TextOp>> {
         match op {
             TextOp::Insert {
@@ -153,6 +154,7 @@ impl TextSeq {
 
     /// Characters the last [`Self::apply`] made visible again. Someone who has them without their
     /// text needs it now ([`Self::visible_text`]).
+    #[doc(hidden)]
     #[inline]
     pub fn returned(&self) -> &[IdSpan] {
         &self.returned
@@ -160,6 +162,7 @@ impl TextSeq {
 
     /// Characters nobody deletes any more whose text has not arrived. Whoever reports a version has
     /// to leave them out of it ([`VersionVector::lower`]), or a lost delivery is never made up for.
+    #[doc(hidden)]
     pub fn missing_text(&self) -> impl Iterator<Item = IdSpan> + '_ {
         let runs = self.store.iter().map(|(_, run)| run);
         let open = runs.filter(|r| r.state.body == RunBody::Withheld && r.state.covers == 0);
@@ -168,6 +171,7 @@ impl TextSeq {
     }
 
     /// Appends inserts of the characters in `span` that are visible, with their text.
+    #[doc(hidden)]
     pub fn visible_text(&self, span: IdSpan, out: &mut Vec<TextOp>) {
         let mut visible = Vec::new();
         self.for_each_piece(span, |piece| {
@@ -267,6 +271,7 @@ impl TextSeq {
     }
 
     /// Ids of all characters whose insert was refused but whose place is kept.
+    #[doc(hidden)]
     pub fn refused_spans(&self) -> impl Iterator<Item = IdSpan> + '_ {
         self.store
             .iter()

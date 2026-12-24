@@ -145,6 +145,7 @@ impl TextSeq {
 
     /// Characters in `span` that waiting operations refer to, whether or not that is what they wait
     /// for right now.
+    #[doc(hidden)]
     pub fn awaited(&self, span: IdSpan) -> Vec<IdSpan> {
         let mut out = IdSet::default();
         for reference in self.waiting().flat_map(TextOp::references) {
@@ -218,6 +219,7 @@ impl TextSeq {
     }
 
     /// What `op` refers to that is neither here nor part of an operation that waits itself.
+    #[doc(hidden)]
     pub fn missing_references(&self, op: &TextOp) -> Vec<TextReference> {
         let mut incoming: Option<[IdSet; 2]> = None;
         let mut out = Vec::new();

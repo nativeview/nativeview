@@ -27,7 +27,7 @@ pub enum TextEditKind {
     /// Native typing: joins the step before it, until whitespace is typed before the caret or
     /// another kind of edit comes between.
     Typing,
-    /// A command (formatting, completion, a value from outside): always a step of its own.
+    /// A command (formatting, completion): always a step of its own.
     Command,
 }
 
@@ -76,7 +76,11 @@ enum Verdict {
 /// accepts what it reports ([`Self::bind`]) and pushes a text back only for edits of its own.
 ///
 /// With a controlled value, an edit counts once the parent applied it: a rejected one is reverted
-/// and leaves no undo step, a normalized one records only the parent's value.
+/// and leaves no undo step, a normalized one records only the parent's value. A value the parent
+/// sets by itself begins the undo steps anew.
+///
+/// The value belongs to this editor alone. A text that other people edit as well has no single
+/// value to offer and an undo history of its own (`nativeview-editor`).
 #[derive(Clone, Copy)]
 pub struct TextEditorState {
     text: LocalSignal<String>,
@@ -158,7 +162,9 @@ impl TextEditorState {
         self.history.with(f)
     }
 
-    /// Applies a controlled value that differs from the editor text as an undoable command.
+    /// Shows a controlled value that differs from the editor text. The undo steps begin anew: this
+    /// change was not made in this editor, so undoing it, or anything before it, would take back
+    /// what somebody else wrote.
     fn adopt_external(self, value: String) {
         if self.text.with_untracked(|t| *t == value) {
             return;
@@ -166,7 +172,9 @@ impl TextEditorState {
         // A pending key echo refers to the replaced text.
         self.disarm_echo();
         let sel = self.selection.peek().clamp(&value);
-        self.adopt(value, sel);
+        self.history
+            .with_mut(|h| h.reset(TextSnapshot::new(value.clone(), sel)));
+        self.show(value, sel);
     }
 
     /// Records `text` as a command step and pushes it with `sel` to the host.
@@ -174,6 +182,10 @@ impl TextEditorState {
         self.history.with_mut(|h| {
             h.push_edit(TextSnapshot::new(text.clone(), sel), TextEditKind::Command);
         });
+        self.show(text, sel);
+    }
+
+    fn show(self, text: String, sel: TextSelection) {
         self.text.set(text);
         self.selection.set(sel);
         self.bump();
@@ -189,9 +201,7 @@ impl TextEditorState {
     /// Shows the current history entry again (after a rejected edit).
     fn rollback(self) {
         let TextSnapshot { text, selection } = self.history.with_untracked(|h| h.current().clone());
-        self.text.set(text);
-        self.selection.set(selection);
-        self.bump();
+        self.show(text, selection);
     }
 
     /// Emits `on_change` with the (already shown) `text` and reports what a controlled parent

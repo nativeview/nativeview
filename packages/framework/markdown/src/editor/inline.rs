@@ -6,8 +6,9 @@
 
 use super::formats::enclosing_span;
 use super::lines::{fenced_block_at, in_code_fence};
+use super::lines::{line_end, line_start, splice};
 use super::scan::{InlineKind, InlineSpan};
-use nativeview_ui::text_editing::{TextSnapshot, line_end, line_start, splice};
+use nativeview_ui::text_editing::TextSnapshot;
 
 fn marker(kind: InlineKind) -> &'static str {
     match kind {

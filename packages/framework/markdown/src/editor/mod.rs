@@ -27,7 +27,7 @@ use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState};
 pub use nativeview_text_input::TextSelection;
 use nativeview_ui::text_editing::{
-    MentionListNames, MentionProvider, Mentions, TextEditorState, to_u32,
+    MentionListNames, MentionProvider, Mentions, TextEditorState,
 };
 pub use nativeview_ui::text_editing::TextSnapshot;
 use nativeview_ui::{NativeTextInput, Separator, use_theme};
@@ -223,7 +223,7 @@ pub fn MarkdownInput(
                 {
                     return Some(done);
                 }
-                let sel = TextSelection::new(to_u32(s), to_u32(e));
+                let sel = lines::span(s, e);
                 if inserted == "\t" {
                     Some(apply_indent(prev, sel, false))
                 } else {
