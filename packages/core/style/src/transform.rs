@@ -1,10 +1,12 @@
 //! Typed 2D/3D [`Transform2D`] / [`Transform3D`] builders on [`TypedStyle`].
 
+use crate::origins;
 use nativeview_tables::tables::{BackfaceVisibility, TransformStyle};
 use nativeview_tables::transform::Transform2D;
 
 use crate::TypedStyle;
 
+#[origins(writes)]
 impl TypedStyle {
     /// Sets the explicit 2D/3D [`Transform2D`].
     pub fn transform(mut self, tf: Transform2D) -> Self {

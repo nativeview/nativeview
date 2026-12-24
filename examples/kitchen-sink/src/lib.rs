@@ -529,6 +529,10 @@ impl NvApp for KitchenSinkModule {
         self.app.apply_hot_patch(patch).unwrap_or(false)
     }
 
+    fn inspect(&self, query: &[u8]) -> Vec<u8> {
+        self.app.inspect(query)
+    }
+
     fn snapshot_state(&mut self) -> &[u8] {
         let snap = self.state_snapshot();
         self.last_state_buf = encode_kitchen_sink_state(&snap);

@@ -8,8 +8,7 @@ use nativeview_view::{IntoAnyView, Match, Node, Show, Text, View};
 
 use crate::palette::DevToolsPalette;
 use crate::state::DevToolsState;
-
-const MONO_FONT: &str = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+use crate::MONO_FONT;
 
 /// Renders the live Accessibility audit issues and semantic tree pane.
 pub(crate) fn a11y_pane_view(

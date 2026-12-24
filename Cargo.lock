@@ -5712,6 +5712,7 @@ dependencies = [
  "nativeview-backend-skia",
  "nativeview-backend-skia-desktop",
  "nativeview-backend-web",
+ "nativeview-cargo",
  "nativeview-engine",
  "nativeview-interop",
  "nativeview-layout",
@@ -5720,6 +5721,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-style",
  "nativeview-tables",
+ "nativeview-test-support",
  "nativeview-text-input-skia",
  "nativeview-ui",
  "nativeview-view",
@@ -8718,6 +8720,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-abi-macros",
  "nativeview-engine",
  "nativeview-physics",
  "nativeview-store",
@@ -9008,6 +9011,7 @@ version = "0.1.0"
 dependencies = [
  "nativeview-abi",
  "nativeview-cargo",
+ "nativeview-engine",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-workspace-hack",
@@ -9523,6 +9527,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-abi-macros",
  "nativeview-backend-headless",
  "nativeview-engine",
  "nativeview-hash",

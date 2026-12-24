@@ -17,6 +17,7 @@ use nativeview_style::TypedStyle;
 use crate::context::{ChildTarget, MountCx};
 use crate::modifier::ModifierList;
 use crate::node::Node;
+use crate::origins::WrittenBy;
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
 use crate::traits::TraitValueScope;
 use crate::view::{AnyView, IntoAnyView, View};
@@ -81,6 +82,7 @@ pub struct SafeArea {
     with: ModifierList,
     test_id: OptTextProp,
     children: AnyView,
+    written_by: WrittenBy,
 }
 
 impl Default for SafeArea {
@@ -93,6 +95,7 @@ impl Default for SafeArea {
 impl SafeArea {
     /// Creates a new [`SafeArea`] container padding and consuming [`SafeAreaEdges::ALL`] by default.
     #[must_use]
+    #[crate::origins(callers)]
     pub fn new() -> Self {
         Self {
             edges: Prop::Static(SafeAreaEdges::ALL),
@@ -102,12 +105,14 @@ impl SafeArea {
             with: ModifierList::default(),
             test_id: OptTextProp::default(),
             children: AnyView::empty(),
+            written_by: WrittenBy::here(),
         }
     }
 
     /// Builder entrypoint used by the `view!` macro (`SafeArea(edges: ...) { ... }`).
     #[must_use]
     #[inline]
+    #[crate::origins(callers)]
     pub fn builder() -> Self {
         Self::new()
     }
@@ -164,6 +169,7 @@ impl SafeArea {
 
     /// Sets the child view rendered inside the consumed safe-area scope.
     #[must_use]
+    #[crate::origins(callers)]
     pub fn children(mut self, children: impl IntoAnyView) -> Self {
         self.children = children.into_any_view();
         self
@@ -171,6 +177,7 @@ impl SafeArea {
 
     /// Ergonomic alias for [`Self::children`] accepting any single [`View`].
     #[must_use]
+    #[crate::origins(callers)]
     pub fn child<V: View + 'static>(self, child: V) -> Self {
         self.children(AnyView::new(child))
     }
@@ -195,19 +202,18 @@ impl View for SafeArea {
             self.children,
         );
 
-        Node::new()
+        let by = self.written_by;
+        Node::added(by)
             .test_id(self.test_id)
             .with(self.with)
             .style(move || {
                 let safe = use_safe_area_insets().masked(edges.get());
                 let base = base_padding.get().unwrap_or(EdgeInsets::all(0.0));
-                TypedStyle::new()
-                    .flex_col()
-                    .padding_insets(base)
-                    .merge_opt(nv_style.get().as_ref())
-                    .add_padding_insets(safe.to_edge_insets())
+                let style = by.style(TypedStyle::new(), |s| s.flex_col().padding_insets(base));
+                let style = style.merge_opt(nv_style.get().as_ref());
+                by.style(style, |s| s.add_padding_insets(safe.to_edge_insets()))
             })
-            .child(inner)
+            .child_any(AnyView::passed_on(inner))
             .mount(cx, target);
     }
 }

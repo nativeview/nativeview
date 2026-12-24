@@ -444,11 +444,10 @@ impl ClassifiedVariants {
                 format!("too many distinct `@container` predicates on one class (maximum is {MAX_CONTAINER_ATOMS})"),
             ));
         }
-        self.containers.push(ContainerAtomSpec {
+        Ok(self.containers.push_mut(ContainerAtomSpec {
             name: name.map(str::to_owned),
             ..ContainerAtomSpec::default()
-        });
-        Ok(self.containers.last_mut().expect("just pushed"))
+        }))
     }
 
     /// Returns `true` if any variant requires evaluating `__nv_theme` or `__nv_env`.

@@ -158,6 +158,10 @@ impl NvApp for StudioWorkspaceModule {
         RuntimeApp::apply_hot_patch(&mut self.app, patch).unwrap_or(false)
     }
 
+    fn inspect(&self, query: &[u8]) -> Vec<u8> {
+        self.app.inspect(query)
+    }
+
     fn snapshot_state(&mut self) -> &[u8] {
         self.last_state_buf = self.store.lock().map(|g| g.to_bytes()).unwrap_or_default();
         &self.last_state_buf

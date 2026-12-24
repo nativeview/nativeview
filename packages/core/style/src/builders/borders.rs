@@ -1,6 +1,7 @@
 //! Per-side border overrides, border/outline stroke styles, per-corner/logical radii, and
 //! decoupled layout-neutral focus ring builders on [`TypedStyle`].
 
+use crate::origins;
 use nativeview_abi::ColorRgba;
 use nativeview_store::{Rgba, SemanticColorSlot};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
@@ -20,6 +21,7 @@ pub(crate) fn semantic_slot(role: SemanticColor, alpha: Option<f32>) -> Semantic
     }
 }
 
+#[origins(writes)]
 impl TypedStyle {
     #[inline]
     pub(crate) fn box_borders_mut(&mut self) -> &mut BoxBorders {

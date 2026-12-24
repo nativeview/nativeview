@@ -5,7 +5,8 @@ use super::{
     OverrideLedger, OverrideValue,
 };
 use crate::{
-    ChangeSet, GridLine, Length, NodeId, NodeStore, NvTable, Rgba, Str, WordEnum,
+    ChangeSet, GridLine, Length, NodeId, NodeStore, NvTable, Rgba, SemanticColorBindings, SemanticColorSlot,
+    Str, WordEnum, SEMANTIC_COLOR_COUNT,
 };
 
 #[repr(u8)]
@@ -283,4 +284,63 @@ fn parse_for_field_handles_colors_lengths_enums_and_none() {
         )
         .unwrap_err();
     assert!(matches!(err, InspectError::UnknownTable(_)));
+}
+
+#[allow(dead_code)]
+#[derive(NvTable)]
+#[nv_table(name = "nv.visual", storage = "dense")]
+struct Themed {
+    #[effect(paint)]
+    background: Rgba,
+    #[effect(paint)]
+    border_color: Rgba,
+    #[effect(paint)]
+    #[default(1.0)]
+    opacity: f32,
+}
+
+#[test]
+fn a_theme_color_is_shown_and_overridden_in_the_theme_that_is_active() {
+    let theme = |rgb: u8| [nativeview_abi::ColorRgba::rgb(rgb, rgb, rgb); SEMANTIC_COLOR_COUNT];
+    let gray = |rgb: u8| InspectValue::Color(Rgba::rgb(rgb, rgb, rgb));
+    let role = SemanticColorSlot::role(2);
+    let bindings = SemanticColorBindings { background: role, ..SemanticColorBindings::EMPTY };
+    let mut store = NodeStore::new();
+    let node = store.tx().create();
+    let shown = |store: &NodeStore, name: &str| {
+        let table = read_table(store, node, Themed::slot(), false).unwrap();
+        table.fields.iter().find(|f| f.name == name).map(|f| f.value.clone())
+    };
+
+    let mut tx = store.tx();
+    tx.edit::<Themed>(node).border_color(Rgba::rgb(7, 7, 7));
+    // Before there is a theme, the row has the default and the color shows as such.
+    tx.set_semantic_colors(node, bindings);
+    drop(tx);
+    assert_eq!(shown(&store, "background"), None);
+    let palette = store.tx().set_root_token_palette(theme(10));
+    for rgb in [10, 90] {
+        store.tx().update_token_palette(palette, theme(rgb));
+        assert_eq!(shown(&store, "background"), Some(gray(rgb)));
+        assert_eq!(shown(&store, "border_color"), Some(gray(7)), "a literal stays");
+    }
+
+    let mut ledger = OverrideLedger::new();
+    let red = OverrideValue::Color(Rgba::rgb(255, 0, 0));
+    for _ in 0..2 {
+        ledger.apply(&mut store.tx(), node, Themed::slot(), "background", &red).unwrap();
+        assert_eq!(shown(&store, "background"), Some(InspectValue::Color(Rgba::rgb(255, 0, 0))));
+        assert_eq!(store.semantic_color_bindings(node), None, "the theme does not cover the override");
+    }
+    assert!(ledger.reset_node(&mut store.tx(), node));
+    assert_eq!(store.semantic_color_bindings(node), Some(bindings));
+    assert_eq!(shown(&store, "background"), Some(gray(90)));
+
+    // A row that only the override made goes away again, and the theme stays.
+    let bare = store.tx().create();
+    store.tx().set_semantic_colors(bare, bindings);
+    ledger.apply(&mut store.tx(), bare, Themed::slot(), "background", &red).unwrap();
+    assert_eq!(ledger.reset_all(&mut store.tx()), 1);
+    assert_eq!(store.semantic_color_bindings(bare), Some(bindings));
+    assert!(read_table(&store, bare, Themed::slot(), true).is_none());
 }

@@ -82,6 +82,8 @@ pub mod executor;
 pub mod ids;
 pub mod local_slab;
 pub mod memo;
+#[cfg(feature = "origins")]
+mod origins;
 pub mod runtime;
 pub mod scope;
 pub mod shared;

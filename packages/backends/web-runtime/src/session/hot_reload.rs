@@ -204,8 +204,7 @@ impl WebAppSession {
                 diagnostics_of: &|_, _, _| NodeDiagnostics::default(),
                 hit_test: &hit_fn,
                 heat_of: &|_| NodeHeatInfo::default(),
-                anchor_of: &|id| app_ref.anchor_of(id),
-                component_stack_of: &|id| app_ref.component_stack_of(id),
+                origins_of: &|nodes, fields| app_ref.origins_of(nodes, fields),
                 reactivity_graph: &|| app_ref.reactivity_graph(),
                 animations: &|| {
                     #[cfg(target_arch = "wasm32")]

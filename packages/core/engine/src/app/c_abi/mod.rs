@@ -1,21 +1,22 @@
 //! Unified C-ABI `nv_get_interface` vtable resolution and surface instance wrapper.
 //!
-//! Single-sources all 9 modular NV C-ABI vtables (`NV_IFACE_SURFACE`, `LAYOUT`, `COMPONENT`,
-//! `DEV`, `HOST`, `DIRECT_HOST`, `POINTER`, `FRAME`, `TICK_HOOKS`) and their zero-copy FFI calls
-//! + safe teardown ordering for both `loader::HotAppInstance` and `nv_runtime`'s
+//! Single-sources all 10 modular NV C-ABI vtables (`NV_IFACE_SURFACE`, `LAYOUT`, `COMPONENT`,
+//! `DEV`, `HOST`, `DIRECT_HOST`, `POINTER`, `FRAME`, `TICK_HOOKS`, `INSPECT`) and their zero-copy
+//! FFI calls + safe teardown ordering for both `loader::HotAppInstance` and `nv_runtime`'s
 //! `CAbiAppAdapter`. Works on every target including `wasm32` (no `dynamic-loader` required).
 
 use core::ffi::c_void;
 use core::fmt;
 
 use nativeview_abi::{
-    query_interface, query_interface_prefix, slab_ptr, DispatchResult, FrameId, HostServiceId,
-    KeyOutcome, NvAppHandle, NvBufferSlice, NvComponentApi, NvDevApi, NvDirectHostApi,
-    NvDirectHostEnv, NvFrameApi, NvGestureDisposition, NvGetInterfaceFn, NvHostApi,
-    NvHostCallbacks, NvIntrinsicSize, NvLayoutApi, NvMapEntry, NvPointerApi, NvSizeConstraints,
-    NvSurfaceApi, NvSurfaceWakeFn, NvTickHookRegistrar, NvTickHooksApi, SurfaceId, ValidatedEvents,
-    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_FRAME, NV_IFACE_HOST,
-    NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE, NV_IFACE_TICK_HOOKS,
+    query_interface, query_interface_prefix, slab_ptr, with_bytes_sink_once, DispatchResult,
+    FrameId, HostServiceId, KeyOutcome, NvAppHandle, NvBufferSlice, NvComponentApi, NvDevApi,
+    NvDirectHostApi, NvDirectHostEnv, NvFrameApi, NvGestureDisposition, NvGetInterfaceFn,
+    NvHostApi, NvHostCallbacks, NvInspectApi, NvIntrinsicSize, NvLayoutApi, NvMapEntry,
+    NvPointerApi, NvSizeConstraints, NvSurfaceApi, NvSurfaceWakeFn, NvTickHookRegistrar,
+    NvTickHooksApi, SurfaceId, ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV,
+    NV_IFACE_DIRECT_HOST, NV_IFACE_FRAME, NV_IFACE_HOST, NV_IFACE_INSPECT, NV_IFACE_LAYOUT,
+    NV_IFACE_POINTER, NV_IFACE_SURFACE, NV_IFACE_TICK_HOOKS,
 };
 
 use crate::app::c_abi_hook::SharedTickHooks;
@@ -78,10 +79,12 @@ pub struct CAbiAppTables {
     pub frame: Option<NvFrameApi>,
     /// Optional `NV_IFACE_TICK_HOOKS` vtable.
     pub tick_hooks: Option<NvTickHooksApi>,
+    /// Optional `NV_IFACE_INSPECT` vtable.
+    pub inspect: Option<NvInspectApi>,
 }
 
 impl CAbiAppTables {
-    /// Queries `NV_IFACE_SURFACE` (required) plus all 8 optional NV C-ABI interface tables from
+    /// Queries `NV_IFACE_SURFACE` (required) plus all 9 optional NV C-ABI interface tables from
     /// `get_iface`. Returns `None` when `NV_IFACE_SURFACE` is missing, misaligned, or partial.
     ///
     /// # Safety
@@ -106,6 +109,7 @@ impl CAbiAppTables {
                 pointer: query_interface::<NvPointerApi>(get_iface, NV_IFACE_POINTER),
                 frame: query_interface::<NvFrameApi>(get_iface, NV_IFACE_FRAME),
                 tick_hooks: query_interface::<NvTickHooksApi>(get_iface, NV_IFACE_TICK_HOOKS),
+                inspect: query_interface::<NvInspectApi>(get_iface, NV_IFACE_INSPECT),
             })
         }
     }
@@ -455,6 +459,26 @@ impl CAbiAppInstance {
         // SAFETY: `self.handle` is live and `state` stays borrowed for this synchronous FFI call.
         unsafe { (api.restore_state)(self.handle, NvBufferSlice::from_slice(state)) };
         Ok(())
+    }
+
+    /// Asks the app a question of a developer tool via optional `NvInspectApi::inspect`. The reply
+    /// is empty when the module does not answer.
+    pub fn inspect(&self, query: &[u8]) -> Vec<u8> {
+        let mut reply = Vec::new();
+        if let Some(api) = self.tables.inspect {
+            let asked = with_bytes_sink_once(
+                |bytes| reply = bytes.to_vec(),
+                // SAFETY: `self.handle` is live, `inspect` only reads the app behind it, and
+                // `query`, the sink and its context stay valid for this synchronous FFI call.
+                |sink, ctx| unsafe {
+                    (api.inspect)(self.handle, NvBufferSlice::from_slice(query), sink, ctx);
+                },
+            );
+            if asked.is_err() {
+                return Vec::new();
+            }
+        }
+        reply
     }
 
     /// Binds (or unbinds when `None`) host capability callbacks via `NV_IFACE_HOST = 5`.

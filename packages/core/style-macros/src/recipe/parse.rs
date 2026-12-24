@@ -17,6 +17,8 @@ pub(crate) struct RecipeDef {
     pub(crate) compound_variants: Vec<CompoundVariant>,
     pub(crate) compound_slots: Vec<CompoundSlot>,
     pub(crate) default_variants: Vec<VariantCondition>,
+    /// Each class literal keeps its place in the source.
+    pub(crate) records: bool,
 }
 
 /// One `slot_name: "utility classes"` mapping.
@@ -189,6 +191,7 @@ impl Parse for RecipeDef {
             compound_variants,
             compound_slots,
             default_variants,
+            records: false,
         })
     }
 }

@@ -8,6 +8,8 @@ use nativeview_abi::{
     FrameId, HostServiceId, NvIntrinsicSize, NvSizeConstraints, SurfaceId, SurfaceToken,
     ValidatedEvents,
 };
+#[cfg(feature = "devtools")]
+use nativeview_engine::devtools;
 use nativeview_engine::tracker::PointerCaptureRequest;
 use nativeview_engine::{NvAppModule, SharedTickHooks, TickDemand};
 use nv_runtime::ManagedHotApp;
@@ -110,6 +112,10 @@ impl DesktopApp for HotAppSlot {
     }
     fn poll_async_work(&mut self) -> bool { self.inner.poll_work() }
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool { self.inner.apply_hot_patch(patch) }
+    #[cfg(feature = "devtools")]
+    fn origins_of(&self, nodes: &[nativeview_abi::NodeId], fields: bool) -> Vec<devtools::NodeOrigin> { devtools::ask_origins(nodes, fields, |q| self.inner.inspect(q)) }
+    #[cfg(feature = "devtools")]
+    fn reactivity_graph(&self) -> devtools::ReactiveGraphWire { devtools::ask_reactivity_graph(|q| self.inner.inspect(q)) }
     fn reload(&mut self, new_dylib_path: &Path, surface_id: SurfaceId) -> Result<u64, DesktopHostError> {
         Ok(self.inner.reload(new_dylib_path, surface_id)?)
     }

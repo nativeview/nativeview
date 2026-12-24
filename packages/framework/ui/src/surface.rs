@@ -231,6 +231,7 @@ pub trait SurfaceStyleExt: Sized {
     fn text_style(self, t: TypedTextStyle<ColorRgba>) -> Self;
 }
 
+#[nativeview_style::origins(writes)]
 impl SurfaceStyleExt for TypedStyle {
     #[inline]
     fn surface(self, s: TypedSurfaceStyle<ColorRgba>) -> Self {
@@ -263,6 +264,7 @@ pub trait AdaptiveSurfaceStyleExt: Sized {
 }
 
 #[cfg(feature = "adaptive-paint")]
+#[nativeview_style::origins(writes)]
 impl AdaptiveSurfaceStyleExt for TypedStyle {
     #[inline]
     fn adaptive_surface<C: Into<AdaptiveColor>>(self, s: TypedSurfaceStyle<C>) -> Self {

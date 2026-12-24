@@ -7,6 +7,8 @@
 //! allocations and marks [`crate::ChangeSet::tokens_changed`] so Skia, Headless, native hosts, and
 //! Web CSS (`:root` / `[data-nv-theme]`) repaint immediately without per-node reconciliation.
 
+#[cfg(feature = "devtools")]
+mod bound;
 mod properties;
 mod slot;
 

@@ -37,6 +37,9 @@ pub enum StaticOp {
     /// Attach hot-reload anchor `anchors[idx]` to the next static node emitted (no-op when
     /// `not(feature = "hot-reload")`).
     Anchor(u16),
+    /// `places[idx]` is where the next static node was written.
+    #[cfg(feature = "origins")]
+    Place(u16),
 }
 
 /// Compile-time static template table stored in `.rodata` and executed by [`mount_template`].
@@ -49,6 +52,9 @@ pub struct StaticTemplate {
     pub styles: &'static [fn() -> StyleSpec],
     /// Hot-reload anchor keys indexed by [`StaticOp::Anchor`].
     pub anchors: &'static [u64],
+    /// Places indexed by [`StaticOp::Place`].
+    #[cfg(feature = "origins")]
+    pub places: &'static [crate::origins::Place],
 }
 
 /// Allocates one bare `NodeStore` node, registers its scope cleanup, optionally sets static
@@ -108,12 +114,18 @@ pub fn mount_template(
         SmallVec::new();
     #[cfg(feature = "hot-reload")]
     let mut pending_anchor: Option<u64> = None;
+    #[cfg(feature = "origins")]
+    let mut place = None;
 
     for &op in tpl.ops {
         if cx.scope_is_faulted() {
             break;
         }
+        #[cfg(feature = "origins")]
+        let _element = place.take().map(crate::origins::enter_at);
         match op {
+            #[cfg(feature = "origins")]
+            StaticOp::Place(idx) => place = Some(tpl.places[idx as usize]),
             StaticOp::Anchor(idx) => {
                 #[cfg(feature = "hot-reload")]
                 {

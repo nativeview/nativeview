@@ -24,6 +24,7 @@ Enable the `devtools` feature in dev builds on the crates you want to inspect:
 [features]
 devtools = [
     "nativeview-view/devtools",
+    "nativeview-view/origins",
     "nativeview-router/devtools",
     "nativeview-query/devtools",
     "nativeview-http/devtools",
@@ -47,11 +48,30 @@ DevTools supports two host layouts using the same panel UI:
 
 ## Built-In Inspector Tabs
 
-- **Elements** — Component provenance (`#[component]` stack), live node tree search, computed box model, live editable style overrides with one-click reset, and node-attached plugin sections.
+- **Elements** — Components around a node, live node tree search, computed box model, the place in the source that wrote each value, live editable style overrides with one-click reset, and node-attached plugin sections.
 - **Reactivity** — Live `Signal -> Memo -> Effect -> Node` dependency graph and flush counters.
 - **A11y** — Semantic accessibility tree with WCAG checks (`MISSING_NAME`, `SMALL_TOUCH_TARGET`, contrast, and landmark checks).
 - **Timeline** — Live animation inspection (`MotionClock` and browser Web Animations API) with pause, time-scale control (`0.1x`–`2x`), and millisecond stepping.
 - **Warnings** — Layout anomaly detection (`ZERO_SIZE`, `OVERFLOW_CLIP`, `OFFSCREEN`).
+
+## Where a Value Comes From
+
+With the `origins` feature of `nativeview`, `nativeview-app`, or `nativeview-view`, the app records where everything on screen was written while it runs. Select a node in **Elements**:
+
+- **Components** — the `#[component]`s around the node. Press a name to open its definition.
+- **Element** — the element in `view!`, or the builder call, that created the node.
+- **Used** — where the parent uses the component, followed by the inputs given there. An input that is not listed has its default.
+- **Below each field name** — the class, style builder, recipe layer, or modifier that set the value. `+1` means one more place sets the same field: a write that is covered by the one shown, or, for state rules and transforms, another part of the value.
+
+The place is the code that ran. If `if selected { tw!("p-8") } else { tw!("p-2") }` is on screen, it is the branch that was taken.
+
+Pressing a place opens it in the editor named by `NV_EDITOR`, `VISUAL`, or `EDITOR` (`code`, `cursor`, `windsurf`, `zed`, `subl`, `rustrover`, `idea`, `xed`, and others that open in a window), else in the first of them that is installed. Put quotes around a program path with spaces when arguments follow it. Only Rust files of the app, its workspace, and the crates Cargo downloaded are opened. In a browser, places are shown but cannot be pressed.
+
+`cargo nv debug inspect <ID>` prints the same with the source text, and `cargo nv mcp` returns it to a coding agent.
+
+`cargo nv dev` turns the feature on by itself for an app that depends on one of these crates. A crate that only wraps the app, such as a `cdylib` of its own, declares the feature and passes it on: `origins = ["my-app/origins"]`. An app that implements `NvApp` by hand forwards `inspect` to its `ReactiveRuntimeApp`, like `apply_hot_patch`.
+
+Leave the feature out of release builds: it makes every style larger and slower to apply.
 
 <LangOnly lang="rust">
 

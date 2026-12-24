@@ -453,6 +453,7 @@ pub trait NodeAngularDragExt: Sized {
     ) -> Self;
 }
 
+#[nativeview_view::origins(callers)]
 impl NodeAngularDragExt for Node {
     #[inline]
     fn on_angular_drag(
@@ -464,6 +465,7 @@ impl NodeAngularDragExt for Node {
     }
 }
 
+#[nativeview_view::origins(callers)]
 impl NodeAngularDragExt for LeafNode {
     #[inline]
     fn on_angular_drag(

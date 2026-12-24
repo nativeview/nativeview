@@ -4,6 +4,7 @@
 //! `Arc::make_mut` so builder chains avoid extra `Arc` allocations and reactive clones stay
 //! zero-alloc.
 
+use crate::origins;
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::rules::{NodeSelectors, RulePredicate};
@@ -16,6 +17,7 @@ macro_rules! state_rule_builders {
         $(#[$doc:meta])*
         $name:ident, $with_name:ident => $state:expr;
     )+) => {
+        #[origins(writes)]
         impl TypedStyle {
             $(
                 $(#[$doc])*
@@ -48,6 +50,7 @@ fn upsert_style_data_attr(
     }
 }
 
+#[origins(writes)]
 impl TypedStyle {
     /// Marks this node as a `group` ancestor for descendant `group-*` state rules (`.group`).
     pub fn group(mut self) -> Self {
@@ -291,6 +294,7 @@ state_rule_builders! {
     on_group_disabled, on_group_disabled_with => InteractionState::GROUP_DISABLED;
 }
 
+#[origins(writes)]
 impl TypedStyle {
     /// Grows the pointer hit area by `px` logical px on every side without changing layout or
     /// paint (React Native `hitSlop`). Values clamp to `0..=255`; see [`HitOutset`] for how the
@@ -302,18 +306,20 @@ impl TypedStyle {
 
     /// Grows the pointer hit area by `px` on the left and right, keeping top and bottom.
     #[inline]
-    pub fn hit_outset_x(self, px: f32) -> Self {
-        let v = nativeview_tables::HitOutset::clamp_px(px);
-        let o = self.hit_outset_value().unwrap_or_default();
-        self.hit_outset_edges(nativeview_tables::HitOutset { left: v, right: v, ..o })
+    pub fn hit_outset_x(mut self, px: f32) -> Self {
+        let outset = self.extra_mut().hit_outset.get_or_insert_default();
+        outset.left = nativeview_tables::HitOutset::clamp_px(px);
+        outset.right = outset.left;
+        self
     }
 
     /// Grows the pointer hit area by `px` on the top and bottom, keeping left and right.
     #[inline]
-    pub fn hit_outset_y(self, px: f32) -> Self {
-        let v = nativeview_tables::HitOutset::clamp_px(px);
-        let o = self.hit_outset_value().unwrap_or_default();
-        self.hit_outset_edges(nativeview_tables::HitOutset { top: v, bottom: v, ..o })
+    pub fn hit_outset_y(mut self, px: f32) -> Self {
+        let outset = self.extra_mut().hit_outset.get_or_insert_default();
+        outset.top = nativeview_tables::HitOutset::clamp_px(px);
+        outset.bottom = outset.top;
+        self
     }
 
     /// Grows the pointer hit area per physical side.
@@ -375,6 +381,7 @@ pub fn parse_flex_align(value: &str) -> nativeview_abi::FlexAlign {
     }
 }
 
+#[origins(writes)]
 impl TypedStyle {
     /// Sets the pointer `cursor` shape.
     #[inline]

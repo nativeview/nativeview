@@ -45,6 +45,8 @@ web = [
     "dep:nativeview-web-html-web",
 ]
 tv-web = ["web", "dep:nativeview-tv", "dep:nativeview-tv-web", "dep:wasm-bindgen", "dep:web-sys"]
+# Records where everything on screen was written, and enables the test that checks it.
+origins = ["nativeview-app/origins"]
 
 [dependencies]
 nativeview-accessibility-web = { workspace = true, optional = true }
@@ -147,7 +149,7 @@ nativeview-stepper-skia = { workspace = true }
 nativeview-stepper-web = { workspace = true }
 nativeview-svg-skia = { workspace = true }
 nativeview-svg-web = { workspace = true }
-nativeview-test-support = { workspace = true, features = ["text"] }
+nativeview-test-support = { workspace = true, features = ["origins", "text"] }
 nativeview-text-input = { workspace = true }
 nativeview-text-input-skia = { workspace = true }
 nativeview-text-input-web = { workspace = true }

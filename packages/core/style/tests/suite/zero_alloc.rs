@@ -58,6 +58,7 @@ impl StyleExtension for ZeroAllocExt {
 }
 
 #[test]
+#[cfg_attr(feature = "origins", ignore = "recording places allocates")]
 fn masked_apply_with_prev_and_arc_cloned_rules_is_zero_alloc() {
     register_core_tables();
     let mut store = NodeStore::new();

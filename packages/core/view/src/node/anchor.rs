@@ -2,6 +2,7 @@
 //! `anchor_target`, `anchor_fill`, `anchor_placement`, `anchor_offset`, `anchor_flip`,
 //! `anchor_shift`) shared across [`Node`], [`LeafNode`], and [`TextView`].
 
+use crate::origins;
 use nativeview_style::{OVERRIDE_ANCHOR_DECL, OVERRIDE_ANCHOR_POS};
 use nativeview_tables::tables::{AnchorFlags, AnchorPlacement, AnchorSizeMatch, Responsive};
 
@@ -11,6 +12,7 @@ use super::{LeafNode, Node, TextView};
 
 macro_rules! impl_anchor_builders {
     ($ty:ident) => {
+        #[origins(callers)]
         impl $ty {
             /// Declares a reactive or static CSS `anchor-name` (`None` / `""` clears it).
             #[inline]

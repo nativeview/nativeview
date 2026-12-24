@@ -117,6 +117,23 @@ impl ReactiveRuntimeApp {
         self
     }
 
+    /// Answers a question of DevTools running in the host, which loaded this app as a library.
+    ///
+    /// An app with its own [`nativeview_engine::NvApp`] forwards [`nativeview_engine::NvApp::inspect`]
+    /// here, like `apply_hot_patch`. Without the `devtools` feature the answer is empty.
+    #[cfg_attr(not(feature = "devtools"), allow(unused_variables))]
+    pub fn inspect(&self, query: &[u8]) -> Vec<u8> {
+        #[cfg(feature = "devtools")]
+        let reply = nativeview_engine::devtools::answer_app_query(
+            query,
+            |nodes, fields| self.surface.origins_of(nodes, fields),
+            || self.surface.reactivity_graph_wire(),
+        );
+        #[cfg(not(feature = "devtools"))]
+        let reply = Vec::new();
+        reply
+    }
+
     /// Returns the [`SurfaceId`] owned by this application adapter.
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {

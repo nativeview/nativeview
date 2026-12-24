@@ -171,6 +171,7 @@ service_worker = "background.js"
         has_rlib: false,
         has_web_feature: true,
         has_wasm_guest_feature: false,
+        dev_features: Vec::new(),
         has_lockfile: false,
         host_modules: Vec::new(),
         module_permissions: Vec::new(),

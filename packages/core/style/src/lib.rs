@@ -88,6 +88,13 @@ mod layout_ext;
 mod mask;
 pub mod material;
 mod merge;
+mod origins;
+#[cfg(feature = "origins")]
+#[doc(hidden)]
+pub use nativeview_abi_macros::origins;
+#[cfg(not(feature = "origins"))]
+#[doc(hidden)]
+pub use nativeview_abi_macros::without_origins as origins;
 #[cfg(feature = "physics")]
 mod transition;
 mod paint;
@@ -100,9 +107,11 @@ mod transform;
 
 pub use builders::{parse_flex_align, parse_flex_direction, parse_flex_justify};
 #[cfg(feature = "macros")]
-pub use nativeview_style_macros::{
-    create_theme, css_theme, define_tokens, include_css_theme, recipe, tw,
-};
+pub use nativeview_style_macros::{create_theme, css_theme, define_tokens, include_css_theme};
+#[cfg(all(feature = "macros", not(feature = "origins")))]
+pub use nativeview_style_macros::{recipe, tw};
+#[cfg(all(feature = "macros", feature = "origins"))]
+pub use nativeview_style_macros::{recipe_with_origins as recipe, tw_with_origins as tw};
 pub use color::{
     apca_contrast, best_foreground, composite, mix_oklab, mix_srgb, relative_luminance,
     scale_alpha, wcag_contrast, with_alpha, Oklch, MAX_CHROMA,
@@ -187,10 +196,9 @@ use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::layout_ext::LayoutExt;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
-    BoxShadow, FlexWrap, FontStyle, Isolation, Overflow, OverflowWrap, PointerEvents, TextAlign,
-    TextDecoration, TextTransform, TouchAction, UserSelect, HitOutset, Visibility, WhiteSpace,
+    FlexWrap, FontStyle, Overflow, OverflowWrap, PointerEvents, TextAlign, TextDecoration,
+    TextTransform, UserSelect, Visibility, WhiteSpace,
 };
-use nativeview_tables::transform::Transform2D;
 use nativeview_engine::{LayoutSnapshot, VisualSnapshot};
 
 /// Concise alias for [`TypedStyle`].
@@ -256,6 +264,8 @@ pub struct TypedStyle {
     pub(crate) extension: ext::StyleExtensions,
     /// Shared cold-path style properties (`None` for 0-alloc common styles; `Arc` for 0-alloc clones).
     pub extra: Option<Arc<TypedStyleExtra>>,
+    #[cfg(feature = "origins")]
+    pub(crate) origins: origins::StyleOrigins,
 }
 
 impl PartialEq for TypedStyle {
@@ -331,17 +341,21 @@ impl TypedStyle {
             semantic_colors: SemanticColorBindings::EMPTY,
             extension: ext::StyleExtensions::Empty,
             extra: None,
+            #[cfg(feature = "origins")]
+            origins: Default::default(),
         }
     }
 
     /// Shorthand for [`Self::new()`] with `flex-direction: row`.
     #[inline]
+    #[origins(callers)]
     pub fn row() -> Self {
         Self::new().flex_row()
     }
 
     /// Shorthand for [`Self::new()`] with `flex-direction: column`.
     #[inline]
+    #[origins(callers)]
     pub fn col() -> Self {
         Self::new().flex_col()
     }
@@ -430,114 +444,6 @@ impl TypedStyle {
         self.extra
             .as_deref()
             .and_then(|e| e.selector_meta.as_deref())
-    }
-
-    /// Read-only view of `font_family` when set.
-    #[inline]
-    pub fn font_family_value(&self) -> Option<&str> {
-        self.extra.as_deref().and_then(|e| e.font_family.as_deref())
-    }
-
-    /// Read-only view of `box_shadows` when set.
-    #[inline]
-    pub fn box_shadows_value(&self) -> Option<&[BoxShadow]> {
-        self.extra.as_deref().and_then(|e| e.box_shadows.as_deref())
-    }
-
-    /// Read-only view of `filter` when set.
-    #[inline]
-    pub fn filter_value(&self) -> Option<&FilterList> {
-        self.extra.as_deref().and_then(|e| e.filter.as_deref())
-    }
-
-    /// Read-only view of `backdrop_filter` when set.
-    #[inline]
-    pub fn backdrop_filter_value(&self) -> Option<&FilterList> {
-        self.extra
-            .as_deref()
-            .and_then(|e| e.backdrop_filter.as_deref())
-    }
-
-    /// Read-only view of `transform` when set.
-    #[inline]
-    pub fn transform_value(&self) -> Option<Transform2D> {
-        self.extra.as_deref().and_then(|e| e.transform)
-    }
-
-    /// Read-only view of `border_shape` when set.
-    #[inline]
-    pub fn border_shape_value(&self) -> Option<&BoxShape> {
-        self.extra.as_deref().and_then(|e| e.border_shape.as_ref())
-    }
-
-    /// Read-only view of `box_borders` when set.
-    #[inline]
-    pub fn box_borders_value(&self) -> Option<BoxBorders> {
-        self.extra.as_deref().and_then(|e| e.box_borders)
-    }
-
-    /// Read-only view of `clip_path` when set.
-    #[inline]
-    pub fn clip_path_value(&self) -> Option<&BoxShape> {
-        self.extra.as_deref().and_then(|e| e.clip_path.as_ref())
-    }
-
-    /// Read-only view of `container_name` when set.
-    #[inline]
-    pub fn container_name_value(&self) -> Option<&str> {
-        self.extra
-            .as_deref()
-            .and_then(|e| e.container_name.as_deref())
-    }
-
-    /// Read-only view of `text_ext` when set.
-    #[inline]
-    pub fn text_ext_value(&self) -> Option<&TextExt> {
-        self.extra.as_deref().and_then(|e| e.text_ext.as_deref())
-    }
-
-    /// Read-only view of `anchor` when set.
-    #[inline]
-    pub fn anchor_value(&self) -> Option<&AnchorStyle> {
-        self.extra.as_deref().and_then(|e| e.anchor.as_deref())
-    }
-
-    /// Read-only view of `is_group` when set.
-    #[inline]
-    pub fn is_group_value(&self) -> Option<bool> {
-        self.extra.as_deref().and_then(|e| e.is_group)
-    }
-
-    /// Read-only view of `hit_outset` when set.
-    #[inline]
-    pub fn hit_outset_value(&self) -> Option<HitOutset> {
-        self.extra.as_deref().and_then(|e| e.hit_outset)
-    }
-
-    /// Read-only view of `touch_action` when set.
-    #[inline]
-    pub fn touch_action_value(&self) -> Option<TouchAction> {
-        self.extra.as_deref().and_then(|e| e.touch_action)
-    }
-
-    /// Read-only view of `isolation` when set.
-    #[inline]
-    pub fn isolation_value(&self) -> Option<Isolation> {
-        self.extra.as_deref().and_then(|e| e.isolation)
-    }
-
-    /// Read-only view of `mix_blend_mode` when set.
-    #[inline]
-    pub fn mix_blend_mode_value(&self) -> Option<nativeview_tables::tables::BlendMode> {
-        self.extra.as_deref().and_then(|e| e.mix_blend_mode)
-    }
-
-    /// Read-only view of `mask_image` when set (`Some(None)` = explicit `mask-none`).
-    #[inline]
-    pub fn mask_image_value(&self) -> Option<Option<&nativeview_tables::tables::MaskImage>> {
-        self.extra
-            .as_deref()
-            .and_then(|e| e.mask_image.as_ref().map(|o| o.as_ref()))
     }
 
     #[inline]

@@ -203,6 +203,12 @@ impl HotAppInstance {
         self.app.snapshot_state().unwrap_or(&[])
     }
 
+    /// Asks the app a question of a developer tool via optional `NvInspectApi::inspect`.
+    #[inline]
+    pub fn inspect(&self, query: &[u8]) -> Vec<u8> {
+        self.app.inspect(query)
+    }
+
     /// Returns `true` if the loaded module exposes the optional `NV_IFACE_HOST` vtable.
     #[inline]
     pub fn has_host_interface(&self) -> bool {

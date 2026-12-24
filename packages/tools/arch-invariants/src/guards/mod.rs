@@ -18,6 +18,7 @@ pub mod effective_display;
 pub mod eviction;
 pub mod langtabs;
 pub mod motion;
+pub mod origins;
 pub mod persistence;
 pub mod progress;
 pub mod showcase_docs;
@@ -124,6 +125,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx guards::drag_drop::check_drag_drop_zero_idle_listeners,
     idx guards::motion::check_motion_web_zero_raf,
     idx guards::motion::check_motion_single_engine,
+    idx guards::origins::check_origins_reach_the_app,
     idx dup_functions::check_duplicate_functions,
     idx dup_functions::near::check_near_duplicate_functions,
     idx guards::dynamic_type::check_dynamic_type_no_fixed_text_height,

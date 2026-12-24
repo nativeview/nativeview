@@ -43,6 +43,8 @@
 //! | [`NvCodec`] | Derive | Generates bounds-checked little-endian `NvEncode` and `NvDecode` implementations |
 //! | [`ReprEnum`] | Derive | Emits `COUNT`, `ALL`, `as_<repr>`, `try_from_<repr>`, and optional `from_<repr>` on integer enums |
 //! | [`WordEnum`] | Derive | Packs contiguous `0..N` `#[repr(u8)]` enums into `NvTable` bitfields (`WordValue` + `OptWord`) |
+//! | [`macro@origins`] | Attribute | Lets builders and writers record their caller |
+//! | [`macro@without_origins`] | Attribute | Stands in for `origins` in builds that record nothing |
 //! | [`EventEnum`] | Derive | Derives `EventEnum`, `EventSet` bitmask helpers, and `BitOr` combinators for `0..N` (`<= 32`) event enums |
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -58,6 +60,7 @@ mod emit;
 mod event_enum;
 mod fn_sig;
 mod lit;
+mod origins;
 mod parse;
 mod repr;
 mod table;
@@ -499,4 +502,35 @@ pub fn derive_word_enum(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(EventEnum, attributes(event_enum))]
 pub fn derive_event_enum(input: TokenStream) -> TokenStream {
     run_derive_parsed(input, "EventEnum", event_enum::parse, event_enum::emit)
+}
+
+/// Records where functions are called, for builds that lead from the screen to the source.
+///
+/// - `#[origins(callers)]` on a function or an `impl` block: every function passes its caller on
+///   (`#[track_caller]`).
+/// - `#[origins(writes)]` on an `impl` block of a style: builders `fn(mut self, ..) -> Self` go
+///   through `Self::record_write`, which notes the caller and what the call sets. Builders that
+///   take `self` pass their caller on.
+///
+/// Arguments of a recorded builder must be `Clone`, or `impl Into<T>` / `impl IntoIterator` of
+/// something that is. The body gets the converted value, so it has to name the type:
+/// `let name: String = name.into();`.
+///
+/// Whether to record is up to the library, not to a feature of this crate: Cargo builds a proc
+/// macro once for the whole build, whatever the libraries that use it are built with. A library
+/// exports this attribute with its `origins` feature, and [`macro@without_origins`] under the same
+/// name without it.
+#[proc_macro_attribute]
+pub fn origins(attr: TokenStream, item: TokenStream) -> TokenStream {
+    match origins::expand(attr, item) {
+        Ok(ts) => ts,
+        Err(msg) => format!("::core::compile_error!({msg:?});").parse().unwrap_or_default(),
+    }
+}
+
+/// Takes the place of [`macro@origins`] in builds that record nothing: the item stays as it is
+/// written.
+#[proc_macro_attribute]
+pub fn without_origins(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    item
 }

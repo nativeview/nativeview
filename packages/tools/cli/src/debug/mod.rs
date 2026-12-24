@@ -5,7 +5,7 @@ pub(crate) mod export;
 pub(crate) mod print_s3;
 pub(crate) mod proxy;
 pub(crate) mod rpc;
-pub(crate) mod source_map;
+pub(crate) mod source_text;
 #[cfg(test)]
 mod tests;
 
@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use clap::Subcommand;
 use nativeview_engine::devtools::{
-    DevToolsRequest, DevToolsResponse, NodeDetailInfo, PluginValue, SourceOrigin, TreeSnapshot,
+    ComponentUse, DevToolsRequest, DevToolsResponse, NodeDetailInfo, PluginValue, SourcePlace, TreeSnapshot,
     WarningEntry, WireValue, PSEUDO_ACTIVE, PSEUDO_DISABLED, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE,
     PSEUDO_HOVER,
 };
@@ -277,10 +277,13 @@ pub(crate) fn cmd_debug(opts: DebugOptions) {
                 if let Some(r) = hit.rect {
                     print!("  rect=({:.1}, {:.1}, {:.1}x{:.1})", r.x, r.y, r.width, r.height);
                 }
-                if !hit.component_stack.is_empty() {
-                    print!("  components={}", hit.component_stack.join(" > "));
+                if !hit.components.is_empty() {
+                    print!("  components={}", component_path(&hit.components));
                 }
                 println!();
+                if let Some(ref place) = hit.place {
+                    println!("  element: {}", format_place(place));
+                }
                 if !hit.ancestors.is_empty() {
                     let chain: Vec<String> = hit.ancestors.iter().map(|n| format!("#{n}")).collect();
                     println!("  ancestors: {}", chain.join(" -> "));
@@ -504,8 +507,17 @@ fn format_warnings(bits: u8) -> String {
     parts.join("|")
 }
 
-fn format_source(s: &SourceOrigin) -> String {
-    format!("{}:{}:{}", s.file, s.line, s.col)
+/// `src/card.rs:3:9  Node(class: "p-4")`
+fn format_place(place: &SourcePlace) -> String {
+    match place.code {
+        Some(ref code) => format!("{place}  {code}"),
+        None => place.to_string(),
+    }
+}
+
+fn component_path(components: &[ComponentUse]) -> String {
+    let names: Vec<&str> = components.iter().map(|c| c.name.as_str()).collect();
+    names.join(" > ")
 }
 
 fn print_tree(tree: &TreeSnapshot) {
@@ -528,8 +540,8 @@ fn print_tree(tree: &TreeSnapshot) {
         if let Some(r) = n.rect {
             print!(" ({:.0},{:.0} {:.0}x{:.0})", r.x, r.y, r.width, r.height);
         }
-        if let Some(ref src) = n.source {
-            print!(" @ {}", format_source(src));
+        if let Some(ref place) = n.place {
+            print!(" @ {place}");
         }
         if n.warnings != 0 {
             print!(" WARN[{}]", format_warnings(n.warnings));
@@ -543,19 +555,26 @@ fn print_tree(tree: &TreeSnapshot) {
 
 fn print_node_detail(d: &NodeDetailInfo) {
     println!("Node #{} <{}> (parent=#{}, children={})", d.node_id, d.primary_table, d.parent_id, d.children.len());
-    if !d.component_stack.is_empty() {
-        println!("  components: {}", d.component_stack.join(" > "));
+    if let Some(ref place) = d.place {
+        println!("  element:    {}", format_place(place));
+    }
+    if d.parent_id != 0 && d.place.is_none() && d.components.is_empty() {
+        println!("  element:    not recorded (needs the `origins` feature; an app with its own `NvApp` forwards `inspect`)");
+    }
+    if let Some(last) = d.components.last() {
+        println!("  components: {}", component_path(&d.components));
+        if let Some(ref defined) = last.defined {
+            println!("    defined:  {}", format_place(defined));
+        }
+        if let Some(ref used) = last.used {
+            println!("    used:     {}", format_place(used));
+        }
+        for (name, place) in &last.inputs {
+            println!("    {name}: {}", format_place(place));
+        }
     }
     if let Some(ref tid) = d.test_id {
         println!("  test_id:    {tid}");
-    }
-    if let Some(ref src) = d.source {
-        println!("  source:     {} (<{}>)", format_source(src), src.tag);
-        if let Some(ref cls) = src.authored_class {
-            println!("  class:      {cls:?}");
-        }
-    } else if d.anchor_key != 0 {
-        println!("  anchor:     0x{:016x}", d.anchor_key);
     }
     if let Some(r) = d.rect {
         println!("  rect:       x={:.1} y={:.1} w={:.1} h={:.1}", r.x, r.y, r.width, r.height);
@@ -592,7 +611,12 @@ fn print_node_detail(d: &NodeDetailInfo) {
         }
         for f in &t.fields {
             let exp = if f.is_explicit { " (explicit)" } else { "" };
-            println!("    {}: {}{}", f.name, f.value.display_compact(), exp);
+            print!("    {}: {}{}", f.name, f.value.display_compact(), exp);
+            match f.places.as_slice() {
+                [] => println!(),
+                [place] => println!("  @ {}", format_place(place)),
+                [place, others @ ..] => println!("  @ {}  (+{} more)", format_place(place), others.len()),
+            }
         }
     }
 }
@@ -613,8 +637,8 @@ fn print_warnings(list: &[WarningEntry]) {
         if let Some(r) = w.rect {
             print!(" ({:.0},{:.0} {:.0}x{:.0})", r.x, r.y, r.width, r.height);
         }
-        if let Some(ref src) = w.source {
-            print!(" @ {}", format_source(src));
+        if let Some(ref place) = w.place {
+            print!(" @ {}", format_place(place));
         }
         println!();
     }

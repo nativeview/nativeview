@@ -204,6 +204,22 @@ impl<'a> MountCx<'a> {
         }
     }
 
+    /// Notes where the component that mounts now is defined, and where it is used (called by
+    /// `#[component]`). It is the writer until the result is dropped.
+    #[cfg(feature = "origins")]
+    #[doc(hidden)]
+    pub fn note_component<const N: usize>(
+        &mut self,
+        defined: crate::origins::Place,
+        origin: crate::origins::ComponentOrigin<N>,
+        inputs: [&'static str; N],
+    ) -> crate::origins::Entered {
+        if let Some(trace) = self.component_trace.as_deref_mut() {
+            trace.note_places(crate::origins::ComponentPlaces::new(defined, origin, inputs));
+        }
+        crate::origins::enter(crate::origins::Writer::Component(defined))
+    }
+
     /// Records the owning component frame for a newly created `node` (no-op without `devtools`).
     #[inline]
     pub(crate) fn bind_component_node(
@@ -455,11 +471,7 @@ impl<'a> MountCx<'a> {
 
     /// Registers a FIFO post-mount hook running after reactive waves and `dirty_parents` settle.
     pub fn on_post_mount(&mut self, f: impl FnOnce(&mut Transaction<'_>) + 'static) {
-        self.post_mount.push(PostMountEntry {
-            owner_scope: current_scope_id(),
-            node: None,
-            hook: Box::new(f),
-        });
+        self.post_mount.push(PostMountEntry::new(None, f));
     }
 
     /// Registers a FIFO post-mount hook gated on `node` being connected (`store.is_connected`)
@@ -469,11 +481,7 @@ impl<'a> MountCx<'a> {
         node: NodeId,
         f: impl FnOnce(&mut Transaction<'_>) + 'static,
     ) {
-        self.post_mount.push(PostMountEntry {
-            owner_scope: current_scope_id(),
-            node: Some(node),
-            hook: Box::new(f),
-        });
+        self.post_mount.push(PostMountEntry::new(Some(node), f));
     }
 
     /// Registers a cleanup callback for `node` bound to the currently active reactive scope.
@@ -565,6 +573,7 @@ impl<'a> MountCx<'a> {
             }
             let outcome = in_scope(entry.owner_scope, || {
                 catch_boundary_panic(|| {
+                    let _writer = entry.written_by.enter();
                     (entry.hook)(&mut self.tx);
                 })
             });

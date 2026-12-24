@@ -16,6 +16,8 @@ test = false
 doctest = false
 
 [features]
+# Records where everything on screen was written (`nv dev`).
+origins = ["nativeview-example-kitchen-sink-app/origins"]
 # Companion WASM guest (`nv build -t wasm-guest`): raw `wasm32-unknown-unknown` with zero
 # `wasm-bindgen` / `web-sys` / `js-sys` or `*-web` backend dependencies.
 wasm-guest = []

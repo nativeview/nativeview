@@ -357,6 +357,7 @@ pub(crate) fn resolve_companion_context(
         has_rlib: false,
         has_web_feature: false,
         has_wasm_guest_feature: false,
+        dev_features: Vec::new(),
         has_lockfile: sdk_root.path().join("Cargo.lock").is_file(),
         host_modules,
         // `examples/companion/nativeview.toml` declares every permission its modules need.

@@ -89,6 +89,7 @@ pub trait NodeGlassExt: Sized {
     }
 }
 
+#[nativeview_view::origins(callers)]
 impl NodeGlassExt for Node {
     #[inline]
     fn glass<M>(self, spec: impl IntoProp<Option<GlassSpec>, M>) -> Self {

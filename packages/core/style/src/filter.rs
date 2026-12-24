@@ -7,6 +7,7 @@
 //! `blur` base gives `blur grayscale`, like Tailwind's composed `--tw-*` variables); `filter(…)`
 //! on a rule replaces the list.
 
+use crate::origins;
 use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
@@ -48,6 +49,7 @@ impl FilterRule {
     }
 }
 
+#[origins(writes)]
 impl TypedStyle {
     fn filter_slot(&mut self, target: FilterTarget) -> &mut Option<Arc<FilterList>> {
         nativeview_tables::usage::FILTER.mark();
@@ -95,6 +97,7 @@ impl PendingStylePatch {
 /// One definition of the filter builders, as inherent methods on each style type.
 macro_rules! filter_builders {
     ($ty:ty) => {
+        #[origins(writes)]
         impl $ty {
             /// Sets the `filter` list (an empty list is `filter: none`).
             #[inline]

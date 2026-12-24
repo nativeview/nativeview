@@ -267,6 +267,7 @@ pub trait NodeHapticExt: Sized {
     fn haptic_for<M>(self, trigger: HapticTrigger, style: impl IntoProp<PressHaptic, M>) -> Self;
 }
 
+#[nativeview_view::origins(callers)]
 impl NodeHapticExt for Node {
     #[inline]
     fn haptic<M>(self, style: impl IntoProp<PressHaptic, M>) -> Self {
@@ -288,6 +289,7 @@ impl NodeHapticExt for Node {
     }
 }
 
+#[nativeview_view::origins(callers)]
 impl NodeHapticExt for LeafNode {
     #[inline]
     fn haptic<M>(self, style: impl IntoProp<PressHaptic, M>) -> Self {

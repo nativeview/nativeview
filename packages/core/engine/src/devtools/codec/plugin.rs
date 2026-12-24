@@ -1,4 +1,4 @@
-//! Binary `NV_DEVTOOLS` v1 codec helpers for runtime plugin metadata, structured values,
+//! Binary `NV_DEVTOOLS` codec helpers for runtime plugin metadata, structured values,
 //! `NV02` plugin UI frames, and forwarded UI input events.
 
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};

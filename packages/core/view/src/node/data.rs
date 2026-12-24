@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use crate::origins;
 use nativeview_store::{NodeId, Transaction};
 use nativeview_style::{OVERRIDE_DATA_ATTRS, OVERRIDE_GROUP_NAME, OVERRIDE_PEER_NAME};
 use nativeview_tables::rules::{
@@ -74,6 +75,7 @@ fn set_peer_name(tx: &mut Transaction<'_>, node: NodeId, name: &str) {
     tx.edit::<Responsive>(node).selector_meta(Some(&sel));
 }
 
+#[origins(callers)]
 impl ElementCore {
     pub(crate) fn push_data_attr(&mut self, key: Arc<str>, value: Option<Arc<str>>) {
         self.override_mask.extra |= OVERRIDE_DATA_ATTRS;
@@ -115,6 +117,7 @@ pub trait NodeDataExt: Sized {
 
 macro_rules! impl_node_data_ext {
     ($ty:ident) => {
+        #[origins(callers)]
         impl NodeDataExt for $ty {
             #[inline]
             fn data_attr(mut self, key: impl Into<Arc<str>>, value: impl Into<Arc<str>>) -> Self {

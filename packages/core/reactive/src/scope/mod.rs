@@ -475,6 +475,8 @@ fn push_cleanup_boxed(scope: Option<ScopeId>, f: Box<dyn FnOnce()>) {
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn push_node_cleanup_boxed(scope: Option<ScopeId>, node_scope: ScopeId, f: NodeCleanupFn) {
+    #[cfg(feature = "origins")]
+    let f = crate::origins::keep_writer_of_cleanup(f);
     let rejected = with_runtime(|rt| {
         let sid = scope.unwrap_or_else(|| rt.current_scope.get());
         let mut core = rt.core.borrow_mut();

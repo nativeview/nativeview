@@ -1,6 +1,7 @@
 //! Extended layout (`flex-basis`, `aspect-ratio`, `position`, CSS Grid, RTL logical layout)
 //! and 2D [`Transform2D`] builders on [`TypedStyle`].
 
+use crate::origins;
 use nativeview_abi::Dimension;
 use nativeview_tables::layout_ext::{
     GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, LayoutDirection, LogicalInlineEdges,
@@ -20,6 +21,7 @@ use crate::mask::{
 };
 use crate::TypedStyle;
 
+#[origins(writes)]
 impl TypedStyle {
     // --- Extended Flexbox & Sizing ---
 

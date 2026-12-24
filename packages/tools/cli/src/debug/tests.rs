@@ -5,12 +5,11 @@ use std::time::Duration;
 use crossbeam_channel::unbounded;
 use nativeview_engine::devtools::{
     DevToolsAgent, DevToolsContext, DevToolsRequest, DevToolsResponse, DevToolsStore,
-    NodeDiagnostics, NodeHeatInfo, WireValue,
+    ComponentUse, FieldPlaces, NodeDiagnostics, NodeHeatInfo, NodeOrigin, SourcePlace, WireValue,
 };
 use nativeview_engine::{HotPatchMsg, Viewport};
-use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, Transaction};
 use nativeview_tables::tables::{DebugId, Layout, TextContent, Visual, register_core_tables};
-use nativeview_view_syntax::compute_anchor_key;
 use tungstenite::Message;
 
 use crate::dev::control::{ControlRequest, DevCoordinator, WatchTrigger};
@@ -19,7 +18,7 @@ use crate::dev::wait::{send_control_request, DevControlServer};
 use crate::dev::ws::{DevWsHub, WsHubEvent};
 
 #[test]
-fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_enrichment() {
+fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_text() {
     register_core_tables();
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
@@ -55,7 +54,6 @@ fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_enrichment() {
     });
 
     let ws_addr = ws_hub.local_addr();
-    let anchor_key = compute_anchor_key("src/card.rs", 0, &[0]).raw();
 
     // Simulated live host connected over WebSocket running DevToolsAgent against a real NodeStore.
     let (ready_tx, ready_rx) = unbounded::<()>();
@@ -114,13 +112,30 @@ fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_enrichment() {
                             diagnostics_of: &|_, _, _| NodeDiagnostics::default(),
                             hit_test: &|_, _, _| Some(card),
                             heat_of: &|_| NodeHeatInfo::default(),
-                            anchor_of: &|id| if id == card { anchor_key } else { 0 },
-                            component_stack_of: &|id| {
-                                if id == card {
-                                    vec!["App".into(), "Card".into()]
-                                } else {
-                                    vec![]
-                                }
+                            origins_of: &|nodes, fields| {
+                                let at = |line, col| SourcePlace {
+                                    file: "src/card.rs".into(),
+                                    line,
+                                    col,
+                                    code: None,
+                                };
+                                let component = |name: &str| ComponentUse {
+                                    name: name.into(),
+                                    defined: Some(at(1, 4)),
+                                    ..ComponentUse::default()
+                                };
+                                let class = FieldPlaces {
+                                    table: Visual::DESC.key.0,
+                                    field: "background".into(),
+                                    places: vec![at(3, 21)],
+                                };
+                                let origin = NodeOrigin {
+                                    place: Some(at(3, 9)),
+                                    components: vec![component("App"), component("Card")],
+                                    fields: if fields { vec![class] } else { vec![] },
+                                };
+                                let of = |&id| if id == card { origin.clone() } else { NodeOrigin::default() };
+                                nodes.iter().map(of).collect()
                             },
                             ..DevToolsContext::noop(vp)
                         };
@@ -162,7 +177,7 @@ fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_enrichment() {
         std::thread::sleep(Duration::from_millis(25));
     }
 
-    // 1. GetTree -> verifies live tree + component name + out-of-band SourceOrigin enrichment!
+    // 1. GetTree: live tree, component name and place.
     let tree_ctrl = send_control_request(
         &session,
         &ControlRequest::Debug {
@@ -179,10 +194,8 @@ fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_enrichment() {
     };
     let card_info = tree.nodes.iter().find(|n| n.test_id.as_deref() == Some("demo-card")).unwrap();
     assert_eq!(card_info.component.as_deref(), Some("Card"));
-    let src = card_info.source.as_ref().expect("source enriched by nv dev");
-    assert_eq!(src.file, "src/card.rs");
-    assert_eq!(src.line, 3);
-    assert_eq!(src.authored_class.as_deref(), Some("p-4 rounded-xl"));
+    let place = card_info.place.as_ref().expect("place reported by the app");
+    assert_eq!(place.to_string(), "src/card.rs:3:9");
 
     // 2. SetFieldOverride -> live background override + read back via GetNodeDetail!
     let set_ctrl = send_control_request(
@@ -219,11 +232,16 @@ fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_enrichment() {
     let Some(DevToolsResponse::NodeDetail(detail)) = detail_ctrl.debug_response else {
         panic!("expected NodeDetail");
     };
-    assert_eq!(detail.component_stack, vec!["App", "Card"]);
+    let names: Vec<&str> = detail.components.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["App", "Card"]);
+    let code = |p: &Option<SourcePlace>| p.as_ref().and_then(|p| p.code.clone());
+    assert_eq!(code(&detail.components[1].defined).as_deref(), Some("render()"));
+    assert_eq!(code(&detail.place).as_deref(), Some("Node(class: \"p-4 rounded-xl\")"));
     assert_eq!(detail.overridden_fields.len(), 1);
     let visual = detail.tables.iter().find(|t| t.name == "nv.visual").unwrap();
     let bg = visual.fields.iter().find(|f| f.name == "background").unwrap();
     assert_eq!(bg.value.display_compact(), "#ff0055");
+    assert_eq!(bg.places[0].code.as_deref(), Some("\"p-4 rounded-xl\""));
 
     // 3. ResetOverrides -> restores original color.
     let reset_ctrl = send_control_request(

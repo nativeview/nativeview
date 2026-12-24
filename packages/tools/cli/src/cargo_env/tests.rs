@@ -59,6 +59,37 @@ fn parses_metadata_targets_features_and_selects_cdylib_packages() {
 }
 
 #[test]
+fn nv_dev_records_places_in_whatever_the_app_links() {
+    let dev_features = |features: &str, dependencies: &str| {
+        let json = format!(
+            r#"{{ "target_directory": "/t", "packages": [{{
+                "id": "a", "name": "a", "manifest_path": "/a/Cargo.toml",
+                "features": {{ {features} }}, "dependencies": [{dependencies}], "targets": []
+            }}] }}"#
+        );
+        parse_cargo_metadata(json.as_bytes()).unwrap().packages[0].dev_features()
+    };
+    let dep = |name: &str| format!(r#"{{ "name": "{name}", "kind": null, "optional": false }}"#);
+
+    assert_eq!(dev_features("", &dep("nativeview")), ["nativeview/origins"]);
+    let renamed = r#"{ "name": "nativeview", "rename": "nv", "kind": null, "optional": false }"#;
+    assert_eq!(dev_features("", renamed), ["nv/origins"]);
+    let app_and_view = [dep("nativeview-view"), dep("nativeview-app")].join(",");
+    assert_eq!(dev_features("", &app_and_view), ["nativeview-app/origins"]);
+    assert_eq!(dev_features("", &dep("nativeview-view")), ["nativeview-view/origins"]);
+    // An app that says itself what recording means, such as a thin `cdylib` around another crate.
+    assert_eq!(dev_features(r#""origins": []"#, &dep("nativeview-app")), ["origins"]);
+    // Nothing that would turn on a dependency the app does not link, or name one it lacks.
+    for other in [
+        r#"{ "name": "nativeview", "kind": null, "optional": true }"#,
+        r#"{ "name": "nativeview", "kind": "dev", "optional": false }"#,
+        r#"{ "name": "serde", "kind": null, "optional": false }"#,
+    ] {
+        assert!(dev_features("", other).is_empty(), "{other}");
+    }
+}
+
+#[test]
 fn resolves_target_dir_with_cwd_relative_cargo_target_dir_semantics() {
     let root = Path::new("/repo");
     let cwd = Path::new("/work/subdir");
@@ -333,6 +364,7 @@ fn sdk_root_precedence_and_external_app_target_directory_preservation() {
             bin_names: Vec::new(),
             features: Vec::new(),
             path_deps: Vec::new(),
+            deps: Vec::new(),
             host_module: None,
             spec_rel: None,
             permissions: Vec::new(),

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use nativeview_abi::{
     ColorRgba, DragDropEvent, EventId, InteractionEvent, LayoutEvent, ScrollEvent,
 };
+use crate::origins;
 use nativeview_reactive::{
     create_effect_with_payload_in_scope, current_scope_id, on_node_cleanup_in_scope,
 };
@@ -57,6 +58,7 @@ fn write_show_on(tx: &mut Transaction<'_>, node: NodeId, q: Option<MediaQuery>) 
     }
 }
 
+#[origins(callers)]
 impl ElementCore {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn set_style_static(&mut self, style: TypedStyle) {
@@ -169,6 +171,7 @@ impl Modifier for GlobalKeyTargetMod {
 
 macro_rules! impl_element_builders {
     ($Ty:ty) => {
+        #[origins(callers)]
         impl $Ty {
             /// Applies a static or reactive [`TypedStyle`] to this node.
             #[inline(always)]
@@ -587,6 +590,7 @@ impl_element_builders!(Node);
 impl_element_builders!(LeafNode);
 impl_element_builders!(TextView);
 
+#[origins(callers)]
 impl Node {
     /// Configures or disables synchronous pre-paint `maintainVisibleContentPosition` scroll-anchor
     /// preservation directly on this container node.

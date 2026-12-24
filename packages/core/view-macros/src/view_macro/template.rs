@@ -9,10 +9,10 @@
 //! identically).
 
 use nativeview_view_syntax::{
-    analyze_unescaped_template, ElementNode, StringAnalysis, ViewArg, ViewBlock, ViewNode,
+    analyze_unescaped_template, ByteSpan, ElementNode, StringAnalysis, ViewArg, ViewBlock, ViewNode,
 };
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 
 use super::{lower_node, FlatTokens, HoistCtx};
 
@@ -23,6 +23,7 @@ struct TemplateBuilder<'a> {
     texts: Vec<TokenStream>,
     styles: Vec<TokenStream>,
     anchors: Vec<u64>,
+    places: Vec<TokenStream>,
     slots: Vec<TokenStream>,
     has_static_op: bool,
 }
@@ -35,12 +36,14 @@ impl<'a> TemplateBuilder<'a> {
             texts: Vec::new(),
             styles: Vec::new(),
             anchors: Vec::new(),
+            places: Vec::new(),
             slots: Vec::new(),
             has_static_op: false,
         }
     }
 
-    fn maybe_push_anchor(&mut self, node: &ViewNode) {
+    /// Emits what belongs to the static node that comes next: its hot-reload anchor and its place.
+    fn announce(&mut self, node: &ViewNode, span: ByteSpan) {
         if node.is_direct_root_patchable()
             && node.anchor() != nativeview_view_syntax::AnchorKey::NONE
         {
@@ -51,6 +54,13 @@ impl<'a> TemplateBuilder<'a> {
                 #[cfg(debug_assertions)]
                 #view::__macro_support::StaticOp::Anchor(#idx)
             });
+        }
+        if self.flat.records {
+            let view = &self.flat.view_root;
+            let idx = self.places.len() as u16;
+            let span = self.flat.first_span(span);
+            self.places.push(quote_spanned! { span => ::core::panic::Location::caller() });
+            self.ops.push(quote! { #view::__macro_support::StaticOp::Place(#idx) });
         }
     }
 
@@ -99,7 +109,7 @@ impl<'a> TemplateBuilder<'a> {
                 if let StringAnalysis::Static(ref s) = lit.analysis {
                     let span = self.flat.first_span(lit.span);
                     let t_idx = self.push_text(syn::LitStr::new(s, span));
-                    self.maybe_push_anchor(node);
+                    self.announce(node, lit.span);
                     self.ops
                         .push(quote! { #view::__macro_support::StaticOp::Text(#t_idx, #no_style) });
                     self.has_static_op = true;
@@ -119,7 +129,7 @@ impl<'a> TemplateBuilder<'a> {
                         }
                         None => no_style,
                     };
-                    self.maybe_push_anchor(node);
+                    self.announce(node, el.tag_span);
                     self.ops
                         .push(quote! { #view::__macro_support::StaticOp::Text(#t_idx, #s_expr) });
                     self.has_static_op = true;
@@ -135,7 +145,7 @@ impl<'a> TemplateBuilder<'a> {
                         }
                         None => no_style,
                     };
-                    self.maybe_push_anchor(node);
+                    self.announce(node, el.tag_span);
                     self.ops
                         .push(quote! { #view::__macro_support::StaticOp::Leaf(#s_expr) });
                     self.has_static_op = true;
@@ -153,12 +163,12 @@ impl<'a> TemplateBuilder<'a> {
                     };
                     let children = el.children.as_ref().map_or(&[][..], |b| b.children.as_slice());
                     if children.is_empty() {
-                        self.maybe_push_anchor(node);
+                        self.announce(node, el.tag_span);
                         self.ops
                             .push(quote! { #view::__macro_support::StaticOp::Leaf(#s_expr) });
                         self.has_static_op = true;
                     } else if children.iter().all(|c| c.attrs().is_empty()) {
-                        self.maybe_push_anchor(node);
+                        self.announce(node, el.tag_span);
                         self.ops
                             .push(quote! { #view::__macro_support::StaticOp::OpenNode(#s_expr) });
                         self.has_static_op = true;
@@ -191,6 +201,10 @@ impl<'a> TemplateBuilder<'a> {
         let texts = self.texts;
         let styles = self.styles;
         let anchors = self.anchors;
+        let places = self.flat.records.then(|| {
+            let places = self.places;
+            quote! { places: &[#(#places),*], }
+        });
         if self.slots.is_empty() {
             return quote! {
                 {
@@ -209,6 +223,7 @@ impl<'a> TemplateBuilder<'a> {
                                     &[]
                                 }
                             },
+                            #places
                         };
                     #view::__macro_support::tag_static(
                         #view::ViewFn::new(
@@ -266,6 +281,7 @@ impl<'a> TemplateBuilder<'a> {
                                     &[]
                                 }
                             },
+                        #places
                     };
                 let __nv_w = #view::__macro_support::StaticTrue;
                 #(#bindings)*
@@ -318,7 +334,7 @@ pub(crate) fn try_lower_block_template(
     // No static ops at all:
     // - 1 child: return that child expression directly (zero extra ViewFn wrapper).
     if is_single {
-        return Ok(Some(builder.slots.into_iter().next().unwrap()));
+        return Ok(builder.slots.pop());
     }
 
     // - 2+ dynamic children: emit direct ViewFn mounting each child without Vec<AnyView> boxing!
@@ -380,8 +396,10 @@ pub(crate) fn lower_children_direct(
     if builder.has_static_op {
         return Ok(builder.finish());
     }
-    if builder.slots.len() == 1 {
-        return Ok(builder.slots.into_iter().next().unwrap());
+    if builder.slots.len() == 1
+        && let Some(slot) = builder.slots.pop()
+    {
+        return Ok(slot);
     }
     let view = &flat.view_root;
     let mut bindings = Vec::with_capacity(builder.slots.len());

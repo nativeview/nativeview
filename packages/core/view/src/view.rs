@@ -8,7 +8,8 @@ use std::rc::Rc;
 use nativeview_reactive::{throw_error, Callback, CapturedError};
 
 use crate::context::{ChildTarget, MountCx};
-use crate::node::{Text, TextView};
+use crate::node::{text_child, Text, TextView};
+use crate::origins::WrittenBy;
 use crate::prop::IntoTextProp;
 
 /// A mountable UI description emitting zero or more `NodeStore` nodes or dynamic regions into
@@ -131,6 +132,7 @@ pub fn and_witness<A: StaticWitness, B: StaticWitness>(_: A, _: B) -> StaticAnd<
 /// Builds a [`TextView`] alongside its [`TextPropWitness<M, T>`] for `view!` staticity inference.
 #[doc(hidden)]
 #[inline]
+#[crate::origins(callers)]
 pub fn text_with_witness<M, T: IntoTextProp<M>>(content: T) -> (TextView, TextPropWitness<M, T>) {
     (Text(content), TextPropWitness(PhantomData))
 }
@@ -214,16 +216,39 @@ pub struct AnyView {
 impl AnyView {
     /// Wraps any `'static` [`View`] into an [`AnyView`] (an [`AnyView`] passes through unboxed,
     /// so an empty one stays [`Self::is_empty`]).
+    ///
+    /// What has no place of its own in the source, such as a string, leads to the caller.
+    #[crate::origins(callers)]
     pub fn new<V: View + 'static>(view: V) -> Self {
+        Self::written_by(WrittenBy::here(), view)
+    }
+
+    /// [`Self::new`] for a view that the engine passes on, whose caller is not where it was
+    /// written.
+    pub(crate) fn passed_on<V: View + 'static>(view: V) -> Self {
+        Self::written_by(WrittenBy::PASSED_ON, view)
+    }
+
+    /// Wraps `view`. What has no place of its own leads to `by`.
+    fn written_by<V: View + 'static>(by: WrittenBy, view: V) -> Self {
         let mut slot = Some(view);
         if let Some(any) = (&mut slot as &mut dyn std::any::Any).downcast_mut::<Option<AnyView>>() {
             return any.take().unwrap_or_else(Self::empty);
+        }
+        #[cfg(feature = "origins")]
+        if let Some(any) = (&mut slot as &mut dyn std::any::Any)
+            .downcast_mut::<Option<crate::origins::Placed<AnyView>>>()
+        {
+            return any.take().map_or_else(Self::empty, |placed| placed.view);
         }
         let Some(view) = slot else {
             return Self::empty();
         };
         Self {
-            inner: AnyViewInner::Boxed(Box::new(move |cx, target| view.mount(cx, target))),
+            inner: AnyViewInner::Boxed(Box::new(move |cx, target| {
+                let _writer = by.enter();
+                view.mount(cx, target);
+            })),
         }
     }
 
@@ -277,6 +302,7 @@ pub trait IntoAnyView {
     fn into_any_view(self) -> AnyView;
 }
 
+#[crate::origins(callers)]
 impl<V: View + 'static> IntoAnyView for V {
     #[inline]
     fn into_any_view(self) -> AnyView {
@@ -293,9 +319,11 @@ pub struct ChildrenFn {
 
 impl ChildrenFn {
     /// Wraps a repeatable render closure `Fn() -> V` into [`ChildrenFn`].
+    #[crate::origins(callers)]
     pub fn new<V: View + 'static>(f: impl Fn() -> V + 'static) -> Self {
+        let by = WrittenBy::here();
         Self {
-            render: Rc::new(move || AnyView::new(f())),
+            render: Rc::new(move || AnyView::written_by(by, f())),
         }
     }
 
@@ -391,6 +419,7 @@ impl IntoChildrenFn<children_markers::CallbackMarker> for Callback<(), AnyView> 
     }
 }
 
+#[crate::origins(callers)]
 impl<V: View + 'static, F: Fn() -> V + 'static> IntoChildrenFn<children_markers::FnViewMarker<V>>
     for F
 {
@@ -400,6 +429,7 @@ impl<V: View + 'static, F: Fn() -> V + 'static> IntoChildrenFn<children_markers:
     }
 }
 
+#[crate::origins(callers)]
 impl<V: View + 'static, F: Fn() -> V + 'static>
     IntoChildrenFn<children_markers::LazyChildrenMarker<V>> for LazyChildren<F>
 {
@@ -467,7 +497,7 @@ impl View for &'static str {
 
     #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        Text(self).mount(cx, target);
+        text_child(self).mount(cx, target);
     }
 }
 
@@ -476,7 +506,7 @@ impl View for String {
 
     #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        Text(self).mount(cx, target);
+        text_child(self).mount(cx, target);
     }
 }
 
@@ -485,7 +515,7 @@ impl View for Cow<'static, str> {
 
     #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        Text(self).mount(cx, target);
+        text_child(self).mount(cx, target);
     }
 }
 

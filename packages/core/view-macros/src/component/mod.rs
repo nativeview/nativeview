@@ -4,215 +4,20 @@
 
 mod attrs;
 mod builder;
+mod origins;
+mod props;
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
-use syn::{
-    Attribute, FnArg, GenericArgument, GenericParam, ItemFn, Pat, PathArguments, ReturnType, Type,
-    TypePath,
-};
+use syn::{FnArg, GenericParam, ItemFn, Pat, ReturnType};
 
 use attrs::{extract_param_attrs, partition_fn_attrs, PropAttr};
 use builder::generate_typestate_builder;
+use origins::OriginTokens;
+use props::{classify_prop_type, is_children_prop, ComponentProp};
 
-#[derive(Clone)]
-pub(crate) enum PropKind {
-    Prop(Type),
-    OptProp(Type),
-    TextProp,
-    OptTextProp,
-    AnyView,
-    ChildrenFn,
-    OptAnyView,
-    OptChildrenFn,
-    OptionInner(Type),
-    Plain,
-}
-
-impl PropKind {
-    pub(crate) fn is_children_kind(&self) -> bool {
-        matches!(
-            self,
-            Self::AnyView | Self::ChildrenFn | Self::OptAnyView | Self::OptChildrenFn
-        )
-    }
-}
-
-pub(crate) struct ComponentProp {
-    pub(crate) field_ident: Ident,
-    pub(crate) fn_pat: Pat,
-    pub(crate) param_attrs: Vec<Attribute>,
-    pub(crate) doc_attrs: Vec<Attribute>,
-    pub(crate) ty: Type,
-    pub(crate) kind: PropKind,
-    pub(crate) attr: PropAttr,
-    pub(crate) is_optional: bool,
-}
-
-fn is_children_prop(field_ident: &Ident, kind: &PropKind) -> bool {
-    field_ident == "children" && kind.is_children_kind()
-}
-
-impl ComponentProp {
-    pub(crate) fn is_children_slot(&self) -> bool {
-        is_children_prop(&self.field_ident, &self.kind)
-    }
-
-    /// Returns `(extra_marker_generic, arg_type, convert_expr)` for a parameter named `val_ident`.
-    pub(crate) fn input_spec(
-        &self,
-        marker: &Ident,
-        val_ident: &Ident,
-        view: &TokenStream,
-    ) -> (Option<Ident>, TokenStream, TokenStream) {
-        match &self.kind {
-            PropKind::Prop(inner) => (
-                Some(marker.clone()),
-                quote! { impl #view::IntoProp<#inner, #marker> },
-                quote! { #view::IntoProp::into_prop(#val_ident) },
-            ),
-            PropKind::OptProp(inner) => (
-                Some(marker.clone()),
-                quote! { impl #view::IntoOptProp<#inner, #marker> },
-                quote! { #view::IntoOptProp::into_opt_prop(#val_ident) },
-            ),
-            PropKind::TextProp => (
-                Some(marker.clone()),
-                quote! { impl #view::IntoTextProp<#marker> },
-                quote! { #view::IntoTextProp::into_text_prop(#val_ident) },
-            ),
-            PropKind::OptTextProp => (
-                Some(marker.clone()),
-                quote! { impl #view::IntoOptTextProp<#marker> },
-                quote! { #view::IntoOptTextProp::into_opt_text_prop(#val_ident) },
-            ),
-            PropKind::AnyView => (
-                None,
-                quote! { impl #view::IntoAnyView },
-                quote! { #view::IntoAnyView::into_any_view(#val_ident) },
-            ),
-            PropKind::ChildrenFn => (
-                Some(marker.clone()),
-                quote! { impl #view::IntoChildrenFn<#marker> },
-                quote! { #view::IntoChildrenFn::into_children_fn(#val_ident) },
-            ),
-            PropKind::OptAnyView => {
-                if self.attr.strip_option || self.is_children_slot() {
-                    (
-                        None,
-                        quote! { impl #view::IntoAnyView },
-                        quote! {
-                            ::core::option::Option::Some(
-                                #view::IntoAnyView::into_any_view(#val_ident)
-                            )
-                        },
-                    )
-                } else {
-                    let ty = &self.ty;
-                    (None, quote! { #ty }, quote! { #val_ident })
-                }
-            }
-            PropKind::OptChildrenFn => {
-                if self.attr.strip_option || self.is_children_slot() {
-                    (
-                        Some(marker.clone()),
-                        quote! { impl #view::IntoChildrenFn<#marker> },
-                        quote! {
-                            ::core::option::Option::Some(
-                                #view::IntoChildrenFn::into_children_fn(#val_ident)
-                            )
-                        },
-                    )
-                } else {
-                    let ty = &self.ty;
-                    (None, quote! { #ty }, quote! { #val_ident })
-                }
-            }
-            PropKind::OptionInner(inner) => {
-                if self.attr.strip_option {
-                    if self.attr.into {
-                        (
-                            None,
-                            quote! { impl ::core::convert::Into<#inner> },
-                            quote! { ::core::option::Option::Some(::core::convert::Into::into(#val_ident)) },
-                        )
-                    } else {
-                        (
-                            None,
-                            quote! { #inner },
-                            quote! { ::core::option::Option::Some(#val_ident) },
-                        )
-                    }
-                } else if self.attr.into {
-                    let ty = &self.ty;
-                    (
-                        None,
-                        quote! { impl ::core::convert::Into<#ty> },
-                        quote! { ::core::convert::Into::into(#val_ident) },
-                    )
-                } else {
-                    let ty = &self.ty;
-                    (None, quote! { #ty }, quote! { #val_ident })
-                }
-            }
-            PropKind::Plain => {
-                let ty = &self.ty;
-                if self.attr.into {
-                    (
-                        None,
-                        quote! { impl ::core::convert::Into<#ty> },
-                        quote! { ::core::convert::Into::into(#val_ident) },
-                    )
-                } else {
-                    (None, quote! { #ty }, quote! { #val_ident })
-                }
-            }
-        }
-    }
-
-    pub(crate) fn default_init_expr(&self, view: &TokenStream) -> TokenStream {
-        if let Some(ref expr) = self.attr.default_expr {
-            return match &self.kind {
-                PropKind::Prop(_) => quote! { #view::IntoProp::into_prop(#expr) },
-                PropKind::OptProp(_) => quote! { #view::IntoOptProp::into_opt_prop(#expr) },
-                PropKind::TextProp => quote! { #view::IntoTextProp::into_text_prop(#expr) },
-                PropKind::OptTextProp => quote! { #view::IntoOptTextProp::into_opt_text_prop(#expr) },
-                PropKind::AnyView => quote! { #view::IntoAnyView::into_any_view(#expr) },
-                PropKind::ChildrenFn => quote! { #view::IntoChildrenFn::into_children_fn(#expr) },
-                PropKind::OptAnyView if self.attr.strip_option || self.is_children_slot() => {
-                    quote! {
-                        ::core::option::Option::Some(#view::IntoAnyView::into_any_view(#expr))
-                    }
-                }
-                PropKind::OptChildrenFn if self.attr.strip_option || self.is_children_slot() => {
-                    quote! {
-                        ::core::option::Option::Some(#view::IntoChildrenFn::into_children_fn(#expr))
-                    }
-                }
-                PropKind::OptionInner(_) if self.attr.strip_option => {
-                    if self.attr.into {
-                        quote! { ::core::option::Option::Some(::core::convert::Into::into(#expr)) }
-                    } else {
-                        quote! { ::core::option::Option::Some(#expr) }
-                    }
-                }
-                _ if self.attr.into => quote! { ::core::convert::Into::into(#expr) },
-                _ => quote! { #expr },
-            };
-        }
-
-        match &self.kind {
-            PropKind::AnyView => quote! { #view::AnyView::empty() },
-            PropKind::ChildrenFn => quote! { #view::ChildrenFn::empty() },
-            PropKind::OptAnyView | PropKind::OptChildrenFn | PropKind::OptionInner(_) => {
-                quote! { ::core::option::Option::None }
-            }
-            _ => quote! { ::core::default::Default::default() },
-        }
-    }
-}
-
-pub(crate) fn expand_component(attr: TokenStream, item: TokenStream) -> TokenStream {
+/// Expands `#[component]`. With `records` a component keeps the places in the source it comes from.
+pub(crate) fn expand_component(attr: TokenStream, item: TokenStream, records: bool) -> TokenStream {
     if !attr.is_empty() {
         return syn::Error::new(
             Span::call_site(),
@@ -224,13 +29,13 @@ pub(crate) fn expand_component(attr: TokenStream, item: TokenStream) -> TokenStr
         Ok(f) => f,
         Err(err) => return err.to_compile_error(),
     };
-    match generate_component(func) {
+    match generate_component(func, records) {
         Ok(ts) => ts,
         Err(err) => err.to_compile_error(),
     }
 }
 
-fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
+fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
     if func.sig.asyncness.is_some() {
         return Err(syn::Error::new_spanned(
             func.sig.asyncness,
@@ -288,6 +93,16 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             }
         }
     }
+
+    let origin = OriginTokens::new(records, &view, struct_name, &props);
+    let OriginTokens {
+        track_caller,
+        field: origin_def,
+        init: origin_init,
+        pattern: origin_pat,
+        note: note_origin,
+        ..
+    } = &origin;
 
     let generics = &func.sig.generics;
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
@@ -377,18 +192,22 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
 
     let direct_setters: Vec<TokenStream> = props
         .iter()
-        .map(|prop| {
+        .enumerate()
+        .map(|(prop_idx, prop)| {
             let doc_attrs = &prop.doc_attrs;
             let ident = &prop.field_ident;
             let marker = format_ident!("__NvM");
             let val_ident = format_ident!("__nv_val");
             let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident, &view);
             let m_tok = m_gen.map(|m| quote! { <#m> });
+            let note_input = origin.give(prop_idx);
             quote! {
                 #(#doc_attrs)*
                 #[allow(missing_docs)]
                 #[inline]
+                #track_caller
                 pub fn #ident #m_tok(mut self, #val_ident: #arg_ty) -> Self {
+                    #note_input
                     self.#ident = #conv;
                     self
                 }
@@ -402,6 +221,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             impl #impl_generics #struct_name #ty_generics #where_clause {
                 /// Creates a component builder initialized with default prop values.
                 #[inline]
+                #track_caller
                 pub fn builder() -> Self {
                     Self::new()
                 }
@@ -425,6 +245,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             &required_props,
             &optional_props,
             &view,
+            &origin,
         )
     };
 
@@ -440,6 +261,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
         #[allow(non_camel_case_types)]
         #vis struct #struct_name #generics #where_clause {
             #(#field_defs,)*
+            #origin_def
             #struct_phantom_def
         }
 
@@ -448,9 +270,11 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             /// Creates a new component instance.
             #[inline]
             #[allow(clippy::too_many_arguments, missing_docs)]
+            #track_caller
             pub fn new #new_gen_tokens(#(#new_params),*) -> Self {
                 Self {
                     #(#new_field_inits,)*
+                    #origin_init
                     #struct_phantom_init
                 }
             }
@@ -470,15 +294,17 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
                 __nv_cx: &mut #view::MountCx<'_>,
                 __nv_target: &mut #view::ChildTarget<'_>,
             ) {
-                let Self { #(#field_idents,)* #struct_phantom_pat } = self;
+                let Self { #(#field_idents,)* #origin_pat #struct_phantom_pat } = self;
                 if #view::DEVTOOLS_ENABLED {
                     let __nv_parent = __nv_target.parent();
                     __nv_cx.in_component_scope(stringify!(#struct_name), __nv_parent, move |__nv_cx| {
+                        #note_origin
                         let __nv_view = Self::__nv_render(#(#field_idents),*);
                         #view::View::mount(__nv_view, __nv_cx, __nv_target);
                     });
                 } else {
                     __nv_cx.in_child_scope(move |__nv_cx| {
+                        #note_origin
                         let __nv_view = Self::__nv_render(#(#field_idents),*);
                         #view::View::mount(__nv_view, __nv_cx, __nv_target);
                     });
@@ -513,45 +339,6 @@ fn extract_field_ident(pat: &Pat, idx: usize) -> syn::Result<Ident> {
             "`#[component]` parameters must be simple identifiers",
         )),
     }
-}
-
-fn classify_prop_type(ty: &Type) -> PropKind {
-    let Type::Path(TypePath { qself: None, path }) = ty else {
-        return PropKind::Plain;
-    };
-    let Some(last) = path.segments.last() else {
-        return PropKind::Plain;
-    };
-    let name = last.ident.to_string();
-    match name.as_str() {
-        "Prop" => first_type_arg(&last.arguments)
-            .map_or(PropKind::Plain, |t| PropKind::Prop(t.clone())),
-        "OptProp" => first_type_arg(&last.arguments)
-            .map_or(PropKind::Plain, |t| PropKind::OptProp(t.clone())),
-        "TextProp" => PropKind::TextProp,
-        "OptTextProp" => PropKind::OptTextProp,
-        "AnyView" => PropKind::AnyView,
-        "ChildrenFn" => PropKind::ChildrenFn,
-        "Option" => match first_type_arg(&last.arguments) {
-            Some(inner) => match classify_prop_type(inner) {
-                PropKind::AnyView => PropKind::OptAnyView,
-                PropKind::ChildrenFn => PropKind::OptChildrenFn,
-                _ => PropKind::OptionInner(inner.clone()),
-            },
-            None => PropKind::Plain,
-        },
-        _ => PropKind::Plain,
-    }
-}
-
-fn first_type_arg(args: &PathArguments) -> Option<&Type> {
-    let PathArguments::AngleBracketed(ab) = args else {
-        return None;
-    };
-    ab.args.iter().find_map(|a| match a {
-        GenericArgument::Type(t) => Some(t),
-        _ => None,
-    })
 }
 
 /// Conservatively scans a `#[component]` function body for reactive hook calls, signal/effect
@@ -641,6 +428,7 @@ mod tests {
                     Text(title)
                 }
             },
+            false,
         );
         let rendered = tokens.to_string();
         let title_docs = rendered.matches("Required card title.").count();

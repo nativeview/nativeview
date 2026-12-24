@@ -46,6 +46,8 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        #[cfg(feature = "origins")]
+        let _style = self.gone_from(tx, node);
         self.clear_layout_diff(next, tx, node, overrides);
         self.clear_visual_diff(next, tx, node, overrides);
         self.clear_typography_diff(next, tx, node, overrides);

@@ -63,6 +63,11 @@ pub struct ConstPackedStyle {
     layout_ext_mask: LayoutExtMask,
     extra_mask: u64,
     has_semantic_colors: bool,
+    #[cfg(feature = "origins")]
+    pub(crate) place: nativeview_store::origins::Place,
+    /// The class literals this is made of, when there is more than one.
+    #[cfg(feature = "origins")]
+    pub(crate) layers: &'static [ConstPackedStyle],
 }
 
 impl ConstPackedStyle {
@@ -72,6 +77,7 @@ impl ConstPackedStyle {
     /// Validates `words` at compile time via [`RowPatch::validate_words`] and constructs a
     /// [`ConstPackedStyle`] descriptor.
     #[inline]
+    #[crate::origins(callers)]
     pub const fn from_validated(
         words: &'static [u32],
         layout_mask: u32,
@@ -91,7 +97,18 @@ impl ConstPackedStyle {
             layout_ext_mask: LayoutExtMask::from_bits(layout_ext_mask),
             extra_mask,
             has_semantic_colors,
+            #[cfg(feature = "origins")]
+            place: core::panic::Location::caller(),
+            #[cfg(feature = "origins")]
+            layers: &[],
         }
+    }
+
+    /// The style with `layers` as the class literals it is made of (`recipe!`).
+    #[cfg(feature = "origins")]
+    #[doc(hidden)]
+    pub const fn made_of(self, layers: &'static [Self]) -> Self {
+        Self { layers, ..self }
     }
 
     /// Raw validated flat `u32` word slice.
@@ -188,6 +205,8 @@ impl ConstPackedStyle {
         if self.is_empty() {
             return;
         }
+        #[cfg(feature = "origins")]
+        let _style = self.shown_on(tx, node);
         ensure_core_tables_registered();
         match overrides {
             Some(ov) if self.conflicts_with_overrides(ov) => {
@@ -230,6 +249,7 @@ impl ConstPackedStyle {
             && let Some(p) = prev
             && core::ptr::eq(p.words.as_ptr(), self.words.as_ptr())
             && p.words.len() == self.words.len()
+            && self.is_from_the_place_of(p)
         {
             return false;
         }
@@ -239,6 +259,11 @@ impl ConstPackedStyle {
                 Some(ov) => ov.is_empty(),
             };
             if unmasked {
+                #[cfg(feature = "origins")]
+                let _style = {
+                    drop(p.gone_from(tx, node));
+                    self.shown_on(tx, node)
+                };
                 ensure_core_tables_registered();
                 let mut detach_cb = |key: TableKey| can_detach_style_table(key, None);
                 tx.switch_trusted_const_patch(
@@ -271,6 +296,8 @@ impl ConstPackedStyle {
         if self.is_empty() {
             return;
         }
+        #[cfg(feature = "origins")]
+        let _style = self.gone_from(tx, node);
         ensure_core_tables_registered();
         let next_view = next.map(Self::patch_view);
         let mut detach_cb = |key: TableKey| can_detach_style_table(key, overrides);
@@ -311,6 +338,8 @@ impl ConstPackedStyle {
             self.clear_diff_from(None, tx, node, overrides);
             return;
         };
+        #[cfg(feature = "origins")]
+        let _style = self.gone_from(tx, node);
         let payload = StylePayload::from_typed_style(next_style);
         let mut next_words = Vec::new();
         let next_view = if payload.patch.write_words(&mut next_words) {
@@ -351,7 +380,10 @@ impl ConstPackedStyle {
         &self,
         palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
     ) -> TypedStyle {
-        super::decode::decode_patch_to_typed_style(self.patch_view(), palette)
+        let style = super::decode::decode_patch_to_typed_style(self.patch_view(), palette);
+        #[cfg(feature = "origins")]
+        let style = style.made_of(self.writes());
+        style
     }
 }
 

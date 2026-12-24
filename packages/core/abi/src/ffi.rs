@@ -15,6 +15,7 @@ use nativeview_abi_macros::{NvAbi, ReprEnum};
 
 use crate::event::NvEventBatch;
 use crate::id::{FrameId, InterfaceId, NodeId, SurfaceId};
+use crate::sink::NvBytesSink;
 use crate::value::{NvMapEntry, NvValueTag};
 
 /// Compile-time XXH64 schema fingerprint for NV's Core C ABI, derived directly from
@@ -160,6 +161,8 @@ pub const NV_IFACE_POINTER: InterfaceId = InterfaceId(7);
 pub const NV_IFACE_FRAME: InterfaceId = InterfaceId(9);
 /// Optional app tick-hook interface ID ([`crate::NvTickHooksApi`]).
 pub const NV_IFACE_TICK_HOOKS: InterfaceId = InterfaceId(10);
+/// Optional developer-tool query interface ([`NvInspectApi`]).
+pub const NV_IFACE_INSPECT: InterfaceId = InterfaceId(11);
 
 /// Copies the modular C-ABI vtable `T` returned by `get_iface(id)`, or returns `None` when the
 /// module returns NULL, an unaligned pointer, or leaves any of the first `required_slots` pointer
@@ -469,6 +472,23 @@ pub struct NvDevApi {
     pub snapshot_state: unsafe extern "C" fn(handle: NvAppHandle) -> NvBufferSlice,
     /// Restores a state snapshot captured by [`Self::snapshot_state`] before reload.
     pub restore_state: unsafe extern "C" fn(handle: NvAppHandle, state: NvBufferSlice),
+}
+
+/// Optional developer-tool query interface (`NV_IFACE_INSPECT = 11`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(interface = NV_IFACE_INSPECT)]
+pub struct NvInspectApi {
+    /// Answers a question that only the app can answer: where a node was written, how its signals
+    /// are connected (`nativeview_engine::devtools::answer_app_query`). Reads the app and hands the
+    /// reply to `sink` at most once, before it returns; it is empty when the app was built without
+    /// DevTools.
+    pub inspect: unsafe extern "C" fn(
+        handle: NvAppHandle,
+        query: NvBufferSlice,
+        sink: NvBytesSink,
+        ctx: *mut c_void,
+    ),
 }
 
 /// One W3C `setPointerCapture` (`capture = 1`) / `releasePointerCapture` (`capture = 0`) call

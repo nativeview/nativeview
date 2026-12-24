@@ -3,7 +3,7 @@
 
 use nativeview_view_syntax::{ElementNode, ViewArg};
 use proc_macro2::{Ident, TokenStream};
-use quote::quote;
+use quote::{quote, quote_spanned};
 
 use super::{make_ident, FlatTokens};
 
@@ -142,6 +142,11 @@ pub(crate) fn lower_named_arg_value(
     Ok(val_ts)
 }
 
+/// `.method(value)`, standing where the name of the argument stands.
+pub(crate) fn call(method: &Ident, value: &TokenStream) -> TokenStream {
+    quote_spanned! { method.span() => .#method(#value) }
+}
+
 pub(crate) fn apply_named_args(
     init_expr: TokenStream,
     named_args: Vec<LoweredNamedArg>,
@@ -154,9 +159,10 @@ pub(crate) fn apply_named_args(
             let attrs = a.attrs;
             let m = a.method;
             let v = a.value;
+            let call = call(&m, &v);
             quote! {
                 #(#attrs)*
-                { __nv_el = __nv_el.#m(#v); }
+                { __nv_el = __nv_el #call; }
             }
         });
         Ok(quote! {
@@ -171,7 +177,7 @@ pub(crate) fn apply_named_args(
         let chain = named_args.into_iter().map(|a| {
             let m = a.method;
             let v = a.value;
-            quote! { .#m(#v) }
+            call(&m, &v)
         });
         Ok(quote! { #init_expr #(#chain)* })
     }
@@ -179,7 +185,7 @@ pub(crate) fn apply_named_args(
 
 pub(crate) fn build_element_path(el: &ElementNode, flat: &FlatTokens) -> TokenStream {
     let span = flat.first_span(el.tag_span);
-    let leading = el.leading_colon.then(|| quote! { :: });
+    let leading = el.leading_colon.then(|| quote_spanned! { span => :: });
     let segments: Vec<Ident> = el
         .path_segments
         .iter()
@@ -187,7 +193,7 @@ pub(crate) fn build_element_path(el: &ElementNode, flat: &FlatTokens) -> TokenSt
         .collect();
     let generics = el.generics.as_ref().map(|g| {
         let g_ts = flat.expr_tokens(g);
-        quote! { :: #g_ts }
+        quote_spanned! { span => :: #g_ts }
     });
-    quote! { #leading #(#segments)::* #generics }
+    quote_spanned! { span => #leading #(#segments)::* #generics }
 }

@@ -393,7 +393,7 @@ fn emit_layer_stmts_filtered(
 
     for sc in &def.base {
         if want(&sc.slot) {
-            stmts.push(emit_apply_slot_class(&sc.slot, &sc.class_lit, mode)?);
+            stmts.push(emit_apply_slot_class(&sc.slot, &sc.class_lit, mode, def.records)?);
         }
     }
 
@@ -406,7 +406,7 @@ fn emit_layer_stmts_filtered(
             let mut body = Vec::new();
             for sc in &arm.styles {
                 if want(&sc.slot) {
-                    body.push(emit_apply_slot_class(&sc.slot, &sc.class_lit, mode)?);
+                    body.push(emit_apply_slot_class(&sc.slot, &sc.class_lit, mode, def.records)?);
                 }
             }
             arms_ts.push(quote! { #pat => { #(#body)* } });
@@ -427,7 +427,7 @@ fn emit_layer_stmts_filtered(
         let mut body = Vec::new();
         for sc in &cv.styles {
             if want(&sc.slot) {
-                body.push(emit_apply_slot_class(&sc.slot, &sc.class_lit, mode)?);
+                body.push(emit_apply_slot_class(&sc.slot, &sc.class_lit, mode, def.records)?);
             }
         }
         if body.is_empty() {
@@ -446,7 +446,7 @@ fn emit_layer_stmts_filtered(
         if matching_slots.is_empty() {
             continue;
         }
-        let spec_ts = compile_tw_lit(&cs.class_lit)?;
+        let spec_ts = compile_tw_lit(&cs.class_lit, def.records)?;
         let mut body = Vec::new();
         for slot in matching_slots {
             body.push(emit_apply_compiled_spec(slot, &spec_ts, mode));
@@ -465,8 +465,9 @@ fn emit_apply_slot_class(
     slot: &Ident,
     class_lit: &syn::LitStr,
     mode: LayerMode,
+    records: bool,
 ) -> syn::Result<TokenStream> {
-    let spec_ts = compile_tw_lit(class_lit)?;
+    let spec_ts = compile_tw_lit(class_lit, records)?;
     Ok(emit_apply_compiled_spec(slot, &spec_ts, mode))
 }
 

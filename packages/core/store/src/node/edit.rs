@@ -1,5 +1,7 @@
 //! Validated mutable handle ([`NodeMut`]) for zero-check chained edits on a single live node.
 
+use crate::origins;
+
 use crate::id::{NodeId, NodeIndex, ResourceId};
 use crate::resource::FlatResource;
 use crate::store::{NodeRef, NodeStore};
@@ -102,6 +104,7 @@ pub struct NodeMut<'a> {
     pub(crate) index: NodeIndex,
 }
 
+#[origins(callers)]
 impl<'a> NodeMut<'a> {
     #[inline(always)]
     pub(crate) fn new(store: &'a mut NodeStore, index: NodeIndex) -> Self {

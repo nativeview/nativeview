@@ -106,7 +106,7 @@ fn try_emit_specialized_slot(
 
     if affecting.is_empty() {
         let lits = collect_active_lits_for_combo(def, slot, &[], &[], axis_map);
-        return Ok(Some(compile_tw_layers(&lits)?));
+        return Ok(Some(compile_tw_layers(&lits, def.records)?));
     }
 
     let mut combos: Vec<Vec<&AxisBranch>> = vec![Vec::with_capacity(affecting.len())];
@@ -125,7 +125,7 @@ fn try_emit_specialized_slot(
     let mut arms = Vec::with_capacity(combos.len());
     for combo in &combos {
         let lits = collect_active_lits_for_combo(def, slot, &affecting, combo, axis_map);
-        let spec_ts = compile_tw_layers(&lits)?;
+        let spec_ts = compile_tw_layers(&lits, def.records)?;
         let pats: Vec<TokenStream> = affecting
             .iter()
             .zip(combo.iter())

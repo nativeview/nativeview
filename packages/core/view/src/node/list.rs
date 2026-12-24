@@ -6,6 +6,7 @@
 //! position, so every host shows the same numbering. Lists show no markers until a style sets
 //! one (`tw!("list-disc")`, `tw!("list-decimal")`, ...).
 
+use crate::origins;
 use nativeview_tables::tables::{
     Accessibility, AriaRole, GeneratedText, TextContent, Typography, UserSelect,
 };
@@ -15,6 +16,7 @@ use crate::modifier::AriaProps;
 
 /// The marker of the enclosing list item: hidden from assistive technology (the item's position
 /// in the list is announced instead) and not selectable, like CSS `::marker`.
+#[origins(callers)]
 #[allow(non_snake_case)]
 #[inline]
 pub fn ListMarker() -> TextView {
@@ -24,11 +26,12 @@ pub fn ListMarker() -> TextView {
             tx.edit::<Accessibility>(n).hidden(true);
             tx.edit::<Typography>(n).user_select(UserSelect::None);
         }),
-        core: ElementCore::default(),
+        core: ElementCore::here(),
     }
 }
 
 /// A list item (`role="listitem"`, `<li>`) whose first child is its [`ListMarker`].
+#[origins(callers)]
 #[allow(non_snake_case)]
 #[inline]
 pub fn ListItem() -> Node {
@@ -36,6 +39,7 @@ pub fn ListItem() -> Node {
 }
 
 /// An unordered list (`role="list"`, `<ul>`).
+#[origins(callers)]
 #[allow(non_snake_case)]
 #[inline]
 pub fn UnorderedList() -> Node {
@@ -44,6 +48,7 @@ pub fn UnorderedList() -> Node {
 
 /// An ordered list (`role="list"`, `<ol>`); `start` / `reversed` live on [`AriaProps`]
 /// (`list_start`, `reversed`).
+#[origins(callers)]
 #[allow(non_snake_case)]
 #[inline]
 pub fn OrderedList() -> Node {

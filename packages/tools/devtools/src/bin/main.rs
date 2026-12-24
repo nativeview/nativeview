@@ -1,11 +1,12 @@
 //! Standalone Mode A detached Elements & Styles DevTools desktop window (`nv-devtools`).
 //!
-//! Spawns `nv debug proxy` as a child process and exchanges binary `NV_DEVTOOLS` v1 frames over
+//! Spawns `nv debug proxy` as a child process and exchanges binary `NV_DEVTOOLS` frames over
 //! length-prefixed stdin/stdout, keeping zero JSON or `nv dev` daemon coupling inside
 //! `nativeview-devtools`.
 
 use std::cell::RefCell;
 use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::rc::Rc;
 
@@ -186,7 +187,8 @@ fn main() {
         }
     };
     let transport: SharedTransport = Rc::new(RefCell::new(transport_impl));
-    if let Err(err) = run_detached_devtools_window(transport, cfg.title, cfg.width, cfg.height) {
+    let app = cfg.app_path.map_or_else(|| std::env::current_dir().unwrap_or_default(), PathBuf::from);
+    if let Err(err) = run_detached_devtools_window(transport, app, cfg.title, cfg.width, cfg.height) {
         eprintln!("error: DevTools window failed: {err}");
         std::process::exit(1);
     }

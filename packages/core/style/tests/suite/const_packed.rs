@@ -57,6 +57,7 @@ const RED_STYLE: ConstPackedStyle = ConstPackedStyle::from_validated(
 );
 
 #[test]
+#[cfg_attr(feature = "origins", ignore = "recording places allocates")]
 fn const_packed_semantic_mount_flip_switch_and_clear_are_zero_alloc() {
     register_core_tables();
     let light = ThemeValues::light();

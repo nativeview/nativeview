@@ -1,4 +1,4 @@
-//! [`DevToolsResponse`] binary framing (`NV_DEVTOOLS` v1) and protocol roundtrip tests.
+//! [`DevToolsResponse`] binary framing (`NV_DEVTOOLS`) and protocol roundtrip tests.
 
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
 
@@ -11,7 +11,8 @@ use super::plugin::{
     write_plugin_value,
 };
 use super::{
-    read_rect, read_source, read_table, write_rect, write_source, write_table,
+    read_components, read_place, read_rect, read_table, write_components, write_place, write_rect,
+    write_table,
     DevToolsDecodeError, DEVTOOLS_WIRE_MAGIC, DEVTOOLS_WIRE_VERSION, KIND_RESPONSE, MAX_LIST,
 };
 use crate::devtools::types::{
@@ -20,7 +21,7 @@ use crate::devtools::types::{
 };
 
 impl DevToolsResponse {
-    /// Encodes this response into compact `NV_DEVTOOLS` v1 binary bytes.
+    /// Encodes this response into compact `NV_DEVTOOLS` binary bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>, CodecError> {
         let mut w = ByteWriter::with_capacity(256);
         w.write_raw(&DEVTOOLS_WIRE_MAGIC);
@@ -58,8 +59,7 @@ impl DevToolsResponse {
                     w.write_opt(n.text_preview.as_deref(), |w, s| {
                         w.write_str_max(s, DEFAULT_MAX_BYTES)
                     })?;
-                    w.write_u64(n.anchor_key);
-                    w.write_opt(n.source.as_ref(), write_source)?;
+                    w.write_opt(n.place.as_ref(), write_place)?;
                     w.write_opt(n.rect, |w, r| {
                         write_rect(w, r);
                         Ok(())
@@ -81,12 +81,8 @@ impl DevToolsResponse {
                 w.write_opt(d.test_id.as_deref(), |w, s| {
                     w.write_str_max(s, DEFAULT_MAX_BYTES)
                 })?;
-                w.write_u64(d.anchor_key);
-                w.write_len_max(d.component_stack.len(), MAX_LIST)?;
-                for c in &d.component_stack {
-                    w.write_str_max(c, DEFAULT_MAX_BYTES)?;
-                }
-                w.write_opt(d.source.as_ref(), write_source)?;
+                write_components(&mut w, &d.components)?;
+                w.write_opt(d.place.as_ref(), write_place)?;
                 w.write_opt(d.rect, |w, r| {
                     write_rect(w, r);
                     Ok(())
@@ -129,10 +125,8 @@ impl DevToolsResponse {
                 for &a in &h.ancestors {
                     w.write_u32(a);
                 }
-                w.write_len_max(h.component_stack.len(), MAX_LIST)?;
-                for c in &h.component_stack {
-                    w.write_str_max(c, DEFAULT_MAX_BYTES)?;
-                }
+                write_components(&mut w, &h.components)?;
+                w.write_opt(h.place.as_ref(), write_place)?;
                 w.write_opt(h.rect, |w, r| {
                     write_rect(w, r);
                     Ok(())
@@ -150,8 +144,7 @@ impl DevToolsResponse {
                     w.write_opt(item.test_id.as_deref(), |w, s| {
                         w.write_str_max(s, DEFAULT_MAX_BYTES)
                     })?;
-                    w.write_u64(item.anchor_key);
-                    w.write_opt(item.source.as_ref(), write_source)?;
+                    w.write_opt(item.place.as_ref(), write_place)?;
                     w.write_u8(item.warnings);
                     w.write_opt(item.rect, |w, r| {
                         write_rect(w, r);
@@ -198,7 +191,7 @@ impl DevToolsResponse {
         Ok(w.into_bytes())
     }
 
-    /// Decodes a `NV_DEVTOOLS` v1 binary response frame.
+    /// Decodes a `NV_DEVTOOLS` binary response frame.
     pub fn from_bytes(raw: &[u8]) -> Result<Self, DevToolsDecodeError> {
         let mut r = ByteReader::new(raw);
         r.expect_magic(&DEVTOOLS_WIRE_MAGIC)?;
@@ -234,8 +227,7 @@ impl DevToolsResponse {
                     let component = r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?;
                     let test_id = r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?;
                     let text_preview = r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?;
-                    let anchor_key = r.read_u64()?;
-                    let source = if r.read_bool()? { Some(read_source(&mut r)?) } else { None };
+                    let place = r.read_opt(read_place)?;
                     let rect = if r.read_bool()? { Some(read_rect(&mut r)?) } else { None };
                     let warnings = r.read_u8()?;
                     let dirty_commits = r.read_u32()?;
@@ -249,8 +241,7 @@ impl DevToolsResponse {
                         component,
                         test_id,
                         text_preview,
-                        anchor_key,
-                        source,
+                        place,
                         rect,
                         warnings,
                         dirty_commits,
@@ -274,9 +265,8 @@ impl DevToolsResponse {
                 let children = r.read_vec(MAX_LIST, 4, ByteReader::read_u32)?;
                 let primary_table = r.read_string(DEFAULT_MAX_BYTES)?;
                 let test_id = r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?;
-                let anchor_key = r.read_u64()?;
-                let component_stack = r.read_vec(MAX_LIST, 4, |r| r.read_string(DEFAULT_MAX_BYTES))?;
-                let source = if r.read_bool()? { Some(read_source(&mut r)?) } else { None };
+                let components = read_components(&mut r)?;
+                let place = r.read_opt(read_place)?;
                 let rect = if r.read_bool()? { Some(read_rect(&mut r)?) } else { None };
                 let box_edges = if r.read_bool()? {
                     let margin = [r.read_f32()?, r.read_f32()?, r.read_f32()?, r.read_f32()?];
@@ -320,9 +310,8 @@ impl DevToolsResponse {
                     children,
                     primary_table,
                     test_id,
-                    anchor_key,
-                    component_stack,
-                    source,
+                    components,
+                    place,
                     rect,
                     box_edges,
                     warnings,
@@ -339,12 +328,14 @@ impl DevToolsResponse {
             3 => {
                 let hit_node = r.read_opt(ByteReader::read_u32)?;
                 let ancestors = r.read_vec(MAX_LIST, 4, ByteReader::read_u32)?;
-                let component_stack = r.read_vec(MAX_LIST, 4, |r| r.read_string(DEFAULT_MAX_BYTES))?;
+                let components = read_components(&mut r)?;
+                let place = r.read_opt(read_place)?;
                 let rect = if r.read_bool()? { Some(read_rect(&mut r)?) } else { None };
                 Self::HitTest(HitTestResult {
                     hit_node,
                     ancestors,
-                    component_stack,
+                    components,
+                    place,
                     rect,
                 })
             }
@@ -359,8 +350,7 @@ impl DevToolsResponse {
                     let primary_table = r.read_string(DEFAULT_MAX_BYTES)?;
                     let component = r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?;
                     let test_id = r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?;
-                    let anchor_key = r.read_u64()?;
-                    let source = if r.read_bool()? { Some(read_source(&mut r)?) } else { None };
+                    let place = r.read_opt(read_place)?;
                     let warnings = r.read_u8()?;
                     let rect = if r.read_bool()? { Some(read_rect(&mut r)?) } else { None };
                     list.push(WarningEntry {
@@ -368,8 +358,7 @@ impl DevToolsResponse {
                         primary_table,
                         component,
                         test_id,
-                        anchor_key,
-                        source,
+                        place,
                         warnings,
                         rect,
                     });
@@ -404,9 +393,14 @@ impl DevToolsResponse {
 mod tests {
     use super::*;
     use crate::devtools::types::{
-        DevToolsRequest, SourceOrigin, WireFieldSnapshot, WireTableSnapshot, WireValue,
+        DevToolsRequest, WireFieldSnapshot, WireTableSnapshot, WireValue,
     };
+    use crate::devtools::{ComponentUse, SourcePlace};
     use crate::LayoutRect;
+
+    fn place(line: u32, code: Option<&str>) -> SourcePlace {
+        SourcePlace { file: "src/app.rs".into(), line, col: 9, code: code.map(str::to_owned) }
+    }
 
     #[test]
     fn devtools_protocol_roundtrips_requests_and_responses() {
@@ -454,14 +448,7 @@ mod tests {
                     component: Some("Header".into()),
                     test_id: Some("title".into()),
                     text_preview: Some("Hello".into()),
-                    anchor_key: 0xCAFE_BABE,
-                    source: Some(SourceOrigin {
-                        file: "src/app.rs".into(),
-                        line: 42,
-                        col: 9,
-                        tag: "Text".into(),
-                        authored_class: Some("text-lg font-bold".into()),
-                    }),
+                    place: Some(place(42, Some("Text(title)"))),
                     rect: Some(LayoutRect { x: 10.0, y: 20.0, width: 100.0, height: 24.0 }),
                     warnings: 0x02,
                     dirty_commits: 4,
@@ -474,9 +461,16 @@ mod tests {
                 children: vec![3, 4],
                 primary_table: "container".into(),
                 test_id: Some("card".into()),
-                anchor_key: 99,
-                component_stack: vec!["App".into(), "Card".into()],
-                source: None,
+                components: vec![
+                    ComponentUse { name: "App".into(), ..ComponentUse::default() },
+                    ComponentUse {
+                        name: "Card".into(),
+                        defined: Some(place(3, None)),
+                        used: Some(place(9, Some("Card(title: \"Hi\")"))),
+                        inputs: vec![("title".into(), place(9, None)), ("on_press".into(), place(10, None))],
+                    },
+                ],
+                place: Some(place(5, None)),
                 rect: Some(LayoutRect { x: 0.0, y: 0.0, width: 320.0, height: 180.0 }),
                 box_edges: Some(BoxEdgesWire {
                     margin: [4.0, 8.0, 4.0, 8.0],
@@ -508,13 +502,15 @@ mod tests {
                         value: WireValue::F32(0.75),
                         is_flags: false,
                         variants: vec![],
+                        places: vec![place(6, Some("\"p-4 opacity-75\"")), place(5, None)],
                     }],
                 }],
             }),
             DevToolsResponse::HitTest(HitTestResult {
                 hit_node: Some(2),
                 ancestors: vec![1, 2],
-                component_stack: vec!["App".into()],
+                components: vec![ComponentUse { name: "App".into(), ..ComponentUse::default() }],
+                place: Some(place(5, None)),
                 rect: None,
             }),
             DevToolsResponse::Warnings(vec![WarningEntry {
@@ -522,8 +518,7 @@ mod tests {
                 primary_table: "container".into(),
                 component: None,
                 test_id: None,
-                anchor_key: 0,
-                source: None,
+                place: None,
                 warnings: 1,
                 rect: None,
             }]),

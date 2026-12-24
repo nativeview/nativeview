@@ -11,8 +11,7 @@ use nativeview_view::{view, For, Node, Show, Text, View};
 
 use crate::palette::DevToolsPalette;
 use crate::state::DevToolsState;
-
-const MONO_FONT: &str = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+use crate::MONO_FONT;
 
 /// Renders the searchable Elements & Components tree pane with bottom breadcrumb bar.
 pub(crate) fn tree_pane_view(
@@ -97,7 +96,7 @@ pub(crate) fn tree_pane_view(
                 )),
         )
         .child(
-            // Bottom breadcrumb bar: component stack + source origin
+            // Bottom breadcrumb bar: component stack + place of the element
             Node::new()
                 .test_id("nv-dt-breadcrumbs")
                 .style(move || {
@@ -126,11 +125,11 @@ pub(crate) fn tree_pane_view(
                             let Some(d) = s_crumb.detail.get() else {
                                 return "Select a node to inspect".to_owned();
                             };
-                            if !d.component_stack.is_empty() {
-                                format!("{} > #{}", d.component_stack.join(" > "), d.node_id)
-                            } else {
-                                format!("#{} <{}>", d.node_id, d.primary_table)
+                            if d.components.is_empty() {
+                                return format!("#{} <{}>", d.node_id, d.primary_table);
                             }
+                            let names: Vec<&str> = d.components.iter().map(|c| c.name.as_str()).collect();
+                            format!("{} \u{203a} #{}", names.join(" \u{203a} "), d.node_id)
                         })),
                 )
                 .child(
@@ -146,9 +145,9 @@ pub(crate) fn tree_pane_view(
                         })
                         .on_press(move |_| {
                             if let Some(d) = untrack(|| s_crumb_open.detail.get())
-                                && let Some(src) = d.source
+                                && let Some(place) = d.place
                             {
-                                s_crumb_open.open_source(&src.file, src.line, src.col);
+                                s_crumb_open.open_source(&place);
                             }
                         })
                         .child(Text({
@@ -157,8 +156,8 @@ pub(crate) fn tree_pane_view(
                                 s_src
                                     .detail
                                     .get()
-                                    .and_then(|d| d.source)
-                                    .map(|s| format!("{}:{}:{}", s.file, s.line, s.col))
+                                    .and_then(|d| d.place)
+                                    .map(|place| place.to_string())
                                     .unwrap_or_default()
                             }
                         })),

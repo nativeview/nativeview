@@ -18,8 +18,11 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = ["macros"]
 macros = ["dep:nativeview-style-macros"]
 physics = ["dep:nativeview-physics"]
+# Records where every style value was written. Development builds only.
+origins = ["nativeview-store/origins"]
 
 [dependencies]
+nativeview-abi-macros = { workspace = true }
 nativeview-abi = { version = "=0.1.0", path = "../abi", default-features = false }
 nativeview-engine = { version = "=0.1.0", path = "../engine", default-features = false }
 nativeview-physics = { workspace = true, optional = true }

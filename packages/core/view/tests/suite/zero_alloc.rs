@@ -194,6 +194,7 @@ fn for_keyed_and_show_steady_state_no_new_nodes_is_zero_alloc() {
 }
 
 #[test]
+#[cfg_attr(feature = "origins", ignore = "a style that records its places allocates")]
 fn reactive_style_toggle_is_zero_alloc() {
     let style_h = Rc::new(RefCell::new(None::<LocalSignal<TypedStyle>>));
     let node_h = Rc::new(RefCell::new(None::<NodeRef>));

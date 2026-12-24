@@ -4,7 +4,8 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use syn::{Attribute, GenericParam};
 
-use super::ComponentProp;
+use super::origins::OriginTokens;
+use super::props::ComponentProp;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn generate_typestate_builder(
@@ -18,6 +19,7 @@ pub(super) fn generate_typestate_builder(
     required_props: &[(usize, &ComponentProp)],
     optional_props: &[(usize, &ComponentProp)],
     view: &TokenStream,
+    origin: &OriginTokens,
 ) -> TokenStream {
     let where_clause = &generics.where_clause;
     let (orig_impl_generics, orig_ty_generics, _) = generics.split_for_impl();
@@ -68,6 +70,13 @@ pub(super) fn generate_typestate_builder(
         })
         .collect();
 
+    let OriginTokens {
+        track_caller,
+        field: origin_def,
+        builder_init: origin_init,
+        moved: origin_moved,
+        ..
+    } = origin;
     let has_opts = !optional_props.is_empty();
     let opts_name = format_ident!("{}Opts", builder_name);
 
@@ -145,7 +154,7 @@ pub(super) fn generate_typestate_builder(
     });
 
     let mut req_setter_impls: Vec<TokenStream> = Vec::new();
-    for (req_idx, (_, prop)) in required_props.iter().enumerate() {
+    for (req_idx, &(prop_idx, prop)) in required_props.iter().enumerate() {
         let ident = &prop.field_ident;
         let ty = &prop.ty;
         let marker = format_ident!("__NvM");
@@ -203,6 +212,7 @@ pub(super) fn generate_typestate_builder(
         }
 
         let doc_attrs = &prop.doc_attrs;
+        let note_input = origin.give(prop_idx);
         req_setter_impls.push(quote! {
             #(#shared_attrs)*
             impl<#(#lifetimes_def,)* #(#types_def,)* #(#other_req_params,)* #(#consts_def,)*>
@@ -210,13 +220,16 @@ pub(super) fn generate_typestate_builder(
                 #where_clause
             {
                 #(#doc_attrs)*
-                #[allow(missing_docs)]
+                #[allow(missing_docs, unused_mut)]
+                #track_caller
                 pub fn #ident #m_tok(
-                    self,
+                    mut self,
                     #val_ident: #arg_ty,
                 ) -> #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#dst_req_args,)* #(#consts_arg,)*> {
+                    #note_input
                     #builder_name {
                         #(#move_fields,)*
+                        #origin_moved
                     }
                 }
             }
@@ -233,10 +246,13 @@ pub(super) fn generate_typestate_builder(
             let val_ident = format_ident!("__nv_val");
             let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident, view);
             let m_tok = m_gen.map(|m| quote! { <#m> });
+            let note_input = origin.give(prop_idx);
             quote! {
                 #(#doc_attrs)*
                 #[allow(missing_docs)]
+                #track_caller
                 pub fn #ident #m_tok(mut self, #val_ident: #arg_ty) -> Self {
+                    #note_input
                     self.__nv_opts.#set_fn(#conv);
                     self
                 }
@@ -254,16 +270,19 @@ pub(super) fn generate_typestate_builder(
             #where_clause
         {
             #(#builder_fields,)*
+            #origin_def
             #phantom_field_def
         }
 
         #(#shared_attrs)*
         impl #orig_impl_generics #struct_name #orig_ty_generics #where_clause {
             /// Creates a typestate builder for this component.
+            #track_caller
             pub fn builder(
             ) -> #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#unset_args,)* #(#consts_arg,)*> {
                 #builder_name {
                     #(#builder_init_fields,)*
+                    #origin_init
                     #phantom_field_init
                 }
             }
@@ -288,6 +307,7 @@ pub(super) fn generate_typestate_builder(
             pub fn build(self) -> #struct_name #orig_ty_generics {
                 #struct_name {
                     #(#build_fields,)*
+                    #origin_moved
                     #build_phantom_init
                 }
             }

@@ -318,6 +318,7 @@ mod tests {
             has_lockfile: true,
             has_web_feature: true,
             has_wasm_guest_feature: false,
+            dev_features: Vec::new(),
             host_modules: Vec::new(),
             module_permissions: Vec::new(),
             path_deps: Vec::new(),

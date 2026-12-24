@@ -105,6 +105,7 @@ pub trait DocsLinkExt: Sized {
     fn docs_link(self, route: DocsRoute, label: &str) -> Self;
 }
 
+#[nativeview_view::origins(callers)]
 impl DocsLinkExt for Node {
     fn docs_link(self, route: DocsRoute, label: &str) -> Self {
         let Some(state) = try_use_docs_state() else {
@@ -133,6 +134,7 @@ pub trait ZoomNodeExt: Sized {
     fn zoom_destination(self, dest_key: &str, part: &str) -> Self;
 }
 
+#[nativeview_view::origins(callers)]
 impl ZoomNodeExt for Node {
     fn zoom_link(self, route: DocsRoute, label: &str, dest_key: &str, source_id: &str) -> Self {
         let Some(state) = try_use_docs_state() else {

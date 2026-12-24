@@ -2,11 +2,11 @@ use std::cell::Cell;
 use std::ffi::c_void;
 
 use nativeview_abi::{
-    EventBatchBuf, FrameId, InterfaceId, NodeId, NvBufferSlice, NvComponentApi, NvDevApi, NvEventBatch,
-    NvFrameApi, NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize, NvLayoutApi,
-    NvMapEntry, NvPropsRef, NvSizeConstraints, NvSurfaceApi, NvValue, SurfaceId, TimestampUs,
-    ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_FRAME, NV_IFACE_HOST,
-    NV_IFACE_LAYOUT, NV_IFACE_SURFACE, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE,
+    with_bytes_sink, EventBatchBuf, FrameId, InterfaceId, NodeId, NvBufferSlice, NvComponentApi,
+    NvDevApi, NvEventBatch, NvFrameApi, NvGestureDisposition, NvHostApi, NvHostCallbacks,
+    NvInspectApi, NvIntrinsicSize, NvLayoutApi, NvMapEntry, NvPropsRef, NvSizeConstraints,
+    NvSurfaceApi, NvValue, SurfaceId, TimestampUs, ValidatedEvents, NV_IFACE_COMPONENT,
+    NV_IFACE_DEV, NV_IFACE_FRAME, NV_IFACE_HOST, NV_IFACE_INSPECT, NV_IFACE_LAYOUT, NV_IFACE_SURFACE, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE,
 };
 
 use super::*;
@@ -24,6 +24,7 @@ enum PanicTarget {
     ApplyHotPatch,
     SnapshotState,
     RestoreState,
+    Inspect,
     BindHost,
     DispatchHostEvents,
     Tick,
@@ -122,6 +123,13 @@ impl NvApp for PanickingTestApp {
         self.emitted_buf.as_validated()
     }
 
+    fn inspect(&self, query: &[u8]) -> Vec<u8> {
+        if current_panic_target() == PanicTarget::Inspect {
+            panic!("boom in inspect");
+        }
+        query.iter().rev().copied().collect()
+    }
+
     fn apply_hot_patch(&mut self, _patch: &crate::HotPatchMsg) -> bool {
         if current_panic_target() == PanicTarget::ApplyHotPatch {
             panic!("boom in apply_hot_patch");
@@ -178,7 +186,7 @@ unsafe extern "C" {
 }
 
 #[test]
-fn export_nv_app_catches_panics_across_all_14_shims_and_null_handles() {
+fn export_nv_app_catches_panics_across_all_15_shims_and_null_handles() {
     clear_last_ffi_panic();
     set_panic_target(PanicTarget::None);
 
@@ -194,8 +202,19 @@ fn export_nv_app_catches_panics_across_all_14_shims_and_null_handles() {
         let dev = &*(test_panicking_app_get_interface(NV_IFACE_DEV) as *const NvDevApi);
         let host = &*(test_panicking_app_get_interface(NV_IFACE_HOST) as *const NvHostApi);
         let frame = &*(test_panicking_app_get_interface(NV_IFACE_FRAME) as *const NvFrameApi);
+        let inspect =
+            &*(test_panicking_app_get_interface(NV_IFACE_INSPECT) as *const NvInspectApi);
+        let ask = |handle, query: &[u8]| {
+            let mut replies = Vec::new();
+            with_bytes_sink(
+                |bytes| replies.push(bytes.to_vec()),
+                |sink, ctx| (inspect.inspect)(handle, NvBufferSlice::from_slice(query), sink, ctx),
+            )
+            .unwrap();
+            replies
+        };
 
-        // 0. Null handle guards across all 14 handle-taking shims (no dereference, no panic).
+        // 0. Null handle guards across all 15 handle-taking shims (no dereference, no panic).
         let null_h = std::ptr::null_mut();
         assert_eq!((surface.render)(null_h, FrameId(1)).len, 0);
         assert_eq!((surface.dispatch_events)(null_h, NvEventBatch::EMPTY), 0);
@@ -221,6 +240,7 @@ fn export_nv_app_catches_panics_across_all_14_shims_and_null_handles() {
         let mut next_ms = 7u32;
         assert_eq!((frame.demand)(null_h, 1, &mut next_ms), NV_TICK_DEMAND_IDLE);
         assert_eq!(next_ms, 7, "a null handle writes nothing");
+        assert!(ask(null_h, &[1, 2]).is_empty(), "a null handle does not reply");
         (surface.destroy)(null_h);
         assert_eq!(last_ffi_panic(), None);
 
@@ -348,6 +368,13 @@ fn export_nv_app_catches_panics_across_all_14_shims_and_null_handles() {
         (dev.restore_state)(handle, NvBufferSlice::from_slice(&[9, 8, 7]));
         let msg = take_last_ffi_panic().unwrap();
         assert!(msg.contains("NvDevApi::restore_state") && msg.contains("boom in restore_state"));
+
+        set_panic_target(PanicTarget::Inspect);
+        assert_eq!(ask(handle, &[1, 2]), vec![Vec::<u8>::new()], "a panic gives an empty reply");
+        let msg = take_last_ffi_panic().unwrap();
+        assert!(msg.contains("NvInspectApi::inspect") && msg.contains("boom in inspect"));
+        set_panic_target(PanicTarget::None);
+        assert_eq!(ask(handle, &[1, 2]), vec![vec![2, 1]]);
 
         set_panic_target(PanicTarget::BindHost);
         let empty_cb = NvHostCallbacks::EMPTY;

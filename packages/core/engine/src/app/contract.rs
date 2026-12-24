@@ -103,6 +103,13 @@ pub trait NvApp: Sized + 'static {
     /// Restores previously snapshotted state after a Tier-2 `cdylib` hot-swap.
     fn restore_state(&mut self, _state: &[u8]) {}
 
+    /// Answers a question of DevTools in the host (`NvInspectApi::inspect`). An app around a
+    /// `ReactiveRuntimeApp` forwards this to it, like [`Self::apply_hot_patch`]; the empty default
+    /// leaves DevTools without components, places and reactivity.
+    fn inspect(&self, _query: &[u8]) -> Vec<u8> {
+        Vec::new()
+    }
+
     /// Binds host-provided binary capability callbacks (`NV_IFACE_HOST = 5`).
     /// Passing `None` unbinds any previously attached host callbacks.
     fn bind_host(&mut self, _callbacks: Option<NvHostCallbacks>) {}

@@ -97,7 +97,7 @@ impl DevCoordinator {
             .into_iter()
             .map(|p| crate::hot_diff::cache::canonicalize_preserving_missing(&p))
             .collect();
-        let debug_rpc = DebugRpcState::new(canon_roots.clone());
+        let debug_rpc = DebugRpcState::new(&canon_roots);
         Arc::new(Self {
             inner: Mutex::new(CoordinatorState {
                 pid: std::process::id(),
@@ -153,7 +153,6 @@ impl DevCoordinator {
         reason: Option<&str>,
     ) -> u64 {
         let file_strs: Vec<String> = files.iter().map(|p| p.display().to_string()).collect();
-        self.debug_rpc.refresh_source_paths(files);
         let seq = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.next_seq += 1;
@@ -174,7 +173,6 @@ impl DevCoordinator {
 
     pub(crate) fn record_noop(&self, generation: u64, files: &[PathBuf]) {
         let file_strs: Vec<String> = files.iter().map(|p| p.display().to_string()).collect();
-        self.debug_rpc.refresh_source_paths(files);
         let seq = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.next_seq += 1;
@@ -219,7 +217,6 @@ impl DevCoordinator {
         sent_to_pair: bool,
     ) {
         let file_strs: Vec<String> = files.iter().map(|p| p.display().to_string()).collect();
-        self.debug_rpc.refresh_source_paths(files);
         {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.in_flight = false;
@@ -264,7 +261,6 @@ impl DevCoordinator {
         diagnostics: Vec<CompilerDiagnostic>,
     ) {
         let file_strs: Vec<String> = files.iter().map(|p| p.display().to_string()).collect();
-        self.debug_rpc.refresh_source_paths(files);
         {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.in_flight = false;

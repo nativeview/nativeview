@@ -23,11 +23,24 @@ static VISUAL_OUTLINE_WORD: AtomicU8 = AtomicU8::new(UNINIT_WORD);
 static TYPO_COLOR_WORD: AtomicU8 = AtomicU8::new(UNINIT_WORD);
 
 #[derive(Clone, Copy)]
-pub(super) enum SemanticChannel {
+pub(crate) enum SemanticChannel {
     Background,
     BorderColor,
     OutlineColor,
     TextColor,
+}
+
+impl SemanticChannel {
+    /// The slot of this channel in `bindings`.
+    #[inline]
+    pub(crate) fn of(self, bindings: &mut SemanticColorBindings) -> &mut SemanticColorSlot {
+        match self {
+            Self::Background => &mut bindings.background,
+            Self::BorderColor => &mut bindings.border_color,
+            Self::OutlineColor => &mut bindings.outline_color,
+            Self::TextColor => &mut bindings.text_color,
+        }
+    }
 }
 
 #[inline]
@@ -71,7 +84,7 @@ fn init_typo_semantic_word(desc: &TableDesc) -> u8 {
 /// O(1) via cached `TableDesc`-derived word indices (zero hardcoded offsets, zero string scans on
 /// hot paths).
 #[inline]
-pub(super) fn semantic_channel_for(desc: &TableDesc, wi: usize) -> Option<SemanticChannel> {
+pub(crate) fn semantic_channel_for(desc: &TableDesc, wi: usize) -> Option<SemanticChannel> {
     let w = wi as u8;
     if desc.key == VISUAL_TABLE_KEY {
         let bg = VISUAL_BG_WORD.load(Ordering::Acquire);
@@ -114,12 +127,7 @@ pub(super) fn set_binding_channel(
     channel: SemanticChannel,
     slot: SemanticColorSlot,
 ) -> bool {
-    let target = match channel {
-        SemanticChannel::Background => &mut bindings.background,
-        SemanticChannel::BorderColor => &mut bindings.border_color,
-        SemanticChannel::OutlineColor => &mut bindings.outline_color,
-        SemanticChannel::TextColor => &mut bindings.text_color,
-    };
+    let target = channel.of(bindings);
     if *target != slot {
         *target = slot;
         true

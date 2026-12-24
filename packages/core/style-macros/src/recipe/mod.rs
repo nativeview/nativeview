@@ -17,10 +17,10 @@ use emit::{
 use parse::{RecipeDef, SlotClass};
 use spec_emit::emit_standalone_specs_body;
 
-/// Entrypoint for `recipe! { ... }`.
-pub(crate) fn expand_recipe(input: TokenStream) -> TokenStream {
+/// Entrypoint for `recipe! { ... }`. With `records` each class literal keeps its place in the source.
+pub(crate) fn expand_recipe(input: TokenStream, records: bool) -> TokenStream {
     match syn::parse2::<RecipeDef>(input) {
-        Ok(def) => match emit_recipe(&def) {
+        Ok(def) => match emit_recipe(&RecipeDef { records, ..def }) {
             Ok(ts) => ts,
             Err(err) => err.to_compile_error(),
         },

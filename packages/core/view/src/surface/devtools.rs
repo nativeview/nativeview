@@ -1,8 +1,9 @@
 //! DevTools component provenance and reactivity causality helpers of [`ReactiveSurface`]
 //! (`feature = "devtools"`).
 
+use nativeview_abi::NodeId;
 use nativeview_engine::devtools::{
-    FlushTraceWire, ReactiveDepRefWire, ReactiveEffectWire, ReactiveGraphWire, ReactiveMemoWire,
+    ComponentUse, FlushTraceWire, NodeOrigin, ReactiveDepRefWire, ReactiveEffectWire, ReactiveGraphWire, ReactiveMemoWire,
     ReactiveSignalWire, ReactiveSubRefWire,
 };
 
@@ -26,6 +27,34 @@ impl ReactiveSurface {
         } else {
             self.component_trace = None;
         }
+    }
+
+    /// Where each of `nodes` comes from, see [`Self::origin_of`].
+    pub fn origins_of(&self, nodes: &[NodeId], fields: bool) -> Vec<NodeOrigin> {
+        nodes.iter().map(|&node| self.origin_of(node, fields)).collect()
+    }
+
+    /// Where `node` comes from, with the places of its fields when `fields` is set. Places need the
+    /// `origins` feature.
+    pub fn origin_of(&self, node: NodeId, fields: bool) -> NodeOrigin {
+        let frames = self.component_trace().map(|t| t.frames_of(node)).unwrap_or_default();
+        let origin = NodeOrigin {
+            components: frames
+                .into_iter()
+                .map(|frame| {
+                    let component = ComponentUse { name: frame.name.to_owned(), ..ComponentUse::default() };
+                    #[cfg(feature = "origins")]
+                    let component = crate::origins::component_use(component, frame);
+                    component
+                })
+                .collect(),
+            ..NodeOrigin::default()
+        };
+        #[cfg(feature = "origins")]
+        let origin = crate::origins::node_origin(origin, self.store(), node, fields);
+        #[cfg(not(feature = "origins"))]
+        let _ = fields;
+        origin
     }
 
     /// Captures the live `Signal -> Memo -> Effect -> Node` causality graph and recent flush

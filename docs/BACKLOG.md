@@ -136,7 +136,9 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
   - Add a sanitized inline/block HTML subset (`<u>`, `<mark>`, `<kbd>`, `<sub>`, `<sup>`, `<details>`, `<img width=...>`) to `nativeview-mdx` and `nativeview-markdown`.
 - [ ] **Studio: designing and editing an app in its own source** (design and slices: [design/studio.md](design/studio.md)):
   - Selecting something on screen leads to the place in the source that wrote it, and an edit changes it there. Components are the unit, variants replace overrides, and designers, developers, and agents send the same edits.
-  - Prototypes of origins (every style value of two apps leads to its place) and of rearranging a running view without a compiler are on the branch `feat/design-studio`. Next is slice 1, origins as a finished feature.
+  - Next is slice 2, changing a component: an edit engine that changes the bytes of one value, places that stay right after an edit, and undo. A prototype that rearranges a running view without a compiler (for slice 4) is on the branch `feat/design-studio`.
+  - DevTools in a browser shows places but cannot open an editor: `nv dev` has to offer that to the page.
+  - An app whose `cdylib` is a crate of its own around the app declares the `origins` feature itself; `nv dev` could find the crate below it.
 - [ ] **In-App Cross-Container Drag & Drop / Sortable Coordinator**:
   - Composable cross-container `DragDropCoordinator` + `Sortable` primitive (over `OverlayLayer`, `nativeview-motion::ProjectionEngine`, and `nativeview-gestures`) supporting Kanban lanes, multi-column widget grids, table row-to-sidebar transfers, and column reordering: morphing `DragOverlay`, fade vs fly-back drop animations, directional `before`/`on`/`after` drop zones + `DropLine`, hover-hold auto-expand timers, pluggable collision detectors (`pointerWithin`, `closestCenter`), pointer activation distance + touch long-press disambiguation, keyboard DnD with ARIA live announcements, and edge auto-scroll.
 - [ ] **Production Data Table Capabilities (`DataGrid` / `Table`)**:

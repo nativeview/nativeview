@@ -84,6 +84,12 @@ pub mod inspect;
 pub mod lines;
 pub mod lru;
 mod node;
+#[cfg(feature = "origins")]
+pub mod origins;
+#[cfg(feature = "origins")]
+use nativeview_abi_macros::origins;
+#[cfg(not(feature = "origins"))]
+use nativeview_abi_macros::without_origins as origins;
 mod resource;
 mod row;
 mod shared_slot_table;

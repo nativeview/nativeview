@@ -328,6 +328,11 @@ impl ManagedHotApp {
             .is_some_and(|inst| inst.apply_hot_patch(patch))
     }
 
+    /// Asks the app a question of a developer tool via optional `NvInspectApi::inspect`.
+    pub fn inspect(&self, query: &[u8]) -> Vec<u8> {
+        self.instance.as_ref().map_or_else(Vec::new, |inst| inst.inspect(query))
+    }
+
     /// Binds (or unbinds when `hooks` is `None`) the host's [`SharedTickHooks`] registry and
     /// remembers it for automatic re-installation across reloads.
     pub fn bind_tick_hooks(&mut self, hooks: Option<SharedTickHooks>) -> bool {

@@ -29,6 +29,8 @@ dev = [
     "nativeview-engine/devtools",
     "nativeview-view/devtools",
 ]
+# Records where everything on screen was written (`nv dev`).
+origins = ["dev", "nativeview-app/origins"]
 # Popup windows + `BroadcastChannel` window sync (`nativeview-interop` WindowManager).
 multi-window = []
 # Opt-in `#[wasm_bindgen]` JS exports (`SsrRenderResult`, `WebPopupController`, popup helpers);

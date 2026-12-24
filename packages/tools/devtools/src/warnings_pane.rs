@@ -9,8 +9,7 @@ use nativeview_view::{For, Node, Show, Text, View};
 
 use crate::palette::DevToolsPalette;
 use crate::state::{DevToolsState, DevToolsTab};
-
-const MONO_FONT: &str = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+use crate::MONO_FONT;
 
 fn format_warning_flags(bits: u8) -> String {
     let mut parts = Vec::new();
@@ -85,11 +84,7 @@ pub(crate) fn warnings_pane_view(
                     (_, _, Some(r)) => format!("({:.0}, {:.0} {:.0}×{:.0})", r.x, r.y, r.width, r.height),
                     _ => String::new(),
                 };
-                let src_line = entry
-                    .source
-                    .as_ref()
-                    .map(|s| format!("{}:{}:{}", s.file, s.line, s.col))
-                    .unwrap_or_default();
+                let place = entry.place.as_ref().map(|p| p.to_string()).unwrap_or_default();
 
                 Node::new()
                     .test_id(format!("nv-dt-warn-{nid}"))
@@ -154,8 +149,8 @@ pub(crate) fn warnings_pane_view(
                             })
                             .child(Text(m))
                     }))
-                    .child(Show::new(!src_line.is_empty(), move || {
-                        let s = src_line.clone();
+                    .child(Show::new(!place.is_empty(), move || {
+                        let s = place.clone();
                         Node::new()
                             .style(move || {
                                 let p = pal();

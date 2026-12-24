@@ -35,6 +35,7 @@ fn sample_app() -> AppContext {
         has_rlib: true,
         has_web_feature: false,
         has_wasm_guest_feature: false,
+        dev_features: Vec::new(),
         has_lockfile: false,
         host_modules: vec!["camera".into(), "linking".into()],
         module_permissions: Vec::new(),

@@ -11,7 +11,7 @@ use nativeview_view_syntax::{
     ViewNode,
 };
 use proc_macro2::TokenStream;
-use quote::quote;
+use quote::{quote, quote_spanned};
 
 use self::args::{
     apply_named_args, build_element_path, is_static_named_arg, lower_named_arg_value, split_args,
@@ -28,11 +28,12 @@ pub(crate) struct HoistCtx {
     pub(crate) next_slot: usize,
 }
 
-pub(crate) fn expand_view(input: TokenStream, call_span: proc_macro::Span) -> TokenStream {
+/// Expands `view!`. With `records` everything it makes keeps its place in the source.
+pub(crate) fn expand_view(input: TokenStream, call_span: proc_macro::Span, records: bool) -> TokenStream {
     if input.is_empty() {
         return quote! { () };
     }
-    let flat = FlatTokens::from_stream(input);
+    let flat = FlatTokens::new(input, records);
     let mut block = match parse_view_body(&flat.src) {
         Ok(b) => b,
         Err(err) => {
@@ -45,6 +46,13 @@ pub(crate) fn expand_view(input: TokenStream, call_span: proc_macro::Span) -> To
         assign_anchors(&mut block, &site.rel_file, site.ordinal);
     }
 
+    // `view! { {expr} }` is the expression, with its type.
+    if let [ViewNode::Expr(e)] = block.children.as_slice()
+        && e.attrs.is_empty()
+    {
+        let ts = flat.expr_tokens(&e.expr);
+        return quote! { { #ts } };
+    }
     match lower_block(&block, &flat, None) {
         Ok(ts) => ts,
         Err(err) => err.to_compile_error(),
@@ -122,7 +130,14 @@ pub(crate) fn lower_node(
         ViewNode::TextLit(lit) => lower_text_lit(lit, flat, hoist)?,
         ViewNode::Expr(e) => {
             let ts = flat.expr_tokens(&e.expr);
-            quote! { { #ts } }
+            if flat.records {
+                let view = &flat.view_root;
+                let span = flat.first_span(e.expr.span);
+                let place = quote_spanned! { span => ::core::panic::Location::caller() };
+                quote! { #view::origins::placed({ #ts }, #place) }
+            } else {
+                quote! { { #ts } }
+            }
         }
         ViewNode::If(if_node) => control::lower_if(if_node, flat)?,
         ViewNode::Match(match_node) => control::lower_match(match_node, flat)?,
@@ -156,6 +171,17 @@ pub(crate) fn maybe_wrap_anchor(node: &ViewNode, expr: TokenStream, view: &Token
     }
 }
 
+/// Gives every token of a path the span of the element, so the recorded caller is the element and
+/// not the `view!` around it.
+fn at_span(path: TokenStream, span: proc_macro2::Span) -> TokenStream {
+    path.into_iter()
+        .map(|mut t| {
+            t.set_span(span);
+            t
+        })
+        .collect()
+}
+
 fn lower_text_lit(
     lit: &TextLitNode,
     flat: &FlatTokens,
@@ -165,15 +191,17 @@ fn lower_text_lit(
     let span = flat.first_span(lit.span);
     let is_static = matches!(lit.analysis, nativeview_view_syntax::StringAnalysis::Static(_));
     let prop_expr = interp::lower_string_analysis(&lit.analysis, span, hoist, view)?;
+    let text = at_span(quote! { #view::Text }, span);
+    let text = quote_spanned! { span => #text(#prop_expr) };
     if is_static {
         Ok(quote! {
             #view::__macro_support::tag_static(
-                #view::Text(#prop_expr),
+                #text,
                 #view::__macro_support::StaticTrue,
             )
         })
     } else {
-        Ok(quote! { #view::Text(#prop_expr) })
+        Ok(text)
     }
 }
 
@@ -201,10 +229,11 @@ fn lower_element(
     //   props via named arguments on `#[component]` typestate builders!).
     let ctor_path = build_element_path(el, flat);
     let (pos_args, named_args) = split_args(el.args.as_deref(), flat)?;
+    let at = flat.first_span(el.tag_span);
     let init_expr = if pos_args.is_empty() {
-        quote! { #ctor_path::builder() }
+        quote_spanned! { at => #ctor_path::builder() }
     } else {
-        quote! { #ctor_path::new(#(#pos_args),*) }
+        quote_spanned! { at => #ctor_path::new(#(#pos_args),*) }
     };
 
     let view = &flat.view_root;
@@ -243,16 +272,15 @@ fn lower_element(
         let mut stmts = Vec::with_capacity(named_args.len() + 1);
         for arg in named_args {
             let attrs = arg.attrs;
-            let method = arg.method;
-            let value = arg.value;
+            let call = args::call(&arg.method, &arg.value);
             if attrs.is_empty() {
-                stmts.push(quote! { let __nv_el = __nv_el.#method(#value); });
+                stmts.push(quote! { let __nv_el = __nv_el #call; });
             } else {
                 stmts.push(quote! {
                     #[allow(unused_mut)]
                     let mut __nv_el = __nv_el;
                     #(#attrs)*
-                    { __nv_el = __nv_el.#method(#value); }
+                    { __nv_el = __nv_el #call; }
                 });
             }
         }
@@ -270,7 +298,7 @@ fn lower_element(
         let chain = named_args.into_iter().map(|a| {
             let m = a.method;
             let v = a.value;
-            quote! { .#m(#v) }
+            args::call(&m, &v)
         });
         let children_chain = children_call.map(|c| quote! { .children(#c) });
         Ok(quote! { #init_expr #(#chain)* #children_chain })
@@ -355,23 +383,26 @@ fn lower_text_element(
     }
 
     let view = &flat.view_root;
+    let at = flat.first_span(el.tag_span);
+    let text_fn = at_span(quote! { #view::Text }, at);
     let all_named_static = named_args.iter().all(is_static_named_arg);
     let can_witness = all_named_static
         && lowered_pos.len() <= 1
         && lowered_pos.iter().all(|(a, _)| a.is_empty());
 
     if can_witness {
-        if lowered_pos.is_empty() {
-            let applied = apply_named_args(quote! { #view::Text("") }, named_args)?;
+        let Some((_, val)) = lowered_pos.into_iter().next() else {
+            let applied = apply_named_args(quote_spanned! { at => #text_fn("") }, named_args)?;
             return Ok(quote! {
                 #view::__macro_support::tag_static(#applied, #view::__macro_support::StaticTrue)
             });
-        }
-        let (_, val) = lowered_pos.into_iter().next().unwrap();
+        };
+        let text = at_span(quote! { #view::__macro_support::text_with_witness }, at);
+        let text = quote_spanned! { at => #text(#val) };
         let applied = apply_named_args(quote! { __nv_el }, named_args)?;
         return Ok(quote! {
             {
-                let (__nv_el, __nv_tw) = #view::__macro_support::text_with_witness(#val);
+                let (__nv_el, __nv_tw) = #text;
                 let __nv_el = #applied;
                 #view::__macro_support::tag_static(__nv_el, __nv_tw)
             }
@@ -379,12 +410,12 @@ fn lower_text_element(
     }
 
     let init_expr = if lowered_pos.is_empty() {
-        quote! { #view::Text("") }
+        quote_spanned! { at => #text_fn("") }
     } else {
         let args = lowered_pos.into_iter().map(|(attrs, val)| {
             quote! { #(#attrs)* #val }
         });
-        quote! { #view::Text(#(#args),*) }
+        quote_spanned! { at => #text_fn(#(#args),*) }
     };
     apply_named_args(init_expr, named_args)
 }
@@ -401,10 +432,11 @@ fn lower_leaf_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenS
     let view = &flat.view_root;
     let (pos_args, named_args) = split_args(el.args.as_deref(), flat)?;
     let is_static = pos_args.is_empty() && named_args.iter().all(is_static_named_arg);
+    let at = flat.first_span(el.tag_span);
     let init_expr = if pos_args.is_empty() {
-        quote! { #view::LeafNode::new() }
+        { let new = at_span(quote! { #view::LeafNode::new }, at); quote_spanned! { at => #new() } }
     } else {
-        quote! { #view::LeafNode::new(#(#pos_args),*) }
+        { let new = at_span(quote! { #view::LeafNode::new }, at); quote_spanned! { at => #new(#(#pos_args),*) } }
     };
     let applied = apply_named_args(init_expr, named_args)?;
     if is_static {
@@ -423,10 +455,11 @@ fn lower_node_element(
 ) -> syn::Result<TokenStream> {
     let view = &flat.view_root;
     let (pos_args, named_args) = split_args(el.args.as_deref(), flat)?;
+    let at = flat.first_span(el.tag_span);
     let init_expr = if pos_args.is_empty() {
-        quote! { #view::Node::new() }
+        { let new = at_span(quote! { #view::Node::new }, at); quote_spanned! { at => #new() } }
     } else {
-        quote! { #view::Node::new(#(#pos_args),*) }
+        { let new = at_span(quote! { #view::Node::new }, at); quote_spanned! { at => #new(#(#pos_args),*) } }
     };
 
     let children = el.children.as_ref().map_or(&[][..], |b| b.children.as_slice());
@@ -437,11 +470,10 @@ fn lower_node_element(
         let mut stmts = Vec::with_capacity(named_args.len() + children.len());
         for arg in named_args {
             let attrs = arg.attrs;
-            let method = arg.method;
-            let value = arg.value;
+            let call = args::call(&arg.method, &arg.value);
             stmts.push(quote! {
                 #(#attrs)*
-                { __nv_el = __nv_el.#method(#value); }
+                { __nv_el = __nv_el #call; }
             });
         }
         for child in children {
@@ -469,7 +501,7 @@ fn lower_node_element(
         let prop_chain = named_args.into_iter().map(|a| {
             let m = a.method;
             let v = a.value;
-            quote! { .#m(#v) }
+            args::call(&m, &v)
         });
         if children.is_empty() {
             Ok(quote! {
@@ -508,7 +540,7 @@ fn lower_node_element(
         let prop_chain = named_args.into_iter().map(|a| {
             let m = a.method;
             let v = a.value;
-            quote! { .#m(#v) }
+            args::call(&m, &v)
         });
         if children.is_empty() {
             Ok(quote! { #init_expr #(#prop_chain)* })
@@ -548,8 +580,8 @@ mod class_sugar_tests {
             quote! { LeafNode(class: "w-full h-[32px]") },
             quote! { MyComp(class: "bg-primary") },
         ];
-        for ts in cases {
-            let flat = FlatTokens::from_stream(ts);
+        for (ts, records) in cases.iter().flat_map(|ts| [(ts.clone(), false), (ts.clone(), true)]) {
+            let flat = FlatTokens::new(ts, records);
             let block = parse_view_body(&flat.src).expect("valid view!");
             let lowered = lower_block(&block, &flat, None).expect("lowered").to_string();
             assert!(
@@ -560,7 +592,7 @@ mod class_sugar_tests {
 
         // Dynamic `class: expr` is NOT wrapped in `tw!`.
         let dyn_ts = quote! { Node(class: my_style_spec) };
-        let flat = FlatTokens::from_stream(dyn_ts);
+        let flat = FlatTokens::new(dyn_ts, false);
         let block = parse_view_body(&flat.src).expect("valid view!");
         let lowered = lower_block(&block, &flat, None).expect("lowered").to_string();
         assert!(
@@ -577,7 +609,7 @@ mod class_sugar_tests {
             quote! { Node(class: "p-4 {unclosed") },
         ];
         for ts in interp_cases {
-            let flat = FlatTokens::from_stream(ts);
+            let flat = FlatTokens::new(ts, false);
             let block = parse_view_body(&flat.src).expect("valid view! syntax");
             let err = lower_block(&block, &flat, None)
                 .expect_err("interpolated class string must error")

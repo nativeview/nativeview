@@ -46,6 +46,9 @@ pub struct CargoPackageInfo {
     pub features: Vec<String>,
     /// Local filesystem paths of non-dev path dependencies.
     pub path_deps: Vec<PathBuf>,
+    /// Dependencies that the package always links (no dev, build, or optional ones): the name of the
+    /// package, and the name it is used under.
+    pub deps: Vec<(String, String)>,
     /// Optional `[package.metadata.nativeview].host_module` (or optional component-plugin) token.
     pub host_module: Option<String>,
     /// Optional `[package.metadata.nativeview].spec` relative path (e.g. `"src/spec.rs"`).
@@ -64,6 +67,19 @@ impl CargoPackageInfo {
     /// Returns `true` when this package declares `feature` under `[features]`.
     pub fn has_feature(&self, feature: &str) -> bool {
         self.features.iter().any(|f| f == feature)
+    }
+
+    /// Features `nv dev` adds, so DevTools work and lead to the source without any setup.
+    pub fn dev_features(&self) -> Vec<String> {
+        if self.has_feature("origins") {
+            return vec!["origins".to_owned()];
+        }
+        ["nativeview", "nativeview-app", "nativeview-view"]
+            .into_iter()
+            .find_map(|package| self.deps.iter().find(|(name, _)| name == package))
+            .map(|(_, used_as)| format!("{used_as}/origins"))
+            .into_iter()
+            .collect()
     }
 }
 
@@ -119,6 +135,21 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                 .filter(|d| d.get("kind").and_then(serde_json::Value::as_str) != Some("dev"))
                 .filter_map(|d| d.get("path").and_then(serde_json::Value::as_str).map(PathBuf::from))
                 .collect();
+            let deps: Vec<(String, String)> = pkg
+                .get("dependencies")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|d| {
+                    d.get("kind").is_none_or(serde_json::Value::is_null)
+                        && d.get("optional").and_then(serde_json::Value::as_bool) != Some(true)
+                })
+                .filter_map(|d| {
+                    let name = d.get("name").and_then(serde_json::Value::as_str)?;
+                    let used_as = d.get("rename").and_then(serde_json::Value::as_str).unwrap_or(name);
+                    Some((name.to_owned(), used_as.to_owned()))
+                })
+                .collect();
             let host_module = extract_host_module(pkg, &manifest_path);
             let spec_rel = pkg
                 .pointer("/metadata/nativeview/spec")
@@ -157,6 +188,7 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                 bin_names,
                 features,
                 path_deps,
+                deps,
                 host_module,
                 spec_rel,
                 permissions,

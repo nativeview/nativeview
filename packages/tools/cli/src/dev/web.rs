@@ -59,14 +59,16 @@ impl DevWebTopology {
 /// Returns `Some(extra_features)` when `package_name` is hosted by `hosts/web-shell`.
 ///
 /// - `nativeview-studio-workspace` and `nativeview-example-kitchen-sink` are included in `nativeview-web-shell`'s
-///   default feature set (`extra_features = &[]`).
+///   default feature set.
 /// - `nativeview-example-issues-client` requires opt-in `--features app-issues`.
+///
+/// Each records where everything on screen was written (`origins`).
 pub(crate) fn web_shell_extra_features_for_package(
     package_name: &str,
 ) -> Option<&'static [&'static str]> {
     match package_name {
-        "nativeview-studio-workspace" | "nativeview-example-kitchen-sink" => Some(&[]),
-        "nativeview-example-issues-client" => Some(&["app-issues"]),
+        "nativeview-studio-workspace" | "nativeview-example-kitchen-sink" => Some(&["origins"]),
+        "nativeview-example-issues-client" => Some(&["app-issues", "origins"]),
         _ => None,
     }
 }
@@ -323,7 +325,7 @@ pub(crate) fn rebuild_dev_web(
                 out_dir,
                 crate::cargo_env::BuildProfile::Debug,
                 nativeview_cli::manifest::WebEngine::Wasm,
-                &[],
+                &app.dev_features,
                 &toolchain,
                 Some(&sink),
             )?;

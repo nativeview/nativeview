@@ -13,11 +13,11 @@ mod box_model;
 pub mod dock;
 mod inspector_pane;
 pub mod palette;
-mod plugin_pane;
-mod plugin_state;
+mod plugin;
 mod reactivity_pane;
 #[cfg(feature = "skia")]
 pub mod skia_dock;
+mod source;
 pub mod state;
 mod tables_view;
 mod timeline_pane;
@@ -44,6 +44,8 @@ pub use state::{
     DevToolsCallbacks, DevToolsState, DevToolsTab, FieldEditDraft, FnTransport, SharedTransport,
     OVERLAY_BOX_MODEL, OVERLAY_PAINT_FLASHES, OVERLAY_PICKER, OVERLAY_STACKING, OVERLAY_WARNINGS,
 };
+
+pub(crate) const MONO_FONT: &str = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 
 /// Top-level Elements & Styles DevTools panel view backed by [`DevToolsState`].
 pub fn devtools_view(state: DevToolsState) -> impl View {
@@ -133,7 +135,7 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
         ))
         .child(Show::new(
             move || matches!(s_tab_plug.active_tab.get(), DevToolsTab::Plugin(_)),
-            move || plugin_pane::plugin_pane_view(s_plug.clone(), pal),
+            move || plugin::pane::plugin_pane_view(s_plug.clone(), pal),
         ));
 
     let root_view = root.into_any_view();

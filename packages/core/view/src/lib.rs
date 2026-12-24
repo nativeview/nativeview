@@ -92,6 +92,18 @@ pub mod events;
 pub mod hooks;
 pub mod modifier;
 pub mod node;
+#[cfg(feature = "origins")]
+pub mod origins;
+#[cfg(not(feature = "origins"))]
+mod origins;
+/// Put `#[origins(callers)]` on the `impl` of a trait that adds builder methods to [`Node`],
+/// [`LeafNode`] or [`TextView`], so what they set leads to the call and not into the trait.
+#[cfg(feature = "origins")]
+pub use nativeview_abi_macros::origins;
+/// Put `#[origins(callers)]` on the `impl` of a trait that adds builder methods to [`Node`],
+/// [`LeafNode`] or [`TextView`], so what they set leads to the call and not into the trait.
+#[cfg(not(feature = "origins"))]
+pub use nativeview_abi_macros::without_origins as origins;
 pub mod prop;
 pub mod region;
 pub mod safe_area;
@@ -171,7 +183,11 @@ pub use view::{
 };
 
 #[cfg(feature = "macros")]
-pub use nativeview_view_macros::{component, view, FlatState, ReactiveStore};
+pub use nativeview_view_macros::{FlatState, ReactiveStore};
+#[cfg(all(feature = "macros", not(feature = "origins")))]
+pub use nativeview_view_macros::{component, view};
+#[cfg(all(feature = "macros", feature = "origins"))]
+pub use nativeview_view_macros::{component_with_origins as component, view_with_origins as view};
 
 #[doc(hidden)]
 pub mod __macro_support {
@@ -240,5 +256,5 @@ pub mod prelude {
         StaticWitness, View, WithStatic,
     };
     #[cfg(feature = "macros")]
-    pub use nativeview_view_macros::{component, view, FlatState, ReactiveStore};
+    pub use crate::{component, view, FlatState, ReactiveStore};
 }
