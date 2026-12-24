@@ -1,4 +1,5 @@
 //! The code of the module guide (`docs/*.mdx`), run against a loopback server.
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -407,7 +408,7 @@ fn a_session_keeps_its_cookies() {
     config.ssrf_policy = HttpSsrfPolicy::AllowLoopback;
     let session = http.create_session(config).unwrap();
     let (tx, rx) = mpsc::channel();
-    let mut get = |http: &mut DirectHttpEngine, path: &str| {
+    let get = |http: &mut DirectHttpEngine, path: &str| {
         let tx = tx.clone();
         let req = nativeview_http::HttpRequest::get(format!("{base}{path}"));
         http.send_with_session(1, session, req, move |r| tx.send(r).unwrap());

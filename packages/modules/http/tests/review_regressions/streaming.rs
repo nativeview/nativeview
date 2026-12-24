@@ -21,8 +21,7 @@ use nativeview_http::{
 };
 use nativeview_test_support::loader_common::TempDirGuard;
 
-mod support;
-use support::{EventSinkGuard, read_http_req_head};
+use crate::support::{EventSinkGuard, read_http_req_head};
 
 #[test]
 fn p0_2_compressed_keep_alive_drains_chunked_eof_and_evicts_unconsumed_fixed() {

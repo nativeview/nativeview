@@ -1,8 +1,6 @@
 //! Regression tests for the cache and cookie findings of the v2 core review: HTTP-date parsing,
 //! RFC 9111 storage rules, and the RFC 6265 cookie jar.
 
-#![allow(clippy::unwrap_used, clippy::panic, clippy::disallowed_methods)]
-
 use std::io::Write;
 use std::net::TcpListener;
 use std::sync::Arc;
@@ -16,8 +14,7 @@ use nativeview_http::{
 };
 use nativeview_test_support::loader_common::TempDirGuard;
 
-mod support;
-use support::read_http_req_head;
+use crate::support::read_http_req_head;
 
 #[test]
 fn p0_4_parse_http_date_multibyte_utf8_never_panics() {

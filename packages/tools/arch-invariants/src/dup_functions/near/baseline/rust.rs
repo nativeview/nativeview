@@ -191,7 +191,6 @@ pub const NEAR_DUP_RUST_ALLOWLIST: &[super::Pair] = &[
     ("packages/modules/gpu-canvas/wgpu/src/dmabuf.rs::DmaBufPool::acquire", "packages/modules/gpu-canvas/wgpu/src/iosurface_pool.rs::MetalIoSurfacePool::acquire"),
     ("packages/modules/gpu-canvas/wgpu/src/dxgi_shared.rs::DxgiSharedPool::acquire", "packages/modules/gpu-canvas/wgpu/src/iosurface_pool.rs::MetalIoSurfacePool::acquire"),
     ("packages/modules/graph-layout/src/direct.rs::from_wire_overview_params", "packages/modules/graph-layout/src/direct.rs::to_wire_overview_params"),
-    ("packages/modules/http/src/streaming/mod.rs::StreamManager::cancel_stream", "packages/modules/http/src/streaming/mod.rs::StreamManager::grant_read_credits"),
     ("packages/modules/image/src/c_api/ffi.rs::nv_image_cache_cancel", "packages/modules/image/src/c_api/ffi.rs::nv_image_cache_fail"),
     ("packages/modules/image/src/c_api/ffi.rs::nv_image_cache_lookup_retained", "packages/modules/image/src/c_api/ffi.rs::nv_image_cache_peek_retained"),
     ("packages/modules/linking/src/native/linux.rs::install_inbound_hook", "packages/modules/linking/src/native/windows.rs::install_inbound_hook"),

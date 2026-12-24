@@ -22,8 +22,7 @@ use nativeview_http::{
 };
 use nativeview_test_support::loader_common::TempDirGuard;
 
-mod support;
-use support::{EventSinkGuard, read_http_req_head};
+use crate::support::{EventSinkGuard, read_http_req_head};
 
 #[test]
 fn p1_7_transfer_atomicity_206_range_416_dup_id_quiet_pause_cancel_and_upload_bytes() {
@@ -34,6 +33,7 @@ fn p1_7_transfer_atomicity_206_range_416_dup_id_quiet_pause_cancel_and_upload_by
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
 
+    let (race, race_ready) = std::sync::mpsc::channel();
     let server = thread::spawn(move || {
         loop {
             let (mut s, _) = listener.accept().unwrap();
@@ -66,7 +66,8 @@ fn p1_7_transfer_atomicity_206_range_416_dup_id_quiet_pause_cancel_and_upload_by
                     thread::sleep(Duration::from_secs(3));
                 }
                 "/race-fail-exists" => {
-                    thread::sleep(Duration::from_millis(80));
+                    // Answers only once somebody else has written the destination.
+                    let _ = race_ready.recv_timeout(Duration::from_secs(10));
                     let _ = s.write_all(
                         b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnew-data",
                     );
@@ -270,8 +271,8 @@ fn p1_7_transfer_atomicity_206_range_416_dup_id_quiet_pause_cancel_and_upload_by
             },
         )
         .unwrap();
-    thread::sleep(Duration::from_millis(20));
     std::fs::write(&dest_race, b"original-keep").unwrap();
+    race.send(()).unwrap();
     assert!(
         cap.wait_state(&tid_race, HttpTransferState::Failed, Duration::from_secs(3))
             .is_some()
