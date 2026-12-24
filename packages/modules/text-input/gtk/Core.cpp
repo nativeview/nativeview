@@ -336,14 +336,8 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     const auto it = fields_.find(id);
     if (it == fields_.end()) return;
     if (it->second) {
-      if (it->second->placeholder_css != nullptr) {
-        GtkWidget* target = it->second->multiline ? it->second->placeholder_label : it->second->widget;
-        if (target != nullptr) {
-          gtk_style_context_remove_provider(gtk_widget_get_style_context(target),
-                                            GTK_STYLE_PROVIDER(it->second->placeholder_css));
-        }
-        g_clear_object(&it->second->placeholder_css);
-      }
+      clear_gtk_placeholder_css(it->second->multiline ? it->second->placeholder_label : it->second->widget,
+                                it->second->placeholder_css);
       clear_gtk_spans(it->second->widget, it->second->multiline, it->second->spans);
       by_widget_.erase(it->second->widget);
       disconnect_signals(*it->second);

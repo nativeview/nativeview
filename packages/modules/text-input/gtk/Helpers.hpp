@@ -9,7 +9,9 @@
 #include <nv/text_input/state.hpp>
 
 #include <algorithm>
+#include <cinttypes>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <optional>
 #include <string>
@@ -154,6 +156,17 @@ inline void update_gtk_multiline_placeholder(GtkWidget* text_view, GtkWidget* la
   gtk_widget_set_visible(label, show ? TRUE : FALSE);
 }
 
+/// Takes the placeholder colour of `target` off its display and drops `provider`.
+inline void clear_gtk_placeholder_css(GtkWidget* target, GtkCssProvider*& provider) noexcept {
+  if (provider == nullptr) return;
+  if (target != nullptr) {
+    gtk_style_context_remove_provider_for_display(gtk_widget_get_display(target), GTK_STYLE_PROVIDER(provider));
+  }
+  g_clear_object(&provider);
+}
+
+/// Colours the placeholder of one field: the provider belongs to the display, its rule to a class
+/// only `target` carries.
 inline void sync_gtk_placeholder_color(GtkWidget* widget, GtkWidget* label, bool multiline,
                                        GtkCssProvider*& provider, std::optional<uint32_t>& cached,
                                        std::optional<uint32_t> rgba) noexcept {
@@ -163,21 +176,21 @@ inline void sync_gtk_placeholder_color(GtkWidget* widget, GtkWidget* label, bool
   if (target == nullptr) return;
   if (multiline) gtk_widget_set_opacity(target, rgba.has_value() ? 1.0 : 0.45);
   if (!rgba.has_value()) {
-    if (provider != nullptr) {
-      gtk_style_context_remove_provider(gtk_widget_get_style_context(target), GTK_STYLE_PROVIDER(provider));
-      g_clear_object(&provider);
-    }
+    clear_gtk_placeholder_css(target, provider);
     return;
   }
+  char css_class[40];
+  std::snprintf(css_class, sizeof(css_class), "nv-placeholder-%" PRIxPTR, reinterpret_cast<uintptr_t>(target));
   if (provider == nullptr) {
     provider = gtk_css_provider_new();
-    gtk_style_context_add_provider(gtk_widget_get_style_context(target), GTK_STYLE_PROVIDER(provider),
-                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    gtk_widget_add_css_class(target, css_class);
+    gtk_style_context_add_provider_for_display(gtk_widget_get_display(target), GTK_STYLE_PROVIDER(provider),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   }
   const uint32_t c = *rgba;
   char css[128];
-  std::snprintf(css, sizeof(css), "%s { color: rgba(%u,%u,%u,%.4f); }",
-                multiline ? "label" : "entry placeholder", c & 0xFFu, (c >> 8u) & 0xFFu,
+  std::snprintf(css, sizeof(css), ".%s%s { color: rgba(%u,%u,%u,%.4f); }", css_class,
+                multiline ? "" : " placeholder", c & 0xFFu, (c >> 8u) & 0xFFu,
                 (c >> 16u) & 0xFFu, static_cast<double>((c >> 24u) & 0xFFu) / 255.0);
   gtk_css_provider_load_from_string(provider, css);
 }
