@@ -110,7 +110,7 @@ const TICK_RESERVED_MASK: u64 = 0xF0 | (!0u64 << 40);
 const TICK_AFTER_MS_SHIFT: u32 = 8;
 
 /// 16-byte ABI handshake header written by `nv_guest_abi_info(out_ptr)`.
-#[repr(C)]
+#[repr(C, align(8))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, NvAbi)]
 #[nativeview_abi(size = 16)]
 pub struct NvGuestAbiInfo {
