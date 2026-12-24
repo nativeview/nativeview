@@ -40,6 +40,9 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - Android: `shader`, `gpu-canvas/compose`, and `text-input/compose` did not compile. `NvShaderView` and the Compose `NvShader` paint through the same code as the scene components, including the fallback on a software canvas.
   - `shader/qt` did not compile on its own.
   - Tests of `button`, `slider`, `toggle`, `text-input`, `backends/compose`, `storage` (Dart), and the standard pack had fallen behind the code.
+
+---
+
 ## Order of a Node's Conditional Rules on the Web
 
 - **The later rule wins (`packages/backends/web/src/css/state.rs`)**: conditional rules are shared by content, and a shared class stands in the sheet where the first node put it. A node with `max-width: 900` and then `max-width: 640` took the wider rule on a small screen when another node had already used the smaller one. The n-th rule of a node in a layer now names its class n times, so its weight, not its place in the sheet, decides.

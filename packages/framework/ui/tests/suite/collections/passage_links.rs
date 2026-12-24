@@ -174,7 +174,9 @@ fn the_gutter_draws_one_line_across_and_a_tick_per_visible_passage() {
     let (mut h, probe) = mount();
     let shapes = |h: &UiHarness| {
         let store = h.surface.store();
-        let picture = store.try_row::<Svg>(h.find("gutter")).and_then(|row| store.resource::<SvgPicture>(row.picture()));
+        let frame = h.find("gutter");
+        assert!(store.try_row::<Svg>(frame).is_none(), "the measured frame draws nothing itself");
+        let picture = store.try_row::<Svg>(store.children(frame)[0]).and_then(|row| store.resource::<SvgPicture>(row.picture()));
         picture.map_or(0, |picture| picture.shapes().count())
     };
     // 600 px show 8 of the start side (80 px each); the selected one is among them.

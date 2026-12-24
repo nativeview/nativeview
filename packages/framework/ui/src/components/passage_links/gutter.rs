@@ -43,7 +43,8 @@ fn connector(start: Attachment, end: Option<Attachment>, style: ConnectorStyle, 
 }
 
 /// Draws the connectors of `keys` between the two surfaces of `links`. Put it between them; it
-/// takes its size from `nv_style` and is decoration only (hidden from assistive technology): the
+/// takes its size from `nv_style` or from the row or grid it stands in, never from the lines it
+/// draws, and is decoration only (hidden from assistive technology): the
 /// link itself has to be told by the passages, for example by which one is selected.
 #[component]
 pub fn PassageGutter(
@@ -76,12 +77,17 @@ pub fn PassageGutter(
         Some(SvgPicture::new((0.0, 0.0, rect.width, rect.height), shapes))
     };
     let nv_style = nv_style.into_copy();
+    let lines = Node::new()
+        .with(table_value::<SvgValue, _>(move || SvgValue { picture: picture(), tint: None, mirror_directional: false }))
+        .style(TypedStyle::new().position_absolute().inset_top_px(0.0).inset_left_px(0.0).width_pct(100.0).height_pct(100.0));
+    // The picture is as large as the measured frame. Drawn by the frame itself it would be measured
+    // in turn, and grow with every pass where nothing else gives the frame a size.
     Node::new()
         .node_ref(node)
         .test_id(test_id)
         .aria(AriaProps::new().hidden(true))
-        .with(table_value::<SvgValue, _>(move || SvgValue { picture: picture(), tint: None, mirror_directional: false }))
-        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
+        .style(move || TypedStyle::new().position_relative().merge_opt(nv_style.get().as_ref()))
+        .child(lines)
 }
 
 #[cfg(test)]
