@@ -1,5 +1,5 @@
 //! Layer 1 closed-form morph geometry helpers, 60 Hz animation loop, `SheetPresenter` sync,
-//! config synchronization, and bidirectional drag-up / minimize coordination for [`super::Sheet`].
+//! config synchronization, and bidirectional drag-up / minimize coordination for [`super::super::Sheet`].
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -23,8 +23,8 @@ use nativeview_tables::tables::{
 use nativeview_tables::{LayoutDirection, PositionMode};
 use nativeview_view::{table_effect, AriaProps, ChildrenFn, Modifier, Node, Prop};
 
-use super::dock::{DockDragEvent, SheetDockHandle};
-use super::parts::{live_viewport_extent, resolve_detents, resolve_layout_dir};
+use super::{DockDragEvent, SheetDockHandle};
+use super::super::parts::{live_viewport_extent, resolve_detents, resolve_layout_dir};
 use crate::components::overlays::{register_trap_cleanup, TrapCleanupState};
 use crate::components::pan::PanPhase;
 use crate::focus::{
@@ -33,7 +33,7 @@ use crate::focus::{
 
 /// Writes `SharedTransition { tag, mode: Native, role: SheetDestination }` onto the sheet root
 /// while native iOS bottom docked-sheet presentation is active, detaching it otherwise.
-pub(super) fn sheet_destination_mod(
+pub(crate) fn sheet_destination_mod(
     dock: Option<SheetDockHandle>,
     edge_copy: CopyProp<SheetEdge>,
     mode_copy: CopyProp<HeroTransitionMode>,
@@ -67,16 +67,16 @@ pub(super) fn sheet_destination_mod(
 /// Cache key invalidating `settled_open_rect` across viewport resize, orientation change, edge, or
 /// layout-direction changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct SettledOpenKey {
-    pub(super) vp_w_q: i32,
-    pub(super) vp_h_q: i32,
-    pub(super) edge: SheetEdge,
-    pub(super) dir: LayoutDirection,
+pub(crate) struct SettledOpenKey {
+    pub(crate) vp_w_q: i32,
+    pub(crate) vp_h_q: i32,
+    pub(crate) edge: SheetEdge,
+    pub(crate) dir: LayoutDirection,
 }
 
 impl SettledOpenKey {
     #[inline]
-    pub(super) fn from_env(cs: ContainerSize, edge: SheetEdge, dir: LayoutDirection) -> Self {
+    pub(crate) fn from_env(cs: ContainerSize, edge: SheetEdge, dir: LayoutDirection) -> Self {
         let w = if cs.width.is_finite() && cs.width > 100.0 { cs.width.round() as i32 } else { 0 };
         let h = if cs.height.is_finite() && cs.height > 100.0 { cs.height.round() as i32 } else { 0 };
         Self { vp_w_q: w, vp_h_q: h, edge, dir }
@@ -85,23 +85,23 @@ impl SettledOpenKey {
 
 /// Measured open-sheet rect tagged with the viewport/edge/direction under which it was measured.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct KeyedSettledRect {
-    pub(super) key: SettledOpenKey,
-    pub(super) rect: SheetDockRect,
+pub(crate) struct KeyedSettledRect {
+    pub(crate) key: SettledOpenKey,
+    pub(crate) rect: SheetDockRect,
 }
 
 /// Resolved Layer 1 morph frame plus the exact surface viewport extents used to anchor
 /// edge-relative CSS insets (`inset_bottom_px` for `Bottom`, `inset_right_px` for `Right`)
 /// without embedded-shell viewport offset drift.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct ResolvedSheetMorph {
-    pub(super) frame: SheetMorphFrame,
-    pub(super) vp_w: f32,
-    pub(super) vp_h: f32,
+pub(crate) struct ResolvedSheetMorph {
+    pub(crate) frame: SheetMorphFrame,
+    pub(crate) vp_w: f32,
+    pub(crate) vp_h: f32,
 }
 
 /// Evaluates the active Layer 1 [`ResolvedSheetMorph`] for `state` when morphing to/from `dock`.
-pub(super) fn eval_sheet_morph(
+pub(crate) fn eval_sheet_morph(
     state: LocalSignal<SheetState>,
     dock: Option<SheetDockHandle>,
     native_docked: bool,
@@ -144,7 +144,7 @@ pub(super) fn eval_sheet_morph(
 /// Applies interpolated morph bounds, `overflow: hidden`, and 4 continuous squircle corners.
 /// Anchors `Bottom` / `Right` sheets to their bottom / right viewport edges so embedded web shells
 /// with top/left chrome bars stay pixel-flush throughout flight.
-pub(super) fn apply_morph_style(
+pub(crate) fn apply_morph_style(
     base: TypedStyle,
     side: SheetSide,
     resolved: ResolvedSheetMorph,
@@ -184,7 +184,7 @@ pub(super) fn apply_morph_style(
 }
 
 /// Builds the cross-fading docked-preview overlay layer rendered inside the morphing sheet shell.
-pub(super) fn build_dock_preview_layer(
+pub(crate) fn build_dock_preview_layer(
     dock_preview: Option<ChildrenFn>,
     opacity: impl Fn() -> f32 + Copy + 'static,
 ) -> Option<Node> {
@@ -214,7 +214,7 @@ pub(super) fn build_dock_preview_layer(
 }
 
 /// Spawns (if not already running) the 60 Hz closed-form spring loop for `state`.
-pub(super) fn spawn_sheet_anim_loop(
+pub(crate) fn spawn_sheet_anim_loop(
     state: LocalSignal<SheetState>,
     anim_task: StoredValue<Option<Task>>,
     sync_presenter: impl Fn() + Copy + 'static,
@@ -248,7 +248,7 @@ pub(super) fn spawn_sheet_anim_loop(
 
 /// Synchronizes `dock` source visibility, optional `SheetPresenter` card transform, and `on_progress`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn sync_sheet_presenter(
+pub(crate) fn sync_sheet_presenter(
     state: LocalSignal<SheetState>,
     dock: Option<SheetDockHandle>,
     native_dk: bool,
@@ -282,7 +282,7 @@ pub(super) fn sync_sheet_presenter(
 
 /// Subscribes to `dock.minimize()` requests while `open_copy` is `true`, starting the Layer 1
 /// spring morph (when not native) and firing `trigger_dock`.
-pub(super) fn watch_dock_minimize(
+pub(crate) fn watch_dock_minimize(
     dock: Option<SheetDockHandle>,
     open_copy: CopyProp<bool>,
     state: LocalSignal<SheetState>,
@@ -315,7 +315,7 @@ pub(super) fn watch_dock_minimize(
 /// Synchronizes reactive sheet props, live measured open/dock geometry, reduced motion, and dock
 /// edge/direction metadata into `state` without interrupting an active drag or animation.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn watch_sheet_config_sync(
+pub(crate) fn watch_sheet_config_sync(
     edge_copy: CopyProp<SheetEdge>,
     dir_copy: CopyProp<Option<LayoutDirection>>,
     width_copy: CopyProp<f32>,
@@ -395,7 +395,7 @@ pub(super) fn watch_sheet_config_sync(
 /// Wires bidirectional interactive drag-up gestures from [`super::SheetDock`] directly into
 /// `state`'s 1:1 morph & spring physics on Layer 1 hosts.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn register_dock_drag_handler(
+pub(crate) fn register_dock_drag_handler(
     dock: Option<SheetDockHandle>,
     dir_copy: CopyProp<Option<LayoutDirection>>,
     initial_detent_copy: CopyProp<usize>,
@@ -447,7 +447,7 @@ pub(super) fn register_dock_drag_handler(
 
 /// Synchronizes `state` and `presenter` when the sheet's logical `open` prop changes.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn sync_sheet_open_state(
+pub(crate) fn sync_sheet_open_state(
     is_open: bool,
     initial_detent_copy: CopyProp<usize>,
     dock: Option<SheetDockHandle>,
@@ -530,7 +530,7 @@ pub(super) fn sync_sheet_open_state(
     }
 }
 
-pub(super) fn use_sheet_focus_trap(
+pub(crate) fn use_sheet_focus_trap(
     focusable_copy: CopyProp<Vec<String>>,
 ) -> (LocalSignal<FocusTrap>, Rc<RefCell<TrapCleanupState>>) {
     let focus_scope = use_focus_scope();
@@ -560,7 +560,7 @@ pub(super) fn use_sheet_focus_trap(
     (trap, cleanup)
 }
 
-pub(super) fn sync_focus_on_open(
+pub(crate) fn sync_focus_on_open(
     is_open: bool,
     trap: LocalSignal<FocusTrap>,
     cleanup: &Rc<RefCell<TrapCleanupState>>,

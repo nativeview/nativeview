@@ -195,8 +195,8 @@ const PRESS_SUPPRESS_WINDOW_MS: f64 = 80.0;
 
 /// Builds the bidirectional primary-pointer drag-up gesture modifier for [`super::SheetDock`].
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_dock_drag_pan(
-    dock: super::dock::SheetDockHandle,
+pub(crate) fn build_dock_drag_pan(
+    dock: super::SheetDockHandle,
     draggable_copy: nativeview_reactive::CopyProp<bool>,
     on_press: Option<nativeview_reactive::Callback<()>>,
     pan_engaged: nativeview_reactive::StoredValue<bool>,
@@ -208,7 +208,7 @@ pub(super) fn build_dock_drag_pan(
     use nativeview_primitives::sheet::DEFAULT_AXIS_LOCK_SLOP_PX;
     use nativeview_reactive::untrack;
 
-    use super::dock::DockDragEvent;
+    use super::DockDragEvent;
     use crate::components::pan::{pan_modifier, PanPhase};
 
     pan_modifier(move |pan| {

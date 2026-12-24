@@ -342,8 +342,18 @@ fn unit_guppy_dag_catches_proc_macros_and_wasm32_workspace_mediated_platform_cha
 
 #[test]
 fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
-    let json = format!(
-        r#"{{
+    const DECL: &str = r#"{"name": "memmap2", "req": "^0.7", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}"#;
+    const ID: &str = r#""registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0""#;
+    const DEP: &str = r#"{"name": "memmap2", "pkg": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "dep_kinds": [{"kind": null, "target": null}]}"#;
+    // One graph per kind of edge: the check reports the shortest chain to a banned crate, so with
+    // both edges in one graph it names only one of them.
+    for (derive, helper, chain) in [
+        (true, false, "nv-core-app -> nv-core-derive -> memmap2"),
+        (false, true, "nv-core-app -> nv-build-helper -> memmap2"),
+    ] {
+        let on = |present: bool, text: &'static str| if present { text } else { "" };
+        let json = format!(
+            r#"{{
         "version": 1, "workspace_root": "/repo", "target_directory": "/repo/target",
         "workspace_members": [
             "path+file:///repo/packages/core/core-app#0.1.0",
@@ -363,14 +373,14 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
                 "id": "path+file:///repo/packages/core/core-derive#0.1.0", "name": "nv-core-derive", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/core-derive/Cargo.toml", "targets": {t_derive}, "features": {{}},
                 "dependencies": [
-                    {{"name": "memmap2", "req": "^0.7", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
+                    {decl_derive}
                 ]
             }},
             {{
                 "id": "path+file:///repo/packages/tools/build-helper#0.1.0", "name": "nv-build-helper", "version": "0.1.0",
                 "manifest_path": "/repo/packages/tools/build-helper/Cargo.toml", "targets": {t_helper}, "features": {{}},
                 "dependencies": [
-                    {{"name": "memmap2", "req": "^0.7", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
+                    {decl_helper}
                 ]
             }},
             {{"id": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "name": "memmap2", "version": "0.7.0", "manifest_path": "/cargo/memmap2/Cargo.toml", "targets": {t_mmap}, "features": {{}}, "dependencies": []}}
@@ -390,36 +400,34 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
                 }},
                 {{
                     "id": "path+file:///repo/packages/core/core-derive#0.1.0",
-                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0"],
-                    "deps": [{{"name": "memmap2", "pkg": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                    "dependencies": [{id_derive}],
+                    "deps": [{dep_derive}]
                 }},
                 {{
                     "id": "path+file:///repo/packages/tools/build-helper#0.1.0",
-                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0"],
-                    "deps": [{{"name": "memmap2", "pkg": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                    "dependencies": [{id_helper}],
+                    "deps": [{dep_helper}]
                 }},
                 {{"id": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "dependencies": [], "deps": []}}
             ]
         }}
     }}"#,
-        t_app = lib_target("nv_core_app", "/repo/packages/core/core-app"),
-        t_derive = proc_macro_target("nv_core_derive", "/repo/packages/core/core-derive"),
-        t_helper = lib_target("nv_build_helper", "/repo/packages/tools/build-helper"),
-        t_mmap = lib_target("memmap2", "/cargo/memmap2"),
-    );
-    let graph = PackageGraph::from_json(&json).expect("valid iterative workspace chain graph");
+            t_app = lib_target("nv_core_app", "/repo/packages/core/core-app"),
+            t_derive = proc_macro_target("nv_core_derive", "/repo/packages/core/core-derive"),
+            t_helper = lib_target("nv_build_helper", "/repo/packages/tools/build-helper"),
+            t_mmap = lib_target("memmap2", "/cargo/memmap2"),
+            decl_derive = on(derive, DECL),
+            id_derive = on(derive, ID),
+            dep_derive = on(derive, DEP),
+            decl_helper = on(helper, DECL),
+            id_helper = on(helper, ID),
+            dep_helper = on(helper, DEP),
+        );
+        let graph = PackageGraph::from_json(&json).expect("valid iterative workspace chain graph");
 
-    let v_dx = dag::check_no_memmap2_dep(&graph);
-    assert!(
-        v_dx.iter()
-            .any(|v| v.snippet == "nv-core-app -> nv-core-derive -> memmap2"),
-        "expected full workspace proc-macro chain `nv-core-app -> nv-core-derive -> memmap2`: {v_dx:?}"
-    );
-    assert!(
-        v_dx.iter()
-            .any(|v| v.snippet == "nv-core-app -> nv-build-helper -> memmap2"),
-        "expected full workspace build-dep chain `nv-core-app -> nv-build-helper -> memmap2`: {v_dx:?}"
-    );
+        let v_dx = dag::check_no_memmap2_dep(&graph);
+        assert!(v_dx.iter().any(|v| v.snippet == chain), "expected the full workspace chain `{chain}`: {v_dx:?}");
+    }
 }
 
 #[test]

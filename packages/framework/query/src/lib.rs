@@ -69,7 +69,7 @@
 //!   / `sessionStorage` adapter lives in `nativeview-http-web`).
 //! - [`QuerySyncBridge`], [`QuerySyncHandle`], [`QuerySyncTransport`], & [`MemoryBroadcastBus`]:
 //!   Versioned `NVQB` v1 binary multi-tab cache sync (tag/wildcard invalidations, settled data
-//!   propagation, slot removal) with zero-overhead unattached hot paths, self-echo/loop
+//!   propagation, slot removal) that costs nothing while no bridge is attached, self-echo/loop
 //!   suppression, and conflict guards (browser `BroadcastChannel` adapter lives in
 //!   `nativeview-http-web`).
 //! - [`SsrBoundaryRegistry`], [`BoundaryQuerySet`], & [`SuspenseIdAllocator`]: Per-boundary query

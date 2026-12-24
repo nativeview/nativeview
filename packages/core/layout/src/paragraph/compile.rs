@@ -22,7 +22,7 @@ use nativeview_tables::tables::{
 use nativeview_tables::tables::list_marker::is_list_marker;
 
 use crate::measure::ResolvedTextStyle;
-use crate::text_inherit::resolve_inherited_text;
+use crate::text::inherit::resolve_inherited_text;
 use crate::scene::{NoResponsivePatches, ResponsivePatches, StyleCascade};
 use crate::responsive::PassPatches;
 use crate::responsive::text::{

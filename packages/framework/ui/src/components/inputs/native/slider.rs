@@ -28,10 +28,10 @@ use nativeview_view::{
 
 use crate::components::control_chrome::use_is_rtl;
 use crate::components::inputs::form_view::use_form_value;
-use crate::components::inputs::slider_fluid::{apply_fluid_stretch_transform, step_by_ticks};
+use crate::components::inputs::slider::fluid::{apply_fluid_stretch_transform, step_by_ticks};
 use crate::components::interactive::{InteractionProps, custom_event_f64};
 use crate::components::pan::{PanPhase, pan_modifier};
-use crate::components::slider_state::{SliderKeyStep, SliderRange, parse_slider_key};
+use crate::components::inputs::slider::state::{SliderKeyStep, SliderRange, parse_slider_key};
 use crate::components::tooltip::{
     TooltipTriggerContext, apply_tooltip_disabled_pointer_events, merge_aria_describedby,
     use_tooltip_trigger,

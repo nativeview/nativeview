@@ -98,6 +98,10 @@ pub const SVC_SHORTCUTS: u32 = nativeview_shortcuts::spec::NV_MOD_SHORTCUTS_SERV
 pub const SVC_TV: u32 = nativeview_tv::spec::NV_MOD_TV_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `i18n`.
 pub const SVC_I18N: u32 = nativeview_i18n::spec::NV_MOD_I18N_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `lottie`.
+pub const SVC_LOTTIE: u32 = nativeview_lottie::spec::NV_MOD_LOTTIE_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `svg`.
+pub const SVC_SVG: u32 = nativeview_svg::spec::NV_MOD_SVG_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `math`.
 pub const SVC_MATH: u32 = nativeview_math::spec::NV_MOD_MATH_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `mdx`.
@@ -195,6 +199,8 @@ pub const ORIGIN_POLICY_TABLE: &[ModulePolicyEntry] = &[
     ModulePolicyEntry { interface_id: SVC_SHORTCUTS, module_dir: "shortcuts", tier: PolicyTier::AutoGranted },
     ModulePolicyEntry { interface_id: SVC_TV, module_dir: "tv", tier: PolicyTier::AutoGranted },
     ModulePolicyEntry { interface_id: SVC_I18N, module_dir: "i18n", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_LOTTIE, module_dir: "lottie", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_SVG, module_dir: "svg", tier: PolicyTier::AutoGranted },
     ModulePolicyEntry { interface_id: SVC_MATH, module_dir: "math", tier: PolicyTier::AutoGranted },
     ModulePolicyEntry { interface_id: SVC_MDX, module_dir: "mdx", tier: PolicyTier::AutoGranted },
     ModulePolicyEntry { interface_id: SVC_QUERY, module_dir: "query", tier: PolicyTier::AutoGranted },

@@ -18,6 +18,7 @@ pub mod scroll;
 pub mod shared_transition;
 pub mod text;
 pub mod text_transform;
+pub mod usage;
 pub mod visual;
 
 #[cfg(test)]

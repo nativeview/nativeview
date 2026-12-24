@@ -1,12 +1,15 @@
 //! Where every line and every character of a text stands ([`TextLayout`]): the one answer from
 //! which caret, pointer hits, selection boxes, and movement between lines are read.
 
+pub(crate) mod inherit;
+pub(crate) mod metrics;
+
 use core::ops::Range;
 
 use nativeview_engine::editing::{clamp_grapheme_boundary, grapheme_boundaries};
 
 use crate::measure::{TextMeasurer, TextStyle};
-use crate::text_metrics::{CaretRect, TextHitPosition};
+use crate::text::metrics::{CaretRect, TextHitPosition};
 
 /// A part of a text whose glyphs differ from the rest, so that it takes a different width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

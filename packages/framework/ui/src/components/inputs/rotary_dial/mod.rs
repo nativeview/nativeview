@@ -27,7 +27,7 @@ use nativeview_view::{
 };
 
 use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
-use crate::components::slider_state::SliderRange;
+use crate::components::inputs::slider::state::SliderRange;
 use crate::theme::use_theme;
 
 /// Visual material variant for [`RotaryDial`]'s circular thumb and center knob.

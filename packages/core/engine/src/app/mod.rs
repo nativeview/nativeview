@@ -613,7 +613,6 @@ macro_rules! export_nv_app {
 }
 
 pub mod c_abi;
-pub mod c_abi_hook;
 mod contract;
 pub mod exported;
 pub mod frame;

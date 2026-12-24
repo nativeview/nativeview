@@ -1,7 +1,7 @@
 //! Pure `f64` zero-allocation slider math: one validated [`SliderRange`] (bounds normalized,
 //! step validated and decimal precision computed once at ingress) drives quantization, grid
 //! bounds, keyboard steps, pointer mapping, fill percentages and value formatting for
-//! [`super::slider::Slider`] and [`super::range_slider::RangeSlider`], so every consumer agrees on
+//! [`super::Slider`] and [`crate::components::range_slider::RangeSlider`], so every consumer agrees on
 //! the same grid and the same precision.
 
 /// Most decimal places a step grid is rounded to (`f64` carries ~15.9 significant digits).

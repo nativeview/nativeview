@@ -26,8 +26,6 @@ pub mod radio;
 pub mod range_slider;
 pub mod rotary_dial;
 pub mod slider;
-pub mod slider_fluid;
-pub mod slider_state;
 pub mod stepper;
 pub mod suggestions;
 #[cfg(feature = "text-input")]

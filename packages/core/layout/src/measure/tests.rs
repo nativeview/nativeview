@@ -1,6 +1,6 @@
 use nativeview_tables::tables::Typography;
 
-use crate::text_inherit::resolve_inherited_text;
+use crate::text::inherit::resolve_inherited_text;
 use super::*;
 
 fn sized(fs: f32) -> TextStyle<&'static str> {

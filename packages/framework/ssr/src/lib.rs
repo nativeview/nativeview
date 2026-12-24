@@ -67,6 +67,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+mod link_header;
 mod options;
 #[cfg(feature = "hyper")]
 mod pool;

@@ -43,6 +43,7 @@ nativeview-i18n = { workspace = true }
 nativeview-icons = { workspace = true }
 nativeview-interop = { workspace = true }
 nativeview-linking = { workspace = true }
+nativeview-lottie = { workspace = true }
 nativeview-math = { workspace = true }
 nativeview-mdx = { workspace = true }
 nativeview-media-fit = { workspace = true }
@@ -58,6 +59,7 @@ nativeview-share = { workspace = true }
 nativeview-shortcuts = { workspace = true }
 nativeview-splash = { workspace = true }
 nativeview-storage = { workspace = true }
+nativeview-svg = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-sync = { workspace = true }

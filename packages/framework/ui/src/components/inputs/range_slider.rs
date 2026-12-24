@@ -25,7 +25,7 @@ use crate::components::form_view::HiddenInput;
 use crate::components::interactive::{custom_event_f64, use_instance_id, InteractionProps};
 use crate::components::layout::ScaledRow;
 use crate::components::pan::{PanNodeExt, PanPhase};
-use crate::components::slider_state::{
+use crate::components::inputs::slider::state::{
     parse_slider_key, pick_range_thumb, SliderKeyStep, SliderRange,
 };
 use crate::components::tooltip::{

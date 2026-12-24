@@ -91,7 +91,7 @@ pub use style::layers as style_layers;
 pub mod tables;
 pub use tables::resources::rules;
 pub mod transform;
-pub mod usage;
+pub use tables::usage;
 pub mod wide_color;
 
 pub use shape::{

@@ -77,7 +77,6 @@ pub mod interaction;
 mod leaf_hit_test;
 mod leaf_measure;
 mod measure;
-mod text_inherit;
 pub mod overlay;
 mod overlay_corridor;
 mod paragraph;
@@ -87,8 +86,7 @@ pub mod scene;
 mod spatial;
 #[cfg(feature = "taffy")]
 mod taffy_store;
-mod text_layout;
-mod text_metrics;
+mod text;
 mod top;
 
 pub use drag::{TextDragContributor, register_text_drag_contributor};
@@ -117,9 +115,9 @@ pub use measure::{
     HeuristicTextMeasurer, ResolvedTextOverflow, ResolvedTextStyle, TextMeasurer,
     TextStyle,
 };
-pub use text_inherit::resolve_inherited_text;
-pub use text_layout::{StyledRange, TextCluster, TextLayout, TextLine};
-pub use text_metrics::{
+pub use text::inherit::resolve_inherited_text;
+pub use text::{StyledRange, TextCluster, TextLayout, TextLine};
+pub use text::metrics::{
     CaretRect, TextHitPosition, TextMetrics, clamp_char_boundary, count_explicit_lines,
     fallback_line_metrics, paragraph_start_byte,
 };

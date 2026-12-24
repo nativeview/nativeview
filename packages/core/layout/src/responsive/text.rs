@@ -13,7 +13,7 @@ use nativeview_tables::tables::{Responsive, Typography};
 use nativeview_tables::tables::{Layout, Visual};
 
 use crate::measure::ResolvedTextStyle;
-use crate::text_inherit::resolve_inherited_text;
+use crate::text::inherit::resolve_inherited_text;
 use super::scope::{ContainerRecord, ContainerScope, GenSlots};
 #[cfg(feature = "taffy")]
 use super::mix64;
@@ -157,9 +157,9 @@ pub(crate) fn apply_patch_to_resolved_text_style(
     }
     style.list.apply_patch(store, pv);
     let palette = store.resolve_node_palette(id).map(|p| &p.colors);
-    crate::text_inherit::fold_typography(
+    crate::text::inherit::fold_typography(
         style,
-        &crate::text_inherit::PatchTypographyFields { patch: pv, palette },
+        &crate::text::inherit::PatchTypographyFields { patch: pv, palette },
     );
 }
 

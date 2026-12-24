@@ -1,5 +1,5 @@
 //! The one caller of a [`NvTickHookVtable`]: [`RawTickHook`] owns `(vtable, ctx)` and is shared by
-//! the host adapter ([`super::c_abi_hook::CAbiTickHook`]) and the WASM guest
+//! the host adapter ([`super::c_abi::hook::CAbiTickHook`]) and the WASM guest
 //! ([`super::wasm_export`]), which only differ in where published overrides go ([`OverrideSink`]).
 
 use core::ffi::c_void;

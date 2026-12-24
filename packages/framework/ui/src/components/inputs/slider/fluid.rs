@@ -9,7 +9,7 @@ use nativeview_tables::tables::{AlignItems, FlexDirection, Overflow};
 use nativeview_view::{AnyView, For, Node, Prop, Show};
 
 use crate::components::control_chrome::use_is_rtl;
-use crate::components::slider_state::SliderRange;
+use crate::components::inputs::slider::state::SliderRange;
 use crate::focus::Orientation;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::{Theme, use_theme};
@@ -17,7 +17,7 @@ use crate::theme::{Theme, use_theme};
 #[cfg(feature = "slider")]
 pub use nativeview_slider::SliderStyle;
 
-/// Visual and interaction style of a [`super::slider::Slider`].
+/// Visual and interaction style of a [`super::Slider`].
 #[cfg(not(feature = "slider"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SliderStyle {

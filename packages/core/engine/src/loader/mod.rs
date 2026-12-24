@@ -19,7 +19,7 @@ use nativeview_abi::{
 };
 
 use crate::app::c_abi::CAbiAppInstance;
-use crate::app::c_abi_hook::SharedTickHooks;
+use crate::app::c_abi::hook::SharedTickHooks;
 use crate::app_module::NvAppModule;
 use crate::ext::frame::{TickDemand, TickHookId};
 use crate::tracker::PointerCaptureRequest;

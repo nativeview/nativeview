@@ -134,7 +134,7 @@ pub use app::{
     clear_last_ffi_panic, default_measure_constraints, last_ffi_panic, take_last_ffi_panic, NvApp,
 };
 pub use app::c_abi::{CAbiAppError, CAbiAppInstance, CAbiAppTables};
-pub use app::c_abi_hook::{CAbiTickHook, SharedTickHooks};
+pub use app::c_abi::hook::{CAbiTickHook, SharedTickHooks};
 pub use app::raw_tick_hook::{read_tick_hook_vtable, tick_hook_priority};
 pub use app::tick_hooks::{
     AppTickHook, CompositorAnimSink, PublishOverrideSink, TickHookRegistrar, TickHookWaker,

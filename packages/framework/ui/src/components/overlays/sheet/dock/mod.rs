@@ -13,6 +13,11 @@
 //!   into the full sheet, snapping open past threshold or velocity projection and springing back
 //!   into the dock below threshold.
 
+pub(super) mod metrics;
+pub(super) mod morph;
+#[cfg(all(test, feature = "web-html"))]
+mod tests;
+
 use std::borrow::Cow;
 
 use nativeview_abi::{InteractionEvent, NV_HOST_CAP_NATIVE_DOCKED_SHEET};
@@ -31,7 +36,7 @@ use nativeview_view::{
     AriaProps, ModifierList, Node, NodeRef, OptProp, OptTextProp, Prop, Show, View,
 };
 
-use super::dock_metrics::{build_dock_drag_pan, SheetDockMetrics};
+use self::metrics::{build_dock_drag_pan, SheetDockMetrics};
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::InteractionProps;
 use crate::components::pan::PanPhase;
@@ -43,12 +48,12 @@ use crate::theme::use_theme;
 
 /// Zero-allocation pan event forwarded from [`SheetDock`] to its linked [`super::Sheet`].
 #[derive(Debug, Clone, Copy)]
-pub(super) struct DockDragEvent {
-    pub(super) phase: PanPhase,
-    pub(super) total_dx: f32,
-    pub(super) total_dy: f32,
-    pub(super) vx: f32,
-    pub(super) vy: f32,
+pub(crate) struct DockDragEvent {
+    pub(crate) phase: PanPhase,
+    pub(crate) total_dx: f32,
+    pub(crate) total_dy: f32,
+    pub(crate) vx: f32,
+    pub(crate) vy: f32,
 }
 
 /// Returns `true` when the active host advertises [`NV_HOST_CAP_NATIVE_DOCKED_SHEET`]
@@ -173,38 +178,38 @@ impl SheetDockHandle {
     }
 
     #[inline]
-    pub(super) fn minimize_nonce(self) -> u32 {
+    pub(crate) fn minimize_nonce(self) -> u32 {
         self.minimize_nonce.get()
     }
 
     #[inline]
-    pub(super) fn set_source_hidden(self, hidden: bool) {
+    pub(crate) fn set_source_hidden(self, hidden: bool) {
         if untrack(|| self.hide_source.get()) != hidden {
             self.hide_source.set(hidden);
         }
     }
 
     #[inline]
-    pub(super) fn set_dragging_up(self, active: bool) {
+    pub(crate) fn set_dragging_up(self, active: bool) {
         if untrack(|| self.dragging_up.get()) != active {
             self.dragging_up.set(active);
         }
     }
 
     #[inline]
-    pub(super) fn set_transition_mode(self, mode: HeroTransitionMode) {
+    pub(crate) fn set_transition_mode(self, mode: HeroTransitionMode) {
         if untrack(|| self.transition_mode.get()) != mode {
             self.transition_mode.set(mode);
         }
     }
 
     #[inline]
-    pub(super) fn transition_mode(self) -> HeroTransitionMode {
+    pub(crate) fn transition_mode(self) -> HeroTransitionMode {
         self.transition_mode.get()
     }
 
     #[inline]
-    pub(super) fn set_edge_and_direction(self, edge: SheetEdge, dir: LayoutDirection) {
+    pub(crate) fn set_edge_and_direction(self, edge: SheetEdge, dir: LayoutDirection) {
         if untrack(|| self.edge.get()) != edge {
             self.edge.set(edge);
         }
@@ -214,22 +219,22 @@ impl SheetDockHandle {
     }
 
     #[inline]
-    pub(super) fn edge_untracked(self) -> SheetEdge {
+    pub(crate) fn edge_untracked(self) -> SheetEdge {
         untrack(|| self.edge.get())
     }
 
     #[inline]
-    pub(super) fn direction_untracked(self) -> LayoutDirection {
+    pub(crate) fn direction_untracked(self) -> LayoutDirection {
         untrack(|| self.direction.get())
     }
 
     #[inline]
-    pub(super) fn set_drag_handler(self, handler: Option<Callback<DockDragEvent>>) {
+    pub(crate) fn set_drag_handler(self, handler: Option<Callback<DockDragEvent>>) {
         let _ = self.drag_handler.try_write(|slot| *slot = handler);
     }
 
     #[inline]
-    pub(super) fn dispatch_drag(self, ev: DockDragEvent) -> bool {
+    pub(crate) fn dispatch_drag(self, ev: DockDragEvent) -> bool {
         let cb = self.drag_handler.try_with(|slot| *slot).ok().flatten();
         if let Some(cb) = cb {
             let _ = cb.try_call(ev);

@@ -28,7 +28,7 @@ use crate::components::layout::keyboard::avoiding::{
 };
 use crate::components::layout::safe_area::SafeAreaEdges;
 use crate::components::layout::Separator;
-use crate::components::overlays::sheet::dock_morph::{apply_morph_style, ResolvedSheetMorph};
+use crate::components::overlays::sheet::dock::morph::{apply_morph_style, ResolvedSheetMorph};
 use crate::components::overlays::TrapCleanupState;
 use crate::components::pan::{pan_modifier, PanNodeExt, PanPhase};
 use crate::focus::{notify_focus_scope, FocusTrap, FocusTrapAction};

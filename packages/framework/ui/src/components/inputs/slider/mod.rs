@@ -4,6 +4,9 @@
 //! `setnumericvalue`. It exposes no text-entry row to assistive tech
 //! (`[INV:slider-no-text-input]`): its form value is a hidden input pruned from the a11y tree.
 
+pub mod fluid;
+pub mod state;
+
 use std::borrow::Cow;
 
 use nativeview_abi::InteractionEvent;
@@ -20,7 +23,7 @@ use nativeview_view::{
 use crate::components::native_slider::NativeSlider;
 #[cfg(feature = "slider")]
 use nativeview_slider::{quantize_slider_ticks, slider_fill_span, slider_neutral_fraction};
-use crate::components::inputs::slider_fluid::{
+use crate::components::inputs::slider::fluid::{
     apply_fluid_rail_style, fluid_stretch_for_norm, slider_neutral_marker_layer,
     slider_ticks_layer, step_by_ticks, wrap_flanking_slots, SliderStyle,
 };
@@ -37,7 +40,7 @@ use crate::components::inputs::field_text::{field_base_id, field_root, FieldText
 use crate::components::interactive::{custom_event_f64, InteractionProps};
 use crate::components::layout::ScaledRow;
 use crate::components::pan::{PanNodeExt, PanPhase};
-use crate::components::slider_state::{parse_slider_key, SliderKeyStep, SliderRange};
+use crate::components::inputs::slider::state::{parse_slider_key, SliderKeyStep, SliderRange};
 use crate::components::tooltip::{use_tooltip_trigger, TooltipTriggerContext};
 use crate::focus::Orientation;
 use crate::recipes::{

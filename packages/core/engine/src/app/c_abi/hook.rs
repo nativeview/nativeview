@@ -15,8 +15,8 @@ use nativeview_abi::{
 };
 use nativeview_store::{ChangeSet, NodeStore, ResourceId, ResourceStore, Transaction};
 
-use super::ffi_catch_unwind;
-use super::raw_tick_hook::{read_tick_hook_vtable, tick_hook_priority, OverrideSink, RawTickHook};
+use crate::app::ffi_catch_unwind;
+use crate::app::raw_tick_hook::{read_tick_hook_vtable, tick_hook_priority, OverrideSink, RawTickHook};
 use crate::ext::frame::{
     FrameTickHook, FrameTickRegistry, NodePublishOverride, ScenePublishOverrides, SlotWaker,
     TickDemand, TickHookId,

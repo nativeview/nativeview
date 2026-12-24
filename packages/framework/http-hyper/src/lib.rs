@@ -52,7 +52,7 @@
 //!
 //! ## Key Types & Architecture
 //!
-//! - [`HttpBody`] & [`ChannelBody`]: Unified response body supporting zero-overhead buffered
+//! - [`HttpBody`] & [`ChannelBody`]: Unified response body supporting buffered
 //!   [`HttpBody::Full`] replies and backpressured streaming [`HttpBody::Stream`] channels (used by
 //!   `nativeview-ssr` and `nativeview-sync-server`).
 //! - [`collect_body_limited`] & [`collect_body_limited_timeout`]: Per-frame bounded body readers

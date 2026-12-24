@@ -16,8 +16,8 @@ use crate::paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
     heuristic_paragraph_run_bounds,
 };
-use crate::text_layout::{StyledRange, TextLayout};
-use crate::text_metrics::{
+use crate::text::{StyledRange, TextLayout};
+use crate::text::metrics::{
     CaretRect, TextHitPosition, TextMetrics, default_measure_metrics, heuristic_caret_rect,
     heuristic_hit_test_offset,
 };

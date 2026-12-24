@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+use super::parsers::{extract_bracket_block, extract_bracket_block_with_tail, quoted_strings};
 use crate::source_lexer::{strip_path, Strip};
 use crate::{RepoIndex, Violation};
 
@@ -109,36 +110,6 @@ fn normalize_stem(raw: &str) -> String {
         "videoplayer" => "video".to_string(),
         _ => s,
     }
-}
-
-fn quoted_strings(src: &str) -> Vec<String> {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r#""([^"]+)""#).expect("quoted regex"));
-    re.captures_iter(src).map(|c| c[1].to_string()).collect()
-}
-
-fn extract_bracket_block_with_tail<'a>(src: &'a str, marker: &str) -> Option<(&'a str, &'a str)> {
-    let rest = &src[src.find(marker)?..];
-    let rest = &rest[rest.find('=')? + 1..];
-    let open = rest.find('[')?;
-    let mut depth = 0usize;
-    for (idx, ch) in rest[open..].char_indices() {
-        match ch {
-            '[' => depth += 1,
-            ']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((&rest[open + 1..open + idx], &rest[open + idx + 1..]));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn extract_bracket_block<'a>(src: &'a str, marker: &str) -> Option<&'a str> {
-    extract_bracket_block_with_tail(src, marker).map(|(block, _)| block)
 }
 
 fn visual_products_map_tail(tail: &str, expected_suffix: &str, target: &str, out: &mut Vec<Violation>) -> bool {

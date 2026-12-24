@@ -29,7 +29,7 @@ pub(crate) mod virtual_window;
 pub mod workbench;
 
 pub use inputs::{
-    actions, drag_drop, form_view, forms, range_slider, rotary_dial, slider, slider_state, stepper,
+    actions, drag_drop, form_view, forms, range_slider, rotary_dial, slider, stepper,
     suggestions,
 };
 #[cfg(feature = "button")]
@@ -278,8 +278,8 @@ pub use range_slider::RangeSlider;
 pub use rotary_dial::{RotaryDial, RotaryDialVariant};
 pub use segmented_control::SegmentedControl;
 pub use slider::Slider;
-pub use inputs::slider_fluid::SliderStyle;
-pub use slider_state::{parse_slider_key, pick_range_thumb, SliderKeyStep, SliderRange};
+pub use inputs::slider::fluid::SliderStyle;
+pub use slider::state::{parse_slider_key, pick_range_thumb, SliderKeyStep, SliderRange};
 pub use stepper::Stepper;
 pub use time_picker::TimePicker;
 pub use tooltip::{use_tooltip_trigger, TooltipTrigger, TooltipTriggerContext};

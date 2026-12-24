@@ -18,12 +18,13 @@ use nativeview_abi::{
     NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE, NV_IFACE_TICK_HOOKS,
 };
 
-use crate::app::c_abi_hook::SharedTickHooks;
+use crate::app::c_abi::hook::SharedTickHooks;
 use crate::app::module::NvAppModule;
 use crate::ext::frame::{TickDemand, TickHookId};
 use crate::runtime_app::CapabilityUnsupported;
 use crate::tracker::PointerCaptureRequest;
 
+pub mod hook;
 #[cfg(test)]
 mod tests;
 

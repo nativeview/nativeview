@@ -516,18 +516,16 @@ impl AssetManifest {
     }
 }
 
-#[path = "manifest_url.rs"]
-mod url_helpers;
+mod url;
 
-pub(crate) use self::url_helpers::{
+pub(crate) use self::url::{
     escape_attr, escape_rfc8941_string, fmt_bytes, format_link_target_uri, format_modulepreload,
     format_modulepreload_tag, format_wasm_preload, format_wasm_preload_tag,
 };
-pub use self::url_helpers::{
+pub use self::url::{
     contains_header_control_chars, normalize_root_base_path, resolve_asset_url,
     resolve_root_asset_url,
 };
 
 #[cfg(test)]
-#[path = "manifest_tests.rs"]
 mod tests;

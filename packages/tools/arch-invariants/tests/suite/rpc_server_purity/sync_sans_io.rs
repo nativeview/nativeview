@@ -76,7 +76,7 @@ fn unit_sync_sans_io_purity_positive_and_negative() {
     assert!(clean_violations.is_empty(), "clean sync graph must pass: {clean_violations:?}");
 
     // 2. Positive: direct, optional feature-gated, and target-gated (`wasm32` / `wasi`) banned deps
-    //    on `nativeview-sync` + runtime `axum`/`serde_json` on `nativeview-sync-server` must ALL be caught.
+    //    on `nativeview-sync` + runtime `axum` on `nativeview-sync-server` must ALL be caught.
     let bad_meta = format!(
         r#"{{
         "version": 1, "workspace_root": "/repo", "target_directory": "/repo/target",
@@ -191,7 +191,7 @@ fn unit_sync_sans_io_purity_positive_and_negative() {
 
     let bad_graph = PackageGraph::from_json(&bad_meta).expect("valid bad sync synthetic graph");
     let violations = check_framework_rpc_server_purity(&bad_graph);
-    for banned in ["tokio", "async-std", "web-sys", "wasip2", "smol", "tungstenite", "serde_json"] {
+    for banned in ["tokio", "async-std", "web-sys", "wasip2", "smol", "tungstenite"] {
         assert!(
             violations
                 .iter()

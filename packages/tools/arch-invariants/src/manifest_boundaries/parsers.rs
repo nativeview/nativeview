@@ -454,3 +454,36 @@ pub fn extract_pubspec_library_target(
     let (line, name, snippet) = pkg_name?;
     Some(HostLibraryTarget { line, name, snippet })
 }
+
+/// Every `"…"` literal of `src`.
+pub(super) fn quoted_strings(src: &str) -> Vec<String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r#""([^"]+)""#).expect("quoted regex"));
+    re.captures_iter(src).map(|c| c[1].to_string()).collect()
+}
+
+/// The text inside the `[…]` assigned after `marker`, and what follows it.
+pub(super) fn extract_bracket_block_with_tail<'a>(src: &'a str, marker: &str) -> Option<(&'a str, &'a str)> {
+    let rest = &src[src.find(marker)?..];
+    let rest = &rest[rest.find('=')? + 1..];
+    let open = rest.find('[')?;
+    let mut depth = 0usize;
+    for (idx, ch) in rest[open..].char_indices() {
+        match ch {
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((&rest[open + 1..open + idx], &rest[open + idx + 1..]));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The text inside the `[…]` assigned after `marker`.
+pub(super) fn extract_bracket_block<'a>(src: &'a str, marker: &str) -> Option<&'a str> {
+    extract_bracket_block_with_tail(src, marker).map(|(block, _)| block)
+}

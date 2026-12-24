@@ -12,7 +12,7 @@ use nativeview_tables::tables::{CursorKind, DebugId, Interaction};
 use nativeview_tables::TestIdExt;
 use nativeview_view::{view, ReactiveSurface, TraitValueScope};
 
-use super::{use_sheet_dock, Sheet, SheetDetent, SheetDock, SheetEdge};
+use crate::components::overlays::sheet::{use_sheet_dock, Sheet, SheetDetent, SheetDock, SheetEdge};
 use crate::components::layout::keyboard::avoiding::use_keyboard_insets;
 use crate::theme::{Theme, ThemeProvider};
 

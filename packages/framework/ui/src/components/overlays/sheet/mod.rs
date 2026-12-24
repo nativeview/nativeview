@@ -4,8 +4,6 @@
 //! `SheetVariant::Glass` (`nv.glass`), `FocusTrap`, single close-request path, and reduced motion.
 
 mod dock;
-mod dock_metrics;
-mod dock_morph;
 mod parts;
 
 use std::borrow::Cow;
@@ -33,8 +31,8 @@ use nativeview_view::{
 };
 
 pub use self::dock::{host_supports_native_docked_sheet, use_sheet_dock, SheetDock, SheetDockHandle};
-pub use self::dock_metrics::SheetDockMetrics;
-use self::dock_morph::{
+pub use self::dock::metrics::SheetDockMetrics;
+use self::dock::morph::{
     build_dock_preview_layer, eval_sheet_morph, register_dock_drag_handler, sheet_destination_mod,
     spawn_sheet_anim_loop, sync_focus_on_open, sync_sheet_open_state, sync_sheet_presenter,
     use_sheet_focus_trap, watch_dock_minimize, watch_sheet_config_sync, KeyedSettledRect,
@@ -608,7 +606,5 @@ pub fn Sheet(
     }
 }
 
-#[cfg(all(test, feature = "web-html"))]
-mod dock_tests;
 #[cfg(all(test, feature = "web-html"))]
 mod tests;

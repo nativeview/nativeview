@@ -545,7 +545,7 @@ The watchOS backend carried its own copy of the Swift host runtime. It now uses 
 
 ---
 
-## Track 3A: NVE Module Splitting, `wasm-split` DataSection Partitioning & SSG-Native `docs-site`
+## Track 3A: Module Splitting, `wasm-split` DataSection Partitioning & SSG-Native `docs-site`
 
 - **Unified Core Split & Lazy-Extension Contract (`packages/core/{engine,view,app}/`, `packages/framework/router/`, `packages/backends/{web,web-runtime}/`)**:
   - Added `StoreBackend::apply_extension`, per-surface `pending_extensions` / `applied_extension_keys` / `mounted_split_chunks` on `ReactiveSurface`, and `MountCx::register_backend_extension_once` / `record_split_chunk`, drained in `ReactiveRuntimeApp::commit_to` between `reconcile(frame_id)` and `backend.commit(...)` so lazy `WebTableSystem`s activate on the exact frame a split chunk mounts.

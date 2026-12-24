@@ -162,7 +162,7 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
     for path in [
         "packages/modules/web-html/web/src/overlay.rs",
         "packages/framework/ui/src/components/overlays/dialog.rs",
-        "packages/framework/ui/src/components/overlays/sheet.rs",
+        "packages/framework/ui/src/components/overlays/sheet/parts.rs",
     ] {
         let src = idx.read_text(path).expect("read overlay return-focus source");
         for banned in ["data-nv-return-focus", "nv-return-focus", "restore_overlay_focus"] {
