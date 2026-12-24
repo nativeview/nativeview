@@ -19,10 +19,21 @@ suite_macos_appkit() {
   fi
   NV_TEST_KITCHEN_SINK_DYLIB="$KITCHEN_SINK_DYLIB" \
     NV_TEST_STUDIO_DYLIB="$STUDIO_DYLIB" \
-    ctest --test-dir "$build_dir" --output-on-failure || return 1
+    attempt ctest --test-dir "$build_dir" --output-on-failure
+
+  local paint_dir="$BUILD_ROOT/macos-shell-paint-modules"
+  cmake_configure hosts/macos-shell "$paint_dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} -DNV_SKIP_CODEGEN=ON \
+    -DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts" || return 1
+  cmake --build "$paint_dir" --target nv_macos_shell nv_macos_paint_components_test || return 1
+  attempt ctest --test-dir "$paint_dir" -R macos_paint_components_test --no-tests=error --output-on-failure
+
   local empty_dir="$BUILD_ROOT/macos-shell-empty"
   cmake_configure hosts/macos-shell "$empty_dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} -DNV_SKIP_CODEGEN=ON -DNV_MODULES="" || return 1
   cmake --build "$empty_dir" --target nv_macos_shell || return 1
+  if otool -L "$empty_dir/nv_macos_shell" | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
+    echo "error: empty nv_macos_shell unexpectedly linked optional module frameworks" >&2
+    return 1
+  fi
   if nm -U "$empty_dir/nv_macos_shell" | grep -E 'NvAppleTextInput|NvInputTextField|NvSecureInputTextField|make_text_input_view_component|text_input5apple'; then
     echo "error: empty nv_macos_shell unexpectedly linked text-input module symbols" >&2
     return 1
@@ -135,22 +146,16 @@ suite_ios_simulator_e2e() {
 # The live runtime tests (`NvLiveRuntimeTests`) need libnv_runtime + the host fixture app.
 suite_swiftui_kit() {
   host_runtime_ffi_libs || return 1
-  swift test \
-    --package-path "$REPO_ROOT/packages/backends/apple" \
-    --scratch-path "$BUILD_ROOT/backend-apple" \
-    -Xswiftc -warnings-as-errors
-  swift test \
-    --package-path "$REPO_ROOT/packages/backends/watchos" \
-    --scratch-path "$BUILD_ROOT/backend-watchos" \
-    -Xswiftc -warnings-as-errors
+  local mod
+  attempt swift_test packages/backends/apple backend-apple
+  attempt swift_test packages/backends/watchos backend-watchos
   for mod in media-fit svg canvas image text-input toggle gauge progress date-text charts glass lottie particles; do
-    swift test \
-      --package-path "$REPO_ROOT/packages/modules/$mod" \
-      --scratch-path "$BUILD_ROOT/${mod}-apple" \
-      -Xswiftc -warnings-as-errors || return 1
+    attempt swift_test "packages/modules/$mod" "${mod}-apple"
   done
-  swift test \
-    --package-path "$REPO_ROOT/packages/packs/standard-swift" \
-    --scratch-path "$BUILD_ROOT/pack-standard-swift" \
-    -Xswiftc -warnings-as-errors
+  attempt swift_test packages/packs/standard-swift pack-standard-swift
+}
+
+# Tests the Swift package `$1` in `$BUILD_ROOT/$2`, warnings as errors.
+swift_test() {
+  swift test --package-path "$REPO_ROOT/$1" --scratch-path "$BUILD_ROOT/$2" -Xswiftc -warnings-as-errors
 }

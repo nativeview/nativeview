@@ -4,7 +4,7 @@
 # `record_result`).
 
 # Every suite id `--only` accepts; `docs/iteration-speed.md` says which paths each suite covers.
-SUITE_IDS="abi ast-grep cargo-deny hakari arch scaffold host-ts host-cxx host-swift host-java host-dart host-kits clippy workspace module-examples bench skia tui features codegen-js wasm wasip2 web-e2e windows qt gtk native-modules os-modules macos ios android-jni android swiftui flutter"
+SUITE_IDS="abi ast-grep cargo-deny hakari arch scaffold host-ts host-cxx host-swift host-java host-dart host-kits clippy workspace module-examples bench skia tui features codegen-js wasm wasip2 web-e2e docs-site windows qt gtk native-modules os-modules macos ios android-jni android swiftui flutter"
 
 # Exits 2 unless every id of the comma-separated list `$1` is in `SUITE_IDS`.
 validate_suite_ids() {
@@ -62,6 +62,25 @@ apply_gate_jobs() {
   export CARGO_BUILD_JOBS CMAKE_BUILD_PARALLEL_LEVEL NEXTEST_TEST_THREADS CCACHE_BASEDIR CCACHE_NOHASHDIR
 }
 
+# --- Suite bodies ----------------------------------------------------------------------------------
+# Runs suite function `$1` in a subshell. Its status is non-zero when a step failed under errexit or
+# an `attempt` did.
+suite_body() (
+  set -euo pipefail
+  SUITE_RC=0
+  "$1"
+  exit "$SUITE_RC"
+)
+
+# Runs one step that later steps do not need: a failure fails the suite, but the suite goes on, so one
+# run reports every independent failure. Not for use inside a nested subshell (it would lose
+# `SUITE_RC`).
+attempt() {
+  "$@" && return 0
+  printf 'error: step failed: %s\n' "$*" >&2
+  SUITE_RC=1
+}
+
 # --- Background lane -----------------------------------------------------------------------------
 # Light suites that never build with cargo (static scans, Node) run concurrently with the cargo
 # lane; cargo stages stay sequential in the foreground (one build at a time bounds memory and they
@@ -102,8 +121,8 @@ run_suite_bg() {
   local log="$BUILD_ROOT/bg-$slot.log"
   (
     start_s="$SECONDS"
-    set +e  # not `( … ) || rc=$?`: bash ignores errexit inside a `||` operand
-    ( set -euo pipefail; "$fn" ) > "$log" 2>&1
+    set +e  # not `suite_body … || rc=$?`: bash ignores errexit inside a `||` operand
+    suite_body "$fn" > "$log" 2>&1
     printf '%s %s\n' "$?" "$((SECONDS - start_s))" > "$log.status"
   ) &
   BG_NAMES+=("$name")

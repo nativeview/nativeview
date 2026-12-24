@@ -22,7 +22,7 @@ native_modules() {
   done < <(git -C "$REPO_ROOT" ls-files 'packages/modules/*CMakeLists.txt' 'packages/framework/*CMakeLists.txt' | grep -v /example/)
 }
 
-build_native_modules() {
+suite_native_modules() {
   local san=(-DCMAKE_BUILD_TYPE=Debug) mod
   case "$OS_NAME" in
     MINGW*|MSYS*|CYGWIN*) ;;
@@ -33,16 +33,16 @@ build_native_modules() {
       ;;
   esac
   for mod in $(native_modules); do
-    cmake_build_host "packages/$mod" "$mod" -DNV_HOST_CXX_BUILD_TESTS=OFF "${san[@]}" || return 1
+    attempt native_module_ctest "$mod" "${san[@]}"
   done
 }
 
-suite_native_modules() {
-  local mod
-  build_native_modules
-  for mod in $(native_modules); do
+# Builds the native test project `packages/$1` and runs its CTest; further args go to CMake.
+native_module_ctest() {
+  local mod="$1"
+  shift
+  cmake_build_host "packages/$mod" "$mod" -DNV_HOST_CXX_BUILD_TESTS=OFF "$@" &&
     ctest --test-dir "$BUILD_ROOT/$mod" --no-tests=error --output-on-failure
-  done
 }
 
 # Shared OS-module C-ABI bundle (`libnv_os_modules` + `nv_os_modules_c_api_test`) used by
@@ -56,62 +56,57 @@ suite_os_modules() {
   ctest --test-dir "$BUILD_ROOT/os-modules" --output-on-failure
 }
 
-# Configures + builds a desktop C++ host (`hosts/<name>`) and runs its CTest with the live
-# kitchen-sink `cdylib` test required (built here; never skipped silently). Extra args prefix
-# ctest (e.g. `xvfb-run -a`).
+# Configures + builds the desktop C++ host `hosts/$1` in `$BUILD_ROOT/$2` and runs its CTest with the
+# live kitchen-sink `cdylib` test required (built here; never skipped silently). Further args go to
+# CMake; the array `CTEST_PREFIX` of a caller prefixes ctest (e.g. `xvfb-run -a`).
 run_desktop_host_ctest() {
-  local name="$1"
-  shift
-  local build_dir="$BUILD_ROOT/$name"
-  cmake_build_host "hosts/$name" "$name" || return 1
+  local host="$1" build="$2"
+  shift 2
+  cmake_build_host "hosts/$host" "$build" "$@" || return 1
   build_host_cdylibs || return 1
   if [ ! -f "$KITCHEN_SINK_DYLIB" ]; then
     echo "error: expected kitchen-sink dylib at $KITCHEN_SINK_DYLIB" >&2
     return 1
   fi
   NV_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
-    ${1+"$@"} ctest --test-dir "$build_dir" --output-on-failure
+    ${CTEST_PREFIX[@]+"${CTEST_PREFIX[@]}"} ctest --test-dir "$BUILD_ROOT/$build" --output-on-failure
 }
 
 suite_windows_host() {
-  cmake_build_host packages/backends/windows backend-windows-standalone -DNV_MODULES="" || return 1
-  run_desktop_host_ctest windows-shell || return 1
-  cmake_build_host hosts/windows-shell windows-shell-nomod -DNV_MODULES="" || return 1
-  NV_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
-    ctest --test-dir "$BUILD_ROOT/windows-shell-nomod" --output-on-failure
+  attempt cmake_build_host packages/backends/windows backend-windows-standalone -DNV_MODULES=""
+  attempt run_desktop_host_ctest windows-shell windows-shell
+  attempt run_desktop_host_ctest windows-shell windows-shell-nomod -DNV_MODULES=""
 }
 
 # GCC `-Wall -Wextra -Werror` build of every Windows host target (Direct2D renderer, UIA, OS
 # modules, tests): GCC-only diagnostics the MSVC job never reports. Compile + link only (callers
 # require ninja, so `CMAKE_GEN_ARGS` selects it).
 suite_windows_mingw_cross() {
-  cmake_build_host packages/backends/windows backend-windows-mingw \
-    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
-    -DNV_MODULES="" || return 1
-  cmake_build_host hosts/windows-shell windows-shell-mingw \
-    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" || return 1
-  cmake_build_host hosts/windows-shell windows-shell-mingw-nomod \
+  attempt cmake_build_host packages/backends/windows backend-windows-mingw \
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
     -DNV_MODULES=""
+  attempt cmake_build_host hosts/windows-shell windows-shell-mingw \
+    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake"
+  attempt cmake_build_host hosts/windows-shell windows-shell-mingw-nomod \
+    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
+    -DNV_MODULES=""
+  attempt cmake_build_host packages/modules/http http-windows-mingw \
+    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake"
 }
 
 suite_qt6_host() {
-  cmake_build_host packages/backends/qt backend-qt-standalone -DNV_MODULES="" || return 1
+  attempt cmake_build_host packages/backends/qt backend-qt-standalone -DNV_MODULES=""
   # `qt_shell_test` / `qt_quick_test` set their own offscreen platform.
-  run_desktop_host_ctest qt-shell || return 1
-  cmake_build_host hosts/qt-shell qt-shell-nomod -DNV_MODULES="" || return 1
-  NV_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
-    ctest --test-dir "$BUILD_ROOT/qt-shell-nomod" --output-on-failure
+  attempt run_desktop_host_ctest qt-shell qt-shell
+  attempt run_desktop_host_ctest qt-shell qt-shell-nomod -DNV_MODULES=""
 }
 
 suite_gtk4_host() {
-  cmake_build_host packages/backends/gtk backend-gtk-standalone -DNV_MODULES="" || return 1
-  local prefix=()
+  attempt cmake_build_host packages/backends/gtk backend-gtk-standalone -DNV_MODULES=""
+  local CTEST_PREFIX=()
   if [ "$OS_NAME" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
-    prefix=(xvfb-run -a)
+    CTEST_PREFIX=(xvfb-run -a)
   fi
-  run_desktop_host_ctest gtk-shell "${prefix[@]}" || return 1
-  cmake_build_host hosts/gtk-shell gtk-shell-nomod -DNV_MODULES="" || return 1
-  NV_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
-    "${prefix[@]}" ctest --test-dir "$BUILD_ROOT/gtk-shell-nomod" --output-on-failure
+  attempt run_desktop_host_ctest gtk-shell gtk-shell
+  attempt run_desktop_host_ctest gtk-shell gtk-shell-nomod -DNV_MODULES=""
 }
