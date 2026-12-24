@@ -39,6 +39,7 @@ Keep this file lean. Detailed specs, ADRs, and `[INV:<id>]` definitions live in 
   3. In the main checkout (the first line of `git worktree list`): check that it is on `main` (`git branch --show-current`; if not, ask, never switch it), `git merge --ff-only <your branch>`, then `git push origin main`. If `main` moved, repeat from 1.
 
   Never force, never reset `main`, and leave other people's uncommitted files in the main checkout alone. Never merge broken or half-baked work just to close a slice. Fix a red found later forward with a new commit, never by a revert.
+- **A security fix reaches `main` first**: this repository is public, so a fix or its description goes to another public branch only together with `main` or after it.
 
 ## Verification
 
