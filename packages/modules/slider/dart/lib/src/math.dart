@@ -2,6 +2,8 @@
 /// derived from single-source [NvSliderPolicy] (VM and Web safe).
 library;
 
+import 'dart:math' as math;
+
 import 'package:nativeview_host/nativeview_host.dart' show f32FromBits, f32ToBits;
 
 import 'nv_slider_policy.generated.dart';
@@ -150,6 +152,9 @@ double fluidTrackThickness(
   final thickness = base * (1.0 - thinning * sr);
   return thickness < 1.0 ? 1.0 : thickness;
 }
+
+/// The number of tick marks drawn for [tickCount], at most [NvSliderPolicy.sliderMaxRenderedTicks].
+int sliderRenderedTicks(int tickCount) => math.min(tickCount, NvSliderPolicy.sliderMaxRenderedTicks);
 
 /// Computes normalized `[0.0, 1.0]` neutral anchor fraction when [neutralValue] is non-null & finite.
 double? sliderNeutralFraction(double? neutralValue, double min, double max) {

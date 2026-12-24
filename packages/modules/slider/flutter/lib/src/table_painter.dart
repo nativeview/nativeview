@@ -100,7 +100,7 @@ final class NvSliderTablePainter extends NvTablePainter {
 
         final neutralFrac = sliderNeutralFraction(decoded.neutralValue, decoded.min, decoded.max);
         final span = sliderFillSpan(frac, neutralFrac);
-        final renderedTicks = math.min(decoded.tickCount, NvSliderPolicy.sliderMaxRenderedTicks);
+        final renderedTicks = sliderRenderedTicks(decoded.tickCount);
         final double thumbCx;
         final double thumbCy;
         if (decoded.vertical) {
@@ -310,7 +310,7 @@ void paintFluidSliderCapsule({
       canvas.drawRect(fillRect, fillPaint);
     }
 
-    final renderedTicks = math.min(tickCount, NvSliderPolicy.sliderMaxRenderedTicks);
+    final renderedTicks = sliderRenderedTicks(tickCount);
     if (renderedTicks >= 2) {
       final tickR = math.min(nvSliderTickDiameter * 0.5, radius * 0.6);
       if (tickR >= 0.5) {

@@ -253,7 +253,7 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
         : 0.0;
     final divisions = hasRange
         ? (snapshot.snapToTicks && snapshot.tickCount >= 2
-            ? math.min(snapshot.tickCount, NvSliderPolicy.sliderMaxRenderedTicks) - 1
+            ? sliderRenderedTicks(snapshot.tickCount) - 1
             : sliderDivisions(bounds.min, bounds.max, snapshot.step))
         : null;
     final hostDark = Theme.of(context).brightness == Brightness.dark;
