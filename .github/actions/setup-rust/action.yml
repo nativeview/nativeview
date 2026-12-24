@@ -24,3 +24,7 @@ runs:
         toolchain: ${{ steps.pin.outputs.channel }}
         targets: ${{ inputs.targets }}
         components: ${{ inputs.components }}
+    # The rest of `rust-toolchain.toml`, in one process: otherwise the first two `cargo` calls that
+    # overlap both install it, and the second fails with "detected conflict: 'bin/cargo-clippy'".
+    - shell: bash
+      run: rustup toolchain install --no-self-update
