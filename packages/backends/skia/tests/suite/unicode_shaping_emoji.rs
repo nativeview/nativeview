@@ -274,15 +274,20 @@ fn arabic_rtl_contextual_shaping_ligatures_and_mixed_bidi_caret_hit_test() {
     );
 
     // 2. Mandatory lam-alef ligature (`لا`, 2 chars -> 1 ligated glyph) and harakat (`مَرْحَبًا`).
-    let mut la_runs = ShapedRuns::default();
-    engine.shape_runs("لا", 22.0, 400, TextAlign::Left, None, 0.0, &mut la_runs);
-    assert_eq!(
-        la_runs.glyphs.len(),
-        1,
-        "Arabic mandatory lam-alef 'لا' must ligate into 1 glyph, got {}",
-        la_runs.glyphs.len()
+    //    A font draws the ligature as one glyph or, as Segoe UI does, as two that fit together;
+    //    either way neither letter keeps the form it has alone.
+    let glyph_ids = |text: &str| {
+        let mut runs = ShapedRuns::default();
+        engine.shape_runs(text, 22.0, 400, TextAlign::Left, None, 0.0, &mut runs);
+        runs.glyphs.iter().map(|g| g.glyph_id).collect::<Vec<_>>()
+    };
+    let ligature = glyph_ids("لا");
+    let alone = [glyph_ids("ل"), glyph_ids("ا")].concat();
+    assert!(
+        ligature.len() == 1 || ligature.iter().all(|id| !alone.contains(id)),
+        "Arabic mandatory lam-alef must ligate: {ligature:?}, the letters alone: {alone:?}"
     );
-    assert_ne!(la_runs.glyphs[0].glyph_id, 0);
+    assert!(!ligature.contains(&0));
 
     let style = TextStyle {
         font_size: 22.0,
@@ -451,18 +456,15 @@ fn color_emoji_preserves_rgba_color_adjacent_text_tinting_and_inline_baseline_st
 
     // 2. Render mixed Latin + Color Emoji via BOTH `DrawText` (blue fg) and a true multi-run
     //    colored `SceneParagraph` (red leading text + blue emoji run + green trailing text).
-    //    Derive all ink x-bands dynamically from `runs.glyphs` positions (portable across OS fonts)
+    //    Derive all ink x-bands dynamically from the carets before the emoji (portable across OS fonts)
     //    and verify warm RGBA color pixels inside EVERY individual emoji slot.
     let sample = "Hello 😀 👍🏽 👨‍👩‍👧‍👦 🇩🇪 World";
     let mut sample_runs = ShapedRuns::default();
     engine.shape_runs(sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut sample_runs);
-    let emoji_font_id = {
-        let mut er = ShapedRuns::default();
-        engine.shape_runs("😀", 24.0, 400, TextAlign::Left, None, 0.0, &mut er);
-        er.glyphs[0].font_id
-    };
-    let emoji_xs: Vec<f32> = sample_runs.glyphs.iter().filter(|g| g.font_id == emoji_font_id).map(|g| g.x).collect();
-    assert_eq!(emoji_xs.len(), 4, "expected 4 emoji glyph slots in {sample:?}, got {emoji_xs:?}");
+    assert!(sample_runs.glyphs.iter().all(|g| g.glyph_id != 0), "{sample:?} shaped to .notdef");
+    let layout = engine.text_layout(sample, &TextStyle::sized(24.0), &[], None);
+    let emoji_xs = ["😀", "👍🏽", "👨‍👩‍👧‍👦", "🇩🇪"]
+        .map(|emoji| layout.caret(sample, sample.find(emoji).expect("emoji of the sample")).x);
     let first_emoji_x = emoji_xs[0];
     let last_emoji_end = emoji_xs[3] + 28.0;
 

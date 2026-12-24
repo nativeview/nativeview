@@ -897,3 +897,53 @@ fn in_place_paragraph_z_index_change_resorts_stacking_context_without_dropping_r
         "lowering paragraph z_index from 5 to 0 in a PaintOnly commit must resort stacking order behind z=2 cover"
     );
 }
+
+/// Layout measures a paragraph and paint shapes it again: at every width both must break the same
+/// lines, or the box ends before its text and a scroll container cannot reach the last ones.
+#[test]
+fn the_box_of_a_paragraph_holds_all_of_its_lines_at_every_width() {
+    let mut store = NodeStore::new();
+    let (para, last) = {
+        let mut tx = store.tx();
+        let p = tx.create();
+        tx.edit::<Visual>(p).border_width(1.0).border_color(Rgba::BLACK);
+        tx.edit::<Typography>(p).font_size(14.0);
+        let children: Vec<_> = (0..60)
+            .map(|_| {
+                let child = tx.create();
+                tx.edit::<TextContent>(child).text("word ");
+                child
+            })
+            .collect();
+        tx.set_children(p, &children);
+        tx.set_children(NodeId::ROOT, &[p]);
+        tx.commit_into(&mut ChangeSet::default());
+        (p, children[59])
+    };
+
+    let mut wrong = Vec::new();
+    for tenths in (1200..2400).step_by(7) {
+        let width = tenths as f32 / 10.0;
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(para).width(Length::points(width));
+            tx.commit_into(&mut changes);
+        }
+        let mut backend = SkiaBackend::new();
+        backend.set_viewport(SurfaceId::ROOT, Viewport { width: 300.0, height: 900.0, scale_factor: 1.0 });
+        changes.created = vec![NodeId::ROOT, para];
+        changes.created.extend_from_slice(store.children(para));
+        backend.commit(&store, &changes).expect("commit");
+        if !backend.text_engine().has_system_fonts() {
+            return;
+        }
+        let bounds = backend.layout_of(para).expect("paragraph");
+        let line = backend.inline_node_bounds(&store, para, last).expect("last word");
+        let spare = bounds.y + bounds.height - (line.y + line.height);
+        if !(-1.0..=2.0).contains(&spare) {
+            wrong.push((width, spare));
+        }
+    }
+    assert!(wrong.is_empty(), "(width, space below the last line): {wrong:?}");
+}

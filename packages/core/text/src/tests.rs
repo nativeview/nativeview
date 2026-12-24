@@ -604,18 +604,21 @@ fn styled_ranges_move_everything_behind_them() {
         ..bold
     };
     assert!(end(&[bold, far]) > end(&[bold]));
-    // Wider letters wrap earlier, and every place in the text keeps its caret.
+    // Wider letters wrap earlier (at which width a line breaks elsewhere depends on the font), and
+    // every place in the text keeps its caret.
     let long = "The full price is due within fourteen days of the invoice being received.";
     let bold = StyledRange { end: 60, ..bold };
-    let lines = |ranges: &[StyledRange]| {
+    let lines = |ranges: &[StyledRange], width: f32| {
         engine
-            .text_layout(long, &style, ranges, Some(180.0))
+            .text_layout(long, &style, ranges, Some(width))
             .lines
             .iter()
             .map(|l| l.start)
             .collect::<Vec<_>>()
     };
-    assert_ne!(lines(&[bold]), lines(&[]));
+    assert!((120u16..260).step_by(10).any(|w| {
+        lines(&[bold], f32::from(w)) != lines(&[], f32::from(w))
+    }));
     let layout = engine.text_layout(long, &style, &[bold], Some(180.0));
     for at in 0..=long.len() {
         let caret = layout.caret(long, at);

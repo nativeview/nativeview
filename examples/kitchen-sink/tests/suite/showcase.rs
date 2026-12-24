@@ -440,7 +440,8 @@ fn kitchen_sink_3d_card_flip_skia_backface_hit_test_and_reduced_motion() {
     let mut app = create_surface(SurfaceId::ROOT);
     let mut skia = SkiaBackend::new();
     register_all_skia_systems(&mut skia);
-    let (w, h) = (1180u32, 2400u32);
+    // Tall enough for the whole section with every system's fonts: what is scrolled out is not hit.
+    let (w, h) = (1180u32, 6000u32);
     skia.set_viewport(
         SurfaceId::ROOT,
         Viewport {
@@ -503,6 +504,7 @@ fn kitchen_sink_3d_card_flip_skia_backface_hit_test_and_reduced_motion() {
     let stage_rect = skia.layout_of(stage).expect("stage layout");
     let front_rect = skia.layout_of(front_btn).expect("front button layout");
     let back_rect = skia.layout_of(back_btn).expect("back button layout");
+    assert!(stage_rect.y + stage_rect.height < h as f32, "the card lies below the viewport: {stage_rect:?}");
 
     let dump_crop = |skia: &mut SkiaBackend, name: &str| {
         if let Ok(dir) = std::env::var("NV_DUMP_3D_SCREENSHOTS") {
