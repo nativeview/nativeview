@@ -53,6 +53,12 @@ pub(super) fn emit_cpp20_spec(
     writeln!(out, "#include <nv/host/hybrid_runtime.hpp>");
     writeln!(out, "#include <nv/host/value_tree.hpp>");
     writeln!(out);
+    // A field may be called like a parameter of the generated methods (`w`, `r`, `raw`).
+    writeln!(out, "#if defined(_MSC_VER)");
+    writeln!(out, "#pragma warning(push)");
+    writeln!(out, "#pragma warning(disable : 4458)");
+    writeln!(out, "#endif");
+    writeln!(out);
     writeln!(out, "namespace nv::hybrid {{");
     writeln!(out);
 
@@ -118,6 +124,10 @@ pub(super) fn emit_cpp20_spec(
     }
 
     writeln!(out, "}} // namespace nv::hybrid");
+    writeln!(out);
+    writeln!(out, "#if defined(_MSC_VER)");
+    writeln!(out, "#pragma warning(pop)");
+    writeln!(out, "#endif");
     out.into_string()
 }
 
