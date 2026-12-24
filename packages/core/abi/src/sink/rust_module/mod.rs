@@ -22,7 +22,8 @@ use super::direct::{
     DirectOpsHeader, NvDirectRegisterOpsFn, NvDirectRegisterWireBridgeFn, NvDirectUnregisterOpsFn,
     NvDirectWireBridgeFn, NvModStatus, NV_DIRECT_ABI_VERSION,
 };
-use super::registry::{DirectHostRegistry, UnregisteredOps};
+use super::lease::UnregisteredOps;
+use super::registry::DirectHostRegistry;
 use super::wire::bridge::DirectWireBridgeRegistry;
 use crate::id::InterfaceId;
 

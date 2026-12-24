@@ -12,6 +12,10 @@
 //! - **Others write too**: spell checkers, translators, dictation. What they change in the text is
 //!   taken over as typing, whatever else they change is put back ([`dom::RichFields::settle`]).
 //!
+//! Undo is the app's history. The keys always reach it. The menu of the browser does where the
+//! browser offers it: Chrome and Firefox gray it out unless they recorded an edit of their own, which
+//! only a composition is. Nothing on the page can change that.
+//!
 //! The server sends the text without `contenteditable`, so nobody types before the field listens.
 
 #[cfg(target_arch = "wasm32")]
@@ -29,6 +33,7 @@ use nativeview_text_input::{
 };
 
 pub use runs::write_rich_html;
+pub(crate) use runs::{change, merge};
 
 /// Key of the stylesheet rules of rich fields.
 pub const RICH_STYLE_KEY: &str = "nv-text-input-rich";
@@ -76,7 +81,15 @@ pub(crate) fn rich_attrs(ti: TextInputRef<'_>) -> [(&'static str, Option<&str>);
             "data-placeholder",
             Some(ti.placeholder()).filter(|p| !p.is_empty()),
         ),
-        ("aria-multiline", yes(effective_multiline(ti))),
+        // Without it, a browser takes every editable element for one of several lines.
+        (
+            "aria-multiline",
+            Some(if effective_multiline(ti) {
+                "true"
+            } else {
+                "false"
+            }),
+        ),
         ("aria-readonly", yes(ti.read_only())),
         ("aria-required", yes(ti.required())),
     ]

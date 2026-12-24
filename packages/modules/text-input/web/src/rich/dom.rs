@@ -65,6 +65,12 @@ impl RichFields {
             .map(|(&node, _)| node)
     }
 
+    /// The field with the focus, and what the user may do in it.
+    pub(crate) fn focused(&self) -> Option<(NodeId, Rules)> {
+        let (&node, field) = self.fields.iter().find(|(_, f)| f.has_focus())?;
+        Some((node, field.rules))
+    }
+
     /// The text of the field of one line that `el` is in.
     pub(crate) fn line_of(&self, el: &Node) -> Option<String> {
         let field = self.get(self.node_of(el)?)?;
@@ -151,7 +157,7 @@ impl RichField {
         self.late_spans = None;
         self.paint();
         if let Some(selection) = selection {
-            let moved = |offset: u32| moved.map_or(offset, |change| follow(offset, change));
+            let moved = |offset: u32| moved.map_or(offset, |change| change.follow(offset));
             self.select(TextSelection::new(
                 moved(selection.anchor),
                 moved(selection.focus),
@@ -415,19 +421,6 @@ impl RichField {
         }
         (self.el.clone().into(), 0)
     }
-}
-
-/// Where a place in the text is after somebody else's change.
-fn follow(offset: u32, change: Change) -> u32 {
-    let at = offset as usize;
-    let moved = if at <= change.at {
-        at
-    } else if at >= change.old_end {
-        at - change.old_end + change.new_end
-    } else {
-        change.new_end
-    };
-    moved as u32
 }
 
 /// The selection of the tree `el` is in. In a shadow tree the document only knows its host.

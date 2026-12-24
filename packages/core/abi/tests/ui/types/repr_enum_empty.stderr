@@ -1,0 +1,16 @@
+error: #[derive(ReprEnum)] enum `EmptyEnum` must have at least one variant
+ --> tests/ui/types/repr_enum_empty.rs:5:10
+  |
+5 | #[derive(ReprEnum)]
+  |          ^^^^^^^^
+  |
+  = note: this error originates in the derive macro `ReprEnum` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0084]: unsupported representation for zero-variant enum
+ --> tests/ui/types/repr_enum_empty.rs:4:8
+  |
+4 | #[repr(u8)]
+  |        ^^
+5 | #[derive(ReprEnum)]
+6 | enum EmptyEnum {}
+  | -------------- zero-variant enum

@@ -376,3 +376,37 @@ fn settle_pending_selection_without_request_is_a_no_op() {
     t.clear();
     assert!(t.value_differs(NODE, "v"));
 }
+
+/// Somebody else's text arrives while the user composes in the same field: both stay, and the
+/// caret stays behind what the user wrote.
+#[test]
+fn text_that_arrives_during_a_composition_is_merged_with_it() {
+    for (value_gen, merged) in [(0, Some("NEW helloに")), (1, None)] {
+        let h = Harness::new("hello");
+        let mut out = EventBatchBuf::new();
+        web_composition_start(h.sys.ime_guard(), SurfaceId::ROOT, h.inp, TimestampUs(1), &mut out);
+        let replay = {
+            let mut t = h.sys.lock_sync_tracker();
+            let shown = Some("helloに");
+            assert!(!t.on_backend_value_commit(h.inp, "NEW hello", value_gen, shown, false, true, false));
+            web_composition_end(
+                h.sys.ime_guard(),
+                &mut t,
+                SurfaceId::ROOT,
+                h.inp,
+                TimestampUs(2),
+                "に",
+                "helloに",
+                Some(TextSelection::collapsed(8)),
+                &mut out,
+            )
+        };
+        // A new `value_gen` asks for exactly that text; what the user commits still comes first.
+        let text = merged.unwrap_or("helloに");
+        let caret = TextSelection::collapsed(text.len() as u32);
+        assert_eq!(replay.value.as_deref(), merged);
+        assert_eq!(replay.selection, merged.map(|_| caret));
+        let change = events_of(&out).pop().expect("change");
+        assert_eq!(change, (TextInputEvent::Change, text.into(), Some(caret)));
+    }
+}

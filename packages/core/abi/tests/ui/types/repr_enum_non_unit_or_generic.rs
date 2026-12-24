@@ -14,10 +14,6 @@ enum StructVar {
 
 #[repr(u8)]
 #[derive(ReprEnum)]
-enum EmptyEnum {}
-
-#[repr(u8)]
-#[derive(ReprEnum)]
 enum GenericEnum<T> {
     A = 0,
 }

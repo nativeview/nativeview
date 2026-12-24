@@ -500,7 +500,10 @@ fn undo_and_redo_go_through_the_model() {
     page.reports();
     assert!(page.key("z", true, false));
     assert_eq!(page.text(), "abcd");
-    assert!(page.input("historyUndo", None, None), "from a menu");
+    // Safari sends several of these for one click.
+    for _ in 0..4 {
+        assert!(page.input("historyUndo", None, None), "from a menu");
+    }
     assert_eq!(page.text(), "ab", "typing is one step");
     assert!(page.key("z", true, true));
     assert_eq!(page.text(), "abcd");
