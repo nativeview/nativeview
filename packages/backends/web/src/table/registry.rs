@@ -32,13 +32,11 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// additional hooks such as [`WebTableCaps::CLASS_TOKENS`] explicitly and should
     /// declare the exact minimal subset of hooks they implement.
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps(
-            WebTableCaps::TAG.0
-                | WebTableCaps::INLINE_CSS.0
-                | WebTableCaps::SSR_ATTRS.0
-                | WebTableCaps::SSR_INNER.0
-                | WebTableCaps::STYLE.0,
-        )
+        WebTableCaps::TAG
+            | WebTableCaps::INLINE_CSS
+            | WebTableCaps::SSR_ATTRS
+            | WebTableCaps::SSR_INNER
+            | WebTableCaps::STYLE
     }
 
     /// HTML/SVG element tag to create for `node` (`None` falls back to core tag derivation).

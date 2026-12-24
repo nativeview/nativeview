@@ -146,10 +146,10 @@ pub fn validate_swift_pack(
         .unwrap_or_else(|| reg_swift.to_string());
 
     let os_modules: BTreeSet<String> = extract_bracket_block(&pkg_code, "let osModules")
-        .map(|b| quoted_strings(b).into_iter().collect())
+        .map(|b| quoted_strings(b, false).into_iter().map(|(_, value, _)| value).collect())
         .unwrap_or_default();
     let visual_modules: BTreeSet<String> = extract_bracket_block(&pkg_code, "let visualModules")
-        .map(|b| quoted_strings(b).into_iter().collect())
+        .map(|b| quoted_strings(b, false).into_iter().map(|(_, value, _)| value).collect())
         .unwrap_or_default();
     require_non_empty(os_modules.is_empty(), SWIFT_PKG, "os_modules", out);
     require_non_empty(visual_modules.is_empty(), SWIFT_PKG, "visual_modules", out);

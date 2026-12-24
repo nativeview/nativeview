@@ -2,7 +2,7 @@
 //! choice ([`KeyboardMode`]), and double-padding-free avoidance geometry
 //! ([`effective_bottom_inset`]).
 
-use core::mem::{align_of, size_of};
+use core::mem::size_of;
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 
 use crate::{

@@ -455,13 +455,6 @@ pub fn extract_pubspec_library_target(
     Some(HostLibraryTarget { line, name, snippet })
 }
 
-/// Every `"…"` literal of `src`.
-pub(super) fn quoted_strings(src: &str) -> Vec<String> {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r#""([^"]+)""#).expect("quoted regex"));
-    re.captures_iter(src).map(|c| c[1].to_string()).collect()
-}
-
 /// The text inside the `[…]` assigned after `marker`, and what follows it.
 pub(super) fn extract_bracket_block_with_tail<'a>(src: &'a str, marker: &str) -> Option<(&'a str, &'a str)> {
     let rest = &src[src.find(marker)?..];

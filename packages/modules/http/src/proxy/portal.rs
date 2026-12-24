@@ -6,9 +6,9 @@
 
 use std::io::{self, BufRead, Read, Write};
 
-#[cfg(target_os = "linux")]
 use nativeview_codec::read_u32_at;
 
+#[cfg(target_os = "linux")]
 use crate::error::HttpError;
 #[cfg(target_os = "linux")]
 use crate::framing::{GuardedWriter, IoGuard, into_http_err, wrap_http_io_err};

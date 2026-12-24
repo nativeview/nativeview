@@ -4,7 +4,7 @@ use nativeview_backend_tui::{contrast_ratio, TermColor};
 use nativeview_date_text::{DateTextMode, DateTextValue};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
-use nativeview_tables::tables::{AlignItems, Direction, FlexDirection};
+use nativeview_tables::tables::{AlignItems, Direction, FlexDirection, Layout, Visual};
 
 #[test]
 fn paints_all_six_modes_cell_multiples_typography_and_untruncated_long_fallback() {

@@ -14,6 +14,8 @@ use nativeview_web_delivery::manifest::{
     AssetManifest, contains_header_control_chars, resolve_asset_url,
 };
 
+use crate::link_header::split_rfc8288_link_entries;
+
 /// Default hard ceiling for the entire streaming SSR response (5 seconds).
 pub const DEFAULT_TOTAL_DEADLINE: Duration = Duration::from_secs(5);
 
