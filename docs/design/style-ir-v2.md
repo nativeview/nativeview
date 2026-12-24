@@ -177,7 +177,7 @@ Widen `NV_LENGTH_EXT_MASK` from `0x1F` (5 bits, 8 slots) → `0x3F` (6 bits, 16 
 
 ## 4. Phased Vertical Delivery Plan (Small Landable Slices `S0`–`S11`)
 
-Every slice compiles, passes affected tests (`test_changed`), adds `CountingAlloc` zero-alloc guards + Criterion benches where applicable, and lands immediately onto `origin/main`.
+Every slice compiles, passes the tests of what it touches, adds `CountingAlloc` zero-alloc guards + Criterion benches where applicable, and lands immediately onto `origin/main`.
 
 | Slice | Scope | Zero-Host? | Verification |
 | :--- | :--- | :---: | :--- |

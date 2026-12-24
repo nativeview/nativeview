@@ -113,7 +113,7 @@ packages/modules/<cap>/tui/ (opt-in leaves)
 - **M5 — Terminal OS services & parity guard**
   - OSC 52 clipboard leaf, OSC 11 + mode 2031 dark-mode detection, and the `[INV:tui-leaf-parity]` guard (every module with a `skia/` leaf has a `tui/` leaf or a listed shrink-only exemption reason).
 - **M6 — Full verification, conformance & user docs**
-  - `vtparse` escape-stream assertions, `vt100` + `portable-pty` (dev-dependencies only) PTY E2E tests (including Windows ConPTY), `Host::Tui` conformance runner, `.pi/land.json` rule + `scripts/check-all.sh --only tui`, live Kitty/WezTerm visual verification screenshots, and user-facing docs.
+  - `vtparse` escape-stream assertions, `vt100` + `portable-pty` (dev-dependencies only) PTY E2E tests (including Windows ConPTY), `Host::Tui` conformance runner, `scripts/check-all.sh --only tui`, live Kitty/WezTerm visual verification screenshots, and user-facing docs.
 
 ---
 

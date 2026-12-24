@@ -12,7 +12,7 @@ It stays light (no engine, codegen or Skia dependencies) so release jobs and `sc
 - `lock-fd` — non-blocking `flock(2)` on an inherited descriptor (`check-all.sh` build-root lock).
 - `json get` — one value from JSON on stdin (shell glue).
 
-Tests also cover the gate scripts themselves (`check-select.sh`, `test-affected.sh`, `cmake-configure.sh`, `host-runtimes.sh`) and the `.pi/land.json` rules.
+Tests also cover the gate scripts themselves (`check-select.sh`, `test-affected.sh`, `cmake-configure.sh`, `host-runtimes.sh`).
 
 Release jobs build it once in `verify-and-codegen` and install it with `.github/actions/repo-tools` (`NV_REPO_TOOL`).
 Tests in `tests/` run the binary and the shell scripts against synthetic fixtures: `cargo test -p nativeview-repo-tools`.

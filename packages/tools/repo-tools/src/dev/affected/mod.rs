@@ -296,14 +296,24 @@ pub fn affected(files: &[String], ws: &Workspace, cargo: &CargoDelta) -> Option<
     Some(out.into_iter().collect())
 }
 
-/// `ALL`, or one `<package>\t<has doctests 0|1>` line per affected package. `files` may be
-/// repo-relative or absolute; `base` is the revision the Cargo files are compared with
-/// ([`cargo::base_rev`] when `None`).
-pub fn report(root: &Path, files: &[String], base: Option<&str>) -> Res<String> {
+/// The packages owning `files`, without anything that depends on them.
+pub fn owners(files: &[String], ws: &Workspace) -> Vec<String> {
+    let names: BTreeSet<&str> = files.iter().filter_map(|f| ws.owner(f)).collect();
+    names.into_iter().map(str::to_string).collect()
+}
+
+/// `ALL`, or one `<package>\t<has doctests 0|1>` line per affected package (with `owners_only`: per
+/// owning package, never `ALL`). `files` may be repo-relative or absolute; `base` is the revision
+/// the Cargo files are compared with ([`cargo::base_rev`] when `None`).
+pub fn report(root: &Path, files: &[String], base: Option<&str>, owners_only: bool) -> Res<String> {
     let ws = Workspace::load(root)?;
     let files: Vec<String> = files.iter().map(|f| rel_posix(Path::new(f), root)).collect();
-    let delta = cargo::delta(root, &files, &ws, base)?;
-    Ok(match affected(&files, &ws, &delta) {
+    let names = if owners_only {
+        Some(owners(&files, &ws))
+    } else {
+        affected(&files, &ws, &cargo::delta(root, &files, &ws, base)?)
+    };
+    Ok(match names {
         None => "ALL\n".into(),
         Some(names) => names.iter().map(|n| format!("{n}\t{}\n", u8::from(ws.doctests.get(n) == Some(&true)))).collect(),
     })

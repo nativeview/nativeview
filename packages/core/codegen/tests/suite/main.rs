@@ -1,7 +1,7 @@
 //! Consolidated integration test suite for `nativeview-codegen`.
 //!
 //! `hybrid_web_host_glue` and `web_host_js_typecheck` stay standalone binaries because
-//! `.pi/land.json` and module docs invoke them directly with `--test`.
+//! module docs and `docs/iteration-speed.md` invoke them directly with `--test`.
 
 nativeview_test_support::install_counting_allocator!();
 

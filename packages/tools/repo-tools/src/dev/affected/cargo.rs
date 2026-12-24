@@ -13,8 +13,8 @@
 //!   all. A changed `workspace.dependencies` entry changes every package of that name.
 //!
 //! Feature unification is not modelled: a member enabling a new feature of an external crate is
-//! a change to that member, not to every other user of the crate (the land verifier's nightly
-//! full gate covers that edge).
+//! a change to that member, not to every other user of the crate (only a run over the whole
+//! workspace covers that edge).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -138,22 +138,16 @@ fn root_global(mut t: Table) -> (Table, Table) {
     (t, deps)
 }
 
-/// The revision a diff's Cargo files are compared with: `explicit`, else `$LAND_BASE`, else the
-/// merge base of `HEAD` with the `.pi/land.json` target (an agent's `test_changed`). `None` when
-/// none is known, e.g. the land verifier on the target itself without `LAND_BASE`.
-pub fn base_rev(root: &Path, explicit: Option<&str>) -> Res<Option<String>> {
-    if let Some(base) = explicit.map(str::to_string).or_else(|| std::env::var("LAND_BASE").ok().filter(|b| !b.is_empty())) {
-        return Ok(Some(base));
+/// The revision a diff's Cargo files are compared with: `explicit`, else the merge base of `HEAD`
+/// with `main` (`origin/main` where no local `main` exists). `None` when neither is known.
+pub fn base_rev(root: &Path, explicit: Option<&str>) -> Option<String> {
+    if let Some(base) = explicit {
+        return Some(base.to_string());
     }
-    if std::env::var("LAND_RUNNER").is_ok_and(|r| r == "verifier") {
-        return Ok(None);
-    }
-    let Ok(config) = std::fs::read_to_string(root.join(".pi/land.json")) else { return Ok(None) };
-    let config: serde_json::Value = serde_json::from_str(&config).or_else(|e| fail(format!(".pi/land.json: {e}")))?;
-    let field = |k: &str, default: &str| config[k].as_str().unwrap_or(default).to_string();
-    let (target, remote) = (field("target", "main"), field("remote", "origin"));
-    let target = if config["mode"].as_str() == Some("local") { format!("refs/heads/{target}") } else { format!("refs/remotes/{remote}/{target}") };
-    Ok(git(root, &["merge-base", "HEAD", &target]).ok().map(|out| String::from_utf8_lossy(&out).trim().to_string()))
+    ["refs/heads/main", "refs/remotes/origin/main"].iter().find_map(|main| {
+        let out = git(root, &["merge-base", "HEAD", main]).ok()?;
+        Some(String::from_utf8_lossy(&out).trim().to_string())
+    })
 }
 
 /// What the Cargo files among `files` changed between `base` ([`base_rev`]) and the worktree.
@@ -163,7 +157,7 @@ pub fn delta(root: &Path, files: &[String], ws: &Workspace, base: Option<&str>) 
     if cargo_files.is_empty() {
         return Ok(delta);
     }
-    let Some(base) = base_rev(root, base)? else {
+    let Some(base) = base_rev(root, base) else {
         delta.all = true;
         return Ok(delta);
     };

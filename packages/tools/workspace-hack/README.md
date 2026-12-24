@@ -16,5 +16,5 @@ third-party Cargo feature sets across native workspace test and clippy builds.
 - Do **not** run `cargo hakari manage-deps` (it moves dev-dependencies into
   `[dependencies]`); use `cargo hakari generate` after dependency updates.
 - Run `cargo hakari generate` in the same commit as any dependency or feature change.
-  `cargo hakari generate --diff` fails on drift: the `hakari` suite of `scripts/check-all.sh`,
-  the CI lint step, and the `.pi/land.json` rule for `Cargo.toml` / `Cargo.lock` changes run it.
+  `cargo hakari generate --diff` fails on drift: the `hakari` suite of `scripts/check-all.sh`
+  and the CI lint step run it.

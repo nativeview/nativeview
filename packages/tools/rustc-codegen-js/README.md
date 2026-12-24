@@ -103,8 +103,8 @@ cat build/shim.js build/21_vec.js scripts/entry.js | node -
 
 The backend's own unit tests and the structurizer's tests run with the workspace tests
 (`cargo nextest run -p nativeview-rustc-codegen-js -p nativeview-structurizer`).
-`scripts/check-all.sh --only codegen-js` runs the sysroot build and `test.sh`; `test_changed` runs
-it when anything under this directory changes.
+`scripts/check-all.sh --only codegen-js` runs the sysroot build and `test.sh`; run it
+when anything under this directory changes.
 
 ## Origin and license
 

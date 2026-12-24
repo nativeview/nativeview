@@ -1,6 +1,5 @@
 //! `scripts/check-all.sh` selection (`--only`, `SUITE_IDS`), its background lane and `kill_tree`
-//! (scripts/check-select.sh), `nv-repo affected` + `scripts/test-affected.sh` and the
-//! `.pi/land.json` rules that call them.
+//! (scripts/check-select.sh), and `nv-repo affected` + `scripts/test-affected.sh`.
 
 use crate::common;
 
@@ -77,32 +76,6 @@ fn every_suite_check_all_runs_has_a_known_id() {
     assert_eq!(used, ids, "every SUITE_IDS id guards exactly one check-all.sh suite group");
 }
 
-/// The values a `{name}` capture of `glob` takes over the existing tree, minus `exclude` globs.
-fn capture_values(glob: &str, exclude: &[String]) -> Vec<String> {
-    let (head, _) = glob.split_once('{').expect("capture");
-    let (dir, prefix) = head.rsplit_once('/').expect("dir");
-    let excluded: Vec<String> = exclude
-        .iter()
-        .flat_map(|e| match e.split_once('{') {
-            Some((a, rest)) => {
-                let (alts, tail) = rest.split_once('}').expect("alternatives");
-                alts.split(',').map(|alt| format!("{a}{alt}{tail}")).collect()
-            }
-            None => vec![e.clone()],
-        })
-        .collect();
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(repo_root().join(dir)).expect(dir).flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(value) = name.strip_prefix(prefix) else { continue };
-        let path = format!("{dir}/{name}/");
-        if entry.path().is_dir() && !excluded.iter().any(|e| e.starts_with(&path)) {
-            out.push(value.to_string());
-        }
-    }
-    out
-}
-
 #[test]
 fn test_affected_selects_tui_backend_shell_and_module_leaves() {
     let out = test_affected(
@@ -122,48 +95,25 @@ fn test_affected_selects_tui_backend_shell_and_module_leaves() {
         .unwrap_or_else(|| panic!("no nextest invocation:\n{}", out.stdout));
     for pkg in ["nativeview-backend-tui", "nativeview-tui-shell", "nativeview-svg-tui"] {
         assert!(
-            nextest.contains(&format!("package(={pkg})")),
-            "expected {pkg} in affected nextest filter: {nextest}"
+            nextest.contains(&format!("-p {pkg}")),
+            "expected {pkg} in the nextest selection: {nextest}"
         );
     }
 }
 
 #[test]
-fn land_rules_only_name_known_suites_and_existing_scripts() {
+fn the_suite_table_only_names_known_suites() {
     let ids = suite_ids();
-    let text = std::fs::read_to_string(repo_root().join(".pi/land.json")).expect(".pi/land.json");
-    let config: serde_json::Value = serde_json::from_str(&text).expect("land.json is JSON");
-    let mut checked = 0;
-    for rule in config["rules"].as_array().expect("rules") {
-        let strings = |key: &str| -> Vec<String> {
-            rule[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect()
-        };
-        let (globs, exclude) = (strings("match"), strings("exclude"));
-        for command in strings("run") {
-            let program = command.split(' ').next().unwrap_or("");
-            if program.starts_with("scripts/") {
-                assert!(repo_root().join(program).is_file(), "{command}: {program} is missing");
-            }
-            let Some(list) = command.split("--only ").nth(1) else { continue };
-            for id in list.split(' ').next().unwrap_or("").split(',') {
-                let values = if id.contains("{rt}") {
-                    let glob = globs.iter().find(|g| g.contains("{rt}")).expect("a glob captures {rt}");
-                    capture_values(glob, &exclude)
-                } else {
-                    vec![String::new()]
-                };
-                assert!(!values.is_empty(), "{command}: the capture matches no directory");
-                for value in values {
-                    let id = id.replace("{rt}", &value);
-                    assert!(ids.contains(&id), "{command}: unknown suite id '{id}'");
-                    checked += 1;
-                }
-            }
-        }
+    let docs = std::fs::read_to_string(repo_root().join("docs/iteration-speed.md")).expect("docs/iteration-speed.md");
+    let named: BTreeSet<&str> = regex::Regex::new(r"--only ([a-z0-9][a-z0-9,-]*)")
+        .expect("regex")
+        .captures_iter(&docs)
+        .flat_map(|c| c.get(1).expect("ids").as_str().split(','))
+        .collect();
+    assert!(named.len() >= 10, "{named:?}");
+    for id in named {
+        assert!(ids.contains(id), "docs/iteration-speed.md: unknown suite id '{id}'");
     }
-    assert!(checked >= 25, "{checked}");
-    assert_eq!(config["mode"], "push");
-    assert_eq!(config["full"][0], "./scripts/check-all.sh");
 }
 
 /// `scripts/<script> ARGS` with a fake `cargo` that prints its arguments (and forwards
@@ -185,9 +135,7 @@ fn fake_cargo(script: &str, args: &[&str], fail: &[(&str, u8)]) -> Run {
     cmd.arg(repo_root().join("scripts").join(script))
         .args(args)
         .env("NV_REPO_TOOL", common::NV_REPO)
-        // The agent runner (`test_changed`) sets this and would turn "all packages" into a build only.
-        .env_remove("LAND_RUNNER")
-        .env_remove("LAND_BASE")
+        .env_remove("NV_TEST_AFFECTED_MAX_PKGS")
         .env("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default()));
     run_cmd(cmd, None)
 }
@@ -265,6 +213,15 @@ fn affected_lists_owners_dependents_and_readers_of_the_real_workspace() {
     assert!(!lock.stdout.contains("nativeview-svg-skia"), "{}", lock.stdout);
     assert_eq!(common::nv_repo(&["affected", "--base", "no-such-rev", "Cargo.lock"], None).stdout, "ALL\n");
     assert_ne!(common::nv_repo(&["affected"], None).code, 0, "at least one file is required");
+    // `--owners`: the owning packages alone, also for files that affect everything.
+    let owners = common::nv_repo(&["affected", "--owners", svg.to_str().expect("utf-8"), "rust-toolchain.toml"], None);
+    let names: Vec<&str> = owners.stdout.lines().filter_map(|l| l.split('\t').next()).collect();
+    assert_eq!(names, ["nativeview-svg-skia"], "{}", owners.all());
+}
+
+/// The nextest line of a `test-affected.sh` run with the fake cargo.
+fn nextest_line(out: &Run) -> &str {
+    out.stdout.lines().find(|l| l.starts_with("cargo nextest run")).unwrap_or_else(|| panic!("no nextest line:\n{}", out.all()))
 }
 
 #[test]
@@ -272,22 +229,38 @@ fn test_affected_runs_nextest_and_doctests_for_the_affected_packages() {
     let out = test_affected(&["--files", "packages/modules/svg/skia/src/lib.rs", "packages/modules/svg/skia/deleted.rs"], &[]);
     assert_eq!(out.code, 0, "{}", out.all());
     assert!(out.stdout.contains("cargo build --locked -p nativeview-example-kitchen-sink"), "{}", out.stdout);
-    assert!(out.stdout.contains("affected packages by the given paths"), "{}", out.stdout);
-    let nextest = out.stdout.lines().find(|l| l.starts_with("cargo nextest run")).expect("nextest line");
-    assert!(nextest.contains("package(=nativeview-svg-skia)"), "{nextest}");
-    assert!(!nextest.contains("package(=nativeview-arch-invariants)"), "arch invariants run in their own rule: {nextest}");
+    let nextest = nextest_line(&out);
+    assert!(nextest.contains("-p nativeview-svg-skia"), "{nextest}");
+    assert!(!nextest.contains("--workspace"), "only the selected packages are built: {nextest}");
+    assert!(!nextest.contains("nativeview-arch-invariants"), "arch invariants have a row of their own: {nextest}");
     let ex_check = out
         .stdout
         .lines()
         .find(|l| l.starts_with("cargo check") && l.contains("packages/modules/svg/example/Cargo.toml"))
         .expect("affected module example check");
     assert!(ex_check.contains("--all-targets") && ex_check.contains("/module-examples"), "{ex_check}");
-    let all = test_affected(&["--files", "rust-toolchain.toml"], &[]);
-    assert!(all.stdout.contains("workspace tests: all packages"), "{}", all.all());
-    assert!(all.stdout.contains("cargo nextest run --locked --workspace --exclude nativeview-arch-invariants"), "{}", all.stdout);
     for bad in [&["--files"][..], &["--diff", "a", "b"], &["--all", "x"], &[]] {
         assert_eq!(test_affected(bad, &[]).code, 2, "{bad:?}");
     }
+}
+
+#[test]
+fn test_affected_tests_the_whole_workspace_only_when_asked_to() {
+    let all = test_affected(&["--all"], &[]);
+    assert_eq!(all.code, 0, "{}", all.all());
+    assert!(nextest_line(&all).contains("--workspace --exclude nativeview-arch-invariants"), "{}", all.stdout);
+
+    // A core crate reaches more packages than the limit: only its owner is tested, and the output says so.
+    let core = test_affected(&["--files", "packages/core/abi/src/lib.rs"], &[]);
+    assert_eq!(core.code, 0, "{}", core.all());
+    assert!(nextest_line(&core).ends_with("--no-tests=pass -p nativeview-abi"), "{}", core.stdout);
+    assert!(core.stdout.contains("testing only the packages that own them; --all tests everything"), "{}", core.stdout);
+
+    // A setting no package owns affects all of them: nothing is tested, and that is no success.
+    let setting = test_affected(&["--files", "rust-toolchain.toml"], &[]);
+    assert_eq!(setting.code, 1, "{}", setting.all());
+    assert!(!setting.stdout.contains("cargo nextest"), "{}", setting.stdout);
+    assert!(setting.stderr.contains("affect every package and belong to none: nothing was tested"), "{}", setting.stderr);
 }
 
 #[test]
@@ -320,30 +293,16 @@ fn check_module_examples_dedups_and_uses_shared_target_dir() {
 }
 
 #[test]
-fn test_affected_runs_every_stage_and_retries_a_broken_workspace_build_with_the_affected_packages() {
+fn test_affected_runs_every_stage_and_lists_each_failure() {
     let files = ["--files", "packages/modules/svg/skia/src/lib.rs"];
-    // The host cdylib build and the workspace-wide test build fail (a compile error elsewhere).
-    let out = test_affected(&files, &[("build*", 101), ("nextest*--workspace*", 101)]);
+    let out = test_affected(&files, &[("build*", 101), ("nextest*", 100)]);
     assert_eq!(out.code, 1, "{}", out.all());
-    let ran: Vec<&str> = out.stdout.lines().filter(|l| l.starts_with("cargo ")).collect();
-    let fallback = ran.iter().find(|l| l.starts_with("cargo nextest run") && !l.contains("--workspace")).expect("fallback nextest");
-    assert!(fallback.contains("-p nativeview-svg-skia") && !fallback.contains("-E"), "{fallback}");
-    assert!(!fallback.contains("nativeview-arch-invariants"), "{fallback}");
-    assert!(ran.iter().any(|l| l.starts_with("cargo test --locked --doc")), "doctests still run: {}", out.stdout);
+    assert!(out.stdout.contains("cargo test --locked --doc"), "doctests still run: {}", out.stdout);
     assert!(out.stderr.contains("2 failed stage(s)"), "{}", out.stderr);
-    assert!(out.stderr.contains("host cdylibs (exit 101)") && out.stderr.contains("affected tests (exit 101)"), "{}", out.stderr);
-    // A test failure (not a build failure, exit != 101) is not retried; the doctests still run.
-    let tests_red = test_affected(&files, &[("nextest*", 100)]);
-    assert_eq!(tests_red.code, 1, "{}", tests_red.all());
-    assert_eq!(tests_red.stdout.lines().filter(|l| l.starts_with("cargo nextest")).count(), 1, "{}", tests_red.stdout);
-    assert!(tests_red.stdout.contains("cargo test --locked --doc"), "{}", tests_red.stdout);
+    assert!(out.stderr.contains("host cdylibs (exit 101)") && out.stderr.contains("affected tests (exit 100)"), "{}", out.stderr);
     let lone = test_affected(&files, &[("test*--doc*", 101)]);
     assert_eq!(lone.code, 1, "{}", lone.all());
     assert!(lone.stderr.contains("1 failed stage(s)") && lone.stderr.contains("affected doctests"), "{}", lone.stderr);
-    // ALL under test_changed: a failed cdylib build does not skip the test build.
-    let all = test_affected(&["--files", "rust-toolchain.toml"], &[("build*", 101)]);
-    assert_eq!(all.code, 1, "{}", all.all());
-    assert!(all.stdout.contains("cargo nextest run --locked --workspace"), "{}", all.stdout);
 }
 
 #[test]

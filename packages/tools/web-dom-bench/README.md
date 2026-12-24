@@ -40,7 +40,7 @@ node packages/tools/web-dom-bench/run.mjs --icons --sizes 120 --cpu 20 --frames 
   Direct DOM checks cover custom element callbacks, component-owned classes, large token
   changes, scoped SVG references across simultaneous surfaces, hydrated roots,
   namespace mismatches and server-only plugin content.
-- `--check` runs in `.pi/land.json` (web backend, `modules/*/web`, this crate) and in the
+- Run `--check` for changes to the web backend, `modules/*/web`, and this crate. It is part of the
   `web-e2e` suite of `scripts/check-all.sh`.
 
 The crate is wasm32-only (`#![cfg(target_arch = "wasm32")]`); native builds compile an empty rlib.

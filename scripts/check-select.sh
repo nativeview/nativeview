@@ -3,8 +3,7 @@
 # `scripts/check-all.sh` (sourced; it owns `REPO_ROOT`, `BUILD_ROOT`, `ONLY_SUITES`, `banner`,
 # `record_result`).
 
-# Every suite id `--only` accepts; the `.pi/land.json` rules run `--only <id>` for the paths each
-# suite owns (`test_changed`).
+# Every suite id `--only` accepts; `docs/iteration-speed.md` says which paths each suite covers.
 SUITE_IDS="abi ast-grep cargo-deny hakari arch scaffold host-ts host-cxx host-swift host-java host-dart host-kits clippy workspace module-examples bench skia tui features codegen-js wasm wasip2 web-e2e windows qt gtk native-modules os-modules macos ios android-jni android swiftui flutter"
 
 # Exits 2 unless every id of the comma-separated list `$1` is in `SUITE_IDS`.

@@ -165,18 +165,28 @@ This table says which suite covers which paths. Pick the smallest one that can f
 
 | Changed paths | Covered by |
 | :--- | :--- |
-| Rust sources / manifests | `scripts/test-affected.sh --files {files}`: nextest + doctests over the owning packages, what depends on them through normal / build edges (dev-dependents: their tests only) and the packages reading the files (`nv-repo affected`; an unowned, unread file such as `rust-toolchain.toml` selects every package) |
-| `Cargo.lock`, any `Cargo.toml` | + `scripts/cargo-affected.sh … -- check` and `-- clippy` over the same selection. `nv-repo affected` compares the Cargo files with the merge base (`--base`): changed lock packages and what reaches them; a member manifest changed only in `dev-dependencies` / test targets selects that member alone; a root `[patch]` / `[profile]` / `workspace.lints` / `workspace.package` change, or no known base, selects every package |
+| Rust sources / manifests | `cargo nextest run -p <crate>` for the crates you changed. `scripts/test-affected.sh --files {files}` adds what depends on them through normal / build edges (dev-dependents: their tests only) and the packages reading the files (`nv-repo affected`). When that is more than 24 packages, it tests only the owners and says so; `--all` tests everything |
+| `Cargo.lock`, any `Cargo.toml` | + `scripts/cargo-affected.sh … -- check` and `-- clippy` over the same selection. `nv-repo affected` compares the Cargo files with the merge base with `main` (or `--base`): changed lock packages and what reaches them; a member manifest changed only in `dev-dependencies` / test targets selects that member alone; a root `[patch]` / `[profile]` / `workspace.lints` / `workspace.package` change, or no known base, selects every package |
 | `packages/core/**` Rust | + `cargo check --workspace --all-targets` (dependents still compile) |
 | any source tree (`packages`, `hosts`, `examples`, `cxx`, `lints`, `scripts`, …) | arch invariants via nextest (minus the scaffold roundtrip) |
 | `packages/core/{abi,codegen,tables}`, `spec.rs`, xtask | `cargo xtask codegen abi` + `--check`, `cargo xtask codegen specs` + `--check`, host-cxx / host-ts runtimes (`abi`: release clamp + 32-bit layouts) |
 | scaffold / arch-invariants / codegen | `check-all.sh --only scaffold` |
 | lint rules / any lintable source | `ast-grep test` + `scan` / `ast-grep scan {files}` |
 | `packages/core/host-*`, codegen templates | that host runtime (`--only host-ts`, …) |
-| platform leaves (`*/apple`, `*/windows`, `hosts/qt-shell`, `packages/backends/compose`, …) | that platform suite (`--only swiftui,macos,ios`, `windows`, `qt`, `android`, `flutter`, `wasm`, `web-e2e`, …) |
+| a module's `spec.rs`, `build.rs`, `examples/**`, `{cxx,apple,android,dart,js,ts,web}/**` | `scripts/module-sdk-tests.sh --files {files}`: the clients of all languages, against the real engine for Rust modules |
+| native test programs, `packages/modules/*/cxx/**`, `cxx/**` | `check-all.sh --only native-modules` (every module CTest), `os-modules` for `cxx/os-modules` and `cxx/cmake` |
+| `packages/core/host-java/jni/**`, `packages/modules/*/android/jni/**` | `check-all.sh --only android-jni` |
+| `packages/modules/*/web/js/**`, TypeScript generator, `hybrid-web`, `hybrid-macros` | `cargo test -p nativeview-codegen --test web_host_js_typecheck --test hybrid_web_host_glue` |
+| `packages/backends/web/src/**`, `packages/modules/*/web/**` | + `node packages/tools/web-dom-bench/run.mjs --check` |
+| `packages/framework/**`, `packages/core/hash/**` | + `check-all.sh --only features,wasip2` |
+| `hosts/{web-kit,rn-kit,nitro-ui-kit}/**` | `check-all.sh --only host-kits`; web-kit: `node hosts/web-kit/e2e/run.mjs` |
+| `packages/tools/rustc-codegen-js/**` | `check-all.sh --only codegen-js` |
+| `packages/tools/cache-cdn/**` | `node --test packages/tools/cache-cdn/test/*.test.mjs` |
+| `**/benches/**`, `benchmarks/**` | `check-all.sh --only bench` |
+| platform leaves (`*/apple`, `*/windows`, `hosts/qt-shell`, `packages/backends/compose`, …) | that platform suite (`--only swiftui,macos,ios`, `windows`, `qt`, `gtk`, `android`, `flutter`, `skia`, `tui`, `wasm`, `web-e2e`) |
 | `*.sh`, `scripts/**`, `.github/**` | `bash -n {files}`, the `nativeview-repo-tools` script tests |
 | `docs/content/**` | `cargo xtask docs-site check`; other docs: nothing |
-| `.cargo/**`, `rust-toolchain.toml`, `clippy.toml` (`everything`) | workspace Clippy (the Rust rule tests every package); `Cargo.lock` / `deny.toml`: `cargo deny check` |
+| `.cargo/**`, `rust-toolchain.toml`, `clippy.toml`  | workspace Clippy; `Cargo.lock` / `deny.toml`: `cargo deny check`; `Cargo.lock` / `Cargo.toml`: `cargo hakari generate --diff` |
 
 A suite gaining an input outside these paths needs a new entry here.
 

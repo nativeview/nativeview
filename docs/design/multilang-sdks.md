@@ -81,4 +81,4 @@ Every `binding = "direct"` spec module (`packages/modules/<cap>/src/spec.rs`) al
 5. **Verification & landing:**
    - Run `scripts/module-sdk-tests.sh <cap>` (verifies all 5 languages' client tests + compiled examples).
    - Run live OS checks on macOS, iOS Simulator, Android Emulator (T3 `device_*` tools), Web (Chrome CDP), and Flutter.
-   - Commit & `land` in small slices; run `test_changed` (`scripts/module-sdk-tests.sh --files ...` runs automatically via `.pi/land.json` and `scripts/test-affected.sh`) and fix any red forward.
+   - Commit and merge in small slices; run `scripts/module-sdk-tests.sh --files ...` for what you changed and fix any red forward.
