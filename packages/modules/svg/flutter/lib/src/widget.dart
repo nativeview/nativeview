@@ -5,7 +5,6 @@ library;
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
-import 'package:nativeview_svg_dart/nativeview_svg_dart.dart';
 
 import 'markup_compiler_stub.dart' if (dart.library.ffi) 'markup_compiler_ffi.dart';
 import 'picture_painter.dart';

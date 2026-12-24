@@ -17,6 +17,8 @@ const RUNNERS = [
   { name: "libtest", line: /^test result: \w+\. (\d+) passed; (\d+) failed;/, count: (m) => +m[1] + +m[2] },
   { name: "ctest", line: /^\d+% tests passed(?:, \d+ tests? failed)? out of (\d+)/, count: (m) => +m[1] },
   { name: "node", line: /^(?:#|ℹ) tests (\d+)$/, count: (m) => +m[1] },
+  // Dart's reporter for GitHub Actions; a run that passed ends with the first form.
+  { name: "dart", line: /^(?:🎉 |::error::)(\d+) tests? passed(?:, (\d+) failed)?/u, count: (m) => +m[1] + +(m[2] ?? 0) },
   { name: "swift-testing", line: /Test run with (\d+) tests? (?:in \d+ suites? )?(?:passed|failed)/, count: (m) => +m[1] },
 ];
 

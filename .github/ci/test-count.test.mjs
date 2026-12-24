@@ -32,6 +32,10 @@ test("the last progress line of each Dart run counts", () => {
   assert.deepEqual(countLog("00:01 +1: a\r00:02 +2: b\r00:02 +2: All tests passed!\r\n"), { dart: 2 });
 });
 
+test("Dart's reporter for GitHub Actions counts too", () => {
+  assert.deepEqual(countLog("🎉 1 test passed, 1 skipped.\n🎉 12 tests passed.\n::error::2 tests passed, 1 failed.\n"), { dart: 16 });
+});
+
 test("only the outermost XCTest suite counts", () => {
   assert.deepEqual(countLog([
     "Test Suite 'FooTests' passed at 2026-12-24.", "\t Executed 3 tests, with 0 failures (0 unexpected) in 0.1 seconds",

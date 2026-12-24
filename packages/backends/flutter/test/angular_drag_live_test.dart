@@ -44,7 +44,7 @@ String _textOf(NvCanvasController c, String testId) => c.withTree((t) {
       expect(slot, isNot(0), reason: '$testId must be mounted');
       final textTable = t.s.findTable(TextTable.key);
       final row = t.s.rowOf(textTable, slot);
-      if (row >= 0) return t.s.str(textTable!, row, TextTable.text) ?? '';
+      if (row >= 0) return t.s.str(textTable!, row, TextTable.text);
       return '';
     });
 
