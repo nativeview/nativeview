@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate .pubignore hygiene and idempotently publish the 64 Wave 1 nativeview_*
+# Validate .pubignore hygiene and idempotently publish the 68 Wave 1 nativeview_*
 # Dart/Flutter packages to pub.dev in strict 5-layer topological order via OIDC.
 # Uses `flutter pub publish` for Flutter SDK packages (`sdk: flutter`) and `dart pub publish`
 # for pure-Dart packages.
@@ -214,14 +214,13 @@ fi
 
 stage_camera_flutter_darwin
 
-echo "Starting Wave 1 pub.dev pipeline (64 packages across 5 layers, version=${VERSION}, dry_run=${DRY_RUN})"
+echo "Starting Wave 1 pub.dev pipeline (68 packages across 5 layers, version=${VERSION}, dry_run=${DRY_RUN})"
 
-# Layer 0 (2 pure-Dart packages with zero internal dependencies)
+# Layer 0 (the pure-Dart host runtime, without internal dependencies)
 publish_layer 0 \
-  "nativeview_host:packages/core/host-dart" \
-  "nativeview_media_fit_dart:packages/modules/media-fit/dart"
+  "nativeview_host:packages/core/host-dart"
 
-# Layer 1 (33 packages: Flutter backend + 32 pure-Dart modules)
+# Layer 1 (37 packages: Flutter backend + 36 pure-Dart modules)
 publish_layer 1 \
   "nativeview_flutter:packages/backends/flutter" \
   "nativeview_glass_dart:packages/modules/glass/dart" \
@@ -239,8 +238,11 @@ publish_layer 1 \
   "nativeview_haptics_dart:packages/modules/haptics/dart" \
   "nativeview_image_dart:packages/modules/image/dart" \
   "nativeview_linking_dart:packages/modules/linking/dart" \
+  "nativeview_lottie_dart:packages/modules/lottie/dart" \
+  "nativeview_media_fit_dart:packages/modules/media-fit/dart" \
   "nativeview_native_component_dart:packages/modules/native-component/dart" \
   "nativeview_notifications_dart:packages/modules/notifications/dart" \
+  "nativeview_particles_dart:packages/modules/particles/dart" \
   "nativeview_progress_dart:packages/modules/progress/dart" \
   "nativeview_secure_store_dart:packages/modules/secure-store/dart" \
   "nativeview_segmented_control_dart:packages/modules/segmented-control/dart" \
@@ -262,7 +264,7 @@ publish_layer 1 \
 publish_layer 2 \
   "nativeview_flutter_test_support:packages/tools/test-support/flutter"
 
-# Layer 3 (25 Flutter module leaves)
+# Layer 3 (28 Flutter module leaves)
 publish_layer 3 \
   "nativeview_glass_flutter:packages/modules/glass/flutter" \
   "nativeview_button_flutter:packages/modules/button/flutter" \
@@ -276,7 +278,9 @@ publish_layer 3 \
   "nativeview_date_text_flutter:packages/modules/date-text/flutter" \
   "nativeview_gauge_flutter:packages/modules/gauge/flutter" \
   "nativeview_image_flutter:packages/modules/image/flutter" \
+  "nativeview_lottie_flutter:packages/modules/lottie/flutter" \
   "nativeview_native_component_flutter:packages/modules/native-component/flutter" \
+  "nativeview_particles_flutter:packages/modules/particles/flutter" \
   "nativeview_progress_flutter:packages/modules/progress/flutter" \
   "nativeview_segmented_control_flutter:packages/modules/segmented-control/flutter" \
   "nativeview_select_flutter:packages/modules/select/flutter" \

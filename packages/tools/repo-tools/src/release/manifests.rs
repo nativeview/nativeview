@@ -23,10 +23,9 @@ pub const WAVE1_NPM_MANIFESTS: &[&str] = &[
     "packages/modules/system-env/js/package.json",
 ];
 
-/// The 64 Wave 1 Dart / Flutter packages (layers 0-4 of `scripts/publish-pub.sh`).
+/// The Wave 1 Dart / Flutter packages (layers 0-4 of `scripts/publish-pub.sh`).
 pub const WAVE1_PUB_MANIFESTS: &[&str] = &[
     "packages/core/host-dart/pubspec.yaml",
-    "packages/modules/media-fit/dart/pubspec.yaml",
     "packages/backends/flutter/pubspec.yaml",
     "packages/modules/glass/dart/pubspec.yaml",
     "packages/modules/button/dart/pubspec.yaml",
@@ -43,8 +42,11 @@ pub const WAVE1_PUB_MANIFESTS: &[&str] = &[
     "packages/modules/haptics/dart/pubspec.yaml",
     "packages/modules/image/dart/pubspec.yaml",
     "packages/modules/linking/dart/pubspec.yaml",
+    "packages/modules/lottie/dart/pubspec.yaml",
+    "packages/modules/media-fit/dart/pubspec.yaml",
     "packages/modules/native-component/dart/pubspec.yaml",
     "packages/modules/notifications/dart/pubspec.yaml",
+    "packages/modules/particles/dart/pubspec.yaml",
     "packages/modules/progress/dart/pubspec.yaml",
     "packages/modules/secure-store/dart/pubspec.yaml",
     "packages/modules/segmented-control/dart/pubspec.yaml",
@@ -73,7 +75,9 @@ pub const WAVE1_PUB_MANIFESTS: &[&str] = &[
     "packages/modules/date-text/flutter/pubspec.yaml",
     "packages/modules/gauge/flutter/pubspec.yaml",
     "packages/modules/image/flutter/pubspec.yaml",
+    "packages/modules/lottie/flutter/pubspec.yaml",
     "packages/modules/native-component/flutter/pubspec.yaml",
+    "packages/modules/particles/flutter/pubspec.yaml",
     "packages/modules/progress/flutter/pubspec.yaml",
     "packages/modules/segmented-control/flutter/pubspec.yaml",
     "packages/modules/select/flutter/pubspec.yaml",

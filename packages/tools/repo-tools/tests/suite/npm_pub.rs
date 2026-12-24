@@ -170,7 +170,7 @@ fn npm_stamps_xcframework_sha_in_staging_copy_only() {
 }
 
 #[test]
-fn pub_tool_selection_and_64_wave1_packages() {
+fn pub_tool_selection_and_wave1_packages() {
     let d = tmp();
     let dart = d.path().join("pure_dart");
     put(&dart, "pubspec.yaml", "name: nativeview_host\nversion: 0.1.0\nenvironment:\n  sdk: ^3.6.0\n");
@@ -181,7 +181,7 @@ fn pub_tool_selection_and_64_wave1_packages() {
     assert_ne!(nv_repo(&["pub", "tool", s(d.path())], None).code, 0, "missing pubspec.yaml must fail");
 
     let text = get(&repo_root(), "scripts/publish-pub.sh");
-    assert!(text.contains("64 packages across 5 layers"));
+    assert!(text.contains(&format!("{} packages across 5 layers", manifests::WAVE1_PUB_MANIFESTS.len())));
     for p in [
         "nativeview_media_fit_dart",
         "nativeview_flutter_test_support",
@@ -323,6 +323,11 @@ fn wave1_pub_manifest_closure_and_topological_layer_order() {
         };
         if doc.get("publish_to").and_then(|v| v.as_str()) == Some("none") {
             violations.push(format!("{manifest_rel} ({pkg_name}): must not set publish_to: none"));
+        }
+        for file in ["README.md", "CHANGELOG.md", "LICENSE", ".pubignore"] {
+            if !root.join(manifest_rel.trim_end_matches("pubspec.yaml")).join(file).is_file() {
+                violations.push(format!("{manifest_rel} ({pkg_name}): {file} is missing"));
+            }
         }
 
         if let Some(deps) = doc.get("dependencies").and_then(|v| v.as_mapping()) {
