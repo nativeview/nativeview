@@ -107,30 +107,6 @@ const _: () = {
     assert!(align_of::<WebViewNavigationState>() == 4);
 };
 
-#[cfg(test)]
-mod layout_locks {
-    use core::mem::offset_of;
-
-    use super::{WebViewCapabilities, WebViewNavigationState};
-
-    const _: () = {
-        assert!(offset_of!(WebViewCapabilities, supported) == 0);
-        assert!(offset_of!(WebViewCapabilities, supports_evaluate_script) == 1);
-        assert!(offset_of!(WebViewCapabilities, supports_post_message) == 2);
-        assert!(offset_of!(WebViewCapabilities, supports_history_query) == 3);
-        assert!(offset_of!(WebViewCapabilities, supports_load_html) == 4);
-        assert!(offset_of!(WebViewCapabilities, reserved0) == 5);
-        assert!(offset_of!(WebViewCapabilities, reserved1) == 6);
-        assert!(offset_of!(WebViewCapabilities, reserved2) == 7);
-
-        assert!(offset_of!(WebViewNavigationState, progress_bps) == 0);
-        assert!(offset_of!(WebViewNavigationState, can_go_back) == 4);
-        assert!(offset_of!(WebViewNavigationState, can_go_forward) == 5);
-        assert!(offset_of!(WebViewNavigationState, is_loading) == 6);
-        assert!(offset_of!(WebViewNavigationState, attached) == 7);
-    };
-}
-
 /// Typed discriminant for `NV_MOD_WEB_VIEW_SERVICE_ID` Direct-FFI push events.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
@@ -208,6 +184,30 @@ impl WebViewDirectEvent {
 
 impl ServiceSlot for WebViewService {
     const SLOT: ServiceSlotId = SLOT_WEBVIEW;
+}
+
+#[cfg(test)]
+mod layout_locks {
+    use core::mem::offset_of;
+
+    use super::{WebViewCapabilities, WebViewNavigationState};
+
+    const _: () = {
+        assert!(offset_of!(WebViewCapabilities, supported) == 0);
+        assert!(offset_of!(WebViewCapabilities, supports_evaluate_script) == 1);
+        assert!(offset_of!(WebViewCapabilities, supports_post_message) == 2);
+        assert!(offset_of!(WebViewCapabilities, supports_history_query) == 3);
+        assert!(offset_of!(WebViewCapabilities, supports_load_html) == 4);
+        assert!(offset_of!(WebViewCapabilities, reserved0) == 5);
+        assert!(offset_of!(WebViewCapabilities, reserved1) == 6);
+        assert!(offset_of!(WebViewCapabilities, reserved2) == 7);
+
+        assert!(offset_of!(WebViewNavigationState, progress_bps) == 0);
+        assert!(offset_of!(WebViewNavigationState, can_go_back) == 4);
+        assert!(offset_of!(WebViewNavigationState, can_go_forward) == 5);
+        assert!(offset_of!(WebViewNavigationState, is_loading) == 6);
+        assert!(offset_of!(WebViewNavigationState, attached) == 7);
+    };
 }
 
 #[cfg(doctest)]

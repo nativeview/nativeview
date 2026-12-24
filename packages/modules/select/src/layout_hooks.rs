@@ -89,7 +89,7 @@ mod tests {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
         let long = "United States of America";
-        let [bare, labelled, tiny, explicit_sz, padded, big_font, with_hidden, with_visual, narrow_box, narrow] = {
+        let [bare, labelled, tiny, explicit_sz, padded, big_font, with_hidden, with_visual, _narrow_box, narrow] = {
             let mut tx = store.tx();
             let ids: [NodeId; 10] = core::array::from_fn(|_| tx.create());
             let [bare, labelled, tiny, explicit_sz, padded, big_font, with_hidden, with_visual, narrow_box, narrow] = ids;

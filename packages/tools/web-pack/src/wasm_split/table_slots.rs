@@ -189,7 +189,7 @@ pub(crate) fn analyze_table_slots(
         else {
             return Ok(None);
         };
-        let Some(raw_val) = nativeview_codec::read_u32_at(&seg.bytes, seg_off) else {
+        let Some(raw_val) = nativeview_codec::read_u32_at(seg.bytes, seg_off) else {
             return Ok(None);
         };
         let mem_addr = seg.mem_base.wrapping_add(seg_off as u32);

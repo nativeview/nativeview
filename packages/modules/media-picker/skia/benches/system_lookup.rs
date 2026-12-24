@@ -15,7 +15,7 @@ fn main() {
     nativeview_media_picker_skia::register(&mut registry);
     let mut c = criterion::Criterion::default().configure_from_args();
     c.bench_function("media_picker_skia_system_lookup", |b| {
-        b.iter(|| registry.get(black_box(MediaPicker::slot())).is_some());
+        b.iter(|| registry.retained().get(black_box(MediaPicker::slot())).is_some());
     });
     c.final_summary();
 }

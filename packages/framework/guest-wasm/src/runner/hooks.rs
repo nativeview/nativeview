@@ -259,7 +259,7 @@ impl AppTickHook for GuestOverridesTickHook {
     }
 
     fn bind_waker(&mut self, waker: TickHookWaker) {
-        self.sync.bind_waker(waker.clone());
+        self.sync.bind_waker(waker);
         self.waker = Some(waker);
     }
 }

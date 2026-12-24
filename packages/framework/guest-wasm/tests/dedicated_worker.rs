@@ -636,7 +636,7 @@ fn run_fifo_multi_frame_delta_ordering_test(engine: GuestEngineKind) {
 
 fn run_clean_shutdown_and_drop_test(engine: GuestEngineKind) {
     let frame1 = encode_single_text_keyframe("shutdown-ok");
-    let wasm = build_scripted_guest_wasm(&[frame1.clone()], 25, 0);
+    let wasm = build_scripted_guest_wasm(std::slice::from_ref(&frame1), 25, 0);
 
     // Drop immediately after load, after prime_initial_frame, and while mid-render.
     for i in 0..5 {

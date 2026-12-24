@@ -94,7 +94,7 @@ pub fn ImageFramingCard(handle: AppHandle) -> impl View {
             Node(style: row().gap(16.0)) {
                 Image(
                     test_id: "ks-framing-sheet",
-                    src: move || sheet(),
+                    src: sheet,
                     alt: t("Sprite sheet"),
                     fit: ImageFit::Contain,
                     sampling: ImageSampling::Nearest,
@@ -102,7 +102,7 @@ pub fn ImageFramingCard(handle: AppHandle) -> impl View {
                 )
                 Image(
                     test_id: "ks-framing-sprite",
-                    src: move || sheet(),
+                    src: sheet,
                     alt: move || format!("Frame {}", frame.get() + 1),
                     fit: ImageFit::Contain,
                     sampling: ImageSampling::Nearest,
@@ -119,7 +119,7 @@ pub fn ImageFramingCard(handle: AppHandle) -> impl View {
                 }
                 Image(
                     test_id: "ks-framing-avatar",
-                    src: move || sheet(),
+                    src: sheet,
                     alt: t("Cropped avatar"),
                     fit: ImageFit::Cover,
                     sampling: ImageSampling::Nearest,
@@ -131,7 +131,7 @@ pub fn ImageFramingCard(handle: AppHandle) -> impl View {
                 for pos in [("left", ObjectPosition::LEFT), ("center", ObjectPosition::CENTER), ("right", ObjectPosition::RIGHT)] key |&(id, _)| id {
                     Image(
                         test_id: format!("ks-framing-pos-{}", pos.peek().0),
-                        src: move || sheet(),
+                        src: sheet,
                         alt: format!("Aligned {}", pos.peek().0),
                         fit: ImageFit::Contain,
                         sampling: ImageSampling::Nearest,
@@ -141,7 +141,7 @@ pub fn ImageFramingCard(handle: AppHandle) -> impl View {
                 }
                 Image(
                     test_id: "ks-framing-past",
-                    src: move || sheet(),
+                    src: sheet,
                     alt: t("View box wider than the image"),
                     fit: ImageFit::Contain,
                     sampling: ImageSampling::Nearest,

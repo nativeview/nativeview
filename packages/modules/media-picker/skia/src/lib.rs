@@ -64,11 +64,10 @@ impl SkiaTableSystem for MediaPickerSkiaSystem {
         let radius = row.border_radius_dp().max(0.0).min(w.min(h) * 0.5);
         let interactive = row.interactive();
 
-        if let Some(painter) = &self.painter {
-            if painter(picker_id, radius, interactive, target) {
+        if let Some(painter) = &self.painter
+            && painter(picker_id, radius, interactive, target) {
                 return true;
             }
-        }
 
         let rect = Rect::from_xywh(0.0, 0.0, w, h);
         let rrect = RRect::new_rect_xy(rect, radius, radius);

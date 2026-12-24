@@ -125,11 +125,10 @@ fn svg_translucent_conic_wedges_do_not_overlap_adjacent_seams() {
     // exactly (zero angular overlap, preventing double-blended dark radial seams).
     let mut wedges: Vec<(String, String)> = Vec::new();
     for seg in svg.split("<path d=\"M50 50L").skip(1) {
-        if let Some(body) = seg.split("Z\"").next() {
-            if let Some((p0, p1)) = body.split_once('L') {
+        if let Some(body) = seg.split("Z\"").next()
+            && let Some((p0, p1)) = body.split_once('L') {
                 wedges.push((p0.to_owned(), p1.to_owned()));
             }
-        }
     }
     assert!(wedges.len() >= 36, "expected >=36 translucent conic wedges, got {}", wedges.len());
     for win in wedges.windows(2) {

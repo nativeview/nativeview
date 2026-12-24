@@ -111,7 +111,7 @@ pub fn Root(
 ) -> impl View {
     let open_sig = use_controlled_signal(open, default_open, on_open_change);
     let open_copy = CopyProp::from_derived({
-        let s = open_sig.clone();
+        let s = open_sig;
         move || s.get()
     });
     let latch = use_close_latch(open_copy);

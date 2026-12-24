@@ -139,14 +139,14 @@ fn polling_pollables_or_async_handler_outside_block_on_never_blocks_and_returns_
     let mut cx = Context::from_waker(waker);
 
     // 1. WaitPollable polled outside block_on returns NoActiveReactor immediately (even for never()).
-    let mut fut_one = Box::pin(wait_pollable(Pollable::never()));
+    let mut fut_one = std::pin::pin!(wait_pollable(Pollable::never()));
     assert_eq!(
         fut_one.as_mut().poll(&mut cx),
         Poll::Ready(Err(ExecutorError::NoActiveReactor))
     );
 
     // 2. WaitEitherPollable polled outside block_on returns NoActiveReactor immediately.
-    let mut fut_two = Box::pin(wait_either_pollable(Pollable::never(), Pollable::never()));
+    let mut fut_two = std::pin::pin!(wait_either_pollable(Pollable::never(), Pollable::never()));
     assert_eq!(
         fut_two.as_mut().poll(&mut cx),
         Poll::Ready(Err(ExecutorError::NoActiveReactor))
@@ -164,7 +164,7 @@ fn polling_pollables_or_async_handler_outside_block_on_never_blocks_and_returns_
         .with_header("origin", "https://app.example.test")
         .with_header("authorization", "Bearer secret-bearer")
         .with_body_steps([MockReadStep::Pending { polls: usize::MAX }]);
-    let mut fut = Box::pin(handle_exchange_async(&server, ex, WasiHttpConfig::new()));
+    let mut fut = std::pin::pin!(handle_exchange_async(&server, ex, WasiHttpConfig::new()));
     assert_eq!(fut.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
     let rep = handle.report();
     assert_clean(&rep);
@@ -185,7 +185,7 @@ fn polling_pollables_or_async_handler_outside_block_on_never_blocks_and_returns_
         .with_header("authorization", "Bearer secret-bearer")
         .with_body(encode_cbor(&"0123456789abcdef".to_owned()))
         .with_write_budget(4, 1, 1);
-    let mut fut_out = Box::pin(handle_exchange_async(&server, ex, WasiHttpConfig::new()));
+    let mut fut_out = std::pin::pin!(handle_exchange_async(&server, ex, WasiHttpConfig::new()));
     assert_eq!(
         fut_out.as_mut().poll(&mut cx),
         Poll::Ready(Err(ResponseWriteError::Executor(

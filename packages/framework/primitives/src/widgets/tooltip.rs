@@ -49,19 +49,19 @@ pub(super) fn root(
 ) -> AnyView {
     let open_sig = use_controlled_signal(open, default_open, on_open_change);
     let open_copy = CopyProp::from_derived({
-        let s = open_sig.clone();
+        let s = open_sig;
         move || s.get()
     });
     let latch = use_close_latch(open_copy);
     let set_open = Callback::new({
-        let s = open_sig.clone();
+        let s = open_sig;
         move |next: bool| {
             if next {
                 if !untrack(|| s.get()) {
                     s.set(true);
                 }
             } else {
-                let s = s.clone();
+                let s = s;
                 let _ = latch.close(move || s.set(false));
             }
         }
@@ -109,7 +109,7 @@ pub(super) fn trigger(
         let aria = match c.kind {
             HoverOverlayKind::Tooltip => AriaProps::new().described_by(c.content_id.clone()),
             HoverOverlayKind::Card => {
-                let open = c.open.clone();
+                let open = c.open;
                 AriaProps::new()
                     .expanded(move || {
                         Some(if open.get() {
@@ -155,7 +155,7 @@ pub(super) fn content(
             .class(move || class_copy.get());
         if let Some(c) = ctx.as_ref() {
             let open_copy = CopyProp::from_derived({
-                let s = c.open.clone();
+                let s = c.open;
                 move || s.get()
             });
             let (slot, role, light_dismiss) = match c.kind {

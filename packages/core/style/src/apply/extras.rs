@@ -317,8 +317,8 @@ impl TypedStyle {
                 self.apply_scroll_extras(tx, node, overrides);
             }
         }
-        if let Some(e) = ex {
-            if let Some(tf) = e.transform
+        if let Some(e) = ex
+            && let Some(tf) = e.transform
                 && overrides.is_none_or(|o| !o.has_transform())
             {
                 let mut sink = TxTableSink::<nativeview_tables::tables::Transform>::new(
@@ -326,7 +326,6 @@ impl TypedStyle {
                 );
                 scalars::lower_transform_scalars(tf, &mut sink);
             }
-        }
         if scalars::has_interaction_scalar_writes(self, overrides) {
             self.apply_interaction_scalars(tx, node, overrides);
         }

@@ -364,7 +364,7 @@ impl HoverCorridor {
         let dwell_us = u64::from(self.config.dwell_ms).saturating_mul(1_000);
         let elapsed = now_us.saturating_sub(self.last_progress_us);
         let rem_us = dwell_us.saturating_sub(elapsed);
-        ((rem_us + 999) / 1_000).min(u64::from(u32::MAX)) as u32
+        rem_us.div_ceil(1_000).min(u64::from(u32::MAX)) as u32
     }
 
     #[inline]

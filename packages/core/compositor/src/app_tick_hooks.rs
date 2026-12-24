@@ -498,7 +498,7 @@ impl CompositorFrameHook for AppTickHooksCompositorHook {
     }
 
     fn take_rect_dirty(&mut self, out: &mut Vec<NodeId>) {
-        out.extend(self.rect_dirty.drain(..));
+        out.append(&mut self.rect_dirty);
     }
 
     #[inline]

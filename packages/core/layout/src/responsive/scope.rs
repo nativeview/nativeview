@@ -99,34 +99,6 @@ impl<T: Copy + Default> GenSlots<T> {
     }
 }
 
-#[cfg(test)]
-mod gen_slots_tests {
-    use super::GenSlots;
-    use nativeview_store::NodeStore;
-
-    #[test]
-    fn unset_and_cleared_slots_never_read_as_generation_zero_values() {
-        let mut store = NodeStore::new();
-        let id = {
-            let mut tx = store.tx();
-            let id = tx.create();
-            tx.commit_into(&mut nativeview_store::ChangeSet::default());
-            id
-        };
-        assert_eq!(id.generation(), 0, "fresh nodes start at generation 0");
-        let mut slots = GenSlots::<u32>::default();
-        slots.ensure_len(store.capacity());
-        assert_eq!(slots.get(id), None, "unset slot");
-        slots.set(id, 7);
-        assert_eq!(slots.get(id), Some(7));
-        slots.clear_slot(id.index());
-        assert_eq!(slots.get(id), None, "cleared slot");
-        slots.set(id, 9);
-        slots.reset_all();
-        assert_eq!(slots.get(id), None, "reset slot");
-    }
-}
-
 /// A container's resolved `padding + border` widths along both axes.
 #[cfg(feature = "taffy")]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -434,4 +406,32 @@ pub(crate) fn committed_container_env(
     id: NodeId,
 ) -> ContainerEnv {
     committed_container_scope(scopes, id).env
+}
+
+#[cfg(test)]
+mod gen_slots_tests {
+    use super::GenSlots;
+    use nativeview_store::NodeStore;
+
+    #[test]
+    fn unset_and_cleared_slots_never_read_as_generation_zero_values() {
+        let mut store = NodeStore::new();
+        let id = {
+            let mut tx = store.tx();
+            let id = tx.create();
+            tx.commit_into(&mut nativeview_store::ChangeSet::default());
+            id
+        };
+        assert_eq!(id.generation(), 0, "fresh nodes start at generation 0");
+        let mut slots = GenSlots::<u32>::default();
+        slots.ensure_len(store.capacity());
+        assert_eq!(slots.get(id), None, "unset slot");
+        slots.set(id, 7);
+        assert_eq!(slots.get(id), Some(7));
+        slots.clear_slot(id.index());
+        assert_eq!(slots.get(id), None, "cleared slot");
+        slots.set(id, 9);
+        slots.reset_all();
+        assert_eq!(slots.get(id), None, "reset slot");
+    }
 }

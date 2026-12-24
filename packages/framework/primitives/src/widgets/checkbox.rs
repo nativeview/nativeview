@@ -39,11 +39,11 @@ pub fn Root(
 ) -> impl View {
     let state_sig = use_controlled_signal(checked, default_checked, on_checked_change);
     provide_context(CheckboxContext {
-        state: state_sig.clone(),
+        state: state_sig,
     });
 
     let aria_checked = OptProp::Derived(Box::new({
-        let s = state_sig.clone();
+        let s = state_sig;
         move || {
             Some(match s.get() {
                 CheckboxState::Unchecked => AriaTriState::False,

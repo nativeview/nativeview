@@ -17,7 +17,7 @@ use crate::bento::primitives::{
 
 /// Tile 1 (`col 1..4, row 1..3`): Sculptural `4K 60` video recording monument.
 pub(super) fn build_video_4k_tile(is_marketing: bool, pad: f32, radius: f32) -> Node {
-    let tile = mosaic_tile(
+    mosaic_tile(
         "camera-bento-4k",
         ACCENT,
         TileGlow::None,
@@ -88,8 +88,7 @@ pub(super) fn build_video_4k_tile(is_marketing: bool, pad: f32, radius: f32) -> 
                 ACCENT,
             ),
         ],
-    );
-    tile
+    )
 }
 
 /// Tile 2 (`col 4..7, row 1..3`): Apple Silicon `A18 / H2`-inspired machined `ProRAW` die.
@@ -154,7 +153,7 @@ pub(super) fn build_proraw_chip_tile(is_marketing: bool, pad: f32, radius: f32) 
             })),
     );
 
-    let tile = mosaic_tile(
+    mosaic_tile(
         "camera-bento-proraw",
         ACCENT,
         TileGlow::Violet,
@@ -170,8 +169,7 @@ pub(super) fn build_proraw_chip_tile(is_marketing: bool, pad: f32, radius: f32) 
                 ACCENT,
             ),
         ],
-    );
-    tile
+    )
 }
 
 /// Tile 3 (`col 7..10, row 1..3`): `Photonic Engine`-inspired cascading zero-copy `FrameLease` stack.
@@ -252,7 +250,7 @@ pub(super) fn build_frame_cascade_tile(is_marketing: bool, pad: f32, radius: f32
             .children(planes),
     );
 
-    let tile = mosaic_tile(
+    mosaic_tile(
         "camera-bento-frames",
         ACCENT,
         TileGlow::Cyan,
@@ -273,8 +271,7 @@ pub(super) fn build_frame_cascade_tile(is_marketing: bool, pad: f32, radius: f32
                 ACCENT,
             ),
         ],
-    );
-    tile
+    )
 }
 
 /// Tile 4 (`col 10..13, row 1..3`): 5 OS & Web Camera Engines + `MemoryCameraBackend` CI.
@@ -333,7 +330,7 @@ pub(super) fn build_engines_tile(is_marketing: bool, pad: f32, radius: f32) -> N
         })
         .collect();
 
-    let tile = mosaic_tile(
+    mosaic_tile(
         "camera-bento-backends",
         ACCENT,
         TileGlow::None,
@@ -353,6 +350,5 @@ pub(super) fn build_engines_tile(is_marketing: bool, pad: f32, radius: f32) -> N
                 ACCENT,
             ),
         ],
-    );
-    tile
+    )
 }

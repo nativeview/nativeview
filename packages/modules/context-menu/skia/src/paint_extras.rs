@@ -27,7 +27,7 @@ pub(crate) fn collect_subtree_texts<'a>(store: &'a NodeStore, node: NodeId, dept
     }
 }
 
-pub(crate) fn first_subtree_text<'a>(store: &'a NodeStore, node: NodeId, depth: usize) -> Option<&'a str> {
+pub(crate) fn first_subtree_text(store: &NodeStore, node: NodeId, depth: usize) -> Option<&str> {
     if depth > 6 || !store.is_live(node) {
         return None;
     }

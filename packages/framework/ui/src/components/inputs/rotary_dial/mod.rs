@@ -210,11 +210,11 @@ pub fn RotaryDial(
         root_builder = root_builder.on_sample(cb);
     }
 
-    let label_view = field.label_view("rotary-dial-label", || StyleSpec::default(), None);
+    let label_view = field.label_view("rotary-dial-label", StyleSpec::default, None);
     let msg_view = field.message_view(
         ["rotary-dial-error", "rotary-dial-helper"],
-        || StyleSpec::default(),
-        || StyleSpec::default(),
+        StyleSpec::default,
+        StyleSpec::default,
     );
 
     field_root(
@@ -321,12 +321,12 @@ fn DialVisuals(
                 detent_count: detents,
                 show_ticks: ticks,
                 show_needle: show_needle_copy.get(),
-                track_color: ColorRgba::from(theme.border.default),
-                fill_color: ColorRgba::from(theme.status.accent.solid),
-                overscroll_color: ColorRgba::from(theme.status.warning.text),
-                tick_color: ColorRgba::from(theme.border.strong),
-                active_tick_color: ColorRgba::from(theme.status.accent.text),
-                needle_color: ColorRgba::from(if snap.overscroll_rad.abs() > 1e-3 {
+                track_color: theme.border.default,
+                fill_color: theme.status.accent.solid,
+                overscroll_color: theme.status.warning.text,
+                tick_color: theme.border.strong,
+                active_tick_color: theme.status.accent.text,
+                needle_color: (if snap.overscroll_rad.abs() > 1e-3 {
                     theme.status.warning.text
                 } else {
                     theme.status.accent.text
@@ -389,7 +389,7 @@ fn DialVisuals(
     let mut center_mods = ModifierList::new();
     #[cfg(feature = "glass")]
     center_mods.push(nativeview_glass::glass_modifier(move || {
-        is_glass().then(|| nativeview_glass::GlassSpec::regular())
+        is_glass().then(nativeview_glass::GlassSpec::regular)
     }));
 
     let center_face = Node::new()

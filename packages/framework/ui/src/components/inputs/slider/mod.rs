@@ -591,7 +591,7 @@ where
     let label = field.label_view("slider-label", label_class, None);
     let value = Show::new(show_value, move || {
         let value_text = value_text.clone();
-        Text(move || value_text())
+        Text(value_text)
             .test_id(value_tid.clone())
             .data_slot("slider-value")
             .class(value_class.clone())

@@ -249,8 +249,8 @@ impl GesturesHybrid for DirectGesturesEngine {
         let a = self.arena_mut(arena)?;
         let node = a.target_to_node.remove(&target).ok_or(NvModStatus::InvalidArg)?;
         a.node_to_target.remove(&node);
-        if let Some(parent) = a.parent_by_node.remove(&node) {
-            if let Some(siblings) = a.children_by_parent.get_mut(&parent) {
+        if let Some(parent) = a.parent_by_node.remove(&node)
+            && let Some(siblings) = a.children_by_parent.get_mut(&parent) {
                 siblings.retain(|&n| n != node);
                 let mut tx = a.store.tx();
                 tx.set_children(parent, siblings);
@@ -258,7 +258,6 @@ impl GesturesHybrid for DirectGesturesEngine {
                 tx.commit_into(&mut ChangeSet::default());
                 return Ok(());
             }
-        }
         let mut tx = a.store.tx();
         tx.remove(node);
         tx.commit_into(&mut ChangeSet::default());

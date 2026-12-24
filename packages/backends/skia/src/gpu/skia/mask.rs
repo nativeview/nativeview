@@ -301,27 +301,6 @@ fn decode_local_mask_bitmap(uri: &str) -> Option<Image> {
     None
 }
 
-#[cfg(test)]
-mod uri_tests {
-    use super::{extract_base64_data_uri, normalize_local_file_path};
-
-    #[test]
-    fn normalizes_case_insensitive_file_and_windows_drive_uris() {
-        assert_eq!(normalize_local_file_path("file:///tmp/mask.png"), Some("/tmp/mask.png"));
-        assert_eq!(normalize_local_file_path("FILE:///tmp/mask.png"), Some("/tmp/mask.png"));
-        assert_eq!(normalize_local_file_path("file:///C:/dir/mask.png"), Some("C:/dir/mask.png"));
-        assert_eq!(normalize_local_file_path("FiLe:///d:/mask.png"), Some("d:/mask.png"));
-        assert_eq!(normalize_local_file_path("https://example.com/mask.png"), None);
-    }
-
-    #[test]
-    fn extracts_case_insensitive_data_base64_uris() {
-        assert_eq!(extract_base64_data_uri("data:image/png;base64,AAAA"), Some("AAAA"));
-        assert_eq!(extract_base64_data_uri("DATA:image/png;BASE64,BBBB"), Some("BBBB"));
-        assert_eq!(extract_base64_data_uri("data:image/svg+xml,<svg/>"), None);
-    }
-}
-
 fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(input.len() * 3 / 4);
     let mut buf = 0u32;
@@ -345,4 +324,25 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod uri_tests {
+    use super::{extract_base64_data_uri, normalize_local_file_path};
+
+    #[test]
+    fn normalizes_case_insensitive_file_and_windows_drive_uris() {
+        assert_eq!(normalize_local_file_path("file:///tmp/mask.png"), Some("/tmp/mask.png"));
+        assert_eq!(normalize_local_file_path("FILE:///tmp/mask.png"), Some("/tmp/mask.png"));
+        assert_eq!(normalize_local_file_path("file:///C:/dir/mask.png"), Some("C:/dir/mask.png"));
+        assert_eq!(normalize_local_file_path("FiLe:///d:/mask.png"), Some("d:/mask.png"));
+        assert_eq!(normalize_local_file_path("https://example.com/mask.png"), None);
+    }
+
+    #[test]
+    fn extracts_case_insensitive_data_base64_uris() {
+        assert_eq!(extract_base64_data_uri("data:image/png;base64,AAAA"), Some("AAAA"));
+        assert_eq!(extract_base64_data_uri("DATA:image/png;BASE64,BBBB"), Some("BBBB"));
+        assert_eq!(extract_base64_data_uri("data:image/svg+xml,<svg/>"), None);
+    }
 }

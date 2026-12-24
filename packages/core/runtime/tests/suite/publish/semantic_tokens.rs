@@ -577,7 +577,7 @@ fn s7_incremental_publish_updates_divide_siblings_late_palette_box_borders_and_r
     let read_res_words = |g: &nv_runtime::SceneReadGuard<'_>, rid: u32| -> Option<Vec<u32>> {
         if rid == 0 { return None; }
         let (_kind, bytes) = g.resource_payload(nativeview_store::ResourceId(rid))?;
-        Some(bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
+        Some(bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
     };
 
     // Step 0: `c1` gets parent `divide-y-4` (`box_borders != 0`).

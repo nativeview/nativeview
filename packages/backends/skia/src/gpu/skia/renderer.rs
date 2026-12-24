@@ -261,9 +261,8 @@ impl SkiaCanvasRenderer {
         let mut scopes = ScopeStack::new();
 
         for op in &display_list.ops {
-            if let Some(handled) = try_handle_scope_op(op, canvas, &mut scopes, &mut paints.gradient, &mut caches) {
-                if handled { continue; }
-            }
+            if let Some(handled) = try_handle_scope_op(op, canvas, &mut scopes, &mut paints.gradient, &mut caches)
+                && handled { continue; }
             if matches!(op, PaintOp::PluginBeforeBackground { .. } | PaintOp::PluginBeforeBorders { .. } | PaintOp::Plugin { .. })
                 && plugins.is_none()
             {

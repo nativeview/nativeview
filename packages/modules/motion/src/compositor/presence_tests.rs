@@ -282,7 +282,7 @@ fn suppress_transitions_mid_exit_holds_pose_and_reports_token_on_both_drivers() 
     // 2. Native `DeclarativeMotionTickHook`: identical behavior on `suppress_transitions()` mid-exit.
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
-    let exit = EnterExitPreset::from(FadeOut::new().duration_ms(200));
+    let exit = FadeOut::new().duration_ms(200);
     let (pose, spec) = (exit.as_pose().expect("pose"), exit.spec);
     let node = {
         let mut tx = store.tx();

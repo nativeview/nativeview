@@ -62,7 +62,7 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
         }
     };
     let mut out = Vec::with_capacity((raw.len() / 4) * 3);
-    let mut chunks = raw.chunks_exact(4).peekable();
+    let mut chunks = raw.as_chunks::<4>().0.iter().peekable();
     while let Some(c) = chunks.next() {
         let is_last = chunks.peek().is_none();
         let a = val(c[0])?;

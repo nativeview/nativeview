@@ -271,9 +271,9 @@ impl FrameTickHook for TestHook {
         for entry in &st.overrides {
             out.entries.push(*entry);
         }
-        out.settled_visual.extend(st.settled_visual.drain(..));
-        out.settled_transform.extend(st.settled_transform.drain(..));
-        out.settled_typography.extend(st.settled_typography.drain(..));
+        out.settled_visual.append(&mut st.settled_visual);
+        out.settled_transform.append(&mut st.settled_transform);
+        out.settled_typography.append(&mut st.settled_typography);
     }
 }
 

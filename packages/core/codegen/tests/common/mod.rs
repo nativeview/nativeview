@@ -213,11 +213,9 @@ pub fn find_kotlinx_coroutines_jar() -> Option<std::path::PathBuf> {
                 && name.ends_with(".jar")
                 && !name.ends_with("-sources.jar")
                 && !name.ends_with("-javadoc.jar")
-            {
-                if name.contains("1.8.1") || best.is_none() {
+                && (name.contains("1.8.1") || best.is_none()) {
                     *best = Some(p);
                 }
-            }
         }
     }
     let mut best = None;

@@ -347,13 +347,13 @@ fn load_wasm_chunk_deduplicates_concurrent_loads_caches_success_and_allows_retry
     let mut cx = Context::from_waker(&waker);
 
     // Invalid chunk_id fails immediately without invoking loader.
-    let mut bad = Box::pin(load_wasm_chunk("Bad/Id"));
+    let mut bad = std::pin::pin!(load_wasm_chunk("Bad/Id"));
     assert!(matches!(bad.as_mut().poll(&mut cx), Poll::Ready(Err(_))));
     assert_eq!(calls.get(), 0);
 
     // Two concurrent loads for the same chunk_id trigger ONLY ONE loader invocation.
-    let mut f1 = Box::pin(load_wasm_chunk("charts"));
-    let mut f2 = Box::pin(load_wasm_chunk("charts"));
+    let mut f1 = std::pin::pin!(load_wasm_chunk("charts"));
+    let mut f2 = std::pin::pin!(load_wasm_chunk("charts"));
     assert!(matches!(f1.as_mut().poll(&mut cx), Poll::Pending));
     assert!(matches!(f2.as_mut().poll(&mut cx), Poll::Pending));
     assert_eq!(calls.get(), 1);
@@ -376,7 +376,7 @@ fn load_wasm_chunk_deduplicates_concurrent_loads_caches_success_and_allows_retry
     assert!(!is_wasm_chunk_loaded("charts"));
 
     // Retry succeeds and caches loaded state.
-    let mut f3 = Box::pin(load_wasm_chunk("charts"));
+    let mut f3 = std::pin::pin!(load_wasm_chunk("charts"));
     assert!(matches!(f3.as_mut().poll(&mut cx), Poll::Pending));
     assert_eq!(calls.get(), 2);
     pending.borrow_mut().pop().expect("resolver").resolve(Ok(()));
@@ -384,7 +384,7 @@ fn load_wasm_chunk_deduplicates_concurrent_loads_caches_success_and_allows_retry
     assert!(is_wasm_chunk_loaded("charts"));
 
     // Subsequent load resolves immediately from cache with zero loader calls.
-    let mut f4 = Box::pin(load_wasm_chunk("charts"));
+    let mut f4 = std::pin::pin!(load_wasm_chunk("charts"));
     assert_eq!(f4.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
     assert_eq!(calls.get(), 2);
 
@@ -436,7 +436,7 @@ fn split_view_setup_records_chunk_applies_extension_before_commit_and_deduplicat
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         let show = Signal::new(true);
         *ss.borrow_mut() = Some(show);
-        Show::new(show, || test_setup_split())
+        Show::new(show, test_setup_split)
     });
     let mut backend = ExtensionRecordingBackend {
         commits: 0,
@@ -491,7 +491,7 @@ fn split_view_setup_records_chunk_applies_extension_before_commit_and_deduplicat
     });
     steady.commit_to(FrameId(1), &mut backend).expect("steady frame 1");
     let tick = steady
-        .in_root_scope(|| nativeview_reactive::try_use_context::<Signal<u32>>())
+        .in_root_scope(nativeview_reactive::try_use_context::<Signal<u32>>)
         .expect("tick context");
     // Warm reactive dirty-queue buffers once before measuring steady-state zero allocs.
     steady.run_in_runtime(|| tick.set(1));

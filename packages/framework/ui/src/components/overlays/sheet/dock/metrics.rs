@@ -322,11 +322,10 @@ pub(crate) fn build_dock_drag_pan(
                     if is_end {
                         suppress_press_until_ms
                             .set(nativeview_timer::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
-                        if inward >= NATIVE_DRAG_UP_HANDOFF_PX * 2.0 && inward >= cross * 0.85 {
-                            if let Some(cb) = on_press {
+                        if inward >= NATIVE_DRAG_UP_HANDOFF_PX * 2.0 && inward >= cross * 0.85
+                            && let Some(cb) = on_press {
                                 let _ = cb.try_call(());
                             }
-                        }
                     } else {
                         suppress_press_until_ms.set(f64::NEG_INFINITY);
                     }

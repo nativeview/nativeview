@@ -101,7 +101,7 @@ impl HostEventObserverState {
                     let prev = {
                         let mut guard = self.slot.write().unwrap_or_else(|e| e.into_inner());
                         self.has_observer.store(true, Ordering::Release);
-                        std::mem::replace(&mut *guard, Some(next))
+                        (*guard).replace(next)
                     };
                     let weak = Arc::downgrade(shared);
                     let (obs_id, pending) =

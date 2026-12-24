@@ -51,7 +51,7 @@ fn secure_store_memory_direct_c_abi_wire_and_fuzz() {
         .expect("secure_store slot");
     assert_eq!(handle.get("app.nv", "token").unwrap(), None);
     handle
-        .set("app.nv", "raw", &[0x00, 0xFF, 0x10, 0x20])
+        .set("app.nv", "raw", [0x00, 0xFF, 0x10, 0x20])
         .unwrap();
     assert_eq!(
         handle.get("app.nv", "raw").unwrap(),

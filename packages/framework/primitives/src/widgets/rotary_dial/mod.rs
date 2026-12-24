@@ -253,11 +253,10 @@ pub fn Root(
             let _ = cb.try_call(idx);
         }
         let busy = sample.phase != AngularDragPhase::Idle;
-        if was_interacting.replace(busy) && !busy {
-            if let Some(cb) = on_commit {
+        if was_interacting.replace(busy) && !busy
+            && let Some(cb) = on_commit {
                 let _ = cb.try_call(next_val);
             }
-        }
     })
     .initial_angle_rad(init_map.angle_for_value(init_current))
     .fallback_size(init_fallback, init_fallback)

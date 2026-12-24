@@ -280,14 +280,12 @@ impl HostCallerSlots {
                 if entry.target.is_some()
                     && status == NvHostStatus::Ok
                     && slice.len() > sync.out_cap
-                {
-                    if let EntryState::InInvoke { deferred, .. } = &mut entry.state {
+                    && let EntryState::InInvoke { deferred, .. } = &mut entry.state {
                         // SAFETY: the caller passes a live `payload`, which is not used afterwards.
                         let owned = unsafe { payload.into_owned() };
                         *deferred = Some((status, OwnedBufGuard::new(owned)));
                         return None;
                     }
-                }
                 sync.status = write_reply_to_out_buf(
                     status,
                     slice,

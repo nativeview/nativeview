@@ -89,7 +89,7 @@ pub fn Item(
     }));
 
     let aria_checked = group.as_ref().map(|g| {
-        let s = g.value.clone();
+        let s = g.value;
         let v = value.clone();
         OptProp::Derived(Box::new(move || {
             Some(if s.get() == v {

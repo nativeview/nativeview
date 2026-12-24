@@ -97,7 +97,7 @@ impl PointerTable {
             sy += c.pos[1];
             n += 1;
         }
-        (n > 0).then(|| [sx / n as f32, sy / n as f32])
+        (n > 0).then_some([sx / n as f32, sy / n as f32])
     }
 
     /// The device of the first contact of `mask` (touch without any).

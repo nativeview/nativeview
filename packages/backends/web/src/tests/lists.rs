@@ -65,7 +65,7 @@ fn list_doc(configure: impl FnOnce(&mut nativeview_store::Transaction<'_>, NodeI
 }
 
 #[cfg(feature = "ssr")]
-fn open_tag<'a>(doc: &'a str, id: NodeId) -> &'a str {
+fn open_tag(doc: &str, id: NodeId) -> &str {
     let needle = format!("data-nv-id=\"{}\"", id.raw());
     let at = doc.find(&needle).unwrap_or_else(|| panic!("missing {needle}: {doc}"));
     let start = doc[..at].rfind('<').unwrap();

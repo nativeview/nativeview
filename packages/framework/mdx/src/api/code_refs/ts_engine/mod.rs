@@ -57,7 +57,7 @@ pub(super) fn parse_cst(lang: ApiLanguage, source: &str) -> Option<Tree> {
 
 /// Result of resolving a callable or member access.
 #[derive(Debug, Default)]
-pub(self) struct CallResolution {
+ struct CallResolution {
     pub ty: Option<usize>,
     pub sig: SignatureInfo,
 }

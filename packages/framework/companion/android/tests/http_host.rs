@@ -16,7 +16,7 @@ use nativeview_abi::{
     SurfaceToken,
 };
 use nativeview_http::{
-    HttpMethod, HttpRequest, NV_MOD_HTTP_METHOD_SEND, NV_MOD_HTTP_SCHEMA_HASH,
+    HttpRequest, NV_MOD_HTTP_METHOD_SEND, NV_MOD_HTTP_SCHEMA_HASH,
     NV_MOD_HTTP_SERVICE_ID,
 };
 use nv_companion_android::{register_http_host, unregister_http_host};

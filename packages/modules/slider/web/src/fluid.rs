@@ -192,12 +192,12 @@ pub fn fluid_pointer_sample(
 
 /// Formats the CSS `transform` value for a rubber-banding fluid capsule track into a caller-owned
 /// stack buffer with zero heap allocation (empty slice when settled).
-pub(crate) fn format_fluid_track_transform_css<'a>(
-    buf: &'a mut [u8; 64],
+pub(crate) fn format_fluid_track_transform_css(
+    buf: &mut [u8; 64],
     state: FluidSliderState,
     stretch_px: f32,
     track_len_px: f32,
-) -> &'a str {
+) -> &str {
     if !stretch_px.is_finite() || stretch_px.abs() <= 1e-3 {
         return "";
     }

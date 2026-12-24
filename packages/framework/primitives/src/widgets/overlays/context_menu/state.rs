@@ -314,7 +314,7 @@ impl ContextMenuContext {
                 }
             }
         } else {
-            let s = self.open.clone();
+            let s = self.open;
             let will_close = self.on_will_close;
             let did_close = self.on_did_close;
             let ctx_close = self.clone();
@@ -423,7 +423,7 @@ impl ContextMenuContext {
 
     pub fn dispatch_did_close(&self) {
         let _ = self.native_presenting.try_set(false);
-        let s = self.open.clone();
+        let s = self.open;
         let _ = self.latch.close(move || s.set(false));
         self.clear_anchor();
         self.clear_local_deferred();

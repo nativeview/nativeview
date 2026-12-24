@@ -311,11 +311,10 @@ pub fn IslandToastViewport(
                             p.end_drag()
                         }
                     });
-                    if dismissed {
-                        if let Some(id) = display_item.with_untracked(|d| d.as_ref().map(|it| it.id)) {
+                    if dismissed
+                        && let Some(id) = display_item.with_untracked(|d| d.as_ref().map(|it| it.id)) {
                             let _ = ctrl.dismiss(id);
                         }
-                    }
                     ensure_anim_loop();
                 }
                 PanPhase::Cancel => {

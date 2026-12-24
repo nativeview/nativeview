@@ -155,7 +155,7 @@ impl RuntimeApp for EphemeralApp {
 
     fn poll_async_work(&mut self) -> bool {
         self.pending
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
             .is_ok()
     }
 

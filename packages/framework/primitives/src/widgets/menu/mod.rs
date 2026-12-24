@@ -53,7 +53,7 @@ pub fn Root(
 ) -> impl View {
     let open_sig = use_controlled_signal(open, default_open, on_open_change);
     let open_copy = CopyProp::from_derived({
-        let s = open_sig.clone();
+        let s = open_sig;
         move || s.get()
     });
     let latch = use_close_latch(open_copy);
@@ -82,7 +82,7 @@ pub fn Trigger(
 ) -> impl View {
     let ctx = try_use_context::<MenuContext>();
     let expanded = ctx.as_ref().map(|c| {
-        let s = c.open.clone();
+        let s = c.open;
         OptProp::Derived(Box::new(move || {
             Some(if s.get() {
                 AriaTriState::True
@@ -156,7 +156,7 @@ pub fn Content(
         let mut close_hook = None;
         if let Some(c) = ctx.as_ref() {
             let open_copy = CopyProp::from_derived({
-                let s = c.open.clone();
+                let s = c.open;
                 move || s.get()
             });
             let c_close = c.clone();

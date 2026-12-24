@@ -1,7 +1,6 @@
 //! Zero-copy / low-allocation RFC 3986 query string, fragment, and percent-encoding codec.
 
 use std::borrow::Cow;
-use std::fmt;
 use std::str::FromStr;
 
 pub use nativeview_codec::percent::{percent_decode, PercentDecodeError};

@@ -71,7 +71,7 @@ pub fn Trigger(
         move || dis_prop.get() || ctx.as_ref().is_some_and(|c| c.disabled.get())
     }));
     let expanded = ctx.as_ref().map(|c| {
-        let s = c.open.clone();
+        let s = c.open;
         OptProp::Derived(Box::new(move || {
             Some(if s.get() {
                 AriaTriState::True

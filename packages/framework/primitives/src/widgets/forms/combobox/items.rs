@@ -105,7 +105,7 @@ pub fn Item(
         let val_vis = value.clone();
         move || {
             ctx.as_ref()
-                .map_or(true, |c| c.state.with(|s| s.is_value_visible(&val_vis)))
+                .is_none_or(|c| c.state.with(|s| s.is_value_visible(&val_vis)))
         }
     }));
 

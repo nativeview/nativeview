@@ -339,11 +339,10 @@ pub fn SheetDock(
             let next = SheetDockRect::new(lr.x, lr.y, lr.width, lr.height, r);
             // Floating docks live in the unscaled top layer so they always stay fresh across
             // resize/rotation even while hidden; inline docks capture resting unscaled bounds.
-            if is_floating || !hidden || untrack(|| dock.resting_rect.get()).is_none() {
-                if untrack(|| dock.resting_rect.get()) != Some(next) {
+            if (is_floating || !hidden || untrack(|| dock.resting_rect.get()).is_none())
+                && untrack(|| dock.resting_rect.get()) != Some(next) {
                     dock.resting_rect.set(Some(next));
                 }
-            }
         }
     });
 

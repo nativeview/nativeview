@@ -50,7 +50,7 @@ pub(super) fn build_overlay_shell_mods(
     c: &ContextMenuContext,
 ) -> (ModifierList, CopyProp<bool>, Callback<()>) {
     let open_copy = CopyProp::from_derived({
-        let s = c.open.clone();
+        let s = c.open;
         move || s.get()
     });
     let c_close = c.clone();

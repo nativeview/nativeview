@@ -129,9 +129,7 @@ impl PinInputState {
             return self.insert_text(added);
         }
         // Full replacement (e.g. clipboard paste or OS OTP autofill over existing digits).
-        for slot in &mut self.slots {
-            *slot = None;
-        }
+        self.slots.fill(None);
         self.active_index = 0;
         self.insert_text(next_text) || !prev_value.is_empty()
     }

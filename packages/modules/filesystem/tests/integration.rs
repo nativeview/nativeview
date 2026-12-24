@@ -249,7 +249,7 @@ fn filesystem_v2_capabilities_file_io_and_grants_roundtrip() {
     await_async(|cb| direct.write_file(uri, &payload, cb)).unwrap();
     assert_eq!(await_async(|cb| wire.read_file(uri, cb)).unwrap(), payload);
     assert_eq!(
-        await_async(|cb| direct.write_file("", &[], cb)),
+        await_async(|cb| direct.write_file("", [], cb)),
         Err(NvModStatus::InvalidArg)
     );
     assert_eq!(

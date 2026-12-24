@@ -231,11 +231,10 @@ impl BarcodeGateSink {
                         }
                     }
                     drop(g);
-                    if state.clear_reentrantly.swap(false, Ordering::AcqRel) {
-                        if let Some(cam) = state.native_slot.lock().expect("camera slot lock").clone() {
+                    if state.clear_reentrantly.swap(false, Ordering::AcqRel)
+                        && let Some(cam) = state.native_slot.lock().expect("camera slot lock").clone() {
                             cam.set_event_sink(None);
                         }
-                    }
                 }
             }
             NvModStatus::Ok.as_i32()

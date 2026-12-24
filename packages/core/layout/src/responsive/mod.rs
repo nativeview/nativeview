@@ -296,11 +296,10 @@ fn visit_rules_for_owner<'a>(
         }
 
         // 1. `@media` atom.
-        if let Some(mq) = pred.media {
-            if !media_env.is_some_and(|env| mq.matches(env)) {
+        if let Some(mq) = pred.media
+            && !media_env.is_some_and(|env| mq.matches(env)) {
                 continue;
             }
-        }
 
         // 2. `0..=4 @container` atoms (all must match).
         if pred.container_count > 0 {

@@ -78,7 +78,7 @@ pub fn Root(
     let dis_copy = disabled.into_copy();
     let nv_copy = nv_style.into_copy();
     let ctx = SliderContext {
-        value: val_sig.clone(),
+        value: val_sig,
         min,
         max,
         step,

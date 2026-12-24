@@ -325,7 +325,7 @@ fn stamp_sha256_and_drift_detection_fail_loudly_on_stale_bindings_or_spec_edits(
     verify_spec_stamp_in(&crate_dir).expect("restored kt verifies again");
 
     // Mutate src/spec.rs -> stamp verification fails loudly.
-    fs::write(crate_dir.join("src/spec.rs"), &minimal_spec("demo", "DemoRenamed")).unwrap();
+    fs::write(crate_dir.join("src/spec.rs"), minimal_spec("demo", "DemoRenamed")).unwrap();
     let err = verify_spec_stamp_in(&crate_dir).expect_err("edited spec must fail stamp verification");
     assert!(err.contains("src/spec.rs"), "unexpected error: {err}");
 

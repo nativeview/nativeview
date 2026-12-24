@@ -138,8 +138,8 @@ impl BarcodeThrottle {
             entry.2 = now_ms;
             return true;
         }
-        if self.recent.len() >= MAX_THROTTLE_ENTRIES {
-            if let Some((oldest_idx, _)) = self
+        if self.recent.len() >= MAX_THROTTLE_ENTRIES
+            && let Some((oldest_idx, _)) = self
                 .recent
                 .iter()
                 .enumerate()
@@ -147,7 +147,6 @@ impl BarcodeThrottle {
             {
                 self.recent.swap_remove(oldest_idx);
             }
-        }
         self.recent.push((format, value.to_owned(), now_ms));
         true
     }

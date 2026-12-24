@@ -422,7 +422,7 @@ pub fn Viewport(
     let is_open = Prop::Derived(Box::new(move || {
         open_copy
             .get()
-            .unwrap_or_else(|| ctrl.map_or(true, |c| !c.is_empty()))
+            .unwrap_or_else(|| ctrl.is_none_or(|c| !c.is_empty()))
     }));
 
     // Mount in the top-layer manual popover overlay so toasts float above content without

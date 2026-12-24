@@ -77,7 +77,7 @@ pub(super) fn build_focal_tower_tile(
         })
         .collect();
 
-    let tile = mosaic_tile(
+    mosaic_tile(
         "camera-bento-focal-tower",
         ACCENT,
         TileGlow::None,
@@ -101,8 +101,7 @@ pub(super) fn build_focal_tower_tile(
             mosaic_label("Multi-cam", if is_marketing { 12.5 } else { 10.5 }, ACCENT),
             mosaic_sublabel("mm lenses", if is_marketing { 10.5 } else { 9.0 }, ACCENT),
         ],
-    );
-    tile
+    )
 }
 
 /// Tile 6 (`col 3..9, row 3..6`): DEAD-CENTER sculptural multi-element Pro Camera Plateau.
@@ -113,7 +112,7 @@ pub(super) fn build_centerpiece_lens_tile(
     radius: f32,
 ) -> Node {
     let scale = if is_marketing { 0.98 } else { 0.72 };
-    let tile = mosaic_tile(
+    mosaic_tile(
         "camera-bento-hero",
         ACCENT,
         TileGlow::None,
@@ -173,8 +172,7 @@ pub(super) fn build_centerpiece_lens_tile(
                     ),
             ),
         ],
-    );
-    tile
+    )
 }
 
 /// Tile 7 (`col 9..13, row 3..4`): Apple iPhone Camera-style `.5  1×  2×  5×` sculpted zoom capsule.
@@ -248,7 +246,7 @@ pub(super) fn build_zoom_capsule_tile(
         })
         .collect();
 
-    let tile = mosaic_tile(
+    mosaic_tile(
         "camera-bento-zoom",
         ACCENT,
         TileGlow::None,
@@ -282,8 +280,7 @@ pub(super) fn build_zoom_capsule_tile(
             ),
             mosaic_label("Smooth ramp_zoom", if is_marketing { 12.5 } else { 10.5 }, ACCENT),
         ],
-    );
-    tile
+    )
 }
 
 /// Tile 8 (`col 9..11, row 4..6`): Square iconic `Center Stage` emblem tile.
@@ -295,7 +292,7 @@ pub(super) fn build_center_stage_tile(
 ) -> Node {
     let badge_d = if is_marketing { 68.0 } else { 48.0 };
     let icon_d = if is_marketing { 34.0 } else { 24.0 };
-    let tile = mosaic_tile(
+    mosaic_tile(
         "camera-bento-center-stage",
         ACCENT,
         TileGlow::Cyan,
@@ -346,8 +343,7 @@ pub(super) fn build_center_stage_tile(
             mosaic_label("Center Stage", if is_marketing { 14.0 } else { 11.5 }, ACCENT),
             mosaic_sublabel("Auto framing", if is_marketing { 11.0 } else { 9.5 }, ACCENT),
         ],
-    );
-    tile
+    )
 }
 
 /// Tile 9 (`col 11..13, row 4..6`): Square iconic `Portrait & Studio Light` emblem tile.
@@ -359,7 +355,7 @@ pub(super) fn build_portrait_tile(
 ) -> Node {
     let badge_d = if is_marketing { 68.0 } else { 48.0 };
     let icon_d = if is_marketing { 34.0 } else { 24.0 };
-    let tile = mosaic_tile(
+    mosaic_tile(
         "camera-bento-portrait",
         ACCENT,
         TileGlow::Amber,
@@ -414,13 +410,12 @@ pub(super) fn build_portrait_tile(
                 ACCENT,
             ),
         ],
-    );
-    tile
+    )
 }
 
 /// Tile 10 (`col 1..4, row 6..7`): Giant typographic `P010` 10-bit HDR pixel pipeline tile.
 pub(super) fn build_p010_tile(is_marketing: bool, pad: f32, radius: f32) -> Node {
-    let tile = mosaic_tile(
+    mosaic_tile(
         "camera-bento-p010",
         ACCENT,
         TileGlow::None,
@@ -445,8 +440,7 @@ pub(super) fn build_p010_tile(is_marketing: bool, pad: f32, radius: f32) -> Node
                 ACCENT,
             ),
         ],
-    );
-    tile
+    )
 }
 
 /// Tile 11 (`col 4..10, row 6..7`): Apple iPhone Camera `f 1.6`-style floating tick ruler strip.
@@ -456,7 +450,7 @@ pub(super) fn build_exposure_ruler_tile(
     pad: f32,
     radius: f32,
 ) -> Node {
-    let tile = mosaic_tile(
+    mosaic_tile(
         "camera-bento-controls",
         ACCENT,
         TileGlow::None,
@@ -496,8 +490,7 @@ pub(super) fn build_exposure_ruler_tile(
                 ACCENT,
             ),
         ],
-    );
-    tile
+    )
 }
 
 /// Tile 12 (`col 10..13, row 6..7`): Apple `Face ID`-inspired glowing AF/AE focus reticle tile.
@@ -507,7 +500,7 @@ pub(super) fn build_focus_reticle_tile(
     pad: f32,
     radius: f32,
 ) -> Node {
-    let tile = mosaic_tile(
+    mosaic_tile(
         "camera-bento-focus",
         ACCENT,
         TileGlow::Amber,
@@ -555,6 +548,5 @@ pub(super) fn build_focus_reticle_tile(
                 }),
             ),
         ],
-    );
-    tile
+    )
 }

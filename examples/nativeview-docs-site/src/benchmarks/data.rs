@@ -337,10 +337,10 @@ pub fn short_metric_label(entry: &BaselineEntry) -> String {
 }
 
 /// Returns the bars to display in the hot-path comparison chart for `category`.
-pub fn filtered_hot_bars<'a>(
-    ds: &'a BenchmarksDataset,
+pub fn filtered_hot_bars(
+    ds: &BenchmarksDataset,
     category: BenchCategory,
-) -> Vec<(String, &'a BaselineEntry)> {
+) -> Vec<(String, &BaselineEntry)> {
     if category == BenchCategory::All {
         HOT_PATH_KEYS
             .iter()

@@ -257,7 +257,6 @@ fn check_inline_rust_fences(
         };
         let open_line = i + 1;
         let lang_token = info
-            .trim()
             .split_whitespace()
             .next()
             .unwrap_or("")

@@ -139,8 +139,8 @@ fn blocks_view_reactive_anchor_mounts_through_later_hash_changes() {
 fn docs_shell_keep_alive_caches_visited_pages_with_display_none_and_fast_revisit() {
     register_core_tables();
     let mut src = SiteSource::new();
-    src.insert("guide-a.mdx", &long_markdown_doc("Guide A", 15));
-    src.insert("guide-b.mdx", &long_markdown_doc("Guide B", 15));
+    src.insert("guide-a.mdx", long_markdown_doc("Guide A", 15));
+    src.insert("guide-b.mdx", long_markdown_doc("Guide B", 15));
     let site = Arc::new(compile_site(&src, &CompileOptions::default()));
     let state_handle = DocsStateHandle::new();
     let config = DocsSiteConfig::new("Track D Docs").with_state_handle(state_handle.clone());

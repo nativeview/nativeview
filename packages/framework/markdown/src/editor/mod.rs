@@ -345,7 +345,7 @@ pub fn MarkdownInput(
     let stats_view = Show::new(
         move || show_stats.get(),
         move || {
-            let stats = Memo::new(move || state.with_text(|t| text_stats(t)));
+            let stats = Memo::new(move || state.with_text(text_stats));
             Node::new()
                 .test_id(format!("{pfx_stats}-stats"))
                 .data_slot("md-input-status-bar")

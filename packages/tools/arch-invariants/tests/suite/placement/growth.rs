@@ -188,7 +188,7 @@ fn a_justification_matches_a_key_with_colons() {
     let justified = |j: String| check_growth(&growths, &[j]).is_empty();
     assert!(justified(format!("{key}: the shared target lands with the next slice")));
     assert!(!justified(format!("{key}: too short")));
-    assert!(!justified(format!("{key}")));
+    assert!(!justified(key.to_string()));
     assert!(!justified("NEAR_DUP_C_FAMILY_ALLOWLIST a.mm::Target::handleAction: b.mm::Target::other: the shared target lands later".into()));
 }
 

@@ -105,7 +105,7 @@ fn toc_item(state: DocsState, heading: TocHeading, tid_prefix: &str, close: Opti
     let id = heading.id.clone();
     let is_active_memo = Memo::new(move || state.active_anchor().as_deref() == Some(id.as_str()));
     let is_active = move || is_active_memo.get();
-    let (a_aria, a_data, a_style, a_text) = (is_active.clone(), is_active.clone(), is_active.clone(), is_active.clone());
+    let (a_aria, a_data, a_style, a_text) = (is_active, is_active, is_active, is_active);
     let a_rail = is_active;
     let anchor = heading.id.clone();
     let is_single_token = !heading.text.contains(' ');

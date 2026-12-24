@@ -359,13 +359,12 @@ impl AngularDrag {
         if self.config.inertia && release_v.abs() > self.config.decay.stop_velocity_eps {
             // If already against a hard bound and pushing outward, rebound/stop instead of
             // coasting out of bounds.
-            if let Some((lo, hi)) = self.config.bounds.range() {
-                if (self.angle_rad <= lo + 1e-5 && release_v < 0.0)
-                    || (self.angle_rad >= hi - 1e-5 && release_v > 0.0)
+            if let Some((lo, hi)) = self.config.bounds.range()
+                && ((self.angle_rad <= lo + 1e-5 && release_v < 0.0)
+                    || (self.angle_rad >= hi - 1e-5 && release_v > 0.0))
                 {
                     return self.start_detent_settle_or_idle(0.0);
                 }
-            }
             self.decay = DecayState::new(self.angle_rad, release_v);
             self.phase = AngularDragPhase::Coasting;
             return self.make_sample(0.0, None);
@@ -426,8 +425,8 @@ impl AngularDrag {
         let next_vel = self.decay.velocity;
 
         // Check hard bounds during coasting.
-        if let Some((lo, hi)) = self.config.bounds.range() {
-            if next_angle <= lo || next_angle >= hi {
+        if let Some((lo, hi)) = self.config.bounds.range()
+            && (next_angle <= lo || next_angle >= hi) {
                 let bound = if next_angle <= lo { lo } else { hi };
                 let target = self.resting_target_for(bound);
                 if self.config.bounds.rubber_band_params().is_some() && next_vel.abs() > 0.35 {
@@ -448,7 +447,6 @@ impl AngularDrag {
                 }
                 return;
             }
-        }
 
         self.angle_rad = next_angle;
         self.raw_angle_rad = next_angle;
@@ -473,7 +471,6 @@ impl AngularDrag {
                     self.spring = SpringState::with_velocity(next_angle, next_vel, target);
                     self.phase = AngularDragPhase::Settling;
                 }
-                return;
             }
         } else if settled {
             self.velocity_rad_s = 0.0;

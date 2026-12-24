@@ -277,11 +277,10 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                                 TypedStyle::new()
                                     .flex_row()
                                     .justify_content(
-                                        nativeview_tables::tables::JustifyContent::SpaceBetween
-                                            .into(),
+                                        nativeview_tables::tables::JustifyContent::SpaceBetween,
                                     )
                                     .align_items(
-                                        nativeview_tables::tables::AlignItems::Center.into(),
+                                        nativeview_tables::tables::AlignItems::Center,
                                     )
                                     .width(nativeview_abi::Dimension::Percent(100.0)),
                             )

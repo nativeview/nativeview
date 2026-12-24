@@ -502,11 +502,10 @@ fn memory_and_native_camera_barcode_detection_pipeline_end_to_end() {
     let hit = guard
         .iter()
         .find_map(|(t, id, ev)| {
-            if *id == EVENT_BARCODE_DETECTED {
-                if let CameraEvent::BarcodeDetected(b) = ev {
+            if *id == EVENT_BARCODE_DETECTED
+                && let CameraEvent::BarcodeDetected(b) = ev {
                     return Some((*t, b.clone()));
                 }
-            }
             None
         })
         .expect("expected NativeCamera worker to decode QR and emit BarcodeDetected");

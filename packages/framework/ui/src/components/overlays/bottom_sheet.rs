@@ -65,7 +65,7 @@ pub fn BottomSheet(
 
     let merged_nv_style = OptProp::Derived(Box::new(move || {
         let safe = use_safe_area_insets().masked(safe_area_copy.get());
-        let base = if safe != SafeAreaInsets::ZERO {
+        if safe != SafeAreaInsets::ZERO {
             let theme = use_theme();
             Some(
                 TypedStyle::new()
@@ -74,8 +74,7 @@ pub fn BottomSheet(
             )
         } else {
             nv_style_copy.get()
-        };
-        base
+        }
     }));
 
     let mut b = Sheet::builder()

@@ -331,10 +331,9 @@ fn parse_region_marker(line: &str) -> Option<RegionMarker<'_>> {
         }
     } else if let Some(rest) = t.strip_prefix("/*").and_then(|s| s.strip_suffix("*/")) {
         rest.trim()
-    } else if let Some(rest) = t.strip_prefix("<!--").and_then(|s| s.strip_suffix("-->")) {
-        rest.trim()
     } else {
-        return None;
+        let rest = t.strip_prefix("<!--").and_then(|s| s.strip_suffix("-->"))?;
+        rest.trim()
     };
 
     if let Some(rest) = body

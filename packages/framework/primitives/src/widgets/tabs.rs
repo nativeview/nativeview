@@ -102,7 +102,7 @@ pub fn Trigger(
 ) -> impl View {
     let ctx = try_use_context::<TabsContext>();
     let selected = ctx.as_ref().map(|c| {
-        let s = c.active.clone();
+        let s = c.active;
         let v = value.clone();
         OptProp::Derived(Box::new(move || {
             Some(if s.get() == v {
@@ -113,7 +113,7 @@ pub fn Trigger(
         }))
     });
     let on_press = ctx.as_ref().map(|c| {
-        let s = c.active.clone();
+        let s = c.active;
         let v = value.clone();
         Callback::new(move |()| {
             if untrack(|| s.get()) != v {

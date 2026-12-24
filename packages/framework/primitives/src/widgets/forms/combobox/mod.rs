@@ -80,7 +80,7 @@ impl ComboboxContext {
         } else {
             self.highlight_last_on_open.set(false);
             self.state.with_mut(ComboboxState::close);
-            let s = self.open.clone();
+            let s = self.open;
             let _ = self.latch.close(move || s.set(false));
         }
     }

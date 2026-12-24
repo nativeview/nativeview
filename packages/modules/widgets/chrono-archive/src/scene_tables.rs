@@ -345,13 +345,11 @@ impl ResolvedTypography {
             if (mask & Typography::FONT_STYLE.explicit_mask()) != 0 {
                 next.italic = matches!(Typography::FONT_STYLE.get(row), FontStyle::Italic);
             }
-            if let Some(fam_bytes) = scene.read_resource_bytes(row, Typography::FONT_FAMILY) {
-                if let Some(fam) = TextRes::decode_bytes(fam_bytes) {
-                    if !fam.is_empty() {
+            if let Some(fam_bytes) = scene.read_resource_bytes(row, Typography::FONT_FAMILY)
+                && let Some(fam) = TextRes::decode_bytes(fam_bytes)
+                    && !fam.is_empty() {
                         next.monospace = fam.contains("mono") || fam.contains("Mono") || fam.contains("Code");
                     }
-                }
-            }
             if (mask & Typography::TEXT_ALIGN.explicit_mask()) != 0 {
                 next.align = match Typography::TEXT_ALIGN.get(row) {
                     TextAlign::Center => DlTextAlign::Center,

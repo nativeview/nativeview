@@ -103,8 +103,8 @@ pub(crate) fn lower_layout_core_scalars(
         if lm & L_MAX_WIDTH != 0 { sink.set(Layout::MAX_WIDTH, dim_to_length(l.max_width)); }
         if lm & L_MAX_HEIGHT != 0 { sink.set(Layout::MAX_HEIGHT, dim_to_length(l.max_height)); }
         if lm & L_FLEX_DIR != 0 { sink.set(Layout::FLEX_DIRECTION, l.flex_direction); }
-        if lm & L_JUSTIFY != 0 { sink.set(Layout::JUSTIFY_CONTENT, l.justify_content.into()); }
-        if lm & L_ALIGN_ITEMS != 0 { sink.set(Layout::ALIGN_ITEMS, l.align_items.into()); }
+        if lm & L_JUSTIFY != 0 { sink.set(Layout::JUSTIFY_CONTENT, l.justify_content); }
+        if lm & L_ALIGN_ITEMS != 0 { sink.set(Layout::ALIGN_ITEMS, l.align_items); }
         if lm & L_ALIGN_SELF != 0 { sink.set(Layout::ALIGN_SELF, l.align_self); }
         if lm & L_FLEX_GROW != 0 { sink.set(Layout::FLEX_GROW, l.flex_grow); }
         if lm & L_FLEX_SHRINK != 0 { sink.set(Layout::FLEX_SHRINK, l.flex_shrink); }
