@@ -13,6 +13,8 @@
 //!
 //! Java and Kotlin integers follow the Rust type, never the value: `u64` is `long` / `Long`,
 //! every other type (`usize` included, a size) is `int` / `Int` and must hold its value.
+//! Swift integers are `Int`, or `Int64` for a constant holding a value over `i32::MAX` (packed RGBA):
+//! `Int` has 32 bits on `arm64_32` watchOS.
 //! | TypeScript | `nv_<family>_policy.generated.ts` | `Nv<Family>Policy.maxItems` | `readonly number[]` |
 //! | Dart | `nv_<family>_policy.generated.dart` | `Nv<Family>Policy.maxItems` | `List<int>` |
 
@@ -268,9 +270,13 @@ fn render_swift(p: &Policy) -> String {
     let _ = writeln!(o, "public enum {} {{", policy_container(p));
     for c in p.constants {
         line_doc(&mut o, "    ", "///", c.doc);
+        let int = |max: u64| if max > i32::MAX as u64 { "Int64" } else { "Int" };
         let _ = match c.value {
-            PolicyValue::Int { value, .. } => writeln!(o, "    public static let {}: Int = {value}", camel(c.name)),
-            PolicyValue::Table { values, .. } => writeln!(o, "    public static let {}: [Int] = [{}]", camel(c.name), list(values)),
+            PolicyValue::Int { value, .. } => writeln!(o, "    public static let {}: {} = {value}", camel(c.name), int(value)),
+            PolicyValue::Table { values, .. } => {
+                let ty = int(values.iter().copied().max().unwrap_or(0));
+                writeln!(o, "    public static let {}: [{ty}] = [{}]", camel(c.name), list(values))
+            }
         };
     }
     o.push_str("}\n");

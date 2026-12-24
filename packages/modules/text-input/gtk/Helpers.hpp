@@ -146,6 +146,42 @@ inline void write_gtk_selection(GtkWidget* widget, bool multiline, std::string_v
   }
 }
 
+inline void update_gtk_multiline_placeholder(GtkWidget* text_view, GtkWidget* label) noexcept {
+  if (text_view == nullptr || label == nullptr) return;
+  GtkTextBuffer* buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(text_view));
+  const char* txt = gtk_label_get_text(GTK_LABEL(label));
+  const bool show = (buf != nullptr && gtk_text_buffer_get_char_count(buf) == 0 && txt != nullptr && txt[0] != '\0');
+  gtk_widget_set_visible(label, show ? TRUE : FALSE);
+}
+
+inline void sync_gtk_placeholder_color(GtkWidget* widget, GtkWidget* label, bool multiline,
+                                       GtkCssProvider*& provider, std::optional<uint32_t>& cached,
+                                       std::optional<uint32_t> rgba) noexcept {
+  if (cached == rgba) return;
+  cached = rgba;
+  GtkWidget* target = multiline ? label : widget;
+  if (target == nullptr) return;
+  if (multiline) gtk_widget_set_opacity(target, rgba.has_value() ? 1.0 : 0.45);
+  if (!rgba.has_value()) {
+    if (provider != nullptr) {
+      gtk_style_context_remove_provider(gtk_widget_get_style_context(target), GTK_STYLE_PROVIDER(provider));
+      g_clear_object(&provider);
+    }
+    return;
+  }
+  if (provider == nullptr) {
+    provider = gtk_css_provider_new();
+    gtk_style_context_add_provider(gtk_widget_get_style_context(target), GTK_STYLE_PROVIDER(provider),
+                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  }
+  const uint32_t c = *rgba;
+  char css[128];
+  std::snprintf(css, sizeof(css), "%s { color: rgba(%u,%u,%u,%.4f); }",
+                multiline ? "label" : "entry placeholder", c & 0xFFu, (c >> 8u) & 0xFFu,
+                (c >> 16u) & 0xFFu, static_cast<double>((c >> 24u) & 0xFFu) / 255.0);
+  gtk_css_provider_load_from_string(provider, css);
+}
+
 /// A signal handler paired with the instance it is connected on.
 struct GtkSignal {
   gpointer instance = nullptr;

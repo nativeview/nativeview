@@ -10,7 +10,7 @@ use nativeview_markdown::{
     StreamingMarkdownHandle, StreamingMarkdownView,
 };
 use nativeview_mdx::{
-    highlight_lines_from_tokens, Block, CodeHighlighter, HighlightLine, HighlightTokenRef,
+    highlight_lines_from_tokens, Block, CodeHighlighter, HighlightTokenRef, HighlightedCode,
     MdxTokenKind,
 };
 use nativeview_store::NodeStore;
@@ -328,7 +328,7 @@ fn markdown_view_pluggable_code_highlighter_overrides_and_falls_back() {
             lang_tag: Option<&str>,
             code: &str,
             highlight_lines: &[usize],
-        ) -> Option<Vec<HighlightLine>> {
+        ) -> Option<HighlightedCode> {
             if lang_tag != Some("mydsl") {
                 return None;
             }
@@ -411,7 +411,7 @@ fn ambient_highlighter_cache_hits_and_evicts_at_cap() {
             lang_tag: Option<&str>,
             code: &str,
             highlight_lines: &[usize],
-        ) -> Option<Vec<HighlightLine>> {
+        ) -> Option<HighlightedCode> {
             self.0.fetch_add(1, Ordering::Relaxed);
             if lang_tag != Some("rust") {
                 return None;

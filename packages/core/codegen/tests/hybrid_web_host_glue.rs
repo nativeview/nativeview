@@ -89,11 +89,13 @@ fn generated_web_host_glue_runs_clipboard_and_system_env_on_node() {
     std::fs::write(dir.join("fixture/src/lib.rs"), FIXTURE_SPEC_RS).expect("write fixture spec");
     std::fs::write(dir.join("probe.js"), FIXTURE_HOST_JS).expect("write fixture host");
     std::fs::write(dir.join("extra.js"), FIXTURE_EXTRA_JS).expect("write fixture extra module");
-    std::fs::copy(
-        root.join("packages/modules/clipboard/web/js/host.js"),
-        dir.join("clipboard_host.js"),
-    )
-    .expect("copy clipboard_host.js");
+    for (src, dst) in [
+        ("host.js", "clipboard_host.js"),
+        ("nv_clipboard_policy.generated.js", "nv_clipboard_policy.generated.js"),
+    ] {
+        std::fs::copy(root.join("packages/modules/clipboard/web/js").join(src), dir.join(dst))
+            .expect("copy clipboard web host module");
+    }
     std::fs::write(dir.join("system_env_host.js"), SYSTEM_ENV_HOST_JS).expect("write system_env_host.js");
     std::fs::write(dir.join("driver.mjs"), DRIVER_MJS).expect("write driver.mjs");
 

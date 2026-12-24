@@ -3,7 +3,7 @@
 //! (`default_execute_<snake>_batch`) shared across both `impl = "host"` and `impl = "rust"`.
 
 use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
-use crate::schema::HybridFileSpec;
+use crate::schema::{HybridFileSpec, HybridType};
 use crate::model::batch::DirectBatchSpec;
 use crate::model::direct::{fixed_wire_size, mod_schema_hash_const};
 use crate::writer::CodeWriter;
@@ -13,7 +13,7 @@ pub(crate) mod transport;
 pub(crate) mod wire_emitter;
 
 use exec::{emit_batch_op_ref_and_iter, emit_default_execute_batch};
-use super::super::type_map::{RESULT, rust_owned_type, rust_param_type};
+use super::super::type_map::{RESULT, rust_concrete_param_type, rust_owned_type};
 use super::super::wire::codec_gen::{emit_wire_encode_stmt, wire_decode_expr};
 use super::super::{emit_doc_comments, GENERATED_ALLOW_ATTR};
 
@@ -77,7 +77,13 @@ fn emit_batch_op_closure(
 ) {
     writeln!(out, "{indent}nativeview_abi::codec::ByteSink::put_u16(_nv_w, {}u16)?;", bm.opcode);
     for p in &bm.method.params {
-        emit_wire_encode_stmt(out, indent, "_nv_w", &rust_ident(&p.name), &p.ty);
+        let pn = rust_ident(&p.name);
+        let expr = if matches!(p.ty, HybridType::Bytes) {
+            format!("{pn}.as_ref()")
+        } else {
+            pn
+        };
+        emit_wire_encode_stmt(out, indent, "_nv_w", &expr, &p.ty);
     }
     writeln!(out, "{indent}{RESULT}::Ok(())");
 }
@@ -121,7 +127,7 @@ fn emit_batch_builder(
         writeln!(out, "    #[inline]");
         write!(out, "    pub fn {mn}(&mut self");
         for p in &bm.method.params {
-            write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
+            write!(out, ", {}: {}", rust_ident(&p.name), rust_concrete_param_type(&p.ty));
         }
         if bm.has_reply {
             let ok_ty = rust_owned_type(bm.ok_ty);

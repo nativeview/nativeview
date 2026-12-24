@@ -1,1 +1,1 @@
-export * from '../web/ts/secure_store_hybrid.generated.ts';
+export * from './secure_store_hybrid.generated.ts';

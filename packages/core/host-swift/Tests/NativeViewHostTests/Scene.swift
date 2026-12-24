@@ -5,7 +5,6 @@ import NativeViewHost
 import NativeViewHostAbi
 import XCTest
 
-extension NvSceneFact: SceneFactABI {}
 
 /// A surface that counts dispatched batches and reports a change for every non-empty one.
 private final class CountingSurface: SceneSurface, @unchecked Sendable {

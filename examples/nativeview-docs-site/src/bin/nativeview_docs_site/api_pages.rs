@@ -215,9 +215,12 @@ impl ApiPagesStamp {
         let mut shards_bytes = 0usize;
         for (crate_idx, lang) in idx.crate_language_shards() {
             let krate = &idx.crates[crate_idx];
-            let Some(shard) = idx.crate_shard_in(crate_idx, lang) else {
+            let Some(mut shard) = idx.crate_shard_in(crate_idx, lang) else {
                 continue;
             };
+            idx.store_shard_analysis(&mut shard).map_err(|e| {
+                format!("failed to analyze API shard {} ({}): {e}", krate.name, lang.as_str())
+            })?;
             let shard_bytes = shard.encode().map_err(|e| {
                 format!("failed to encode API shard {} ({}): {e}", krate.name, lang.as_str())
             })?;

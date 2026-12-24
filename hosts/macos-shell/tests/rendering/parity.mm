@@ -363,11 +363,20 @@ void test_typography_parity() {
   CHECK(ps != nil && near(ps.minimumLineHeight, 36.0));
   CHECK([attrs[NSUnderlineStyleAttributeName] integerValue] != 0);
   CHECK([attrs[NSStrikethroughStyleAttributeName] integerValue] != 0);
-  // Overline paints a crisp, pixel-aligned 1 pt line over the label's top point at every backing
-  // scale: every device row of that point is inked, independent of the main screen's scale.
+  // The overline is one crisp 1 pt rule on the font's ascent line: `scale` fully inked, opaque
+  // device rows with clear rows around them, and nothing at the top of the taller 36 pt line box.
   for (const NSInteger scale : {NSInteger{1}, NSInteger{2}, NSInteger{3}}) {
     NSBitmapImageRep *lblRep = render_view(lbl, scale);
-    for (NSInteger row = 0; row < scale; ++row) CHECK(inked_pixels(lblRep, scale, row, 4, 60) > 10 * scale);
+    const int full = static_cast<int>(56 * scale);  // columns 4..60 pt, inside the text
+    NSInteger top = 0;
+    while (top < lblRep.pixelsHigh && inked_pixels(lblRep, scale, top, 4, 60) == 0) ++top;
+    CHECK(top >= 4 * scale && top < 18 * scale);
+    for (NSInteger row = top; row < top + scale; ++row) {
+      CHECK(inked_pixels(lblRep, scale, row, 4, 60) == full);
+      CHECK([lblRep colorAtX:30 * scale y:row].alphaComponent > 0.95);
+    }
+    CHECK([lblRep colorAtX:30 * scale y:top - 1].alphaComponent < 0.02);
+    CHECK(inked_pixels(lblRep, scale, top + scale, 4, 60) < full);
   }
 
   // `white_space: pre` must NOT force single-line mode or 1-line cap!

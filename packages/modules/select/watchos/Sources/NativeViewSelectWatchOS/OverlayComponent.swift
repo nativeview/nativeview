@@ -7,6 +7,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewSelectApple
 import NativeViewWatchOS
 import SwiftUI
@@ -80,17 +81,7 @@ internal struct NvSwiftUISelectView: View {
               index < descriptor.model.options.count,
               !descriptor.model.options[index].disabled
         else { return }
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: descriptor.id.raw,
-            timestampUs: NvEvent.nowUs(),
-            kind: .tableEvent,
-            payload: .tableWords(
-                table: NvSelectTables.Select.key,
-                event: NvSelectTables.Select.Event.change.rawValue,
-                p0: UInt32(index)
-            )
-        ))
+        controller.dispatchTableEvent(NvSelectTables.Select.key, NvSelectTables.Select.Event.change.rawValue, node: descriptor.id, p0: UInt32(index))
     }
 
     private var resolvedTint: Color? {

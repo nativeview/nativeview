@@ -8,7 +8,8 @@ use nativeview_abi::{
     NodeId, PointerEventInput, SurfaceId, TimestampUs,
 };
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_markdown::{MarkdownInput, TextSelection, markdown_shortcut_modifier};
+use nativeview_markdown::{MarkdownInput, TextSelection};
+use nativeview_ui::text_editing::editor_shortcut_modifier;
 use nativeview_store::NodeStore;
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Accessibility, AccessibilityRef, AriaRelations};
@@ -233,5 +234,5 @@ pub(super) fn last(log: &Log) -> String {
 }
 
 pub(super) fn primary() -> EventFlags {
-    markdown_shortcut_modifier()
+    editor_shortcut_modifier()
 }

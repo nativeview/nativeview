@@ -141,7 +141,7 @@ recipe! {
         base: {
             root: "fixed flex bg-popover text-popover-foreground border hc:border-2 border-border shadow-lg",
             handle: "shrink-0 flex items-center justify-center rounded-sm cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            handle_bar: "rounded-full bg-border-strong",
+            handle_bar: "rounded-full bg-border-strong opacity-65",
             header: "w-full shrink-0 flex flex-row flex-wrap items-center justify-between gap-1 px-4 py-3",
             title: "shrink min-w-0 break-words text-sm font-bold text-left text-foreground",
             close: "shrink-0 min-h-[30px] px-2 py-1 flex flex-row items-center justify-center rounded-md bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
@@ -183,7 +183,7 @@ recipe! {
             },
             native_chrome: bool {
                 true => {
-                    root: "border-0 shadow-none rounded-none",
+                    root: "border-0 border-t border-transparent shadow-none rounded-none",
                 },
             },
         },
@@ -201,10 +201,10 @@ recipe! {
     pub struct SheetDockRecipe {
         slots: { root, grabber, grabber_bar, content },
         base: {
-            root: "flex flex-col items-center justify-center bg-popover text-popover-foreground border-border select-none",
+            root: "flex flex-col items-center bg-popover text-popover-foreground border-border select-none",
             grabber: "w-full shrink-0 flex flex-row items-center justify-center pt-2 pb-1",
             grabber_bar: "w-9 h-1 rounded-full bg-border-strong opacity-65",
-            content: "w-full flex flex-row items-center justify-center gap-2 min-w-0",
+            content: "w-full grow flex flex-row items-center justify-center gap-2 min-w-0",
         },
         variants: {
             floating: bool {

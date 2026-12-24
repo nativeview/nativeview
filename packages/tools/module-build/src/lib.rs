@@ -1,9 +1,9 @@
-//! Shared `build.rs` helpers (`cc`-only) for compiling Native View Engine OS capability cores.
+//! Shared `build.rs` helpers for compiling Native View Engine OS capability cores.
 //!
 //! Capability modules under `packages/modules/*` — and third-party modules scaffolded with
 //! `nv new module` — share one tiny, dependency-light compilation pipeline for Objective-C
 //! (`.m` on macOS / iOS), Win32 C (`.c` on Windows), and plain or `pkg-config`-probed Linux C
-//! cores without pulling in `nativeview-codegen` at build time.
+//! cores, with the core C runtime headers they include.
 //!
 //! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 //! crate (with `features = ["codegen"]` if re-exporting authoring tools); use
@@ -78,7 +78,8 @@
 //!   an opt-in `native` Cargo feature; [`rerun_if_changed`] emits `cargo:rerun-if-changed`.
 //! - **Core C runtime headers**: [`core_include_dir`] holds the portable C11 headers module cores
 //!   share (`<nv/host/api.h>`, `<nv/host/xxh64.h>`, the generated `nv_abi` and `nv_wire_c11`
-//!   headers); every compile helper adds it to the include path after the module's own directories.
+//!   headers). A checkout and a Cargo `git` dependency need no codegen step for them; every compile
+//!   helper adds the directory to the include path after the module's own directories.
 //! - **Generated headers**: [`require_headers`] watches the headers a core needs and fails with
 //!   the `cargo xtask codegen abi` hint ([`MissingHeader`]) when a gitignored one is not generated yet.
 //! - **Apple Objective-C cores**: [`AppleCoreConfig`], [`compile_apple_core`],

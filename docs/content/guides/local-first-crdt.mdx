@@ -38,6 +38,7 @@ Application state (`WorkspaceState` `NV_STUDIO_STATE`, `SignalArchive` `NV_SIG1`
 | **Counters** | `GCounter`, `PnCounter` | Per-peer monotonic increment/decrement vectors (reactions, unread counts, votes) |
 | **Observed-Remove Set** | `OrSet<T>` | Add-wins sets supporting concurrent add + remove without resurrection bugs (tags, labels, members) |
 | **Replicated Growable Array** | `RgaList<T>` | Ordered sequences with causal insertion and tombstoning (collaborative doc blocks, checklists, kanban order) |
+| **Collaborative Text** | `TextSeq` | Text that merges by character, with overlapping formatting marks, stable anchors, and undo of one's own edits |
 
 ### Interactive Multi-Peer CRDT Simulator
 
@@ -56,7 +57,7 @@ magic("NV_CRDT": 8B) | version(u16=2) | sender(u64)
   | checksum(u64 XXH64 over all preceding bytes)
 ```
 
-Supported record tags: `1 = LwwSet`, `2 = GCounterSet`, `3 = PnCounterSet`, `4 = OrSetAddU64`, `5 = OrSetRemove`, `6 = RgaInsert`, `7 = RgaDelete`, `8 = OrSetAddStr`.
+Supported record tags: `1 = LwwSet`, `2 = GCounterSet`, `3 = PnCounterSet`, `4 = OrSetAddU64`, `5 = OrSetRemove`, `6 = RgaInsert`, `7 = RgaDelete`, `8 = OrSetAddStr`, `9 = Text` (insert, delete, or mark), `10 = Skipped` (operations the sender does not pass on).
 
 <LangOnly lang="rust">
 

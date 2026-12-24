@@ -131,6 +131,8 @@ pub use retained::{
     with_mount_prop_entries, CoreHostServices, HostBindingState, RetainedFrameClock,
     RetainedKeyDirective, RetainedSession, SlotHostBinding,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use retained::ManagedHotApp;
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub use retained::{resolve_dylib_path, HotReloadClient, PendingReloadAckTracker};
 pub use nativeview_layout::{FocusTraversalOutcome, FocusTraverseFlags};

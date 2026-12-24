@@ -10,7 +10,7 @@ use nativeview_engine::TextExchange;
 use nativeview_layout::{
     A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
 };
-use nativeview_store::{NodeId, NodeStore, TableSet, TableSlot};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, TableSet, TableSlot};
 
 use crate::hooks::{CompositorPlugins, PluginPaintPhase};
 
@@ -357,33 +357,18 @@ impl<S> RetainedTableRegistry<S> {
         self.slots.iter_masked(self.active_mask(store, node))
     }
 
-    /// Finds the registered plugin owning editable control `node`, if any.
-    #[inline]
-    pub fn edit_system_for(&self, store: &NodeStore, node: NodeId) -> Option<&S>
-    where
-        S: CompositorTableSystem,
-    {
-        let mask = if self.edit_handlers == 0 {
-            0
-        } else {
-            store.node_tables(node).raw() & self.edit_handlers
-        };
-        if mask == 0 {
-            return None;
-        }
-        self.slots
-            .iter_masked(mask)
-            .find(|sys| sys.edit_handler().is_some_and(|h| h.handles_node(store, node)))
-    }
-
     /// Finds the [`EditHandler`] owning `node`, if any.
     #[inline]
     pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn EditHandler>
     where
         S: CompositorTableSystem,
     {
-        self.edit_system_for(store, node)
-            .and_then(|s| s.edit_handler())
+        if self.edit_handlers == 0 {
+            return None;
+        }
+        self.slots
+            .iter_masked(store.node_tables(node).raw() & self.edit_handlers)
+            .find_map(|sys| sys.edit_handler().filter(|h| h.handles_node(store, node)))
     }
 
     /// Visits every registered [`EditHandler`] in registration order.
@@ -422,18 +407,7 @@ impl<S> RetainedTableRegistry<S> {
     where
         S: CompositorTableSystem,
     {
-        if self.edit_handlers == 0 {
-            return None;
-        }
-        let mut out = None;
-        self.slots.for_each_in_mask(self.edit_handlers, |sys| {
-            if out.is_none()
-                && let Some(h) = sys.edit_handler()
-            {
-                out = f(h);
-            }
-        });
-        out
+        self.slots.find_map_in_mask(self.edit_handlers, |sys| f(sys.edit_handler()?))
     }
 
     /// Dispatches a keyboard press to the [`EditHandler`] owning `node`, returning `(outcome,
@@ -492,6 +466,79 @@ impl<S> RetainedTableRegistry<S> {
     {
         self.edit_handler_for(ctx.store, node)?
             .handle_a11y_edit(ctx, node, op)
+    }
+
+    /// Synchronizes plugin commit hooks (`remove_node`, `prepare_batch`, watcher invalidation,
+    /// resource-change invalidation, and `invalidates_on_children`), bumping per-node plugin
+    /// epochs and appending invalidated nodes into `plugin_dirty`.
+    ///
+    /// When `include_lifecycle_nodes` is `true`, `changes.created` and `changes.removed` also bump
+    /// plugin epochs and enter `plugin_dirty`.
+    pub fn prepare_commit(
+        &self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        plugin_epochs: &mut Vec<u64>,
+        plugin_dirty: &mut Vec<NodeId>,
+        include_lifecycle_nodes: bool,
+    ) where
+        S: CompositorTableSystem,
+    {
+        if self.is_empty() {
+            return;
+        }
+        if include_lifecycle_nodes {
+            for &id in changes.created.iter().chain(changes.removed.iter()) {
+                bump_plugin_epoch(plugin_epochs, id);
+                plugin_dirty.push(id);
+            }
+        }
+        for &id in &changes.removed {
+            self.remove_node(id);
+        }
+        for tc in changes.tables() {
+            let slot = tc.slot;
+            if let Some(sys) = self.get(slot) {
+                sys.prepare_batch(store, &tc.nodes, &tc.detached);
+                for &id in tc.nodes.iter().chain(tc.detached.iter()) {
+                    bump_plugin_epoch(plugin_epochs, id);
+                    plugin_dirty.push(id);
+                }
+                if (self.remove_node & slot.bit()) != 0 {
+                    for &id in &tc.detached {
+                        sys.remove_node(id);
+                    }
+                }
+            }
+            let watchers = self.watchers_of(slot);
+            if watchers != 0 {
+                for &id in tc.nodes.iter().chain(tc.detached.iter()) {
+                    if store.is_live(id) && (store.node_tables(id).raw() & watchers) != 0 {
+                        bump_plugin_epoch(plugin_epochs, id);
+                        plugin_dirty.push(id);
+                    }
+                }
+            }
+        }
+        let res_start = plugin_dirty.len();
+        store.for_each_slot_owner_referencing_changed_resources(
+            self.order_slots(),
+            changes,
+            |_, owner| plugin_dirty.push(owner),
+        );
+        for &owner in &plugin_dirty[res_start..] {
+            bump_plugin_epoch(plugin_epochs, owner);
+        }
+        if self.invalidates_on_children != 0 && !changes.children.is_empty() {
+            for &id in &changes.children {
+                if store.is_live(id)
+                    && (store.node_tables(id).raw() & self.invalidates_on_children) != 0
+                {
+                    bump_plugin_epoch(plugin_epochs, id);
+                    plugin_dirty.push(id);
+                }
+            }
+        }
     }
 
     /// Notifies opting-in plugins of `node`'s removal.

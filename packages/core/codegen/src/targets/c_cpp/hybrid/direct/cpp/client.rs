@@ -187,7 +187,7 @@ pub(crate) fn emit_cpp_unified_client(
         writeln!(out, "    {client} _c(nv::host::ServiceRegistry::default_transport());");
         writeln!(out, "    auto _d = std::make_shared<DirectT>();");
         if model.batch.is_some() {
-            writeln!(out, "    _c.submit_batch_ = [_d](const {pascal}Batch& b) -> OwnedBatchReplies {{ return _d->submitBatch(b); }};");
+            writeln!(out, "    _c.submit_batch_ = [_d](const {pascal}Batch& b) {{ return _d->submitBatch(b); }};");
         }
         writeln!(out, "    _c.direct_ = std::move(_d);");
         writeln!(out, "    return _c;");
@@ -218,9 +218,9 @@ pub(crate) fn emit_cpp_unified_client(
         emit_cpp_client_method(out, api, model, cm, spec);
     }
 
-    if model.is_rust_impl && model.batch.is_some() {
-        let batch_ty = format!("{pascal}Batch");
-        let sig = format!("[[nodiscard]] OwnedBatchReplies submit_batch(const {batch_ty}& batch) const");
+    if let Some(batch) = model.batch.as_ref().filter(|_| model.is_rust_impl) {
+        let ret = if batch.has_replies { "[[nodiscard]] OwnedBatchReplies" } else { "void" };
+        let sig = format!("{ret} submit_batch(const {pascal}Batch& batch) const");
         writeln!(out, "  {sig} {{");
         writeln!(out, "    if (!submit_batch_) throw BatchError(NV_MOD_UNSUPPORTED, std::nullopt, \"submit_batch requires direct C-ABI backend\");");
         writeln!(out, "    return submit_batch_(batch);");
@@ -274,8 +274,9 @@ pub(crate) fn emit_cpp_unified_client(
     }
     if model.is_rust_impl {
         writeln!(out, "  std::shared_ptr<Hybrid{pascal}Spec> direct_;");
-        if model.batch.is_some() {
-            writeln!(out, "  std::function<OwnedBatchReplies(const {pascal}Batch&)> submit_batch_;");
+        if let Some(batch) = &model.batch {
+            let ret = if batch.has_replies { "OwnedBatchReplies" } else { "void" };
+            writeln!(out, "  std::function<{ret}(const {pascal}Batch&)> submit_batch_;");
         }
     }
     if (model.has_in_process_host || model.is_rust_impl) && model.methods.iter().any(|m| m.is_async) {

@@ -40,7 +40,6 @@ use nativeview_view::{View, component};
 #[cfg(feature = "filesystem")]
 pub use crate::direct_host_fs::{
     MAX_IMPORT_MARKDOWN_BYTES, filesystem_available,
-    read_markdown_file_bounded, write_markdown_file,
 };
 #[cfg(feature = "filesystem")]
 pub(crate) use crate::direct_host_fs::{FsOpController, FsOpOwner};

@@ -39,6 +39,8 @@ impl WebBackend {
         if clear_existing {
             container.set_inner_html("");
         }
+        // Lets the surface stop queued work at a time budget (`nativeview_view::FrameJob`).
+        nativeview_engine::ext::frame::set_work_clock(Some(|| crate::events::wasm_helpers::now_us().0));
         let mut backend = Self::new();
         backend.renderer.dom_shadow = crate::table_system::shadow::DomShadow::new(random_seed());
         if container.get_attribute(crate::document_host::MOUNT_ROOT_ATTR).as_deref() != Some("") {
@@ -137,6 +139,7 @@ impl WebBackend {
         self.own_text.clear();
         self.last_requested_scroll_seq.clear();
         self.pending_scroll_sync.clear();
+        self.held_scrolls.clear();
         if let Some(ms) = self.maintain_scroll.as_deref_mut() {
             ms.clear();
         }
@@ -578,6 +581,7 @@ impl WebBackend {
                 scroll_synced = true;
             }
         }
+        self.held_scrolls.follow_commit(&self.programmatic_scroll_guard);
         // If descendant `@container anchored(fallback: ...)` rules changed, re-evaluate enclosing
         // anchored elements so JS fallback activates/deactivates when `Side*`/tactic rules appear.
         if let Some(anchors) = self.anchor_fallback.as_deref_mut() {

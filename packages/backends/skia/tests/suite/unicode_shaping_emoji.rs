@@ -332,13 +332,16 @@ fn arabic_rtl_contextual_shaping_ligatures_and_mixed_bidi_caret_hit_test() {
     }
     assert!(h_hits.len() >= 4, "harakat hit-test must resolve distinct grapheme clusters, got {h_hits:?}");
 
-    // Mixed LTR + RTL harakat (`"Hello مَرْحَبًا"`): Arabic clusters step strictly RTL despite marks.
+    // Mixed LTR + RTL harakat (`"Hello مَرْحَبًا"`): the caret between the runs stays at the end of the
+    // base-direction run; inside the Arabic run carets step strictly RTL despite marks.
     let hello_harakat = "Hello مَرْحَبًا";
     let ar_off = "Hello ".len();
     let mut hh_ar_bounds: Vec<usize> = hello_harakat[ar_off..].grapheme_indices(true).map(|(i, _)| ar_off + i).collect();
     hh_ar_bounds.push(hello_harakat.len());
     let hh_carets: Vec<f32> = hh_ar_bounds.iter().map(|&b| engine.caret_rect(hello_harakat, &style, None, b).x).collect();
-    for w in hh_carets.windows(2) {
+    let hello_end = engine.caret_rect("Hello ", &style, None, ar_off).x;
+    assert!((hh_carets[0] - hello_end).abs() < 0.5, "boundary caret must stay at x={hello_end}: {hh_carets:?}");
+    for w in hh_carets[1..].windows(2) {
         assert!(w[0] > w[1] + 0.1, "'Hello مَرْحَبًا' Arabic carets must step RTL without mark collapse: {hh_carets:?}");
     }
 
@@ -352,8 +355,9 @@ fn arabic_rtl_contextual_shaping_ligatures_and_mixed_bidi_caret_hit_test() {
     let hl_c0 = engine.caret_rect(hello_la, &style, None, la_start);
     let hl_cm = engine.caret_rect(hello_la, &style, None, la_mid);
     let hl_ce = engine.caret_rect(hello_la, &style, None, la_end);
+    assert!((hl_c0.x - hello_end).abs() < 0.5, "boundary caret must stay at x={hello_end}, got {hl_c0:?}");
     assert!(
-        hl_c0.x > hl_cm.x + 0.5 && hl_cm.x > hl_ce.x + 0.5,
+        hl_cm.x > hl_ce.x + 0.5,
         "'Hello لَا' ligated caret interpolation collapsed: start={hl_c0:?}, mid={hl_cm:?}, end={hl_ce:?}"
     );
     assert_eq!(engine.caret_rect(hello_la, &style, None, la_start + 2), hl_c0);
@@ -371,7 +375,9 @@ fn arabic_rtl_contextual_shaping_ligatures_and_mixed_bidi_caret_hit_test() {
     let rd_mid = engine.caret_rect(rtl_decomp, &style, None, e_mid);
     let rd_end = engine.caret_rect(rtl_decomp, &style, None, e_end);
     assert_eq!(rd_mid, rd_start, "mid-grapheme offset inside e+U+0301 must clamp to grapheme start");
-    assert!(rd_end.x > rd_start.x + 1.0, "trailing caret on 'مرحبا e\\u{{0301}}' dropped base width: start={rd_start:?}, end={rd_end:?}");
+    // `e` starts at x=0, left of the Arabic run: its trailing edge and the boundary caret coincide.
+    assert!(rd_end.x > 1.0, "trailing caret on 'مرحبا e\\u{{0301}}' dropped base width: {rd_end:?}");
+    assert!((rd_end.x - rd_start.x).abs() < 0.5, "boundary caret must stay at the Arabic run: start={rd_start:?}, end={rd_end:?}");
     let rd_w = engine.measure_text(rtl_decomp, 22.0, None).0;
     for i in 0..=24 {
         let x = -2.0 + ((rd_w + 4.0) * i as f32) / 24.0;

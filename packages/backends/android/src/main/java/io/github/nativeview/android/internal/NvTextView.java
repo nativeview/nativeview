@@ -98,6 +98,10 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
         return !pointerEventsNone && clipHelper.containsTouch(this, ev) && super.dispatchTouchEvent(ev);
     }
+    @Override public boolean onTouchEvent(MotionEvent ev) {
+        if (!isTextSelectable()) NvBoxViews.focusOnTap(this, ev);
+        return super.onTouchEvent(ev);
+    }
     @Override public void draw(Canvas canvas) { maskHelper.draw(this, canvas, 0f, 0f, drawClipped); }
 
     /** {@code true} when a font settings or font-family resource of the plain text style republished. */

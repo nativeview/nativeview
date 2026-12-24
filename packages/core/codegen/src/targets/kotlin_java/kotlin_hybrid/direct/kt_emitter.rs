@@ -21,12 +21,13 @@ use super::batch::{
 };
 use super::client::emit_kotlin_unified_client;
 use super::codec::{
-    emit_kotlin_wire_read, emit_kotlin_wire_write, kt_direct_host_param_type,
+    emit_kotlin_wire_read, emit_kotlin_param_write, emit_kotlin_wire_write, kt_direct_host_param_type,
     kt_dispatch_method_name,
 };
 use super::events::{emit_kotlin_direct_constants, emit_kotlin_module_event};
 use super::super::type_helpers::{
-    kotlin_jni_param_type, kotlin_jni_return_type, kotlin_method_sig, kotlin_type,
+    kotlin_bytes_overload_masks, kotlin_jni_param_type, kotlin_jni_return_type,
+    kotlin_method_sig_with_mask, kotlin_type,
 };
 
 pub(crate) fn emit_kotlin_direct_module(
@@ -68,7 +69,24 @@ fn emit_kotlin_direct_rust_client(
 ) {
     writeln!(out, "interface Hybrid{pascal}Spec {{");
     for method in &m.methods {
-        writeln!(out, "    {}", kotlin_method_sig(method));
+        let mname = kotlin_ident(&to_camel_case(&method.name));
+        for (mask_idx, mask) in kotlin_bytes_overload_masks(&method.params).iter().enumerate() {
+            let sig = kotlin_method_sig_with_mask(method, mask);
+            if mask_idx == 0 {
+                writeln!(out, "    {sig}");
+            } else {
+                let fwd: Vec<String> = method
+                    .params
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, p)| {
+                        let pn = kotlin_ident(&p.name);
+                        if mask[idx] { format!("WireCodec.rawBytes({pn})") } else { pn }
+                    })
+                    .collect();
+                writeln!(out, "    {sig} = {mname}({})", fwd.join(", "));
+            }
+        }
     }
     writeln!(out, "}}");
     writeln!(out);
@@ -87,8 +105,12 @@ fn emit_kotlin_direct_rust_client(
     for method in &m.methods {
         let jni_name = format!("native{}", to_pascal_case(&method.name));
         let mut params = vec!["_nvHandle: Long".to_owned()];
-        for p in &method.params {
-            params.push(format!("{}: {}", kotlin_ident(&p.name), kotlin_jni_param_type(&p.ty)));
+        for (idx, p) in method.params.iter().enumerate() {
+            let jty = kotlin_jni_param_type(&p.ty);
+            params.push(format!("{}: {jty}", kotlin_ident(&p.name)));
+            if jty == "ByteBuffer" {
+                params.push(format!("_nvLen{idx}: Int"));
+            }
         }
         let ret = kotlin_jni_return_type(&method.return_type);
         let ret_suffix = if ret == "Unit" { String::new() } else { format!(": {ret}") };
@@ -116,11 +138,57 @@ fn emit_kotlin_direct_rust_client(
 
     for method in &m.methods {
         let jni_name = format!("native{}", to_pascal_case(&method.name));
-        writeln!(out, "    override {} {{", kotlin_method_sig(method));
-        let mut args = vec!["this.handle".to_owned()];
-        for (idx, p) in method.params.iter().enumerate() {
-            let pname = kotlin_ident(&p.name);
-            match &p.ty {
+        for mask in kotlin_bytes_overload_masks(&method.params) {
+            writeln!(out, "    override {} {{", kotlin_method_sig_with_mask(method, &mask));
+            let mut args = vec!["this.handle".to_owned()];
+            // Buffer arguments are staged on the thread's argument stack, released when the call returns.
+            let staged = method.params.iter().any(|p| kotlin_jni_param_type(&p.ty) == "ByteBuffer");
+            let ind = if staged {
+                writeln!(out, "        val _nvArgs = DirectArgs.current()");
+                writeln!(out, "        val _nvMark = _nvArgs.mark()");
+                writeln!(out, "        try {{");
+                "            "
+            } else {
+                "        "
+            };
+            for (idx, p) in method.params.iter().enumerate() {
+                let pname = kotlin_ident(&p.name);
+                match &p.ty {
+                    HybridType::Bool
+                    | HybridType::U8
+                    | HybridType::U16
+                    | HybridType::Usize
+                    | HybridType::I32
+                    | HybridType::U32
+                    | HybridType::I64
+                    | HybridType::U64
+                    | HybridType::F32
+                    | HybridType::F64
+                    | HybridType::ModStatus
+                    | HybridType::String => args.push(pname),
+                    HybridType::Enum(_) => args.push(format!("{pname}.rawValue")),
+                    HybridType::Handle(_) => args.push(format!("{pname}.requireRawValue()")),
+                    HybridType::Bytes => {
+                        writeln!(out, "{ind}val _nvB{idx} = _nvArgs.stage({pname})");
+                        args.push(format!("_nvB{idx}"));
+                        args.push(format!("_nvB{idx}.limit()"));
+                    }
+                    other => {
+                        writeln!(out, "{ind}val _nvBuf{idx} = WireCodec.Writer()");
+                        emit_kotlin_param_write(out, ind, &format!("_nvBuf{idx}"), &pname, other, mask[idx], spec);
+                        writeln!(out, "{ind}val _nvB{idx} = _nvArgs.stage(_nvBuf{idx})");
+                        args.push(format!("_nvB{idx}"));
+                        args.push(format!("_nvB{idx}.limit()"));
+                    }
+                }
+            }
+            let call = format!("{jni_name}({})", args.join(", "));
+            let effective_ret = match &method.return_type {
+                HybridType::Result { ok, .. } => ok.as_ref(),
+                other => other,
+            };
+            match effective_ret {
+                HybridType::Void => writeln!(out, "{ind}{call}"),
                 HybridType::Bool
                 | HybridType::U8
                 | HybridType::U16
@@ -132,53 +200,30 @@ fn emit_kotlin_direct_rust_client(
                 | HybridType::F32
                 | HybridType::F64
                 | HybridType::ModStatus
-                | HybridType::String => args.push(pname),
-                HybridType::Enum(_) => args.push(format!("{pname}.rawValue")),
-                HybridType::Handle(_) => args.push(format!("{pname}.requireRawValue()")),
-                HybridType::Bytes => args.push(format!("HybridRuntime.directBuffer({pname})")),
+                | HybridType::String
+                | HybridType::Bytes => writeln!(out, "{ind}return {call}"),
+                HybridType::Enum(e) => writeln!(out, "{ind}return {e}.fromRaw({call})"),
+                HybridType::Handle(h) => {
+                    writeln!(out, "{ind}val _nvH = {call}");
+                    writeln!(out, "{ind}if (_nvH == 0L) throw DirectException(WireCodec.ModStatus.CODEC.code, \"zero {h} returned from JNI\")");
+                    writeln!(out, "{ind}return {h}(_nvH)");
+                }
                 other => {
-                    writeln!(out, "        val _nvBuf{idx} = WireCodec.Writer()");
-                    emit_kotlin_wire_write(out, "        ", &format!("_nvBuf{idx}"), &pname, other, spec, 0);
-                    args.push(format!("_nvBuf{idx}.toDirectBuffer()"));
+                    writeln!(out, "{ind}val _nvR = WireCodec.Reader({call})");
+                    writeln!(out, "{ind}val _nvOut: {}", kotlin_type(other));
+                    emit_kotlin_wire_read(out, ind, "_nvR", "_nvOut", other, spec, 0);
+                    writeln!(out, "{ind}_nvR.requireEnd()");
+                    writeln!(out, "{ind}return _nvOut");
                 }
             }
-        }
-        let call = format!("{jni_name}({})", args.join(", "));
-        let effective_ret = match &method.return_type {
-            HybridType::Result { ok, .. } => ok.as_ref(),
-            other => other,
-        };
-        match effective_ret {
-            HybridType::Void => writeln!(out, "        {call}"),
-            HybridType::Bool
-            | HybridType::U8
-            | HybridType::U16
-            | HybridType::Usize
-            | HybridType::I32
-            | HybridType::U32
-            | HybridType::I64
-            | HybridType::U64
-            | HybridType::F32
-            | HybridType::F64
-            | HybridType::ModStatus
-            | HybridType::String
-            | HybridType::Bytes => writeln!(out, "        return {call}"),
-            HybridType::Enum(e) => writeln!(out, "        return {e}.fromRaw({call})"),
-            HybridType::Handle(h) => {
-                writeln!(out, "        val _nvH = {call}");
-                writeln!(out, "        if (_nvH == 0L) throw DirectException(WireCodec.ModStatus.CODEC.code, \"zero {h} returned from JNI\")");
-                writeln!(out, "        return {h}(_nvH)");
+            if staged {
+                writeln!(out, "        }} finally {{");
+                writeln!(out, "            _nvArgs.release(_nvMark)");
+                writeln!(out, "        }}");
             }
-            other => {
-                writeln!(out, "        val _nvR = WireCodec.Reader({call})");
-                writeln!(out, "        val _nvOut: {}", kotlin_type(other));
-                emit_kotlin_wire_read(out, "        ", "_nvR", "_nvOut", other, spec, 0);
-                writeln!(out, "        _nvR.requireEnd()");
-                writeln!(out, "        return _nvOut");
-            }
+            writeln!(out, "    }}");
+            writeln!(out);
         }
-        writeln!(out, "    }}");
-        writeln!(out);
     }
     if let Some(ref b) = batch {
         emit_kotlin_direct_client_submit_batch(out, b);

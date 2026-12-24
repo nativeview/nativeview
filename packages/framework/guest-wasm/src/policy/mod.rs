@@ -3,6 +3,7 @@
 
 pub mod camera;
 pub mod events;
+mod http_streams;
 pub mod media;
 pub mod notifications;
 pub mod rewrite;
@@ -22,6 +23,7 @@ use nv_runtime::direct::wire_dispatch::DirectCallPolicy;
 
 use crate::sanitize::normalize_asset_base;
 
+use http_streams::HttpStreamLedger;
 pub use store::{Capability, ClearOriginReport, PermissionDecision, PermissionStore};
 pub use types::{OriginId, OriginPolicyConfig, PostReplyAction, ProxyAction};
 
@@ -241,6 +243,7 @@ pub struct OriginPolicyProxy {
     webview_sessions: Mutex<HashMap<u32, String>>,
     video_sessions: Mutex<HashSet<u32>>,
     media_pickers: Mutex<HashSet<u32>>,
+    http_streams: HttpStreamLedger,
     notifications: Mutex<NotificationMaps>,
 }
 
@@ -279,6 +282,7 @@ impl OriginPolicyProxy {
             webview_sessions: Mutex::new(HashMap::new()),
             video_sessions: Mutex::new(HashSet::new()),
             media_pickers: Mutex::new(HashSet::new()),
+            http_streams: HttpStreamLedger::default(),
             notifications: Mutex::new(NotificationMaps::default()),
         }
     }
@@ -357,6 +361,7 @@ impl OriginPolicyProxy {
         self.webview_sessions.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.video_sessions.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.media_pickers.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.http_streams.clear();
         next
     }
 

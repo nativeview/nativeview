@@ -1,8 +1,8 @@
 function rust_entry() {
-  x05_labeled_break$mini_core$print_i32$h5f620b8465c61963(x05_labeled_break$find$h8ffc377e306a6653(6, 12));
-  x05_labeled_break$mini_core$print_i32$h5f620b8465c61963(x05_labeled_break$find$h8ffc377e306a6653(3, 99));
+  x05_labeled_break$mini_core$print_i32$h1(x05_labeled_break$find$h2(6, 12));
+  x05_labeled_break$mini_core$print_i32$h1(x05_labeled_break$find$h2(3, 99));
 }
-function x05_labeled_break$find$h8ffc377e306a6653(limit, target) {
+function x05_labeled_break$find$h2(limit, target) {
   let i, found, j;
   i = 0;
   found = -1;

@@ -18,8 +18,7 @@ use nativeview_tables::tables::{Layout, Overflow, Scroll, Transform, Visual};
 use nativeview_test_support::count_allocs;
 use nv_runtime::{SurfaceRuntime, TickDemand, TickPriority};
 
-use super::super::c_abi_declarative_runtime::CAbiRuntime;
-use super::super::common::{make_runtime, read_prop, scene_rect, submit_delta};
+use super::super::common::{attach_declarative_motion, make_runtime, read_prop, scene_rect, submit_delta, CAbiRuntime};
 
 const DT: f32 = 1.0 / 120.0;
 
@@ -60,10 +59,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let mut rt = make_runtime();
-        let hook = DeclarativeMotionTickHook::new();
-        let handle = hook.handle();
-        let (_id, waker) = rt.add_tick_hook_with_priority(TickPriority::MOTION, Box::new(hook)).expect("hook");
-        handle.bind_waker(waker);
+        let handle = attach_declarative_motion(&mut rt);
         Self { rt, handle, store: NodeStore::new(), changes: ChangeSet::default(), enc: WireEncoder::default(), buf: Vec::new() }
     }
 

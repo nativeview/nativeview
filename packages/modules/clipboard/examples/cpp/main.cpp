@@ -53,12 +53,12 @@ class ExampleClipboardHost final : public nv::hybrid::ClipboardProvider {
     on_done(NV_MOD_OK);
   }
   std::optional<std::vector<uint8_t>> readImagePng(NvSurfaceToken) override { return std::nullopt; }
-  void writeImagePng(NvSurfaceToken, std::span<const uint8_t>) override {}
+  void writeImagePng(NvSurfaceToken, nv::host::ByteView) override {}
   void readImagePngAsync(NvSurfaceToken, uint64_t,
                          std::function<void(int32_t, std::optional<std::vector<uint8_t>>)> on_done) override {
     on_done(NV_MOD_OK, std::nullopt);
   }
-  void writeImagePngAsync(NvSurfaceToken, uint64_t, std::span<const uint8_t>,
+  void writeImagePngAsync(NvSurfaceToken, uint64_t, nv::host::ByteView,
                           std::function<void(int32_t)> on_done) override {
     on_done(NV_MOD_OK);
   }

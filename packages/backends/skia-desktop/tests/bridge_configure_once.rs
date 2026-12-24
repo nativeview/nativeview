@@ -3,8 +3,7 @@
 //! `DesktopWindowHost::new_with_bridge` (both cold and Frame-0 prewarmed paths).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId, ValidatedEvents};
@@ -16,6 +15,7 @@ use nativeview_engine::{Frame0Meta, Viewport};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_tables::tables::{register_core_tables, Layout, Visual};
+use nativeview_test_support::loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
 
 struct CountingBridge {
     core: Arc<CoreHostServices>,
@@ -91,62 +91,16 @@ impl DesktopApp for StubApp {
     }
 }
 
-static DIR_SEQ: AtomicU64 = AtomicU64::new(1);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(prefix: &str) -> Self {
-        let seq = DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "nv_skia_desktop_{prefix}_{}_{seq}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).expect("create temp test dir");
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn compile_noop_surface_cdylib(dir: &Path) -> PathBuf {
-    let src_path = dir.join("noop_surface_app.rs");
-    let src = r#"
-use std::ffi::c_void;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct NvBufferSlice { pub ptr: *const u8, pub len: usize }
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct NvEventBatch {
-    pub events: *const c_void,
-    pub bytes: *const u8,
-    pub event_count: u32,
-    pub bytes_len: u32,
-}
-
-#[repr(C)]
-pub struct NvSurfaceApi {
-    pub create: unsafe extern "C" fn(u32) -> *mut c_void,
-    pub destroy: unsafe extern "C" fn(*mut c_void),
-    pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
-    pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
-    pub poll_work: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
-    pub set_wake_callback: Option<unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void)>,
-}
-
+    let src = format!(
+        "{SHARED_ABI_DEFS}\n{}",
+        r#"
 unsafe extern "C" fn create(_sid: u32) -> *mut c_void { Box::into_raw(Box::new(1u8)) as *mut c_void }
 unsafe extern "C" fn destroy(h: *mut c_void) {
     if !h.is_null() { let _ = unsafe { Box::from_raw(h as *mut u8) }; }
 }
 unsafe extern "C" fn render(_h: *mut c_void, _fid: u64) -> NvBufferSlice {
-    NvBufferSlice { ptr: std::ptr::null(), len: 0 }
+    NvBufferSlice::EMPTY
 }
 unsafe extern "C" fn dispatch_events(_h: *mut c_void, _b: NvEventBatch) -> u32 { 0 }
 
@@ -154,28 +108,11 @@ static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispa
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
-    if id == 8 { &SURFACE_API as *const NvSurfaceApi as *const c_void } else { std::ptr::null() }
+    if id == NV_IFACE_SURFACE { &SURFACE_API as *const NvSurfaceApi as *const c_void } else { std::ptr::null() }
 }
-"#;
-    std::fs::write(&src_path, src).expect("write stub cdylib source");
-    let ext = if cfg!(target_os = "macos") {
-        "dylib"
-    } else if cfg!(target_os = "windows") {
-        "dll"
-    } else {
-        "so"
-    };
-    let out_path = dir.join(format!("libnoop_surface_app.{ext}"));
-    let status = Command::new("rustc")
-        .arg("--crate-type=cdylib")
-        .arg("--edition=2024")
-        .arg(&src_path)
-        .arg("-o")
-        .arg(&out_path)
-        .status()
-        .expect("invoke rustc for stub cdylib");
-    assert!(status.success(), "rustc failed compiling noop_surface_app");
-    out_path
+"#
+    );
+    compile_test_cdylib(dir, "noop_surface_app", &src)
 }
 
 #[test]
@@ -216,8 +153,8 @@ fn desktop_session_new_with_bridge_configures_backend_once() {
 
 #[test]
 fn desktop_window_host_new_with_bridge_configures_backend_once_cold_and_prewarmed() {
-    let dir = TempDir::new("configure_once");
-    let dylib = compile_noop_surface_cdylib(&dir.0);
+    let dir = TempDirGuard::new("skia-desktop-configure-once");
+    let dylib = compile_noop_surface_cdylib(dir.path());
 
     // 1. Cold path (no Frame-0 snapshot).
     let (cold_bridge, cold_count) = CountingBridge::new();
@@ -241,7 +178,7 @@ fn desktop_window_host_new_with_bridge_configures_backend_once_cold_and_prewarme
     );
 
     // 2. Frame-0 prewarmed path.
-    let frame0_path = dir.0.join("frame0.nv02");
+    let frame0_path = dir.path().join("frame0.nv02");
     let mut seed = DesktopSession::new(
         StubApp::new(),
         SurfaceId::ROOT,

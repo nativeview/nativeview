@@ -9,7 +9,7 @@
 //!   and emits `cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE` (checked via `syn`, not comments).
 //! - Approved native desktop host shells (`hosts/skia-shell`) enable `<mod>/native` across every
 //!   native target triple (`TARGET_TRIPLES_NATIVE`) for every discovered OS-native module they
-//!   depend on.
+//!   depend on. Modules in `UNPROVEN_OS_NATIVE_MODULES` are the reverse: hosts must leave them off.
 //! - No workspace crate outside `ALLOWED_OS_NATIVE_CONSUMERS` enables `<mod>/native` under any
 //!   feature (`StandardFeatures::All`, target or host) across `TARGET_TRIPLES_ALL`.
 //! - Every standalone example app under `packages/modules/*/example/Cargo.toml` never enables
@@ -32,6 +32,9 @@ use crate::dag::{
 use crate::{RepoIndex, Violation};
 
 const ALLOWED_OS_NATIVE_CONSUMERS: &[&str] = &["hosts/skia-shell"];
+/// Modules whose native core has not run on its operating system yet, so no host may ship it.
+/// Remove the entry once it has; the host then has to enable `<mod>/native`.
+const UNPROVEN_OS_NATIVE_MODULES: &[&str] = &["packages/modules/http"];
 const MIN_EXPECTED_OS_NATIVE_MODULES: usize = 9;
 const MIN_EXPECTED_MODULE_EXAMPLES: usize = 3;
 
@@ -388,6 +391,22 @@ pub fn check_os_native_features_opt_in(idx: &RepoIndex) -> Vec<Violation> {
         return violations;
     }
 
+    for unproven in UNPROVEN_OS_NATIVE_MODULES {
+        if !os_modules.iter().any(|(_, dir, _)| dir == unproven) {
+            violations.push(Violation::new(
+                *unproven,
+                1,
+                "UNPROVEN_OS_NATIVE_MODULES",
+                format!("stale entry: `{unproven}` is not an OS-native capability module"),
+            ));
+        }
+    }
+    let unproven_ids: BTreeSet<&PackageId> = os_modules
+        .iter()
+        .filter(|(_, dir, _)| UNPROVEN_OS_NATIVE_MODULES.contains(&dir.as_str()))
+        .map(|(pkg, _, _)| pkg.id())
+        .collect();
+
     let mut os_mod_names = BTreeSet::new();
     let mut os_mod_by_cap = BTreeMap::new();
     for (pkg, dir, _) in &os_modules {
@@ -489,11 +508,23 @@ pub fn check_os_native_features_opt_in(idx: &RepoIndex) -> Vec<Violation> {
                 .collect();
             for mod_pkg in reached_mods {
                 let mod_name = mod_pkg.name();
-                let all_enabled = cargo_sets.iter().all(|cs| {
+                let enables = |cs: &Option<CargoSet<'_>>| {
                     cs.as_ref()
                         .is_some_and(|set| cargo_set_enables_native(set, mod_pkg.id()))
-                });
-                if !all_enabled {
+                };
+                if unproven_ids.contains(mod_pkg.id()) {
+                    if cargo_sets.iter().any(enables) {
+                        violations.push(Violation::new(
+                            rel_manifest(&pkg),
+                            1,
+                            format!("{mod_name}/native"),
+                            format!(
+                                "native desktop host `{}` ({pkg_dir}) must NOT enable `{mod_name}/native`: it is listed in `UNPROVEN_OS_NATIVE_MODULES` because it has not run on its operating system yet",
+                                pkg.name()
+                            ),
+                        ));
+                    }
+                } else if !cargo_sets.iter().all(enables) {
                     violations.push(Violation::new(
                         rel_manifest(&pkg),
                         1,

@@ -4,10 +4,10 @@
 
 use nativeview_abi::{EdgeInsets, FlexAlign, FlexJustify};
 use nativeview_reactive::{LocalSignal, Memo};
-use nativeview_style::TypedStyle;
+use nativeview_style::{tw, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
-use nativeview_ui::{themed_icon, use_theme, Input, Layer};
+use nativeview_ui::{themed_icon, use_theme, Input, InputSlots, Layer};
 use nativeview_view::{component, use_safe_area_insets, view, AriaProps, View};
 
 use crate::i18n_copy::copy;
@@ -256,10 +256,10 @@ pub(crate) fn KitchenSinkToolbar(
                     Input(
                         test_id: "ks-search-input",
                         accessibility_label: "Filter gallery components",
-                        nv_style: TypedStyle::new()
-                            .height_px(28.0)
-                            .min_height_px(28.0)
-                            .padding_xy(8.0, 2.0),
+                        slots: InputSlots {
+                            field: tw!("h-7 min-h-0 px-2 py-0.5 text-sm"),
+                            ..Default::default()
+                        },
                         value: move || search_query.get(),
                         placeholder: move || copy("Filter...", pseudo_memo.get()),
                         on_change: move |v: String| search_query.set(v),

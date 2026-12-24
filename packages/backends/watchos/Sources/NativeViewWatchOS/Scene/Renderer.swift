@@ -131,13 +131,14 @@ public enum NvSceneRenderer {
         ctx.fill(Path(rect), with: .linearGradient(Gradient(stops: stops), startPoint: start, endPoint: end))
     }
 
-    private static func projectionTransform(of mat: NvMat4) -> ProjectionTransform {
-        var ca = CATransform3DIdentity
-        ca.m11 = CGFloat(mat.m.0);  ca.m12 = CGFloat(mat.m.1);  ca.m13 = CGFloat(mat.m.2);  ca.m14 = CGFloat(mat.m.3)
-        ca.m21 = CGFloat(mat.m.4);  ca.m22 = CGFloat(mat.m.5);  ca.m23 = CGFloat(mat.m.6);  ca.m24 = CGFloat(mat.m.7)
-        ca.m31 = CGFloat(mat.m.8);  ca.m32 = CGFloat(mat.m.9);  ca.m33 = CGFloat(mat.m.10); ca.m34 = CGFloat(mat.m.11)
-        ca.m41 = CGFloat(mat.m.12); ca.m42 = CGFloat(mat.m.13); ca.m43 = CGFloat(mat.m.14); ca.m44 = CGFloat(mat.m.15)
-        return ProjectionTransform(ca)
+    /// The x, y and w rows and columns of `mat`: a canvas is flat, so z drops out. Built field by field
+    /// because watchOS has no `CATransform3D`.
+    static func projectionTransform(of mat: NvMat4) -> ProjectionTransform {
+        var p = ProjectionTransform()
+        p.m11 = CGFloat(mat.m.0);  p.m12 = CGFloat(mat.m.1);  p.m13 = CGFloat(mat.m.3)
+        p.m21 = CGFloat(mat.m.4);  p.m22 = CGFloat(mat.m.5);  p.m23 = CGFloat(mat.m.7)
+        p.m31 = CGFloat(mat.m.12); p.m32 = CGFloat(mat.m.13); p.m33 = CGFloat(mat.m.15)
+        return p
     }
 
     /// Paints node `i` and its paint-ordered descendants (shared by Pass 1 and top-layer Pass 2).

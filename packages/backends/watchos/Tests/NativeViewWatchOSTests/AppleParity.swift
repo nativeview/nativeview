@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import SwiftUI
 import XCTest
 @testable import NativeViewWatchOS
@@ -18,8 +19,8 @@ private struct SampleParityProps: Equatable, NvDirectEncodable {
     var count: Int64
     var directPropCount: Int { 2 }
     func encodeDirect(into builder: inout NvDirectPropsBuilder) throws {
-        builder.write("title", title)
-        builder.write("count", count)
+        try builder.write("title", title)
+        try builder.write("count", count)
     }
 }
 

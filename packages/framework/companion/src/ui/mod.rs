@@ -16,7 +16,6 @@ use nativeview_app::{ReactiveRuntimeApp, use_direct_event, use_direct_host};
 use nativeview_interop::traits::use_trait;
 use nativeview_reactive::{LocalSignal, SharedSignal, create_effect};
 use nativeview_style::TypedStyle;
-use nativeview_system_env::SystemEnvBackend;
 use nativeview_system_env::{
     DirectSystemEnvClient, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID, ThemeSnapshot,
     decode_system_env_theme_changed,

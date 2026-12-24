@@ -619,7 +619,7 @@ pub(super) fn render_group<K: Clone + Eq + 'static>(
                 .background(theme.surface.base)
         })
         .child(Match::new(active_panel_memo, move |maybe_id| match maybe_id {
-            Some(pid) => ctx.render_panel.call(pid.clone()),
+            Some(pid) => ctx.render_panel.render(pid.clone()),
             None => AnyView::empty(),
         }));
 

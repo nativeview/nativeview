@@ -743,3 +743,74 @@ mod scrollbar_thumbs {
         assert!(scrollbar_thumb_drag_offset(r, content, true, f32::NAN, 1.0).is_nan());
     }
 }
+
+/// Requests `y` for `sc` as its next request, held or not.
+fn request(store: &mut NodeStore, sc: NodeId, seq: u32, y: f32, held: bool) -> ChangeSet {
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<Scroll>(sc)
+        .requested_scroll_y(Some(y))
+        .requested_scroll_seq(seq)
+        .requested_scroll_held_seq(if held { seq } else { 0 });
+    tx.commit_into(&mut changes);
+    changes
+}
+
+fn resize_content(store: &mut NodeStore, sc: NodeId, height: f32) -> ChangeSet {
+    let mut changes = ChangeSet::default();
+    let child = store.children(sc)[0];
+    let mut tx = store.tx();
+    tx.edit::<Layout>(child).height(Length::points(height));
+    tx.commit_into(&mut changes);
+    changes
+}
+
+#[test]
+fn a_held_request_follows_growing_content_until_it_is_reached() {
+    let (mut store, mut scene, sc) = make_single_scroller(ScrollAxes::Vertical, 200.0, 200.0, 200.0, 300.0);
+    let changes = request(&mut store, sc, 1, 700.0, true);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.scroll_offset(sc).1, 100.0);
+    for (content, offset) in [(500.0, 300.0), (220.0, 20.0), (600.0, 400.0), (2000.0, 700.0)] {
+        let changes = resize_content(&mut store, sc, content);
+        scene.commit_frame(&store, &changes);
+        assert_eq!(scene.scroll_offset(sc).1, offset, "content {content}");
+    }
+    // Reached once, it is an offset like any other.
+    let changes = resize_content(&mut store, sc, 400.0);
+    scene.commit_frame(&store, &changes);
+    let changes = resize_content(&mut store, sc, 2000.0);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.scroll_offset(sc).1, 200.0);
+}
+
+#[test]
+fn a_request_that_is_not_held_is_applied_once() {
+    let (mut store, mut scene, sc) = make_single_scroller(ScrollAxes::Vertical, 200.0, 200.0, 200.0, 300.0);
+    let changes = request(&mut store, sc, 1, 700.0, false);
+    scene.commit_frame(&store, &changes);
+    let changes = resize_content(&mut store, sc, 2000.0);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.scroll_offset(sc).1, 100.0);
+}
+
+#[test]
+fn the_user_and_a_newer_request_end_a_held_one() {
+    let (mut store, mut scene, sc) = make_single_scroller(ScrollAxes::Vertical, 200.0, 200.0, 200.0, 400.0);
+    let changes = request(&mut store, sc, 1, 700.0, true);
+    scene.commit_frame(&store, &changes);
+    let _ = scene.apply_scroll_chain(&store, sc, 0.0, -50.0, ScrollInputKind::DiscreteLines);
+    let changes = resize_content(&mut store, sc, 2000.0);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.scroll_offset(sc).1, 150.0);
+
+    let changes = resize_content(&mut store, sc, 400.0);
+    scene.commit_frame(&store, &changes);
+    let changes = request(&mut store, sc, 2, 700.0, true);
+    scene.commit_frame(&store, &changes);
+    let changes = request(&mut store, sc, 3, 40.0, false);
+    scene.commit_frame(&store, &changes);
+    let changes = resize_content(&mut store, sc, 2000.0);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.scroll_offset(sc).1, 40.0);
+}

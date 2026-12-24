@@ -2,7 +2,6 @@
 //! `LiveDemoView`, scroll-spy heading tracking, themed docs SVGs, and timed clipboard copy reset)
 //! into `nativeview-markdown`'s [`MarkdownHostContext`] extension seam.
 
-#[cfg(feature = "compile")]
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -11,14 +10,10 @@ use nativeview_markdown::{
     CodeReference, MarkdownHost, MarkdownHostContext, ResolvedMarkdownImage, ResolvedMarkdownLink,
     provide_markdown_host_context,
 };
-#[cfg(feature = "compile")]
-use nativeview_mdx::ApiLanguage;
-use nativeview_mdx::{Block, CodeHighlighter, ComponentNode, PropValue};
+use nativeview_mdx::{ApiLanguage, Block, CodeHighlighter, ComponentNode, PropValue};
 use nativeview_view::{AnyView, Prop, View, component};
 
-use crate::api_view::code_links::page_scope;
-#[cfg(feature = "compile")]
-use crate::api_view::code_links::{code_link_view, resolve_code_links};
+use crate::api_view::code_links::{code_link_view, page_scope, resolve_code_links};
 use crate::api_view::popover::{ApiSymbol, api_inline_code_link};
 use crate::api_view::{repo_file_link, repo_file_url};
 use crate::primitives::lang::{
@@ -139,9 +134,14 @@ impl MarkdownHost for DocsMarkdownHost {
         }
         let symbol = state.with_untracked(|s| {
             let content_route = s.config.content_route_for(s.active_route.as_str());
-            let scope = page_scope(s, s.language().to_api());
-            s.api_index
-                .resolve_inline_code(code, &scope)
+            let language = s.language().to_api();
+            s.current_page()
+                .and_then(|page| page.code_refs.as_ref())
+                .and_then(|stored| stored.inline_code(&s.api_index, language, code))
+                .unwrap_or_else(|| {
+                    s.api_index
+                        .resolve_inline_code(code, &page_scope(s, language))
+                })
                 .filter(|link| {
                     !(content_route.as_deref() == Some(link.route.as_str())
                         && link.anchor.is_none())
@@ -159,28 +159,20 @@ impl MarkdownHost for DocsMarkdownHost {
     /// Links identifiers of code blocks across all supported SDK languages to their API pages,
     /// crates, and official standard-library docs.
     fn code_references(&self, lang: Option<&str>, code: &str) -> Vec<CodeReference> {
-        #[cfg(feature = "compile")]
-        {
-            let Some(api_lang) = lang.and_then(ApiLanguage::parse) else {
-                return Vec::new();
-            };
-            let state = self.state;
-            resolve_code_links(state, api_lang, code)
-                .into_iter()
-                .map(|link| {
-                    let target = link.target;
-                    CodeReference {
-                        range: link.range,
-                        wrap: Rc::new(move |token| code_link_view(state, target.clone(), token, true)),
-                    }
-                })
-                .collect()
-        }
-        #[cfg(not(feature = "compile"))]
-        {
-            let _ = (lang, code);
-            Vec::new()
-        }
+        let Some(api_lang) = lang.and_then(ApiLanguage::parse) else {
+            return Vec::new();
+        };
+        let state = self.state;
+        resolve_code_links(state, api_lang, code)
+            .into_iter()
+            .map(|link| {
+                let target = link.target;
+                CodeReference {
+                    range: link.range,
+                    wrap: Rc::new(move |token| code_link_view(state, target.clone(), token, true)),
+                }
+            })
+            .collect()
     }
 
     fn is_code_copied(&self, key: &str) -> Option<bool> {

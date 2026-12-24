@@ -138,6 +138,7 @@ desktop = [
     "dep:nativeview-gestures",
     "nativeview-gestures/layout",
     "dep:nativeview-scroll-physics",
+    "dep:nativeview-text-input",
     "dep:nativeview-text-input-skia",
     "dep:nativeview-button",
     "nativeview-button/layout",

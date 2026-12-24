@@ -25,6 +25,7 @@ pub struct SliverListBuilder {
     pub(crate) padding_start: f32,
     pub(crate) padding_end: f32,
     pub(crate) get_key: Option<Callback<usize, ItemKey>>,
+    pub(crate) render_placeholder: Option<Callback<usize, AnyView>>,
     pub(crate) get_item_type: Option<Callback<usize, ItemType>>,
 }
 
@@ -71,6 +72,12 @@ impl SliverListBuilder {
         self
     }
 
+    /// Sets the placeholder of an item for [`crate::RowContent::Placeholder`].
+    pub fn render_placeholder(mut self, render: impl Fn(usize) -> AnyView + 'static) -> Self {
+        self.render_placeholder = Some(Callback::new(render));
+        self
+    }
+
     /// Finalizes the list sliver with its item renderer.
     pub fn render_item(self, render: impl Fn(usize) -> AnyView + 'static) -> Sliver {
         Sliver {
@@ -85,6 +92,7 @@ impl SliverListBuilder {
             },
             render: SliverRenderSpec::Items {
                 render_item: Some(Callback::new(render)),
+                render_placeholder: self.render_placeholder,
                 get_key: self.get_key,
                 get_item_type: self.get_item_type,
                 get_col_span: None,
@@ -108,6 +116,7 @@ pub struct SliverGridBuilder {
     pub(crate) cross_padding_start: f32,
     pub(crate) cross_padding_end: f32,
     pub(crate) get_key: Option<Callback<usize, ItemKey>>,
+    pub(crate) render_placeholder: Option<Callback<usize, AnyView>>,
     pub(crate) get_item_type: Option<Callback<usize, ItemType>>,
     pub(crate) get_col_span: Option<Callback<(usize, usize), usize>>,
 }
@@ -179,6 +188,12 @@ impl SliverGridBuilder {
         self
     }
 
+    /// Sets the placeholder of an item for [`crate::RowContent::Placeholder`].
+    pub fn render_placeholder(mut self, render: impl Fn(usize) -> AnyView + 'static) -> Self {
+        self.render_placeholder = Some(Callback::new(render));
+        self
+    }
+
     /// Finalizes the grid sliver with its item renderer.
     pub fn render_item(self, render: impl Fn(usize) -> AnyView + 'static) -> Sliver {
         Sliver {
@@ -197,6 +212,7 @@ impl SliverGridBuilder {
             },
             render: SliverRenderSpec::Items {
                 render_item: Some(Callback::new(render)),
+                render_placeholder: self.render_placeholder,
                 get_key: self.get_key,
                 get_item_type: self.get_item_type,
                 get_col_span: self.get_col_span,
@@ -221,6 +237,7 @@ pub struct SliverMasonryBuilder {
     pub(crate) cross_padding_start: f32,
     pub(crate) cross_padding_end: f32,
     pub(crate) get_key: Option<Callback<usize, ItemKey>>,
+    pub(crate) render_placeholder: Option<Callback<usize, AnyView>>,
     pub(crate) get_item_type: Option<Callback<usize, ItemType>>,
     pub(crate) get_col_span: Option<Callback<(usize, usize), usize>>,
 }
@@ -298,6 +315,12 @@ impl SliverMasonryBuilder {
         self
     }
 
+    /// Sets the placeholder of an item for [`crate::RowContent::Placeholder`].
+    pub fn render_placeholder(mut self, render: impl Fn(usize) -> AnyView + 'static) -> Self {
+        self.render_placeholder = Some(Callback::new(render));
+        self
+    }
+
     /// Finalizes the masonry sliver with its item renderer.
     pub fn render_item(self, render: impl Fn(usize) -> AnyView + 'static) -> Sliver {
         Sliver {
@@ -317,6 +340,7 @@ impl SliverMasonryBuilder {
             },
             render: SliverRenderSpec::Items {
                 render_item: Some(Callback::new(render)),
+                render_placeholder: self.render_placeholder,
                 get_key: self.get_key,
                 get_item_type: self.get_item_type,
                 get_col_span: self.get_col_span,
@@ -334,6 +358,7 @@ pub struct SliverCustomBuilder {
     pub(crate) fixed_item_size: Option<f32>,
     pub(crate) layout: Box<dyn VirtualLayout>,
     pub(crate) get_key: Option<Callback<usize, ItemKey>>,
+    pub(crate) render_placeholder: Option<Callback<usize, AnyView>>,
     pub(crate) get_item_type: Option<Callback<usize, ItemType>>,
 }
 
@@ -362,6 +387,12 @@ impl SliverCustomBuilder {
         self
     }
 
+    /// Sets the placeholder of an item for [`crate::RowContent::Placeholder`].
+    pub fn render_placeholder(mut self, render: impl Fn(usize) -> AnyView + 'static) -> Self {
+        self.render_placeholder = Some(Callback::new(render));
+        self
+    }
+
     /// Finalizes the custom sliver with its item renderer.
     pub fn render_item(self, render: impl Fn(usize) -> AnyView + 'static) -> Sliver {
         Sliver {
@@ -374,6 +405,7 @@ impl SliverCustomBuilder {
             },
             render: SliverRenderSpec::Items {
                 render_item: Some(Callback::new(render)),
+                render_placeholder: self.render_placeholder,
                 get_key: self.get_key,
                 get_item_type: self.get_item_type,
                 get_col_span: None,

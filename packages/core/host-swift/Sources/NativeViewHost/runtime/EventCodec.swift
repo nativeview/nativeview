@@ -310,7 +310,8 @@ public struct EventBatchBuilder: Sendable {
     // MARK: low-level push
 
     private func checkRoom() throws(EventValidationError) {
-        guard count < Int(UInt32.max) else { throw .eventsLengthOverflow }
+        // Not `Int(UInt32.max)`: that traps where `Int` has 32 bits (arm64_32 watches).
+        guard UInt64(count) < UInt64(UInt32.max) else { throw .eventsLengthOverflow }
     }
 
     private mutating func appendArena(_ data: UnsafeRawBufferPointer) throws(EventValidationError) -> (UInt32, UInt32) {

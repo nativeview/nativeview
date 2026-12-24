@@ -1,14 +1,11 @@
 //! Synchronous in-thread [`InlineGuestRunner`] used when [`super::GuestExecutionMode::Inline`]
 //! is selected (e.g. deterministic unit tests).
 
-use std::sync::atomic::Ordering;
-
 use nativeview_abi::{
     encode_bin_value, BinWriter, ColorScheme, EventBatchBuf, FrameId, HostServiceId,
     InteractionEvent, KeyOutcome, NvHostCallbacks, NvPropsRef, ValidatedEvents,
-    NV_GUEST_DIRECT_MSG_COMPLETION, NV_GUEST_DIRECT_MSG_EVENT, NV_GUEST_DIRECT_MSG_HOST_BATCH,
     NV_GUEST_PROPS_BIN_MAP, NV_GUEST_PROPS_COLOR_SCHEME, NV_GUEST_PROPS_RESTORE_STATE,
-    NV_GUEST_TICK_PHASE_FRAME, NV_GUEST_TICK_PHASE_POLL_ASYNC,
+    NV_GUEST_TICK_PHASE_FRAME,
 };
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::tracker::PointerCaptureRequest;
@@ -18,6 +15,7 @@ use crate::policy::OriginPolicyProxy;
 
 use super::calls::GuestVm;
 use super::hooks::CachedTickDemand;
+use super::ops::GuestStep;
 use super::queues::GuestAsyncQueues;
 
 pub(crate) struct InlineGuestRunner {
@@ -56,12 +54,31 @@ impl InlineGuestRunner {
         }
     }
 
+    /// Re-reads tick demand after a call into the guest.
     fn refresh_demand(&mut self) {
-        if let Some(res) = self.vm.tick(self.last_now_ms.unwrap_or(0), 0) {
-            self.cached_demand = CachedTickDemand::from_guest(res.demand, self.last_now_ms);
-        } else {
-            self.cached_demand = CachedTickDemand::Idle;
+        match self.vm.step(self.last_now_ms, 0) {
+            Some(step) => {
+                self.demand_initialized = true;
+                self.cached_demand = step.demand;
+            }
+            None => self.park(),
         }
+    }
+
+    /// A trapped guest asks for no more frames.
+    fn park(&mut self) {
+        self.cached_demand = CachedTickDemand::Idle;
+        self.primed_followup_dirty = false;
+    }
+
+    /// Records the effects every state-changing guest call can have; returns `dirty`.
+    fn finish_mutation(&mut self, dirty: bool, has_drain_emitted: bool) -> bool {
+        if dirty {
+            self.mark_primed_followup();
+        }
+        self.emitted_dirty = has_drain_emitted;
+        self.refresh_demand();
+        dirty
     }
 
     pub(crate) fn prime_initial_frame(
@@ -82,10 +99,7 @@ impl InlineGuestRunner {
             core::mem::swap(&mut self.primed_render_wire, &mut self.vm.render_buf);
         }
         self.emitted_dirty = has_drain_emitted;
-        if !self.vm.is_trapped() {
-            self.demand_initialized = true;
-            self.refresh_demand();
-        }
+        self.refresh_demand();
     }
 
     pub(crate) fn render_frame(
@@ -110,8 +124,7 @@ impl InlineGuestRunner {
             core::mem::swap(out_wire, &mut self.vm.render_buf);
         }
         self.emitted_dirty = has_drain_emitted;
-        if !self.vm.is_trapped() && (has_frame || !self.demand_initialized) {
-            self.demand_initialized = true;
+        if has_frame || !self.demand_initialized {
             self.refresh_demand();
         }
         !out_wire.is_empty()
@@ -148,18 +161,9 @@ impl InlineGuestRunner {
         if has_user_activation {
             proxy.set_user_gesture(false);
         }
-        self.emitted_dirty = has_drain_emitted;
         self.close_request = res.is_close_request();
         self.key_outcome = res.key_outcome();
-        let dirty = res.is_dirty();
-        if dirty {
-            self.mark_primed_followup();
-        }
-        if !self.vm.is_trapped() {
-            self.demand_initialized = true;
-            self.refresh_demand();
-        }
-        dirty
+        self.finish_mutation(res.is_dirty(), has_drain_emitted)
     }
 
     #[inline]
@@ -176,39 +180,30 @@ impl InlineGuestRunner {
         &mut self,
         sink: &mut dyn FnMut(PointerCaptureRequest),
     ) {
-        if self.vm.is_trapped() {
-            return;
-        }
-        let bytes = self.vm.drain_captures();
-        if bytes.is_empty() {
-            return;
-        }
-        let _ = nativeview_abi::decode_pointer_captures_with(bytes, |raw| {
-            if let Some(req) = PointerCaptureRequest::from_abi(raw) {
-                sink(req);
-            }
-        });
+        self.vm.drain_capture_requests(sink);
     }
 
     pub(crate) fn tick(&mut self, now_ms: u64, has_drain_emitted: bool) -> bool {
         self.last_now_ms = Some(now_ms);
-        if self.vm.is_trapped() {
-            self.cached_demand = CachedTickDemand::Idle;
-            return false;
-        }
-        let Some(res) = self.vm.tick(now_ms, NV_GUEST_TICK_PHASE_FRAME) else {
-            self.cached_demand = CachedTickDemand::Idle;
+        let Some(step) = self.vm.step(self.last_now_ms, NV_GUEST_TICK_PHASE_FRAME) else {
+            self.park();
             return false;
         };
+        self.finish_step(step, has_drain_emitted)
+    }
+
+    /// Stores a tick's demand; returns whether a frame is due (its own, or one owed since the
+    /// primed initial frame).
+    fn finish_step(&mut self, step: GuestStep, has_drain_emitted: bool) -> bool {
         self.emitted_dirty = has_drain_emitted;
         self.demand_initialized = true;
-        self.cached_demand = CachedTickDemand::from_guest(res.demand, Some(now_ms));
-        if res.dirty {
+        self.cached_demand = step.demand;
+        if step.dirty {
             self.mark_primed_followup();
         }
         let followup =
             self.primed_render_wire.is_empty() && core::mem::take(&mut self.primed_followup_dirty);
-        res.dirty || followup
+        step.dirty || followup
     }
 
     #[inline]
@@ -224,74 +219,18 @@ impl InlineGuestRunner {
         queues: &GuestAsyncQueues,
         has_drain_emitted: bool,
     ) -> bool {
-        let has_queue = queues.has_pending.swap(false, Ordering::AcqRel);
-        let woke = queues.wake_pending.swap(false, Ordering::AcqRel);
+        let (has_queue, woke) = queues.take_pending();
         if !has_queue && !woke && !self.needs_poll_async {
             return false;
         }
         self.needs_poll_async = false;
-        if self.vm.is_trapped() {
-            return false;
-        }
-        let mut dirty = false;
-
-        if has_queue {
-            loop {
-                let item = queues
-                    .completions
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .pop_front();
-                let Some(c) = item else { break };
-                dirty |= self.vm.direct_msg(
-                    NV_GUEST_DIRECT_MSG_COMPLETION,
-                    c.req_id,
-                    c.status,
-                    0,
-                    &c.payload,
-                );
-                if self.vm.is_trapped() {
-                    return false;
-                }
-            }
-            loop {
-                let item = queues
-                    .events
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .pop_front();
-                let Some(ev) = item else { break };
-                dirty |= self.vm.direct_msg(
-                    NV_GUEST_DIRECT_MSG_EVENT,
-                    u64::from(ev.service_id.0),
-                    ev.event_id as i32,
-                    ev.flags,
-                    &ev.payload,
-                );
-                if self.vm.is_trapped() {
-                    return false;
-                }
+        match self.vm.poll_async(queues, has_queue, self.last_now_ms) {
+            Some(step) => self.finish_step(step, has_drain_emitted),
+            None => {
+                self.park();
+                false
             }
         }
-
-        let now_ms = self.last_now_ms;
-        if let Some(res) = self
-            .vm
-            .tick(now_ms.unwrap_or(0), NV_GUEST_TICK_PHASE_POLL_ASYNC)
-        {
-            self.emitted_dirty = has_drain_emitted;
-            self.demand_initialized = true;
-            self.cached_demand = CachedTickDemand::from_guest(res.demand, now_ms);
-            dirty |= res.dirty;
-        } else {
-            self.cached_demand = CachedTickDemand::Idle;
-        }
-        if dirty {
-            self.mark_primed_followup();
-        }
-        let followup =
-            self.primed_render_wire.is_empty() && core::mem::take(&mut self.primed_followup_dirty);
-        dirty || followup
     }
 
     pub(crate) fn set_props(
@@ -307,15 +246,7 @@ impl InlineGuestRunner {
         });
         let encoded = bw.finish().map_err(|_| CapabilityUnsupported)?;
         let dirty = self.vm.set_props(NV_GUEST_PROPS_BIN_MAP, 0, &encoded);
-        if dirty {
-            self.mark_primed_followup();
-        }
-        self.emitted_dirty = has_drain_emitted;
-        if !self.vm.is_trapped() {
-            self.demand_initialized = true;
-            self.refresh_demand();
-        }
-        Ok(dirty)
+        Ok(self.finish_mutation(dirty, has_drain_emitted))
     }
 
     pub(crate) fn drain_emitted_events(
@@ -356,10 +287,7 @@ impl InlineGuestRunner {
         self.mark_primed_followup();
         let _ = self.vm.set_props(NV_GUEST_PROPS_RESTORE_STATE, 0, state);
         self.emitted_dirty = has_drain_emitted;
-        if !self.vm.is_trapped() {
-            self.demand_initialized = true;
-            self.refresh_demand();
-        }
+        self.refresh_demand();
     }
 
     pub(crate) fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
@@ -370,18 +298,8 @@ impl InlineGuestRunner {
         if batch.is_empty() {
             return false;
         }
-        let dirty = self
-            .vm
-            .direct_msg(NV_GUEST_DIRECT_MSG_HOST_BATCH, 0, 0, 0, batch);
-        if dirty {
-            self.mark_primed_followup();
-        }
-        self.emitted_dirty = has_drain_emitted;
-        if !self.vm.is_trapped() {
-            self.demand_initialized = true;
-            self.refresh_demand();
-        }
-        dirty
+        let dirty = self.vm.host_batch(batch);
+        self.finish_mutation(dirty, has_drain_emitted)
     }
 
     pub(crate) fn dispatch_direct_completion(
@@ -391,22 +309,8 @@ impl InlineGuestRunner {
         payload: &[u8],
         has_drain_emitted: bool,
     ) -> bool {
-        let dirty = self.vm.direct_msg(
-            NV_GUEST_DIRECT_MSG_COMPLETION,
-            local_req_id,
-            status,
-            0,
-            payload,
-        );
-        if dirty {
-            self.mark_primed_followup();
-        }
-        self.emitted_dirty = has_drain_emitted;
-        if !self.vm.is_trapped() {
-            self.demand_initialized = true;
-            self.refresh_demand();
-        }
-        dirty
+        let dirty = self.vm.direct_completion(local_req_id, status, payload);
+        self.finish_mutation(dirty, has_drain_emitted)
     }
 
     pub(crate) fn dispatch_direct_event(
@@ -421,36 +325,14 @@ impl InlineGuestRunner {
         let Some(filtered) = proxy.filter_event(service_id, event_id, flags, payload) else {
             return false;
         };
-        let dirty = self.vm.direct_msg(
-            NV_GUEST_DIRECT_MSG_EVENT,
-            u64::from(service_id.0),
-            event_id as i32,
-            flags,
-            &filtered,
-        );
-        if dirty {
-            self.mark_primed_followup();
-        }
-        self.emitted_dirty = has_drain_emitted;
-        if !self.vm.is_trapped() {
-            self.demand_initialized = true;
-            self.refresh_demand();
-        }
-        dirty
+        let dirty = self.vm.direct_event(service_id, event_id, flags, &filtered);
+        self.finish_mutation(dirty, has_drain_emitted)
     }
 
     pub(crate) fn set_color_scheme(&mut self, scheme: ColorScheme, has_drain_emitted: bool) -> bool {
         let dirty = self
             .vm
             .set_props(NV_GUEST_PROPS_COLOR_SCHEME, u32::from(scheme as u8), &[]);
-        if dirty {
-            self.mark_primed_followup();
-        }
-        self.emitted_dirty = has_drain_emitted;
-        if !self.vm.is_trapped() {
-            self.demand_initialized = true;
-            self.refresh_demand();
-        }
-        dirty
+        self.finish_mutation(dirty, has_drain_emitted)
     }
 }

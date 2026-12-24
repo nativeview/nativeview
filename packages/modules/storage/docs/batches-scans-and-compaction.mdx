@@ -66,59 +66,46 @@ assert_eq!(store.get_ref(b"account:alice")?, Some(b"75".as_slice()));
 
 ```swift
 let storage = StorageClient()
-let alice = Array("account:alice".utf8)
-let bob = Array("account:bob".utf8)
-let pending = Array("pending:tx-1".utf8)
-let bal75 = Array("75".utf8)
 
 // Contiguous puts and deletes coalesce into one atomic WAL frame.
 var batch = StorageBatch()
-batch.put(namespace: "ledger", key: alice, value: bal75)
-batch.put(namespace: "ledger", key: bob, value: bal75)
-_ = batch.delete(namespace: "ledger", key: pending)
-let tokAlice = batch.get(namespace: "ledger", key: alice)
-let tokBob = batch.get(namespace: "ledger", key: bob)
+batch.put(namespace: "ledger", key: "account:alice", value: "75")
+batch.put(namespace: "ledger", key: "account:bob", value: "75")
+_ = batch.delete(namespace: "ledger", key: "pending:tx-1")
+let tokAlice = batch.get(namespace: "ledger", key: "account:alice")
+let tokBob = batch.get(namespace: "ledger", key: "account:bob")
 
 let replies = try storage.submitBatch(batch)
-precondition(try replies.read(tokAlice) == bal75)
-precondition(try replies.read(tokBob) == bal75)
+precondition(String(decoding: try replies.read(tokAlice) ?? [], as: UTF8.self) == "75")
+precondition(String(decoding: try replies.read(tokBob) ?? [], as: UTF8.self) == "75")
 ```
 
 ```kotlin
 StorageClient().use { storage ->
-    val alice = "account:alice".toByteArray(Charsets.UTF_8)
-    val bob = "account:bob".toByteArray(Charsets.UTF_8)
-    val pending = "pending:tx-1".toByteArray(Charsets.UTF_8)
-    val bal75 = "75".toByteArray(Charsets.UTF_8)
-
     // Contiguous puts and deletes coalesce into one atomic WAL frame.
     val batch = StorageBatch()
-    batch.put("ledger", alice, bal75)
-    batch.put("ledger", bob, bal75)
-    batch.delete("ledger", pending)
-    val tokAlice = batch.get("ledger", alice)
-    val tokBob = batch.get("ledger", bob)
+    batch.put("ledger", "account:alice", "75")
+    batch.put("ledger", "account:bob", "75")
+    batch.delete("ledger", "pending:tx-1")
+    val tokAlice = batch.get("ledger", "account:alice")
+    val tokBob = batch.get("ledger", "account:bob")
 
     val replies = storage.submitBatch(batch)
-    check(replies.read(tokAlice).contentEquals(bal75))
-    check(replies.read(tokBob).contentEquals(bal75))
+    check(replies.read(tokAlice)?.decodeToString() == "75")
+    check(replies.read(tokBob)?.decodeToString() == "75")
 }
 ```
 
 ```dart
 final storage = StorageClient();
-final alice = Uint8List.fromList(utf8.encode('account:alice'));
-final bob = Uint8List.fromList(utf8.encode('account:bob'));
-final pending = Uint8List.fromList(utf8.encode('pending:tx-1'));
-final bal75 = Uint8List.fromList(utf8.encode('75'));
 
 // Contiguous puts and deletes coalesce into one atomic WAL frame.
 final batch = StorageBatch()
-  ..put('ledger', alice, bal75)
-  ..put('ledger', bob, bal75);
-batch.delete('ledger', pending);
-final tokAlice = batch.getValue('ledger', alice);
-final tokBob = batch.getValue('ledger', bob);
+  ..put('ledger', 'account:alice', '75')
+  ..put('ledger', 'account:bob', '75');
+batch.delete('ledger', 'pending:tx-1');
+final tokAlice = batch.getValue('ledger', 'account:alice');
+final tokBob = batch.getValue('ledger', 'account:bob');
 
 final replies = storage.submitBatch(batch);
 assert(utf8.decode(replies.read(tokAlice)!) == '75');
@@ -127,41 +114,31 @@ assert(utf8.decode(replies.read(tokBob)!) == '75');
 
 ```cpp
 auto storage = nv::hybrid::StorageClient::direct();
-auto to_bytes = [](std::string_view s) {
-  return std::vector<uint8_t>(s.begin(), s.end());
-};
-const auto alice = to_bytes("account:alice");
-const auto bob = to_bytes("account:bob");
-const auto pending = to_bytes("pending:tx-1");
-const auto bal75 = to_bytes("75");
 
 // Contiguous puts and deletes coalesce into one atomic WAL frame.
 nv::hybrid::StorageBatch batch;
-batch.put("ledger", alice, bal75).put("ledger", bob, bal75);
-(void)batch.delete_("ledger", pending);
-auto tok_alice = batch.get("ledger", alice);
-auto tok_bob = batch.get("ledger", bob);
+batch.put("ledger", "account:alice", "75").put("ledger", "account:bob", "75");
+(void)batch.delete_("ledger", "pending:tx-1");
+auto tok_alice = batch.get("ledger", "account:alice");
+auto tok_bob = batch.get("ledger", "account:bob");
 
 auto replies = storage.submit_batch(batch);
-assert(replies.read(tok_alice) == bal75);
-assert(replies.read(tok_bob) == bal75);
+auto alice = replies.read(tok_alice);
+auto bob = replies.read(tok_bob);
+assert(alice && std::string_view(reinterpret_cast<const char*>(alice->data()), alice->size()) == "75");
+assert(bob && std::string_view(reinterpret_cast<const char*>(bob->data()), bob->size()) == "75");
 ```
 
 ```typescript
 const storage = new StorageClient();
-const enc = new TextEncoder();
-const alice = enc.encode('account:alice');
-const bob = enc.encode('account:bob');
-const pending = enc.encode('pending:tx-1');
-const bal75 = enc.encode('75');
 
 // Contiguous puts and deletes coalesce into one atomic WAL frame.
 const batch = new StorageBatch();
-batch.put('ledger', alice, bal75);
-batch.put('ledger', bob, bal75);
-batch.delete('ledger', pending);
-const tokAlice = batch.get('ledger', alice);
-const tokBob = batch.get('ledger', bob);
+batch.put('ledger', 'account:alice', '75');
+batch.put('ledger', 'account:bob', '75');
+batch.delete('ledger', 'pending:tx-1');
+const tokAlice = batch.get('ledger', 'account:alice');
+const tokBob = batch.get('ledger', 'account:bob');
 
 const replies = storage.submitBatch(batch);
 const aliceVal = replies.read(tokAlice);

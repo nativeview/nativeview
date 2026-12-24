@@ -8,8 +8,9 @@ use std::rc::Rc;
 use js_sys::{Array, Function, Reflect, Uint8Array};
 use nativeview_abi::NvModStatus;
 use nativeview_http::{
-    DEFAULT_TIMEOUT_MS, HttpDoneFn, HttpHeader, HttpRequest, HttpResponse,
-    MAX_RESPONSE_BYTES,
+    DEFAULT_TIMEOUT_MS, HttpBodySource, HttpCachePolicy, HttpDoneFn, HttpHeader,
+    HttpRedirectPolicy, HttpRequest, HttpResponse, MAX_RESPONSE_BYTES, WebCredentialsMode,
+    WebFetchMode, WebFetchPriority,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -17,7 +18,10 @@ use wasm_bindgen::prelude::*;
 use crate::driver::FetchDriver;
 
 #[wasm_bindgen(inline_js = r#"
-export function nvHttpBrowserFetch(method, url, headerNames, headerValues, body, timeoutMs, maxBytes, followRedirects, onDone) {
+export function nvHttpBrowserFetch(
+  method, url, headerNames, headerValues, body, timeoutMs, maxBytes, followRedirects,
+  credentials, mode, cache, referrerPolicy, integrity, priority, keepalive, onDone
+) {
   if (typeof globalThis.fetch !== "function") {
     onDone(false, { code: -2, message: "globalThis.fetch is unavailable" });
     return () => {};
@@ -50,6 +54,13 @@ export function nvHttpBrowserFetch(method, url, headerNames, headerValues, body,
         signal: ac.signal,
       };
       if (reqBody !== undefined) init.body = reqBody;
+      if (credentials) init.credentials = credentials;
+      if (mode) init.mode = mode;
+      if (cache) init.cache = cache;
+      if (referrerPolicy) init.referrerPolicy = referrerPolicy;
+      if (integrity) init.integrity = integrity;
+      if (priority) init.priority = priority;
+      if (keepalive) init.keepalive = true;
       const res = await globalThis.fetch(url, init);
       if (!followRedirects && res.type === "opaqueredirect") {
         try { await res.body?.cancel(); } catch (_) {}
@@ -117,6 +128,7 @@ export function nvHttpBrowserFetch(method, url, headerNames, headerValues, body,
 "#)]
 extern "C" {
     #[wasm_bindgen(js_name = nvHttpBrowserFetch)]
+    #[allow(clippy::too_many_arguments)]
     fn nv_http_browser_fetch(
         method: &str,
         url: &str,
@@ -126,6 +138,13 @@ extern "C" {
         timeout_ms: u32,
         max_bytes: f64,
         follow_redirects: bool,
+        credentials: &str,
+        mode: &str,
+        cache: &str,
+        referrer_policy: &str,
+        integrity: &str,
+        priority: &str,
+        keepalive: bool,
         on_done: &JsValue,
     ) -> Function;
 }
@@ -165,7 +184,55 @@ impl FetchDriver for BrowserFetchDriver {
         } else {
             req.max_response_bytes.min(MAX_RESPONSE_BYTES)
         };
-        let method = req.method.as_str();
+        let method = req
+            .custom_method
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| req.method.as_str());
+        let req_body: &[u8] = match req.body_source.as_ref() {
+            Some(HttpBodySource::Bytes(b)) => b.as_slice(),
+            Some(HttpBodySource::Empty) => &[],
+            _ => req.body.as_slice(),
+        };
+        let follow_redirects = match req.redirect_policy_override {
+            Some(HttpRedirectPolicy::Manual) => false,
+            Some(HttpRedirectPolicy::Follow { max_hops }) => max_hops > 0,
+            None => req.follow_redirects,
+        };
+        let cache = match req.cache_policy_override {
+            Some(HttpCachePolicy::UseProtocol) => "default",
+            Some(HttpCachePolicy::ReloadIgnoringCache) => "reload",
+            Some(HttpCachePolicy::ReturnCacheElseLoad) => "force-cache",
+            Some(HttpCachePolicy::ReturnCacheDontLoad) => "only-if-cached",
+            Some(HttpCachePolicy::NoStore) => "no-store",
+            None => "",
+        };
+        let (credentials, mode, referrer_policy, integrity, priority, keepalive) =
+            if let Some(ref w) = req.web_options {
+                (
+                    match w.credentials {
+                        WebCredentialsMode::SameOrigin => "same-origin",
+                        WebCredentialsMode::Include => "include",
+                        WebCredentialsMode::Omit => "omit",
+                    },
+                    match w.mode {
+                        WebFetchMode::Cors => "cors",
+                        WebFetchMode::NoCors => "no-cors",
+                        WebFetchMode::SameOrigin => "same-origin",
+                    },
+                    w.referrer_policy.as_deref().unwrap_or(""),
+                    w.integrity.as_deref().unwrap_or(""),
+                    match w.priority {
+                        WebFetchPriority::Auto => "auto",
+                        WebFetchPriority::High => "high",
+                        WebFetchPriority::Low => "low",
+                    },
+                    w.keepalive,
+                )
+            } else {
+                ("", "", "", "", "", false)
+            };
 
         let done = Rc::new(Cell::new(false));
         let done_cb = Rc::clone(&done);
@@ -186,10 +253,17 @@ impl FetchDriver for BrowserFetchDriver {
             &req.url,
             &header_names,
             &header_values,
-            &req.body,
+            req_body,
             timeout_ms,
             f64::from(max_bytes),
-            req.follow_redirects,
+            follow_redirects,
+            credentials,
+            mode,
+            cache,
+            referrer_policy,
+            integrity,
+            priority,
+            keepalive,
             &cb,
         );
         // Avoid leaking an entry in `ABORTS` when JS invokes `onDone` synchronously (e.g. missing `fetch`).

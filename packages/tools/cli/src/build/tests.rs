@@ -181,7 +181,10 @@ fn all_six_tier3_targets_match_swiftui_kit_specs_and_cargo_invocations() {
         assert_eq!(step.linkage.panic_strategy, "abort");
         assert_eq!(step.linkage.interface_symbol, NV_INTERFACE_SYMBOL);
         assert!(!step.linkage.dlopen_allowed);
-        assert!(step.linkage.swift_registration.contains("NvStaticInterfaceTable"));
+        assert_eq!(
+            step.linkage.swift_registration,
+            "NvStaticInterfaceTable.shared.register(symbol: \"nv_get_interface\", getInterface: nv_get_interface)"
+        );
     }
 }
 

@@ -5,6 +5,7 @@ mod capture;
 mod cx;
 mod dispatch;
 mod frame;
+mod frame_job;
 mod modifiers;
 mod post_dispatch;
 
@@ -26,6 +27,11 @@ use smallvec::SmallVec;
 
 pub use cx::{DragPayloadView, EventCx, ViewInputCtx};
 pub use frame::ViewFrameTick;
+pub(crate) use frame_job::FrameJobs;
+pub use frame_job::{
+    create_deferred_effect, register_frame_job, FrameJob, FrameJobHandle, FrameRank, FrameShare,
+    FrameStep,
+};
 pub use modifiers::{CustomEventModifier, RawEventModifier, TypedEventModifier};
 pub use post_dispatch::{on_dispatch_batch_end, PostDispatchHookId, PostDispatchModifier};
 
@@ -135,6 +141,7 @@ pub struct EventRegistry {
     interceptor_keys: SmallVec<[u64; 4]>,
     surface_state: SmallVec<[(u64, Rc<dyn Any>); 2]>,
     frame_ticks: frame::FrameTicks,
+    pub(crate) frame_jobs: FrameJobs,
     next_token: u64,
     pub(crate) drag_scratch: DragPayload,
     pub(crate) reentrant_buf: EventBatchBuf,

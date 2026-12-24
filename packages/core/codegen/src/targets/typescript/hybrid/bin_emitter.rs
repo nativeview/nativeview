@@ -55,6 +55,18 @@ pub(super) fn ts_type(ty: &HybridType, imports: &mut TsImports) -> String {
     }
 }
 
+/// TypeScript parameter type for client / batch / spec entry points: widens `HybridType::Bytes`
+/// to `Uint8Array | string` (`Uint8Array | string | null` when optional).
+pub(super) fn ts_param_type(ty: &HybridType, imports: &mut TsImports) -> String {
+    match ty {
+        HybridType::Bytes => "Uint8Array | string".to_string(),
+        HybridType::Optional(inner) if matches!(inner.as_ref(), HybridType::Bytes) => {
+            "Uint8Array | string | null".to_string()
+        }
+        other => ts_type(other, imports),
+    }
+}
+
 pub(super) fn emit_ts_bin_write(
     out: &mut CodeWriter,
     indent: &str,

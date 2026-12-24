@@ -75,6 +75,8 @@ pub enum PostReplyAction {
     RecordVideoSession,
     /// Record newly created embedded media-picker `picker_id` returned as `u32`.
     RecordMediaPicker,
+    /// Record newly opened HTTP `stream_id` returned as `u64`.
+    RecordHttpStream,
     /// Filter/translate notification read replies (`list_pending`, `list_delivered`).
     FilterNotifications {
         /// Method ID (`7` or `8`).

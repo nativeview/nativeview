@@ -2,6 +2,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewSliderApple
 import NativeViewWatchOS
 import NativeViewWatchOSTestSupport
@@ -77,17 +78,17 @@ final class NvSliderOverlayComponentTests: XCTestCase {
         hView.dispatchSliderEvent(.commit, rawValue: 63.1)
         vView.dispatchSliderEvent(.change, rawValue: 20.0)
 
-        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
+        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.table == NvSliderTables.Slider.key }
         XCTAssertEqual(emitted.count, 2)
         if emitted.count == 2 {
-            XCTAssertEqual(emitted[0].nodeId, horiz.raw)
-            XCTAssertEqual(emitted[0].payload, .tableWords(
+            XCTAssertEqual(emitted[0].record.node, horiz.raw)
+            XCTAssertEqual(emitted[0].record.tableWords, NvTableWords(
                 table: NvSliderTables.Slider.key,
                 event: NvSliderTables.Slider.Event.change.rawValue,
                 p0: Float(65.0).bitPattern
             ))
-            XCTAssertEqual(emitted[1].nodeId, horiz.raw)
-            XCTAssertEqual(emitted[1].payload, .tableWords(
+            XCTAssertEqual(emitted[1].record.node, horiz.raw)
+            XCTAssertEqual(emitted[1].record.tableWords, NvTableWords(
                 table: NvSliderTables.Slider.key,
                 event: NvSliderTables.Slider.Event.commit.rawValue,
                 p0: Float(65.0).bitPattern
@@ -200,12 +201,12 @@ final class NvSliderOverlayComponentTests: XCTestCase {
         NvSwiftUISliderView(descriptor: sliders[2], controller: controller).makeValueBinding().wrappedValue = 0
         NvSwiftUISliderView(descriptor: sliders[3], controller: controller).makeValueBinding().wrappedValue = 80
 
-        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
+        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.table == NvSliderTables.Slider.key }
         XCTAssertEqual(emitted.count, 3)
         if emitted.count == 3 {
-            XCTAssertEqual(emitted[0].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.change.rawValue, p0: Float(10).bitPattern))
-            XCTAssertEqual(emitted[1].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.commit.rawValue, p0: Float(10).bitPattern))
-            XCTAssertEqual(emitted[2].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.commit.rawValue, p0: Float(3).bitPattern))
+            XCTAssertEqual(emitted[0].record.tableWords, NvTableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.change.rawValue, p0: Float(10).bitPattern))
+            XCTAssertEqual(emitted[1].record.tableWords, NvTableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.commit.rawValue, p0: Float(10).bitPattern))
+            XCTAssertEqual(emitted[2].record.tableWords, NvTableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.commit.rawValue, p0: Float(3).bitPattern))
         }
 
         // Padding=20 on left/right keeps left padding strip clear of slider fill.
@@ -298,12 +299,12 @@ final class NvSliderOverlayComponentTests: XCTestCase {
         view.dispatchStretch(0)
         disView.dispatchStretch(stretchVal)  // blocked by disabled
 
-        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
+        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.table == NvSliderTables.Slider.key }
         XCTAssertEqual(emitted.count, 3)
         if emitted.count == 3 {
-            XCTAssertEqual(emitted[0].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.change.rawValue, p0: Float(75).bitPattern))
-            XCTAssertEqual(emitted[1].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.stretch.rawValue, p0: stretchVal.bitPattern))
-            XCTAssertEqual(emitted[2].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.stretch.rawValue, p0: Float(0).bitPattern))
+            XCTAssertEqual(emitted[0].record.tableWords, NvTableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.change.rawValue, p0: Float(75).bitPattern))
+            XCTAssertEqual(emitted[1].record.tableWords, NvTableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.stretch.rawValue, p0: stretchVal.bitPattern))
+            XCTAssertEqual(emitted[2].record.tableWords, NvTableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.stretch.rawValue, p0: Float(0).bitPattern))
         }
 
         // Fallback paint draws bidirectional fill [50%, 75%] (green at x=110, unfilled track at x=30) without thumb.
@@ -335,11 +336,11 @@ final class NvSliderOverlayComponentTests: XCTestCase {
         midDisabledView.interaction.lastStretch = activeStretch
         midDisabledView.dispatchStretch(activeStretch * 0.5)  // non-zero blocked when disabled
         midDisabledView.dispatchStretch(0)  // zero settle allowed even when disabled
-        let settleEvents = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
+        let settleEvents = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.table == NvSliderTables.Slider.key }
         XCTAssertEqual(settleEvents.count, 2)
         if settleEvents.count == 2 {
-            XCTAssertEqual(settleEvents[0].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.stretch.rawValue, p0: activeStretch.bitPattern))
-            XCTAssertEqual(settleEvents[1].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.stretch.rawValue, p0: Float(0).bitPattern))
+            XCTAssertEqual(settleEvents[0].record.tableWords, NvTableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.stretch.rawValue, p0: activeStretch.bitPattern))
+            XCTAssertEqual(settleEvents[1].record.tableWords, NvTableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.stretch.rawValue, p0: Float(0).bitPattern))
         }
 
         // RTL default/fluid fallback paint, vertical bottom-aligned fill, and bounded max tickCount=65535.

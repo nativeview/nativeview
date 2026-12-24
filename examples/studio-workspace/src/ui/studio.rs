@@ -331,6 +331,7 @@ fn SyncCard() -> impl View {
         RoomStatus::Syncing => ("SYNCING", BadgeVariant::Accent),
         RoomStatus::Connecting => ("CONN", BadgeVariant::Warning),
         RoomStatus::Offline => ("OFFLINE", BadgeVariant::Danger),
+        RoomStatus::Refused => ("REFUSED", BadgeVariant::Danger),
     };
 
     let transport_attrs = data_attrs_effect(move || {

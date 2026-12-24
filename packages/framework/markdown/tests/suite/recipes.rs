@@ -171,7 +171,7 @@ fn code_block_and_markdown_input_accept_class_and_slots_overrides() {
                     show_line_numbers: true,
                     live: false,
                     meta: String::new(),
-                    highlighted: Vec::new(),
+                    highlighted: nativeview_mdx::HighlightedCode::new(),
                     line: 1,
                 },
                 "cb-slot".to_owned(),

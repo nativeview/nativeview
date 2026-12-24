@@ -104,8 +104,8 @@ assert_eq!(runner.profiler().frames().len(), 1);
   multi-pointer W3C capture, and deterministic post-commit focus recovery.
 - [`ext`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=ext) — host extension points (`FrameTickRegistry`, `VsyncPacer`, `InputChain`,
   `GestureArenas`, `SlotRegistry`, and `ScenePublishOverrides`).
-- [`hotreload`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=hotreload) & `loader` — binary v2 [`HotPatchMsg`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=HotPatchMsg) wire framing and transactional
-  `cdylib` hot-swap loading (`dynamic-loader` feature).
+- `loader` — transactional `cdylib` hot-swap loading (`dynamic-loader` feature), driven by
+  binary v2 [`HotPatchMsg`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=HotPatchMsg) frames.
 - [`persistence`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=persistence) — crash-atomic [`Frame0File`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=Frame0File) (`frame0.nv02`) and [`StateFile`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=StateFile) (`state.nv`)
   storage with `XXH64` integrity verification.
 - [`FrameProfiler`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=FrameProfiler) & [`FrameTiming`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=FrameTiming) — 6-stage microsecond telemetry with Chrome/Perfetto JSON

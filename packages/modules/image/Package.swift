@@ -50,6 +50,7 @@ let package = Package(
                 .product(name: "NativeViewMediaFit", package: "media-fit"),
                 .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "watchos/Sources/NativeViewImageWatchOS"

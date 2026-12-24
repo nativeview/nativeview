@@ -318,7 +318,7 @@ fn write_relational_prefix(
 
     // 2. Optional `peer` sibling combinator and/or `NOT_FIRST_CHILD` preceding-visible-sibling.
     let not_first = pred.structural.contains(StructuralFlags::NOT_FIRST_CHILD);
-    const VIS_SIB: &str = ":not([hidden]):not([style*=\"display:none\"])";
+    const VIS_SIB: &str = ":not([hidden]):not([style*=\"display:none\"],[style*=\"display: none\"])";
     if let Some(TargetStateMatchView { name, state, .. }) = pred.peer {
         let mut peer_sel = String::new();
         peer_sel.push('.');
@@ -372,7 +372,7 @@ fn write_selector(
     scoped_prefix: bool,
     out: &mut String,
 ) {
-    const VIS_SIB: &str = ":not([hidden]):not([style*=\"display:none\"])";
+    const VIS_SIB: &str = ":not([hidden]):not([style*=\"display:none\"],[style*=\"display: none\"])";
     let child_divide_suffix = pred
         .structural
         .contains(StructuralFlags::CHILDREN_NOT_FIRST);

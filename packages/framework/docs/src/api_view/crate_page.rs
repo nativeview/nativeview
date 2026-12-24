@@ -166,7 +166,7 @@ pub fn ApiCrateView(
         Vec::new()
     };
     let docs_blocks = if is_rust {
-        compiled_crate_docs(&krate)
+        compiled_crate_docs(&index, &krate)
             .filter(|page| !page.blocks.is_empty())
             .map(|page| AnyView::new(BlocksView::new(page.blocks.clone(), format!("api-crate-{}", krate.name))))
     } else if !krate.summary.is_empty() {

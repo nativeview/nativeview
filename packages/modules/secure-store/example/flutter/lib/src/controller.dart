@@ -128,8 +128,7 @@ class VaultShowcaseController extends ChangeNotifier {
   }
 
   void storeUtf8Secret() {
-    final bytes = Uint8List.fromList(utf8.encode(_secretText));
-    _storeBytes(bytes, 'UTF-8 secret (${bytes.length} B)');
+    _storeBytes(_secretText, 'UTF-8 secret (${utf8.encode(_secretText).length} B)');
   }
 
   void storeBinarySample() {
@@ -137,9 +136,9 @@ class VaultShowcaseController extends ChangeNotifier {
     _storeBytes(bytes, 'binary sample (${bytes.length} B, includes 0x00)');
   }
 
-  void _storeBytes(Uint8List bytes, String label) {
+  void _storeBytes(Object secret, String label) {
     try {
-      _activeClient.setValue(_service, _account, bytes);
+      _activeClient.setValue(_service, _account, secret);
       _lastError = null;
       _statusMessage = 'Stored $label under ($_service, $_account)';
       _appendLog('SET [${_mode.label}] $_service/$_account -> $label', isError: false);

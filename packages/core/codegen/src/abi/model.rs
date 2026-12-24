@@ -110,6 +110,21 @@ impl<'a> AbiModel<'a> {
         })
     }
 
+    /// Fails when `layer`, whose header includes the Core header, declares one of its records again.
+    fn check_not_redeclared(
+        &self,
+        records: &[RecordLayout<'_>],
+        layer: &str,
+    ) -> Result<(), CodegenError> {
+        match records.iter().find(|r| self.records.iter().any(|b| b.name == r.name)) {
+            None => Ok(()),
+            Some(r) => Err(CodegenError::validation(format!(
+                "{layer} redeclares `{}`, which `nv_abi.generated.h` already declares",
+                r.name
+            ))),
+        }
+    }
+
     /// Returns the validated layout of `NvTableView`.
     pub fn table_view(&self) -> &RecordLayout<'a> {
         &self.records[self.table_view]
@@ -142,7 +157,8 @@ impl<'a> AbiModel<'a> {
 }
 
 /// Standalone capability-module C ABI descriptor (`nv_<stem>_abi.generated.h`), validated with
-/// the same cross-data-model layout engine as [`AbiModel`] and [`RuntimeAbiModel`].
+/// the same cross-data-model layout engine as [`AbiModel`] and [`RuntimeAbiModel`] on top of the
+/// Core header it includes, whose types it may use but not redeclare.
 #[derive(Debug)]
 pub struct ModuleAbiModel<'a> {
     /// Borrowed module ABI file descriptor.
@@ -152,11 +168,12 @@ pub struct ModuleAbiModel<'a> {
 }
 
 impl<'a> ModuleAbiModel<'a> {
-    /// Validates and lays out a standalone module ABI descriptor `file`.
-    pub fn new(file: &'a AbiFileDescriptor) -> Result<Self, CodegenError> {
-        let records = layout_records(&[file])?;
-        let _ = layout_vtable_headers_on(&[], &[], &[file], &records)?;
-        super::validate::abi(&[file], &records)?;
+    /// Validates and lays out a standalone module ABI descriptor `file` on top of `base`.
+    pub fn new(file: &'a AbiFileDescriptor, base: &AbiModel<'a>) -> Result<Self, CodegenError> {
+        let records = layout_records_on(&base.records, &[base.core], &[file])?;
+        let _ = layout_vtable_headers_on(&base.records, &[base.core], &[file], &records)?;
+        super::validate::abi_on(&[base.core], &base.records, &[file], &records)?;
+        base.check_not_redeclared(&records, "a module ABI")?;
         Ok(Self { file, records })
     }
 
@@ -206,15 +223,7 @@ impl<'a> RuntimeAbiModel<'a> {
         let records = layout_records_on(&base.records, &[base.core], &[file])?;
         let vtable_headers = layout_vtable_headers_on(&base.records, &[base.core], &[file], &records)?;
         super::validate::abi_on(&[base.core], &base.records, &[file], &records)?;
-        if let Some(r) = records
-            .iter()
-            .find(|r| base.records.iter().any(|b| b.name == r.name))
-        {
-            return Err(CodegenError::validation(format!(
-                "the runtime ABI redeclares `{}`, which `nv_abi.generated.h` already declares",
-                r.name
-            )));
-        }
+        base.check_not_redeclared(&records, "the runtime ABI")?;
         let vtable = file
             .vtables
             .iter()

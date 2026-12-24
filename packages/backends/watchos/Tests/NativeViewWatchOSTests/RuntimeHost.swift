@@ -1,6 +1,7 @@
 import CNvAbi
 import CoreText
 import NativeViewHost
+import NativeViewHostAbi
 import SwiftUI
 import XCTest
 @testable import NativeViewWatchOS
@@ -95,177 +96,9 @@ final class NvRuntimeHostTests: XCTestCase {
         try NvRuntimeSession(api: MockRuntime.api, size: CGSize(width: 200, height: 300))
     }
 
-    // MARK: Session
+    // MARK: Text measuring
 
-    func testSessionValidatesTheVtableAndOwnsTheHandle() throws {
-        XCTAssertThrowsError(try NvRuntimeSession(api: nil)) { XCTAssertEqual($0 as? NvRuntimeError, .runtimeUnavailable) }
-        for corrupt in [
-            { (a: inout NvRuntimeApi) in a.abi_version += 1 },
-            { (a: inout NvRuntimeApi) in a.schema_hash ^= 1 },
-            { (a: inout NvRuntimeApi) in a.struct_size -= 8 },
-            { (a: inout NvRuntimeApi) in a.resource_payload = nil },
-            { (a: inout NvRuntimeApi) in a.set_paragraph_measurer = nil },
-            { (a: inout NvRuntimeApi) in a.last_error = nil },
-        ] {
-            var copy = MockRuntime.api.pointee
-            corrupt(&copy)
-            try withUnsafePointer(to: copy) { p in
-                XCTAssertFalse(NvRuntimeSession.isCompatible(p))
-                XCTAssertThrowsError(try NvRuntimeSession(api: p)) { XCTAssertEqual($0 as? NvRuntimeError, .abiMismatch) }
-            }
-        }
-        XCTAssertEqual(m.creates, 0)
-        do {
-            let session = try makeSession()
-            XCTAssertTrue(try session.tick(dt: 0.016))
-            m.tickChanged = false
-            XCTAssertFalse(try session.tick())
-        }
-        XCTAssertEqual([m.creates, m.destroys], [1, 1])
-    }
-
-    func testDispatchExReturnsChangedDispositionAndPropagatesErrors() throws {
-        let session = try makeSession()
-        let empty = NvEventBatch(events: nil, bytes: nil, event_count: 0, bytes_len: 0)
-
-        m.dispatchExChanged = 0
-        m.dispatchExDisposition = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
-        let r0 = try session.dispatchEx(empty)
-        XCTAssertFalse(r0.changed)
-        XCTAssertEqual(r0.disposition, UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH))
-
-        m.dispatchExChanged = 1
-        m.dispatchExDisposition = UInt32(NV_INPUT_DISPOSITION_CONSUMED)
-        let r1 = try session.dispatchEx(empty)
-        XCTAssertTrue(r1.changed)
-        XCTAssertEqual(r1.disposition, UInt32(NV_INPUT_DISPOSITION_CONSUMED))
-
-        m.dispatchExChanged = 1
-        m.dispatchExDisposition = UInt32(NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT)
-            | UInt32(NV_POINTER_OUTCOME_TARGETED) | UInt32(NV_POINTER_OUTCOME_MODAL_BARRIER)
-        let r2 = try session.dispatchEx(empty)
-        XCTAssertTrue(r2.changed)
-        XCTAssertEqual(r2.disposition, UInt32(NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT))
-        XCTAssertEqual(r2.pointerOutcome, UInt32(NV_POINTER_OUTCOME_TARGETED) | UInt32(NV_POINTER_OUTCOME_MODAL_BARRIER))
-
-        try session.setGestureSettings(NvGestureSettings(
-            touch_slop_dp: 9, mouse_drag_slop_px: 0, long_press_ms: 0, double_tap_ms: 0, min_fling_dp_s: 0, max_pointers: 2
-        ))
-        XCTAssertEqual(m.gestureSettings?.max_pointers, 2)
-        try session.setGestureSettings(nil)
-        XCTAssertNil(m.gestureSettings)
-        XCTAssertEqual(m.gestureSettingsCalls, 2)
-
-        m.failNextWith = Int32(NV_RUNTIME_INVALID_ARG.rawValue)
-        m.lastError = "bad batch"
-        XCTAssertThrowsError(try session.dispatchEx(empty)) {
-            XCTAssertEqual(
-                $0 as? NvRuntimeError,
-                .status(code: Int32(NV_RUNTIME_INVALID_ARG.rawValue), message: "bad batch")
-            )
-        }
-    }
-
-    func testTickEx() throws {
-        let session = try makeSession()
-
-        m.tickExOutcome = NvTickOutcome(changed: 0, demand: UInt32(NV_TICK_DEMAND_IDLE), next_tick_ms: 0, flags: 0)
-        let r0 = try session.tickEx(dt: 0.016, nowMs: 1000)
-        XCTAssertFalse(r0.changed)
-        XCTAssertEqual(r0.demand, UInt32(NV_TICK_DEMAND_IDLE))
-        XCTAssertEqual(r0.nextTickMs, 0)
-
-        m.tickExOutcome = NvTickOutcome(changed: 1, demand: UInt32(NV_TICK_DEMAND_AFTER_MS), next_tick_ms: 450, flags: 0)
-        let r1 = try session.tickEx(dt: 0.016, nowMs: 1016)
-        XCTAssertTrue(r1.changed)
-        XCTAssertEqual(r1.demand, UInt32(NV_TICK_DEMAND_AFTER_MS))
-        XCTAssertEqual(r1.nextTickMs, 450)
-        XCTAssertEqual(m.tickExCalls.count, 2)
-        XCTAssertEqual(m.tickExCalls[1].1, 1016)
-
-        m.failNextWith = Int32(NV_RUNTIME_BUSY.rawValue)
-        m.lastError = "scene busy"
-        XCTAssertThrowsError(try session.tickEx(dt: 0.016, nowMs: 1032)) {
-            XCTAssertEqual(
-                $0 as? NvRuntimeError,
-                .status(code: Int32(NV_RUNTIME_BUSY.rawValue), message: "scene busy")
-            )
-        }
-    }
-
-    func testStatusErrorsCarryLastErrorAndSceneBorrowsAreBalanced() throws {
-        let session = try makeSession()
-        m.failNextWith = Int32(NvRuntimeError.busy)
-        m.lastError = "scene busy"
-        XCTAssertThrowsError(try session.tick()) {
-            XCTAssertEqual($0 as? NvRuntimeError, .status(code: Int32(NvRuntimeError.busy), message: "scene busy"))
-        }
-        _ = buildScene()
-        let count = try session.withScene { $0.nodeCapacity }
-        XCTAssertEqual(count, 8)
-        m.schema ^= 1
-        XCTAssertThrowsError(try session.withScene { _ in }) {
-            guard case .scene(.schemaMismatch)? = $0 as? NvRuntimeError else { return XCTFail("\($0)") }
-        }
-        XCTAssertEqual(m.acquires, m.releases, "every acquire is released, also on validation failure")
-    }
-
-    func testComponentDevAndResourceSlotsRoundTrip() throws {
-        let session = try makeSession()
-        m.state = [1, 2, 3]
-        XCTAssertEqual(try session.snapshotState(), Data([1, 2, 3]))
-        try session.restoreState(Data([9, 8]))
-        XCTAssertEqual(m.restored, [9, 8])
-        XCTAssertTrue(try session.applyHotPatch(Data("NV_HOT_PATCH\0\0\0\0".utf8)))
-        XCTAssertEqual(m.patches, [16])
-        let flatPayload: [UInt8] = [0, 0, 0, 0, 3, 0, 0, 0, 0x61, 0x2E, 0x62, 0]
-        m.resources[5] = flatPayload
-        m.resourceKinds[5] = 0x1234
-        let res = try session.withScene { try session.resource(5, in: $0) }
-        XCTAssertEqual(res.bytes, flatPayload)
-        XCTAssertEqual(res.kind, Key64(0x1234))
-        XCTAssertThrowsError(try session.withScene { try session.resource(6, in: $0) }) {
-            XCTAssertTrue(($0 as? NvRuntimeError)?.isMissingCapability == true, "stale id: NOT_FOUND")
-        }
-        XCTAssertEqual(m.acquires, m.releases)
-        try session.pairConnect(uri: "nv://pair?host=127.0.0.1&ws=8092", token: "t")
-        XCTAssertEqual(m.pairedUri, "nv://pair?host=127.0.0.1&ws=8092")
-        XCTAssertTrue(session.isPaired)
-        try session.pairDisconnect()
-        XCTAssertFalse(session.isPaired)
-    }
-
-    func testWakeAndTextMeasurerTrampolinesReachSwift() throws {
-        let session = try makeSession()
-        let woke = expectation(description: "wake")
-        try session.setWakeHandler { woke.fulfill() }
-        let (fn, ctx) = m.wake
-        fn?(ctx)
-        wait(for: [woke], timeout: 1)
-        try session.setWakeHandler(nil)
-        XCTAssertNil(m.wake.0)
-
-        let measurer = RecordingMeasurer()
-        try session.setParagraphMeasurer(measurer)
-        let size = try XCTUnwrap(m.measureText("héllo 🚀", size: 17, weight: 600, maxWidth: .infinity, family: "Menlo"))
-        XCTAssertEqual([size.width, size.height], [12.5, 30])
-        XCTAssertEqual(measurer.calls.first?.0, "héllo 🚀")
-        XCTAssertEqual(measurer.calls.first?.1, 17)
-        XCTAssertEqual(measurer.calls.first?.2, 600)
-        XCTAssertEqual(measurer.calls.first?.3, .infinity)
-        XCTAssertEqual(measurer.calls.first?.4, "Menlo", "the resolved style reaches the measurer")
-        // A refused swap keeps the installed box alive (the runtime still calls it) and frees the new one.
-        let rejected = RecordingMeasurer()
-        m.failNextWith = Int32(NV_RUNTIME_INVALID_ARG.rawValue)
-        XCTAssertThrowsError(try session.setParagraphMeasurer(rejected))
-        XCTAssertNotNil(try XCTUnwrap(m.measureText("again", size: 12, weight: 400, maxWidth: 50)))
-        XCTAssertEqual(measurer.calls.count, 2)
-        XCTAssertTrue(rejected.calls.isEmpty)
-        m.failNextWith = Int32(NV_RUNTIME_INVALID_ARG.rawValue)
-        XCTAssertThrowsError(try session.setWakeHandler { XCTFail("never installed") })
-        XCTAssertNil(m.wake.0)
-        try session.setParagraphMeasurer(nil)
-        XCTAssertNil(m.measurer.0)
+    func testCoreTextMeasurerWrapsSlantsAndHitTestsRuns() throws {
         let core = NvCoreTextMeasurer()
         func measureCore(_ s: String, size: Float = 16, italic: Bool = false, maxWidth: CGFloat) -> CGSize {
             var s = s
@@ -489,13 +322,13 @@ final class NvRuntimeHostTests: XCTestCase {
         XCTAssertFalse(controller.setProps(["count": 1, "title": "A"]), "canonical props dedupe")
         XCTAssertEqual(m.propCounts, [2])
 
-        var received: [NativeViewWatchOS.NvEvent] = []
+        var received: [BatchEvent] = []
         controller.onEvent = { received.append($0) }
         m.emitted.pushPress(surface: 7, node: 3, timestamp: 10, x: 5, y: 6)
-        XCTAssertTrue(controller.dispatchEvent(NativeViewWatchOS.NvEvent(surfaceId: 7, nodeId: 2, timestampUs: 1, kind: .press, payload: .point(x: 1, y: 2))))
-        XCTAssertEqual(m.dispatched.last?.first?.nodeId, 2)
-        XCTAssertEqual(received.map(\.nodeId), [3], "outbound events are drained after each pump")
-        XCTAssertEqual(received.first?.kind, .press)
+        XCTAssertTrue(controller.dispatchBatch { $0.pushPress(surface: 7, node: 2, timestamp: 1, x: 1, y: 2) })
+        XCTAssertEqual(m.dispatched.last?.first?.record.node, 2)
+        XCTAssertEqual(received.map(\.record.node), [3], "outbound events are drained after each pump")
+        XCTAssertEqual(received.first?.record.interaction, .press)
         controller.onEvent = nil
         m.emitted.pushFocus(surface: 7, node: 3, timestamp: 11)
         controller.pump()
@@ -645,61 +478,4 @@ final class NvRuntimeHostTests: XCTestCase {
         XCTAssertTrue(ids.contains(openOverlayChild), "open overlay child remains accessible")
     }
 
-    func testV6MeasureFrame0AndHostServicesWrappers() throws {
-        let session = try makeSession()
-
-        // 1. `measureSurface` forwards constraints & flags and decodes baselines.
-        let c = NvSizeConstraints(min_w: 20, min_h: 10, max_w: 320, max_h: 240)
-        let measured = try session.measureSurface(constraints: c, flags: NV_MEASURE_FLAG_DRY_RUN | NV_MEASURE_FLAG_IDEAL)
-        XCTAssertEqual([measured.width, measured.height, measured.first_baseline, measured.last_baseline], [120, 40, 28, 36])
-        XCTAssertEqual(m.measuredConstraints.count, 1)
-        XCTAssertEqual(m.measuredConstraints[0].1, NV_MEASURE_FLAG_DRY_RUN | NV_MEASURE_FLAG_IDEAL)
-
-        // 2. `setIntrinsicSizeInvalidatedHandler`: fires, preserves old box on failed swap, clears on nil.
-        let fired = expectation(description: "intrinsic invalidated")
-        try session.setIntrinsicSizeInvalidatedHandler { fired.fulfill() }
-        m.intrinsicSize.0?(m.intrinsicSize.1)
-        wait(for: [fired], timeout: 1)
-        m.failNextWith = Int32(NV_RUNTIME_INVALID_ARG.rawValue)
-        XCTAssertThrowsError(try session.setIntrinsicSizeInvalidatedHandler { XCTFail("must not replace") })
-        XCTAssertNotNil(m.intrinsicSize.0, "failed swap keeps prior handler installed")
-        try session.setIntrinsicSizeInvalidatedHandler(nil)
-        XCTAssertNil(m.intrinsicSize.0)
-
-        // 3. Frame-0 `saveFrame0File` / `bootFrame0File` / `bootFrame0Bytes`: NOT_FOUND -> false, OK -> true, other -> throws.
-        XCTAssertTrue(try session.saveFrame0File(path: "/tmp/f0.nv02", appBuildId: 11, envHash: 22))
-        m.failNextWith = Int32(NV_RUNTIME_NOT_FOUND.rawValue)
-        XCTAssertFalse(try session.saveFrame0File(path: "/tmp/empty.nv02", appBuildId: 11, envHash: 22))
-        m.failNextWith = Int32(NV_RUNTIME_IO.rawValue)
-        XCTAssertThrowsError(try session.saveFrame0File(path: "/tmp/io.nv02"))
-
-        XCTAssertFalse(try session.bootFrame0File(path: "/tmp/miss.nv02", appBuildId: 11, envHash: 22))
-        XCTAssertFalse(try session.bootFrame0Bytes(Data([1, 2, 3]), appBuildId: 11, envHash: 22))
-        m.frame0DefaultStatus = Int32(NV_RUNTIME_OK.rawValue)
-        XCTAssertTrue(try session.bootFrame0File(path: "/tmp/hit.nv02", appBuildId: 11, envHash: 22))
-        XCTAssertTrue(try session.bootFrame0Bytes(Data([4, 5, 6, 7]), appBuildId: 11, envHash: 22))
-        m.failNextWith = Int32(NV_RUNTIME_INVALID_ARG.rawValue)
-        XCTAssertThrowsError(try session.bootFrame0File(path: "/tmp/attached.nv02"))
-        m.failNextWith = Int32(NV_RUNTIME_INVALID_ARG.rawValue)
-        XCTAssertThrowsError(try session.bootFrame0Bytes(Data([4, 5])))
-        XCTAssertEqual(m.frame0Saves.count, 3)
-        XCTAssertEqual(m.frame0FileBoots.count, 3)
-        XCTAssertEqual(m.frame0BytesBoots.count, 3)
-
-        // 4. Host services callbacks & cross-thread ingress wrappers.
-        try session.setHostCallbacks(NvHostCallbacks())
-        try session.setHostCallbacks(nil)
-        try session.completeHostRequest(requestId: 77, status: 0, payload: Data([9, 8]))
-        try session.pushHostEvent(serviceId: 0x2001, eventId: 4, payload: Data([1, 2]))
-        try session.publishHostChannel(channelId: 5, flags: 1, payload: Data([3]))
-        XCTAssertEqual(m.hostCallbackSets, [true, false])
-        XCTAssertEqual(m.completedRequests.first?.0, 77)
-        XCTAssertEqual(m.completedRequests.first?.2, [9, 8])
-        XCTAssertEqual(m.pushedEvents.first?.0, 0x2001)
-        XCTAssertEqual(m.pushedEvents.first?.1, 4)
-        XCTAssertEqual(m.pushedEvents.first?.2, [1, 2])
-        XCTAssertEqual(m.publishedChannels.first?.0, 5)
-        XCTAssertEqual(m.publishedChannels.first?.1, 1)
-        XCTAssertEqual(m.publishedChannels.first?.2, [3])
-    }
 }

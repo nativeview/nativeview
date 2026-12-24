@@ -59,6 +59,7 @@ function(nv_ensure_abi_codegen)
       "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_wire_c11.generated.h"
       "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_tables.generated.h"
       "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_scene_facts.generated.hpp"
+      "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_hot_patch.generated.hpp"
     )
     set(_nv_missing_prebuilt)
     foreach(_hdr IN LISTS _nv_prebuilt_core_headers)
@@ -93,6 +94,8 @@ function(nv_ensure_abi_codegen)
     "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_tables.generated.h"
     "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_jni_frame.generated.hpp"
     "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_java_contract.generated.hpp"
+    "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_hot_patch.generated.hpp"
+    "${_nv_repo_root}/packages/core/host-cxx/tests/hot_patch_vectors.generated.hpp"
     "${_nv_repo_root}/cxx/cmake/NvAndroidDirectJni.generated.cmake"
     "${_nv_repo_root}/cxx/cmake/NvModuleCatalog.generated.cmake"
     "${_nv_repo_root}/packages/modules/canvas/cxx/include/nv/canvas/nv_draw_list.generated.hpp"

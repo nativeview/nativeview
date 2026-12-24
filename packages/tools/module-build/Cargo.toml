@@ -9,8 +9,9 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["development-tools::build-utils", "development-tools::ffi"]
-# `include/` and `apple/` are the core C runtime mirror `cargo xtask codegen abi` writes (gitignored).
-include = ["/Cargo.toml", "/README.md", "/src/**", "/tests/**", "/benches/**", "/include/**", "/apple/**"]
+# `include/` and `apple/` are the core C runtime for the published crate, written by `cargo xtask codegen abi`
+# (gitignored); in a checkout `build.rs` collects it instead.
+include = ["/Cargo.toml", "/build.rs", "/README.md", "/src/**", "/tests/**", "/benches/**", "/include/**", "/apple/**"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -18,6 +19,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 cc = { workspace = true }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

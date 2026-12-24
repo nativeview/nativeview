@@ -23,6 +23,7 @@ pub mod growth;
 pub mod host_policy;
 pub mod live;
 pub mod loc_ratchet;
+pub mod module_leaves;
 pub mod policy_constants;
 pub mod policy_reads;
 

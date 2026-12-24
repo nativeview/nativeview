@@ -11,8 +11,6 @@ use super::*;
 ///
 /// Declared names — a `let`, a parameter, a function's own name — are *not* reported: nothing
 /// depends on them, and reporting them would make every function look like it referenced itself.
-/// [`Expr::Raw`] is opaque text and contributes nothing; do not put a reference
-/// to another item inside one.
 pub fn visit_idents(stmt: &Stmt, f: &mut impl FnMut(&str)) {
     Visitor { f }.stmt(stmt);
 }
@@ -126,8 +124,7 @@ impl<F: FnMut(&str)> Visitor<'_, F> {
             | Expr::Str(_)
             | Expr::Bool(_)
             | Expr::Undefined
-            | Expr::Null
-            | Expr::Raw(_) => {}
+            | Expr::Null => {}
         }
     }
 }

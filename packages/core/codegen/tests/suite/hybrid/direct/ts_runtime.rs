@@ -200,6 +200,12 @@ assert(math.formatLabel('tag', 7) === 'tag:7', 'wasm formatLabel');
 assert(math.formatLabel('\uFEFFbom', 1) === '\uFEFFbom:1', 'wasm BOM preserved');
 const xored = math.xorBytes(new Uint8Array([0x0f, 0xf0]), 0xff);
 assert(xored[0] === 0xf0 && xored[1] === 0x0f, 'wasm xorBytes');
+// A string argument is its UTF-8 bytes: empty, emoji, embedded NUL, and larger than the scratch.
+for (const s of ['', 'account:alice', 'é世🚀', 'a\0b', 'é世🚀'.repeat(20000)]) {
+  const want = new TextEncoder().encode(s);
+  const got = math.xorBytes(s, 0);
+  assert(got.length === want.length && got.every((b: number, i: number) => b === want[i]), 'wasm xorBytes(string)');
+}
 assert(math.checkedDiv(84n, 2n) === 42n, 'wasm checkedDiv');
 let divZero = false;
 try { math.checkedDiv(1n, 0n); } catch (e) { divZero = e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg; }
@@ -468,6 +474,7 @@ pub mod ffi {
     #[nv_hybrid_module(name = "UsizeEdge", binding = "direct", impl = "rust", stateless = true)]
     pub trait UsizeEdgeSpec {
         fn ok_usize(v: usize) -> Result<usize, NvModStatus>;
+        fn check_usize(v: usize) -> Result<(), NvModStatus>;
         fn opt_usize(v: Option<usize>) -> Result<Option<usize>, String>;
         fn raw_usize(v: usize) -> usize;
         fn raw_u32(v: u32) -> u32;
@@ -485,6 +492,9 @@ struct Impl;
 impl UsizeEdgeHybrid for Impl {
     fn ok_usize(v: usize) -> Result<usize, NvModStatus> {
         if v == 0 { Err(NvModStatus::InvalidArg) } else { Ok(v) }
+    }
+    fn check_usize(v: usize) -> Result<(), NvModStatus> {
+        Self::ok_usize(v).map(drop)
     }
     fn opt_usize(v: Option<usize>) -> Result<Option<usize>, String> {
         match v {
@@ -529,6 +539,10 @@ assert(edge.okUsize(0x80000001) === 0x80000001, 'okUsize high-bit u32');
 let errCaught = false;
 try { edge.okUsize(0); } catch (e) { errCaught = e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg; }
 assert(errCaught, 'okUsize(0) -> InvalidArg');
+edge.checkUsize(1);
+let voidErr = false;
+try { edge.checkUsize(0); } catch (e) { voidErr = e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg; }
+assert(voidErr, 'checkUsize(0) -> InvalidArg although it returns nothing');
 
 assert(edge.optUsize(null) === null, 'optUsize(null)');
 assert(edge.optUsize(0x12345678) === 0x12345678, 'optUsize(0x12345678)');

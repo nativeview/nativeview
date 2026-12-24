@@ -13,7 +13,9 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
-use super::super::type_helpers::{dart_key64_const, dart_type};
+use super::super::type_helpers::{
+    dart_key64_const, dart_param_type, dart_type, emit_dart_bytes_param_doc,
+};
 use super::codec::{emit_dart_wire_read, emit_dart_wire_write};
 use super::host::async_request_id_param;
 
@@ -54,24 +56,23 @@ fn dart_cancel_token_param(cm: &DirectClientMethod<'_>) -> &'static str {
     }
 }
 
-/// Renders the idiomatic Dart client method signature (`Future<T>` with optional `{NvCancelToken? cancelToken}` for async, `T` for sync).
-pub(crate) fn dart_client_method_sig(cm: &DirectClientMethod<'_>) -> String {
+fn dart_client_method_sig_inner(cm: &DirectClientMethod<'_>, widen_bytes: bool) -> String {
     let mname = dart_ident(&cm.camel_name);
-    let mut params: Vec<String> = cm
-        .spec
-        .params
-        .iter()
-        .map(|p| format!("{} {}", dart_type(&p.ty), dart_ident(&p.name)))
-        .collect();
+    let mut params: Vec<String> = cm.spec.params.iter().map(|p| {
+        let pty = if widen_bytes { dart_param_type(&p.ty) } else { dart_type(&p.ty) };
+        format!("{pty} {}", dart_ident(&p.name))
+    }).collect();
     let ok_ty = dart_type(cm.ok_ty);
     if cm.is_async {
-        let tok = dart_cancel_token_param(cm);
-        params.push(format!("{{NvCancelToken? {tok}}}"));
+        params.push(format!("{{NvCancelToken? {}}}", dart_cancel_token_param(cm)));
         format!("Future<{ok_ty}> {mname}({})", params.join(", "))
     } else {
         format!("{ok_ty} {mname}({})", params.join(", "))
     }
 }
+
+/// Renders the idiomatic Dart client method signature (`Future<T>` with optional `{NvCancelToken? cancelToken}` for async, `T` for sync).
+pub(crate) fn dart_client_method_sig(cm: &DirectClientMethod<'_>) -> String { dart_client_method_sig_inner(cm, true) }
 
 /// Emits pure-Dart `<Pascal>DirectConstants`, `<Pascal>InProcessHost` (web-safe in-process host
 /// interface), and the unified `<Pascal>Client` class (works on both Dart VM/Flutter and Dart Web)
@@ -109,7 +110,7 @@ pub(crate) fn emit_dart_unified_client(
         );
         writeln!(out, "abstract interface class {in_proc} {{");
         for cm in &model.methods {
-            writeln!(out, "  {};", dart_client_method_sig(cm));
+            writeln!(out, "  {};", dart_client_method_sig_inner(cm, false));
         }
         writeln!(out, "}}");
         writeln!(out);
@@ -271,13 +272,14 @@ pub(crate) fn emit_dart_unified_client(
         emit_dart_client_method(out, api, model, cm, spec);
     }
 
-    if model.is_rust_impl && model.batch.is_some() {
+    if let Some(batch) = model.batch.as_ref().filter(|_| model.is_rust_impl) {
         let batch_ty = format!("{pascal}Batch");
-        let sig = format!("BatchReplyTable submitBatch({batch_ty} batch)");
+        let (ret, kw) = if batch.has_replies { ("BatchReplyTable", "return ") } else { ("void", "") };
+        let sig = format!("{ret} submitBatch({batch_ty} batch)");
         writeln!(out, "  {sig} {{");
         writeln!(out, "    final _d = _directFfi;");
         writeln!(out, "    if (_d == null) throw BatchException(ModStatus.unsupported.code, null, 'submitBatch requires direct dart:ffi backend');");
-        writeln!(out, "    return _d.submitBatch(batch);");
+        writeln!(out, "    {kw}_d.submitBatch(batch);");
         writeln!(out, "  }}");
         writeln!(out);
         api.push_member(
@@ -344,11 +346,12 @@ pub(crate) fn emit_dart_host_to_client_adapter(
     writeln!(out, "  final {provider} _host;");
     writeln!(out, "  final NvSurfaceToken _surface;");
     if model.methods.iter().any(|cm| cm.is_async) {
-        writeln!(out, "  int _nextReqId = 1;");
+        // Shared by every instance: clients of one host must never reuse each other's ids.
+        writeln!(out, "  static int _nextReqId = 1;");
     }
     for cm in &model.methods {
         let mname = dart_ident(&cm.camel_name);
-        let sig = dart_client_method_sig(cm);
+        let sig = dart_client_method_sig_inner(cm, false);
         let mut args = vec!["_surface".to_owned()];
         for p in &cm.spec.params {
             args.push(dart_ident(&p.name));
@@ -411,6 +414,7 @@ fn emit_dart_client_method(
     let has_bound_ret = !cm.is_void_ok && type_has_bound_handle(cm.ok_ty, model, spec);
 
     write_sdk_triple_slash_doc(out, "  ", cm.spec.doc.as_deref(), "dart");
+    emit_dart_bytes_param_doc(out, "  ", &cm.spec.params);
     let async_kw = if cm.is_async { " async" } else { "" };
     writeln!(out, "  {sig}{async_kw} {{");
     api.push_member(
@@ -445,9 +449,19 @@ fn emit_dart_client_method(
     if model.has_in_process_host {
         writeln!(out, "    final _h = _inProcess;");
         writeln!(out, "    if (_h != null) {{");
+        let host_args: Vec<String> = cm.spec.params.iter().enumerate().map(|(idx, p)| {
+            let a = &call_args[idx];
+            match &p.ty {
+                HybridType::Bytes => format!("nvWireBytes({a})"),
+                HybridType::Optional(inner) if matches!(inner.as_ref(), HybridType::Bytes) => {
+                    format!("{a} == null ? null : nvWireBytes({a})")
+                }
+                _ => a.clone(),
+            }
+        }).collect();
         if cm.is_async {
             let tok = dart_cancel_token_param(cm);
-            let mut in_proc_args = call_args.clone();
+            let mut in_proc_args = host_args;
             in_proc_args.push(format!("{tok}: {tok}"));
             if cm.is_void_ok {
                 writeln!(out, "      await _h.{mname}({});", in_proc_args.join(", "));
@@ -456,10 +470,10 @@ fn emit_dart_client_method(
                 writeln!(out, "      return await _h.{mname}({});", in_proc_args.join(", "));
             }
         } else if cm.is_void_ok {
-            writeln!(out, "      _h.{mname}({});", call_args.join(", "));
+            writeln!(out, "      _h.{mname}({});", host_args.join(", "));
             writeln!(out, "      return;");
         } else {
-            writeln!(out, "      return _h.{mname}({});", call_args.join(", "));
+            writeln!(out, "      return _h.{mname}({});", host_args.join(", "));
         }
         writeln!(out, "    }}");
     }
@@ -560,7 +574,7 @@ fn emit_dart_req_encode(
         }
         WirePayloadShape::RawBytes => {
             let pn = dart_ident(&cm.spec.params[0].name);
-            writeln!(out, "{ind}final _req = {pn};");
+            writeln!(out, "{ind}final _req = nvWireBytes({pn});");
         }
         WirePayloadShape::OptRawStr => {
             let pn = dart_ident(&cm.spec.params[0].name);

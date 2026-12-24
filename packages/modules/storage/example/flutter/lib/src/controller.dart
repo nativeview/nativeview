@@ -64,8 +64,6 @@ class StorageShowcaseController extends ChangeNotifier {
   int get batchRuns => _batchRuns;
   int get totalOps => _totalOps;
 
-  static Uint8List _bytes(String s) => Uint8List.fromList(utf8.encode(s));
-
   void selectNamespace(String next) {
     if (next.isEmpty || next == _namespace) {
       return;
@@ -77,16 +75,14 @@ class StorageShowcaseController extends ChangeNotifier {
 
   void putEntry(String key, String value) {
     try {
-      final keyBytes = _bytes(key);
-      final valBytes = _bytes(value);
       if (_directClient != null) {
-        _directClient.put(_namespace, keyBytes, valBytes);
+        _directClient.put(_namespace, key, value);
       } else {
-        _fallbackStore!.put(_namespace, keyBytes, valBytes);
+        _fallbackStore!.put(_namespace, key, value);
       }
       _lastValue = value;
       _totalOps += 1;
-      _lastStatus = 'PUT $_namespace/$key (${valBytes.length} B)';
+      _lastStatus = 'PUT $_namespace/$key (${utf8EncodedLength(value)} B)';
     } on DirectException catch (err) {
       _lastStatus = 'PUT error: ${err.message}';
     } on FormatException catch (err) {
@@ -98,11 +94,10 @@ class StorageShowcaseController extends ChangeNotifier {
   /// Stores raw binary bytes under [key] in the active namespace.
   void putRawBytes(String key, Uint8List value) {
     try {
-      final keyBytes = _bytes(key);
       if (_directClient != null) {
-        _directClient.put(_namespace, keyBytes, value);
+        _directClient.put(_namespace, key, value);
       } else {
-        _fallbackStore!.put(_namespace, keyBytes, value);
+        _fallbackStore!.put(_namespace, key, value);
       }
       _lastValue = '(${value.length} B binary)';
       _totalOps += 1;
@@ -117,10 +112,9 @@ class StorageShowcaseController extends ChangeNotifier {
 
   String? readEntry(String key) {
     try {
-      final keyBytes = _bytes(key);
       final raw = _directClient != null
-          ? _directClient.getValue(_namespace, keyBytes)
-          : _fallbackStore!.getValue(_namespace, keyBytes);
+          ? _directClient.getValue(_namespace, key)
+          : _fallbackStore!.getValue(_namespace, key);
       _totalOps += 1;
       if (raw == null) {
         _lastValue = '(missing)';
@@ -147,10 +141,9 @@ class StorageShowcaseController extends ChangeNotifier {
 
   bool deleteEntry(String key) {
     try {
-      final keyBytes = _bytes(key);
       final existed = _directClient != null
-          ? _directClient.delete(_namespace, keyBytes)
-          : _fallbackStore!.delete(_namespace, keyBytes);
+          ? _directClient.delete(_namespace, key)
+          : _fallbackStore!.delete(_namespace, key);
       _totalOps += 1;
       _lastValue = existed ? '(deleted)' : '(not found)';
       _lastStatus = 'DELETE $_namespace/$key -> $existed';
@@ -172,11 +165,11 @@ class StorageShowcaseController extends ChangeNotifier {
     try {
       final batch = StorageBatch();
       batch
-        ..put(_namespace, _bytes('batch.a'), _bytes('alpha'))
-        ..put(_namespace, _bytes('batch.b'), _bytes('beta'))
-        ..put(_namespace, _bytes('batch.c'), _bytes('gamma'));
-      final readB = batch.getValue(_namespace, _bytes('batch.b'));
-      final delA = batch.delete(_namespace, _bytes('batch.a'));
+        ..put(_namespace, 'batch.a', 'alpha')
+        ..put(_namespace, 'batch.b', 'beta')
+        ..put(_namespace, 'batch.c', 'gamma');
+      final readB = batch.getValue(_namespace, 'batch.b');
+      final delA = batch.delete(_namespace, 'batch.a');
 
       String summary;
       if (_directClient != null) {
@@ -185,11 +178,11 @@ class StorageShowcaseController extends ChangeNotifier {
         final aDeleted = replies.read(delA);
         summary = 'FFI batch(${batch.opCount} ops): batch.b=$bVal, deleted(batch.a)=$aDeleted';
       } else {
-        _fallbackStore!.put(_namespace, _bytes('batch.a'), _bytes('alpha'));
-        _fallbackStore.put(_namespace, _bytes('batch.b'), _bytes('beta'));
-        _fallbackStore.put(_namespace, _bytes('batch.c'), _bytes('gamma'));
-        final bVal = utf8.decode(_fallbackStore.getValue(_namespace, _bytes('batch.b'))!);
-        final aDeleted = _fallbackStore.delete(_namespace, _bytes('batch.a'));
+        _fallbackStore!.put(_namespace, 'batch.a', 'alpha');
+        _fallbackStore.put(_namespace, 'batch.b', 'beta');
+        _fallbackStore.put(_namespace, 'batch.c', 'gamma');
+        final bVal = utf8.decode(_fallbackStore.getValue(_namespace, 'batch.b')!);
+        final aDeleted = _fallbackStore.delete(_namespace, 'batch.a');
         summary = 'Memory batch(${batch.opCount} ops): batch.b=$bVal, deleted(batch.a)=$aDeleted';
       }
       _batchRuns += 1;

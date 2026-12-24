@@ -27,7 +27,9 @@ static NSString* const kNvCcEffectReactions = @"AVControlCenterVideoEffectReacti
 static NSString* const kNvCcEffectGestures = @"AVControlCenterVideoEffectGestures";
 static NSString* const kNvCcEffectBgReplacement = @"AVControlCenterVideoEffectBackgroundReplacement";
 
+#if NV_ALLOW_PRIVATE_APIS
 static id nv_cam_apple_cc_module_state(void) {
+  if (!nv_private_apis_allowed()) return nil;
   Class ccCls = NSClassFromString(@"AVControlCenterModuleState");
   if (ccCls == Nil) return nil;
   SEL sel = sel_registerName("moduleStateForBundleID:");
@@ -40,7 +42,7 @@ static id nv_cam_apple_cc_module_state(void) {
 }
 
 static bool nv_cam_apple_cc_set_enabled(id ccState, NSString* effectName, bool enabled) {
-  if (ccState == nil || effectName == nil) return false;
+  if (!nv_private_apis_allowed() || ccState == nil || effectName == nil) return false;
   SEL sel = sel_registerName("setEnabled:forVideoEffect:");
   if (![ccState respondsToSelector:sel]) return false;
   @try {
@@ -49,7 +51,7 @@ static bool nv_cam_apple_cc_set_enabled(id ccState, NSString* effectName, bool e
 }
 
 static bool nv_cam_apple_cc_set_intensity(id ccState, NSString* effectName, float value) {
-  if (ccState == nil || effectName == nil) return false;
+  if (!nv_private_apis_allowed() || ccState == nil || effectName == nil) return false;
   SEL sel = sel_registerName("setEffectIntensityForVideoEffect:forVideoEffect:");
   if (![ccState respondsToSelector:sel]) return false;
   @try { return ((BOOL (*)(id, SEL, float, id))objc_msgSend)(ccState, sel, value, effectName) != NO; }
@@ -57,6 +59,7 @@ static bool nv_cam_apple_cc_set_intensity(id ccState, NSString* effectName, floa
 }
 
 static bool nv_cam_apple_device_bool_getter(const char* sel_name, bool fallback) {
+  if (!nv_private_apis_allowed()) return fallback;
   Class avd = [AVCaptureDevice class];
   SEL sel = sel_registerName(sel_name);
   if (![avd respondsToSelector:sel]) return fallback;
@@ -65,6 +68,7 @@ static bool nv_cam_apple_device_bool_getter(const char* sel_name, bool fallback)
 }
 
 static float nv_cam_apple_device_float_getter(const char* sel_name, float fallback) {
+  if (!nv_private_apis_allowed()) return fallback;
   Class avd = [AVCaptureDevice class];
   SEL sel = sel_registerName(sel_name);
   if (![avd respondsToSelector:sel]) return fallback;
@@ -75,6 +79,7 @@ static float nv_cam_apple_device_float_getter(const char* sel_name, float fallba
 }
 
 static bool nv_cam_apple_device_bool_setter(const char* sel_name, bool val) {
+  if (!nv_private_apis_allowed()) return false;
   Class avd = [AVCaptureDevice class];
   SEL sel = sel_registerName(sel_name);
   if (![avd respondsToSelector:sel]) return false;
@@ -83,7 +88,7 @@ static bool nv_cam_apple_device_bool_setter(const char* sel_name, bool val) {
 }
 
 static id nv_cam_apple_safe_id_getter(id target, const char* sel_name) {
-  if (target == nil) return nil;
+  if (!nv_private_apis_allowed() || target == nil) return nil;
   SEL sel = sel_registerName(sel_name);
   if (![target respondsToSelector:sel]) return nil;
   @try { return ((id (*)(id, SEL))objc_msgSend)(target, sel); }
@@ -92,20 +97,27 @@ static id nv_cam_apple_safe_id_getter(id target, const char* sel_name) {
 
 static NvCamAppleValueRange nv_cam_apple_blur_aperture_range(void) {
   NvCamAppleValueRange out = {2.0, 4.0};
+  if (!nv_private_apis_allowed()) return out;
   Class avd = [AVCaptureDevice class];
   SEL sel = sel_registerName("backgroundBlurApertureRange");
   if ([avd respondsToSelector:sel]) {
     @try {
       const NvCamAppleValueRange r = ((NvCamAppleValueRange (*)(id, SEL))objc_msgSend)(avd, sel);
-      if (isfinite(r.min) && isfinite(r.max) && r.max > r.min && r.min > 0.0) {
-        out = r;
-      }
-    } @catch (NSException* ex) {
-      (void)ex;
-    }
+      if (isfinite(r.min) && isfinite(r.max) && r.max > r.min && r.min > 0.0) out = r;
+    } @catch (NSException* ex) { (void)ex; }
   }
   return out;
 }
+#else
+static id nv_cam_apple_cc_module_state(void) { return nil; }
+static bool nv_cam_apple_cc_set_enabled(id s, NSString* e, bool v) { (void)s; (void)e; (void)v; return false; }
+static bool nv_cam_apple_cc_set_intensity(id s, NSString* e, float v) { (void)s; (void)e; (void)v; return false; }
+static bool nv_cam_apple_device_bool_getter(const char* s, bool fb) { (void)s; return fb; }
+static float nv_cam_apple_device_float_getter(const char* s, float fb) { (void)s; return fb; }
+static bool nv_cam_apple_device_bool_setter(const char* s, bool v) { (void)s; (void)v; return false; }
+static id nv_cam_apple_safe_id_getter(id t, const char* s) { (void)t; (void)s; return nil; }
+static NvCamAppleValueRange nv_cam_apple_blur_aperture_range(void) { return (NvCamAppleValueRange){2.0, 4.0}; }
+#endif
 
 static NSURL* nv_cam_apple_parse_local_bg_url(const uint8_t* url_ptr, size_t url_len) {
   if (url_ptr == NULL || url_len == 0u) return nil;
@@ -546,7 +558,7 @@ int32_t nv_cam_apple_set_background_replacement_url_impl(
       int32_t err = NV_MOD_OK;
       AVCaptureDevice* dev = nv_cam_apple_device_for_session(obj, surface, session_id, &err);
       if (err != NV_MOD_OK) return err;
-#if TARGET_OS_OSX
+#if TARGET_OS_OSX && NV_ALLOW_PRIVATE_APIS
       NSURL* targetUrl = nil;
       if (url_len == 0u) {
         id defObj = nv_cam_apple_safe_id_getter([AVCaptureDevice class], "backgroundReplacementURLDefault");
@@ -555,6 +567,7 @@ int32_t nv_cam_apple_set_background_replacement_url_impl(
         targetUrl = nv_cam_apple_parse_local_bg_url(url_ptr, url_len);
         if (targetUrl == nil) return NV_MOD_INVALID_ARG;
       }
+      if (!nv_private_apis_allowed()) return NV_MOD_UNSUPPORTED;
       bool applied = false;
       id ccState = nv_cam_apple_cc_module_state();
       SEL ccSel = sel_registerName("setBackgroundReplacementURL:");

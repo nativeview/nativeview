@@ -3,6 +3,7 @@ import DesktopMenuHybridAbi
 import Foundation
 import NativeViewDesktopMenuApple
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewWatchOS
 
 /// Shared RAII bridge base registering an event-sink-bearing Apple Direct-FFI host onto an

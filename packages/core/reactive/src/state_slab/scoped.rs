@@ -34,6 +34,12 @@ impl StateSlab {
             .then(|| self.meta[id.index as usize].owner_scope)
     }
 
+    /// Persistent key of a live slot.
+    #[inline]
+    pub(crate) fn key_of(&self, id: SlotId) -> Option<u64> {
+        self.is_alive(id).then(|| self.headers[id.index as usize].key)
+    }
+
     /// Returns the index of the innermost active scoped snapshot whose root satisfies `matches`.
     #[inline]
     pub(crate) fn matching_scoped_snapshot(&self, mut matches: impl FnMut(ScopeId) -> bool) -> Option<usize> {

@@ -42,7 +42,8 @@ pub struct OrSet<K: Ord> {
     entries: BTreeMap<K, BTreeSet<OpId>>,
     /// All tombstoned add-tags.
     tombstones: BTreeSet<OpId>,
-    /// Earliest known `remove_op` per tombstoned tag for minimal causal delta extraction.
+    /// `remove_op` that tombstoned the tag here. A later removal of the same tag changes nothing and
+    /// is not passed on, so deltas must keep naming the one that was.
     /// Not part of logical equality: `tombstones` fully determines logical membership.
     tombstone_ops: BTreeMap<OpId, OpId>,
 }
@@ -154,7 +155,7 @@ impl<K: Ord> OrSet<K> {
             self.tombstone_ops
                 .entry(tag)
                 .and_modify(|existing| {
-                    if existing.seq == 0 || remove_op < *existing {
+                    if existing.seq == 0 {
                         *existing = remove_op;
                     }
                 })

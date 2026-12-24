@@ -8,7 +8,7 @@ use std::any::Any;
 use std::rc::Rc;
 
 use crate::ids::{CallbackId, DepId, InlineSubSet, ReactiveError, RuntimeId, ScopeId, TriggerId};
-use crate::runtime::{
+use crate::runtime::{RuntimeInner, 
     try_with_owned_runtime, try_with_pinned_owned_runtime, try_with_pinned_runtime,
     try_with_runtime, with_pinned_runtime, with_runtime, CallbackSlot, ScopeGuard, TriggerSlot,
 };
@@ -382,9 +382,9 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
         callback_is_alive(self.runtime_id, self.index, self.generation)
     }
 
-    /// Invokes this callback inside its owning scope, returning `None` if disposed or foreign.
-    pub fn try_call(self, arg: In) -> Option<Out> {
-        let (rt_rc, owner_scope, func) = try_with_pinned_owned_runtime(self.runtime_id, |rt| {
+    /// The runtime, owning scope, and function, unless disposed or foreign.
+    fn resolve(self) -> Option<(Rc<RuntimeInner>, ScopeId, Rc<dyn Fn(In) -> Out>)> {
+        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             let slot = core
                 .callbacks
@@ -401,8 +401,13 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
             let typed = any.downcast_ref::<Rc<dyn Fn(In) -> Out>>()?;
             Some((Rc::clone(rt), slot.owner_scope, Rc::clone(typed)))
         })
-        .ok()??;
-        let _guard = ScopeGuard::enter_on(rt_rc, owner_scope);
+        .ok()?
+    }
+
+    /// Invokes this callback inside its owning scope, returning `None` if disposed or foreign.
+    pub fn try_call(self, arg: In) -> Option<Out> {
+        let (rt, owner_scope, func) = self.resolve()?;
+        let _guard = ScopeGuard::enter_on(rt, owner_scope);
         Some(func(arg))
     }
 
@@ -411,6 +416,25 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
     pub fn call(self, arg: In) -> Out {
         self.try_call(arg)
             .expect("Callback::call on disposed callback")
+    }
+
+    /// Invokes this callback in the current scope instead of its own, returning `None` if
+    /// disposed or foreign.
+    ///
+    /// For callbacks that build a view: the signals, effects, and cleanups the view creates then
+    /// belong to the place it is mounted in and go away with it. Under [`Self::try_call`] they
+    /// would pile up in the scope that created the callback. Context is also read from the
+    /// place it is mounted in.
+    pub fn try_render(self, arg: In) -> Option<Out> {
+        let (_, _, func) = self.resolve()?;
+        Some(func(arg))
+    }
+
+    /// [`Self::try_render`], panicking if disposed.
+    #[inline]
+    pub fn render(self, arg: In) -> Out {
+        self.try_render(arg)
+            .expect("Callback::render on disposed callback")
     }
 }
 

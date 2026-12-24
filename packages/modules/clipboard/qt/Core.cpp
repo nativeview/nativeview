@@ -513,7 +513,7 @@ std::optional<std::vector<uint8_t>> QtClipboardHost::readImagePng(NvSurfaceToken
       gate_, []() -> std::optional<std::vector<uint8_t>> { return read_mime_png(require_clipboard()); });
 }
 
-void QtClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, std::span<const uint8_t> png) {
+void QtClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, nv::host::ByteView png) {
   nv::clipboard_detail::validate_png_bytes(png);
   std::vector<uint8_t> owned(png.begin(), png.end());
   nv::os_modules::run_sync_on_qt_main(
@@ -531,7 +531,7 @@ void QtClipboardHost::readImagePngAsync(
 void QtClipboardHost::writeImagePngAsync(
     NvSurfaceToken /*surface*/,
     uint64_t request_id,
-    std::span<const uint8_t> png,
+    nv::host::ByteView png,
     std::function<void(int32_t)> on_done) {
   std::vector<uint8_t> owned(png.begin(), png.end());
   post_qt_void_async(

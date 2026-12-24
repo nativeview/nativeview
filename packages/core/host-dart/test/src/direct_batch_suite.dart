@@ -1,3 +1,4 @@
+import 'dart:convert' show utf8;
 import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
@@ -99,6 +100,64 @@ void runDirectBatch(Check c) {
   final NvServiceTransport asBase = verifying;
   asBase.verifySchema(42, const Key64(1, 2), 'Demo');
   c.eq(verifying.calls, 1, 'verifySchema dispatched once via NvServiceTransport');
+
+  // WireWriter.putBytes / nvWireBytes / nvEncodeOptRawBytes accept Uint8List, List<int>, and String.
+  final sw = WireWriter();
+  sw.putBytes('');
+  sw.putBytes('account:alice');
+  sw.putBytes('hello 🌍 café');
+  sw.putBytes('a\u0000b');
+  sw.putBytes(Uint8List.fromList(const <int>[1, 2, 3]));
+  sw.putBytes(<int>[4, 5, 6]);
+  final sr = WireReader(sw.toBytes());
+  c.eq(sr.readBytes().length, 0, 'putBytes empty string');
+  c.eq(utf8.decode(sr.readBytes()), 'account:alice', 'putBytes ascii string');
+  c.eq(utf8.decode(sr.readBytes()), 'hello 🌍 café', 'putBytes utf8+emoji string');
+  final nulBytes = sr.readBytes();
+  c.that(
+    nulBytes.length == 3 && nulBytes[0] == 0x61 && nulBytes[1] == 0x00 && nulBytes[2] == 0x62,
+    'putBytes embedded NUL',
+  );
+  final u8Read = sr.readBytes();
+  c.that(u8Read.length == 3 && u8Read[0] == 1 && u8Read[2] == 3, 'putBytes Uint8List');
+  final listRead = sr.readBytes();
+  c.that(listRead.length == 3 && listRead[0] == 4 && listRead[2] == 6, 'putBytes List<int>');
+  sr.requireEnd();
+
+  // Every length and width, through both the roomy one-pass path and the measured growth path.
+  for (final unit in <String>['a', 'é', '世', '🚀', 'a世🚀é']) {
+    for (final n in <int>[1, 7, 16, 33, 64, 200, 5000]) {
+      final text = unit * n;
+      final reused = WireWriter();
+      for (var pass = 0; pass < 2; pass++) {
+        reused.clear();
+        reused.putU32(0xDECAFBAD);
+        reused.putStr(text);
+        reused.putU8(7);
+        final r = WireReader(reused.toBytes());
+        c.eq(r.readU32(), 0xDECAFBAD, 'putStr leaves earlier bytes');
+        c.eq(utf8.decode(r.readBytes()), text, 'putStr $unit x $n');
+        c.eq(r.readU8(), 7, 'putStr leaves the end in place');
+      }
+    }
+  }
+
+  // Zero-copy identity when passing Uint8List to nvWireBytes
+  final raw = Uint8List.fromList(const <int>[9, 8, 7]);
+  c.that(identical(nvWireBytes(raw), raw), 'nvWireBytes returns identical Uint8List');
+  c.eq(utf8.decode(nvWireBytes('hello 🌍')), 'hello 🌍', 'nvWireBytes String');
+  c.eq(nvEncodeOptRawBytes(null)[0], 0, 'nvEncodeOptRawBytes null');
+  final optStr = nvEncodeOptRawBytes('hi');
+  c.that(optStr.length == 3 && optStr[0] == 1 && optStr[1] == 0x68 && optStr[2] == 0x69, 'nvEncodeOptRawBytes String');
+
+  // A lone surrogate is rejected, never folded into U+FFFD: two keys must not collide.
+  c.throwsA<WireCodecException>(() => sw.putBytes('\uD800x'), 'putBytes rejects a lone surrogate');
+  c.throwsA<BinCodecException>(() => nvWireBytes('x\uDC00'), 'nvWireBytes rejects a lone surrogate');
+
+  // Invalid runtime types throw ArgumentError
+  c.throwsA<ArgumentError>(() => sw.putBytes(42), 'putBytes rejects int');
+  c.throwsA<ArgumentError>(() => nvWireBytes(42), 'nvWireBytes rejects int');
+  c.throwsA<ArgumentError>(() => nvEncodeOptRawBytes(42), 'nvEncodeOptRawBytes rejects int');
 }
 
 final class _RecordingVerifyingTransport implements NvSchemaVerifyingTransport {

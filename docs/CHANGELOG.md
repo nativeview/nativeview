@@ -4,11 +4,377 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
-## Web: Live Stylesheet Admits Only Shared Structural Classes
+## Scroll offsets and state that wait for their content
 
-- **Root cause of the laggy web `DataGrid` (`packages/backends/web/src/css/stylesheet/`)**: every keyed virtualized mount carried a never-seen `top`/`left`, so each new cell compiled a new content-addressed class and `insertRule`d it into the adopted sheet (~3,000 rules per 8,000 px scrolled, 16k after a minute), each insert invalidating document style, until `MAX_DYNAMIC_RULES` was exhausted and every other new style in the app fell back to inline. The per-node churn tracker only caught one node changing repeatedly, never fresh nodes per value.
-- **`StyleSheetCache::live()` + `SharedAdmission`**: the live DOM sheet admits a new structural class only once two live nodes hold it at the same time (direct-mapped holder table checked with `NodeStore::is_live`); unshared declarations stay inline and are never memoized, so the next identical node still reaches admission. Nodes with state / responsive rules always keep their class (inline would outrank the `@layer` overrides). SSR and snapshots (`StyleSheetCache::new()`) admit every class so strict-CSP output never relies on inline `style`. The per-node churn tracker is deleted.
-- **Measured** (kitchen-sink `DataGrid 10k×50`, Chrome, 120 Hz): 600 px wheel steps went from p95 62 ms / 30 long tasks (1.9 s) to p95 14 ms / 0 long tasks; 120 px steps from p95 28 ms to 8.4 ms; the sheet stays at a constant rule count while scrolling.
+- **`Scroll::requested_scroll_held_seq`**: a scroll request can be kept while the content is too short for it. The container follows the content as it grows until the offset is reached, the user scrolls, or another request is made. `ScrollProps` restores offsets this way. Before, a list whose data was still loading was scrolled once, to the end of what was there. Layout does this for all native hosts, the web backend in the browser (`wasm/held_scroll.rs`).
+- **`ScrollMemory` (`nativeview-view`)**: captures the offsets of all containers below a scope and gives them back later. Containers that mount later claim theirs.
+- **State of conditional views is found again**: `Show`, `Match`, `view!` conditions, `LazyView`, and `ErrorBoundary` give their branch a fixed place in the scope tree (`ChildPlace`). Before, a page that first showed a spinner lost the state and offset of its content when it was rebuilt with the data already there. `create_keyed_child_scope` does the same for children with a key.
+
+## Suggestions, origin of text, and copies in the block editor
+
+- **`Editor::suggest`, `accept`, `decline` (`packages/framework/editor/src/suggest.rs`)**: changes everybody sees that wait for a decision, part by part. Accepted twice at the same time, a suggestion takes effect once. If somebody changed the passage in the meantime, both versions stay until a person chooses.
+- **`Schema::with_origin`, `Block::marked`**: text written by a program stays recognizable until somebody has checked it, through splitting, joining, moving, copying, and undo. Words a person types into it are not counted as the program's.
+- **`Editor::copy`, `Editor::paste`** with `Fragment` and `RichText`: kinds, attributes, and formatting go along, comments do not.
+- **`TextSeq::marks_on_own_text`**: where a mark covers characters its author wrote before.
+
+---
+
+## NativeView builds as a Cargo `git` dependency
+
+- **`nativeview-module-build`**: its `build.rs` collects the core C runtime headers from the checkout. Before, a fresh clone or a `git` dependency failed on macOS, Windows, and Linux with `'nv/host/api.h' file not found` until `cargo xtask codegen abi` had run, which an app that depends on NativeView cannot do.
+- **`nativeview-virtual-list`**: compiles with stable Rust again.
+
+---
+
+## Rewriting a passage without losing anybody's change
+
+- **`Editor::passage`, `Editor::rewrite` (`packages/framework/editor/src/rewrite.rs`)**: replace a passage as it was when somebody read it. "14" replaced by "30" and by "7 working" at the same time gives two versions side by side, not "307 working".
+- **`Block::open`, `Editor::choose`**: every version stays until a person decides, also what somebody typed into the old passage, deleted from it, or split in it meanwhile. Undo brings back exactly the old passage, whatever others wrote around it.
+- **`Block::text_with_versions`** shows them all: `within {30|7 working} days`.
+- **`TextSeq::chars_between`, `TextSeq::deletes_on`**: which characters stand between two anchors, and which deletes are in effect on characters.
+
+---
+
+## `nativeview-http` WinHTTP Transport (opt-in, not yet run on Windows)
+
+- **WinHTTP behind the Rust client (`packages/modules/http/{src/platform,windows}/`)**: with the `native` feature, sessions with `HttpEngine::Platform` send each request through WinHTTP. Redirects, cookies, caching, time limits, streams, and transfers stay those of the Rust client. New for such sessions: HTTP/2 and HTTP/3, the system's proxy settings including PAC, TLS version bounds, SPKI pins, extra certificate authorities, client certificates (certificate store, PKCS#12, PEM), and `401`/`407` challenges. Without the feature nothing changes.
+- **Background transfers of packaged apps**: `Windows.Networking.BackgroundTransfer` carries transfers whose session and headers it can treat as asked. All others continue in the next run of the app, as before.
+- **Review fixes**: what a proxy answers instead of opening a tunnel is an error, never the origin's response. WinHTTP authenticates only with credentials from the app. The app learns which proxy asks, also when the system's settings chose it. Private keys of client certificates are deleted when their process has crashed. Transfers that the background service refuses run in the app.
+- **State of verification**: compiled with MinGW and tested under Wine, which has its own WinHTTP. Nothing has run on Windows; the background transfer service has not run at all.
+- **Codegen**: C ABI headers of modules may use types of the Core header they include, such as `NvStrSlice`.
+
+---
+
+## Smaller public surface for text editing
+
+- **`TextEditorState`, `MarkdownInput`**: a controlled value that changes from outside begins the undo steps anew. Before, every such change was a step of its own, so with a value other people edit, undo took back what they had written.
+- **`nativeview_ui::text_editing`** no longer exports `splice`, `line_start`, `line_end`, and `to_u32`; they live in `markdown`, their only user.
+- Methods of `TextSeq` and `TextOp` that only rooms need are hidden from the documentation.
+
+---
+
+## Undo that survives refusals
+
+- **`History<E>` (`packages/core/crdt/src/history.rs`)** is the one undo history for texts (`TextHistory`) and for the block editor, which had its own with the same gaps.
+  - An undo the room refuses did not happen: the step can be undone again. Before, it was lost, and the next undo reverted an older edit.
+  - Typing on after a refusal, or after an undo, begins a step. Before, it joined the step in front, and one undo took both.
+  - Redoing a delete works after somebody else has brought the text back.
+  - `SyncClient::take_refused` reports the ids of all refused operations, not only those on texts.
+- **Undoing and redoing again and again no longer grows the room**: 5,000 rounds left 425 KB, now 231 bytes. Statements about operations that never arrived no longer keep a room busy for seconds.
+- **`PassageState`**: `passage_state` replaces `is_current` and reports text typed directly next to a passage (`EdgeChanged`). `RoomHandle::text_passage_state` also works on a text nobody has written to yet.
+- **Block editor**: undoing a new block removes all of it, also after a split that was undone.
+- A connected client no longer reports the refusal of an earlier join.
+
+---
+
+## Deleted text stays in the room
+
+- **Whoever joins later no longer receives deleted text (`packages/core/crdt/src/text/delta.rs`)**: `delta_since` lists deleted characters without what they said. The room sends the text when the characters return. `full_delta_since` contains everything and is what a store or another server of the room needs.
+- **Text typed and deleted before it was sent stays with its author while online, too.** Before, only offline edits were held back.
+- **Room policies can ask what an operation does**: `TextOp::added_text`, `hides_text`, `concerns_others`. An undo that brought never sent text along passed a policy that looked at inserts only. It now carries text only for characters it is about, and none the room already knows.
+
+---
+
+## HTTP guide with tested examples
+
+- **Docs (`packages/modules/http/docs/`)**: new pages for streams, file transfers, and sessions, and rewritten overview and getting started pages, in all six languages. Every example is a region of a test that runs against the real engine. `packages/modules/http/examples/`, whose Dart and Kotlin clients never used the module, is gone.
+- **Streams**: granting credits to a stream that has ended, or cancelling it, does nothing on every platform. Before, it failed with `NotFound` whenever the end crossed the call. A stream that was never opened still fails.
+- **Apple**: credits take effect on the session's queue. A grant from another thread could deliver a chunk before an earlier one, or resume the connection before it was suspended, which stalled the stream.
+- **Web**: `create_session` refuses certificate pins, own authorities, client certificates, manual proxies, and network constraints instead of ignoring them. `HttpsOnly` is enforced, and transfers send the session's default headers.
+- **TypeScript clients of every module**: a WebAssembly method that returns nothing and takes only numbers now throws when it fails. Its status was dropped.
+
+---
+
+## Block editor model
+
+- **`nativeview-editor` (`packages/framework/editor/`)**: a document of blocks that several people edit at once, without a surface. Blocks are cut out of shared texts by separators, so splitting, joining, and moving never move text: somebody who types in a block while another person splits, joins, or moves it types in the right place. Commands for inserting, splitting, joining, moving, removing, formatting, and deleting over blocks; undo and redo over text and structure; kinds of blocks a newer version added are kept and locked.
+- **`TextSeq::occurrences`, `TextSeq::position`**: find a character everywhere in a text, deleted ones included, and compare places.
+
+---
+
+## Undo in collaborative text takes operations back
+
+- **`TextOp::TakeBack` (`packages/core/crdt/src/text/`)**: undo no longer inserts deleted text a second time, it takes the delete back. Characters return with their ids, author, comments, and place.
+  - Two people who delete the same sentence and both undo get it once. What others typed, deleted, or marked inside it offline stays inside it.
+  - Undoing formatting is the same operation, so marks of others are untouched.
+  - Deleted characters keep their text. Text deleted before it was ever sent stays with its author.
+  - `deletions` and `restore` bring back what someone else deleted; the room policy sees whose delete it is and decides.
+  - `passage` and `is_current` replace `changed_since`, which compared with a version vector: it missed text that had arrived but was not visible yet, and reported a change where a delete had been undone.
+- **Rooms (`packages/framework/sync/`, wire version 4)**:
+  - A peer that lost its local state can edit before it is connected. Its new operations took numbers it had used before, so everyone took them for the old ones, and the text was gone without a message. Now the room notices that it knows more than the client ever sent, and the client numbers its work behind that; undo steps and counters follow.
+  - A client the room does not take is told so: `RoomStatus::Refused`, with the reason in `join_refusal` (`UseRoomStatus::refusal` in views). That covers a wrong token, a full or unknown room, and another protocol version. Before, the server dropped such a join in silence, the client stayed `Connecting` for good, and its user went on typing. The refusal frame keeps its layout in all versions, so old and new clients can both read it.
+  - A refused edit leaves the undo history. Before, the next undo reverted an older edit instead. An undo without visible effect is a step of its own and does not go on to the one before.
+  - A delete of characters that do not exist yet is refused. Before, a peer could make another one's future text disappear, or fill a table that blocked deleting for everyone.
+- **Speed**: typing directly behind 10,000 deleted runs that end a link takes 19 µs per key instead of 880 µs, and a delete with 100,000 ranges no longer looks at every waiting operation for each of them.
+
+---
+
+## Shared text editing state
+
+- **`nativeview_ui::text_editing` (`packages/framework/ui/src/text_editing/`)**: what every editor on a native text input needs, taken out of `MarkdownInput`: `TextEditorState` (controlled or uncontrolled value, selection, undo steps, IME and key guards; `bind` connects a `NativeTextInput`), `Mentions`, `TextKeyCommand`, and `TextSnapshot`. `MarkdownInput` keeps only what Markdown means.
+  - Undo steps use `UndoRedoStack`. `MarkdownEditorHistory`, a second history, is gone; the stack gained `end_burst`, `peek_undo`, and `peek_redo`, and `CodeEditor` ends its typing runs the same way.
+  - Renamed: `MarkdownEdit` is `TextSnapshot`, `MarkdownMentionProvider` is `MentionProvider`, `markdown_shortcut_modifier` is `editor_shortcut_modifier`; the mention and insertion helpers moved with them.
+
+---
+
+## One Swift Host Runtime
+
+The watchOS backend carried its own copy of the Swift host runtime. It now uses `packages/core/host-swift`, like every other Swift host, and holds only SwiftUI rendering.
+
+- **Shared now (`packages/core/host-swift`)**: `NvRuntimeSession`, `NvStaticInterfaceTable`, `NvInterfaceResolver`, typed props (`NvDirectEncodable`), and leaf measuring moved into `NativeViewHostAbi`. `DynamicValue(any:)` converts untyped Swift values for both the watchOS and the UIKit / AppKit backend. `BatchEvent` is an event an `onEvent` handler can keep.
+- **Removed**: `NvBinValue`, `NvBinValueView`, `NvDirectArena`, `NvDirectPropsWriter`, `NvEvent`, `NvGestureDisposition`, and `NvChannelClient`. Use `DynamicValue`, `BinReader` / `BinWriter`, `NvValueTree`, `BatchEvent`, and `controller.dispatchBatch { … }`. `NvChannelClient` never reached the app's channel bus; `NvRuntimeSession.publishHostChannel` does.
+- **Props**: in `NativeViewApple`, `NSNumber(value: 1)` no longer becomes `true`, integers over `Int64.max` no longer crash, and `Int16`, `UInt32`, `CGFloat` and similar values are no longer sent as `null`. In both backends a `nil` value is `null`, a value without an encoding rejects the whole push, and `[UInt8]` is bytes, as in typed props. `NvDirectPropsBuilder` has one `write`, which throws and also takes arrays.
+- **32-bit watches (`arm64_32`)**: every event sent to the app crashed it, because a limit was converted to a 32-bit `Int`. A tick delay over 24 days did too.
+- **Renamed or retyped**: `NvRuntimeSession.scroll(_:by:)` is `scroll(_:dx:dy:)`, and `NvDefaultRuntimeTransport.ensureAttached` takes no `api:`. `nvTvRemoteControls` reports an `NvTvRemoteCommand` through `onCommand:` instead of an event, without `surfaceId:` and `resolveNodeId:`. Exported SwiftUI views use `[UInt8]`, `ModStatus` and `DynamicValue` where they had `Data`, `Int32` and `NvBinValue`.
+- **Events**: `onEvent` receives every event the app emits. Events the old decoder did not recognize, such as binary table events, used to be dropped.
+- **SwiftUI export (`nv codegen export --target swiftui`)**: generated views compile against the real host packages. They used to call functions that did not exist.
+- **Fixed**: `packages/backends/watchos` and every package that uses it did not build with SwiftPM (missing header path in `packages/backends/apple/Package.swift`), and `packages/modules/lottie` depended on a deleted package.
+- **watchOS builds**: the backend, its module leaves and `packages/packs/standard-swift` compile for watchOS devices (`arm64_32` included) and the watchOS Simulator. They only built for macOS before: the renderer used `CATransform3D`, a context-menu preview needed watchOS 10, and generated policy colors overflowed a 32-bit `Int` (they are `Int64` now).
+
+---
+
+## Virtualized Views: `RowContent` and `ScrollEdge`
+
+- **`RowContent` replaces `LifecycleMode`, `RecycleMode`, and `ContentRebind`** on `VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, and `DataGrid`. `Exact` mounts every row in the frame that scrolls to it, `Stale` keeps a slot's old row until a frame has time for the new one, and `Placeholder` shows the view's `render_placeholder` instead. The default is `Stale` on the web and `Exact` elsewhere. Slots are always reused; a view that updates in place uses `render_recycled_item`.
+- **`ScrollEdge::Hold`**: a browser scrolls on its own thread and gets past the placed rows before the app sees the scroll. `Hold` puts the rows into sticky layers (`view/hold.rs`), so they stay in the viewport until the next frame while the scroll position, scrollbar, and momentum go on. Beside frozen rows or columns, cells move with the app's frames. `Free` stays the default.
+- **Blank frames, recorded from Chrome's compositor** (kitchen-sink `DataGrid 10k×50`, loaded machine): with `Free`, no frame at 120 px per wheel event, 8% at 300 px, 40% at 600 px, and 52% at 2,000 px had an empty body. With `Hold` none had. Work per wheel step is about 5 to 8% higher and frame times are the same. Earlier checks sampled on the main thread, which cannot see this.
+- **Layers keep their paint**: the box in a hold layer is as large as the canvas and composited on its own. Without that, Chrome painted the layer again for every move and showed it empty in between.
+- **Rows keep their own height**: with `ContentRebind::Stale`, about half of the auto-measured rows of a web `DataGrid` stayed at another row's height after a fast scroll. A slot that got a new row was given its last known size one frame later, but a browser can run that frame before it lays out the commit. One invisible node per view (`LayoutMark` in `view/measure.rs`) now changes its size with every commit that binds rows; its report means that layout is done, and only then does a slot without a report of its own count as unchanged. The `data-grid-scroll` suite checks the heights.
+- **Review fixes in the layers**: padding and gaps at the edge of the viewport stay where they are, and rows taller than their estimate are not cut off in a list that fits.
+- **`FrameJob::put_off`**: a job that gets no time in a frame can show a stand-in. `create_deferred_effect` takes the callback.
+- **Sticky boxes keep their geometry out of the stylesheet**, like absolutely positioned ones.
+
+---
+
+## Collaborative text
+
+- **`TextSeq` (`packages/core/crdt/src/text/`)**: text that several people edit at once. Concurrent typing merges by character without mixing words, in both typing directions (Fugue order). Formatting marks overlap and grow at their edges by kind, anchors keep their place through edits, and undo reverts only one's own edits.
+  - Consecutive characters share one run: typing and receiving keystrokes allocate nothing, and a late joiner receives a typed paragraph as one operation.
+  - `apply` reports ranges instead of the whole text.
+  - `CrdtRecord::Text` carries the operations in `NvCrdtDelta`. Decoding untrusted frames is bounded and fuzzed.
+  - `packages/core/crdt/oracle` compares random histories with `loro` in a workspace of its own.
+- **Texts in rooms (`packages/framework/sync/`, `packages/framework/sync-view/`)**: `SyncDoc` has text slots, `RoomHandle::edit_text` edits them as undo steps, and `use_synced_text` reports changes as ranges, so an editor keeps its caret. `SyncedSelection` carries a peer's caret or selection in presence metadata.
+  - A refused text operation is taken back exactly; typing after it stays, on every replica. An author without write permission leaves no trace in the room.
+  - Text typed offline is one record instead of one per keystroke.
+- **Room sync repairs (`packages/framework/sync/`, wire version 2)**:
+  - Peers are told which operations a room does not pass on (`CrdtRecord::Skipped`). Before, more than 1,024 refused or overwritten operations of one author broke the connection of everyone else.
+  - A refusal that got lost with its connection is repeated; before, the author kept a value nobody else had. Values overwritten offline no longer come back when the last one is refused.
+  - A peer that returns without its local state no longer reuses operation ids. Before, its new writes were ignored.
+  - A catch-up names the version it is relative to, and an acknowledgement covers only the gapless part. Neither can hide a missing operation any more.
+  - A clock that runs ahead refuses the records that carry its time instead of the whole frame.
+  - Lists and sets remember the removal they passed on, so a catch-up after a lost frame no longer leaves out a removal.
+
+---
+
+## `nativeview-http` Android: Review Fixes
+
+- **Transfers (`packages/modules/http/android/`)**: a process that dies while a finished download is moved completes it on restart, for `FailIfExists` as well as `Overwrite`. A stop before the move keeps the partial file, and a complete partial file is not requested again. Credentials leave the journal when a transfer ends or pauses.
+- **`WorkManager`**: a stopped worker no longer starts its transfer, the next attempt waits for the last one to end, and progress updates the notification instead of starting the foreground service again. Waiting for a permitted network, or for Android 15 to unblock an app in the background, no longer uses up retries.
+- **Changed behavior, as in the Rust core**: background transfers need a `background_session_id`; loopback hosts are never proxied; `bypass_hosts` takes `*`, CIDR ranges, ports, and domains including their subdomains; proxy URLs may carry credentials and default to port 80; the end of a stream is reported without read credits; a request that sets `Accept-Encoding` gets the encoded body.
+- **Authentication and state**: one request can answer both a proxy and its origin, and only a forwarding proxy sees `Proxy-Authorization`. Sessions with the same cookie file share one jar. Redirects drop the cache's own conditions, and streams find stored variants by the headers they would send.
+
+---
+
+## `nativeview-http` v2 Proxies & Background Transfers on Linux
+
+- **Proxies (`packages/modules/http/src/proxy/`)**: sessions of the Rust engine reach servers through HTTP and SOCKS5 proxies, configured explicitly or, on Linux, taken from `https_proxy`/`no_proxy` and the desktop portal (GNOME, KDE, PAC). Loopback targets are never proxied. A request that would be proxied is refused when the session restricts target addresses, because the client cannot see the address behind a proxy.
+- **Background transfers that outlive the app (`packages/modules/http/src/transfer/journal.rs`)**: transfers of a session with a `background_session_id` are recorded on disk. They continue with a range request when the app runs again, wait out lost connections, and stay listed until `ack_background_session`. Interrupted uploads are repeated only for idempotent methods. Available on Linux and unpackaged Windows.
+- **C++ and Dart client tests (`packages/modules/http/{cxx/tests,dart/test}/`)**: sessions, credit-gated streams, pushed uploads, pause and resume, cookies, cache, and beacons run against the native module.
+- **Fixes from the second review**: a background session can be reopened after it was closed; a process that ends while moving a finished file completes the move on the next start; finished records keep no headers or bodies; repeatable background uploads wait out lost connections. A partial file is only continued when a strong validator proves the rest belongs to it. The end of a stream is reported without further read credits. A desktop proxy lookup that fails is an error instead of a direct connection.
+- **Cookies**: `Domain` attributes that name a public suffix (`com`, `co.uk`, `github.io`) are rejected, using the public suffix list.
+- **Apple**: `createSession` refuses every `ssrfPolicy` other than `allowAll`, which `URLSession` cannot enforce.
+- **Apple conformance**: manual proxies follow the rules of the Rust engine (credentials in the address, port 80 by default, loopback never proxied, bare domains and `*` in `bypassHosts`, `https://` proxies refused), a redirect limit of `0` allows none, and oversized responses and missing upload files return `IoError`.
+- **Kotlin event flows (all modules)**: generated `Flow`s no longer drop events when a collector falls more than 64 behind.
+
+---
+
+## Docs Pages in the Companion App
+
+- **The docs site as a WASM guest of a native host (`examples/nativeview-docs-site/`)**: every docs page, `/progress` and `/benchmarks` were empty, because the build expected a browser to fetch their content. The guest now carries the pages pre-compiled and decodes each one when it is opened. The browser build still fetches them.
+- **`CompiledSite::with_page_loader` (`packages/framework/mdx/`)**: a site whose pages come from a function instead of being installed after a fetch.
+
+---
+
+## Apps Run Again on the JavaScript Engine
+
+- **Signals no longer crash the app at start (`packages/core/reactive/src/local_slab/payload.rs`)**: since the slab rewrite, `LocalSignal` and `StoredValue` wrote values into 32 bytes of word storage. A `String` or an `Rc` is a JavaScript value on this engine and has no bytes. `--cfg nv_js_codegen`, set by `nativeview-web-pack`, now keeps each value in a box there; WASM and native targets still store small values inline. With no type forced into linear memory, `embed-card` is `2.12 MB` raw / `364 KiB` brotli instead of `3.27 MB` / `480 KiB`.
+- **Exported methods receive all their arguments (`packages/tools/rustc-codegen-js/runtime/wbg_bind.js`)**: the glue took the first described argument of a `#[wasm_bindgen]` method for `self`, which wasm-bindgen does not describe, so property updates and command names never arrived.
+- **`mem::swap` leaves two objects (`packages/tools/rustc-codegen-js/runtime/runs.js`)**: swapping a field with a value behind a reference stored one object in both places, which lost every event a component emitted after its first drain.
+- **Struct copies (`packages/tools/rustc-codegen-js/backend/src/`)**: a copy of an array or object literal is the literal, and the two copy helpers count as reads, so other reads can move past them.
+- **A real app in the test suite (`packages/tools/web-pack/tests/js_engine_app.rs`, `examples/embed-card/e2e/js_engine.mjs`)**: `check-all.sh --only web-e2e` builds `embed-card` for the JavaScript engine and drives props, presses, events and commands in Chrome without WebAssembly.
+
+---
+
+## Hybrid `Vec<u8>` Parameters Accept Strings in Every Language
+
+- **Generated clients, batches, and services (`packages/core/{codegen,hybrid-spec}/`)**: every `Vec<u8>` parameter of a hybrid spec takes a string or bytes: `some WireBytes` in Swift, `ByteArray` / `String` overloads in Kotlin, `Object` (`String`, `Uint8List`, `List<int>`) in Dart, `nv::host::ByteView` in C++, `Uint8Array | string` in TypeScript, and `impl AsRef<[u8]>` in Rust. C++ provider interfaces receive `nv::host::ByteView` too.
+- **Cost**: Swift, C++, and Rust borrow the string's own UTF-8 storage. Kotlin, Dart, and TypeScript encode once into the outgoing buffer. A string with a lone surrogate is rejected, so two different strings never become the same key.
+- **JNI argument staging (`DirectArgs`)**: Kotlin calls into Rust stage their buffer arguments on a reusable per-thread stack instead of allocating a direct buffer per argument. Nested calls from synchronous callbacks stage above the outer call.
+- **String encoders**: the Java, Dart, and TypeScript wire writers encode every string parameter in one pass when the buffer has room, and TypeScript uses `TextEncoder.encodeInto` past 64 UTF-16 units.
+- **Fixes**: `submitBatch` compiles for batches whose methods return nothing in Swift, Kotlin, Dart, TypeScript, and C++.
+
+---
+
+## One Token Table, One Dispatch Funnel, One Scope Stack & One Guest Runner Core
+
+- **Close requests (`packages/core/{layout,runtime}/`)**: an `Escape` or Back key that closes an overlay does so before later keys of the same batch are delivered, on every host. Of several such keys the first one closes, and several context-menu keys in one batch open one menu.
+- **Host callbacks (`packages/core/runtime/src/host_router/tokens.rs`)**: one generational token table stands behind every context the router hands to C, instead of two with different rules.
+- **Paint scopes (`packages/core/compositor/src/replay/scopes.rs`)**: Skia and SVG share the stack that opens a clip, transform, opacity, filter or mask group only when something paints inside it.
+- **WASM guests (`packages/framework/guest-wasm/src/runner/ops.rs`)**: the inline runner and the worker thread share the guest operations. A guest that traps is no longer asked for more frames.
+- **`nv pair` (`packages/tools/cli/src/pair/app.rs`)**: the paired app uses the same `ManagedHotApp` as the desktop and terminal hosts. It now also offers the window host service, and a reload restores only the running app's own state.
+
+---
+
+## Escape Interrupts an Opening Sheet
+
+- **`Sheet` (`packages/framework/ui/src/components/overlays/sheet/`)**: `Escape` closes a sheet that is still sliding in. It used to do nothing until the opening animation had finished. A press on the backdrop still counts only once the sheet has opened, because the release that ends an opening drag also lands there.
+
+---
+
+## `FilesystemSpec` v2 Browser Leaf (`nativeview-filesystem-web`)
+
+- **Browser host crate (`packages/modules/filesystem/web/`, `packages/modules/filesystem/js/`)**:
+  - Added `nativeview-filesystem-web` using `nativeview_filesystem::export_filesystem_web_host!` (`WebFilesystem`, `web_filesystem()`, `web_filesystem_service()`, `web_filesystem_host_ops()`; aliases `MemoryFilesystem` off `wasm32`) and wired `@nativeview/filesystem` (`js/web.ts`) onto the generated `web/ts/filesystem_hybrid.generated.ts` bindings.
+  - Implemented `// @ts-check` browser host modules (`web/js/{host,opfs,grants,pickers}.js`): runtime feature detection (`capabilities()`), OPFS standard roots (`opfs://data|cache|config|temp`; `Documents`/`Downloads` return `Unsupported`), Chromium File System Access pickers (`showOpenFilePicker`, `showDirectoryPicker`, `showSaveFilePicker` → `nv-file://`) with `<input type="file">` (read-only files, or one URI per picked directory) and `<a download>` (`nv-download://`) fallbacks for Firefox, Safari, and cross-origin frames, URI validation (rejecting empty URIs, NUL bytes, backslashes, and raw or percent-encoded `..` traversal), OPFS and handle `readFile`/`writeFile`/`deleteFile` (including child paths beneath picked directory handles), IndexedDB handle persistence (`nv_filesystem_grants` → `nv-grant://`) with `queryPermission`/`requestPermission`, `cancel(requestId)`, and `dispose()`.
+- **Host contract**: a dismissed open dialog is an empty list and a URI that names a directory is `IoError`, as on every native host (the spec rustdoc claimed `Cancelled` for dismissal).
+- **Generated clients (`packages/core/codegen/`)**: TypeScript, Dart, Swift, and Kotlin clients number requests per client type instead of per instance, so two clients of one host no longer cancel each other's calls.
+- **Web shell & Studio (`hosts/web-shell`, `examples/studio-workspace`)**:
+  - Added the `host-filesystem` feature (in `web-host-services` and the Studio bundle).
+  - Studio's Markdown import and save go through `read_file` / `write_file` instead of `std::fs`, so they work on Web and with Android `content://` documents; `uri_file_name` gives the display name of any returned path or URI.
+- **Verification**: `NV_E2E_ONLY=filesystem node hosts/web-shell/e2e/run.mjs` drives real Chrome through the Rust binding: OPFS I/O and an exceeded quota, `<input>` files, directories and dismissal, downloads on disk, dismissed File System Access pickers, permission states, and IndexedDB grants across a reload. CDP cannot choose files in the File System Access pickers or accept the permission prompt, so those handles come from a real file drop and from origin-private storage.
+
+---
+
+## One Edit Host & One Commit Pass for Skia, TUI and SVG
+
+- **Editing (`packages/core/compositor/src/edit_host.rs`)**: `RetainedEditHost` routes keys, IME, paste, pointer selection and accessibility edits to the focused control. Skia and TUI supply six small hooks instead of a copy each.
+- **Commits (`packages/core/compositor/src/table_registry.rs`)**: `RetainedTableRegistry::prepare_commit` tells table plugins about removed, changed and dependent nodes. It replaces the separate loops in Skia, TUI and SVG.
+- **Double-clicks**: on Skia desktop, `click_count` now reaches 2 on buttons, rows and other controls without a text field. A press there used to reset it.
+
+---
+
+## `nativeview-http` v2 Phase 3: Android `PlatformEngine`
+
+- **OkHttp engine (`packages/modules/http/android/`)**: `HttpClient(PlatformEngine.get(context))` runs every `HttpSpec` method on OkHttp with HTTP/2, isolated sessions (TLS versions, SPKI pins, extra CAs, `AndroidKeyStore` / PKCS#12 / PEM identities, proxies, cache policies, cookies including the `WebView` store, W3C trace headers), credit-gated streams, FIFO pushed uploads, 401/407 challenges (Basic and Digest), and per-request metrics. Settings it cannot enforce fail `create_session` with `Unsupported`.
+- **Transfers**: downloads write a partial file and move it into place atomically, check SHA-256 while streaming, and resume with `Range` / `If-Range` only when a strong validator proves the bytes still match.
+- **Background transfers**: a `CoroutineWorker` with network, charging, and start-time constraints and an optional progress notification. A journal in app-private storage lets a transfer finish in a new process and stay visible in `list_transfers` until it is acknowledged.
+
+---
+
+## Anti-Slop Mechanical Guards (`packages/tools/arch-invariants`)
+
+- **`[INV:module-foreign-leaf-thin]`**: every directory of a module is a leaf capped at 250 production non-Rust LOC (`gtk/`, `qt/`, `compose/`, `js/`, `watchos/`, shader files and directories added later included); an unclassified file extension fails.
+- **`[INV:ui-composes-primitives]`**: components match headless widgets by the head noun of their exported name or file, and only a production use of `nativeview_primitives::<widget>` composes one.
+- **`[INV:no-duplicate-host-runtime]`**: backends, hosts and packs are checked against all five `packages/core/host-*` runtimes, nested, private, backticked and prefixed declarations included.
+- **`[INV:no-near-duplicate-functions]`**: Type-3 clones of at least 60 tokens in every language, robust against inserted and reordered bindings.
+- **Growth ratchet**: a table row whose size is not a plain integer literal fails to parse instead of skipping the comparison, and `Placement-Growth` trailers match row keys that contain `: `.
+
+---
+
+## Virtualized Views: Stale Recycled Slots & the Surface Frame-Job Queue
+
+- **`FrameJob` (`packages/core/view/src/events/frame_job.rs`)**: one queue and one time budget per surface for work spread over frames. `ReactiveSurface::reconcile` runs it after the effects settled, in `FrameRank` order, and flushes the reactive work of each step before it reads the clock again. `ProgressiveMount` and `Deferred` run on it (their own scheduler is gone), and `create_deferred_effect` follows a value within the budget, skipping values that were replaced before their turn. `nativeview_engine::ext::frame::set_work_clock` lets a `wasm32` host supply the clock.
+- **`ContentRebind::Stale` / `LifecycleMode::STALE`**: a recycled slot moves in the frame that scrolls it and keeps the old item's content until the new one's fits into a frame. Rows on screen come first, rows that already left are never mounted, and a scroll that fits its frame never shows a wrong row. Default on the web for `VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, and `DataGrid`; other platforms keep `Keyed`.
+- **One slot implementation (`view/slot.rs`)** for the list, 2D grid, and sliver engines, replacing their separate keyed and recycled row builders and lookups. A pooled slot gives up its content, node order follows the visual order again once a scroll settles, and an item bound into a slot that already has its size is measured (hosts only report size changes).
+- **One render per scroll on the web**: a DOM scroll rendered up to three times, because the speculative `ScrollEvent::Prepare` rects of the wheel and scroll listeners were dispatched on their own. They are now queued and delivered with the scroll they announce. Stale slots also no longer mount the rows a scroll jumps past.
+- **Frames for work a render leaves behind**: `WebAppSession` and the Skia desktop session ask the app for its frame demand after a render too, not only after an event, so `Deferred`, `ProgressiveMount`, and stale rows finish without another event.
+- **Measured** (kitchen-sink `DataGrid 10k×50`, Chrome, median of three alternating runs on a loaded machine): fast scrolling down 3 long tasks to 0 and p95 frame 51 ms to 42 ms, diagonal 1 to 0 and 59 ms to 41 ms, 120 px steps down p95 46 ms to 28 ms.
+- **`Callback::render`**: runs a view-building callback in the scope it mounts into. Row, cell, header, and panel renderers used `call`, which runs in the scope that created the callback, so everything a row created (one selection memo per `DataGrid` cell) stayed alive until the whole grid was unmounted.
+
+---
+
+## Web: Positioned Boxes Keep Their Geometry Out of the Stylesheet
+
+- **Root cause of the laggy web `DataGrid` (`packages/backends/web/src/css/`)**: every virtualized cell mounts at its own `top`/`left`, so each one compiled a new content-addressed class and inserted a rule into the adopted sheet. Every insert invalidated the document's style, and once `MAX_DYNAMIC_RULES` was reached every other new style in the app went inline. The per-node churn tracker only sees one node changing repeatedly, never fresh nodes.
+- **`StyleSheetCache::live()`**: in a live document, an absolutely positioned node's own size and insets go inline and its class is named after the rest, so cells that differ only in place share one rule. Geometry stays in the class where another rule may have to override it: overlays (sized by the anchor fallback), nodes with state or conditional rules, plugin class rules, or app class tokens. Hydrated nodes keep their SSR class. SSR and snapshots (`StyleSheetCache::new()`) put everything in classes.
+- **Inline styles are written through CSSOM** (`style.cssText`), which a Content Security Policy without `'unsafe-inline'` allows; the `style` attribute it blocks.
+- **Closed dialogs and popovers and the forced-colors invariants are `!important`**, so structural declarations that had to go inline (rule budget, churn) can no longer override them.
+- **Web backend suite**: the attribute parity test covers `<ol start reversed>`, the stacking test checks the `:where(.nv)` rule itself, and the page replay script is back under its 3,500 byte budget (repeated lookups and abort checks removed).
+
+---
+
+## One Caller for C-ABI Tick Hooks
+
+- **`RawTickHook` (`packages/core/engine/src/app/raw_tick_hook.rs`)** owns a tick hook's vtable and context and makes every call into it. The native host and the WASM guest had a copy each. A guest now applies the host's checks too: a hook without a `tick` callback is rejected, and overrides without a node or without any changed field are dropped.
+
+---
+
+## `rustc_codegen_js` Emit Goldens Restored & Unused Interop Removed
+
+- **Functions that return nothing emit nothing (`packages/tools/rustc-codegen-js/backend/src/body/uses.rs`)**: the MIR visitor reports a `return` as a read of `_0`, which kept `let _0; … _0 = undefined;` alive in every such function of the Object model. The use counts no longer include that read.
+- **Goldens that survive a toolchain bump (`scripts/emit-test.sh`)**: name hashes cover the crate's identity, which includes the compiler version, so the goldens now number them (`$h1`, `$h2`) in order of appearance. All 20 fixtures pass again and run in `scripts/check-all.sh --only codegen-js`.
+- **Removed `#[js_extern]` and `js!{}` lowering**: the Topcoat macros that write these markers were never vendored, so `interop/{block,descriptor,lower_block,lower_extern}.rs`, `jsast::Expr::Raw`, `BinOp::Eq` and the matching `docs/CONTRACT.md` chapters (with the chapter on the deleted `view-abi` templates) had no user.
+
+---
+
+## Hot-Patch Codec Generated for C++ from the Rust Protocol
+
+- **One declaration of the `NV_HOT_PATCH` protocol (`packages/core/{abi,codec,codegen}/`)**:
+  - `define_wire_protocol!` declares the messages once. The Rust codec and the C++20 codec (`nv_hot_patch.generated.hpp`) both come from it, and frames encoded by Rust are checked byte for byte in C++.
+  - The hand-written C++ copy is gone. It rejected the two DevTools messages as unknown; C++ hosts now recognise them from the header and skip them without copying their payload.
+
+---
+
+## Docked Sheet on iOS: Balanced Touches, One Grabber & a Page That Stays Put
+
+- **Every touch down ends (`packages/backends/apple/component/Host+Pointer.mm`)**:
+  - UIKit fails a `Possible` recognizer straight into `-reset`, without `touchesEnded` / `touchesCancelled`, when a scroll view pan or a sheet drag wins. The recognizer now sends `PointerCancel` for each contact it still holds. Before, core kept the lost contact as its primary pointer and dropped later taps on capturing controls such as `SheetDock`.
+  - Contact ids are unique across recognizers (the root and a presented sheet both started at 1), and a cancel that arrives during a reconcile is delivered right after it instead of being dropped.
+  - Closing a sheet, popover or zoom destination under a resting finger cancels that contact too: UIKit does not reset a `Possible` recognizer it detaches.
+  - Covered by `NativeViewAppleCoreTests/TouchContacts.swift` (iOS Simulator) and `raw_pointer.mm` (a cancel during a reconcile, real host).
+- **Focus never scrolls the page behind a modal (`packages/core/layout/src/scene/scroll/into_view.rs`)**: scroll-into-view stops at an open top-layer root, as wheel scroll chaining already did.
+- **One grabber through the transition (`packages/framework/ui/src/components/overlays/sheet/`, `recipes/overlays.rs`, `scene/DockedSheet.mm`)**: the native sheet draws the same pill as `SheetDock` at the same position and UIKit's own is off; `SheetDock` keeps its grabber at the top edge instead of centering it with the content.
+- **Sheet gestures**: a drag that starts on the grab handle is never handled as a body drag, and a vetoed native close no longer makes the next programmatic close skip its animation.
+- **Kitchen Sink**: the compose title has the same size and center docked and open, and the topbar filter fits its row.
+
+---
+
+## One Motion State Machine, One Private-API Gate, `placeholder_color` & Flat Code Highlighting
+
+- **One motion state machine (`packages/modules/motion/`)**:
+  - The compositor driver (Skia, TUI) and the declarative driver (`SurfaceRuntime`, native hosts) now run the same code, so presence exits, layout glides, keyframes and scroll-driven values behave the same on both.
+- **One private-API gate (`packages/core/host-cxx/include/nv/host/private_api.h`)**:
+  - `NV_ALLOW_PRIVATE_APIS` (build flag and environment variable) controls every private Apple API: filters, docked sheet, fast launch, camera effects, text placeholders and widget interception. It replaces the separate flag of each module, including `NV_APPLE_PUBLIC_API_ONLY`.
+- **`placeholder_color` on text inputs (`packages/modules/text-input/`, `packages/framework/ui/`)**:
+  - Every platform leaf, watchOS included, draws the placeholder in this colour, and `NativeTextInput` takes it as a prop. Multiline inputs on GTK4 and Windows now show their placeholder.
+- **Code highlighting (`packages/framework/{mdx,markdown,docs}/`)**:
+  - `limn-hl` 0.10.2. A highlighted block is two flat buffers instead of a string per token, streamed code is scanned from the last checkpoint, and scripts, styles and fences inside HTML and Markdown are highlighted. Page codec version 2 stores the spans compactly and rejects invalid ones.
+- **Guest runtimes and LRU caches (`packages/framework/guest-wasm/`, `packages/core/store/src/lru/`)**:
+  - wasmi and wasmtime share one store backend, and five hand-written LRU caches are now `SlabLru`.
+- **Tests (`packages/tools/test-support/`)**:
+  - Test dylibs share one C ABI definition checked at compile time, and are built in a private directory, so parallel runs no longer delete each other's objects.
+
+---
+
+## Hot-reloaded apps drive motion values & macOS text selection fixes
+
+- **`MotionValue`s of a hot-reloaded `cdylib` animate on Skia desktop and in the terminal (`packages/core/{engine,runtime,compositor}/`, `packages/backends/skia-desktop/`, `hosts/tui-shell/`)**:
+  - `HotAppInstance` installs the module's `NV_IFACE_TICK_HOOKS`, and `AppTickHooksCompositorHook` feeds them to the compositor. Before, a value such as `x = -56` started at `0` under `nv dev`, because the host only read its own copy of the registry. Hooks are destroyed before the surface and before the library is unloaded.
+  - One C ABI wrapper (`CAbiAppInstance`) replaces the two in `engine` and `runtime`, and one `ManagedHotApp` replaces the two hot-reload lifecycles in `skia-desktop` and `tui-shell`.
+- **Selectable text on macOS (`packages/backends/apple/`)**:
+  - Selecting text no longer moves it, drops its decorations, presses the card around it, or takes app shortcuts such as `Cmd+Z`. VoiceOver reads exact line and word positions before a selection starts, and `Tab` leaves the selection.
+  - Overlined labels are drawn once, at the font's ascent. Solid underline, overline and strikethrough rules snap to device pixels.
+
+---
+
+## `nativeview-http` v2 Core Hardening
+
+- **One HTTP/1.1 wire layer (`packages/modules/http/src/framing/{wire,decode}.rs`)**: buffered and streaming responses share the body framing, content decoding, and cancellation code. Output is pulled in caller-sized steps, so compressed payloads cannot expand past their limit, and a connection returns to the pool only after its body was read completely.
+- **Time limits by operation (Rust, Apple, Web)**: `timeout_ms = 0` no longer ends streams and file transfers after a fixed total time. A stream limits the wait for the response head; a transfer fails after 60 seconds without progress.
+- **Transfers**: pause and cancel settle on exactly one final state, a partial file has one owner, a `206` that stops short of the end fails instead of completing a truncated file, and `FailIfExists` never replaces a file created meanwhile.
+- **Cache and cookies**: range and redirected responses are not cached under the requested URL, `Vary` compares the headers that were sent, and insecure origins cannot replace or shadow `Secure` cookies.
+- **Sessions**: options the Rust engine cannot honour (pins, client certificates, proxies, network restrictions, WebView cookies) are refused with `Unsupported`.
+- **Companion guests (`packages/framework/guest-wasm/src/policy/http_streams.rs`)**: guests control and observe only the HTTP streams they opened, including events that arrive before the open call is answered.
+
+---
+
+## Split Routes & Docs Demos Hydrate in Place
+
+- **One mount path for split routes (`packages/framework/router/src/route_macro/split_emit.rs`)**: `define_routes!` split variants forward to `define_split_route!` on every target, so the server render records each route's chunk whether or not the route has a `setup:` hook. `/download/` and `/examples/` no longer hydrate before their chunk is loaded.
+- **One initial-chunk contract (`packages/framework/web-delivery/src/boot_plan/chunks.rs`)**: `initial_chunks_statement` declares a page's chunks on `document.__nvHost._initialChunks`, and the packed entry's `init()` loads them in both the WASM and JS engines. Docs pages with embedded demos now declare theirs, and the docs site's own chunk-await loop is gone.
+- **JS engine and unsplit bundles**: repeated, concurrent and retried `init()` calls on the JS engine load every declared chunk, and a WASM bundle built without splitting mounts split views synchronously.
+- **Code links and highlighting survive hydration (`packages/framework/mdx/src/api/stored/`)**: browsers carry no analyzer, highlighter, or Markdown parser, so hydration used to strip the links and colors the static HTML had. `*.nv-page` files now store the resolved links of their code (`StoredCodeRefs`), and API crate shards store signature highlighting, links, and doc comments compiled to blocks. `resolve_code_refs`, `compile_docs`, and `stored_highlight` serve both sides, and the docs UI has no separate browser branch.
+- **`examples/nativeview-docs-site/e2e/split_routes.mjs`** accepts a deployed origin as well as a local build directory and `--jitless`, which checks the JS engine in Chrome without WebAssembly (needs `build --web-engine dual`).
 
 ---
 
@@ -82,9 +448,9 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Layer 1 cross-platform spring morph (`packages/framework/primitives/src/widgets/sheet/`, `packages/framework/ui/src/components/overlays/sheet/`, `packages/framework/ui/src/recipes/overlays.rs`)**:
   - Added `SheetCloseKind { Edge, Dock }`, `SheetDockRect`, `SheetMorphFrame`, `SheetSnapOutcome::Docked`, `open_from_dock`, `dock`, and `morph_frame` with edge-flush vs floating corner-radius interpolation (`dock_edge_radii`), reduced-motion cross-fade, and 0-allocation steady-state evaluation guarded by `CountingAlloc`.
   - Added `use_sheet_dock`, `SheetDockHandle`, and `SheetDock` (with built-in `floating: true` bottom-anchored docked sheet lip covering the home-indicator safe area on mobile and centered `440px` lip on desktop) plus dockable `Sheet` props (`dock`, `dock_preview`, `on_dock`, `transition_mode`, `native_chrome` recipe variant), exact `use_node_rect` open-rect measurement, and edge-anchored morph insets (`inset_bottom_px` / `inset_right_px`).
-- **Layer 2 iOS native `_UISheetAnimationController` & `NV_APPLE_PUBLIC_API_ONLY=1` (`packages/backends/apple/`, `packages/core/host-cxx/include/nv/host/scene_nodes.hpp`)**:
+- **Layer 2 iOS native `_UISheetAnimationController` & `NV_ALLOW_PRIVATE_APIS=0` (`packages/backends/apple/`, `packages/core/host-cxx/include/nv/host/scene_nodes.hpp`)**:
   - Added runtime-probed `_UISheetAnimationController` (`NvUiKitDockedSheetAnimationController` dynamic subclass in `NativeViewAppleCore/sheet_anim.m`) and `DockedSheetHost` (`scene/DockedSheet.mm`) wired into `NvAppleComponentHost` (serving both iOS UIKit and iOS SwiftUI via `NvAppleSurfaceRepresentable`), with deferred pending-present recovery, cached unscaled dismiss `sourceFrame`, offscreen dock snapshot cross-fade, and `[INV:close-request-single-path]` dismiss dispatch (`"dock"` custom event vs `CLOSE_KEY_GO_BACK`).
-  - Added compile-time `NV_APPLE_PUBLIC_API_ONLY=1` opt-out across CMake, SwiftPM (`packages/backends/apple/Package.swift`), `sheet_anim.m`, and `scene/Filters.mm` stripping private SPI symbols/strings cleanly and falling back automatically to Layer 1.
+  - Added compile-time `NV_ALLOW_PRIVATE_APIS=0` opt-out across CMake, SwiftPM (`packages/backends/apple/Package.swift`), `sheet_anim.m`, and `scene/Filters.mm` stripping private SPI symbols/strings cleanly and falling back automatically to Layer 1.
   - Fixed UIKit accessibility container leaf classification by propagating `NodeSemantics.has_children` (`scene_nodes.hpp`, `Nodes.mm`, `Accessibility.mm`) so labeled `Dialog` / `Group` containers keep child interactive elements exposed to VoiceOver/XCTest.
 - **Web squircle + per-side `BoxBorders` fix (`packages/backends/web/src/css/box_shape.rs`, `tests/suite/s7_borders_corners.rs`)**:
   - Fixed `push_border_shape_supports_rule` so squircle `@supports` upgrades never overwrite per-side `BoxBorders` colors with transparent `--nv-bs-bc`.
@@ -861,7 +1227,7 @@ Where a platform cannot do a feature natively, the engine computes it once in co
   - **Windows 10/11**: WinRT Toast XML `<progress>` (`value` / `"indeterminate"`, `compact_label` `valueStringOverride`) + silent in-place updates & monotonic `rev`.
   - **Linux**: C11 GIO D-Bus `org.freedesktop.Notifications` `replaces_id`, `"value"` (`0..100`) progress hint, `"resident"` hint, `"suppress-sound"` on updates, and monotonic `rev`.
   - **Web & Dart/Flutter**: Service Worker `showNotification` (`tag`, `renotify: false`, `silent: true`, formatted progress/compact label, `Ended` auto-dismiss) and Dart builders/validation/`MemoryNotificationsHost`.
-- **Docs**: added [packages/modules/notifications/docs/live-notifications.mdx](../packages/modules/notifications/docs/live-notifications.mdx) (compile-tested doctests) and cross-linked from `packages/modules/widgets/docs/live-activities.mdx`.
+- **Docs**: added [packages/modules/notifications/docs/live-notifications.mdx](../packages/modules/notifications/docs/live.mdx) (compile-tested doctests) and cross-linked from `packages/modules/widgets/docs/live-activities.mdx`.
 
 ---
 
@@ -4165,7 +4531,6 @@ Design: [docs/design/composable-gestures.md](./design/composable-gestures.md).
 
 ---
 
-# <<<<<<< HEAD
 
 ## Backend Slimming S7a: `nativeview-store::lru`, `nativeview-layout::image_place`, `nativeview-resources`, X5 `ResourceLoader`, X9 C ABI & Q1 Bench
 

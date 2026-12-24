@@ -410,6 +410,7 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
     props.selection_start = row.bits(NV_TABLE_TEXT_INPUT_SELECTION_START);
     props.selection_end = row.bits(NV_TABLE_TEXT_INPUT_SELECTION_END);
     props.selection_gen = row.bits(NV_TABLE_TEXT_INPUT_SELECTION_GEN);
+    props.placeholder_color_rgba = row.opt_u32(NV_TABLE_TEXT_INPUT_PLACEHOLDER_COLOR);
 
     auto &st = state_->nodes[ctx.node_id];
     st.view = view;
@@ -490,9 +491,12 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
             tv.font = font;
           }
           if ([tv isKindOfClass:[NvIosTextView class]]) {
+            UIColor *phColor = props.placeholder_color_rgba.has_value()
+                                   ? nv::apple::color_from_rgba(*props.placeholder_color_rgba)
+                                   : [color colorWithAlphaComponent:0.45];
             [(NvIosTextView *)tv setNvPlaceholder:nv::apple::nsstring_or_nil_from_utf8(props.placeholder)
                                                font:font
-                                              color:color];
+                                              color:phColor];
           }
         }
 #endif

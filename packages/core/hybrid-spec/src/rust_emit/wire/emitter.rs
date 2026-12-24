@@ -130,6 +130,14 @@ fn qualify_super_param_type(ty: &HybridType) -> String {
     }
 }
 
+fn qualify_super_concrete_param_type(ty: &HybridType) -> String {
+    match ty {
+        HybridType::String => "&str".to_owned(),
+        HybridType::Bytes => "impl ::core::convert::AsRef<[u8]>".to_owned(),
+        other => qualify_super_type(other),
+    }
+}
+
 fn map_transport_err_fn(err: &DirectErrKind) -> String {
     match err {
         DirectErrKind::None => "|_e| _e".to_owned(),
@@ -179,9 +187,22 @@ fn emit_wire_client_sync_method(
         write!(out, ", _surface: nativeview_abi::SurfaceToken");
     }
     for p in &method.params {
-        write!(out, ", {}: {}", rust_ident(&p.name), qualify_super_param_type(&p.ty));
+        let pty = if for_rust_impl {
+            qualify_super_concrete_param_type(&p.ty)
+        } else {
+            qualify_super_param_type(&p.ty)
+        };
+        write!(out, ", {}: {pty}", rust_ident(&p.name));
     }
     writeln!(out, ") -> {ret_sig} {{");
+    if for_rust_impl {
+        for p in &method.params {
+            if matches!(p.ty, HybridType::Bytes) {
+                let pn = rust_ident(&p.name);
+                writeln!(out, "            let {pn}: &[u8] = {pn}.as_ref();");
+            }
+        }
+    }
 
     let mid = format!("super::{}", mod_method_id_const(&m.name, &method.name));
     let req_shape = classify_wire_params(&method.params, spec);
@@ -213,12 +234,25 @@ fn emit_wire_client_async_method(
         write!(out, ", _surface: nativeview_abi::SurfaceToken");
     }
     for p in &method.params {
-        write!(out, ", {}: {}", rust_ident(&p.name), qualify_super_param_type(&p.ty));
+        let pty = if for_rust_impl {
+            qualify_super_concrete_param_type(&p.ty)
+        } else {
+            qualify_super_param_type(&p.ty)
+        };
+        write!(out, ", {}: {pty}", rust_ident(&p.name));
     }
     writeln!(
         out,
         ", on_done: ::std::boxed::Box<dyn ::core::ops::FnOnce({cb_ret}) + ::core::marker::Send>) -> ::core::option::Option<u64> {{"
     );
+    if for_rust_impl {
+        for p in &method.params {
+            if matches!(p.ty, HybridType::Bytes) {
+                let pn = rust_ident(&p.name);
+                writeln!(out, "            let {pn}: &[u8] = {pn}.as_ref();");
+            }
+        }
+    }
 
     let mid = format!("super::{}", mod_method_id_const(&m.name, &method.name));
     let req_shape = classify_wire_params(&method.params, spec);

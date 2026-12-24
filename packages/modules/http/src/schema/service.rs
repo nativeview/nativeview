@@ -1,10 +1,6 @@
 /// Outbound HTTP client service with isolated sessions, credit-gated streaming,
 /// resumable file transfers, RFC 9111 caching, RFC 6265 cookies, and metrics.
-#[nv_hybrid_module(
-    name = "Http",
-    binding = "direct",
-    impl = "rust"
-)]
+#[nv_hybrid_module(name = "Http", binding = "direct", impl = "rust")]
 pub trait HttpSpec {
     /// Sends a buffered HTTP request asynchronously off the UI thread with SSRF protection,
     /// connection pooling, per-hop redirect validation, bounded streaming decompression,
@@ -39,10 +35,11 @@ pub trait HttpSpec {
         initial_read_credits: u32,
     ) -> Result<u64, NvModStatus>;
 
-    /// Refills the response read credit window for `stream_id` by `additional_bytes`.
+    /// Refills the response read credit window for `stream_id` by `additional_bytes`. Does nothing
+    /// once the stream has ended.
     fn grant_read_credits(&self, stream_id: u64, additional_bytes: u32) -> Result<(), NvModStatus>;
 
-    /// Pushes an outgoing request body chunk to an open streaming upload opened with `HttpBodySource::Stream`.
+    /// Pushes an outgoing request body chunk to an open streaming upload request.
     async fn write_stream_chunk(
         &self,
         stream_id: u64,
@@ -63,7 +60,8 @@ pub trait HttpSpec {
     /// Starts a foreground or background file or multipart upload streaming directly from disk, returning its `transfer_id`.
     fn start_upload(&self, session_id: u64, req: UploadRequest) -> Result<String, NvModStatus>;
 
-    /// Pauses an active transfer and returns an opaque resume token when the transfer is resumable.
+    /// Pauses an active download and returns an opaque token to continue it with `resume_transfer`.
+    /// Uploads cannot be resumed, so pausing one fails with `Unsupported` and leaves it running.
     async fn pause_transfer(&self, transfer_id: String) -> Result<Option<Vec<u8>>, NvModStatus>;
 
     /// Resumes a previously paused transfer using its opaque resume token, returning the active `transfer_id`.

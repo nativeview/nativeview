@@ -9,7 +9,6 @@ use nativeview_crdt::{CrdtRecord, PeerId, VersionVector};
 use nativeview_sync::{
     AllowAllPolicy, OutboundPacket, PresenceFrameView, PresenceTable, RoomHandle, RoomId,
     RoomPolicy, SessionId, SyncBody, SyncDoc, SyncFrame, RESERVED_SERVER_PEER_MIN,
-    SYNC_FLAG_FULL_SNAPSHOT,
 };
 use tokio::sync::mpsc;
 
@@ -172,7 +171,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         let mut host_doc =
             SyncDoc::with_limits(host_peer, cfg.max_slots, cfg.max_out_of_order_gaps);
         host_doc.set_room_epoch(entry.room.room_epoch());
-        let initial_delta = entry.room.doc().delta_since(&VersionVector::new());
+        let initial_delta = entry.room.doc().full_delta_since(&VersionVector::new());
         if !initial_delta.records.is_empty() || !entry.room.doc().version_vector().is_empty() {
             let _ = host_doc.apply_delta_with_frontier(&initial_delta, now_ms, true)?;
         }
@@ -221,7 +220,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
             .get(&room_id)
             .ok_or(SyncServerError::RoomNotFound(room_id))?;
         if let Some(vv) = local_vv {
-            let catchup = entry.room.doc().delta_since(vv);
+            let catchup = entry.room.doc().full_delta_since(vv);
             if !catchup.records.is_empty() || !vv.dominates(entry.room.doc().version_vector()) {
                 sync_frame = Some(
                     SyncFrame::new(
@@ -231,7 +230,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
                             delta: catchup,
                         },
                     )
-                    .with_flags(SYNC_FLAG_FULL_SNAPSHOT),
+                    .as_catch_up(vv.clone()),
                 );
             }
         }

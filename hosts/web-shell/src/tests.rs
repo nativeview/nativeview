@@ -466,7 +466,8 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     });
     session.pump_events().unwrap().expect("palette submit");
     assert!(session.store().find_by_test_id("command-palette").is_none());
-    assert!(session.render_html().contains("Accent -&gt; Violet"));
+    // Shorter labels rank first: Cyan, Green, Amber, Violet.
+    assert!(session.render_html().contains("Accent -&gt; Green"));
 
     assert!(session.dispatch_keydown("k", false, true).unwrap().is_some());
     assert!(session.store().find_by_test_id("command-palette").is_some());

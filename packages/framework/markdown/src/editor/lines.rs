@@ -4,8 +4,8 @@
 
 use nativeview_text_input::TextSelection;
 
-use super::edit::{MarkdownEdit, line_end, line_start, sel_range, to_u32};
 use super::highlight::parse_fence_line;
+use nativeview_ui::text_editing::{TextSnapshot, selected_range};
 
 /// List marker parsed from the start of a Markdown line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,9 +210,9 @@ pub(crate) fn rewrite_lines(
     text: &str,
     selection: TextSelection,
     mut edit: impl FnMut(usize, &str, &mut String) -> Option<(usize, usize)>,
-) -> MarkdownEdit {
+) -> TextSnapshot {
     let clamped = selection.clamp(text);
-    let (s, e) = sel_range(text, clamped);
+    let (s, e) = selected_range(text, clamped);
     let (ls, le) = selected_lines(text, s, e);
     let skip_blank = text.as_bytes()[ls..le].contains(&b'\n');
     let (anchor, focus) = (clamped.anchor as usize, clamped.focus as usize);
@@ -246,10 +246,7 @@ pub(crate) fn rewrite_lines(
         }
     }
     out.push_str(&text[copied..]);
-    MarkdownEdit::new(
-        out,
-        TextSelection::new(to_u32(new_anchor), to_u32(new_focus)),
-    )
+    TextSnapshot::new(out, span(new_anchor, new_focus))
 }
 
 /// Indents (two spaces) or outdents (up to two leading spaces or one tab) every line spanned by
@@ -257,7 +254,7 @@ pub(crate) fn rewrite_lines(
 ///
 /// Blank lines inside a multi-line selection are left untouched.
 #[must_use]
-pub fn apply_indent(text: &str, selection: TextSelection, outdent: bool) -> MarkdownEdit {
+pub fn apply_indent(text: &str, selection: TextSelection, outdent: bool) -> TextSnapshot {
     rewrite_lines(text, selection, |_, line, insert| {
         if !outdent {
             insert.push_str("  ");
@@ -300,4 +297,43 @@ pub(crate) fn fenced_block_at(text: &str, ls: usize) -> Option<(usize, Option<us
             None => return open.map(|(_, _, start)| (start, None)),
         }
     }
+}
+
+/// Returns `text[..start] + insert + text[end..]` with a single allocation.
+pub(super) fn splice(text: &str, start: usize, end: usize, insert: &str) -> String {
+    let mut out = String::with_capacity(text.len() - (end - start) + insert.len());
+    out.push_str(&text[..start]);
+    out.push_str(insert);
+    out.push_str(&text[end..]);
+    out
+}
+
+/// Byte offset of the start of the line containing `pos`.
+#[inline]
+pub(super) fn line_start(text: &str, pos: usize) -> usize {
+    text.as_bytes()[..pos]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1)
+}
+
+/// Byte offset of the end of the line containing `pos` (excluding `\n` and a trailing `\r`).
+#[inline]
+pub(super) fn line_end(text: &str, pos: usize) -> usize {
+    let bytes = text.as_bytes();
+    let nl = bytes[pos..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(text.len(), |i| pos + i);
+    if nl > pos && bytes[nl - 1] == b'\r' {
+        nl - 1
+    } else {
+        nl
+    }
+}
+
+/// Selection between two byte offsets.
+pub(super) fn span(anchor: usize, focus: usize) -> TextSelection {
+    let offset = |at: usize| u32::try_from(at).unwrap_or(u32::MAX);
+    TextSelection::new(offset(anchor), offset(focus))
 }

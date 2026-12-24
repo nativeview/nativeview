@@ -16,6 +16,7 @@ use nativeview_store::Length;
 use crate::{RepoIndex, Violation};
 
 pub mod decl;
+pub mod duplicates;
 
 use decl::Syntax;
 
@@ -471,7 +472,7 @@ const IN_PLACE_VALIDATORS: &[(&str, &str, &[&str])] = &[
     ),
     (
         "packages/core/host-swift/Sources/NativeViewHost/codec/Bin.swift",
-        "private mutating func checkValue(depth: Int)",
+        "mutating func checkValue(depth: Int)",
         &[
             "String",
             "Array",

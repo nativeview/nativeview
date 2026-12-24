@@ -136,7 +136,7 @@ private class LoopbackDocumentExtractTransport : NvTransport {
 
 class DocumentExtractClientTest {
     @Test
-    fun documentExtractClientWireCodecRoundTrips() = runBlocking {
+    fun documentExtractClientWireCodecRoundTrips(): Unit = runBlocking {
         DocumentExtractClient(LoopbackDocumentExtractTransport()).use { client ->
             val html = "<p>Hello</p>".toByteArray(Charsets.UTF_8)
             val kind = client.detectKind("notice.html", html)
@@ -157,7 +157,7 @@ class DocumentExtractClientTest {
     }
 
     @Test
-    fun documentExtractClientOverLiveJniNvTransportCallsRustEngine() = runBlocking {
+    fun documentExtractClientOverLiveJniNvTransportCallsRustEngine(): Unit = runBlocking {
         val repo = findRepoRoot()
         val rtPath = System.getenv("NV_RUNTIME_LIB")
             ?: repo?.let { File(it, "target/debug/${dylibName("nv_runtime")}").path }

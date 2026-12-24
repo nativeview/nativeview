@@ -91,7 +91,7 @@ fn third_party_skia_table_system_paints_emits_events_and_roundtrips_nv02() {
         canvas.clear(Color::BLACK);
         canvas.translate((2.0, 3.0));
         let target = PluginCanvas::new(canvas, 24.0, 24.0, Rgba::WHITE);
-        let mut attached = registry.attached(&replica, node);
+        let mut attached = registry.retained().attached(&replica, node);
         assert!(attached.next().expect("attached plugin").paint(&replica, node, &target));
         assert!(attached.next().is_none());
     }

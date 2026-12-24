@@ -2,6 +2,7 @@ import CNvAbi
 import CoreText
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import SwiftUI
 
 // MARK: - Scene Text & Compiled Paragraph Rendering

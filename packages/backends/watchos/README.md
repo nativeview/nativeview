@@ -11,9 +11,12 @@ CoreText measurement), scroll state, hit testing, and pairing; Swift paints its 
 
 - **`NvSurfaceRepresentable`**: SwiftUI `View` for watchOS: paints the scene (`NvSceneCanvasView`), negotiates intrinsic size via the app's `NvLayoutApi::measure`, and pushes deduplicated props (`set_props`).
 - **`NvSurfaceController`**: attaches an app (`nv_get_interface`: explicit, `NvStaticInterfaceTable`, or `dlopen`), forwards props / input / hot patches (`apply_hot_patch`), Tier-2 reloads with `snapshot_state` / `restore_state`, drains outbound app events, and pairs with `nv dev` (`pair_connect`).
-- **`NvRuntimeSession`**: RAII Swift wrapper over every `NvRuntimeApi` slot (wake + text-measurer trampolines, `withScene` borrows).
 - **`NvSceneStore` / `NvRuntimeTables` / `NvSceneRenderer`**: zero-copy scene reads (visual, inherited typography, text, text input, scroll, accessibility, `z_index` order, plus opt-in `NvSwiftUIPaintComponent` leaves).
-- **`NvChannelClient`**: Thread-safe pub/sub and retained shared-state bridge to `NvChannelBus`.
+
+This package holds only SwiftUI rendering and glue. Everything a Swift host needs without SwiftUI comes
+from `packages/core/host-swift`: the session (`NvRuntimeSession`), app lookup (`NvStaticInterfaceTable`),
+typed and dynamic props (`NvDirectEncodable`, `DynamicValue`), and events (`EventBatchBuilder`, `BatchEvent`).
+`onEvent` handlers receive `BatchEvent`s; send input with `controller.dispatchBatch { $0.pushPress(…) }`.
 
 Generated inputs (`cargo xtask codegen abi`): `CNvAbi` imports
 `packages/core/host-cxx/include/nv/generated/{nv_abi,nv_runtime_abi}.generated.h` in place.

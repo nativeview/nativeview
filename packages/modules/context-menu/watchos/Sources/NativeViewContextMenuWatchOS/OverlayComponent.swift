@@ -51,14 +51,7 @@ struct NvContextMenuEvents {
     let nodeId: UInt32
 
     func send(_ event: NvContextMenuTables.ContextMenu.Event, _ word: UInt32 = 0) {
-        guard let controller else { return }
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: nodeId,
-            timestampUs: NvEvent.nowUs(),
-            kind: .tableEvent,
-            payload: .tableWords(table: NvContextMenuTables.ContextMenu.key, event: event.rawValue, p0: word)
-        ))
+        controller?.dispatchTableEvent(NvContextMenuTables.ContextMenu.key, event.rawValue, node: NodeId(raw: nodeId), p0: word)
     }
 }
 
@@ -80,9 +73,12 @@ struct NvContextMenuPreviewCard: View {
             if let bg = config.backgroundColor {
                 RoundedRectangle(cornerRadius: radius)
                     .fill(nvContextMenuColor(rgba: bg))
-            } else {
+            } else if #available(watchOS 10, *) {
                 RoundedRectangle(cornerRadius: radius)
                     .fill(.regularMaterial)
+            } else {
+                RoundedRectangle(cornerRadius: radius)
+                    .fill(Color.secondary.opacity(0.3))
             }
         }
         .overlay {

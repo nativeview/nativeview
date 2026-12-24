@@ -26,6 +26,13 @@ struct PendingScrollEvent {
   uint32_t item_index_plus_one{0u};
 };
 
+/// A contact that ended while views were being reconciled.
+struct PendingPointerCancel {
+  CGPoint point;
+  uint32_t pointer_id;
+  uint8_t pointer_type;
+};
+
 }  // namespace nv::apple
 
 NS_ASSUME_NONNULL_BEGIN
@@ -59,6 +66,7 @@ NS_ASSUME_NONNULL_BEGIN
   nv::host::OwnedEvents _pressCloses;
   nv::host::OwnedEvents _rawPointerEvents;
   nv::host::OwnedEvents _emittedEvents;
+  std::vector<nv::apple::PendingPointerCancel> _pendingPointerCancels;
   BOOL _rawPointerHandledRelease;
   BOOL _suppressPopoverClickUp;
   uint64_t _rawReleaseGen;
@@ -218,6 +226,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_finishRawDispatch:(bool)changed;
 /// Consumes and returns whether the immediately preceding raw pointer release already targeted a node.
 - (BOOL)_consumeRawPointerRelease;
+/// Ends the contacts that ended during a reconcile, before core sees any newer sample.
+- (void)_drainPendingPointerCancels;
 #if TARGET_OS_OSX
 /// Forwards one AppKit mouse or trackpad gesture event through the raw pointer pipeline.
 - (BOOL)_forwardMouseEvent:(NSEvent *)event;

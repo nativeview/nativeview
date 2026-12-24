@@ -21,6 +21,7 @@ host-app-scene = ["host-hybrid-web", "dep:nativeview-app-scene", "dep:nativeview
 host-camera = ["host-hybrid-web", "dep:nativeview-camera", "dep:nativeview-camera-web"]
 host-clipboard = ["host-hybrid-web", "dep:nativeview-clipboard", "dep:nativeview-clipboard-web"]
 host-desktop-menu = ["host-hybrid-web", "dep:nativeview-desktop-menu", "dep:nativeview-desktop-menu-web"]
+host-filesystem = ["host-hybrid-web", "dep:nativeview-filesystem", "dep:nativeview-filesystem-web"]
 host-haptics = ["host-hybrid-web", "dep:nativeview-haptics", "dep:nativeview-haptics-web"]
 host-linking = ["host-hybrid-web", "dep:nativeview-linking", "dep:nativeview-linking-web"]
 host-share = ["host-hybrid-web", "dep:nativeview-share", "dep:nativeview-share-web"]
@@ -34,6 +35,7 @@ web-host-services = [
     "host-camera",
     "host-clipboard",
     "host-desktop-menu",
+    "host-filesystem",
     "host-haptics",
     "host-linking",
     "host-share",
@@ -50,8 +52,10 @@ app-studio = [
     "hydrate",
     "dep:nativeview-studio-workspace-app",
     "nativeview-studio-workspace-app/web",
+    "nativeview-studio-workspace-app/filesystem",
     "host-clipboard",
     "host-desktop-menu",
+    "host-filesystem",
     "host-haptics",
     "host-linking",
 ]
@@ -172,6 +176,8 @@ nativeview-clipboard = { workspace = true, optional = true }
 nativeview-clipboard-web = { workspace = true, optional = true }
 nativeview-desktop-menu = { workspace = true, optional = true }
 nativeview-desktop-menu-web = { workspace = true, optional = true }
+nativeview-filesystem = { workspace = true, optional = true }
+nativeview-filesystem-web = { workspace = true, optional = true }
 nativeview-haptics = { workspace = true, optional = true }
 nativeview-haptics-web = { workspace = true, optional = true }
 nativeview-host-services = { workspace = true }

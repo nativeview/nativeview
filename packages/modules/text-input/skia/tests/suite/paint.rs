@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{
-    CosmicTextEngine, CpuSkiaSurface, EditKeyInput, GpuSurfaceBackend, PixelBuffer, SkiaBackend,
-    TextExchange, FOCUS_RING_COLOR,
+    CosmicTextEngine, CpuSkiaSurface, EditKeyInput, GpuSurfaceBackend, PixelBuffer,
+    RetainedEditHost, SkiaBackend, TextExchange, FOCUS_RING_COLOR,
 };
 use nativeview_engine::{is_focusable_self, is_text_entry_node, LayoutRect, StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};

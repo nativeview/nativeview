@@ -1,6 +1,7 @@
 // Unit tests for `nv/host/environment.hpp` (`encode_host_environment` byte layout, the
 // `NV_HOST_ENVIRONMENT_MAX_TABLES` cap, `push_host_environment` routing) and
 // `ComponentRegistry::table_keys` (the realized-table set the C++ hosts report).
+#include <cstdlib>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -9,6 +10,7 @@
 #include "../check.h"
 #include "nv/host/component_registry.hpp"
 #include "nv/host/environment.hpp"
+#include "nv/host/private_api.h"
 
 namespace {
 
@@ -126,6 +128,30 @@ void test_registry_table_keys() {
   CHECK(read_le(out, NV_HOST_ENVIRONMENT_HEADER_BYTES + 3u * 8u, 8u) == 40u);
 }
 
+void test_private_apis_allowed() {
+#if !defined(_WIN32)
+  const char* prev = std::getenv(NV_ALLOW_PRIVATE_APIS_ENV);
+  const bool had_prev = prev != nullptr;
+  const std::string saved = had_prev ? std::string(prev) : std::string();
+  ::unsetenv(NV_ALLOW_PRIVATE_APIS_ENV);
+  CHECK(nv_private_apis_allowed() == (NV_ALLOW_PRIVATE_APIS != 0));
+  ::setenv(NV_ALLOW_PRIVATE_APIS_ENV, "", 1);
+  CHECK(nv_private_apis_allowed() == (NV_ALLOW_PRIVATE_APIS != 0));
+  for (const char* truthy : {"1", "true", "TRUE", "yes", "on"}) {
+    ::setenv(NV_ALLOW_PRIVATE_APIS_ENV, truthy, 1);
+    CHECK(nv_private_apis_allowed() == (NV_ALLOW_PRIVATE_APIS != 0));
+  }
+  for (const char* falsy : {"0", "false", "FALSE", "no", "No", "off", "OFF"}) {
+    ::setenv(NV_ALLOW_PRIVATE_APIS_ENV, falsy, 1);
+    CHECK(!nv_private_apis_allowed());
+  }
+  if (had_prev) ::setenv(NV_ALLOW_PRIVATE_APIS_ENV, saved.c_str(), 1);
+  else ::unsetenv(NV_ALLOW_PRIVATE_APIS_ENV);
+#else
+  CHECK(nv_private_apis_allowed() == (NV_ALLOW_PRIVATE_APIS != 0));
+#endif
+}
+
 }  // namespace
 
 int main() {
@@ -133,5 +159,6 @@ int main() {
   test_encode_caps_at_max_tables();
   test_push_routes_window_event();
   test_registry_table_keys();
+  test_private_apis_allowed();
   return g_failures == 0 ? 0 : 1;
 }

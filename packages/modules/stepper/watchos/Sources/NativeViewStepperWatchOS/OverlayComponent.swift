@@ -7,6 +7,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewStepperApple
 import NativeViewWatchOS
 import SwiftUI
@@ -35,29 +36,8 @@ internal struct NvSwiftUIStepperView: View {
         let clamped = NvStepperModel.clampValue(next, min: lo, max: hi)
         guard clamped != descriptor.model.clampedValue else { return }
         let bits = NvStepperModel.encodeValue(clamped)
-        let now = NvEvent.nowUs()
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: descriptor.id.raw,
-            timestampUs: now,
-            kind: .tableEvent,
-            payload: .tableWords(
-                table: NvStepperTables.Stepper.key,
-                event: NvStepperTables.Stepper.Event.change.rawValue,
-                p0: bits
-            )
-        ))
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: descriptor.id.raw,
-            timestampUs: now,
-            kind: .tableEvent,
-            payload: .tableWords(
-                table: NvStepperTables.Stepper.key,
-                event: NvStepperTables.Stepper.Event.commit.rawValue,
-                p0: bits
-            )
-        ))
+        controller.dispatchTableEvent(NvStepperTables.Stepper.key, NvStepperTables.Stepper.Event.change.rawValue, node: descriptor.id, p0: bits)
+        controller.dispatchTableEvent(NvStepperTables.Stepper.key, NvStepperTables.Stepper.Event.commit.rawValue, node: descriptor.id, p0: bits)
     }
 
     @ViewBuilder

@@ -12,14 +12,21 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 Skia adapter for `nativeview-slider` (`SkiaTableSystem`).
 
-Paints a horizontal (LTR or RTL) or vertical rounded rail, active fill segment, and circular
-thumb inset by explicit `Layout` padding and `Visual::border_width` when a [`Slider`](https://docs.rs/nativeview-slider-skia/latest/nativeview_slider_skia/?search=Slider) node has
-no visual children, honoring `tint`, `Layout::direction` RTL mirroring, explicit
-`Visual::background`, and `Interaction::disabled` via a single `save_layer_alpha_f` pass
-without double-applying explicit `Visual::opacity`. Defers (`return false`) when visual
-children exist.
+Paints standalone [`Slider`](https://docs.rs/nativeview-slider-skia/latest/nativeview_slider_skia/?search=Slider) (`nv.slider`) nodes when no visual children exist:
+- `SliderStyle::Default`: horizontal (LTR or RTL) or vertical rounded rail, active fill
+  segment (unidirectional or bidirectional around `neutral_value`), optional tick dots
+  (`tick_count >= 2`), and circular thumb.
+- `SliderStyle::Fluid`: thumbless rounded capsule track using `slider_fluid_rest_thickness()`
+  (or `slider_fluid_expanded_thickness()` when pressed/active), smoothly clipped active fill
+  (supporting `neutral_value` bidirectional fill + subtle neutral marker), and optional tick
+  dots.
 
-Repaints whenever the node's `Visual`, `Interaction`, or `Layout` row changes.
+Honors `tint`, `Layout::direction` RTL mirroring, `Visual::color_scheme` dark mode, explicit
+`Layout` padding + `Visual::border_width`, explicit `Visual::background`, and
+`Interaction::disabled` via a single `save_layer_alpha_f` pass without double-applying explicit
+`Visual::opacity`. Defers (`return false`) when visual children exist.
+
+Repaints whenever the node's `Visual`, `Interaction`, `Layout`, or `Accessibility` row changes.
 
 ## Registration
 

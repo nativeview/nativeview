@@ -11,8 +11,10 @@ import { runClipboardWebSuite } from "./platform/clipboard.mjs";
 import { runCloseRequestFallbackSuite, runCloseRequestSuite } from "./kitchen_sink/close_request.mjs";
 import { runHostConformanceWebSuite, runPackConformanceWebSuite } from "./conformance.mjs";
 import { runContainerQuerySuite } from "./kitchen_sink/container_query.mjs";
+import { runDataGridScrollSuite } from "./kitchen_sink/data_grid_scroll.mjs";
 import { runLayoutAndDndSection, runLayoutObserverCheck } from "./kitchen_sink/layout_dnd.mjs";
 import { runCoreControlsSuite } from "./controls/core.mjs";
+import { runFilesystemWebSuite } from "./platform/filesystem.mjs";
 import { runGesturesWebSuite } from "./platform/gestures.mjs";
 import { runForcedColorsBehavioralSuite } from "./kitchen_sink/forced_colors.mjs";
 import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink/behavioral.mjs";
@@ -97,6 +99,14 @@ const ONLY_SUITES = {
       await runLayoutAndDndSection(ctx);
     },
   },
+  "data-grid-scroll": {
+    ...KITCHEN_SINK,
+    async run(ctx) {
+      await setViewport(ctx.cdp, 1280, 840, false);
+      await navigate(ctx, "ks-nav-layout", "Navigate to Layout");
+      await runDataGridScrollSuite(ctx);
+    },
+  },
   "layout-observer": {
     ...KITCHEN_SINK,
     async run(ctx) {
@@ -145,6 +155,12 @@ const ONLY_SUITES = {
     url: "?app=studio&ws=off&bundle=dev",
     ready: STUDIO_DEV_READY,
     run: (ctx) => runClipboardWebSuite(ctx),
+  },
+  filesystem: {
+    bundle: "dev",
+    url: "?app=studio&ws=off&bundle=dev&reset=1",
+    ready: STUDIO_DEV_READY,
+    run: (ctx) => runFilesystemWebSuite(ctx),
   },
   conformance: {
     bundle: "dev",

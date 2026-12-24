@@ -75,6 +75,7 @@ fn renders_every_consumer_language_at_its_module_leaf() {
     let swift = file(&files, ".swift");
     assert!(swift.contains("/// Sample policy.\npublic enum NvSampleCachePolicy {\n    /// Queue cap.\n    /// Second line.\n    public static let maxItems: Int = 16\n"));
     assert!(swift.contains("    public static let itemSizes: [Int] = [8, 24, 4096]\n"));
+    assert!(swift.contains("    public static let bigBytes: Int64 = 1099511627776\n"), "`Int` has 32 bits on arm64_32 watchOS");
     let kotlin = file(&files, ".kt");
     assert!(kotlin.contains("package io.github.nativeview.hybrid\n"));
     assert!(kotlin.contains("    const val MAX_ITEMS: Int = 16\n"));
@@ -274,10 +275,13 @@ fn flutter_darwin_swift_consumer_emits_inside_pod_classes_dir() {
         ];
         /// Max bytes.
         pub const SAMPLE_MAX_BYTES: usize = 4096;
+        /// Packed colors.
+        pub const SAMPLE_RGBA: [u32; 2] = [1, 0xFF00_0000];
     }
 
     let files = generate_policy_files(&[&FLUTTER_POD], &[spec()]).expect("render flutter darwin swift policy");
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].relative_path, "packages/modules/sample/flutter/darwin/Classes/NvSamplePolicy.generated.swift");
     assert!(files[0].content.contains("public static let sampleMaxBytes: Int = 4096"));
+    assert!(files[0].content.contains("public static let sampleRgba: [Int64] = [1, 4278190080]"));
 }

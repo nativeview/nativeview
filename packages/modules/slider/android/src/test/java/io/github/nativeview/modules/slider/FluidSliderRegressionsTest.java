@@ -212,7 +212,7 @@ public final class FluidSliderRegressionsTest {
     @Test
     public void fluidSliderUsesDarkTrackInDarkColorSchemeUnlessExplicitBackgroundSet() {
         final RecordingHost host = new RecordingHost();
-        final NvAndroidReconciler r = reconciler();
+        final NvSceneRenderer r = renderer(RuntimeEnvironment.getApplication());
 
         final TestScene s = new TestScene(8, 1L, 1)
                 .node(2, 1, 0f, 0f, 160f, 28f)
@@ -239,8 +239,8 @@ public final class FluidSliderRegressionsTest {
                         io.github.nativeview.host.generated.NvTables.Values.ColorSchemeHint.LIGHT)
                 .set(4, io.github.nativeview.host.generated.NvTables.Visual.COLOR_SCHEME,
                         io.github.nativeview.host.generated.NvTables.Values.ColorSchemeHint.DARK)
-                .setColor(4, io.github.nativeview.host.generated.NvTables.Visual.BACKGROUND,
-                        io.github.nativeview.host.Rgba.rgba(0x11, 0x22, 0x33, 0xFF));
+                .set(4, io.github.nativeview.host.generated.NvTables.Visual.BACKGROUND,
+                        io.github.nativeview.host.Rgba.pack(0x11, 0x22, 0x33, 0xFF));
         s.primary(2, 0);
         s.primary(3, 0);
         s.primary(4, 0);

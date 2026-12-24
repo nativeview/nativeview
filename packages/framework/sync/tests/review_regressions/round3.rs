@@ -36,6 +36,7 @@ fn r3_p0_1_server_validated_compensating_ops_advance_server_vv_and_doc_mut() {
             SyncFrame::new(
                 room_id,
                 SyncBody::JoinRoom {
+                    last_seq: 0,
                     peer_id: pid,
                     role: PeerRole::CrdtPeer,
                     token: String::new(),

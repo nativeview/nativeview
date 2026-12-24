@@ -1,36 +1,19 @@
-//! Generational `OwnerBinding` handle table and re-entrancy-safe `CallbacksSlot` cross-thread drain
+//! `OwnerBinding` tokens and re-entrancy-safe `CallbacksSlot` cross-thread drain
 //! for [`super::RuntimeHostRouter`].
 
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 
 use nativeview_abi::{NvHostCallbacks, NvHostEventCallbackFn};
 
+use super::tokens::TokenTable;
 use super::HostRouterShared;
 
-#[cfg(target_pointer_width = "64")]
-const SLOT_BITS: u32 = 20;
-#[cfg(not(target_pointer_width = "64"))]
-const SLOT_BITS: u32 = 14;
+static OWNER_BINDINGS: LazyLock<TokenTable<Arc<OwnerBinding>>> = LazyLock::new(TokenTable::new);
 
-const SLOT_MASK: usize = (1usize << SLOT_BITS) - 1;
-const GEN_MASK: usize = usize::MAX >> SLOT_BITS;
-
-struct BindingSlot {
-    generation: usize,
-    binding: Option<Arc<OwnerBinding>>,
-}
-
-static OWNER_BINDINGS: LazyLock<RwLock<Vec<BindingSlot>>> = LazyLock::new(|| {
-    let lock = RwLock::new(Vec::new());
-    // Prime OS rwlock storage eagerly so hot-path lookups allocate 0 bytes.
-    drop(lock.read());
-    lock
-});
-
-/// Per-attach owner binding stored in the generational [`OWNER_BINDINGS`] table.
+/// Per-attach owner binding stored in [`OWNER_BINDINGS`].
 ///
 /// `NvHostCallbacks::host_ctx` carries only the opaque non-zero generational `token` (never a raw
 /// pointer to heap memory), so even a stale worker thread invoking a copied `NvHostCallbacks`
@@ -51,34 +34,19 @@ pub(crate) struct OwnerBindingHandle {
 
 impl OwnerBindingHandle {
     pub(super) fn register(owner_tag: u64, shared: Arc<HostRouterShared>) -> Self {
-        let mut table = OWNER_BINDINGS.write().unwrap_or_else(|e| e.into_inner());
-        let idx = if let Some(free_idx) = table.iter().position(|s| s.binding.is_none()) {
-            free_idx
-        } else {
-            let next_idx = table.len();
-            assert!(next_idx <= SLOT_MASK, "RuntimeHostRouter: live owner binding table exhausted");
-            table.push(BindingSlot {
-                generation: 0,
-                binding: None,
+        let mut inner = None;
+        OWNER_BINDINGS.insert_with(|token| {
+            let binding = Arc::new(OwnerBinding {
+                owner_tag,
+                token,
+                active: AtomicBool::new(true),
+                frame_requested: AtomicBool::new(false),
+                shared,
             });
-            next_idx
-        };
-        let slot = &mut table[idx];
-        let mut next_gen = slot.generation.wrapping_add(1) & GEN_MASK;
-        if next_gen == 0 {
-            next_gen = 1;
-        }
-        slot.generation = next_gen;
-        let token = (next_gen << SLOT_BITS) | idx;
-        let binding = Arc::new(OwnerBinding {
-            owner_tag,
-            token,
-            active: AtomicBool::new(true),
-            frame_requested: AtomicBool::new(false),
-            shared,
+            inner = Some(Arc::clone(&binding));
+            binding
         });
-        slot.binding = Some(Arc::clone(&binding));
-        Self { inner: binding }
+        Self { inner: inner.expect("insert_with builds the binding") }
     }
 
     #[inline]
@@ -95,7 +63,7 @@ impl OwnerBindingHandle {
     /// FFI calls can resolve it (idempotent).
     pub(crate) fn deactivate(&self) {
         self.inner.active.store(false, Ordering::Release);
-        unregister_owner_binding(self.inner.token);
+        drop(OWNER_BINDINGS.remove(self.inner.token));
     }
 
     /// Returns the C-ABI [`NvHostCallbacks`] carrying the opaque non-zero generational token.
@@ -116,34 +84,7 @@ impl Drop for OwnerBindingHandle {
 
 #[inline]
 pub(super) fn lookup_owner_binding(host_ctx: *mut c_void) -> Option<Arc<OwnerBinding>> {
-    let token = host_ctx as usize;
-    if token == 0 {
-        return None;
-    }
-    let idx = token & SLOT_MASK;
-    let generation = token >> SLOT_BITS;
-    if generation == 0 {
-        return None;
-    }
-    let guard = OWNER_BINDINGS.read().unwrap_or_else(|e| e.into_inner());
-    let slot = guard.get(idx)?;
-    if slot.generation != generation {
-        return None;
-    }
-    slot.binding.as_ref().map(Arc::clone)
-}
-
-fn unregister_owner_binding(token: usize) {
-    let idx = token & SLOT_MASK;
-    let generation = token >> SLOT_BITS;
-    let removed = {
-        let mut guard = OWNER_BINDINGS.write().unwrap_or_else(|e| e.into_inner());
-        match guard.get_mut(idx) {
-            Some(slot) if slot.generation == generation => slot.binding.take(),
-            _ => None,
-        }
-    };
-    drop(removed);
+    OWNER_BINDINGS.with(host_ctx.addr(), Arc::clone)
 }
 
 const TLS_INLINE_SLOTS: usize = 8;

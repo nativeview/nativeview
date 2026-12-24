@@ -58,17 +58,14 @@ struct StorageSwiftExample {
         // #region quickstart
         let storage = StorageClient()
 
-        let key = Array("session:theme".utf8)
-        let value = Array("dark".utf8)
+        try storage.put(namespace: "prefs", key: "session:theme", value: "dark")
+        let loaded = try storage.get(namespace: "prefs", key: "session:theme")
 
-        try storage.put(namespace: "prefs", key: key, value: value)
-        let loaded = try storage.get(namespace: "prefs", key: key)
-
-        let deleted = try storage.delete(namespace: "prefs", key: key)
-        let afterDelete = try storage.get(namespace: "prefs", key: key)
+        let deleted = try storage.delete(namespace: "prefs", key: "session:theme")
+        let afterDelete = try storage.get(namespace: "prefs", key: "session:theme")
         // #endregion quickstart
 
-        precondition(loaded == value, "expected round-tripped storage value")
+        precondition(String(decoding: loaded ?? [], as: UTF8.self) == "dark", "expected round-tripped storage value")
         precondition(deleted, "expected key to be deleted")
         precondition(afterDelete == nil)
         print("Swift StorageClient example passed: \(String(decoding: loaded ?? [], as: UTF8.self))")

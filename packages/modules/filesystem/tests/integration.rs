@@ -50,15 +50,12 @@ impl ByteTransport for DirectWireLoopback {
 fn await_async<T: Send + 'static>(
     start: impl FnOnce(Box<dyn FnOnce(Result<T, NvModStatus>) + Send>) -> Option<u64>,
 ) -> Result<T, NvModStatus> {
-    let slot = Arc::new(Mutex::new(None));
-    let slot_c = Arc::clone(&slot);
+    let (tx, rx) = std::sync::mpsc::channel();
     let _ = start(Box::new(move |res| {
-        *slot_c.lock().expect("async slot lock") = Some(res);
+        let _ = tx.send(res);
     }));
-    slot.lock()
-        .expect("async slot lock")
-        .take()
-        .expect("async operation must complete")
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("async operation must complete within 5s")
 }
 
 fn await_pick(
@@ -358,4 +355,128 @@ fn filesystem_v2_capabilities_file_io_and_grants_roundtrip() {
         await_async(|cb| native.check_grant(&path_str, AccessMode::Read, cb)).unwrap(),
         GrantState::Denied
     );
+}
+
+#[test]
+fn filesystem_v2_review_regressions_uri_dirs_grants_and_overrides() {
+    // Finding 12: MemoryFilesystem::set_grant_state overrides persisted grants cleanly.
+    let mem = MemoryFilesystem::new();
+    let tok = await_async(|cb| mem.persist_grant("/mem/a", AccessMode::ReadWrite, cb)).unwrap();
+    assert_eq!(
+        await_async(|cb| mem.check_grant("/mem/a", AccessMode::ReadWrite, cb)).unwrap(),
+        GrantState::Granted
+    );
+    mem.set_grant_state("/mem/a", AccessMode::ReadWrite, GrantState::Denied);
+    assert_eq!(
+        await_async(|cb| mem.check_grant("/mem/a", AccessMode::ReadWrite, cb)).unwrap(),
+        GrantState::Denied
+    );
+    assert_eq!(
+        await_async(|cb| mem.request_grant("/mem/a", AccessMode::ReadWrite, cb)).unwrap(),
+        GrantState::Denied
+    );
+    assert_eq!(
+        await_async(|cb| mem.resolve_grant(&tok, cb)).unwrap(),
+        "/mem/a"
+    );
+
+    // Finding 6: RFC 8089 file:// parsing, authority validation, malformed escapes, raw path with `://`.
+    let native = NativeFilesystem::new();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("nv_fs_reg_{}_{}", std::process::id(), nonce));
+    std::fs::create_dir_all(&root).unwrap();
+    let file_path = root.join("hello world.txt");
+    let file_str = file_path.to_string_lossy().into_owned();
+    await_async(|cb| native.write_file(&file_str, b"rfc8089", cb)).unwrap();
+
+    // Case-insensitive scheme + localhost authority + percent encoding.
+    let encoded_path = file_str.replace(' ', "%20");
+    assert_eq!(
+        await_async(|cb| native.read_file(&format!("FILE://LOCALHOST{encoded_path}"), cb)).unwrap(),
+        b"rfc8089"
+    );
+    // Reject non-local authority and localhost-prefix boundary attacks on POSIX.
+    #[cfg(not(windows))]
+    {
+        assert_eq!(
+            await_async(|cb| native.read_file("file://evil.com/etc/passwd", cb)),
+            Err(NvModStatus::InvalidArg)
+        );
+        assert_eq!(
+            await_async(|cb| native.read_file("file://localhostfoo/etc/passwd", cb)),
+            Err(NvModStatus::InvalidArg)
+        );
+    }
+    // Reject NUL, malformed %ZZ, truncated %2, and unsupported schemes.
+    for bad in [
+        "file:///tmp/a%00b",
+        "file:///tmp/a%ZZb",
+        "file:///tmp/a%2",
+        "file://localhost",
+    ] {
+        assert_eq!(
+            await_async(|cb| native.read_file(bad, cb)),
+            Err(NvModStatus::InvalidArg),
+            "expected InvalidArg for {bad}"
+        );
+    }
+    assert_eq!(
+        await_async(|cb| native.read_file("https://example.com/file.txt", cb)),
+        Err(NvModStatus::Unsupported)
+    );
+    // Raw path containing `://` must not be misclassified as an unsupported URI scheme.
+    let weird_path = root.join("raw://missing.txt");
+    assert_eq!(
+        await_async(|cb| native.read_file(&weird_path.to_string_lossy(), cb)),
+        Err(NvModStatus::NotFound)
+    );
+
+    // Finding 3: delete_file rejects directories with IoError and leaves them intact.
+    let dir_str = root.to_string_lossy().into_owned();
+    assert_eq!(
+        await_async(|cb| native.delete_file(&dir_str, cb)),
+        Err(NvModStatus::IoError)
+    );
+    assert!(root.exists());
+
+    // Finding 7: Directory ReadWrite grant check uses POSIX access() on Unix.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ro_dir = root.join("ro_dir");
+        std::fs::create_dir(&ro_dir).unwrap();
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let ro_str = ro_dir.to_string_lossy().into_owned();
+        assert_eq!(
+            await_async(|cb| native.check_grant(&ro_str, AccessMode::Read, cb)).unwrap(),
+            GrantState::Granted
+        );
+        // Note: skip ReadWrite-denied assertion only if running as root (uid 0 bypasses DAC).
+        // SAFETY: `geteuid` is a thread-safe POSIX query with no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(
+                await_async(|cb| native.check_grant(&ro_str, AccessMode::ReadWrite, cb)).unwrap(),
+                GrantState::Denied
+            );
+        }
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    // Finding 9: NativeFilesystem dispatches I/O off the calling thread.
+    let caller_tid = std::thread::current().id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = native.read_file(
+        &file_str,
+        Box::new(move |res| {
+            let _ = tx.send((std::thread::current().id(), res));
+        }),
+    );
+    let (worker_tid, res) = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert_ne!(worker_tid, caller_tid, "NativeFilesystem I/O must run off calling thread");
+    assert_eq!(res.unwrap(), b"rfc8089");
+
+    std::fs::remove_dir_all(&root).unwrap();
 }

@@ -1,6 +1,6 @@
 // NV host runtime: 2-tier hot-reload WebSocket session client (`nv::host::HotReloadClient`).
 //
-// Wraps `BinaryWsClient` + `hot_patch_codec.hpp` with coalesced UI-thread wake marshaling:
+// Wraps `BinaryWsClient` + `nv_hot_patch.generated.hpp` with coalesced UI-thread wake marshaling:
 // - Automatically sends `ClientHello(client_kind, bundle_hash, reloaded_generation)` on open/reconnect.
 // - Coalesces incoming WS bursts into a single `on_wake` post until `drain_on_main_thread()` runs.
 // - Dispatches `TemplatePatch` (Tier-1, raw wire bytes), `DylibReload` (Tier-2), and `DevStatus`.
@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -19,8 +20,8 @@
 #include <variant>
 #include <vector>
 
+#include "../generated/nv_hot_patch.generated.hpp"
 #include "binary_ws_client.hpp"
-#include "hot_patch_codec.hpp"
 
 namespace nv::host {
 
@@ -115,6 +116,11 @@ class HotReloadClient {
   }
 
   bool handle_frame(std::span<const uint8_t> raw) {
+    // C++ shells serve no DevTools: drop those frames before their payload is copied.
+    const std::optional<HotPatchKind> kind = peek_hot_patch_kind(raw);
+    if (!kind || *kind == HotPatchKind::DebugRequest || *kind == HotPatchKind::DebugResponse) {
+      return false;
+    }
     HotPatchMsg msg;
     if (!decode_hot_patch(raw, msg)) return false;
     if (const auto* tp = std::get_if<TemplatePatchMsg>(&msg)) {

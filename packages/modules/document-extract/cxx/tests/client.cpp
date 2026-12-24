@@ -76,10 +76,6 @@ std::string resolve_lib(const char* env_var, const char* alt_env, const char* st
   return {};
 }
 
-std::vector<uint8_t> to_bytes(std::string_view s) {
-  return std::vector<uint8_t>(s.begin(), s.end());
-}
-
 nv::hybrid::ExtractOptions default_opts() {
   nv::hybrid::ExtractOptions opts{};
   opts.maxFileBytes = 32u * 1024u * 1024u;
@@ -132,7 +128,7 @@ int main() {
   auto router = std::make_shared<nv::host::RuntimeRouterTransport>(*session);
   nv::hybrid::DocumentExtractClient client(router);
 
-  const auto html = to_bytes("<h1>Lease Notice</h1><p>Rent: 1,500 &euro; &amp; utilities.</p>");
+  constexpr std::string_view html = "<h1>Lease Notice</h1><p>Rent: 1,500 &euro; &amp; utilities.</p>";
 
   // 1. detect_kind & detect_mime
   auto kind = client.detect_kind("notice.html", html);
@@ -140,7 +136,7 @@ int main() {
   auto mime = client.detect_mime(*kind, "notice.html", html);
   require(mime.has_value() && *mime == "text/html", "detect_mime text/html");
 
-  const auto pdf_magic = to_bytes("%PDF-1.7\n");
+  constexpr std::string_view pdf_magic = "%PDF-1.7\n";
   auto pdf_kind = client.detect_kind("upload.bin", pdf_magic);
   require(pdf_kind.has_value() && *pdf_kind == nv::hybrid::DocumentKind::Pdf, "detect_kind PDF magic");
 

@@ -6,16 +6,14 @@
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
-use std::task::Wake;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
+use std::task::Wake;
 use std::thread::{self, Thread};
 use std::time::Duration;
 
-use nativeview_http::{
-    DirectHttpEngine, HttpClient, HttpRpcConfig, HttpRpcTransport, SsrfPolicy,
-};
+use nativeview_http::{DirectHttpEngine, HttpClient, HttpRpcConfig, HttpRpcTransport, SsrfPolicy};
 use nativeview_rpc::{
     CborCodec, RpcCodec, RpcError, RpcStatus, Tag64, TransportErrorKind, call,
     decode_get_query_param, procedures,
@@ -89,7 +87,11 @@ fn http_rpc_transport_executes_cbor_call_domain_error_and_invalidation_headers()
             let body = &raw[split..split + content_len];
 
             let want = b"authorization: bearer tok-123";
-            assert!(head.as_bytes().windows(want.len()).any(|w| w.eq_ignore_ascii_case(want)));
+            assert!(
+                head.as_bytes()
+                    .windows(want.len())
+                    .any(|w| w.eq_ignore_ascii_case(want))
+            );
 
             let input: u32 = if idx < 3 {
                 // Small Query uses GET ?q=<base64url(cbor)> without Content-Type.
@@ -125,7 +127,9 @@ fn http_rpc_transport_executes_cbor_call_domain_error_and_invalidation_headers()
                 let _ = stream.write_all(resp.as_bytes());
             } else {
                 let mut out_buf = Vec::new();
-                codec.encode_into(&(input * 2), &mut out_buf).expect("encode out");
+                codec
+                    .encode_into(&(input * 2), &mut out_buf)
+                    .expect("encode out");
                 let tag = Tag64::of("math:double");
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/cbor\r\nNv-Invalidate: {tag}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -216,7 +220,10 @@ fn http_rpc_future_drop_cancels_inflight_backend_request_promptly() {
     while !accepted.load(Ordering::Acquire) && wait_start.elapsed() < Duration::from_secs(2) {
         thread::sleep(Duration::from_millis(5));
     }
-    assert!(accepted.load(Ordering::Acquire), "server should have accepted request");
+    assert!(
+        accepted.load(Ordering::Acquire),
+        "server should have accepted request"
+    );
     assert_eq!(engine.inflight_count(), 1);
 
     // Dropping the future must cooperatively cancel the in-flight HTTP worker promptly.

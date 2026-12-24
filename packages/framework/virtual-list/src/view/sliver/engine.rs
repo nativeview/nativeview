@@ -9,6 +9,7 @@ use crate::anchor::UserScrollState;
 use crate::estimator::{ItemKey, ItemType, LayoutSignature};
 use crate::layout::{Axis, InlineDirection, ItemCatalog, ViewportGeometry};
 use crate::px::{Px16, Px16Sum};
+use crate::recycle::{SlotId, SlotRequest};
 use crate::sliver::{
     SliverAnchorSnapshot, SliverCatalogProvider, SliverCoordinator, SliverCoordinatorConfig,
     SliverKind, SliverSlice, SliverSliceBuffers, SliverStickyPlacement,
@@ -19,10 +20,12 @@ use crate::view::engine::types::{
 };
 use crate::view::sliver::controller::SliverControllerConfig;
 use crate::view::sliver::descriptors::SliverRenderSpec;
+use crate::view::slot::{Slot, SlotBinding, SlotSet, set_if_changed};
+use crate::view::hold::PlacedSpan;
 use crate::view::sync_signal_vec;
 
 /// Composite stable identity key for a mounted child item inside a sliver.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SliverItemKey {
     pub sliver_key: ItemKey,
     pub item_key: ItemKey,
@@ -35,8 +38,12 @@ pub(crate) struct BoxSliverSignals {
     pub is_pinned: LocalSignal<bool>,
 }
 
+/// Signals of one mounted item slot. Place and size belong to the assigned item, the indices to
+/// the shown one.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SliverItemSignals {
+    pub slot_id: SlotId,
+    pub binding: SlotBinding<SliverItemKey>,
     pub sliver_index: LocalSignal<usize>,
     pub item_index: LocalSignal<usize>,
     pub item_type: ItemType,
@@ -44,19 +51,30 @@ pub(crate) struct SliverItemSignals {
     pub cross_offset: LocalSignal<f32>,
     pub cross_size: LocalSignal<f32>,
     pub fixed_main_size: LocalSignal<Option<f32>>,
+    /// Main size the slot is held at while it shows another item's content.
+    pub held_main_size: LocalSignal<Option<f32>>,
+}
+
+impl Slot<SliverItemKey> for SliverItemSignals {
+    fn binding(&self) -> SlotBinding<SliverItemKey> {
+        self.binding
+    }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct SliverSignals {
     pub scroll_offset: LocalSignal<f64>,
     pub total_extent: LocalSignal<f64>,
+    /// What the hold layer covers, for a view that has one.
+    pub placed: Option<LocalSignal<PlacedSpan>>,
     pub viewport_main: LocalSignal<f32>,
     pub viewport_cross: LocalSignal<f32>,
     pub sliver_count: LocalSignal<usize>,
     pub visible_sliver_range: LocalSignal<Range<usize>>,
     pub scroll_cmd: LocalSignal<ScrollCommand>,
     pub box_keys: LocalSignal<Vec<ItemKey>>,
-    pub item_keys: LocalSignal<Vec<SliverItemKey>>,
+    /// Mounted item slots in node order.
+    pub item_slots: LocalSignal<Vec<SlotId>>,
     pub sticky_placements: LocalSignal<Vec<SliverStickyPlacement>>,
     pub persisted_scroll: Signal<f64>,
 }
@@ -109,10 +127,11 @@ pub(crate) struct SliverEngine {
     pub user_state: UserScrollState,
     pub last_emitted_scroll: Option<Px16Sum>,
     pub(crate) req_seq: u32,
-    next_box_keys: Vec<ItemKey>,
-    next_item_keys: Vec<SliverItemKey>,
+    pub(crate) next_box_keys: Vec<ItemKey>,
     pub mounted_boxes: Vec<(ItemKey, BoxSliverSignals)>,
-    pub mounted_items: Vec<(SliverItemKey, SliverItemSignals)>,
+    pub items: SlotSet<SliverItemKey, SliverItemSignals>,
+    /// A host scroll is running (cleared when it settles).
+    pub scrolling: bool,
     pub pending_measurement: bool,
     pub pending_mvcp_snap: Option<Option<SliverAnchorSnapshot>>,
     pub post_dispatch_hook: Option<PostDispatchHookId>,
@@ -145,9 +164,9 @@ impl SliverEngine {
             last_emitted_scroll: None,
             req_seq: 0,
             next_box_keys: Vec::with_capacity(16),
-            next_item_keys: Vec::with_capacity(128),
             mounted_boxes: Vec::with_capacity(16),
-            mounted_items: Vec::with_capacity(128),
+            items: SlotSet::new(128),
+            scrolling: false,
             pending_measurement: false,
             pending_mvcp_snap: None,
             post_dispatch_hook: None,
@@ -411,6 +430,7 @@ impl SliverEngine {
         self.last_emitted_scroll = None;
         if next == self.scroll_px16 && !expired { return; }
         self.scroll_px16 = next;
+        self.scrolling = true;
         self.sync(signals, false, false);
     }
 
@@ -466,6 +486,7 @@ impl SliverEngine {
                 ov,
                 ov,
                 self.prepared_window.range,
+                self.config.row_content,
             );
         if !keep_prepared {
             self.prepared_window.clear();
@@ -490,13 +511,18 @@ impl SliverEngine {
                 self.next_box_keys.push(active.sliver_key);
             }
         }
-        self.next_item_keys.clear();
-        for placed in &self.buffers.items {
-            self.next_item_keys.push(SliverItemKey {
-                sliver_key: placed.sliver_key,
-                item_key: placed.local.key,
-            });
-        }
+        self.items.assign(
+            self.buffers.items.iter().enumerate().map(|(index, placed)| SlotRequest {
+                index,
+                key: SliverItemKey {
+                    sliver_key: placed.sliver_key,
+                    item_key: placed.local.key,
+                },
+                item_type: placed.local.item_type,
+            }),
+            |last, next| u8::from(last.sliver_key == next.sliver_key),
+            self.scrolling,
+        );
 
         let next_cmd = if emit_scroll_cmd || clamped {
             self.req_seq = advance_scroll_seq(self.req_seq);
@@ -597,39 +623,12 @@ impl SliverEngine {
                 }
             }
 
-            for &(ikey, sigs) in &self.mounted_items {
-                if let Some(placed) =
-                    self.buffers.items.iter().find(|it| {
-                        it.sliver_key == ikey.sliver_key && it.local.key == ikey.item_key
-                    })
-                {
-                    if untrack(|| sigs.sliver_index.get()) != placed.sliver_index {
-                        sigs.sliver_index.set(placed.sliver_index);
-                    }
-                    if untrack(|| sigs.item_index.get()) != placed.local.index {
-                        sigs.item_index.set(placed.local.index);
-                    }
-                    let off = self.visual_offset(
-                        placed.global_main_offset_px16,
-                        placed.local.main_size_px16,
-                        self.last_slice.total_extent_px16,
-                    );
-                    if (untrack(|| sigs.main_offset.get()) - off).abs() > 1e-4 {
-                        sigs.main_offset.set(off);
-                    }
-                    let co = placed.local.cross_offset_px16.to_f32();
-                    if (untrack(|| sigs.cross_offset.get()) - co).abs() > 1e-4 {
-                        sigs.cross_offset.set(co);
-                    }
-                    let cs = placed.local.cross_size_px16.to_f32();
-                    if (untrack(|| sigs.cross_size.get()) - cs).abs() > 1e-4 {
-                        sigs.cross_size.set(cs);
-                    }
-                }
+            self.sync_items();
+            if let Some(placed) = signals.placed {
+                set_if_changed(placed, self.placed_span());
             }
-
+            sync_signal_vec(signals.item_slots, self.items.order());
             sync_signal_vec(signals.box_keys, &self.next_box_keys);
-            sync_signal_vec(signals.item_keys, &self.next_item_keys);
             sync_signal_vec(signals.sticky_placements, &self.buffers.sticky_headers);
         });
     }

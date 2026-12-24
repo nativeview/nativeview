@@ -22,6 +22,11 @@
 //! (`BrowserSyncClient`), `nativeview-sync-server` (`SyncWireServer`,
 //! `RoomRegistry`), or the top-level `nativeview` umbrella crate.
 //!
+//! Texts that several people edit at once live in slots of their own
+//! ([`SyncTextKey`], [`TextCommand`]): typing merges by character, observers
+//! read changes as ranges, and a refused edit is taken back without touching
+//! what was typed around it.
+//!
 //! ## Quick Start
 //!
 //! ```rust
@@ -52,7 +57,7 @@
 //!
 //! - **Typed Handles & Values**: Compile-time `XXH64` keys ([`RoomId`],
 //!   [`StateKey`], [`SyncKey`], [`SyncListKey`], [`SyncCounterKey`],
-//!   [`SyncKeyScope`]) and zero-overhead primitive or bounded-CBOR [`SyncValue`]
+//!   [`SyncKeyScope`]) and primitive or bounded-CBOR [`SyncValue`]
 //!   encoding ([`CborSync`], [`impl_sync_value_cbor!`]).
 //! - **CRDT Document**: [`SyncDoc`] stores LWW registers, RGA ordered lists,
 //!   OR-Sets, and PN/G-Counters with CSPRNG-seeded lookup maps and O(changed)
@@ -112,23 +117,24 @@ pub use devtools::{
 pub use clock::SystemSyncClock;
 pub use clock::{default_sync_clock, ManualSyncClock, SyncClock};
 pub use doc::{
-    record_op_id, SyncDoc, SyncSlotData, SyncSlotKind, SyncSlotMeta, SyncSlotPayload,
-    DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS, HARD_MAX_SYNC_SLOTS,
+    SyncDoc, SyncSlotData, SyncSlotKind, SyncSlotMeta, SyncSlotPayload, SyncedTextChange,
+    TextCommand, TextRevision, TextSlot, TextUpdate, DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS, HARD_MAX_SYNC_SLOTS,
     SLOT_FLAG_HAS_VALUE, SLOT_FLAG_IN_DIRTY_QUEUE, SLOT_FLAG_SCOPED_KEY,
 };
 pub use error::SyncError;
 pub use handles::{
     MaybeSend, MaybeSync, RoomId, SeededKeyBuildHasher, SeededKeyHasher, SessionId, Shared,
-    StateKey, SyncCounterKey, SyncKey, SyncKeyScope, SyncListKey, SyncSlotId, ORSET_KEY_SEED,
+    StateKey, SyncCounterKey, SyncKey, SyncKeyScope, SyncListKey, SyncSlotId, SyncTextKey, ORSET_KEY_SEED,
     ROOM_ID_SEED, STATE_KEY_SEED,
 };
 pub use hub::{MemorySyncHub, NetworkFaults};
+pub use nativeview_crdt::text;
 pub use nativeview_crdt::{
     CrdtRecord, CrdtValue, HlcClock, HlcTimestamp, NvCrdtDelta, OpId, PeerId, VersionVector,
 };
 pub use presence::{
     decode_presence_meta, encode_presence_meta_into, seq_is_newer, PresenceIngestOutcome,
-    PresenceSlotMeta, PresenceTable, PresenceThrottler, PresenceTickScratch,
+    PresenceSlotMeta, PresenceTable, PresenceThrottler, PresenceTickScratch, SyncedSelection,
     DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_HEARTBEAT_MS, DEFAULT_PRESENCE_INTERVAL_MS,
     DEFAULT_PRESENCE_TTL_MS, HARD_MAX_PRESENCE_PEERS,
 };
@@ -141,7 +147,7 @@ pub use room::{
 };
 pub use runtime::{
     DirtyUiSnapshot, OutboundWakeCb, OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomRuntime,
-    SyncRuntime, UiWakeCb,
+    SyncRuntime, TextEditor, UiWakeCb,
 };
 pub use value::{
     decode_cbor_bounded, decode_cbor_crdt_value, encode_cbor_crdt_value, validate_cbor_slice,

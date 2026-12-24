@@ -406,6 +406,7 @@ impl WebBackend {
         if self.last_requested_scroll_seq.get(idx).is_some_and(|&(nid, _)| nid == id) {
             self.last_requested_scroll_seq[idx] = (NodeId::NULL, 0);
         }
+        self.held_scrolls.release(id);
         self.programmatic_scroll_guard.borrow_mut().remove(id);
         self.programmatic_snap_guard.borrow_mut().remove(id);
     }
@@ -461,19 +462,18 @@ impl WebBackend {
         });
         let ny = sc.requested_scroll_y().filter(|v| v.is_finite()).map_or(cur_y, |ry| (ry as f64).max(0.0));
         let _ = self.apply_scroll_f64(id, el, nx, ny);
+        if sc.requested_scroll_held_seq() == seq {
+            self.held_scrolls.hold(id, el, (nx, ny), &self.programmatic_scroll_guard);
+        } else {
+            self.held_scrolls.release(id);
+        }
     }
 }
 
 /// Applies `effect::COMPOSITE` properties (`opacity`, `z-index`, `transform`, `transform-origin`,
 /// and `Scroll` `overflow-anchor`) directly via CSSOM `style.setProperty`/`removeProperty`.
 pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el: &web_sys::Element) {
-    let style = if let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
-        html_el.style()
-    } else if let Some(svg_el) = el.dyn_ref::<web_sys::SvgElement>() {
-        svg_el.style()
-    } else {
-        return;
-    };
+    let Some(style) = crate::events::wasm_helpers::inline_style(el) else { return };
     if nativeview_tables::usage::scroll_used() {
         if let Some(sc) = store.try_row::<Scroll>(id) {
             if sc.maintain_visible_content_position() { let _ = style.set_property("overflow-anchor", "auto"); }

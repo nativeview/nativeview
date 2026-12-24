@@ -7,3 +7,4 @@ mod js_safety;
 mod option2_schema;
 mod table_rows;
 mod table_values;
+mod wire_protocol;

@@ -155,9 +155,9 @@ fn compound_media_multi_container_hover_print_named_group_peer_data_has_and_not_
         "expected nested @media not print:\n{css}"
     );
 
-    // Finding #1: NOT_FIRST_CHILD targets `.nv-s-*` itself (`:where(:not([hidden]):not([style*="display:none"])) ~ .nv-s-`)!
+    // Finding #1: NOT_FIRST_CHILD targets `.nv-s-*` itself (`:where(:not([hidden]):not([style*="display:none"],[style*="display: none"])) ~ .nv-s-`)!
     assert!(
-        css.contains(":where(:not([hidden]):not([style*=\"display:none\"])) ~ .nv-s-"),
+        css.contains(":where(:not([hidden]):not([style*=\"display:none\"],[style*=\"display: none\"])) ~ .nv-s-"),
         "NOT_FIRST_CHILD must target the node itself, not its children:\n{css}"
     );
     assert!(

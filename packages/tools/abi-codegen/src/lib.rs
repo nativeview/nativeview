@@ -304,7 +304,7 @@ pub fn abi_generated_files(
             .map_err(|e| format!("CMake module catalog codegen failed: {e}"))?,
     );
     files.extend(linking_contract::linking_contract_files());
-    let mirror = module_build::core_header_mirror(&files, &nv_checkout(out_root)?)?;
+    let mirror = module_build::core_header_mirror(&nv_checkout(out_root)?)?;
     files.extend(mirror);
     Ok(files)
 }

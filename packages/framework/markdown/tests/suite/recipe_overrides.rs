@@ -143,7 +143,7 @@ fn code_block(highlight_lines: Vec<usize>) -> CodeBlock {
         show_line_numbers: true,
         live: false,
         meta: String::new(),
-        highlighted: Vec::new(),
+        highlighted: nativeview_mdx::HighlightedCode::new(),
         line: 1,
     }
 }

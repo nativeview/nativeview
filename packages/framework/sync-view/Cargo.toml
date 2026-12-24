@@ -26,7 +26,7 @@ nativeview-web-html = { workspace = true, features = ["view"] }
 nativeview-test-support = { workspace = true }
 minicbor = { workspace = true }
 nativeview-abi = { workspace = true }
-nativeview-backend-web = { workspace = true }
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-store = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 

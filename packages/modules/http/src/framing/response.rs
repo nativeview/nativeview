@@ -1,28 +1,25 @@
 //! HTTP/1.1 response head parser, body framing classifier, and buffered exchange driver.
 
-use std::io::{self, BufRead, BufReader, Read};
-use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use std::io::{BufRead, BufReader, Read};
 
 use crate::error::HttpError;
 use crate::policy::{MAX_HEADER_LINE_BYTES, MAX_RESPONSE_HEADERS};
 use crate::pool::TransportStream;
 use crate::session::metrics::MetricsTracker;
 use crate::spec::{HttpHeader, HttpProtocol};
-use crate::stream::{ContentEncoding, parse_content_encoding, read_and_decode_body};
-use crate::streaming::reader::BodyFraming;
 
-use super::{
-    ExchangeParams, ParsedResponseHead, RawResponse, check_cancel_or_deadline,
-    downcast_http_io_err, read_line_bounded, send_and_read_head, trim_crlf, wrap_http_io_err,
+use super::decode::{ContentEncoding, Decoder, parse_content_encoding};
+use super::wire::{
+    BodyFraming, BodyRead, BodyState, COMPRESSED_BODY_SLACK_BYTES, RawCap, WireRead,
 };
+use super::{ExchangeParams, ParsedResponseHead, RawResponse, send_and_read_head, trim_crlf};
 
 /// Maximum number of interim `1xx` responses tolerated before the final `>= 200` status.
 const MAX_INTERIM_RESPONSES: usize = 8;
 
 /// Reads and validates an HTTP/1.1 response status line and headers, skipping `1xx` interim frames.
-pub(crate) fn read_response_head(
-    reader: &mut BufReader<TransportStream>,
+pub(crate) fn read_response_head<R: BufRead>(
+    reader: &mut R,
     params: &ExchangeParams<'_>,
     auto_decompress: bool,
     metrics: &mut MetricsTracker,
@@ -32,14 +29,9 @@ pub(crate) fn read_response_head(
 
     loop {
         line.clear();
-        let n = read_line_interruptible_conn(
-            reader,
-            &mut line,
-            MAX_HEADER_LINE_BYTES,
-            params.cancel,
-            params.deadline,
-            params.read_timeout,
-        )?;
+        let n = params
+            .guard
+            .read_line(reader, &mut line, MAX_HEADER_LINE_BYTES)?;
         if n == 0 {
             return Err(HttpError::MalformedResponse("empty HTTP response".into()));
         }
@@ -91,14 +83,9 @@ pub(crate) fn read_response_head(
 
         for _ in 0..=MAX_RESPONSE_HEADERS {
             line.clear();
-            let read = read_line_interruptible_conn(
-                reader,
-                &mut line,
-                MAX_HEADER_LINE_BYTES,
-                params.cancel,
-                params.deadline,
-                params.read_timeout,
-            )?;
+            let read = params
+                .guard
+                .read_line(reader, &mut line, MAX_HEADER_LINE_BYTES)?;
             if read == 0 {
                 return Err(HttpError::MalformedResponse(
                     "unexpected EOF before end of HTTP response headers".into(),
@@ -208,7 +195,10 @@ pub(crate) fn read_response_head(
             continue;
         }
 
-        let keep_alive = if !params.keep_alive || conn_close {
+        // RFC 9112 §6.3: receiving both Transfer-Encoding: chunked and Content-Length is a
+        // framing smuggling vector; always close the connection afterward instead of pooling it.
+        let dual_te_cl = chunked && content_length.is_some();
+        let keep_alive = if !params.keep_alive || conn_close || dual_te_cl {
             false
         } else if protocol == HttpProtocol::Http10 {
             conn_keep_alive
@@ -268,7 +258,17 @@ pub(crate) fn exchange_http1_buffered(
     metrics: &mut MetricsTracker,
     on_upload_progress: Option<&mut dyn FnMut(u64, Option<u64>)>,
 ) -> Result<RawResponse, HttpError> {
-    let mut head = send_and_read_head(reader, params, metrics, on_upload_progress)?;
+    let head = send_and_read_head(reader, params, metrics, on_upload_progress)?;
+    read_body(reader, head, params, metrics)
+}
+
+/// Reads the body that belongs to `head` into memory.
+pub(crate) fn read_body<R: WireRead>(
+    reader: &mut R,
+    mut head: ParsedResponseHead,
+    params: &ExchangeParams<'_>,
+    metrics: &mut MetricsTracker,
+) -> Result<RawResponse, HttpError> {
     let will_follow_redirect =
         params.follow_redirects && matches!(head.status, 301 | 302 | 303 | 307 | 308);
 
@@ -283,45 +283,38 @@ pub(crate) fn exchange_http1_buffered(
     let (body, wire_bytes) = if skip_body {
         (Vec::new(), 0u64)
     } else {
-        let (_, encoding) = classify_response_body(&head, params.is_head, false)?;
-        if !head.chunked && head.content_length.is_none() {
-            keep_alive = false;
-        }
+        let (framing, encoding) = classify_response_body(&head, params.is_head, false)?;
         let raw_cap = match encoding {
-            ContentEncoding::Identity => params.max_bytes,
-            _ => params.max_bytes.saturating_add(64 * 1024),
+            ContentEncoding::Identity => params.max_bytes as u64,
+            _ => (params.max_bytes as u64).saturating_add(COMPRESSED_BODY_SLACK_BYTES),
         };
-        let cl_usize = head
-            .content_length
-            .map(|n| usize::try_from(n).unwrap_or(usize::MAX));
-        if !head.chunked
-            && let Some(len) = cl_usize
+        if let BodyFraming::Fixed(len) = framing
             && len > raw_cap
         {
             return Err(HttpError::ResponseTooLarge {
-                size: len,
+                size: usize::try_from(len).unwrap_or(usize::MAX),
                 limit: params.max_bytes,
             });
         }
         metrics.mark_body_read_start();
-        let mut cancel_buf = RetryBufReader {
-            inner: reader,
-            cancel: params.cancel,
-            deadline: params.deadline,
-            read_timeout: params.read_timeout,
-            wire_read: 0,
-        };
-        let decoded = read_and_decode_body(
-            &mut cancel_buf,
-            head.chunked,
-            cl_usize,
+        let mut decoder = Decoder::new(
             encoding,
-            raw_cap,
-            params.max_bytes,
-            params.cancel,
-            params.deadline,
-        )?;
-        let raw_read = cancel_buf.wire_read;
+            BodyRead {
+                state: BodyState::new(
+                    framing,
+                    Some(RawCap {
+                        cap: raw_cap,
+                        report_limit: params.max_bytes,
+                    }),
+                ),
+                reader,
+                guard: params.guard,
+            },
+        );
+        let decoded = read_to_cap(&mut decoder, params.max_bytes)?;
+        let raw = decoder.get_mut();
+        keep_alive &= raw.finish();
+        let raw_read = raw.state.wire_bytes();
         metrics.mark_body_read_end();
         if encoding != ContentEncoding::Identity {
             head.headers.retain(|h| {
@@ -343,106 +336,21 @@ pub(crate) fn exchange_http1_buffered(
     })
 }
 
-struct RetryBufReader<'a, R> {
-    inner: &'a mut R,
-    cancel: &'a AtomicBool,
-    deadline: Instant,
-    read_timeout: Option<Duration>,
-    wire_read: u64,
-}
-
-impl<R: Read> Read for RetryBufReader<'_, R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let op_start = self.read_timeout.map(|_| Instant::now());
-        loop {
-            check_cancel_or_deadline(self.cancel, self.deadline).map_err(wrap_http_io_err)?;
-            if let (Some(rt), Some(start)) = (self.read_timeout, op_start)
-                && Instant::now().saturating_duration_since(start) >= rt
-            {
-                return Err(wrap_http_io_err(HttpError::Timeout(
-                    "HTTP read timeout exceeded".into(),
-                )));
-            }
-            match self.inner.read(buf) {
-                Ok(n) => {
-                    self.wire_read = self.wire_read.saturating_add(n as u64);
-                    return Ok(n);
-                }
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        io::ErrorKind::TimedOut
-                            | io::ErrorKind::WouldBlock
-                            | io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    if let Some(http_err) = downcast_http_io_err(&err) {
-                        return Err(wrap_http_io_err(http_err));
-                    }
-                    continue;
-                }
-                Err(err) => return Err(err),
-            }
+fn read_to_cap<R: Read>(decoder: &mut Decoder<R>, max_bytes: usize) -> Result<Vec<u8>, HttpError> {
+    let mut out = Vec::new();
+    let mut scratch = [0u8; 8192];
+    loop {
+        let n = decoder.read_decoded(&mut scratch)?;
+        if n == 0 {
+            return Ok(out);
         }
-    }
-}
-
-impl<R: BufRead> BufRead for RetryBufReader<'_, R> {
-    fn fill_buf(&mut self) -> io::Result<&[u8]> {
-        let op_start = self.read_timeout.map(|_| Instant::now());
-        loop {
-            check_cancel_or_deadline(self.cancel, self.deadline).map_err(wrap_http_io_err)?;
-            if let (Some(rt), Some(start)) = (self.read_timeout, op_start)
-                && Instant::now().saturating_duration_since(start) >= rt
-            {
-                return Err(wrap_http_io_err(HttpError::Timeout(
-                    "HTTP read timeout exceeded".into(),
-                )));
-            }
-            let retry = match self.inner.fill_buf() {
-                Ok(slice) => {
-                    // SAFETY: Polonius borrow-checker workaround; `slice` borrows from `self.inner`
-                    // and we return immediately on `Ok`.
-                    return Ok(unsafe { core::mem::transmute::<&[u8], &[u8]>(slice) });
-                }
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        io::ErrorKind::TimedOut
-                            | io::ErrorKind::WouldBlock
-                            | io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    true
-                }
-                Err(err) => return Err(err),
-            };
-            if !retry {
-                unreachable!()
-            }
+        let size = out.len().saturating_add(n);
+        if size > max_bytes {
+            return Err(HttpError::ResponseTooLarge {
+                size,
+                limit: max_bytes,
+            });
         }
+        out.extend_from_slice(&scratch[..n]);
     }
-
-    fn consume(&mut self, amt: usize) {
-        self.wire_read = self.wire_read.saturating_add(amt as u64);
-        self.inner.consume(amt);
-    }
-}
-
-fn read_line_interruptible_conn(
-    reader: &mut BufReader<TransportStream>,
-    out: &mut Vec<u8>,
-    max_len: usize,
-    cancel: &AtomicBool,
-    deadline: Instant,
-    read_timeout: Option<Duration>,
-) -> Result<usize, HttpError> {
-    let mut wrapped = RetryBufReader {
-        inner: reader,
-        cancel,
-        deadline,
-        read_timeout,
-        wire_read: 0,
-    };
-    read_line_bounded(&mut wrapped, out, max_len, cancel, deadline)
 }

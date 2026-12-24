@@ -81,8 +81,21 @@ static uint32_t NvKeyFlags(NSEvent *event) {
   return nv::apple::modifier_flags(event.modifierFlags) | (repeat ? NV_EVENT_FLAG_MOD_REPEAT : 0u);
 }
 
-static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event) {
+static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event, BOOL editable) {
   const NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+  if (!editable) {
+    if ((mods & NSEventModifierFlagCommand) == 0u || (mods & NSEventModifierFlagOption) != 0u) {
+      return NO;
+    }
+    switch (event.keyCode) {
+      case 115u: case 119u: case 123u: case 124u: case 125u: case 126u:
+        return YES;
+      default:
+        break;
+    }
+    NSString *const key = event.charactersIgnoringModifiers.lowercaseString;
+    return [key isEqualToString:@"c"] || [key isEqualToString:@"a"];
+  }
   if ((mods & NSEventModifierFlagControl) != 0u) return YES;
   if ((mods & NSEventModifierFlagCommand) == 0u || (mods & NSEventModifierFlagOption) != 0u) {
     return NO;
@@ -163,7 +176,8 @@ static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event) {
     const NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
     if ((mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0u) {
       NSResponder *const fr = self.window.firstResponder;
-      if ([fr isKindOfClass:[NSText class]] && NvIsFieldEditorEditingShortcut(event)) {
+      if ([fr isKindOfClass:[NSText class]] &&
+          NvIsFieldEditorEditingShortcut(event, ((NSText *)fr).isEditable)) {
         return [super performKeyEquivalent:event];
       }
       if ([self _nvForwardKeyDownOnce:event alreadyHandled:nullptr]) return YES;

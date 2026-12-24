@@ -1,7 +1,7 @@
 //! Embedded build-time `docs/content/` loader, shared `CUSTOM_ROUTES` registry, and official
 //! `DocsSiteConfig` for `native-view-engine`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 use std::io::Read as _;
 use std::sync::{Arc, OnceLock};
 
@@ -14,15 +14,17 @@ use nativeview_mdx::{
 #[cfg(target_arch = "wasm32")]
 use nativeview_mdx::{CompiledPage, CompiledSite, NavManifest, SearchIndex};
 
+#[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+include!(concat!(env!("OUT_DIR"), "/embedded_pages.generated.rs"));
+
 include!(concat!(
     env!("OUT_DIR"),
     "/embedded_docs_content.generated.rs"
 ));
 
-/// Pre-encoded binary `search.nv-idx` generated at compile time by `build.rs` for native/SSR
-/// hosts. Browser `wasm32` builds avoid duplicating the ~489 KiB index inside `.wasm` and fetch
-/// `/search.nv-idx` asynchronously at hydration time instead.
-#[cfg(not(target_arch = "wasm32"))]
+/// Pre-encoded binary `search.nv-idx` generated at compile time by `build.rs`. A browser fetches
+/// `/search.nv-idx` at hydration time instead, so its `.wasm` does not carry the ~489 KiB index.
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 pub const EMBEDDED_SEARCH_INDEX_BYTES: &[u8] = include_bytes!(concat!(
     env!("OUT_DIR"),
     "/embedded_search_index.generated.nv-idx"
@@ -119,16 +121,29 @@ pub fn custom_route_meta(route: &str) -> Option<&'static CustomRouteMeta> {
     CUSTOM_ROUTES.iter().find(|r| r.route == norm)
 }
 
+/// Decompresses the `(offset, compressed length, raw length)` entry of an embedded `blob`.
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+fn inflate_entry(blob: &[u8], (offset, comp_len, raw_len): (u32, u32, u32)) -> Option<Vec<u8>> {
+    let start = offset as usize;
+    let comp = blob.get(start..start + comp_len as usize)?;
+    let mut out = Vec::with_capacity(raw_len as usize);
+    flate2::read::DeflateDecoder::new(comp).read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn inflate_doc_entry(offset: u32, comp_len: u32, raw_len: u32) -> String {
-    let start = offset as usize;
-    let end = start + comp_len as usize;
-    let mut out = Vec::with_capacity(raw_len as usize);
-    let mut decoder = flate2::read::DeflateDecoder::new(&EMBEDDED_DOCS_BLOB_DEFLATE[start..end]);
-    decoder
-        .read_to_end(&mut out)
+    let raw = inflate_entry(EMBEDDED_DOCS_BLOB_DEFLATE, (offset, comp_len, raw_len))
         .expect("decompress embedded doc entry");
-    String::from_utf8(out).expect("embedded doc entry is valid UTF-8")
+    String::from_utf8(raw).expect("embedded doc entry is valid UTF-8")
+}
+
+/// The pre-compiled page `build.rs` embedded at index `asset_path`.
+#[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+fn embedded_page(asset_path: &str) -> Option<CompiledPage> {
+    const BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_pages.generated.deflate"));
+    let &entry = EMBEDDED_PAGES_INDEX.get(asset_path.parse::<usize>().ok()?)?;
+    CompiledPage::decode(&inflate_entry(BLOB, entry)?).ok()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -184,7 +199,7 @@ pub fn embedded_site_source() -> SiteSource {
 
 /// Builds a remote-page [`CompiledSite`] from a decoded SSG `pages/manifest.nv-nav` and optional
 /// preloaded initial [`CompiledPage`]s for zero-mismatch browser hydration.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
 pub fn remote_compiled_site(
     manifest: NavManifest,
     initial_pages: Vec<CompiledPage>,
@@ -198,12 +213,23 @@ pub fn remote_compiled_site(
 
 /// Returns the cached, pre-compiled [`CompiledSite`] for the official `docs/content/` tree.
 ///
-/// On `wasm32`, returns an empty remote-page shell (`hydrate_docs_app` constructs the hydrated
-/// site via [`remote_compiled_site`] from preloaded `pages/manifest.nv-nav` + `pages/*.nv-page`).
+/// A WASM guest of a native host decodes embedded pre-compiled pages as they are opened. A browser
+/// gets an empty remote-page shell (`hydrate_docs_app` constructs the hydrated site via
+/// `remote_compiled_site` from preloaded `pages/manifest.nv-nav` + `pages/*.nv-page`).
 pub fn embedded_compiled_site() -> Arc<CompiledSite> {
     static SITE: OnceLock<Arc<CompiledSite>> = OnceLock::new();
     Arc::clone(SITE.get_or_init(|| {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+        {
+            const NAV: &[u8] =
+                include_bytes!(concat!(env!("OUT_DIR"), "/embedded_pages.generated.nv-nav"));
+            Arc::new(CompiledSite::with_page_loader(
+                NavManifest::decode(NAV).unwrap_or_default(),
+                embedded_page,
+                SearchIndex::decode(EMBEDDED_SEARCH_INDEX_BYTES).unwrap_or_default(),
+            ))
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
         {
             Arc::new(CompiledSite::with_remote_pages(
                 NavManifest::default(),

@@ -51,14 +51,7 @@ public protocol NvDirectDecodeTransport: NvServiceTransport {
     func invokeAsyncDecoded<T: Sendable>(
         serviceId: UInt32,
         methodId: UInt32,
-        request: [UInt8],
-        decode: @escaping @Sendable (UnsafeBufferPointer<UInt8>) throws -> T
-    ) async throws -> T
-
-    func invokeAsyncDecoded<T: Sendable>(
-        serviceId: UInt32,
-        methodId: UInt32,
-        requestString: String,
+        request: some WireBytes,
         decode: @escaping @Sendable (UnsafeBufferPointer<UInt8>) throws -> T
     ) async throws -> T
 
@@ -89,26 +82,13 @@ public extension NvServiceTransport {
     func invokeAsyncDecoded<T: Sendable>(
         serviceId: UInt32,
         methodId: UInt32,
-        request: [UInt8],
+        request: some WireBytes,
         decode: @escaping @Sendable (UnsafeBufferPointer<UInt8>) throws -> T
     ) async throws -> T {
         if let direct = self as? any NvDirectDecodeTransport {
             return try await direct.invokeAsyncDecoded(serviceId: serviceId, methodId: methodId, request: request, decode: decode)
         }
-        let reply = try await invokeAsync(serviceId: serviceId, methodId: methodId, request: request)
-        return try reply.withUnsafeBufferPointer { buf in try decode(buf) }
-    }
-
-    func invokeAsyncDecoded<T: Sendable>(
-        serviceId: UInt32,
-        methodId: UInt32,
-        requestString: String,
-        decode: @escaping @Sendable (UnsafeBufferPointer<UInt8>) throws -> T
-    ) async throws -> T {
-        if let direct = self as? any NvDirectDecodeTransport {
-            return try await direct.invokeAsyncDecoded(serviceId: serviceId, methodId: methodId, requestString: requestString, decode: decode)
-        }
-        let reply = try await invokeAsync(serviceId: serviceId, methodId: methodId, request: Array(requestString.utf8))
+        let reply = try await invokeAsync(serviceId: serviceId, methodId: methodId, request: request.copyWireBytes())
         return try reply.withUnsafeBufferPointer { buf in try decode(buf) }
     }
 

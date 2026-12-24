@@ -8,14 +8,13 @@
 //! - Cascaded scroll-container (`@media` / `StateRules`) & `Display::Contents` predicates
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, FrameId, InteractionEvent, NvBufferSlice, NvRuntimeApi,
-    NvRuntimeConfig, NvRuntimeHandle, NvRuntimeStatus, NvSceneView, NvTickOutcome, SurfaceId,
-    TimestampUs, ValidatedEvents, NV_POINTER_TYPE_MOUSE, NV_RUNTIME_ABI_VERSION,
+    EventBatchBuf, EventFlags, FrameId, InteractionEvent, NvSceneView, SurfaceId, TimestampUs,
+    ValidatedEvents, NV_POINTER_TYPE_MOUSE,
 };
-use nativeview_engine::{AppFrame, RuntimeApp, TickPriority, Viewport};
+use nativeview_engine::{AppFrame, RuntimeApp, Viewport};
 use nativeview_motion::{
-    write_scroll_animations, DeclarativeMotionTickHook,
-    ScrollAnimationSpec, ScrollDrivenProperty, ScrollTimelineSource, ViewTimelineRange,
+    write_scroll_animations, ScrollAnimationSpec, ScrollDrivenProperty, ScrollTimelineSource,
+    ViewTimelineRange,
 };
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
@@ -29,97 +28,16 @@ use nativeview_tables::tables::{
 use nativeview_test_support::count_allocs;
 use nv_runtime::RuntimeBuilder;
 
-use crate::common::{read_prop, submit_delta};
+use crate::common::{attach_declarative_motion, read_prop, submit_delta, CAbiRuntime};
 
 fn with_scene(rt: &nv_runtime::SurfaceRuntime, f: impl FnOnce(&NvSceneView)) {
     let guard = rt.acquire_scene().expect("acquire_scene");
     f(guard.view());
 }
 
-struct CAbiRuntime {
-    api: &'static NvRuntimeApi,
-    handle: NvRuntimeHandle,
-}
-
-impl CAbiRuntime {
-    fn new(width: f32, height: f32) -> Self {
-        let ptr = nv_runtime::nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
-        assert!(!ptr.is_null());
-        // SAFETY: `nv_runtime_get_interface` returns a valid `'static` table.
-        let api = unsafe { &*ptr };
-        let cfg = NvRuntimeConfig {
-            surface_id: 1,
-            width,
-            height,
-            scale_factor: 1.0,
-            flags: 0,
-            _reserved: 0,
-        };
-        // SAFETY: `cfg` is initialized and `api.create` is a valid C-ABI entry point.
-        let handle = unsafe { (api.create)(&raw const cfg) };
-        assert!(!handle.is_null());
-        Self { api, handle }
-    }
-
-    fn install_motion(&self) -> u64 {
-        crate::common::add_app_tick_hook(self.api, self.handle, DeclarativeMotionTickHook::new())
-    }
-
-    fn submit_delta(&self, store: &NodeStore, changes: &ChangeSet, enc: &mut WireEncoder, buf: &mut Vec<u8>) {
-        buf.clear();
-        enc.encode(store, changes, buf);
-        // SAFETY: `self.handle` is live and `buf` lives for the call.
-        let rc = unsafe { (self.api.submit_nv02)(self.handle, NvBufferSlice::from_slice(buf)) };
-        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32());
-    }
-
-    fn scroll_by(&self, node: NodeId, dx: f32, dy: f32) -> (f32, f32) {
-        let mut ox = 0.0f32;
-        let mut oy = 0.0f32;
-        // SAFETY: `self.handle` is live and out pointers are valid.
-        let rc = unsafe { (self.api.scroll_by)(self.handle, node, dx, dy, &raw mut ox, &raw mut oy) };
-        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32());
-        (ox, oy)
-    }
-
-    fn tick_ex(&self, dt_s: f32, now_ms: u64) -> NvTickOutcome {
-        let mut out = NvTickOutcome::default();
-        // SAFETY: `self.handle` is live and `out` is writable.
-        let rc = unsafe { (self.api.tick_ex)(self.handle, dt_s, now_ms, &raw mut out) };
-        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32());
-        out
-    }
-
-    fn set_reduced_motion(&self, reduced: bool) {
-        // SAFETY: `self.handle` is live.
-        let rc = unsafe { (self.api.set_reduced_motion)(self.handle, u32::from(reduced)) };
-        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32());
-    }
-
-    fn with_scene<R>(&self, f: impl FnOnce(&NvSceneView) -> R) -> R {
-        let mut view = NvSceneView::default();
-        // SAFETY: `self.handle` is live.
-        assert_eq!(unsafe { (self.api.scene_acquire)(self.handle, &raw mut view) }, NvRuntimeStatus::Ok.as_i32());
-        let res = f(&view);
-        // SAFETY: Balances the matching `scene_acquire` on `self.handle`.
-        let rc_rel = unsafe { (self.api.scene_release)(self.handle) };
-        assert_eq!(rc_rel, NvRuntimeStatus::Ok.as_i32());
-        res
-    }
-}
-
-impl Drop for CAbiRuntime {
-    fn drop(&mut self) {
-        if !self.handle.is_null() {
-            // SAFETY: Destroy once on drop.
-            unsafe { (self.api.destroy)(self.handle) };
-        }
-    }
-}
-
 #[test]
 fn c_abi_declarative_hook_drives_scroll_animations_end_to_end_with_zero_allocs() {
-    let rt = CAbiRuntime::new(400.0, 200.0);
+    let rt = CAbiRuntime::with_viewport(400.0, 200.0);
     let _hook_id = rt.install_motion();
 
     let mut store = NodeStore::new();
@@ -221,12 +139,7 @@ fn declarative_handle_set_reduced_motion_updates_scroll_animations_when_idle() {
     let mut rt = RuntimeBuilder::new()
         .viewport(Viewport { width: 400.0, height: 200.0, scale_factor: 1.0 })
         .build();
-    let hook = DeclarativeMotionTickHook::new();
-    let handle = hook.handle();
-    let (_id, waker) = rt
-        .add_tick_hook_with_priority(TickPriority::MOTION, Box::new(hook))
-        .expect("add hook");
-    handle.bind_waker(waker);
+    let handle = attach_declarative_motion(&mut rt);
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -352,8 +265,7 @@ fn hover_scale_cascade_is_preserved_alongside_scroll_translate_y() {
     let mut rt = RuntimeBuilder::new()
         .viewport(Viewport { width: 400.0, height: 200.0, scale_factor: 1.0 })
         .build();
-    rt.add_tick_hook_with_priority(TickPriority::MOTION, Box::new(DeclarativeMotionTickHook::new()))
-        .expect("add hook");
+    let _ = attach_declarative_motion(&mut rt);
     rt.attach_app(Box::new(DirectApp { store, changes, dirty: true }))
         .expect("attach");
     rt.tick_ex(1.0 / 60.0, 0).unwrap();
@@ -394,8 +306,7 @@ fn rtl_horizontal_scroll_inverted_insets_padding_box_and_cascaded_scroller() {
     let mut rt = RuntimeBuilder::new()
         .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
         .build();
-    rt.add_tick_hook_with_priority(TickPriority::MOTION, Box::new(DeclarativeMotionTickHook::new()))
-        .expect("add hook");
+    let _ = attach_declarative_motion(&mut rt);
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();

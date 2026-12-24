@@ -13,7 +13,7 @@ use nativeview_tables::media::{MediaEnv, MediaPointer, MediaQuery};
 fn base_reset_css_hides_closed_dialog_and_popover_without_hiding_open_states() {
     assert!(
         NV_BASE_RESET_CSS
-            .contains(".nv:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}"),
+            .contains(".nv:is(dialog:not([open]),[popover]:not(:popover-open)){display:none!important}"),
         "base reset must keep UA display:none on closed <dialog> and [popover]: {NV_BASE_RESET_CSS}"
     );
     assert!(NV_BASE_RESET_CSS.contains("dialog.nv::backdrop{"), "dialog::backdrop styled");
@@ -123,11 +123,11 @@ fn base_reset_css_two_tier_forced_colors_and_transparent_border_emission() {
 
     // Tier 2 unlayered: focus ring, checked/selected Highlight, dashed LinkText invalid, disabled GrayText, SVG/canvas.
     assert!(unlayered.contains("@media (forced-colors:active){"));
-    assert!(unlayered.contains("outline:2px solid Highlight;outline-offset:2px"));
-    let checked_rule = ":where(.nv[role=\"checkbox\"][aria-checked=\"true\"] > .nv:first-child,.nv[role=\"checkbox\"][aria-checked=\"mixed\"] > .nv:first-child,.nv[role=\"switch\"][aria-checked=\"true\"] > .nv:first-child){border-color:Highlight}";
-    let selected_rule = ":where(.nv[aria-selected=\"true\"],.nv[aria-pressed=\"true\"]){border-color:Highlight}";
-    let invalid_rule = ":where(input.nv[aria-invalid=\"true\"],textarea.nv[aria-invalid=\"true\"]){border-width:2px;border-style:dashed;border-color:LinkText}";
-    let disabled_rule = ":where(button.nv:disabled,input.nv:disabled,textarea.nv:disabled,.nv[aria-disabled=\"true\"],.nv[aria-disabled=\"true\"] .nv,.nv:has(> input.nv:disabled,> textarea.nv:disabled) > .nv){opacity:1!important;color:GrayText;border-color:GrayText}";
+    assert!(unlayered.contains("outline:2px solid Highlight!important;outline-offset:2px!important"));
+    let checked_rule = ":where(.nv[role=\"checkbox\"][aria-checked=\"true\"] > .nv:first-child,.nv[role=\"checkbox\"][aria-checked=\"mixed\"] > .nv:first-child,.nv[role=\"switch\"][aria-checked=\"true\"] > .nv:first-child){border-color:Highlight!important}";
+    let selected_rule = ":where(.nv[aria-selected=\"true\"],.nv[aria-pressed=\"true\"]){border-color:Highlight!important}";
+    let invalid_rule = ":where(input.nv[aria-invalid=\"true\"],textarea.nv[aria-invalid=\"true\"]){border-width:2px!important;border-style:dashed!important;border-color:LinkText!important}";
+    let disabled_rule = ":where(button.nv:disabled,input.nv:disabled,textarea.nv:disabled,.nv[aria-disabled=\"true\"],.nv[aria-disabled=\"true\"] .nv,.nv:has(> input.nv:disabled,> textarea.nv:disabled) > .nv){opacity:1!important;color:GrayText!important;border-color:GrayText!important}";
     let checked_pos = unlayered
         .find(checked_rule)
         .expect("checked rule with uniform :where() 0,0,0 specificity");

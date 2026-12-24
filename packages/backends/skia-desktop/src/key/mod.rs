@@ -3,7 +3,7 @@
 //! [`DesktopSession`].
 
 use nativeview_abi::{EventBatchBuf, EventFlags, KeyOutcome, NodeId, TimestampUs, ROOT_NODE_ID};
-use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, FocusModality};
+use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, FocusModality, RetainedEditHost};
 use winit::keyboard::{Key, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey};
 
 use nativeview_layout::{FocusMove, FocusTraversalPolicy, FocusTraverseFlags};

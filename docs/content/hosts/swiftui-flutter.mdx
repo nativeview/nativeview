@@ -11,7 +11,7 @@ When you want to embed NV Rust components natively inside existing **SwiftUI** o
 ## Apple & watchOS SwiftUI Hosts (`packages/backends/apple`, `packages/backends/watchos`)
 
 - **`NativeViewApple` (`packages/backends/apple`)** — Single UIKit / AppKit + Core Animation renderer for **iOS 16+**, **iPadOS 16+**, **macOS 13+**, **tvOS 16+**, and **visionOS 1+**, exposed to SwiftUI via `NvAppleSurfaceRepresentable` (`UIViewRepresentable` / `NSViewRepresentable`) over `NativeViewAppleSurface`.
-- **`NativeViewWatchOS` (`packages/backends/watchos`)** — Pure SwiftUI `Canvas` + watchOS controls backend for **watchOS 9+**, providing `NvSurfaceRepresentable`, `NvSceneCanvasView`, `NvSurfaceController`, `NvDirectArena`, and `NvDirectEncodable`.
+- **`NativeViewWatchOS` (`packages/backends/watchos`)** — Pure SwiftUI `Canvas` + watchOS controls backend for **watchOS 9+**, providing `NvSurfaceRepresentable`, `NvSceneCanvasView`, and `NvSurfaceController`. The runtime session, typed props (`NvDirectEncodable`), and events come from `NativeViewHost` and `NativeViewHostAbi` (`packages/core/host-swift`).
 - **`export_swiftui`** — Generated SwiftUI wrappers import `NativeViewWatchOS` on `#if os(watchOS)` and `NativeViewApple` on all other Apple OSes.
 
 ## Flutter Backend (`packages/backends/flutter`)
@@ -27,27 +27,29 @@ When you want to embed NV Rust components natively inside existing **SwiftUI** o
 
 <LangTabs>
 
-```swift title="Typed SwiftUI embedding with NvDirectEncodable" highlight="1-6,15-21"
+```swift title="Typed SwiftUI embedding with NvDirectEncodable" highlight="5-13,20-25"
+import NativeViewHostAbi
+import NativeViewWatchOS
+import SwiftUI
+
 struct CounterProps: Equatable, NvDirectEncodable {
     let title: String
     let count: Int64
-    func encodeDirect(into writer: inout NvDirectMapWriter) {
-        writer.put("title", title)
-        writer.put("count", count)
+    var directPropCount: Int { 2 }
+    func encodeDirect(into builder: inout NvDirectPropsBuilder) throws {
+        try builder.write("title", title)
+        try builder.write("count", count)
     }
 }
 
 struct CounterHostView: View {
-    @StateObject private var controller = NvSurfaceController(
-        vtableSymbol: "nv_get_interface",
-        backend: .fabric
-    )
+    @StateObject private var controller = try! NvSurfaceController(vtableSymbol: "nv_get_interface")
     @State private var count: Int64 = 0
 
     var body: some View {
         NvSurfaceRepresentable(
             componentName: "NvCounterCard",
-            props: CounterProps(title: "SwiftUI + NV", count: count),
+            directProps: CounterProps(title: "SwiftUI + NV", count: count),
             controller: controller,
             onEvent: { event in if event.name == "onIncrement" { count += 1 } }
         )

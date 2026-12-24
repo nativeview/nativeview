@@ -75,7 +75,7 @@ public struct NvAppleDeviceProfile: Equatable, Sendable {
 
 // MARK: - tvOS Siri Remote Direct KeyDown Mapping
 
-/// Siri Remote / Apple TV command mapped directly to typed `NvEventKind.keyDown` events. The Menu
+/// Siri Remote / Apple TV command, dispatched as the `KeyDown` of ``keyName``. The Menu
 /// (exit) button is no command: it is the `GoBack` close request (`nvTvRemoteControls`).
 public enum NvTvRemoteCommand: Equatable, Hashable, Sendable {
     case up, down, left, right, select, playPause
@@ -89,17 +89,6 @@ public enum NvTvRemoteCommand: Equatable, Hashable, Sendable {
         case .select: return "Select"
         case .playPause: return "MediaPlayPause"
         }
-    }
-
-    public func makeKeyDownEvent(
-        surfaceId: UInt32,
-        nodeId: UInt32 = 1,
-        timestampUs: UInt64 = UInt64(Date().timeIntervalSince1970 * 1_000_000)
-    ) -> NvEvent {
-        NvEvent(
-            surfaceId: surfaceId, nodeId: nodeId, timestampUs: timestampUs,
-            kind: .keyDown, payload: .key(key: keyName)
-        )
     }
 }
 
@@ -183,12 +172,10 @@ public extension View {
     /// while an open overlay owns it; otherwise Menu stays unhandled and tvOS leaves the app.
     @ViewBuilder
     func nvTvRemoteControls(
-        surfaceId: UInt32,
-        resolveNodeId: @escaping () -> UInt32 = { 1 },
         applyTitleSafeOverscan: Bool = false,
         overscanRatio: CGFloat = NvTvOverscanInsets.defaultRatio,
         onCloseRequest: (() -> Void)?,
-        onEvent: @escaping (NvEvent) -> Void
+        onCommand: @escaping (NvTvRemoteCommand) -> Void
     ) -> some View {
         #if os(tvOS)
         let wired = self
@@ -202,11 +189,9 @@ public extension View {
                 case .right: cmd = .right
                 @unknown default: return
                 }
-                onEvent(cmd.makeKeyDownEvent(surfaceId: surfaceId, nodeId: resolveNodeId()))
+                onCommand(cmd)
             }
-            .onPlayPauseCommand {
-                onEvent(NvTvRemoteCommand.playPause.makeKeyDownEvent(surfaceId: surfaceId, nodeId: resolveNodeId()))
-            }
+            .onPlayPauseCommand { onCommand(.playPause) }
             .onExitCommand(perform: onCloseRequest)
         if applyTitleSafeOverscan {
             GeometryReader { proxy in

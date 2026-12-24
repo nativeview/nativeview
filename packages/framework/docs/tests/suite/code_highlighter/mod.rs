@@ -17,7 +17,7 @@ use nativeview_docs::render::DocsArticle;
 use nativeview_docs::render::code_block::CodeBlockView;
 use nativeview_mdx::{
     ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiMember, ApiMemberKind, CodeBlock, CompileOptions,
-    HighlightLine, HighlightTokenRef, MdxTokenKind, SiteSource, StreamOptions, compile_site,
+    HighlightTokenRef, HighlightedCode, MdxTokenKind, SiteSource, StreamOptions, compile_site,
     highlight_lines_from_tokens,
 };
 use nativeview_reactive::provide_context;
@@ -39,7 +39,7 @@ impl CodeHighlighter for CountingTokenHighlighter {
         lang_tag: Option<&str>,
         code: &str,
         highlight_lines: &[usize],
-    ) -> Option<Vec<HighlightLine>> {
+    ) -> Option<HighlightedCode> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         if lang_tag != Some(self.target_lang) {
             return None;

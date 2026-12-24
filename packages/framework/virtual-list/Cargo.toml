@@ -35,7 +35,7 @@ nativeview-tables = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]
-nativeview-test-support = { workspace = true }
+nativeview-test-support = { workspace = true, features = ["text"] }
 nativeview-backend-headless = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-layout = { workspace = true }
@@ -74,6 +74,10 @@ required-features = ["view"]
 
 [[test]]
 name = "view_s3b_edge_cases"
+required-features = ["view"]
+
+[[test]]
+name = "slots"
 required-features = ["view"]
 
 [[test]]

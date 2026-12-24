@@ -19,6 +19,7 @@ pub mod shared_values;
 pub mod spell;
 pub mod tables;
 pub mod top_layer_vectors;
+pub mod wire_protocol;
 mod validate;
 
 pub use flat_op::{FlatOpModule, generate_flat_op_codec_files};
@@ -186,11 +187,11 @@ pub fn generate_c_abi_header() -> Result<String, CodegenError> {
 /// Renders a standalone capability-module C11 / C++20 ABI header from a `#[derive(NvAbi)]`
 /// [`AbiFileDescriptor`], with cross-data-model `NV_STATIC_ASSERT` layout locks.
 pub fn generate_module_c_abi_header(
-    desc: &AbiFileDescriptor,
+    desc: &'static AbiFileDescriptor,
     stem: &str,
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
-    let m = ModuleAbiModel::new(desc)?;
+    let m = ModuleAbiModel::new(desc, &abi_model()?)?;
     let guard = format!("NV_{}_ABI_GENERATED_H", spell::screaming(stem));
     render(&CModuleAbi { m: &m, guard }, relative_path)
 }
@@ -200,10 +201,10 @@ pub fn generate_module_c_abi_header(
 pub fn generate_module_java_abi_file(
     package: &str,
     class: &str,
-    desc: &AbiFileDescriptor,
+    desc: &'static AbiFileDescriptor,
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
-    let m = ModuleAbiModel::new(desc)?;
+    let m = ModuleAbiModel::new(desc, &abi_model()?)?;
     let has_u64_const = m.consts().any(|k| k.ty == "u64");
     render(&JavaModuleAbi { package, class, has_u64_const, m: &m }, relative_path)
 }
@@ -256,6 +257,7 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
             &CxxJavaContract { rt: &runtime, jni: &jni },
             format!("{CXX}/include/nv/generated/nv_java_contract.generated.hpp"),
         )?,
+        wire_protocol::generate_hot_patch_cxx_header()?,
         render(
             &DartAbiConst { m: &m, rt: &runtime },
             format!("{DART}/lib/src/generated/nv_abi_const.generated.dart"),
@@ -608,6 +610,7 @@ pub fn generate_all_abi_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile
     let mut files = generate_abi_files()?;
     files.extend(generate_table_files(tables)?);
     files.extend(generate_hash_vector_files()?);
+    files.push(wire_protocol::generate_hot_patch_vector_file()?);
     files.extend(policy::generate_policy_files(nativeview_abi::runtime::CORE_POLICIES, &[])?);
     Ok(files)
 }

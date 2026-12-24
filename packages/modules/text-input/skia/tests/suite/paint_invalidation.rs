@@ -3,7 +3,7 @@
 
 use nativeview_abi::{ColorRgba, EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{
-    A11yEditOp, CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend,
+    A11yEditOp, CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, RetainedEditHost, SkiaBackend,
 };
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};

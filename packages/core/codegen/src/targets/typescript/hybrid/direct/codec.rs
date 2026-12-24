@@ -123,7 +123,7 @@ pub(crate) fn emit_ts_wire_read(
             writeln!(out, "{indent}}}");
         }
         HybridType::Value => {
-            writeln!(out, "{indent}{dst} = _nv.DynamicValue.read(new _nv.BinReader({r}.readBytes()));");
+            writeln!(out, "{indent}{dst} = _nv.DynamicValue.read(new _nv.BinReader({r}.readBytesView()));");
         }
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}if (!{r}.readBool()) {{");

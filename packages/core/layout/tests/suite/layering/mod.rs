@@ -1,6 +1,7 @@
 mod anchoring;
 mod clip_band_and_bounds_cache;
 mod clip_band_review_regressions;
+mod close_request;
 mod hit_outset;
 mod hit_zero_alloc;
 mod overflow_clip_and_clip_path;

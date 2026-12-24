@@ -185,4 +185,5 @@ suite_codegen_js() {
   local pkg="$REPO_ROOT/packages/tools/rustc-codegen-js"
   "$pkg/scripts/build_sysroot.sh"
   SKIP_BUILD=1 "$pkg/scripts/test.sh"
+  SKIP_BUILD=1 "$pkg/scripts/emit-test.sh"
 }

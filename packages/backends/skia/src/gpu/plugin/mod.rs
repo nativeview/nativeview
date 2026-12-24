@@ -167,7 +167,7 @@ impl PluginPictureCache {
         }
         let key = (node.index() << 2) | usize::from(phase.as_u8());
         let tv_mask = paint_mask & registry.may_be_time_varying_mask();
-        if tv_mask != 0 && registry.any_in_mask(tv_mask, |sys| sys.is_time_varying(store, node)) {
+        if tv_mask != 0 && registry.retained().any_in_mask(tv_mask, |sys| sys.is_time_varying(store, node)) {
             self.entries.remove(&key);
             self.recordings = self.recordings.saturating_add(1);
             if let (Some(p), _) = self.record(node, paint_mask, rect, inherited_text_color, is_rtl, is_dark_color_scheme, store, registry, text_ctx) {
@@ -178,7 +178,7 @@ impl PluginPictureCache {
         let inputs = PictureInputs {
             node,
             plugin_epoch,
-            registry_generation: registry.generation(),
+            registry_generation: registry.retained().generation(),
             width_bits: canonical_f32(rect.width).to_bits(),
             height_bits: canonical_f32(rect.height).to_bits(),
             inherited_text_color: inherited_text_color.0,
@@ -222,7 +222,7 @@ impl PluginPictureCache {
         let bounds = Rect::from_wh(rect.width, rect.height);
         let mut layers = std::mem::take(&mut self.layers);
         let mut path_bytes = 0usize;
-        registry.for_each_in_mask(paint_mask, |sys| {
+        registry.retained().for_each_in_mask(paint_mask, |sys| {
             debug_assert!(
                 sys.may_be_time_varying() || !sys.is_time_varying(store, node),
                 "SkiaTableSystem for {:?} returned is_time_varying() == true while may_be_time_varying() == false",

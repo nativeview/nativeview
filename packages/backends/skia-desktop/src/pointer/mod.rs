@@ -6,7 +6,7 @@ use nativeview_abi::{
     EventBatchBuf, EventFlags, EventValidationError, InteractionEvent, NvPointerExt, RawPointerInput, TimestampUs,
     NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH,
 };
-use nativeview_backend_skia::{FocusModality, InteractionState};
+use nativeview_backend_skia::{FocusModality, InteractionState, RetainedEditHost};
 use nativeview_layout::PointerResolution;
 use winit::keyboard::ModifiersState;
 
@@ -15,6 +15,8 @@ pub(crate) use crate::pointer_helpers::pointer_btn_code;
 
 pub(crate) mod helpers;
 pub(crate) mod trackpad;
+#[cfg(test)]
+mod click_count_tests;
 #[cfg(test)]
 mod focus_tests;
 #[cfg(test)]

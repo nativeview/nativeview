@@ -5,10 +5,10 @@ use nativeview_abi::{
     ColorRgba, ColorScheme, EventBatchBuf, FrameId, InteractionEvent, LocalAsyncTable, NodeId,
     NvModStatus, OwnedBufGuard, SurfaceId, SurfaceToken,
 };
-use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, ProbeReply, TerminalInput};
+use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, MouseKind, ProbeReply, TerminalInput};
 use nativeview_backend_tui::{
     A11yEditOp, CompositorTableSystem, EditCtx, EditHandler, EditImeEvent, EditKeyInput,
-    EditKeyOutcome, EditOutcome, TuiBackend, TuiPainter, TuiTableSystem,
+    EditKeyOutcome, EditOutcome, RetainedEditHost, TuiBackend, TuiPainter, TuiTableSystem,
 };
 use nativeview_clipboard::osc52::{extract_query_target, target_matches};
 use nativeview_clipboard::{
@@ -530,4 +530,27 @@ fn ctrl_z_respects_prevent_default_editable_input_ignored_and_repeat() {
     assert!(!out_ignored_z.quit);
     let out_ignored_c = h_ignored.send_key("c", "KeyC", KeyMods::CTRL, KeyPhase::Press, 310);
     assert!(out_ignored_c.quit, "EditKeyOutcome::Ignored must still quit on Ctrl+C");
+}
+
+#[test]
+fn double_click_on_a_control_that_is_not_editable_counts_two_clicks() {
+    let mut h = DispatchHarness::demo(ColorScheme::Dark);
+    h.host.commit_frame(FrameId(1)).expect("commit demo");
+    let (col, row) = {
+        let (store, backend) = h.host.store_and_backend();
+        (0..24u16)
+            .flat_map(|row| (0..80u16).map(move |col| (col, row)))
+            .find(|&(col, row)| {
+                backend.hit_test_cell(store, col, row).is_some_and(|id| {
+                    store.has::<Interaction>(id) && !backend.is_editable_node(store, id)
+                })
+            })
+            .expect("the demo has a control that is not editable")
+    };
+    for (clicks, now_us) in [(1, 100_000), (2, 200_000)] {
+        for (kind, delay_us) in [(MouseKind::Down, 0), (MouseKind::Up, 10_000)] {
+            let _ = h.send(TerminalInput::Mouse { col, row, button: 0, kind, mods: KeyMods::NONE }, now_us + delay_us, None);
+        }
+        assert_eq!(h.host.backend().scene().interaction_tracker().click_count(), clicks);
+    }
 }

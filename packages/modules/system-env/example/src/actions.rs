@@ -2,7 +2,6 @@
 
 use nativeview_app::DirectHostHandle;
 use nativeview_reactive::LocalSignal;
-use nativeview_system_env::spec::SystemEnvBackend as _;
 use nativeview_system_env::{DirectSystemEnvClient, MemorySystemEnv};
 
 use crate::state::{LocalePreset, SystemEnvShowcaseState, ThemePreset};

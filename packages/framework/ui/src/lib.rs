@@ -127,6 +127,8 @@
 //!   (`ShortcutProvider`, `ShortcutScope`, `use_shortcut`, `ShortcutHint`).
 //! - [`surface`] — Zero-allocation atomic [`TypedSurfaceStyle`] and [`TypedTextStyle`] helpers on
 //!   [`TypedStyle`].
+//! - `text_editing` (`feature = "text-input"`) — What every editor on a native text input shares:
+//!   selection, undo steps, IME and key guards, input rules, and mentions (`TextEditorState`).
 //! - [`undo_redo`] — Bounded, coalescing, transactional [`UndoRedoStack`] and reactive
 //!   [`use_undo_redo`] / [`UndoRedoHandle`].
 //! - [`audit`] — Rendered-tree WCAG contrast and Forced Colors accessibility audits.
@@ -164,6 +166,8 @@ pub mod spatial_focus {
     };
 }
 pub mod surface;
+#[cfg(feature = "text-input")]
+pub mod text_editing;
 pub mod theme;
 pub mod typeahead;
 pub mod undo_redo;
@@ -226,9 +230,9 @@ pub use nativeview_virtual_list::{
     sticky_specs_from_indices, use_recycling_state, AnchorConfig, AriaConfig, Axis, InlineDirection,
     EdgeLatchConfig, EdgeThreshold, FenwickSizeTree, Grid2DConfig, Grid2DControllerConfig,
     Grid2DLayout, GridColumns, GridLayout, GridLayoutConfig, InitialAnchor, ItemKey, ItemLoadState,
-    ItemType, LifecycleMode, LinearLayout, LinearLayoutConfig, MasonryLayout, MasonryLayoutConfig,
+    ItemType, LinearLayout, LinearLayoutConfig, MasonryLayout, MasonryLayoutConfig,
     MasonryPlacement, MvcpConfig, NavDirection, OverscanConfig, PositioningMode, PrefetchConfig,
-    Px16, Px16Sum, RecycleMode, RecyclePoolConfig, RecycledSlot, RevealPhase, ScrollAlign,
+    Px16, Px16Sum, RecyclePoolConfig, RecycledSlot, RevealPhase, RowContent, ScrollAlign, ScrollEdge,
     SizeModel, SizeModelConfig, Sliver, SliverController, SliverControllerConfig,
     SliverCoordinator, SliverScrollView, StickToEndConfig, StickyHeaderEngine,
     StickyHeaderPlacement, StickyMode, StickySpec, UserScrollState, ViewabilityConfig,

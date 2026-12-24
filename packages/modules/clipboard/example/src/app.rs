@@ -2,7 +2,6 @@
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_app::use_direct_host;
-use nativeview_clipboard::spec::ClipboardBackend as _;
 use nativeview_clipboard::DirectClipboardClient;
 use nativeview_reactive::{LocalSignal, SharedSignal};
 use nativeview_style::TypedStyle;

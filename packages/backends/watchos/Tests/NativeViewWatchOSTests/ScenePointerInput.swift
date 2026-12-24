@@ -1,5 +1,6 @@
 import CNvAbi
 import NativeViewHost
+import NativeViewHostAbi
 import SwiftUI
 import XCTest
 @testable import NativeViewWatchOS
@@ -16,12 +17,9 @@ final class NvScenePointerInputTests: XCTestCase {
         MockRuntime.shared.reset()
     }
 
-    /// `(kind, node, x)` of every dispatched event, flattened.
-    private func dispatched() -> [(NvEventKind, UInt32, Float)] {
-        MockRuntime.shared.dispatched.flatMap { $0 }.map { e in
-            if case let .pointer(x, _, _, _) = e.payload { return (e.kind, e.nodeId, x) }
-            return (e.kind, e.nodeId, -1)
-        }
+    /// `(interaction, node, x)` of every dispatched event, flattened.
+    private func dispatched() -> [(InteractionEventId?, UInt32, Float)] {
+        MockRuntime.shared.dispatched.flatMap { $0 }.map { ($0.record.interaction, $0.record.node, $0.record.x) }
     }
 
     @MainActor
@@ -142,9 +140,9 @@ final class NvScenePointerInputTests: XCTestCase {
         _ = p.sample(0, kind: .mouse, at: CGPoint(x: 60, y: 40), ended: false, button: 0)
         _ = p.sample(0, kind: .mouse, at: CGPoint(x: 60, y: 40), ended: true, button: 0)
         let popEvents = MockRuntime.shared.dispatched.flatMap { $0 }
-        XCTAssertFalse(popEvents.contains { $0.kind == .pointerDown }, "raw pointerDown must still yield")
+        XCTAssertFalse(popEvents.contains { $0.record.interaction == .pointerDown }, "raw pointerDown must still yield")
         XCTAssertTrue(popEvents.contains {
-            $0.kind == .custom && $0.nodeId == pop.raw && $0.name == "close"
+            $0.record.node == pop.raw && $0.name == "close"
         }, "primary press on ownsNativePointer control outside popover must light-dismiss popover")
 
         // 3. Modal overlay open: pressing background ownsNativePointer control must NOT yield so
@@ -192,20 +190,6 @@ final class NvScenePointerInputTests: XCTestCase {
         XCTAssertFalse(dispatched().contains { $0.0 == .pointerMove || $0.0 == .pointerDown },
                        "hover must not interleave a yielded mouse drag")
         XCTAssertEqual(controller.focusedNodeId, 0, "yielded primary press must run focusOnPress to blur prior focus")
-
-        // 5. Escaped NvLeafTextMeasurer returns .zero after LeafMeasureScope deactivates.
-        let scope = LeafMeasureScope()
-        scope.active = true
-        var input = NvLeafMeasureInput()
-        input.measure_text = { _, _, _, _, _, outW, outH in
-            outW?.pointee = 42
-            outH?.pointee = 18
-        }
-        let scopedMeasurer = NvLeafTextMeasurer(input: input, scope: scope)
-        XCTAssertEqual(scopedMeasurer.measure("Hi", fontSize: 14), CGSize(width: 42, height: 18))
-        scope.active = false
-        XCTAssertEqual(scopedMeasurer.measure("Hi", fontSize: 14), .zero,
-                       "escaped NvLeafTextMeasurer must safely return .zero once scope ends")
     }
 
     /// Raw trackpad pinch / rotation samples reach the runtime as untargeted `magnify` / `rotate`
@@ -225,21 +209,23 @@ final class NvScenePointerInputTests: XCTestCase {
         XCTAssertEqual(p.trackpad(.rotate, at: .zero, delta: .infinity, phase: nvTrackpadPhaseChanged, flags: [], timestampUs: nil), 0)
         XCTAssertEqual(p.trackpad(.rotate, at: .zero, delta: 0, phase: nvTrackpadPhaseCancelled + 1, flags: [], timestampUs: nil), 0)
         let events = MockRuntime.shared.dispatched.flatMap { $0 }
-        XCTAssertEqual(events.map(\.kind), [.magnify, .rotate, .magnify])
-        XCTAssertTrue(events.allSatisfy { $0.nodeId == 0 }, "untargeted raw samples: the core hit-tests the focal point")
-        XCTAssertEqual(events.map(\.timestampUs), [9, 10, 11])
-        XCTAssertEqual(events.map(\.payload), [
-            .trackpad(x: 4, y: 6, delta: 1.5, phase: nvTrackpadPhaseBegan, modifiers: UInt8(nvEventFlagModCtrl)),
-            .trackpad(x: 5, y: 7, delta: -0.25, phase: nvTrackpadPhaseChanged),
-            .trackpad(x: 5, y: 7, delta: 1, phase: nvTrackpadPhaseEnded),
-        ])
+        XCTAssertEqual(events.map(\.record.interaction), [.magnify, .rotate, .magnify])
+        XCTAssertTrue(events.allSatisfy { $0.record.node == 0 }, "untargeted raw samples: the core hit-tests the focal point")
+        XCTAssertEqual(events.map(\.record.timestamp), [9, 10, 11])
+        var expected = EventBatchBuilder()
+        expected.pushTrackpadRaw(surface: controller.surfaceId, timestamp: 9, event: .magnify, x: 4, y: 6, delta: 1.5,
+                                 phase: nvTrackpadPhaseBegan, flags: .modCtrl)
+        expected.pushTrackpadRaw(surface: controller.surfaceId, timestamp: 10, event: .rotate, x: 5, y: 7, delta: -0.25,
+                                 phase: nvTrackpadPhaseChanged)
+        expected.pushTrackpadRaw(surface: controller.surfaceId, timestamp: 11, event: .magnify, x: 5, y: 7, delta: 1,
+                                 phase: nvTrackpadPhaseEnded)
+        XCTAssertEqual(events, Array(expected.events))
     }
 
     /// `cancelAll` (dismantle, window detach) cancels every begun trackpad gesture at its last focal
-    /// point; an ended gesture is not cancelled again; the SwiftUI codec validates targeted trackpad
-    /// events like raw ones and never carries `MOD_REPEAT`.
+    /// point; an ended gesture is not cancelled again.
     @MainActor
-    func testTrackpadStreamsCancelAndCodecValidation() throws {
+    func testCancelAllCancelsOnlyRunningTrackpadStreams() throws {
         let controller = try NvSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api)
         let p = controller.scenePointers
         p.trackpad(.magnify, at: CGPoint(x: 1, y: 2), delta: 1.2, phase: nvTrackpadPhaseBegan, flags: [], timestampUs: 1)
@@ -253,23 +239,9 @@ final class NvScenePointerInputTests: XCTestCase {
         p.cancelAll()
         XCTAssertFalse(p.hasActiveStreams)
         let cancels = MockRuntime.shared.dispatched.flatMap { $0 }
-        XCTAssertEqual(cancels.map(\.kind), [.magnify], "only the still-active pinch is cancelled, once")
-        XCTAssertEqual(cancels.first?.payload, .trackpad(x: 3, y: 4, delta: 1, phase: nvTrackpadPhaseCancelled))
-
-        var batch = EventBatchBuilder()
-        let repeatCtrl = UInt8(nvEventFlagModCtrl | nvEventFlagModRepeat)
-        batch.push(NvEvent(surfaceId: 1, nodeId: 7, timestampUs: 1, kind: .magnify,
-                           payload: .trackpad(x: 1, y: 1, delta: 2, phase: nvTrackpadPhaseBegan, modifiers: repeatCtrl)))
-        batch.push(NvEvent(surfaceId: 1, nodeId: 7, timestampUs: 1, kind: .magnify,
-                           payload: .trackpad(x: 1, y: 1, delta: -2, phase: nvTrackpadPhaseBegan)))
-        batch.push(NvEvent(surfaceId: 1, nodeId: 7, timestampUs: 1, kind: .rotate,
-                           payload: .trackpad(x: .nan, y: 1, delta: 0.5, phase: nvTrackpadPhaseBegan)))
-        batch.push(NvEvent(surfaceId: 1, nodeId: 7, timestampUs: 1, kind: .rotate,
-                           payload: .trackpad(x: 1, y: 1, delta: 0.5, phase: nvTrackpadPhaseCancelled + 1)))
-        XCTAssertEqual(batch.count, 1, "invalid targeted trackpad events are refused like raw ones")
-        let decoded = try batch.withRawBatch { raw in try EventBatchReader.validate(batch: raw).decodeEvent(at: 0) }
-        XCTAssertEqual(decoded?.nodeId, 7)
-        XCTAssertEqual(decoded?.payload, .trackpad(x: 1, y: 1, delta: 2, phase: nvTrackpadPhaseBegan,
-                                                   modifiers: UInt8(nvEventFlagModCtrl)))
+        XCTAssertEqual(cancels.map(\.record.interaction), [.magnify], "only the still-active pinch is cancelled, once")
+        let cancel = try XCTUnwrap(cancels.first?.record)
+        XCTAssertEqual([cancel.x, cancel.y, cancel.width], [3, 4, 1], "last focal point, neutral scale")
+        XCTAssertEqual(cancel.p3, nvTrackpadPhaseCancelled)
     }
 }

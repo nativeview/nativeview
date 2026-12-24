@@ -12,7 +12,6 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nativeview_abi::SurfaceToken;
-    use nativeview_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
     use nativeview_system_env::DirectSystemEnvClient;
     use nativeview_system_env_web::{web_system_env_host_ops, WebSystemEnv};
 

@@ -469,9 +469,9 @@ impl RuntimeInner {
                     .as_ref()
                     .and_then(LaidOutScene::close_request_target)
             {
-                let mut close_batch = std::mem::take(&mut self.state.close_request_batch);
-                close_batch.clear();
-                close_batch.push_custom_with_flags(
+                let batch = &mut self.state.close_request_batch;
+                batch.clear();
+                batch.push_custom_with_flags(
                     surface_id,
                     target,
                     TimestampUs(now_ms.saturating_mul(1_000)),
@@ -479,14 +479,9 @@ impl RuntimeInner {
                     &[],
                     EventFlags::NO_BUBBLE,
                 );
-                if let Some(app) = self.app.as_mut() {
-                    if app.dispatch_events(close_batch.as_validated()) {
-                        self.state.needs_render = true;
-                    }
-                    let _ = app.take_close_request();
-                    let _ = app.take_key_outcome();
+                if self.dispatch_close_request_batch() {
+                    self.state.needs_render = true;
                 }
-                self.state.close_request_batch = close_batch;
             }
         }
 

@@ -164,9 +164,15 @@ class WinTextInputPaintComponent final : public WinPaintComponent {
     std::string shown;
     float alpha = 1.0f;
     bool show_spans = false;
+    TextPaint style = entry.style;
     if (entry.snap.value.empty()) {
       shown = entry.snap.placeholder;
-      alpha = 0.5f;
+      if (entry.snap.placeholder_color_rgba.has_value()) {
+        style.color = *entry.snap.placeholder_color_rgba;
+        alpha = 1.0f;
+      } else {
+        alpha = 0.5f;
+      }
     } else if (entry.snap.effective_secure()) {
       for (const char c : entry.snap.value) {
         if ((static_cast<unsigned char>(c) & 0xC0u) != 0x80u) shown += "\xE2\x80\xA2";
@@ -175,7 +181,6 @@ class WinTextInputPaintComponent final : public WinPaintComponent {
       shown = entry.snap.value;
       show_spans = entry.spans.has_value() && !entry.spans->spans.empty();
     }
-    TextPaint style = entry.style;
     if (!entry.snap.effective_multiline()) {
       style.white_space = NV_WHITE_SPACE_NO_WRAP;
     } else {

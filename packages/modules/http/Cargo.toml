@@ -21,6 +21,8 @@ default = []
 cdylib = []
 # Opt-in synchronous rustls TLS support for `https://` requests (non-`wasm32`).
 https = ["dep:rustls", "dep:rustls-native-certs", "dep:core-foundation", "dep:security-framework"]
+# Opt-in WinHTTP transport for `HttpEngine::Platform` sessions on Windows; no effect elsewhere.
+native = ["dep:cc", "dep:windows", "dep:windows-future"]
 # Opt-in `nativeview_rpc::Transport` adapter over any `HttpAsyncBackend` (e.g. `DirectHttpEngine` or `WireHttpClient`).
 rpc = ["dep:nativeview-rpc", "dep:bytes"]
 # Opt-in Network DevTools recorder, fault simulator, and runtime NativeView `view!` plugin (zero release bloat when off).
@@ -45,12 +47,13 @@ nativeview-rpc = { workspace = true, optional = true }
 nativeview-style = { version = "=0.1.0", path = "../../core/style", default-features = false, optional = true }
 nativeview-tables = { workspace = true, optional = true }
 nativeview-view = { version = "=0.1.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
-sha2 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 brotli-decompressor = { workspace = true }
 flate2 = { workspace = true }
+psl = { workspace = true }
 rustls = { workspace = true, optional = true }
+sha2 = { workspace = true }
 
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))'.dependencies]
 rustls-native-certs = { workspace = true, optional = true }
@@ -59,10 +62,22 @@ rustls-native-certs = { workspace = true, optional = true }
 core-foundation = { version = "0.10.1", optional = true }
 security-framework = { version = "3.7.0", default-features = false, optional = true }
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", default-features = false, optional = true, features = [
+    "ApplicationModel",
+    "Foundation_Collections",
+    "Networking_BackgroundTransfer",
+    "Storage_Search",
+    "Storage_Streams",
+    "Win32_Foundation",
+] }
+windows-future = { version = "0.3", optional = true }
+
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
 
 [build-dependencies]
+cc = { workspace = true, optional = true }
 nativeview-codegen = { workspace = true }
 nativeview-module-build = { workspace = true }
 
@@ -86,3 +101,6 @@ workspace = true
 [package.metadata.nativeview]
 spec = "src/spec.rs"
 swift_target = "NativeViewHttpDirect"
+
+[package.metadata.nativeview.c_abi_headers]
+transport = "platform::abi::TRANSPORT_ABI_DESC"

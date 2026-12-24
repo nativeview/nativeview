@@ -80,9 +80,15 @@ impl Subst<'_> {
                     Expr::Ident(_) | Expr::Member(..) => {}
                     other => self.opaque(other),
                 }
-                for arg in args {
+                for arg in args.iter_mut() {
                     self.expr(arg);
                 }
+                // A substitution may have put a fresh value where the name of the copied one was.
+                if let ([value], Some(helper)) = (args.as_mut_slice(), jsast::rt_member(callee))
+                    && jsast::is_already_copied(helper, value) {
+                        *expr = std::mem::replace(value, Expr::Undefined);
+                        return;
+                    }
                 // The call happens after its arguments, so an argument may still be substituted
                 // even when the call itself is an effect.
                 self.saw(purity);
@@ -127,7 +133,7 @@ impl Subst<'_> {
                     self.expr(item);
                 }
             }
-            Expr::Arrow(..) | Expr::Raw(_) => self.opaque(expr),
+            Expr::Arrow(..) => self.opaque(expr),
             Expr::Num(_)
             | Expr::BigInt(_)
             | Expr::Str(_)

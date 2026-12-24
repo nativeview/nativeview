@@ -300,6 +300,7 @@ class NvToggleComposeComponentTest {
         val s3 = TestScene(frameId = 3L, epoch = 1)
             .node(2, 1, 0f, 0f, 60f, 32f)
             .node(3, 2, 0f, 0f, 10f, 10f)
+            .boxKind(3, NvRuntimeAbi.BOX_KIND_NONE)
         s3.table(NvToggleTables.Toggle.KEY, NvToggleTables.Toggle.WORDS)
             .set(2, NvToggleTables.Toggle.CHECKED, false)
         s3.primary(2, 0)

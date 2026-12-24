@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::io::Read;
 
 use crate::error::HttpError;
+use crate::framing::downcast_http_io_err;
 
 /// Default maximum NDJSON line length (`1 MiB`).
 pub const DEFAULT_MAX_NDJSON_LINE_BYTES: usize = 1024 * 1024;
@@ -84,14 +85,19 @@ impl NdjsonParser {
     }
 
     fn flush_line(&mut self) -> Result<(), HttpError> {
-        let raw = std::mem::take(&mut self.buf);
-        let trimmed_bytes = raw.strip_suffix(b"\r").unwrap_or(&raw);
-        let text = core::str::from_utf8(trimmed_bytes)
-            .map_err(|_| HttpError::MalformedResponse("non-UTF-8 NDJSON line".into()))?;
+        let trimmed_bytes = self.buf.strip_suffix(b"\r").unwrap_or(&self.buf);
+        let text = match core::str::from_utf8(trimmed_bytes) {
+            Ok(s) => s,
+            Err(_) => {
+                self.buf.clear();
+                return Err(HttpError::MalformedResponse("non-UTF-8 NDJSON line".into()));
+            }
+        };
         let trimmed = text.trim();
         if !trimmed.is_empty() {
             self.ready.push_back(trimmed.to_owned());
         }
+        self.buf.clear();
         Ok(())
     }
 }
@@ -125,10 +131,9 @@ impl<R: Read> NdjsonStream<R> {
             if self.eof {
                 return Ok(None);
             }
-            let n = self
-                .reader
-                .read(&mut self.scratch)
-                .map_err(|e| HttpError::Io(e.to_string()))?;
+            let n = self.reader.read(&mut self.scratch).map_err(|e| {
+                downcast_http_io_err(&e).unwrap_or_else(|| HttpError::Io(e.to_string()))
+            })?;
             if n == 0 {
                 self.eof = true;
                 self.parser.finish()?;

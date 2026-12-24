@@ -7,8 +7,6 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_storage_dart/nativeview_storage_dart.dart';
 import 'package:test/test.dart';
 
-Uint8List _utf8(String text) => Uint8List.fromList(utf8.encode(text));
-
 void main() {
   group('InMemoryStorageStore & validation', () {
     test('isolates namespaces, copies bytes defensively, and handles binary keys', () {
@@ -41,9 +39,9 @@ void main() {
 
     test('rejects empty namespace, NUL namespace, and empty key', () {
       final store = InMemoryStorageStore();
-      expect(() => store.put('', _utf8('k'), _utf8('v')), throwsA(isA<DirectException>()));
-      expect(() => store.put('ns\u0000bad', _utf8('k'), _utf8('v')), throwsA(isA<DirectException>()));
-      expect(() => store.put('ns', Uint8List(0), _utf8('v')), throwsA(isA<DirectException>()));
+      expect(() => store.put('', 'k', 'v'), throwsA(isA<DirectException>()));
+      expect(() => store.put('ns\u0000bad', 'k', 'v'), throwsA(isA<DirectException>()));
+      expect(() => store.put('ns', Uint8List(0), 'v'), throwsA(isA<DirectException>()));
     });
   });
 
@@ -52,9 +50,9 @@ void main() {
       final batch = StorageBatch();
       expect(batch.isBatchEmpty, isTrue);
 
-      batch.put('prefs', _utf8('theme'), _utf8('dark'));
-      final getTok = batch.getValue('prefs', _utf8('theme'));
-      final delTok = batch.delete('prefs', _utf8('theme'));
+      batch.put('prefs', 'theme', 'dark');
+      final getTok = batch.getValue('prefs', 'theme');
+      final delTok = batch.delete('prefs', 'theme');
 
       expect(batch.opCount, 3);
       expect(batch.expectedReplies, 2);
@@ -78,19 +76,19 @@ void main() {
         final lib = ffi.DynamicLibrary.open(dylibPath!);
         final client = StorageClient.resolve(lib);
         try {
-          client.put('app', _utf8('greeting'), _utf8('hello-dart-ffi'));
-          final single = client.getValue('app', _utf8('greeting'));
+          client.put('app', 'greeting', 'hello-dart-ffi');
+          final single = client.getValue('app', 'greeting');
           expect(single, isNotNull);
           expect(utf8.decode(single!), 'hello-dart-ffi');
 
           // Coalesced batch: 2 puts + get + delete + post-delete get in 1 FFI call.
           final batch = StorageBatch();
           batch
-            ..put('batch', _utf8('k1'), _utf8('v1'))
-            ..put('batch', _utf8('k2'), _utf8('v2'));
-          final tokK1 = batch.getValue('batch', _utf8('k1'));
-          final tokDel = batch.delete('batch', _utf8('k1'));
-          final tokGone = batch.getValue('batch', _utf8('k1'));
+            ..put('batch', 'k1', 'v1')
+            ..put('batch', 'k2', 'v2');
+          final tokK1 = batch.getValue('batch', 'k1');
+          final tokDel = batch.delete('batch', 'k1');
+          final tokGone = batch.getValue('batch', 'k1');
 
           final replies = client.submitBatch(batch);
           expect(utf8.decode(replies.read(tokK1)!), 'v1');
@@ -98,9 +96,9 @@ void main() {
           expect(replies.read(tokGone), isNull);
 
           // Single read confirms k2 persisted and greeting deletes cleanly.
-          expect(utf8.decode(client.getValue('batch', _utf8('k2'))!), 'v2');
-          expect(client.delete('app', _utf8('greeting')), isTrue);
-          expect(client.getValue('app', _utf8('greeting')), isNull);
+          expect(utf8.decode(client.getValue('batch', 'k2')!), 'v2');
+          expect(client.delete('app', 'greeting'), isTrue);
+          expect(client.getValue('app', 'greeting'), isNull);
         } finally {
           client.dispose();
         }

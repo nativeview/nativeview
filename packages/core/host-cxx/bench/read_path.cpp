@@ -282,6 +282,25 @@ int main(int argc, char** argv) {
     });
   }
 
+  // ByteView zero-cost parity: WireWriter::put_bytes(span) vs WireWriter::put_bytes(string_view).
+  for (const size_t sz : {size_t{16u}, size_t{128u}, size_t{1024u}}) {
+    const std::string str_payload(sz, 'a');
+    const std::vector<uint8_t> byte_payload(sz, static_cast<uint8_t>('a'));
+    nv::host::WireWriter w;
+    w.reserve(sz + 64u);
+    const std::string label = std::to_string(sz) + "B";
+    run("wire_put_bytes_span_" + label, 10, 500, 200, [&] {
+      w.clear();
+      w.put_bytes(std::span<const uint8_t>(byte_payload));
+      return static_cast<uint64_t>(w.size());
+    });
+    run("wire_put_bytes_str_" + label, 10, 500, 200, [&] {
+      w.clear();
+      w.put_bytes(std::string_view(str_payload));
+      return static_cast<uint64_t>(w.size());
+    });
+  }
+
   if (json) {
     std::printf("{\n  \"suite\": \"nv_host_cxx_bench\",\n  \"benchmarks\": [\n");
     for (size_t i = 0; i < results.size(); ++i) {

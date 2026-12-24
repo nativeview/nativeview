@@ -23,6 +23,7 @@ pub mod progress;
 pub mod showcase_docs;
 pub mod state_border;
 pub mod ui_focus;
+pub mod ui_primitives;
 pub mod viewport_meta;
 
 use crate::{
@@ -71,17 +72,23 @@ impl IntoViolations for hygiene::bench::BenchAllocReport {
     }
 }
 
-impl IntoViolations for spec_registry::SpecCoverageReport {
-    fn into_violations(self) -> Vec<Violation> {
-        self.violations
-    }
+/// Reports that carry their violations next to scan counts.
+macro_rules! report_violations {
+    ($($report:path),* $(,)?) => {
+        $(impl IntoViolations for $report {
+            fn into_violations(self) -> Vec<Violation> {
+                self.violations
+            }
+        })*
+    };
 }
 
-impl IntoViolations for dup_functions::DuplicateFunctionReport {
-    fn into_violations(self) -> Vec<Violation> {
-        self.violations
-    }
-}
+report_violations![
+    spec_registry::SpecCoverageReport,
+    dup_functions::DuplicateFunctionReport,
+    dup_functions::near::NearDuplicateReport,
+    guards::ui_primitives::UiPrimitivesReport,
+];
 
 macro_rules! repo_guards {
     ($($input:ident $path:path),* $(,)?) => {
@@ -118,6 +125,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx guards::motion::check_motion_web_zero_raf,
     idx guards::motion::check_motion_single_engine,
     idx dup_functions::check_duplicate_functions,
+    idx dup_functions::near::check_near_duplicate_functions,
     idx guards::dynamic_type::check_dynamic_type_no_fixed_text_height,
     idx guards::effective_display::check_host_raw_display_reads,
     idx guards::eviction::image::check_no_image_in_core_or_backends,
@@ -128,6 +136,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx native::gpu_drop_order::check_gpu_context_loss_drop_order,
     idx host_runtimes::check_host_runtime_mirrors,
     idx host_runtimes::check_in_place_validators,
+    idx host_runtimes::duplicates::check_no_duplicate_host_runtime,
     idx hygiene::hot_path::check_hot_path_perf_and_utf8,
     idx hygiene::hot_path::check_zero_fnv1a_repo_wide,
     idx hygiene::zero_python::check_zero_python,
@@ -182,6 +191,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hygiene::theme::check_solid_only_as_fill,
     idx hygiene::theme::check_no_theme_tree_scraping,
     idx guards::ui_focus::check_ui_controls_no_focus_signal_hack,
+    idx guards::ui_primitives::check_ui_composes_primitives,
     idx native::widgets::check_widgets_no_static_init_registry,
     idx dag::check_zero_dioxus,
     idx dag::app_export::check_app_export_leaf_only,
@@ -189,6 +199,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx placement::live::check_backend_capability_names,
     idx placement::live::check_backend_prod_loc,
     idx placement::live::check_host_prod_loc,
+    idx placement::module_leaves::check_module_foreign_leaf_thin,
     idx placement::live::check_host_policy_families,
     policies placement::live::check_host_policy_constants,
     policies placement::live::check_host_policy_reads,

@@ -15,7 +15,7 @@ mod native {
     use nativeview_host_services::ServiceSlotsBuilder;
     use nativeview_splash::{
         box_splash_host_ops, validate_splash_exit, validate_splash_metrics, DirectSplashClient,
-        MemorySplash, SplashBackend as _, SplashExit, SplashMetrics, SplashService,
+        MemorySplash, SplashExit, SplashMetrics, SplashService,
     };
 
     fn bench_splash(c: &mut Criterion) {

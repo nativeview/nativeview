@@ -10,7 +10,7 @@ use std::any::Any;
 use nativeview_abi::{EventBatchBuf, NodeId, TimestampUs};
 use nativeview_engine::focus_query::is_subtree_disabled;
 use nativeview_store::{ChangeSet, NodeStore};
-use nativeview_backend_skia::A11yEditOp;
+use nativeview_backend_skia::{A11yEditOp, RetainedEditHost};
 use winit::event::WindowEvent;
 use winit::window::{Window, WindowId};
 

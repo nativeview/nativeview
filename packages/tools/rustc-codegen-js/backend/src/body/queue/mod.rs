@@ -87,6 +87,8 @@ use crate::value;
 mod pass;
 mod purity;
 mod subst;
+#[cfg(test)]
+mod tests;
 mod walk;
 
 use purity::*;

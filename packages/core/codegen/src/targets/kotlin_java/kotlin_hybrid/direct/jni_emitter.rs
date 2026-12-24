@@ -63,7 +63,11 @@ fn emit_jni_direct_rust_client(
         let zero = jni_cpp_zero_return(&method.return_type);
         write!(out, "JNIEXPORT {jni_ret} JNICALL {jni_fn}(JNIEnv* env, jclass, jlong handle");
         for (idx, p) in method.params.iter().enumerate() {
-            write!(out, ", {} arg{idx}", jni_cpp_param_type(&p.ty));
+            let jty = jni_cpp_param_type(&p.ty);
+            write!(out, ", {jty} arg{idx}");
+            if jty == "jobject" {
+                write!(out, ", jint arg{idx}_len");
+            }
         }
         writeln!(out, ") {{");
         writeln!(out, "  auto* client = reinterpret_cast<{client}*>(handle);");
@@ -153,11 +157,11 @@ fn emit_jni_direct_arg(
             format!("_str_{idx}")
         }
         HybridType::Bytes => {
-            writeln!(out, "    const auto _span_{idx} = direct_buffer_span(env, {arg});");
+            writeln!(out, "    const auto _span_{idx} = direct_buffer_span(env, {arg}, {arg}_len);");
             format!("_span_{idx}")
         }
         other => {
-            writeln!(out, "    WireReader _r_{idx}(direct_buffer_span(env, {arg}));");
+            writeln!(out, "    WireReader _r_{idx}(direct_buffer_span(env, {arg}, {arg}_len));");
             writeln!(out, "    {} _arg_{idx}{{}};", cpp_owned_type(other));
             emit_cpp_wire_read(out, "    ", &format!("_r_{idx}"), &format!("_arg_{idx}"), other, spec);
             writeln!(out, "    if (!_r_{idx}.require_end()) throw std::invalid_argument(\"malformed direct wire arg\");");

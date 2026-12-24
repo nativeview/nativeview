@@ -4,6 +4,7 @@
 use core::fmt;
 
 use nativeview_codec::CodecError;
+use nativeview_crdt::text::TextError;
 use nativeview_crdt::{CrdtWireError, PeerId};
 use nativeview_wire_core::NvWireError;
 
@@ -108,17 +109,10 @@ pub enum SyncError {
         /// Spoofed peer ID claimed inside the frame or record.
         record_peer: PeerId,
     },
-    /// Record HLC physical timestamp exceeded the server's clock-drift tolerance.
-    ClockDriftExceeded {
-        /// Physical timestamp (ms) claimed by the record.
-        record_ms: u64,
-        /// Server wall-clock timestamp (ms) at ingestion.
-        server_ms: u64,
-        /// Configured maximum future drift in milliseconds.
-        max_drift_ms: u64,
-    },
     /// Value failed semantic or type validation.
     InvalidValue(&'static str),
+    /// A text operation or offset was refused by [`nativeview_crdt::TextSeq`].
+    Text(TextError),
 }
 
 impl From<CodecError> for SyncError {
@@ -139,6 +133,13 @@ impl From<NvWireError> for SyncError {
     #[inline]
     fn from(err: NvWireError) -> Self {
         Self::Wire(err)
+    }
+}
+
+impl From<TextError> for SyncError {
+    #[inline]
+    fn from(err: TextError) -> Self {
+        Self::Text(err)
     }
 }
 
@@ -195,15 +196,8 @@ impl fmt::Display for SyncError {
                 f,
                 "peer identity mismatch: session owns {session_peer}, record claimed {record_peer}"
             ),
-            Self::ClockDriftExceeded {
-                record_ms,
-                server_ms,
-                max_drift_ms,
-            } => write!(
-                f,
-                "HLC physical timestamp {record_ms}ms exceeds server clock {server_ms}ms + {max_drift_ms}ms drift bound"
-            ),
             Self::InvalidValue(msg) => write!(f, "invalid sync value: {msg}"),
+            Self::Text(e) => write!(f, "sync text error: {e}"),
         }
     }
 }

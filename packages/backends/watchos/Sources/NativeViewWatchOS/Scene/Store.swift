@@ -145,7 +145,7 @@ public final class NvSceneStore: ObservableObject {
     /// position. The drawn offsets (``scrollOffset(for:)``) change only with the next published
     /// frame, so they never run ahead of the scene they shift.
     @discardableResult
-    public func scroll(_ id: NodeId, by delta: CGVector) -> CGPoint? { try? session.scroll(id, by: delta) }
+    public func scroll(_ id: NodeId, by delta: CGVector) -> CGPoint? { try? session.scroll(id, dx: delta.dx, dy: delta.dy) }
 
     /// Innermost scroll container under `point` (honors hoisted top-layer overlays and modal
     /// blocking): the target of wheel-like input (the watchOS Digital Crown).

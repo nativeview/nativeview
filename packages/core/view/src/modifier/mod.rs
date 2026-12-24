@@ -4,6 +4,7 @@
 
 mod aria;
 mod drag_scroll;
+mod scroll_memory;
 
 use core::marker::PhantomData;
 
@@ -19,6 +20,7 @@ use crate::prop::{IntoProp, Prop};
 
 pub use aria::{merge_aria_ids, AriaProps};
 pub use drag_scroll::{DragProps, ScrollProps};
+pub use scroll_memory::{ScrollMemory, ScrollPosition};
 
 /// Attaches word tables, reactive bindings, listeners, or side-table metadata onto a mounted
 /// [`NodeId`].

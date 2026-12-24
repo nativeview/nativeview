@@ -559,6 +559,7 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
     _reconciling = NO;
   }
   ++_syncGeneration;
+  [self _drainPendingPointerCancels];
   [self _settleOverlayFocusFrom:focusedBefore];
   [self _drainPendingScrollEvents];
   if (ownFrame) _lastFrameEndNs = nv::host::steady_now_ns();

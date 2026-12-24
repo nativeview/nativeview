@@ -154,7 +154,7 @@ impl RoomPolicy for RejectOddSeqPolicy {
         _principal: &PeerPrincipal,
         record: &CrdtRecord,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
-        let op = nativeview_sync::record_op_id(record);
+        let op = record.op_ids().id;
         if op.seq % 2 == 1 {
             return Err((SyncRejectReason::Unauthorized, "odd seq rejected"));
         }
@@ -192,7 +192,7 @@ fn skipped_and_rejected_ops_on_node1_do_not_stall_node2_gap_limit() {
         // Send just the newest op as an incremental SyncDelta.
         let last_rec = rec.records.into_iter().last().unwrap();
         let mut vv = nativeview_crdt::VersionVector::new();
-        vv.observe(nativeview_sync::record_op_id(&last_rec));
+        vv.observe(last_rec.op_ids().last());
         let delta = nativeview_crdt::NvCrdtDelta::new(peer, vv, vec![last_rec]);
         let bytes = SyncFrame::new(
             room_id,

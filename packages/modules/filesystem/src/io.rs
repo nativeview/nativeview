@@ -51,13 +51,16 @@ mod host {
         let mut out = Vec::with_capacity(bytes.len());
         let mut i = 0;
         while i < bytes.len() {
-            if bytes[i] == b'%'
-                && i + 2 < bytes.len()
-                && let (Some(hi), Some(lo)) = (
+            if bytes[i] == b'%' {
+                if i + 2 >= bytes.len() {
+                    return Err(NvModStatus::InvalidArg);
+                }
+                let (Some(hi), Some(lo)) = (
                     char::from(bytes[i + 1]).to_digit(16),
                     char::from(bytes[i + 2]).to_digit(16),
-                )
-            {
+                ) else {
+                    return Err(NvModStatus::InvalidArg);
+                };
                 let decoded = ((hi << 4) | lo) as u8;
                 if decoded == 0 {
                     return Err(NvModStatus::InvalidArg);
@@ -75,26 +78,63 @@ mod host {
         String::from_utf8(out).map_err(|_| NvModStatus::InvalidArg)
     }
 
-    fn has_other_uri_scheme(s: &str) -> bool {
-        let Some(pos) = s.find("://") else {
-            return false;
-        };
-        if pos < 2 {
-            return false;
+    fn split_uri_scheme(s: &str) -> Option<(&str, &str)> {
+        let pos = s.find("://")?;
+        if pos == 0 || (cfg!(windows) && pos == 1) {
+            return None;
         }
-        s.as_bytes()[..pos]
+        let scheme = &s[..pos];
+        let bytes = scheme.as_bytes();
+        if !bytes[0].is_ascii_alphabetic() {
+            return None;
+        }
+        if !bytes[1..]
             .iter()
             .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        {
+            return None;
+        }
+        Some((scheme, &s[pos + 3..]))
     }
 
-    /// Normalizes a filesystem path or `file://` URI into an OS [`PathBuf`].
+    /// Normalizes a filesystem path or RFC 8089 `file://` URI into an OS [`PathBuf`].
     pub fn normalize_uri_to_path(uri: &str) -> Result<PathBuf, NvModStatus> {
         if uri.is_empty() || uri.contains('\0') {
             return Err(NvModStatus::InvalidArg);
         }
-        if let Some(rest) = uri.strip_prefix("file://") {
-            let stripped = rest.strip_prefix("localhost").unwrap_or(rest);
-            let decoded = percent_decode(stripped)?;
+        if let Some((scheme, rest)) = split_uri_scheme(uri) {
+            if !scheme.eq_ignore_ascii_case("file") {
+                return Err(NvModStatus::Unsupported);
+            }
+            let (authority, path_part) = if rest.starts_with('/') {
+                ("", rest)
+            } else {
+                let slash = rest.find('/').ok_or(NvModStatus::InvalidArg)?;
+                rest.split_at(slash)
+            };
+            if !authority.is_empty() && !authority.eq_ignore_ascii_case("localhost") {
+                #[cfg(windows)]
+                {
+                    let dec_host = percent_decode(authority)?;
+                    if dec_host.is_empty()
+                        || dec_host.contains('/')
+                        || dec_host.contains('\\')
+                    {
+                        return Err(NvModStatus::InvalidArg);
+                    }
+                    let dec_path = percent_decode(path_part)?;
+                    if dec_path.is_empty() {
+                        return Err(NvModStatus::InvalidArg);
+                    }
+                    let win_path = dec_path.replace('/', "\\");
+                    return Ok(PathBuf::from(format!("\\\\{dec_host}{win_path}")));
+                }
+                #[cfg(not(windows))]
+                {
+                    return Err(NvModStatus::InvalidArg);
+                }
+            }
+            let decoded = percent_decode(path_part)?;
             #[cfg(windows)]
             let decoded = if decoded.len() >= 3
                 && decoded.as_bytes()[0] == b'/'
@@ -110,9 +150,6 @@ mod host {
             }
             return Ok(PathBuf::from(decoded));
         }
-        if has_other_uri_scheme(uri) {
-            return Err(NvModStatus::Unsupported);
-        }
         Ok(PathBuf::from(uri))
     }
 
@@ -126,33 +163,55 @@ mod host {
     }
 
     fn check_path_access(path: &Path, mode: AccessMode) -> GrantState {
-        let Ok(meta) = std::fs::metadata(path) else {
-            return GrantState::Denied;
-        };
-        if meta.is_dir() {
-            let readable = std::fs::read_dir(path).is_ok();
-            let granted = match mode {
-                AccessMode::Read => readable,
-                AccessMode::ReadWrite => readable && !meta.permissions().readonly(),
+        #[cfg(unix)]
+        {
+            use std::ffi::CString;
+            use std::os::unix::ffi::OsStrExt;
+            let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+                return GrantState::Denied;
             };
-            return if granted {
+            let amode = match mode {
+                AccessMode::Read => libc::R_OK,
+                AccessMode::ReadWrite => libc::R_OK | libc::W_OK,
+            };
+            // SAFETY: `c_path` is a valid NUL-terminated path string.
+            let ok = unsafe { libc::access(c_path.as_ptr(), amode) == 0 };
+            if ok {
                 GrantState::Granted
             } else {
                 GrantState::Denied
-            };
+            }
         }
-        let opened = match mode {
-            AccessMode::Read => std::fs::File::open(path).is_ok(),
-            AccessMode::ReadWrite => std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(path)
-                .is_ok(),
-        };
-        if opened {
-            GrantState::Granted
-        } else {
-            GrantState::Denied
+        #[cfg(not(unix))]
+        {
+            let Ok(meta) = std::fs::metadata(path) else {
+                return GrantState::Denied;
+            };
+            if meta.is_dir() {
+                let readable = std::fs::read_dir(path).is_ok();
+                let granted = match mode {
+                    AccessMode::Read => readable,
+                    AccessMode::ReadWrite => readable && !meta.permissions().readonly(),
+                };
+                return if granted {
+                    GrantState::Granted
+                } else {
+                    GrantState::Denied
+                };
+            }
+            let opened = match mode {
+                AccessMode::Read => std::fs::File::open(path).is_ok(),
+                AccessMode::ReadWrite => std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(path)
+                    .is_ok(),
+            };
+            if opened {
+                GrantState::Granted
+            } else {
+                GrantState::Denied
+            }
         }
     }
 
@@ -168,6 +227,9 @@ mod host {
 
     pub fn delete_file(uri: &str) -> Result<(), NvModStatus> {
         let path = normalize_uri_to_path(uri)?;
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+            return Err(NvModStatus::IoError);
+        }
         std::fs::remove_file(&path).map_err(map_io_error)
     }
 
@@ -198,6 +260,83 @@ mod host {
     pub fn release_grant(token: &str) -> Result<(), NvModStatus> {
         let _ = normalize_uri_to_path(token)?;
         Ok(())
+    }
+
+    struct IoJob {
+        id: u64,
+        run: Box<dyn FnOnce(bool) + Send>,
+    }
+
+    struct IoWorker {
+        tx: std::sync::mpsc::Sender<IoJob>,
+        cancelled: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<u64>>>,
+        next_id: std::sync::atomic::AtomicU64,
+    }
+
+    fn worker() -> &'static IoWorker {
+        static WORKER: std::sync::OnceLock<IoWorker> = std::sync::OnceLock::new();
+        WORKER.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<IoJob>();
+            let cancelled =
+                std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::<u64>::new()));
+            let cancelled_bg = std::sync::Arc::clone(&cancelled);
+            let _ = std::thread::Builder::new()
+                .name("nv-filesystem-io".into())
+                .spawn(move || {
+                    while let Ok(job) = rx.recv() {
+                        let is_cancelled = cancelled_bg
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&job.id);
+                        (job.run)(is_cancelled);
+                    }
+                });
+            IoWorker {
+                tx,
+                cancelled,
+                next_id: std::sync::atomic::AtomicU64::new(1),
+            }
+        })
+    }
+
+    pub fn spawn_io<T: Send + 'static>(
+        work: impl FnOnce() -> Result<T, NvModStatus> + Send + 'static,
+        on_done: Box<dyn FnOnce(Result<T, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let w = worker();
+        let id = w
+            .next_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .max(1);
+        let job = IoJob {
+            id,
+            run: Box::new(move |cancelled| {
+                if cancelled {
+                    on_done(Err(NvModStatus::Cancelled));
+                } else {
+                    on_done(work());
+                }
+            }),
+        };
+        if let Err(err) = w.tx.send(job) {
+            (err.0.run)(false);
+            return None;
+        }
+        Some(id)
+    }
+
+    pub fn cancel_io(request_id: u64) {
+        if request_id == 0 {
+            return;
+        }
+        let mut guard = worker()
+            .cancelled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= 1024 {
+            guard.clear();
+        }
+        guard.insert(request_id);
     }
 }
 
@@ -238,11 +377,21 @@ mod host {
     pub fn release_grant(_token: &str) -> Result<(), NvModStatus> {
         Err(NvModStatus::Unsupported)
     }
+
+    pub fn spawn_io<T: Send + 'static>(
+        work: impl FnOnce() -> Result<T, NvModStatus> + Send + 'static,
+        on_done: Box<dyn FnOnce(Result<T, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(work());
+        None
+    }
+
+    pub fn cancel_io(_request_id: u64) {}
 }
 
 pub use host::{
-    check_grant, delete_file, persist_grant, read_file, release_grant, request_grant,
-    resolve_grant, write_file,
+    cancel_io, check_grant, delete_file, persist_grant, read_file, release_grant, request_grant,
+    resolve_grant, spawn_io, write_file,
 };
 
 #[cfg(not(any(

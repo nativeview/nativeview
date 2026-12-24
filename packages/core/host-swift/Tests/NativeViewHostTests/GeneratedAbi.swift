@@ -3,8 +3,6 @@ import NativeViewHost
 import NativeViewHostAbi
 import XCTest
 
-// The generated C structs satisfy the runtime protocols with empty extensions.
-extension NvTableView: TableViewABI {}
 
 /// `nv codegen abi` output against this package's static runtime: generated table keys must be
 /// `xxh64(name)`, every field spec must fit its row, and Track 1B-1d event/inheritance/optional

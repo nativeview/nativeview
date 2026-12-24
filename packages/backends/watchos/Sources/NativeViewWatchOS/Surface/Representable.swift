@@ -1,20 +1,20 @@
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import SwiftUI
 
 /// Deterministic prop-content equality token replacing per-render `UUID()` allocations so
 /// unrelated SwiftUI body evaluations never schedule redundant `setProps` FFI calls.
 internal enum NvPropsToken: Equatable {
-    case dynamic(NvBinValue?)
+    /// `nil`: the props held a value `BinWriter.writeAny` rejects, so nothing is pushed.
+    case dynamic(DynamicValue?)
     case direct(NvEquatableDirectProps)
 
     @discardableResult
     func apply(to controller: NvSurfaceController) -> Bool {
         switch self {
-        case let .dynamic(.map(entries)):
-            return controller.setProps(entries)
-        case .dynamic:
-            return false
+        case let .dynamic(props):
+            return props.map(controller.setProps) ?? false
         case let .direct(direct):
             return direct.apply(to: controller)
         }
@@ -66,7 +66,7 @@ public struct NvSurfaceRepresentable: View {
     internal let propsToken: NvPropsToken
     private let externalController: NvSurfaceController?
     private let components: NvSwiftUIComponentRegistry
-    private let onEvent: ((NvEvent) -> Void)?
+    private let onEvent: ((BatchEvent) -> Void)?
 
     @StateObject private var owned = OwnedController()
 
@@ -76,12 +76,11 @@ public struct NvSurfaceRepresentable: View {
         props: [String: Any] = [:],
         controller: NvSurfaceController? = nil,
         components: NvSwiftUIComponentRegistry = NvSwiftUIComponentRegistry(),
-        onEvent: ((NvEvent) -> Void)? = nil
+        onEvent: ((BatchEvent) -> Void)? = nil
     ) {
         self.componentName = componentName
         self.vtableSymbol = vtableSymbol
-        let entries = try? NvBinValue.canonicalEntries(from: props)
-        propsToken = .dynamic(entries.map(NvBinValue.map))
+        propsToken = .dynamic(try? DynamicValue(any: props))
         externalController = controller
         self.components = components
         self.onEvent = onEvent
@@ -94,7 +93,7 @@ public struct NvSurfaceRepresentable: View {
         directProps: P,
         controller: NvSurfaceController? = nil,
         components: NvSwiftUIComponentRegistry = NvSwiftUIComponentRegistry(),
-        onEvent: ((NvEvent) -> Void)? = nil
+        onEvent: ((BatchEvent) -> Void)? = nil
     ) {
         self.componentName = componentName
         self.vtableSymbol = vtableSymbol
@@ -124,7 +123,7 @@ private struct NvSurfaceBody: View {
     @ObservedObject var store: NvSceneStore
     let componentName: String
     let propsToken: NvPropsToken
-    let onEvent: ((NvEvent) -> Void)?
+    let onEvent: ((BatchEvent) -> Void)?
 
     @StateObject private var eventSink = EventHandlerBox()
 
@@ -173,9 +172,9 @@ private struct NvSurfaceBody: View {
 }
 
 private final class EventHandlerBox: ObservableObject {
-    var handler: ((NvEvent) -> Void)?
+    var handler: ((BatchEvent) -> Void)?
     var isMounted = false
-    func update(_ next: ((NvEvent) -> Void)?) { handler = next }
+    func update(_ next: ((BatchEvent) -> Void)?) { handler = next }
 }
 
 private final class OwnedController: ObservableObject {

@@ -140,8 +140,13 @@ impl EventSinks {
     /// Pushes events through `push(queue, surface, now)`, then notifies the host. The queue
     /// borrow ends before the (possibly re-entrant, commit-pumping) host callback runs.
     pub(crate) fn emit(&self, push: impl FnOnce(&mut EventBatchBuf, SurfaceId, TimestampUs)) {
-        push(&mut self.events.borrow_mut(), self.surface_id.get(), now_us());
+        self.queue(push);
         notify_event(&self.on_event);
+    }
+
+    /// Pushes events like [`Self::emit`] for the next host dispatch to deliver.
+    pub(crate) fn queue(&self, push: impl FnOnce(&mut EventBatchBuf, SurfaceId, TimestampUs)) {
+        push(&mut self.events.borrow_mut(), self.surface_id.get(), now_us());
     }
 
     /// Delivers native changes the browser already applied before firing bridged DOM events

@@ -1,13 +1,17 @@
 //! Automatic islands partitioning for static prose and playground docs pages.
 //!
 //! Pure prose docs pages (e.g. `/docs/getting-started/quickstart/` and all non-playground MDX
-//! pages) ship static HTML + CSS + the universal `< 3 KiB` island bootstrapper + a tiny `< 3 KiB`
-//! zero-WASM interactive chrome script (theme toggle, copy-code, copy-markdown, sidebar/mobile
+//! pages) ship static HTML + CSS + the universal island bootstrapper + a small
+//! zero-WASM chrome script, together under 8 KiB (theme toggle, copy-code, copy-markdown, sidebar/mobile
 //! nav, and on-demand Search hydration). Zero `nativeview_docs_site.wasm` bytes are downloaded on
 //! cold load; embedded interactive playgrounds lazy-load WASM/JS only when visible or interacted.
 
+use crate::document::escape_inline_js_string;
+use nativeview_island::attr as island_attr;
 use nativeview_mdx::{API_MANIFEST_FILE_NAME, Block, CompiledPage};
-use nativeview_web_delivery::boot_plan::{IslandBootstrapOptions, render_island_bootstrap_script};
+use nativeview_web_delivery::boot_plan::{
+    IslandBootstrapOptions, initial_chunks_statement, render_island_bootstrap_script,
+};
 use nativeview_web_delivery::manifest::{AssetManifest, resolve_asset_url};
 
 /// Returns `true` when `page` declares an interactive stage (`frontmatter.stage`) or embeds an
@@ -40,20 +44,9 @@ fn blocks_have_playground(blocks: &[Block]) -> bool {
     })
 }
 
-fn escape_js_str(raw: &str) -> String {
-    raw.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('<', "\\u003c")
-        .replace('>', "\\u003e")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029")
-}
-
 /// Emits the tiny universal island bootstrapper + zero-WASM docs chrome islands (theme toggle,
 /// copy-code, copy-markdown, sidebar/mobile nav) + on-demand lazy hydration for Search (`⌘K`)
-/// and embedded playgrounds (`nv:island-hydrated`).
+/// and embedded playgrounds.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn docs_prose_islands_body_scripts(
     base_path: &str,
@@ -62,31 +55,33 @@ pub(crate) fn docs_prose_islands_body_scripts(
     encoded_data_srcs: &str,
     nav_manifest_rel: Option<&str>,
     initial_page_rel: Option<&str>,
+    initial_chunks: &[&str],
     include_api_index: bool,
     auto_hydrate_playgrounds: bool,
 ) -> String {
     let boot = render_island_bootstrap_script(&IslandBootstrapOptions::default());
-    let storage_key = escape_js_str(nativeview_docs_site::THEME_MODE_STORAGE_KEY);
-    let escaped_base = escape_js_str(base_path);
-    let escaped_srcs = escape_js_str(encoded_island_srcs);
-    let escaped_data = escape_js_str(encoded_data_srcs);
+    let storage_key = escape_inline_js_string(nativeview_docs_site::THEME_MODE_STORAGE_KEY);
+    let escaped_base = escape_inline_js_string(base_path);
+    let escaped_srcs = escape_inline_js_string(encoded_island_srcs);
+    let escaped_data = escape_inline_js_string(encoded_data_srcs);
+    let declare_chunks = initial_chunks_statement(initial_chunks);
     let nav_url = nav_manifest_rel
-        .map(|p| escape_js_str(&resolve_asset_url(base_path, p)))
+        .map(|p| escape_inline_js_string(&resolve_asset_url(base_path, p)))
         .unwrap_or_default();
     let page_url = initial_page_rel
-        .map(|p| escape_js_str(&resolve_asset_url(base_path, p)))
+        .map(|p| escape_inline_js_string(&resolve_asset_url(base_path, p)))
         .unwrap_or_default();
 
     let (entry_js, has_wasm, has_fallback) = match wasm_manifest {
         Some(m) => (
-            escape_js_str(&m.entry_url(base_path)),
+            escape_inline_js_string(&m.entry_url(base_path)),
             m.wasm.is_some(),
             m.js_fallback.is_some(),
         ),
         None => (String::new(), false, false),
     };
     let api_url = if include_api_index {
-        escape_js_str(&resolve_asset_url(base_path, API_MANIFEST_FILE_NAME))
+        escape_inline_js_string(&resolve_asset_url(base_path, API_MANIFEST_FILE_NAME))
     } else {
         String::new()
     };
@@ -117,14 +112,15 @@ const hydrateOnDemand=()=>{{
   if(!entry||(!hasFb&&!(hasW&&typeof WebAssembly==="object")))return Promise.resolve(null);
   hydP=(async()=>{{
     try{{
-      const[nav,page,api]=await Promise.all([fetchBin("{nav_url}"),fetchBin("{page_url}"),fetchBin("{api_url}")]);
-      const m=await import(entry);
-      const mod=hasFb?await m.default():(await m.default(),m);
+      delete window.__NV_DOCS_ERROR__;
+      {declare_chunks}
+      const boot=import(entry).then(async m=>hasFb?m.default():(await m.default(),m));
+      const[mod,nav,page,api]=await Promise.all([boot,fetchBin("{nav_url}"),fetchBin("{page_url}"),fetchBin("{api_url}")]);
       const c=mod.hydrate_docs_app("app","{escaped_base}","{escaped_srcs}","{escaped_data}",nav,page,undefined,undefined,api,undefined);
       window.__NV_DOCS__=c;
-      window.dispatchEvent(new CustomEvent("nv:docs-hydrated",{{detail:{{engine:globalThis.__nvWebEngine||"wasm",adopted:c.adopted_nodes,mismatches:c.mismatches}}}}));
+      dispatchEvent(new CustomEvent("nv:docs-hydrated",{{detail:{{engine:globalThis.__nvWebEngine||"wasm",adopted:c.adopted_nodes,mismatches:c.mismatches,replayed_events:c.replayed_events,reconciled_dirty_controls:c.reconciled_dirty_controls}}}}));
       return c;
-    }}catch(e){{console.error("[nv-docs] lazy hydration failed",e);hydP=null;return null}}
+    }}catch(e){{console.error("[nv-docs] lazy hydration failed",e);window.__NV_DOCS_ERROR__=String(e);hydP=null;return null}}
   }})();
   return hydP;
 }};
@@ -177,14 +173,18 @@ const wire=()=>{{
     }}
   }});
   if({auto_hydrate_playgrounds}){{
-    d.addEventListener("nv:island-hydrated",()=>{{if(!window.__NV_DOCS__)hydrateOnDemand()}});
+    d.addEventListener("{hydrated_event}",()=>{{if(!window.__NV_DOCS__)hydrateOnDemand()}});
+    if(d.querySelector('[{attr_island}][{attr_hydrated}="true"]'))hydrateOnDemand();
   }}
   const onMq=()=>{{if(curMode()==="system")applyMode("system")}};
   mqD?.addEventListener?.("change",onMq);mqH?.addEventListener?.("change",onMq);
 }};
 d.readyState==="loading"?d.addEventListener("DOMContentLoaded",wire,{{once:true}}):wire();
 }})();
-</script>"#
+</script>"#,
+        hydrated_event = island_attr::HYDRATED_EVENT,
+        attr_island = island_attr::ISLAND,
+        attr_hydrated = island_attr::HYDRATED,
     )
 }
 
@@ -193,16 +193,20 @@ mod tests {
     use super::*;
     use nativeview_web_delivery::manifest::AssetRecord;
 
-    #[test]
-    fn prose_islands_script_embeds_tiny_loader_and_omits_eager_wasm_boot() {
-        let manifest = AssetManifest::new(AssetRecord {
+    fn sample_manifest() -> AssetManifest {
+        AssetManifest::new(AssetRecord {
             path: "assets/nativeview_docs_site.abc123.js".into(),
             hash: "abc123".into(),
             raw_bytes: 10000,
             gz_bytes: None,
             br_bytes: None,
             integrity: None,
-        });
+        })
+    }
+
+    #[test]
+    fn prose_islands_script_embeds_tiny_loader_and_omits_eager_wasm_boot() {
+        let manifest = sample_manifest();
         let html = docs_prose_islands_body_scripts(
             "",
             Some(&manifest),
@@ -210,6 +214,7 @@ mod tests {
             "",
             Some("data/nav.bin"),
             Some("data/page.bin"),
+            &[],
             false,
             false,
         );
@@ -220,9 +225,40 @@ mod tests {
         assert!(html.contains("docs-sidebar-toggle"));
         assert!(html.contains("docs-search-trigger"));
         assert!(html.contains("window.__NV_HYDRATE_DOCS__"));
+        assert!(!html.contains("_initialChunks"));
         assert!(
             html.len() < 8192,
             "combined island boot + docs chrome must stay compact (< 8 KiB raw), got {}",
+            html.len()
+        );
+    }
+
+    #[test]
+    fn prose_islands_script_declares_initial_chunks_before_init() {
+        let manifest = sample_manifest();
+        let html = docs_prose_islands_body_scripts(
+            "",
+            Some(&manifest),
+            "",
+            "",
+            Some("data/nav.bin"),
+            Some("data/page.bin"),
+            &["pg_devtools"],
+            false,
+            true,
+        );
+        let position = |needle: &str| {
+            html.find(needle)
+                .unwrap_or_else(|| panic!("missing {needle:?} in {html}"))
+        };
+        // `init()` awaits the declared chunks, so declaring them later would hydrate too early.
+        let declare = position(r#"_initialChunks=["pg_devtools"];"#);
+        let init = position("m.default()");
+        let hydrate = position("mod.hydrate_docs_app(");
+        assert!(declare < init && init < hydrate, "{html}");
+        assert!(
+            html.len() < 8192,
+            "docs chrome must stay compact (< 8 KiB raw), got {}",
             html.len()
         );
     }

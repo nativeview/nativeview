@@ -225,3 +225,93 @@ fn skia_anchor_glide_spring_interruption_scroll_shift_hidden_and_reduced_motion(
     let r_hp = skia.visual_rect_of(&store, hidden_pill).unwrap();
     assert!((r_hp.x - 80.0).abs() < 1e-2 && (r_hp.width - 70.0).abs() < 1e-2);
 }
+
+#[test]
+fn in_place_redefine_transitions_refreshes_rect_specs_and_cancels_active_glide() {
+    use nativeview_store::wire::WireDecoder;
+    use super::tests::build_redefine_resource_frame;
+
+    let mut skia = make_skia();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (t0, t1, pill, badge) = {
+        let mut tx = store.tx();
+        let bar = tx.create();
+        let t0 = tx.create();
+        let spacer = tx.create();
+        let t1 = tx.create();
+        let pill = tx.create();
+        let badge = tx.create();
+        tx.set_children(NodeId::ROOT, &[bar, pill]);
+        tx.set_children(bar, &[t0, spacer, t1]);
+        tx.set_children(pill, &[badge]);
+
+        tx.edit::<Layout>(bar).flex_direction(FlexDirection::Row).width(Length::points(360.0)).height(Length::points(40.0));
+        tx.edit::<Layout>(t0).width(Length::points(60.0)).height(Length::points(30.0));
+        tx.edit::<Responsive>(t0).anchor_name("rt0");
+        tx.edit::<Layout>(spacer).width(Length::points(140.0)).height(Length::points(40.0));
+        tx.edit::<Layout>(t1).width(Length::points(100.0)).height(Length::points(40.0));
+        tx.edit::<Responsive>(t1).anchor_name("rt1");
+
+        tx.edit::<Layout>(pill).position(Position::Absolute).padding_left(Length::points(6.0));
+        tx.edit::<Responsive>(pill)
+            .anchor_target("rt0")
+            .anchor_placement(AnchorPlacement::Inset)
+            .anchor_size_match(AnchorSizeMatch::Both);
+        // Start with 0ms instant transition.
+        tx.edit::<Motion>(pill).transitions_ephemeral(&Transitions::new([
+            TransitionSpec::inset(0),
+            TransitionSpec::new(TransitionProperty::Width, 0),
+            TransitionSpec::new(TransitionProperty::Height, 0),
+        ]));
+        tx.edit::<Layout>(badge).width(Length::points(10.0)).height(Length::points(10.0));
+        tx.commit_into(&mut changes);
+        (t0, t1, pill, badge)
+    };
+    skia.commit(&store, &changes).expect("initial commit");
+    let r0 = skia.layout_of(t0).unwrap();
+    let r1 = skia.layout_of(t1).unwrap();
+
+    // 1. Redefine `Transitions` in-place (0 touched nodes) to 200ms linear geometry -> next retarget glides!
+    let tr_rid = store.row::<Motion>(pill).transitions();
+    let linear_geom = Transitions::new([
+        TransitionSpec::inset(200).easing(EasingCurve::Linear),
+        TransitionSpec::new(TransitionProperty::Width, 200).easing(EasingCurve::Linear),
+        TransitionSpec::new(TransitionProperty::Height, 200).easing(EasingCurve::Linear),
+    ]);
+    let frame = build_redefine_resource_frame(tr_rid, &linear_geom);
+    let mut dec = WireDecoder::default();
+    {
+        let mut tx = store.tx();
+        dec.apply(&mut tx, &frame).expect("redefine Transitions");
+        tx.commit_into(&mut changes);
+    }
+    assert!(changes.created.is_empty() && changes.touched.is_empty());
+    skia.commit(&store, &changes).expect("redef commit");
+
+    {
+        let mut tx = store.tx();
+        tx.edit::<Responsive>(pill).anchor_target("rt1");
+        tx.commit_into(&mut changes);
+    }
+    skia.commit(&store, &changes).expect("retarget to rt1");
+    assert!(skia.needs_next_frame(), "in-place redefined Transitions must refresh cached rect_specs");
+    assert_rect_near(skia.visual_rect_of(&store, pill).unwrap(), r0, 1e-2, "holds r0 on commit");
+    assert!(skia.advance_animations(&store, 0.1));
+    assert!((skia.visual_rect_of(&store, pill).unwrap().x - 100.0).abs() < 1e-2);
+    assert!((skia.scene().transform_for_node(badge).unwrap().base_x - 106.0).abs() < 1e-2);
+
+    // 2. Redefine `Transitions` in-place to empty mid-glide -> cancels active glide & descendant overrides!
+    let clear_frame = build_redefine_resource_frame(tr_rid, &Transitions::new([]));
+    {
+        let mut tx = store.tx();
+        dec.apply(&mut tx, &clear_frame).expect("clear Transitions");
+        tx.commit_into(&mut changes);
+    }
+    assert!(changes.created.is_empty() && changes.touched.is_empty());
+    skia.commit(&store, &changes).expect("clear commit");
+    assert!(!skia.needs_next_frame(), "clearing Transitions in-place must cancel active rect glide");
+    assert_rect_near(skia.visual_rect_of(&store, pill).unwrap(), r1, 1e-2, "pill snapped to r1");
+    assert!((skia.scene().transform_for_node(badge).unwrap().base_x - (r1.x + 6.0)).abs() < 1e-2);
+}

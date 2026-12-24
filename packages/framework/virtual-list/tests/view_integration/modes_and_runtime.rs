@@ -219,10 +219,7 @@ fn recycled_lifecycle_zero_node_churn_and_use_recycling_state_auto_reset() {
             item_count: 10_000,
             fixed_item_size: Some(48.0),
             positioning: PositioningMode::PositionedCanvas,
-            lifecycle: LifecycleMode::Recycled(RecyclePoolConfig {
-                max_pool_size: 32,
-                max_per_type: 32,
-            }),
+            row_content: RowContent::Exact,
             overscan: OverscanConfig {
                 base_px16: Px16::from_px_u32(96),
                 trailing_px16: Px16::from_px_u32(48),
@@ -522,7 +519,9 @@ fn sixteen_simultaneous_resize_measurements_coalesce_to_one_reconcile_and_conver
     h.pump_layout(2);
     let ctrl = ctrl_slot.get().expect("ctrl");
 
-    let item_nodes: Vec<NodeId> = (0..16).map(|i| h.find(&format!("coal16-item-{i}"))).collect();
+    let item_nodes: Vec<NodeId> = (0..16)
+        .map(|i| h.find(&format!("coal16-item-{i}")))
+        .collect();
     let reconciles_before = h.surface.in_root_scope(|| ctrl.reconcile_count());
     let mut batch = EventBatchBuf::with_capacity(16, 0);
     h.ts_us += 16_000;

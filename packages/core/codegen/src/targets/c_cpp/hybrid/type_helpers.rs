@@ -94,13 +94,16 @@ pub(crate) fn cpp_ns_owned_type(ty: &HybridType) -> String {
 pub(super) fn cpp_param_type(ty: &HybridType) -> String {
     match ty {
         HybridType::String => "std::string_view".to_string(),
-        HybridType::Bytes => "std::span<const uint8_t>".to_string(),
+        HybridType::Bytes => "nv::host::ByteView".to_string(),
         HybridType::Value => "const DynamicValue&".to_string(),
         HybridType::Struct(name) | HybridType::TaggedEnum(name) | HybridType::Handle(name) => {
             format!("const {name}&")
         }
         HybridType::Box(inner) => format!("const nv::host::Box<{}>&", cpp_owned_type(inner)),
-        HybridType::Optional(inner) => format!("const std::optional<{}>&", cpp_owned_type(inner)),
+        HybridType::Optional(inner) => match inner.as_ref() {
+            HybridType::Bytes => "const std::optional<nv::host::ByteView>&".to_string(),
+            _ => format!("const std::optional<{}>&", cpp_owned_type(inner)),
+        },
         HybridType::Vec(_) | HybridType::FixedArray { .. } => {
             format!("const {}&", cpp_owned_type(ty))
         }

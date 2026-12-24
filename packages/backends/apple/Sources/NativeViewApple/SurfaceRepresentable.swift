@@ -66,6 +66,7 @@ public struct NvAppleSurfaceRepresentable {
         self.onConfigure = onConfigure
     }
 
+    /// `props` holds what `BinWriter.writeAny` accepts; any other value leaves `propsBytes` `nil`.
     public init(
         componentName: String,
         source: NvAppleSurfaceSource = .symbol("nv_get_interface"),
@@ -77,7 +78,8 @@ public struct NvAppleSurfaceRepresentable {
         self.componentName = componentName
         self.source = source
         self.surfaceId = surfaceId
-        self.propsBytes = Self.encodeProps(props)
+        var encoded = BinWriter()
+        self.propsBytes = (try? encoded.writeAny(props)).map { Data(encoded.bytes) }
         self.onEventBytes = onEventBytes
         self.onConfigure = onConfigure
     }
@@ -108,50 +110,6 @@ public struct NvAppleSurfaceRepresentable {
     }
 
     public func makeCoordinator() -> Coordinator { Coordinator() }
-
-    private static func encodeProps(_ props: [String: Any]) -> Data? {
-        var writer = BinWriter()
-        guard let count = UInt32(exactly: props.count) else { return nil }
-        let mark = writer.beginMap(count)
-        do {
-            for key in props.keys.sorted() {
-                try writer.writeMapKey(key)
-                try encodeAny(props[key] as Any, into: &writer)
-            }
-            try writer.end(mark)
-            return Data(writer.bytes)
-        } catch {
-            return nil
-        }
-    }
-
-    private static func encodeAny(_ value: Any, into writer: inout BinWriter) throws {
-        switch value {
-        case let v as Bool: writer.writeBool(v)
-        case let v as Int: writer.writeI64(Int64(v))
-        case let v as Int64: writer.writeI64(v)
-        case let v as Int32: writer.writeI64(Int64(v))
-        case let v as UInt: writer.writeI64(Int64(v))
-        case let v as Double: writer.writeF64(v)
-        case let v as Float: writer.writeF64(Double(v))
-        case let v as String: try writer.writeStr(v)
-        case let v as Data: try writer.writeBytes(v)
-        case let v as [Any]:
-            let mark = try writer.beginArray(count: v.count)
-            for item in v { try encodeAny(item, into: &writer) }
-            try writer.end(mark)
-        case let v as [String: Any]:
-            guard let count = UInt32(exactly: v.count) else { throw BinError.tooLarge }
-            let mark = writer.beginMap(count)
-            for k in v.keys.sorted() {
-                try writer.writeMapKey(k)
-                try encodeAny(v[k] as Any, into: &writer)
-            }
-            try writer.end(mark)
-        default:
-            writer.writeNull()
-        }
-    }
 
     private static func measure(view: NvAppleSurfaceView, proposal: ProposedViewSize) -> CGSize? {
         let maxW = proposal.width.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 0

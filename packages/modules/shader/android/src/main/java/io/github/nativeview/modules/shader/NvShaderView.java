@@ -3,16 +3,9 @@ package io.github.nativeview.modules.shader;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.Rect;
-import android.graphics.RectF;
-import android.graphics.Shader;
 import android.os.SystemClock;
 import android.view.View;
-import io.github.nativeview.host.ClipGeometry;
 import io.github.nativeview.modules.shader.generated.NvShaderTables.Values.ShaderPreset;
-import java.nio.ByteBuffer;
 
 /**
  * Standalone Android {@link View} rendering {@code nv.shader} presets and custom AGSL/SkSL shaders
@@ -24,19 +17,7 @@ import java.nio.ByteBuffer;
 public final class NvShaderView extends View {
     private final ShaderRuntimeCache runtimeCache;
     private final ShaderAnimClock animClock = new ShaderAnimClock();
-    private final Paint shaderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final Rect srcRect = new Rect();
-    private final RectF dstRect = new RectF();
-    private final Path clipPath = new Path();
-    private final ClipGeometry.PathSink clipPathSink = new ClipGeometry.PathSink() {
-        @Override public void moveTo(float px, float py) { clipPath.moveTo(px, py); }
-        @Override public void lineTo(float px, float py) { clipPath.lineTo(px, py); }
-        @Override public void cubicTo(float c1x, float c1y, float c2x, float c2y, float px, float py) {
-            clipPath.cubicTo(c1x, c1y, c2x, c2y, px, py);
-        }
-        @Override public void close() { clipPath.close(); }
-    };
+    private final ShaderPainter painter = new ShaderPainter();
     private final Runnable tickRunnable = this::onTick;
 
     private int preset = ShaderPreset.MESH_GRADIENT;
@@ -55,7 +36,6 @@ public final class NvShaderView extends View {
     public NvShaderView(Context context, ShaderRuntimeCache runtimeCache) {
         super(context);
         this.runtimeCache = runtimeCache != null ? runtimeCache : new ShaderRuntimeCache();
-        shaderPaint.setStyle(Paint.Style.FILL);
     }
 
     public ShaderRuntimeCache runtimeCache() {
@@ -69,14 +49,14 @@ public final class NvShaderView extends View {
 
     public void setSourceBytes(byte[] bytes) {
         this.source = (bytes != null && bytes.length > 0)
-                ? ShaderSource.tryDecode(ByteBuffer.wrap(bytes))
+                ? ShaderSource.View.tryDecode(bytes)
                 : null;
         invalidate();
     }
 
     public void setUniformsBytes(byte[] bytes) {
         this.uniforms = (bytes != null && bytes.length > 0)
-                ? ShaderUniforms.tryDecode(ByteBuffer.wrap(bytes))
+                ? ShaderUniforms.View.tryDecode(bytes)
                 : null;
         invalidate();
     }
@@ -157,51 +137,10 @@ public final class NvShaderView extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        final int w = getWidth();
-        final int h = getHeight();
-        if (w <= 0 || h <= 0) return;
-
-        final float density = getResources() != null && getResources().getDisplayMetrics() != null
-                ? getResources().getDisplayMetrics().density
-                : 1f;
-        final float resolvedTime = animClock.resolvedTimeS(timeS, shaderFlags, SystemClock.uptimeMillis());
-        final boolean clip = ShaderFlags.isClipToBounds(shaderFlags);
-
-        final int save = clip ? canvas.save() : 0;
-        if (clip) {
-            final float rPx = Math.min(cornerRadiusDp * density, 0.5f * Math.min(w, h));
-            if (rPx > 0f) {
-                clipPath.rewind();
-                if (continuousCorners) {
-                    ClipGeometry.emitContinuousRRect(0f, 0f, w, h, rPx, clipPathSink);
-                } else {
-                    dstRect.set(0f, 0f, w, h);
-                    clipPath.addRoundRect(dstRect, rPx, rPx, Path.Direction.CW);
-                }
-                canvas.clipPath(clipPath);
-            } else {
-                canvas.clipRect(0f, 0f, w, h);
-            }
-        }
-
-        try {
-            final Shader runtime = runtimeCache.resolveRuntimeShader(
-                    preset, source, uniforms, (float) w, (float) h, resolvedTime, density);
-            if (runtime != null) {
-                shaderPaint.setShader(runtime);
-                canvas.drawRect(0f, 0f, w, h, shaderPaint);
-                shaderPaint.setShader(null);
-                return;
-            }
-            final Bitmap bmp = runtimeCache.resolveCpuBitmap(
-                    preset, source, uniforms, (float) w, (float) h, resolvedTime, density);
-            if (bmp != null) {
-                srcRect.set(0, 0, bmp.getWidth(), bmp.getHeight());
-                dstRect.set(0f, 0f, w, h);
-                canvas.drawBitmap(bmp, srcRect, dstRect, bitmapPaint);
-            }
-        } finally {
-            if (clip) canvas.restoreToCount(save);
-        }
+        painter.paint(
+                canvas, runtimeCache, preset, source, uniforms,
+                animClock.resolveTimeS(shaderFlags, SystemClock.uptimeMillis()), shaderFlags,
+                cornerRadiusDp, continuousCorners, getWidth(), getHeight(),
+                getResources().getDisplayMetrics().density);
     }
 }

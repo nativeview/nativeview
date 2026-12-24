@@ -14,7 +14,7 @@ mod native {
         Grid2DLayout, GridColumns, GridLayout, GridLayoutConfig, IndexCatalog, ItemKey,
         ItemLoadState, ItemType, LinearLayout, LinearLayoutConfig, MasonryLayout,
         MasonryLayoutConfig, MasonryPlacement, OverscanConfig, PlacedCell, PlacedItem, Px16,
-        Px16Sum, ReconcileTrigger, RecycleMode, RecyclePoolConfig, RenderStack, SizeModel,
+        Px16Sum, ReconcileTrigger, RecyclePoolConfig, RenderStack, SizeModel,
         SliverCoordinator, SliverCoordinatorConfig, SliverKind, SliverSliceBuffers,
         StickyHeaderEngine, StickyHeaderPlacement, StickyMode, UserScrollState, VelocityTracker,
         Viewport2D, ViewportGeometry, VirtualLayout,
@@ -87,7 +87,7 @@ mod native {
             let ov_cfg = OverscanConfig::default();
             let mut anchor = AnchorEngine::new(AnchorConfig::default(), Px16::from_px_u32(800));
             let mut stack = RenderStack::with_capacity(
-                RecycleMode::Recycled(RecyclePoolConfig::default()),
+                RecyclePoolConfig::default(),
                 128,
             );
             stack.register_item_type(ItemType::DEFAULT);

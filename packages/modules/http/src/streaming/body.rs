@@ -1,143 +1,55 @@
 //! Zero-RAM-buffering request body streaming (`Bytes`, disk `File` slices, lazy `Multipart`
 //! assembly directly from disk, and chunked push `Stream`).
 
-use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use nativeview_hash::xxh64;
 
 use crate::error::HttpError;
-use crate::framing::{check_cancel_or_deadline, map_io_err};
+use crate::framing::{IoGuard, clamp_len, into_http_err};
 use crate::spec::{HttpBodySource, HttpHeader, HttpMultipartPart, HttpMultipartSource};
 use crate::url::{validate_header_name, validate_header_value};
 
+pub(crate) use super::upload_channel::UploadChunkChannel;
+
 const STREAM_IO_BUF_SIZE: usize = 16 * 1024;
 static BOUNDARY_SEQ: AtomicU64 = AtomicU64::new(1);
-
-/// Bounded push-channel feeding chunks from `write_stream_chunk` into an outgoing HTTP/1.1
-/// `Transfer-Encoding: chunked` request body.
-pub(crate) struct UploadChunkChannel {
-    state: Mutex<UploadChannelState>,
-    cv: Condvar,
-    max_queued_bytes: usize,
-}
-
-struct UploadChannelState {
-    queue: VecDeque<Vec<u8>>,
-    queued_bytes: usize,
-    eof: bool,
-    closed: bool,
-}
-
-impl UploadChunkChannel {
-    pub(crate) fn new(max_queued_bytes: usize) -> Self {
-        Self {
-            state: Mutex::new(UploadChannelState {
-                queue: VecDeque::new(),
-                queued_bytes: 0,
-                eof: false,
-                closed: false,
-            }),
-            cv: Condvar::new(),
-            max_queued_bytes: max_queued_bytes.max(16 * 1024),
-        }
-    }
-
-    pub(crate) fn push(&self, data: Vec<u8>, eof: bool) -> Result<(), HttpError> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        while !st.closed && !st.eof && !data.is_empty() && st.queued_bytes >= self.max_queued_bytes
-        {
-            st = self.cv.wait(st).unwrap_or_else(|e| e.into_inner());
-        }
-        if st.closed {
-            return Err(HttpError::Cancelled);
-        }
-        if st.eof {
-            return Err(HttpError::InvalidRequest(
-                "cannot write chunk after stream EOF".into(),
-            ));
-        }
-        if !data.is_empty() {
-            st.queued_bytes = st.queued_bytes.saturating_add(data.len());
-            st.queue.push_back(data);
-        }
-        if eof {
-            st.eof = true;
-        }
-        self.cv.notify_all();
-        Ok(())
-    }
-
-    pub(crate) fn close(&self) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.closed = true;
-        st.queue.clear();
-        st.queued_bytes = 0;
-        self.cv.notify_all();
-    }
-
-    pub(crate) fn pop_next(
-        &self,
-        cancel: &AtomicBool,
-        deadline: Instant,
-    ) -> Result<Option<Vec<u8>>, HttpError> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        loop {
-            if cancel.load(Ordering::Acquire) || st.closed {
-                return Err(HttpError::Cancelled);
-            }
-            if let Some(chunk) = st.queue.pop_front() {
-                st.queued_bytes = st.queued_bytes.saturating_sub(chunk.len());
-                self.cv.notify_all();
-                return Ok(Some(chunk));
-            }
-            if st.eof {
-                return Ok(None);
-            }
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                return Err(HttpError::Timeout(
-                    "HTTP streaming request body timed out waiting for chunk".into(),
-                ));
-            };
-            let wait = rem.min(std::time::Duration::from_millis(50));
-            let (guard, _) = self
-                .cv
-                .wait_timeout(st, wait)
-                .unwrap_or_else(|e| e.into_inner());
-            st = guard;
-        }
-    }
-}
 
 /// Prepared request body plan resolved before writing HTTP/1.1 request headers.
 pub(crate) enum PreparedBody<'a> {
     Empty,
     Bytes(&'a [u8]),
     File {
+        file: Mutex<File>,
         path: String,
         offset: u64,
         len: u64,
     },
     Multipart {
         boundary: String,
-        parts: Vec<PreparedPart>,
+        parts: Vec<PreparedPart<'a>>,
         total_len: u64,
     },
     ChunkedStream(Arc<UploadChunkChannel>),
 }
 
-pub(crate) struct PreparedPart {
+pub(crate) struct PreparedPart<'a> {
     header_bytes: Vec<u8>,
-    source: PreparedPartSource,
+    source: PreparedPartSource<'a>,
 }
 
-enum PreparedPartSource {
-    Bytes(Vec<u8>),
-    File { path: String, offset: u64, len: u64 },
+enum PreparedPartSource<'a> {
+    Bytes(&'a [u8]),
+    File {
+        file: Mutex<File>,
+        path: String,
+        offset: u64,
+        len: u64,
+    },
 }
 
 impl<'a> PreparedBody<'a> {
@@ -202,8 +114,9 @@ impl<'a> PreparedBody<'a> {
                 offset,
                 length,
             }) => {
-                let len = resolve_file_slice_len(path, *offset, *length)?;
+                let (file, len) = open_and_resolve_file_slice(path, *offset, *length)?;
                 Ok(Self::File {
+                    file: Mutex::new(file),
                     path: path.clone(),
                     offset: *offset,
                     len,
@@ -229,8 +142,7 @@ impl<'a> PreparedBody<'a> {
     pub(crate) fn write_to<W: Write>(
         &self,
         writer: &mut W,
-        cancel: &AtomicBool,
-        deadline: Instant,
+        guard: IoGuard<'_>,
         mut on_progress: Option<&mut dyn FnMut(u64)>,
     ) -> Result<u64, HttpError> {
         let mut written_total = 0u64;
@@ -238,10 +150,8 @@ impl<'a> PreparedBody<'a> {
             Self::Empty => Ok(0),
             Self::Bytes(bytes) => {
                 if !bytes.is_empty() {
-                    check_cancel_or_deadline(cancel, deadline)?;
-                    writer
-                        .write_all(bytes)
-                        .map_err(|e| map_io_err(e, cancel, deadline))?;
+                    guard.check()?;
+                    writer.write_all(bytes).map_err(into_http_err)?;
                     written_total = bytes.len() as u64;
                     if let Some(cb) = on_progress.as_mut() {
                         cb(written_total);
@@ -249,13 +159,18 @@ impl<'a> PreparedBody<'a> {
                 }
                 Ok(written_total)
             }
-            Self::File { path, offset, len } => stream_file_slice(
+            Self::File {
+                file,
+                path,
+                offset,
+                len,
+            } => stream_file_slice(
                 writer,
+                file,
                 path,
                 *offset,
                 *len,
-                cancel,
-                deadline,
+                guard,
                 &mut written_total,
                 &mut on_progress,
             )
@@ -264,45 +179,46 @@ impl<'a> PreparedBody<'a> {
                 boundary, parts, ..
             } => {
                 for part in parts {
-                    check_cancel_or_deadline(cancel, deadline)?;
+                    guard.check()?;
                     writer
                         .write_all(&part.header_bytes)
-                        .map_err(|e| map_io_err(e, cancel, deadline))?;
+                        .map_err(into_http_err)?;
                     written_total = written_total.saturating_add(part.header_bytes.len() as u64);
                     match &part.source {
                         PreparedPartSource::Bytes(b) => {
                             if !b.is_empty() {
-                                writer
-                                    .write_all(b)
-                                    .map_err(|e| map_io_err(e, cancel, deadline))?;
+                                writer.write_all(b).map_err(into_http_err)?;
                                 written_total = written_total.saturating_add(b.len() as u64);
                                 if let Some(cb) = on_progress.as_mut() {
                                     cb(written_total);
                                 }
                             }
                         }
-                        PreparedPartSource::File { path, offset, len } => {
+                        PreparedPartSource::File {
+                            file,
+                            path,
+                            offset,
+                            len,
+                        } => {
                             stream_file_slice(
                                 writer,
+                                file,
                                 path,
                                 *offset,
                                 *len,
-                                cancel,
-                                deadline,
+                                guard,
                                 &mut written_total,
                                 &mut on_progress,
                             )?;
                         }
                     }
-                    writer
-                        .write_all(b"\r\n")
-                        .map_err(|e| map_io_err(e, cancel, deadline))?;
+                    writer.write_all(b"\r\n").map_err(into_http_err)?;
                     written_total = written_total.saturating_add(2);
                 }
                 let closing = format!("--{boundary}--\r\n");
                 writer
                     .write_all(closing.as_bytes())
-                    .map_err(|e| map_io_err(e, cancel, deadline))?;
+                    .map_err(into_http_err)?;
                 written_total = written_total.saturating_add(closing.len() as u64);
                 if let Some(cb) = on_progress.as_mut() {
                     cb(written_total);
@@ -310,23 +226,15 @@ impl<'a> PreparedBody<'a> {
                 Ok(written_total)
             }
             Self::ChunkedStream(ch) => {
-                while let Some(chunk) = ch.pop_next(cancel, deadline)? {
+                while let Some(chunk) = ch.pop_next(guard)? {
                     if chunk.is_empty() {
                         continue;
                     }
                     let hdr = format!("{:x}\r\n", chunk.len());
-                    writer
-                        .write_all(hdr.as_bytes())
-                        .map_err(|e| map_io_err(e, cancel, deadline))?;
-                    writer
-                        .write_all(&chunk)
-                        .map_err(|e| map_io_err(e, cancel, deadline))?;
-                    writer
-                        .write_all(b"\r\n")
-                        .map_err(|e| map_io_err(e, cancel, deadline))?;
-                    writer
-                        .flush()
-                        .map_err(|e| map_io_err(e, cancel, deadline))?;
+                    writer.write_all(hdr.as_bytes()).map_err(into_http_err)?;
+                    writer.write_all(&chunk).map_err(into_http_err)?;
+                    writer.write_all(b"\r\n").map_err(into_http_err)?;
+                    writer.flush().map_err(into_http_err)?;
                     written_total = written_total
                         .saturating_add(hdr.len() as u64)
                         .saturating_add(chunk.len() as u64)
@@ -335,9 +243,7 @@ impl<'a> PreparedBody<'a> {
                         cb(written_total);
                     }
                 }
-                writer
-                    .write_all(b"0\r\n\r\n")
-                    .map_err(|e| map_io_err(e, cancel, deadline))?;
+                writer.write_all(b"0\r\n\r\n").map_err(into_http_err)?;
                 written_total = written_total.saturating_add(5);
                 Ok(written_total)
             }
@@ -348,28 +254,25 @@ impl<'a> PreparedBody<'a> {
 #[allow(clippy::too_many_arguments)]
 fn stream_file_slice<W: Write>(
     writer: &mut W,
+    file_mutex: &Mutex<File>,
     path: &str,
     offset: u64,
     len: u64,
-    cancel: &AtomicBool,
-    deadline: Instant,
+    guard: IoGuard<'_>,
     written_total: &mut u64,
     on_progress: &mut Option<&mut dyn FnMut(u64)>,
 ) -> Result<(), HttpError> {
     if len == 0 {
         return Ok(());
     }
-    let mut file = File::open(path)
-        .map_err(|e| HttpError::Io(format!("failed to open upload file '{path}': {e}")))?;
-    if offset > 0 {
-        file.seek(SeekFrom::Start(offset))
-            .map_err(|e| HttpError::Io(format!("failed to seek upload file '{path}': {e}")))?;
-    }
+    let mut file = file_mutex.lock().unwrap_or_else(|e| e.into_inner());
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| HttpError::Io(format!("failed to seek upload file '{path}': {e}")))?;
     let mut remaining = len;
     let mut buf = [0u8; STREAM_IO_BUF_SIZE];
     while remaining > 0 {
-        check_cancel_or_deadline(cancel, deadline)?;
-        let want = (remaining as usize).min(buf.len());
+        guard.check()?;
+        let want = clamp_len(remaining, buf.len());
         let n = file
             .read(&mut buf[..want])
             .map_err(|e| HttpError::Io(format!("failed reading upload file '{path}': {e}")))?;
@@ -378,9 +281,7 @@ fn stream_file_slice<W: Write>(
                 "unexpected EOF while streaming upload file '{path}'"
             )));
         }
-        writer
-            .write_all(&buf[..n])
-            .map_err(|e| map_io_err(e, cancel, deadline))?;
+        writer.write_all(&buf[..n]).map_err(into_http_err)?;
         remaining -= n as u64;
         *written_total = written_total.saturating_add(n as u64);
         if let Some(cb) = on_progress.as_mut() {
@@ -390,11 +291,20 @@ fn stream_file_slice<W: Write>(
     Ok(())
 }
 
-fn resolve_file_slice_len(path: &str, offset: u64, length: Option<u64>) -> Result<u64, HttpError> {
+fn open_and_resolve_file_slice(
+    path: &str,
+    offset: u64,
+    length: Option<u64>,
+) -> Result<(File, u64), HttpError> {
     if path.is_empty() {
-        return Err(HttpError::InvalidRequest("file body path must not be empty".into()));
+        return Err(HttpError::InvalidRequest(
+            "file body path must not be empty".into(),
+        ));
     }
-    let meta = std::fs::metadata(path)
+    let file = File::open(path)
+        .map_err(|e| HttpError::Io(format!("failed to open upload file '{path}': {e}")))?;
+    let meta = file
+        .metadata()
         .map_err(|e| HttpError::Io(format!("failed to stat upload file '{path}': {e}")))?;
     if !meta.is_file() {
         return Err(HttpError::InvalidRequest(format!(
@@ -408,13 +318,16 @@ fn resolve_file_slice_len(path: &str, offset: u64, length: Option<u64>) -> Resul
         )));
     }
     let avail = file_len - offset;
-    match length {
-        Some(requested) if requested > avail => Err(HttpError::InvalidRequest(format!(
-            "file slice length {requested} exceeds remaining {avail} bytes for '{path}'"
-        ))),
-        Some(requested) => Ok(requested),
-        None => Ok(avail),
-    }
+    let resolved = match length {
+        Some(requested) if requested > avail => {
+            return Err(HttpError::InvalidRequest(format!(
+                "file slice length {requested} exceeds remaining {avail} bytes for '{path}'"
+            )));
+        }
+        Some(requested) => requested,
+        None => avail,
+    };
+    Ok((file, resolved))
 }
 
 fn generate_boundary() -> String {
@@ -436,9 +349,7 @@ fn validate_boundary(b: &str) -> Result<(), HttpError> {
             "multipart boundary must be 1..=70 ASCII characters".into(),
         ));
     }
-    if b.bytes()
-        .any(|c| c < 0x20 || c > 0x7E || c == b'\r' || c == b'\n' || c == b'"')
-    {
+    if b.bytes().any(|c| !(0x20..=0x7E).contains(&c) || c == b'"') {
         return Err(HttpError::InvalidRequest(
             "multipart boundary contains illegal characters".into(),
         ));
@@ -462,7 +373,7 @@ fn escape_quoted_param(raw: &str) -> String {
 
 fn prepare_multipart<'a>(
     explicit_boundary: Option<&str>,
-    parts: &[HttpMultipartPart],
+    parts: &'a [HttpMultipartPart],
 ) -> Result<PreparedBody<'a>, HttpError> {
     let boundary = match explicit_boundary {
         Some(b) => {
@@ -513,16 +424,19 @@ fn prepare_multipart<'a>(
         hdr.extend_from_slice(b"\r\n");
 
         let (part_len, src) = match &part.source {
-            HttpMultipartSource::Bytes(b) => (b.len() as u64, PreparedPartSource::Bytes(b.clone())),
+            HttpMultipartSource::Bytes(b) => {
+                (b.len() as u64, PreparedPartSource::Bytes(b.as_slice()))
+            }
             HttpMultipartSource::File {
                 path,
                 offset,
                 length,
             } => {
-                let len = resolve_file_slice_len(path, *offset, *length)?;
+                let (file, len) = open_and_resolve_file_slice(path, *offset, *length)?;
                 (
                     len,
                     PreparedPartSource::File {
+                        file: Mutex::new(file),
                         path: path.clone(),
                         offset: *offset,
                         len,

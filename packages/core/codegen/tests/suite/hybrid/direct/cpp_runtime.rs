@@ -37,10 +37,10 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use direct_services::{
-    ClipboardBackend, ColorScheme, DialogError, DirectClipboardClient, DirectCounterHybrid,
-    DirectFileDialogClient, DirectMathHybrid, DirectSystemThemeClient, FileDialogAsyncBackend,
+    ColorScheme, DialogError, DirectClipboardClient, DirectCounterHybrid,
+    DirectFileDialogClient, DirectMathHybrid, DirectSystemThemeClient,
     FileFilter, FilePickerOptions, MotionPreference, NvModClipboardHostOps,
-    NvModFileDialogHostOps, NvModSystemThemeHostOps, PickedFile, SystemThemeBackend,
+    NvModFileDialogHostOps, NvModSystemThemeHostOps, PickedFile,
     ThemeSnapshot, decode_clipboard_on_changed, decode_clipboard_on_text_changed,
     decode_system_theme_on_theme_changed,
 };
@@ -303,6 +303,7 @@ pub unsafe extern "C" fn nv_test_rust_calls_cpp_hosts(
 "#;
 
 const CPP_HARNESS_SRC: &str = r#"
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -352,7 +353,7 @@ class MockClipboardHost final : public ClipboardProvider {
     if (it == blobs_.end()) return std::nullopt;
     return it->second;
   }
-  void writeBytes(NvSurfaceToken, std::string_view mime, std::span<const uint8_t> data) override {
+  void writeBytes(NvSurfaceToken, std::string_view mime, nv::host::ByteView data) override {
     blobs_[std::string(mime)] = std::vector<uint8_t>(data.begin(), data.end());
   }
   void clear(NvSurfaceToken) override {
@@ -426,6 +427,14 @@ int main() {
   assert(math.add(17, 25) == 42);
   assert(math.formatLabel("v", -9) == "v:-9");
   const std::vector<uint8_t> raw = {0x10u, 0x20u, 0xFFu};
+  // A string argument is its UTF-8 bytes: empty, emoji, and embedded NUL.
+  for (const std::string_view text : {std::string_view(""), std::string_view("account:alice"),
+                                      std::string_view("é世🚀"), std::string_view("a\0b", 3u)}) {
+    const auto same = math.xorBytes(text, 0u);
+    assert(same.size() == text.size() && std::equal(same.begin(), same.end(), text.begin(),
+        [](uint8_t b, char c) { return b == static_cast<uint8_t>(c); }));
+  }
+  assert(math.xorBytes("literal", 0u).size() == 7u);
   const auto xored = math.xorBytes(raw, 0xAAu);
   assert(xored.size() == 3u && xored[0] == 0xBAu && xored[1] == 0x8Au && xored[2] == 0x55u);
   assert(math.checkedDiv(84, 2) == 42);

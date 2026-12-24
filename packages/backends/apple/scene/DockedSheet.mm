@@ -253,7 +253,7 @@ struct DockedSheetHost::Impl : std::enable_shared_from_this<Impl> {
     [vc.view endEditing:YES];
     if (!animated) [vc clearDismissSnapshot];
     if (vc.pressRecognizer != nil) {
-      [vc.view removeGestureRecognizer:vc.pressRecognizer];
+      nv_apple_remove_top_layer_press(vc.pressRecognizer);
       vc.pressRecognizer = nil;
     }
     if (vc.presentingViewController != nil) {
@@ -312,7 +312,8 @@ struct DockedSheetHost::Impl : std::enable_shared_from_this<Impl> {
     vc.hostedView = destView;
 
     if (UISheetPresentationController *sheet = vc.sheetPresentationController) {
-      sheet.prefersGrabberVisible = YES;
+      // `Sheet` draws the pill itself, aligned with the docked bar's: UIKit's would show as a second one.
+      sheet.prefersGrabberVisible = NO;
       sheet.prefersEdgeAttachedInCompactHeight = YES;
       sheet.detents = @[UISheetPresentationControllerDetent.largeDetent];
       sheet.delegate = vc;

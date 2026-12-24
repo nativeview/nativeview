@@ -15,7 +15,7 @@ use core::marker::PhantomData;
 use nativeview_reactive::{
     catch_boundary_panic, create_child_scope, create_effect_with_payload_in_scope,
     current_scope_id, in_scope, provide_context_in_scope, try_use_context, untrack, Callback,
-    CapturedError, ErrorBoundaryReset, ErrorContext, ScopeId, SuspenseContext, SuspenseRegistry,
+    CapturedError, ChildPlace, ErrorBoundaryReset, ErrorContext, ScopeId, SuspenseContext, SuspenseRegistry,
     UiError, UiErrorReport,
 };
 
@@ -100,6 +100,7 @@ pub(crate) fn mount_show_erased(
     let group = target.push_group(cx);
     let parent_scope = current_scope_id();
     let mut current_state: Option<bool> = None;
+    let place = ChildPlace::reserve(parent_scope);
     let mut branch_scope: Option<ScopeId> = None;
 
     create_effect_with_payload_in_scope(parent_scope, move |payload| {
@@ -117,7 +118,7 @@ pub(crate) fn mount_show_erased(
                 if !next && fb_fn.is_none() {
                     return;
                 }
-                let Some(child_scope) = create_child_scope(parent_scope) else {
+                let Some(child_scope) = place.create_scope() else {
                     return;
                 };
                 branch_scope = Some(child_scope);
@@ -202,6 +203,7 @@ impl<T: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&T) -> V + 'static
                 let parent_scope = current_scope_id();
                 let render = self.render;
                 let mut prev: Option<T> = None;
+                let place = ChildPlace::reserve(parent_scope);
                 let mut branch_scope: Option<ScopeId> = None;
 
                 create_effect_with_payload_in_scope(parent_scope, move |payload| {
@@ -221,7 +223,7 @@ impl<T: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&T) -> V + 'static
                                 cx.dispose_scope(old);
                             }
                             cx.regions.clear_region(group);
-                            let Some(child_scope) = create_child_scope(parent_scope) else {
+                            let Some(child_scope) = place.create_scope() else {
                                 return;
                             };
                             branch_scope = Some(child_scope);
@@ -279,6 +281,7 @@ pub(crate) fn mount_match_switch_erased(
     let palette = target.token_palette();
     let group = target.push_group(cx);
     let parent_scope = current_scope_id();
+    let place = ChildPlace::reserve(parent_scope);
     let mut branch_scope: Option<ScopeId> = None;
 
     create_effect_with_payload_in_scope(parent_scope, move |payload| {
@@ -292,7 +295,7 @@ pub(crate) fn mount_match_switch_erased(
                     cx.dispose_scope(old);
                 }
                 cx.regions.clear_region(group);
-                let Some(child_scope) = create_child_scope(parent_scope) else {
+                let Some(child_scope) = place.create_scope() else {
                     return;
                 };
                 branch_scope = Some(child_scope);
@@ -548,6 +551,7 @@ impl View for ErrorBoundary {
         let fallback_fn = self.fallback;
         let on_error_fn = self.on_error;
 
+        let place = ChildPlace::reserve(boundary_scope);
         let mut child_scope: Option<ScopeId> = None;
         let mut showing_fallback = false;
 
@@ -571,7 +575,7 @@ impl View for ErrorBoundary {
                     cx.dispose_scope(old);
                 }
                 cx.regions.clear_region(group);
-                if let Some(fb_scope) = create_child_scope(boundary_scope) {
+                if let Some(fb_scope) = place.create_scope() {
                     *child_scope = Some(fb_scope);
                     *showing_fallback = true;
                     in_scope(fb_scope, || {
@@ -606,7 +610,7 @@ impl View for ErrorBoundary {
                             cx.regions.clear_region(group);
                         }
                         showing_fallback = false;
-                        let Some(cs) = create_child_scope(boundary_scope) else {
+                        let Some(cs) = place.create_scope() else {
                             return;
                         };
                         child_scope = Some(cs);

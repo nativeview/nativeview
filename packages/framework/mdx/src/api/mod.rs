@@ -9,15 +9,17 @@ mod codec;
 mod language;
 mod lookup;
 mod resolve;
+mod rustdoc;
 mod scope;
 mod search;
 mod shard;
+mod stored;
 #[cfg(test)]
 mod tests;
 
-pub use code_refs::{LinkedRun, highlighted_source, overlay_code_refs};
+pub use code_refs::{CodeRef, CodeRefTarget, LinkedRun, highlighted_source, overlay_code_refs};
 #[cfg(feature = "compile")]
-pub use code_refs::{CodeRef, CodeRefTarget, rust_std_doc_url, std_doc_url};
+pub use code_refs::{rust_std_doc_url, std_doc_url};
 pub use codec::{
     API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, API_MANIFEST_FILE_NAME,
     ApiIndexError, api_crate_shard_path,
@@ -27,6 +29,7 @@ pub use lookup::is_valid_api_route;
 pub use resolve::ResolvedApiLink;
 pub use search::ApiSearchHit;
 pub use scope::ApiScope;
+pub use stored::StoredCodeRefs;
 
 /// Kind of top-level public API item in an [`ApiIndex`].
 #[repr(u8)]
@@ -212,6 +215,25 @@ impl ApiMember {
     pub fn anchor_id(&self) -> String {
         format!("{}.{}", self.kind.anchor_prefix(), self.name)
     }
+
+    /// Declaration in `language` without leading Rust `pub ` visibility.
+    #[must_use]
+    pub fn declaration(&self, language: ApiLanguage) -> &str {
+        let sig = self.signature.trim();
+        match language {
+            ApiLanguage::Rust => sig.strip_prefix("pub ").unwrap_or(sig),
+            _ => sig,
+        }
+    }
+
+    /// Rest of a field's or variant's declaration after its name (`: u32`), which API pages show
+    /// next to the name.
+    #[must_use]
+    pub fn declaration_after_name(&self, language: ApiLanguage) -> Option<&str> {
+        matches!(self.kind, ApiMemberKind::Field | ApiMemberKind::Variant)
+            .then(|| self.declaration(language).strip_prefix(self.name.as_str()))
+            .flatten()
+    }
 }
 
 /// One indexed workspace crate in an [`ApiIndex`].
@@ -322,6 +344,8 @@ pub struct ApiIndex {
     pub items: Vec<ApiItem>,
     /// Name lookups built on first query (mutate `crates`/`items` only before querying).
     lookup: lookup::ApiLookup,
+    /// Build-time analysis of the crates whose shards are loaded.
+    pub(crate) stored: stored::StoredCrates,
 }
 
 impl ApiIndex {
@@ -332,6 +356,7 @@ impl ApiIndex {
             crates,
             items,
             lookup: lookup::ApiLookup::default(),
+            stored: stored::StoredCrates::new(),
         }
     }
 

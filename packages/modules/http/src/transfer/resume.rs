@@ -28,6 +28,9 @@ pub struct ResumeToken {
     /// Expected total bytes when known from `Content-Length` / `Content-Range`.
     #[n(6)]
     pub total_bytes: Option<u64>,
+    /// Paused task of the system's transfer service that holds the bytes received so far.
+    #[n(7)]
+    pub service_task: Option<String>,
 }
 
 impl ResumeToken {
@@ -49,9 +52,14 @@ impl ResumeToken {
         Ok(token)
     }
 
-    /// Returns the preferred RFC 9110 `If-Range` validator (`ETag` takes precedence over `Last-Modified`).
+    /// Returns the RFC 9110 `If-Range` validator: a strong `ETag`, otherwise `Last-Modified`.
+    ///
+    /// Weak entity tags are skipped because `If-Range` never matches them.
     #[must_use]
     pub fn if_range_validator(&self) -> Option<&str> {
-        self.etag.as_deref().or(self.last_modified.as_deref())
+        self.etag
+            .as_deref()
+            .filter(|etag| !etag.starts_with("W/"))
+            .or(self.last_modified.as_deref())
     }
 }

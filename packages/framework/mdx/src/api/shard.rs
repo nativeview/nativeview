@@ -180,7 +180,17 @@ impl ApiIndex {
             items = next_items;
         }
 
-        ApiIndex::new(crates, items)
+        let mut merged = ApiIndex::new(crates, items);
+        merged.stored = self.stored.clone();
+        for (name, stored) in &shard.stored {
+            let known = merged.stored.entry(name.clone()).or_default();
+            for one in stored {
+                if !known.contains(one) {
+                    known.push(one.clone());
+                }
+            }
+        }
+        merged
     }
 }
 

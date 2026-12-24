@@ -126,11 +126,11 @@ pub use runtime_service::{
 pub use api::{
     API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, API_MANIFEST_FILE_NAME, ApiCrate,
     ApiIndex, ApiIndexError, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
-    ApiRouteMatch, ApiScope, ApiSearchHit, LinkedRun, ResolvedApiLink, api_crate_shard_path,
-    first_doc_summary, highlighted_source, is_valid_api_route, overlay_code_refs,
+    ApiRouteMatch, ApiScope, ApiSearchHit, CodeRef, CodeRefTarget, LinkedRun, ResolvedApiLink,
+    StoredCodeRefs, api_crate_shard_path, first_doc_summary, highlighted_source, is_valid_api_route, overlay_code_refs,
 };
 #[cfg(feature = "compile")]
-pub use api::{CodeRef, CodeRefTarget, rust_std_doc_url, std_doc_url};
+pub use api::{rust_std_doc_url, std_doc_url};
 pub use ast::{
     Block, CalloutKind, CardItem, CodeBlock, CompiledPage, CompiledSite, ComponentNode,
     ComponentProp, DirectiveBlock, Frontmatter, Inline, IslandTrigger, ListItem, LiveBlock,
@@ -142,9 +142,10 @@ pub use codegen::{SiteCodegenOptions, generate_rust_module};
 #[cfg(feature = "compile")]
 pub use frontmatter::parse_frontmatter;
 pub use highlight::{
-    CodeHighlighter, HighlightLine, HighlightSpan, HighlightTokenRef, Language, LimnHighlighter,
-    MdxTokenKind, each_highlight_token, highlight_code, highlight_code_with,
-    highlight_lines_from_tokens, warm_highlighter,
+    CodeHighlighter, HighlightLine, HighlightSpan, HighlightTokenRef, HighlightedCode,
+    IncrementalHighlighter, Language, LimnHighlighter, MdxTokenKind, each_highlight_token,
+    highlight_code, highlight_code_into, highlight_code_with, highlight_lines_from_tokens,
+    highlight_lines_from_tokens_into, warm_highlighter,
 };
 #[cfg(feature = "compile")]
 pub use include::{ExpandedIncludes, expand_code_includes};
@@ -160,7 +161,7 @@ pub use nav::{MetaEntry, build_navigation, parse_meta_toml};
 pub use page_codec::{
     NAV_MANIFEST_FILE_NAME, NAV_MANIFEST_MAGIC, NAV_MANIFEST_VERSION, NavManifest,
     NavManifestCodec, NavPageMeta, PAGE_MAGIC, PAGE_VERSION, PageCodec, PageCodecError,
-    page_asset_slug,
+    PageLoader, page_asset_slug,
 };
 #[cfg(feature = "compile")]
 pub use parser::{ParsedBody, parse_markdown_body, parse_markdown_body_with_highlighter};
@@ -311,6 +312,7 @@ pub fn compile_document_with_options(
         blocks: parsed.blocks,
         live_blocks: parsed.live_blocks,
         plain_text: parsed.plain_text,
+        code_refs: None,
     }
 }
 
@@ -411,15 +413,11 @@ pub fn compile_document_metadata(route: &str, source_path: &str, source: &str) -
     let title = frontmatter.title.clone().or(first_h1).unwrap_or_default();
     let description = frontmatter.description.clone().or(first_para).unwrap_or_default();
     CompiledPage {
-        route: norm_route,
         source_path: source_path.to_owned(),
         frontmatter,
         title,
         description,
-        toc: Vec::new(),
-        blocks: Vec::new(),
-        live_blocks: Vec::new(),
-        plain_text: String::new(),
+        ..CompiledPage::stub(norm_route)
     }
 }
 
@@ -461,10 +459,8 @@ impl CompiledSite {
     /// caching its body on first access when created via `Self::compile_lazy`.
     pub fn page(&self, route: &str) -> Option<&CompiledPage> {
         let norm = normalize_route(route);
-        if let Some(slot) = self.remote_pages.get(&norm)
-            && let Some(loaded) = slot.loaded.get()
-        {
-            return Some(loaded);
+        if let Some(page) = self.remote_pages.get(&norm).and_then(RemotePageSlot::page) {
+            return Some(page);
         }
         #[cfg(feature = "compile")]
         if let Some(lazy) = self.lazy_pages.get(&norm) {

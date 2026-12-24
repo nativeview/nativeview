@@ -11,11 +11,11 @@ use nativeview_abi::{
     GuestTickResult, InteractionEvent, InterfaceId, NodeId, NvAsyncBytesDone,
     NvHostCallbacks, NvMapEntry, NvModStatus, NvPropsRef, NvStrSlice, NvSurfaceToken, NvValue,
     PointerEventInput, SurfaceId, TimestampUs, METHOD_WINDOW_SET_INSPECTOR, NV_DIRECT_ABI_VERSION,
-    NV_POINTER_TYPE_MOUSE, SERVICE_WINDOW,
+    NV_POINTER_TYPE_MOUSE, NV_GUEST_TICK_PHASE_POLL_ASYNC, SERVICE_WINDOW,
 };
 use nativeview_engine::{RuntimeApp, TickDemand, Viewport};
 use nativeview_guest_wasm::policy::SVC_HAPTICS;
-use nativeview_guest_wasm::{GuestEngineKind, PermissionStore, WasmGuestApp, WasmGuestConfig};
+use nativeview_guest_wasm::{GuestEngineKind, GuestExecutionMode, PermissionStore, WasmGuestApp, WasmGuestConfig};
 use nv_runtime::SurfaceRuntime;
 
 use e2e_fixture::{compile_real_guest_wasm, leb_i64, SyntheticGuestSpec};
@@ -457,6 +457,44 @@ fn p2_after_ms_before_first_tick_and_corrupt_overrides_trap_jsc() {
 #[test]
 fn p2_after_ms_before_first_tick_and_corrupt_overrides_trap_wasmtime() {
     run_p2_after_ms_before_first_tick_and_corrupt_overrides_trap(GuestEngineKind::Wasmtime);
+}
+
+/// A guest that wants every frame and traps in its async poll.
+fn run_trap_in_async_poll_parks_the_inline_guest(engine: GuestEngineKind) {
+    let demand = GuestTickResult { dirty: false, has_overrides: false, demand: TickDemand::NextFrame }.pack();
+    // local.get 2 (phase flags); i32.const POLL_ASYNC; i32.and; if { unreachable } end; i64.const demand
+    let mut tick_body = vec![0x00, 0x20, 0x02, 0x41, NV_GUEST_TICK_PHASE_POLL_ASYNC as u8, 0x71, 0x04, 0x40, 0x00, 0x0B, 0x42];
+    leb_i64(demand as i64, &mut tick_body);
+    tick_body.push(0x0B);
+    let wasm = SyntheticGuestSpec { tick_body, ..SyntheticGuestSpec::default() }.build();
+    let perms = Arc::new(PermissionStore::in_memory());
+    let mut cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", perms);
+    cfg.engine = engine;
+    cfg.execution_mode = GuestExecutionMode::Inline;
+    let mut app = WasmGuestApp::load(&wasm, cfg).expect("load");
+    let _ = app.render_frame(nativeview_abi::FrameId(1));
+    assert_eq!(app.tick_demand(0), TickDemand::NextFrame);
+    assert!(!app.poll_async_work(), "a trapped guest has nothing to render");
+    assert!(app.is_trapped());
+    assert_eq!(app.tick_demand(0), TickDemand::Idle);
+}
+
+#[cfg(feature = "engine-wasmi")]
+#[test]
+fn trap_in_async_poll_parks_the_inline_guest() {
+    run_trap_in_async_poll_parks_the_inline_guest(GuestEngineKind::Wasmi);
+}
+
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+#[test]
+fn trap_in_async_poll_parks_the_inline_guest_jsc() {
+    run_trap_in_async_poll_parks_the_inline_guest(GuestEngineKind::Jsc);
+}
+
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn trap_in_async_poll_parks_the_inline_guest_wasmtime() {
+    run_trap_in_async_poll_parks_the_inline_guest(GuestEngineKind::Wasmtime);
 }
 
 #[repr(C)]

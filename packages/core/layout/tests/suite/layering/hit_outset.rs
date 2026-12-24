@@ -265,7 +265,7 @@ fn clamping_negative_nan_and_huge_values() {
     assert_eq!(HitOutset::all(f32::NAN), HitOutset::ZERO);
     assert_eq!(HitOutset::all(f32::NEG_INFINITY), HitOutset::ZERO);
     assert_eq!(HitOutset::all(1.0e9), HitOutset::all(255.0));
-    assert_eq!(HitOutset::all(f32::INFINITY).top, 255);
+    assert_eq!(HitOutset::all(f32::INFINITY), HitOutset::ZERO);
     assert_eq!(HitOutset::xy(3.4, 7.6), HitOutset { top: 8, right: 3, bottom: 8, left: 3 });
 
     let (store, scene, n) = scene(|tx| {

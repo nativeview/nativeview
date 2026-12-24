@@ -20,7 +20,7 @@ class LinuxSecureStoreHost final : public nv::hybrid::SecureStoreProvider {
       NvSurfaceToken surface,
       std::string_view service,
       std::string_view account,
-      std::span<const uint8_t> secret) override;
+      nv::host::ByteView secret) override;
   bool delete_(
       NvSurfaceToken surface, std::string_view service, std::string_view account) override;
 };

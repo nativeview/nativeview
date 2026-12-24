@@ -26,7 +26,7 @@ use nativeview_tables::tables::{
 use nativeview_view::{IntoAnyView, Node, ReactiveSurface, Text, View};
 use nativeview_virtual_list::{
     AnchorConfig, AriaConfig, Axis, InlineDirection, InitialAnchor, ItemKey, ItemLoadState,
-    LifecycleMode, OverscanConfig, PositioningMode, PrefetchConfig, Px16, RecyclePoolConfig,
+    OverscanConfig, PositioningMode, PrefetchConfig, Px16, RowContent,
     RecycledSlot, RevealPhase, ScrollAlign, StickToEndConfig, StickyHeaderPlacement, StickyMode,
     UserScrollState, VirtualList, VirtualListController, VirtualListControllerConfig,
     sticky_specs_from_indices, use_recycling_state,

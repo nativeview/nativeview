@@ -2,6 +2,10 @@
 
 #![allow(dead_code)]
 
+mod c_abi;
+
+pub use c_abi::{empty_tick_hook_vtable, CAbiRuntime};
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -14,12 +18,12 @@ use nativeview_layout::{
     DynLayoutEngine, LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, SizeConstraints,
     StoreLayoutEngine, SurfaceMeasure, TaffyStoreLayout, TextMeasurer, TopLayerIndex,
 };
-use nativeview_motion::Motion;
+use nativeview_motion::{DeclarativeMotionHandle, DeclarativeMotionTickHook, Motion};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Prop, RowPatchView, ScalarField, TableSlot};
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
 use nativeview_tables::tables::{register_core_tables, ResolvedAnchorFallback};
-use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime, TickPriority};
 
 pub fn scene_rows(v: &NvSceneView) -> &[NvNodeRow] {
     if v.node_capacity == 0 || v.rows.is_null() {
@@ -266,19 +270,13 @@ pub fn make_counting_runtime() -> (SurfaceRuntime, Arc<AtomicUsize>) {
     (rt, passes)
 }
 
-/// Registers `hook` through its `AppTickHook` vtable with `NvRuntimeApi::add_tick_hook` (the
-/// C-ABI path a native app's hooks take), returning the hook id.
-pub fn add_app_tick_hook<H: nativeview_engine::AppTickHook>(
-    api: &nativeview_abi::NvRuntimeApi,
-    handle: nativeview_abi::NvRuntimeHandle,
-    hook: H,
-) -> u64 {
-    let vtable = nativeview_engine::app::tick_hooks::tick_hook_vtable::<H>();
-    let ctx = Box::into_raw(Box::new(hook)).cast();
-    let mut hook_id = 0u64;
-    // SAFETY: `vtable` matches `ctx`; the runtime owns `ctx` on success.
-    let rc = unsafe { (api.add_tick_hook)(handle, &raw const vtable, ctx, &raw mut hook_id) };
-    assert_eq!(rc, nativeview_abi::NvRuntimeStatus::Ok.as_i32(), "add_tick_hook failed: {rc}");
-    assert_ne!(hook_id, 0);
-    hook_id
+/// Installs a fresh [`DeclarativeMotionTickHook`] on `rt` at [`TickPriority::MOTION`] and returns
+/// its [`DeclarativeMotionHandle`] (`FrameTickRegistry` binds the slot waker during registration).
+pub fn attach_declarative_motion(rt: &mut SurfaceRuntime) -> DeclarativeMotionHandle {
+    let hook = DeclarativeMotionTickHook::new();
+    let handle = hook.handle();
+    let _ = rt
+        .add_tick_hook_with_priority(TickPriority::MOTION, Box::new(hook))
+        .expect("add declarative motion hook");
+    handle
 }

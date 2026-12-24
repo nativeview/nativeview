@@ -71,7 +71,7 @@ function utf8(s: string): Uint8Array {
 test('StorageClient.fromTransport over mock transport round-trips binary payloads, namespaces, and errors', () => {
   const tx = new MemoryStorageTransport();
   const client = StorageClient.fromTransport(tx);
-  const key = utf8('ts:transport:key');
+  const key = 'ts:transport:key';
   const val = new Uint8Array([0x00, 0x01, 0x7f, 0x80, 0xfe, 0xff]);
 
   assert.equal(client.get('app', key), null);
@@ -86,6 +86,17 @@ test('StorageClient.fromTransport over mock transport round-trips binary payload
     (e: unknown) => e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg,
   );
   assert.ok(tx.calls >= 6);
+});
+
+test('strings are their UTF-8 bytes in keys and values', () => {
+  const client = StorageClient.fromTransport(new MemoryStorageTransport());
+  for (const text of ['account:alice', 'héllo 世界 🚀', 'a\0b']) {
+    client.put('app', text, text);
+    assert.deepEqual(client.get('app', utf8(text)), utf8(text));
+    client.put('app', utf8(text), '');
+    assert.deepEqual(client.get('app', text), new Uint8Array(0));
+    assert.equal(client.delete('app', text), true);
+  }
 });
 
 test('StorageClient.fromWasm + WasmServiceRouter execute live Rust DirectStorageEngine + StorageBatch in wasm32', async (t) => {
@@ -107,7 +118,7 @@ test('StorageClient.fromWasm + WasmServiceRouter execute live Rust DirectStorage
   const routedClient = StorageClient.fromTransport(router);
 
   try {
-    const key = utf8('wasm_key');
+    const key = 'wasm_key';
     const binary = new Uint8Array([0x00, 0xde, 0xad, 0xbe, 0xef, 0x42]);
 
     assert.equal(client.get('prefs', key), null);
@@ -180,7 +191,7 @@ test('StorageClient.fromTransport over live Node-API libnv_runtime + libnativevi
   const client = StorageClient.fromTransport(tx);
 
   try {
-    const key = utf8('napi_storage_key');
+    const key = 'napi_storage_key';
     const big = new Uint8Array(64 * 1024);
     for (let i = 0; i < big.length; i += 1) big[i] = (i * 19 + 5) & 0xff;
 

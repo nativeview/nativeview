@@ -182,6 +182,7 @@ NodeView node_view(const NodeData &n) {
 
 namespace {
 
+#if !TARGET_OS_OSX
 uint8_t resolved_user_select(const nv::host::SceneReader &scene,
                              const nv::host::SceneTables &tables,
                              uint32_t index) noexcept {
@@ -200,6 +201,7 @@ uint8_t resolved_user_select(const nv::host::SceneReader &scene,
   }
   return NV_USER_SELECT_AUTO;
 }
+#endif
 
 bool has_hidden_a11y_ancestor(const nv::host::SceneReader &scene,
                               const nv::host::SceneTables &tables,
@@ -243,10 +245,12 @@ uint16_t core_node_subtag(const nv::host::SceneReader &scene,
     case nv::host::NodeKind::View: kind = NodeKind::Container; break;
   }
   bool selectable = false;
+#if !TARGET_OS_OSX
   if (kind == NodeKind::Text) {
     const uint8_t us = resolved_user_select(scene, tables, index);
     selectable = (us == NV_USER_SELECT_TEXT || us == NV_USER_SELECT_ALL);
   }
+#endif
   return static_cast<uint16_t>(static_cast<uint16_t>(kind) | (selectable ? 0x400u : 0u));
 }
 

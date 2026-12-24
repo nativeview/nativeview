@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import SwiftUI
 import XCTest
 @testable import NativeViewWatchOS
@@ -72,6 +73,7 @@ final class NvAppleReviewParityTests: XCTestCase {
 
             // Simulate runtime rejecting callback unregister from another thread (`NV_RUNTIME_BUSY`).
             m.failCallbackClearWith = Int32(NV_RUNTIME_BUSY.rawValue)
+            withExtendedLifetime(controller) {}  // optimized builds would release it before the line above
         }
 
         // Controller & session are gone, yet boxes were intentionally retained (not freed) on error.
@@ -228,33 +230,36 @@ final class NvAppleReviewParityTests: XCTestCase {
         struct HostWrapper: View {
             @ObservedObject var model: HostModel
             let controller: NvSurfaceController
-            let onEvent: (NativeViewWatchOS.NvEvent) -> Void
+            let onEvent: (BatchEvent) -> Void
             var body: some View {
                 NvSurfaceRepresentable(componentName: "Card", props: model.props, controller: controller, onEvent: onEvent)
             }
         }
 
         let controller = try NvSurfaceController(surfaceId: 44, getInterface: noApp, runtimeApi: MockRuntime.api)
-        var received: [NativeViewWatchOS.NvEvent] = []
+        var received: [BatchEvent] = []
         let model = HostModel(["a": 1, "b": "hi"])
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 160, height: 80), styleMask: [.borderless], backing: .buffered, defer: false)
         let hosting = NSHostingView(rootView: HostWrapper(model: model, controller: controller, onEvent: { received.append($0) }))
         hosting.frame = NSRect(x: 0, y: 0, width: 160, height: 80)
-        func tickLayout() {
-            hosting.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        func layout(untilPushes count: Int) {
+            runMainLoop {
+                hosting.layoutSubtreeIfNeeded()
+                return m.propCounts.count >= count
+            }
         }
-        window.contentView = hosting; tickLayout()
+        window.contentView = hosting; layout(untilPushes: 1)
         XCTAssertEqual(m.propCounts.count, 1, "initial mount pushes props once")
 
-        model.props = ["b": "hi", "a": 1]; tickLayout()
+        model.props = ["b": "hi", "a": 1]; hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(m.propCounts.count, 1, "equal canonical props skip redundant set_props")
 
-        model.props = ["a": 2, "b": "hi"]; tickLayout()
+        model.props = ["a": 2, "b": "hi"]; layout(untilPushes: 2)
         XCTAssertEqual(m.propCounts.count, 2, "changed props push once")
 
         window.contentView = nil
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        runMainLoop { controller.onEvent == nil }
         XCTAssertNil(controller.onEvent, "onDisappear clears controller.onEvent to avoid stale callback leaks")
         _ = received
     }

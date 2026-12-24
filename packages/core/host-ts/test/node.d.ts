@@ -14,6 +14,11 @@ declare module 'node:test' {
     name: string,
     fn: (t: TestContext) => void | Promise<void>,
   ): Promise<void>;
+  export function test(
+    name: string,
+    options: { skip?: boolean | string; timeout?: number },
+    fn: (t: TestContext) => void | Promise<void>,
+  ): Promise<void>;
   export default test;
 }
 
@@ -65,7 +70,9 @@ declare module 'node:http' {
   }
   export interface ServerResponse {
     writeHead(statusCode: number, headers?: Record<string, string>): this;
+    write(chunk: string | Uint8Array, callback?: () => void): boolean;
     end(chunk?: string | Uint8Array): this;
+    destroy(): this;
   }
   export interface AddressInfo {
     readonly address: string;

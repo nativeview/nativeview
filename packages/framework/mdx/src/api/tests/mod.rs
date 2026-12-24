@@ -2,7 +2,7 @@ use crate::api::{
     ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind, ApiScope,
     CodeRefTarget, highlighted_source, overlay_code_refs,
 };
-use crate::highlight::{HighlightLine, HighlightSpan, MdxTokenKind};
+use crate::highlight::{HighlightLine, HighlightSpan, HighlightedCode, MdxTokenKind};
 
 mod inference;
 mod multilang;
@@ -492,35 +492,50 @@ fn pick(backend: &MemoryCameraBackend) -> Option<usize> {
 
 #[test]
 fn overlay_cuts_tokens_at_reference_ranges() {
-    let span = |kind, text: &str| HighlightSpan {
-        kind,
-        text: text.into(),
+    let code = "&[CameraDeviceInfo]\nx.take_photo()";
+    let highlighted = HighlightedCode {
+        lines: vec![
+            HighlightLine {
+                line_no: 1,
+                highlighted: false,
+                span_start: 0,
+                span_end: 2,
+            },
+            HighlightLine {
+                line_no: 2,
+                highlighted: false,
+                span_start: 2,
+                span_end: 3,
+            },
+        ],
+        spans: vec![
+            HighlightSpan {
+                kind: MdxTokenKind::Punctuation,
+                start: 0,
+                end: 2,
+            },
+            HighlightSpan {
+                kind: MdxTokenKind::Plain,
+                start: 2,
+                end: 19,
+            },
+            HighlightSpan {
+                kind: MdxTokenKind::Plain,
+                start: 20,
+                end: 34,
+            },
+        ],
     };
-    let lines = vec![
-        HighlightLine {
-            line_no: 1,
-            highlighted: false,
-            tokens: vec![
-                span(MdxTokenKind::Punctuation, "&["),
-                span(MdxTokenKind::Plain, "CameraDeviceInfo]"),
-            ],
-        },
-        HighlightLine {
-            line_no: 2,
-            highlighted: false,
-            tokens: vec![span(MdxTokenKind::Plain, "x.take_photo()")],
-        },
-    ];
-    let src = highlighted_source(&lines);
+    let src = highlighted_source(&highlighted, code);
     assert_eq!(src, "&[CameraDeviceInfo]\nx.take_photo()");
     let a = src.find("CameraDeviceInfo").unwrap();
     let b = src.find("take_photo").unwrap();
-    let out = overlay_code_refs(&lines, &[a..a + 16, b..b + 10]);
+    let out = overlay_code_refs(&highlighted, &[a..a + 16, b..b + 10]);
     let texts: Vec<Vec<(&str, Option<usize>)>> = out
         .iter()
         .map(|l| {
             l.iter()
-                .map(|r| (r.spans[0].text.as_str(), r.link))
+                .map(|r| (r.spans[0].text(code), r.link))
                 .collect()
         })
         .collect();
@@ -536,23 +551,37 @@ fn overlay_cuts_tokens_at_reference_ranges() {
 
 #[test]
 fn overlay_keeps_an_identifier_split_across_tokens_in_one_run() {
-    let span = |kind, text: &str| HighlightSpan {
-        kind,
-        text: text.into(),
-    };
-    let lines = vec![HighlightLine {
-        line_no: 1,
-        highlighted: false,
-        tokens: vec![
-            span(MdxTokenKind::Punctuation, "("),
-            span(MdxTokenKind::TypeName, "Camera"),
-            span(MdxTokenKind::Plain, "Position)"),
+    let code = "(CameraPosition)";
+    let highlighted = HighlightedCode {
+        lines: vec![HighlightLine {
+            line_no: 1,
+            highlighted: false,
+            span_start: 0,
+            span_end: 3,
+        }],
+        spans: vec![
+            HighlightSpan {
+                kind: MdxTokenKind::Punctuation,
+                start: 0,
+                end: 1,
+            },
+            HighlightSpan {
+                kind: MdxTokenKind::TypeName,
+                start: 1,
+                end: 7,
+            },
+            HighlightSpan {
+                kind: MdxTokenKind::Plain,
+                start: 7,
+                end: 16,
+            },
         ],
-    }];
-    let out = overlay_code_refs(&lines, &[1..15]);
+    };
+    let ranges = [1..15];
+    let out = overlay_code_refs(&highlighted, &ranges);
     let runs: Vec<(Vec<&str>, Option<usize>)> = out[0]
         .iter()
-        .map(|r| (r.spans.iter().map(|s| s.text.as_str()).collect(), r.link))
+        .map(|r| (r.spans.iter().map(|s| s.text(code)).collect(), r.link))
         .collect();
     assert_eq!(
         runs,

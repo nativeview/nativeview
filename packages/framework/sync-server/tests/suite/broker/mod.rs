@@ -49,6 +49,7 @@ fn join_local_peer<P: RoomPolicy + Send + 'static>(
     let join = SyncFrame::new(
         room_id,
         SyncBody::JoinRoom {
+            last_seq: 0,
             peer_id,
             role: PeerRole::CrdtPeer,
             token: String::new(),

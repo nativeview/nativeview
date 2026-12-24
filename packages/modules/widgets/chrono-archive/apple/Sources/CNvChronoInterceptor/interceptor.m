@@ -11,6 +11,11 @@
 #include <unistd.h>
 
 #include "nv/widgets/chrono_archive/interceptor.h"
+#if defined(__clang__) && defined(__has_feature) && __has_feature(modules)
+#pragma clang module import CNvAbi
+#else
+#include <nv/host/private_api.h>
+#endif
 
 static os_unfair_lock g_cb_lock = OS_UNFAIR_LOCK_INIT;
 static NvChronoSpliceCallback g_splice_cb = NULL;
@@ -342,6 +347,10 @@ static BOOL swizzle_instance_method(Class cls, SEL sel, IMP replacement, _Atomic
 
 bool nv_chrono_interceptor_install(NvChronoSpliceCallback callback, void *user_ctx) {
     nv_chrono_interceptor_set_callback(callback, user_ctx);
+#if !NV_ALLOW_PRIVATE_APIS
+    return false;
+#else
+    if (!nv_private_apis_allowed()) return false;
 
     static dispatch_once_t onceToken;
     static BOOL installed = NO;
@@ -387,6 +396,7 @@ bool nv_chrono_interceptor_install(NvChronoSpliceCallback callback, void *user_c
         installed = fhOk && (tlOk || phOk);
     });
     return installed;
+#endif
 }
 
 void nv_chrono_interceptor_set_callback(NvChronoSpliceCallback callback, void *user_ctx) {

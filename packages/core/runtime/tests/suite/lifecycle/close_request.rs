@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nativeview_test_support::count_allocs;
-use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs, ValidatedEvents};
+use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, InteractionEvent, SurfaceId, TimestampUs, ValidatedEvents};
 use nativeview_engine::Viewport;
 use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
@@ -22,6 +22,8 @@ struct Log {
     close_count: AtomicUsize,
     /// Timestamps of the routed `close` events (the triggering close key's).
     close_times: Mutex<Vec<u64>>,
+    /// Keys the app saw before the first `close`.
+    keys_before_close: Mutex<Vec<String>>,
     /// Timestamp of a close key the app consumes (a listener closed its own popup); 0: none.
     consume_at: AtomicU64,
 }
@@ -51,6 +53,12 @@ impl RuntimeApp for CloseApp {
         for ev in events.iter() {
             let consumed = ev.timestamp().0 == self.log.consume_at.load(Ordering::Relaxed);
             self.close_request |= self.report && ev.is_close_request_key_down() && !consumed;
+            if ev.interaction() == Some(InteractionEvent::KeyDown)
+                && self.close_on_request
+                && self.log.close_count.load(Ordering::Relaxed) == 0
+            {
+                self.log.keys_before_close.lock().expect("close log").push(ev.key().to_owned());
+            }
             if ev.is_custom() && ev.custom_name() == "close" {
                 self.log.close_count.fetch_add(1, Ordering::Relaxed);
                 if self.close_on_request {
@@ -206,6 +214,19 @@ fn non_escapable_modal_on_top_swallows_the_request() {
     let (mut rt, log, dialog, _) = mount(OverlayFlags::OPEN, OverlayLayer::Popover, true, true);
     assert!(dispatch(&mut rt, &key_batch("Escape", EventFlags::EMPTY)));
     assert_eq!(closes(&log).iter().map(|c| c.0).collect::<Vec<_>>(), [dialog]);
+}
+
+/// A `close` reaches the app right after its key, before the keys typed after it.
+#[test]
+fn the_close_precedes_later_keys_of_the_same_batch() {
+    let escapable = OverlayFlags::OPEN | OverlayFlags::CLOSE_ON_ESCAPE;
+    let (mut rt, log, ..) = mount(escapable, OverlayLayer::Popover, true, true);
+    let mut batch = EventBatchBuf::with_capacity(2, 32);
+    for (ts, key) in [(7, "Escape"), (8, "a")] {
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(ts), key, code: key, flags: EventFlags::EMPTY, key_code: 0 });
+    }
+    assert!(dispatch(&mut rt, &batch));
+    assert_eq!(*log.keys_before_close.lock().expect("close log"), ["Escape"]);
 }
 
 /// The routed `close` names the unconsumed close key (its timestamp), not the batch's last

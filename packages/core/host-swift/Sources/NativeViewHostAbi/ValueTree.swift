@@ -7,7 +7,8 @@ import NativeViewHost
 ///
 /// Storage is a chunked bump arena: one allocation per chunk (the chunks are linked through their
 /// first word), never one per node, and nothing moves once handed out. Scalars, and dynamic values
-/// that are scalars, allocate nothing.
+/// that are scalars, allocate nothing. `withScratch` starts the arena on a stack slab, for a graph
+/// that lives for one call.
 public final class NvValueTree {
     /// Usable bytes of the first chunk; each further chunk at least doubles (and fits twice the run
     /// that opened it), up to `maxChunkBytes`. Runs past that get a chunk of their own.
@@ -16,7 +17,13 @@ public final class NvValueTree {
     /// Each chunk starts with the link to the previous one, padded to the arena's alignment.
     private static let header = 16
 
-    private var chunk: UnsafeMutableRawPointer?
+    /// Bytes of the stack slab `withScratch` starts with.
+    static let scratchBytes = 4096
+
+    /// Owned chunks, newest first.
+    private var chunks: UnsafeMutableRawPointer?
+    /// The region being filled: the newest regular chunk, or the borrowed slab.
+    private var region: UnsafeMutableRawPointer?
     private var cursor = 0
     private var end = 0
     private var nextChunkBytes = NvValueTree.firstChunkBytes
@@ -25,8 +32,24 @@ public final class NvValueTree {
 
     public init() {}
 
+    /// Fills `slab` (which must outlive the tree) before allocating any chunk.
+    private init(slab: UnsafeMutableRawBufferPointer) {
+        region = slab.baseAddress
+        end = slab.count
+        nextChunkBytes = slab.count * 2
+    }
+
+    /// Runs `body` with a tree whose first `scratchBytes` lie in a temporary stack slab. The tree and
+    /// everything it handed out are valid only inside `body`.
+    public static func withScratch<R>(_ body: (NvValueTree) throws -> R) rethrows -> R {
+        try withUnsafeTemporaryAllocation(byteCount: scratchBytes, alignment: header) { slab in
+            let tree = NvValueTree(slab: slab)
+            return try withExtendedLifetime(tree) { try body(tree) }
+        }
+    }
+
     deinit {
-        var next = chunk
+        var next = chunks
         while let current = next {
             next = current.load(as: UnsafeMutableRawPointer?.self)
             current.deallocate()
@@ -42,6 +65,18 @@ public final class NvValueTree {
     public func int(_ v: Int64) -> NvValue { Self.tagged(NV_VAL_I64, NvValueData(i64_val: v)) }
 
     public func float(_ v: Double) -> NvValue { Self.tagged(NV_VAL_F64, NvValueData(f64_val: v)) }
+
+    // MARK: containers
+
+    /// `Array` over `items`, which must live as long as the value is read.
+    public func array(_ items: UnsafeBufferPointer<NvValue>) -> NvValue {
+        Self.tagged(NV_VAL_ARRAY, NvValueData(array_val: NvValueArray(ptr: items.baseAddress, len: items.count)))
+    }
+
+    /// `Map` over `entries`, which must live as long as the value is read.
+    public func map(_ entries: UnsafeBufferPointer<NvMapEntry>) -> NvValue {
+        Self.tagged(NV_VAL_MAP, NvValueData(map_val: NvValueMap(ptr: entries.baseAddress, len: entries.count)))
+    }
 
     // MARK: copied runs
 
@@ -99,6 +134,15 @@ public final class NvValueTree {
         }
     }
 
+    /// Runs `body` with `v` as an `NvValue` graph whose strings, bytes, and keys point straight into
+    /// `v`'s own encoding, copying none of them. The graph is valid only inside `body`.
+    public func withBorrowed<R>(_ v: DynamicValue, _ body: (NvValue) throws -> R) throws -> R {
+        try v.bytes.withUnsafeBufferPointer { encoded in
+            var r = v.reader
+            return try body(try build(&r, base: encoded.baseAddress))
+        }
+    }
+
     /// `DynamicValue` is validated (at most `binValueMaxDepth` deep), so the recursion is bounded and
     /// the reads below only fail on a broken invariant.
     private func build(_ r: inout BinReader, base: UnsafePointer<UInt8>?) throws(BinError) -> NvValue {
@@ -118,19 +162,19 @@ public final class NvValueTree {
             return Self.tagged(NV_VAL_BYTES, NvValueData(bytes_val: NvBufferSlice(ptr: s.ptr, len: s.len)))
         case .array:
             let count = try r.beginArray()
-            guard count > 0 else { return Self.tagged(NV_VAL_ARRAY, NvValueData(array_val: NvValueArray(ptr: nil, len: 0))) }
+            guard count > 0 else { return array(UnsafeBufferPointer(start: nil, count: 0)) }
             let items = try allocate(NvValue.self, count)
             for i in 0..<count { (items + i).initialize(to: try build(&r, base: base)) }
-            return Self.tagged(NV_VAL_ARRAY, NvValueData(array_val: NvValueArray(ptr: items, len: count)))
+            return array(UnsafeBufferPointer(start: items, count: count))
         case .map:
             let count = try r.beginMap()
-            guard count > 0 else { return Self.tagged(NV_VAL_MAP, NvValueData(map_val: NvValueMap(ptr: nil, len: 0))) }
+            guard count > 0 else { return map(UnsafeBufferPointer(start: nil, count: 0)) }
             let entries = try allocate(NvMapEntry.self, count)
             for i in 0..<count {
                 let key = try run(&r, base: base)
                 (entries + i).initialize(to: NvMapEntry(key: key, value: try build(&r, base: base)))
             }
-            return Self.tagged(NV_VAL_MAP, NvValueData(map_val: NvValueMap(ptr: entries, len: count)))
+            return map(UnsafeBufferPointer(start: entries, count: count))
         }
     }
 
@@ -155,43 +199,42 @@ public final class NvValueTree {
     }
 
     /// Uninitialized room for `count` (> 0) values.
-    private func allocate<T>(_: T.Type, _ count: Int) throws(BinError) -> UnsafeMutablePointer<T> {
+    func allocate<T>(_: T.Type, _ count: Int) throws(BinError) -> UnsafeMutablePointer<T> {
         let (bytes, overflow) = MemoryLayout<T>.stride.multipliedReportingOverflow(by: count)
         guard !overflow, bytes <= Int.max - Self.header else { throw .tooLarge }  // 32-bit `arm64_32`
         return reserve(bytes, alignment: MemoryLayout<T>.alignment).bindMemory(to: T.self, capacity: count)
     }
 
-    /// Chunks are `header`-aligned, so offsets aligned to any power of two up to `header` stay
+    /// Regions are `header`-aligned, so offsets aligned to any power of two up to `header` stay
     /// aligned in memory.
     private func reserve(_ byteCount: Int, alignment: Int) -> UnsafeMutableRawPointer {
         precondition(alignment > 0 && alignment <= Self.header && alignment & (alignment - 1) == 0, "unsupported alignment \(alignment)")
         let start = (cursor + alignment - 1) & ~(alignment - 1)
-        if let chunk, byteCount <= end - start {
+        if let region, byteCount <= end - start {
             cursor = start + byteCount
-            return chunk + start
+            return region + start
         }
         // No allocation this large can succeed: the same out-of-memory failure, reported up front.
         precondition(byteCount <= Int.max - Self.header, "NvValueTree: \(byteCount) bytes exceed the address space")
-        if byteCount > Self.maxChunkBytes, let current = chunk {
-            // Oversized: its own chunk, linked behind the current one, which keeps its free space.
-            let own = allocateChunk(usable: byteCount, previous: current.load(as: UnsafeMutableRawPointer?.self))
-            current.storeBytes(of: own, as: UnsafeMutableRawPointer?.self)
-            return own + Self.header
+        if byteCount > Self.maxChunkBytes, region != nil {
+            // Oversized: a chunk of its own; the current region keeps its free space.
+            return allocateChunk(usable: byteCount) + Self.header
         }
         // Grows geometrically with the runs it holds, so a series of medium runs (bigger than the
         // first chunk) costs O(log n) chunks, not one each.
         let usable = max(byteCount, nextChunkBytes)
         nextChunkBytes = min(usable, Self.maxChunkBytes / 2) * 2  // never overflows
-        let fresh = allocateChunk(usable: usable, previous: chunk)
-        chunk = fresh
+        let fresh = allocateChunk(usable: usable)
+        region = fresh
         cursor = Self.header + byteCount
         end = Self.header + usable
         return fresh + Self.header
     }
 
-    private func allocateChunk(usable: Int, previous: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer {
+    private func allocateChunk(usable: Int) -> UnsafeMutableRawPointer {
         let fresh = UnsafeMutableRawPointer.allocate(byteCount: Self.header + usable, alignment: Self.header)
-        fresh.storeBytes(of: previous, as: UnsafeMutableRawPointer?.self)
+        fresh.storeBytes(of: chunks, as: UnsafeMutableRawPointer?.self)
+        chunks = fresh
         return fresh
     }
 }

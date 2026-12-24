@@ -1,24 +1,30 @@
 //! Isolated HTTP session registry (`session_id = 0` default + `create_session`/`close_session`),
-//! `HttpCapabilities` reporting, W3C trace propagation, and interactive auth challenge tracking.
+//! `HttpCapabilities` reporting, and W3C trace propagation.
 
 pub mod metrics;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use nativeview_abi::NvModStatus;
 
 use crate::cache::{CookieJar, HttpCacheStore};
 use crate::client::{HttpClient, HttpClientConfig};
+use crate::platform::challenges::Challenges;
+use crate::platform::config::{HostPins, TransportConfig};
+use crate::platform::service::SessionService;
+use crate::platform::{Platform, PlatformStack};
+use crate::proxy::ProxySelector;
 use crate::spec::{
-    AuthChallenge, AuthChallengeDecision, HttpCacheConfig, HttpCachePolicy, HttpCapabilities,
-    HttpCookieConfig, HttpCookieMode, HttpEngine, HttpHeader, HttpNetworkConstraints,
-    HttpProxyConfig, HttpRedirectPolicy, HttpSchemePolicy, HttpSessionConfig, HttpSsrfPolicy,
-    HttpTlsConfig, HttpTlsVersion, HttpTracePropagation, push_http_auth_challenge,
+    HttpCacheConfig, HttpCachePolicy, HttpCapabilities, HttpCookieConfig, HttpCookieMode,
+    HttpEngine, HttpHeader, HttpNetworkConstraints, HttpProxyConfig, HttpRedirectPolicy,
+    HttpSchemePolicy, HttpSessionConfig, HttpSsrfPolicy, HttpTlsConfig, HttpTlsVersion,
+    HttpTracePropagation,
 };
-use crate::ssrf::{SchemePolicy, SsrfPolicy};
+use crate::ssrf::SsrfPolicy;
+use crate::transfer::{Journal, Owner, default_state_root};
 
 pub use metrics::{MetricsTracker, generate_traceparent, inject_w3c_trace_headers};
 
@@ -31,19 +37,32 @@ pub const fn rust_engine_capabilities() -> HttpCapabilities {
         streaming_response: true,
         streaming_request: true,
         multipart_file_stream: true,
-        background_download: false,
-        background_upload: false,
+        background_download: cfg!(any(target_os = "linux", windows)),
+        background_upload: cfg!(any(target_os = "linux", windows)),
         pause_resume: true,
         cert_pinning: false,
         mtls_os_keystore: false,
-        system_proxy: false,
-        auth_challenges: true,
+        system_proxy: cfg!(target_os = "linux"),
+        auth_challenges: false,
         http_cache: true,
         cookie_jar: true,
         webview_cookie_sync: false,
         transaction_metrics: true,
         keepalive_beacon: true,
         hardened_ssrf: true,
+    }
+}
+
+/// Capabilities of an engine that also offers the operating system's stack.
+pub(crate) const fn platform_capabilities(stack: &PlatformStack) -> HttpCapabilities {
+    HttpCapabilities {
+        http2: stack.http2,
+        http3: stack.http3,
+        cert_pinning: true,
+        mtls_os_keystore: true,
+        system_proxy: true,
+        auth_challenges: true,
+        ..rust_engine_capabilities()
     }
 }
 
@@ -54,16 +73,6 @@ pub const fn map_ssrf_policy(policy: HttpSsrfPolicy) -> SsrfPolicy {
         HttpSsrfPolicy::AllowAll => SsrfPolicy::AllowAll,
         HttpSsrfPolicy::BlockNonGlobal | HttpSsrfPolicy::BlockPrivate => SsrfPolicy::BlockNonGlobal,
         HttpSsrfPolicy::AllowLoopback => SsrfPolicy::AllowLoopback,
-    }
-}
-
-/// Converts a spec [`HttpSchemePolicy`] into [`SchemePolicy`].
-#[must_use]
-pub const fn map_scheme_policy(policy: HttpSchemePolicy) -> SchemePolicy {
-    match policy {
-        HttpSchemePolicy::HttpsOnly => SchemePolicy::HttpsOnly,
-        HttpSchemePolicy::HttpAndHttps => SchemePolicy::HttpAndHttps,
-        HttpSchemePolicy::HttpsOrLoopbackHttp => SchemePolicy::HttpsOrLoopbackHttp,
     }
 }
 
@@ -112,21 +121,32 @@ pub fn default_session_config() -> HttpSessionConfig {
 /// HTTP cache, and cookie jar).
 pub(crate) struct HttpSession {
     pub client: Arc<HttpClient>,
+    /// Present when the session was given a background identifier.
+    pub journal: Option<Arc<Journal>>,
+    pub service: Option<SessionService>,
 }
 
-/// Pending auth challenge slot resolved asynchronously by `respond_auth_challenge`.
-struct PendingChallenge {
-    decision: Mutex<Option<AuthChallengeDecision>>,
-    cv: Condvar,
+impl HttpSession {
+    pub(crate) fn owner(&self, session_id: u64) -> Owner {
+        Owner {
+            session_id,
+            client: Arc::clone(&self.client),
+            journal: self.journal.clone(),
+            service: self.service.clone(),
+        }
+    }
 }
 
-/// Registry of live sessions (`session_id = 0` default + created sessions) and auth challenges.
+/// Registry of live sessions (`session_id = 0` default + created sessions).
 pub(crate) struct SessionRegistry {
     default_session: Arc<HttpSession>,
+    /// Where background sessions keep their journals; without it they are unsupported.
+    pub state_root: Option<PathBuf>,
+    /// Carries sessions that ask for [`HttpEngine::Platform`]; without it the Rust client does.
+    pub platform: Option<PlatformStack>,
+    pub challenges: Arc<Challenges>,
     next_session_id: AtomicU64,
     sessions: Mutex<HashMap<u64, Arc<HttpSession>>>,
-    next_challenge_id: AtomicU64,
-    challenges: Mutex<HashMap<u64, Arc<PendingChallenge>>>,
 }
 
 impl SessionRegistry {
@@ -135,12 +155,21 @@ impl SessionRegistry {
         Self {
             default_session: Arc::new(HttpSession {
                 client: Arc::new(default_client),
+                journal: None,
+                service: None,
             }),
+            state_root: default_state_root(),
+            platform: PlatformStack::detect(),
+            challenges: Arc::default(),
             next_session_id: AtomicU64::new(1),
             sessions: Mutex::new(HashMap::new()),
-            next_challenge_id: AtomicU64::new(1),
-            challenges: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(crate) fn capabilities(&self) -> HttpCapabilities {
+        self.platform
+            .as_ref()
+            .map_or_else(rust_engine_capabilities, platform_capabilities)
     }
 
     pub(crate) fn default_client(&self) -> &Arc<HttpClient> {
@@ -159,49 +188,120 @@ impl SessionRegistry {
             .ok_or(NvModStatus::NotFound)
     }
 
+    /// Finds the open session with this background identifier.
+    pub(crate) fn find_background(&self, background_session_id: &str) -> Option<u64> {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.iter().find_map(|(id, session)| {
+            let journal = session.journal.as_ref()?;
+            (journal.background_session_id() == background_session_id).then_some(*id)
+        })
+    }
+
     pub(crate) fn create_session(&self, config: HttpSessionConfig) -> Result<u64, NvModStatus> {
+        if config.background_session_id.is_some() && self.state_root.is_none() {
+            return Err(NvModStatus::Unsupported);
+        }
+        let id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
+        let background = config.background_session_id.clone();
+        let (client, service) = match self.platform {
+            Some(stack) if config.engine == HttpEngine::Platform => {
+                let service = SessionService::new(&config, stack.service);
+                (self.platform_client(stack, id, config)?, service)
+            }
+            _ => (self.rust_client(config)?, None),
+        };
+        // Last, because opening the journal locks it.
+        let journal = match (&background, &self.state_root) {
+            (Some(id), Some(root)) => Some(Arc::new(Journal::open(root, id)?)),
+            _ => None,
+        };
+        let session = HttpSession {
+            client: Arc::new(client),
+            journal,
+            service,
+        };
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, Arc::new(session));
+        Ok(id)
+    }
+
+    fn platform_client(
+        &self,
+        stack: PlatformStack,
+        session_id: u64,
+        config: HttpSessionConfig,
+    ) -> Result<HttpClient, NvModStatus> {
+        let platform = Platform {
+            pins: HostPins::new(&config.tls.spki_sha256_pins)?,
+            transport: (stack.open)(&TransportConfig::new(&config)?)?,
+            challenges: Arc::clone(&self.challenges),
+            session_id,
+        };
+        Ok(HttpClient::on_platform(
+            self.client_config(config),
+            platform,
+        ))
+    }
+
+    fn rust_client(&self, config: HttpSessionConfig) -> Result<HttpClient, NvModStatus> {
+        // Fail closed when callers ask for protection this engine cannot provide: silently ignoring
+        // a pin, a proxy, or a network restriction would send traffic the caller meant to prevent.
+        if !config.tls.spki_sha256_pins.is_empty()
+            || config.tls.client_identity.is_some()
+            || config.tls.min_version != HttpTlsVersion::Tls12
+            || config.tls.max_version != HttpTlsVersion::Tls13
+            || (config.proxy == HttpProxyConfig::System && !cfg!(target_os = "linux"))
+            || (config.proxy != HttpProxyConfig::Direct
+                && config.ssrf_policy != HttpSsrfPolicy::AllowAll)
+            || config.constraints.restricts()
+            || config.cookies.mode == HttpCookieMode::SharedWithWebView
+        {
+            return Err(NvModStatus::Unsupported);
+        }
+        ProxySelector::from_config(&config.proxy).map_err(|_| NvModStatus::InvalidArg)?;
+        #[cfg(not(feature = "https"))]
+        if !config.tls.extra_ca_pem.is_empty() {
+            return Err(NvModStatus::Unsupported);
+        }
+        #[cfg(feature = "https")]
+        let extra_ca_pem = config.tls.extra_ca_pem.clone();
+        #[allow(unused_mut)]
+        let mut client_cfg = self.client_config(config);
+        // Propagate any extra PEM CA certs into rustls config when `https` is enabled.
+        #[cfg(feature = "https")]
+        if !extra_ca_pem.is_empty() {
+            let tls = crate::client::tls_config_with_extra_pem(&extra_ca_pem)
+                .map_err(|_| NvModStatus::InvalidArg)?;
+            client_cfg.tls_config = Some(tls);
+        }
+        Ok(HttpClient::with_config(client_cfg))
+    }
+
+    /// Applies the settings that mean the same whatever carries the requests.
+    fn client_config(&self, config: HttpSessionConfig) -> HttpClientConfig {
         let base_cfg = self.default_session.client.config().clone();
         let max_redirects = match config.redirect_policy {
             HttpRedirectPolicy::Follow { max_hops } => max_hops,
             HttpRedirectPolicy::Manual => 0,
         };
-        #[allow(unused_mut)]
-        let mut client_cfg = HttpClientConfig {
+        HttpClientConfig {
             ssrf_policy: map_ssrf_policy(config.ssrf_policy),
-            scheme_policy: map_scheme_policy(config.scheme_policy),
+            scheme_policy: config.scheme_policy.into(),
+            default_redirect_policy: config.redirect_policy,
             max_redirects,
             user_agent: config.user_agent.unwrap_or(base_cfg.user_agent),
             default_headers: config.default_headers,
             trace_propagation: config.trace_propagation,
             cache_config: Some(config.cache),
             cookie_config: Some(config.cookies),
+            proxy: config.proxy,
             ..base_cfg
-        };
-        // Propagate any extra PEM CA certs into rustls config when `https` is enabled.
-        #[cfg(feature = "https")]
-        if !config.tls.extra_ca_pem.is_empty() {
-            if let Ok(tls_cfg) = crate::client::tls_config_with_extra_pem(&config.tls.extra_ca_pem) {
-                client_cfg.tls_config = Some(tls_cfg);
-            } else {
-                return Err(NvModStatus::InvalidArg);
-            }
         }
-
-        let client = HttpClient::with_config(client_cfg);
-        let id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
-        self.sessions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                id,
-                Arc::new(HttpSession {
-                    client: Arc::new(client),
-                }),
-            );
-        Ok(id)
     }
 
-    pub(crate) fn close_session(&self, session_id: u64) -> Result<(), NvModStatus> {
+    pub(crate) fn close_session(&self, session_id: u64) -> Result<Arc<HttpSession>, NvModStatus> {
         if session_id == 0 {
             return Err(NvModStatus::InvalidArg);
         }
@@ -214,65 +314,8 @@ impl SessionRegistry {
             return Err(NvModStatus::NotFound);
         };
         sess.client.clear_pool();
-        Ok(())
-    }
-
-    /// Emits an `auth_challenge` event and waits up to `timeout` for `respond_auth_challenge`.
-    #[allow(dead_code)]
-    pub(crate) fn request_auth_challenge(
-        &self,
-        mut challenge: AuthChallenge,
-        timeout: Duration,
-    ) -> Option<AuthChallengeDecision> {
-        let id = self.next_challenge_id.fetch_add(1, Ordering::Relaxed);
-        challenge.challenge_id = id;
-        let pending = Arc::new(PendingChallenge {
-            decision: Mutex::new(None),
-            cv: Condvar::new(),
-        });
-        self.challenges
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, Arc::clone(&pending));
-        let _ = push_http_auth_challenge(challenge);
-
-        let deadline = std::time::Instant::now() + timeout;
-        let mut guard = pending.decision.lock().unwrap_or_else(|e| e.into_inner());
-        while guard.is_none() {
-            let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
-                break;
-            };
-            let (next, _) = pending
-                .cv
-                .wait_timeout(guard, rem)
-                .unwrap_or_else(|e| e.into_inner());
-            guard = next;
-        }
-        let result = guard.take();
-        self.challenges
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id);
-        result
-    }
-
-    pub(crate) fn respond_auth_challenge(
-        &self,
-        challenge_id: u64,
-        decision: AuthChallengeDecision,
-    ) -> Result<(), NvModStatus> {
-        let pending = self
-            .challenges
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&challenge_id);
-        let Some(pending) = pending else {
-            return Err(NvModStatus::NotFound);
-        };
-        let mut guard = pending.decision.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(decision);
-        pending.cv.notify_all();
-        Ok(())
+        self.challenges.close_session(session_id);
+        Ok(sess)
     }
 }
 

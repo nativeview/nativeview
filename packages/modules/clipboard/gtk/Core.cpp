@@ -416,7 +416,7 @@ std::optional<std::vector<uint8_t>> GtkClipboardHost::readImagePng(NvSurfaceToke
   });
 }
 
-void GtkClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, std::span<const uint8_t> png) {
+void GtkClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, nv::host::ByteView png) {
   nv::clipboard_detail::validate_png_bytes(png);
   std::vector<uint8_t> owned(png.begin(), png.end());
   nv::os_modules::run_sync_on_gtk_main(gate_, [this, owned = std::move(owned)]() mutable {
@@ -463,7 +463,7 @@ void GtkClipboardHost::readImagePngAsync(
 void GtkClipboardHost::writeImagePngAsync(
     NvSurfaceToken surface,
     uint64_t request_id,
-    std::span<const uint8_t> png,
+    nv::host::ByteView png,
     std::function<void(int32_t)> on_done) {
   {
     std::lock_guard<std::mutex> lock(state_->mu);

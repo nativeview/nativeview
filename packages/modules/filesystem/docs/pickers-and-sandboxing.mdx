@@ -12,7 +12,7 @@ This guide covers asynchronous file/folder pickers (`pick_files` / `pickFiles` a
 
 Opening files or folders runs asynchronously with `FilePickerOptions` so native dialogs never block the UI thread:
 
-- `title`: Optional dialog title (ignored on iOS `UIDocumentPickerViewController` and Android SAF).
+- `title`: Optional dialog title (ignored on iOS `UIDocumentPickerViewController`, Android SAF, and Web).
 - `initial_dir` (`initialDir`): Optional starting directory path.
 - `filters`: List of `FileFilter` entries restricting selectable file types (ignored when `pick_directories` / `pickDirectories` is `true`).
 - `allow_multiple` (`allowMultiple`): Allow selecting more than one file (on iOS, multi-select is disabled when picking directories).
@@ -131,6 +131,7 @@ Create filters with `FileFilter::new(name, extensions)`. Extensions are sanitize
 - Passing `"*"` or `"*.*"` acts as a wildcard (allowing all file types).
 - On Apple (`NSOpenPanel` / `UIDocumentPickerViewController`), explicit MIME types such as `"image/png"` or `"application/pdf"` are also accepted and mapped to `UTType`.
 - On Android, extensions are converted to MIME types through `MimeTypeMap`; unrecognized extensions fall back to `"*/*"`.
+- On Web, Chromium maps extensions to File System Access accept types and maps well-known starting directories (documents, downloads, desktop, music, pictures, videos) to `startIn`. Firefox and Safari map extensions to the hidden `<input accept>` attribute.
 
 ## Saving Files (`save_file`)
 
@@ -246,6 +247,15 @@ Every platform host follows the same contract so UI code does not confuse a norm
 <Callout kind="info" title="In-flight request IDs">
 `pick_files` and `save_file` return `Option<u64>`. Async Direct-FFI hosts return `Some(request_id)` while the dialog is in flight; synchronous or immediate backends (such as `MemoryFilesystem` and `NativeFilesystem`) complete inline and return `None`.
 </Callout>
+
+## File I/O and access grants
+
+Check `capabilities` before assuming raw local paths or in-place saves. On sandboxed hosts such as Web, use `read_file` and `write_file` directly on the returned URIs instead of opening paths directly.
+
+- **Browser OPFS**: Calling `write_file` on an `opfs://` URI creates intermediate directories automatically. OPFS URIs are implicitly granted and report `GrantState::Granted`.
+- **Browser picked handles**: On Chromium, `persist_grant` saves a picked handle in IndexedDB and returns an `nv-grant://` token. Pass that token to `resolve_grant` across reloads, and manage permission with `check_grant` or `request_grant`.
+- **File names**: In Rust, `uri_file_name` returns the name to show for any returned path or URI, for example `my notes.md` for `nv-file://3/my%20notes.md`.
+- **Browser fallback handles**: Files picked through a DOM file input are read-only and reject `persist_grant` with `Unsupported`. Save dialogs on browsers without File System Access return `nv-download://` URIs that start a download when `write_file` runs.
 
 ## Sandboxed `nv-path://` Asset Loading
 

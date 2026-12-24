@@ -8,7 +8,6 @@
 #![cfg(all(target_arch = "wasm32", feature = "web"))]
 
 use nativeview_abi::{NvModStatus, SurfaceToken};
-use nativeview_clipboard::spec::ClipboardBackend as _;
 use nativeview_clipboard::{ClipboardFormat, DirectClipboardClient, PNG_SIGNATURE};
 use nativeview_clipboard_web::{web_clipboard, web_clipboard_host_ops};
 use wasm_bindgen::{JsCast, JsValue};

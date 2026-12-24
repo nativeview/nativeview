@@ -96,7 +96,7 @@ fn tui_leaf_parity_catches_missing_tui_leaf_and_stale_or_invalid_exemptions() {
     ];
     let v = check_tui_leaf_parity_with(&skia, &tui, &bad_exemptions);
     assert!(
-        v.iter().any(|x| x.reason.contains("sorted alphabetically")),
+        v.iter().any(|x| x.reason.contains("must stay sorted")),
         "unsorted exemptions must fail: {v:?}"
     );
     assert!(

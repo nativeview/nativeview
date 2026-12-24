@@ -110,18 +110,11 @@ impl ApiIndex {
         if krate.docs.trim().is_empty() {
             return false;
         }
-        #[cfg(feature = "compile")]
-        {
-            let page = crate::compile_document(&krate.route(), "", &krate.docs);
-            let scope = crate::api::ApiScope::for_crate(Some(&krate.name));
-            self.referenced_items(&page.blocks, &scope)
-                .into_iter()
-                .any(|idx| usize::from(self.items[idx].crate_idx) == crate_idx)
-        }
-        #[cfg(not(feature = "compile"))]
-        {
-            self.crate_has_language(crate_idx, ApiLanguage::Rust)
-        }
+        let page = self.compile_docs(&krate.route(), &krate.docs);
+        let scope = crate::api::ApiScope::for_crate(Some(&krate.name));
+        self.referenced_items(&page.blocks, &scope)
+            .into_iter()
+            .any(|idx| usize::from(self.items[idx].crate_idx) == crate_idx)
     }
 
     /// Returns `true` when `content_route` resolves to `/api`, an indexed crate (`/api/<crate>`),

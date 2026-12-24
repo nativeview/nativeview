@@ -10,7 +10,7 @@ use crate::ast::{
     SourcePos as NativeSourcePos, StepItem as NativeStepItem, TabItem as NativeTabItem,
 };
 use crate::highlight::{
-    HighlightLine as NativeHighlightLine, HighlightSpan as NativeHighlightSpan,
+    HighlightSpan as NativeHighlightSpan, HighlightedCode as NativeHighlightedCode,
     MdxTokenKind as NativeMdxTokenKind,
 };
 use crate::spec::{
@@ -82,19 +82,24 @@ fn to_wire_pos(pos: NativeSourcePos) -> SourcePos {
     }
 }
 
-pub(super) fn to_wire_highlight_line(line: &NativeHighlightLine) -> HighlightLine {
-    HighlightLine {
-        line_no: to_u32(line.line_no),
-        highlighted: line.highlighted,
-        tokens: line
-            .tokens
-            .iter()
-            .map(|t: &NativeHighlightSpan| HighlightSpan {
-                kind: to_wire_token_kind(t.kind),
-                text: t.text.clone(),
-            })
-            .collect(),
-    }
+pub(super) fn to_wire_highlight_lines(
+    code: &str,
+    highlighted: &NativeHighlightedCode,
+) -> Vec<HighlightLine> {
+    highlighted
+        .iter_lines()
+        .map(|(line, spans)| HighlightLine {
+            line_no: line.line_no,
+            highlighted: line.highlighted,
+            tokens: spans
+                .iter()
+                .map(|t: &NativeHighlightSpan| HighlightSpan {
+                    kind: to_wire_token_kind(t.kind),
+                    text: t.text(code).to_owned(),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 fn to_wire_prop_value(v: &NativePropValue) -> PropValue {
@@ -265,7 +270,7 @@ fn to_wire_code_block(cb: &NativeCodeBlock) -> CodeBlock {
         live: cb.live,
         meta: cb.meta.clone(),
         code: cb.code.clone(),
-        highlighted: cb.highlighted.iter().map(to_wire_highlight_line).collect(),
+        highlighted: to_wire_highlight_lines(&cb.code, &cb.highlighted),
         line: to_u32(cb.line),
     }
 }

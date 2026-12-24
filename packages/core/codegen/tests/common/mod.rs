@@ -180,6 +180,13 @@ pub fn tool_available(tool: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
+/// Classpath for generated Kotlin: the compiled host runtime plus `kotlinx-coroutines-core-jvm`.
+pub fn kotlin_classpath(host_classes: &Path) -> String {
+    let coroutines = find_kotlinx_coroutines_jar().expect("kotlinx-coroutines-core-jvm jar required");
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    format!("{}{sep}{}", host_classes.display(), coroutines.display())
+}
+
 /// Locates `kotlinx-coroutines-core-jvm` JAR from env override or local Gradle/Maven caches.
 pub fn find_kotlinx_coroutines_jar() -> Option<std::path::PathBuf> {
     if let Ok(p) = std::env::var("NV_KOTLINX_COROUTINES_JAR") {

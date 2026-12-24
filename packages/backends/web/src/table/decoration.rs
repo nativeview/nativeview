@@ -43,7 +43,7 @@ impl WebSystemCommitCtx<'_> {
     #[cfg(target_arch = "wasm32")]
     pub fn set_styled_decoration_element(&mut self, node: NodeId, tag: &str, el: web_sys::Element, css: &str) {
         let _ = el.set_attribute("aria-hidden", "true");
-        let _ = el.set_attribute("style", css);
+        crate::events::wasm_helpers::set_style_text(&el, css);
         self.set_decoration_element(node, tag, el);
     }
 

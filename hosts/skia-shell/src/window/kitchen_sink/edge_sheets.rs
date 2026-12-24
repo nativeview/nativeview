@@ -212,6 +212,18 @@ fn kitchen_sink_skia_edge_sheets_and_interactive_presenter() {
         s.store().find_by_test_id("ks-edge-sheet").is_none()
     });
 
+    // Escape interrupts a sheet that is still sliding in.
+    click_test_id(&mut session, "ks-edge-sheet-top");
+    let opening_id = session.store().find_by_test_id("ks-edge-sheet").expect("Top sheet mounts on press");
+    let offset = session.store().try_row::<Transform>(opening_id).map_or(0.0, |t| t.translate_y());
+    assert!(offset < -1.5, "Top sheet must still be off its resting place, got {offset}");
+    session
+        .handle_keyboard_input(&Key::Named(NamedKey::Escape), None, none)
+        .expect("Escape interrupts the opening Top sheet");
+    pump_async_until(&mut session, "interrupted Top sheet unmount", |s| {
+        s.store().find_by_test_id("ks-edge-sheet").is_none()
+    });
+
     click_test_id(&mut session, "ks-edge-sheet-glass");
     let _ = wait_sheet_settled(&mut session, "ks-edge-sheet");
     save_png(&mut session, "skia-edge-sheet-glass.png");

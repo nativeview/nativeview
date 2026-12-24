@@ -145,7 +145,8 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     fs::write(opts.out.join(SEARCH_INDEX_FILE_NAME), &search_bytes)
         .map_err(|e| format!("failed to write {SEARCH_INDEX_FILE_NAME}: {e}"))?;
 
-    let ssg_assets = emit_ssg_pages_and_datasets(&opts.out, &site)?;
+    let api_ref = api_index.as_ref().map(|(idx, _)| idx);
+    let ssg_assets = emit_ssg_pages_and_datasets(&opts.out, &site, api_ref.map(Arc::as_ref))?;
     println!(
         "  SSG data: {} ({:.1} KiB) + {} pages ({:.1} KiB) | progress {:.1} KiB | benchmarks {:.1} KiB",
         ssg_assets.nav_manifest_rel,
@@ -156,7 +157,6 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         ssg_assets.benchmarks_bytes as f64 / 1024.0,
     );
 
-    let api_ref = api_index.as_ref().map(|(idx, _)| idx);
     let api_routes = collect_api_ssr_routes(api_ref.map(Arc::as_ref), &site_cfg);
     let api_stamp = ApiPagesStamp::new(&target_dir, &opts.out);
     let api_inputs = api_index.as_ref().map(|(_, raw)| ApiPageInputs {
@@ -349,6 +349,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &ssg_assets.encoded_data_srcs,
             Some(&ssg_assets.nav_manifest_rel),
             ssg_assets.page_paths.get(&page.route).map(String::as_str),
+            &mounted_chunks,
             api_ref.is_some(),
             has_playground,
         );

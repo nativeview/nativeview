@@ -57,22 +57,19 @@ private class InMemoryStorageTransport : NvTransport {
 fun main() {
     NvServiceRegistry.setDefaultTransport(InMemoryStorageTransport())
     // #region quickstart
-    val key = "session:theme".toByteArray(Charsets.UTF_8)
-    val value = "dark".toByteArray(Charsets.UTF_8)
-
     val (loaded, deleted, afterDelete) = StorageClient().use { storage ->
-        storage.put("prefs", key, value)
-        val loaded = storage.get("prefs", key)
+        storage.put("prefs", "session:theme", "dark")
+        val loaded = storage.get("prefs", "session:theme")
 
-        val deleted = storage.delete("prefs", key)
-        val afterDelete = storage.get("prefs", key)
+        val deleted = storage.delete("prefs", "session:theme")
+        val afterDelete = storage.get("prefs", "session:theme")
         Triple(loaded, deleted, afterDelete)
     }
     // #endregion quickstart
 
     val found = checkNotNull(loaded)
-    check(found.contentEquals(value))
+    check(found.decodeToString() == "dark")
     check(deleted)
     check(afterDelete == null)
-    println("Kotlin StorageClient example passed: ${String(found, Charsets.UTF_8)}")
+    println("Kotlin StorageClient example passed: ${found.decodeToString()}")
 }

@@ -2,108 +2,44 @@
 
 use nativeview_crdt::{CrdtRecord, PeerId};
 
+use crate::doc::record_timestamp;
 use crate::error::SyncError;
 use crate::wire::SyncRejectReason;
 
-pub(crate) fn validate_record_security(
+/// Checks that a record claims no other author than its session. A frame with one such record is
+/// hostile as a whole.
+pub(crate) fn validate_author(
     session_peer: PeerId,
     rec: &CrdtRecord,
-    now_ms: u64,
-    max_clock_drift_ms: u64,
 ) -> Result<(), (SyncRejectReason, SyncError)> {
-    match rec {
-        CrdtRecord::LwwSet {
-            op_id, timestamp, ..
-        } => {
-            if op_id.peer != session_peer {
-                return Err((
-                    SyncRejectReason::Unauthorized,
-                    SyncError::PeerSpoofing {
-                        session_peer,
-                        record_peer: op_id.peer,
-                    },
-                ));
-            }
-            let ts_peer = timestamp.peer_id;
-            if ts_peer != session_peer {
-                return Err((
-                    SyncRejectReason::Unauthorized,
-                    SyncError::PeerSpoofing {
-                        session_peer,
-                        record_peer: ts_peer,
-                    },
-                ));
-            }
-            let max_allowed = now_ms.saturating_add(max_clock_drift_ms);
-            if timestamp.physical_ms.0 > max_allowed {
-                return Err((
-                    SyncRejectReason::ClockDriftExceeded,
-                    SyncError::ClockDriftExceeded {
-                        record_ms: timestamp.physical_ms.0,
-                        server_ms: now_ms,
-                        max_drift_ms: max_clock_drift_ms,
-                    },
-                ));
-            }
-            Ok(())
+    let stated = match rec {
+        CrdtRecord::GCounterSet { peer, .. } | CrdtRecord::PnCounterSet { peer, .. } => Some(*peer),
+        // Only the room decides what is passed on.
+        CrdtRecord::Skipped { .. } => {
+            return Err((
+                SyncRejectReason::InvalidSchema,
+                SyncError::InvalidValue("a client cannot skip operations"),
+            ));
         }
-        CrdtRecord::GCounterSet { peer, op_id, .. }
-        | CrdtRecord::PnCounterSet { peer, op_id, .. } => {
-            if *peer != session_peer {
-                return Err((
-                    SyncRejectReason::Unauthorized,
-                    SyncError::PeerSpoofing {
-                        session_peer,
-                        record_peer: *peer,
-                    },
-                ));
-            }
-            if op_id.peer != session_peer {
-                return Err((
-                    SyncRejectReason::Unauthorized,
-                    SyncError::PeerSpoofing {
-                        session_peer,
-                        record_peer: op_id.peer,
-                    },
-                ));
-            }
-            Ok(())
-        }
-        CrdtRecord::OrSetAddU64 { op_id, .. } | CrdtRecord::OrSetAddString { op_id, .. } => {
-            if op_id.peer != session_peer {
-                return Err((
-                    SyncRejectReason::Unauthorized,
-                    SyncError::PeerSpoofing {
-                        session_peer,
-                        record_peer: op_id.peer,
-                    },
-                ));
-            }
-            Ok(())
-        }
-        CrdtRecord::OrSetRemove { remove_op, .. } | CrdtRecord::RgaDelete { remove_op, .. } => {
-            if remove_op.peer != session_peer {
-                return Err((
-                    SyncRejectReason::Unauthorized,
-                    SyncError::PeerSpoofing {
-                        session_peer,
-                        record_peer: remove_op.peer,
-                    },
-                ));
-            }
-            Ok(())
-        }
-        CrdtRecord::RgaInsert { id, .. } => {
-            if id.peer != session_peer {
-                return Err((
-                    SyncRejectReason::Unauthorized,
-                    SyncError::PeerSpoofing {
-                        session_peer,
-                        record_peer: id.peer,
-                    },
-                ));
-            }
-            Ok(())
+        _ => record_timestamp(rec).map(|timestamp| timestamp.peer_id),
+    };
+    for peer in [Some(rec.op_ids().id.peer), stated].into_iter().flatten() {
+        if peer != session_peer {
+            return Err((
+                SyncRejectReason::Unauthorized,
+                SyncError::PeerSpoofing {
+                    session_peer,
+                    record_peer: peer,
+                },
+            ));
         }
     }
+    Ok(())
+}
+
+/// Returns `true` when a record's clock is too far ahead. An honest author can have a wrong clock,
+/// so this refuses the record and not what else was sent with it.
+pub(crate) fn is_clock_ahead(rec: &CrdtRecord, now_ms: u64, max_drift_ms: u64) -> bool {
+    record_timestamp(rec)
+        .is_some_and(|timestamp| timestamp.physical_ms.0 > now_ms.saturating_add(max_drift_ms))
 }

@@ -1,16 +1,15 @@
 //! Syntax-highlighted declaration signature across SDK languages, with per-language API/std type
 //! links and quick-doc hover cards through the shared code-link layer.
 
-use nativeview_mdx::{ApiLanguage, HighlightSpan, MdxTokenKind};
-#[cfg(feature = "compile")]
-use nativeview_mdx::{highlighted_source, overlay_code_refs};
+use nativeview_mdx::{
+    ApiLanguage, HighlightSpan, MdxTokenKind, highlighted_source, overlay_code_refs,
+};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, Display, OverflowWrap, TextContent, WhiteSpace};
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component, table_fn};
 
-#[cfg(feature = "compile")]
-use crate::api_view::code_links::{code_link_view, resolve_code_links};
+use crate::api_view::code_links::{code_link_view, resolve_signature_links};
 use crate::render::code_block::highlight_with_ambient_highlighter;
 use crate::state::use_docs_state;
 use crate::theme::syntax_color;
@@ -44,55 +43,44 @@ pub(crate) fn ApiSignatureView(
             )
         },
         move |_: &(u64, Option<String>)| {
-            let lines =
-                highlight_with_ambient_highlighter(Some(language.highlight_tag()), &signature, &[]);
-            #[cfg(feature = "compile")]
-            let line_views: Vec<AnyView> = {
-                let links = resolve_code_links(state, language, &highlighted_source(&lines));
-                let ranges: Vec<_> = links.iter().map(|l| l.range.clone()).collect();
-                overlay_code_refs(&lines, &ranges)
-                    .into_iter()
-                    .map(|runs| {
-                        let spans: Vec<AnyView> = runs
-                            .into_iter()
-                            .map(|run| {
-                                let is_linked = run.link.is_some();
-                                let tokens: Vec<AnyView> = run
-                                    .spans
-                                    .into_iter()
-                                    .map(|span| token_view(span, compact, muted && !is_linked))
-                                    .collect();
-                                let tokens = AnyView::new(tokens);
-                                match run.link {
-                                    Some(i) => code_link_view(
-                                        state,
-                                        links[i].target.clone(),
-                                        tokens,
-                                        quick_doc,
-                                    ),
-                                    None => tokens,
-                                }
-                            })
-                            .collect();
-                        signature_line_node(compact, spans)
-                    })
-                    .collect()
-            };
-            #[cfg(not(feature = "compile"))]
-            let line_views: Vec<AnyView> = {
-                let _ = quick_doc;
-                lines
-                    .into_iter()
-                    .map(|line| {
-                        let spans: Vec<AnyView> = line
-                            .tokens
-                            .into_iter()
-                            .map(|span| token_view(span, compact, muted))
-                            .collect();
-                        signature_line_node(compact, spans)
-                    })
-                    .collect()
-            };
+            let highlighted = state
+                .with_untracked(|s| s.api_index.stored_highlight(language, &signature))
+                .unwrap_or_else(|| {
+                    highlight_with_ambient_highlighter(
+                        Some(language.highlight_tag()),
+                        &signature,
+                        &[],
+                    )
+                });
+            let links = resolve_signature_links(state, language, &highlighted_source(&highlighted, &signature));
+            let ranges: Vec<_> = links.iter().map(|l| l.range.clone()).collect();
+            let line_views: Vec<AnyView> = overlay_code_refs(&highlighted, &ranges)
+                .into_iter()
+                .map(|runs| {
+                    let spans: Vec<AnyView> = runs
+                        .into_iter()
+                        .map(|run| {
+                            let is_linked = run.link.is_some();
+                            let tokens: Vec<AnyView> = run
+                                .spans
+                                .into_iter()
+                                .map(|span| token_view(&signature, span, compact, muted && !is_linked))
+                                .collect();
+                            let tokens = AnyView::new(tokens);
+                            match run.link {
+                                Some(i) => code_link_view(
+                                    state,
+                                    links[i].target.clone(),
+                                    tokens,
+                                    quick_doc,
+                                ),
+                                None => tokens,
+                            }
+                        })
+                        .collect();
+                    signature_line_node(compact, spans)
+                })
+                .collect();
             signature_frame(compact, boxed).children(line_views)
         },
     )
@@ -150,9 +138,9 @@ fn signature_frame(compact: bool, boxed: bool) -> Node {
         })
 }
 
-fn token_view(span: HighlightSpan, compact: bool, soften: bool) -> AnyView {
+fn token_view(code: &str, span: HighlightSpan, compact: bool, soften: bool) -> AnyView {
     let kind = span.kind;
-    AnyView::new(Text(span.text).style(move || {
+    AnyView::new(Text(span.text(code).to_owned()).style(move || {
         let theme = use_theme();
         let fs = code_font_size(&theme, compact);
         let color = if soften && matches!(kind, MdxTokenKind::Plain | MdxTokenKind::Punctuation) {

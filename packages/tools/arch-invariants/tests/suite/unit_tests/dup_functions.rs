@@ -1,7 +1,9 @@
 //! `[INV:no-duplicate-functions]` detector: Type-2 catches across languages and the false
 //! positives it must never report.
 
-use nativeview_arch_invariants::dup_functions::{evaluate, find_duplicates, function_records, DuplicateGroup, Rule};
+use nativeview_arch_invariants::dup_functions::{
+    evaluate, find_duplicates, function_records, DuplicateGroup, Rule,
+};
 use nativeview_arch_invariants::source_lexer::Lang;
 
 fn names(g: &DuplicateGroup) -> Vec<&str> {

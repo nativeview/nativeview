@@ -3,12 +3,12 @@
 
 use nativeview_text_input::TextSelection;
 
-use super::edit::{MarkdownEdit, sel_range};
 use super::inline::{apply_code_block, apply_link, apply_mention, toggle_inline};
 use super::lines::{
     LinePrefix, ListMarker, is_blank, lines_in, parse_line_prefix, rewrite_lines, selected_lines,
 };
 use super::scan::InlineKind;
+use nativeview_ui::text_editing::{TextSnapshot, selected_range};
 
 /// Formatting actions supported by [`apply_markdown_format`] and the [`super::MarkdownInput`]
 /// toolbar / keyboard shortcuts.
@@ -54,8 +54,8 @@ pub fn apply_markdown_format(
     text: &str,
     selection: TextSelection,
     action: MarkdownFormatAction,
-) -> MarkdownEdit {
-    let (s, e) = sel_range(text, selection);
+) -> TextSnapshot {
+    let (s, e) = selected_range(text, selection);
     let clamped = selection.clamp(text);
     let rev = clamped.anchor > clamped.focus;
     let inline = |kind, placeholder| toggle_inline(text, s, e, rev, kind, placeholder);
@@ -71,8 +71,8 @@ pub fn apply_markdown_format(
             set_heading(text, selection, level.clamp(1, 6), true)
         }
         MarkdownFormatAction::HeadingCycle => {
-            let ls = super::edit::line_start(text, s);
-            let current = parse_line_prefix(&text[ls..super::edit::line_end(text, s)]).heading;
+            let ls = super::lines::line_start(text, s);
+            let current = parse_line_prefix(&text[ls..super::lines::line_end(text, s)]).heading;
             let next = match current {
                 0 => 1,
                 1 => 2,
@@ -90,7 +90,7 @@ pub fn apply_markdown_format(
 
 /// Returns `true` when every non-blank line touched by `selection` satisfies `pred`.
 fn all_lines(text: &str, selection: TextSelection, pred: impl Fn(&LinePrefix) -> bool) -> bool {
-    let (s, e) = sel_range(text, selection);
+    let (s, e) = selected_range(text, selection);
     let (ls, le) = selected_lines(text, s, e);
     let mut any = false;
     for (_, line) in lines_in(text, ls, le) {
@@ -107,7 +107,7 @@ fn all_lines(text: &str, selection: TextSelection, pred: impl Fn(&LinePrefix) ->
 
 /// Sets every selected line's heading to `level` (`0` removes it). With `toggle`, lines that all
 /// already have `level` are reset to paragraphs.
-fn set_heading(text: &str, selection: TextSelection, level: u8, toggle: bool) -> MarkdownEdit {
+fn set_heading(text: &str, selection: TextSelection, level: u8, toggle: bool) -> TextSnapshot {
     let level = if toggle && all_lines(text, selection, |p| p.heading == level) {
         0
     } else {
@@ -125,7 +125,7 @@ fn set_heading(text: &str, selection: TextSelection, level: u8, toggle: bool) ->
     })
 }
 
-fn toggle_blockquote(text: &str, selection: TextSelection) -> MarkdownEdit {
+fn toggle_blockquote(text: &str, selection: TextSelection) -> TextSnapshot {
     let remove = all_lines(text, selection, |p| p.quote_depth > 0);
     rewrite_lines(text, selection, |_, line, insert| {
         let p = parse_line_prefix(line);
@@ -156,7 +156,7 @@ fn list_kind(marker: ListMarker) -> Option<ListKind> {
 
 /// Toggles `kind` list markers: removes them when every selected line already uses `kind`,
 /// otherwise replaces any existing marker with `kind` (renumbering ordered items from 1).
-fn toggle_list(text: &str, selection: TextSelection, kind: ListKind) -> MarkdownEdit {
+fn toggle_list(text: &str, selection: TextSelection, kind: ListKind) -> TextSnapshot {
     let remove = all_lines(text, selection, |p| list_kind(p.marker) == Some(kind));
     rewrite_lines(text, selection, |index, line, insert| {
         let p = parse_line_prefix(line);

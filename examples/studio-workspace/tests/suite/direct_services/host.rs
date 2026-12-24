@@ -5,6 +5,7 @@ use super::*;
 
 
 pub type PickDoneCb = Box<dyn FnOnce(Result<Vec<String>, NvModStatus>) + Send>;
+pub type ReadDoneCb = Box<dyn FnOnce(Result<Vec<u8>, NvModStatus>) + Send>;
 pub type SaveDoneCb = Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>;
 
 #[derive(Default)]
@@ -55,6 +56,9 @@ pub enum FsDispatchMode {
 
 pub struct ControllableAsyncFs {
     pub mode: Mutex<FsDispatchMode>,
+    pub uris: Mutex<HashMap<String, std::path::PathBuf>>,
+    /// While set, `read_file` stays pending and parks its callback here.
+    pub parked_reads: Mutex<Option<Vec<ReadDoneCb>>>,
     pub pending_picks: Mutex<Vec<PickDoneCb>>,
     pub pending_saves: Mutex<Vec<SaveDoneCb>>,
     pub pick_calls: AtomicUsize,
@@ -67,6 +71,8 @@ impl ControllableAsyncFs {
     pub fn deferred() -> Self {
         Self {
             mode: Mutex::new(FsDispatchMode::Deferred),
+            uris: Mutex::new(HashMap::new()),
+            parked_reads: Mutex::new(None),
             pending_picks: Mutex::new(Vec::new()),
             pending_saves: Mutex::new(Vec::new()),
             pick_calls: AtomicUsize::new(0),
@@ -74,6 +80,15 @@ impl ControllableAsyncFs {
             cancel_calls: AtomicUsize::new(0),
             next_backend_id: AtomicU64::new(1),
         }
+    }
+
+    /// Maps an opaque document URI to a file on disk, like Android SAF or a browser file handle.
+    pub fn map_uri(&self, uri: &str, path: &std::path::Path) {
+        self.uris.lock().expect("uris lock").insert(uri.to_owned(), path.to_owned());
+    }
+
+    fn disk_path(&self, uri: &str) -> std::path::PathBuf {
+        self.uris.lock().expect("uris lock").get(uri).cloned().unwrap_or_else(|| uri.into())
     }
 
     pub fn set_mode(&self, mode: FsDispatchMode) {
@@ -115,7 +130,7 @@ impl FilesystemBackend for ControllableAsyncFs {
             supports_pick_files: true,
             supports_pick_directories: true,
             supports_save_in_place: true,
-            supports_file_io: false,
+            supports_file_io: true,
             supports_persistable_grants: false,
             supports_raw_paths: true,
         })
@@ -157,20 +172,24 @@ impl FilesystemAsyncBackend for ControllableAsyncFs {
 
     fn read_file(
         &self,
-        _uri: &str,
+        uri: &str,
         on_done: Box<dyn FnOnce(Result<Vec<u8>, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(Err(NvModStatus::Unsupported));
+        if let Some(parked) = self.parked_reads.lock().expect("reads lock").as_mut() {
+            parked.push(on_done);
+            return Some(self.next_backend_id.fetch_add(1, Ordering::Relaxed));
+        }
+        on_done(std::fs::read(self.disk_path(uri)).map_err(|_| NvModStatus::NotFound));
         None
     }
 
     fn write_file(
         &self,
-        _uri: &str,
-        _data: &[u8],
+        uri: &str,
+        data: &[u8],
         on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(Err(NvModStatus::Unsupported));
+        on_done(std::fs::write(self.disk_path(uri), data).map_err(|_| NvModStatus::IoError));
         None
     }
 

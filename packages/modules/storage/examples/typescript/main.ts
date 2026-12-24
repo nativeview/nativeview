@@ -61,14 +61,11 @@ function main(): void {
   // #region quickstart
   const storage = new StorageClient();
 
-  const key = new TextEncoder().encode('session:theme');
-  const value = new TextEncoder().encode('dark');
+  storage.put('prefs', 'session:theme', 'dark');
+  const loaded = storage.get('prefs', 'session:theme');
 
-  storage.put('prefs', key, value);
-  const loaded = storage.get('prefs', key);
-
-  const deleted = storage.delete('prefs', key);
-  const afterDelete = storage.get('prefs', key);
+  const deleted = storage.delete('prefs', 'session:theme');
+  const afterDelete = storage.get('prefs', 'session:theme');
   // #endregion quickstart
 
   if (!loaded || _nv.decodeUtf8Strict(loaded) !== 'dark') {

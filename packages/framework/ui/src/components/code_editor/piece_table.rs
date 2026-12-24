@@ -132,6 +132,8 @@ impl PieceTable {
     #[inline] pub fn can_redo(&self) -> bool { self.history.can_redo() }
     /// Returns the [`CodeSelection`] associated with the current history snapshot.
     #[inline] pub fn current_selection(&self) -> CodeSelection { self.history.current().1 }
+    /// Ends the current typing burst: the next coalesced insert is a step of its own.
+    pub fn end_burst(&mut self) { self.history.end_burst(); }
     /// Starts an undo transaction collapsing subsequent edits into one atomic undo step.
     pub fn begin_transaction(&mut self) { self.history.begin_transaction(); }
     /// Starts an undo transaction recording `before_sel` on the pre-transaction history entry.

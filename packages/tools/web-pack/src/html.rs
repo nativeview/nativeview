@@ -93,27 +93,30 @@ pub fn render_js_fallback_boot_module(
         } else {
             "const p=(u,i)=>{if(typeof document===\"undefined\")return;const k=document.createElement(\"link\");k.rel=\"modulepreload\";k.href=new URL(u,import.meta.url).href;k.integrity=i;k.crossOrigin=\"anonymous\";document.head.appendChild(k);};"
         };
+        // The engine boots once; every `init()` call then loads the chunks still missing from
+        // `_initialChunks`, so concurrent calls and retries after a failed chunk stay correct.
+        let boot_once = format!(
+            "let booted;\
+             const boot=async()=>{{const h=__nvInstallJsChunks();{preloads}\
+             await import(\"{app_url}\");\
+             return{{h,exp:globalThis.__rt.initWbg()}};}};"
+        );
         let boot_body = format!(
             "globalThis.__nvWebEngine=\"js\";\
-             if(globalThis.__wbg_exports)return globalThis.__wbg_exports;\
-             const h=__nvInstallJsChunks();{preloads}\
-             await import(\"{app_url}\");\
-             const exp=globalThis.__rt.initWbg();\
-             const initIds=h._initialChunks;\
-             if(Array.isArray(initIds)&&initIds.length){{\
-             const todo=initIds.filter((id)=>h._jsChunks[id]&&!h.isChunkLoaded(id));\
+             const {{h,exp}}=await(booted??=boot().catch((e)=>{{booted=undefined;throw e;}}));\
+             const todo=(h._initialChunks||[]).filter((id)=>h._jsChunks[id]&&!h.isChunkLoaded(id));\
              if(todo.length){{{shared_preload}await Promise.all(todo.map((id)=>h.loadChunk(id)));}}\
-             }}return exp;"
+             return exp;"
         );
         return match wasm_entry_specifier {
             Some(wasm_spec) => {
                 let escaped_wasm = escape_js_str(wasm_spec);
                 format!(
-                    "{loader}{preload_helper}export default async function init(a){{if(typeof WebAssembly===\"object\"){{globalThis.__nvWebEngine=\"wasm\";const m=await import(\"{escaped_wasm}\");await m.default(a);return m;}}{boot_body}}}\n"
+                    "{loader}{preload_helper}{boot_once}export default async function init(a){{if(typeof WebAssembly===\"object\"){{globalThis.__nvWebEngine=\"wasm\";const m=await import(\"{escaped_wasm}\");await m.default(a);return m;}}{boot_body}}}\n"
                 )
             }
             None => format!(
-                "{loader}{preload_helper}export default async function init(){{{boot_body}}}\n"
+                "{loader}{preload_helper}{boot_once}export default async function init(){{{boot_body}}}\n"
             ),
         };
     }

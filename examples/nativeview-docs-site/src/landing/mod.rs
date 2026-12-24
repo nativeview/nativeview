@@ -41,8 +41,8 @@ pub use examples::ExamplesGalleryPage;
 
 define_routes! {
     /// Typed custom full-bleed routes for `nativeview-docs-site` with automatic WASM route
-    /// splitting (`__nv_split_docs_*` + `document.__nvHost.loadChunk`) and zero-indirection
-    /// direct mounting on native targets.
+    /// splitting (`__nv_split_docs_*` + `document.__nvHost.loadChunk`) and synchronous
+    /// mounting on native targets.
     pub enum DocsSiteCustomRoute {
         #[route("/", title = "Native View Engine", split = "docs_landing")]
         #[view(|| LandingPage::new(), setup: |cx| {

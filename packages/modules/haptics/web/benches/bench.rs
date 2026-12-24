@@ -13,7 +13,7 @@ mod native {
     use criterion::{criterion_group, BatchSize, Criterion};
     use nativeview_abi::{OwnedHostOps, SurfaceToken};
     use nativeview_haptics::{
-        box_haptics_host_ops, DirectHapticsClient, HapticsBackend as _, NvModHapticsHostOps,
+        box_haptics_host_ops, DirectHapticsClient, NvModHapticsHostOps,
     };
     use nativeview_haptics_web::WebHaptics;
 

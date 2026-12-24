@@ -38,10 +38,9 @@ precondition(kind == .image)
 let mime = try extractor.detectMime(kind: kind, name: "misnamed.txt", bytes: png)
 precondition(mime == "image/png")
 
-let pdf = Array("%PDF-1.7\n".utf8)
-let pdfKind = try extractor.detectKind(name: "upload.bin", bytes: pdf)
+let pdfKind = try extractor.detectKind(name: "upload.bin", bytes: "%PDF-1.7\n")
 precondition(pdfKind == .pdf)
-let pdfMime = try extractor.detectMime(kind: pdfKind, name: "upload.bin", bytes: pdf)
+let pdfMime = try extractor.detectMime(kind: pdfKind, name: "upload.bin", bytes: "%PDF-1.7\n")
 precondition(pdfMime == "application/pdf")
 ```
 
@@ -53,10 +52,9 @@ DocumentExtractClient().use { extractor ->
     check(kind == DocumentKind.Image)
     check(extractor.detectMime(kind, "misnamed.txt", png) == "image/png")
 
-    val pdf = "%PDF-1.7\n".toByteArray(Charsets.UTF_8)
-    val pdfKind = extractor.detectKind("upload.bin", pdf)
+    val pdfKind = extractor.detectKind("upload.bin", "%PDF-1.7\n")
     check(pdfKind == DocumentKind.Pdf)
-    check(extractor.detectMime(pdfKind, "upload.bin", pdf) == "application/pdf")
+    check(extractor.detectMime(pdfKind, "upload.bin", "%PDF-1.7\n") == "application/pdf")
 }
 ```
 
@@ -69,10 +67,9 @@ final kind = extractor.detectKind('misnamed.txt', png);
 assert(kind == DocumentKind.image);
 assert(extractor.detectMime(kind, 'misnamed.txt', png) == 'image/png');
 
-final pdf = Uint8List.fromList(utf8.encode('%PDF-1.7\n'));
-final pdfKind = extractor.detectKind('upload.bin', pdf);
+final pdfKind = extractor.detectKind('upload.bin', '%PDF-1.7\n');
 assert(pdfKind == DocumentKind.pdf);
-assert(extractor.detectMime(pdfKind, 'upload.bin', pdf) == 'application/pdf');
+assert(extractor.detectMime(pdfKind, 'upload.bin', '%PDF-1.7\n') == 'application/pdf');
 ```
 
 ```cpp
@@ -85,11 +82,9 @@ assert(kind && *kind == nv::hybrid::DocumentKind::Image);
 auto mime = extractor.detect_mime(*kind, "misnamed.txt", png);
 assert(mime && *mime == "image/png");
 
-const std::string pdf_raw = "%PDF-1.7\n";
-const std::vector<uint8_t> pdf(pdf_raw.begin(), pdf_raw.end());
-auto pdf_kind = extractor.detect_kind("upload.bin", pdf);
+auto pdf_kind = extractor.detect_kind("upload.bin", "%PDF-1.7\n");
 assert(pdf_kind && *pdf_kind == nv::hybrid::DocumentKind::Pdf);
-auto pdf_mime = extractor.detect_mime(*pdf_kind, "upload.bin", pdf);
+auto pdf_mime = extractor.detect_mime(*pdf_kind, "upload.bin", "%PDF-1.7\n");
 assert(pdf_mime && *pdf_mime == "application/pdf");
 ```
 
@@ -104,10 +99,9 @@ if (extractor.detectMime(kind, 'misnamed.txt', png) !== 'image/png') {
   throw new Error('expected image/png');
 }
 
-const pdf = new TextEncoder().encode('%PDF-1.7\n');
-const pdfKind = extractor.detectKind('upload.bin', pdf);
+const pdfKind = extractor.detectKind('upload.bin', '%PDF-1.7\n');
 if (pdfKind !== DocumentKind.Pdf) throw new Error('expected Pdf');
-if (extractor.detectMime(pdfKind, 'upload.bin', pdf) !== 'application/pdf') {
+if (extractor.detectMime(pdfKind, 'upload.bin', '%PDF-1.7\n') !== 'application/pdf') {
   throw new Error('expected application/pdf');
 }
 ```

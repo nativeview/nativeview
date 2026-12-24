@@ -7,6 +7,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::proxy::ProxyEndpoint;
 use crate::ssrf::{SchemePolicy, SsrfPolicy, is_ip_allowed, is_loopback_ip};
 
 /// Default maximum idle connections retained per `(scheme, host, port, tls_key)` origin.
@@ -16,23 +17,31 @@ pub const DEFAULT_MAX_IDLE_TOTAL: usize = 64;
 /// Default idle TTL for pooled HTTP/1.1 keep-alive connections (`60 s`).
 pub const DEFAULT_IDLE_TTL: Duration = Duration::from_secs(60);
 
-/// Pool lookup key isolating plaintext/TLS, host, port, and TLS configuration identity.
+/// Pool lookup key isolating plaintext/TLS, host, port, TLS configuration, and proxy.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PoolKey {
     pub is_https: bool,
     pub host_lower: String,
     pub port: u16,
     pub tls_cfg_key: u64,
+    pub proxy: Option<ProxyEndpoint>,
 }
 
 impl PoolKey {
     #[must_use]
-    pub(crate) fn new(is_https: bool, host: &str, port: u16, tls_cfg_key: u64) -> Self {
+    pub(crate) fn new(
+        is_https: bool,
+        host: &str,
+        port: u16,
+        tls_cfg_key: u64,
+        proxy: Option<ProxyEndpoint>,
+    ) -> Self {
         Self {
             is_https,
-            host_lower: host.to_ascii_lowercase(),
+            host_lower: crate::url::lowercase_key(host),
             port,
             tls_cfg_key,
+            proxy,
         }
     }
 }
@@ -64,7 +73,7 @@ impl TransportStream {
             Ok(_) => {
                 // Plaintext idle sockets should not have unsolicited unread bytes; TLS 1.3 may
                 // carry a NewSessionTicket post-handshake message.
-                matches!(self, Self::Plain(_)) == false
+                !matches!(self, Self::Plain(_))
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => true,
             Err(_) => false,
@@ -123,11 +132,10 @@ impl PooledConn {
         if self.parked_at.elapsed() >= ttl {
             return false;
         }
+        // Any unread decrypted HTTP bytes remaining in BufReader (Plain or Tls) indicate
+        // desynced framing and must never be reused across requests.
         if !self.reader.buffer().is_empty() {
-            // Unexpected trailing bytes in plaintext buffer mean desynced framing; evict.
-            if matches!(self.reader.get_ref(), TransportStream::Plain(_)) {
-                return false;
-            }
+            return false;
         }
         self.reader.get_ref().is_socket_alive()
     }
@@ -171,11 +179,7 @@ impl Default for ConnectionPool {
 
 impl ConnectionPool {
     #[must_use]
-    pub(crate) fn new(
-        max_idle_per_host: usize,
-        max_idle_total: usize,
-        idle_ttl: Duration,
-    ) -> Self {
+    pub(crate) fn new(max_idle_per_host: usize, max_idle_total: usize, idle_ttl: Duration) -> Self {
         Self {
             inner: Mutex::new(PoolInner {
                 buckets: HashMap::new(),
@@ -221,6 +225,9 @@ impl ConnectionPool {
     /// Parks a clean keep-alive connection back into the pool, evicting expired or oldest idle
     /// entries when configured caps are reached.
     pub(crate) fn put(&self, key: PoolKey, mut conn: PooledConn) {
+        if !conn.reader.buffer().is_empty() {
+            return;
+        }
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let st = &mut *guard;
         if st.max_idle_per_host == 0 || st.max_idle_total == 0 {
@@ -281,6 +288,9 @@ impl ConnectionPool {
     #[cfg(test)]
     #[allow(dead_code)]
     pub(crate) fn idle_count(&self) -> usize {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).total_idle
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .total_idle
     }
 }

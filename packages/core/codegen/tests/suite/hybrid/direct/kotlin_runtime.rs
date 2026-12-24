@@ -186,6 +186,10 @@ fun main(args: Array<String>) {
             check(math.formatLabel("jvm", -7) == "jvm:-7", "live JVM JNI formatLabel")
             val xored = math.xorBytes(byteArrayOf(0x10, 0xFF.toByte()), 0xAA)
             check(xored.size == 2 && xored[0] == 0xBA.toByte() && xored[1] == 0x55.toByte(), "live JVM JNI xorBytes")
+            // A string argument is its UTF-8 bytes: empty, emoji, embedded NUL, and past the retained buffer.
+            for (s in listOf("", "account:alice", "é世🚀", "a\u0000b", "é世🚀".repeat(20_000))) {
+                check(math.xorBytes(s, 0).contentEquals(s.toByteArray()), "live JVM JNI xorBytes(String)")
+            }
             check(math.checkedDiv(84L, 2L) == 42L, "live JVM JNI checkedDiv")
             check(math.parseNonEmpty(null) == null, "live JVM JNI parseNonEmpty null")
             check(math.parseNonEmpty("") == "", "live JVM JNI parseNonEmpty empty")

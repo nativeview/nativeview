@@ -14,6 +14,7 @@ mod deadline;
 mod overrides;
 mod registry;
 mod slots;
+mod work_clock;
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +37,7 @@ pub use overrides::{
 };
 pub use deadline::FrameDeadline;
 pub use registry::FrameTickRegistry;
+pub use work_clock::{set_work_clock, work_clock_us, WorkClockFn};
 
 /// Maximum wall-clock delta forwarded to per-frame participants (100 ms).
 pub const MAX_DT_S: f32 = 0.1;

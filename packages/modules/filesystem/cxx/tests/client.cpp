@@ -1,9 +1,11 @@
 #include <nv/filesystem/FilesystemHybridSpec.generated.hpp>
+#include <nv/filesystem/helpers.hpp>
 #include <nv/host/testing/runtime_loader.hpp>
 
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -85,7 +87,7 @@ class StubFilesystemProvider final : public FilesystemProvider {
     on_done(NV_MOD_OK, it->second);
   }
 
-  void writeFile(NvSurfaceToken, uint64_t, std::string_view uri, std::span<const uint8_t> data,
+  void writeFile(NvSurfaceToken, uint64_t, std::string_view uri, nv::host::ByteView data,
                  std::function<void(int32_t)> on_done) override {
     files[std::string(uri)] = std::vector<uint8_t>(data.begin(), data.end());
     on_done(NV_MOD_OK);
@@ -414,11 +416,73 @@ void test_live_runtime_router() {
   reg.unregister();
 }
 
+void test_local_io_helpers() {
+  const auto root = std::filesystem::temp_directory_path() / "nv_fs_cxx_reg_test";
+  std::error_code ec;
+  std::filesystem::remove_all(root, ec);
+  std::filesystem::create_directories(root);
+
+  const auto file_path = root / "hello world.txt";
+  const std::string file_str = nv::filesystem_cxx::path_to_utf8(file_path);
+  const std::vector<uint8_t> payload = {'h', 'i', '!', '\0', 0xFF};
+
+  int32_t st = NV_MOD_INTERNAL_ERROR;
+  nv::filesystem_cxx::dispatch_local_write_file(file_str, payload, [&](int32_t s) { st = s; });
+  assert(st == NV_MOD_OK);
+
+  // Finding 6: RFC 8089 case-insensitive FILE:// + localhost + percent-decoding.
+  std::string encoded = file_str;
+  const size_t sp = encoded.find(' ');
+  if (sp != std::string::npos) encoded.replace(sp, 1u, "%20");
+  std::vector<uint8_t> got;
+  nv::filesystem_cxx::dispatch_local_read_file(
+      "FILE://LOCALHOST" + encoded, [&](int32_t s, std::vector<uint8_t> b) {
+        st = s;
+        got = std::move(b);
+      });
+  assert(st == NV_MOD_OK && got == payload);
+
+  // Reject non-local host, localhost prefix boundary, %00, %ZZ, %2, invalid UTF-8.
+  for (const std::string_view bad : {
+           std::string_view("file://evil.com/etc/passwd"),
+           std::string_view("file://localhostfoo/etc/passwd"),
+           std::string_view("file:///tmp/a%00b"),
+           std::string_view("file:///tmp/a%ZZb"),
+           std::string_view("file:///tmp/a%2"),
+           std::string_view("file:///tmp/%FF"),
+           std::string_view("file://localhost"),
+       }) {
+    nv::filesystem_cxx::dispatch_local_read_file(bad, [&](int32_t s, std::vector<uint8_t>) { st = s; });
+    assert(st == NV_MOD_INVALID_ARG);
+  }
+  nv::filesystem_cxx::dispatch_local_read_file(
+      "https://example.com/a", [&](int32_t s, std::vector<uint8_t>) { st = s; });
+  assert(st == NV_MOD_UNSUPPORTED);
+
+  // Finding 3 & 4: read/write/delete on directory return NV_MOD_IO_ERROR (no OOM, no dir wipe).
+  const std::string dir_str = nv::filesystem_cxx::path_to_utf8(root);
+  nv::filesystem_cxx::dispatch_local_read_file(dir_str, [&](int32_t s, std::vector<uint8_t>) { st = s; });
+  assert(st == NV_MOD_IO_ERROR);
+  nv::filesystem_cxx::dispatch_local_write_file(dir_str, payload, [&](int32_t s) { st = s; });
+  assert(st == NV_MOD_IO_ERROR);
+  nv::filesystem_cxx::dispatch_local_delete_file(dir_str, [&](int32_t s) { st = s; });
+  assert(st == NV_MOD_IO_ERROR);
+  assert(std::filesystem::exists(file_path));
+
+  // Finding 10: missing parent returns NV_MOD_NOT_FOUND.
+  nv::filesystem_cxx::dispatch_local_write_file(
+      dir_str + "/no_such_parent/file.bin", payload, [&](int32_t s) { st = s; });
+  assert(st == NV_MOD_NOT_FOUND);
+
+  std::filesystem::remove_all(root, ec);
+}
+
 }  // namespace
 
 int main() {
   test_in_process_and_cancel();
   test_mock_transport();
+  test_local_io_helpers();
   test_live_runtime_router();
   std::cout << "filesystem C++ FilesystemClient tests passed\n";
   return 0;

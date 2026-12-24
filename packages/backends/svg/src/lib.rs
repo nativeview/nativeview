@@ -81,7 +81,7 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, ColorScheme, NodeId};
 use nativeview_compositor::{
     next_plugin_epoch, replay_scene_into, CompositorFrameHook, CompositorFrameHookList,
-    CompositorScene, SceneDirtyKind, SceneSyncEnv,
+    CompositorScene, RetainedTableRegistry, SceneDirtyKind, SceneSyncEnv,
 };
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{
@@ -327,17 +327,12 @@ impl<L: StoreLayoutEngine> SvgBackend<L> {
     }
 
     #[inline]
-    pub(crate) fn bump_plugin_epoch(&mut self, node: NodeId) {
-        nativeview_compositor::bump_plugin_epoch(&mut self.plugin_epochs, node);
-    }
-
-    #[inline]
     pub(crate) fn with_compositor<R>(
         &mut self,
         store: &NodeStore,
         f: impl FnOnce(
             &mut CompositorScene,
-            &SceneSyncEnv<'_, L, CompositorFrameHookList, SvgTableRegistry>,
+            &SceneSyncEnv<'_, L, CompositorFrameHookList, RetainedTableRegistry<Arc<dyn SvgTableSystem>>>,
         ) -> R,
     ) -> R {
         let env = SceneSyncEnv {
@@ -345,7 +340,7 @@ impl<L: StoreLayoutEngine> SvgBackend<L> {
             layout_scene: &self.layout_scene,
             focused_node: None,
             frame_hooks: &self.frame_hooks,
-            plugins: &self.table_registry,
+            plugins: &*self.table_registry,
             plugin_epochs: &self.plugin_epochs,
             base_plugin_epoch: self.base_plugin_epoch,
         };

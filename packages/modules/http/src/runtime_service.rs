@@ -7,8 +7,8 @@ use core::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
-    dispatch_rust_async_wire, dispatch_rust_sync_wire, InterfaceId, NvAsyncBytesDone, NvModStatus,
-    RustServiceHandle, RustServiceOps, SurfaceToken,
+    InterfaceId, NvAsyncBytesDone, NvModStatus, RustServiceHandle, RustServiceOps, SurfaceToken,
+    dispatch_rust_async_wire, dispatch_rust_sync_wire,
 };
 
 use crate::client::{HttpClient, HttpClientConfig};

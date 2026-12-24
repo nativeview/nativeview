@@ -137,4 +137,43 @@ final class DirectBatchTests: XCTestCase {
         XCTAssertTrue(isBatchProtocolStatus(ModStatus.codec.rawValue))
         XCTAssertFalse(isBatchProtocolStatus(ModStatus.notFound.rawValue))
     }
+
+    func testWireBytesConformancesAndPutBytes() throws {
+        let arr: [UInt8] = [1, 2, 3]
+        let slice: ArraySlice<UInt8> = arr[1..<3]
+        let contig: ContiguousArray<UInt8> = [4, 5]
+        let data = Data([6, 7])
+        let str = "account:alice 🚀 café"
+        let sub: Substring = str.dropFirst(8)
+        let nulStr = "a\0b"
+
+        var w = WireWriter()
+        try w.putBytes("")
+        try w.putBytes(str)
+        try w.putBytes(sub)
+        try w.putBytes(nulStr)
+        try w.putBytes(arr)
+        try w.putBytes(slice)
+        try w.putBytes(contig)
+        try w.putBytes(data)
+        try arr.withUnsafeBytes { raw in
+            try w.putBytes(raw)
+        }
+        try arr.withUnsafeBufferPointer { buf in
+            try w.putBytes(buf)
+        }
+
+        var r = WireReader(w.bytes)
+        XCTAssertEqual(try r.readBytes(), [])
+        XCTAssertEqual(try r.readBytes(), Array(str.utf8))
+        XCTAssertEqual(try r.readBytes(), Array(sub.utf8))
+        XCTAssertEqual(try r.readBytes(), [0x61, 0x00, 0x62])
+        XCTAssertEqual(try r.readBytes(), arr)
+        XCTAssertEqual(try r.readBytes(), [2, 3])
+        XCTAssertEqual(try r.readBytes(), [4, 5])
+        XCTAssertEqual(try r.readBytes(), [6, 7])
+        XCTAssertEqual(try r.readBytes(), arr)
+        XCTAssertEqual(try r.readBytes(), arr)
+        try r.requireEnd()
+    }
 }

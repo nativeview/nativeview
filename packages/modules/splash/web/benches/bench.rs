@@ -9,7 +9,7 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nativeview_abi::SurfaceToken;
-    use nativeview_splash::{DirectSplashClient, SplashBackend as _};
+    use nativeview_splash::DirectSplashClient;
     use nativeview_splash_web::{web_splash, web_splash_host_ops};
 
     fn bench_web_splash(c: &mut Criterion) {

@@ -46,7 +46,7 @@ impl ProjectionLayout for StoreLayout<'_> {
 
 /// Parents and non-identity authored transforms copied from C-ABI commit views (hosts that
 /// drive an app-registered hook over the C ABI have no `NodeStore`).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct TreeCache {
     parents: Vec<NodeId>,
     transforms: Vec<(NodeId, Transform2D)>,

@@ -522,7 +522,7 @@ impl StudioSyncController {
             }
             match room_status {
                 RoomStatus::Connected | RoomStatus::Syncing => SyncConnectionAction::GoOffline,
-                RoomStatus::Offline => SyncConnectionAction::Reconnect,
+                RoomStatus::Offline | RoomStatus::Refused => SyncConnectionAction::Reconnect,
                 RoomStatus::Connecting => SyncConnectionAction::Connecting,
             }
         })

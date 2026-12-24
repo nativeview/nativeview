@@ -10,6 +10,14 @@ use crate::media_css::{CompiledConditionalRule, ConditionalTier};
 use crate::state_css::CompiledStyleRule;
 use crate::table_system::WebTableRegistry;
 
+/// Byte spans of the box geometry (sizes, insets) in the declarations
+/// [`super::write_store_node_css_scoped_opts`] wrote.
+#[derive(Default)]
+pub(crate) struct GeometrySpans {
+    pub(crate) size: core::ops::Range<usize>,
+    pub(crate) inset: core::ops::Range<usize>,
+}
+
 /// Resolved class list + newly generated rules for a single `NodeStore` node. Through
 /// [`super::stylesheet::StyleSheetCache::resolve_node`] the sheet consumes these rules and returns
 /// the shared [`super::stylesheet::AppliedStyle`].
@@ -17,8 +25,8 @@ use crate::table_system::WebTableRegistry;
 pub struct ResolvedNodeStyle {
     /// Space-separated CSS class list attached to the element.
     pub classes: String,
-    /// Inline CSS declarations for structural rules the sheet did not admit (unshared live
-    /// classes, or the `MAX_DYNAMIC_RULES` budget).
+    /// Structural CSS declarations that go inline: a positioned box's own geometry in the live
+    /// document, or everything once the rule cache hits `MAX_DYNAMIC_RULES`.
     pub inline_fallback: String,
     /// Optional `(class_name, decls)` structural base rule for this node.
     pub structural_rule: Option<(String, String)>,
@@ -132,18 +140,46 @@ impl ResolvedNodeStyle {
         super::class_tokens::append(&mut self.classes, class);
     }
 
-    /// Moves the structural rule's declarations inline and drops its class token, keeping every
-    /// other token in order.
-    pub(crate) fn demote_structural_rule(&mut self) {
-        let Some((cls, decls)) = self.structural_rule.take() else { return };
-        let mut kept = String::with_capacity(self.classes.len());
-        for token in self.classes.split_ascii_whitespace().filter(|t| *t != cls) {
-            if !kept.is_empty() {
-                kept.push(' ');
-            }
-            kept.push_str(token);
+    /// Moves the box geometry of the structural rule inline and renames the class after what is
+    /// left, so nodes that differ only in place and size share one rule. A rule `keep` accepts
+    /// stays whole.
+    pub(crate) fn move_geometry_inline(
+        &mut self,
+        spans: &GeometrySpans,
+        keep: impl Fn(&str) -> bool,
+    ) {
+        let (size, inset) = (spans.size.clone(), spans.inset.clone());
+        if size.is_empty() && inset.is_empty() {
+            return;
         }
-        self.classes = kept;
+        let Some((cls, mut decls)) = self.structural_rule.take_if(|(cls, _)| !keep(cls)) else {
+            return;
+        };
+        let mut geometry = String::with_capacity(size.len() + inset.len());
+        geometry.push_str(&decls[size.clone()]);
+        geometry.push_str(&decls[inset.clone()]);
+        // Insets are written after sizes.
+        decls.replace_range(inset, "");
+        decls.replace_range(size, "");
+        // `resolve` appended ` <cls>` once.
+        let token = self.classes.rfind(cls.as_str()).expect("the structural class is applied");
+        if decls.is_empty() {
+            self.classes.replace_range(token - 1..token + cls.len(), "");
+        } else {
+            let shared = super::format_content_class_with(self.naming, "n", "_n", &[decls.as_bytes()]);
+            self.classes.replace_range(token..token + cls.len(), &shared);
+            self.structural_rule = Some((shared, decls));
+        }
+        self.inline_fallback.insert_str(0, &geometry);
+    }
+
+    /// Moves the whole structural rule inline when the sheet neither has it nor takes new ones.
+    pub(crate) fn inline_unknown_structural_rule(&mut self, has_rule: impl Fn(&str) -> bool) {
+        let Some((cls, decls)) = self.structural_rule.take_if(|(cls, _)| !has_rule(cls)) else {
+            return;
+        };
+        let token = self.classes.rfind(cls.as_str()).expect("the structural class is applied");
+        self.classes.replace_range(token - 1..token + cls.len(), "");
         self.inline_fallback.insert_str(0, &decls);
     }
 

@@ -4,10 +4,11 @@
 //! `rev` is `true` when the user's selection runs backward (`anchor > focus`); results that
 //! select the user's own text keep that direction.
 
-use super::edit::{MarkdownEdit, line_end, line_start, splice};
 use super::formats::enclosing_span;
 use super::lines::{fenced_block_at, in_code_fence};
+use super::lines::{line_end, line_start, splice};
 use super::scan::{InlineKind, InlineSpan};
+use nativeview_ui::text_editing::TextSnapshot;
 
 fn marker(kind: InlineKind) -> &'static str {
     match kind {
@@ -19,7 +20,7 @@ fn marker(kind: InlineKind) -> &'static str {
 }
 
 /// Removes `span`'s delimiters and maps `s..e` into the unwrapped text.
-fn unwrap_span(text: &str, sp: InlineSpan, s: usize, e: usize, rev: bool) -> MarkdownEdit {
+fn unwrap_span(text: &str, sp: InlineSpan, s: usize, e: usize, rev: bool) -> TextSnapshot {
     let open = sp.inner_start - sp.open_start;
     let close = sp.close_end - sp.inner_end;
     let map = |p: usize| {
@@ -39,7 +40,7 @@ fn unwrap_span(text: &str, sp: InlineSpan, s: usize, e: usize, rev: bool) -> Mar
     out.push_str(&text[..sp.open_start]);
     out.push_str(&text[sp.inner_start..sp.inner_end]);
     out.push_str(&text[sp.close_end..]);
-    MarkdownEdit::range(out, map(s), map(e)).directed(rev)
+    TextSnapshot::range(out, map(s), map(e)).directed(rev)
 }
 
 /// Toggles an inline `kind` at `s..e`: unwraps the enclosing span when present, otherwise wraps
@@ -52,7 +53,7 @@ pub(crate) fn toggle_inline(
     rev: bool,
     kind: InlineKind,
     placeholder: &str,
-) -> MarkdownEdit {
+) -> TextSnapshot {
     if let Some(sp) = enclosing_span(text, s, e, kind) {
         return unwrap_span(text, sp, s, e, rev);
     }
@@ -66,7 +67,7 @@ pub(crate) fn toggle_inline(
         out.push_str(placeholder);
         out.push_str(m);
         out.push_str(&text[s..]);
-        return MarkdownEdit::range(out, s + m.len(), s + m.len() + placeholder.len());
+        return TextSnapshot::range(out, s + m.len(), s + m.len() + placeholder.len());
     }
     let ts = s + (selected.len() - selected.trim_start().len());
     let te = ts + trimmed.len();
@@ -76,13 +77,13 @@ pub(crate) fn toggle_inline(
     out.push_str(trimmed);
     out.push_str(m);
     out.push_str(&text[te..]);
-    MarkdownEdit::range(out, ts + m.len(), te + m.len()).directed(rev)
+    TextSnapshot::range(out, ts + m.len(), te + m.len()).directed(rev)
 }
 
 /// Unwraps the enclosing link to its label, wraps a selected URL as `[link](url)` (selecting
 /// `link`), or wraps selected text / inserts `[link](https://)` (selecting the URL). Images are
 /// not links: inside `![alt](url)` a new link is inserted.
-pub(crate) fn apply_link(text: &str, s: usize, e: usize, rev: bool) -> MarkdownEdit {
+pub(crate) fn apply_link(text: &str, s: usize, e: usize, rev: bool) -> TextSnapshot {
     if let Some(sp) = enclosing_span(text, s, e, InlineKind::Link) {
         return unwrap_span(text, sp, s, e, rev);
     }
@@ -96,7 +97,7 @@ pub(crate) fn apply_link(text: &str, s: usize, e: usize, rev: bool) -> MarkdownE
         out.push_str(selected);
         out.push(')');
         out.push_str(&text[e..]);
-        return MarkdownEdit::range(out, label_start, label_start + 4);
+        return TextSnapshot::range(out, label_start, label_start + 4);
     }
     out.push_str(if selected.is_empty() {
         "link"
@@ -109,12 +110,12 @@ pub(crate) fn apply_link(text: &str, s: usize, e: usize, rev: bool) -> MarkdownE
     let url_end = out.len();
     out.push(')');
     out.push_str(&text[e..]);
-    MarkdownEdit::range(out, url_start, url_end)
+    TextSnapshot::range(out, url_start, url_end)
 }
 
 /// Removes the fences around the caret's fenced code block, or wraps the selection (or a
 /// `code` placeholder) in a new ```` ``` ```` block on its own lines.
-pub(crate) fn apply_code_block(text: &str, s: usize, e: usize, rev: bool) -> MarkdownEdit {
+pub(crate) fn apply_code_block(text: &str, s: usize, e: usize, rev: bool) -> TextSnapshot {
     let ls = line_start(text, s);
     if in_code_fence(text, ls)
         && let Some((open, close)) = fenced_block_at(text, ls)
@@ -139,7 +140,7 @@ pub(crate) fn apply_code_block(text: &str, s: usize, e: usize, rev: bool) -> Mar
         out.push('\n');
     }
     out.push_str(&text[e..]);
-    MarkdownEdit::range(out, body_start, body_end).directed(rev && s < e)
+    TextSnapshot::range(out, body_start, body_end).directed(rev && s < e)
 }
 
 /// Deletes the opening fence line at `open` and the closing fence line at `close` (if any).
@@ -149,7 +150,7 @@ fn remove_fences(
     close: Option<usize>,
     s: usize,
     e: usize,
-) -> MarkdownEdit {
+) -> TextSnapshot {
     let open_end = text[open..].find('\n').map_or(text.len(), |i| open + i + 1);
     // The closing fence line goes together with the `\n` / `\r\n` that precedes it.
     let bytes = text.as_bytes();
@@ -193,13 +194,13 @@ fn remove_fences(
         }
         None => out.push_str(&text[open_end..]),
     }
-    MarkdownEdit::range(out, map(s), map(e))
+    TextSnapshot::range(out, map(s), map(e))
 }
 
 /// Prefixes the selection with `@` (a no-op when it already starts with `@`).
-pub(crate) fn apply_mention(text: &str, s: usize, e: usize) -> MarkdownEdit {
+pub(crate) fn apply_mention(text: &str, s: usize, e: usize) -> TextSnapshot {
     if text[s..e].starts_with('@') {
-        return MarkdownEdit::range(text.to_owned(), s, e);
+        return TextSnapshot::range(text.to_owned(), s, e);
     }
-    MarkdownEdit::range(splice(text, s, s, "@"), s + 1, e + 1)
+    TextSnapshot::range(splice(text, s, s, "@"), s + 1, e + 1)
 }

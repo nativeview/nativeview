@@ -305,9 +305,13 @@ impl<B: HttpAsyncBackend> HttpAsyncBackend for DevToolsHttpClient<B> {
 }
 
 fn classify_request_kind(req: &HttpRequest) -> String {
+    const CBOR: &[u8] = b"application/cbor";
     let is_cbor = req.headers.iter().any(|h| {
         h.name.eq_ignore_ascii_case("content-type")
-            && h.value.to_ascii_lowercase().contains("application/cbor")
+            && h.value
+                .as_bytes()
+                .windows(CBOR.len())
+                .any(|part| part.eq_ignore_ascii_case(CBOR))
     });
     if is_cbor || req.url.contains("/rpc/") {
         "rpc".to_owned()

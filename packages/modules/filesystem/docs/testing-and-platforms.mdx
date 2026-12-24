@@ -124,9 +124,13 @@ In Swift, Kotlin, Dart, C++, and TypeScript tests, register an in-memory `Filesy
 
 ### Web (`wasm32`)
 
-- There is currently no browser File System Access API or OPFS host implementation for `nativeview-filesystem`.
-- On `wasm32`, `NativeFilesystem` (`standard_path`, `pick_files`, `save_file`) returns `Unsupported`, and `StandardPathAssetSource::load` validates URI syntax/encoding and returns `AssetError::Unsupported`.
-- In Dart Web (`package:nativeview_filesystem_dart/web.dart`), only the pure-Dart types, `FilePickerDelegate` interface, and path/extension helpers are available.
+- **Browser leaf crate**: Add `nativeview-filesystem-web` to wire `WebFilesystem` via `web_filesystem_service()` or `web_filesystem_host_ops()`. Off wasm32, `WebFilesystem` aliases `MemoryFilesystem` so hosts compile against one type. TypeScript apps can import `@nativeview/filesystem` and use `createBrowserFilesystemClient`.
+- **Capabilities**: `capabilities()` feature-detects OPFS, File System Access pickers, DOM file inputs, and IndexedDB at runtime. `supports_user_dirs` and `supports_raw_paths` are always false. `supports_app_storage` is false on Safari before version 26, which has OPFS but cannot write to it from the page, and on pages not served over HTTPS or localhost.
+- **Standard paths and OPFS**: Data, Cache, Config, and Temp resolve to `opfs://data`, `opfs://cache`, `opfs://config`, and `opfs://temp`, while Documents and Downloads return `Unsupported`. URI file I/O creates intermediate OPFS directories on write, returns `IoError` for a URI that names a directory or a write over the storage quota, and rejects empty URIs, NUL bytes, backslashes, or traversal segments with `InvalidArg`. A failed write keeps the previous file contents.
+- **Pickers and downloads**: Chromium uses the File System Access pickers and returns `nv-file://` URIs. Firefox, Safari, and cross-origin iframes fall back to a hidden file input, whose files and directories are read-only, and to `nv-download://` URIs that start a browser download on `write_file`. A picked directory is one URI on every browser; append `/` and a percent-encoded relative path to reach a file in it. Picker URIs are valid until the page unloads.
+- **User gestures**: Browsers open pickers and permission prompts only in response to a click or key press. Outside of one, `pick_files`, `save_file`, and `request_grant` return `PermissionDenied`.
+- **Persistent grants**: OPFS URIs are implicitly granted, while Chromium File System Access handles persist in IndexedDB under `nv-grant://` tokens. After a reload, a resolved handle usually reports `Prompt`; call `request_grant` from a click before reading or writing it. Files and directories from the DOM fallback return `Unsupported` for persistence.
+- **Other browser paths**: `NativeFilesystem` and `StandardPathAssetSource::load` still return `Unsupported` on wasm32. Dart Web exports pure-Dart types, the picker delegate interface, and path helpers.
 
 ### Dart / Flutter
 

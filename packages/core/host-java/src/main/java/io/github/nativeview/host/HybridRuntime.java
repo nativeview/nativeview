@@ -78,11 +78,16 @@ public final class HybridRuntime {
         }
     }
 
+    /** Shared zero-capacity direct buffer. */
+    static final ByteBuffer EMPTY_DIRECT_BUFFER =
+            ByteBuffer.allocateDirect(0).order(ByteOrder.LITTLE_ENDIAN);
+
     /**
      * Direct little-endian copy of {@code bytes[offset .. offset + length)} whose capacity is exactly
-     * {@code length}: JNI glue reads a direct buffer's capacity, not its limit.
+     * {@code length}: JNI glue that takes a single {@link ByteBuffer} reads its capacity, not its limit.
      */
     public static ByteBuffer directBuffer(byte[] bytes, int offset, int length) {
+        if (length == 0) return EMPTY_DIRECT_BUFFER;
         final ByteBuffer b = ByteBuffer.allocateDirect(length).order(ByteOrder.LITTLE_ENDIAN).put(bytes, offset, length);
         // Through `Buffer`: `--release 11` would link the Java 9+ covariant `ByteBuffer.flip()`,
         // which older Android runtimes lack (`NoSuchMethodError`).

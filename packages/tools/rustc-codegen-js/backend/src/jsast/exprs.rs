@@ -169,7 +169,6 @@ impl Printer {
                     self.expr(item, PREC_ASSIGN);
                 }
             }
-            Expr::Raw(text) => self.out.push_str(text),
         }
     }
 

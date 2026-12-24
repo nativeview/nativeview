@@ -19,6 +19,8 @@ mod positioning_form_history;
 mod presentation;
 #[cfg(all(feature = "overlays", feature = "motion", feature = "virtual-list"))]
 mod slice2c_regression;
+#[cfg(feature = "text-input")]
+mod text_editing;
 mod theme;
 mod tier1_foundations;
 #[cfg(all(feature = "overlays", feature = "web-html"))]

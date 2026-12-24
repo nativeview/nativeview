@@ -181,7 +181,7 @@ extension NvSurfaceController {
     ) -> Bool {
         guard !node.isNull else { return false }
         let before = capturePagingOffsets()
-        let ts = timestampUs ?? NvEvent.nowUs()
+        let ts = timestampUs ?? EventRecord.nowUs()
         var batch = EventBatchBuilder()
         swap(&batch, &inboundBatch)
         batch.clear()
@@ -206,10 +206,11 @@ extension NvSurfaceController {
             guard let i = t.scene.index(of: node) else { return .zero }
             return t.scrollContentSize(i)
         } ?? .zero
-        dispatchEvent(NvEvent(
-            surfaceId: surfaceId, nodeId: node.raw, timestampUs: timestampUs ?? NvEvent.nowUs(), kind: .scroll,
-            payload: .scroll(x: Float(offset.x), y: Float(offset.y), contentWidth: Float(content.width), contentHeight: Float(content.height))
-        ))
+        dispatchBatch {
+            $0.pushScroll(surface: surfaceId, node: node.raw, timestamp: timestampUs ?? EventRecord.nowUs(),
+                          x: Float(offset.x), y: Float(offset.y),
+                          contentWidth: Float(content.width), contentHeight: Float(content.height))
+        }
         noteUserScrollMovement(before: before, forDrag: false)
     }
 
@@ -266,7 +267,7 @@ extension NvSurfaceController {
                 finalX = Float(moved.x)
                 finalY = Float(moved.y)
             }
-            let ts = NvEvent.nowUs()
+            let ts = EventRecord.nowUs()
             dispatchBatch { $0.pushScroll(surface: surfaceId, node: node.raw, timestamp: ts, x: finalX, y: finalY, contentWidth: cw, contentHeight: ch) }
             acted = true
         }
@@ -277,7 +278,7 @@ extension NvSurfaceController {
                 && t.scrollRequestedSeq(i) == info.seq
         } ?? false
         if shouldEmitSnap {
-            let ts = NvEvent.nowUs()
+            let ts = EventRecord.nowUs()
             let idxPlusOne = info.snap.itemIndexPlusOne
             dispatchBatch { $0.pushScrollSnap(surface: surfaceId, node: node.raw, timestamp: ts, x: finalX, y: finalY, contentWidth: cw, contentHeight: ch, itemIndexPlusOne: idxPlusOne) }
             acted = true

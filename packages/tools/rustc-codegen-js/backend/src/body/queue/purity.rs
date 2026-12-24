@@ -126,8 +126,6 @@ impl Queuer {
             Expr::Array(items) | Expr::Seq(items) => {
                 items.iter().fold(Purity::Const, |acc, item| acc.max(self.purity(item)))
             }
-            // Verbatim text the pass cannot read.
-            Expr::Raw(_) => Purity::Effect,
         }
     }
 
@@ -183,6 +181,8 @@ impl Queuer {
                 //   `compare_bytes` is a read of two runs of elements even though its siblings in
                 //   the same family write;
                 // * `offset`, `unscale`, `unwindow` and `thin` build a new record out of an old one;
+                // * `shallow_copy` and `clone_val` build a new aggregate out of an old one, which is
+                //   what `Object.assign({}, v)` does above;
                 // * `read_array` copies elements out, and `array_ref` names them without copying,
                 //   memoizing the view it hands back the way `box` memoizes a slot.
                 //
@@ -191,7 +191,8 @@ impl Queuer {
                 (
                     Expr::Ident(name),
                     "box" | "addr" | "ptr_eq" | "ptr_cmp" | "compare_bytes" | "offset"
-                    | "unscale" | "unwindow" | "thin" | "read_array" | "array_ref",
+                    | "unscale" | "unwindow" | "thin" | "read_array" | "array_ref"
+                    | "shallow_copy" | "clone_val",
                 ) if name == "__rt" => Purity::Read,
                 // Everything else in the shim writes: `copy`, `copy_nonoverlapping`,
                 // `write_bytes`, `write_array` and `overwrite` all store through a pointer, and a

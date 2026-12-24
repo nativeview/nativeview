@@ -6,14 +6,16 @@ import 'dart:typed_data';
 import 'package:nativeview_host/nativeview_host.dart';
 
 /// Validates non-empty namespace and key inputs before writing to storage.
-void validateStorageKey(String namespace, Uint8List key) {
+///
+/// [key] may be a `String` (encoded as UTF-8), `Uint8List`, or `List<int>`.
+void validateStorageKey(String namespace, Object key) {
   if (namespace.isEmpty || namespace.contains('\u0000')) {
     throw DirectException(
       ModStatus.invalidArg.code,
       'storage namespace must be non-empty and contain no NUL characters',
     );
   }
-  if (key.isEmpty) {
+  if (key is String ? key.isEmpty : nvRawBytes(key).isEmpty) {
     throw DirectException(
       ModStatus.invalidArg.code,
       'storage key must be non-empty',
@@ -25,13 +27,19 @@ void validateStorageKey(String namespace, Uint8List key) {
 abstract interface class StorageStore {
   /// Returns an unmodifiable zero-copy view (or owned bytes) of the stored value for
   /// `(namespace, key)`, or `null` if absent.
-  Uint8List? getValue(String namespace, Uint8List key);
+  ///
+  /// [key] accepts `String` (encoded as UTF-8), `Uint8List`, or `List<int>`.
+  Uint8List? getValue(String namespace, Object key);
 
   /// Inserts or replaces `(namespace, key) -> value`.
-  void put(String namespace, Uint8List key, Uint8List value);
+  ///
+  /// [key] and [value] accept `String` (encoded as UTF-8), `Uint8List`, or `List<int>`.
+  void put(String namespace, Object key, Object value);
 
   /// Removes `(namespace, key)`, returning `true` if an entry existed.
-  bool delete(String namespace, Uint8List key);
+  ///
+  /// [key] accepts `String` (encoded as UTF-8), `Uint8List`, or `List<int>`.
+  bool delete(String namespace, Object key);
 }
 
 /// In-memory binary [StorageStore] for pure-Dart tests and non-FFI previews.
@@ -69,28 +77,32 @@ final class InMemoryStorageStore implements StorageStore {
   }
 
   @override
-  Uint8List? getValue(String namespace, Uint8List key) {
-    validateStorageKey(namespace, key);
-    return _namespaces[namespace]?[_encodeKey(key)];
+  Uint8List? getValue(String namespace, Object key) {
+    final keyBytes = nvWireBytes(key);
+    validateStorageKey(namespace, keyBytes);
+    return _namespaces[namespace]?[_encodeKey(keyBytes)];
   }
 
   @override
-  void put(String namespace, Uint8List key, Uint8List value) {
-    validateStorageKey(namespace, key);
+  void put(String namespace, Object key, Object value) {
+    final keyBytes = nvWireBytes(key);
+    final valBytes = nvWireBytes(value);
+    validateStorageKey(namespace, keyBytes);
     final bucket = _namespaces.putIfAbsent(namespace, () => <String, Uint8List>{});
-    bucket[_encodeKey(key)] = identical(value.asUnmodifiableView(), value)
-        ? value
-        : Uint8List.fromList(value).asUnmodifiableView();
+    // Only the caller's own mutable list needs a copy; a string or other list was just converted.
+    final owned = !identical(valBytes, value) || identical(valBytes.asUnmodifiableView(), valBytes);
+    bucket[_encodeKey(keyBytes)] = (owned ? valBytes : Uint8List.fromList(valBytes)).asUnmodifiableView();
   }
 
   @override
-  bool delete(String namespace, Uint8List key) {
-    validateStorageKey(namespace, key);
+  bool delete(String namespace, Object key) {
+    final keyBytes = nvWireBytes(key);
+    validateStorageKey(namespace, keyBytes);
     final bucket = _namespaces[namespace];
     if (bucket == null) {
       return false;
     }
-    final removed = bucket.remove(_encodeKey(key)) != null;
+    final removed = bucket.remove(_encodeKey(keyBytes)) != null;
     if (bucket.isEmpty) {
       _namespaces.remove(namespace);
     }

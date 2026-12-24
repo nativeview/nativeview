@@ -29,10 +29,32 @@ fn host_runtime_validators_stay_in_place() {
     );
 }
 
+/// Enforces [INV:no-duplicate-host-runtime]: backends, host shells and packs never redeclare a type
+/// of the host runtimes (`packages/core/host-*`).
+#[test]
+fn no_duplicate_host_runtime_types() {
+    use nativeview_arch_invariants::host_runtimes::duplicates::{
+        canonical_host_types, check_no_duplicate_host_runtime, HostRuntimeFamily::{Cxx, Dart, Jvm, Script, Swift},
+        CANONICAL_HOST_ROOTS, CONSUMER_ROOTS,
+    };
+    let idx = repo_index();
+    for root in CANONICAL_HOST_ROOTS.iter().chain(CONSUMER_ROOTS) {
+        assert!(idx.tracked.iter().any(|rel| rel.starts_with(root)), "`{root}` holds no tracked file");
+    }
+    let canonical = canonical_host_types(idx).top_level;
+    for (family, name) in [(Swift, "SceneReader"), (Jvm, "Transport"), (Dart, "SceneReader"), (Cxx, "SceneReader"), (Script, "SceneReader")] {
+        assert!(canonical.contains_key(&(family, name.to_string())), "the host runtime scan must index {family:?} `{name}` so it cannot pass vacuously");
+    }
+    assert_no_violations(
+        "Backends, hosts and packs never redeclare host runtime types ([INV:no-duplicate-host-runtime])",
+        &check_no_duplicate_host_runtime(idx),
+    );
+}
+
 /// Enforces [INV:service-slots-single-binary]: `ServiceSlots` and `ServiceHandle` rely on
 /// Rust-only `TypeId` + `Arc<dyn Trait>` and MUST NEVER cross the C ABI or `dlopen` loader
-/// boundary (`packages/core/abi`, `packages/core/engine/src/loader/`,
-/// `packages/core/runtime/src/app.rs`).
+/// boundary (`packages/core/abi`, `packages/core/engine/src/app/c_abi/`,
+/// `packages/core/engine/src/loader/`, `packages/core/runtime/src/app.rs`).
 #[test]
 fn service_slots_stay_single_binary_only() {
     use syn::visit::{self, Visit};
@@ -64,6 +86,7 @@ fn service_slots_stay_single_binary_only() {
 
     let idx = repo_index();
     let mut files = idx.rs_files_under("packages/core/abi/src");
+    files.extend(idx.rs_files_under("packages/core/engine/src/app/c_abi"));
     files.extend(idx.rs_files_under("packages/core/engine/src/loader"));
     files.push("packages/core/runtime/src/app.rs".to_owned());
     let mut scanned = 0usize;

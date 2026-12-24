@@ -10,6 +10,14 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::JavaScript,
             path: "packages/modules/http/web/js/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::Swift,
+            path: "packages/modules/http/apple/Sources/NativeViewHttpDirect/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Kotlin,
+            path: "packages/modules/http/android/src/main/kotlin/io/github/nativeview/http/",
+        },
     ];
     /// Maximum HTTP 3xx redirect hops followed per request (`5`).
     pub const MAX_REDIRECTS: u32 = 5;
@@ -18,6 +26,8 @@ nativeview_abi::nv_policy! {
     pub const MAX_RESPONSE_BYTES: u32 = 16 * 1024 * 1024;
     /// Default per-request total timeout in milliseconds (`15_000`).
     pub const DEFAULT_TIMEOUT_MS: u32 = 15_000;
+    /// Longest time a file transfer may go without moving a byte before it fails (`60_000`).
+    pub const TRANSFER_IDLE_TIMEOUT_MS: u32 = 60_000;
     /// Maximum UTF-8 URL length in bytes (`4_096`).
     pub const MAX_URL_BYTES: u32 = 4_096;
     /// Minimum wall-clock interval in milliseconds between `transfer_progress` events (`100`).

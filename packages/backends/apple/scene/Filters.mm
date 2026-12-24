@@ -31,6 +31,7 @@
 
 #include "nv/apple/support.h"
 #include "nv/host/filter_stages.hpp"
+#include "nv/host/private_api.h"
 
 namespace {
 
@@ -59,9 +60,10 @@ struct AppliedFilters {
 
 static char kNvFiltersKey;
 
-#if !(defined(NV_APPLE_PUBLIC_API_ONLY) && NV_APPLE_PUBLIC_API_ONLY)
+#if NV_ALLOW_PRIVATE_APIS
 /// Private `CAFilter` availability: class, factory selector and the two filter types.
 static bool ca_filters_available() {
+  if (!nv_private_apis_allowed()) return false;
   static const bool ok = [] {
     Class cls = NSClassFromString(@"CAFilter");
     SEL make = NSSelectorFromString(@"filterWithType:");
@@ -90,7 +92,7 @@ static NSValue *ca_color_matrix(const FilterStage &s) {
 
 /// `CAFilter`s for the blur and matrix stages of `stages` (other kinds have no `CAFilter` type).
 static NSArray *ca_layer_filters(const FilterStages &stages) {
-#if defined(NV_APPLE_PUBLIC_API_ONLY) && NV_APPLE_PUBLIC_API_ONLY
+#if !NV_ALLOW_PRIVATE_APIS
   (void)stages;
   return @[];
 #else
@@ -174,12 +176,12 @@ static void apply_shadow(CALayer *layer, const FilterStages &stages) {
 }
 
 static CALayer *backdrop_layer(NvAppliedFilters *applied) {
-#if defined(NV_APPLE_PUBLIC_API_ONLY) && NV_APPLE_PUBLIC_API_ONLY
+#if !NV_ALLOW_PRIVATE_APIS
   (void)applied;
   return nil;
 #else
-  if (applied->backdropLayer != nil) return applied->backdropLayer;
   if (!ca_filters_available()) return nil;
+  if (applied->backdropLayer != nil) return applied->backdropLayer;
   Class cls = NSClassFromString(@"CABackdropLayer");
   if (cls == nil || ![cls isSubclassOfClass:[CALayer class]]) return nil;
   CALayer *layer = [cls layer];
@@ -215,7 +217,7 @@ static id _Nullable blend_compositing_filter(uint8_t mode) {
     default: return nil;
   }
   return [CIFilter filterWithName:name];
-#elif defined(NV_APPLE_PUBLIC_API_ONLY) && NV_APPLE_PUBLIC_API_ONLY
+#elif !NV_ALLOW_PRIVATE_APIS
   (void)mode;
   return nil;
 #else
@@ -330,6 +332,8 @@ void apply_layer_filters(CALayer *layer, const NodeStyle &style, CGSize box) {
       bd.cornerRadius = std::min<CGFloat>(style.border_radius, std::min(box.width, box.height) / 2);
       bd.masksToBounds = YES;
       bd.filters = ca_layer_filters(style.backdrop_filter);
+    } else {
+      [applied->backdropLayer removeFromSuperlayer];
     }
     st.backdrop = style.backdrop_filter;
     st.box = box;

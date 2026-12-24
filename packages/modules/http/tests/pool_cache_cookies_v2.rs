@@ -1,7 +1,9 @@
 //! Integration tests for `nativeview-http` v2 connection pooling, TLS reuse, RFC 9111 HTTP cache,
 //! RFC 6265 cookie jar, SSRF across redirects, W3C `traceparent`, and DevTools metrics wiring.
 
-use std::io::{Read, Write};
+#![allow(clippy::disallowed_methods)]
+
+use std::io::Write;
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,18 +18,8 @@ use nativeview_http::{
 };
 use nativeview_test_support::loader_common::TempDirGuard;
 
-fn read_http_req_head(stream: &mut impl Read) -> Option<String> {
-    let mut buf = Vec::new();
-    let mut b = [0u8; 1];
-    while !buf.ends_with(b"\r\n\r\n") {
-        match stream.read(&mut b) {
-            Ok(0) => return None,
-            Ok(_) => buf.push(b[0]),
-            Err(_) => return None,
-        }
-    }
-    String::from_utf8(buf).ok()
-}
+mod support;
+use support::read_http_req_head;
 
 #[test]
 fn connection_pool_reuses_keep_alive_evicts_close_and_retries_stale_socket() {
@@ -486,23 +478,43 @@ fn cookie_jar_domain_path_max_age_delete_cross_origin_redirect_and_w3c_tracepare
     };
 
     assert_eq!(
-        send_sync(&mut engine, HttpRequest::get(format!("http://{addr_a}/app/login"))).body,
+        send_sync(
+            &mut engine,
+            HttpRequest::get(format!("http://{addr_a}/app/login"))
+        )
+        .body,
         b"s1"
     );
     assert_eq!(
-        send_sync(&mut engine, HttpRequest::get(format!("http://{addr_a}/app/page"))).body,
+        send_sync(
+            &mut engine,
+            HttpRequest::get(format!("http://{addr_a}/app/page"))
+        )
+        .body,
         b"s2"
     );
     assert_eq!(
-        send_sync(&mut engine, HttpRequest::get(format!("http://{addr_a}/other"))).body,
+        send_sync(
+            &mut engine,
+            HttpRequest::get(format!("http://{addr_a}/other"))
+        )
+        .body,
         b"s3"
     );
     assert_eq!(
-        send_sync(&mut engine, HttpRequest::get(format!("http://{addr_a}/app/redir"))).body,
+        send_sync(
+            &mut engine,
+            HttpRequest::get(format!("http://{addr_a}/app/redir"))
+        )
+        .body,
         b"land"
     );
     assert_eq!(
-        send_sync(&mut engine, HttpRequest::get(format!("http://{addr_a}/app/logout"))).body,
+        send_sync(
+            &mut engine,
+            HttpRequest::get(format!("http://{addr_a}/app/logout"))
+        )
+        .body,
         b"del"
     );
 
@@ -611,38 +623,5 @@ fn ssrf_is_preserved_across_redirects_with_pooling_enabled() {
         matches!(err, HttpError::SsrfBlocked { .. }),
         "expected SsrfBlocked on redirect to cloud metadata, got {err:?}"
     );
-    server.join().unwrap();
-}
-
-#[cfg(feature = "devtools")]
-#[test]
-fn devtools_wrapper_captures_transaction_metrics() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = thread::spawn(move || {
-        let (mut s, _) = listener.accept().unwrap();
-        let _ = read_http_req_head(&mut s);
-        let _ =
-            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
-    });
-
-    let rec = Arc::new(nativeview_http::HttpDevToolsRecorder::new());
-    let client = nativeview_http::DevToolsHttpClient::new(
-        HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback),
-        Arc::clone(&rec),
-    );
-    let resp = client
-        .send(&HttpRequest::get(format!("http://{addr}/metrics")))
-        .unwrap();
-    assert_eq!(resp.body, b"hello");
-
-    let entries = rec.entries();
-    assert_eq!(entries.len(), 1);
-    let m = entries[0]
-        .metrics
-        .as_ref()
-        .expect("DevTools trace entry must record HttpTransactionMetrics");
-    assert_eq!(m.response_decoded_bytes, 5);
-    assert_eq!(m.remote_ip.as_deref(), Some("127.0.0.1"));
     server.join().unwrap();
 }

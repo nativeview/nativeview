@@ -84,6 +84,7 @@ fn jvm_and_tool_dictated_names_are_exempt() {
             "packages/modules/camera/src/camera_spec.generated.rs",
             "packages/modules/camera/cxx/include/module.modulemap",
             "packages/modules/camera/dart/analysis_options.yaml",
+            "packages/modules/camera/dart/dart_test.yaml",
             "packages/modules/camera/android/gradle/wrapper/gradle-wrapper.properties",
             "packages/modules/camera/android/consumer-rules.pro",
             "packages/modules/camera/python/camera/__init__.py",

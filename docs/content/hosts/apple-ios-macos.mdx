@@ -47,7 +47,7 @@ The iOS and iPadOS host lives in `hosts/ios-shell`:
 - **Simulator builds without Xcode projects** — Run `cargo nv run -t ios-sim` to cross-compile for `aarch64-apple-ios-sim`, generate and ad-hoc sign the app bundle, boot the Simulator, and launch directly.
 - **Embeddable React Native view** — Enable `-DNV_WITH_RN_FABRIC=1` to drop a NativeView surface into an existing React Native iOS app via `RCTNvComponentView`.
 - **Multi-scene and iOS 27 lifecycle** — The CLI generates the scene manifest and launch screen entries from `nativeview.toml`, and the host creates its window inside the scene delegate.
-- **Native docked sheets** — When a bottom `Sheet` is paired with `SheetDock`, UIKit and SwiftUI drive interactive Mail-style presentation and docking natively on iOS. Pass `-DNV_APPLE_PUBLIC_API_ONLY=1` in CMake or `NV_APPLE_PUBLIC_API_ONLY=1` in SwiftPM for strict App Store builds that fall back to the cross-platform spring morph automatically.
+- **Native docked sheets** — When a bottom `Sheet` is paired with `SheetDock`, UIKit and SwiftUI drive interactive Mail-style presentation and docking natively on iOS. Pass `-DNV_ALLOW_PRIVATE_APIS=OFF` in CMake or set `NV_ALLOW_PRIVATE_APIS=0` when resolving with SwiftPM for strict App Store builds that fall back to the cross-platform spring morph automatically.
 
 <Callout kind="warning" title="Xcode 27 and iOS 27 Simulator SDK requirements">
 Apps linked against `iPhoneSimulator27.0.sdk` that create a window outside the `UIScene` lifecycle crash immediately at launch. Xcode 27 also replaces `Simulator.app` with `DeviceHub.app`. Both requirements are handled automatically by `cargo nv run -t ios-sim` — see [Upstream notes](/reference/upstream-notes).

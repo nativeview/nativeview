@@ -258,5 +258,73 @@ int main() {
   }
   assert(caught_mismatch);
 
+  // ByteView: zero-copy byte/string conversions, embedded NUL, UTF-8/emoji, opt raw bytes.
+  static_assert(std::is_trivially_copyable_v<ByteView>);
+  static_assert(sizeof(ByteView) == 2u * sizeof(void*));
+  {
+    const std::string owned = "hello 🌍 café";
+    const std::string_view with_nul("a\0b", 3u);
+    const std::array<uint8_t, 3> arr = {9u, 8u, 7u};
+    const std::vector<uint8_t> vec = {4u, 5u};
+    const char* cstr = "literal";
+
+    const ByteView v_lit("literal");
+    const ByteView v_cstr(cstr);
+    const ByteView v_empty("");
+    const ByteView v_sv(with_nul);
+    const ByteView v_str(owned);
+    const ByteView v_arr(arr);
+    const ByteView v_vec(vec);
+
+    assert(v_lit.size() == 7u && v_cstr.size() == 7u);
+    assert(v_lit.data() == reinterpret_cast<const uint8_t*>(v_lit.as_span().data()));
+    assert(v_cstr.data() == reinterpret_cast<const uint8_t*>(cstr));
+    assert(v_empty.empty() && v_empty.size() == 0u);
+    assert(v_sv.size() == 3u && v_sv[0] == 'a' && v_sv[1] == 0u && v_sv[2] == 'b');
+    assert(v_str.data() == reinterpret_cast<const uint8_t*>(owned.data()) && v_str.size() == owned.size());
+    assert(v_arr.data() == arr.data() && v_arr.size() == 3u);
+    assert(v_vec.data() == vec.data() && v_vec.size() == 2u);
+    // Fixed-extent spans convert too; a mutable `char` buffer (maybe unterminated) must not.
+    std::array<uint8_t, 3> mut_arr = {1u, 2u, 3u};
+    assert(ByteView(std::span<const uint8_t, 3>(arr)).data() == arr.data());
+    assert(ByteView(std::span<uint8_t, 3>(mut_arr)).size() == 3u);
+    static_assert(std::is_convertible_v<const char (&)[4], ByteView>);
+    static_assert(!std::is_convertible_v<char (&)[4], ByteView>);
+    static_assert(!std::is_convertible_v<std::nullptr_t, ByteView>);
+    const std::span<const uint8_t> sp = v_str;
+    assert(sp.data() == v_str.data() && sp.size() == v_str.size());
+
+    WireWriter bw;
+    bw.put_bytes("");
+    bw.put_bytes("account:alice");
+    bw.put_bytes(with_nul);
+    bw.put_bytes(owned);
+    bw.put_bytes(arr);
+    bw.put_bytes(vec);
+    assert(bw.ok());
+
+    WireReader br2(bw.bytes());
+    assert(br2.read_bytes().empty());
+    const auto b_alice = br2.read_bytes();
+    assert(std::string_view(reinterpret_cast<const char*>(b_alice.data()), b_alice.size()) == "account:alice");
+    const auto b_nul = br2.read_bytes();
+    assert(b_nul.size() == 3u && b_nul[0] == 'a' && b_nul[1] == 0u && b_nul[2] == 'b');
+    const auto b_owned = br2.read_bytes();
+    assert(std::string_view(reinterpret_cast<const char*>(b_owned.data()), b_owned.size()) == owned);
+    const auto b_arr = br2.read_bytes();
+    assert(b_arr.size() == 3u && b_arr[0] == 9u && b_arr[2] == 7u);
+    const auto b_vec = br2.read_bytes();
+    assert(b_vec.size() == 2u && b_vec[0] == 4u && b_vec[1] == 5u);
+    assert(br2.require_end());
+
+    const auto opt_none = encode_opt_raw_bytes(std::nullopt);
+    assert(opt_none.size() == 1u && opt_none[0] == 0u);
+    const auto opt_str = encode_opt_raw_bytes(ByteView("hi"));
+    assert(opt_str.size() == 3u && opt_str[0] == 1u && opt_str[1] == 'h' && opt_str[2] == 'i');
+    WireWriter opt_w;
+    encode_opt_raw_bytes_into(std::optional<ByteView>(ByteView(with_nul)), opt_w);
+    assert(opt_w.bytes().size() == 4u && opt_w.bytes()[0] == 1u && opt_w.bytes()[2] == 0u);
+  }
+
   return 0;
 }

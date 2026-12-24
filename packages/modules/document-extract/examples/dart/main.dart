@@ -64,9 +64,7 @@ void main() {
   NvServiceRegistry.setDefaultTransport(_LocalDocumentExtractTransport());
   // #region quickstart
   final extractor = DocumentExtractClient();
-  final html = Uint8List.fromList(
-    utf8.encode('<h1>Lease Notice</h1><p>Rent: 1,500 &euro; &amp; utilities.</p>'),
-  );
+  const html = '<h1>Lease Notice</h1><p>Rent: 1,500 &euro; &amp; utilities.</p>';
 
   final kind = extractor.detectKind('notice.html', html);
   assert(kind == DocumentKind.html);

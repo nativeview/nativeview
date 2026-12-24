@@ -3,7 +3,7 @@
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_app::use_direct_host;
 use nativeview_reactive::LocalSignal;
-use nativeview_secure_store::{DirectSecureStoreClient, SecureStoreBackend as _};
+use nativeview_secure_store::DirectSecureStoreClient;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{

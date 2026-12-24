@@ -2,32 +2,26 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 use crate::cache::CacheLookup;
-use crate::cache::store::now_unix_ms;
+use crate::cache::store::{is_cacheable_method, now_unix_ms};
 use crate::error::HttpError;
-use crate::framing::{
-    ExchangeParams, ParsedResponseHead, RawResponse, classify_response_body,
-    exchange_http1_buffered, is_idempotent_method, send_and_read_head,
-};
-use crate::pool::{PoolKey, PooledConn};
+use crate::framing::{ContentEncoding, ExchangeParams, IoGuard, classify_response_body};
 use crate::session::metrics::MetricsTracker;
 use crate::spec::{HttpCachePolicy, HttpHeader, HttpRequest, HttpResponse, HttpResponseHead};
 use crate::ssrf::validate_scheme_for_host;
-use crate::stream::ContentEncoding;
 use crate::streaming::body::{PreparedBody, UploadChunkChannel};
-use crate::streaming::reader::HttpResponseStream;
+use crate::streaming::reader::{BodyLimits, HttpResponseStream};
 use crate::url::{ParsedUrl, is_sensitive_redirect_header, parse_url, resolve_redirect};
 
-use super::HttpClient;
-use super::dial::configure_socket_slice;
+use super::{ExchangeKind, HttpClient};
 
 impl HttpClient {
-    pub(crate) fn send_cancellable_with_upload_progress<'a>(
+    pub(crate) fn execute_buffered<'a>(
         &self,
         req: &HttpRequest,
         cancel: &AtomicBool,
+        kind: ExchangeKind,
         mut on_upload_progress: Option<&'a mut (dyn FnMut(u64, Option<u64>) + 'a)>,
     ) -> Result<HttpResponse, HttpError> {
         if cancel.load(Ordering::Relaxed) {
@@ -37,7 +31,12 @@ impl HttpClient {
         let mut metrics = MetricsTracker::new();
         let requested_at_ms = now_unix_ms();
 
-        let (deadline, connect_timeout, read_timeout) = self.resolve_timeouts(req)?;
+        let timeouts = self.resolve_timeouts(req, kind);
+        let guard = IoGuard {
+            cancel,
+            deadline: timeouts.deadline,
+            idle_timeout: timeouts.head_idle,
+        };
         let hard_cap = self.config.max_response_bytes;
         let max_bytes = if req.max_response_bytes == 0 {
             hard_cap
@@ -51,9 +50,34 @@ impl HttpClient {
         let mut headers = self.prepare_request_headers(req, &current)?;
 
         let cache_policy = self.effective_cache_policy(req);
+        let mut cache_req_headers = headers.clone();
+        self.attach_cookies_for_hop(&current, &mut cache_req_headers);
+        if self.config.accept_compressed
+            && !cache_req_headers
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case("accept-encoding"))
+        {
+            cache_req_headers.push(HttpHeader {
+                name: "Accept-Encoding".to_owned(),
+                value: "br, gzip, deflate".to_owned(),
+            });
+        }
+        if !self.config.user_agent.is_empty()
+            && !cache_req_headers
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case("user-agent"))
+        {
+            cache_req_headers.push(HttpHeader {
+                name: "User-Agent".to_owned(),
+                value: self.config.user_agent.clone(),
+            });
+        }
+
         let mut revalidation_stale: Option<HttpResponse> = None;
+        let mut injected_if_none_match = false;
+        let mut injected_if_modified_since = false;
         if let Some(ref cache) = self.cache {
-            match cache.lookup(req, cache_policy) {
+            match cache.lookup_with_headers(req, &cache_req_headers, cache_policy) {
                 CacheLookup::Hit(mut cached) => {
                     let dec_len = cached.body.len() as u64;
                     cached.metrics = Some(metrics.finish(0, dec_len, true));
@@ -73,6 +97,7 @@ impl HttpClient {
                             name: "If-None-Match".to_owned(),
                             value: et,
                         });
+                        injected_if_none_match = true;
                     }
                     if let Some(lm) = last_modified
                         && !headers
@@ -83,6 +108,7 @@ impl HttpClient {
                             name: "If-Modified-Since".to_owned(),
                             value: lm,
                         });
+                        injected_if_modified_since = true;
                     }
                     revalidation_stale = Some(stale);
                 }
@@ -110,18 +136,21 @@ impl HttpClient {
             }
             validate_scheme_for_host(current.is_https, &current.host, self.config.scheme_policy)?;
             #[cfg(not(feature = "https"))]
-            if current.is_https {
+            if current.is_https && self.platform.is_none() {
                 return Err(HttpError::UnsupportedHttps);
             }
 
             let mut hop_headers = headers.clone();
             self.attach_cookies_for_hop(&current, &mut hop_headers);
 
+            let proxy = self.select_proxy(&current, guard)?;
+            metrics.set_proxy_used(proxy.is_some());
             let is_head = method_str.eq_ignore_ascii_case("HEAD");
             let params = ExchangeParams {
                 method_str: &method_str,
                 is_head,
                 parsed: &current,
+                proxy: proxy.as_ref(),
                 headers: &hop_headers,
                 body: &prepared_body,
                 user_agent: &self.config.user_agent,
@@ -129,36 +158,15 @@ impl HttpClient {
                 follow_redirects,
                 keep_alive: keep_alive_enabled,
                 max_bytes,
-                deadline,
-                read_timeout,
-                cancel,
+                guard,
             };
 
-            let pool_key = PoolKey::new(
-                current.is_https,
-                &current.host,
-                current.port,
-                self.tls_config_key(),
-            );
-            let can_retry_stale = is_idempotent_method(&method_str)
-                && matches!(prepared_body, PreparedBody::Empty | PreparedBody::Bytes(_));
-
-            let (raw, conn) = self.execute_hop_with_pool(
-                &current,
-                &pool_key,
+            let raw = self.hop_buffered(
                 &params,
-                connect_timeout,
-                read_timeout,
-                deadline,
-                cancel,
-                can_retry_stale,
+                timeouts.connect,
                 &mut metrics,
-                &mut on_upload_progress,
+                on_upload_progress.as_mut().map(|f| &mut **f as _),
             )?;
-
-            if raw.keep_alive && keep_alive_enabled {
-                self.pool.put(pool_key, conn);
-            }
 
             if let Some(ref jar) = self.cookies {
                 jar.store_response_headers(&current, &raw.headers);
@@ -178,6 +186,16 @@ impl HttpClient {
                 };
                 let next = resolve_redirect(&current, loc, self.config.max_url_bytes)?;
                 validate_scheme_for_host(next.is_https, &next.host, self.config.scheme_policy)?;
+                if revalidation_stale.take().is_some() {
+                    if injected_if_none_match {
+                        headers.retain(|h| !h.name.eq_ignore_ascii_case("if-none-match"));
+                        injected_if_none_match = false;
+                    }
+                    if injected_if_modified_since {
+                        headers.retain(|h| !h.name.eq_ignore_ascii_case("if-modified-since"));
+                        injected_if_modified_since = false;
+                    }
+                }
                 apply_redirect_mutation(
                     raw.status,
                     is_head,
@@ -186,7 +204,7 @@ impl HttpClient {
                     &mut method_str,
                     &mut prepared_body,
                     &mut headers,
-                );
+                )?;
                 current = next;
                 continue;
             }
@@ -202,8 +220,14 @@ impl HttpClient {
                     protocol: raw.protocol,
                     metrics: None,
                 };
-                let mut merged =
-                    cache.apply_not_modified(req, stale, &not_mod, requested_at_ms, cache_policy);
+                let mut merged = cache.apply_not_modified_with_headers(
+                    req,
+                    &cache_req_headers,
+                    stale,
+                    &not_mod,
+                    requested_at_ms,
+                    cache_policy,
+                );
                 let dec_len = merged.body.len() as u64;
                 merged.protocol = raw.protocol;
                 merged.metrics = Some(metrics.finish(raw.response_wire_bytes, dec_len, true));
@@ -219,8 +243,17 @@ impl HttpClient {
                 protocol: raw.protocol,
                 metrics: Some(metrics.finish(raw.response_wire_bytes, decoded_len, false)),
             };
-            if let Some(ref cache) = self.cache {
-                cache.store(req, &resp, requested_at_ms, cache_policy);
+            // A redirected response describes the redirect target, not the requested URL.
+            if let Some(ref cache) = self.cache
+                && (hop == 0 || !is_cacheable_method(req))
+            {
+                cache.store_with_headers(
+                    req,
+                    &cache_req_headers,
+                    &resp,
+                    requested_at_ms,
+                    cache_policy,
+                );
             }
             if let Some(ref mut m) = resp.metrics {
                 m.from_cache = false;
@@ -233,25 +266,25 @@ impl HttpClient {
         })
     }
 
-    pub(crate) fn open_response_stream_internal(
+    pub(crate) fn open_exchange(
         &self,
         req: &HttpRequest,
         cancel: Arc<AtomicBool>,
+        kind: ExchangeKind,
         upload_channel: Option<Arc<UploadChunkChannel>>,
-        unbounded_body: bool,
     ) -> Result<HttpResponseStream, HttpError> {
         if cancel.load(Ordering::Acquire) {
             return Err(HttpError::Cancelled);
         }
         let mut metrics = MetricsTracker::new();
-        let (deadline, connect_timeout, read_timeout) = self.resolve_timeouts(req)?;
-        let max_output_bytes = if unbounded_body {
-            None
-        } else if req.max_response_bytes > 0 {
-            Some(u64::from(req.max_response_bytes))
-        } else {
-            None
+        let timeouts = self.resolve_timeouts(req, kind);
+        let guard = IoGuard {
+            cancel: &cancel,
+            deadline: timeouts.deadline,
+            idle_timeout: timeouts.head_idle,
         };
+        let max_output_bytes = (req.max_response_bytes > 0 && kind == ExchangeKind::Stream)
+            .then(|| u64::from(req.max_response_bytes));
         let (follow_redirects, max_redirects) = self.resolve_redirect_policy(req);
         let mut current = parse_url(&req.url, self.config.max_url_bytes)?;
         let mut method_str = self.resolve_method(req)?;
@@ -266,18 +299,21 @@ impl HttpClient {
             }
             validate_scheme_for_host(current.is_https, &current.host, self.config.scheme_policy)?;
             #[cfg(not(feature = "https"))]
-            if current.is_https {
+            if current.is_https && self.platform.is_none() {
                 return Err(HttpError::UnsupportedHttps);
             }
 
             let mut hop_headers = headers.clone();
             self.attach_cookies_for_hop(&current, &mut hop_headers);
 
+            let proxy = self.select_proxy(&current, guard)?;
+            metrics.set_proxy_used(proxy.is_some());
             let is_head = method_str.eq_ignore_ascii_case("HEAD");
             let params = ExchangeParams {
                 method_str: &method_str,
                 is_head,
                 parsed: &current,
+                proxy: proxy.as_ref(),
                 headers: &hop_headers,
                 body: &prepared_body,
                 user_agent: &self.config.user_agent,
@@ -285,31 +321,11 @@ impl HttpClient {
                 follow_redirects,
                 keep_alive: keep_alive_enabled,
                 max_bytes: usize::MAX,
-                deadline,
-                read_timeout,
-                cancel: &cancel,
+                guard,
             };
 
-            let pool_key = PoolKey::new(
-                current.is_https,
-                &current.host,
-                current.port,
-                self.tls_config_key(),
-            );
-            let can_retry_stale = is_idempotent_method(&method_str)
-                && matches!(prepared_body, PreparedBody::Empty | PreparedBody::Bytes(_));
-
-            let (mut parsed_head, conn) = self.open_head_with_pool(
-                &current,
-                &pool_key,
-                &params,
-                connect_timeout,
-                read_timeout,
-                deadline,
-                &cancel,
-                can_retry_stale,
-                &mut metrics,
-            )?;
+            let (mut parsed_head, carrier) =
+                self.hop_head(&params, timeouts.connect, &mut metrics)?;
 
             if let Some(ref jar) = self.cookies {
                 jar.store_response_headers(&current, &parsed_head.headers);
@@ -326,7 +342,7 @@ impl HttpClient {
                     && !parsed_head.chunked
                     && parsed_head.content_length == Some(0)
                 {
-                    self.pool.put(pool_key, conn);
+                    carrier.recycle();
                 }
                 let Some(loc) = parsed_head.location.as_deref() else {
                     return Err(HttpError::MalformedResponse(format!(
@@ -344,7 +360,7 @@ impl HttpClient {
                     &mut method_str,
                     &mut prepared_body,
                     &mut headers,
-                );
+                )?;
                 current = next;
                 continue;
             }
@@ -362,22 +378,19 @@ impl HttpClient {
                 final_url: current.to_url_string(),
                 protocol: parsed_head.protocol,
             };
-            let pool_return = if keep_alive_enabled {
-                Some((Arc::clone(&self.pool), pool_key))
-            } else {
-                None
+            let limits = BodyLimits {
+                cancel: Arc::clone(&cancel),
+                deadline: timeouts.deadline,
+                idle_timeout: timeouts.body_idle,
+                max_output_bytes,
             };
             return Ok(HttpResponseStream::new(
                 head,
-                conn,
-                pool_return,
-                parsed_head.keep_alive,
+                carrier,
+                keep_alive_enabled && parsed_head.keep_alive,
                 framing,
                 encoding,
-                max_output_bytes,
-                deadline,
-                read_timeout,
-                cancel,
+                limits,
                 metrics,
             ));
         }
@@ -385,87 +398,6 @@ impl HttpClient {
         Err(HttpError::TooManyRedirects {
             limit: max_redirects,
         })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn execute_hop_with_pool<'a>(
-        &self,
-        parsed: &ParsedUrl,
-        pool_key: &PoolKey,
-        params: &ExchangeParams<'_>,
-        connect_timeout: Duration,
-        read_timeout: Option<Duration>,
-        deadline: Instant,
-        cancel: &AtomicBool,
-        can_retry_stale: bool,
-        metrics: &mut MetricsTracker,
-        on_upload_progress: &mut Option<&'a mut (dyn FnMut(u64, Option<u64>) + 'a)>,
-    ) -> Result<(RawResponse, PooledConn), HttpError> {
-        if let Some(mut pooled) =
-            self.pool
-                .take(pool_key, self.config.ssrf_policy, self.config.scheme_policy)
-        {
-            configure_socket_slice(pooled.reader.get_ref(), deadline, read_timeout);
-            metrics.set_reused_connection(true);
-            metrics.set_remote_addr(pooled.remote_addr);
-            let cb = on_upload_progress
-                .as_mut()
-                .map(|f| &mut **f as &mut dyn FnMut(u64, Option<u64>));
-            match exchange_http1_buffered(&mut pooled.reader, params, metrics, cb) {
-                Ok(raw) => return Ok((raw, pooled)),
-                Err(err) if can_retry_stale && is_stale_pool_error(&err) => {
-                    metrics.set_reused_connection(false);
-                }
-                Err(err) => return Err(err),
-            }
-        }
-
-        let mut fresh =
-            self.dial_connection(parsed, connect_timeout, read_timeout, deadline, cancel, metrics)?;
-        metrics.set_reused_connection(false);
-        metrics.set_remote_addr(fresh.remote_addr);
-        let cb = on_upload_progress
-            .as_mut()
-            .map(|f| &mut **f as &mut dyn FnMut(u64, Option<u64>));
-        let raw = exchange_http1_buffered(&mut fresh.reader, params, metrics, cb)?;
-        Ok((raw, fresh))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn open_head_with_pool(
-        &self,
-        parsed: &ParsedUrl,
-        pool_key: &PoolKey,
-        params: &ExchangeParams<'_>,
-        connect_timeout: Duration,
-        read_timeout: Option<Duration>,
-        deadline: Instant,
-        cancel: &AtomicBool,
-        can_retry_stale: bool,
-        metrics: &mut MetricsTracker,
-    ) -> Result<(ParsedResponseHead, PooledConn), HttpError> {
-        if let Some(mut pooled) =
-            self.pool
-                .take(pool_key, self.config.ssrf_policy, self.config.scheme_policy)
-        {
-            configure_socket_slice(pooled.reader.get_ref(), deadline, read_timeout);
-            metrics.set_reused_connection(true);
-            metrics.set_remote_addr(pooled.remote_addr);
-            match send_and_read_head(&mut pooled.reader, params, metrics, None) {
-                Ok(head) => return Ok((head, pooled)),
-                Err(err) if can_retry_stale && is_stale_pool_error(&err) => {
-                    metrics.set_reused_connection(false);
-                }
-                Err(err) => return Err(err),
-            }
-        }
-
-        let mut fresh =
-            self.dial_connection(parsed, connect_timeout, read_timeout, deadline, cancel, metrics)?;
-        metrics.set_reused_connection(false);
-        metrics.set_remote_addr(fresh.remote_addr);
-        let head = send_and_read_head(&mut fresh.reader, params, metrics, None)?;
-        Ok((head, fresh))
     }
 }
 
@@ -477,11 +409,19 @@ fn apply_redirect_mutation(
     method_str: &mut String,
     prepared_body: &mut PreparedBody<'_>,
     headers: &mut Vec<HttpHeader>,
-) {
+) -> Result<(), HttpError> {
     if !current.same_origin(next) {
-        headers.retain(|h| !is_sensitive_redirect_header(&h.name));
+        headers.retain(|h| {
+            !is_sensitive_redirect_header(&h.name)
+                && !h.name.eq_ignore_ascii_case("if-range")
+                && !h.name.eq_ignore_ascii_case("range")
+                && !h.name.eq_ignore_ascii_case("if-none-match")
+                && !h.name.eq_ignore_ascii_case("if-modified-since")
+        });
     }
-    if status == 303 || (matches!(status, 301 | 302) && method_str.eq_ignore_ascii_case("POST")) {
+    let downgrades_to_get =
+        status == 303 || (matches!(status, 301 | 302) && method_str.eq_ignore_ascii_case("POST"));
+    if downgrades_to_get {
         if !is_head {
             *method_str = "GET".to_owned();
         }
@@ -492,10 +432,10 @@ fn apply_redirect_mutation(
                 && !h.name.eq_ignore_ascii_case("content-encoding")
                 && !h.name.eq_ignore_ascii_case("content-language")
         });
+    } else if prepared_body.is_chunked() {
+        return Err(HttpError::InvalidRequest(format!(
+            "cannot follow HTTP {status} redirect preserving non-replayable streaming request body"
+        )));
     }
-}
-
-fn is_stale_pool_error(err: &HttpError) -> bool {
-    matches!(err, HttpError::Io(_))
-        || matches!(err, HttpError::MalformedResponse(msg) if msg.contains("empty HTTP response"))
+    Ok(())
 }

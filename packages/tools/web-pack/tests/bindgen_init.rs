@@ -115,6 +115,7 @@ fn fetched_by_bare_init(minify: bool, split: bool) -> Option<String> {
             }),
             wasm_split_chunks,
             wasm_split_chunk_sri: BTreeMap::new(),
+            ..JsBundleOptions::default()
         },
     )
     .expect("bundle");

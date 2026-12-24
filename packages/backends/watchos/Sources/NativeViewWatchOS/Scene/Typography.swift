@@ -4,6 +4,7 @@ import CoreText
 import Foundation
 import NativeViewAppleCore
 import NativeViewHost
+import NativeViewHostAbi
 
 /// Resolved CSS line-wrapping mode backed by `NativeViewAppleCore`.
 public enum NvTextWrap: Equatable, Sendable {
@@ -111,13 +112,13 @@ public struct NvTypographySpec: Equatable, Sendable {
     public init(paragraph p: NvTextParagraphView, run: NvTextRun) {
         var family = ""
         if let fptr = p.font_families_slab.ptr, run.font_family_len > 0 {
-            let off = Int(run.font_family_off), len = Int(run.font_family_len)
-            if off + len <= p.font_families_slab.len {
+            if UInt64(run.font_family_off) + UInt64(run.font_family_len) <= UInt64(p.font_families_slab.len) {
+                let off = Int(run.font_family_off), len = Int(run.font_family_len)
                 family = String(decoding: UnsafeBufferPointer(start: fptr.advanced(by: off), count: len), as: UTF8.self)
             }
         }
         func settings(_ off: UInt16, _ len: UInt16) -> [NvOpenTypeSetting] {
-            guard let ptr = p.font_settings, len > 0, Int(off) + Int(len) <= Int(p.font_setting_count) else { return [] }
+            guard let ptr = p.font_settings, len > 0, UInt64(off) + UInt64(len) <= UInt64(p.font_setting_count) else { return [] }
             return (Int(off)..<(Int(off) + Int(len))).compactMap {
                 NvOpenTypeSetting(tagBeU32: ptr[$0].tag, value: ptr[$0].value == 0 ? 0 : ptr[$0].value)
             }

@@ -491,7 +491,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   _topLayerPressMonitor = nil; _topLayerTabMonitor = nil; _trackpadResignObserver = nil;
   [self _cancelTrackpadGestures];
 #else
-  [_topLayerPressRecognizer.view removeGestureRecognizer:_topLayerPressRecognizer];
+  if (_topLayerPressRecognizer != nil) nv_apple_remove_top_layer_press(_topLayerPressRecognizer);
   _topLayerPressRecognizer = nil;
 #endif
   _modalFocus.clear();
@@ -500,6 +500,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   _mouseButtonsMask = 0u;
   _trackpadActive = 0u;
   _rawPointerHandledRelease = NO;
+  _pendingPointerCancels.clear();
   _suppressPopoverClickUp = NO;
   ++_rawReleaseGen;
 }

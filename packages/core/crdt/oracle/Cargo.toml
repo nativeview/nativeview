@@ -1,0 +1,20 @@
+# Compares `nativeview_crdt::TextSeq` with `loro`. A workspace of its own: `loro` and its
+# dependencies stay out of the main `Cargo.lock`, the release graph, and the normal build.
+#
+#   cargo test --manifest-path packages/core/crdt/oracle/Cargo.toml
+[package]
+name = "nativeview-crdt-oracle"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+
+[dev-dependencies]
+loro = "=1.21.2"
+nativeview-crdt = { path = ".." }
+
+[workspace]

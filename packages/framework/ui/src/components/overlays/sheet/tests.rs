@@ -430,9 +430,31 @@ fn docked_sheet_layer2_activates_native_destination_when_host_advertises_cap() {
         native_surface.store().try_row::<Overlay>(sheet_id).map(|o| o.presentation()),
         Some(OverlayPresentation::Native)
     );
+    let handle_id = native_surface
+        .store()
+        .find_by_test_id("ios-sheet-handle")
+        .expect("Layer 2 native sheet renders unified decorative grabber aligned with SheetDock");
+    let handle_inter = native_surface
+        .store()
+        .try_row::<nativeview_tables::tables::Interaction>(handle_id)
+        .expect("Layer 2 native grabber writes pointer-events: none into Interaction");
     assert!(
-        native_surface.store().find_by_test_id("ios-sheet-handle").is_none(),
-        "Layer 2 native sheet must suppress custom Layer 1 grabber handle"
+        handle_inter.listeners().is_empty()
+            && handle_inter.capture_mode() == nativeview_tables::tables::PointerCaptureMode::None,
+        "Layer 2 native grabber must stay non-capturing so UIKit owns native sheet dragging"
+    );
+    assert_eq!(
+        handle_inter.pointer_events(),
+        Some(nativeview_tables::tables::PointerEvents::None),
+        "Layer 2 native grabber must be pointer-events: none"
+    );
+    assert_eq!(
+        native_surface
+            .store()
+            .try_row::<nativeview_tables::tables::Accessibility>(handle_id)
+            .map(|a| a.hidden()),
+        Some(true),
+        "Layer 2 native grabber must be aria-hidden"
     );
     assert_eq!(
         native_surface

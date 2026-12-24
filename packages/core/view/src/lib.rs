@@ -126,9 +126,10 @@ pub use control::{
     SPLIT_HOST_OBJECT, SPLIT_HOST_PREFETCH_FN, SPLIT_SYMBOL_PREFIX,
 };
 pub use events::{
-    on_dispatch_batch_end, CustomEventModifier, DragPayloadView, EventCx, EventListener,
-    EventRegistry, ListenerToken, PostDispatchHookId, PostDispatchModifier, RawEventModifier,
-    TypedEventModifier, ViewFrameTick, ViewInputCtx, ViewInputInterceptor,
+    create_deferred_effect, on_dispatch_batch_end, register_frame_job, CustomEventModifier,
+    DragPayloadView, EventCx, EventListener, EventRegistry, FrameJob, FrameJobHandle, FrameRank,
+    FrameShare, FrameStep, ListenerToken, PostDispatchHookId, PostDispatchModifier,
+    RawEventModifier, TypedEventModifier, ViewFrameTick, ViewInputCtx, ViewInputInterceptor,
 };
 pub use hooks::{
     use_controlled_signal, use_node_rect, use_node_ref, use_root_pointer_move, ControlledSignal,
@@ -138,7 +139,7 @@ pub use nativeview_reactive::with_component_mount;
 pub use nativeview_tables::tables::MaintainVisibleContentPosition;
 pub use modifier::{
     merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
-    Modifier, ModifierFn, ModifierList, ScrollProps, TableCleanupModifier, TableEffectModifier,
+    Modifier, ModifierFn, ModifierList, ScrollMemory, ScrollPosition, ScrollProps, TableCleanupModifier, TableEffectModifier,
     TableFnModifier, WhenModifier, WhenTableModifier,
 };
 pub use node::{

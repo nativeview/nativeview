@@ -89,8 +89,8 @@
 //!   multi-pointer W3C capture, and deterministic post-commit focus recovery.
 //! - [`ext`] — host extension points (`FrameTickRegistry`, `VsyncPacer`, `InputChain`,
 //!   `GestureArenas`, `SlotRegistry`, and `ScenePublishOverrides`).
-//! - [`hotreload`] & `loader` — binary v2 [`HotPatchMsg`] wire framing and transactional
-//!   `cdylib` hot-swap loading (`dynamic-loader` feature).
+//! - `loader` — transactional `cdylib` hot-swap loading (`dynamic-loader` feature), driven by
+//!   binary v2 [`HotPatchMsg`] frames.
 //! - [`persistence`] — crash-atomic [`Frame0File`] (`frame0.nv02`) and [`StateFile`] (`state.nv`)
 //!   storage with `XXH64` integrity verification.
 //! - [`FrameProfiler`] & [`FrameTiming`] — 6-stage microsecond telemetry with Chrome/Perfetto JSON
@@ -111,7 +111,6 @@ pub mod ext;
 pub mod focus;
 pub mod focus_query;
 /// Unified 2-tier binary hot-reload wire protocol (`HotPatchMsg`).
-pub mod hotreload;
 pub mod launch_props;
 #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
 pub mod loader;
@@ -134,6 +133,9 @@ use nativeview_store::{ChangeSet, NodeStore};
 pub use app::{
     clear_last_ffi_panic, default_measure_constraints, last_ffi_panic, take_last_ffi_panic, NvApp,
 };
+pub use app::c_abi::{CAbiAppError, CAbiAppInstance, CAbiAppTables};
+pub use app::c_abi_hook::{CAbiTickHook, SharedTickHooks};
+pub use app::raw_tick_hook::{read_tick_hook_vtable, tick_hook_priority};
 pub use app::tick_hooks::{
     AppTickHook, CompositorAnimSink, PublishOverrideSink, TickHookRegistrar, TickHookWaker,
 };
@@ -168,9 +170,8 @@ pub use focus::{
 pub use focus_query::press_focus_target;
 pub use tracker::InteractionTracker;
 
-pub use hotreload::{
-    HotPatchDecodeError, HotPatchMsg, HOT_PATCH_VERSION,
-    HOT_PATCH_WIRE_MAGIC,
+pub use nativeview_abi::{
+    HotPatchDecodeError, HotPatchMsg, HOT_PATCH_VERSION, HOT_PATCH_WIRE_MAGIC,
 };
 pub use persistence::{
     create_file_atomic_if_absent, write_file_atomic, AppBuildId, Frame0File, Frame0Footer,

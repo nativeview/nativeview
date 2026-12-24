@@ -1,9 +1,10 @@
 //! `seed save|restore|sync`: seed a fresh worktree's cargo target dir from a saved one
 //! (docs/iteration-speed.md, "Cold worktree builds").
 //!
-//! - `save` clones `<target>/debug/{.fingerprint,build,deps}` (+ uplifted top-level artifacts) of a
-//!   finished build of a clean worktree into the seed dir and records, per tracked or generated
-//!   file, its git blob and mtime, per directory a digest of its subtree and its mtime.
+//! - `save` clones `<target>/debug/build` (cargo keeps every unit's outputs and fingerprint in
+//!   `build/<package>/<hash>/`) and the uplifted top-level artifacts of a finished build of a clean
+//!   worktree into the seed dir and records, per tracked or generated file, its git blob and mtime,
+//!   per directory a digest of its subtree and its mtime.
 //! - `restore` clones the seed into this worktree's target dir (APFS `cp -c`, no `incremental/`),
 //!   points the recorded build-script outputs at the new target dir, and gives every tracked file
 //!   whose blob equals the seed's the seed's mtime.
@@ -33,8 +34,9 @@ use nativeview_hash::sha256_hex;
 use crate::util::{fail, git, io, read, write, Res};
 
 const PROFILE: &str = "debug";
-const PARTS: [&str; 3] = [".fingerprint", "build", "deps"];
-const BUILD_TEXT_OUTPUTS: [&str; 3] = ["output", "root-output", "stderr"];
+const UNITS: &str = "build";
+/// What cargo records of a build script run, in `build/<package>/<hash>/run/`.
+const RUN_OUTPUTS: [&str; 3] = ["stdout", "root-output", "stderr"];
 static GENERATED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(\.generated[./]|(^|/)generated/)").expect("generated regex"));
 
@@ -163,7 +165,8 @@ fn clone(src: &Path, dst: &Path) -> Res<()> {
 fn top_level_files(profile: &Path) -> Res<Vec<PathBuf>> {
     Ok(crate::util::sorted_dir(profile)?
         .into_iter()
-        .filter(|f| f.is_file() && f.file_name().is_some_and(|n| n != ".cargo-lock"))
+        // Dotfiles are cargo's lock files and an accelerator's notes about that one target dir.
+        .filter(|f| f.is_file() && f.file_name().is_some_and(|n| !n.as_bytes().starts_with(b".")))
         .collect())
 }
 
@@ -172,7 +175,7 @@ pub fn save(repo: &Path, target: &Path, seed: &Path) -> Res<()> {
         return fail("worktree-seed: refusing to save from a dirty worktree");
     }
     let src = target.join(PROFILE);
-    if !src.join(".fingerprint").is_dir() {
+    if !src.join(UNITS).is_dir() {
         return fail(format!("worktree-seed: no build in {}", src.display()));
     }
     let blobs = snapshot(repo)?;
@@ -186,9 +189,7 @@ pub fn save(repo: &Path, target: &Path, seed: &Path) -> Res<()> {
     let name = seed.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = seed.with_file_name(format!("{name}.tmp{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
-    for part in PARTS {
-        clone(&src.join(part), &tmp.join(PROFILE).join(part))?;
-    }
+    clone(&src.join(UNITS), &tmp.join(PROFILE).join(UNITS))?;
     for top in top_level_files(&src)? {
         clone(&top, &tmp.join(PROFILE).join(top.file_name().unwrap_or_default()))?;
     }
@@ -208,9 +209,13 @@ pub fn save(repo: &Path, target: &Path, seed: &Path) -> Res<()> {
 /// would dirty every dependent).
 fn retarget_build_outputs(build: &Path, old: &[u8], new: &[u8]) -> Res<usize> {
     let mut n = 0;
-    for run in crate::util::sorted_dir(build)? {
-        for name in BUILD_TEXT_OUTPUTS {
-            let f = run.join(name);
+    let mut units = Vec::new();
+    for package in crate::util::sorted_dir(build)?.into_iter().filter(|p| p.is_dir()) {
+        units.extend(crate::util::sorted_dir(&package)?);
+    }
+    for unit in units {
+        for name in RUN_OUTPUTS {
+            let f = unit.join("run").join(name);
             let Ok(data) = fs::read(&f) else { continue };
             if old.is_empty() || !data.windows(old.len()).any(|w| w == old) {
                 continue;
@@ -278,19 +283,17 @@ pub fn restore(repo: &Path, target: &Path, seed: &Path, force: bool) -> Res<()> 
         return Ok(());
     };
     let dst = target.join(PROFILE);
-    if dst.join(".fingerprint").exists() && !force {
+    if dst.join(UNITS).exists() && !force {
         println!("worktree-seed: {} already has a build; leaving it (--force to replace)", dst.display());
         return Ok(());
     }
-    for part in PARTS {
-        let _ = fs::remove_dir_all(dst.join(part));
-        clone(&seed.join(PROFILE).join(part), &dst.join(part))?;
-    }
+    let _ = fs::remove_dir_all(dst.join(UNITS));
+    clone(&seed.join(PROFILE).join(UNITS), &dst.join(UNITS))?;
     for top in top_level_files(&seed.join(PROFILE))? {
         clone(&top, &dst.join(top.file_name().unwrap_or_default()))?;
     }
     let old = manifest["target"].as_str().unwrap_or_default();
-    let patched = retarget_build_outputs(&dst.join("build"), old.as_bytes(), target.to_string_lossy().as_bytes())?;
+    let patched = retarget_build_outputs(&dst.join(UNITS), old.as_bytes(), target.to_string_lossy().as_bytes())?;
     let synced = sync_mtimes(repo, &manifest, false)?;
     println!(
         "worktree-seed: seeded {} ({patched} build outputs retargeted); {synced} tracked files share the seed's bytes and mtime",
@@ -318,7 +321,7 @@ fn is_module_crate_input(path: &str) -> bool {
 
 /// Paths whose tracked bytes determine whether a seeded `nativeview-xtask` binary can run
 /// `codegen abi` directly without invoking Cargo (saving ~2-3 min and preventing Cargo from
-/// churning `.fingerprint/nativeview-abi-*` before `seed sync`).
+/// churning the fingerprints of `nativeview-abi` before `seed sync`).
 ///
 /// Covers all compile-time workspace inputs of `nativeview-xtask` (core, backends, capability
 /// module crates, `nativeview-cli`, `host-conformance`, `scaffold`, `bench-schema`,

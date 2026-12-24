@@ -379,15 +379,19 @@ impl WebAppSession {
             .report_key_outcome(self.app.take_key_outcome());
         let backend = &mut self.backend;
         self.app.drain_pointer_capture_requests(&mut |req| backend.request_pointer_capture(req));
-        // The app's frame-clock demand, asked at the latest tick time (the clock its deadlines
-        // run on); a new deadline re-arms the pacer.
+        self.refresh_app_deadline();
+        changed
+    }
+
+    /// Asks the app for its frame-clock demand after a dispatch or a render, at the latest tick
+    /// time (the clock its deadlines run on); a new deadline re-arms the pacer.
+    fn refresh_app_deadline(&mut self) {
         let app = &self.app;
         if self.app_deadline.ask(|now| app.tick_demand(now)) {
             let now_ms = self.app_deadline.now_ms();
             let demand = self.next_demand(now_ms);
             self.pacer.apply_demand(demand);
         }
-        changed
     }
 
     /// The aggregate demand of the frame tick hooks and the app at `now_ms`.
@@ -400,6 +404,8 @@ impl WebAppSession {
         self.frame_id = self.frame_id.next();
         let frame_id = self.frame_id;
         let (reconcile_us, stats) = self.app.commit_to_timed(frame_id, &mut self.backend)?;
+        // Rendering can leave work for the next frame (`nativeview_view::FrameJob`).
+        self.refresh_app_deadline();
         Ok(FrameTiming {
             frame_id,
             op_count: stats.op_count,

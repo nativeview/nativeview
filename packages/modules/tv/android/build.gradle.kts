@@ -48,6 +48,6 @@ dependencies {
     api("io.github.nativeview:nativeview-host-java")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
 
-    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.5")
 }

@@ -3,7 +3,7 @@
 // iOS UIKit native docked-sheet transition host (`UISheetPresentationController` + runtime-probed
 // `_UISheetAnimationController` via `NativeViewAppleCore/sheet_anim_core.h`) for
 // `nv.shared_transition` sheet destinations (`role == NV_SHARED_TRANSITION_ROLE_SHEET_DESTINATION`).
-// Clean no-op on macOS, tvOS, watchOS, and `NV_APPLE_PUBLIC_API_ONLY=1` builds.
+// Clean no-op on macOS, tvOS, watchOS, and builds or processes with `NV_ALLOW_PRIVATE_APIS=0`.
 
 #import <nv/apple/top_layer.h>
 

@@ -11,8 +11,10 @@ use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{mod_c_fn_name, mod_schema_hash_const};
 use crate::writer::CodeWriter;
 
-use super::codec::{emit_kotlin_wire_read, emit_kotlin_wire_write};
-use super::super::type_helpers::kotlin_type;
+use super::codec::{emit_kotlin_param_write, emit_kotlin_wire_read, emit_kotlin_wire_write};
+use super::super::type_helpers::{
+    kotlin_bytes_overload_masks, kotlin_param_type_for_mask, kotlin_type,
+};
 
 /// Emits Kotlin `<Pascal>Batch` command-buffer builder (usable for both `impl = "rust"` and `impl = "host"`).
 pub(crate) fn emit_kotlin_batch_builder(
@@ -77,86 +79,97 @@ pub(crate) fn emit_kotlin_batch_builder(
     for bm in &batch.methods {
         let mname = kotlin_ident(&to_camel_case(&bm.method.name));
         let mp = to_pascal_case(&bm.method.name);
-        let mut params = Vec::new();
-        for p in &bm.method.params {
-            params.push(format!("{}: {}", kotlin_ident(&p.name), kotlin_type(&p.ty)));
-        }
-        writeln!(out);
-        if bm.has_reply {
-            let ok_kt = kotlin_type(bm.ok_ty);
-            writeln!(
-                out,
-                "    fun {mname}({}): BatchRuntime.BatchReplyToken<{ok_kt}> {{",
-                params.join(", ")
-            );
-            writeln!(out, "        val _ridx = expectedReplies");
-            writeln!(out, "        if (encodeErr == WireCodec.ModStatus.OK.code) {{");
-            writeln!(out, "            if (opCount >= NvAbi.DIRECT_BATCH_MAX_OPS) {{");
-            writeln!(out, "                encodeErr = WireCodec.ModStatus.CODEC.code");
-            writeln!(out, "            }} else {{");
-            writeln!(out, "                try {{");
-            writeln!(out, "                    writer.putU16({})", bm.opcode);
-            for p in &bm.method.params {
-                emit_kotlin_wire_write(
+        for mask in kotlin_bytes_overload_masks(&bm.method.params) {
+            let params: Vec<String> = bm
+                .method
+                .params
+                .iter()
+                .enumerate()
+                .map(|(idx, p)| {
+                    format!(
+                        "{}: {}",
+                        kotlin_ident(&p.name),
+                        kotlin_param_type_for_mask(&p.ty, mask[idx])
+                    )
+                })
+                .collect();
+            writeln!(out);
+            if bm.has_reply {
+                let ok_kt = kotlin_type(bm.ok_ty);
+                writeln!(
                     out,
-                    "                    ",
-                    "writer",
-                    &kotlin_ident(&p.name),
-                    &p.ty,
-                    spec,
-                    0,
+                    "    fun {mname}({}): BatchRuntime.BatchReplyToken<{ok_kt}> {{",
+                    params.join(", ")
                 );
-            }
-            writeln!(out, "                    if (writer.size() > NvAbi.DIRECT_BATCH_MAX_BYTES) {{");
-            writeln!(out, "                        encodeErr = WireCodec.ModStatus.CODEC.code");
-            writeln!(out, "                    }} else {{");
-            writeln!(out, "                        opCount += 1");
-            writeln!(out, "                        expectedReplies += 1");
-            writeln!(out, "                        writer.patchU32(4, opCount)");
-            writeln!(out, "                    }}");
-            writeln!(out, "                }} catch (_: Throwable) {{");
-            writeln!(out, "                    encodeErr = WireCodec.ModStatus.CODEC.code");
-            writeln!(out, "                }}");
-            writeln!(out, "            }}");
-            writeln!(out, "        }}");
-            writeln!(
-                out,
-                "        return BatchRuntime.BatchReplyToken(_ridx, batchGen, {}, BatchRuntime.BatchReplyDecoder(::_nvDec{pascal}{mp}))",
-                bm.opcode
-            );
-            writeln!(out, "    }}");
-        } else {
-            writeln!(out, "    fun {mname}({}): {pascal}Batch {{", params.join(", "));
-            writeln!(out, "        if (encodeErr == WireCodec.ModStatus.OK.code) {{");
-            writeln!(out, "            if (opCount >= NvAbi.DIRECT_BATCH_MAX_OPS) {{");
-            writeln!(out, "                encodeErr = WireCodec.ModStatus.CODEC.code");
-            writeln!(out, "            }} else {{");
-            writeln!(out, "                try {{");
-            writeln!(out, "                    writer.putU16({})", bm.opcode);
-            for p in &bm.method.params {
-                emit_kotlin_wire_write(
+                writeln!(out, "        val _ridx = expectedReplies");
+                writeln!(out, "        if (encodeErr == WireCodec.ModStatus.OK.code) {{");
+                writeln!(out, "            if (opCount >= NvAbi.DIRECT_BATCH_MAX_OPS) {{");
+                writeln!(out, "                encodeErr = WireCodec.ModStatus.CODEC.code");
+                writeln!(out, "            }} else {{");
+                writeln!(out, "                try {{");
+                writeln!(out, "                    writer.putU16({})", bm.opcode);
+                for (p, as_string) in bm.method.params.iter().zip(&mask) {
+                    emit_kotlin_param_write(
+                        out,
+                        "                    ",
+                        "writer",
+                        &kotlin_ident(&p.name),
+                        &p.ty,
+                        *as_string,
+                        spec,
+                    );
+                }
+                writeln!(out, "                    if (writer.size() > NvAbi.DIRECT_BATCH_MAX_BYTES) {{");
+                writeln!(out, "                        encodeErr = WireCodec.ModStatus.CODEC.code");
+                writeln!(out, "                    }} else {{");
+                writeln!(out, "                        opCount += 1");
+                writeln!(out, "                        expectedReplies += 1");
+                writeln!(out, "                        writer.patchU32(4, opCount)");
+                writeln!(out, "                    }}");
+                writeln!(out, "                }} catch (_: Throwable) {{");
+                writeln!(out, "                    encodeErr = WireCodec.ModStatus.CODEC.code");
+                writeln!(out, "                }}");
+                writeln!(out, "            }}");
+                writeln!(out, "        }}");
+                writeln!(
                     out,
-                    "                    ",
-                    "writer",
-                    &kotlin_ident(&p.name),
-                    &p.ty,
-                    spec,
-                    0,
+                    "        return BatchRuntime.BatchReplyToken(_ridx, batchGen, {}, BatchRuntime.BatchReplyDecoder(::_nvDec{pascal}{mp}))",
+                    bm.opcode
                 );
+                writeln!(out, "    }}");
+            } else {
+                writeln!(out, "    fun {mname}({}): {pascal}Batch {{", params.join(", "));
+                writeln!(out, "        if (encodeErr == WireCodec.ModStatus.OK.code) {{");
+                writeln!(out, "            if (opCount >= NvAbi.DIRECT_BATCH_MAX_OPS) {{");
+                writeln!(out, "                encodeErr = WireCodec.ModStatus.CODEC.code");
+                writeln!(out, "            }} else {{");
+                writeln!(out, "                try {{");
+                writeln!(out, "                    writer.putU16({})", bm.opcode);
+                for (p, as_string) in bm.method.params.iter().zip(&mask) {
+                    emit_kotlin_param_write(
+                        out,
+                        "                    ",
+                        "writer",
+                        &kotlin_ident(&p.name),
+                        &p.ty,
+                        *as_string,
+                        spec,
+                    );
+                }
+                writeln!(out, "                    if (writer.size() > NvAbi.DIRECT_BATCH_MAX_BYTES) {{");
+                writeln!(out, "                        encodeErr = WireCodec.ModStatus.CODEC.code");
+                writeln!(out, "                    }} else {{");
+                writeln!(out, "                        opCount += 1");
+                writeln!(out, "                        writer.patchU32(4, opCount)");
+                writeln!(out, "                    }}");
+                writeln!(out, "                }} catch (_: Throwable) {{");
+                writeln!(out, "                    encodeErr = WireCodec.ModStatus.CODEC.code");
+                writeln!(out, "                }}");
+                writeln!(out, "            }}");
+                writeln!(out, "        }}");
+                writeln!(out, "        return this");
+                writeln!(out, "    }}");
             }
-            writeln!(out, "                    if (writer.size() > NvAbi.DIRECT_BATCH_MAX_BYTES) {{");
-            writeln!(out, "                        encodeErr = WireCodec.ModStatus.CODEC.code");
-            writeln!(out, "                    }} else {{");
-            writeln!(out, "                        opCount += 1");
-            writeln!(out, "                        writer.patchU32(4, opCount)");
-            writeln!(out, "                    }}");
-            writeln!(out, "                }} catch (_: Throwable) {{");
-            writeln!(out, "                    encodeErr = WireCodec.ModStatus.CODEC.code");
-            writeln!(out, "                }}");
-            writeln!(out, "            }}");
-            writeln!(out, "        }}");
-            writeln!(out, "        return this");
-            writeln!(out, "    }}");
         }
     }
 

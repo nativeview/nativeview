@@ -11,18 +11,15 @@ mod std_urls;
 #[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
 mod ts_engine;
 
-#[cfg(feature = "compile")]
 use std::ops::Range;
 
 pub use overlay::{LinkedRun, highlighted_source, overlay_code_refs};
 #[cfg(feature = "compile")]
 pub use std_urls::{rust_std_doc_url, std_doc_url};
 
-#[cfg(feature = "compile")]
 use crate::api::{ApiCrate, ApiIndex, ApiScope, ResolvedApiLink};
 
 /// Target of one [`CodeRef`].
-#[cfg(feature = "compile")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeRefTarget<'a> {
     /// A documented API item or member.
@@ -30,10 +27,9 @@ pub enum CodeRefTarget<'a> {
     /// An indexed crate (`nativeview_camera` in `use nativeview_camera::…`).
     Crate(&'a ApiCrate),
     /// A standard-library type or primitive (official docs URL for the snippet's language).
-    Std(&'static str),
+    Std(&'a str),
 }
 
-#[cfg(feature = "compile")]
 impl<'a> CodeRefTarget<'a> {
     /// The API link, if this target is an API item or member.
     #[must_use]
@@ -46,7 +42,6 @@ impl<'a> CodeRefTarget<'a> {
 }
 
 /// One resolved identifier in a code snippet.
-#[cfg(feature = "compile")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeRef<'a> {
     /// Byte range of the identifier in the snippet.
@@ -55,20 +50,20 @@ pub struct CodeRef<'a> {
     pub target: CodeRefTarget<'a>,
 }
 
-#[cfg(feature = "compile")]
 impl ApiIndex {
     /// Resolve every identifier of `source` (in `scope.language`) that names an indexed crate,
     /// item, or member, or a language standard-library type, in source order.
+    ///
+    /// Browser builds carry no analyzer and return the links stored in the crate's API shard.
     #[must_use]
     pub fn resolve_code_refs(&self, source: &str, scope: &ApiScope) -> Vec<CodeRef<'_>> {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
         {
             ts_engine::analyze(self, source, scope)
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(not(all(feature = "compile", not(target_arch = "wasm32"))))]
         {
-            let _ = (source, scope);
-            Vec::new()
+            self.stored_code_refs(source, scope)
         }
     }
 }

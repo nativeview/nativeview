@@ -1,5 +1,4 @@
-// Tests for `hot_patch_codec.hpp`, `binary_ws_client.hpp`, and `hot_reload_session.hpp`:
-// - Binary v2 `NV_HOT_PATCH` roundtrip & error rejection across all 5 variants
+// Tests for `binary_ws_client.hpp` and `hot_reload_session.hpp` (wire codec parity is in `hot_patch.cpp`):
 // - RFC-6455 SHA-1/Base64 accept vector + URL parser edge cases
 // - Real loopback TCP RFC-6455 server testing ClientHello, fragmented Binary + interleaved Ping/Pong,
 //   TemplatePatch passthrough, DylibReload + ReloadAck, DevStatus, reconnect, and <100 ms teardown.
@@ -27,119 +26,6 @@
 namespace {
 
 using namespace nv::host;
-
-void test_codec_roundtrip_and_errors() {
-  const TemplatePatchMsg tp{
-      .generation = 42u,
-      .template_key = 0x5EED000000000002ULL,
-      .node_path = {0u, 2u, 1u},
-      .target_test_id = std::string("studio-panel"),
-      .row_patch_words = {1u, 0x11223344u, 0x55667788u, 1u, 0u, 0xFFFFFFFFu, 0x3F800000u},
-      .text_updates = {{0u, "AETHER"}, {3u, "\xE6\x9D\xB1\xE4\xBA\xAC"}},
-      .text_replacements = {{"Old", "New"}},
-  };
-  const auto tp_bytes = encode_template_patch(tp);
-  CHECK(tp_bytes.has_value());
-  CHECK(tp_bytes->size() > 18u);
-  CHECK(std::memcmp(tp_bytes->data(), kHotPatchWireMagic.data(), 16u) == 0);
-  CHECK((*tp_bytes)[16] == kHotPatchVersion && (*tp_bytes)[17] == 1u);
-
-  const std::vector<std::vector<uint8_t>> frames = {
-      *tp_bytes,
-      *encode_template_patch(TemplatePatchMsg{.generation = 1u}),
-      encode_dylib_reload(99u, "target/debug/libapp.dylib", 287u),
-      encode_dev_status("watching 4 crates", 8u),
-      encode_reload_ack(99u, true, true, 14u, ""),
-      encode_reload_ack(100u, false, false, 3u, "dlopen failed"),
-      encode_client_hello("macos", "a1b2c3d4", 99u),
-  };
-
-  for (const auto& bin : frames) {
-    HotPatchMsg decoded;
-    HotPatchDecodeError err = HotPatchDecodeError::Truncated;
-    CHECK(decode_hot_patch(bin, decoded, &err) && err == HotPatchDecodeError::None);
-    for (size_t cut = 0u; cut < bin.size(); ++cut) {
-      HotPatchMsg tmp;
-      HotPatchDecodeError ce = HotPatchDecodeError::None;
-      CHECK(!decode_hot_patch(std::span<const uint8_t>(bin.data(), cut), tmp, &ce));
-      CHECK(ce == HotPatchDecodeError::Truncated);
-    }
-    std::vector<uint8_t> extended = bin;
-    extended.push_back(0xAAu);
-    HotPatchMsg tmp;
-    HotPatchDecodeError te = HotPatchDecodeError::None;
-    CHECK(!decode_hot_patch(extended, tmp, &te) && te == HotPatchDecodeError::TrailingBytes);
-  }
-
-  // Verify decoded fields of TemplatePatch.
-  {
-    HotPatchMsg decoded;
-    CHECK(decode_hot_patch(*tp_bytes, decoded));
-    const auto* got = std::get_if<TemplatePatchMsg>(&decoded);
-    CHECK(got != nullptr && got->generation == 42u && got->template_key == 0x5EED000000000002ULL);
-    CHECK(got->node_path.size() == 3u && got->node_path[1] == 2u);
-    CHECK(got->target_test_id.has_value() && *got->target_test_id == "studio-panel");
-    CHECK(got->row_patch_words.size() == 7u && got->row_patch_words[2] == 0x55667788u);
-    CHECK(got->text_updates.size() == 2u && got->text_updates[0].second == "AETHER");
-    CHECK(got->text_replacements.size() == 1u && got->text_replacements[0].first == "Old" &&
-          got->text_replacements[0].second == "New");
-  }
-
-  // Verify ReloadAck non-UTF-8 detail sanitization produces a decodable frame.
-  {
-    const std::string bad_detail = std::string("err:") + static_cast<char>(0xFF) + static_cast<char>(0xFE);
-    const auto ack = encode_reload_ack(7u, false, false, 1u, bad_detail);
-    HotPatchMsg decoded;
-    CHECK(decode_hot_patch(ack, decoded));
-    const auto* got = std::get_if<ReloadAckMsg>(&decoded);
-    CHECK(got != nullptr && got->generation == 7u && !got->ok && got->detail == "err:??");
-  }
-
-  // Error classes: bad magic, unsupported version, unknown variant, bad bool, bad UTF-8, OOM len.
-  {
-    HotPatchMsg out;
-    HotPatchDecodeError err = HotPatchDecodeError::None;
-    const uint8_t bad_magic[] = "WRONG_MAGIC_1234\x02\x01";
-    CHECK(!decode_hot_patch(std::span<const uint8_t>(bad_magic, 18u), out, &err) &&
-          err == HotPatchDecodeError::InvalidMagic);
-
-    std::vector<uint8_t> bad_ver(kHotPatchWireMagic.begin(), kHotPatchWireMagic.end());
-    bad_ver.push_back(1u);
-    bad_ver.push_back(1u);
-    CHECK(!decode_hot_patch(bad_ver, out, &err) && err == HotPatchDecodeError::UnsupportedVersion);
-
-    std::vector<uint8_t> bad_var(kHotPatchWireMagic.begin(), kHotPatchWireMagic.end());
-    bad_var.push_back(kHotPatchVersion);
-    bad_var.push_back(0xFFu);
-    CHECK(!decode_hot_patch(bad_var, out, &err) && err == HotPatchDecodeError::UnknownVariant);
-
-    std::vector<uint8_t> bad_bool(kHotPatchWireMagic.begin(), kHotPatchWireMagic.end());
-    bad_bool.push_back(kHotPatchVersion);
-    bad_bool.push_back(1u);
-    bad_bool.insert(bad_bool.end(), 20u, 0u);  // gen + key + node_path len=0
-    bad_bool.push_back(7u);
-    CHECK(!decode_hot_patch(bad_bool, out, &err) && err == HotPatchDecodeError::InvalidBool);
-
-    std::vector<uint8_t> bad_utf8(kHotPatchWireMagic.begin(), kHotPatchWireMagic.end());
-    bad_utf8.push_back(kHotPatchVersion);
-    bad_utf8.push_back(3u);
-    bad_utf8.push_back(2u);
-    bad_utf8.push_back(0u);
-    bad_utf8.push_back(0u);
-    bad_utf8.push_back(0u);
-    bad_utf8.push_back(0xFFu);
-    bad_utf8.push_back(0xFEu);
-    bad_utf8.insert(bad_utf8.end(), 8u, 0u);
-    CHECK(!decode_hot_patch(bad_utf8, out, &err) && err == HotPatchDecodeError::InvalidUtf8);
-
-    std::vector<uint8_t> bad_oom(kHotPatchWireMagic.begin(), kHotPatchWireMagic.end());
-    bad_oom.push_back(kHotPatchVersion);
-    bad_oom.push_back(1u);
-    bad_oom.insert(bad_oom.end(), 16u, 0u);
-    bad_oom.insert(bad_oom.end(), 4u, 0xFFu);
-    CHECK(!decode_hot_patch(bad_oom, out, &err) && err == HotPatchDecodeError::LimitExceeded);
-  }
-}
 
 void test_ws_crypto_and_url() {
   // RFC 6455 Section 1.3 canonical test vector.
@@ -654,7 +540,6 @@ void test_shell_session_helpers() {
 }  // namespace
 
 int main() {
-  test_codec_roundtrip_and_errors();
   test_ws_crypto_and_url();
   test_loopback_hot_reload_session();
   test_clean_stop_during_backoff();

@@ -22,7 +22,8 @@ use crate::view::config::VirtualListControllerConfig;
 use crate::view::container::{VirtualScrollMountArgs, mount_virtual_scroll_view};
 use crate::view::controller::VirtualListController;
 use crate::view::engine::types::ControllerCallbacks;
-use crate::view::lifecycle::{LifecycleMode, RecycledSlot};
+use crate::view::recycled::RecycledSlot;
+use crate::view::rendering::{RowContent, ScrollEdge};
 
 /// Headless virtualized list component built directly over [`crate`]'s sans-IO engine.
 ///
@@ -37,10 +38,10 @@ pub fn VirtualList(
     /// Optional reactive item count synchronized into the controller when changed.
     #[prop(default)]
     item_count: OptProp<usize>,
-    /// Renders an item at logical `index` in [`LifecycleMode::Keyed`] (or fallback in recycled mode).
+    /// Renders the item at logical `index`, mounted while the item is in the window.
     #[prop(optional, strip_option, into)]
     render_item: Option<Callback<usize, AnyView>>,
-    /// Renders a reusable slot in [`LifecycleMode::Recycled`], mounted once per slot with reactive
+    /// Renders a reusable slot, mounted once per slot with reactive
     /// [`RecycledSlot`] signals (`index`, `key`, `epoch`, `item_type`).
     #[prop(optional, strip_option, into)]
     render_recycled_item: Option<Callback<RecycledSlot, AnyView>>,
@@ -62,7 +63,8 @@ pub fn VirtualList(
     /// Optional per-index lazy-load readiness resolver (`Ready` vs `Loading`).
     #[prop(optional, strip_option, into)]
     get_load_state: Option<Callback<usize, ItemLoadState>>,
-    /// Optional placeholder renderer invoked for items in [`ItemLoadState::Loading`].
+    /// Renders the placeholder of an item in [`ItemLoadState::Loading`], and with
+    /// [`RowContent::Placeholder`] of a row a frame had no time for.
     #[prop(optional, strip_option, into)]
     render_placeholder: Option<Callback<usize, AnyView>>,
     /// Optional velocity-biased prefetch range callback fired as the user scrolls or scrubs.
@@ -80,9 +82,13 @@ pub fn VirtualList(
     /// Item placement mode (`FlowSpacers` default or `PositionedCanvas`).
     #[prop(default)]
     positioning: PositioningMode,
-    /// Row lifecycle strategy (`Keyed` default or `Recycled(RecyclePoolConfig)`).
+    /// What a row shows until its content is mounted (see [`RowContent`] for the platform default).
+    /// Ignored when `controller` is set, which carries its own.
     #[prop(default)]
-    lifecycle: LifecycleMode,
+    row_content: RowContent,
+    /// What happens when the browser scrolls past the placed rows. Ignored when `controller` is set.
+    #[prop(default)]
+    scroll_edge: ScrollEdge,
     /// Inter-item main-axis spacing in logical pixels.
     #[prop(default)]
     gap: f32,
@@ -192,7 +198,8 @@ pub fn VirtualList(
                 edge_latch,
                 viewability,
                 sticky_mode,
-                lifecycle,
+                row_content,
+                scroll_edge,
                 enable_web_coord_compression: enable_web_coord_compression.unwrap_or(is_web),
                 ..VirtualListControllerConfig::default()
             };

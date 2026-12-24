@@ -31,9 +31,11 @@ pub fn http_devtools_plugin(recorder: Arc<HttpDevToolsRecorder>) -> ViewDevTools
     let snap_rec = Arc::clone(&recorder);
     let act_rec = recorder;
 
-    ViewDevToolsPlugin::new(meta, move |ctx| build_network_view(Arc::clone(&ui_rec), ctx))
-        .with_snapshot(move |_| build_snapshot(&snap_rec))
-        .with_action_handler(move |action, args, _| handle_action(&act_rec, action, args))
+    ViewDevToolsPlugin::new(meta, move |ctx| {
+        build_network_view(Arc::clone(&ui_rec), ctx)
+    })
+    .with_snapshot(move |_| build_snapshot(&snap_rec))
+    .with_action_handler(move |action, args, _| handle_action(&act_rec, action, args))
 }
 
 fn action_descriptors() -> Vec<PluginActionDesc> {

@@ -36,7 +36,7 @@ trait TransportRoomHandle {
     fn on_reconnect(&self);
     fn enqueue_digest(&self);
     fn disconnect(&self);
-    fn ingest_sync_frame(&self, frame: SyncFrame, now_ms: u64) -> Result<(), SyncError>;
+    fn ingest_sync_bytes(&self, bytes: &[u8], now_ms: u64) -> Result<(), SyncError>;
     fn ingest_presence_bytes(&self, bytes: &[u8], now_ms: u64) -> Result<usize, SyncError>;
     fn pop_sync_outbound(&self) -> Option<SyncFrame>;
     fn requeue_sync_outbound_front(&self, frame: SyncFrame);
@@ -58,8 +58,8 @@ impl TransportRoomHandle for nativeview_sync::RoomHandle {
     fn disconnect(&self) {
         let _ = self.with_client_mut(|c| c.disconnect());
     }
-    fn ingest_sync_frame(&self, frame: SyncFrame, now_ms: u64) -> Result<(), SyncError> {
-        nativeview_sync::RoomHandle::ingest_sync_frame(self, frame, now_ms)
+    fn ingest_sync_bytes(&self, bytes: &[u8], now_ms: u64) -> Result<(), SyncError> {
+        nativeview_sync::RoomHandle::ingest_sync_bytes(self, bytes, MAX_WIRE_BYTES, now_ms)
     }
     fn ingest_presence_bytes(&self, bytes: &[u8], now_ms: u64) -> Result<usize, SyncError> {
         nativeview_sync::RoomHandle::ingest_presence_bytes(self, bytes, now_ms)
@@ -181,9 +181,7 @@ impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
                 }
                 WireInboundItem::Frame { frame, .. } => match frame.kind {
                     NvWireKind::CrdtDelta => {
-                        match SyncFrame::decode(&frame.payload, MAX_WIRE_BYTES)
-                            .and_then(|sf| self.room.ingest_sync_frame(sf, now_ms))
-                        {
+                        match self.room.ingest_sync_bytes(&frame.payload, now_ms) {
                             Ok(()) => stats.sync_in += 1,
                             Err(_) => stats.malformed_in += 1,
                         }

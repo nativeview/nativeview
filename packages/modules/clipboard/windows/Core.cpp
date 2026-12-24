@@ -197,7 +197,7 @@ std::optional<std::vector<uint8_t>> WinClipboardHost::readImagePng(NvSurfaceToke
   return out;
 }
 
-void WinClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, std::span<const uint8_t> png) {
+void WinClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, nv::host::ByteView png) {
   const int32_t rc = nv_clip_win_write_image_png(
       owner_hwnd_.load(std::memory_order_acquire), png.empty() ? nullptr : png.data(), png.size());
   throw_if_status_error(rc, "Win32 clipboard write_image_png failed");
@@ -213,7 +213,7 @@ void WinClipboardHost::readImagePngAsync(
 void WinClipboardHost::writeImagePngAsync(
     NvSurfaceToken surface,
     uint64_t request_id,
-    std::span<const uint8_t> png,
+    nv::host::ByteView png,
     std::function<void(int32_t)> on_done) {
   nv::clipboard_detail::run_sync_write_png_async(*this, tombstones_, surface, request_id, png, on_done);
 }

@@ -89,6 +89,25 @@ inline std::span<const uint8_t> direct_buffer_span(JNIEnv* env, jobject buffer) 
   return {static_cast<const uint8_t*>(ptr), static_cast<size_t>(capacity)};
 }
 
+/// The first `len` bytes of a reusable direct `ByteBuffer`, borrowed for the call. Throws if `len`
+/// is negative, exceeds capacity, or `buffer` is non-direct (or null when `len > 0`).
+inline std::span<const uint8_t> direct_buffer_span(JNIEnv* env, jobject buffer, jint len) {
+  if (len < 0) throw std::invalid_argument("negative ByteBuffer length");
+  if (len == 0) {
+    if (buffer != nullptr && env->GetDirectBufferCapacity(buffer) < 0) {
+      throw std::invalid_argument("ByteBuffer is not direct");
+    }
+    return {};
+  }
+  if (buffer == nullptr) throw std::invalid_argument("null ByteBuffer");
+  void* ptr = env->GetDirectBufferAddress(buffer);
+  const jlong capacity = env->GetDirectBufferCapacity(buffer);
+  if (capacity < 0 || ptr == nullptr || static_cast<jlong>(len) > capacity) {
+    throw std::invalid_argument("ByteBuffer is not direct or length exceeds capacity");
+  }
+  return {static_cast<const uint8_t*>(ptr), static_cast<size_t>(len)};
+}
+
 /// A new `byte[]` holding `data`, or `nullptr` with a pending Java exception.
 inline jbyteArray to_jbyte_array(JNIEnv* env, std::span<const uint8_t> data) {
   if (data.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) {

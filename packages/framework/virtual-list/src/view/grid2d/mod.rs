@@ -27,8 +27,12 @@ use crate::view::aria::{AriaConfig, build_container_aria};
 use crate::view::engine::types::ScrollCommand;
 use crate::view::grid2d::cells::{CellRenderContext, build_cell_band, build_frozen_overlays};
 use crate::view::grid2d::engine::CellBand;
+use crate::view::hold::{FrozenBand, HoldAxis, hold};
+use crate::view::measure::LayoutMark;
+use crate::view::rendering::{RowContent, ScrollEdge};
 use crate::view::pos_finite;
 use crate::view::rows::key_to_nav_direction;
+use crate::view::slot::on_scroll_settled;
 
 /// Headless dual-axis X×Y virtualized 2D grid component backed by [`crate::Grid2DLayout`].
 ///
@@ -51,6 +55,9 @@ pub fn VirtualGrid2D(
     /// Cell renderer invoked with `(CellCoord, CellPin)`.
     #[prop(optional, strip_option, into)]
     render_cell: Option<Callback<(CellCoord, CellPin), AnyView>>,
+    /// Renders the placeholder of a cell for [`RowContent::Placeholder`].
+    #[prop(optional, strip_option, into)]
+    render_placeholder: Option<Callback<(CellCoord, CellPin), AnyView>>,
     /// Default height for unmeasured rows in logical pixels (default `36.0`).
     #[prop(default = 36.0f32)]
     default_row_height: f32,
@@ -90,6 +97,13 @@ pub fn VirtualGrid2D(
     /// Inline layout direction (`Ltr` default or `Rtl`).
     #[prop(default)]
     direction: InlineDirection,
+    /// What a row shows until its content is mounted (see [`RowContent`] for the platform default).
+    /// Ignored when `controller` is set, which carries its own.
+    #[prop(default)]
+    row_content: RowContent,
+    /// What happens when the browser scrolls past the placed rows. Ignored when `controller` is set.
+    #[prop(default)]
+    scroll_edge: ScrollEdge,
     /// Auto-measure row heights from mounted cell `.on_resize` feedback (default `false`).
     #[prop(default)]
     auto_measure_rows: bool,
@@ -171,6 +185,8 @@ pub fn VirtualGrid2D(
                 overscan_rows,
                 overscan_cols,
                 direction,
+                row_content,
+                scroll_edge,
             })
         }
     };
@@ -233,9 +249,11 @@ pub fn VirtualGrid2D(
     let ctx = CellRenderContext {
         ctrl,
         render_cell,
+        render_placeholder,
         auto_measure_rows,
         auto_measure_from_row: auto_measure_from_row.unwrap_or(0),
         auto_measure_cols,
+        measure: (auto_measure_rows || auto_measure_cols).then(LayoutMark::new),
         selected_read,
         local_selected,
         on_select_cell,
@@ -244,11 +262,25 @@ pub fn VirtualGrid2D(
 
     let body_cells = build_cell_band(
         CellBand::Body,
-        signals.body_keys,
         ctx,
         &aria,
         base_id.clone(),
     );
+    let body_cells = if let Some(placed) = signals.placed {
+        let (cols, rows) = (signals.frozen_cols_extent, signals.frozen_rows_extent);
+        let axis = |axis, placed, viewport, covers, beside| HoldAxis {
+            axis,
+            direction: eff_dir,
+            placed,
+            viewport,
+            frozen: Some(FrozenBand { covers, beside }),
+        };
+        let x = axis(Axis::Horizontal, placed[0], signals.viewport_width, cols, rows);
+        let y = axis(Axis::Vertical, placed[1], signals.viewport_height, rows, cols);
+        hold(body_cells, &[x, y])
+    } else {
+        body_cells
+    };
     let mut canvas = Node::new();
     if let Some(ref id) = base_id {
         canvas = canvas.test_id(format!("{id}-canvas"));
@@ -262,6 +294,13 @@ pub fn VirtualGrid2D(
                 .height_px(signals.total_height.get() as f32)
         })
         .child(body_cells);
+
+    let scrolled = on_scroll_settled(move || {
+        // A finger resting on the content has not let go.
+        if ctrl.user_scroll_state() != UserScrollState::Dragging {
+            ctrl.set_user_scroll_state(UserScrollState::Idle);
+        }
+    });
 
     let mut scroll_node = Node::new();
     if let Some(ref id) = base_id {
@@ -347,6 +386,7 @@ pub fn VirtualGrid2D(
             {
                 let _ = cb.try_call(offset);
             }
+            scrolled();
         })
         .on_scroll_snap(move |cx| {
             let now_ms = cx.event().timestamp().0 / 1_000;
@@ -390,7 +430,7 @@ pub fn VirtualGrid2D(
             }
         });
     }
-    scroll_node = scroll_node.child(canvas);
+    scroll_node = scroll_node.child((canvas, ctx.measure.map(LayoutMark::node)));
 
     let frozen_overlays = build_frozen_overlays(ctx, &aria, base_id.clone());
 

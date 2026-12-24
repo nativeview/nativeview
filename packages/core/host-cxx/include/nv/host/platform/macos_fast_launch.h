@@ -13,8 +13,8 @@
  *      Frame-0 snapshot persistence on exit.
  *
  * Automatically falls back silently on missing SPIs, headless mode, `--no-fast-launch`,
- * `NV_DISABLE_FAST_LAUNCH=1` (`NV_FAST_LAUNCH=0`), `NV_DISABLE_SKYLIGHT_LAUNCH=1`, or
- * `NV_DISABLE_APPKIT_SWIZZLE=1`.
+ * `NV_DISABLE_FAST_LAUNCH=1` (`NV_FAST_LAUNCH=0`), or `NV_ALLOW_PRIVATE_APIS=0`
+ * (compile-time `-DNV_ALLOW_PRIVATE_APIS=0` strips SkyLight and AppKit swizzles).
  */
 #ifndef NV_HOST_PLATFORM_MACOS_FAST_LAUNCH_H
 #define NV_HOST_PLATFORM_MACOS_FAST_LAUNCH_H

@@ -1,4 +1,7 @@
 #import "ViewBaseInternal.h"
+#if TARGET_OS_OSX
+#import <nv/apple/mac_label_field.h>
+#endif
 #import <nv/apple/node_press.h>
 #import <nv/apple/paint_host_view.h>
 
@@ -20,10 +23,7 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 - (BOOL)wantsUpdateLayer { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
 - (void)mouseDown:(NSEvent *)event {
-  if (self.window != nil && [self.window.firstResponder isKindOfClass:[NSTextView class]] &&
-      !((NSTextView *)self.window.firstResponder).isEditable) {
-    [self.window makeFirstResponder:nil];
-  }
+  if (nv_apple_maybe_dismiss_selection_editor_for_hit(self.window, self)) return;
   [super mouseDown:event];
 }
 /// `-[NSWindow sendEvent:]` asks this on mouse-down before making the clicked view first

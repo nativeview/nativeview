@@ -1,6 +1,7 @@
 //! Comprehensive unit, security, backpressure, adversarial wire fuzzing, and randomized
 //! multi-peer convergence property tests for `nativeview-sync`.
 
+use nativeview_sync::text::IdSpan;
 use nativeview_sync::{
     decode_cbor_bounded, encode_presence_frame_into, encode_single_presence_into,
     impl_sync_value_cbor, seq_is_newer, validate_cbor_slice, AuthorityMode, CborSync, CrdtRecord,
@@ -252,6 +253,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
                 token: String::new(),
@@ -389,10 +391,22 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
             ),
         },
     );
-    assert!(matches!(
-        room.handle_sync_frame(s1, too_far, 10_000),
-        Err(SyncError::ClockDriftExceeded { .. })
-    ));
+    let mut out = Vec::new();
+    room.drain_peer_outbound(s1, &mut out);
+    out.clear();
+    room.handle_sync_frame(s1, too_far, 10_000).unwrap();
+    room.drain_peer_outbound(s1, &mut out);
+    let refused = out.iter().any(|packet| {
+        matches!(
+            SyncFrame::decode(&packet.payload, 1024 * 1024).unwrap().body,
+            SyncBody::SyncReject {
+                rejected,
+                reason: SyncRejectReason::ClockDriftExceeded,
+                ..
+            } if rejected.id == OpId::new(p1, 5)
+        )
+    });
+    assert!(refused, "a clock too far ahead refuses the record");
     assert_eq!(room.doc().canonical_digest(), before_digest);
 
     let at_boundary = SyncFrame::new(
@@ -510,7 +524,7 @@ fn server_validated_mode_emits_reject_and_monotone_compensating_crdt_convergence
 
     // Banned peer was rejected and never admitted.
     assert_eq!(hub.room().peer_count(), 2);
-    assert_eq!(hub.client(s_banned).unwrap().status(), RoomStatus::Connecting);
+    assert_eq!(hub.client(s_banned).unwrap().status(), RoomStatus::Refused);
     assert_eq!(
         hub.client(s_banned).unwrap().rejections()[0].reason,
         SyncRejectReason::Unauthorized
@@ -747,6 +761,7 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: PeerId::new(1),
                 role: PeerRole::CrdtPeer,
                 token: "tok-123".into(),
@@ -795,7 +810,7 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
         SyncFrame::new(
             room_id,
             SyncBody::SyncReject {
-                rejected_op: OpId::new(PeerId::new(1), 7),
+                rejected: IdSpan::new(OpId::new(PeerId::new(1), 7), 3),
                 reason: SyncRejectReason::ClockDriftExceeded,
                 detail: "skew".into(),
             },
@@ -835,10 +850,13 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
         // Header version/op/flag corruption must fail.
         let mut bad_ver = encoded.clone();
         bad_ver[0] = 99;
-        assert!(matches!(
-            SyncFrame::decode(&bad_ver, 1024 * 1024),
-            Err(SyncError::UnsupportedVersion(99))
-        ));
+        let read = SyncFrame::decode(&bad_ver, 1024 * 1024);
+        if let SyncBody::SyncReject { .. } = frame.body {
+            // The only frame every version can read: it says why nothing else is.
+            assert_eq!(read.as_ref(), Ok(frame));
+        } else {
+            assert!(matches!(read, Err(SyncError::UnsupportedVersion(99))));
+        }
         let mut bad_flags = encoded.clone();
         bad_flags[2] = 0x80;
         assert!(matches!(

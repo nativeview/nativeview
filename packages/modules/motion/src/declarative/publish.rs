@@ -8,6 +8,7 @@ use nativeview_engine::{FrameTickHook, TickDemand};
 use crate::spring::MotionPreference;
 
 use super::compositor;
+use super::state::StepReport;
 use super::DeclarativeMotionTickHook;
 
 impl DeclarativeMotionTickHook {
@@ -17,6 +18,7 @@ impl DeclarativeMotionTickHook {
         step_dt: f32,
         slot_all_offloaded: bool,
         pref: MotionPreference,
+        on_step: &mut impl FnMut(NodeId, usize, StepReport),
     ) {
         let idx = self.active_slots[*i];
         let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
@@ -28,14 +30,14 @@ impl DeclarativeMotionTickHook {
         if slot_all_offloaded {
             state.keyframes.for_each_track(|t| kf_running_before += u32::from(t.running));
         }
-        let (moved, settled, rect_settled) = state.step(step_dt, pref);
+        let report = state.step(step_dt, pref);
         let mut kf_running_after = 0u32;
         if slot_all_offloaded {
             state.keyframes.for_each_track(|t| kf_running_after += u32::from(t.running));
         }
         let now_holding_exit = state.exit_hold.is_some() && !state.in_exit_hold_list;
         let still_active = state.has_active();
-        if (moved && !slot_all_offloaded)
+        if (report.moved && !slot_all_offloaded)
             || (slot_all_offloaded && (!still_active || kf_running_after < kf_running_before))
             || now_holding_exit
         {
@@ -51,13 +53,14 @@ impl DeclarativeMotionTickHook {
         } else {
             *i += 1;
         }
-        self.emit_settled(id, settled, rect_settled);
+        self.emit_settled(id, report.settled, report.rect_settled);
         if let Some(token) = settled_exit {
             crate::presence::settle_exit(token);
         }
         if now_holding_exit {
             self.mark_exit_hold_slot(idx);
         }
+        on_step(id, idx, report);
     }
 
     /// Advances sleeping compositor-offloaded slots by real wall-clock elapsed time before
@@ -95,7 +98,7 @@ impl DeclarativeMotionTickHook {
             let slot_all_offloaded =
                 !matches!(compositor::compute_slot_demand(state, caps), TickDemand::NextFrame);
             if slot_all_offloaded {
-                self.step_slot_at(&mut i, elapsed_s, true, pref);
+                self.step_slot_at(&mut i, elapsed_s, true, pref, &mut |_, _, _| {});
             } else {
                 i += 1;
             }
@@ -107,6 +110,16 @@ impl DeclarativeMotionTickHook {
         dt_s: f32,
         now_ms: u64,
         is_live: impl Fn(NodeId) -> bool,
+    ) -> TickDemand {
+        self.step_active_slots_with(dt_s, now_ms, is_live, |_, _, _| {})
+    }
+
+    pub(super) fn step_active_slots_with(
+        &mut self,
+        dt_s: f32,
+        now_ms: u64,
+        is_live: impl Fn(NodeId) -> bool,
+        mut on_step: impl FnMut(NodeId, usize, StepReport),
     ) -> TickDemand {
         self.current_now_ms = Some(now_ms);
         let offloaded_dt_s = match self.last_step_now_ms {
@@ -134,7 +147,7 @@ impl DeclarativeMotionTickHook {
             let slot_all_offloaded =
                 caps != 0 && !matches!(compositor::compute_slot_demand(state, caps), TickDemand::NextFrame);
             let step_dt = if slot_all_offloaded { offloaded_dt_s } else { dt_s };
-            self.step_slot_at(&mut i, step_dt, slot_all_offloaded, pref);
+            self.step_slot_at(&mut i, step_dt, slot_all_offloaded, pref, &mut on_step);
         }
         self.demand()
     }

@@ -1,0 +1,100 @@
+---
+title: "File transfers"
+description: "Download and upload files with progress, pause and resume, checksums, and transfers that continue after the app is closed."
+type: how-to
+order: 3
+---
+
+# Transfer files
+
+A download writes to a temporary file and moves it to its destination once it is complete. Your app never sees half a file.
+
+## Download a file
+
+<LangTabs>
+
+```rust file=../tests/guide.rs region=download
+```
+
+```swift file=../apple/Tests/NativeViewHttpDirectTests/Guide.swift region=download
+```
+
+```kotlin file=../android/src/test/kotlin/io/github/nativeview/http/GuideExampleTest.kt region=download
+```
+
+```dart file=../dart/test/guide_test.dart region=download
+```
+
+```cpp file=../cxx/tests/guide.cpp region=download
+```
+
+```typescript file=../js/test/guide.test.ts region=download
+```
+
+</LangTabs>
+
+`resumeTransfer` continues where the download stopped if the server supports ranges and the file has not changed. Otherwise it starts again.
+
+<LangOnly lang="typescript">
+
+A browser has no file paths, so `destPath` is only a name. `loadHttpWasm` returns an object with `transfers`. When a transfer has completed, `transfers.getDownloadedBytes(id)` gives you the content.
+
+</LangOnly>
+
+## Follow a transfer
+
+`transferProgress` reports the bytes that have arrived, and `transferState` reports each change of state. `listTransfers` returns all transfers of a session with their state, including the ones that have ended.
+
+| State | Meaning |
+| :--- | :--- |
+| `Queued` | Waiting to start. |
+| `Running` | Moving data. |
+| `WaitingForConnectivity` | Waiting for a network that the constraints allow. |
+| `Paused` | Stopped by `pauseTransfer`. The token continues it. |
+| `Completed` | The file is at its destination. |
+| `Failed` | Ended with an error. |
+| `Cancelled` | Stopped by `cancelTransfer`. |
+
+## Decide about existing files
+
+| Policy | When the destination exists |
+| :--- | :--- |
+| `Overwrite` | The complete download replaces it. |
+| `FailIfExists` | The download is refused before it starts. |
+| `ResumeIfCompatible` | Continues a partial download that fits, or starts again. |
+
+Set `expectedSha256` to have the content checked before it is moved into place. A download with another checksum fails and leaves the destination alone.
+
+## Upload a file
+
+`startUpload` takes one of the [body sources](/modules/http/streaming#choose-a-body-source) except `Stream`, and reports progress like a download. Uploads can be cancelled but not paused.
+
+## Continue after the app is closed
+
+Set `backgroundSessionId` in the session and `Background` as the mode of the transfer. Create a session with the same ID when your app starts again: `listTransfers` returns its transfers, and `ackBackgroundSession` forgets the ones that have ended.
+
+Choose an ID that belongs to your app, such as `com.example.maps`. On Linux and Windows, apps that run in the same interpreter share one place for this state.
+
+| Platform | What happens after the app is closed |
+| :--- | :--- |
+| Apple, `AppleUrlSessionEngine` | The system continues the transfer. |
+| Android, `PlatformEngine` | `WorkManager` continues the transfer. |
+| Linux, Windows | The transfer waits and continues when your app opens the session again. |
+| Web | The browser continues a download where it supports Background Fetch. Elsewhere the transfer ends with the page. |
+| macOS, iOS, and Android with the Rust engine | `Unsupported`. Use the platform engine. |
+
+A `POST` upload that loses its connection after the whole body was sent fails instead of being sent twice.
+
+<LangOnly lang="kotlin">
+
+## Use background downloads on Android
+
+```kotlin file=../android/src/test/kotlin/io/github/nativeview/http/GuideExampleTest.kt region=background-download
+```
+
+- With a `notificationTitle`, the transfer runs as a foreground service with a progress notification. Android 13 and later show it only after the user has granted `POST_NOTIFICATIONS`.
+- Android does not let an app start a foreground service from the background. A transfer that begins there runs without its notification.
+- URLs, headers, and session settings are stored in private storage of your app that is excluded from backups. Headers, inline upload bodies, and session settings are removed once the transfer has ended or paused.
+- Client certificates of background transfers have to come from `AndroidKeyStore`.
+
+</LangOnly>

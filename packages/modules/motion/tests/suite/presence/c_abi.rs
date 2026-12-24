@@ -12,7 +12,7 @@ use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{Layout, Visual};
 
-use crate::c_abi_declarative_runtime::CAbiRuntime;
+use crate::common::CAbiRuntime;
 
 #[test]
 fn c_abi_hook_settles_exits_in_the_image_registry_once() {

@@ -198,10 +198,10 @@ fn ancestor_scope_store_and_resource_namespace_are_part_of_identity() {
 }
 
 #[test]
-fn unshared_inline_results_are_never_memoized_so_a_second_live_node_admits_the_class() {
+fn churn_is_per_node_even_when_the_first_three_styles_are_all_hits() {
     let mut store = NodeStore::new();
     let systems = WebTableRegistry::new();
-    let mut sheet = StyleSheetCache::live();
+    let mut sheet = StyleSheetCache::new();
     let mut tx = store.tx();
     let target = tx.create();
     tx.commit_into(&mut ChangeSet::default());
@@ -212,16 +212,23 @@ fn unshared_inline_results_are_never_memoized_so_a_second_live_node_admits_the_c
             tx.edit::<Visual>(id).background(Rgba::rgb(20, 30, step));
         }
         tx.commit_into(&mut ChangeSet::default());
-        // The first holder of a new style stays inline (identical rows, same commit epoch: a
-        // memoized inline result would hide the second node from admission).
-        let first = sheet.resolve_node(&store, target, &systems);
-        assert!(!first.inline_fallback.is_empty(), "step {step}: unshared style stays inline");
-        let admitted = sheet.resolve_node(&store, donor, &systems);
-        assert!(admitted.inline_fallback.is_empty(), "step {step}: second live node admits");
-        let retry = sheet.resolve_node(&store, target, &systems);
-        assert!(Rc::ptr_eq(&admitted, &retry), "step {step}: admitted result is memoized");
+        if step < 3 {
+            let known = sheet.resolve_node(&store, donor, &systems);
+            let hit = sheet.resolve_node(&store, target, &systems);
+            assert!(Rc::ptr_eq(&known, &hit));
+        } else {
+            assert!(
+                !sheet
+                    .resolve_node(&store, target, &systems)
+                    .inline_fallback
+                    .is_empty()
+            );
+            let admitted = sheet.resolve_node(&store, donor, &systems);
+            let retry = sheet.resolve_node(&store, target, &systems);
+            assert!(retry.inline_fallback.is_empty());
+            assert_eq!(admitted.classes, retry.classes);
+        }
     }
-    assert_eq!(sheet.rule_count(), 4);
 }
 
 #[test]

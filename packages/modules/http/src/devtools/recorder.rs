@@ -154,7 +154,10 @@ impl HttpDevToolsRecorder {
     /// Returns the maximum number of entries retained by the ring buffer.
     #[must_use]
     pub fn capacity(&self) -> usize {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).capacity
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .capacity
     }
 
     /// Returns the current number of stored trace entries.
@@ -176,7 +179,10 @@ impl HttpDevToolsRecorder {
     /// Returns a monotonic revision bumped on every recorded entry, clear, or fault change.
     #[must_use]
     pub fn revision(&self) -> u64 {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).revision
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .revision
     }
 
     /// Appends a trace entry to the bounded ring buffer, evicting the oldest entry when full, and

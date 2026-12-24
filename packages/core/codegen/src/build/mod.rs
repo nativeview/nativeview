@@ -45,12 +45,14 @@
 //!   verification mode and fails on any missing, drifted, or stale generated leaf file.
 
 mod api_json;
+mod c_runtime;
 mod stamp;
 mod workspace;
 
 #[cfg(test)]
 mod tests;
 
+pub use c_runtime::{CORE_C_RUNTIME_DIRS, core_c_runtime_files};
 pub use stamp::{
     SPEC_STAMP_FILE, current_id_scheme, render_spec_stamp, sha256_hex, verify_spec_stamp_in,
 };

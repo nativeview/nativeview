@@ -40,6 +40,9 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     NvGtkHost* host = nullptr;
     uint32_t id = 0u;
     GtkWidget* widget = nullptr;
+    GtkWidget* placeholder_label = nullptr;
+    GtkCssProvider* placeholder_css = nullptr;
+    std::optional<uint32_t> placeholder_color_rgba;
     bool multiline = false;
     bool secure = false;
     bool disabled = false;
@@ -107,6 +110,15 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
       field->widget = w;
       field->multiline = multiline;
       if (multiline) {
+        GtkWidget* ph = gtk_label_new("");
+        gtk_widget_set_can_target(ph, FALSE);
+        gtk_widget_set_halign(ph, GTK_ALIGN_START);
+        gtk_widget_set_valign(ph, GTK_ALIGN_START);
+        gtk_label_set_wrap(GTK_LABEL(ph), TRUE);
+        gtk_widget_set_opacity(ph, 0.45);
+        gtk_widget_set_visible(ph, FALSE);
+        gtk_text_view_add_overlay(GTK_TEXT_VIEW(w), ph, 0, 0);
+        field->placeholder_label = ph;
         GtkTextBuffer* buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(w));
         field->changed.connect(buf, "changed", host::to_gcallback(&on_buffer_changed), field.get());
         field->cursor.connect(buf, "mark-set", host::to_gcallback(&on_buffer_mark_set), field.get());
@@ -171,7 +183,13 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
       } else {
         gtk_text_view_set_input_purpose(GTK_TEXT_VIEW(f.widget), purpose);
         gtk_text_view_set_editable(GTK_TEXT_VIEW(f.widget), snap.read_only ? FALSE : TRUE);
+        if (f.placeholder_label != nullptr) {
+          gtk_label_set_text(GTK_LABEL(f.placeholder_label), snap.placeholder.c_str());
+          update_gtk_multiline_placeholder(f.widget, f.placeholder_label);
+        }
       }
+      sync_gtk_placeholder_color(f.widget, f.placeholder_label, f.multiline, f.placeholder_css,
+                                 f.placeholder_color_rgba, snap.placeholder_color_rgba);
 
       if (ctx.host != nullptr) {
         const GtkAccessibleRole role = resolve_role(scene, tables, it.index, snap.is_search());
@@ -212,6 +230,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
           f.selection, SelectionRequest{snap.selection_gen, {snap.selection_start, snap.selection_end}},
           composing, written, selection_io(f));
       if (!composing) sync_field_spans(f);
+      if (written && f.multiline) update_gtk_multiline_placeholder(f.widget, f.placeholder_label);
     }
   }
 
@@ -317,6 +336,14 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     const auto it = fields_.find(id);
     if (it == fields_.end()) return;
     if (it->second) {
+      if (it->second->placeholder_css != nullptr) {
+        GtkWidget* target = it->second->multiline ? it->second->placeholder_label : it->second->widget;
+        if (target != nullptr) {
+          gtk_style_context_remove_provider(gtk_widget_get_style_context(target),
+                                            GTK_STYLE_PROVIDER(it->second->placeholder_css));
+        }
+        g_clear_object(&it->second->placeholder_css);
+      }
       clear_gtk_spans(it->second->widget, it->second->multiline, it->second->spans);
       by_widget_.erase(it->second->widget);
       disconnect_signals(*it->second);
@@ -545,6 +572,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
   }
   static void on_buffer_changed(GtkTextBuffer*, gpointer data) {
     auto* f = static_cast<Field*>(data);
+    update_gtk_multiline_placeholder(f->widget, f->placeholder_label);
     f->owner->handle_changed(*f);
   }
   static void on_delegate_insert(GtkEditable* ed, const char*, int, int* position, gpointer data) {

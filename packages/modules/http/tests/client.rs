@@ -103,7 +103,8 @@ fn cross_origin_redirect_strips_authorization_and_cookie_while_same_origin_keeps
                 }
                 "/final" => {
                     *seen_same_srv.lock().expect("lock") = req;
-                    let resp = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nsame";
+                    let resp =
+                        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nsame";
                     let _ = stream.write_all(resp.as_bytes());
                 }
                 "/cross" => {
@@ -140,19 +141,27 @@ fn cross_origin_redirect_strips_authorization_and_cookie_while_same_origin_keeps
         r
     };
 
-    let same_resp = client.send(&make_req("/same")).expect("same-origin redirect");
+    let same_resp = client
+        .send(&make_req("/same"))
+        .expect("same-origin redirect");
     assert_eq!(same_resp.body, b"same");
     assert_eq!(same_resp.final_url, format!("http://{origin_addr}/final"));
     let same_hdrs = seen_same.lock().expect("lock").clone();
-    assert!(contains_ascii_ci(&same_hdrs, "authorization: bearer super-secret-token"));
+    assert!(contains_ascii_ci(
+        &same_hdrs,
+        "authorization: bearer super-secret-token"
+    ));
     assert!(contains_ascii_ci(&same_hdrs, "cookie: sid=abc123"));
 
-    let cross_resp = client.send(&make_req("/cross")).expect("cross-origin redirect");
+    let cross_resp = client
+        .send(&make_req("/cross"))
+        .expect("cross-origin redirect");
     assert_eq!(cross_resp.body, b"ok");
     assert_eq!(cross_resp.final_url, format!("http://{target_addr}/landed"));
     let cross_hdrs = seen_cross.lock().expect("lock").clone();
     assert!(
-        !contains_ascii_ci(&cross_hdrs, "authorization:") && !contains_ascii_ci(&cross_hdrs, "super-secret-token"),
+        !contains_ascii_ci(&cross_hdrs, "authorization:")
+            && !contains_ascii_ci(&cross_hdrs, "super-secret-token"),
         "Authorization must be stripped on cross-origin redirect, saw:\n{cross_hdrs}"
     );
     assert!(
@@ -224,11 +233,15 @@ fn chunked_transfer_streaming_byte_cap_and_gzip_deflate_brotli_bombs() {
     let gz_ok = gz_ok.finish().expect("gz finish");
 
     let mut def_ok = ZlibEncoder::new(Vec::new(), Compression::default());
-    def_ok.write_all(b"hello deflate nativeview").expect("def write");
+    def_ok
+        .write_all(b"hello deflate nativeview")
+        .expect("def write");
     let def_ok = def_ok.finish().expect("def finish");
 
     let mut gz_bomb = GzEncoder::new(Vec::new(), Compression::best());
-    gz_bomb.write_all(&vec![0x42u8; 512 * 1024]).expect("gz bomb write");
+    gz_bomb
+        .write_all(&vec![0x42u8; 512 * 1024])
+        .expect("gz bomb write");
     let gz_bomb = gz_bomb.finish().expect("gz bomb finish");
     assert!(gz_bomb.len() < 2048, "gzip bomb should be tiny on wire");
 
@@ -307,23 +320,37 @@ fn chunked_transfer_streaming_byte_cap_and_gzip_deflate_brotli_bombs() {
 
     let client = HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback);
 
-    let r = client.send(&HttpRequest::get(format!("http://{addr}/chunked"))).expect("chunked");
+    let r = client
+        .send(&HttpRequest::get(format!("http://{addr}/chunked")))
+        .expect("chunked");
     assert_eq!(r.body, b"hello world");
 
     let mut capped = HttpRequest::get(format!("http://{addr}/chunked-too-big"));
     capped.max_response_bytes = 100;
-    assert!(matches!(client.send(&capped), Err(HttpError::ResponseTooLarge { limit: 100, .. })));
+    assert!(matches!(
+        client.send(&capped),
+        Err(HttpError::ResponseTooLarge { limit: 100, .. })
+    ));
 
     assert_eq!(
-        client.send(&HttpRequest::get(format!("http://{addr}/gzip-ok"))).expect("gzip").body,
+        client
+            .send(&HttpRequest::get(format!("http://{addr}/gzip-ok")))
+            .expect("gzip")
+            .body,
         b"hello gzip nativeview"
     );
     assert_eq!(
-        client.send(&HttpRequest::get(format!("http://{addr}/deflate-ok"))).expect("deflate").body,
+        client
+            .send(&HttpRequest::get(format!("http://{addr}/deflate-ok")))
+            .expect("deflate")
+            .body,
         b"hello deflate nativeview"
     );
     assert_eq!(
-        client.send(&HttpRequest::get(format!("http://{addr}/br-ok"))).expect("br").body,
+        client
+            .send(&HttpRequest::get(format!("http://{addr}/br-ok")))
+            .expect("br")
+            .body,
         b"hello brotli nativeview"
     );
 
@@ -513,7 +540,8 @@ fn loopback_https_supports_tls13_tls12_http11_alpn_and_validates_peer_identity()
                 let Ok((tcp, _)) = listener.accept() else {
                     break;
                 };
-                let conn = rustls::ServerConnection::new(Arc::clone(&server_cfg)).expect("srv conn");
+                let conn =
+                    rustls::ServerConnection::new(Arc::clone(&server_cfg)).expect("srv conn");
                 let mut tls = rustls::StreamOwned::new(conn, tcp);
                 let mut buf = [0u8; 2048];
                 if tls.read(&mut buf).is_err() {
@@ -567,7 +595,10 @@ fn loopback_https_supports_tls13_tls12_http11_alpn_and_validates_peer_identity()
         assert!(matches!(err, HttpError::Io(_)));
 
         let err = trusted_client
-            .send(&HttpRequest::get(format!("https://localhost:{}/check", addr.port())))
+            .send(&HttpRequest::get(format!(
+                "https://localhost:{}/check",
+                addr.port()
+            )))
             .expect_err("a trusted certificate for the wrong host must be rejected");
         assert!(
             matches!(&err, HttpError::Io(detail) if detail.contains("not valid for name")),

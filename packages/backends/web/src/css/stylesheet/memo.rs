@@ -28,6 +28,7 @@ pub struct AppliedStyle {
     pub inline_fallback: String,
     /// Whether the base compositor declarations participate in the stylesheet cascade.
     pub compositor_in_stylesheet: bool,
+    churn_hash: Option<u64>,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
@@ -192,26 +193,21 @@ impl StyleSheetCache {
             allow_new,
             self.id_scope.as_deref(),
             self.class_naming,
+            match (self.live, self.ssr_seeded) {
+                (false, _) => super::resolve::GeometryPlacement::Class,
+                (true, false) => super::resolve::GeometryPlacement::Inline,
+                (true, true) => super::resolve::GeometryPlacement::InlineUnlessKnown,
+            },
             |cls| self.knows_structural(cls),
         );
-        // Inline declarations outrank every `@layer`, so nodes with state / responsive rules or
-        // any rule meant to override the structural one (plugin `@supports` / `@starting-style`
-        // doubled-class rules, conditional and state tiers) always keep their structural class.
-        let overridable = layered
-            || !resolved.class_rules.is_empty()
-            || !resolved.media_rules.is_empty()
-            || !resolved.style_rules.is_empty();
-        let admitted = match (&mut self.shared_admission, &resolved.structural_rule) {
-            (Some(shared), Some((cls, _)))
-                if !overridable && !self.structural_known.contains(cls.as_str()) =>
-            {
-                shared.admit(store, id, nativeview_abi::xxh64(cls.as_bytes(), 0))
-            }
-            _ => true,
+        let churn_hash = if layered {
+            None
+        } else if let Some((cls, _)) = &resolved.structural_rule {
+            Some(nativeview_abi::xxh64(cls.as_bytes(), 0))
+        } else {
+            (!resolved.inline_fallback.is_empty())
+                .then(|| nativeview_abi::xxh64(resolved.inline_fallback.as_bytes(), 1))
         };
-        if !admitted {
-            resolved.demote_structural_rule();
-        }
         self.register(&mut resolved);
         let ResolvedNodeStyle {
             classes,
@@ -223,10 +219,9 @@ impl StyleSheetCache {
             classes,
             inline_fallback,
             compositor_in_stylesheet,
+            churn_hash,
         });
-        // A demoted result must not be memoized: the next node with identical rows has to reach
-        // admission to share (and thereby admit) the class.
-        if cacheable && admitted {
+        if cacheable {
             let bytes = self.memo.scratch.bytes.len()
                 + style.classes.capacity()
                 + style.inline_fallback.capacity();
@@ -235,5 +230,28 @@ impl StyleSheetCache {
                 .insert(Rc::new(self.memo.scratch.clone()), Rc::clone(&style), bytes);
         }
         style
+    }
+
+    pub(super) fn record_churn(&mut self, store: &NodeStore, id: NodeId, style: &AppliedStyle) {
+        let Some(hash) = style.churn_hash else { return };
+        let idx = id.index();
+        if store.capacity() > self.node_style_churn.len() {
+            // Reserve once on the miss, so the first hit on a new sibling never grows this table.
+            self.node_style_churn
+                .resize(store.capacity(), super::NodeStyleChurn::default());
+        }
+        let Some(entry) = self.node_style_churn.get_mut(idx) else {
+            return;
+        };
+        if entry.raw_id != id.raw() {
+            *entry = super::NodeStyleChurn {
+                raw_id: id.raw(),
+                last_hash: hash,
+                changes: 0,
+            };
+        } else if entry.last_hash != hash {
+            entry.last_hash = hash;
+            entry.changes = entry.changes.saturating_add(1);
+        }
     }
 }

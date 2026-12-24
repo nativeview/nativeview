@@ -61,14 +61,14 @@ unsafe extern "C" fn capture_event_sink(
         NV_MOD_SYNC_EVENT_DOC_CHANGED => {
             let mut r = ByteReader::new(slice);
             if let Ok(ev) = RoomDirtyEvent::decode(&mut r) {
-                DOC_EVENTS.lock().unwrap().push(ev);
+                DOC_EVENTS.lock().expect("lock").push(ev);
             }
         }
         NV_MOD_SYNC_EVENT_PRESENCE_CHANGED => {
             let mut r = ByteReader::new(slice);
             if let (Ok(room_id), Ok(peers)) = (u64::decode(&mut r), Vec::<PeerPresence>::decode(&mut r))
             {
-                PRESENCE_EVENTS.lock().unwrap().push((room_id, peers));
+                PRESENCE_EVENTS.lock().expect("lock").push((room_id, peers));
             }
         }
         _ => {}
@@ -130,7 +130,7 @@ fn call_wire_opt_bytes(
                 None
             }
             Some(1) => Some(reply[1..].to_vec()),
-            other => panic!("unexpected Option<Bytes> tag: {other:?}"),
+            other => unreachable!("unexpected Option<Bytes> tag: {other:?}"),
         };
     })?;
     Ok(out)
@@ -140,8 +140,8 @@ fn call_wire_opt_bytes(
 fn direct_sync_wire_zero_alloc_and_full_crdt_event_lifecycle() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     OUTBOUND_EVENTS.store(0, Ordering::SeqCst);
-    DOC_EVENTS.lock().unwrap().clear();
-    PRESENCE_EVENTS.lock().unwrap().clear();
+    DOC_EVENTS.lock().expect("lock").clear();
+    PRESENCE_EVENTS.lock().expect("lock").clear();
 
     // Positive probe: verify CountingAlloc detects an intentional heap allocation.
     let (_, probe_allocs) = count_allocs(|| {
@@ -199,7 +199,7 @@ fn direct_sync_wire_zero_alloc_and_full_crdt_event_lifecycle() {
         let got: Option<SyncValue> = call_wire(&mut engine, NV_MOD_SYNC_METHOD_GET_LWW, rw.as_slice()).unwrap();
         assert_eq!(got.as_ref(), Some(v));
     }
-    assert_eq!(DOC_EVENTS.lock().unwrap().len(), variants.len());
+    assert_eq!(DOC_EVENTS.lock().expect("lock").len(), variants.len());
 
     // 3. RGA ordered list push / read / delete.
     let mut w = ByteWriter::new();
@@ -245,14 +245,14 @@ fn direct_sync_wire_zero_alloc_and_full_crdt_event_lifecycle() {
     alice.encode(&mut w).unwrap();
     let snap: Vec<u8> = call_wire_bytes(&mut engine, NV_MOD_SYNC_METHOD_EXPORT_SNAPSHOT, w.as_slice()).unwrap();
 
-    let prev_doc_events = DOC_EVENTS.lock().unwrap().len();
+    let prev_doc_events = DOC_EVENTS.lock().expect("lock").len();
     let mut w = ByteWriter::new();
     bob.encode(&mut w).unwrap();
     snap.as_slice().encode(&mut w).unwrap();
     2_000u64.encode(&mut w).unwrap();
     let (): () = call_wire(&mut engine, NV_MOD_SYNC_METHOD_INGEST_SYNC_FRAME, w.as_slice()).unwrap();
     assert!(
-        DOC_EVENTS.lock().unwrap().len() > prev_doc_events,
+        DOC_EVENTS.lock().expect("lock").len() > prev_doc_events,
         "ingest_sync_frame must push doc_changed"
     );
 
@@ -302,7 +302,7 @@ fn direct_sync_wire_zero_alloc_and_full_crdt_event_lifecycle() {
     assert_eq!(peers[0].meta, b"alice-meta");
     assert_eq!(peers[0].cursor_x, Some(120.5));
     assert_eq!(peers[0].cursor_y, Some(240.25));
-    assert_eq!(PRESENCE_EVENTS.lock().unwrap().len(), 1);
+    assert_eq!(PRESENCE_EVENTS.lock().expect("lock").len(), 1);
 
     // 7. Connect queues outbound JoinRoom frame and emits outbound_ready.
     let mut w = ByteWriter::new();

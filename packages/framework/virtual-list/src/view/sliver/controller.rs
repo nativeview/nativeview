@@ -2,19 +2,22 @@
 
 use core::ops::Range;
 
-use nativeview_reactive::{LocalSignal, ReadSignal, Signal, StoredValue, untrack};
+use nativeview_reactive::{Callback, LocalSignal, ReadSignal, Signal, StoredValue, untrack};
 use nativeview_view::{AnyView, IntoAnyView, Node, PostDispatchHookId};
 
 use crate::anchor::UserScrollState;
 use crate::estimator::{ItemKey, ItemType};
 use crate::layout::{Axis, InlineDirection, ScrollAlign};
 use crate::px::{Px16, Px16Sum};
+use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
 use crate::sliver::{
     ActiveSliver, SliverCoordinator, SliverKind, SliverPlacedItem, SliverStickyPlacement,
 };
 use crate::sticky::StickyMode;
+use crate::view::hold::PlacedSpan;
 use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
+use crate::view::rendering::{RowContent, ScrollEdge};
 use crate::view::sliver::descriptors::{Sliver, SliverRenderSpec};
 use crate::view::sliver::engine::{
     BoxSliverSignals, SliverEngine, SliverItemKey, SliverItemSignals, SliverSignals,
@@ -39,6 +42,10 @@ pub struct SliverControllerConfig {
     pub overscan_px: f32,
     /// Preserves visible scroll anchor via MVCP when slivers above the viewport resize (default `true`).
     pub mvcp_enabled: bool,
+    /// What a row shows until its content is mounted (see [`RowContent`] for the platform default).
+    pub row_content: RowContent,
+    /// What happens when the browser scrolls past the placed rows.
+    pub scroll_edge: ScrollEdge,
 }
 
 impl Default for SliverControllerConfig {
@@ -52,9 +59,13 @@ impl Default for SliverControllerConfig {
             sticky_mode: StickyMode::Push,
             overscan_px: 240.0,
             mvcp_enabled: true,
+            row_content: RowContent::default(),
+            scroll_edge: ScrollEdge::default(),
         }
     }
 }
+
+type ItemRenderer = Callback<usize, AnyView>;
 
 /// `Copy` reactive controller handle driving a [`super::SliverScrollView`].
 #[derive(Clone, Copy)]
@@ -79,6 +90,7 @@ impl SliverController {
                 0.0
             }),
             total_extent: LocalSignal::new(eng.coordinator.total_extent().to_f64()),
+            placed: config.scroll_edge.holds().then(|| LocalSignal::new(PlacedSpan::default())),
             viewport_main: LocalSignal::new(0.0),
             viewport_cross: LocalSignal::new(0.0),
             sliver_count: LocalSignal::new(0),
@@ -94,7 +106,7 @@ impl SliverController {
                 ScrollCommand::default()
             }),
             box_keys: LocalSignal::new(Vec::with_capacity(16)),
-            item_keys: LocalSignal::new(Vec::with_capacity(128)),
+            item_slots: LocalSignal::new(Vec::with_capacity(128)),
             sticky_placements: LocalSignal::new(Vec::with_capacity(8)),
             persisted_scroll,
         };
@@ -264,7 +276,7 @@ impl SliverController {
         self.engine.with_mut(|eng| {
             eng.user_state = state;
             if state == UserScrollState::Idle
-                && eng.prepared_window.clear()
+                && (eng.prepared_window.clear() | core::mem::take(&mut eng.scrolling))
                 && eng.viewport_main_px16.raw() > 0
             {
                 eng.sync(self.signals, false, false);
@@ -535,7 +547,7 @@ impl SliverController {
             }
         });
         match cb {
-            Some(f) => f.call(()),
+            Some(f) => f.render(()),
             None => Node::new().into_any_view(),
         }
     }
@@ -553,55 +565,49 @@ impl SliverController {
             }
         });
         match spec {
-            Some((_, Some(pinned_cb))) => pinned_cb.call(placement),
-            Some((render_cb, None)) => render_cb.call(()),
+            Some((_, Some(pinned_cb))) => pinned_cb.render(placement),
+            Some((render_cb, None)) => render_cb.render(()),
             None => Node::new().into_any_view(),
         }
     }
 
-    pub(crate) fn initial_item_info(
-        self,
-        key: SliverItemKey,
-    ) -> (usize, usize, ItemType, f32, f32, f32, Option<f32>) {
-        self.engine.with(|eng| {
-            if let Some(placed) = eng
-                .buffers
-                .items
-                .iter()
-                .find(|it| it.sliver_key == key.sliver_key && it.local.key == key.item_key)
-            {
-                let fixed = match eng.specs.get(placed.sliver_index) {
-                    Some(SliverRenderSpec::Items {
-                        fixed_item_size, ..
-                    }) => *fixed_item_size,
-                    _ => None,
-                };
-                let off = eng.visual_offset(
-                    placed.global_main_offset_px16,
-                    placed.local.main_size_px16,
-                    eng.last_slice.total_extent_px16,
-                );
-                return (
-                    placed.sliver_index,
-                    placed.local.index,
-                    placed.local.item_type,
-                    off,
-                    placed.local.cross_offset_px16.to_f32(),
-                    placed.local.cross_size_px16.to_f32(),
-                    fixed,
-                );
-            }
-            (0, 0, ItemType::DEFAULT, 0.0, 0.0, 0.0, None)
-        })
+    pub(crate) fn initial_item(self, slot_id: SlotId) -> SliverItemSignals {
+        self.engine.with(|eng| eng.initial_item(slot_id))
+    }
+
+    pub(crate) fn show_item(self, slot: SliverItemSignals, key: SliverItemKey, waits: bool) {
+        self.engine.with(|eng| eng.show_item(slot, key, waits));
     }
 
     pub(crate) fn render_item_view(self, sliver_index: usize, item_index: usize) -> AnyView {
-        let cb = self.engine.with(|eng| match eng.specs.get(sliver_index) {
-            Some(SliverRenderSpec::Items { render_item, .. }) => *render_item,
+        self.render_item_with(sliver_index, item_index, |render_item, _| render_item)
+    }
+
+    pub(crate) fn render_placeholder_view(self, sliver_index: usize, item_index: usize) -> AnyView {
+        self.render_item_with(sliver_index, item_index, |_, render_placeholder| render_placeholder)
+    }
+
+    pub(crate) fn has_placeholder(self, key: SliverItemKey) -> bool {
+        self.engine.with(|eng| {
+            let spec = eng.sliver_index_by_key(key.sliver_key).and_then(|i| eng.specs.get(i));
+            matches!(spec, Some(SliverRenderSpec::Items { render_placeholder: Some(_), .. }))
+        })
+    }
+
+    fn render_item_with(
+        self,
+        sliver_index: usize,
+        item_index: usize,
+        pick: impl Fn(Option<ItemRenderer>, Option<ItemRenderer>) -> Option<ItemRenderer>,
+    ) -> AnyView {
+        let render = self.engine.with(|eng| match eng.specs.get(sliver_index) {
+            Some(SliverRenderSpec::Items { render_item, render_placeholder, .. }) => {
+                pick(*render_item, *render_placeholder)
+            }
             _ => None,
         });
-        match cb {
-            Some(f) => f.call(item_index),
+        match render {
+            Some(render) => render.render(item_index),
             None => Node::new().into_any_view(),
         }
     }
@@ -624,21 +630,11 @@ impl SliverController {
         });
     }
 
-    pub(crate) fn register_item(self, key: SliverItemKey, sigs: SliverItemSignals) {
-        self.engine.with_mut(|eng| {
-            if let Some(existing) = eng.mounted_items.iter_mut().find(|(k, _)| *k == key) {
-                existing.1 = sigs;
-            } else {
-                eng.mounted_items.push((key, sigs));
-            }
-        });
+    pub(crate) fn register_item(self, slot: SliverItemSignals) {
+        self.engine.with_mut(|eng| eng.items.mounted(slot.slot_id, slot));
     }
 
-    pub(crate) fn unregister_item(self, key: SliverItemKey) {
-        let _ = self.engine.try_write(|eng| {
-            if let Some(pos) = eng.mounted_items.iter().position(|(k, _)| *k == key) {
-                eng.mounted_items.swap_remove(pos);
-            }
-        });
+    pub(crate) fn unregister_item(self, slot_id: SlotId) {
+        let _ = self.engine.try_write(|eng| eng.items.unmounted(slot_id));
     }
 }

@@ -36,7 +36,7 @@ class DemoFilesystemProvider final : public FilesystemProvider {
                 std::function<void(int32_t, std::vector<uint8_t>)> on_done) override {
     on_done(NV_MOD_OK, {'o', 'k'});
   }
-  void writeFile(NvSurfaceToken, uint64_t, std::string_view, std::span<const uint8_t>,
+  void writeFile(NvSurfaceToken, uint64_t, std::string_view, nv::host::ByteView,
                  std::function<void(int32_t)> on_done) override {
     on_done(NV_MOD_OK);
   }

@@ -4,6 +4,12 @@ import CoreText
 import Foundation
 import NativeViewAppleCore
 import NativeViewHost
+import NativeViewHostAbi
+#if canImport(UIKit)
+import UIKit  // `NSMutableParagraphStyle`
+#else
+import AppKit
+#endif
 
 public extension NvTypographyEngine {
     func measure(text: String, spec: NvTypographySpec, maxWidth: CGFloat) -> CGSize {

@@ -40,6 +40,7 @@ fn p1_3_atomic_slot_kind_mismatch_and_presence_prevalidation() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
                 token: String::new(),
@@ -98,10 +99,10 @@ fn p1_3_atomic_slot_kind_mismatch_and_presence_prevalidation() {
         matches!(
             SyncFrame::decode(&p.payload, 1024 * 1024).unwrap().body,
             SyncBody::SyncReject {
-                rejected_op,
+                rejected,
                 reason: SyncRejectReason::InvalidSchema,
                 ..
-            } if rejected_op == OpId::new(p1, 2)
+            } if rejected.id == OpId::new(p1, 2)
         )
     }));
 
@@ -279,6 +280,7 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
         SyncFrame::new(
             room_id,
             SyncBody::JoinRoom {
+                last_seq: 0,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
                 token: String::new(),

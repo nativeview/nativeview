@@ -240,7 +240,7 @@ pub fn compile_cdylib_to_js_with_split(
     })?;
 
     let mut rustflags = format!(
-        "-Zcodegen-backend={} --sysroot={} -Zinline-mir -Cpanic=abort -Ccodegen-units=1 \
+        "-Zcodegen-backend={} --sysroot={} --cfg nv_js_codegen -Zinline-mir -Cpanic=abort -Ccodegen-units=1 \
          -Clto=off -Coverflow-checks=off -Cdebug-assertions=off -Cdebuginfo=0",
         dylib.display(),
         sysroot.display(),

@@ -85,7 +85,7 @@ client.unsubscribe(handle);
   / `sessionStorage` adapter lives in `nativeview-http-web`).
 - [`QuerySyncBridge`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QuerySyncBridge), [`QuerySyncHandle`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QuerySyncHandle), [`QuerySyncTransport`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=QuerySyncTransport), & [`MemoryBroadcastBus`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=MemoryBroadcastBus):
   Versioned `NVQB` v1 binary multi-tab cache sync (tag/wildcard invalidations, settled data
-  propagation, slot removal) with no-op unattached hot paths, self-echo/loop
+  propagation, slot removal) with zero-overhead unattached hot paths, self-echo/loop
   suppression, and conflict guards (browser `BroadcastChannel` adapter lives in
   `nativeview-http-web`).
 - [`SsrBoundaryRegistry`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=SsrBoundaryRegistry), [`BoundaryQuerySet`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=BoundaryQuerySet), & [`SuspenseIdAllocator`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=SuspenseIdAllocator): Per-boundary query

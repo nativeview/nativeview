@@ -227,6 +227,7 @@ function loadRuntime() {
   // prog.structs `new_shim`, exported class method, and `free`.
   let freedPtr = 0;
   let seenSelf = 0;
+  let command;
   ctx.__wbg_programs = [{
     inline_js: [],
     imports: [],
@@ -237,9 +238,16 @@ function loadRuntime() {
       free: (p) => { freedPtr = p; },
       fn: (selfPtr, x) => { seenSelf = selfPtr; return { prim1: (x | 0) + 5 }; },
       desc: () => {
-        // FUNCTION, 0, 2 args (RUST_STRUCT "DemoEvents", I32=4), ret I32=4
-        const nm = Array.from("DemoEvents", (c) => c.charCodeAt(0));
-        for (const t of [15, 0, 2, 23, nm.length, ...nm, 4, 4, 4]) rt.__wbindgen_describe(t);
+        // FUNCTION, 0, 1 arg (I32=4; `self` is not described), ret I32=4
+        for (const t of [15, 0, 1, 4, 4, 4]) rt.__wbindgen_describe(t);
+      },
+    }, {
+      name: "command",
+      class: "DemoEvents",
+      fn: (selfPtr, ...abi) => { command = { selfPtr, abi }; },
+      desc: () => {
+        // FUNCTION, 0, 2 args (REF=19 STRING=18, REF SLICE=22 U8=1), ret UNIT=33
+        for (const t of [15, 0, 2, 19, 18, 19, 22, 1, 33, 33]) rt.__wbindgen_describe(t);
       },
     }],
   }];
@@ -249,6 +257,13 @@ function loadRuntime() {
   assert.ok(inst instanceof ex.DemoEvents);
   assert.equal(inst.ping(10), 15);
   assert.equal(seenSelf, 777);
+  // Every declared argument arrives, each in its four ABI words.
+  inst.command("reset", new ctx.Uint8Array([7, 8, 9]));
+  assert.equal(command.selfPtr, 777);
+  assert.equal(command.abi.length, 8);
+  const bytesAt = (at) => [...rt.U8.slice(command.abi[at], command.abi[at] + command.abi[at + 1])];
+  assert.equal(String.fromCharCode(...bytesAt(0)), "reset");
+  assert.deepEqual(bytesAt(4), [7, 8, 9]);
   inst.free();
   assert.equal(freedPtr, 777);
 }
@@ -474,8 +489,7 @@ function loadRuntime() {
         prop: "adopted_nodes",
         fn: (_selfPtr) => ({ prim1: stored }),
         desc: () => {
-          const nm = Array.from("DocsCtrl", (c) => c.charCodeAt(0));
-          for (const t of [15, 0, 1, 23, nm.length, ...nm, 5, 5]) rt.__wbindgen_describe(t);
+          for (const t of [15, 0, 0, 5, 5]) rt.__wbindgen_describe(t);
         },
       },
       {
@@ -485,8 +499,7 @@ function loadRuntime() {
         prop: "adopted_nodes",
         fn: (_selfPtr, v) => { stored = v >>> 0; },
         desc: () => {
-          const nm = Array.from("DocsCtrl", (c) => c.charCodeAt(0));
-          for (const t of [15, 0, 2, 23, nm.length, ...nm, 5, 33, 33]) rt.__wbindgen_describe(t);
+          for (const t of [15, 0, 1, 5, 33, 33]) rt.__wbindgen_describe(t);
         },
       },
     ],

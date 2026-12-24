@@ -7,6 +7,7 @@ import NativeViewButtonWatchOS
 import NativeViewCheckboxApple
 import NativeViewCheckboxWatchOS
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewProgressApple
 import NativeViewProgressWatchOS
 import NativeViewSegmentedControlApple
@@ -213,13 +214,9 @@ final class NvLeafMeasurerAndPointerTests: XCTestCase {
             return nil
         } ?? nil
         let formsNode = try XCTUnwrap(formsNodeId, "Kitchen Sink Forms nav item must be present")
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: formsNode.raw,
-            timestampUs: NvEvent.nowUs(),
-            kind: .press,
-            payload: .point(x: 40, y: 40)
-        ))
+        controller.dispatchBatch {
+            $0.pushPress(surface: controller.surfaceId, node: formsNode.raw, timestamp: EventRecord.nowUs(), x: 40, y: 40)
+        }
         controller.pump()
 
         // Verify ALL 9 native controls received real non-zero layout frames via `set_leaf_measurer`.

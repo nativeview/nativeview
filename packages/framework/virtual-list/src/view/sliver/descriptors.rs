@@ -28,6 +28,7 @@ pub(crate) enum SliverRenderSpec {
     },
     Items {
         render_item: Option<Callback<usize, AnyView>>,
+        render_placeholder: Option<Callback<usize, AnyView>>,
         get_key: Option<Callback<usize, ItemKey>>,
         get_item_type: Option<Callback<usize, ItemType>>,
         get_col_span: Option<Callback<(usize, usize), usize>>,
@@ -148,6 +149,7 @@ impl Sliver {
             padding_start: 0.0,
             padding_end: 0.0,
             get_key: None,
+            render_placeholder: None,
             get_item_type: None,
         }
     }
@@ -171,6 +173,7 @@ impl Sliver {
             cross_padding_start: 0.0,
             cross_padding_end: 0.0,
             get_key: None,
+            render_placeholder: None,
             get_item_type: None,
             get_col_span: None,
         }
@@ -196,6 +199,7 @@ impl Sliver {
             cross_padding_start: 0.0,
             cross_padding_end: 0.0,
             get_key: None,
+            render_placeholder: None,
             get_item_type: None,
             get_col_span: None,
         }
@@ -214,6 +218,7 @@ impl Sliver {
             fixed_item_size: None,
             layout: Box::new(layout),
             get_key: None,
+            render_placeholder: None,
             get_item_type: None,
         }
     }

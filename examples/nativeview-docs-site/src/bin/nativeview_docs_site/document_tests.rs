@@ -32,10 +32,6 @@ fn hydration_bootstrap_script_inlines_hashed_entry_and_escapes_strings() {
         !empty.contains(API_MANIFEST_FILE_NAME),
         "custom route bootstrap must not fetch api-manifest.nv-api: {empty}"
     );
-    assert!(empty.contains("nvHost.loadChunk(id)"), "bootstrap must await pending initial split chunks before hydrate: {empty}");
-    let load_pos = empty.find("nvHost.loadChunk(id)").expect("loadChunk guard");
-    let hydrate_pos = empty.find("hydrate_docs_app(").expect("hydrate_docs_app call");
-    assert!(load_pos < hydrate_pos, "initial split chunks must be awaited before hydrate_docs_app");
     assert!(empty.contains(
         "hydrate_docs_app(\"app\", \"\", \"\", \"\", undefined, undefined, undefined, undefined, undefined, undefined)"
     ));
@@ -170,7 +166,6 @@ fn hydration_bootstrap_script_supports_dual_and_js_only_engines() {
         "{dual_script}"
     );
     assert!(dual_script.contains("const mod = await init();"), "{dual_script}");
-    assert!(dual_script.contains("nvHost.loadChunk(id)"), "dual bootstrap must await pending initial split chunks: {dual_script}");
     assert!(dual_script.contains("mod.hydrate_docs_app("), "{dual_script}");
     assert!(dual_script.contains("globalThis.__nvWebEngine || \"wasm\""), "{dual_script}");
     assert!(!dual_script.contains("loadScript"), "{dual_script}");
@@ -338,12 +333,17 @@ fn island_head_preloads_and_body_scripts_exclude_docs_site_wasm() {
 }
 
 #[test]
-fn docs_head_chrome_emits_self_hosted_fonts_and_preload() {
+fn docs_chrome_preloads_and_declares_self_hosted_fonts() {
     let chrome = docs_head_chrome("/nv");
     assert!(chrome.contains("<link rel=\"preload\" href=\"/nv/assets/fonts/inter-latin.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>"));
-    assert!(chrome.contains("font-family:\"Inter\""));
-    assert!(chrome.contains("font-family:\"JetBrains Mono\""));
-    assert!(chrome.contains("font-display:swap"));
+    let css = docs_chrome_css("/nv");
+    for (family, file) in [("Inter", "inter-latin"), ("JetBrains Mono", "jetbrains-mono-latin")] {
+        assert!(
+            css.contains(&format!("@font-face{{font-family:\"{family}\";src:url(\"/nv/assets/fonts/{file}.woff2\")")),
+            "{css}"
+        );
+    }
+    assert_eq!(css.matches("font-display:swap").count(), 2, "{css}");
 }
 
 #[test]

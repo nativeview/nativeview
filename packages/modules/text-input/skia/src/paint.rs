@@ -311,6 +311,9 @@ fn draw_text_input_direct(
     let wrap_width = is_multiline.then_some(text_rect.width);
     if committed.is_empty() && preedit.is_none() {
         if !placeholder.is_empty() {
+            let ph_color = ti
+                .placeholder_color()
+                .unwrap_or_else(|| placeholder_color_for(text_color));
             ctx.draw_text_styled(
                 placeholder,
                 text_rect.x,
@@ -318,7 +321,7 @@ fn draw_text_input_direct(
                 PluginTextStyle {
                     font_size,
                     font_weight,
-                    color: placeholder_color_for(text_color),
+                    color: ph_color,
                     monospace: false,
                 },
                 font_family,

@@ -10,7 +10,7 @@ use nativeview_reactive::{
     on_cleanup_in_scope, provide_context_in_scope, register_drain_hook, try_use_context, ScopeId,
     SlotTriggerTable, StoredValue, Trigger,
 };
-use nativeview_sync::{RoomStatus, Shared, SyncSlotId};
+use nativeview_sync::{RejectedOp, RoomStatus, Shared, SyncSlotId};
 use nativeview_view::{ChildTarget, IntoProp, KeyedRemount, MountCx, Prop, View};
 
 use crate::runtime::RoomHandle;
@@ -252,6 +252,13 @@ impl UseRoomStatus {
     #[inline]
     pub fn peek(&self) -> RoomStatus {
         self.bridge.with(|b| b.room().status())
+    }
+
+    /// Why the room does not take this client, while the status is [`RoomStatus::Refused`], for a
+    /// message such as "this app is too old for this document". Tracks the status.
+    pub fn refusal(&self) -> Option<RejectedOp> {
+        let _ = self.get();
+        self.bridge.with(|b| b.room().join_refusal())
     }
 
     /// Convenience helper checking `self.get() == RoomStatus::Connected`.

@@ -20,7 +20,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::ast::{Block, Frontmatter, LiveBlock, SlugGenerator, TocHeading};
-use crate::highlight::CodeHighlighter;
+use crate::highlight::{CodeHighlighter, IncrementalHighlighter};
 use crate::inline::LinkDefMap;
 use crate::parser::{
     collect_blocks_plain_text, collect_link_defs, rehighlight_blocks, ParseCtx, ParsedBody,
@@ -83,6 +83,8 @@ pub struct StreamingMarkdownParser {
     tail: Vec<Block>,
     tail_toc: Vec<TocHeading>,
     tail_live_blocks: Vec<LiveBlock>,
+    tail_highlighter: IncrementalHighlighter,
+    tail_code_line: Option<usize>,
     finished: bool,
 }
 
@@ -145,6 +147,8 @@ impl StreamingMarkdownParser {
             tail: Vec::new(),
             tail_toc: Vec::new(),
             tail_live_blocks: Vec::new(),
+            tail_highlighter: IncrementalHighlighter::new(),
+            tail_code_line: None,
             finished: false,
         }
     }
@@ -176,6 +180,8 @@ impl StreamingMarkdownParser {
             return false;
         }
         self.highlighter = highlighter;
+        self.tail_highlighter.reset();
+        self.tail_code_line = None;
         let committed_updated = if !self.committed.is_empty() {
             let _ = rehighlight_blocks(&mut self.committed, self.highlighter.as_deref());
             true
@@ -216,6 +222,8 @@ impl StreamingMarkdownParser {
         self.tail.clear();
         self.tail_toc.clear();
         self.tail_live_blocks.clear();
+        self.tail_highlighter.reset();
+        self.tail_code_line = None;
         self.finished = false;
     }
 
@@ -288,6 +296,8 @@ impl StreamingMarkdownParser {
         self.tail.clear();
         self.tail_toc.clear();
         self.tail_live_blocks.clear();
+        self.tail_highlighter.reset();
+        self.tail_code_line = None;
 
         let committed_range = if committed_invalidated {
             0..self.committed.len()
@@ -396,6 +406,8 @@ impl StreamingMarkdownParser {
         self.committed.extend(new_blocks);
         self.committed_byte_offset = end;
         self.committed_line_base += line_count;
+        self.tail_highlighter.reset();
+        self.tail_code_line = None;
         inserted_new_def
     }
 
@@ -440,6 +452,8 @@ impl StreamingMarkdownParser {
             tail_defs.entry(k).or_insert(v);
         }
 
+        let use_incremental_tail =
+            self.options.highlight_streaming_code && self.highlighter.is_none();
         let mut ctx = ParseCtx {
             fm: &self.fm,
             link_defs: tail_defs,
@@ -447,10 +461,40 @@ impl StreamingMarkdownParser {
             toc: Vec::new(),
             live_blocks: Vec::new(),
             route_prefix: self.route_prefix.clone(),
-            highlight_code_blocks: self.options.highlight_streaming_code,
+            highlight_code_blocks: self.options.highlight_streaming_code && !use_incremental_tail,
             highlighter: self.highlighter.as_deref(),
         };
-        let next_tail = ctx.parse_lines(&lines, self.committed_line_base, 0);
+        let mut next_tail = ctx.parse_lines(&lines, self.committed_line_base, 0);
+        if use_incremental_tail {
+            // Use `IncrementalHighlighter` (`limn::Checkpoint` / `scan_from`) on the active
+            // trailing code block so long streamed fences highlight in O(delta) instead of O(N²).
+            let mut matched_incremental = false;
+            if let Some(Block::CodeBlock(cb)) = next_tail.last_mut() {
+                if self.tail_code_line != Some(cb.line) {
+                    self.tail_highlighter.reset();
+                    self.tail_code_line = Some(cb.line);
+                }
+                cb.highlighted = self
+                    .tail_highlighter
+                    .highlight_streaming(cb.lang.as_deref(), &cb.code, &cb.highlight_lines)
+                    .clone();
+                matched_incremental = true;
+            }
+            if !matched_incremental {
+                self.tail_highlighter.reset();
+                self.tail_code_line = None;
+            }
+            // Highlight any earlier or nested code blocks inside `next_tail` (e.g. inside a list
+            // or blockquote) with the standard highlighter.
+            let prefix_len = if matched_incremental {
+                next_tail.len().saturating_sub(1)
+            } else {
+                next_tail.len()
+            };
+            if prefix_len > 0 {
+                let _ = rehighlight_blocks(&mut next_tail[..prefix_len], None);
+            }
+        }
         let changed = self.tail != next_tail;
         self.tail = next_tail;
         self.tail_toc = ctx.toc;

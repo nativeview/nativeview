@@ -315,4 +315,92 @@ void main() {
       root.deleteSync(recursive: true);
     }
   });
+
+  test('review regressions: RFC 8089 URI, directory delete/grant, errno 5, and cancelToken', () async {
+    final host = DartFilesystemHost();
+    final client = host.toClient();
+
+    // Finding 10: POSIX errno 5 (EIO) maps to ioError, not permissionDenied.
+    if (!Platform.isWindows) {
+      expect(
+        mapFileSystemExceptionStatus(
+          const FileSystemException('i/o error', '/tmp/x', OSError('EIO', 5)),
+        ),
+        ModStatus.ioError,
+      );
+    }
+
+    final root = Directory.systemTemp.createTempSync('nv_fs_dart_reg_');
+    try {
+      final spaced = File('${root.path}/hello world.txt')..writeAsStringSync('ok');
+      final encoded = spaced.path.replaceAll(' ', '%20');
+      expect(await client.readFile('FILE://LOCALHOST$encoded'), Uint8List.fromList('ok'.codeUnits));
+
+      // Finding 6: reject non-local host on POSIX, localhost boundary, %00, %ZZ, %2, invalid UTF-8.
+      final badUris = <String>[
+        if (!Platform.isWindows) 'file://evil.com/etc/passwd',
+        if (!Platform.isWindows) 'file://localhostfoo/etc/passwd',
+        'file:///tmp/a%00b',
+        'file:///tmp/a%ZZb',
+        'file:///tmp/a%2',
+        'file:///tmp/%FF',
+        'file://localhost',
+      ];
+      for (final bad in badUris) {
+        await expectLater(
+          client.readFile(bad),
+          throwsA(isA<DirectException>().having((e) => e.statusCode, 'code', ModStatus.invalidArg.code)),
+        );
+      }
+      await expectLater(
+        client.readFile('https://example.com/a.txt'),
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'code', ModStatus.unsupported.code)),
+      );
+      // Raw path containing `://` must not be rejected as unsupported scheme.
+      await expectLater(
+        client.readFile('${root.path}/raw://missing.txt'),
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'code', ModStatus.notFound.code)),
+      );
+
+      // Finding 3: deleteFile/readFile/writeFile reject directory with ioError without deleting it.
+      for (final op in <Future<Object?> Function()>[
+        () => client.readFile(root.path),
+        () => client.writeFile(root.path, Uint8List(1)),
+        () => client.deleteFile(root.path),
+      ]) {
+        await expectLater(
+          op(),
+          throwsA(isA<DirectException>().having((e) => e.statusCode, 'code', ModStatus.ioError.code)),
+        );
+      }
+      expect(spaced.existsSync(), isTrue);
+
+      // Finding 7: checkGrant on missing path never creates file; read-only dir denies ReadWrite on POSIX.
+      final ghost = '${root.path}/must_not_be_created.bin';
+      expect(await client.checkGrant(ghost, AccessMode.readWrite), GrantState.denied);
+      expect(File(ghost).existsSync(), isFalse);
+      if (!Platform.isWindows) {
+        final roDir = Directory('${root.path}/ro_dir')..createSync();
+        Process.runSync('chmod', <String>['0555', roDir.path]);
+        try {
+          expect(await client.checkGrant(roDir.path, AccessMode.read), GrantState.granted);
+          final uid = int.tryParse(Process.runSync('id', <String>['-u']).stdout.toString().trim()) ?? -1;
+          if (uid != 0) {
+            expect(await client.checkGrant(roDir.path, AccessMode.readWrite), GrantState.denied);
+          }
+        } finally {
+          Process.runSync('chmod', <String>['0755', roDir.path]);
+        }
+      }
+
+      // Finding 9: pre-cancelled NvCancelToken rejects async file I/O with cancelled.
+      final cancelled = NvCancelToken()..cancel();
+      await expectLater(
+        client.readFile(spaced.path, cancelToken: cancelled),
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'code', ModStatus.cancelled.code)),
+      );
+    } finally {
+      root.deleteSync(recursive: true);
+    }
+  });
 }

@@ -39,6 +39,8 @@ pub(crate) fn flush_reactive_until_quiescent(
     backend: &mut WebBackend,
     frame_id: &mut u64,
 ) -> Result<(), SsrError> {
+    // Platform defaults (list lifecycles, scroll compression) are the hydrating browser's.
+    let _platform = nativeview_style::scoped_runtime_platform_kind(nativeview_style::PlatformKind::Web);
     if !surface.is_mounted() {
         {
             let _enter = surface.runtime().enter();

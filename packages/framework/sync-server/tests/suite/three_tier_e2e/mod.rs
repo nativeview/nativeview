@@ -211,6 +211,19 @@ fn extract_cookie_pair(resp: &http::Response<hyper::body::Incoming>, name: &str)
     None
 }
 
+/// Reads the body until it contains `needle`. One write can arrive as several HTTP/2 frames.
+async fn read_body_until(
+    body: &mut hyper::body::Incoming,
+    needle: &str,
+    timeout: Duration,
+) -> Option<String> {
+    let mut html = String::new();
+    while !html.contains(needle) {
+        html.push_str(&read_body_chunk_timeout(body, timeout).await?);
+    }
+    Some(html)
+}
+
 async fn read_body_chunk_timeout(
     body: &mut hyper::body::Incoming,
     timeout: Duration,

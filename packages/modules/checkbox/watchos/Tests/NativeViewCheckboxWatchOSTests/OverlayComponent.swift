@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import NativeViewCheckboxApple
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewWatchOS
 import NativeViewWatchOSTestSupport
 import SwiftUI
@@ -87,9 +88,9 @@ final class NvCheckboxOverlayComponentTests: XCTestCase {
         d.dispatchedBatches.removeAll()
         NvSwiftUICheckboxView(descriptor: boxes[0], controller: controller).activateIfEnabled()
         NvSwiftUICheckboxView(descriptor: boxes[2], controller: controller).activateIfEnabled()
-        let presses = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }
+        let presses = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.interaction == .press }
         XCTAssertEqual(presses.count, 1)
-        XCTAssertEqual(presses[0].nodeId, checked.raw)
+        XCTAssertEqual(presses[0].record.node, checked.raw)
 
         // Render SwiftUI overlay views across all three states without crashing.
         for desc in boxes {
@@ -169,11 +170,11 @@ final class NvCheckboxOverlayComponentTests: XCTestCase {
         let mixedBindings = view.makeMixedBindings()
         d.dispatchedBatches.removeAll()
         for b in mixedBindings { b.wrappedValue = true }
-        XCTAssertEqual(d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }.count, 1)
+        XCTAssertEqual(d.dispatchedBatches.flatMap { $0 }.filter { $0.record.interaction == .press }.count, 1)
 
         d.dispatchedBatches.removeAll()
         for b in mixedBindings { b.wrappedValue = false }
-        XCTAssertEqual(d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }.count, 1)
+        XCTAssertEqual(d.dispatchedBatches.flatMap { $0 }.filter { $0.record.interaction == .press }.count, 1)
 
         // Ancestor-disabled child blocks activation.
         d.dispatchedBatches.removeAll()

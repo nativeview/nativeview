@@ -245,4 +245,82 @@ final class AppleFilesystemHostTests: XCTestCase {
         let afterDeleteGrant = try await client.checkGrant(uri: path, mode: .read)
         XCTAssertEqual(afterDeleteGrant, .denied)
     }
+
+    func testReviewRegressionsDeleteDirectoryUriSecurityAndOffMainThread() async throws {
+        let host = AppleFilesystemHost()
+        let client = FilesystemClient(provider: host, surface: surf)
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nv-fs-apple-reg-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        // Finding 3: deleteFile must reject directories with ioError and leave them intact.
+        let nestedDir = tmpDir.appendingPathComponent("keep-me", isDirectory: true)
+        try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+        let innerFile = nestedDir.appendingPathComponent("important.txt")
+        try Data("do-not-wipe".utf8).write(to: innerFile)
+        do {
+            try await client.deleteFile(nestedDir.path)
+            XCTFail("expected ioError deleting directory")
+        } catch DirectError.status(let code) {
+            XCTAssertEqual(code, ModStatus.ioError.rawValue)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: innerFile.path))
+
+        // Finding 6: RFC 8089 URI parsing (case-insensitive FILE://, localhost boundary, non-local host, malformed %).
+        let spacedFile = tmpDir.appendingPathComponent("hello world.txt")
+        try await client.writeFile(uri: spacedFile.path, data: "ok")
+        let encodedPath = spacedFile.path.replacingOccurrences(of: " ", with: "%20")
+        let readUpper = try await client.readFile("FILE://LOCALHOST\(encodedPath)")
+        XCTAssertEqual(readUpper, Array("ok".utf8))
+
+        for bad in [
+            "file://evil.com/etc/passwd",
+            "file://localhostfoo/etc/passwd",
+            "file:///tmp/a%00b",
+            "file:///tmp/a%ZZb",
+            "file:///tmp/a%2",
+            "file://localhost",
+        ] {
+            do {
+                _ = try await client.readFile(bad)
+                XCTFail("expected invalidArg for \(bad)")
+            } catch DirectError.status(let code) {
+                XCTAssertEqual(code, ModStatus.invalidArg.rawValue, "bad URI: \(bad)")
+            }
+        }
+        do {
+            _ = try await client.readFile("https://example.com/file.txt")
+            XCTFail("expected unsupported for https://")
+        } catch DirectError.status(let code) {
+            XCTAssertEqual(code, ModStatus.unsupported.rawValue)
+        }
+        // Raw path containing `://` must not be rejected as an unsupported scheme.
+        let weirdRaw = tmpDir.appendingPathComponent("raw://missing.txt").path
+        do {
+            _ = try await client.readFile(weirdRaw)
+            XCTFail("expected notFound for raw path containing ://")
+        } catch DirectError.status(let code) {
+            XCTAssertEqual(code, ModStatus.notFound.rawValue)
+        }
+
+        // Finding 9: I/O completion runs off the main thread.
+        let exp = expectation(description: "readFile completes off main thread")
+        final class ThreadBox: @unchecked Sendable { var wasMain = true }
+        let box = ThreadBox()
+        host.readFile(surface: surf, requestId: 901, uri: spacedFile.path) { _ in
+            box.wasMain = Thread.isMainThread
+            exp.fulfill()
+        }
+        await fulfillment(of: [exp], timeout: 5.0)
+        XCTAssertFalse(box.wasMain, "AppleFilesystemHost I/O must run off the main thread")
+
+        // Finding 2: persist -> resolve -> read -> release lifecycle preserves active grant & cleans up.
+        let token = try await client.persistGrant(uri: spacedFile.path, mode: .readWrite)
+        let resolved = try await client.resolveGrant(token)
+        let bytes = try await client.readFile(resolved)
+        XCTAssertEqual(bytes, Array("ok".utf8))
+        try await client.releaseGrant(token)
+    }
 }

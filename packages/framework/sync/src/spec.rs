@@ -23,6 +23,9 @@ pub mod ffi {
         Syncing = 2,
         /// Joined and synchronized with the room.
         Connected = 3,
+        /// The room does not take this client, for example because its version is too old. Local
+        /// writes stay enabled.
+        Refused = 4,
     }
 
     /// Typed value stored in a synced Last-Write-Wins register or ordered list element.

@@ -219,6 +219,9 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
             layout,
             self.host_bridge.as_deref(),
         );
+        self.replica.backend_mut().register_frame_hook(
+            nativeview_backend_skia::AppTickHooksCompositorHook::new(self.app_tick_hooks.clone()),
+        );
         if prev_overlay_bits != 0 {
             self.debug_overlay
                 .set_flags_bits_no_store(self.replica.backend_mut(), prev_overlay_bits);

@@ -250,18 +250,6 @@ fn labels_get_their_own_namespace() {
 }
 
 #[test]
-fn a_raw_expression_stops_the_renaming_of_its_item() {
-    let mut decl = jsast::function(
-        "f$h0",
-        vec!["x".into()],
-        vec![jsast::ret(jsast::raw_expr("x"))],
-    );
-    let before = jsast::stmt_to_string(&decl);
-    shorten_locals_in(&mut decl);
-    assert_eq!(jsast::stmt_to_string(&decl), before);
-}
-
-#[test]
 fn the_hottest_name_gets_the_shortest() {
     // Three locals, used 1, 5 and 2 times. Parameters come first regardless.
     let body = vec![

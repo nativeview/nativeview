@@ -16,7 +16,7 @@ mod native {
     use nativeview_abi::SurfaceToken;
     use nativeview_desktop_menu::{
         box_desktop_menu_host_ops, validate_menu_items, Accelerator, AcceleratorPlatform, BarEdge,
-        DesktopMenuBackend, DesktopMenuService, DirectDesktopMenuClient, MemoryDesktopMenu,
+        DesktopMenuService, DirectDesktopMenuClient, MemoryDesktopMenu,
         MenuItemKind, MenuItemPatch, MenuItemSpec, PredefinedMenuRole, TrayAnchorRect,
         TrayIconPatch, TrayIconSpec,
     };

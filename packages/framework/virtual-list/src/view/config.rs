@@ -7,7 +7,7 @@ use crate::scroll_helpers::{
     PrefetchConfig, ViewabilityConfig,
 };
 use crate::sticky::StickyMode;
-use crate::view::lifecycle::LifecycleMode;
+use crate::view::rendering::{RowContent, ScrollEdge};
 
 /// Configuration passed to [`super::VirtualListController::new`] or
 /// [`super::VirtualListController::with_layout`].
@@ -43,8 +43,10 @@ pub struct VirtualListControllerConfig {
     pub viewability: ViewabilityConfig,
     /// Sticky header mode (`Push` or `Stack { max_depth }`).
     pub sticky_mode: StickyMode,
-    /// Row lifecycle mode (`Keyed` default or `Recycled(RecyclePoolConfig)`).
-    pub lifecycle: LifecycleMode,
+    /// What a row shows until its content is mounted (see [`RowContent`] for the platform default).
+    pub row_content: RowContent,
+    /// What happens when the browser scrolls past the placed rows.
+    pub scroll_edge: ScrollEdge,
     /// Enables page-based coordinate compression for lists exceeding `web_max_safe_scroll_px`.
     /// Defaults to `PlatformKind::runtime().is_web()`.
     pub enable_web_coord_compression: bool,
@@ -80,7 +82,8 @@ impl Default for VirtualListControllerConfig {
             edge_latch: EdgeLatchConfig::default(),
             viewability: ViewabilityConfig::default(),
             sticky_mode: StickyMode::Push,
-            lifecycle: LifecycleMode::Keyed,
+            row_content: RowContent::default(),
+            scroll_edge: ScrollEdge::default(),
             enable_web_coord_compression: is_web,
             web_max_safe_scroll_px: DEFAULT_WEB_MAX_SAFE_SCROLL_PX,
             web_page_span_px: DEFAULT_PAGE_SPAN_PX,

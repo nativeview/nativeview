@@ -8,7 +8,10 @@ import { BinCodecError } from './bin.ts';
 /** Strict like Rust `str::from_utf8`; `ignoreBOM` keeps a leading U+FEFF instead of stripping it. */
 export const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-const UTF8_ENCODER = new TextEncoder();
+export const UTF8_ENCODER = new TextEncoder();
+
+/** Up to this many UTF-16 units a JS loop beats the call into `TextEncoder.encodeInto`. */
+export const UTF8_LOOP_MAX_UNITS = 64;
 
 /** Encodes a well-formed JS string to UTF-8 bytes, rejecting lone surrogates. */
 export function encodeUtf8Strict(s: string): Uint8Array {
@@ -123,12 +126,13 @@ export function utf8ByteLen(s: string): number {
 }
 
 /**
- * Encodes a well-formed JS string directly into `out[offset ..]` with zero temporary allocations
+ * Encodes a well-formed JS string directly into `out[offset ..]` without a temporary byte array
  * and returns the UTF-8 byte count written. Callers must validate `requireWellFormed(s)` first and
  * ensure `out` has room for `utf8ByteLen(s)` bytes.
  */
 export function encodeUtf8Into(s: string, out: Uint8Array, offset: number): number {
   const n = s.length;
+  if (n > UTF8_LOOP_MAX_UNITS) return UTF8_ENCODER.encodeInto(s, out.subarray(offset)).written;
   let o = offset;
   let i = 0;
   for (; i < n; i += 1) {

@@ -301,6 +301,37 @@ void run_basic_runtime_a11y_tests() {
     nv::apple::apply_common_layer_style(layer, st, CGSizeMake(140, 50));
     CHECK(outline.path != initialPath);
     nv::apple::remove_outline_layer(layer);
+
+    // Unified private-API gate (`NV_ALLOW_PRIVATE_APIS`): disables CABackdropLayer cleanly at runtime.
+    auto has_backdrop = [](CALayer *l) {
+      for (CALayer *sub in l.sublayers) {
+        if ([sub.name isEqualToString:@"nv.backdrop_filter"]) return true;
+      }
+      return false;
+    };
+    CALayer *bdHost = [CALayer layer];
+    nv::apple::NodeStyle bdStyle;
+    nv::host::FilterStage blur{};
+    blur.kind = NV_FILTER_STAGE_BLUR;
+    blur.f[0] = 8.0f;
+    bdStyle.backdrop_filter.items[0] = blur;
+    bdStyle.backdrop_filter.count = 1u;
+
+    ::setenv("NV_ALLOW_PRIVATE_APIS", "0", 1);
+    nv::apple::apply_layer_filters(bdHost, bdStyle, CGSizeMake(100, 50));
+    CHECK(!has_backdrop(bdHost));
+
+    ::unsetenv("NV_ALLOW_PRIVATE_APIS");
+    nv::apple::apply_layer_filters(bdHost, bdStyle, CGSizeMake(120, 50));
+    if (NSClassFromString(@"CABackdropLayer") != nil && NSClassFromString(@"CAFilter") != nil) {
+      CHECK(has_backdrop(bdHost));
+    }
+
+    ::setenv("NV_ALLOW_PRIVATE_APIS", "0", 1);
+    nv::apple::apply_layer_filters(bdHost, bdStyle, CGSizeMake(140, 50));
+    CHECK(!has_backdrop(bdHost));
+    ::unsetenv("NV_ALLOW_PRIVATE_APIS");
+    nv::apple::apply_layer_filters(bdHost, nv::apple::NodeStyle{}, CGSizeMake(140, 50));
   }
 
   // 12. VoiceOver bidirectional actions on NvAppleContainerView (Press, ShowMenu, Increment, Decrement, Slider value, disabled guard).

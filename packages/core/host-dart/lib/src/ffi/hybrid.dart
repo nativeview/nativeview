@@ -17,6 +17,7 @@ import '../generated/nv_runtime_abi.generated.dart';
 import 'native_heap.dart';
 import '../runtime/service_transport.dart' show NvCancelToken;
 import '../codec/utf8.dart';
+import '../codec/wire.dart' show nvRawBytes;
 
 part 'hybrid_direct.dart';
 
@@ -122,26 +123,21 @@ final class HybridArena {
     return allocBytes(elementSize * count, align: 8).cast<T>();
   }
 
+  /// Encodes non-empty [value] as strict UTF-8 once into this arena.
+  ffi.Pointer<ffi.Uint8> _encodeStr(String value, int byteLen) {
+    final buf = allocBytes(byteLen, align: 1);
+    encodeUtf8Into(value, buf.asTypedList(byteLen), 0);
+    return buf;
+  }
+
   /// Encodes [value] as strict UTF-8 directly into this arena (zero intermediate list) and writes
   /// the resulting slice into [target]. Throws [BinCodecException] (`invalidUtf8`) on a lone
   /// UTF-16 surrogate.
   void writeStrSlice(NvStrSlice target, String value) {
     _ensureLive();
-    if (value.isEmpty) {
-      target
-        ..ptr = ffi.nullptr
-        ..len = 0;
-      return;
-    }
     final byteLen = utf8EncodedLength(value);
-    final buf = allocBytes(byteLen, align: 1);
-    final out = buf.asTypedList(byteLen);
-    var pos = 0;
-    for (var i = 0; i < value.length; i += utf16UnitsAt(value, i)) {
-      pos = encodeUtf8CodePointAt(value, i, out, pos);
-    }
     target
-      ..ptr = buf
+      ..ptr = byteLen == 0 ? ffi.nullptr : _encodeStr(value, byteLen)
       ..len = byteLen;
   }
 
@@ -161,11 +157,20 @@ final class HybridArena {
       ..len = utf8Bytes.length;
   }
 
-  /// Copies raw [bytes] into this arena and writes the slice into [target].
-  void writeBytesSlice(NvBufferSlice target, List<int> bytes) {
-    final buf = _copyBytes(bytes);
+  /// Copies raw bytes ([Uint8List] / [List<int>]), or encodes a strict UTF-8 [String], once into
+  /// this arena and writes the slice into [target].
+  void writeBytesSlice(NvBufferSlice target, Object data) {
+    _ensureLive();
+    if (data is String) {
+      final byteLen = utf8EncodedLength(data);
+      target
+        ..ptr = byteLen == 0 ? ffi.nullptr : _encodeStr(data, byteLen)
+        ..len = byteLen;
+      return;
+    }
+    final bytes = nvRawBytes(data);
     target
-      ..ptr = buf
+      ..ptr = _copyBytes(bytes)
       ..len = bytes.length;
   }
 
@@ -181,15 +186,15 @@ final class HybridArena {
     return slot.ref;
   }
 
-  /// Returns a borrowed [NvBufferSlice] containing a copy of [bytes].
-  /// An empty list returns a zero-initialized struct without allocating a native slab.
-  NvBufferSlice bufferSlice(List<int> bytes) {
+  /// Returns a borrowed [NvBufferSlice] holding [data] ([Uint8List], [List<int>], or UTF-8 [String]).
+  /// An empty input returns a zero-initialized struct without allocating a native slab.
+  NvBufferSlice bufferSlice(Object data) {
     _ensureLive();
-    if (bytes.isEmpty) {
+    if (data is String ? data.isEmpty : nvRawBytes(data).isEmpty) {
       return ffi.Struct.create<NvBufferSlice>();
     }
     final slot = allocStruct<NvBufferSlice>(ffi.sizeOf<NvBufferSlice>());
-    writeBytesSlice(slot.ref, bytes);
+    writeBytesSlice(slot.ref, data);
     return slot.ref;
   }
 

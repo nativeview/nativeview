@@ -286,7 +286,7 @@ impl WebBackend {
                 crate::overlay_anchor::FallbackStyleAction::Skip => {}
                 crate::overlay_anchor::FallbackStyleAction::RewriteWhole => match write {
                     AttrWrite::Set => {
-                        let _ = el.set_attribute("style", style_val.unwrap_or_default());
+                        crate::events::wasm_helpers::set_style_text(el, style_val.unwrap_or_default());
                         style_rewritten = true;
                     }
                     AttrWrite::Remove => {
@@ -298,7 +298,7 @@ impl WebBackend {
                 crate::overlay_anchor::FallbackStyleAction::RewriteAndReapplyFallback => {
                     match write {
                         AttrWrite::Set => {
-                            let _ = el.set_attribute("style", style_val.unwrap_or_default());
+                            crate::events::wasm_helpers::set_style_text(el, style_val.unwrap_or_default());
                             style_rewritten = true;
                         }
                         AttrWrite::Remove => {

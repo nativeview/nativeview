@@ -62,7 +62,7 @@ pub(crate) fn build_sticky_overlay(
                     stack_depth: 0,
                 },
             );
-            let content = render_sticky.call(initial_placement);
+            let content = render_sticky.render(initial_placement);
             let mut node = Node::new();
             if let Some(ref base) = item_base_id {
                 node = node.test_id(format!("{base}-sticky-{}", key.raw()));

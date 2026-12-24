@@ -11,6 +11,7 @@ import NativeViewClipboardApple
 import NativeViewFilesystemApple
 import NativeViewHapticsApple
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewLinkingApple
 import NativeViewNotificationsApple
 import NativeViewSecureStoreApple

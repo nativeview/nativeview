@@ -7,11 +7,11 @@
 
 use crate::model::direct::mod_host_ops_name;
 use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
-use crate::schema::{HybridMethodSpec, HybridModuleSpec};
+use crate::schema::{HybridMethodSpec, HybridModuleSpec, HybridType};
 use crate::writer::CodeWriter;
 
 use super::super::super::GENERATED_ALLOW_ATTR;
-use super::super::super::type_map::{rust_owned_type, rust_param_type};
+use super::super::super::type_map::{rust_concrete_param_type, rust_owned_type, rust_param_type};
 
 const SURFACE: &str = "nativeview_abi::SurfaceToken";
 
@@ -74,6 +74,34 @@ fn hooked_call(m: &HybridModuleSpec, method: &HybridMethodSpec, pascal: &str, co
     )
 }
 
+/// The signature tail `(&self, [surface,] params[, on_done]) -> ret` of a concrete service method
+/// (`impl AsRef<[u8]>` for `Bytes` params).
+fn concrete_method_sig(m: &HybridModuleSpec, method: &HybridMethodSpec) -> String {
+    let ret = rust_owned_type(&method.return_type);
+    let surface = if m.surface_scoped { format!(", surface: {SURFACE}") } else { String::new() };
+    let decl: String = method
+        .params
+        .iter()
+        .map(|param| format!(", {}: {}", rust_ident(&param.name), rust_concrete_param_type(&param.ty)))
+        .collect();
+    if method.is_async {
+        format!("(&self{surface}{decl}, on_done: {}) -> ::core::option::Option<u64>", done_ty(&ret))
+    } else {
+        format!("(&self{surface}{decl}) -> {ret}")
+    }
+}
+
+/// Bindings converting `impl AsRef<[u8]>` params to `&[u8]` before calling the contract/backend.
+fn bytes_as_ref_prelude(method: &HybridMethodSpec) -> String {
+    let mut out = String::new();
+    for param in &method.params {
+        if matches!(param.ty, HybridType::Bytes) {
+            let pn = rust_ident(&param.name);
+            out.push_str(&format!("let {pn}: &[u8] = {pn}.as_ref(); "));
+        }
+    }
+    out
+}
 /// The signature tail `(&self, [surface,] params[, on_done]) -> ret` of a backend method.
 fn method_sig(m: &HybridModuleSpec, method: &HybridMethodSpec) -> String {
     let p = params(method);
@@ -121,9 +149,10 @@ pub(crate) fn emit_service(out: &mut CodeWriter, m: &HybridModuleSpec, sync_meth
         crate::rust_emit::emit_doc_comments(out, "    ", method.doc.as_deref());
         writeln!(
             out,
-            "    #[inline] pub fn {}{} {{ {} }}",
+            "    #[inline] pub fn {}{} {{ {}{} }}",
             rust_ident(&method.name),
-            method_sig(m, method),
+            concrete_method_sig(m, method),
+            bytes_as_ref_prelude(method),
             hooked_call(m, method, &pascal, &contract, &format!("dyn {pascal}Provider as {pascal}{trait_name}"), "&*self.0")
         );
     }

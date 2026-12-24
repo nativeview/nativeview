@@ -67,6 +67,7 @@ pub mod devtools;
 #[cfg(feature = "native")]
 mod io;
 pub mod spec;
+mod uri;
 #[cfg(feature = "native")]
 pub mod native;
 
@@ -75,6 +76,7 @@ use std::sync::Mutex;
 
 pub use asset_source::{register_standard_path_assets, StandardPathAssetSource, DEFAULT_ASSET_PATH_KINDS};
 
+pub use uri::uri_file_name;
 pub use spec::{
     box_filesystem_host_ops, AccessMode, DirectFilesystemClient, FileFilter, FilePickerOptions,
     FilesystemAsyncBackend, FilesystemBackend, FilesystemCapabilities, FilesystemContract,
@@ -128,7 +130,8 @@ struct MemoryFilesystemState {
     pick_files_result: Result<Vec<String>, NvModStatus>,
     save_file_result: Result<Option<String>, NvModStatus>,
     files: BTreeMap<String, Vec<u8>>,
-    grants: BTreeMap<String, (String, AccessMode, GrantState)>,
+    grants: BTreeMap<String, (String, AccessMode)>,
+    grant_overrides: BTreeMap<(String, u8), GrantState>,
     next_grant_id: u64,
 }
 
@@ -183,6 +186,7 @@ impl MemoryFilesystem {
                 save_file_result: Ok(Some("/mem/documents/output.bin".into())),
                 files: BTreeMap::new(),
                 grants: BTreeMap::new(),
+                grant_overrides: BTreeMap::new(),
                 next_grant_id: 1,
             }),
         }
@@ -235,13 +239,11 @@ impl MemoryFilesystem {
     }
 
     pub fn set_grant_state(&self, uri: impl Into<String>, mode: AccessMode, state: GrantState) {
-        let uri = uri.into();
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let id = guard.next_grant_id;
-        guard.next_grant_id = id.wrapping_add(1).max(1);
-        guard
-            .grants
-            .insert(format!("mem-state-{id}"), (uri, mode, state));
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .grant_overrides
+            .insert((uri.into(), mode as u8), state);
     }
 }
 
@@ -362,7 +364,7 @@ impl FilesystemAsyncBackend for MemoryFilesystem {
             let token = format!("mem-grant-{id}");
             guard
                 .grants
-                .insert(token.clone(), (uri.to_owned(), mode, GrantState::Granted));
+                .insert(token.clone(), (uri.to_owned(), mode));
             token
         });
         on_done(res);
@@ -380,7 +382,7 @@ impl FilesystemAsyncBackend for MemoryFilesystem {
                 .unwrap_or_else(|e| e.into_inner())
                 .grants
                 .get(token)
-                .map(|(uri, _, _)| uri.clone())
+                .map(|(uri, _)| uri.clone())
                 .ok_or(NvModStatus::NotFound)
         });
         on_done(res);
@@ -395,16 +397,23 @@ impl FilesystemAsyncBackend for MemoryFilesystem {
     ) -> Option<u64> {
         let res = validate_mem_arg(uri).map(|()| {
             let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let mut fallback = None;
-            for (stored_uri, stored_mode, state) in guard.grants.values() {
+            if let Some(&state) = guard.grant_overrides.get(&(uri.to_owned(), mode as u8)) {
+                return state;
+            }
+            if mode == AccessMode::Read
+                && guard
+                    .grant_overrides
+                    .get(&(uri.to_owned(), AccessMode::ReadWrite as u8))
+                    == Some(&GrantState::Granted)
+            {
+                return GrantState::Granted;
+            }
+            for (stored_uri, stored_mode) in guard.grants.values() {
                 if stored_uri == uri && mode_covers(*stored_mode, mode) {
-                    if *state == GrantState::Granted {
-                        return GrantState::Granted;
-                    }
-                    fallback = Some(*state);
+                    return GrantState::Granted;
                 }
             }
-            fallback.unwrap_or(GrantState::Prompt)
+            GrantState::Prompt
         });
         on_done(res);
         None
@@ -418,23 +427,30 @@ impl FilesystemAsyncBackend for MemoryFilesystem {
     ) -> Option<u64> {
         let res = validate_mem_arg(uri).map(|()| {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            for (stored_uri, stored_mode, state) in guard.grants.values() {
-                if stored_uri == uri
-                    && mode_covers(*stored_mode, mode)
-                    && matches!(
-                        *state,
-                        GrantState::Granted | GrantState::Denied | GrantState::Unsupported
-                    )
-                {
-                    return *state;
+            if let Some(&state) = guard.grant_overrides.get(&(uri.to_owned(), mode as u8))
+                && matches!(
+                    state,
+                    GrantState::Granted | GrantState::Denied | GrantState::Unsupported
+                )
+            {
+                return state;
+            }
+            if mode == AccessMode::Read
+                && guard
+                    .grant_overrides
+                    .get(&(uri.to_owned(), AccessMode::ReadWrite as u8))
+                    == Some(&GrantState::Granted)
+            {
+                return GrantState::Granted;
+            }
+            for (stored_uri, stored_mode) in guard.grants.values() {
+                if stored_uri == uri && mode_covers(*stored_mode, mode) {
+                    return GrantState::Granted;
                 }
             }
-            let id = guard.next_grant_id;
-            guard.next_grant_id = id.wrapping_add(1).max(1);
-            guard.grants.insert(
-                format!("mem-req-{id}"),
-                (uri.to_owned(), mode, GrantState::Granted),
-            );
+            guard
+                .grant_overrides
+                .insert((uri.to_owned(), mode as u8), GrantState::Granted);
             GrantState::Granted
         });
         on_done(res);

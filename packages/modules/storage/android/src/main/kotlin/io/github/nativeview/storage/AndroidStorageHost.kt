@@ -21,6 +21,8 @@ class StorageEntry(
 /** Full namespaced binary KV storage interface shared by Android storage hosts. */
 interface StorageStore : HybridStorageSpec {
     fun scanPrefix(namespace: String, prefix: ByteArray, limit: Int): List<StorageEntry>
+    fun scanPrefix(namespace: String, prefix: String, limit: Int): List<StorageEntry> =
+        scanPrefix(namespace, WireCodec.rawBytes(prefix), limit)
     fun listKeys(namespace: String): List<ByteArray> =
         scanPrefix(namespace, ByteArray(0), StorageCodec.MAX_BATCH_OPS).map { it.key }
     fun commitBatch(namespace: String, ops: List<StorageWriteOp>)

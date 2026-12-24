@@ -414,6 +414,12 @@
         "summary": "Complete Fumadocs-inspired documentation shell dogfooded live by nativeview-docs-site: OKLCH Theme, appearance-correct static SSR, declarative pseudo-states, roving-tabindex theme radiogroup and tabs, top-layer Sheet mobile drawer and Dialog search modal with autofocus + return-focus restoration, Unicode case-folding highlights, cross-platform Rust scroll-spy (`DocsScrollSpyState` + `on_scroll` + `on_layout` + `Scroll::requested_scroll_y/seq`) and cancel-on-drop `nativeview-timer` timed copy-reset across Web and native Skia, 0-alloc CountingAlloc guards, Criterion benches, and live Chrome CDP desktop/mobile E2E."
       },
       {
+        "id": "editor",
+        "level": "L1",
+        "disposition": "keep",
+        "summary": "Headless model of a collaborative block editor over nativeview-sync texts: split, join, move, remove, kinds, attributes, formatting, one undo history over text and structure, rewrites that keep every concurrent version until a person chooses, suggestions decided by parts, origin marks for unchecked text, and copies. Random histories of several peers with frame loss converge and lose no visible character. No surface yet (docs/design/block-editor.md, slice 5)."
+      },
+      {
         "id": "guest-wasm",
         "level": "L1",
         "disposition": "keep-and-harden",
@@ -1035,6 +1041,7 @@
           "gtk": "cross-verified",
           "linux": "cross-verified",
           "qt": "cross-verified",
+          "web": "verified",
           "windows": "verified"
         },
         "example_platforms": [
@@ -1043,9 +1050,9 @@
           "macos"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Canonical per-OS Direct-FFI cores for standard directories and cancellable native open/save dialogs: Apple ARC ObjC (NSFileManager, NSOpenPanel/NSSavePanel/UIDocumentPickerViewController), C11 Win32 (SHGetKnownFolderPath, COM STA IFileOpenDialog/IFileSaveDialog), C11 Linux XDG + pure-GIO org.freedesktop.portal.FileChooser, GTK4/Qt6 transient dialogs, Android Context + SAF, Dart/Flutter dart:ffi, and standalone showcase apps (Skia desktop, macOS & iOS Simulator SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4).",
+        "summary": "Canonical per-OS Direct-FFI cores for standard directories and cancellable native open/save dialogs: Apple ARC ObjC (NSFileManager, NSOpenPanel/NSSavePanel/UIDocumentPickerViewController), C11 Win32 (SHGetKnownFolderPath, COM STA IFileOpenDialog/IFileSaveDialog), C11 Linux XDG + pure-GIO org.freedesktop.portal.FileChooser, GTK4/Qt6 transient dialogs, Android Context + SAF, a browser leaf (OPFS, File System Access pickers with DOM fallbacks, IndexedDB grants), Dart/Flutter dart:ffi, and standalone showcase apps (Skia desktop, macOS & iOS Simulator SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4).",
         "gaps": [
-          "No web/ leaf (wasm32 returns Unsupported); dart/ returns Unsupported for Android standard paths and pickers unless an external delegate is attached.",
+          "dart/ returns Unsupported for Android standard paths and pickers unless an external delegate is attached.",
           "Live Linux XDG FileChooser portal / GTK4 / Qt 6, real Android SAF, and iOS Simulator UIDocumentPickerViewController QA remain pending."
         ]
       },
@@ -1212,7 +1219,8 @@
           "apple": "cross-verified",
           "cxx": "cross-verified",
           "dart": "cross-verified",
-          "web": "verified"
+          "web": "verified",
+          "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
         "summary": "Standalone Direct-FFI outbound HTTP capability module (`impl = \"rust\"`, `interface_id = 0x0023`) backed by a unified SSRF-hardened HTTP/1.1 + `rustls` client (full IPv4/IPv6/CGNAT/IPv4-mapped/NAT64 deny-lists, single-resolve DNS-rebinding defense, per-hop redirect validation with cross-origin credential stripping, streaming byte and gzip/deflate/brotli decompression caps), bounded-pool `DirectHttpEngine` with cooperative cancellation, single-sourced `HTTP_POLICY`, `nativeview-http-browser` / `web/js/fetch.js` browser leaf, optional `nativeview_rpc::Transport` adapter (`HttpRpcTransport`), and `nativeview-image` `StdHttpTransport` unification.",

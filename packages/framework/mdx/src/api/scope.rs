@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::api::code_refs::{CodeRef, highlighted_source};
 use crate::api::resolve::is_test_double;
 use crate::api::{ApiIndex, ApiItemKind, ApiLanguage};
 use crate::ast::{Block, ComponentNode, DirectiveBlock, Inline};
@@ -76,9 +77,22 @@ impl ApiIndex {
         blocks: &[Block],
         language: ApiLanguage,
     ) -> ApiScope {
+        self.scope_for_page_with(content_route, blocks, language, &|code, scope| {
+            self.resolve_code_refs(code, scope)
+        })
+    }
+
+    /// [`Self::scope_for_page_in`] with `code_refs` analyzing code.
+    pub(crate) fn scope_for_page_with<'a>(
+        &'a self,
+        content_route: &str,
+        blocks: &[Block],
+        language: ApiLanguage,
+        code_refs: &dyn Fn(&str, &ApiScope) -> Vec<CodeRef<'a>>,
+    ) -> ApiScope {
         let mut scope = self.scope_for_route_in(content_route, language);
         scope.types = self
-            .referenced_items(blocks, &scope)
+            .referenced_items_with(blocks, &scope, code_refs)
             .into_iter()
             .filter(|&idx| {
                 matches!(
@@ -102,6 +116,17 @@ impl ApiIndex {
     /// reference).
     #[must_use]
     pub fn referenced_items(&self, blocks: &[Block], scope: &ApiScope) -> Vec<usize> {
+        self.referenced_items_with(blocks, scope, &|code, scope| {
+            self.resolve_code_refs(code, scope)
+        })
+    }
+
+    fn referenced_items_with<'a>(
+        &'a self,
+        blocks: &[Block],
+        scope: &ApiScope,
+        code_refs: &dyn Fn(&str, &ApiScope) -> Vec<CodeRef<'a>>,
+    ) -> Vec<usize> {
         if self.is_empty() {
             return Vec::new();
         }
@@ -113,13 +138,12 @@ impl ApiIndex {
         };
         for_each_code(blocks, scope.language, &mut |code, is_block| {
             if is_block {
-                #[cfg(feature = "compile")]
-                for r in self.resolve_code_refs(code, scope) {
+                for r in code_refs(code, scope) {
                     if let Some(link) = r.target.into_api() {
                         count(link.item_idx);
                     }
                 }
-            } else if let Some(link) = self.resolve_inline_code(code, scope) {
+            } else if let Some(link) = self.resolve_inline_code_with(code, scope, code_refs) {
                 count(link.item_idx);
             }
         });
@@ -150,7 +174,12 @@ pub(crate) fn for_each_code(
             Block::Blockquote { blocks, .. } => for_each_code(blocks, language, f),
             Block::CodeBlock(code) => {
                 if code.lang.as_deref().and_then(ApiLanguage::parse) == Some(language) {
-                    f(&code.code, true);
+                    // Same text the code block view links: highlighting drops `\r`.
+                    if code.highlighted.is_empty() {
+                        f(&code.code, true);
+                    } else {
+                        f(&highlighted_source(&code.highlighted, &code.code), true);
+                    }
                 }
             }
             Block::Directive(dir) => match dir {

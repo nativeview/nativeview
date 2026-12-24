@@ -73,7 +73,8 @@ fn surface_runtime_custom_hub_and_zero_alloc_notify() {
     let warm = rt
         .notify_memory_pressure(MemoryPressureLevel::Moderate)
         .expect("notify ok");
-    assert_eq!(warm.participants_notified, 2);
+    // Both probes and the surface's own UI bridge.
+    assert_eq!(warm.participants_notified, 3);
     assert_eq!(warm.bytes_freed, 5120);
     assert_eq!(warm.entries_evicted, 4);
 
@@ -83,7 +84,7 @@ fn surface_runtime_custom_hub_and_zero_alloc_notify() {
             .expect("zero-alloc notify")
     });
     assert_eq!(allocs, 0, "SurfaceRuntime::notify_memory_pressure allocated {allocs} times");
-    assert_eq!(report.participants_notified, 2);
+    assert_eq!(report.participants_notified, 3);
     assert_eq!(report.bytes_freed, 5120);
     assert_eq!(report.entries_evicted, 4);
     assert_eq!(p1.calls.load(Ordering::Relaxed), 2);

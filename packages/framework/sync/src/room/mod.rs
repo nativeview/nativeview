@@ -5,12 +5,16 @@
 
 mod config;
 mod handlers;
+mod join;
+mod refusals;
 mod remote;
 mod security;
+mod text;
 
 use std::collections::{HashMap, VecDeque};
 
 use bytes::Bytes;
+use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId};
 
 pub use config::{
@@ -30,7 +34,7 @@ use crate::presence::{
 use crate::wire::{
     encode_single_presence_into, PresenceEntryHeader, PresenceEntryRef, PresenceFrameView,
     PresenceOp, SyncBody, SyncFrame, SyncRejectReason, MAX_PRESENCE_PAYLOAD_BYTES,
-    PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN, SYNC_FLAG_FULL_SNAPSHOT,
 };
 
 /// Sans-I/O room engine coordinating CRDT state synchronization and bounded presence across peers.
@@ -43,6 +47,7 @@ pub struct Room<P: RoomPolicy = AllowAllPolicy> {
     pub(crate) peer_id_to_session: HashMap<PeerId, SessionId, SeededKeyBuildHasher>,
     pub(crate) unjoined_outbox: VecDeque<(SessionId, OutboundPacket)>,
     pub(crate) room_epoch: u32,
+    refusals: refusals::Refusals,
 }
 
 impl Room<AllowAllPolicy> {
@@ -84,6 +89,7 @@ impl<P: RoomPolicy> Room<P> {
             config,
             policy,
             room_epoch: 1,
+            refusals: refusals::Refusals::default(),
         }
     }
 
@@ -242,13 +248,12 @@ impl<P: RoomPolicy> Room<P> {
                 actual: frame.room_id,
             });
         }
+        // Only the author's own operations are taken over, so only they have to match.
+        let author = self.peer_for_session(session_id).unwrap_or(PeerId::SEED);
+        let is_catchup = (frame.flags & SYNC_FLAG_FULL_SNAPSHOT) != 0
+            && frame.since.get(author) <= self.doc.version_vector().get(author);
         match frame.body {
-            SyncBody::JoinRoom {
-                peer_id,
-                role,
-                token,
-                version_vector,
-            } => self.handle_join(session_id, peer_id, role, token, version_vector, now_ms),
+            join @ SyncBody::JoinRoom { .. } => self.handle_join(session_id, join, now_ms),
             SyncBody::LeaveRoom { peer_id } => {
                 let Some(session) = self.peers.get(&session_id) else {
                     return Err(SyncError::SessionNotFound(session_id));
@@ -257,7 +262,7 @@ impl<P: RoomPolicy> Room<P> {
                     let session_peer = session.principal.peer_id;
                     self.enqueue_reject_to_session(
                         session_id,
-                        OpId::new(peer_id, 0),
+                        IdSpan::new(OpId::new(peer_id, 0), 1),
                         SyncRejectReason::Unauthorized,
                         "leave peer_id mismatch",
                     )?;
@@ -275,7 +280,7 @@ impl<P: RoomPolicy> Room<P> {
                 version_vector,
             } => self.handle_digest(session_id, sender, room_epoch, version_vector),
             SyncBody::SyncDelta { room_epoch, delta } => {
-                self.handle_delta(session_id, frame.flags, room_epoch, delta, now_ms, applied_out)
+                self.handle_delta(session_id, is_catchup, room_epoch, delta, now_ms, applied_out)
             }
             SyncBody::SyncAck { .. } | SyncBody::JoinAck { .. } | SyncBody::SyncReject { .. } => {
                 Ok(())
@@ -545,7 +550,9 @@ impl<P: RoomPolicy> Room<P> {
         while let Some(item) = self.unjoined_outbox.pop_front() {
             out.push(item);
         }
-        let session_ids: Vec<SessionId> = self.peers.keys().copied().collect();
+        // In a fixed order: the map's order is random, and a replayed run must stay the same.
+        let mut session_ids: Vec<SessionId> = self.peers.keys().copied().collect();
+        session_ids.sort_unstable();
         let mut tmp = Vec::new();
         for sid in session_ids {
             tmp.clear();

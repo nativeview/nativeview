@@ -4,9 +4,9 @@ import AppKit
 import UIKit
 #endif
 import CNvAbi
-import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewProgressApple
 import NativeViewWatchOS
 import SwiftUI

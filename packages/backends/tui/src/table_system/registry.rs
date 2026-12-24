@@ -1,13 +1,11 @@
 //! Slot-indexed [`TuiTableRegistry`] backed by [`nativeview_compositor::RetainedTableRegistry`].
 
+use std::ops::Deref;
 use std::sync::Arc;
 
-use nativeview_compositor::{
-    CompositorPlugins, PluginPaintPhase, RetainedTableRegistry,
-};
+use nativeview_compositor::RetainedTableRegistry;
 use nativeview_engine::ext::slot_registry::{MaskedSlotsIter, SlotRegistryIter};
-use nativeview_layout::EditHandler;
-use nativeview_store::{NodeId, NodeStore, TableSlot};
+use nativeview_store::{NodeId, NodeStore};
 
 use crate::units::CellRect;
 
@@ -20,6 +18,9 @@ pub type TuiTableSystemsIter<'a> = SlotRegistryIter<'a, Arc<dyn TuiTableSystem>>
 pub type TuiMaskedSystemsIter<'a> = MaskedSlotsIter<'a, Arc<dyn TuiTableSystem>>;
 
 /// Slot-indexed registry of [`TuiTableSystem`] plugins (`[INV:zero-overhead-component-dispatch]`).
+///
+/// Derefs to [`RetainedTableRegistry`] for all shared slot lookup, phase bitmask, watcher,
+/// edit-handler, removal, reset, and commit-preparation operations.
 pub struct TuiTableRegistry {
     inner: RetainedTableRegistry<Arc<dyn TuiTableSystem>>,
     may_be_time_varying: u128,
@@ -28,6 +29,15 @@ pub struct TuiTableRegistry {
 impl Default for TuiTableRegistry {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Deref for TuiTableRegistry {
+    type Target = RetainedTableRegistry<Arc<dyn TuiTableSystem>>;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.inner
     }
 }
 
@@ -48,162 +58,6 @@ impl TuiTableRegistry {
         let bit = slot.bit();
         self.may_be_time_varying = (self.may_be_time_varying & !bit) | if tv { bit } else { 0 };
         self
-    }
-
-    /// Returns `true` when no plugins are registered.
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
-    }
-
-    /// Returns the number of registered plugins.
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.inner.len()
-    }
-
-    /// Bitmask of all registered table slots.
-    #[inline]
-    pub fn registered_mask(&self) -> u128 {
-        self.inner.registered_mask()
-    }
-
-    /// Bitmask of slots painting in [`PluginPaintPhase::BeforeBackground`].
-    #[inline]
-    pub fn before_background_mask(&self) -> u128 {
-        self.inner.before_background_mask()
-    }
-
-    /// Bitmask of slots painting in [`PluginPaintPhase::BeforeBorders`].
-    #[inline]
-    pub fn before_borders_mask(&self) -> u128 {
-        self.inner.before_borders_mask()
-    }
-
-    /// Bitmask of slots painting in [`PluginPaintPhase::Foreground`].
-    #[inline]
-    pub fn foreground_mask(&self) -> u128 {
-        self.inner.foreground_mask()
-    }
-
-    /// Bitmask of slots invalidated when a node's child list changes.
-    #[inline]
-    pub fn invalidates_on_children_mask(&self) -> u128 {
-        self.inner.invalidates_on_children_mask()
-    }
-
-    /// Bitmask of slots handling per-node removal cleanup.
-    #[inline]
-    pub fn remove_node_mask(&self) -> u128 {
-        self.inner.remove_node_mask()
-    }
-
-    /// Bitmask of slots suppressing default `TextContent` painting.
-    #[inline]
-    pub fn suppresses_text_mask(&self) -> u128 {
-        self.inner.suppresses_text_mask()
-    }
-
-    /// Bitmask of registered plugin slots watching mutations to `slot`.
-    #[inline]
-    pub fn watchers_of(&self, slot: TableSlot) -> u128 {
-        self.inner.watchers_of(slot)
-    }
-
-    /// Registered slots in deterministic registration/paint order.
-    #[inline]
-    pub fn order_slots(&self) -> &[TableSlot] {
-        self.inner.order_slots()
-    }
-
-    /// Monotonic generation bumped whenever a plugin is registered.
-    #[inline]
-    pub fn generation(&self) -> u64 {
-        self.inner.generation()
-    }
-
-    /// Looks up the plugin registered for `slot`.
-    #[inline]
-    pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn TuiTableSystem>> {
-        self.inner.get(slot)
-    }
-
-    /// Iterates over all registered plugins in paint order.
-    #[inline]
-    pub fn iter(&self) -> TuiTableSystemsIter<'_> {
-        self.inner.iter()
-    }
-
-    /// Bitmask of registered plugin slots currently attached to `node`.
-    #[inline]
-    pub fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 {
-        self.inner.active_mask(store, node)
-    }
-
-    /// Bitmask of registered plugin slots attached to `node` for `phase`.
-    #[inline]
-    pub fn active_phase_mask(
-        &self,
-        store: &NodeStore,
-        node: NodeId,
-        phase: PluginPaintPhase,
-    ) -> u128 {
-        self.inner.active_phase_mask(store, node, phase)
-    }
-
-    /// Invokes `f` for each plugin in `mask` in registration order (0/1-bit fast path).
-    #[inline]
-    pub fn for_each_in_mask(&self, mask: u128, f: impl FnMut(&Arc<dyn TuiTableSystem>)) {
-        self.inner.for_each_in_mask(mask, f);
-    }
-
-    /// Iterates over registered plugins attached to `node` in registration (paint) order.
-    #[inline]
-    pub fn attached<'s>(&'s self, store: &NodeStore, node: NodeId) -> TuiMaskedSystemsIter<'s> {
-        self.inner.attached(store, node)
-    }
-
-    /// Finds the registered plugin owning editable control `node`, if any.
-    #[inline]
-    pub fn edit_system_for(
-        &self,
-        store: &NodeStore,
-        node: NodeId,
-    ) -> Option<&Arc<dyn TuiTableSystem>> {
-        self.inner.edit_system_for(store, node)
-    }
-
-    /// Finds the registered [`EditHandler`] owning `node`, if any.
-    #[inline]
-    pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn EditHandler> {
-        self.inner.edit_handler_for(store, node)
-    }
-
-    /// Visits every registered [`EditHandler`] in registration order.
-    #[inline]
-    pub fn for_each_edit_handler(&self, f: impl FnMut(&dyn EditHandler)) {
-        self.inner.for_each_edit_handler(f);
-    }
-
-    /// Returns `true` if `f` returns `true` for any registered [`EditHandler`].
-    #[inline]
-    pub fn any_edit_handler(&self, f: impl FnMut(&dyn EditHandler) -> bool) -> bool {
-        self.inner.any_edit_handler(f)
-    }
-
-    /// Returns the first `Some(R)` produced by `f` across registered [`EditHandler`]s.
-    #[inline]
-    pub fn find_edit_handler<R>(
-        &self,
-        f: impl FnMut(&dyn EditHandler) -> Option<R>,
-    ) -> Option<R> {
-        self.inner.find_edit_handler(f)
-    }
-
-    /// Borrows the underlying shared [`RetainedTableRegistry`].
-    #[inline]
-    pub(crate) fn inner(&self) -> &RetainedTableRegistry<Arc<dyn TuiTableSystem>> {
-        &self.inner
     }
 
     /// Bitmask of slots whose plugins may vary with wall-clock time.
@@ -253,54 +107,5 @@ impl TuiTableRegistry {
             }
         });
         out
-    }
-
-    /// Notifies opting-in plugins of `node`'s removal.
-    #[inline]
-    pub fn remove_node(&self, node: NodeId) {
-        self.inner.remove_node(node);
-    }
-
-    /// Resets all registered plugins and any exposed edit handlers.
-    #[inline]
-    pub fn reset(&self) {
-        self.inner.reset();
-    }
-}
-
-impl CompositorPlugins for TuiTableRegistry {
-    #[inline]
-    fn is_empty(&self) -> bool {
-        self.inner.is_empty()
-    }
-
-    #[inline]
-    fn has_slot(&self, slot: TableSlot) -> bool {
-        self.inner.has_slot(slot)
-    }
-
-    #[inline]
-    fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 {
-        self.inner.active_mask(store, node)
-    }
-
-    #[inline]
-    fn before_background_mask(&self) -> u128 {
-        self.inner.before_background_mask()
-    }
-
-    #[inline]
-    fn before_borders_mask(&self) -> u128 {
-        self.inner.before_borders_mask()
-    }
-
-    #[inline]
-    fn foreground_mask(&self) -> u128 {
-        self.inner.foreground_mask()
-    }
-
-    #[inline]
-    fn suppresses_text_mask(&self) -> u128 {
-        self.inner.suppresses_text_mask()
     }
 }

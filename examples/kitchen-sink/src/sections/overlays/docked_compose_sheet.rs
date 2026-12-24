@@ -148,7 +148,7 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                 ) {
                     Text(
                         display_title,
-                        class: "text-sm font-semibold text-foreground",
+                        class: "text-base font-semibold text-foreground",
                         style: TypedStyle::new()
                             .overflow(Overflow::Hidden)
                             .white_space(WhiteSpace::NoWrap)
@@ -187,20 +187,12 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                         style: move || {
                             let theme = use_theme();
                             let safe = use_window_safe_area_insets();
-                            let metrics = SheetDockMetrics::from_theme(&theme);
-                            let pad = metrics.content_padding(safe.bottom, true);
+                            // The docked bar's own box, so the title stays put as the sheet grows.
                             TypedStyle::new()
                                 .width_pct(100.0)
-                                .height_pct(100.0)
+                                .min_height_px(SheetDockMetrics::from_theme(&theme).min_height + safe.bottom)
                                 .flex_col()
                                 .align_items(FlexAlign::Center)
-                                .justify_content(FlexJustify::FlexStart)
-                                .padding_insets(EdgeInsets {
-                                    top: 0.0,
-                                    right: pad.right,
-                                    bottom: pad.bottom,
-                                    left: pad.left,
-                                })
                         },
                     ) {
                         Node(class: dock_slots.grabber) {
@@ -213,12 +205,12 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                                 let safe = use_window_safe_area_insets();
                                 let pad = SheetDockMetrics::from_theme(&theme)
                                     .content_padding(safe.bottom, true);
-                                TypedStyle::new().padding_top(pad.top)
+                                TypedStyle::new().padding_insets(pad)
                             },
                         ) {
                             Text(
                                 display_title,
-                                class: "text-sm font-semibold text-foreground",
+                                class: "text-base font-semibold text-foreground",
                                 style: TypedStyle::new()
                                     .overflow(Overflow::Hidden)
                                     .white_space(WhiteSpace::NoWrap)
@@ -254,9 +246,9 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                         .gap(8.0)
                         .padding_insets(EdgeInsets {
                             top: 0.0,
-                            right: 12.0,
+                            right: 11.0,
                             bottom: 4.0,
-                            left: 10.0,
+                            left: 11.0,
                         }),
                 ) {
                     Node(
@@ -264,7 +256,7 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                             .flex_grow(1.0)
                             .flex_shrink(1.0)
                             .flex_basis_px(0.0)
-                            .min_width_px(104.0)
+                            .min_width_px(112.0)
                             .flex_row()
                             .align_items(FlexAlign::Center)
                             .justify_content(FlexJustify::FlexStart),
@@ -322,7 +314,7 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                             .flex_grow(1.0)
                             .flex_shrink(1.0)
                             .flex_basis_px(0.0)
-                            .min_width_px(104.0)
+                            .min_width_px(112.0)
                             .flex_row()
                             .align_items(FlexAlign::Center)
                             .justify_content(FlexJustify::FlexEnd)

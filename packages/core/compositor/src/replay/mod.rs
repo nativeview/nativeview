@@ -14,12 +14,14 @@ use nativeview_tables::transform::Mat4;
 
 mod clips;
 pub mod display_list;
+mod scopes;
 pub mod sdf_batch;
 mod sink;
 
 pub use self::sdf_batch::{
     SDF_KIND_RECT, SDF_KIND_SHADOW, SdfBatchSink, SdfQuadInstance, UNCLIPPED_RECT,
 };
+pub use self::scopes::{DeferredScope, DeferredScopes, PoppedScope};
 pub use self::sink::{ReplaySink, snap_world_rect, translate_rect};
 
 use self::clips::ActiveClipStack;

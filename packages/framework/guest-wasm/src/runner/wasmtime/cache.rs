@@ -31,6 +31,7 @@ use wasmtime::{Engine, Module};
 
 use crate::error::GuestLoadError;
 
+use super::super::module_cache::LockedModuleLru;
 use super::{fast_cold_engine, optimized_engine};
 
 const MAX_CACHED_WASMTIME_MODULES: usize = 8;
@@ -39,38 +40,13 @@ const MAX_DISK_CWASM_FILES: usize = 16;
 const MAX_DISK_CWASM_BYTES: u64 = 128 * 1024 * 1024;
 
 type ModuleCacheKey = [u8; 32];
-type ModuleLru = Mutex<VecDeque<(ModuleCacheKey, Module)>>;
 
 /// Cranelift-optimized modules (preferred once their background AOT compile lands).
-static OPTIMIZED_CACHE: ModuleLru = Mutex::new(VecDeque::new());
+static OPTIMIZED_CACHE: LockedModuleLru<ModuleCacheKey, Module> =
+    LockedModuleLru::new(MAX_CACHED_WASMTIME_MODULES);
 /// Fast-compiled modules serving cold starts until the optimized build replaces them.
-static FAST_CACHE: ModuleLru = Mutex::new(VecDeque::new());
-
-fn lru_get(cache: &ModuleLru, key: ModuleCacheKey) -> Option<Module> {
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    let pos = guard.iter().position(|(k, _)| *k == key)?;
-    let (k, module) = guard.remove(pos).expect("valid LRU index");
-    let cloned = module.clone();
-    guard.push_front((k, module));
-    Some(cloned)
-}
-
-fn lru_insert(cache: &ModuleLru, key: ModuleCacheKey, module: Module) {
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
-        guard.remove(pos);
-    } else if guard.len() >= MAX_CACHED_WASMTIME_MODULES {
-        guard.pop_back();
-    }
-    guard.push_front((key, module));
-}
-
-fn lru_remove(cache: &ModuleLru, key: ModuleCacheKey) {
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
-        guard.remove(pos);
-    }
-}
+static FAST_CACHE: LockedModuleLru<ModuleCacheKey, Module> =
+    LockedModuleLru::new(MAX_CACHED_WASMTIME_MODULES);
 
 struct AotJob {
     key: ModuleCacheKey,
@@ -128,8 +104,8 @@ fn aot_worker_loop(worker: &'static AotWorker) {
 
         if let Ok(compiled) = Module::new(optimized_engine(), &job.wasm_bytes) {
             store_cached_cwasm(&compiled, &job.cwasm_path, &job.compat_hex);
-            lru_insert(&OPTIMIZED_CACHE, job.key, compiled);
-            lru_remove(&FAST_CACHE, job.key);
+            OPTIMIZED_CACHE.insert(job.key, compiled);
+            FAST_CACHE.remove(&job.key);
         }
 
         let mut guard = worker.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -167,14 +143,8 @@ fn enqueue_background_aot(
 
 #[cfg(test)]
 pub(crate) fn clear_module_cache_for_test() {
-    OPTIMIZED_CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
-    FAST_CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
+    OPTIMIZED_CACHE.clear();
+    FAST_CACHE.clear();
 }
 
 /// Blocks until all queued and in-flight background Tier-2 AOT jobs have finished compiling,
@@ -209,7 +179,7 @@ pub(crate) fn compile_or_cached_module(
     let key: ModuleCacheKey = sha256;
 
     // 1. Tier-2 in-memory LRU hit (OptLevel::Speed).
-    if let Some(module) = lru_get(&OPTIMIZED_CACHE, key) {
+    if let Some(module) = OPTIMIZED_CACHE.get(&key) {
         return Ok(module);
     }
 
@@ -224,21 +194,17 @@ pub(crate) fn compile_or_cached_module(
     if let Some((ref path, _)) = cwasm_target
         && let Some(deserialized) = try_load_cached_cwasm(optimized_engine(), path)
     {
-        lru_insert(&OPTIMIZED_CACHE, key, deserialized.clone());
-        lru_remove(&FAST_CACHE, key);
+        OPTIMIZED_CACHE.insert(key, deserialized.clone());
+        FAST_CACHE.remove(&key);
         return Ok(deserialized);
     }
 
     // 3. Cold miss: serve immediately via Tier-1 (`OptLevel::None`) without blocking on
     //    `OptLevel::Speed` or `.cwasm` disk I/O.
-    let module = if let Some(cached_fast) = lru_get(&FAST_CACHE, key) {
-        cached_fast
-    } else {
-        let compiled = Module::new(fast_cold_engine(), wasm_bytes)
-            .map_err(|e| GuestLoadError::Compile(e.to_string()))?;
-        lru_insert(&FAST_CACHE, key, compiled.clone());
-        compiled
-    };
+    let module = FAST_CACHE.get_or_try_insert(key, || {
+        Module::new(fast_cold_engine(), wasm_bytes)
+            .map_err(|e| GuestLoadError::Compile(e.to_string()))
+    })?;
 
     if let Some((path, compat_hex)) = cwasm_target {
         enqueue_background_aot(key, wasm_bytes, path, compat_hex.to_owned());

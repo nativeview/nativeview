@@ -5,7 +5,7 @@ use std::process::Command;
 
 use nativeview_arch_invariants::placement::growth::{
     check_growth, check_ratchet_tables_parse, growth_violations, parse_table, scan_growth,
-    table_growth, table_rows, trailer_justifications, GrowthInputs, GrowthScan, RATCHET_TABLES,
+    table_growth, table_rows, trailer_justifications, GrowthInputs, GrowthScan, Row, RATCHET_TABLES,
 };
 use nativeview_arch_invariants::{assert_no_violations, repo_index};
 
@@ -66,12 +66,9 @@ fn growth_is_detected_and_needs_a_justification() {
     let exc_base = exc_rows(r#"shares_word("a.rs", "blur", 1, "why")"#);
     let exc_head = exc_rows(r#"shares_word("a.rs", "blur", 2, "why"), shares_word("b.rs", "canvas", 1, "why")"#);
     assert_eq!(growth_keys("CAPABILITY_NAME_EXCEPTIONS", &exc_base, &exc_head).len(), 2);
-    let old_shape = exc_rows(r#"shares_word("a.rs", "blur", "why")"#);
-    let counted = exc_rows(r#"shares_word("a.rs", "blur", 2, "why")"#);
-    assert!(growth_keys("CAPABILITY_NAME_EXCEPTIONS", &old_shape, &counted).is_empty(), "a column added after the base is not compared");
 
     let exc = |retired: &str| {
-        format!("pub const CAPABILITY_NAME_EXCEPTIONS: &[CapabilityException] = &[CapabilityException {{ path: \"p.rs\", name: \"N\", retired_by: {retired}, why: \"w\" }}];")
+        format!("pub const CAPABILITY_NAME_EXCEPTIONS: &[CapabilityException] = &[CapabilityException {{ path: \"p.rs\", name: \"N\", count: 1, retired_by: {retired}, why: \"w\" }}];")
     };
     assert_eq!(growth_keys("CAPABILITY_NAME_EXCEPTIONS", &exc("Some(Slice::S10)"), &exc("None")), ["CAPABILITY_NAME_EXCEPTIONS p.rs N (grade `retiring` → `permanent`)"]);
 
@@ -101,6 +98,37 @@ fn growth_is_detected_and_needs_a_justification() {
         ["CORE_CMAKE_NV_TARGETS nv::camera_apple (new row)"]
     );
 
+    let mod_leaf = |rows: &str| format!("pub const MODULE_FOREIGN_LEAF_LOC_CEILINGS: &[ModuleForeignLeafCeiling] = &[{rows}];");
+    assert_eq!(
+        growth_keys("MODULE_FOREIGN_LEAF_LOC_CEILINGS", &mod_leaf(r#"("camera", "apple", 400)"#), &mod_leaf(r#"("camera", "apple", 401), ("audio", "android", 300)"#)),
+        [
+            "MODULE_FOREIGN_LEAF_LOC_CEILINGS audio android (new row)",
+            "MODULE_FOREIGN_LEAF_LOC_CEILINGS camera apple (raised 400 → 401)",
+        ]
+    );
+    assert!(growth_keys("MODULE_FOREIGN_LEAF_LOC_CEILINGS", &mod_leaf(r#"("camera", "apple", 400)"#), &mod_leaf(r#"("camera", "apple", 350)"#)).is_empty());
+
+    let ui_prim = |rows: &str| format!("pub const UI_BYPASSES_PRIMITIVES_ALLOWLIST: &[(&str, &str)] = &[{rows}];");
+    assert_eq!(
+        growth_keys("UI_BYPASSES_PRIMITIVES_ALLOWLIST", &ui_prim(r#"("a.rs", "tabs")"#), &ui_prim(r#"("a.rs", "tabs"), ("a.rs", "switch")"#)),
+        ["UI_BYPASSES_PRIMITIVES_ALLOWLIST a.rs switch (new row)"]
+    );
+    let docs_prim = |rows: &str| format!("pub const DOCS_SHADOW_PRIMITIVES_ALLOWLIST: &[&str] = &[{rows}];");
+    assert_eq!(
+        growth_keys("DOCS_SHADOW_PRIMITIVES_ALLOWLIST", &docs_prim(r#""a.rs""#), &docs_prim(r#""a.rs", "b.rs""#)),
+        ["DOCS_SHADOW_PRIMITIVES_ALLOWLIST b.rs (new row)"]
+    );
+    let dup_host = |rows: &str| format!("pub const DUPLICATE_HOST_RUNTIME_ALLOWLIST: &[(&str, &str)] = &[{rows}];");
+    assert_eq!(
+        growth_keys("DUPLICATE_HOST_RUNTIME_ALLOWLIST", &dup_host(r#"("a.swift", "Foo")"#), &dup_host(r#"("a.swift", "Foo"), ("b.swift", "Bar")"#)),
+        ["DUPLICATE_HOST_RUNTIME_ALLOWLIST b.swift Bar (new row)"]
+    );
+    let near_dup = |rows: &str| format!("pub const NEAR_DUP_C_FAMILY_ALLOWLIST: &[(&str, &str)] = &[{rows}];");
+    assert_eq!(
+        growth_keys("NEAR_DUP_C_FAMILY_ALLOWLIST", &near_dup(r#"("a::f", "b::g")"#), &near_dup(r#"("a::f", "b::g"), ("c::h", "d::k")"#)),
+        ["NEAR_DUP_C_FAMILY_ALLOWLIST c::h d::k (new row)"]
+    );
+
     // An unparseable element inside a ratcheted table is reported instead of silently skipped.
     let cmake_table = RATCHET_TABLES.iter().find(|t| t.constant == "APPROVED_HOST_CMAKE_TARGETS").expect("table");
     let broken = approved_cmake(r#"("hosts/android-shell/CMakeLists.txt", "nv_android_shell"), obfuscated_const_row"#);
@@ -117,6 +145,51 @@ fn growth_is_detected_and_needs_a_justification() {
     assert!(check_growth(&growths, &j("BACKEND_PROD_LOC packages/backends/skia: the GPU presenter gains Vulkan video import")).is_empty(), "a justification naming the row");
     assert!(!check_growth(&growths, &j("BACKEND_PROD_LOC packages/backends/skia: short")).is_empty(), "a reason needs >= 24 characters");
     assert!(!check_growth(&growths, &j("BACKEND_PROD_LOC packages/backends/web: the GPU presenter gains video import")).is_empty(), "the key must match");
+}
+
+/// Mutation: a size the parser cannot read never passes as "no size". It fails to parse in every
+/// table with sizes, and a size that disappears from a row is growth.
+#[test]
+fn a_size_hidden_in_an_expression_is_growth() {
+    let row_of = |constant: &str, size: &str| match constant {
+        "MODULE_FOREIGN_LEAF_LOC_CEILINGS" => format!(r#"("camera", "apple", {size})"#),
+        "CAPABILITY_NAME_EXCEPTIONS" => format!(r#"shares_word("a.rs", "blur", {size}, "why")"#),
+        _ => format!(r#"("packages/backends/skia", {size})"#),
+    };
+    for constant in ["MODULE_FOREIGN_LEAF_LOC_CEILINGS", "BACKEND_PROD_LOC", "HOST_PROD_LOC", "CAPABILITY_NAME_EXCEPTIONS"] {
+        let t = RATCHET_TABLES.iter().find(|t| t.constant == constant).expect("ratcheted table");
+        let parse = |size: &str| parse_table(&format!("pub const {constant}: &[T] = &[{}];", row_of(constant, size)), t).expect("array");
+        for literal in ["8962", "8_962", "8962usize", "(8962)", "8962 as usize"] {
+            assert_eq!(parse(literal).rows.values().map(|r| r.size).collect::<Vec<_>>(), [Some(8962)], "{constant} {literal}");
+        }
+        for hidden in ["8962 + 5000", "BIG", "limits::BIG", "max(1, BIG)", "{ 9999 }", "u32::MAX as usize", "size!()", "BIG.pow(2)", "-1", "\"1\""] {
+            let parsed = parse(hidden);
+            assert_eq!((parsed.unparsed_indices.as_slice(), parsed.rows.len()), (&[0][..], 0), "{constant} `{hidden}` must fail to parse");
+        }
+    }
+    let sized = |size| std::collections::BTreeMap::from([("k".to_string(), Row { key: "k".into(), grade: String::new(), size })]);
+    let t = &RATCHET_TABLES[0];
+    assert_eq!(table_growth(t, &sized(Some(7)), &sized(None))[0].what, "size 7 removed");
+    assert!(table_growth(t, &sized(None), &sized(Some(7))).is_empty(), "a column added after the base is not compared");
+
+    let near = RATCHET_TABLES.iter().find(|t| t.constant == "NEAR_DUP_C_FAMILY_ALLOWLIST").expect("table");
+    let parsed = parse_table(r#"const NEAR_DUP_C_FAMILY_ALLOWLIST: &[P] = &[("a::f", "b::g"), ("a::f", concat!("b", "::h")), ("a::f", "b::g", "c::h")];"#, near).expect("array");
+    assert_eq!(parsed.unparsed_indices, [1, 2]);
+}
+
+/// An Objective-C selector key holds `: ` itself: the trailer still names exactly that row.
+#[test]
+fn a_justification_matches_a_key_with_colons() {
+    let near = RATCHET_TABLES.iter().find(|t| t.constant == "NEAR_DUP_C_FAMILY_ALLOWLIST").expect("table");
+    let rows = |src: &str| table_rows(&format!("const NEAR_DUP_C_FAMILY_ALLOWLIST: &[P] = &[{src}];"), near).expect("rows");
+    let growths = table_growth(near, &rows(""), &rows(r#"("a.mm::Target::handleAction:", "b.mm::Target::apply:animated:")"#));
+    let key = "NEAR_DUP_C_FAMILY_ALLOWLIST a.mm::Target::handleAction: b.mm::Target::apply:animated:";
+    assert_eq!(growths[0].key, key);
+    let justified = |j: String| check_growth(&growths, &[j]).is_empty();
+    assert!(justified(format!("{key}: the shared target lands with the next slice")));
+    assert!(!justified(format!("{key}: too short")));
+    assert!(!justified(format!("{key}")));
+    assert!(!justified("NEAR_DUP_C_FAMILY_ALLOWLIST a.mm::Target::handleAction: b.mm::Target::other: the shared target lands later".into()));
 }
 
 const PLACEMENT: &str = "packages/tools/arch-invariants/src/placement";

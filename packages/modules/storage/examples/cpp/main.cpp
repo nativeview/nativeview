@@ -82,23 +82,19 @@ int main() {
   // #region quickstart
   nv::hybrid::StorageClient storage;
 
-  const std::string_view key_sv = "session:theme";
-  const std::string_view val_sv = "dark";
-  const std::vector<uint8_t> key(key_sv.begin(), key_sv.end());
-  const std::vector<uint8_t> value(val_sv.begin(), val_sv.end());
+  auto put = storage.put("prefs", "session:theme", "dark");
+  auto loaded = storage.get("prefs", "session:theme");
 
-  auto put = storage.put("prefs", key, value);
-  auto loaded = storage.get("prefs", key);
-
-  auto deleted = storage.delete_("prefs", key);
-  auto after_delete = storage.get("prefs", key);
+  auto deleted = storage.delete_("prefs", "session:theme");
+  auto after_delete = storage.get("prefs", "session:theme");
   // #endregion quickstart
 
   assert(put.has_value());
-  assert(loaded.has_value() && loaded->has_value() && **loaded == value);
+  assert(loaded.has_value() && loaded->has_value());
+  const std::string text(reinterpret_cast<const char*>((*loaded)->data()), (*loaded)->size());
+  assert(text == "dark");
   assert(deleted.has_value() && *deleted == true);
   assert(after_delete.has_value() && !after_delete->has_value());
-  const std::string text(reinterpret_cast<const char*>((*loaded)->data()), (*loaded)->size());
   std::cout << "C++ StorageClient example passed: " << text << "\n";
   return 0;
 }

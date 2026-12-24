@@ -55,7 +55,7 @@ pub enum AppleTier3Target {
     WatchOsSim,
 }
 
-/// Static specification of an Apple Tier-3 target matching `packages/backends/swiftui/Package.swift`.
+/// Static specification of an Apple Tier-3 target matching `packages/core/host-swift/Package.swift`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppleTargetSpec {
     pub cli_name: &'static str,
@@ -89,7 +89,7 @@ impl AppleTargetSpec {
     }
 }
 
-/// Staticlib linkage contract for `packages/backends/swiftui/Sources/NativeViewSwiftUI/InterfaceResolver.swift`.
+/// Staticlib linkage contract for `NvStaticInterfaceTable` (`packages/core/host-swift`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticLinkageSpec {
     pub crate_type: &'static str,
@@ -106,7 +106,7 @@ impl StaticLinkageSpec {
             panic_strategy: "abort",
             interface_symbol: NV_INTERFACE_SYMBOL,
             dlopen_allowed: false,
-            swift_registration: "NvStaticInterfaceTable.shared.register(symbol: \"nv_get_interface\", cFunction: nv_get_interface)",
+            swift_registration: "NvStaticInterfaceTable.shared.register(symbol: \"nv_get_interface\", getInterface: nv_get_interface)",
         }
     }
 }

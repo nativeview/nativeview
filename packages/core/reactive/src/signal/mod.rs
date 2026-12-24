@@ -305,6 +305,17 @@ impl<T: FlatState> Signal<T> {
         })
     }
 
+    /// Key under which snapshots keep this signal: the same for the same call site at the same place
+    /// of the scope tree, also in another run of the program.
+    #[inline]
+    pub fn persistent_key(self) -> Option<u64> {
+        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
+            rt.state_slab.borrow().key_of(self.slot_id())
+        })
+        .ok()
+        .flatten()
+    }
+
     /// Attaches `SLOT_PERSIST` and an explicit stable key `slot_key(name)` for cold persistence,
     /// re-running hydration against any staged snapshot or hot-reload archive so
     /// `Signal::new(0).persist("counter")` hydrates identically to `Signal::persisted("counter", 0)`.

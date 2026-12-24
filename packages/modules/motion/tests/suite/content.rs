@@ -288,7 +288,7 @@ fn c_abi_leaving_glyphs(caps: u32) {
     use nativeview_store::wire::WireEncoder;
     use nativeview_view::ReactiveSurface;
 
-    let rt = crate::c_abi_declarative_runtime::CAbiRuntime::new();
+    let rt = crate::common::CAbiRuntime::new();
     let _hook = rt.install_motion();
     if caps != 0 {
         rt.set_compositor_anim_caps(caps);
@@ -337,7 +337,7 @@ fn c_abi_leaving_glyphs(caps: u32) {
     let leaving = rollers(surface.store(), slot)[0];
     // Its fade (the roll has no distance here: this harness reports no layout).
     let fading = surface.store().children(leaving)[0];
-    let host_runs = |rt: &crate::c_abi_declarative_runtime::CAbiRuntime| {
+    let host_runs = |rt: &crate::common::CAbiRuntime| {
         rt.with_scene(|v| {
             if v.compositor_animations.is_null() {
                 return false;

@@ -15,6 +15,7 @@ pub mod inline_style_keys;
 pub mod manifest_boundaries;
 pub mod native;
 pub mod placement;
+pub mod ratchet;
 pub mod scene;
 pub mod single_source_abi_guard;
 pub mod source;
@@ -28,7 +29,8 @@ pub use guards::{
     effective_display as effective_display_guard, langtabs as langtabs_guard,
     motion as motion_guard, persistence as persistence_guard, progress as progress_guard,
     showcase_docs as showcase_docs_guard, state_border as state_border_guard,
-    ui_focus as ui_focus_guard, viewport_meta as viewport_meta_guard,
+    ui_focus as ui_focus_guard, ui_primitives as ui_primitives_guard,
+    viewport_meta as viewport_meta_guard,
 };
 pub use guards::eviction::{
     image as image_eviction_guard, link as link_eviction_guard,

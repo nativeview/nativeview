@@ -6,7 +6,6 @@ pub mod crate_page;
 pub(crate) mod internals;
 pub mod item;
 pub(crate) mod popover;
-mod rustdoc_md;
 pub mod sidebar;
 pub mod signature;
 pub(crate) mod unavailable;
@@ -29,7 +28,6 @@ use crate::tokens::control_radius;
 pub use crate_page::ApiCrateView;
 pub use item::ApiItemView;
 pub(crate) use code_links::{repo_file_link, repo_file_url};
-pub(crate) use rustdoc_md::{compile_rustdoc_markdown, normalize_rustdoc_markdown};
 pub use sidebar::ApiSidebarView;
 pub(crate) use signature::ApiSignatureView;
 

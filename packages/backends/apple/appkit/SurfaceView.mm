@@ -339,16 +339,9 @@ using nv::apple::NodeView;
     lbl.nvSelectAll = (node.style.user_select == NV_USER_SELECT_ALL) ? YES : NO;
     lbl.nvNoWrap = (node.style.white_space == NV_WHITE_SPACE_NO_WRAP ||
                     node.style.white_space == NV_WHITE_SPACE_PRE) ? YES : NO;
+    lbl.nvVisibilityHidden = !node.style.visible ? YES : NO;
+    lbl.nvPointerEventsNone = node.style.pointer_events_none ? YES : NO;
     lbl.nvMaxLines = node.style.max_lines;
-    const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
-    NSColor *nextOverlineColor = overline ? nv::apple::color_from_rgba(node.style.text_rgba) : nil;
-    const BOOL overlineColorChanged =
-        overline && (lbl.nvOverlineColor == nil || ![lbl.nvOverlineColor isEqual:nextOverlineColor]);
-    if (lbl.nvOverline != overline || overlineColorChanged) {
-      lbl.nvOverline = overline;
-      lbl.nvOverlineColor = nextOverlineColor;
-      [lbl setNeedsDisplay:YES];
-    }
     NSAttributedString *attributed =
         node.attributed_text != nil ? node.attributed_text : nv::apple::attributed_text(node.text, spec);
     if (![lbl.attributedStringValue isEqualToAttributedString:attributed]) {
@@ -619,6 +612,10 @@ using nv::apple::NodeView;
 
 - (void)_handleNodeClick:(NvAppleNodePressRecognizer *)recognizer {
   if (recognizer.view == nil || [self.nvHost _consumeRawPointerRelease]) return;
+  if ([recognizer.view isKindOfClass:[NvAppleStaticTextView class]] &&
+      ((NvAppleStaticTextView *)recognizer.view).nvActiveSelectionEditor != nil) {
+    return;
+  }
   const uint32_t nodeId = [recognizer.view isKindOfClass:[NvAppleContainerView class]]
                               ? ((NvAppleContainerView *)recognizer.view).nvNodeId
                               : [self.nvHost nodeIdForNativeView:recognizer.view];

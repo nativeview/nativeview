@@ -605,6 +605,16 @@ void draw_styled_text_rule(CGContextRef ctx, CGFloat x0, CGFloat x1, CGFloat y, 
       x = nx;
     }
   } else {
+    // Snap a straight rule to whole device rows, so it stays crisp at every backing scale.
+    const CGAffineTransform ctm = CGContextGetUserSpaceToDeviceSpaceTransform(ctx);
+    if (ctm.b == 0.0 && ctm.c == 0.0 && ctm.d != 0.0) {
+      CGRect dev = CGContextConvertRectToDeviceSpace(ctx, CGRectMake(x0, y - thickness * 0.5, x1 - x0, thickness));
+      dev.origin.y = std::round(dev.origin.y);
+      dev.size.height = std::max<CGFloat>(1.0, std::round(dev.size.height));
+      const CGRect user = CGContextConvertRectToUserSpace(ctx, dev);
+      y = CGRectGetMidY(user);
+      CGContextSetLineWidth(ctx, CGRectGetHeight(user));
+    }
     CGContextMoveToPoint(ctx, x0, y); CGContextAddLineToPoint(ctx, x1, y);
   }
   CGContextStrokePath(ctx);

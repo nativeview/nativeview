@@ -23,16 +23,11 @@
 //! [`MutatingUseContext::Projection`] / [`NonMutatingUseContext::Projection`], so a context that
 //! is *not* `Projection` is a use of the bare local.
 //!
-//! # Statements the backend does not lower
+//! # The return place
 //!
-//! A `view-abi` marker's `&root` argument is read at codegen time rather than lowered, and the
-//! assignment that computed it is dropped with it (`abi/`). Such a borrow is not in the emitted
-//! program at all, so it must not force its local into a box: `Uses::of` takes the locals whose
-//! assignments are dropped and discounts the borrows those assignments take.
-//!
-//! Only the boxing question is discounted. The counts stay as MIR wrote them, so a local a dropped
-//! statement mentions is still not inlinable, not dead and not immutable, which is the answer that
-//! declines an optimization rather than the one that changes what runs.
+//! rustc's visitor reports a `return` as a move out of `_0`. That read is not counted: what a
+//! `return` does with `_0` is [`Uses::dead`]'s `unit_return` question, and counting it would keep
+//! `_0 = undefined` alive in every function that returns nothing.
 //!
 //! # Conservative in the right direction
 //!
@@ -46,7 +41,9 @@
 use rustc_middle::mir::visit::{
     MutatingUseContext, NonMutatingUseContext, PlaceContext, Visitor,
 };
-use rustc_middle::mir::{Body, Local, Location, Place, PlaceElem, RETURN_PLACE};
+use rustc_middle::mir::{
+    Body, Local, Location, Place, PlaceElem, RETURN_PLACE, Terminator, TerminatorKind,
+};
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt, TypeFoldable};
 
 use crate::value::{transparent_field, typing_env};
@@ -256,6 +253,13 @@ impl<'tcx> Collector<'tcx> {
 }
 
 impl<'tcx> Visitor<'tcx> for Collector<'tcx> {
+    /// Everything but the read of `_0` in a `return`. See the module documentation.
+    fn visit_terminator(&mut self, terminator: &Terminator<'tcx>, location: Location) {
+        if !matches!(terminator.kind, TerminatorKind::Return) {
+            self.super_terminator(terminator, location);
+        }
+    }
+
     /// Borrows are recorded here rather than in [`Collector::visit_local`], because that one can
     /// no longer tell `&_5` from `&_5.x`: `super_place` collapses a projected place's context to
     /// `Projection` before it gets there.

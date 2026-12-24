@@ -491,7 +491,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         let has_fg_ops = (rt.font_size > 0.0
             && rt.text_color.a > 0
             && self.store.try_row::<TextContent>(id).is_some_and(|tc| !tc.text().is_empty()))
-            || self.table_registry.has_foreground_on(self.store, id);
+            || self.table_registry.retained().has_foreground_on(self.store, id);
         let split_step7 = has_fg_ops
             && end > start
             && (self.plan.ordered_items[start].bucket as u8) < (StackingBucket::InFlowInline as u8);

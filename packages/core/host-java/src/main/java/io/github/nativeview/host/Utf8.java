@@ -66,22 +66,22 @@ public final class Utf8 {
 
     /** UTF-8 byte length of {@code s}; throws {@link BinCodecException.Kind#INVALID_UTF8} on a lone surrogate. */
     public static int encodedLength(CharSequence s) {
-        long len = 0;
-        for (int i = 0; i < s.length(); i++) {
+        final int n = s.length();
+        long len = n;
+        for (int i = 0; i < n; i++) {
             final char c = s.charAt(i);
-            if (c < 0x80) {
+            if (c < 0x80) continue;
+            if (c < 0x800) {
                 len += 1;
-            } else if (c < 0x800) {
-                len += 2;
             } else if (Character.isSurrogate(c)) {
                 requirePair(s, i);
-                len += 4;
+                len += 2;
                 i++;
             } else {
-                len += 3;
+                len += 2;
             }
-            if (len > Integer.MAX_VALUE) throw new BinCodecException(BinCodecException.Kind.TOO_LARGE, "over " + len + " bytes");
         }
+        if (len > Integer.MAX_VALUE) throw new BinCodecException(BinCodecException.Kind.TOO_LARGE, "over " + len + " bytes");
         return (int) len;
     }
 
@@ -90,6 +90,7 @@ public final class Utf8 {
      * returns the end offset; throws on a lone surrogate.
      */
     public static int encode(CharSequence s, byte[] out, int at) {
+        if (s instanceof String) return encodeString((String) s, out, at);
         int o = at;
         for (int i = 0; i < s.length(); i += Character.isHighSurrogate(s.charAt(i)) ? 2 : 1) {
             o = encodeAt(s, i, out, o);
@@ -106,9 +107,71 @@ public final class Utf8 {
             final int base = out.arrayOffset();
             return encode(s, out.array(), base + at) - base;
         }
+        if (s instanceof String) return encodeString((String) s, out, at);
         int o = at;
         for (int i = 0; i < s.length(); i += Character.isHighSurrogate(s.charAt(i)) ? 2 : 1) {
             o = encodeAt(s, i, out, o);
+        }
+        return o;
+    }
+
+    // Typed on `String` so the JIT inlines `charAt`: several times faster than through `CharSequence`.
+    private static int encodeString(String s, byte[] out, int at) {
+        final int n = s.length();
+        int o = at;
+        for (int i = 0; i < n; i++) {
+            final char c = s.charAt(i);
+            if (c < 0x80) {
+                out[o] = (byte) c;
+                o += 1;
+            } else if (c < 0x800) {
+                out[o] = (byte) (0xC0 | c >>> 6);
+                out[o + 1] = (byte) (0x80 | c & 0x3F);
+                o += 2;
+            } else if (c < 0xD800 || c > 0xDFFF) {
+                out[o] = (byte) (0xE0 | c >>> 12);
+                out[o + 1] = (byte) (0x80 | (c >>> 6) & 0x3F);
+                out[o + 2] = (byte) (0x80 | c & 0x3F);
+                o += 3;
+            } else {
+                requirePair(s, i);
+                final int cp = Character.toCodePoint(c, s.charAt(++i));
+                out[o] = (byte) (0xF0 | cp >>> 18);
+                out[o + 1] = (byte) (0x80 | (cp >>> 12) & 0x3F);
+                out[o + 2] = (byte) (0x80 | (cp >>> 6) & 0x3F);
+                out[o + 3] = (byte) (0x80 | cp & 0x3F);
+                o += 4;
+            }
+        }
+        return o;
+    }
+
+    private static int encodeString(String s, ByteBuffer out, int at) {
+        final int n = s.length();
+        int o = at;
+        for (int i = 0; i < n; i++) {
+            final char c = s.charAt(i);
+            if (c < 0x80) {
+                out.put(o, (byte) c);
+                o += 1;
+            } else if (c < 0x800) {
+                out.put(o, (byte) (0xC0 | c >>> 6));
+                out.put(o + 1, (byte) (0x80 | c & 0x3F));
+                o += 2;
+            } else if (c < 0xD800 || c > 0xDFFF) {
+                out.put(o, (byte) (0xE0 | c >>> 12));
+                out.put(o + 1, (byte) (0x80 | (c >>> 6) & 0x3F));
+                out.put(o + 2, (byte) (0x80 | c & 0x3F));
+                o += 3;
+            } else {
+                requirePair(s, i);
+                final int cp = Character.toCodePoint(c, s.charAt(++i));
+                out.put(o, (byte) (0xF0 | cp >>> 18));
+                out.put(o + 1, (byte) (0x80 | (cp >>> 12) & 0x3F));
+                out.put(o + 2, (byte) (0x80 | (cp >>> 6) & 0x3F));
+                out.put(o + 3, (byte) (0x80 | cp & 0x3F));
+                o += 4;
+            }
         }
         return o;
     }
