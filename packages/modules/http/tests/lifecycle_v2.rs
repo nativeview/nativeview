@@ -327,12 +327,16 @@ fn sessions_refuse_options_they_cannot_honour() {
     no_cellular.constraints.allows_cellular = false;
     let mut waits = default_session_config();
     waits.constraints.waits_for_connectivity = true;
-    let mut background = default_session_config();
-    background.background_session_id = Some("bg".into());
     let mut webview_cookies = default_session_config();
     webview_cookies.cookies.mode = HttpCookieMode::SharedWithWebView;
-    for config in [no_cellular, waits, background, webview_cookies] {
+    for config in [no_cellular, waits, webview_cookies] {
         assert_eq!(engine.create_session(config), Err(NvModStatus::Unsupported));
+    }
+    // Linux and Windows have a state directory for the transfers of a background session.
+    if cfg!(not(any(target_os = "linux", windows))) {
+        let mut background = default_session_config();
+        background.background_session_id = Some("bg".into());
+        assert_eq!(engine.create_session(background), Err(NvModStatus::Unsupported));
     }
     assert!(engine.create_session(default_session_config()).is_ok());
 }

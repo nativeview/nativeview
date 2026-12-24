@@ -496,6 +496,10 @@ fn a_closed_session_releases_its_journal_and_keeps_only_finished_results() {
     );
     let journal = std::fs::read_dir(&state).unwrap().next().unwrap().unwrap();
     for file in std::fs::read_dir(journal.path()).unwrap().flatten() {
+        // Held by the open session; Windows lets nobody else read a locked file.
+        if file.file_name() == "lock" {
+            continue;
+        }
         let content = std::fs::read(file.path()).unwrap();
         assert!(
             !content.windows(12).any(|w| w == b"secret-token"),
