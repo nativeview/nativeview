@@ -355,8 +355,8 @@ fn wave1_pub_manifest_closure_and_topological_layer_order() {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.extension().and_then(|e| e.to_str()) == Some("podspec") {
-                    let rel = path.strip_prefix(&root).expect("rel").to_str().expect("utf8");
-                    if !podspec_set.contains(rel) {
+                    let rel = path.strip_prefix(&root).expect("rel").to_str().expect("utf8").replace('\\', "/");
+                    if !podspec_set.contains(rel.as_str()) {
                         violations.push(format!(
                             "{rel} belongs to Wave 1 package {pkg_name} but is missing from PODSPEC_MANIFESTS"
                         ));

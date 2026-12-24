@@ -393,7 +393,8 @@ fn filesystem_v2_review_regressions_uri_dirs_grants_and_overrides() {
     await_async(|cb| native.write_file(&file_str, b"rfc8089", cb)).unwrap();
 
     // Case-insensitive scheme + localhost authority + percent encoding.
-    let encoded_path = file_str.replace(' ', "%20");
+    let encoded_path = file_str.replace(' ', "%20").replace('\\', "/");
+    let encoded_path = format!("/{}", encoded_path.trim_start_matches('/'));
     assert_eq!(
         await_async(|cb| native.read_file(&format!("FILE://LOCALHOST{encoded_path}"), cb)).unwrap(),
         b"rfc8089"

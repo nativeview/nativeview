@@ -1,10 +1,6 @@
 use std::collections::BTreeMap;
-use std::env;
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::super::macos_bundle::run_checked;
 use super::*;
 use crate::build::signing::EnvLookup;
 use crate::build::target::{
@@ -102,6 +98,11 @@ fn export_options_plist_covers_all_methods_upload_export_and_plutil_lint() {
 
     #[cfg(target_os = "macos")]
     {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        use std::{env, fs};
+
+        use crate::build::apple::macos_bundle::run_checked;
+
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let tmp = env::temp_dir().join(format!("nv-export-options-lint-{nanos}"));
         fs::create_dir_all(&tmp).unwrap();

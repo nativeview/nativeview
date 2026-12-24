@@ -8,7 +8,7 @@ use super::*;
 #[test]
 fn hot_reload_helpers_cover_platform_paths_and_filters() {
     let dylib = dylib_path_for_package_in(Path::new("target"), "nativeview-example-kitchen-sink");
-    let s = dylib.to_string_lossy();
+    let s = dylib.to_string_lossy().replace('\\', "/");
     assert!(s.contains("nativeview_example_kitchen_sink"), "unexpected path: {s}");
     if cfg!(target_os = "macos") {
         assert_eq!(s, "target/debug/libnativeview_example_kitchen_sink.dylib");

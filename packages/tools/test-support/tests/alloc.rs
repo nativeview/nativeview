@@ -99,7 +99,10 @@ fn trace_allocs_captures_one_backtrace_per_allocation_and_closes_on_unwind() {
     let ((a, b), traces) = trace_allocs(|| (traced_alloc_site(), black_box(Box::new(1u32))));
     drop((a, b));
     assert_eq!(traces.len(), 2, "the capture's own allocations must not be traced");
-    assert!(traces[0].to_string().contains("traced_alloc_site"), "{}", traces[0]);
+    // The MSVC linker keeps the names of functions only in debug information, which CI builds without.
+    if !cfg!(target_env = "msvc") {
+        assert!(traces[0].to_string().contains("traced_alloc_site"), "{}", traces[0]);
+    }
     let (_, none) = trace_allocs(|| black_box(1 + 1));
     assert!(none.is_empty());
     // Outside a window nothing is traced, and a window that unwound does not stay open.

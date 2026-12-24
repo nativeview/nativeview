@@ -248,6 +248,7 @@ fn static_leaf_generation_hashing_and_materialization() {
     let expected_archive = static_leaf_expected_archive_path(&spec_nowire, &materialized);
     assert!(expected_archive
         .to_string_lossy()
+        .replace('\\', "/")
         .contains("aarch64-apple-ios-sim/nv-size/libnv_static_"));
     assert!(toml_a.contains("[profile.nv-size]"));
 }

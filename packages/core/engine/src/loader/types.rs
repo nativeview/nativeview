@@ -38,7 +38,11 @@ impl From<crate::app::c_abi::CAbiAppError> for LoaderError {
 
 impl std::fmt::Display for LoaderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            // Windows does not name the symbol it did not find.
+            Self::MissingEntry(e) => write!(f, "the library exports no `nv_get_interface`: {e:?}"),
+            _ => write!(f, "{self:?}"),
+        }
     }
 }
 

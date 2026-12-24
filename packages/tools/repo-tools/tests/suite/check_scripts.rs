@@ -6,7 +6,7 @@ use crate::common;
 use std::collections::BTreeSet;
 use std::process::Command;
 
-use crate::common::{put, repo_root, run_cmd, tmp, Run};
+use crate::common::{bash, put, repo_root, run_cmd, tmp, Run};
 
 /// Runs `body` in bash 3.2-compatible mode (macOS `/bin/bash`) after sourcing check-select.sh
 /// with stub `record_result` / `banner`.
@@ -131,7 +131,7 @@ fn fake_cargo(script: &str, args: &[&str], fail: &[(&str, u8)]) -> Run {
     let fails: String = fail.iter().map(|(p, code)| format!("case \"$*\" in {p}) exit {code};; esac\n")).collect();
     put(bin.path(), "cargo", format!("#!/bin/sh\n[ \"$1\" = metadata ] && exec '{real}' \"$@\"\necho \"cargo $*\"\n{fails}"));
     Command::new("chmod").arg("+x").arg(bin.path().join("cargo")).status().expect("chmod");
-    let mut cmd = Command::new("bash");
+    let mut cmd = bash();
     cmd.arg(repo_root().join("scripts").join(script))
         .args(args)
         .env("NV_REPO_TOOL", common::NV_REPO)
@@ -168,7 +168,7 @@ fn nv_cargo_uses_the_cargo_on_path_without_capping_build_jobs() {
         for tool in ["cargo", "forge"] {
             Command::new("chmod").arg("+x").arg(bin.path().join(tool)).status().expect("chmod");
         }
-        let mut cmd = Command::new("bash");
+        let mut cmd = bash();
         cmd.arg("-c")
             .arg(format!("source '{}'; {function} nextest run --locked", repo_root().join("scripts/lib/cargo.sh").display()))
             .env_remove("CI")
@@ -346,7 +346,7 @@ fn run_all_tests(broken: &str, args: &str) -> Run {
         root = repo_root().display(),
         build = dir.path().display(),
     );
-    let mut cmd = Command::new("bash");
+    let mut cmd = bash();
     cmd.args(["-c", &script]);
     run_cmd(cmd, None)
 }

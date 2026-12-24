@@ -38,6 +38,8 @@ pub fn compile_real_guest_wasm() -> &'static [u8] {
         let store_path = root.join("packages/core/store");
         let tables_path = root.join("packages/core/tables");
 
+        // A TOML string takes `\\` for an escape; Cargo accepts `/` on Windows as well.
+        let toml_path = |p: &std::path::Path| p.display().to_string().replace('\\', "/");
         let cargo_toml = format!(
             r#"[workspace]
 
@@ -56,11 +58,11 @@ nativeview-engine = {{ path = "{}", default-features = false }}
 nativeview-store = {{ path = "{}" }}
 nativeview-tables = {{ path = "{}" }}
 "#,
-            abi_path.display(),
-            codec_path.display(),
-            engine_path.display(),
-            store_path.display(),
-            tables_path.display(),
+            toml_path(&abi_path),
+            toml_path(&codec_path),
+            toml_path(&engine_path),
+            toml_path(&store_path),
+            toml_path(&tables_path),
         );
 
         let lib_rs = r#"use std::sync::{Arc, Mutex};

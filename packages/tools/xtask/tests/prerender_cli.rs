@@ -24,12 +24,13 @@ fn nv_bin() -> &'static str {
 }
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("..")
-        .canonicalize()
-        .expect("canonicalize repo root")
+    // Not `canonicalize`: Windows answers with a verbatim path (`\\?\C:\dir`), which Cargo rejects in
+    // the manifests these tests write.
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .expect("the crate lives in packages/tools/xtask")
+        .to_path_buf()
 }
 
 fn temp_test_dir(tag: &str) -> PathBuf {

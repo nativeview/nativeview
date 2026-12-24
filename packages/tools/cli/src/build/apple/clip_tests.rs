@@ -181,6 +181,7 @@ fn app_clip_static_leaf_forwards_merged_features_and_custom_profile() {
     assert!(
         static_leaf_expected_archive_path(&leaf, &layout)
             .to_string_lossy()
+            .replace('\\', "/")
             .contains("/clip-opt/"),
     );
 
@@ -338,7 +339,7 @@ fn app_clip_separate_package_resolves_manifest_dir_and_validates_rlib() {
     )
     .expect("separate rlib clip dry-run");
     assert!(plan_rlib.contains("link:     static"), "{plan_rlib}");
-    assert!(plan_rlib.contains("nv-static-app/clip-rlib-"), "{plan_rlib}");
+    assert!(plan_rlib.replace('\\', "/").contains("nv-static-app/clip-rlib-"), "{plan_rlib}");
     assert!(plan_rlib.contains("--profile clip-opt"), "{plan_rlib}");
 
     // 2. Separate clip package without rlib -> auto falls back to dynamic; `--link static` errors.

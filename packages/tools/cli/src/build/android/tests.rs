@@ -219,7 +219,7 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
         Path::new("/target/libnativeview_image.so"),
         &NinjaLocation::Bundled(found_ninja.clone()),
     );
-    assert!(cfg.contains(&"/target/nv-hosts/android-shell-arm64-v8a-api26-release".to_owned()));
+    assert!(cfg.iter().any(|arg| arg.replace('\\', "/") == "/target/nv-hosts/android-shell-arm64-v8a-api26-release"));
     assert!(cfg.contains(&format!("-DCMAKE_MAKE_PROGRAM={}", found_ninja.display())));
     assert!(cfg.contains(&"-DNV_IMAGE_CACHE_PREBUILT_LIB=/target/libnativeview_image.so".to_owned()));
 
@@ -359,7 +359,8 @@ android = "compose"
 
     let base_settings = render_compose_settings_gradle(sdk, &base_info.lib_name, false)
         .unwrap()
-        .replace(&sdk.display().to_string(), "/opt/nv-sdk");
+        .replace("\\\\", "/")
+        .replace(&sdk.display().to_string().replace('\\', "/"), "/opt/nv-sdk");
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/backends/compose\")"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/image/android\") { name = \"nativeview-image-android\" }"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/image/compose\") { name = \"nativeview-image-compose\" }"));

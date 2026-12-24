@@ -44,9 +44,18 @@ pub fn nv_repo(args: &[&str], stdin: Option<&str>) -> Run {
     run_cmd(cmd, stdin)
 }
 
+/// Bash. On Windows the one of Git: `CreateProcess` looks into `System32` before `PATH`, and the
+/// `bash.exe` there belongs to the Windows Subsystem for Linux.
+pub fn bash() -> Command {
+    let git = std::env::var_os("ProgramFiles")
+        .map(|dir| std::path::Path::new(&dir).join("Git").join("bin").join("bash.exe"))
+        .filter(|_| cfg!(windows));
+    Command::new(git.unwrap_or_else(|| "bash".into()))
+}
+
 /// Runs a repository shell script with `NV_REPO_TOOL` pointing at the test build.
 pub fn script(rel: &str, args: &[&str], env: &[(&str, &str)]) -> Run {
-    let mut cmd = Command::new("bash");
+    let mut cmd = bash();
     cmd.arg(repo_root().join(rel)).args(args).env("NV_REPO_TOOL", NV_REPO);
     for (k, v) in env {
         cmd.env(k, v);

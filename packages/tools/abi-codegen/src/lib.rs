@@ -90,7 +90,7 @@ fn write_or_check_generated(
         }
     }
     for stale in stale_generated_files(files, out_root) {
-        let rel = stale.strip_prefix(out_root).unwrap_or(&stale).display().to_string();
+        let rel = stale.strip_prefix(out_root).unwrap_or(&stale).display().to_string().replace('\\', "/");
         if check {
             drifted.push(format!("{rel} (stale: no generator produces it any more)"));
         } else {

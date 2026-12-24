@@ -66,7 +66,9 @@ fn hybrid_load_owned_transfers_payload_without_extra_copy() {
     assert!(!out.ptr.is_null());
     assert!(!out.token.is_null());
     // File read + canonicalize + single Box<AssetBytes> wrapper (no 2nd 256 KiB buffer copy).
-    assert!(allocs > 0 && allocs <= 16, "unexpected alloc count: {allocs}");
+    // Windows converts every path to UTF-16 first.
+    let most = if cfg!(windows) { 24 } else { 16 };
+    assert!(allocs > 0 && allocs <= most, "unexpected alloc count: {allocs}");
 
     // SAFETY: `out.ptr..out.ptr + out.len` is live until `nv_assets_owned_bytes_release`.
     let received = unsafe { std::slice::from_raw_parts(out.ptr, out.len) };

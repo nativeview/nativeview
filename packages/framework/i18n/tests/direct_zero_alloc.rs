@@ -95,21 +95,22 @@ fn i18n_wire_dispatch_zero_alloc_steady_state_and_tagged_enum_roundtrip() {
         w.written().len()
     };
     let mut cat = PluralCategory::Other;
-    let (_, plural_allocs) = count_allocs(|| {
-        for _ in 0..64 {
-            dispatch_i18n_wire(
-                &mut engine,
-                NV_MOD_I18N_METHOD_PLURAL_CATEGORY_INT,
-                &buf[..plural_len],
-                |reply| {
-                    let mut r = ByteReader::new(reply);
-                    cat = PluralCategory::decode(&mut r).unwrap();
-                    r.finish().unwrap();
-                },
-            )
-            .unwrap();
-        }
-    });
+    let mut plural = || {
+        dispatch_i18n_wire(
+            &mut engine,
+            NV_MOD_I18N_METHOD_PLURAL_CATEGORY_INT,
+            &buf[..plural_len],
+            |reply| {
+                let mut r = ByteReader::new(reply);
+                cat = PluralCategory::decode(&mut r).unwrap();
+                r.finish().unwrap();
+            },
+        )
+        .unwrap();
+    };
+    // The first call opens the rules of the locale.
+    plural();
+    let (_, plural_allocs) = count_allocs(|| (0..64).for_each(|_| plural()));
     assert_eq!(plural_allocs, 0, "plural_category_int must allocate 0 bytes");
     assert_eq!(cat, PluralCategory::Few);
 

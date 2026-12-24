@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(baked.full_id, "lucide:search");
         assert_eq!(baked.flags, IconFlags::NONE.0);
         assert!(!baked.words.is_empty());
-        assert_eq!(baked.path, pack_path.to_str().expect("utf-8"));
+        assert_eq!(std::path::Path::new(&baked.path), pack_path);
 
         let rtl = bake_icon("lucide:arrow-right", None, &dir).expect("bake rtl icon");
         assert_eq!(rtl.flags, IconFlags::MIRROR_RTL.0);
