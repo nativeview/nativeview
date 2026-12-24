@@ -20,6 +20,7 @@ use crate::projection::{ProjectionOutput, UiProjection};
 
 pub use runner::reconcile_surface_quiescent;
 use runner::run_ui_host_session_core;
+use runner::{SessionAccess, access_lost};
 pub(crate) use runner::wait_session_shutdown;
 
 /// Default bounded output queue depth per server-side `UiHostSession`.
@@ -72,9 +73,25 @@ pub struct UiHostSessionHandle {
     pub output_rx: mpsc::Receiver<ProjectionOutput>,
     /// Dedicated shutdown watch channel guaranteeing close cannot be dropped under backpressure.
     pub shutdown_tx: watch::Sender<bool>,
+    access: SessionAccess,
 }
 
 impl UiHostSessionHandle {
+    /// Waits for the next output. `None` when the session ended, and at once when its person lost
+    /// access to the room, whatever is still queued.
+    pub async fn next_output(&mut self) -> Option<ProjectionOutput> {
+        tokio::select! {
+            biased;
+            () = access_lost(&mut self.access) => None,
+            out = self.output_rx.recv() => out,
+        }
+    }
+
+    /// Whether the person of this session lost access to the room.
+    pub fn is_access_lost(&self) -> bool {
+        self.access.borrow().is_none()
+    }
+
     /// Attempts to enqueue a raw `NV0V` v2 event ring without blocking.
     #[inline]
     pub fn try_send_events(&self, raw_event_ring: Bytes) -> bool {
@@ -262,6 +279,7 @@ impl UiHostPool {
         let (init_tx, init_rx) =
             oneshot::channel::<Result<Option<ProjectionOutput>, SyncServerError>>();
 
+        let access = sub.access.clone();
         let job: UiHostJob = Box::new(move |permit| {
             Box::pin(async move {
                 let surface = factory(sub.room_handle.clone());
@@ -298,6 +316,7 @@ impl UiHostPool {
                 control_tx,
                 output_rx,
                 shutdown_tx,
+                access,
             },
         ))
     }

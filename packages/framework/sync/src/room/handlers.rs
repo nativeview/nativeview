@@ -9,13 +9,13 @@ use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, VersionVector};
 
 use super::security::{is_clock_ahead, validate_author};
 use super::{
-    OutboundChannel, OutboundPacket, Room, RoomPolicy, MAX_UNJOINED_OUTBOX,
+    OutboundChannel, OutboundPacket, PeerPrincipal, Room, RoomPolicy, MAX_UNJOINED_OUTBOX,
 };
 use crate::doc::SyncSlotKind;
 use crate::error::SyncError;
 use crate::handles::{SessionId, StateKey, SyncSlotId};
 use crate::wire::{
-    AuthorityMode, SyncBody, SyncFrame, SyncRejectReason, MAX_REJECT_DETAIL_BYTES,
+    AuthorityMode, PeerRole, SyncBody, SyncFrame, SyncRejectReason, MAX_REJECT_DETAIL_BYTES,
     SYNC_FLAG_AUTHORITATIVE_OVERRIDE,
 };
 
@@ -26,6 +26,7 @@ impl<P: RoomPolicy> Room<P> {
         sender: PeerId,
         room_epoch: u32,
         remote_vv: VersionVector,
+        people: u64,
     ) -> Result<(), SyncError> {
         let Some(session) = self.peers.get(&session_id) else {
             return Err(SyncError::SessionNotFound(session_id));
@@ -83,6 +84,9 @@ impl<P: RoomPolicy> Room<P> {
             for frame in refusals {
                 session.push_reliable_control(OutboundChannel::ReliableSync, frame);
             }
+            // What was sent since may have been lost.
+            session.people_sent = session.people_sent.min(people);
+            session.role_changed |= session.principal.role != session.principal.requested;
             // An earlier acknowledgement may have been lost with its frame.
             session.note_ack(self.doc.version_vector().get(sender));
             if let Some(bytes) = delta_bytes {
@@ -102,7 +106,7 @@ impl<P: RoomPolicy> Room<P> {
         room_epoch: u32,
         delta: NvCrdtDelta,
         now_ms: u64,
-        mut applied_out: Option<&mut Vec<Bytes>>,
+        applied_out: Option<&mut Vec<Bytes>>,
     ) -> Result<(), SyncError> {
         let Some(principal) = self.peers.get(&session_id).map(|s| s.principal.clone()) else {
             return Err(SyncError::SessionNotFound(session_id));
@@ -132,12 +136,28 @@ impl<P: RoomPolicy> Room<P> {
                 actual: room_epoch,
             });
         }
+        self.judge(&principal, is_catchup, delta, now_ms, applied_out)
+            .map(|_| ())
+    }
 
+    /// Judges the records of a peer or of a session the server hosts, merges the accepted ones, and
+    /// passes them on. Returns the refused ones.
+    pub(super) fn judge(
+        &mut self,
+        principal: &PeerPrincipal,
+        is_catchup: bool,
+        delta: NvCrdtDelta,
+        now_ms: u64,
+        mut applied_out: Option<&mut Vec<Bytes>>,
+    ) -> Result<Vec<RefusedRecord>, SyncError> {
+        let author = principal.session_id;
+        let session_peer = principal.peer_id;
+        let mut refused = Vec::new();
         let mut batch_ops = Vec::with_capacity(delta.records.len());
         for rec in &delta.records {
             if let Err((reason, err)) = validate_author(session_peer, rec) {
-                self.enqueue_reject_to_session(
-                    session_id,
+                self.reject_to_author(
+                    author,
                     rec.op_ids(),
                     reason,
                     "security validation rejected record",
@@ -164,8 +184,8 @@ impl<P: RoomPolicy> Room<P> {
             .doc
             .validate_gap_budget(&batch_ops, session_cover.as_ref())
         {
-            self.enqueue_reject_to_session(
-                session_id,
+            self.reject_to_author(
+                author,
                 IdSpan::new(OpId::new(session_peer, 0), 1),
                 SyncRejectReason::RateLimited,
                 "out-of-order sequence gap budget exceeded",
@@ -186,13 +206,21 @@ impl<P: RoomPolicy> Room<P> {
         let mut compensating_records = Vec::new();
 
         for (rec_idx, rec) in records.iter().enumerate() {
-            let judged = if is_clock_ahead(rec, now_ms, self.config.max_clock_drift_ms) {
+            // A hosted session runs on the clock of the server.
+            let judged = if author.is_some()
+                && is_clock_ahead(rec, now_ms, self.config.max_clock_drift_ms)
+            {
                 Err((
                     SyncRejectReason::ClockDriftExceeded,
                     "clock is too far ahead",
                 ))
+            } else if principal.role == PeerRole::ReadOnly {
+                Err((
+                    SyncRejectReason::Unauthorized,
+                    "read-only peer cannot mutate room",
+                ))
             } else {
-                self.policy.validate_record(&principal, rec)
+                self.policy.validate_record(principal, rec, &self.people)
             };
             let verdict = judged
                 .map_err(|(reason, detail)| (reason, detail, true))
@@ -222,7 +250,13 @@ impl<P: RoomPolicy> Room<P> {
             match verdict {
                 Ok(changed) => forward[rec_idx] = changed,
                 Err((reason, detail, by_policy)) => {
-                    self.enqueue_reject_to_session(session_id, rec.op_ids(), reason, detail)?;
+                    self.reject_to_author(author, rec.op_ids(), reason, detail)?;
+                    if author.is_none() {
+                        refused.push(RefusedRecord {
+                            record: rec.clone(),
+                            reason,
+                        });
+                    }
                     self.refuse(rec, reason, now_ms, &mut placeholders)?;
                     if by_policy
                         && self.config.authority_mode == AuthorityMode::ServerValidated
@@ -252,7 +286,7 @@ impl<P: RoomPolicy> Room<P> {
         // The acknowledgement covers only the gapless prefix: an operation that is still missing
         // must stay with its author until it is judged.
         let acked = self.doc.version_vector().get(session_peer);
-        if let Some(session) = self.peers.get_mut(&session_id) {
+        if let Some(session) = author.and_then(|sid| self.peers.get_mut(&sid)) {
             session.note_ack(acked);
         }
 
@@ -261,7 +295,7 @@ impl<P: RoomPolicy> Room<P> {
         let returned = self.doc.take_returned_text();
         if !placeholders.is_empty() || !returned.is_empty() {
             let frame = self.supplement(placeholders.iter().chain(&returned).cloned().collect())?;
-            if let Some(session) = self.peers.get_mut(&session_id) {
+            if let Some(session) = author.and_then(|sid| self.peers.get_mut(&sid)) {
                 session.push_reliable_delta(frame, self.config.per_peer_outbox_cap);
             }
         }
@@ -280,7 +314,8 @@ impl<P: RoomPolicy> Room<P> {
         if !accepted_records.is_empty() {
             self.refusals
                 .take_skipped(session_peer, &mut accepted_records);
-            if self.peers.len() > 1 || applied_out.is_some() {
+            let others = self.peers.len() - usize::from(author.is_some());
+            if others > 0 || applied_out.is_some() {
                 let outgoing = self.outgoing(&accepted_records, returned);
                 let mut fanout_vv = VersionVector::new();
                 for rec in &accepted_records {
@@ -304,7 +339,7 @@ impl<P: RoomPolicy> Room<P> {
                     bytes = fanout.encode_bytes()?;
                 }
                 for (&sid, session) in &mut self.peers {
-                    if sid != session_id {
+                    if Some(sid) != author {
                         session.push_reliable_delta(bytes.clone(), cap);
                     }
                 }
@@ -337,7 +372,7 @@ impl<P: RoomPolicy> Room<P> {
             }
         }
 
-        Ok(())
+        Ok(refused)
     }
 
     fn build_compensating_record(
@@ -411,6 +446,19 @@ impl<P: RoomPolicy> Room<P> {
         }
     }
 
+    /// Tells the author about a refusal; a hosted session gets it as a return value.
+    fn reject_to_author(
+        &mut self,
+        author: Option<SessionId>,
+        rejected: IdSpan,
+        reason: SyncRejectReason,
+        detail: &str,
+    ) -> Result<(), SyncError> {
+        author.map_or(Ok(()), |sid| {
+            self.enqueue_reject_to_session(sid, rejected, reason, detail)
+        })
+    }
+
     pub(crate) fn enqueue_reject_to_session(
         &mut self,
         session_id: SessionId,
@@ -473,6 +521,15 @@ impl<P: RoomPolicy> Room<P> {
         }
         self.unjoined_outbox.push_back((session_id, pkt));
     }
+}
+
+/// Record of a hosted session the room did not take.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefusedRecord {
+    /// The record.
+    pub record: CrdtRecord,
+    /// Why.
+    pub reason: SyncRejectReason,
 }
 
 /// Refusal of a record: reason, detail, and whether the policy (not the document) decided.

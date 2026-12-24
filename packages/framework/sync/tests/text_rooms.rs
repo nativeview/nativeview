@@ -24,6 +24,7 @@ impl RoomPolicy for House {
         &self,
         principal: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         if principal.role == PeerRole::ReadOnly {
             return Err((SyncRejectReason::Unauthorized, "read only"));
@@ -367,6 +368,7 @@ fn a_refused_delete_does_not_bring_back_text_nobody_else_has() {
         let now_vv = desk.hub.room().doc().version_vector().clone();
         let ack = nativeview_sync::SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(1),
+            role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
@@ -601,7 +603,7 @@ fn random_room(seed: u64) {
         if rng.below(40) == 0 && offline != Some(sid) {
             let old = desk.hub.disconnect_client(sid, desk.now).expect("known");
             let mut fresh =
-                SyncClient::with_options(ROOM, old.peer_id(), old.role(), "", 64, 60_000);
+                SyncClient::with_options(ROOM, old.peer_id(), old.role(), 64, 60_000);
             for text in ["fresh ", "b"] {
                 let typed = TextCommand::Insert { at: 0, text };
                 fresh.edit_text(BODY, &typed, desk.now).expect("edit");

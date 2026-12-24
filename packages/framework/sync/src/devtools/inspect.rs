@@ -508,6 +508,9 @@ fn reject_reason_str(reason: SyncRejectReason) -> &'static str {
         SyncRejectReason::ConflictRejected => "ConflictRejected",
         SyncRejectReason::ClockDriftExceeded => "ClockDriftExceeded",
         SyncRejectReason::RoomNotFound => "RoomNotFound",
+        SyncRejectReason::UnsupportedVersion => "UnsupportedVersion",
+        SyncRejectReason::AccessRevoked => "AccessRevoked",
+        SyncRejectReason::PeerIdTaken => "PeerIdTaken",
     }
 }
 

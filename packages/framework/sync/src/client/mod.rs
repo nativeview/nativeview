@@ -14,6 +14,7 @@ use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, OpIdShift, PeerId, SeqRange
 use crate::doc::{record_state_key, SlotSnapshot, SyncDoc};
 use crate::error::SyncError;
 use crate::handles::{RoomId, SeededKeyBuildHasher, StateKey};
+use crate::people::People;
 use crate::presence::{
     PresenceTable, PresenceThrottler, DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_HEARTBEAT_MS,
     DEFAULT_PRESENCE_INTERVAL_MS, DEFAULT_PRESENCE_TTL_MS,
@@ -52,8 +53,11 @@ pub struct RejectedOp {
 pub struct SyncClient {
     pub(crate) room_id: RoomId,
     pub(crate) peer_id: PeerId,
+    /// Role to ask for.
+    pub(crate) requested: PeerRole,
+    /// Role the room granted.
     pub(crate) role: PeerRole,
-    pub(crate) token: String,
+    pub(crate) people: People,
     pub(crate) status: RoomStatus,
     pub(crate) doc: SyncDoc,
     pub(crate) presence: PresenceTable,
@@ -97,26 +101,27 @@ impl SyncClient {
             room_id,
             peer_id,
             PeerRole::CrdtPeer,
-            String::new(),
             DEFAULT_MAX_PRESENCE_PEERS,
             DEFAULT_PRESENCE_TTL_MS,
         )
     }
 
-    /// Creates an offline-ready `SyncClient` with explicit role, auth token, and presence bounds.
+    /// Creates an offline-ready `SyncClient` that asks for `role`, with explicit presence bounds.
+    ///
+    /// There is nothing here to say who the user is: the server knows that from the connection.
     pub fn with_options(
         room_id: RoomId,
         peer_id: PeerId,
         role: PeerRole,
-        token: impl Into<String>,
         max_peers: usize,
         presence_ttl_ms: u64,
     ) -> Self {
         Self {
             room_id,
             peer_id,
+            requested: role,
             role,
-            token: token.into(),
+            people: People::default(),
             status: RoomStatus::Offline,
             doc: SyncDoc::new(peer_id),
             presence: PresenceTable::new(max_peers, presence_ttl_ms),
@@ -152,7 +157,8 @@ impl SyncClient {
     #[inline]
     pub const fn peer_id(&self) -> PeerId { self.peer_id }
 
-    /// Returns this client's negotiated [`PeerRole`].
+    /// What this client may do. The room decides when it joins and can change it at any time; edits
+    /// of a [`PeerRole::ReadOnly`] client are refused and taken back.
     #[inline]
     pub const fn role(&self) -> PeerRole { self.role }
 
@@ -164,9 +170,10 @@ impl SyncClient {
     #[inline]
     pub const fn join_refusal(&self) -> Option<&RejectedOp> { self.join_refusal.as_ref() }
 
-    /// Sets the authorization token of the next [`Self::connect`].
+    /// The people of this room and their peers, as the server knows them. Names the author of any
+    /// piece of text, also when they left long ago.
     #[inline]
-    pub fn set_token(&mut self, token: impl Into<String>) { self.token = token.into(); }
+    pub const fn people(&self) -> &People { &self.people }
 
     /// Returns the room's negotiated [`AuthorityMode`].
     #[inline]
@@ -229,12 +236,12 @@ impl SyncClient {
     pub fn connect(&mut self) {
         self.status = RoomStatus::Connecting;
         self.join_refusal = None;
+        self.people.expect_all();
         self.sync_outbox.push_back(SyncFrame::new(
             self.room_id,
             SyncBody::JoinRoom {
                 peer_id: self.peer_id,
-                role: self.role,
-                token: self.token.clone(),
+                role: self.requested,
                 version_vector: self.doc.reported_version(),
                 last_seq: self.sent_through,
             },
@@ -465,6 +472,9 @@ impl SyncClient {
     }
 
     /// Updates local custom presence metadata (`<= negotiated max_presence_bytes`, zero allocs).
+    ///
+    /// Others get it unchecked, as something this client says about itself. Who it is, they learn
+    /// from [`Self::people`].
     #[inline]
     pub fn set_presence_meta(&mut self, meta: &[u8]) -> Result<(), SyncError> {
         self.throttler.set_meta(meta)
@@ -477,6 +487,9 @@ impl SyncClient {
         now_ms: u64,
         dst: &mut [u8],
     ) -> Result<Option<usize>, SyncError> {
+        if self.status == RoomStatus::Refused {
+            return Ok(None);
+        }
         self.throttler
             .poll_flush_into(self.room_id, self.peer_id, now_ms, dst)
     }

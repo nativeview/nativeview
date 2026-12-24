@@ -17,6 +17,7 @@ impl RoomPolicy for Locked {
         &self,
         _principal: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         match record {
             CrdtRecord::LwwSet { entity_id, .. } if *entity_id == LOCKED.raw() => {
@@ -221,6 +222,7 @@ impl RoomPolicy for NoThree {
         &self,
         _: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         match record {
             CrdtRecord::RgaInsert { id, .. } if id.seq == 3 => {

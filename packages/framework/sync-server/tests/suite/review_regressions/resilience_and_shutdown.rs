@@ -285,7 +285,7 @@ async fn r2_p1_2_close_unblocks_saturated_output_tx_and_stalled_http2_stream_imm
     })
     .expect("pool");
     let sub = registry
-        .open_ui_subscription(room_id, PresenceSubscription::None, now_ms())
+        .open_ui_subscription(room_id, &nativeview_sync::Person::anonymous(), PresenceSubscription::None, now_ms())
         .expect("sub");
     let (_init, handle) = pool
         .spawn_session(
@@ -338,6 +338,7 @@ async fn r2_p1_2_close_unblocks_saturated_output_tx_and_stalled_http2_stream_imm
         Version::HTTP_2,
         true,
         room_id,
+        &nativeview_sync::Person::anonymous(),
         &registry,
         &pool,
         simple_factory(),

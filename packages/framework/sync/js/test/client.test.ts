@@ -6,6 +6,8 @@ import { dirname, resolve } from 'node:path';
 
 import * as _nv from '@nativeview/host';
 import {
+  RefusalReason,
+  RoomAccess,
   RoomStatus,
   SyncClient,
   SyncMethods,
@@ -154,6 +156,20 @@ test('SyncClient.fromWasm + WasmServiceRouter run live CRDT, SyncValue tagged un
       refusal[32] = 8;
       client.ingestSyncFrame(alice, refusal, 3_020n);
       assert.equal(client.status(alice), RoomStatus.Refused);
+      assert.equal(client.refusal(alice)?.reason, RefusalReason.UnsupportedVersion);
+      assert.equal(client.access(alice), RoomAccess.ReadWrite);
+
+      // The room says that peer 2 is "Ann", with id "a": operation 8, then the update.
+      assert.equal(client.person(alice, 2n), null);
+      const people = new Uint8Array([
+        ...refusal.subarray(0, 12),
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+        97, 3, 0, 0, 0, 65, 110, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      ]);
+      people[1] = 8;
+      client.ingestSyncFrame(alice, people, 3_030n);
+      assert.deepEqual(client.person(alice, 2n), { id: 'a', name: 'Ann', image: null });
 
       // 5. EXT-4 RAII handle close, double-close, use-after-close, Symbol.dispose.
       alice.close();

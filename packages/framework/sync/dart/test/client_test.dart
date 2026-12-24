@@ -152,6 +152,21 @@ void main() {
         refusal[32] = 8;
         client.ingestSyncFrame(alice, refusal, 3020);
         expect(client.status(alice), RoomStatus.refused);
+        expect(client.refusal(alice)?.reason, RefusalReason.unsupportedVersion);
+        expect(client.access(alice), RoomAccess.readWrite);
+
+        // The room says that peer 2 is "Ann", with id "a": operation 8, then the update.
+        expect(client.person(alice, 2), isNull);
+        final people = Uint8List.fromList([
+          ...join.sublist(0, 12),
+          0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+          97, 3, 0, 0, 0, 65, 110, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]);
+        people[1] = 8;
+        client.ingestSyncFrame(alice, people, 3030);
+        final ann = client.person(alice, 2)!;
+        expect((ann.id, ann.name, ann.image), ('a', 'Ann', null));
 
         // 5. EXT-4 explicit close, double-close, use-after-close.
         alice.close();

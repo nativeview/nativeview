@@ -45,6 +45,7 @@ impl<P: RoomPolicy> Room<P> {
                 actual: room_epoch,
             });
         }
+        self.announce_new(delta.records.iter().map(|rec| rec.op_ids().id.peer));
         // The origin node names operations it did not pass on (`CrdtRecord::Skipped`), so a gap here
         // means that a packet between the nodes got lost, which the next resync has to repair.
         let applied = self
@@ -115,6 +116,9 @@ impl<P: RoomPolicy> Room<P> {
             let peer_id = entry.header.peer_id;
             if self.peer_id_to_session.contains_key(&peer_id) {
                 continue;
+            }
+            if view.header.op != PresenceOp::PeerLeft {
+                self.announce_new(core::iter::once(peer_id));
             }
             match view.header.op {
                 PresenceOp::PeerLeft => {

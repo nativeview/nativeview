@@ -2,6 +2,7 @@
 
 use core::any::TypeId;
 
+use crate::doc::record_state_key;
 use crate::handles::SharedAny;
 use crate::presence::state::{PeerCursor, PeerMeta, PeerPresence};
 use crate::{
@@ -71,6 +72,9 @@ impl RoomHandle {
         self.0.state.with(|st| match &mut st.backend {
             SyncRoomBackend::InProcess(ip) => {
                 let n = ip.host_records.len();
+                for key in ip.host_records.iter().filter_map(record_state_key) {
+                    ip.key_rejections.remove(&key);
+                }
                 out.append(&mut ip.host_records);
                 n
             }
@@ -303,7 +307,7 @@ impl RoomHandle {
     pub fn last_rejected_for_key(&self, key: StateKey) -> Option<SyncRejectReason> {
         self.0.state.with(|st| match &st.backend {
             SyncRoomBackend::Client(c) => c.last_rejected_for_key(key),
-            SyncRoomBackend::InProcess(_) => None,
+            SyncRoomBackend::InProcess(ip) => ip.key_rejections.get(&key).copied(),
         })
     }
 
@@ -478,6 +482,7 @@ impl RoomHandle {
                 local_peer,
                 &st.local_presence,
                 st.backend.presence(),
+                st.backend.people(),
             )
         })
     }
@@ -497,6 +502,7 @@ impl RoomHandle {
                 local_peer,
                 &st.local_presence,
                 st.backend.presence(),
+                st.backend.people(),
             )
         })
     }
@@ -513,11 +519,11 @@ impl RoomHandle {
             let local_peer = st.backend.peer_id();
             st.presence_caches.get_or_build_all::<P>(
                 meta_ver,
-                cursor_ver,
-                local_cursor_ver,
+                (cursor_ver, local_cursor_ver),
                 local_peer,
                 &st.local_presence,
                 st.backend.presence(),
+                st.backend.people(),
             )
         })
     }

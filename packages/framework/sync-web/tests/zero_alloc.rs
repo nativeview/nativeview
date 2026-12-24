@@ -72,6 +72,7 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
         room_id,
         SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(1),
+            role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,

@@ -8,6 +8,7 @@ use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES, PeerId};
 
 use crate::doc::{DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS};
 use crate::handles::{RoomId, SessionId};
+use crate::people::{People, Person};
 use crate::presence::{DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_TTL_MS};
 use crate::wire::{AuthorityMode, PeerRole, SyncRejectReason, MAX_PRESENCE_PAYLOAD_BYTES};
 
@@ -167,56 +168,63 @@ impl RoomConfig {
     }
 }
 
-/// Authenticated peer metadata bound to a live [`SessionId`] inside a [`super::Room`].
+/// Who takes part in a [`super::Room`], as the room established it. Nothing in here can be set by
+/// the client, except which free `peer_id` and which role it asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerPrincipal {
-    /// Transport session identifier bound to this peer.
-    pub session_id: SessionId,
-    /// Unique peer identifier assigned to this session.
+    /// Transport session. `None` for a session the server hosts itself.
+    pub session_id: Option<SessionId>,
+    /// Peer, and author of everything this session writes.
     pub peer_id: PeerId,
-    /// Negotiated participation role (`CrdtPeer`, `ThinClient`, or `ReadOnly`).
+    /// What the room lets it do.
     pub role: PeerRole,
-    /// Authorization token presented during `JoinRoom`.
-    pub token: String,
+    /// What it asked for.
+    pub requested: PeerRole,
+    /// Who the server found behind the connection.
+    pub person: Person,
 }
 
-/// Pluggable room authorization and record validation policy.
+/// Decides who may take part in a room and what they may write.
 pub trait RoomPolicy {
-    /// Authorizes a joining peer before admitting it into the room.
-    fn authorize_join(
+    /// Decides what a person may do in the room, or why nothing at all.
+    ///
+    /// Asked when a peer joins, and again whenever the server has access checked anew
+    /// ([`super::Room::recheck_access`]). So it has to look up the current rights and must not
+    /// remember earlier answers. `person` can be [`Person::anonymous`].
+    fn authorize(
         &self,
         _room_id: RoomId,
+        _person: &Person,
         _peer_id: PeerId,
-        _role: PeerRole,
-        _token: &str,
-    ) -> Result<(), SyncRejectReason> {
-        Ok(())
+        requested: PeerRole,
+    ) -> Result<PeerRole, SyncRejectReason> {
+        Ok(requested)
     }
 
-    /// Validates an incoming CRDT record before merging into `Room::doc`.
+    /// Decides about one record before it reaches the document. Records of a
+    /// [`PeerRole::ReadOnly`] peer are refused without asking.
     ///
     /// For text, ask the operation what it does ([`TextOp::added_text`], [`TextOp::hides_text`],
     /// [`TextOp::concerns_others`]) instead of matching its variants: text can arrive in more than
     /// an insert.
     ///
-    /// Default policy denies all state mutations from [`PeerRole::ReadOnly`] sessions.
+    /// Records name other authors by peer, for example whose delete a text operation takes back.
+    /// One person has many peers, so ask `people` who that is ([`People::is_same_person`]).
     ///
     /// [`TextOp::added_text`]: nativeview_crdt::text::TextOp::added_text
     /// [`TextOp::hides_text`]: nativeview_crdt::text::TextOp::hides_text
     /// [`TextOp::concerns_others`]: nativeview_crdt::text::TextOp::concerns_others
     fn validate_record(
         &self,
-        principal: &PeerPrincipal,
+        _principal: &PeerPrincipal,
         _record: &CrdtRecord,
+        _people: &People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
-        if principal.role == PeerRole::ReadOnly {
-            return Err((SyncRejectReason::Unauthorized, "read-only peer cannot mutate room"));
-        }
         Ok(())
     }
 }
 
-/// Default [`RoomPolicy`] allowing joins and enforcing [`PeerRole::ReadOnly`] write restrictions.
+/// Default [`RoomPolicy`]: everyone gets the role they ask for.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AllowAllPolicy;
 
@@ -250,6 +258,10 @@ pub(crate) struct PeerSession {
     pub(crate) latest_ack_seq: Option<u64>,
     pub(crate) needs_digest: bool,
     pub(crate) dropped_deltas: u64,
+    /// Revision of the room's people this peer was told about.
+    pub(crate) people_sent: u64,
+    /// The peer has to be told its role.
+    pub(crate) role_changed: bool,
 }
 
 impl PeerSession {
@@ -262,6 +274,8 @@ impl PeerSession {
             latest_ack_seq: None,
             needs_digest: false,
             dropped_deltas: 0,
+            people_sent: 0,
+            role_changed: false,
         }
     }
 

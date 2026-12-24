@@ -5,21 +5,27 @@
 //! `push_sync_presence_changed`, `push_sync_outbound_ready`) so re-entrant event listeners can
 //! safely read room state without deadlocking.
 
+mod convert;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::NvModStatus;
-use nativeview_crdt::{CrdtValue, OpId, PeerId, VersionVector};
+use nativeview_crdt::{OpId, PeerId, VersionVector};
 
-use crate::client::{RoomStatus as CoreRoomStatus, SyncClient};
+use crate::client::SyncClient;
+use convert::{
+    from_crdt_value, map_op_id, map_reason, map_status, map_sync_error, to_crdt_value,
+};
 use crate::error::SyncError;
 use crate::handles::{RoomId, SeededKeyBuildHasher, StateKey, SyncSlotId};
 use crate::spec::{
     push_sync_doc_changed, push_sync_outbound_ready, push_sync_presence_changed, PeerPresence,
-    RoomDirtyEvent, RoomStatus, SyncHybrid, SyncListItem, SyncOpId, SyncRoomHandle, SyncValue,
+    RoomAccess, RoomDirtyEvent, RoomRefusal, RoomStatus, SyncHybrid, SyncListItem,
+    SyncOpId, SyncPerson, SyncRoomHandle, SyncValue,
 };
 use crate::wire::{
-    SyncBody, SyncFrame, MAX_PRESENCE_FRAME_BYTES,
+    PeerRole, SyncBody, SyncFrame, MAX_PRESENCE_FRAME_BYTES,
 };
 
 /// Maximum sync frame payload bytes accepted when decoding inbound sync frames (`4 MiB`).
@@ -58,6 +64,7 @@ impl RoomEntry {
                 let cursor = slot.cursor();
                 PeerPresence {
                     peer_id: slot.peer_id.0,
+                    person: self.person(slot.peer_id),
                     meta: meta.to_vec(),
                     cursor_x: cursor.map(|(x, _)| x),
                     cursor_y: cursor.map(|(_, y)| y),
@@ -67,6 +74,24 @@ impl RoomEntry {
             .collect();
         out.sort_unstable_by_key(|p| p.peer_id);
         out
+    }
+
+    fn person(&self, peer: PeerId) -> Option<SyncPerson> {
+        let person = self.client.people().of_peer(peer)?;
+        (!person.is_anonymous()).then(|| SyncPerson {
+            id: person.id().as_str().to_owned(),
+            name: person.name().to_owned(),
+            image: person.image().map(str::to_owned),
+        })
+    }
+
+    /// Everything besides the document an app wants to hear about.
+    fn standing(&self) -> (RoomStatus, RoomAccess) {
+        let access = match self.client.role() {
+            PeerRole::ReadOnly => RoomAccess::ReadOnly,
+            PeerRole::CrdtPeer | PeerRole::ThinClient => RoomAccess::ReadWrite,
+        };
+        (map_status(self.client.status()), access)
     }
 
     fn drain_dirty_key_names(&mut self) -> Vec<String> {
@@ -119,79 +144,37 @@ impl DirectSyncEngine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-}
 
-#[inline]
-fn map_status(st: CoreRoomStatus) -> RoomStatus {
-    match st {
-        CoreRoomStatus::Offline => RoomStatus::Offline,
-        CoreRoomStatus::Connecting => RoomStatus::Connecting,
-        CoreRoomStatus::Syncing => RoomStatus::Syncing,
-        CoreRoomStatus::Connected => RoomStatus::Connected,
-        CoreRoomStatus::Refused => RoomStatus::Refused,
-    }
-}
-
-#[inline]
-fn map_op_id(op: OpId) -> SyncOpId {
-    SyncOpId {
-        peer_id: op.peer.0,
-        seq: op.seq,
-    }
-}
-
-#[inline]
-fn to_crdt_value(v: SyncValue) -> CrdtValue {
-    match v {
-        SyncValue::Null => CrdtValue::Unit,
-        SyncValue::Bool(b) => CrdtValue::Bool(b),
-        SyncValue::Uint32(n) => CrdtValue::U32(n),
-        SyncValue::Uint64(n) => CrdtValue::U64(n),
-        SyncValue::Int64(n) => CrdtValue::I64(n),
-        SyncValue::Text(s) => CrdtValue::Utf8(s),
-        SyncValue::Bytes(b) => CrdtValue::Bytes(b),
-    }
-}
-
-#[inline]
-fn from_crdt_value(v: &CrdtValue) -> SyncValue {
-    match v {
-        CrdtValue::Unit => SyncValue::Null,
-        CrdtValue::Bool(b) => SyncValue::Bool(*b),
-        CrdtValue::U32(n) => SyncValue::Uint32(*n),
-        CrdtValue::U64(n) => SyncValue::Uint64(*n),
-        CrdtValue::I64(n) => SyncValue::Int64(*n),
-        CrdtValue::Utf8(s) => SyncValue::Text(s.clone()),
-        CrdtValue::Bytes(b) => SyncValue::Bytes(b.clone()),
-    }
-}
-
-#[inline]
-fn map_sync_error(err: SyncError) -> NvModStatus {
-    match err {
-        SyncError::Unauthorized(_) => NvModStatus::PermissionDenied,
-        SyncError::Codec(_) | SyncError::CrdtWire(_) | SyncError::Wire(_) => {
-            NvModStatus::Codec
+    /// Runs one local write under `key` and tells listeners about it once the lock is free.
+    fn write(
+        &self,
+        room: SyncRoomHandle,
+        key: &str,
+        write: impl FnOnce(&mut SyncClient, StateKey) -> Result<OpId, SyncError>,
+    ) -> Result<SyncOpId, NvModStatus> {
+        if key.is_empty() {
+            return Err(NvModStatus::InvalidArg);
         }
-        SyncError::PayloadTooLarge { .. }
-        | SyncError::SlotLimitExceeded { .. }
-        | SyncError::OutOfOrderGapLimitExceeded { .. }
-        | SyncError::InvalidValue(_)
-        | SyncError::SlotKindMismatch { .. }
-        | SyncError::RoomMismatch { .. }
-        | SyncError::EpochMismatch { .. }
-        | SyncError::PeerSpoofing { .. }
-        | SyncError::UnsupportedVersion(_)
-        | SyncError::InvalidOp(_)
-        | SyncError::InvalidRole(_)
-        | SyncError::InvalidAuthorityMode(_)
-        | SyncError::InvalidRejectReason(_)
-        | SyncError::NonZeroReserved(_)
-        | SyncError::UnknownFlags(_)
-        | SyncError::InvalidEntryCount { .. }
-        | SyncError::CborDecode(_)
-        | SyncError::CborEncode(_) => NvModStatus::InvalidArg,
-        _ => NvModStatus::InternalError,
+        let (op, status) = {
+            let mut st = self.lock_inner();
+            let entry = st.rooms.get_mut(&room.raw()).ok_or(NvModStatus::NullHandle)?;
+            let state_key = entry.record_key_name(key);
+            let op = write(&mut entry.client, state_key).map_err(map_sync_error)?;
+            entry
+                .client
+                .doc_mut()
+                .drain_dirty_slots(&mut entry.dirty_scratch);
+            (op, map_status(entry.client.status()))
+        };
+        let _ = push_sync_doc_changed(RoomDirtyEvent {
+            room_id: room.raw(),
+            changed_keys: vec![key.to_owned()],
+            status,
+        });
+        if matches!(status, RoomStatus::Connected | RoomStatus::Syncing) {
+            let _ = push_sync_outbound_ready(room.raw(), false);
+        }
+        Ok(map_op_id(op))
     }
 }
 
@@ -222,6 +205,31 @@ impl SyncHybrid for DirectSyncEngine {
             .get(&room.raw())
             .map(|e| map_status(e.client.status()))
             .ok_or(NvModStatus::NullHandle)
+    }
+
+    fn refusal(&mut self, room: SyncRoomHandle) -> Result<Option<RoomRefusal>, NvModStatus> {
+        let st = self.lock_inner();
+        let entry = st.rooms.get(&room.raw()).ok_or(NvModStatus::NullHandle)?;
+        Ok(entry.client.join_refusal().map(|refusal| RoomRefusal {
+            reason: map_reason(refusal.reason),
+            detail: refusal.detail.clone(),
+        }))
+    }
+
+    fn access(&mut self, room: SyncRoomHandle) -> Result<RoomAccess, NvModStatus> {
+        let st = self.lock_inner();
+        let entry = st.rooms.get(&room.raw()).ok_or(NvModStatus::NullHandle)?;
+        Ok(entry.standing().1)
+    }
+
+    fn person(
+        &mut self,
+        room: SyncRoomHandle,
+        peer_id: u64,
+    ) -> Result<Option<SyncPerson>, NvModStatus> {
+        let st = self.lock_inner();
+        let entry = st.rooms.get(&room.raw()).ok_or(NvModStatus::NullHandle)?;
+        Ok(entry.person(PeerId::new(peer_id)))
     }
 
     fn connect(&mut self, room: SyncRoomHandle) -> Result<(), NvModStatus> {
@@ -267,36 +275,8 @@ impl SyncHybrid for DirectSyncEngine {
         value: SyncValue,
         now_ms: u64,
     ) -> Result<SyncOpId, NvModStatus> {
-        if key.is_empty() {
-            return Err(NvModStatus::InvalidArg);
-        }
-        let crdt_val = to_crdt_value(value);
-        let (op_id, status, connected) = {
-            let mut st = self.lock_inner();
-            let entry = st.rooms.get_mut(&room.raw()).ok_or(NvModStatus::NullHandle)?;
-            let sk = entry.record_key_name(key);
-            let op = entry
-                .client
-                .set_lww(sk, &crdt_val, now_ms)
-                .map_err(map_sync_error)?;
-            entry.dirty_scratch.clear();
-            entry.client.doc_mut().drain_dirty_slots(&mut entry.dirty_scratch);
-            let st_now = map_status(entry.client.status());
-            let connected = matches!(
-                entry.client.status(),
-                CoreRoomStatus::Connected | CoreRoomStatus::Syncing
-            );
-            (map_op_id(op), st_now, connected)
-        };
-        let _ = push_sync_doc_changed(RoomDirtyEvent {
-            room_id: room.raw(),
-            changed_keys: vec![key.to_owned()],
-            status,
-        });
-        if connected {
-            let _ = push_sync_outbound_ready(room.raw(), false);
-        }
-        Ok(op_id)
+        let value = to_crdt_value(value);
+        self.write(room, key, |client, key| client.set_lww(key, &value, now_ms))
     }
 
     fn get_lww(&mut self, room: SyncRoomHandle, key: &str) -> Result<Option<SyncValue>, NvModStatus> {
@@ -315,36 +295,8 @@ impl SyncHybrid for DirectSyncEngine {
         key: &str,
         value: SyncValue,
     ) -> Result<SyncOpId, NvModStatus> {
-        if key.is_empty() {
-            return Err(NvModStatus::InvalidArg);
-        }
-        let crdt_val = to_crdt_value(value);
-        let (op_id, status, connected) = {
-            let mut st = self.lock_inner();
-            let entry = st.rooms.get_mut(&room.raw()).ok_or(NvModStatus::NullHandle)?;
-            let sk = entry.record_key_name(key);
-            let op = entry
-                .client
-                .rga_push(sk, &crdt_val)
-                .map_err(map_sync_error)?;
-            entry.dirty_scratch.clear();
-            entry.client.doc_mut().drain_dirty_slots(&mut entry.dirty_scratch);
-            let st_now = map_status(entry.client.status());
-            let connected = matches!(
-                entry.client.status(),
-                CoreRoomStatus::Connected | CoreRoomStatus::Syncing
-            );
-            (map_op_id(op), st_now, connected)
-        };
-        let _ = push_sync_doc_changed(RoomDirtyEvent {
-            room_id: room.raw(),
-            changed_keys: vec![key.to_owned()],
-            status,
-        });
-        if connected {
-            let _ = push_sync_outbound_ready(room.raw(), false);
-        }
-        Ok(op_id)
+        let value = to_crdt_value(value);
+        self.write(room, key, |client, key| client.rga_push(key, &value))
     }
 
     fn list_delete(
@@ -353,36 +305,8 @@ impl SyncHybrid for DirectSyncEngine {
         key: &str,
         target: SyncOpId,
     ) -> Result<SyncOpId, NvModStatus> {
-        if key.is_empty() {
-            return Err(NvModStatus::InvalidArg);
-        }
-        let target_op = OpId::new(PeerId::new(target.peer_id), target.seq);
-        let (op_id, status, connected) = {
-            let mut st = self.lock_inner();
-            let entry = st.rooms.get_mut(&room.raw()).ok_or(NvModStatus::NullHandle)?;
-            let sk = entry.record_key_name(key);
-            let op = entry
-                .client
-                .rga_delete(sk, target_op)
-                .map_err(map_sync_error)?;
-            entry.dirty_scratch.clear();
-            entry.client.doc_mut().drain_dirty_slots(&mut entry.dirty_scratch);
-            let st_now = map_status(entry.client.status());
-            let connected = matches!(
-                entry.client.status(),
-                CoreRoomStatus::Connected | CoreRoomStatus::Syncing
-            );
-            (map_op_id(op), st_now, connected)
-        };
-        let _ = push_sync_doc_changed(RoomDirtyEvent {
-            room_id: room.raw(),
-            changed_keys: vec![key.to_owned()],
-            status,
-        });
-        if connected {
-            let _ = push_sync_outbound_ready(room.raw(), false);
-        }
-        Ok(op_id)
+        let target = OpId::new(PeerId::new(target.peer_id), target.seq);
+        self.write(room, key, |client, key| client.rga_delete(key, target))
     }
 
     fn list_read(
@@ -418,35 +342,7 @@ impl SyncHybrid for DirectSyncEngine {
         key: &str,
         delta: u64,
     ) -> Result<SyncOpId, NvModStatus> {
-        if key.is_empty() {
-            return Err(NvModStatus::InvalidArg);
-        }
-        let (op_id, status, connected) = {
-            let mut st = self.lock_inner();
-            let entry = st.rooms.get_mut(&room.raw()).ok_or(NvModStatus::NullHandle)?;
-            let sk = entry.record_key_name(key);
-            let op = entry
-                .client
-                .pn_increment(sk, delta)
-                .map_err(map_sync_error)?;
-            entry.dirty_scratch.clear();
-            entry.client.doc_mut().drain_dirty_slots(&mut entry.dirty_scratch);
-            let st_now = map_status(entry.client.status());
-            let connected = matches!(
-                entry.client.status(),
-                CoreRoomStatus::Connected | CoreRoomStatus::Syncing
-            );
-            (map_op_id(op), st_now, connected)
-        };
-        let _ = push_sync_doc_changed(RoomDirtyEvent {
-            room_id: room.raw(),
-            changed_keys: vec![key.to_owned()],
-            status,
-        });
-        if connected {
-            let _ = push_sync_outbound_ready(room.raw(), false);
-        }
-        Ok(op_id)
+        self.write(room, key, |client, key| client.pn_increment(key, delta))
     }
 
     fn counter_decrement(
@@ -455,35 +351,7 @@ impl SyncHybrid for DirectSyncEngine {
         key: &str,
         delta: u64,
     ) -> Result<SyncOpId, NvModStatus> {
-        if key.is_empty() {
-            return Err(NvModStatus::InvalidArg);
-        }
-        let (op_id, status, connected) = {
-            let mut st = self.lock_inner();
-            let entry = st.rooms.get_mut(&room.raw()).ok_or(NvModStatus::NullHandle)?;
-            let sk = entry.record_key_name(key);
-            let op = entry
-                .client
-                .pn_decrement(sk, delta)
-                .map_err(map_sync_error)?;
-            entry.dirty_scratch.clear();
-            entry.client.doc_mut().drain_dirty_slots(&mut entry.dirty_scratch);
-            let st_now = map_status(entry.client.status());
-            let connected = matches!(
-                entry.client.status(),
-                CoreRoomStatus::Connected | CoreRoomStatus::Syncing
-            );
-            (map_op_id(op), st_now, connected)
-        };
-        let _ = push_sync_doc_changed(RoomDirtyEvent {
-            room_id: room.raw(),
-            changed_keys: vec![key.to_owned()],
-            status,
-        });
-        if connected {
-            let _ = push_sync_outbound_ready(room.raw(), false);
-        }
-        Ok(op_id)
+        self.write(room, key, |client, key| client.pn_decrement(key, delta))
     }
 
     fn counter_value(&mut self, room: SyncRoomHandle, key: &str) -> Result<i64, NvModStatus> {
@@ -546,24 +414,31 @@ impl SyncHybrid for DirectSyncEngine {
         bytes: &[u8],
         now_ms: u64,
     ) -> Result<(), NvModStatus> {
-        let (res, changed_keys, prev_status, new_status, has_outbound) = {
+        let (res, changed_keys, before, after, has_outbound, peers) = {
             let mut st = self.lock_inner();
             let entry = st.rooms.get_mut(&room.raw()).ok_or(NvModStatus::NullHandle)?;
-            let prev = map_status(entry.client.status());
+            let before = entry.standing();
+            let people = entry.client.people().revision();
             let res = entry
                 .client
                 .handle_sync_bytes(bytes, MAX_INBOUND_SYNC_FRAME_BYTES, now_ms);
             let keys = entry.drain_dirty_key_names();
-            let next = map_status(entry.client.status());
+            let after = entry.standing();
             let has_out = !entry.client.sync_outbox.is_empty();
-            (res, keys, prev, next, has_out)
+            let peers = (entry.client.people().revision() != people)
+                .then(|| entry.snapshot_peers())
+                .filter(|peers| !peers.is_empty());
+            (res, keys, before, after, has_out, peers)
         };
-        if !changed_keys.is_empty() || prev_status != new_status {
+        if !changed_keys.is_empty() || before != after {
             let _ = push_sync_doc_changed(RoomDirtyEvent {
                 room_id: room.raw(),
                 changed_keys,
-                status: new_status,
+                status: after.0,
             });
+        }
+        if let Some(peers) = peers {
+            let _ = push_sync_presence_changed(room.raw(), peers);
         }
         if has_outbound {
             let _ = push_sync_outbound_ready(room.raw(), false);

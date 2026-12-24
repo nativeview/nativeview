@@ -6,7 +6,7 @@ use nativeview_sync::{
     decode_cbor_bounded, encode_presence_frame_into, encode_single_presence_into,
     impl_sync_value_cbor, seq_is_newer, validate_cbor_slice, AuthorityMode, CborSync, CrdtRecord,
     CrdtValue, HlcTimestamp, MemorySyncHub, NetworkFaults, OpId, OutboundChannel, PeerId,
-    PeerPrincipal, PeerRole, PresenceEntryHeader, PresenceEntryRef, PresenceFrameHeader,
+    PeerPrincipal, PeerRole, Person, PresenceEntryHeader, PresenceEntryRef, PresenceFrameHeader,
     PresenceFrameView, PresenceIngestOutcome, PresenceOp, PresenceTable, PresenceThrottler,
     PresenceTickScratch, Room, RoomConfig, RoomId, RoomPolicy, RoomStatus, SessionId, StateKey,
     SyncBody, SyncClient, SyncDoc, SyncError, SyncFrame, SyncKeyScope, SyncRejectReason, SyncValue,
@@ -256,7 +256,6 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
                 last_seq: 0,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: VersionVector::new(),
             },
         ),
@@ -450,17 +449,17 @@ fn server_validated_mode_emits_reject_and_monotone_compensating_crdt_convergence
     }
 
     impl RoomPolicy for StrictPolicy {
-        fn authorize_join(
+        fn authorize(
             &self,
             _room_id: RoomId,
+            person: &Person,
             _peer_id: PeerId,
-            _role: PeerRole,
-            token: &str,
-        ) -> Result<(), SyncRejectReason> {
-            if token == "banned" {
+            requested: PeerRole,
+        ) -> Result<PeerRole, SyncRejectReason> {
+            if person.id().as_str() == "banned" {
                 Err(SyncRejectReason::Unauthorized)
             } else {
-                Ok(())
+                Ok(requested)
             }
         }
 
@@ -468,10 +467,8 @@ fn server_validated_mode_emits_reject_and_monotone_compensating_crdt_convergence
             &self,
             principal: &PeerPrincipal,
             record: &CrdtRecord,
+            _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {
-            if principal.role == PeerRole::ReadOnly {
-                return Err((SyncRejectReason::Unauthorized, "read-only"));
-            }
             match record {
                 CrdtRecord::LwwSet { entity_id, .. }
                     if *entity_id == self.locked_key.raw()
@@ -512,11 +509,11 @@ fn server_validated_mode_emits_reject_and_monotone_compensating_crdt_convergence
 
     let s_admin = hub.add_client(SyncClient::new(room_id, admin_peer));
     let s_user = hub.add_client(SyncClient::new(room_id, user_peer));
-    let s_banned = hub.add_client(SyncClient::with_options(
+    let banned = Person::new("banned", "Mallory").unwrap();
+    let s_banned = hub.add_client_of(banned, SyncClient::with_options(
         room_id,
         PeerId::new(99),
         PeerRole::CrdtPeer,
-        "banned",
         16,
         15_000,
     ));
@@ -764,7 +761,6 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
                 last_seq: 0,
                 peer_id: PeerId::new(1),
                 role: PeerRole::CrdtPeer,
-                token: "tok-123".into(),
                 version_vector: vv.clone(),
             },
         ),
@@ -772,6 +768,7 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
             room_id,
             SyncBody::JoinAck {
                 assigned_peer_id: PeerId::new(1),
+                role: nativeview_sync::PeerRole::CrdtPeer,
                 authority_mode: AuthorityMode::ServerValidated,
                 presence_hz: 30,
                 max_presence_bytes: 256,
@@ -791,6 +788,7 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
                 sender: PeerId::new(1),
                 room_epoch: 2,
                 version_vector: vv.clone(),
+                people: 0,
             },
         ),
         SyncFrame::new(

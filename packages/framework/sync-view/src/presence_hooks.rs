@@ -1,5 +1,8 @@
 //! Split-trigger multiplayer presence hooks ([`use_presence`], [`use_presence_reader`]).
 //!
+//! Metadata is what a peer says about itself. Who it is, the server says: `person` in the entries
+//! here, and [`crate::use_people`].
+//!
 //! Calling `use_presence` or `use_presence_reader` NEVER subscribes the calling scope.
 //! - `.online_count()` and `.peers_meta()` track ONLY `presence_meta_trigger` (join/leave/meta).
 //! - `.others()`, `.cursors()`, and `.for_each_cursor(...)` track ONLY `presence_cursor_trigger`.

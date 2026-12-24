@@ -41,7 +41,7 @@ pub fn next_broker_node_id() -> u64 {
 /// Notification delivered from a [`RoomBroker`] to a subscribed server node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoomBrokerNotification<'a> {
-    /// Validated borrowed `NVSB` v1 packet received from the broker bus.
+    /// Validated borrowed `NVSB` v2 packet received from the broker bus.
     Packet(RoomBrokerPacketView<'a>),
     /// Broker link reconnected after a disconnect, partition, or bounded queue overflow.
     ///
@@ -149,10 +149,10 @@ impl fmt::Debug for RoomBrokerBridgeGuard {
 /// built-in zero-dependency TCP relay ([`TcpRoomBroker`]), or external pub/sub buses (Redis,
 /// NATS, Kafka, etc.).
 pub trait RoomBroker: Send + Sync + 'static {
-    /// Publishes one encoded `NVSB` v1 room broker packet to sibling server nodes.
+    /// Publishes one encoded `NVSB` v2 room broker packet to sibling server nodes.
     fn publish_packet(&self, packet: &[u8]);
 
-    /// Attempts to publish one encoded `NVSB` v1 room broker packet, returning `true` if accepted
+    /// Attempts to publish one encoded `NVSB` v2 room broker packet, returning `true` if accepted
     /// or `false` if shed due to transport backpressure or disconnection.
     #[inline]
     fn try_publish_packet(&self, packet: &[u8]) -> bool {

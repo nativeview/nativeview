@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## People and access in rooms
+
+- **The server says who is behind a peer (`packages/framework/sync/src/people.rs`, wire version 5)**. Rooms used to know only what a client sent: a token, and in presence a name of its own choice.
+  - `Person` (stable id, name, picture) comes from the connection: `SyncWireServerConfig::with_person_resolver` for QUIC, WebTransport, and WebSocket, `SyncLiveHttpService::with_person` for hosted pages, `Connection` for a bare `Room`.
+  - A peer id belongs to its person for good. Somebody else who joins with it is refused (`PeerIdTaken`), also after a restart. The same person gets in at once, even while an old connection lingers; before, they were locked out until the server noticed.
+  - Clients learn the person of every author and everyone present (`RoomHandle::person_of`, `present_people`, `use_people`, `PeerMeta::person`; `person` and `PeerPresence.person` in the generated SDKs). A new name (`describe_person`) shows everywhere, also on old texts.
+- **Access can change while people are connected**: `recheck_access` asks the `RoomPolicy` again, for one person or all, one room or all, on every server node. A reader cannot write from the next record on. Whoever is out gets the reason as the last frame: what waited in the room or in the queue of `NvWireServer` is withdrawn (`withdraw_queued`). The client keeps what it had not sent and does not knock again by itself.
+- **Sessions the server hosts obey the policy.** `commit_host_records` used to write into the room without asking it. Now the policy admits them, judges their records, and ends them with the access; they take back what it refuses.
+- **Rooms can be saved** (`Room::save` / `restore`, `RoomRegistry::save_room` / `restore_room`): document, people, and refusals their authors may not have heard of.
+- **Changed API**: `RoomPolicy::authorize_join` is `authorize` and returns the granted role; `validate_record` also gets the `People`. The join token is gone from `SyncClient`, `JoinRoom`, and `PeerPrincipal`. `open_ui_subscription` and `open_html_dsd_stream` take the person. `PeerConnectInfo::user` replaces `extract_upgrade_principal`. The room broker speaks `NVSB` version 2.
+- **Fixed on the way**: a member whose next join was refused stayed in the room and went on receiving everything; `nativeview-sync` with the feature `devtools` did not compile.
+
+---
+
 ## A Server Knows Who Connects
 
 - **`serve_connections_with_config` (`nativeview-http-hyper`)** makes the service of each accepted connection from the address of its other end. `serve_service_with_config` dropped that address, so a server could neither limit callers nor tell a header written by its reverse proxy from one written by a client. It costs nothing per request; `serve_service_with_config` is now the case in which all connections share one service.

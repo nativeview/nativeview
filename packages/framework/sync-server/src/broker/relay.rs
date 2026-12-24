@@ -1,5 +1,5 @@
 //! Zero-dependency async TCP fanout relay ([`TcpRoomRelay`]) forwarding 4-byte LE length-prefixed
-//! validated `NVSB` v1 frames across peer server nodes over bounded per-peer queues.
+//! validated `NVSB` v2 frames across peer server nodes over bounded per-peer queues.
 
 use core::fmt;
 use std::collections::HashMap;
@@ -32,7 +32,7 @@ pub struct TcpRoomRelayConfig {
     /// Bounded outbound frame queue depth per connected node. Slow nodes whose queue overflows
     /// are cleanly disconnected so they reconnect and perform CRDT anti-entropy resync.
     pub per_peer_queue_cap: usize,
-    /// Maximum accepted `NVSB` v1 frame byte length (clamped to [`MAX_ROOM_BROKER_FRAME_BYTES`]).
+    /// Maximum accepted `NVSB` v2 frame byte length (clamped to [`MAX_ROOM_BROKER_FRAME_BYTES`]).
     pub max_frame_bytes: usize,
     /// Maximum simultaneous connected peer nodes.
     pub max_peers: usize,
@@ -106,7 +106,7 @@ struct RelayState {
     peers: HashMap<u64, RelayPeer>,
 }
 
-/// Zero-dependency async TCP fanout relay forwarding validated 4-byte LE length-prefixed `NVSB` v1
+/// Zero-dependency async TCP fanout relay forwarding validated 4-byte LE length-prefixed `NVSB` v2
 /// frames to all other connected server nodes over bounded per-peer channels.
 ///
 /// Slow nodes whose outbound queue overflows are disconnected cleanly so their

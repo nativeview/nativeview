@@ -5,7 +5,7 @@ use super::*;
 // ============================================================================
 
 #[test]
-fn nvsb_v1_codec_roundtrip_and_strict_rejections() {
+fn nvsb_codec_roundtrip_and_strict_rejections() {
     let room_id = RoomId::of("codec-test-room");
     let payload_kinds = [
         RoomBrokerKind::CrdtDelta,
@@ -87,7 +87,7 @@ fn nvsb_v1_codec_roundtrip_and_strict_rejections() {
     );
 
     // Bad version.
-    for bad_ver in [0u8, 2, 255] {
+    for bad_ver in [0u8, ROOM_BROKER_VERSION - 1, ROOM_BROKER_VERSION + 1, 255] {
         let mut buf = valid.clone();
         buf[4] = bad_ver;
         assert_eq!(
@@ -99,7 +99,7 @@ fn nvsb_v1_codec_roundtrip_and_strict_rejections() {
     }
 
     // Unknown kind discriminant.
-    for bad_kind in [0u8, 6, 99, 255] {
+    for bad_kind in [0u8, 7, 99, 255] {
         let mut buf = valid.clone();
         buf[5] = bad_kind;
         assert_eq!(
@@ -250,10 +250,10 @@ fn memory_broker_three_node_crdt_presence_peer_left_and_raii_detach() {
     }));
 
     let mut ui_meta_only = node3
-        .open_ui_subscription(room_id, PresenceSubscription::MetaOnly, 1_000)
+        .open_ui_subscription(room_id, &nativeview_sync::Person::anonymous(), PresenceSubscription::MetaOnly, 1_000)
         .expect("meta_only ui sub");
     let mut ui_full = node3
-        .open_ui_subscription(room_id, PresenceSubscription::Full, 1_000)
+        .open_ui_subscription(room_id, &nativeview_sync::Person::anonymous(), PresenceSubscription::Full, 1_000)
         .expect("full ui sub");
 
     let mut out = Vec::new();
@@ -392,8 +392,15 @@ fn memory_broker_three_node_crdt_presence_peer_left_and_raii_detach() {
     node1
         .handle_presence_bytes(sid_a, &p_join, 2_010, &mut out)
         .expect("peer A presence join");
-    assert!(matches!(ui_meta_only.rx.try_recv(), Ok(RoomUiEvent::Presence(_))));
-    assert!(matches!(ui_full.rx.try_recv(), Ok(RoomUiEvent::Presence(_))));
+    // Who joined, the sessions hear before that, as frames of the document channel.
+    let next = |ui: &mut nativeview_sync_server::UiRoomSubscription| loop {
+        match ui.rx.try_recv() {
+            Ok(RoomUiEvent::SyncDelta(_)) => {}
+            other => break other,
+        }
+    };
+    assert!(matches!(next(&mut ui_meta_only), Ok(RoomUiEvent::Presence(_))));
+    assert!(matches!(next(&mut ui_full), Ok(RoomUiEvent::Presence(_))));
 
     let p_move = encode_presence_update(room_id, peer_a, 2, Some((99.0, 144.0)), false, b"alice", 2_050);
     out.clear();

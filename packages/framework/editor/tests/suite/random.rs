@@ -293,6 +293,7 @@ impl RoomPolicy for Moody {
         &self,
         _: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         let id = record.op_ids().id;
         let mixed = (id.seq ^ (id.peer.0 << 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);

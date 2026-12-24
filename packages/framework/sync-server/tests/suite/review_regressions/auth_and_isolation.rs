@@ -329,7 +329,7 @@ async fn p0_4_and_p1_9_multi_user_live_isolation_body_drop_and_full_control_shut
     })
     .expect("tiny pool");
     let sub = registry
-        .open_ui_subscription(room_id, PresenceSubscription::None, now_ms())
+        .open_ui_subscription(room_id, &nativeview_sync::Person::anonymous(), PresenceSubscription::None, now_ms())
         .expect("sub");
     let (_init, handle) = tiny_pool
         .spawn_session(

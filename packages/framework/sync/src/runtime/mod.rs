@@ -4,11 +4,13 @@
 
 mod ingest;
 mod ops;
+mod people;
 mod text;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod service;
 
 use core::any::TypeId;
+use std::collections::BTreeMap;
 
 use nativeview_crdt::OpIdShift;
 use nativeview_crdt::text::TextHistory;
@@ -18,8 +20,9 @@ use crate::client::RejectedOp;
 use crate::handles::SharedAny;
 use crate::presence::state::{LocalPresenceState, PresenceSnapshotCaches};
 use crate::{
-    CrdtRecord, OpId, PeerId, PresenceTable, RoomId, RoomStatus, Shared, StateKey,
-    SyncClient, SyncDoc, SyncError, SyncSlotId, SyncSlotKind,
+    CrdtRecord, OpId, PeerId, PeerRole, People, Person, PresenceTable, RoomId, RoomStatus, Shared, StateKey,
+    SyncClient, SyncDoc, SyncError, SyncRejectReason, SyncSlotId,
+    SyncSlotKind,
 };
 
 pub use text::TextEditor;
@@ -47,9 +50,10 @@ pub enum OutboundWakeKind {
 /// Snapshot of non-slot room signal versions returned by [`RoomHandle::drain_dirty_ui`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirtyUiSnapshot {
-    /// Monotonic version counter bumped when [`RoomStatus`] changes.
+    /// Monotonic version counter bumped when [`RoomStatus`] or the role changes.
     pub status_version: u32,
-    /// Monotonic version counter bumped on peer join, leave, or metadata edits.
+    /// Monotonic version counter bumped on peer join, leave, or metadata edits, and when
+    /// something about the people of the room changes.
     pub presence_meta_version: u32,
     /// Monotonic version counter bumped on remote cursor or metadata updates.
     pub presence_cursor_version: u32,
@@ -109,6 +113,22 @@ pub(crate) struct InProcessRoom {
     pub(crate) presence: PresenceTable,
     pub(crate) status: RoomStatus,
     pub(crate) host_records: Vec<CrdtRecord>,
+    /// For whom this handle works, if the server knows.
+    pub(crate) person: Option<Person>,
+    pub(crate) role: PeerRole,
+    pub(crate) people: People,
+    /// Why the room last refused a write, by key, until the next write.
+    pub(crate) key_rejections: BTreeMap<StateKey, SyncRejectReason>,
+}
+
+impl InProcessRoom {
+    /// The room lists a peer once it has written; its own user knows who it is before that.
+    pub(crate) fn claim_own_peer(&mut self) {
+        if let Some(person) = &self.person {
+            let peer = self.doc.local_peer();
+            self.people.bind(peer, person, 0, 0, |_| true);
+        }
+    }
 }
 
 pub(crate) enum SyncRoomBackend {
@@ -158,6 +178,21 @@ impl SyncRoomBackend {
     }
 
     #[inline]
+    pub(crate) fn people(&self) -> &People {
+        match self {
+            Self::Client(c) => c.people(),
+            Self::InProcess(ip) => &ip.people,
+        }
+    }
+
+    fn role(&self) -> PeerRole {
+        match self {
+            Self::Client(c) => c.role(),
+            Self::InProcess(ip) => ip.role,
+        }
+    }
+
+    #[inline]
     pub(crate) fn presence(&self) -> &PresenceTable {
         match self {
             Self::Client(c) => c.presence(),
@@ -177,7 +212,8 @@ impl SyncRoomBackend {
 pub(crate) struct RuntimeState {
     pub(crate) backend: SyncRoomBackend,
     pub(crate) clock: Shared<dyn SyncClock>,
-    pub(crate) last_status: RoomStatus,
+    pub(crate) last_status: (RoomStatus, PeerRole),
+    pub(crate) last_people: u64,
     pub(crate) last_peer_id: PeerId,
     pub(crate) status_version: u32,
     pub(crate) presence_meta_version: u32,
@@ -198,12 +234,14 @@ pub(crate) struct RuntimeState {
 
 impl RuntimeState {
     fn new(backend: SyncRoomBackend, clock: Shared<dyn SyncClock>) -> Self {
-        let initial_status = backend.status();
+        let initial_status = (backend.status(), backend.role());
+        let last_people = backend.people().revision();
         let initial_peer = backend.peer_id();
         Self {
             backend,
             clock,
             last_status: initial_status,
+            last_people,
             last_peer_id: initial_peer,
             status_version: 1,
             presence_meta_version: 1,
@@ -226,7 +264,7 @@ impl RuntimeState {
     /// the UI wake callback iff any UI-visible state changed.
     pub(crate) fn sync_versions_and_pick_wake(&mut self, slots_changed: bool) -> Option<UiWakeCb> {
         let mut any_changed = slots_changed;
-        let cur_status = self.backend.status();
+        let cur_status = (self.backend.status(), self.backend.role());
         if cur_status != self.last_status {
             self.last_status = cur_status;
             self.status_version = self.status_version.wrapping_add(1);
@@ -240,7 +278,12 @@ impl RuntimeState {
         }
 
         let (remote_meta, remote_cursor) = self.backend.presence_mut().take_ui_dirty();
-        let meta_changed = remote_meta || self.local_presence.take_meta_dirty() || peer_rebound;
+        let people = self.backend.people().revision();
+        let people_changed = core::mem::replace(&mut self.last_people, people) != people;
+        let meta_changed = remote_meta
+            || self.local_presence.take_meta_dirty()
+            || peer_rebound
+            || people_changed;
         let remote_cursor_changed = remote_cursor || meta_changed;
         let local_cursor_changed = self.local_presence.take_cursor_dirty() || meta_changed;
 
@@ -351,6 +394,10 @@ impl RoomHandle {
                     presence,
                     status: RoomStatus::Connected,
                     host_records: Vec::new(),
+                    person: None,
+                    role: PeerRole::CrdtPeer,
+                    people: People::default(),
+                    key_rejections: BTreeMap::new(),
                 })),
                 clock,
             )),

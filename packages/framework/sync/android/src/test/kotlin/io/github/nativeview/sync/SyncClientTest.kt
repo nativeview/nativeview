@@ -6,12 +6,15 @@ import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.PeerPresence
+import io.github.nativeview.hybrid.RefusalReason
+import io.github.nativeview.hybrid.RoomAccess
 import io.github.nativeview.hybrid.RoomDirtyEvent
 import io.github.nativeview.hybrid.RoomStatus
 import io.github.nativeview.hybrid.SyncClient
 import io.github.nativeview.hybrid.SyncDirectConstants
 import io.github.nativeview.hybrid.SyncDocChangedEvent
 import io.github.nativeview.hybrid.SyncOpId
+import io.github.nativeview.hybrid.SyncPerson
 import io.github.nativeview.hybrid.SyncValue
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -268,6 +271,23 @@ class SyncClientTest {
                         refusal[32] = 8
                         client.ingestSyncFrame(alice, refusal, 3_020)
                         assertEquals(RoomStatus.Refused, client.status(alice))
+                        assertEquals(
+                            RefusalReason.UnsupportedVersion,
+                            client.refusal(alice)?.reason,
+                        )
+                        assertEquals(RoomAccess.ReadWrite, client.access(alice))
+
+                        // The room says that peer 2 is "Ann", with id "a": operation 8, then the
+                        // update.
+                        assertEquals(null, client.person(alice, 2L))
+                        val people = refusal.copyOf(12) + byteArrayOf(
+                            0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+                            97, 3, 0, 0, 0, 65, 110, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0,
+                            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        )
+                        people[1] = 8
+                        client.ingestSyncFrame(alice, people, 3_030)
+                        assertEquals(SyncPerson("a", "Ann", null), client.person(alice, 2L))
 
                         alice.close()
                         bob.close()

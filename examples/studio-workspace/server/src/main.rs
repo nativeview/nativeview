@@ -30,7 +30,7 @@ use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 use nativeview_studio_workspace_app::{
-    DEFAULT_STUDIO_ROOM_NAME, STUDIO_ROOM_ID, make_studio_live_room_surface, parse_sha256_hex,
+    DEFAULT_STUDIO_ROOM_NAME, STUDIO_ROOM_ID, demo_login_person, make_studio_live_room_surface, parse_sha256_hex,
 };
 
 use http_service::{LoopbackOriginWsPolicy, build_composite_service, build_https_h2_tls_config};
@@ -205,7 +205,7 @@ async fn run() -> Result<(), String> {
     let wire_cfg = NvWireServerConfig::new(quic_bind, wss_bind, token.clone())
         .with_ws_upgrade_policy(ws_policy)
         .with_token_verifier(Arc::new(move |tok| {
-            tok == expected_tok || tok == expected_thin
+            tok == expected_thin || demo_login_person(&expected_tok, tok).is_some()
         }));
     let wire_server = Arc::new(
         NvWireServer::bind_async(wire_cfg)
@@ -216,6 +216,7 @@ async fn run() -> Result<(), String> {
     let https_tls = TlsAcceptor::from(build_https_h2_tls_config(https_cert)?);
 
     let thin_tok_match = thin_token.clone();
+    let login_secret = token.clone();
     let sync_wire = Arc::new(
         SyncWireServer::attach(
             Arc::clone(&wire_server),
@@ -223,6 +224,9 @@ async fn run() -> Result<(), String> {
             Some(ui_pool.clone()),
             SyncWireServerConfig::default()
                 .with_presence_tick_interval(Duration::from_millis(25))
+                .with_person_resolver(Arc::new(move |info| {
+                    demo_login_person(&login_secret, &info.bearer_token)
+                }))
                 .with_thin_client_selector(Arc::new(move |info| {
                     (info.bearer_token == thin_tok_match)
                         .then(|| (room_id, Arc::clone(&thin_factory)))

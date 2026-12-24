@@ -3,6 +3,7 @@
 nativeview_test_support::install_counting_allocator!();
 
 mod join_refusal;
+mod people;
 mod broker;
 mod broker_e2e;
 mod dsd_stream_boundary_registration;

@@ -105,6 +105,11 @@ fn in_process(
             actual: frame.room_id,
         });
     }
+    if let SyncBody::People(update) = &frame.body {
+        ip.people.follow(update);
+        ip.claim_own_peer();
+        return Ok(());
+    }
     let completes = frame.completes(ip.doc.version_vector());
     let SyncBody::SyncDelta { room_epoch, delta } = frame.body else {
         return Ok(());

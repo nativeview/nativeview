@@ -23,6 +23,7 @@ impl RoomPolicy for Door {
         &self,
         _: &PeerPrincipal,
         _: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         if self.0.load(Ordering::Relaxed) {
             return Err((SyncRejectReason::RateLimited, "closed"));
@@ -91,6 +92,7 @@ impl RoomPolicy for NoX {
         &self,
         _: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         let CrdtRecord::Text { op, .. } = record else {
             return Ok(());

@@ -52,7 +52,6 @@ fn join_local_peer<P: RoomPolicy + Send + 'static>(
             last_seq: 0,
             peer_id,
             role: PeerRole::CrdtPeer,
-            token: String::new(),
             version_vector: Default::default(),
         },
     )

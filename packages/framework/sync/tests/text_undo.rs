@@ -23,6 +23,7 @@ impl RoomPolicy for Owner {
         &self,
         principal: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         let CrdtRecord::Text { op, .. } = record else {
             return Ok(());
@@ -339,6 +340,7 @@ impl RoomPolicy for Rule {
         &self,
         _: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         match record {
             CrdtRecord::Text { op, .. } if self.0(op) => {

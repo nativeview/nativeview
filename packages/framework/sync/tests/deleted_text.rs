@@ -162,11 +162,15 @@ impl RoomPolicy for NoWriting {
         &self,
         principal: &PeerPrincipal,
         record: &CrdtRecord,
+        people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         let CrdtRecord::Text { op, .. } = record else {
             return Ok(());
         };
-        let writes = op.added_text().next().is_some() || op.hides_text() || op.concerns_others();
+        let is_mine = |peer| people.is_same_person(peer, principal.peer_id);
+        let writes = op.added_text().next().is_some()
+            || op.hides_text()
+            || op.concerns_others(is_mine);
         if principal.peer_id == PeerId::new(3) && writes {
             return Err((SyncRejectReason::Unauthorized, "read only"));
         }

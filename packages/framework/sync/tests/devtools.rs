@@ -265,6 +265,7 @@ fn sync_plugin_ui_roundtrip_filter_flush_and_clear_log_on_connected_client() {
                 room_id,
                 SyncBody::JoinAck {
                     assigned_peer_id: PeerId::new(11),
+                    role: nativeview_sync::PeerRole::CrdtPeer,
                     authority_mode: nativeview_sync::AuthorityMode::ServerValidated,
                     presence_hz: 30,
                     max_presence_bytes: 256,
@@ -280,7 +281,9 @@ fn sync_plugin_ui_roundtrip_filter_flush_and_clear_log_on_connected_client() {
         let op_title = c.set_lww(TITLE.state_key(), &"Spec".to_owned(), 1_010).unwrap();
         c.pn_increment(SCORE.state_key(), 10).unwrap();
 
-        // Simulate a server SyncReject so conflicts appear in the plugin log.
+        // Simulate a server SyncReject so conflicts appear in the plugin log. A refusal of something
+        // that was never sent would be ignored.
+        let _ = c.pop_sync_outbound();
         c.handle_sync_frame(
             SyncFrame::new(
                 room_id,

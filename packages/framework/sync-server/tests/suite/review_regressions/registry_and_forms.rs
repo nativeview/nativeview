@@ -30,7 +30,6 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
                 last_seq: 0,
                 peer_id: PeerId::new(bad_peer),
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: VersionVector::new(),
             },
         )
@@ -56,7 +55,6 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
                 last_seq: 0,
                 peer_id: PeerId::new(pid),
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: VersionVector::new(),
             },
         )
@@ -114,7 +112,7 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
     assert!(any_expired, "peer 2 should have expired");
 
     let mut meta_sub = reg
-        .open_ui_subscription(room_a, PresenceSubscription::MetaOnly, t0 + 130)
+        .open_ui_subscription(room_a, &nativeview_sync::Person::anonymous(), PresenceSubscription::MetaOnly, t0 + 130)
         .expect("meta sub");
     assert!(
         meta_sub.host_peer.as_u64() >= RESERVED_SERVER_PEER_MIN
@@ -231,7 +229,6 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
             last_seq: 0,
             peer_id: PeerId::new(30),
             role: PeerRole::CrdtPeer,
-            token: String::new(),
             version_vector: VersionVector::new(),
         },
     )
@@ -247,7 +244,6 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
             last_seq: 0,
             peer_id: PeerId::new(10),
             role: PeerRole::CrdtPeer,
-            token: String::new(),
             version_vector: VersionVector::new(),
         },
     )
@@ -337,7 +333,6 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
             last_seq: 0,
             peer_id: PeerId::new(101),
             role: PeerRole::CrdtPeer,
-            token: String::new(),
             version_vector: VersionVector::new(),
         },
     )

@@ -11,8 +11,13 @@ use crate::wire::{
 use super::{RejectedOp, RoomStatus, SyncClient};
 
 impl SyncClient {
+    /// The room does not take this client, or not any more. What it wrote and the room has not
+    /// confirmed stays, for a later join.
     fn refuse_join(&mut self, reason: SyncRejectReason, detail: String) {
         self.status = RoomStatus::Refused;
+        self.presence.clear();
+        self.pending_records.clear();
+        self.sync_outbox.clear();
         let refusal = RejectedOp {
             ops: IdSpan::new(OpId::new(self.peer_id, 0), 1),
             reason,
@@ -57,6 +62,7 @@ impl SyncClient {
         match frame.body {
             SyncBody::JoinAck {
                 assigned_peer_id,
+                role,
                 authority_mode,
                 presence_hz,
                 max_presence_bytes,
@@ -74,6 +80,7 @@ impl SyncClient {
                         });
                     }
                 }
+                self.role = role;
                 self.authority_mode = authority_mode;
                 self.presence_hz = presence_hz.max(1);
                 self.room_epoch = room_epoch;
@@ -118,6 +125,7 @@ impl SyncClient {
             SyncBody::SyncDigest {
                 room_epoch,
                 version_vector: remote_vv,
+                people,
                 ..
             } => {
                 if self.room_epoch != 0 && room_epoch != self.room_epoch {
@@ -145,7 +153,9 @@ impl SyncClient {
                         .as_catch_up(remote_vv.clone()),
                     );
                 }
-                if !self.doc.reported_version().dominates(&remote_vv) {
+                if !self.doc.reported_version().dominates(&remote_vv)
+                    || self.people.revision() < people
+                {
                     self.enqueue_digest_frame();
                 }
             }
@@ -204,7 +214,9 @@ impl SyncClient {
                 detail,
             } => {
                 // Sequence number 0 stands for no operation: this is about the client itself.
-                if rejected.id.seq == 0 && self.status == RoomStatus::Connecting {
+                if rejected.id.seq == 0
+                    && (self.status == RoomStatus::Connecting || reason.ends_membership())
+                {
                     self.refuse_join(reason, detail);
                     return Ok(());
                 }
@@ -223,6 +235,12 @@ impl SyncClient {
                     detail,
                 });
             }
+            SyncBody::People(update) => {
+                if !self.people.follow(&update) {
+                    self.enqueue_digest_frame();
+                }
+            }
+            SyncBody::AccessChanged { role } => self.role = role,
             SyncBody::JoinRoom { .. } | SyncBody::LeaveRoom { .. } => {}
         }
         Ok(())

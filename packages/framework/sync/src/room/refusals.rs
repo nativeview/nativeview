@@ -18,9 +18,9 @@ use crate::handles::StateKey;
 use crate::wire::SyncRejectReason;
 
 /// Refusals remembered per author.
-const MAX_REFUSALS_PER_PEER: usize = 256;
+pub(super) const MAX_REFUSALS_PER_PEER: usize = 256;
 /// Authors with remembered refusals.
-const MAX_REFUSED_PEERS: usize = 1_024;
+pub(super) const MAX_REFUSED_PEERS: usize = 1_024;
 
 /// Refused operations with consecutive ids and one reason.
 #[derive(Debug, Clone)]
@@ -28,7 +28,7 @@ pub(super) struct Refusal {
     pub(super) ids: IdSpan,
     pub(super) reason: SyncRejectReason,
     /// Place of the characters when this was a text insert.
-    text: Option<(StateKey, Option<OpId>, TextSide)>,
+    pub(super) text: Option<(StateKey, Option<OpId>, TextSide)>,
 }
 
 #[derive(Debug, Default)]
@@ -81,10 +81,28 @@ impl Refusals {
                 return;
             }
         }
+        self.remember(Refusal { ids, reason, text });
+    }
+
+    pub(super) fn remember(&mut self, refusal: Refusal) {
+        let entry = self.peer(refusal.ids.id.peer);
         if entry.refused.len() == MAX_REFUSALS_PER_PEER {
             entry.refused.pop_front();
         }
-        entry.refused.push_back(Refusal { ids, reason, text });
+        entry.refused.push_back(refusal);
+    }
+
+    /// All remembered refusals.
+    pub(super) fn all(&self) -> impl Iterator<Item = &Refusal> {
+        self.peers.values().flat_map(|p| &p.refused)
+    }
+
+    /// All operations other peers have not been told about, as `(peer, start, end)`.
+    pub(super) fn all_skipped(&self) -> Vec<(PeerId, u64, u64)> {
+        let peers = self.peers.iter();
+        peers
+            .flat_map(|(&peer, p)| p.skipped.iter().map(move |(s, e)| (peer, s, e)))
+            .collect()
     }
 
     /// Remembers operations that are not passed on to other peers.

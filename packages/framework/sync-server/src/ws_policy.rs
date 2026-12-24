@@ -13,7 +13,8 @@ use nativeview_wire::{ws_http, WsUpgradeDecision, WsUpgradePolicy, WsUpgradeVeri
 use nativeview_wire_core::NvWireRejectReason;
 
 /// Authenticated principal attached to [`nativeview_wire::NvWireServerEvent::PeerConnected::upgrade_context`]
-/// after [`SyncWsUpgradePolicy`] admits a WebSocket upgrade.
+/// after [`SyncWsUpgradePolicy`] admits a WebSocket upgrade. Read it with
+/// [`crate::PeerConnectInfo::user`].
 #[derive(Debug, Clone)]
 pub struct UpgradePrincipal<U> {
     /// Authenticated application principal resolved by `AuthResolver`.
@@ -25,19 +26,6 @@ pub struct UpgradePrincipal<U> {
 #[derive(Debug, Clone, Copy)]
 struct PendingAsyncAuth {
     bypassed_via_bearer: bool,
-}
-
-/// Extracts an authenticated principal `U` stored in `upgrade_context` by [`SyncWsUpgradePolicy`].
-#[inline]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "one-time per-connection type-erased WebSocket upgrade principal boundary"
-)]
-pub fn extract_upgrade_principal<U: 'static>(
-    ctx: Option<&Arc<dyn Any + Send + Sync>>,
-) -> Option<&U> {
-    ctx?.downcast_ref::<UpgradePrincipal<U>>()
-        .map(|up| &up.principal)
 }
 
 /// Bridges [`nativeview_server::CsrfPolicy`] + [`nativeview_server::AuthResolver`] into `nativeview-wire`'s

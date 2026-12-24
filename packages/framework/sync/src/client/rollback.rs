@@ -333,6 +333,7 @@ impl SyncClient {
                 sender: self.peer_id,
                 room_epoch: self.room_epoch,
                 version_vector: self.doc.reported_version(),
+                people: self.people.revision(),
             },
         ));
     }

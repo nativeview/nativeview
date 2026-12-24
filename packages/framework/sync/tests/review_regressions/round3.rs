@@ -10,6 +10,7 @@ fn r3_p0_1_server_validated_compensating_ops_advance_server_vv_and_doc_mut() {
             &self,
             principal: &PeerPrincipal,
             _record: &CrdtRecord,
+            _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {
             if principal.peer_id == self.blocked {
                 Err((SyncRejectReason::Unauthorized, "blocked user"))
@@ -39,7 +40,6 @@ fn r3_p0_1_server_validated_compensating_ops_advance_server_vv_and_doc_mut() {
                     last_seq: 0,
                     peer_id: pid,
                     role: PeerRole::CrdtPeer,
-                    token: String::new(),
                     version_vector: VersionVector::new(),
                 },
             ),

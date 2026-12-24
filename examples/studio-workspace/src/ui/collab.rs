@@ -18,7 +18,7 @@ use nativeview_ui::{
 use nativeview_view::{For, Prop, Show, View, component, view};
 
 use crate::collab::{
-    DEFAULT_WORKSPACE_TITLE, SHARED_NOTES_KEY, SYNC_EDITS_COUNTER_KEY, StudioPeerMeta,
+    DEFAULT_WORKSPACE_TITLE, SHARED_NOTES_KEY, SYNC_EDITS_COUNTER_KEY, StudioPeerMeta, peer_look,
     WORKSPACE_TITLE_KEY, peer_tone,
 };
 use crate::theme::badge_min_w;
@@ -96,12 +96,8 @@ pub(crate) fn OnlineRoster(compact: Prop<bool>) -> impl View {
                                         .take(4)
                                         .map(|peer| {
                                             let raw_pid = peer.peer_id.0;
-                                            let (name, color_idx) = match &peer.meta {
-                                                Some(m) if !m.name.is_empty() => {
-                                                    (m.name.clone(), m.color_idx)
-                                                }
-                                                _ => (format!("P{raw_pid}"), (raw_pid % 5) as u8),
-                                            };
+                                            let (name, color_idx) =
+                                                peer_look(peer.person.as_ref(), peer.peer_id);
                                             let chip_label = if peer.is_self {
                                                 format!("{name} (you)")
                                             } else {
@@ -411,10 +407,8 @@ pub(crate) fn RemoteCursorsOverlay() -> impl View {
                         .filter_map(|peer| {
                             let (cx, cy) = peer.cursor?;
                             let raw_pid = peer.peer_id.0;
-                            let (label, color_idx) = match &peer.meta {
-                                Some(m) if !m.name.is_empty() => (m.name.clone(), m.color_idx),
-                                _ => (format!("Peer {raw_pid}"), (raw_pid % 5) as u8),
-                            };
+                            let (label, color_idx) =
+                                peer_look(peer.person.as_ref(), peer.peer_id);
                             let x_clamped = if cx.is_finite() { cx.max(0.0) } else { 0.0 };
                             let y_clamped = if cy.is_finite() { cy.max(0.0) } else { 0.0 };
                             Some((raw_pid, label, color_idx, x_clamped, y_clamped))

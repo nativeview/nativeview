@@ -10,7 +10,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use nativeview_crdt::CrdtRecord;
 use nativeview_sync::{
-    AllowAllPolicy, OutboundPacket, RoomId, RoomPolicy, SessionId, SyncDoc, SyncError,
+    AllowAllPolicy, OutboundPacket, Person, PersonId, RoomId, RoomPolicy, SessionId, SyncDoc,
+    SyncError,
 };
 use nativeview_wire::{NvWireServer, NvWireServerEvent, NvWireTransportKind};
 use nativeview_wire_core::NvWireKind;
@@ -26,6 +27,7 @@ use crate::registry::{
     current_epoch_ms, RoomRegistry, SyncPresenceTickScratch, WireOutboundHookGuard,
 };
 use crate::SyncServerError;
+use crate::ws_policy::UpgradePrincipal;
 
 /// Default presence broadcast tick interval (`33 ms` ≈ 30 Hz).
 pub const DEFAULT_PRESENCE_TICK_MS: u64 = 33;
@@ -45,6 +47,23 @@ pub struct PeerConnectInfo {
     pub upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
 }
 
+impl PeerConnectInfo {
+    /// The user [`crate::SyncWsUpgradePolicy`] found during the upgrade of a WebSocket or
+    /// WebTransport connection. `None` over plain QUIC, where only [`Self::bearer_token`] is there.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "one-time per-connection type-erased WebSocket upgrade principal boundary"
+    )]
+    pub fn user<U: 'static>(&self) -> Option<&U> {
+        let context = self.upgrade_context.as_ref()?;
+        Some(&context.downcast_ref::<UpgradePrincipal<U>>()?.principal)
+    }
+}
+
+/// Says which person is behind a connection that passed the handshake, from its verified user or
+/// token. `None` means [`Person::anonymous`]; the room policy decides whether that is enough.
+pub type PersonResolver = Arc<dyn Fn(&PeerConnectInfo) -> Option<Person> + Send + Sync>;
+
 /// Optional callback deciding whether a newly connected wire peer should receive a live server-side
 /// `nativeview-view` `NvWireProjection` thin-client UI session.
 pub type ThinClientSelector =
@@ -59,6 +78,8 @@ pub struct SyncWireServerConfig {
     pub presence_scratch_peers: usize,
     /// Bounded output queue depth per thin-client `UiHostSession`.
     pub ui_session_output_cap: usize,
+    /// Says who is behind a connection. Without it everyone is [`Person::anonymous`].
+    pub person_resolver: Option<PersonResolver>,
     /// Optional selector spawning server-side `NV02` thin-client sessions on peer connect.
     pub thin_client_selector: Option<ThinClientSelector>,
     /// Optional horizontal multi-node [`RoomBroker`] attached automatically by [`SyncWireServer::attach`].
@@ -73,6 +94,7 @@ impl Default for SyncWireServerConfig {
             presence_tick_interval: Duration::from_millis(DEFAULT_PRESENCE_TICK_MS),
             presence_scratch_peers: 256,
             ui_session_output_cap: DEFAULT_UI_HOST_CHANNEL_CAP,
+            person_resolver: None,
             thin_client_selector: None,
             broker: None,
             broker_node_id: None,
@@ -86,6 +108,7 @@ impl core::fmt::Debug for SyncWireServerConfig {
         s.field("presence_tick_interval", &self.presence_tick_interval)
             .field("presence_scratch_peers", &self.presence_scratch_peers)
             .field("ui_session_output_cap", &self.ui_session_output_cap);
+        s.field("has_person_resolver", &self.person_resolver.is_some());
         s.field(
             "has_view_thin_client_selector",
             &self.thin_client_selector.is_some(),
@@ -100,6 +123,13 @@ impl SyncWireServerConfig {
     /// Sets the presence broadcast tick interval (clamped to `>= 10 ms`).
     pub fn with_presence_tick_interval(mut self, interval: Duration) -> Self {
         self.presence_tick_interval = interval.max(Duration::from_millis(10));
+        self
+    }
+
+    /// Sets who says which person is behind a connection, whatever its transport. Rooms take the
+    /// author of every edit and the name of everyone present from there, never from the client.
+    pub fn with_person_resolver(mut self, resolver: PersonResolver) -> Self {
+        self.person_resolver = Some(resolver);
         self
     }
 
@@ -238,6 +268,29 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
         Ok(count)
     }
 
+    /// Asks the room policy again what people may do, after rights have changed, and tells them.
+    /// See [`RoomRegistry::recheck_access`]. When this returns, nothing that was still queued here
+    /// goes to anyone who lost access.
+    pub fn recheck_access(&self, person: Option<&PersonId>, room: Option<RoomId>) -> usize {
+        let mut outbound = Vec::new();
+        let now_ms = current_epoch_ms();
+        let gone = self
+            .ctx
+            .registry
+            .recheck_access(person, room, now_ms, &mut outbound);
+        self.ctx.flush_outbound(&mut outbound);
+        gone
+    }
+
+    /// Shows a new name or picture of a person to everyone. See [`RoomRegistry::describe_person`].
+    pub fn describe_person(&self, person: &Person) {
+        let mut outbound = Vec::new();
+        self.ctx
+            .registry
+            .describe_person(person, current_epoch_ms(), &mut outbound);
+        self.ctx.flush_outbound(&mut outbound);
+    }
+
     /// Flushes externally drained room outbound packets onto the wire transport.
     pub fn flush_outbound_packets(&self, outbound: &mut Vec<(SessionId, OutboundPacket)>) {
         self.ctx.flush_outbound(outbound);
@@ -288,16 +341,24 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                             .unwrap_or_else(|e| e.into_inner())
                             .connected
                             .insert(session_id);
+                        let info = PeerConnectInfo {
+                            session_id,
+                            transport,
+                            bearer_token,
+                            client_capabilities,
+                            upgrade_context,
+                        };
+                        let resolver = config.person_resolver.as_ref();
+                        let person = resolver
+                            .and_then(|resolve| resolve(&info))
+                            .unwrap_or_else(Person::anonymous);
+                        if let Some(sync_sid) = SessionId::new(session_id) {
+                            ctx.registry
+                                .connect(sync_sid, person.clone(), current_epoch_ms());
+                        }
                         if config.has_any_thin_selector()
                             && let Some(pool) = &ui_pool
                         {
-                            let info = PeerConnectInfo {
-                                session_id,
-                                transport,
-                                bearer_token,
-                                client_capabilities,
-                                upgrade_context,
-                            };
                             if let Some((room_id, factory)) = config.select_thin_client(&info) {
                                 let spawn_ctx = ctx.clone();
                                 let spawn_pool = pool.clone();
@@ -309,6 +370,7 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                                         spawn_pool,
                                         session_id,
                                         room_id,
+                                        person,
                                         factory,
                                         output_cap,
                                         spawn_thin,

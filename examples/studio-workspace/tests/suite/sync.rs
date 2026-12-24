@@ -19,8 +19,8 @@ use nativeview_studio_workspace_app::{
     create_surface, set_pending_room,
 };
 use nativeview_sync::{
-    AllowAllPolicy, OutboundChannel, OutboundPacket, PeerId, PresenceTickScratch, Room, RoomConfig,
-    RoomStatus, SessionId, SyncClient, SyncFrame,
+    AllowAllPolicy, Connection, OutboundChannel, OutboundPacket, PeerId, Person,
+    PresenceTickScratch, Room, RoomConfig, RoomStatus, SessionId, SyncClient, SyncFrame,
 };
 use nativeview_sync_view::{ManualSyncClock, RoomHandle, Shared, SyncClock};
 use nativeview_tables::TestIdExt;
@@ -116,7 +116,10 @@ fn pump_room_between_peers(
             while let Some(frame) = room.pop_sync_outbound() {
                 let bytes = frame.encode_bytes().expect("encode frame");
                 let decoded = SyncFrame::decode(&bytes, 16 * 1024 * 1024).expect("decode frame");
-                let _ = server.handle_sync_frame(sid, decoded, now);
+                let name = if sid.raw() == 1 { "Alice" } else { "Bob" };
+                let person = Person::new(name, name).expect("person");
+                let from = Connection::new(sid, person, now);
+                let _ = server.handle_sync_frame(from, decoded, now);
             }
         }
         let _ = server.flush_presence_tick(now, scratch);
@@ -165,11 +168,11 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
 
     let (mut s1, mut h1) = mount_studio_with_room(
         room1.clone(),
-        StudioPeerMeta::new("Alice", "board"),
+        StudioPeerMeta::new("board"),
     );
     let (mut s2, mut h2) = mount_studio_with_room(
         room2.clone(),
-        StudioPeerMeta::new("Bob", "board"),
+        StudioPeerMeta::new("board"),
     );
     let mut f1 = 1u64;
     let mut f2 = 1u64;
@@ -253,6 +256,9 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
         Some(PointerEvents::None),
         "Remote cursor pill must set PointerEvents::None"
     );
+    let label = live_texts(s1.surface().store()).into_iter();
+    let label = label.filter(|t| t.contains("Bob")).collect::<Vec<_>>();
+    assert!(label.iter().any(|t| t == "> Bob"), "the server names Bob: {label:?}");
     let tf = s1
         .surface()
         .store()

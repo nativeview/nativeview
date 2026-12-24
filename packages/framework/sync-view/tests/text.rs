@@ -30,6 +30,7 @@ impl RoomPolicy for NoHash {
         &self,
         _principal: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         if format!("{record:?}").contains('#') {
             return Err((SyncRejectReason::ConflictRejected, "no hash"));

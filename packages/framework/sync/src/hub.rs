@@ -8,6 +8,7 @@ use bytes::Bytes;
 use crate::client::SyncClient;
 use crate::error::SyncError;
 use crate::handles::SessionId;
+use crate::people::{Connection, Person};
 use crate::presence::PresenceTickScratch;
 use crate::room::{AllowAllPolicy, OutboundChannel, OutboundPacket, Room, RoomConfig, RoomPolicy};
 use crate::wire::{SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN};
@@ -64,6 +65,7 @@ impl HubRng {
 pub struct MemorySyncHub<P: RoomPolicy = AllowAllPolicy> {
     room: Room<P>,
     clients: BTreeMap<SessionId, SyncClient>,
+    connections: BTreeMap<SessionId, Connection>,
     partitioned: BTreeSet<SessionId>,
     next_session_raw: u32,
     faults: NetworkFaults,
@@ -85,6 +87,7 @@ impl<P: RoomPolicy> MemorySyncHub<P> {
         Self {
             room: Room::with_policy(config, policy),
             clients: BTreeMap::new(),
+            connections: BTreeMap::new(),
             partitioned: BTreeSet::new(),
             next_session_raw: 1,
             faults: NetworkFaults::default(),
@@ -123,8 +126,14 @@ impl<P: RoomPolicy> MemorySyncHub<P> {
         self.faults = faults;
     }
 
+    /// Registers a client of [`Person::anonymous`] ([`Self::add_client_of`]).
+    pub fn add_client(&mut self, client: SyncClient) -> SessionId {
+        self.add_client_of(Person::anonymous(), client)
+    }
+
     /// Registers a client with a fresh non-zero [`SessionId`] and initiates its join handshake.
-    pub fn add_client(&mut self, mut client: SyncClient) -> SessionId {
+    /// `person` is who a server would have found behind the connection.
+    pub fn add_client_of(&mut self, person: Person, mut client: SyncClient) -> SessionId {
         let raw = self.next_session_raw;
         self.next_session_raw = self.next_session_raw.saturating_add(1).max(1);
         let sid = SessionId::new(raw).unwrap_or_else(|| {
@@ -132,6 +141,7 @@ impl<P: RoomPolicy> MemorySyncHub<P> {
             SessionId::from_non_zero(core::num::NonZeroU32::MIN)
         });
         client.connect();
+        self.connections.insert(sid, Connection::new(sid, person, u64::from(raw)));
         self.clients.insert(sid, client);
         sid
     }
@@ -139,6 +149,7 @@ impl<P: RoomPolicy> MemorySyncHub<P> {
     /// Simulates an abrupt transport disconnect for `sid`, triggering reliable `PeerLeft`.
     pub fn disconnect_client(&mut self, sid: SessionId, now_ms: u64) -> Option<SyncClient> {
         self.partitioned.remove(&sid);
+        self.connections.remove(&sid);
         let _ = self.room.on_peer_disconnected(sid, now_ms);
         self.clients.remove(&sid)
     }
@@ -197,7 +208,8 @@ impl<P: RoomPolicy> MemorySyncHub<P> {
             }
             for (sid, bytes) in client_to_room {
                 let decoded = SyncFrame::decode(&bytes, max_delta)?;
-                let _ = self.room.handle_sync_frame(sid, decoded, now_ms);
+                let from = self.connections.get(&sid).cloned().unwrap_or_else(|| sid.into());
+                let _ = self.room.handle_sync_frame(from, decoded, now_ms);
                 round_work += 1;
             }
 

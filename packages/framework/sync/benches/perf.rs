@@ -274,7 +274,6 @@ mod native_bench {
                         last_seq: 0,
                         peer_id: PeerId::new(u64::from(i)),
                         role: PeerRole::CrdtPeer,
-                        token: String::new(),
                         version_vector: VersionVector::new(),
                     },
                 ),

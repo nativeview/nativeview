@@ -8,12 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bytes::Bytes;
 use nativeview_crdt::{CrdtRecord, NvCrdtDelta, PeerId, VersionVector};
 use nativeview_sync::{
-    encode_single_presence_into, PresenceEntryHeader, PresenceEntryRef, PresenceFrameView,
+    encode_single_presence_into, PeerPrincipal, PeerRole, PresenceEntryHeader, PresenceEntryRef, PresenceFrameView,
     PresenceOp, PresenceTable, PresenceTickScratch, RoomId, SessionId, SyncBody, SyncError,
     SyncFrame, MAX_PRESENCE_FRAME_BYTES, PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 use nativeview_wire_core::{NV_WIRE_HEADER_SIZE, NV_WIRE_TRAILER_SIZE};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 /// Current wall-clock time in milliseconds since UNIX epoch (monotonic-safe fallback `1`).
 #[inline]
@@ -73,6 +73,10 @@ impl SyncPresenceTickScratch {
 pub(crate) struct UiSubscriber {
     pub(crate) sub_id: u64,
     pub(crate) presence_sub: PresenceSubscription,
+    /// For whom this session works, and what it may do.
+    pub(crate) principal: PeerPrincipal,
+    /// Role of the session, `None` once it lost access.
+    pub(crate) access: watch::Sender<Option<PeerRole>>,
     pub(crate) tx: mpsc::Sender<RoomUiEvent>,
     pub(crate) needs_sync_resync: Arc<AtomicBool>,
     pub(crate) needs_presence_resync: Arc<AtomicBool>,

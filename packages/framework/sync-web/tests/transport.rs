@@ -284,6 +284,7 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
         room_id,
         SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(9),
+            role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
@@ -463,6 +464,7 @@ fn room_driver_adapter_bridges_web_driver_into_room_handle() {
         room_id,
         SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(1),
+            role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
@@ -745,6 +747,7 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
         room_id,
         SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(5),
+            role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
@@ -796,6 +799,7 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
         room_id,
         SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(7),
+            role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
@@ -853,6 +857,7 @@ fn manual_go_offline_pauses_reconnect_and_reconnect_triggers_digest_catchup() {
         room_id,
         SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(1),
+            role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,

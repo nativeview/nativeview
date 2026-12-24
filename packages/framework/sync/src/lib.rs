@@ -65,6 +65,9 @@
 //! - **Bounded Presence**: [`PresenceTable`], [`PresenceThrottler`], and
 //!   [`PresenceTickScratch`] pack 20–30 Hz cursor and metadata updates into
 //!   MTU-bounded (`<= 1,180 B`) frames with zero steady-state allocations.
+//! - **People**: the server says which [`Person`] is behind a [`PeerId`], and the room keeps it for
+//!   good ([`People`]), so everyone can name the author of any piece of text.
+//!   [`Room::recheck_access`] changes or ends access while people are connected.
 //! - **Room & Client State Machines**: [`Room`] enforces [`RoomPolicy`],
 //!   [`AuthorityMode`], HLC drift bounds, and per-peer outbox caps;
 //!   [`SyncClient`] provides local-first optimistic writes and rollback;
@@ -91,6 +94,7 @@ pub mod doc;
 pub mod error;
 pub mod handles;
 pub mod hub;
+pub mod people;
 pub mod presence;
 pub mod room;
 pub mod runtime;
@@ -132,15 +136,19 @@ pub use nativeview_crdt::text;
 pub use nativeview_crdt::{
     CrdtRecord, CrdtValue, HlcClock, HlcTimestamp, NvCrdtDelta, OpId, PeerId, VersionVector,
 };
+pub use people::{
+    Connection, PeerOwner, People, PeopleUpdate, Person, PersonId, PersonRecord,
+    MAX_IDLE_PEERS_PER_PERSON, MAX_PERSON_ID_BYTES, MAX_PERSON_IMAGE_BYTES, MAX_PERSON_NAME_BYTES,
+};
 pub use presence::{
     decode_presence_meta, encode_presence_meta_into, seq_is_newer, PresenceIngestOutcome,
     PresenceSlotMeta, PresenceTable, PresenceThrottler, PresenceTickScratch, SyncedSelection,
     DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_HEARTBEAT_MS, DEFAULT_PRESENCE_INTERVAL_MS,
     DEFAULT_PRESENCE_TTL_MS, HARD_MAX_PRESENCE_PEERS,
 };
-pub use presence_state::{PeerCursor, PeerMeta, PeerPresence};
+pub use presence_state::{PeerCursor, PeerMeta, PeerPresence, PresentPerson};
 pub use room::{
-    is_reserved_server_peer, AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal, Room,
+    is_reserved_server_peer, AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal, RefusedRecord, Room,
     RoomConfig, RoomPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP,
     MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX,
     RESERVED_SERVER_NODE_PEER_MIN, RESERVED_SERVER_PEER_MIN,
@@ -158,7 +166,7 @@ pub use wire::{
     encode_presence_frame_into, encode_single_presence_into, AuthorityMode, PeerRole,
     PresenceEntriesIter, PresenceEntry, PresenceEntryHeader, PresenceEntryRef, PresenceFrame,
     PresenceFrameHeader, PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SyncFrameHeader,
-    SyncOp, SyncRejectReason, MAX_JOIN_TOKEN_BYTES, MAX_JOIN_VV_ENTRIES, MAX_PRESENCE_ENTRIES,
+    SyncOp, SyncRejectReason, MAX_JOIN_VV_ENTRIES, MAX_PEOPLE, MAX_PEOPLE_PEERS, MAX_PRESENCE_ENTRIES,
     MAX_PRESENCE_FRAME_BYTES, MAX_PRESENCE_PAYLOAD_BYTES, MAX_REJECT_DETAIL_BYTES,
     PRESENCE_ENTRY_HEADER_LEN, PRESENCE_FLAGS_KNOWN_MASK, PRESENCE_FLAG_HAS_CURSOR,
     PRESENCE_FLAG_HAS_META, PRESENCE_FLAG_LEAVING, PRESENCE_FRAME_VERSION, PRESENCE_HEADER_LEN,

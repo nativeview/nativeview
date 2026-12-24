@@ -86,6 +86,7 @@
 pub mod bridge;
 pub mod hooks;
 pub mod live_slot;
+pub mod people_hook;
 pub mod presence_hooks;
 pub mod text_hook;
 pub use nativeview_sync::{clock, presence_state, runtime};
@@ -106,14 +107,15 @@ pub use live_slot::{
     StreamSlotRole, NV_STREAM_SLOT_ATTR, NV_STREAM_SLOT_ROLE_ATTR,
 };
 pub use nativeview_sync::{
-    OpId, PeerId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey, SyncKey, SyncKeyScope,
+    OpId, PeerId, PeerRole, Person, PersonId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey, SyncKey, SyncKeyScope,
     SyncListKey, SyncRejectReason, SyncSlotId, SyncSlotKind, SyncTextKey, SyncValue,
     SyncedSelection, SyncedTextChange, TextUpdate,
 };
+pub use people_hook::{use_people, UsePeople};
 pub use presence_hooks::{
     use_presence, use_presence_reader, UsePresence, UsePresenceReader,
 };
-pub use presence_state::{PeerCursor, PeerMeta, PeerPresence};
+pub use presence_state::{PeerCursor, PeerMeta, PeerPresence, PresentPerson};
 pub use runtime::{
     DirtyUiSnapshot, OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomRuntime, SyncRuntime,
     TextEditor,
@@ -134,13 +136,14 @@ pub mod prelude {
         UseSyncedList, UseSyncedState,
     };
     pub use crate::live_slot::{LiveInputSlot, LiveSlot, StreamSlotRole};
+    pub use crate::people_hook::{use_people, UsePeople};
     pub use crate::presence_hooks::{
         use_presence, use_presence_reader, UsePresence, UsePresenceReader,
     };
-    pub use crate::presence_state::{PeerCursor, PeerMeta, PeerPresence};
+    pub use crate::presence_state::{PeerCursor, PeerMeta, PeerPresence, PresentPerson};
     pub use crate::runtime::{OutboundWakeKind, RoomHandle, SyncListItem, SyncRuntime};
     pub use nativeview_sync::{
-        OpId, PeerId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey, SyncKey, SyncKeyScope,
+        OpId, PeerId, PeerRole, Person, PersonId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey, SyncKey, SyncKeyScope,
         SyncListKey, SyncRejectReason, SyncTextKey, SyncValue, SyncedSelection, SyncedTextChange,
         TextUpdate,
     };

@@ -43,7 +43,6 @@ fn p1_3_atomic_slot_kind_mismatch_and_presence_prevalidation() {
                 last_seq: 0,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: VersionVector::new(),
             },
         ),
@@ -207,6 +206,7 @@ fn p1_4_client_ghost_cursors_stale_post_leave_assigned_peer_and_negotiated_meta_
         room_id,
         SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(51),
+            role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
@@ -266,6 +266,7 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
             &self,
             _principal: &PeerPrincipal,
             _record: &CrdtRecord,
+            _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {
             // 100 four-byte emoji = 400 bytes (> MAX_REJECT_DETAIL_BYTES = 256).
             Err((
@@ -283,7 +284,6 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
                 last_seq: 0,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: VersionVector::new(),
             },
         ),

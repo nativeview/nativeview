@@ -93,7 +93,6 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
                     last_seq: 0,
                     peer_id: pid,
                     role: PeerRole::CrdtPeer,
-                    token: String::new(),
                     version_vector: VersionVector::new(),
                 },
             ),
@@ -232,6 +231,7 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
     client.connect();
     let joined = SyncBody::JoinAck {
         assigned_peer_id: p2,
+        role: nativeview_sync::PeerRole::CrdtPeer,
         authority_mode: AuthorityMode::CrdtPeer,
         presence_hz: 30,
         max_presence_bytes: 256,
@@ -304,6 +304,7 @@ fn r2_p0_2_server_validated_reject_rga_orset_wrong_slot_and_full_room() {
             &self,
             principal: &PeerPrincipal,
             record: &CrdtRecord,
+            _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {
             if principal.peer_id != self.blocked {
                 return Ok(());
@@ -339,7 +340,6 @@ fn r2_p0_2_server_validated_reject_rga_orset_wrong_slot_and_full_room() {
                     last_seq: 0,
                     peer_id: pid,
                     role: PeerRole::CrdtPeer,
-                    token: String::new(),
                     version_vector: VersionVector::new(),
                 },
             ),

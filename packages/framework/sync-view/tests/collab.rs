@@ -35,6 +35,7 @@ impl RoomPolicy for RejectBannedTitlePolicy {
         &self,
         principal: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         if principal.role == nativeview_sync::PeerRole::ReadOnly {
             return Err((SyncRejectReason::Unauthorized, "read-only"));
@@ -325,6 +326,7 @@ fn reactive_room_provider_swap_idle_wakes_and_join_ack_rebind() {
             room_id,
             SyncBody::JoinAck {
                 assigned_peer_id: PeerId::new(42),
+                role: nativeview_sync::PeerRole::CrdtPeer,
                 authority_mode: AuthorityMode::CrdtPeer,
                 presence_hz: 30,
                 max_presence_bytes: 256,

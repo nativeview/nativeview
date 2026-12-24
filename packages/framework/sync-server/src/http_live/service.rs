@@ -15,8 +15,7 @@ use nativeview_backend_web::WebBackend;
 use nativeview_http_hyper::{body_read_error_response, collect_body_limited_timeout, HttpBody};
 use nativeview_rpc::{CborCodec, CodecFormat, RpcStatus};
 use nativeview_server::{extract_cookie_value, protocol_error_response, AuthResolver, Server};
-use nativeview_sync::RoomId;
-use nativeview_sync::{AllowAllPolicy, RoomPolicy};
+use nativeview_sync::{AllowAllPolicy, Person, RoomId, RoomPolicy, SyncError};
 
 use super::{
     live_form_outcome_to_response, open_html_dsd_stream_inner, LiveSessionRegistry,
@@ -108,6 +107,7 @@ where
     web_backend_factory: Arc<dyn Fn() -> WebBackend + Send + Sync>,
     live_sessions: LiveSessionRegistry,
     config: SyncLiveHttpConfig,
+    person_of: Arc<dyn Fn(&U) -> Person + Send + Sync>,
 }
 
 impl<S, U, A, P, C> Clone for SyncLiveHttpService<S, U, A, P, C>
@@ -123,6 +123,7 @@ where
             web_backend_factory: Arc::clone(&self.web_backend_factory),
             live_sessions: self.live_sessions.clone(),
             config: self.config.clone(),
+            person_of: Arc::clone(&self.person_of),
         }
     }
 }
@@ -153,7 +154,15 @@ where
             web_backend_factory,
             live_sessions,
             config,
+            person_of: Arc::new(|_| Person::anonymous()),
         }
+    }
+
+    /// Sets which person an authenticated user is, for the room policy and for others in the room.
+    /// Without it everyone is [`Person::anonymous`].
+    pub fn with_person(mut self, person_of: impl Fn(&U) -> Person + Send + Sync + 'static) -> Self {
+        self.person_of = Arc::new(person_of);
+        self
     }
 
     /// Returns the per-stream [`LiveSessionRegistry`] tracking active HTTP/2+ streams.
@@ -211,14 +220,18 @@ where
         let path = req.uri().path().to_owned();
         if req.method() == Method::GET && path == self.config.live_path {
             // Authenticate via `Server`'s `AuthResolver` BEFORE allocating any `UiHostPool` session!
-            if let Err(err) = self.server.authenticate_headers(req.headers()).await {
-                return self.server.preflight_error_response(err).map(HttpBody::full);
-            }
+            let person = match self.server.authenticate_headers(req.headers()).await {
+                Ok(user) => (self.person_of)(&user),
+                Err(err) => {
+                    return self.server.preflight_error_response(err).map(HttpBody::full);
+                }
+            };
             let web_factory = Arc::clone(&self.web_backend_factory);
             match open_html_dsd_stream_inner(
                 req.version(),
                 true,
                 self.config.room_id,
+                &person,
                 &self.registry,
                 &self.ui_pool,
                 self.app_factory.clone(),
@@ -243,6 +256,13 @@ where
                     return protocol_error_response(
                         RpcStatus::Unavailable,
                         "live UI session pool overloaded",
+                    )
+                    .map(HttpBody::full);
+                }
+                Err(SyncServerError::Sync(SyncError::Unauthorized(_))) => {
+                    return protocol_error_response(
+                        RpcStatus::PermissionDenied,
+                        "no access to this room",
                     )
                     .map(HttpBody::full);
                 }

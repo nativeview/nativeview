@@ -296,11 +296,22 @@ async fn ws_upgrade_policy_rejects_cross_origin_cswsh_before_101_and_allows_same
         .expect("event present");
     match ev {
         NvWireServerEvent::PeerConnected {
-            upgrade_context, ..
+            session_id,
+            transport,
+            bearer_token,
+            client_capabilities,
+            upgrade_context,
         } => {
-            let user = extract_upgrade_principal::<CookieUser>(upgrade_context.as_ref())
-                .expect("UpgradePrincipal<CookieUser> attached");
+            let info = PeerConnectInfo {
+                session_id,
+                transport,
+                bearer_token,
+                client_capabilities,
+                upgrade_context,
+            };
+            let user = info.user::<CookieUser>().expect("cookie user attached");
             assert_eq!(user.name, "alice");
+            assert!(info.user::<String>().is_none());
         }
         other => panic!("expected PeerConnected, got {other:?}"),
     }

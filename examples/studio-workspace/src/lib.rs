@@ -50,7 +50,8 @@ pub use collab::{
     DEFAULT_STUDIO_ROOM_NAME, DEFAULT_WORKSPACE_TITLE, LIVE_ADD_NOTE_PATH,
     LIVE_UPDATE_TITLE_PATH, SHARED_NOTES_KEY, STUDIO_ROOM_ID, SYNC_EDITS_COUNTER_KEY,
     StudioPeerMeta, StudioSyncConfig, StudioSyncController, SyncConnectionAction,
-    WORKSPACE_TITLE_KEY, clear_pending_room, clear_pending_sync_config, parse_sha256_hex,
+    WORKSPACE_TITLE_KEY, clear_pending_room, clear_pending_sync_config, demo_login_person,
+    demo_login_token, parse_sha256_hex, peer_look,
     set_pending_room, set_pending_sync_config, try_use_studio_sync,
 };
 pub use live_room::{StudioLiveRoomProps, make_studio_live_room_surface, studio_live_room_root};

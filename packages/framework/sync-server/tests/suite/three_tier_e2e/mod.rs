@@ -47,7 +47,7 @@ use nativeview_sync_view::{
     LiveSlot, RoomHandle, RoomProvider,
 };
 use nativeview_sync_server::{
-    extract_upgrade_principal, HtmlDsdConfig, HtmlDsdProjection, RoomRegistry, SyncLiveHttpConfig,
+    HtmlDsdConfig, HtmlDsdProjection, PeerConnectInfo, RoomRegistry, SyncLiveHttpConfig,
     SyncLiveHttpService, SyncWireServer, SyncWireServerConfig, SyncWsUpgradePolicy,
     UiHostAppFactory, UiHostPool, UiHostPoolConfig, UiProjection, WireSyncTransport,
 };

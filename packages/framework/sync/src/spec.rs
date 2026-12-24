@@ -28,6 +28,54 @@ pub mod ffi {
         Refused = 4,
     }
 
+    /// What the room lets this client do.
+    #[nv_hybrid_enum]
+    pub enum RoomAccess {
+        /// Reading and writing.
+        ReadWrite = 0,
+        /// Reading only: edits are refused and taken back.
+        ReadOnly = 1,
+    }
+
+    /// Why a room does not take a client.
+    #[nv_hybrid_enum]
+    pub enum RefusalReason {
+        /// The server allows no access.
+        NoAccess = 0,
+        /// The server took away the access the client had.
+        AccessRevoked = 1,
+        /// The peer identifier belongs to another person or is used by another connection.
+        PeerIdTaken = 2,
+        /// The room is full.
+        RoomFull = 3,
+        /// The server does not know the room.
+        RoomNotFound = 4,
+        /// Client and server speak different protocol versions.
+        UnsupportedVersion = 5,
+        /// Anything else; see the detail.
+        Other = 6,
+    }
+
+    /// Refusal of a client by its room.
+    #[nv_hybrid_struct]
+    pub struct RoomRefusal {
+        /// Machine-readable reason.
+        pub reason: RefusalReason,
+        /// Diagnostic detail, not meant for users.
+        pub detail: String,
+    }
+
+    /// Person behind a peer, as the server knows them. No client can claim to be somebody else.
+    #[nv_hybrid_struct]
+    pub struct SyncPerson {
+        /// Stable identifier. Two people can have the same name, never the same identifier.
+        pub id: String,
+        /// Name to show.
+        pub name: String,
+        /// Address of a picture.
+        pub image: Option<String>,
+    }
+
     /// Typed value stored in a synced Last-Write-Wins register or ordered list element.
     #[nv_hybrid_tagged_enum]
     pub enum SyncValue {
@@ -70,7 +118,10 @@ pub mod ffi {
     pub struct PeerPresence {
         /// Peer identifier.
         pub peer_id: u64,
-        /// Opaque application metadata bytes attached to this peer.
+        /// Who this is, as the server knows it. Absent when it does not, or has not told yet.
+        pub person: Option<SyncPerson>,
+        /// Opaque application metadata bytes. The peer says this about itself: anyone can claim
+        /// anything here.
         pub meta: Vec<u8>,
         /// Horizontal cursor coordinate, when advertised.
         pub cursor_x: Option<f32>,
@@ -102,6 +153,16 @@ pub mod ffi {
 
         /// Returns the current connection lifecycle status of the room.
         fn status(&self, room: SyncRoomHandle) -> Result<RoomStatus, NvModStatus>;
+
+        /// Returns why the room does not take this client while its status is `Refused`.
+        fn refusal(&self, room: SyncRoomHandle) -> Result<Option<RoomRefusal>, NvModStatus>;
+
+        /// Returns what the room lets this client do. The server can change it while connected.
+        fn access(&self, room: SyncRoomHandle) -> Result<RoomAccess, NvModStatus>;
+
+        /// Returns the person behind a peer, for example behind the `peer_id` of an operation, also
+        /// when they left long ago.
+        fn person(&self, room: SyncRoomHandle, peer_id: u64) -> Result<Option<SyncPerson>, NvModStatus>;
 
         /// Initiates a room join, queuing an outbound join frame and emitting `outbound_ready`.
         fn connect(&self, room: SyncRoomHandle) -> Result<(), NvModStatus>;
@@ -162,7 +223,8 @@ pub mod ffi {
         /// Updates the local peer cursor coordinates and marks presence ready to flush.
         fn set_cursor(&self, room: SyncRoomHandle, x: f32, y: f32) -> Result<(), NvModStatus>;
 
-        /// Updates the local peer opaque presence metadata payload and marks presence ready to flush.
+        /// Updates what the local peer says about itself and marks presence ready to flush. Others
+        /// receive it unchecked; who the peer is, they learn from the server.
         fn set_presence_meta(&self, room: SyncRoomHandle, meta: Vec<u8>) -> Result<(), NvModStatus>;
 
         /// Returns active remote peer presence snapshots currently tracked in the room.
@@ -200,11 +262,11 @@ pub mod ffi {
         /// Returns the count of currently open room handles.
         fn live_room_count(&self) -> u32;
 
-        /// Emitted whenever synced CRDT state or room connection status changes.
+        /// Emitted whenever synced CRDT state, room connection status, or access changes.
         #[event]
         fn doc_changed(&self, ev: RoomDirtyEvent);
 
-        /// Emitted whenever remote peer presence or cursor positions change.
+        /// Emitted whenever remote peer presence, cursor positions, or people change.
         #[event]
         fn presence_changed(&self, room_id: u64, peers: Vec<PeerPresence>);
 

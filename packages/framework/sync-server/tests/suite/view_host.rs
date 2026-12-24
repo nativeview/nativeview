@@ -110,6 +110,7 @@ async fn view_html_dsd_stream_updates_live_slot_and_preserves_input_slot() {
         Version::HTTP_2,
         true,
         room_id,
+        &nativeview_sync::Person::anonymous(),
         &registry,
         &pool,
         make_view_board_factory(),
@@ -527,7 +528,7 @@ async fn non_visual_reactive_wake_flushes_host_records_immediately() {
     });
 
     let sub = registry
-        .open_ui_subscription(room_id, PresenceSubscription::Full, now_ms())
+        .open_ui_subscription(room_id, &nativeview_sync::Person::anonymous(), PresenceSubscription::Full, now_ms())
         .expect("open_ui_subscription");
     let (_initial, session) = pool
         .spawn_session(sub, factory, NvWireProjection::new, 16, None, |_out| {})

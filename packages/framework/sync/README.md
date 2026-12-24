@@ -81,6 +81,9 @@ assert_eq!(bob_title, Some("Launch Plan"));
 - **Bounded Presence**: [`PresenceTable`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=PresenceTable), [`PresenceThrottler`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=PresenceThrottler), and
   [`PresenceTickScratch`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=PresenceTickScratch) pack 20–30 Hz cursor and metadata updates into
   MTU-bounded (`<= 1,180 B`) frames with zero steady-state allocations.
+- **People**: the server says which [`Person`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=Person) is behind a [`PeerId`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=PeerId), and the room keeps it for
+  good ([`People`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=People)), so everyone can name the author of any piece of text.
+  [`Room::recheck_access`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=Room%3A%3Arecheck_access) changes or ends access while people are connected.
 - **Room & Client State Machines**: [`Room`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=Room) enforces [`RoomPolicy`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=RoomPolicy),
   [`AuthorityMode`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=AuthorityMode), HLC drift bounds, and per-peer outbox caps;
   [`SyncClient`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncClient) provides local-first optimistic writes and rollback;

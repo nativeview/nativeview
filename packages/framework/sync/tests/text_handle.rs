@@ -63,6 +63,7 @@ impl RoomPolicy for House {
         &self,
         _: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         match record {
             CrdtRecord::Text { op, .. }

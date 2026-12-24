@@ -5,7 +5,7 @@ use nativeview_codec::NvCodec;
 use super::anchor::{AnchorBias, TextAnchor};
 use super::take_back::DeleteEntry;
 use super::{TextError, id_add};
-use crate::hlc::{HlcTimestamp, OpId};
+use crate::hlc::{HlcTimestamp, OpId, PeerId};
 use crate::ranges::{IdSet, OpIdShift};
 use crate::records::CrdtValue;
 
@@ -345,9 +345,13 @@ impl TextOp {
 
     /// Whether this operation changes something other people made: their characters, or what they
     /// deleted or formatted. Formatting always may, because a range names only its ends.
-    pub fn concerns_others(&self) -> bool {
+    ///
+    /// `is_same_person` tells whether another peer is the author as well, on a second device or in
+    /// an earlier session. Without it, their own text would count as somebody else's there.
+    pub fn concerns_others(&self, is_same_person: impl Fn(PeerId) -> bool) -> bool {
         let author = self.op_ids().id.peer;
-        let other = |spans: &[IdSpan]| spans.iter().any(|s| s.id.peer != author);
+        let is_other = |span: &IdSpan| span.id.peer != author && !is_same_person(span.id.peer);
+        let other = |spans: &[IdSpan]| spans.iter().any(is_other);
         match self {
             Self::Insert { .. } => false,
             Self::Delete { spans, .. } => other(spans),

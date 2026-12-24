@@ -187,6 +187,22 @@ final class SyncClientTests: XCTestCase {
         refusal[32] = 8
         try client.ingestSyncFrame(room: alice, bytes: Data(refusal), nowMs: 3_020)
         XCTAssertEqual(try client.status(alice), .refused)
+        XCTAssertEqual(try client.refusal(alice)?.reason, .unsupportedVersion)
+        XCTAssertEqual(try client.access(alice), .readWrite)
+
+        // The room says that peer 2 is "Ann", with id "a": operation 8, then the update.
+        XCTAssertNil(try client.person(room: alice, peerId: 2))
+        let update: [UInt8] = [
+            0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+            97, 3, 0, 0, 0, 65, 110, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]
+        var people = Array(join.prefix(12)) + update
+        people[1] = 8
+        try client.ingestSyncFrame(room: alice, bytes: Data(people), nowMs: 3_030)
+        let ann = try XCTUnwrap(client.person(room: alice, peerId: 2))
+        XCTAssertEqual([ann.id, ann.name], ["a", "Ann"])
+        XCTAssertNil(ann.image)
 
         // 5. EXT-4 explicit close, double-close, use-after-close, ARC deinit auto-close.
         try alice.close()

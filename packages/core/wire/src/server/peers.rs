@@ -26,6 +26,7 @@ use crate::io::{
     is_rpc_stream_bind, recv_rpc_lane, run_rpc_stream_writer, FrameReader, FrameWriter, QuicConn,
     StreamReader, StreamWriter, WsReader, WsWriter, REJECT_LINGER, RPC_STREAM_BIND_TIMEOUT,
 };
+use super::outbound::{ReliableReceiver, ReliableSender};
 use super::policy::{
     clamp_reject_status, verify_upgrade_credentials, ws_http, LatestBytesSlot, WsUpgradeCallback,
     WsUpgradeDecision,
@@ -250,7 +251,7 @@ async fn recv_latest_presence(slot: &Option<Arc<LatestBytesSlot>>) -> Bytes {
 #[allow(clippy::too_many_arguments)]
 async fn run_peer_writer<W: FrameWriter>(
     mut writer: W,
-    mut reliable_rx: mpsc::Receiver<Bytes>,
+    mut reliable_rx: ReliableReceiver,
     mut rpc_rx: Option<mpsc::Receiver<Bytes>>,
     latest_presence: Option<Arc<LatestBytesSlot>>,
     slow_peer_timeout: Duration,
@@ -289,7 +290,7 @@ async fn run_peer_reader<R: FrameReader>(
     mut reader: R,
     session_id: u32,
     transport: NvWireTransportKind,
-    reply_tx: mpsc::Sender<Bytes>,
+    reply_tx: ReliableSender,
     state: Arc<SharedServerState>,
 ) {
     while let Ok(Some(frame)) = reader.read_frame(state.max_frame_bytes).await {

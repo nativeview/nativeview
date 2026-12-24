@@ -1,9 +1,11 @@
 //! A room with several editors at one text, driven frame by frame.
 #![allow(dead_code, reason = "every test binary uses its own part")]
 
+pub mod people;
+
 use nativeview_sync::text::{TextEdit, TextOp, TextSeq, TextUndo};
 use nativeview_sync::{
-    CrdtRecord, MemorySyncHub, NvCrdtDelta, PeerId, PeerRole, RoomConfig, RoomId, RoomPolicy,
+    CrdtRecord, MemorySyncHub, NvCrdtDelta, PeerId, PeerRole, Person, RoomConfig, RoomId, RoomPolicy,
     SessionId, StateKey, SyncBody, SyncClient, SyncError, SyncFrame, TextCommand, VersionVector,
 };
 
@@ -28,8 +30,16 @@ impl<P: RoomPolicy> Desk<P> {
     }
 
     pub fn join_as(&mut self, peer: u64, role: PeerRole) -> SessionId {
-        let client = SyncClient::with_options(ROOM, PeerId::new(peer), role, "", 64, 60_000);
+        let client = SyncClient::with_options(ROOM, PeerId::new(peer), role, 64, 60_000);
         let sid = self.hub.add_client(client);
+        self.pump();
+        sid
+    }
+
+    /// Connects `peer` over a connection the server found `person` behind.
+    pub fn join_person(&mut self, person: &Person, peer: u64) -> SessionId {
+        let client = SyncClient::new(ROOM, PeerId::new(peer));
+        let sid = self.hub.add_client_of(person.clone(), client);
         self.pump();
         sid
     }

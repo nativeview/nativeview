@@ -65,13 +65,16 @@
 //! - **Multi-Room Registry & Horizontal Broker**: [`RoomRegistry`], [`UiRoomSubscription`],
 //!   [`PresenceSubscription`], [`RoomUiEvent`], [`SyncPresenceTickScratch`], and the pluggable
 //!   [`RoomBroker`] subsystem ([`MemoryRoomBroker`], [`TcpRoomRelay`], [`TcpRoomBroker`], and the
-//!   binary `NVSB` v1 codec) route CRDT deltas, zero-allocation presence ticks, partition-resilient
+//!   binary `NVSB` v2 codec) route CRDT deltas, zero-allocation presence ticks, partition-resilient
 //!   anti-entropy resync, and overflow-safe UI subscriptions across single-node or multi-node
 //!   clusters.
 //! - **UI Host Pool & Projections**: [`UiHostPool`] drives `!Send`
 //!   `ReactiveSurface` sessions on dedicated Tokio `LocalSet` workers for both
 //!   [`NvWireProjection`] (`NV02` binary wire) and [`HtmlDsdProjection`]
 //!   (Declarative Shadow DOM `<slot>` streaming).
+//! - **People & Access**: [`SyncWireServerConfig::with_person_resolver`] says which person is
+//!   behind a connection, [`SyncWireServer::recheck_access`] asks the room policy again after rights
+//!   changed, and [`RoomRegistry::save_room`] keeps a room for the next start.
 //! - **Wire & HTTP Transports**: [`SyncWireServer`], [`WireSyncTransport`],
 //!   [`SyncWsUpgradePolicy`] (CSWSH-safe WebSocket upgrade auth), and
 //!   [`SyncLiveHttpService`] / [`open_html_dsd_stream`] (HTTP/1.1 + HTTP/2
@@ -123,8 +126,8 @@ pub use registry::{
 };
 pub use wire_server::ThinClientSelector;
 pub use wire_server::{
-    PeerConnectInfo, SyncWireServer, SyncWireServerConfig, DEFAULT_PRESENCE_TICK_MS,
+    PeerConnectInfo, PersonResolver, SyncWireServer, SyncWireServerConfig, DEFAULT_PRESENCE_TICK_MS,
 };
 pub use wire_transport::TransportPumpStats;
 pub use wire_transport::WireSyncTransport;
-pub use ws_policy::{extract_upgrade_principal, SyncWsUpgradePolicy, UpgradePrincipal};
+pub use ws_policy::{SyncWsUpgradePolicy, UpgradePrincipal};

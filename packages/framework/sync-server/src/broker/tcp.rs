@@ -1,5 +1,5 @@
 //! Auto-reconnecting TCP client broker ([`TcpRoomBroker`]) and shared 4-byte LE length-prefixed
-//! `NVSB` v1 TCP stream framing helpers.
+//! `NVSB` v2 TCP stream framing helpers.
 
 use core::fmt;
 use std::io::IoSlice;
@@ -50,7 +50,7 @@ pub struct TcpRoomBrokerConfig {
     pub initial_backoff: Duration,
     /// Maximum exponential reconnect backoff delay (`>= initial_backoff`).
     pub max_backoff: Duration,
-    /// Maximum permitted `NVSB` v1 frame byte length (`<= MAX_ROOM_BROKER_FRAME_BYTES`).
+    /// Maximum permitted `NVSB` v2 frame byte length (`<= MAX_ROOM_BROKER_FRAME_BYTES`).
     pub max_frame_bytes: usize,
     /// Maximum time allowed to finish reading an in-progress frame (`>= 100 ms`).
     pub frame_read_timeout: Duration,
@@ -88,7 +88,7 @@ impl TcpRoomBrokerConfig {
         self
     }
 
-    /// Sets the maximum accepted `NVSB` v1 frame length in bytes.
+    /// Sets the maximum accepted `NVSB` v2 frame length in bytes.
     #[inline]
     pub const fn with_max_frame_bytes(mut self, max_bytes: usize) -> Self {
         self.max_frame_bytes = if max_bytes < ROOM_BROKER_HEADER_LEN {
@@ -476,7 +476,7 @@ async fn sleep_or_shutdown(delay: Duration, shutdown_rx: &mut watch::Receiver<bo
     }
 }
 
-/// Reads one 4-byte LE length-prefixed `NVSB` v1 frame, validating the 27-byte header on the
+/// Reads one 4-byte LE length-prefixed `NVSB` v2 frame, validating the 27-byte header on the
 /// stack BEFORE allocating payload bytes, bounding in-progress reads with `frame_read_timeout`,
 /// and shrinking oversized reusable buffers back to `<= 64 KiB` on smaller subsequent frames.
 pub(super) async fn read_broker_frame<R: AsyncReadExt + Unpin>(

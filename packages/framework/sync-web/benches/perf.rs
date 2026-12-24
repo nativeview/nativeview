@@ -53,6 +53,7 @@ mod native {
             room_id,
             SyncBody::JoinAck {
                 assigned_peer_id: peer,
+                role: nativeview_sync::PeerRole::CrdtPeer,
                 authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
                 presence_hz: 30,
                 max_presence_bytes: 256,

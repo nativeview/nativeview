@@ -6,8 +6,10 @@ import {
   decodeSyncOpIdWire,
   decodeSyncValueWire,
   encodePeerPresenceWire,
+  encodeRoomRefusalWire,
   encodeSyncListItemWire,
   encodeSyncOpIdWire,
+  encodeSyncPersonWire,
   encodeSyncValueWire,
   type SyncDirectWasmExports,
 } from './sync_hybrid.generated.ts';
@@ -76,6 +78,36 @@ export async function loadSyncWasm(
             const out = client.status(new SyncRoomHandle(raw));
             const w = new _nv.WireWriter();
             w.putU32(out);
+            return w.toBytes();
+          }
+          case SyncMethods.refusal: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            const out = client.refusal(new SyncRoomHandle(raw));
+            const w = new _nv.WireWriter();
+            w.putU8(out === null ? 0 : 1);
+            if (out !== null) encodeRoomRefusalWire(w, out);
+            return w.toBytes();
+          }
+          case SyncMethods.access: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            const out = client.access(new SyncRoomHandle(raw));
+            const w = new _nv.WireWriter();
+            w.putU32(out);
+            return w.toBytes();
+          }
+          case SyncMethods.person: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const peerId = r.readU64();
+            r.requireEnd();
+            const out = client.person(new SyncRoomHandle(raw), peerId);
+            const w = new _nv.WireWriter();
+            w.putU8(out === null ? 0 : 1);
+            if (out !== null) encodeSyncPersonWire(w, out);
             return w.toBytes();
           }
           case SyncMethods.connect: {

@@ -9,21 +9,22 @@ use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use bytes::Bytes;
-use nativeview_crdt::{CrdtRecord, PeerId, VersionVector, MAX_WIRE_BYTES};
+use nativeview_crdt::{CrdtRecord, PeerId};
 use nativeview_sync::{
-    AllowAllPolicy, OutboundChannel, OutboundPacket, PresenceFrameView, PresenceOp, Room,
-    RoomConfig, RoomId, RoomPolicy, SessionId, SyncBody, SyncDoc, SyncError, SyncFrame,
-    SyncRejectReason,
+    AllowAllPolicy, Connection, OutboundPacket, Room, RoomConfig, RoomId, RoomPolicy, SessionId,
+    SyncDoc, SyncError,
 };
 use nativeview_wire_core::{
     encode_wire_frame_into_vec, NvWireChannel, NvWireHeader, NvWireKind, NV_WIRE_FLAG_DATAGRAM,
 };
 
+mod access;
 mod broker_bridge;
 mod encode;
+mod frames;
 mod ui_sub;
 
+pub(crate) use self::access::PacketFate;
 pub(crate) use self::broker_bridge::WireOutboundHookGuard;
 pub use self::encode::{
     current_epoch_ms, PresenceSubscription, RoomUiEvent, SyncPresenceTickScratch,
@@ -31,7 +32,7 @@ pub use self::encode::{
 pub use self::ui_sub::UiRoomSubscription;
 use self::encode::{
     encode_peer_left_bytes, encode_ui_delta_bytes, notify_ui_presence,
-    notify_ui_presence_if_interested, notify_ui_sync, UiSubscriber,
+    notify_ui_sync, UiSubscriber,
 };
 use crate::broker::{RoomBroker, RoomBrokerKind};
 use crate::SyncServerError;
@@ -56,11 +57,28 @@ pub(crate) struct RoomEntry<P: RoomPolicy> {
     pub(crate) last_resync_snapshot: Option<(u64, u64)>,
     pub(crate) last_resync_request_ms: Option<u64>,
     pub(crate) needs_broker_resync: bool,
+    /// Revision of the room's people that hosted sessions and other nodes were told about.
+    pub(crate) people_announced: u64,
+}
+
+impl<P: RoomPolicy> RoomEntry<P> {
+    fn new(room: Room<P>) -> Self {
+        Self {
+            people_announced: room.people().revision(),
+            room,
+            ui_subs: Vec::new(),
+            last_resync_snapshot: None,
+            last_resync_request_ms: None,
+            needs_broker_resync: false,
+        }
+    }
 }
 
 pub(crate) struct RegistryInner<P: RoomPolicy> {
     pub(crate) rooms: HashMap<RoomId, RoomEntry<P>>,
     pub(crate) session_to_room: HashMap<SessionId, RoomId>,
+    /// Who the server found behind each transport session.
+    pub(crate) connections: HashMap<SessionId, Connection>,
 }
 
 pub(crate) struct BrokerAttachment {
@@ -125,6 +143,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
                 inner: Mutex::new(RegistryInner {
                     rooms: HashMap::new(),
                     session_to_room: HashMap::new(),
+                    connections: HashMap::new(),
                 }),
                 host_peer_prefix: next_host_peer_prefix(),
                 next_sub_id: AtomicU64::new(1),
@@ -141,18 +160,26 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
     /// Creates or replaces a room for `config.room_id` governed by `policy`.
     pub fn create_room(&self, config: RoomConfig, policy: P) -> RoomId {
         let room_id = config.room_id;
-        let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.rooms.insert(
-            room_id,
-            RoomEntry {
-                room: Room::with_policy(config, policy),
-                ui_subs: Vec::new(),
-                last_resync_snapshot: None,
-                last_resync_request_ms: None,
-                needs_broker_resync: false,
-            },
-        );
+        self.insert_room(room_id, Room::with_policy(config, policy));
         room_id
+    }
+
+    /// Creates or replaces a room from what [`Self::save_room`] returned.
+    pub fn restore_room(
+        &self,
+        config: RoomConfig,
+        policy: P,
+        saved: &[u8],
+        now_ms: u64,
+    ) -> Result<RoomId, SyncServerError> {
+        let room_id = config.room_id;
+        self.insert_room(room_id, Room::restore(config, policy, saved, now_ms)?);
+        Ok(room_id)
+    }
+
+    fn insert_room(&self, room_id: RoomId, room: Room<P>) {
+        let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.rooms.insert(room_id, RoomEntry::new(room));
     }
 
     /// Returns `true` if `room_id` is currently registered.
@@ -242,297 +269,6 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
             self.publish_broker_packet(RoomBrokerKind::CrdtDelta, room_id, &bytes);
         }
         Ok(count)
-    }
-
-    /// Merges server-side `UiHostSession` records (produced by `RoomProvider` sync hooks) into
-    /// `room_id`'s authoritative `SyncDoc`, broadcasts 1 ref-counted `Bytes` `SyncDelta` to CRDT
-    /// peers, wakes all sibling `UiHostSession`s (`sub_id != exclude_sub_id`), publishes to any
-    /// attached [`RoomBroker`], and drains outbound.
-    pub fn commit_host_records(
-        &self,
-        room_id: RoomId,
-        host_peer: PeerId,
-        records: Vec<CrdtRecord>,
-        exclude_sub_id: Option<u64>,
-        now_ms: u64,
-        outbound: &mut Vec<(SessionId, OutboundPacket)>,
-    ) -> Result<usize, SyncServerError> {
-        if records.is_empty() {
-            return Ok(0);
-        }
-        let has_broker = self.has_broker();
-        let (count, broker_delta) = {
-            let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let entry = guard
-                .rooms
-                .get_mut(&room_id)
-                .ok_or(SyncServerError::RoomNotFound(room_id))?;
-
-            let mut vv = VersionVector::new();
-            for rec in &records {
-                vv.observe(rec.op_ids().last());
-            }
-            let delta =
-                nativeview_crdt::NvCrdtDelta::new(host_peer, vv.clone(), records.clone());
-            let _ = entry
-                .room
-                .doc_mut()
-                .apply_delta_with_frontier(&delta, now_ms, false)?;
-            let count = records.len();
-            let ui_bytes = encode_ui_delta_bytes(
-                room_id,
-                entry.room.room_epoch(),
-                host_peer,
-                vv,
-                records.clone(),
-            )?;
-            let broker_delta = has_broker.then(|| ui_bytes.clone());
-            entry.room.broadcast_server_records_from(host_peer, records)?;
-            let _ = entry.room.drain_all_outbound(outbound);
-            notify_ui_sync(&mut entry.ui_subs, ui_bytes, exclude_sub_id);
-            (count, broker_delta)
-        };
-        if let Some(bytes) = broker_delta {
-            self.publish_broker_packet(RoomBrokerKind::CrdtDelta, room_id, &bytes);
-        }
-        Ok(count)
-    }
-
-    /// Processes an incoming `StateSync` `SyncFrame` payload from `session_id`, draining outbound
-    /// packets, waking subscribed `UiHostSession`s and publishing accepted deltas/leaves to any
-    /// attached [`RoomBroker`], and cleanly evicting prior room membership on room switch.
-    pub fn handle_sync_frame_bytes(
-        &self,
-        session_id: SessionId,
-        payload: &[u8],
-        now_ms: u64,
-        outbound: &mut Vec<(SessionId, OutboundPacket)>,
-    ) -> Result<RoomId, SyncServerError> {
-        // Whoever cannot join has to hear it, or it waits for an answer for good.
-        let refuse = |reason, outbound: &mut Vec<_>| {
-            outbound.extend(SyncFrame::refuse_join(payload, reason).map(|refusal| {
-                let packet = OutboundPacket {
-                    channel: OutboundChannel::ReliableSync,
-                    payload: Bytes::from(refusal),
-                };
-                (session_id, packet)
-            }));
-        };
-        let frame = match SyncFrame::decode(payload, MAX_WIRE_BYTES) {
-            Ok(frame) => frame,
-            Err(error) => {
-                if let SyncError::UnsupportedVersion(_) = error {
-                    refuse(SyncRejectReason::UnsupportedVersion, outbound);
-                }
-                return Err(error.into());
-            }
-        };
-        let room_id = frame.room_id;
-        let join_peer_id = match &frame.body {
-            SyncBody::JoinRoom { peer_id, .. } => Some(*peer_id),
-            _ => None,
-        };
-        let is_join = join_peer_id.is_some();
-        let is_leave = matches!(frame.body, SyncBody::LeaveRoom { .. });
-        let has_broker = self.has_broker();
-
-        let (broker_deltas, broker_leave, broker_rejoin_old, broker_old_evict) = {
-            let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if !guard.rooms.contains_key(&room_id) {
-                refuse(SyncRejectReason::RoomNotFound, outbound);
-                return Err(SyncServerError::RoomNotFound(room_id));
-            }
-
-            let mut applied_deltas = Vec::new();
-            let leaving_peer;
-            let same_room_old_peer;
-            let res = {
-                let entry = guard
-                    .rooms
-                    .get_mut(&room_id)
-                    .ok_or(SyncServerError::RoomNotFound(room_id))?;
-                leaving_peer = is_leave
-                    .then(|| {
-                        entry
-                            .room
-                            .presence()
-                            .get_by_session(session_id)
-                            .map(|(slot, _)| slot.peer_id)
-                    })
-                    .flatten();
-                same_room_old_peer = join_peer_id.and_then(|new_peer| {
-                    entry
-                        .room
-                        .peer_for_session(session_id)
-                        .filter(|&old_peer| old_peer != new_peer)
-                });
-                let res = if !has_broker && entry.ui_subs.is_empty() {
-                    entry.room.handle_sync_frame(session_id, frame, now_ms)
-                } else {
-                    entry.room.handle_sync_frame_with_applied(
-                        session_id,
-                        frame,
-                        now_ms,
-                        &mut applied_deltas,
-                    )
-                };
-                let _ = entry.room.drain_all_outbound(outbound);
-                if !entry.ui_subs.is_empty() {
-                    for bytes in &applied_deltas {
-                        notify_ui_sync(&mut entry.ui_subs, bytes.clone(), None);
-                    }
-                    let ui_left_peer = if is_leave && res.is_ok() {
-                        leaving_peer
-                    } else if is_join && res.is_ok() {
-                        same_room_old_peer
-                    } else {
-                        None
-                    };
-                    if let Some(pid) = ui_left_peer
-                        && let Some(bytes) = encode_peer_left_bytes(room_id, pid, now_ms)
-                    {
-                        notify_ui_presence(&mut entry.ui_subs, bytes, true);
-                    }
-                }
-                let _ = entry.room.take_presence_ui_dirty();
-                res
-            };
-
-            let mut old_evict = None;
-            if is_join && res.is_ok() {
-                if let Some(old_room_id) = guard.session_to_room.insert(session_id, room_id)
-                    && old_room_id != room_id
-                    && let Some(old_entry) = guard.rooms.get_mut(&old_room_id)
-                    && let Some(peer_id) = old_entry.room.on_peer_disconnected(session_id, now_ms)
-                {
-                    let _ = old_entry.room.drain_all_outbound(outbound);
-                    let _ = old_entry.room.take_presence_ui_dirty();
-                    if !old_entry.ui_subs.is_empty()
-                        && let Some(bytes) = encode_peer_left_bytes(old_room_id, peer_id, now_ms)
-                    {
-                        notify_ui_presence(&mut old_entry.ui_subs, bytes, true);
-                    }
-                    if has_broker {
-                        old_evict = Some((old_room_id, peer_id));
-                    }
-                }
-            } else if is_leave
-                && res.is_ok()
-                && guard.session_to_room.get(&session_id) == Some(&room_id)
-            {
-                guard.session_to_room.remove(&session_id);
-            }
-            res?;
-            (
-                if has_broker {
-                    applied_deltas
-                } else {
-                    Vec::new()
-                },
-                (has_broker && is_leave).then_some(leaving_peer).flatten(),
-                (has_broker && is_join).then_some(same_room_old_peer).flatten(),
-                old_evict,
-            )
-        };
-
-        for bytes in broker_deltas {
-            self.publish_broker_packet(RoomBrokerKind::CrdtDelta, room_id, &bytes);
-        }
-        if let Some(pid) = broker_leave {
-            self.publish_broker_peer_left(room_id, pid, now_ms);
-        }
-        if let Some(old_pid) = broker_rejoin_old {
-            self.publish_broker_peer_left(room_id, old_pid, now_ms);
-        }
-        if let Some((old_rid, old_pid)) = broker_old_evict {
-            self.publish_broker_peer_left(old_rid, old_pid, now_ms);
-        }
-        Ok(room_id)
-    }
-
-    /// Processes an incoming `PresenceFrame` payload from `session_id`.
-    /// Pure 20–30 Hz cursor moves (`meta_dirty == false`) NEVER wake `PresenceSubscription::MetaOnly`.
-    pub fn handle_presence_bytes(
-        &self,
-        session_id: SessionId,
-        payload: &[u8],
-        now_ms: u64,
-        outbound: &mut Vec<(SessionId, OutboundPacket)>,
-    ) -> Result<RoomId, SyncServerError> {
-        let has_broker = self.has_broker();
-        let (room_id, accepted) = {
-            let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let room_id = match guard.session_to_room.get(&session_id).copied() {
-                Some(rid) => rid,
-                None => PresenceFrameView::decode(payload)?.header.room_id,
-            };
-            let entry = guard
-                .rooms
-                .get_mut(&room_id)
-                .ok_or(SyncServerError::RoomNotFound(room_id))?;
-
-            let accepted = entry.room.handle_presence_bytes(session_id, payload, now_ms)?;
-            let _ = entry.room.drain_all_outbound(outbound);
-            // Always consume `ui_meta_dirty` / `ui_cursor_dirty` even when `ui_subs` is empty so
-            // earlier joins/meta edits never leak stale `meta_dirty` into future `MetaOnly` sessions.
-            let (meta_dirty, cursor_dirty) = entry.room.take_presence_ui_dirty();
-            if accepted > 0 {
-                notify_ui_presence_if_interested(
-                    &mut entry.ui_subs,
-                    payload,
-                    meta_dirty,
-                    cursor_dirty,
-                );
-            }
-            (room_id, accepted)
-        };
-        if has_broker && accepted > 0 {
-            let is_leave = PresenceFrameView::decode(payload).is_ok_and(|view| {
-                view.header.op == PresenceOp::PeerLeft
-                    || view.entries().any(|entry| entry.header.is_leaving())
-            });
-            let kind = if is_leave {
-                RoomBrokerKind::PresenceLeave
-            } else {
-                RoomBrokerKind::PresenceUpdate
-            };
-            self.publish_broker_packet(kind, room_id, payload);
-        }
-        Ok(room_id)
-    }
-
-    /// Evicts `session_id` immediately on abrupt or clean disconnect, freeing its `PresenceTable`
-    /// slot in O(1), queueing reliable `PeerLeft` to all remaining peers, propagating `PresenceLeave`
-    /// to any attached [`RoomBroker`], and notifying UI sessions.
-    pub fn on_peer_disconnected(
-        &self,
-        session_id: SessionId,
-        now_ms: u64,
-        outbound: &mut Vec<(SessionId, OutboundPacket)>,
-    ) -> Option<RoomId> {
-        let has_broker = self.has_broker();
-        let (room_id, evicted_peer) = {
-            let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let room_id = guard.session_to_room.remove(&session_id)?;
-            let entry = guard.rooms.get_mut(&room_id)?;
-            let evicted = entry.room.on_peer_disconnected(session_id, now_ms);
-            if let Some(peer_id) = evicted {
-                let _ = entry.room.drain_all_outbound(outbound);
-                let _ = entry.room.take_presence_ui_dirty();
-                if !entry.ui_subs.is_empty()
-                    && let Some(bytes) = encode_peer_left_bytes(room_id, peer_id, now_ms)
-                {
-                    notify_ui_presence(&mut entry.ui_subs, bytes, true);
-                }
-            }
-            (room_id, evicted)
-        };
-        if has_broker
-            && let Some(peer_id) = evicted_peer
-        {
-            self.publish_broker_peer_left(room_id, peer_id, now_ms);
-        }
-        Some(room_id)
     }
 
     /// Marks `session_id` as needing anti-entropy catch-up after bounded transport backpressure

@@ -54,7 +54,6 @@ fn room_registry_presence_tick_64_peers_is_zero_alloc() {
                 last_seq: 0,
                 peer_id: pid,
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: Default::default(),
             },
         )
@@ -315,7 +314,6 @@ fn room_registry_presence_tick_with_broker_attached_is_zero_alloc() {
             last_seq: 0,
             peer_id: pid,
             role: PeerRole::CrdtPeer,
-            token: String::new(),
             version_vector: Default::default(),
         },
     )
@@ -416,7 +414,6 @@ fn two_node_memory_broker_presence_hot_path_is_zero_alloc() {
                 last_seq: 0,
                 peer_id: pid,
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: Default::default(),
             },
         )

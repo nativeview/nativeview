@@ -1,8 +1,8 @@
 //! `SyncFrame` binary protocol codec (`NvWireChannel::StateSync`, `NvWireKind::CrdtDelta`).
 //!
 //! Layout (little-endian, strictly bounded, verified with `ByteReader::finish()`):
-//! - offset 0 (1B): `version: u8` (`= 4`)
-//! - offset 1 (1B): `op: SyncOp` (`1..=7`)
+//! - offset 0 (1B): `version: u8` (`= 5`)
+//! - offset 1 (1B): `op: SyncOp` (`1..=9`)
 //! - offset 2 (2B): `flags: u16` (`FULL_SNAPSHOT = 1<<0`, `AUTHORITATIVE_OVERRIDE = 1<<1`)
 //! - offset 4 (8B): `room_id: RoomId` (`XXH64`)
 //! - offset 12..  : op-specific body
@@ -18,11 +18,13 @@ use nativeview_crdt::{
 };
 use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireFrameRef, NvWireKind};
 
+use super::people::{decode_people, encode_people};
 use crate::error::SyncError;
 use crate::handles::RoomId;
+use crate::people::PeopleUpdate;
 
 /// Current `SyncFrame` wire protocol version.
-pub const SYNC_FRAME_VERSION: u8 = 4;
+pub const SYNC_FRAME_VERSION: u8 = 5;
 
 /// Fixed 12-byte little-endian `SyncFrame` header length.
 pub const SYNC_FRAME_HEADER_LEN: usize = 12;
@@ -35,9 +37,6 @@ pub const SYNC_FLAG_AUTHORITATIVE_OVERRIDE: u16 = 1 << 1;
 
 /// Bitmask of all defined `SyncFrame` flags.
 pub const SYNC_FLAGS_KNOWN_MASK: u16 = SYNC_FLAG_FULL_SNAPSHOT | SYNC_FLAG_AUTHORITATIVE_OVERRIDE;
-
-/// Maximum UTF-8 byte length of a `JoinRoom` auth token.
-pub const MAX_JOIN_TOKEN_BYTES: usize = 512;
 
 /// Maximum `VersionVector` entries in `JoinRoom` / `JoinAck`.
 pub const MAX_JOIN_VV_ENTRIES: usize = 4_096;
@@ -63,9 +62,13 @@ pub enum SyncOp {
     SyncAck = 6,
     /// Server rejection of an unauthorized, malformed, or conflicted operation.
     SyncReject = 7,
+    /// People of the room and their peers, as the server knows them.
+    People = 8,
+    /// What the receiving peer may do changed.
+    AccessChanged = 9,
 }
 
-/// Client participation role negotiated during `JoinRoom`.
+/// What a peer may do: asked for in `JoinRoom`, granted by the room.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NvCodec)]
 pub enum PeerRole {
@@ -74,7 +77,7 @@ pub enum PeerRole {
     CrdtPeer = 1,
     /// Thin native client rendered server-side via `NV02` projections.
     ThinClient = 2,
-    /// Read-only observer denied state mutations by default policy.
+    /// Observer: the room refuses every change it makes, whatever the policy says.
     ReadOnly = 3,
 }
 
@@ -109,19 +112,30 @@ pub enum SyncRejectReason {
     RoomNotFound = 7,
     /// The other side speaks another protocol version ([`SYNC_FRAME_VERSION`]).
     UnsupportedVersion = 8,
+    /// The server took away the access this client had. Always about the whole client.
+    AccessRevoked = 9,
+    /// The [`PeerId`] belongs to another person, or another connection uses it now. Always about the
+    /// whole client. With another peer id the client can join.
+    PeerIdTaken = 10,
+}
+
+impl SyncRejectReason {
+    /// Whether this ends a membership, instead of refusing a single frame or operation.
+    pub(crate) const fn ends_membership(self) -> bool {
+        matches!(self, Self::AccessRevoked | Self::PeerIdTaken)
+    }
 }
 
 /// Decoded payload variant of a [`SyncFrame`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncBody {
-    /// Client join handshake carrying peer identity, role, auth token, and local frontier.
+    /// Client join handshake carrying peer id, role, and local frontier. Who the person is, the
+    /// server knows from the connection ([`crate::Connection`]).
     JoinRoom {
         /// Client's proposed or resumed [`PeerId`].
         peer_id: PeerId,
         /// Requested participation [`PeerRole`].
         role: PeerRole,
-        /// Bounded UTF-8 authorization token (`<= MAX_JOIN_TOKEN_BYTES`).
-        token: String,
         /// Client's current causal [`VersionVector`].
         version_vector: VersionVector,
         /// Highest sequence number this client has ever sent (`0` for one that starts anew). A room
@@ -132,6 +146,8 @@ pub enum SyncBody {
     JoinAck {
         /// Server-confirmed or assigned [`PeerId`].
         assigned_peer_id: PeerId,
+        /// What the room lets this peer do; may be less than it asked for.
+        role: PeerRole,
         /// Room's active [`AuthorityMode`].
         authority_mode: AuthorityMode,
         /// Target presence broadcast rate in Hz.
@@ -156,6 +172,8 @@ pub enum SyncBody {
         room_epoch: u32,
         /// Sender's known [`VersionVector`].
         version_vector: VersionVector,
+        /// Revision of the sender's [`crate::People`].
+        people: u64,
     },
     /// Incremental or full-snapshot CRDT delta frame.
     SyncDelta {
@@ -180,6 +198,13 @@ pub enum SyncBody {
         reason: SyncRejectReason,
         /// Bounded human-readable diagnostic detail (`<= MAX_REJECT_DETAIL_BYTES`).
         detail: String,
+    },
+    /// People of the room, as the server knows them.
+    People(PeopleUpdate),
+    /// The server changed what the receiving peer may do.
+    AccessChanged {
+        /// What it may do from now on.
+        role: PeerRole,
     },
 }
 
@@ -304,27 +329,19 @@ impl SyncFrame {
                 SyncBody::JoinRoom {
                     peer_id,
                     role,
-                    token,
                     version_vector,
                     last_seq,
                 } => {
                     peer_id.encode(w)?;
                     w.write_u8(*role as u8);
                     w.write_u8(0); // reserved
-                    if token.len() > MAX_JOIN_TOKEN_BYTES {
-                        return Err(SyncError::PayloadTooLarge {
-                            kind: "join_token",
-                            len: token.len(),
-                            max: MAX_JOIN_TOKEN_BYTES,
-                        });
-                    }
-                    w.write_str_max(token, MAX_JOIN_TOKEN_BYTES)?;
                     encode_vv(w, version_vector, MAX_JOIN_VV_ENTRIES)?;
                     w.write_u64(*last_seq);
                     SyncOp::JoinRoom as u8
                 }
                 SyncBody::JoinAck {
                     assigned_peer_id,
+                    role,
                     authority_mode,
                     presence_hz,
                     max_presence_bytes,
@@ -332,6 +349,7 @@ impl SyncFrame {
                     version_vector,
                 } => {
                     assigned_peer_id.encode(w)?;
+                    w.write_u8(*role as u8);
                     w.write_u8(*authority_mode as u8);
                     w.write_u8(*presence_hz);
                     w.write_u16(*max_presence_bytes);
@@ -347,10 +365,12 @@ impl SyncFrame {
                     sender,
                     room_epoch,
                     version_vector,
+                    people,
                 } => {
                     sender.encode(w)?;
                     w.write_u32(*room_epoch);
                     encode_vv(w, version_vector, MAX_VV_ENTRIES)?;
+                    w.write_u64(*people);
                     SyncOp::SyncDigest as u8
                 }
                 SyncBody::SyncDelta { room_epoch, delta } => {
@@ -385,6 +405,14 @@ impl SyncFrame {
                     w.write_str_max(detail, MAX_REJECT_DETAIL_BYTES)?;
                     SyncOp::SyncReject as u8
                 }
+                SyncBody::People(update) => {
+                    encode_people(w, update)?;
+                    SyncOp::People as u8
+                }
+                SyncBody::AccessChanged { role } => {
+                    w.write_u8(*role as u8);
+                    SyncOp::AccessChanged as u8
+                }
             };
             w.as_mut_slice()[1] = op_byte;
             Ok(())
@@ -404,25 +432,23 @@ impl SyncFrame {
         let body = match op {
             SyncOp::JoinRoom => {
                 let peer_id = PeerId::decode(&mut r)?;
-                let raw_role = r.read_u8()?;
-                let role = PeerRole::from_repr(raw_role).ok_or(SyncError::InvalidRole(raw_role))?;
+                let role = decode_role(&mut r)?;
                 let reserved = r.read_u8()?;
                 if reserved != 0 {
                     return Err(SyncError::NonZeroReserved(u16::from(reserved)));
                 }
-                let token = r.read_string(MAX_JOIN_TOKEN_BYTES)?;
                 let version_vector = decode_vv(&mut r, MAX_JOIN_VV_ENTRIES)?;
                 let last_seq = r.read_u64()?;
                 SyncBody::JoinRoom {
                     peer_id,
                     role,
-                    token,
                     version_vector,
                     last_seq,
                 }
             }
             SyncOp::JoinAck => {
                 let assigned_peer_id = PeerId::decode(&mut r)?;
+                let role = decode_role(&mut r)?;
                 let raw_mode = r.read_u8()?;
                 let authority_mode = AuthorityMode::from_repr(raw_mode)
                     .ok_or(SyncError::InvalidAuthorityMode(raw_mode))?;
@@ -432,6 +458,7 @@ impl SyncFrame {
                 let version_vector = decode_vv(&mut r, MAX_JOIN_VV_ENTRIES)?;
                 SyncBody::JoinAck {
                     assigned_peer_id,
+                    role,
                     authority_mode,
                     presence_hz,
                     max_presence_bytes,
@@ -447,10 +474,12 @@ impl SyncFrame {
                 let sender = PeerId::decode(&mut r)?;
                 let room_epoch = r.read_u32()?;
                 let version_vector = decode_vv(&mut r, MAX_VV_ENTRIES)?;
+                let people = r.read_u64()?;
                 SyncBody::SyncDigest {
                     sender,
                     room_epoch,
                     version_vector,
+                    people,
                 }
             }
             SyncOp::SyncDelta => {
@@ -500,6 +529,10 @@ impl SyncFrame {
                     detail,
                 }
             }
+            SyncOp::People => SyncBody::People(decode_people(&mut r)?),
+            SyncOp::AccessChanged => SyncBody::AccessChanged {
+                role: decode_role(&mut r)?,
+            },
         };
 
         r.finish()?;
@@ -563,6 +596,11 @@ impl SyncFrame {
         }
         Self::decode(wire.payload, max_delta_bytes)
     }
+}
+
+fn decode_role(r: &mut ByteReader<'_>) -> Result<PeerRole, SyncError> {
+    let raw = r.read_u8()?;
+    PeerRole::from_repr(raw).ok_or(SyncError::InvalidRole(raw))
 }
 
 fn encode_vv(w: &mut ByteWriter, vv: &VersionVector, max_entries: usize) -> Result<(), SyncError> {

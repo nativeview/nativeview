@@ -208,7 +208,6 @@ fn bench_presence_tick_64_peers(c: &mut Criterion) {
                 last_seq: 0,
                 peer_id: pid,
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: Default::default(),
             },
         )

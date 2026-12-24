@@ -18,10 +18,10 @@ fn ui_host_peer_ids_disjoint_across_nodes_and_commit_host_records_converges() {
     let _g2 = node2.attach_broker(Arc::clone(&broker) as Arc<dyn RoomBroker>);
 
     let sub1 = node1
-        .open_ui_subscription(room_id, PresenceSubscription::None, 1_000)
+        .open_ui_subscription(room_id, &nativeview_sync::Person::anonymous(), PresenceSubscription::None, 1_000)
         .expect("sub1");
     let sub2 = node2
-        .open_ui_subscription(room_id, PresenceSubscription::None, 1_000)
+        .open_ui_subscription(room_id, &nativeview_sync::Person::anonymous(), PresenceSubscription::None, 1_000)
         .expect("sub2");
 
     assert!(is_reserved_server_peer(sub1.host_peer));
@@ -153,6 +153,7 @@ impl RoomPolicy for RejectOddSeqPolicy {
         &self,
         _principal: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         let op = record.op_ids().id;
         if op.seq % 2 == 1 {
