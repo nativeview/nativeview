@@ -4,7 +4,9 @@
 
 pub mod ai;
 pub mod controls;
+mod effects;
 pub mod indicators;
+pub(crate) mod media;
 pub mod visuals;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -42,7 +44,7 @@ use crate::playgrounds::motion_stage::{MODULE_MOTION_SOURCE, MotionStageDemo};
 use crate::playgrounds::native_controls::NativeControlsDemo;
 
 /// All interactive module playground IDs registered in [`PlaygroundRegistry`].
-pub const MODULE_PLAYGROUND_IDS: [&str; 20] = [
+pub const MODULE_PLAYGROUND_IDS: [&str; 26] = [
     "module-button",
     "module-checkbox",
     "module-toggle",
@@ -63,6 +65,12 @@ pub const MODULE_PLAYGROUND_IDS: [&str; 20] = [
     "module-motion",
     "module-camera",
     "module-ai",
+    "module-glass",
+    "module-particles",
+    "module-shader",
+    "module-image",
+    "module-lottie",
+    "module-video",
 ];
 
 pub(crate) const PG_CTRL_NATIVE_CONTROLS: u8 = 0;
@@ -165,6 +173,8 @@ define_split_view!(
 /// Registers every interactive module playground in [`MODULE_PLAYGROUND_IDS`] into `reg`.
 pub fn register_all(reg: &mut PlaygroundRegistry) {
     super::camera_stage::register(reg);
+    effects::register(reg);
+    media::register(reg);
 
     reg.register_split(
         PlaygroundMeta::new("module-button", "Button", MODULE_BUTTON_SOURCE)

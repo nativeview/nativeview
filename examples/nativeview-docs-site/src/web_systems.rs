@@ -78,11 +78,16 @@ pub fn register_web_systems_with_island(
     nativeview_stepper_web::register(registry);
     nativeview_color_picker_web::register(registry);
     nativeview_context_menu_web::register(registry);
+    nativeview_video_web::register_video_web_tables(registry);
     registry
         .register(nativeview_camera_web::CameraWebSystem::new())
         .register(nativeview_canvas_web::CanvasWebSystem::new())
         .register(nativeview_charts_web::ChartWebSystem)
         .register(nativeview_gauge_web::GaugeWebSystem)
+        .register(nativeview_glass_web::GlassWebSystem::new())
+        .register(nativeview_lottie_web::LottieWebSystem::new())
+        .register(nativeview_particles_web::ParticlesWebSystem::new())
+        .register(nativeview_shader_web::ShaderWebSystem::new())
         .register(nativeview_gestures_web::WebGestureSystem::new());
 }
 

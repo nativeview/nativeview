@@ -37,7 +37,8 @@ use crate::machine_readable::{
 };
 use crate::readme_svgs::emit_readme_svgs;
 use crate::ssg_assets::{
-    emit_ssg_pages_and_datasets, resolve_target_dir, stage_history_data, stage_web_fonts,
+    emit_ssg_pages_and_datasets, resolve_target_dir, stage_demo_media, stage_history_data,
+    stage_web_fonts,
 };
 use crate::wasm_bundle::{DocsWebEngine, build_wasm_hydration_bundle, wasm_manifest_stamp};
 
@@ -490,6 +491,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
 
     // 6c. Stage self-hosted Inter & JetBrains Mono woff2 subsets and OFL licenses.
     stage_web_fonts(&repo_root, &opts.out)?;
+    stage_demo_media(&repo_root, &opts.out)?;
 
     // 7. Stage full history JSONL files into `<out>/data/` for lazy full-history access.
     stage_history_data(&repo_root, &opts.out)?;

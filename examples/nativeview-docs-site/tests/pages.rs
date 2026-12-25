@@ -1068,7 +1068,6 @@ fn module_playgrounds_register_ssr_and_respond_to_interaction() {
     use nativeview_docs_site::playgrounds::modules::MODULE_PLAYGROUND_IDS;
 
     let registry = playground_registry();
-    assert_eq!(MODULE_PLAYGROUND_IDS.len(), 20);
 
     for id in MODULE_PLAYGROUND_IDS {
         assert!(
@@ -1130,6 +1129,31 @@ fn module_playgrounds_register_ssr_and_respond_to_interaction() {
     assert_eq!(charts.text_of("pg-mod-charts-mode"), "Bar");
     charts.press("pg-mod-charts-kind-option-line");
     assert_eq!(charts.text_of("pg-mod-charts-mode"), "Line");
+
+    let mut goal = InteractiveHarness::mount("/docs/modules/particles");
+    let bursts = |h: &InteractiveHarness| {
+        let emitter = h.find("savings-particles");
+        h.surface.store().try_row::<nativeview_particles::Particles>(emitter).expect("emitter").burst_seq()
+    };
+    assert_eq!(goal.text_of("savings-amount"), "$400 of $500");
+    goal.press("savings-add");
+    assert_eq!((goal.text_of("savings-amount").as_str(), bursts(&goal)), ("$450 of $500", 0));
+    goal.press("savings-add");
+    assert_eq!(goal.text_of("savings-title"), "You reached your goal");
+    assert_eq!(bursts(&goal), 1);
+    goal.press("pg-mod-particles-preset-option-coins");
+    assert_eq!(bursts(&goal), 1, "another preset waits for the next goal");
+    goal.press("savings-add");
+    assert_eq!((goal.text_of("savings-amount").as_str(), bursts(&goal)), ("$400 of $500", 1));
+
+    let mut check = InteractiveHarness::mount("/docs/modules/lottie");
+    let playback = |h: &InteractiveHarness| {
+        let node = h.find("payment-check");
+        nativeview_lottie::read_lottie_config(h.surface.store(), node).expect("lottie row")
+    };
+    assert_eq!(playback(&check).play_seq, 0);
+    check.press("payment-replay");
+    assert_eq!(playback(&check).play_seq, 1);
 
     // The playground is the page's stage: live without opening anything.
     let mut motion = InteractiveHarness::mount("/docs/modules/motion");

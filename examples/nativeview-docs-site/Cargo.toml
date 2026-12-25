@@ -56,14 +56,18 @@ web = [
     "dep:nativeview-date-picker-web",
     "dep:nativeview-gauge-web",
     "dep:nativeview-gestures-web",
+    "dep:nativeview-glass-web",
     "dep:nativeview-image-web",
     "dep:nativeview-paint-effects-web",
+    "dep:nativeview-particles-web",
     "dep:nativeview-inspector-web",
     "dep:nativeview-island-web",
     "dep:nativeview-linking-web",
+    "dep:nativeview-lottie-web",
     "dep:nativeview-motion-web",
     "dep:nativeview-progress-web",
     "dep:nativeview-segmented-control-web",
+    "dep:nativeview-shader-web",
     "dep:nativeview-select-web",
     "dep:nativeview-shortcuts-web",
     "dep:nativeview-slider-web",
@@ -73,6 +77,7 @@ web = [
     "dep:nativeview-text-input-web",
     "dep:nativeview-time-picker-web",
     "dep:nativeview-toggle-web",
+    "dep:nativeview-video-web",
     "dep:nativeview-web-html-web",
 ]
 island-frame0 = ["web", "dep:nativeview-example-kitchen-sink-app", "dep:nativeview-studio-workspace-app"]
@@ -107,14 +112,21 @@ nativeview-canvas-web = { workspace = true, optional = true }
 nativeview-charts-web = { workspace = true, optional = true }
 nativeview-gauge-web = { workspace = true, optional = true }
 nativeview-gestures-web = { workspace = true, optional = true }
+nativeview-glass-web = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-paint-effects-web = { workspace = true, optional = true }
+nativeview-particles = { workspace = true, features = ["view"] }
+nativeview-particles-web = { workspace = true, optional = true }
 nativeview-linking = { workspace = true }
 nativeview-linking-web = { workspace = true, optional = true }
+nativeview-lottie = { workspace = true, features = ["view"] }
+nativeview-lottie-web = { workspace = true, optional = true }
 nativeview-motion = { workspace = true, features = ["view", "style", "gestures"] }
 nativeview-motion-web = { workspace = true, optional = true }
 nativeview-progress-web = { workspace = true, optional = true }
 nativeview-segmented-control-web = { workspace = true, optional = true }
+nativeview-shader = { workspace = true, features = ["view"] }
+nativeview-shader-web = { workspace = true, optional = true }
 nativeview-select-web = { workspace = true, optional = true }
 nativeview-shortcuts-web = { workspace = true, optional = true }
 nativeview-slider-web = { workspace = true, optional = true }
@@ -125,6 +137,8 @@ nativeview-svg-web = { workspace = true, optional = true }
 nativeview-text-input-web = { workspace = true, optional = true }
 nativeview-time-picker-web = { workspace = true, optional = true }
 nativeview-toggle-web = { workspace = true, optional = true }
+nativeview-video = { workspace = true }
+nativeview-video-web = { workspace = true, optional = true }
 nativeview-store = { version = "=0.2.0", path = "../../packages/core/store" }
 nativeview-reactive = { workspace = true }
 nativeview-resources = { workspace = true }

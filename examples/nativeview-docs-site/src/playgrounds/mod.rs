@@ -16,6 +16,7 @@ pub mod modules;
 pub mod motion_stage;
 pub mod native_controls;
 pub mod router_sandbox;
+pub(crate) mod source;
 pub mod theme_studio;
 pub mod ui;
 pub mod virtual_list;

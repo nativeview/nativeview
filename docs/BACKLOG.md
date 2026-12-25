@@ -315,6 +315,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
 - [ ] **Cross-Platform Camera — Live Hardware QA** ([docs/design/archive/camera.md](./design/archive/camera.md)):
   - Windows physical webcam QA (`samuel-pc`: D3D12 shared NT handle importer + capture/recording/3A/disk-full); native Linux PipeWire/V4L2 Vulkan DMA-BUF hardware QA (`skia-shell`, `gtk-shell`, `qt-shell`); physical iOS (ProRAW/HDR10 `P010`/multi-cam/thermal) and Android (`LEGACY`/`LIMITED`/`FULL`/`LEVEL_3`) device QA; optional `stream_config_changed` push event.
 - [ ] **Cross-Platform `<ShaderView>` — Hardware QA & Watch List (`packages/modules/shader`)**:
+  - Hold `nv.shader` animation under the reduced motion setting on the native hosts (Skia, Apple, Android, GTK, Qt, Windows, Flutter), as the Web leaf does.
   - Optional live physical Windows D3D11/D2D custom HLSL execution QA on `samuel-pc`; re-evaluate [Shokado](https://shokado.org/) if untrusted wire-delivered SDUI shaders or a Studio visual shader graph are added.
 - [ ] **Skia Renderer — GPU Texture Promotion for Hot Plugin Pictures ([INV:plugins-native-skia])**:
   - Picture cache warm Apple Silicon Metal numbers are well under the 8.33 ms 120 Hz budget (`svg_complex/1024` 1.32 ms, `ui_cards/1k_cards` 4.00 ms, `canvas_recorded/stress5k_1024` 7.81 ms, 0 Rust allocs/frame). Promote hot nodes to cached GPU textures only if heavier workloads prove replay dominates.

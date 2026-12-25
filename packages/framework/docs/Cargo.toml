@@ -64,7 +64,7 @@ nativeview-svg-macros = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-timer = { version = "=0.2.0", path = "../timer", default-features = false }
-nativeview-ui = { version = "=0.2.0", path = "../ui", default-features = false, features = ["core-controls", "toggle", "segmented-control", "select", "virtual-list", "overlays", "motion", "web-html"] }
+nativeview-ui = { version = "=0.2.0", path = "../ui", default-features = false, features = ["core-controls", "toggle", "segmented-control", "select", "slider", "virtual-list", "overlays", "motion", "web-html"] }
 nativeview-view = { workspace = true, features = ["macros"] }
 
 [dev-dependencies]

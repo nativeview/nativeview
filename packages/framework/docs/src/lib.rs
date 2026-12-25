@@ -111,7 +111,7 @@ pub use registry::{
     PlaygroundRenderer,
 };
 pub use primitives::{
-    demo_action, demo_choice, demo_toggle, module_zoom_key, page_module, parse_lang_only_list,
+    demo_action, demo_choice, demo_range, demo_toggle, module_zoom_key, page_module, parse_lang_only_list,
     try_use_zoom_handoff, zoom_part_id, CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup,
     DemoPanel, DemoStat, DeviceHandoffQr, DocsLinkExt, FilterBar, InteractiveStage, LangOnly,
     LangTabs, LanguageMenu, PageModule, Popover, PopoverPlacement, QrCodeView, QrMatrix, SpanGrid,

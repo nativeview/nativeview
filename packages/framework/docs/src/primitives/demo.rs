@@ -1,8 +1,8 @@
 //! Calm playground composition for live stages: [`DemoPanel`] lays one compact controls toolbar
 //! above the demo (centred on its canvas) and one quiet line of [`DemoStat`] readouts below it.
-//! [`demo_choice`], [`demo_toggle`], and [`demo_action`] are the toolbar's three control kinds (a
-//! segmented control for one-of-n settings, a labelled checkbox for on/off, a small secondary
-//! button for one-shot actions), all adaptive `nativeview-ui` controls, so every playground's
+//! [`demo_choice`], [`demo_range`], [`demo_toggle`], and [`demo_action`] are the toolbar's control
+//! kinds (a segmented control for one-of-n settings, a slider for a number, a labelled checkbox for
+//! on/off, a small secondary button for one-shot actions), all adaptive `nativeview-ui` controls, so every playground's
 //! toolbar looks and behaves the same on every host.
 //!
 //! Selected settings show once, in their control: readouts carry state the controls do not
@@ -16,7 +16,7 @@ use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, FlexWrap};
 use nativeview_ui::{
-    use_theme, Button, ButtonSize, ButtonVariant, Checkbox, CheckboxState, ListOption, SegmentedControl, Separator,
+    use_theme, Button, ButtonSize, ButtonVariant, Checkbox, CheckboxState, ListOption, SegmentedControl, Separator, Slider,
 };
 use nativeview_view::{AnyView, AriaProps, Node, Text, View};
 
@@ -191,6 +191,39 @@ pub fn demo_choice<T: Copy + PartialEq + 'static>(
             }))
             .nv_style(TypedStyle::new().width_auto())
             .build(),
+    )
+}
+
+/// A number toolbar setting: a labelled [`Slider`] (`test_id`) over `(min, max, step)`, showing
+/// `get()` and reporting every move to `set`.
+pub fn demo_range(
+    test_id: impl Into<String>,
+    label: impl Into<String>,
+    (min, max, step): (f64, f64, f64),
+    get: impl Fn() -> f64 + 'static,
+    set: impl Fn(f64) + 'static,
+) -> AnyView {
+    let label = label.into();
+    AnyView::new(
+        Node::new()
+            .style(TypedStyle::row().align_items(FlexAlign::Center).gap(8.0))
+            .child(Text(label.clone()).style(|| {
+                let theme = use_theme();
+                text(theme.typography.ui.size, 400, theme.text.primary)
+            }))
+            .child(
+                Node::new().style(TypedStyle::new().width_px(140.0)).child(
+                    Slider::builder()
+                        .test_id(test_id.into())
+                        .accessibility_label(label)
+                        .value(move || get())
+                        .min(min)
+                        .max(max)
+                        .step(step)
+                        .on_change(Callback::new(move |v: f64| set(v)))
+                        .build(),
+                ),
+            ),
     )
 }
 

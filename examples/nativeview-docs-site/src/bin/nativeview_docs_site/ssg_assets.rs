@@ -154,6 +154,9 @@ fn prune_dir_matching(
     Ok(())
 }
 
+/// Files of `assets/media/` that demos fetch; the rest is compiled into them.
+const DEMO_MEDIA: [&str; 2] = ["lake.jpg", "sunset.mp4"];
+
 pub(crate) fn stage_web_fonts(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
     let fonts_out = out_dir.join("assets/fonts");
     fs::create_dir_all(&fonts_out)
@@ -181,6 +184,19 @@ pub(crate) fn stage_web_fonts(repo_root: &Path, out_dir: &Path) -> Result<(), St
         fs::copy(&src, &dst).map_err(|e| {
             format!("failed to copy font asset {} -> {}: {e}", src.display(), dst.display())
         })?;
+    }
+    Ok(())
+}
+
+/// Copies the files playgrounds load (`assets/media/`) to `<out>/assets/docs/media/`.
+pub(crate) fn stage_demo_media(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
+    let src_dir = repo_root.join("examples/nativeview-docs-site/assets/media");
+    let dst_dir = out_dir.join("assets/docs/media");
+    fs::create_dir_all(&dst_dir).map_err(|e| format!("failed to create {}: {e}", dst_dir.display()))?;
+    for name in DEMO_MEDIA {
+        let (src, dst) = (src_dir.join(name), dst_dir.join(name));
+        fs::copy(&src, &dst)
+            .map_err(|e| format!("failed to copy {} -> {}: {e}", src.display(), dst.display()))?;
     }
     Ok(())
 }

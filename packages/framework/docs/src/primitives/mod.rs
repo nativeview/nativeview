@@ -18,7 +18,7 @@ pub mod tabs;
 pub mod zoom;
 
 pub use rustdoc::{CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup};
-pub use demo::{demo_action, demo_choice, demo_toggle, DemoPanel, DemoStat};
+pub use demo::{demo_action, demo_choice, demo_range, demo_toggle, DemoPanel, DemoStat};
 pub use lang::{
     lang_only_matches, parse_lang_only_list, select_language, LangOnly, LangTabs, LanguageMenu,
     LANG_ONLY_TAG, LANG_TABS_TAG,

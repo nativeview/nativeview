@@ -1,0 +1,65 @@
+//! Playgrounds of the media modules (`image`, `lottie`, `video`), in the `pg_media` chunk, and the files
+//! demos load (`assets/media/`, served as `/assets/docs/media/`).
+
+mod image;
+mod lottie;
+mod video;
+
+use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry, try_use_docs_state};
+use nativeview_view::{AnyView, define_split_view};
+
+/// URL of `assets/media/<file>` on this site.
+pub(crate) fn media_url(file: &str) -> String {
+    let path = format!("/assets/docs/media/{file}");
+    match try_use_docs_state() {
+        Some(docs) => docs.with_untracked(|state| state.config.resolve_asset_href(&path)),
+        None => path,
+    }
+}
+
+const IMAGE: u8 = 0;
+const LOTTIE: u8 = 1;
+const VIDEO: u8 = 2;
+
+define_split_view!(
+    pg_media_split,
+    "pg_media",
+    |kind: u8| match kind {
+        IMAGE => AnyView::new(image::ModuleImageDemo::new()),
+        LOTTIE => AnyView::new(lottie::ModuleLottieDemo::new()),
+        VIDEO => AnyView::new(video::ModuleVideoDemo::new()),
+        _ => AnyView::new(()),
+    },
+    setup: |cx| {
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        nativeview_backend_web::register_lazy_web_systems(cx, "web:pg_media", |reg| {
+            nativeview_slider_web::register(reg);
+            // Starts the page's player, which gives a connected `<video>` its source.
+            let _ = nativeview_video_web::web_video();
+            nativeview_video_web::register_video_web_tables(reg);
+            reg.register(nativeview_lottie_web::LottieWebSystem::new());
+        });
+        let _ = cx;
+    }
+);
+
+pub(super) fn register(reg: &mut PlaygroundRegistry) {
+    reg.register_split(
+        PlaygroundMeta::new("module-image", "Image", image::source())
+            .with_description("Change how the cover photo fills its frame and which part stays visible.")
+            .with_default_height(380),
+        || pg_media_split(IMAGE),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-lottie", "Lottie", lottie::source())
+            .with_description("Play the check mark again, or drag through it.")
+            .with_default_height(320),
+        || pg_media_split(LOTTIE),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-video", "Video", video::source())
+            .with_description("Play a short clip and change how it fills its frame.")
+            .with_default_height(400),
+        || pg_media_split(VIDEO),
+    );
+}

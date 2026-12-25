@@ -5,6 +5,8 @@
 
 mod support;
 
+use std::path::Path;
+
 use nativeview_docs::render::page_markdown::page_markdown;
 use nativeview_docs::{DocsLanguage, DocsViewport};
 use nativeview_docs_site::{embedded_compiled_site, nv_docs_site_config, playground_registry, render_nv_docs_ssr};
@@ -39,6 +41,70 @@ fn every_module_page_names_its_crate_and_prose_pages_stay_a_reading_column() {
     assert!(!overview.contains("docs-module-crate"), "the directory itself is no module page");
     let guide = ssr("/docs/guides/styling");
     assert!(!guide.contains("docs-module-crate") && !guide.contains("docs-api-reference-link"));
+}
+
+/// Modules whose page has no live demo yet. A new module ships with one; delete a line here when
+/// its demo lands.
+const MODULES_WITHOUT_A_DEMO: &[&str] = &[
+    "accessibility",
+    "adaptive-paint",
+    "app-scene",
+    "assets",
+    "clipboard",
+    "date-text",
+    "desktop-menu",
+    "document-extract",
+    "filesystem",
+    "gestures",
+    "gpu-canvas",
+    "graph-layout",
+    "haptics",
+    "http",
+    "icons",
+    "inspector",
+    "island",
+    "layout-yoga",
+    "linking",
+    "media-fit",
+    "media-picker",
+    "native-component",
+    "notifications",
+    "paint-effects",
+    "scroll-physics",
+    "secure-store",
+    "share",
+    "shortcuts",
+    "splash",
+    "storage",
+    "system-env",
+    "tv",
+    "web-auth",
+    "web-element",
+    "web-html",
+    "webview",
+    "widgets",
+];
+
+#[test]
+fn every_module_has_a_live_demo() {
+    let site = embedded_compiled_site();
+    let registry = playground_registry();
+    let mut without = Vec::new();
+    for page in &site.pages {
+        let Some(slug) = page.route.strip_prefix("/modules/").filter(|s| !s.contains('/')) else {
+            continue;
+        };
+        // Colocated docs of framework crates (`packages/framework/<slug>/docs`) are guides.
+        if !Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/modules").join(slug).is_dir() {
+            continue;
+        }
+        match page.frontmatter.stage() {
+            Some(id) => assert!(registry.contains(id), "/modules/{slug} names the unknown demo `{id}`"),
+            None => without.push(slug),
+        }
+    }
+    without.sort_unstable();
+    assert_eq!(without, MODULES_WITHOUT_A_DEMO, "add `stage: module-<slug>` to the module's docs/index.mdx");
 }
 
 #[test]

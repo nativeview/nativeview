@@ -1,0 +1,182 @@
+#!/usr/bin/env node
+// Opens module pages in Chrome (desktop dark, desktop light, phone), uses their live demo and saves screenshots.
+//   node examples/nativeview-docs-site/e2e/module_demos.mjs <distDir> --shots-dir <dir> [--only glass,video]
+
+import fs from "node:fs";
+import path from "node:path";
+import {
+  assert,
+  createPageCdp,
+  findChromeBinary,
+  launchHeadlessChrome,
+  parseArgs,
+  startStaticServer,
+} from "./suites/harness.mjs";
+import { realClick } from "./pass2.mjs";
+
+const byId = (id) => `document.querySelector('[data-testid="${id}"]')`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const click = (cdp, id) => realClick(cdp, `[data-testid="${id}"]`);
+const waitText = (cdp, id, text) =>
+  cdp.waitFor(`(${byId(id)}?.textContent || "").includes(${JSON.stringify(text)})`, 3000, `${id} shows "${text}"`);
+
+/** Share of sampled canvas pixels that are not transparent. */
+const painted = (cdp, id) =>
+  cdp.eval(`(() => {
+    const el = ${byId(id)};
+    const c = el?.tagName === "CANVAS" ? el : el?.querySelector("canvas");
+    if (!c || !c.width) return -1;
+    const copy = Object.assign(document.createElement("canvas"), { width: 64, height: 64 });
+    const ctx = copy.getContext("2d");
+    ctx.drawImage(c, 0, 0, 64, 64);
+    const px = ctx.getImageData(0, 0, 64, 64).data;
+    let n = 0;
+    for (let i = 3; i < px.length; i += 4) n += px[i] > 0;
+    return n / 4096;
+  })()`);
+const fingerprint = (cdp, id) =>
+  cdp.eval(`(() => { const el = ${byId(id)}; return (el.tagName === "CANVAS" ? el : el.querySelector("canvas")).toDataURL(); })()`);
+const loaded = (cdp, id) =>
+  cdp.waitFor(`(() => { const i = ${byId(id)}; return !!i && i.complete && i.naturalWidth > 0; })()`, 5000, `${id} loaded`);
+
+/** What a reader does with each demo; `shot(name)` saves the state in between. */
+const demos = {
+  image: async (cdp, shot) => {
+    await loaded(cdp, "profile-cover");
+    await loaded(cdp, "profile-avatar");
+    await click(cdp, "pg-mod-image-fit-option-contain");
+    await cdp.waitFor(`getComputedStyle(${byId("profile-cover")}).objectFit === "contain"`, 2000, "contain");
+    await shot("contain");
+  },
+  video: async (cdp, shot) => {
+    await cdp.waitFor(`${byId("clip-player")}?.readyState >= 2`, 8000, "clip loaded");
+    await cdp.eval(`(${byId("clip-player")}.muted = true, ${byId("clip-player")}.play())`);
+    await cdp.waitFor(`${byId("clip-player")}.currentTime > 0.3`, 5000, "clip plays");
+    await click(cdp, "pg-mod-video-fit-option-contain");
+    await cdp.waitFor(`getComputedStyle(${byId("clip-player")}).objectFit === "contain"`, 2000, "contain");
+    assert(await cdp.eval(`${byId("clip-player")}.currentTime > 0.3`), "changing the fit restarts the clip");
+    await shot("contain");
+  },
+  lottie: async (cdp) => {
+    await sleep(1400);
+    const full = await painted(cdp, "payment-check");
+    assert(full > 0.05, `check mark is drawn: ${full}`);
+    await click(cdp, "payment-replay");
+    await sleep(120);
+    const early = await painted(cdp, "payment-check");
+    assert(early < full, `play again starts over: ${early} < ${full}`);
+    await sleep(1400);
+  },
+  glass: async (cdp, shot) => {
+    await click(cdp, "glass-zoom-in");
+    await click(cdp, "glass-favorite");
+    await cdp.waitFor(`!${byId("glass-zoom-out")}.disabled`, 2000, "zoom out enabled");
+    await shot("zoomed");
+    await click(cdp, "pg-mod-glass-variant-option-clear");
+    await sleep(200);
+    await shot("clear");
+  },
+  particles: async (cdp, shot) => {
+    await click(cdp, "savings-add");
+    await waitText(cdp, "savings-amount", "$450");
+    await click(cdp, "savings-add");
+    await waitText(cdp, "savings-title", "You reached your goal");
+    await sleep(350);
+    const flying = await painted(cdp, "savings-particles");
+    await shot("burst");
+    assert(flying > 0, `particles fly: ${flying}`);
+    await cdp.waitFor(`${byId("savings-particles")}?.closest("[data-nv-particles-active='true']") === null`, 6000, "burst ends");
+  },
+  shader: async (cdp, shot) => {
+    const moves = async () => {
+      const a = await fingerprint(cdp, "weather-background");
+      await sleep(400);
+      return a !== (await fingerprint(cdp, "weather-background"));
+    };
+    assert(await moves(), "the background moves");
+    await media(cdp, cdp.scheme, "reduce");
+    await sleep(200);
+    assert(!(await moves()), "reduced motion holds the background");
+    await media(cdp, cdp.scheme);
+    await sleep(200);
+    assert(await moves(), "the background goes on");
+    for (const preset of ["mesh", "ripple"]) {
+      await click(cdp, `pg-mod-shader-preset-option-${preset}`);
+      await sleep(250);
+      await shot(preset);
+    }
+  },
+};
+
+function media(cdp, scheme, reducedMotion = "no-preference") {
+  return cdp.send("Emulation.setEmulatedMedia", {
+    features: [
+      { name: "prefers-color-scheme", value: scheme },
+      { name: "prefers-reduced-motion", value: reducedMotion },
+    ],
+  });
+}
+
+const views = [
+  { name: "desktop-dark", scheme: "dark", size: [1440, 900, false, 1] },
+  { name: "desktop-light", scheme: "light", size: [1440, 900, false, 1] },
+  { name: "phone-dark", scheme: "dark", size: [390, 844, true, 2] },
+];
+
+async function checkDemo({ debugPort, origin, shotsDir }, slug, view) {
+  const { cdp } = await createPageCdp(debugPort);
+  try {
+    cdp.scheme = view.scheme;
+    await cdp.setViewport(...view.size);
+    await media(cdp, view.scheme);
+    await cdp.navigate(`${origin}/docs/modules/${slug}/`);
+    await cdp.waitFor(`!!window.__NV_DOCS__ || !!window.__NV_DOCS_ERROR__`, 15000, "hydration");
+    const state = await cdp.eval(`({ error: window.__NV_DOCS_ERROR__ || null, mismatches: window.__NV_DOCS__?.mismatches, replaced: window.__NV_DOCS__?.replaced_nodes })`);
+    assert(!state.error, `hydration error: ${state.error}`);
+    assert(state.mismatches === 0 && state.replaced === 0, `hydration: ${JSON.stringify(state)}`);
+    await cdp.waitFor(`!!${byId(`pg-mod-${slug}-root`)}`, 8000, "demo mounted");
+    await cdp.eval(`${byId(`docs-stage-module-${slug}`)}.scrollIntoView({ block: "center" })`);
+    await sleep(500);
+    const shot = (name) => cdp.capturePng(path.join(shotsDir, `${slug}-${view.name}-${name}.png`));
+    await shot("start");
+    await demos[slug](cdp, shot);
+    const overflow = await cdp.eval(`document.documentElement.scrollWidth - window.innerWidth`);
+    assert(overflow <= 0, `the page scrolls sideways by ${overflow}px`);
+    const clipped = await cdp.eval(`(() => {
+      const root = ${byId(`pg-mod-${slug}-root`)}, box = root.getBoundingClientRect();
+      return [...root.querySelectorAll("button, [role=radio], [role=slider], input")]
+        .filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.left < box.left - 1 || r.right > box.right + 1); })
+        .map((e) => e.dataset.testid || e.textContent);
+    })()`);
+    assert(clipped.length === 0, `controls leave the demo: ${clipped.join(", ")}`);
+    assert(cdp.consoleErrors.length === 0, `console errors: ${cdp.consoleErrors.join(" | ")}`);
+  } finally {
+    cdp.close();
+  }
+}
+
+const { distDir, shotsDir } = parseArgs(process.argv.slice(2).filter((a, i, all) => a !== "--only" && all[i - 1] !== "--only"));
+const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1].split(",") : Object.keys(demos);
+fs.mkdirSync(shotsDir, { recursive: true });
+const { server, port } = await startStaticServer(distDir, "");
+const chrome = await launchHeadlessChrome(findChromeBinary());
+const failures = [];
+try {
+  const ctx = { debugPort: chrome.debugPort, origin: `http://127.0.0.1:${port}`, shotsDir };
+  for (const slug of only) {
+    for (const view of views) {
+      try {
+        await checkDemo(ctx, slug, view);
+        console.log(`ok    ${slug} ${view.name}`);
+      } catch (e) {
+        failures.push(`${slug} ${view.name}`);
+        console.log(`FAIL  ${slug} ${view.name}: ${e.message}`);
+      }
+    }
+  }
+} finally {
+  try { chrome.proc.kill("SIGTERM"); } catch {}
+  try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}
+  server.close();
+}
+process.exit(failures.length ? 1 : 0);
