@@ -10,7 +10,7 @@ import XCTest
 private func makeSampleAssetBytes(hash: UInt64 = 0xCAFE_BABE_0000_0001) -> [UInt8] {
     let words: [UInt32] = [
         0x4E56_4C54,
-        1,
+        2,
         UInt32(truncatingIfNeeded: hash),
         UInt32(truncatingIfNeeded: hash >> 32),
         Float(120.0).bitPattern,
@@ -19,6 +19,7 @@ private func makeSampleAssetBytes(hash: UInt64 = 0xCAFE_BABE_0000_0001) -> [UInt
         Float(0.0).bitPattern,
         Float(60.0).bitPattern,
         0, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, 0,
         0, 0,
     ]
     var bytes: [UInt8] = []
@@ -79,12 +80,17 @@ final class NvLottieViewTests: XCTestCase {
 
         XCTAssertEqual(view.assetData, data)
         XCTAssertEqual(view.props, expected)
+        XCTAssertNil(view.slotsData)
+        XCTAssertNil(view.inheritedTextColor)
+        XCTAssertFalse(view.isRtl)
         XCTAssertEqual(view.baseOpacity, 1.0)
         XCTAssertNil(view.onComplete)
     }
 
-    func testAssetDataInitWithTypedParamsAndReducedMotion() {
+    func testAssetDataInitWithTypedV2ParamsAndFlags() {
         let data = Data(makeSampleAssetBytes())
+        let slots = Data([0x53, 0x4C, 0x56, 0x4E])
+        let tint = Rgba(packed: 0xFF33_6699)
         let view = NvLottie(
             assetData: data,
             playing: false,
@@ -97,10 +103,17 @@ final class NvLottieViewTests: XCTestCase {
             reducedMotionFrame: 12.0,
             playSeq: 3,
             reducedMotion: true,
+            mirrorDirectional: true,
+            inheritTextColor: true,
+            tint: tint,
+            slotsData: slots,
+            isRtl: true,
             baseOpacity: 0.75
         )
 
         XCTAssertEqual(view.assetData, data)
+        XCTAssertEqual(view.slotsData, slots)
+        XCTAssertTrue(view.isRtl)
         XCTAssertFalse(view.props.playing)
         XCTAssertEqual(view.props.loopMode, .pingPong)
         XCTAssertEqual(view.props.fit, .cover)
@@ -111,6 +124,9 @@ final class NvLottieViewTests: XCTestCase {
         XCTAssertEqual(view.props.reducedMotionFrame, 12.0)
         XCTAssertEqual(view.props.playSeq, 3)
         XCTAssertTrue(view.props.isReducedMotion)
+        XCTAssertTrue(view.props.mirrorDirectional)
+        XCTAssertTrue(view.props.inheritTextColor)
+        XCTAssertEqual(view.props.tint, tint)
         XCTAssertEqual(view.baseOpacity, 0.75)
     }
 
@@ -126,12 +142,14 @@ final class NvLottieViewTests: XCTestCase {
             startFrame: 2.0,
             endFrame: 30.0,
             reducedMotionFrame: 10.0,
-            playSeq: 7
+            playSeq: 7,
+            tint: Rgba(packed: 0xFF11_2233),
+            slotsId: 9
         )
         let view = NvLottie(assetData: data, props: props, baseOpacity: 2.0)
 
         XCTAssertEqual(view.props, props)
-        XCTAssertEqual(view.baseOpacity, 1.0) // clamped to [0, 1]
+        XCTAssertEqual(view.baseOpacity, 1.0)
     }
 
     func testJsonCompilationCachedAcrossRerenders() {
@@ -149,23 +167,20 @@ final class NvLottieViewTests: XCTestCase {
         XCTAssertNotNil(first.assetData)
         XCTAssertEqual(first.assetData, second.assetData)
         XCTAssertEqual(first.assetData, third.assetData)
-        XCTAssertEqual(transport.parseCount, 1, "Repeated SwiftUI re-renders with identical JSON must not re-parse")
+        XCTAssertEqual(transport.parseCount, 1)
         XCTAssertEqual(cache.count, 1)
 
-        // Different JSON compiles once more.
         let other = NvLottie(json: jsonB, cache: cache, client: client)
         XCTAssertNotNil(other.assetData)
         XCTAssertNotEqual(first.assetData, other.assetData)
         XCTAssertEqual(transport.parseCount, 2)
         XCTAssertEqual(cache.count, 2)
 
-        // Eviction past maxEntries drops oldest entry cleanly.
         let jsonC = #"{"v":"5.9.0","fr":24,"ip":0,"op":24,"w":32,"h":32,"layers":[]}"#
         _ = NvLottie(json: jsonC, cache: cache, client: client)
         XCTAssertEqual(cache.count, 2)
         XCTAssertEqual(transport.parseCount, 3)
 
-        // Failed compilation returns nil and is not cached.
         transport.failParsing = true
         let bad = NvLottie(json: "{bad", cache: cache, client: client)
         XCTAssertNil(bad.assetData)

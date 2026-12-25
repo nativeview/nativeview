@@ -36,18 +36,26 @@ typedef struct NvAppleLottieParams {
   uint32_t play_seq;
   float base_opacity;
   bool visible;
+  bool has_primary_color;
+  uint32_t primary_color;
+  bool mirror_x;
 } NvAppleLottieParams;
 
-/// Stateless CoreGraphics renderer drawing one evaluated frame of a validated `nv.res.lottie`
+/// Stateless CoreGraphics renderer drawing one evaluated frame of a validated `NVLT` v2
 /// flat word blob into `ctx` inside `bounds` (top-left Y-down coordinate space).
 bool nv_apple_cg_lottie_render_frame(CGContextRef _Nullable ctx,
                                      CGRect bounds,
                                      const uint8_t *_Nullable bytes,
                                      size_t byte_len,
+                                     const uint8_t *_Nullable slots_bytes,
+                                     size_t slots_byte_len,
                                      float frame,
-                                     uint32_t fit_mode);
+                                     uint32_t fit_mode,
+                                     bool has_primary_color,
+                                     uint32_t primary_color,
+                                     bool mirror_x);
 
-/// Resolves the static frame to render for a scrubbed/reduced-motion/initial snapshot.
+/// Resolves the static frame metadata of a validated `NVLT` v2 asset blob.
 bool nv_apple_lottie_header_info(const uint8_t *_Nullable bytes,
                                  size_t byte_len,
                                  float *_Nullable out_width,
@@ -63,8 +71,6 @@ bool nv_apple_lottie_header_info(const uint8_t *_Nullable bytes,
 #if defined(__OBJC__) && !TARGET_OS_WATCH
 NS_ASSUME_NONNULL_BEGIN
 
-/// Platform-native Apple CoreGraphics Lottie player (`CADisplayLink` on iOS/tvOS/visionOS,
-/// `CVDisplayLink` on macOS — started only while actively playing, 0 Hz at rest).
 #if TARGET_OS_OSX
 @interface NvAppleLottieView : NSView
 #else
@@ -75,7 +81,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL nvUsingReducedMotion;
 @property (nonatomic, copy, nullable) void (^nvOnComplete)(void);
 
-- (void)applyLottieParams:(NvAppleLottieParams)params assetData:(nullable NSData *)assetData;
+- (void)applyLottieParams:(NvAppleLottieParams)params
+                assetData:(nullable NSData *)assetData
+                slotsData:(nullable NSData *)slotsData;
 - (void)stepForTestingDeltaSeconds:(float)dtSeconds;
 - (void)stopDisplayLink;
 @end

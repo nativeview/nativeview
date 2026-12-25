@@ -20,9 +20,19 @@ public struct NvLottieProps: Equatable, Hashable, Sendable {
     public let endFrame: Float
     public let reducedMotionFrame: Float
     public let playSeq: UInt32
+    public let tint: Rgba?
+    public let slotsId: UInt32
 
     public var isReducedMotion: Bool {
         (flags & UInt32(NvLottiePolicy.lottieFlagReducedMotion)) != 0
+    }
+
+    public var mirrorDirectional: Bool {
+        (flags & UInt32(NvLottiePolicy.lottieFlagMirrorDirectional)) != 0
+    }
+
+    public var inheritTextColor: Bool {
+        (flags & UInt32(NvLottiePolicy.lottieFlagInheritTextColor)) != 0
     }
 
     public var hasScrub: Bool {
@@ -40,7 +50,9 @@ public struct NvLottieProps: Equatable, Hashable, Sendable {
         startFrame: Float = -1.0,
         endFrame: Float = -1.0,
         reducedMotionFrame: Float = -1.0,
-        playSeq: UInt32 = 0
+        playSeq: UInt32 = 0,
+        tint: Rgba? = nil,
+        slotsId: UInt32 = 0
     ) {
         self.assetId = assetId
         self.playing = playing
@@ -53,37 +65,36 @@ public struct NvLottieProps: Equatable, Hashable, Sendable {
         self.endFrame = endFrame.isFinite ? endFrame : -1.0
         self.reducedMotionFrame = reducedMotionFrame.isFinite ? reducedMotionFrame : -1.0
         self.playSeq = playSeq
+        self.tint = tint
+        self.slotsId = slotsId
     }
 
     public static func decode(table: TableReader, row: Int) -> NvLottieProps {
-        let assetId = table.resource(row, NvLottieTables.Lottie.asset) ?? 0
-        let playing = table.bool(row, NvLottieTables.Lottie.playing) ?? true
-        let loopMode = NvLottieLoopMode(rawValue: table.enumValue(row, NvLottieTables.Lottie.loopMode) ?? 1) ?? .loop
-        let fit = NvLottieFit(rawValue: table.enumValue(row, NvLottieTables.Lottie.fit) ?? 0) ?? .contain
-        let flags = table.u32(row, NvLottieTables.Lottie.lottieFlags) ?? 0
-        let speed = table.f32(row, NvLottieTables.Lottie.speed) ?? 1.0
-        let progress = table.f32(row, NvLottieTables.Lottie.progress) ?? -1.0
-        let startFrame = table.f32(row, NvLottieTables.Lottie.startFrame) ?? -1.0
-        let endFrame = table.f32(row, NvLottieTables.Lottie.endFrame) ?? -1.0
-        let reducedMotionFrame = table.f32(row, NvLottieTables.Lottie.reducedMotionFrame) ?? -1.0
-        let playSeq = table.u32(row, NvLottieTables.Lottie.playSeq) ?? 0
-        return NvLottieProps(
-            assetId: assetId,
-            playing: playing,
-            loopMode: loopMode,
-            fit: fit,
-            flags: flags,
-            speed: speed,
-            progress: progress,
-            startFrame: startFrame,
-            endFrame: endFrame,
-            reducedMotionFrame: reducedMotionFrame,
-            playSeq: playSeq
+        NvLottieProps(
+            assetId: table.resource(row, NvLottieTables.Lottie.asset) ?? 0,
+            playing: table.bool(row, NvLottieTables.Lottie.playing) ?? true,
+            loopMode: NvLottieLoopMode(rawValue: table.enumValue(row, NvLottieTables.Lottie.loopMode) ?? 1) ?? .loop,
+            fit: NvLottieFit(rawValue: table.enumValue(row, NvLottieTables.Lottie.fit) ?? 0) ?? .contain,
+            flags: table.u32(row, NvLottieTables.Lottie.lottieFlags) ?? 0,
+            speed: table.f32(row, NvLottieTables.Lottie.speed) ?? 1.0,
+            progress: table.f32(row, NvLottieTables.Lottie.progress) ?? -1.0,
+            startFrame: table.f32(row, NvLottieTables.Lottie.startFrame) ?? -1.0,
+            endFrame: table.f32(row, NvLottieTables.Lottie.endFrame) ?? -1.0,
+            reducedMotionFrame: table.f32(row, NvLottieTables.Lottie.reducedMotionFrame) ?? -1.0,
+            playSeq: table.u32(row, NvLottieTables.Lottie.playSeq) ?? 0,
+            tint: table.color(row, NvLottieTables.Lottie.tint),
+            slotsId: table.resource(row, NvLottieTables.Lottie.slots) ?? 0
         )
     }
 
-    public func toCParams(baseOpacity: Float, visible: Bool) -> NvAppleLottieParams {
-        NvAppleLottieParams(
+    public func toCParams(
+        baseOpacity: Float,
+        visible: Bool,
+        inheritedTextColor: Rgba? = nil,
+        isRtl: Bool = false
+    ) -> NvAppleLottieParams {
+        let primary = tint ?? (inheritTextColor ? inheritedTextColor : nil)
+        return NvAppleLottieParams(
             playing: playing,
             loop_mode: loopMode.rawValue,
             fit: fit.rawValue,
@@ -95,7 +106,10 @@ public struct NvLottieProps: Equatable, Hashable, Sendable {
             reduced_motion_frame: reducedMotionFrame,
             play_seq: playSeq,
             base_opacity: baseOpacity,
-            visible: visible
+            visible: visible,
+            has_primary_color: primary != nil,
+            primary_color: primary?.packed ?? 0,
+            mirror_x: isRtl && mirrorDirectional
         )
     }
 }

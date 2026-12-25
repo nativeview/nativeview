@@ -1,9 +1,11 @@
 // Shared per-node state manager for `nv.lottie` desktop `PaintComponent`s (Windows Direct2D,
-// GTK4, Qt 6): binds `nv.res.lottie` resources, steps `LottiePlaybackState`, evaluates into a
+// GTK4, Qt 6): binds `nv.res.lottie` + `nv.res.lottie_slots` resources, resolves inherited
+// `Typography::color` and `LayoutDirection::Rtl`, steps `LottiePlaybackState`, evaluates into a
 // reusable `LottieEvaluator`, and reports `has_live_nodes()` for 0 Hz idle at rest.
 #pragma once
 
 #include <nv/host/component_registry.hpp>
+#include <nv/host/text_style.hpp>
 #include <nv/lottie/player.hpp>
 
 #include <cstdint>
@@ -14,6 +16,7 @@
 namespace nv::lottie_cxx {
 
 inline constexpr host::Key64 kLottieAssetKind{NV_TABLE_LOTTIE_ASSET_RESOURCE_KIND};
+inline constexpr host::Key64 kLottieSlotsKind{NV_TABLE_LOTTIE_SLOTS_RESOURCE_KIND};
 
 inline LottieProps decode_config(const host::TableReader& table, uint32_t row) noexcept {
   LottieProps cfg{};
@@ -28,6 +31,7 @@ inline LottieProps decode_config(const host::TableReader& table, uint32_t row) n
   cfg.reduced_motion_frame =
       table.f32(row, NV_TABLE_LOTTIE_REDUCED_MOTION_FRAME).value_or(cfg.reduced_motion_frame);
   cfg.play_seq = table.bits(row, NV_TABLE_LOTTIE_PLAY_SEQ).value_or(cfg.play_seq);
+  if (const auto tint = table.color(row, NV_TABLE_LOTTIE_TINT)) cfg.tint_rgba = tint->packed;
   return cfg;
 }
 
@@ -35,11 +39,12 @@ class LottiePaintState final {
  public:
   struct Entry {
     uint32_t resource_id = 0u;
+    uint32_t slots_id = 0u;
     LottiePlayer player{};
   };
 
-  void prepare_batch(const host::SceneReader& scene, const host::TableReader& table,
-                     std::span<const uint32_t> dirty_owners,
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
+                     const host::TableReader& table, std::span<const uint32_t> dirty_owners,
                      std::span<const uint32_t> detached_owners,
                      std::span<const uint32_t> resource_dirty_owners,
                      host::ResourceBinder& binder, host::ResourceLookup resources,
@@ -69,17 +74,36 @@ class LottiePaintState final {
         return;
       }
       const uint32_t res_id = table.bits(*row, NV_TABLE_LOTTIE_ASSET).value_or(0u);
-      binder.set_one(nid, res_id);
+      const uint32_t slots_id = table.bits(*row, NV_TABLE_LOTTIE_SLOTS).value_or(0u);
+      uint32_t bound[2];
+      size_t n_bound = 0;
+      if (res_id != 0u) bound[n_bound++] = res_id;
+      if (slots_id != 0u && slots_id != res_id) bound[n_bound++] = slots_id;
+      if (n_bound == 0u) binder.clear(nid);
+      else binder.set(nid, std::span<const uint32_t>(bound, n_bound));
+
       auto [it, inserted] = entries_.try_emplace(nid);
       Entry& e = it->second;
-      e.player.set_props(decode_config(table, *row));
-      if (inserted || force_reread || e.resource_id != res_id || scene.resource_dirty(res_id)) {
+      const LottieProps cfg = decode_config(table, *row);
+      e.player.set_props(cfg);
+      e.player.set_rtl(scene.is_rtl(idx));
+      if (cfg.inherit_text_color() && !cfg.tint_rgba.has_value()) {
+        e.player.set_inherited_text_color(
+            host::resolve_inherited_text_color(scene, tables.typography, idx));
+      } else {
+        e.player.set_inherited_text_color(std::nullopt);
+      }
+      if (inserted || force_reread || e.resource_id != res_id ||
+          (res_id != 0u && scene.resource_dirty(res_id))) {
         e.resource_id = res_id;
-        if (res_id != 0u) {
-          e.player.set_asset(resources.get(res_id, kLottieAssetKind));
-        } else {
-          e.player.clear_asset();
-        }
+        if (res_id != 0u) e.player.set_asset(resources.get(res_id, kLottieAssetKind));
+        else e.player.clear_asset();
+      }
+      if (inserted || force_reread || e.slots_id != slots_id ||
+          (slots_id != 0u && scene.resource_dirty(slots_id))) {
+        e.slots_id = slots_id;
+        if (slots_id != 0u) e.player.set_slots(resources.get(slots_id, kLottieSlotsKind));
+        else e.player.clear_slots();
       }
       invalidator.invalidate(nid);
     };

@@ -1,23 +1,37 @@
-// Flat `nv.res.lottie` header parser, sanitized config, and zero-alloc playback clock shared
-// across Apple CoreGraphics/SwiftUI, Windows Direct2D, Linux GTK4, and Linux Qt 6.
+// Flat `nv.res.lottie` (`NVLT` v2) & `nv.res.lottie_slots` (`NVLS` v1) parsers, sanitized config,
+// named markers, and zero-alloc playback clock shared across Apple, Windows, GTK4, and Qt 6.
 #pragma once
 
 #include "geometry.hpp"
 #include "trim.hpp"
 
+#include <nv/host/xxh64.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 
 namespace nv::lottie_cxx {
+
+inline constexpr uint64_t kKeyColorPrimary = nv::host::const_id("color.primary");
 
 inline float bits_to_f32(uint32_t w) noexcept {
   float f = 0.0f;
   std::memcpy(&f, &w, sizeof(float));
   return f;
 }
+
+inline uint64_t read_u64_pair(std::span<const uint32_t> words, size_t base) noexcept {
+  return static_cast<uint64_t>(words[base]) | (static_cast<uint64_t>(words[base + 1]) << 32);
+}
+
+struct LottieMarkerRange {
+  float start = 0.0f;
+  float end = 0.0f;
+};
 
 struct LottieHeader {
   uint64_t content_hash = 0;
@@ -33,19 +47,27 @@ struct LottieHeader {
   uint32_t path_kf_count = 0;
   uint32_t float_count = 0;
   uint32_t comp_count = 0;
+  uint32_t marker_count = 0;
+  uint32_t slot_count = 0;
+  uint32_t gradient_count = 0;
+  uint32_t dash_count = 0;
   size_t off_comps = 0;
   size_t off_layers = 0;
   size_t off_shapes = 0;
   size_t off_tracks = 0;
   size_t off_keyframes = 0;
   size_t off_path_kfs = 0;
+  size_t off_markers = 0;
+  size_t off_slots = 0;
+  size_t off_gradients = 0;
+  size_t off_dashes = 0;
   size_t off_floats = 0;
 };
 
 inline bool parse_header(std::span<const uint32_t> words, LottieHeader& out) noexcept {
   if (words.size() < NV_LOTTIE_HEADER_WORDS) return false;
   if (words[0] != NV_LOTTIE_ASSET_MAGIC || words[1] != NV_LOTTIE_ASSET_VERSION) return false;
-  out.content_hash = static_cast<uint64_t>(words[2]) | (static_cast<uint64_t>(words[3]) << 32);
+  out.content_hash = read_u64_pair(words, 2u);
   out.width = bits_to_f32(words[4]);
   out.height = bits_to_f32(words[5]);
   out.fps = bits_to_f32(words[6]);
@@ -64,8 +86,14 @@ inline bool parse_header(std::span<const uint32_t> words, LottieHeader& out) noe
   out.path_kf_count = words[13];
   out.float_count = words[14];
   out.comp_count = words[15];
+  out.marker_count = words[16];
+  out.slot_count = words[17];
+  out.gradient_count = words[18];
+  out.dash_count = words[19];
   if (out.comp_count == 0u || out.layer_count > NV_LOTTIE_MAX_LAYERS ||
-      out.shape_count > NV_LOTTIE_MAX_SHAPES) {
+      out.shape_count > NV_LOTTIE_MAX_SHAPES || out.marker_count > NV_LOTTIE_MAX_MARKERS ||
+      out.slot_count > NV_LOTTIE_MAX_SLOTS || out.gradient_count > NV_LOTTIE_MAX_GRADIENTS ||
+      out.dash_count > NV_LOTTIE_MAX_DASHES) {
     return false;
   }
   out.off_comps = NV_LOTTIE_HEADER_WORDS;
@@ -75,10 +103,95 @@ inline bool parse_header(std::span<const uint32_t> words, LottieHeader& out) noe
   out.off_keyframes = out.off_tracks + static_cast<size_t>(out.track_count) * NV_LOTTIE_TRACK_WORDS;
   out.off_path_kfs =
       out.off_keyframes + static_cast<size_t>(out.keyframe_count) * NV_LOTTIE_KEYFRAME_WORDS;
-  out.off_floats =
+  out.off_markers =
       out.off_path_kfs + static_cast<size_t>(out.path_kf_count) * NV_LOTTIE_PATH_KF_WORDS;
-  return out.off_floats + static_cast<size_t>(out.float_count) == words.size();
+  out.off_slots = out.off_markers + static_cast<size_t>(out.marker_count) * NV_LOTTIE_MARKER_WORDS;
+  out.off_gradients = out.off_slots + static_cast<size_t>(out.slot_count) * NV_LOTTIE_SLOT_WORDS;
+  out.off_dashes =
+      out.off_gradients + static_cast<size_t>(out.gradient_count) * NV_LOTTIE_GRADIENT_WORDS;
+  out.off_floats = out.off_dashes + static_cast<size_t>(out.dash_count) * NV_LOTTIE_DASH_WORDS;
+  return out.off_floats <= words.size() &&
+         (words.size() - out.off_floats) == static_cast<size_t>(out.float_count);
 }
+
+// O(log M) binary search over sorted named markers in a validated `NVLT` v2 word slab.
+inline std::optional<LottieMarkerRange> find_marker(std::span<const uint32_t> words,
+                                                    const LottieHeader& h,
+                                                    uint64_t key64) noexcept {
+  if (h.marker_count == 0u || h.off_markers + static_cast<size_t>(h.marker_count) * NV_LOTTIE_MARKER_WORDS > words.size()) {
+    return std::nullopt;
+  }
+  uint32_t lo = 0u, hi = h.marker_count;
+  while (lo < hi) {
+    const uint32_t mid = lo + ((hi - lo) >> 1u);
+    const size_t base = h.off_markers + static_cast<size_t>(mid) * NV_LOTTIE_MARKER_WORDS;
+    const uint64_t k = read_u64_pair(words, base);
+    if (k == key64) {
+      const float t = bits_to_f32(words[base + 2]);
+      const float dur = std::max(bits_to_f32(words[base + 3]), 0.0f);
+      return LottieMarkerRange{t, t + dur};
+    }
+    if (k < key64) lo = mid + 1u;
+    else hi = mid;
+  }
+  return std::nullopt;
+}
+
+// Zero-copy O(log N) reader over validated `nv.res.lottie_slots` (`NVLS` v1) flat words.
+class LottieSlotOverridesView {
+ public:
+  static inline bool parse(std::span<const uint32_t> words, LottieSlotOverridesView& out) noexcept {
+    out = LottieSlotOverridesView{};
+    if (words.size() < NV_LOTTIE_SLOTS_HEADER_WORDS) return false;
+    if (words[0] != NV_LOTTIE_SLOTS_MAGIC || words[1] != NV_LOTTIE_SLOTS_VERSION) return false;
+    const uint32_t count = words[2];
+    if (count > NV_LOTTIE_MAX_SLOT_OVERRIDES) return false;
+    const size_t expected =
+        NV_LOTTIE_SLOTS_HEADER_WORDS + static_cast<size_t>(count) * NV_LOTTIE_SLOTS_ENTRY_WORDS;
+    if (words.size() != expected) return false;
+    uint64_t prev = 0u;
+    for (uint32_t i = 0u; i < count; ++i) {
+      const size_t base =
+          NV_LOTTIE_SLOTS_HEADER_WORDS + static_cast<size_t>(i) * NV_LOTTIE_SLOTS_ENTRY_WORDS;
+      const uint64_t key = read_u64_pair(words, base);
+      if (i > 0u && key <= prev) return false;
+      prev = key;
+      if (words[base + 2] > NV_LOTTIE_SLOT_VEC4) return false;
+      for (size_t c = 0u; c < 4u; ++c) {
+        if (!std::isfinite(bits_to_f32(words[base + 3u + c]))) return false;
+      }
+    }
+    out.words_ = words;
+    out.count_ = count;
+    return true;
+  }
+
+  inline bool get(uint64_t key64, float out[4], uint32_t* out_kind = nullptr) const noexcept {
+    if (count_ == 0u) return false;
+    uint32_t lo = 0u, hi = count_;
+    while (lo < hi) {
+      const uint32_t mid = lo + ((hi - lo) >> 1u);
+      const size_t base =
+          NV_LOTTIE_SLOTS_HEADER_WORDS + static_cast<size_t>(mid) * NV_LOTTIE_SLOTS_ENTRY_WORDS;
+      const uint64_t k = read_u64_pair(words_, base);
+      if (k == key64) {
+        if (out_kind != nullptr) *out_kind = words_[base + 2];
+        for (size_t c = 0u; c < 4u; ++c) out[c] = bits_to_f32(words_[base + 3u + c]);
+        return true;
+      }
+      if (k < key64) lo = mid + 1u;
+      else hi = mid;
+    }
+    return false;
+  }
+
+  constexpr bool empty() const noexcept { return count_ == 0u; }
+  constexpr uint32_t size() const noexcept { return count_; }
+
+ private:
+  std::span<const uint32_t> words_{};
+  uint32_t count_ = 0u;
+};
 
 struct LottieConfig {
   bool playing = true;
@@ -91,9 +204,18 @@ struct LottieConfig {
   float end_frame = -1.0f;
   float reduced_motion_frame = -1.0f;
   uint32_t play_seq = 0u;
+  std::optional<uint32_t> tint_rgba = std::nullopt;
+  std::span<const uint32_t> slots_words{};
+  bool mirror_x = false;
 
   constexpr bool reduced_motion() const noexcept {
     return (flags & NV_LOTTIE_FLAG_REDUCED_MOTION) != 0u;
+  }
+  constexpr bool mirror_directional() const noexcept {
+    return (flags & NV_LOTTIE_FLAG_MIRROR_DIRECTIONAL) != 0u;
+  }
+  constexpr bool inherit_text_color() const noexcept {
+    return (flags & NV_LOTTIE_FLAG_INHERIT_TEXT_COLOR) != 0u;
   }
   inline bool has_scrub() const noexcept { return std::isfinite(progress) && progress >= 0.0f; }
 

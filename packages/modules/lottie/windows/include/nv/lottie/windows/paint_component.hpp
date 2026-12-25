@@ -14,6 +14,7 @@ class WinLottiePaintComponent final : public nv::win::WinPaintComponent {
   ~WinLottiePaintComponent() noexcept override = default;
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_LOTTIE_KEY; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
   [[nodiscard]] bool has_live_paint() const noexcept override { return state_.has_live_nodes(); }
   void invalidate_live_nodes(host::PaintInvalidator invalidator) noexcept override {
     state_.invalidate_live_nodes(invalidator);
