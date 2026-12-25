@@ -3,7 +3,7 @@
 mod common;
 
 use common::people::{Notebook, Rights, person};
-use common::{BODY, Desk, ROOM};
+use common::{BODY, Desk, RANDOM, ROOM};
 use nativeview_sync::{
     CrdtRecord, MAX_IDLE_PEERS_PER_PERSON, MAX_PERSON_ID_BYTES, MAX_PERSON_NAME_BYTES, PeerId,
     PeerOwner, PeerPrincipal, People, PeopleUpdate, Person, PersonId, PersonRecord, Room,
@@ -122,7 +122,7 @@ fn a_restart_between_joining_and_writing_changes_nothing() {
     let saved = desk.hub.room().save().expect("save");
     let client = desk.hub.disconnect_client(ann, 2_000).expect("client");
 
-    *desk.hub.room_mut() = Room::restore(config, Notebook(rights), &saved.bytes, 2_100).expect("restore");
+    *desk.hub.room_mut() = Room::restore(config, Notebook(rights), &saved.bytes, 2_100, &RANDOM).expect("restore");
     let mal = desk.join_person(&person("mal"), 1);
     assert_eq!(reason(&mut desk, mal), SyncRejectReason::PeerIdTaken);
     let mut client = client;
@@ -403,7 +403,7 @@ fn server_nodes_agree_on_people_whatever_the_order() {
         update(&[("a", "Ann B.", 9)], &[(2, 0, 10)]),
     ];
     for order in [[0, 1, 2], [2, 1, 0], [1, 0, 2], [0, 2, 1]] {
-        let mut room = Room::new(RoomConfig::new(ROOM));
+        let mut room = Room::new(RoomConfig::new(ROOM), &RANDOM).expect("room");
         for at in order.into_iter().chain(order) {
             room.merge_people(&updates[at], 1_000);
         }

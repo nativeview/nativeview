@@ -21,6 +21,7 @@ nativeview-wire-core = { workspace = true }
 bytes = { workspace = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { workspace = true, features = ["wasm_js"] }
 wasm-bindgen = { workspace = true }
 js-sys = { workspace = true }
 web-sys = { workspace = true, features = ["BinaryType", "CloseEvent", "Document", "ErrorEvent", "Event", "EventTarget", "MessageEvent", "VisibilityState", "WebSocket", "Window"] }

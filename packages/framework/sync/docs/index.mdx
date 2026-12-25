@@ -19,6 +19,7 @@ Create a room, write to a Last-Write-Wins register, and synchronize convergent s
 ```rust
 use nativeview_sync::{
     MemorySyncHub, RoomConfig, RoomId, SyncClient, SyncKey,
+    SystemSyncRandom,
 };
 
 fn main() {
@@ -27,8 +28,8 @@ fn main() {
     let room_id = RoomId::of("design-review");
     let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
 
-    let alice = hub.add_client(SyncClient::new(room_id));
-    let bob = hub.add_client(SyncClient::new(room_id));
+    let alice = hub.add_client(SyncClient::new(room_id, &SystemSyncRandom).unwrap());
+    let bob = hub.add_client(SyncClient::new(room_id, &SystemSyncRandom).unwrap());
     hub.pump_until_idle(1_000, 8).unwrap();
 
     hub.client_mut(alice)
@@ -74,7 +75,7 @@ A peer id names one local copy of a room: whoever starts without one gets a new 
 ```rust
 use nativeview_sync::{
     MemorySyncHub, PeerId, PeerRole, Person, RoomConfig, RoomId, RoomPolicy, SyncClient,
-    SyncRejectReason,
+    SyncRejectReason, SystemSyncRandom,
 };
 
 /// Guests read, members write, nobody else gets in.
@@ -102,10 +103,10 @@ let mut hub = MemorySyncHub::with_policy(RoomConfig::new(room), Notebook, 1);
 // A real server finds the person in its login session.
 let ann = Person::new("user-1", "Ann").unwrap();
 let gus = Person::new("guest-7", "Gus").unwrap();
-let anns = SyncClient::new(room);
+let anns = SyncClient::new(room, &SystemSyncRandom).unwrap();
 let author = anns.peer_id();
 hub.add_client_of(ann, anns);
-let guest = hub.add_client_of(gus, SyncClient::new(room));
+let guest = hub.add_client_of(gus, SyncClient::new(room, &SystemSyncRandom).unwrap());
 hub.pump_until_idle(1_000, 8).unwrap();
 
 let guest = hub.client(guest).unwrap();
@@ -140,12 +141,12 @@ Presence metadata is different: a peer sets it for itself, for example to show w
 Moving a card takes it out of one list and puts it into another. `unit` makes both one change: the room accepts all of it or nothing, everyone gets it at once, and if your code fails halfway, nothing of it stays.
 
 ```rust
-use nativeview_sync::{RoomHandle, RoomId, SyncError, SyncListKey};
+use nativeview_sync::{RoomHandle, RoomId, SyncError, SyncListKey, SystemSyncRandom};
 
 const TODO: SyncListKey<String> = SyncListKey::of("board.todo");
 const DONE: SyncListKey<String> = SyncListKey::of("board.done");
 
-let room = RoomHandle::local_client(RoomId::of("board"));
+let room = RoomHandle::local_client(RoomId::of("board"), &SystemSyncRandom).unwrap();
 let title = "Write the report".to_owned();
 let card = room.rga_push(TODO, &title).unwrap();
 
@@ -171,12 +172,12 @@ A text slot merges by character, so several people can type into it at the same 
 
 ```rust
 use nativeview_sync::text::{AnchorBias, MarkExpand, MarkKind};
-use nativeview_sync::{CrdtValue, RoomHandle, RoomId, SyncTextKey};
+use nativeview_sync::{CrdtValue, RoomHandle, RoomId, SyncTextKey, SystemSyncRandom};
 
 const BODY: SyncTextKey = SyncTextKey::of("doc.body");
 const BOLD: MarkKind = MarkKind::new(1, MarkExpand::After);
 
-let room = RoomHandle::local_client(RoomId::of("design-review"));
+let room = RoomHandle::local_client(RoomId::of("design-review"), &SystemSyncRandom).unwrap();
 
 // One call is one step of the undo history.
 room.edit_text(BODY, false, |text| {

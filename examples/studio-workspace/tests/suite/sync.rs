@@ -19,7 +19,7 @@ use nativeview_studio_workspace_app::{
     create_surface, set_pending_room,
 };
 use nativeview_sync::{
-    AllowAllPolicy, Connection, OutboundChannel, OutboundPacket, PeerId, Person,
+    AllowAllPolicy, Connection, ManualSyncRandom, OutboundChannel, OutboundPacket, PeerId, Person,
     PresenceTickScratch, Room, RoomConfig, RoomStatus, SessionId, SyncClient, SyncFrame,
 };
 use nativeview_sync_view::{ManualSyncClock, RoomHandle, Shared, SyncClock};
@@ -153,7 +153,8 @@ fn pump_room_between_peers(
 fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
     let clock = Shared::new(ManualSyncClock::new(10_000));
     let clock_dyn: Shared<dyn SyncClock> = clock.clone();
-    let mut server = Room::new(RoomConfig::new(STUDIO_ROOM_ID));
+    let config = RoomConfig::new(STUDIO_ROOM_ID);
+    let mut server = Room::new(config, &ManualSyncRandom::new(1)).expect("room");
     let mut scratch = PresenceTickScratch::with_capacity(16);
     let sid1 = SessionId::new(1).expect("sid 1");
     let sid2 = SessionId::new(2).expect("sid 2");

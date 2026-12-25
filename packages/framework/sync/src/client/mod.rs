@@ -22,6 +22,7 @@ use crate::presence::{
     DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_HEARTBEAT_MS, DEFAULT_PRESENCE_INTERVAL_MS,
     DEFAULT_PRESENCE_TTL_MS, PresenceTable, PresenceThrottler,
 };
+use crate::random::{SyncRandom, random_peer_id};
 use crate::value::SyncValue;
 use crate::wire::{AuthorityMode, PeerRole, SyncBody, SyncFrame, SyncRejectReason};
 
@@ -108,24 +109,16 @@ const FIRST_RETRY_MS: u64 = 1_000;
 /// Longest pause before joining again.
 const LONGEST_RETRY_MS: u64 = 30_000;
 
-/// Draws an id for a new local state, outside the ids a server uses for itself.
-fn random_peer_id() -> PeerId {
-    loop {
-        let id = PeerId::new(crate::entropy::random_u64());
-        if id != PeerId::SEED && !crate::room::is_reserved_server_peer(id) {
-            return id;
-        }
-    }
-}
-
 impl SyncClient {
     /// Creates an offline-ready `SyncClient` with an empty local state.
     ///
     /// It gets a [`PeerId`] of its own. That id names this local state, not a device or a person:
     /// whoever starts without the earlier state is a new peer, and the server knows that both belong
     /// to the same person ([`Self::people`]). So two states can never use the same operation ids.
-    pub fn new(room_id: RoomId) -> Self {
-        Self::with_peer_id(room_id, random_peer_id())
+    ///
+    /// Fails with [`SyncError::NoRandom`] when `random` does.
+    pub fn new(room_id: RoomId, random: &dyn SyncRandom) -> Result<Self, SyncError> {
+        Ok(Self::with_peer_id(room_id, random_peer_id(random)?))
     }
 
     /// Creates a client with a chosen id, for tests that have to come out the same every time.

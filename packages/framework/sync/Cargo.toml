@@ -47,9 +47,6 @@ bytes = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 getrandom = { workspace = true }
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { version = "0.4", features = ["wasm_js"] }
-
 [build-dependencies]
 nativeview-codegen = { workspace = true }
 nativeview-module-build = { workspace = true }

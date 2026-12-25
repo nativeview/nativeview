@@ -10,8 +10,9 @@
 //! 7. `RoomDriverAdapter` end-to-end integration with `nativeview_sync_view::RoomHandle`.
 
 use nativeview_sync::{
-    OutboundChannel, PeerId, PresenceFrameView, PresenceOp, PresenceTickScratch, Room, RoomConfig,
-    RoomId, RoomStatus, SessionId, StateKey, SyncBody, SyncClient, SyncFrame, SyncKey,
+    ManualSyncRandom, OutboundChannel, PeerId, PresenceFrameView, PresenceOp, PresenceTickScratch,
+    Room, RoomConfig, RoomId, RoomStatus, SessionId, StateKey, SyncBody, SyncClient, SyncFrame,
+    SyncKey,
 };
 use nativeview_sync_view::{ManualSyncClock, RoomHandle, Shared};
 use nativeview_sync_web::{
@@ -45,7 +46,7 @@ fn build_hello_ack(session_id: u32, caps: u32) -> Vec<u8> {
 fn end_to_end_wire_driver_and_authoritative_room_sync_and_presence_datagrams() {
     let room_id = RoomId::of("test.web.e2e");
     let title_key = StateKey::of("doc.title");
-    let mut room = Room::new(RoomConfig::new(room_id));
+    let mut room = Room::new(RoomConfig::new(room_id), &ManualSyncRandom::new(1)).expect("room");
     let mut scratch = PresenceTickScratch::with_capacity(16);
 
     let cfg = WebSyncConfig::new("wss://sync.example/nativeview-wire")

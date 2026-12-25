@@ -40,7 +40,7 @@
 //! const TITLE: SyncKey<String> = SyncKey::of("doc.title");
 //! const LIKES: SyncCounterKey = SyncCounterKey::of("doc.likes");
 //!
-//! let room = RoomHandle::local_client(RoomId::of("lobby"));
+//! let room = RoomHandle::local_client(RoomId::of("lobby"), &SystemSyncRandom).unwrap();
 //! room.set_lww(TITLE, &"Roadmap".to_owned()).unwrap();
 //!
 //! let mut surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(1), move || {
@@ -89,7 +89,7 @@ pub mod live_slot;
 pub mod people_hook;
 pub mod presence_hooks;
 pub mod text_hook;
-pub use nativeview_sync::{clock, presence_state, runtime};
+pub use nativeview_sync::{clock, presence_state, random, runtime};
 
 pub use bridge::{
     ReactiveRoomProvider, RoomProvider, SyncBridge, UseRoomStatus, use_room, use_room_status,
@@ -114,6 +114,9 @@ pub use nativeview_sync::{
 pub use people_hook::{UsePeople, use_people};
 pub use presence_hooks::{UsePresence, UsePresenceReader, use_presence, use_presence_reader};
 pub use presence_state::{PeerCursor, PeerMeta, PeerPresence, PresentPerson};
+#[cfg(not(target_arch = "wasm32"))]
+pub use random::SystemSyncRandom;
+pub use random::{ManualSyncRandom, SyncRandom};
 pub use runtime::{
     DirtyUiSnapshot, OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomRuntime, SyncRuntime,
     TextEditor,
@@ -139,6 +142,9 @@ pub mod prelude {
         UsePresence, UsePresenceReader, use_presence, use_presence_reader,
     };
     pub use crate::presence_state::{PeerCursor, PeerMeta, PeerPresence, PresentPerson};
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use crate::random::SystemSyncRandom;
+    pub use crate::random::{ManualSyncRandom, SyncRandom};
     pub use crate::runtime::{OutboundWakeKind, RoomHandle, SyncListItem, SyncRuntime};
     pub use crate::text_hook::{UseSyncedText, use_synced_text};
     pub use nativeview_sync::{

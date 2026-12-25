@@ -5,13 +5,15 @@ pub mod people;
 
 use nativeview_sync::text::{TextEdit, TextOp, TextSeq, TextUndo};
 use nativeview_sync::{
-    CrdtRecord, MemorySyncHub, NvCrdtDelta, PeerId, PeerRole, Person, RoomConfig, RoomId,
-    RoomPolicy, SessionId, StateKey, SyncBody, SyncClient, SyncError, SyncFrame, TextCommand,
-    VersionVector,
+    CrdtRecord, ManualSyncRandom, MemorySyncHub, NvCrdtDelta, PeerId, PeerRole, Person, RoomConfig,
+    RoomId, RoomPolicy, SessionId, StateKey, SyncBody, SyncClient, SyncError, SyncFrame,
+    TextCommand, VersionVector,
 };
 
 pub const ROOM: RoomId = RoomId::of("text");
 pub const BODY: StateKey = StateKey::of("body");
+/// Gives every client and every start of a room another number.
+pub static RANDOM: ManualSyncRandom = ManualSyncRandom::new(1);
 
 pub struct Desk<P: RoomPolicy> {
     pub hub: MemorySyncHub<P>,

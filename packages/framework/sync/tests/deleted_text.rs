@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{BODY, Desk, ROOM};
+use common::{BODY, Desk, RANDOM, ROOM};
 use nativeview_sync::text::{IdSpan, TextBody, TextFill, TextOp, TextSide, TextUndo};
 use nativeview_sync::{
     AllowAllPolicy, CrdtRecord, OpId, OutboundChannel, PeerId, PeerPrincipal, Room, RoomConfig,
@@ -271,8 +271,8 @@ fn a_stored_room_can_still_bring_deleted_text_back() {
 #[test]
 fn a_second_server_knows_deleted_text_and_keeps_it_to_itself() {
     let everything = VersionVector::new();
-    let mut near = Room::with_policy(RoomConfig::new(ROOM), AllowAllPolicy);
-    let mut far = Room::with_policy(RoomConfig::new(ROOM), AllowAllPolicy);
+    let mut near = Room::with_policy(RoomConfig::new(ROOM), AllowAllPolicy, &RANDOM).expect("room");
+    let mut far = Room::with_policy(RoomConfig::new(ROOM), AllowAllPolicy, &RANDOM).expect("room");
     let (one, two) = (SessionId::new(1).unwrap(), SessionId::new(2).unwrap());
     let mut a = SyncClient::with_peer_id(ROOM, PeerId::new(1));
     let mut b = SyncClient::with_peer_id(ROOM, PeerId::new(2));

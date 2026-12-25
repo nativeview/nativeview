@@ -2,8 +2,8 @@
 //! `BrowserSyncClock` implementing `nativeview_sync_view::SyncClock`, and `BrowserSyncClient`).
 
 use nativeview_sync::{
-    OutboundChannel, PeerId, PresenceTickScratch, Room, RoomConfig, RoomId, RoomStatus, SessionId,
-    SyncClient, SyncKey,
+    ManualSyncRandom, OutboundChannel, PeerId, PresenceTickScratch, Room, RoomConfig, RoomId,
+    RoomStatus, SessionId, SyncClient, SyncKey,
 };
 use nativeview_sync_view::{ManualSyncClock, RoomHandle, Shared, SyncClock};
 use nativeview_sync_web::{
@@ -11,8 +11,8 @@ use nativeview_sync_web::{
     RoomDriverAdapter, WebSyncConfig, WebSyncDriver,
 };
 use nativeview_wire_core::{
-    NvWireFrame, NvWireFrameRef, NvWireHelloAck, NvWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
-    DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_DATAGRAMS,
+    DEFAULT_MAX_WIRE_FRAME_BYTES, DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_DATAGRAMS, NvWireFrame,
+    NvWireFrameRef, NvWireHelloAck, NvWireKind,
 };
 
 fn build_hello_ack(session_id: u32, caps: u32) -> Vec<u8> {
@@ -35,7 +35,8 @@ fn build_hello_ack(session_id: u32, caps: u32) -> Vec<u8> {
 fn view_room_driver_adapter_syncs_and_updates_sync_view_room_handle() {
     let room_id = RoomId::of("test.sync_web.view_adapter");
     let title_key = SyncKey::<String>::of("doc.title");
-    let mut server_room = Room::new(RoomConfig::new(room_id));
+    let mut server_room =
+        Room::new(RoomConfig::new(room_id), &ManualSyncRandom::new(1)).expect("room");
     let mut scratch = PresenceTickScratch::with_capacity(8);
 
     let clock = Shared::new(ManualSyncClock::new(10_000));
@@ -46,7 +47,10 @@ fn view_room_driver_adapter_syncs_and_updates_sync_view_room_handle() {
     let cfg = WebSyncConfig::new("wss://sync.example/nativeview-wire")
         .with_webtransport_url("https://sync.example:4433/nativeview-wire")
         .with_bearer_token("view-tok");
-    let driver = WebSyncDriver::new(cfg.clone(), BrowserCapabilities::webtransport_and_websocket());
+    let driver = WebSyncDriver::new(
+        cfg.clone(),
+        BrowserCapabilities::webtransport_and_websocket(),
+    );
     let mut adapter = RoomDriverAdapter::new(driver, room.clone());
 
     let tr = adapter.driver.begin_connect().expect("begin connect");

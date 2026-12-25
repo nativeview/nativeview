@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use nativeview_crdt::{CrdtRecord, PeerId};
 use nativeview_sync::{
     AllowAllPolicy, Connection, OutboundPacket, Room, RoomConfig, RoomId, RoomPolicy, SessionId,
-    SyncDoc, SyncError,
+    SyncDoc, SyncError, SystemSyncRandom,
 };
 use nativeview_wire_core::{
     NV_WIRE_FLAG_DATAGRAM, NvWireChannel, NvWireHeader, NvWireKind, encode_wire_frame_into_vec,
@@ -156,9 +156,14 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
     }
 
     /// Creates or replaces a room for `config.room_id` governed by `policy`.
+    ///
+    /// # Panics
+    ///
+    /// When the operating system has no random numbers.
     pub fn create_room(&self, config: RoomConfig, policy: P) -> RoomId {
         let room_id = config.room_id;
-        self.insert_room(room_id, Room::with_policy(config, policy));
+        let room = Room::with_policy(config, policy, &SystemSyncRandom);
+        self.insert_room(room_id, room.expect("the system has random numbers"));
         room_id
     }
 
@@ -171,7 +176,10 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         now_ms: u64,
     ) -> Result<RoomId, SyncServerError> {
         let room_id = config.room_id;
-        self.insert_room(room_id, Room::restore(config, policy, saved, now_ms)?);
+        self.insert_room(
+            room_id,
+            Room::restore(config, policy, saved, now_ms, &SystemSyncRandom)?,
+        );
         Ok(room_id)
     }
 

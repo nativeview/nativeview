@@ -19,6 +19,7 @@ use crate::client::RejectedOp;
 use crate::clock::{SyncClock, default_sync_clock};
 use crate::handles::SharedAny;
 use crate::presence::state::{LocalPresenceState, PresenceSnapshotCaches};
+use crate::random::SyncRandom;
 use crate::{
     CrdtRecord, OpId, PeerId, PeerRole, People, Person, PresenceTable, RoomId, RoomStatus, Shared,
     StateKey, SyncClient, SyncDoc, SyncError, SyncRejectReason, SyncSlotId, SyncSlotKind,
@@ -369,8 +370,10 @@ impl RoomHandle {
     }
 
     /// Creates a fresh local-first offline-ready [`SyncClient`] room handle.
-    pub fn local_client(room_id: RoomId) -> Self {
-        Self::from_client(SyncClient::new(room_id))
+    ///
+    /// Fails with [`SyncError::NoRandom`] when `random` does.
+    pub fn local_client(room_id: RoomId, random: &dyn SyncRandom) -> Result<Self, SyncError> {
+        SyncClient::new(room_id, random).map(Self::from_client)
     }
 
     /// Wraps an in-process server/SSR [`SyncDoc`] + [`PresenceTable`] directly (default status

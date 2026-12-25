@@ -8949,6 +8949,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "criterion",
+ "getrandom 0.4.4",
  "js-sys",
  "nativeview-sync",
  "nativeview-sync-view",

@@ -11,14 +11,14 @@
 //!   `rga_insert_after`, `gcounter_increment`, `PresenceFrame::to_wire_frame`, CBOR edge cases
 
 use nativeview_sync::{
-    encode_single_presence_into, validate_cbor_slice, AuthorityMode, CrdtRecord, CrdtValue,
-    HlcTimestamp, MemorySyncHub, NvCrdtDelta, OpId, OutboundChannel, PeerId, PeerPrincipal,
-    PeerRole, PresenceEntryHeader, PresenceEntryRef, PresenceFrame, PresenceFrameHeader,
-    PresenceIngestOutcome, PresenceOp, PresenceTable, PresenceThrottler, Room, RoomConfig, RoomId,
-    RoomPolicy, RoomStatus, SessionId, StateKey, SyncBody, SyncClient, SyncDoc, SyncError,
-    SyncFrame, SyncRejectReason, SyncValue, VersionVector, MAX_PRESENCE_PAYLOAD_BYTES,
+    AuthorityMode, CrdtRecord, CrdtValue, HlcTimestamp, MAX_PRESENCE_PAYLOAD_BYTES,
     MAX_REJECT_DETAIL_BYTES, MAX_SYNC_CBOR_COLLECTION_LEN, MAX_SYNC_CBOR_ITEMS,
-    MAX_UNJOINED_OUTBOX, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    MAX_UNJOINED_OUTBOX, ManualSyncRandom, MemorySyncHub, NvCrdtDelta, OpId, OutboundChannel,
+    PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerId, PeerPrincipal, PeerRole, PresenceEntryHeader,
+    PresenceEntryRef, PresenceFrame, PresenceFrameHeader, PresenceIngestOutcome, PresenceOp,
+    PresenceTable, PresenceThrottler, Room, RoomConfig, RoomId, RoomPolicy, RoomStatus, SessionId,
+    StateKey, SyncBody, SyncClient, SyncDoc, SyncError, SyncFrame, SyncRejectReason, SyncValue,
+    VersionVector, encode_single_presence_into, validate_cbor_slice,
 };
 
 mod macro_hygiene_shadowed {
@@ -48,7 +48,6 @@ fn p1_6_impl_sync_value_cbor_macro_hygiene_with_shadowed_result() {
         macro_hygiene_shadowed::HygienicBlock::from_crdt_value(&encoded).expect("decode block");
     assert_eq!(decoded, val);
 }
-
 
 mod policy_and_caps;
 mod presence_and_cbor;

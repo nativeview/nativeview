@@ -7,6 +7,7 @@
 
 mod convert;
 mod entry;
+mod random;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -25,6 +26,7 @@ use crate::spec::{
 use crate::wire::{MAX_PRESENCE_FRAME_BYTES, SyncBody, SyncFrame};
 use convert::{from_crdt_value, map_op_id, map_reason, map_status, map_sync_error, to_crdt_value};
 use entry::RoomEntry;
+use random::HostRandom;
 
 /// Maximum sync frame payload bytes accepted when decoding inbound sync frames (`4 MiB`).
 const MAX_INBOUND_SYNC_FRAME_BYTES: usize = 4 * 1024 * 1024;
@@ -109,7 +111,8 @@ impl SyncHybrid for DirectSyncEngine {
             .next_id
             .checked_add(1)
             .ok_or(NvModStatus::InternalError)?;
-        st.rooms.insert(id, RoomEntry::new(room_name));
+        let entry = RoomEntry::new(room_name, &HostRandom).map_err(map_sync_error)?;
+        st.rooms.insert(id, entry);
         Ok(SyncRoomHandle(id))
     }
 

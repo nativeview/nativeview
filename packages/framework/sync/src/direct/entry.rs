@@ -6,7 +6,9 @@ use nativeview_crdt::PeerId;
 
 use super::convert::map_status;
 use crate::client::SyncClient;
+use crate::error::SyncError;
 use crate::handles::{RoomId, SeededKeyBuildHasher, StateKey, SyncSlotId};
+use crate::random::SyncRandom;
 use crate::spec::{PeerPresence, RoomAccess, RoomStatus, SyncPerson};
 use crate::wire::PeerRole;
 
@@ -17,13 +19,13 @@ pub(super) struct RoomEntry {
 }
 
 impl RoomEntry {
-    pub(super) fn new(room_name: &str) -> Self {
+    pub(super) fn new(room_name: &str, random: &dyn SyncRandom) -> Result<Self, SyncError> {
         let room_id = RoomId::of(room_name);
-        Self {
-            client: SyncClient::new(room_id),
+        Ok(Self {
+            client: SyncClient::new(room_id, random)?,
             key_names: HashMap::with_hasher(SeededKeyBuildHasher::new_random()),
             dirty_scratch: Vec::with_capacity(16),
-        }
+        })
     }
 
     pub(super) fn record_key_name(&mut self, key_str: &str) -> StateKey {

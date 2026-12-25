@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::ROOM;
+use common::{RANDOM, ROOM};
 use nativeview_sync::text::{PassageState, TextOp};
 use nativeview_sync::{
     AllowAllPolicy, CrdtRecord, OutboundChannel, PeerId, PeerPrincipal, Room, RoomConfig,
@@ -29,7 +29,7 @@ fn exchange<P: RoomPolicy>(handle: &RoomHandle, room: &mut Room<P>) {
 }
 
 fn joined<P: RoomPolicy>(policy: P) -> (RoomHandle, Room<P>) {
-    let mut room = Room::with_policy(RoomConfig::new(ROOM), policy);
+    let mut room = Room::with_policy(RoomConfig::new(ROOM), policy, &RANDOM).expect("room");
     let handle = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
         ROOM,
         PeerId::new(1),

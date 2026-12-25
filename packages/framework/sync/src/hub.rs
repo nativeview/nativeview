@@ -85,7 +85,7 @@ impl<P: RoomPolicy> MemorySyncHub<P> {
     pub fn with_policy(config: RoomConfig, policy: P, seed: u64) -> Self {
         let cap = config.max_peers;
         Self {
-            room: Room::with_policy(config, policy),
+            room: Room::with_epoch(config, policy, (seed as u32).max(1)),
             clients: BTreeMap::new(),
             connections: BTreeMap::new(),
             partitioned: BTreeSet::new(),

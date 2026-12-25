@@ -15,6 +15,7 @@ use super::refusals::{MAX_REFUSALS_PER_PEER, MAX_REFUSED_PEERS, Refusal};
 use super::{Room, RoomConfig, RoomPolicy, RoomStorage};
 use crate::error::SyncError;
 use crate::handles::RoomId;
+use crate::random::SyncRandom;
 use crate::wire::{SyncRejectReason, decode_people, encode_people};
 
 const MAGIC: [u8; 4] = *b"NVRM";
@@ -171,6 +172,7 @@ impl<P: RoomPolicy> Room<P> {
         policy: P,
         saved: &[u8],
         now_ms: u64,
+        random: &dyn SyncRandom,
     ) -> Result<Self, SyncError> {
         let mut r = ByteReader::new(saved);
         r.expect_magic(&MAGIC)?;
@@ -185,7 +187,7 @@ impl<P: RoomPolicy> Room<P> {
                 actual: room_id,
             });
         }
-        let mut room = Self::with_policy(config.with_storage(RoomStorage::App), policy);
+        let mut room = Self::with_policy(config.with_storage(RoomStorage::App), policy, random)?;
         let document = NvCrdtDelta::decode(r.read_bytes(MAX_WIRE_BYTES)?)?;
         if document.version_vector.len() > MAX_VV_ENTRIES {
             return Err(SyncError::InvalidValue("saved room has too many authors"));

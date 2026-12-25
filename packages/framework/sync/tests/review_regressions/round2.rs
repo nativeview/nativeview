@@ -85,7 +85,11 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
 
     // 1. Reverse-ordered contiguous RGA prepend batch of N=20 (> max_out_of_order_gaps = 4)
     //    must be accepted atomically by Room::handle_delta WITHOUT SYNC_FLAG_FULL_SNAPSHOT.
-    let mut room = Room::new(RoomConfig::new(room_id).with_max_out_of_order_gaps(4));
+    let mut room = Room::new(
+        RoomConfig::new(room_id).with_max_out_of_order_gaps(4),
+        &ManualSyncRandom::new(1),
+    )
+    .expect("room");
     let s1 = SessionId::new(1).unwrap();
     let s2 = SessionId::new(2).unwrap();
     for (sid, pid) in [(s1, p1), (s2, p2)] {
@@ -345,7 +349,12 @@ fn r2_p0_2_server_validated_reject_rga_orset_wrong_slot_and_full_room() {
         .with_authority_mode(AuthorityMode::ServerValidated)
         .with_max_slots(2);
     let server_peer = cfg.server_peer_id;
-    let mut room = Room::with_policy(cfg, RejectRgaAndOrSet { blocked: user });
+    let mut room = Room::with_policy(
+        cfg,
+        RejectRgaAndOrSet { blocked: user },
+        &ManualSyncRandom::new(1),
+    )
+    .expect("room");
 
     let s_admin = SessionId::new(1).unwrap();
     let s_user = SessionId::new(2).unwrap();

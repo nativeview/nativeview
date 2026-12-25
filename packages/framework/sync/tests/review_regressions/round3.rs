@@ -27,7 +27,12 @@ fn r3_p0_1_server_validated_compensating_ops_advance_server_vv_and_doc_mut() {
         .with_authority_mode(AuthorityMode::ServerValidated)
         .with_max_out_of_order_gaps(3);
     let server_peer = cfg.server_peer_id;
-    let mut room = Room::with_policy(cfg, RejectBlockedUser { blocked: user });
+    let mut room = Room::with_policy(
+        cfg,
+        RejectBlockedUser { blocked: user },
+        &ManualSyncRandom::new(1),
+    )
+    .expect("room");
 
     let s_admin = SessionId::new(1).unwrap();
     let s_user = SessionId::new(2).unwrap();

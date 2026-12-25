@@ -111,6 +111,8 @@ pub enum SyncError {
     },
     /// Value failed semantic or type validation.
     InvalidValue(&'static str),
+    /// The source of random numbers failed ([`crate::SyncRandom`]).
+    NoRandom,
     /// A text operation or offset was refused by [`nativeview_crdt::TextSeq`].
     Text(TextError),
 }
@@ -197,6 +199,7 @@ impl fmt::Display for SyncError {
                 "peer identity mismatch: session owns {session_peer}, record claimed {record_peer}"
             ),
             Self::InvalidValue(msg) => write!(f, "invalid sync value: {msg}"),
+            Self::NoRandom => f.write_str("there is no source of random numbers"),
             Self::Text(e) => write!(f, "sync text error: {e}"),
         }
     }

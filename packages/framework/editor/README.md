@@ -45,10 +45,10 @@ program wrote and nobody has checked yet.
 
 ```rust
 use nativeview_editor::{BlockContent, Editor, Position, Schema};
-use nativeview_sync::{RoomId, StateKey, SyncClient};
+use nativeview_sync::{RoomId, StateKey, SyncClient, SystemSyncRandom};
 
 let schema = Schema::new().with("paragraph", BlockContent::Text);
-let mut client = SyncClient::new(RoomId::of("notes"));
+let mut client = SyncClient::new(RoomId::of("notes"), &SystemSyncRandom)?;
 let mut editor = Editor::new(StateKey::of("notes.body"), schema);
 
 let first = editor.insert_block(&mut client, 0, None, "paragraph", "Hello world")?;

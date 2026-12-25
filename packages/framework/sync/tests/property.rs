@@ -4,8 +4,8 @@
 use nativeview_sync::text::IdSpan;
 use nativeview_sync::{
     AuthorityMode, CborSync, CrdtRecord, CrdtValue, HlcTimestamp, MAX_PRESENCE_ENTRIES,
-    MAX_PRESENCE_FRAME_BYTES, MAX_PRESENCE_PAYLOAD_BYTES, MemorySyncHub, NetworkFaults, OpId,
-    OutboundChannel, PRESENCE_FLAG_HAS_CURSOR, PRESENCE_FLAG_HAS_META,
+    MAX_PRESENCE_FRAME_BYTES, MAX_PRESENCE_PAYLOAD_BYTES, ManualSyncRandom, MemorySyncHub,
+    NetworkFaults, OpId, OutboundChannel, PRESENCE_FLAG_HAS_CURSOR, PRESENCE_FLAG_HAS_META,
     PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerId, PeerPrincipal, PeerRole, Person, PresenceEntryHeader,
     PresenceEntryRef, PresenceFrameHeader, PresenceFrameView, PresenceIngestOutcome, PresenceOp,
     PresenceTable, PresenceThrottler, PresenceTickScratch, Room, RoomConfig, RoomId, RoomPolicy,
@@ -255,7 +255,11 @@ fn randomized_multi_peer_convergence_with_drop_reorder_duplicate_partition_heal(
 #[test]
 fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
     let room_id = RoomId::of("sec.room");
-    let mut room = Room::new(RoomConfig::new(room_id).with_max_clock_drift_ms(60_000));
+    let mut room = Room::new(
+        RoomConfig::new(room_id).with_max_clock_drift_ms(60_000),
+        &ManualSyncRandom::new(1),
+    )
+    .expect("room");
     let s1 = SessionId::new(1).unwrap();
     let p1 = PeerId::new(10);
     let p2 = PeerId::new(20);
@@ -529,10 +533,7 @@ fn server_validated_mode_emits_reject_and_monotone_compensating_crdt_convergence
     let s_admin = hub.add_client(SyncClient::with_peer_id(room_id, admin_peer));
     let s_user = hub.add_client(SyncClient::with_peer_id(room_id, user_peer));
     let banned = Person::new("banned", "Mallory").unwrap();
-    let s_banned = hub.add_client_of(
-        banned,
-        SyncClient::with_peer_id(room_id, PeerId::new(99)),
-    );
+    let s_banned = hub.add_client_of(banned, SyncClient::with_peer_id(room_id, PeerId::new(99)));
     hub.pump_until_idle(1_000, 16).unwrap();
 
     // Banned peer was rejected and never admitted.
@@ -700,7 +701,11 @@ fn presence_rfc1982_seq_wrap_ttl_sweep_and_reliable_disconnect_peer_left() {
 #[test]
 fn bounded_outbox_backpressure_recovers_via_sync_digest_anti_entropy() {
     let room_id = RoomId::of("backpressure.room");
-    let mut room = Room::new(RoomConfig::new(room_id).with_outbox_cap(4));
+    let mut room = Room::new(
+        RoomConfig::new(room_id).with_outbox_cap(4),
+        &ManualSyncRandom::new(1),
+    )
+    .expect("room");
 
     let s_fast = SessionId::new(1).unwrap();
     let s_slow = SessionId::new(2).unwrap();

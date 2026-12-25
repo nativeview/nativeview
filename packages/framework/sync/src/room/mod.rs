@@ -39,6 +39,7 @@ use crate::people::{Connection, People};
 use crate::presence::{
     HARD_MAX_PRESENCE_PEERS, PresenceIngestOutcome, PresenceTable, PresenceTickScratch,
 };
+use crate::random::{SyncRandom, random_epoch};
 use crate::wire::{
     MAX_PRESENCE_PAYLOAD_BYTES, PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN,
     PresenceEntryHeader, PresenceEntryRef, PresenceFrameView, PresenceOp, SYNC_FLAG_FULL_SNAPSHOT,
@@ -69,14 +70,28 @@ pub struct Room<P: RoomPolicy = AllowAllPolicy> {
 
 impl Room<AllowAllPolicy> {
     /// Creates a new sans-I/O `Room` using the default [`AllowAllPolicy`].
-    pub fn new(config: RoomConfig) -> Self {
-        Self::with_policy(config, AllowAllPolicy)
+    ///
+    /// Fails with [`SyncError::NoRandom`] when `random` does.
+    pub fn new(config: RoomConfig, random: &dyn SyncRandom) -> Result<Self, SyncError> {
+        Self::with_policy(config, AllowAllPolicy, random)
     }
 }
 
 impl<P: RoomPolicy> Room<P> {
     /// Creates a new sans-I/O `Room` with a custom [`RoomPolicy`].
-    pub fn with_policy(mut config: RoomConfig, policy: P) -> Self {
+    ///
+    /// `random` gives it an epoch. Fails with [`SyncError::NoRandom`] when that does.
+    pub fn with_policy(
+        config: RoomConfig,
+        policy: P,
+        random: &dyn SyncRandom,
+    ) -> Result<Self, SyncError> {
+        // Never the epoch of an earlier start: what was sent to that one is not about this one.
+        Ok(Self::with_epoch(config, policy, random_epoch(random)?))
+    }
+
+    /// Creates a room with an epoch of the caller's choice, which no other start of it has.
+    pub(crate) fn with_epoch(mut config: RoomConfig, policy: P, room_epoch: u32) -> Self {
         config.max_peers = config.max_peers.clamp(1, HARD_MAX_PRESENCE_PEERS);
         config.max_slots = config.max_slots.clamp(1, HARD_MAX_SYNC_SLOTS);
         config.max_out_of_order_gaps = config.max_out_of_order_gaps.max(1);
@@ -93,8 +108,6 @@ impl<P: RoomPolicy> Room<P> {
             config.max_slots,
             config.max_out_of_order_gaps,
         );
-        // Never the epoch of an earlier start: what was sent to that one is not about this one.
-        let room_epoch = (crate::entropy::random_u64() as u32).max(1);
         doc.set_room_epoch(room_epoch);
         Self {
             presence: PresenceTable::new(cap, config.presence_ttl_ms),
