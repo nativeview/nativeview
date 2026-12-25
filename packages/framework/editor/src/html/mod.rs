@@ -1,6 +1,12 @@
-//! Fragments as HTML, for the clipboard.
+//! Fragments as HTML and as text, for the clipboard.
 
+mod look;
+mod markdown;
+mod nest;
+mod plain;
 mod read;
+mod signs;
+mod table;
 mod tokens;
 mod write;
 
@@ -49,10 +55,16 @@ pub enum HtmlMark {
     Code,
     /// `<a href>`. Its value is the address.
     Link,
+    /// Small and raised. Without a mark for it, numbers become letters of their own: "m²".
+    Superscript,
+    /// Small and lowered, as [`Self::Superscript`].
+    Subscript,
 }
 
 /// Which HTML an application understands: every kind of block and formatting it names. The rest of a
-/// pasted text keeps its words and loses its looks.
+/// pasted text keeps its words and loses its looks: the rows of a table become lines with tabs,
+/// footnotes follow at the end, and a list whose numbers the application cannot show has them in its
+/// text.
 ///
 /// ```
 /// use nativeview_crdt::text::{MarkExpand, MarkKind};
@@ -72,6 +84,7 @@ pub struct HtmlRules {
     blocks: Vec<(HtmlBlock, String)>,
     marks: Vec<(HtmlMark, MarkKind)>,
     level: Option<u16>,
+    marker: Option<u16>,
 }
 
 /// What [`HtmlRules::read`] found.
@@ -82,6 +95,9 @@ pub struct Pasted {
     /// Text that its page did not show. It is left out of [`Self::fragment`], and a person should
     /// hear of it: whoever hides text in a page may mean a program that reads it.
     pub hidden: Vec<String>,
+    /// How many pictures the page had. They are left out; where one has a description, that stands in
+    /// its place in brackets.
+    pub pictures: usize,
 }
 
 impl HtmlRules {
@@ -91,6 +107,7 @@ impl HtmlRules {
             blocks: vec![(HtmlBlock::Paragraph, paragraph.into())],
             marks: Vec::new(),
             level: None,
+            marker: None,
         }
     }
 
@@ -115,12 +132,36 @@ impl HtmlRules {
         self
     }
 
+    /// Names the attribute that holds what stands in front of a numbered item, where counting does not
+    /// give it: "a)", "1.2", or "3." to go on from there. An item without one has the number after the
+    /// item before, and "1." where a list begins.
+    ///
+    /// Without this attribute such an item becomes a paragraph that begins with its number: another
+    /// number would be wrong wherever the text refers to it.
+    #[must_use]
+    pub fn with_marker(mut self, attribute: u16) -> Self {
+        self.marker = Some(attribute);
+        self
+    }
+
     /// Reads what a clipboard has as `text/html`. It never fails, and runs nothing.
     pub fn read(&self, html: &str) -> Pasted {
         read::read(self, html)
     }
 
-    /// Writes a fragment for a clipboard.
+    /// Writes a fragment as Markdown (CommonMark with `~~`). Formatting that Markdown has no signs for
+    /// becomes HTML in it.
+    pub fn write_markdown(&self, fragment: &Fragment) -> String {
+        markdown::write(self, fragment)
+    }
+
+    /// Writes a fragment as text without formatting: a line for each block, with the numbers and
+    /// bullets of lists.
+    pub fn write_text(&self, fragment: &Fragment) -> String {
+        plain::write(self, fragment)
+    }
+
+    /// Writes a fragment as HTML.
     pub fn write(&self, fragment: &Fragment) -> String {
         write::write(self, fragment)
     }
@@ -137,6 +178,10 @@ impl HtmlRules {
         found.map_or("", |(_, kind)| kind)
     }
 
+    fn names(&self, block: HtmlBlock) -> bool {
+        self.blocks.iter().any(|(b, _)| *b == block)
+    }
+
     fn block(&self, kind: &str) -> HtmlBlock {
         let found = self.blocks.iter().find(|(_, k)| k == kind);
         found.map_or(HtmlBlock::Paragraph, |(block, _)| *block)
@@ -147,17 +192,76 @@ impl HtmlRules {
         found.map(|(_, kind)| *kind)
     }
 
-    fn fragment_block(&self, block: HtmlBlock, level: usize, text: RichText) -> FragmentBlock {
+    /// How deep an item is, and its own marker.
+    fn item(&self, block: &FragmentBlock) -> (usize, Option<String>) {
+        let value = |name: Option<u16>| block.attributes.get(&name?);
+        let level = value(self.level).and_then(|level| level.parse().ok());
+        let marker = value(self.marker).filter(|marker| !marker.trim().is_empty());
+        (level.unwrap_or(0).min(MAX_LEVEL), marker.cloned())
+    }
+
+    fn fragment_block(&self, place: BlockPlace, text: RichText) -> FragmentBlock {
         let mut attributes = BTreeMap::new();
-        if let (HtmlBlock::ListItem { .. }, Some(name), 1..) = (block, self.level, level) {
-            attributes.insert(name, level.to_string());
+        if let HtmlBlock::ListItem { .. } = place.block {
+            if let (Some(name), 1..) = (self.level, place.level) {
+                attributes.insert(name, place.level.to_string());
+            }
+            if let Some((name, marker)) = self.marker.zip(place.marker) {
+                attributes.insert(name, marker);
+            }
         }
         FragmentBlock {
-            kind: self.kind(block).to_owned(),
+            kind: self.kind(place.block).to_owned(),
             attributes,
             text,
         }
     }
+}
+
+/// Deeper lists than this are taken as this deep.
+const MAX_LEVEL: usize = 32;
+
+struct BlockPlace {
+    block: HtmlBlock,
+    level: usize,
+    marker: Option<String>,
+}
+
+/// The number of the last item, for every level of the lists around.
+#[derive(Default)]
+struct Count(Vec<u32>);
+
+impl Count {
+    /// The number the next item has if it says nothing else.
+    fn expected(&self, level: usize) -> u32 {
+        self.0.get(level).map_or(1, |last| last.saturating_add(1))
+    }
+
+    /// Goes on by one item and returns its number. `marker` is what the item says itself.
+    fn next(&mut self, level: usize, marker: Option<&str>) -> u32 {
+        let number = marker.and_then(number).unwrap_or(self.expected(level));
+        self.0.resize(level + 1, 0);
+        self.0[level] = number;
+        number
+    }
+
+    /// An item without a number: what follows on its level begins anew.
+    fn bullet(&mut self, level: usize) {
+        self.0.resize(level + 1, 0);
+        self.0[level] = 0;
+    }
+
+    /// No item: every list ends.
+    fn end(&mut self) {
+        self.0.clear();
+    }
+}
+
+/// The number of "3.".
+fn number(marker: &str) -> Option<u32> {
+    let digits = marker.strip_suffix('.')?;
+    let is_plain = digits.bytes().all(|b| b.is_ascii_digit());
+    digits.parse().ok().filter(|_| is_plain)
 }
 
 /// Whether an address may be followed: nothing that runs in the page.

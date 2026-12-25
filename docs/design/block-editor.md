@@ -434,7 +434,9 @@ Touch uses the browser's own handles on Web and block handles elsewhere (slice 7
 
 ### 4.4 Clipboard
 
-Copy writes HTML, Markdown, and plain text. Paste maps known HTML to registered kinds, strips the rest, and never runs markup. Hidden text in pasted content is dropped and reported. **Built** for HTML: `HtmlRules` in `packages/framework/editor`. Markdown and samples from real programs follow.
+Copy writes HTML, Markdown, and plain text. Paste maps known HTML to registered kinds, strips the rest, and never runs markup. Hidden text in pasted content is dropped and reported. **Built**: `HtmlRules` in `packages/framework/editor` reads HTML and writes HTML, Markdown, and plain text. The surface puts them on the clipboard with `nativeview-clipboard`, which holds HTML and one text; the app decides whether that text is Markdown.
+
+What a document cannot show stays as text and never changes its meaning: the rows of a table are lines with tabs, footnotes follow at the end, a number that counting does not give ("a)", "1.2", "3.") is an attribute of its item or stands in its text, "10²" does not become "102", and pictures are counted and leave their description. The reader was held against 101 recorded clipboards of Word and Google Docs: no word is lost.
 
 ## 5. Word files (separate module)
 

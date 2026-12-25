@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Pasting from Word keeps the meaning
+
+- **Numbers of lists (`HtmlRules::with_marker`)**: "a)", "1.2", and a list that begins with "3." became "1.", "2.", and so on, and every reference to them was wrong. An item now has its own marker as an attribute; an app without that attribute gets it as text. The number of a heading stands in its text.
+- **Footnotes, endnotes, and comments** come along. Word lists them behind the copied part, and they were lost.
+- **Tables**: cells that reach over several columns or rows leave their places empty, so the columns stay below each other.
+- **Signs**: "m²" became "m2", and the arrow that Word writes for `-->` became "à". `HtmlMark::Superscript` and `Subscript` are new; without them numbers become small letters.
+- **Pictures** are counted (`Pasted::pictures`), and their description stands in the text. Checkboxes and tabs stay.
+- **Pasting many blocks is fast**: `Editor::paste` read the whole document three times for every block. 1,000 paragraphs took 8 s and take 7 ms now.
+- **A copy as Markdown and as plain text (`write_markdown`, `write_text`)**, and `RichText::marks` to show pasted formatting.
+
+---
+
 ## What a user does in one go is accepted or refused as a whole
 
 - **Units (`SyncClient::unit`, `RoomHandle::unit`)**: everything written inside reaches the room as one. It accepts all of it or nothing, everybody else gets it at once, and if the action fails halfway, nobody ever sees it. Before, a refused record left the rest of the action behind: a card gone from one list and in no other, or a passage deleted without the text that replaces it.

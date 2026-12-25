@@ -2,30 +2,13 @@
 
 use nativeview_crdt::CrdtValue;
 
-use super::tokens::{Token, Tokens, copied, unescape};
-use super::{HtmlBlock, HtmlMark, HtmlRules, Pasted, is_safe, yes};
+use super::look::{Look, declarations};
+use super::signs::{Numbers, is_number, small};
+use super::table::Table;
+use super::tokens::{Token, Tokens, copied, notes, unescape};
+use super::{BlockPlace, Count, HtmlBlock, HtmlMark, HtmlRules, MAX_LEVEL, Pasted};
 use crate::fragment::FragmentBlock;
 use crate::rich::RichText;
-
-/// What an element hands on to what is inside of it.
-#[derive(Debug, Clone, Default)]
-struct Look {
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    strikethrough: bool,
-    code: bool,
-    link: Option<String>,
-    /// Not on the page.
-    hidden: bool,
-    /// Colors of the letters and behind them, where the page names them.
-    ink: Option<[u8; 3]>,
-    ground: Option<[u8; 3]>,
-    /// The marker of a list item, which Word writes as text.
-    marker: bool,
-    /// Spaces and line breaks count.
-    keeps_space: bool,
-}
 
 struct Element {
     name: String,
@@ -45,22 +28,31 @@ const PLAIN: Kind = Kind {
     level: 0,
 };
 
+struct List {
+    /// `None` for one with bullets.
+    numbers: Option<Numbers>,
+    /// The number of its next item.
+    next: u32,
+}
+
 struct Reader<'r> {
     rules: &'r HtmlRules,
     stack: Vec<Element>,
     look: Look,
-    /// Numbered or not, for every list around.
-    lists: Vec<bool>,
+    lists: Vec<List>,
+    tables: Vec<Table>,
     kind: Kind,
     text: String,
     runs: Vec<(std::ops::Range<usize>, HtmlMark, CrdtValue)>,
     /// A space is due if a word follows, looking like the place it stands at.
     space: Option<Look>,
-    /// The marker Word wrote for the item at hand.
+    /// What stands in front of the item at hand.
     marker: String,
+    /// The item has no block yet. What follows its first one is no item of its own.
+    is_new_item: bool,
+    count: Count,
     /// The block is there even without text: an empty paragraph.
     started: bool,
-    cells: usize,
     out: Pasted,
 }
 
@@ -107,185 +99,95 @@ fn heading(name: &str) -> Option<u8> {
     (1..=6).contains(&level).then_some(level)
 }
 
-/// The declarations of a `style` attribute. A ";" in quotes or brackets ends none.
-fn declarations(style: &str) -> impl Iterator<Item = (String, String)> + '_ {
-    let (mut quote, mut depth) = (None, 0u32);
-    let parts = style.split(move |c: char| {
-        match (quote, c) {
-            (Some(q), c) if q == c => quote = None,
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '(') => depth += 1,
-            (None, ')') => depth = depth.saturating_sub(1),
-            (None, ';') if depth == 0 => return true,
-            _ => {}
-        }
-        false
-    });
-    parts.filter_map(|part| {
-        let (name, value) = part.split_once(':')?;
-        let value = value.trim().trim_end_matches("!important").trim();
-        Some((name.trim().to_ascii_lowercase(), value.to_ascii_lowercase()))
-    })
-}
-
-/// Whether letters of this size cannot be seen.
-fn is_tiny(size: &str) -> bool {
-    let unit =
-        size.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '+'));
-    let Ok(number) = size[..size.len() - unit.len()].parse::<f32>() else {
-        return false;
-    };
-    number
-        < match unit {
-            "em" | "rem" => 0.1,
-            "%" => 10.0,
-            _ => 2.0,
-        }
-}
-
-/// The color a value names, as far as it is a plain one.
-fn color(value: &str) -> Option<[u8; 3]> {
-    if let Some(hex) = value.strip_prefix('#') {
-        let digits: Vec<u8> = hex
-            .chars()
-            .map_while(|c| Some(c.to_digit(16)? as u8))
-            .collect();
-        return match digits[..] {
-            [r, g, b] => Some([r * 17, g * 17, b * 17]),
-            [a, b, c, d, e, f] => Some([a * 16 + b, c * 16 + d, e * 16 + f]),
-            _ => None,
-        };
-    }
-    if let Some(parts) = value.strip_prefix("rgb(").and_then(|v| v.strip_suffix(')')) {
-        let is_gap = |c: char| c == ',' || c.is_whitespace();
-        let mut parts = parts.split(is_gap).filter(|part| !part.is_empty());
-        let mut next = || parts.next()?.parse().ok();
-        return Some([next()?, next()?, next()?]);
-    }
-    match value {
-        "white" => Some([255; 3]),
-        "black" => Some([0; 3]),
-        _ => None,
-    }
-}
-
-impl Look {
-    fn apply(&mut self, name: &str, value: &str) {
-        match name {
-            "font-weight" => {
-                self.bold = match value {
-                    "bold" | "bolder" => true,
-                    "normal" | "lighter" => false,
-                    number => number.parse::<u32>().map_or(self.bold, |n| n >= 600),
-                }
-            }
-            "font-style" => {
-                self.italic = value.starts_with("italic") || value.starts_with("oblique")
-            }
-            "text-decoration" | "text-decoration-line" => {
-                self.underline |= value.contains("underline");
-                self.strikethrough |= value.contains("line-through");
-            }
-            "white-space" | "white-space-collapse" => {
-                self.keeps_space = value.starts_with("pre") || value == "break-spaces";
-            }
-            "mso-spacerun" => self.keeps_space |= value == "yes",
-            "mso-list" => self.marker |= value == "ignore",
-            "display" => self.hidden |= value == "none",
-            "visibility" => self.hidden |= value == "hidden" || value == "collapse",
-            "mso-hide" => self.hidden |= value == "all",
-            "font-size" => self.hidden |= is_tiny(value),
-            "opacity" => self.hidden |= value.parse::<f32>().is_ok_and(|n| n < 0.05),
-            "color" if value == "transparent" => self.hidden = true,
-            "color" => self.ink = color(value).or(self.ink),
-            "background" | "background-color" => self.ground = color(value).or(self.ground),
-            // Word's name for the color of the paper.
-            "mso-themecolor" => self.hidden |= value == "background1" && self.ground.is_none(),
-            _ => {}
-        }
-    }
-
-    fn enter(&mut self, name: &str, attributes: &[(String, String)]) {
-        match name {
-            "b" | "strong" | "th" => self.bold = true,
-            "i" | "em" | "cite" | "dfn" | "var" => self.italic = true,
-            "u" | "ins" => self.underline = true,
-            "s" | "strike" | "del" => self.strikethrough = true,
-            "code" | "kbd" | "samp" | "tt" => self.code = true,
-            "pre" => self.keeps_space = true,
-            "a" => {
-                let address = attributes.iter().find(|(name, _)| name == "href");
-                self.link = address
-                    .map(|(_, address)| address.trim())
-                    .filter(|address| is_safe(address))
-                    .map(str::to_owned);
-            }
-            _ => {}
-        }
-        for (name, value) in attributes {
-            match name.as_str() {
-                "style" => declarations(value).for_each(|(name, value)| self.apply(&name, &value)),
-                "hidden" => self.hidden |= value != "until-found",
-                "bgcolor" => self.ground = color(&value.to_ascii_lowercase()).or(self.ground),
-                _ => {}
-            }
-        }
-    }
-
-    fn marks(&self) -> impl Iterator<Item = (HtmlMark, CrdtValue)> + '_ {
-        let plain = [
-            (self.bold, HtmlMark::Bold),
-            (self.italic, HtmlMark::Italic),
-            // The line below a link is the page's.
-            (self.underline && self.link.is_none(), HtmlMark::Underline),
-            (self.strikethrough, HtmlMark::Strikethrough),
-            (self.code, HtmlMark::Code),
-        ];
-        let plain = plain
-            .into_iter()
-            .filter(|(on, _)| *on)
-            .map(|(_, mark)| (mark, yes()));
-        let link = self
-            .link
-            .iter()
-            .map(|to| (HtmlMark::Link, CrdtValue::Utf8(to.clone())));
-        plain.chain(link)
-    }
-}
-
 impl Reader<'_> {
     /// Ends the block at hand, if there is one.
     fn finish(&mut self) {
-        let text = std::mem::take(&mut self.text);
-        let runs = std::mem::take(&mut self.runs);
-        let marker = std::mem::take(&mut self.marker);
         self.space = None;
-        if !std::mem::take(&mut self.started) && text.is_empty() {
+        if !std::mem::take(&mut self.started) && self.text.is_empty() {
             return;
         }
-        let mut kind = self.kind;
-        if let HtmlBlock::ListItem { numbered } = &mut kind.block
-            && !marker.is_empty()
-        {
-            // "1.", "a)", "iv." number an item; a bullet is one sign, in some fonts a letter.
-            let marker = marker.trim();
-            *numbered = marker.ends_with(['.', ')']) && marker.len() > 1;
-        }
         // Word puts a space that does not break into a paragraph to keep it open.
-        let is_empty = text.trim_matches(['\u{a0}', ' ']).is_empty();
-        let end = if is_empty {
-            0
-        } else {
-            text.trim_end_matches([' ', '\n']).len()
-        };
-        let mut rich = RichText::new(&text[..end]);
-        for (range, mark, value) in runs {
-            if let Some(kind) = self.rules.mark(mark).filter(|_| range.start < end) {
-                rich = rich.with_mark(range.start..range.end.min(end), kind, value);
+        if self.text.trim_matches(['\u{a0}', ' ']).is_empty() {
+            self.cut(0);
+        }
+        self.cut(self.text.trim_end_matches([' ', '\n']).len());
+        let place = self.place();
+        let mut rich = RichText::new(&std::mem::take(&mut self.text));
+        for (range, mark, value) in std::mem::take(&mut self.runs) {
+            if let Some(kind) = self.rules.mark(mark) {
+                rich = rich.with_mark(range, kind, value);
             }
         }
-        let block = self.rules.fragment_block(kind.block, kind.level, rich);
+        let block = self.rules.fragment_block(place, rich);
         self.out.fragment.blocks.push(block);
+    }
+
+    /// Forgets the text at hand from byte `end` on.
+    fn cut(&mut self, end: usize) {
+        self.text.truncate(end);
+        self.runs.retain_mut(|(range, ..)| {
+            range.end = range.end.min(end);
+            range.start < range.end
+        });
+    }
+
+    /// Puts something in front of the text at hand.
+    fn prefix(&mut self, text: &str) {
+        self.text.insert_str(0, text);
+        for (range, ..) in &mut self.runs {
+            *range = range.start + text.len()..range.end + text.len();
+        }
+    }
+
+    /// What the block at hand is, and the marker it needs. One that the application cannot show goes
+    /// into the text.
+    fn place(&mut self) -> BlockPlace {
+        let Kind { mut block, level } = self.kind;
+        let marker = std::mem::take(&mut self.marker);
+        let plain = |block| BlockPlace {
+            block,
+            level: 0,
+            marker: None,
+        };
+        let HtmlBlock::ListItem { numbered } = &mut block else {
+            self.count.end();
+            return plain(block);
+        };
+        if !std::mem::take(&mut self.is_new_item) {
+            self.count.end();
+            return plain(HtmlBlock::Paragraph);
+        }
+        if !marker.is_empty() {
+            *numbered = is_number(&marker);
+        }
+        let is_numbered = *numbered;
+        let known = self.rules.names(block);
+        if !is_numbered {
+            if known {
+                self.count.bullet(level);
+                return BlockPlace {
+                    block,
+                    level,
+                    marker: None,
+                };
+            }
+            self.count.end();
+            self.prefix("• ");
+            return plain(HtmlBlock::Paragraph);
+        }
+        let expected = format!("{}.", self.count.expected(level));
+        let own = Some(marker).filter(|own| !own.is_empty() && *own != expected);
+        if known && (own.is_none() || self.rules.marker.is_some()) {
+            self.count.next(level, own.as_deref());
+            return BlockPlace {
+                block,
+                level,
+                marker: own,
+            };
+        }
+        self.prefix(&format!("{} ", own.unwrap_or(expected)));
+        self.count.end();
+        plain(HtmlBlock::Paragraph)
     }
 
     fn begin(&mut self, kind: Kind) {
@@ -328,10 +230,20 @@ impl Reader<'_> {
             return;
         }
         if self.look.marker {
-            self.marker
-                .push_str(text.trim_matches(['\u{a0}', ' ', '\n']));
+            let marker = text.trim_matches(['\u{a0}', ' ', '\n']);
+            if matches!(self.kind.block, HtmlBlock::ListItem { .. }) {
+                self.marker.push_str(marker);
+            } else if is_number(marker) {
+                // A heading has its number in its text.
+                self.put(marker);
+                self.owe_space();
+            }
             return;
         }
+        if self.look.filler && text.trim_matches(['\u{a0}', ' ', '\n']).is_empty() {
+            return;
+        }
+        let text = self.as_seen(text);
         if self.look.keeps_space {
             self.flush_space();
             return self.put(&text);
@@ -346,6 +258,60 @@ impl Reader<'_> {
                 self.flush_space();
                 self.put(word);
             }
+        }
+    }
+
+    /// The letters that a font of signs shows, and small numbers for an application without them.
+    fn as_seen(&self, text: String) -> String {
+        let look = &self.look;
+        let text = match look.signs {
+            Some(signs) => text.chars().map(|c| signs.show(c, look.is_sign)).collect(),
+            None => text,
+        };
+        match look
+            .script
+            .filter(|&script| self.rules.mark(script).is_none())
+        {
+            Some(script) => small(&text, script == HtmlMark::Superscript).unwrap_or(text),
+            None => text,
+        }
+    }
+
+    /// Signs around struck text, for an application that cannot strike it: read as text that counts
+    /// it would say the opposite.
+    fn strike(&mut self, name: &str, look: &Look) {
+        let is_struck = matches!(name, "s" | "strike" | "del");
+        if is_struck && self.rules.mark(HtmlMark::Strikethrough).is_none() && !look.hidden {
+            self.flush_space();
+            self.put("~~");
+        }
+    }
+
+    fn picture(&mut self, attributes: &[(String, String)]) {
+        let value = |name: &str| {
+            attributes
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.trim())
+        };
+        // Pages count their visitors with pictures of one dot.
+        if ["width", "height"]
+            .iter()
+            .any(|side| matches!(value(side), Some("0" | "1")))
+        {
+            return;
+        }
+        let words = value("alt").unwrap_or_default().split_whitespace();
+        let words = words.collect::<Vec<_>>().join(" ");
+        if !words.is_empty() && !words.contains(char::is_alphanumeric) {
+            // A smiley is a letter that some pages draw.
+            self.flush_space();
+            return self.put(&words);
+        }
+        self.out.pictures += 1;
+        if !words.is_empty() {
+            self.flush_space();
+            self.put(&format!("[{words}]"));
         }
     }
 
@@ -380,18 +346,44 @@ impl Reader<'_> {
         }
         let mut look = self.look.clone();
         look.enter(&name, attributes);
+        let value = |name: &str| {
+            attributes
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.as_str())
+        };
         let outer = is_block(&name).then_some(self.kind);
         match name.as_str() {
             "br" => {
-                if !look.hidden {
+                // "clear" ends a page or a line of notes, and only within a text also its line.
+                if !look.hidden && (value("clear").is_none() || !self.text.is_empty()) {
                     self.space = None;
                     self.put("\n");
+                }
+                return;
+            }
+            "img" => {
+                if !look.hidden {
+                    self.picture(attributes);
+                }
+                return;
+            }
+            "input" => {
+                if value("type") == Some("checkbox") && !look.hidden {
+                    self.flush_space();
+                    self.put(if value("checked").is_some() {
+                        "☑"
+                    } else {
+                        "☐"
+                    });
+                    self.owe_space();
                 }
                 return;
             }
             "hr" => {
                 if !look.hidden {
                     self.begin(self.kind);
+                    self.count.end();
                     let line = self.rules.kind(HtmlBlock::Divider).to_owned();
                     if line != self.rules.kind(HtmlBlock::Paragraph) {
                         self.out.fragment.blocks.push(FragmentBlock {
@@ -403,11 +395,17 @@ impl Reader<'_> {
                 return;
             }
             "td" | "th" => {
-                if self.cells > 0 {
+                let span = |name| value(name).and_then(|n| n.trim().parse().ok()).unwrap_or(1);
+                let table = self.tables.last_mut();
+                let tabs = table.map_or(0, |t| t.cell(span("colspan"), span("rowspan")));
+                if tabs > 0 {
                     self.space = None;
-                    self.put("\t");
+                    self.put(&"\t".repeat(tabs));
                 }
-                self.cells += 1;
+                let start = self.text.len();
+                if let Some(table) = self.tables.last_mut() {
+                    table.start = start;
+                }
             }
             _ if empty => return,
             _ if outer.is_some() => {
@@ -419,22 +417,46 @@ impl Reader<'_> {
                     .any(|e| matches!(e.name.as_str(), "td" | "th"));
                 if in_cell && name != "tr" {
                     self.owe_space();
+                    let marker = (name == "li").then(|| self.count_item(attributes, &look));
+                    if let Some(marker) = marker.filter(|marker| !marker.is_empty()) {
+                        self.flush_space();
+                        self.put(&marker);
+                        self.owe_space();
+                    }
                 } else {
-                    let kind = self.kind_of(&name, attributes);
+                    let item = (name == "li").then(|| self.item(attributes, &look));
+                    let kind = item.unwrap_or_else(|| self.kind_of(&name, attributes));
                     // `<li><p>`: what has no text of its own yet is the block inside.
                     self.started &= !self.text.is_empty();
                     self.begin(kind);
                     self.started = matches!(name.as_str(), "p" | "li") || heading(&name).is_some();
+                    let is_item = matches!(kind.block, HtmlBlock::ListItem { .. });
+                    self.is_new_item |= is_item && (name == "li" || kind != outer.unwrap_or(kind));
                 }
             }
             _ => {}
         }
         match name.as_str() {
-            "ul" => self.lists.push(false),
-            "ol" => self.lists.push(true),
-            "tr" => self.cells = 0,
+            "ul" | "ol" => {
+                let numbers = look.numbers.or(value("type").and_then(Numbers::of));
+                self.lists.push(List {
+                    numbers: (name == "ol").then(|| numbers.unwrap_or(Numbers::Decimal)),
+                    next: value("start").and_then(|n| n.parse().ok()).unwrap_or(1),
+                });
+            }
+            "table" => self.tables.push(Table::default()),
+            "tr" => {
+                if let Some(table) = self.tables.last_mut() {
+                    table.row();
+                }
+            }
             _ => {}
         }
+        if look.filler && !self.look.filler && !look.hidden && !look.marker {
+            self.space = None;
+            self.put(&"\t".repeat(look.tabs));
+        }
+        self.strike(&name, &look);
         self.stack.push(Element {
             name,
             look: std::mem::replace(&mut self.look, look),
@@ -442,40 +464,114 @@ impl Reader<'_> {
         });
     }
 
+    /// Counts an `<li>` and returns the number in front of it. Empty: it has none.
+    fn count_item(&mut self, attributes: &[(String, String)], look: &Look) -> String {
+        let Some(list) = self.lists.last_mut() else {
+            return String::new();
+        };
+        let Some(numbers) = list.numbers else {
+            return String::new();
+        };
+        let value = attributes.iter().find(|(name, _)| name == "value");
+        let value = value.and_then(|(_, value)| value.trim().parse().ok());
+        let number: u32 = value.unwrap_or(list.next);
+        list.next = number.saturating_add(1);
+        if look.is_bare_list {
+            return String::new();
+        }
+        look.numbers.unwrap_or(numbers).marker(number)
+    }
+
+    /// The item that an `<li>` begins.
+    fn item(&mut self, attributes: &[(String, String)], look: &Look) -> Kind {
+        // The block before still needs its own marker.
+        self.started &= !self.text.is_empty();
+        self.finish();
+        self.marker = self.count_item(attributes, look);
+        if look.is_bare_list {
+            return PLAIN;
+        }
+        Kind {
+            block: HtmlBlock::ListItem {
+                numbered: !self.marker.is_empty(),
+            },
+            level: self.lists.len().saturating_sub(1).min(MAX_LEVEL),
+        }
+    }
+
     fn kind_of(&self, name: &str, attributes: &[(String, String)]) -> Kind {
-        let depth = self.lists.len().saturating_sub(1);
         let of = |block, level| Kind { block, level };
         if let Some(level) = heading(name) {
             return of(HtmlBlock::Heading(level), 0);
         }
+        let value = |name: &str| {
+            attributes
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.as_str())
+        };
         match name {
-            "li" => {
-                let numbered = self.lists.last().copied().unwrap_or(false);
-                of(HtmlBlock::ListItem { numbered }, depth)
-            }
             "blockquote" => of(HtmlBlock::Quote, 0),
             "pre" => of(HtmlBlock::Code, 0),
-            // "l0 level2 lfo1": Word's lists are paragraphs.
             "p" => {
-                let style = attributes.iter().find(|(name, _)| name == "style");
-                let list =
-                    style.and_then(|(_, style)| declarations(style).find(|d| d.0 == "mso-list"));
+                if let Some(level) = value("data-nv-level").and_then(|level| level.parse().ok()) {
+                    let level = MAX_LEVEL.min(level);
+                    return of(HtmlBlock::ListItem { numbered: false }, level);
+                }
+                // "l0 level2 lfo1": Word's lists are paragraphs.
+                let mut style = value("style").into_iter().flat_map(declarations);
+                let list = style.find(|(name, _)| name == "mso-list");
                 let level = list.and_then(|(_, value)| {
-                    let level = value
-                        .split(' ')
-                        .find_map(|part| part.strip_prefix("level"))?;
-                    level.parse::<usize>().ok()
+                    let mut parts = value.split(' ');
+                    parts.find_map(|part| part.strip_prefix("level")?.parse::<usize>().ok())
                 });
-                level.map_or(self.kind, |level| {
-                    of(
-                        HtmlBlock::ListItem { numbered: false },
-                        level.clamp(1, 9) - 1,
-                    )
-                })
+                if let Some(level) = level {
+                    let level = level.clamp(1, 9) - 1;
+                    return of(HtmlBlock::ListItem { numbered: false }, level);
+                }
+                // Word's names for what HTML has elements for.
+                match value("class").and_then(|class| class.split(' ').next()) {
+                    Some("MsoTitle") => of(HtmlBlock::Heading(1), 0),
+                    Some("MsoHeading7" | "MsoHeading8" | "MsoHeading9") => {
+                        of(HtmlBlock::Heading(6), 0)
+                    }
+                    Some("MsoQuote" | "MsoIntenseQuote") => of(HtmlBlock::Quote, 0),
+                    _ => self.kind,
+                }
             }
             "table" | "tr" => PLAIN,
             _ => self.kind,
         }
+    }
+
+    /// Word keeps empty cells open with a space.
+    fn end_cell(&mut self) {
+        let start = self.tables.last().map_or(usize::MAX, |table| table.start);
+        let is_blank = |text: &str| text.trim_matches(['\u{a0}', ' ']).is_empty();
+        if self.text.get(start..).is_some_and(is_blank) {
+            self.space = None;
+            self.cut(start);
+        }
+    }
+
+    fn read(&mut self, html: &str) {
+        for token in Tokens::new(html) {
+            match token {
+                Token::Text(text) => self.write(text),
+                Token::Open {
+                    name,
+                    attributes,
+                    empty,
+                } => self.open(name, &attributes, empty),
+                Token::Close(name) => self.close(&name),
+            }
+        }
+        self.finish();
+        self.stack.clear();
+        self.lists.clear();
+        self.tables.clear();
+        self.look = Look::default();
+        self.kind = PLAIN;
     }
 
     /// Closes an element that its page left open, unless one of `walls` is around the place.
@@ -495,9 +591,17 @@ impl Reader<'_> {
             let Some(element) = self.stack.pop() else {
                 return;
             };
-            self.look = element.look;
-            if matches!(element.name.as_str(), "ul" | "ol") {
-                self.lists.pop();
+            let look = std::mem::replace(&mut self.look, element.look);
+            self.strike(&element.name, &look);
+            match element.name.as_str() {
+                "ul" | "ol" => {
+                    self.lists.pop();
+                }
+                "table" => {
+                    self.tables.pop();
+                }
+                "td" | "th" => self.end_cell(),
+                _ => {}
             }
             if let Some(outer) = element.outer {
                 let in_cell = self
@@ -520,26 +624,19 @@ pub(super) fn read(rules: &HtmlRules, html: &str) -> Pasted {
         stack: Vec::new(),
         look: Look::default(),
         lists: Vec::new(),
+        tables: Vec::new(),
         kind: PLAIN,
         text: String::new(),
         runs: Vec::new(),
         space: None,
         marker: String::new(),
+        is_new_item: false,
+        count: Count::default(),
         started: false,
-        cells: 0,
         out: Pasted::default(),
     };
-    for token in Tokens::new(copied(html)) {
-        match token {
-            Token::Text(text) => reader.write(text),
-            Token::Open {
-                name,
-                attributes,
-                empty,
-            } => reader.open(name, &attributes, empty),
-            Token::Close(name) => reader.close(&name),
-        }
-    }
-    reader.finish();
+    reader.read(copied(html));
+    // Word puts the notes of what was copied behind it.
+    reader.read(notes(html));
     reader.out
 }

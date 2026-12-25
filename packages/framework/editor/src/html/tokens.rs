@@ -21,9 +21,7 @@ const VOID: [&str; 12] = [
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr",
 ];
 /// Elements whose text is no text of the page.
-const RAW: [&str; 7] = [
-    "script", "style", "title", "xml", "noscript", "template", "textarea",
-];
+const RAW: [&str; 6] = ["script", "style", "title", "xml", "noscript", "template"];
 
 pub(super) struct Tokens<'a> {
     rest: &'a str,
@@ -37,6 +35,19 @@ pub(super) fn copied(html: &str) -> &str {
         .unwrap_or(0);
     let to = html[from..].find("<!--EndFragment");
     &html[from..to.map_or(html.len(), |at| from + at)]
+}
+
+/// The footnotes, endnotes, and comments that Word lists behind what was copied.
+pub(super) fn notes(html: &str) -> &str {
+    let Some(end) = html.find("<!--EndFragment") else {
+        return "";
+    };
+    let rest = &html[end..];
+    let lists = ["footnote-list", "endnote-list", "comment-list"];
+    let lists = lists.map(|list| rest.find(&format!("mso-element:{list}")));
+    let first = lists.into_iter().flatten().min();
+    let start = first.and_then(|at| rest[..at].rfind('<'));
+    start.map_or("", |start| &rest[start..])
 }
 
 impl<'a> Tokens<'a> {
