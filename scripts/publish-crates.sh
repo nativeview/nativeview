@@ -228,9 +228,19 @@ publish_one_crate() {
   LAST_CRATE_PUBLISHED="false"
   tmp_log="$(mktemp)"
 
+  local allow_dirty_args=()
+  if [ "$DRY_RUN" != "true" ] \
+    && command -v git >/dev/null 2>&1 \
+    && git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+    && [ -z "$(git status --porcelain)" ]; then
+    # Working tree has zero uncommitted tracked/untracked changes; allow Cargo to
+    # package gitignored generated C/C++ headers explicitly listed in crate `include`.
+    allow_dirty_args=(--allow-dirty)
+  fi
+
   while [ "$attempt" -le "$MAX_PUBLISH_ATTEMPTS" ]; do
     echo "  [publish] cargo publish --locked -p ${crate} (attempt ${attempt}/${MAX_PUBLISH_ATTEMPTS})"
-    if cargo publish --locked --manifest-path "$MANIFEST_PATH" -p "$crate" >"$tmp_log" 2>&1; then
+    if cargo publish --locked "${allow_dirty_args[@]}" --manifest-path "$MANIFEST_PATH" -p "$crate" >"$tmp_log" 2>&1; then
       cat "$tmp_log"
       rm -f "$tmp_log"
       LAST_CRATE_PUBLISHED="true"

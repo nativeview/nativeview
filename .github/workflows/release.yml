@@ -966,6 +966,12 @@ jobs:
         if: steps.auth-mode.outputs.use_oidc == 'true'
         uses: rust-lang/crates-io-auth-action@v1
 
+      - name: Download generated ABI & spec headers
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
+
       - name: Publish workspace crates in topological order
         shell: bash
         env:
@@ -979,6 +985,8 @@ jobs:
             echo "::error::Neither OIDC token nor CRATES_IO_BOOTSTRAP_TOKEN is available."
             exit 1
           fi
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/tools/module-build/include/nv/generated/nv_abi.generated.h
           scripts/publish-crates.sh --version "$VERSION"
 
   publish-maven:
