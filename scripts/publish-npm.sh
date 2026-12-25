@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Stage, verify, and idempotently publish the 17 Wave 1 @nativeview/* npm packages
-# in strict dependency order via OIDC Trusted Publishing + Sigstore provenance.
+# Stage, verify, and idempotently publish all 61 @nativeview/* npm packages
+# (56 on-disk manifests + 5 staged CLI platform binaries) in strict dependency
+# order via OIDC Trusted Publishing + Sigstore provenance.
 #
 # Usage:
 #   scripts/publish-npm.sh --version <X.Y.Z> [--dry-run] [--tag <latest|next>]
@@ -240,6 +241,29 @@ EOF
   echo "$stage_dir"
 }
 
+TSC_CMD=()
+
+resolve_tsc_cmd() {
+  if [ "${#TSC_CMD[@]}" -gt 0 ]; then
+    return 0
+  fi
+  if command -v tsc >/dev/null 2>&1; then
+    TSC_CMD=(tsc)
+    return 0
+  fi
+  if npx --no-install tsc --version >/dev/null 2>&1; then
+    TSC_CMD=(npx --no-install tsc)
+    return 0
+  fi
+  local tsc_bin
+  tsc_bin="$(npx --yes -p typescript@5.8 sh -c 'command -v tsc' 2>/dev/null || true)"
+  if [ -n "$tsc_bin" ] && [ -x "$tsc_bin" ]; then
+    TSC_CMD=("$tsc_bin")
+  else
+    TSC_CMD=(npx --yes -p typescript@5.8 tsc)
+  fi
+}
+
 build_pack_and_publish() {
   local pkg_name="$1"
   local pkg_dir="$2"
@@ -259,9 +283,8 @@ build_pack_and_publish() {
       node "${REPO_ROOT}/scripts/lib/verify-spec-stamp.mjs" --leaf web "$parent_crate"
     fi
     if [ -f "${pkg_dir}/tsconfig.build.json" ]; then
-      if ! (cd "$pkg_dir" && npx --no-install tsc -p tsconfig.build.json 2>/dev/null); then
-        (cd "$pkg_dir" && npx --yes -p typescript@5.8 tsc -p tsconfig.build.json)
-      fi
+      resolve_tsc_cmd
+      (cd "$pkg_dir" && "${TSC_CMD[@]}" -p tsconfig.build.json)
     elif node -e 'process.exit("build" in (require(process.argv[1]).scripts || {}) ? 0 : 1)' "${pkg_dir}/package.json"; then
       (cd "$pkg_dir" && npm run build)
     fi
@@ -300,7 +323,13 @@ build_pack_and_publish() {
   npm publish "$tgz_path" --provenance --access public --tag "$DIST_TAG" --registry "$REGISTRY_URL"
 }
 
-echo "Starting Wave 1 npm pipeline (17 @nativeview/* packages, version=${VERSION}, tag=${DIST_TAG}, dry_run=${DRY_RUN})"
+echo "Starting full npm pipeline (61 @nativeview/* packages, version=${VERSION}, tag=${DIST_TAG}, dry_run=${DRY_RUN})"
+
+# Build nv-repo once when not pre-supplied so 61 verify-tarball calls do not re-enter cargo.
+if [ -z "${NV_REPO_TOOL:-}" ]; then
+  nv_cargo build --locked --quiet --manifest-path "$NV_REPO_TOOL_MANIFEST" -p nativeview-repo-tools --bin nv-repo
+  NV_REPO_TOOL="${CARGO_TARGET_DIR:-${NV_REPO_TOOL_ROOT}/target}/debug/nv-repo"
+fi
 
 # Layer 0: @nativeview/host
 build_pack_and_publish "@nativeview/host" "${REPO_ROOT}/packages/core/host-ts" "js"
@@ -323,16 +352,60 @@ for spec in "${CLI_PLATFORM_SPECS[@]}"; do
   build_pack_and_publish "$pkg_name" "$stage_dir" "cli-bin"
 done
 
-# Layer 1b: @nativeview/web + 7 Wave 1 browser/WASM modules
+# Layer 1b: @nativeview/web + 7 framework JS packages + 44 module JS/TS packages (52 packages)
 LAYER1_JS_SPECS=(
   "@nativeview/web:${REPO_ROOT}/hosts/web-kit"
+  "@nativeview/i18n:${REPO_ROOT}/packages/framework/i18n/js"
+  "@nativeview/math:${REPO_ROOT}/packages/framework/math/js"
+  "@nativeview/mdx:${REPO_ROOT}/packages/framework/mdx/js"
+  "@nativeview/query:${REPO_ROOT}/packages/framework/query/js"
+  "@nativeview/router:${REPO_ROOT}/packages/framework/router/js"
+  "@nativeview/sync:${REPO_ROOT}/packages/framework/sync/js"
+  "@nativeview/vault:${REPO_ROOT}/packages/framework/vault/js"
+  "@nativeview/ai:${REPO_ROOT}/packages/modules/ai/js"
   "@nativeview/app-scene:${REPO_ROOT}/packages/modules/app-scene/js"
+  "@nativeview/assets:${REPO_ROOT}/packages/modules/assets/js"
   "@nativeview/camera:${REPO_ROOT}/packages/modules/camera/js"
   "@nativeview/canvas:${REPO_ROOT}/packages/modules/canvas/js"
+  "@nativeview/charts:${REPO_ROOT}/packages/modules/charts/js"
   "@nativeview/clipboard:${REPO_ROOT}/packages/modules/clipboard/js"
+  "@nativeview/color-picker:${REPO_ROOT}/packages/modules/color-picker/ts"
+  "@nativeview/date-text:${REPO_ROOT}/packages/modules/date-text/js"
+  "@nativeview/desktop-menu:${REPO_ROOT}/packages/modules/desktop-menu/js"
+  "@nativeview/document-extract:${REPO_ROOT}/packages/modules/document-extract/js"
+  "@nativeview/filesystem:${REPO_ROOT}/packages/modules/filesystem/js"
+  "@nativeview/gauge:${REPO_ROOT}/packages/modules/gauge/js"
+  "@nativeview/gestures:${REPO_ROOT}/packages/modules/gestures/js"
+  "@nativeview/glass:${REPO_ROOT}/packages/modules/glass/js"
+  "@nativeview/gpu-canvas:${REPO_ROOT}/packages/modules/gpu-canvas/js"
+  "@nativeview/graph-layout:${REPO_ROOT}/packages/modules/graph-layout/js"
   "@nativeview/haptics:${REPO_ROOT}/packages/modules/haptics/js"
+  "@nativeview/http:${REPO_ROOT}/packages/modules/http/js"
+  "@nativeview/icons:${REPO_ROOT}/packages/modules/icons/js"
+  "@nativeview/image:${REPO_ROOT}/packages/modules/image/js"
   "@nativeview/linking:${REPO_ROOT}/packages/modules/linking/js"
+  "@nativeview/lottie:${REPO_ROOT}/packages/modules/lottie/js"
+  "@nativeview/media-fit:${REPO_ROOT}/packages/modules/media-fit/js"
+  "@nativeview/media-picker:${REPO_ROOT}/packages/modules/media-picker/js"
+  "@nativeview/motion:${REPO_ROOT}/packages/modules/motion/js"
+  "@nativeview/notifications:${REPO_ROOT}/packages/modules/notifications/js"
+  "@nativeview/particles:${REPO_ROOT}/packages/modules/particles/js"
+  "@nativeview/secure-store:${REPO_ROOT}/packages/modules/secure-store/js"
+  "@nativeview/segmented-control:${REPO_ROOT}/packages/modules/segmented-control/ts"
+  "@nativeview/shader:${REPO_ROOT}/packages/modules/shader/js"
+  "@nativeview/share:${REPO_ROOT}/packages/modules/share/js"
+  "@nativeview/shortcuts:${REPO_ROOT}/packages/modules/shortcuts/js"
+  "@nativeview/splash:${REPO_ROOT}/packages/modules/splash/js"
+  "@nativeview/stepper:${REPO_ROOT}/packages/modules/stepper/ts"
+  "@nativeview/storage:${REPO_ROOT}/packages/modules/storage/js"
+  "@nativeview/svg:${REPO_ROOT}/packages/modules/svg/js"
   "@nativeview/system-env:${REPO_ROOT}/packages/modules/system-env/js"
+  "@nativeview/time-picker:${REPO_ROOT}/packages/modules/time-picker/ts"
+  "@nativeview/tv:${REPO_ROOT}/packages/modules/tv/js"
+  "@nativeview/video:${REPO_ROOT}/packages/modules/video/js"
+  "@nativeview/web-auth:${REPO_ROOT}/packages/modules/web-auth/js"
+  "@nativeview/webview:${REPO_ROOT}/packages/modules/webview/js"
+  "@nativeview/widgets:${REPO_ROOT}/packages/modules/widgets/js"
 )
 
 for spec in "${LAYER1_JS_SPECS[@]}"; do

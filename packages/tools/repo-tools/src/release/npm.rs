@@ -17,6 +17,71 @@ use nativeview_hash::is_sha256_hex;
 use super::RELEASE_BASE_URL;
 use crate::util::{copy_tree, fail, io, read, sorted_dir, usage, walk_files, write, Fail, Res};
 
+/// All 56 publishable on-disk `@nativeview/*` npm manifests (plus the 5 dynamically staged
+/// `@nativeview/cli-*` platform binary packages = 61 npm packages total), ordered by publish
+/// layer (Layer 0 -> Layer 1 -> Layer 2).
+pub const ALL_NPM_MANIFESTS: &[&str] = &[
+    // Layer 0
+    "packages/core/host-ts/package.json",
+    // Layer 1: web kit + framework JS packages + module JS/TS packages
+    "hosts/web-kit/package.json",
+    "packages/framework/i18n/js/package.json",
+    "packages/framework/math/js/package.json",
+    "packages/framework/mdx/js/package.json",
+    "packages/framework/query/js/package.json",
+    "packages/framework/router/js/package.json",
+    "packages/framework/sync/js/package.json",
+    "packages/framework/vault/js/package.json",
+    "packages/modules/ai/js/package.json",
+    "packages/modules/app-scene/js/package.json",
+    "packages/modules/assets/js/package.json",
+    "packages/modules/camera/js/package.json",
+    "packages/modules/canvas/js/package.json",
+    "packages/modules/charts/js/package.json",
+    "packages/modules/clipboard/js/package.json",
+    "packages/modules/color-picker/ts/package.json",
+    "packages/modules/date-text/js/package.json",
+    "packages/modules/desktop-menu/js/package.json",
+    "packages/modules/document-extract/js/package.json",
+    "packages/modules/filesystem/js/package.json",
+    "packages/modules/gauge/js/package.json",
+    "packages/modules/gestures/js/package.json",
+    "packages/modules/glass/js/package.json",
+    "packages/modules/gpu-canvas/js/package.json",
+    "packages/modules/graph-layout/js/package.json",
+    "packages/modules/haptics/js/package.json",
+    "packages/modules/http/js/package.json",
+    "packages/modules/icons/js/package.json",
+    "packages/modules/image/js/package.json",
+    "packages/modules/linking/js/package.json",
+    "packages/modules/lottie/js/package.json",
+    "packages/modules/media-fit/js/package.json",
+    "packages/modules/media-picker/js/package.json",
+    "packages/modules/motion/js/package.json",
+    "packages/modules/notifications/js/package.json",
+    "packages/modules/particles/js/package.json",
+    "packages/modules/secure-store/js/package.json",
+    "packages/modules/segmented-control/ts/package.json",
+    "packages/modules/shader/js/package.json",
+    "packages/modules/share/js/package.json",
+    "packages/modules/shortcuts/js/package.json",
+    "packages/modules/splash/js/package.json",
+    "packages/modules/stepper/ts/package.json",
+    "packages/modules/storage/js/package.json",
+    "packages/modules/svg/js/package.json",
+    "packages/modules/system-env/js/package.json",
+    "packages/modules/time-picker/ts/package.json",
+    "packages/modules/tv/js/package.json",
+    "packages/modules/video/js/package.json",
+    "packages/modules/web-auth/js/package.json",
+    "packages/modules/webview/js/package.json",
+    "packages/modules/widgets/js/package.json",
+    // Layer 2: CLI launcher + native mobile kits
+    "packages/tools/cli-npm/package.json",
+    "hosts/rn-kit/package.json",
+    "hosts/nitro-ui-kit/package.json",
+];
+
 macro_rules! re {
     ($name:ident, $pat:expr) => {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pat).expect(stringify!($name)));
@@ -348,4 +413,17 @@ pub fn stage_kit(repo: &Path, pkg_name: &str, src: &Path, dst: &Path, version: &
         stamp_podspecs(dst, version, sha)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ALL_NPM_MANIFESTS;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn all_npm_manifests_unique_and_56_entries() {
+        let unique: BTreeSet<&str> = ALL_NPM_MANIFESTS.iter().copied().collect();
+        assert_eq!(unique.len(), ALL_NPM_MANIFESTS.len(), "duplicate entries in ALL_NPM_MANIFESTS");
+        assert_eq!(ALL_NPM_MANIFESTS.len(), 56);
+    }
 }
