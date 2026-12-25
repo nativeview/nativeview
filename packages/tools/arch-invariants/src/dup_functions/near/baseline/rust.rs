@@ -17,7 +17,6 @@ pub const NEAR_DUP_RUST_ALLOWLIST: &[super::Pair] = &[
     ("packages/backends/skia/src/gpu/picker.rs::GpuSwapchain::reset_cache_stats", "packages/backends/skia/src/gpu/surface.rs::GpuSurface::reset_cache_stats"),
     ("packages/backends/skia/src/gpu/vulkan/errors.rs::classify_vk_present_err", "packages/backends/skia/src/gpu/vulkan/errors.rs::classify_vk_surface_err"),
     ("packages/backends/svg/src/lib.rs::SvgBackend::with_compositor", "packages/backends/tui/src/lib.rs::TuiBackend::with_compositor"),
-    ("packages/backends/svg/src/paint/mask.rs::write_xml_attr_escaped", "packages/modules/svg/macros/src/css_paint.rs::escape_xml"),
     ("packages/backends/tui/src/flush/cursor.rs::push_u16_ascii", "packages/backends/tui/src/flush/osc_wire.rs::push_u64_ascii"),
     ("packages/backends/web-runtime/src/host/drain.rs::SessionSyncDispatcher::try_dispatch_completion", "packages/backends/web-runtime/src/host/drain.rs::SessionSyncDispatcher::try_dispatch_event"),
     ("packages/backends/web/src/css/mod.rs::write_grid_line", "packages/backends/web/src/css/patch/mod.rs::write_grid_line_css"),
