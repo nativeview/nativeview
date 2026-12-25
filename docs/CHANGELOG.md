@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Animated Vector Icons and Lottie `NVLT` v2
+
+- **`NVLT` v2 and `NVLS` v1 across every host (`packages/modules/lottie/`)**: upgraded the flat Lottie binary format, JSON parser, builder, and every host evaluator and renderer (Rust/Skia, Web/WASM, TUI, C++20, Apple CoreGraphics/SwiftUI, Windows Direct2D, GTK4 Cairo, Qt 6 `QPainter`, Android Views, Jetpack Compose, Dart/Flutter, and TypeScript Canvas2D) with Lottie 2.0 property slots (`nv.res.lottie_slots`, `"NVLS"`), sorted named markers (`O(log M)`), linear and radial gradients with focal points, stroke dashes, alpha and inverted-alpha track mattes (including `masksProperties` lowering to synthetic mattes), directional RTL mirroring, tint and inherited `Typography::color`, and zero-allocation static-word backing (`LottieWords::Static`).
+- **`nativeview-animated-icons` and `nativeview-animated-icons-macros` (`packages/modules/animated-icons/`)**: added a standalone `NVAP` v1 binary pack format (XXH64-sealed header, sorted `Key64` index, content-deduplicated 4-byte-aligned `NVLT` v2 slab), zero-allocation `StaticAnimatedIconPack`, lazy `AnimatedIconRegistry` with `MemoryPressureHub` trimming, and compile-time `animated_icon!()` / `animated_icon_pack!()` proc-macros with Levenshtein typo suggestions. Static `NVIP` v1 (`packages/modules/icons/`) and `nativeview-ui::Icon` remain unchanged.
+- **`AnimatedIcon` primitive (`packages/framework/ui/`, `feature = "animated-icons"`, included in `all-widgets`)**: renders named or compile-time animated icons with `IconRenderingMode` (`Auto`, `Monochrome`, `Hierarchical`, `Palette`, `Multicolor`), `IconStyleVariant` (`Outline`, `Solid`, `Duotone`), stroke `weight`, `AnimatedIconTrigger` (`Manual`, `OnPress` with optional haptics, `OnHover`, dual-state `Active(bool)` with forward/deselect/reverse choreography, `Loop`), RTL mirroring, and `ReducedMotion` poster frames.
+- **48-icon Signature pack and `nv icons` animated CLI (`packages/modules/animated-icons/catalog/signature/`, `packages/tools/cli/`)**: shipped 48 hand-crafted multicolor 32×32 @ 60 fps Lottie 2.0 icons with semantic `color.*` slots and named markers, plus `nv icons pack-animated`, `fetch-animated` (including MIT `@lottiefiles/generative-icons`), `inspect-animated`, `search-animated`, and `preview-animated` (light/dark multi-size contact sheets via `tiny-skia`).
+
+---
+
 ## Web bundles sort their functions without `wasm-tools`
 
 - **`nativeview-web-pack`** orders functions by size itself, on the wasm binary. It printed the module as text through the `wasm-tools` command before, and skipped the step with a warning where that was not installed. The published docs site was such a place, so its bundle was larger than it had to be. The result is byte for byte the code the text round trip gave, in 0.1 s instead of 20 s for the docs site's 15 MB module.
