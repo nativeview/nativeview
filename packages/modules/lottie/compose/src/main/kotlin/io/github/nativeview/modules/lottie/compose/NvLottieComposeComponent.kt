@@ -11,6 +11,7 @@ import io.github.nativeview.compose.NvSurfaceController
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.TableReader
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.modules.lottie.LottiePlayback
 import io.github.nativeview.modules.lottie.LottieProps
 import io.github.nativeview.modules.lottie.generated.NvLottieTables
@@ -20,28 +21,35 @@ data class NvLottieSnapshot(
     val nodeId: Int,
     val props: LottieProps,
     val words: IntArray?,
+    val slotWords: IntArray? = null,
 ) : NvComponentSnapshot {
     override val resourceId: Int get() = props.assetId
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is NvLottieSnapshot) return false
-        return nodeId == other.nodeId && props == other.props && words.contentEquals(other.words)
+        return nodeId == other.nodeId &&
+            props == other.props &&
+            words.contentEquals(other.words) &&
+            slotWords.contentEquals(other.slotWords)
     }
 
     override fun hashCode(): Int {
         var r = nodeId
         r = 31 * r + props.hashCode()
         r = 31 * r + (words?.contentHashCode() ?: 0)
+        r = 31 * r + (slotWords?.contentHashCode() ?: 0)
         return r
     }
 }
 
 /**
- * Thin Jetpack Compose scene adapter for `nv.lottie` delegating to [NvLottie].
+ * Thin Jetpack Compose scene adapter for `nv.lottie` (`NVLT` v2) delegating to [NvLottie].
  */
 class NvLottieComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 get() = NvLottieTables.Lottie.KEY
+
+    override val watchesTypography: Boolean = true
 
     override fun capture(
         scene: SceneReader,
@@ -67,7 +75,19 @@ class NvLottieComposeComponent : NvComposeNativeViewComponent {
                 null
             }
         }
-        return NvLottieSnapshot(scene.nodeId(nodeIndex), props, words)
+        val slotWords = if (props.slotsId == 0) {
+            null
+        } else if (prevSnap != null && prevSnap.props.slotsId == props.slotsId && prevSnap.slotWords != null && reusable(props.slotsId)) {
+            prevSnap.slotWords
+        } else {
+            val res = resources.resource(props.slotsId)
+            if (res != null && res.kind == NvLottieTables.Lottie.SLOTS_RESOURCE_KIND) {
+                LottiePlayback.decodeSlotWords(res.bytes)
+            } else {
+                null
+            }
+        }
+        return NvLottieSnapshot(scene.nodeId(nodeIndex), props, words, slotWords)
     }
 
     @Composable
@@ -80,9 +100,22 @@ class NvLottieComposeComponent : NvComposeNativeViewComponent {
         children: @Composable () -> Unit,
     ) {
         val snap = snapshot as? NvLottieSnapshot
+        val props = snap?.props ?: LottieProps.DEFAULTS
+        val hasPrimaryColor = props.hasTint || props.isInheritTextColor()
+        val primaryColorRgba = when {
+            props.hasTint -> props.tintRgba
+            props.isInheritTextColor() -> node.textStyle.color
+            else -> 0
+        }
+        val mirrorX = props.isMirrorDirectional() && (node.layoutDirection == NvRuntimeAbi.LAYOUT_DIR_RTL)
         NvLottieContent(
             words = snap?.words,
-            props = snap?.props ?: LottieProps.DEFAULTS,
+            slotWords = snap?.slotWords,
+            props = props,
+            hasPrimaryColor = hasPrimaryColor,
+            primaryColorRgba = primaryColorRgba,
+            mirrorXOverride = mirrorX,
+            marker = null,
             modifier = modifier,
             visible = visible,
             playbackKey = snap?.nodeId ?: node.id,

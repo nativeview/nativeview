@@ -17,6 +17,9 @@ public final class LottieProps {
             -1f,
             -1f,
             -1f,
+            0,
+            false,
+            0,
             0);
 
     public final int assetId;
@@ -30,6 +33,9 @@ public final class LottieProps {
     public final float endFrame;
     public final float reducedMotionFrame;
     public final int playSeq;
+    public final boolean hasTint;
+    public final int tintRgba;
+    public final int slotsId;
 
     public LottieProps(
             boolean playing,
@@ -53,7 +59,40 @@ public final class LottieProps {
                 startFrame,
                 endFrame,
                 reducedMotionFrame,
-                playSeq);
+                playSeq,
+                false,
+                0,
+                0);
+    }
+
+    public LottieProps(
+            boolean playing,
+            int loopMode,
+            int fit,
+            int flags,
+            float speed,
+            float progress,
+            float startFrame,
+            float endFrame,
+            float reducedMotionFrame,
+            int playSeq,
+            boolean hasTint,
+            int tintRgba) {
+        this(
+                0,
+                playing,
+                loopMode,
+                fit,
+                flags,
+                speed,
+                progress,
+                startFrame,
+                endFrame,
+                reducedMotionFrame,
+                playSeq,
+                hasTint,
+                tintRgba,
+                0);
     }
 
     public LottieProps(
@@ -68,6 +107,38 @@ public final class LottieProps {
             float endFrame,
             float reducedMotionFrame,
             int playSeq) {
+        this(
+                assetId,
+                playing,
+                loopMode,
+                fit,
+                flags,
+                speed,
+                progress,
+                startFrame,
+                endFrame,
+                reducedMotionFrame,
+                playSeq,
+                false,
+                0,
+                0);
+    }
+
+    public LottieProps(
+            int assetId,
+            boolean playing,
+            int loopMode,
+            int fit,
+            int flags,
+            float speed,
+            float progress,
+            float startFrame,
+            float endFrame,
+            float reducedMotionFrame,
+            int playSeq,
+            boolean hasTint,
+            int tintRgba,
+            int slotsId) {
         this.assetId = assetId;
         this.playing = playing;
         this.loopMode = loopMode;
@@ -79,14 +150,43 @@ public final class LottieProps {
         this.endFrame = Float.isFinite(endFrame) ? endFrame : -1f;
         this.reducedMotionFrame = Float.isFinite(reducedMotionFrame) ? reducedMotionFrame : -1f;
         this.playSeq = playSeq;
+        this.hasTint = hasTint;
+        this.tintRgba = hasTint ? tintRgba : 0;
+        this.slotsId = slotsId;
     }
 
     public boolean isReducedMotion() {
         return (flags & NvLottiePolicy.LOTTIE_FLAG_REDUCED_MOTION) != 0;
     }
 
+    public boolean isMirrorDirectional() {
+        return (flags & NvLottiePolicy.LOTTIE_FLAG_MIRROR_DIRECTIONAL) != 0;
+    }
+
+    public boolean isInheritTextColor() {
+        return (flags & NvLottiePolicy.LOTTIE_FLAG_INHERIT_TEXT_COLOR) != 0;
+    }
+
     public boolean hasScrub() {
         return Float.isFinite(progress) && progress >= 0f;
+    }
+
+    public LottieProps withSegment(float nextStartFrame, float nextEndFrame, boolean nextPlaying, int nextPlaySeq) {
+        return new LottieProps(
+                assetId,
+                nextPlaying,
+                loopMode,
+                fit,
+                flags,
+                speed,
+                -1f,
+                nextStartFrame,
+                nextEndFrame,
+                reducedMotionFrame,
+                nextPlaySeq,
+                hasTint,
+                tintRgba,
+                slotsId);
     }
 
     public static LottieProps decode(TableReader table, int row) {
@@ -101,6 +201,9 @@ public final class LottieProps {
         final float endFrame = table.f32(row, NvLottieTables.Lottie.END_FRAME);
         final float reducedMotionFrame = table.f32(row, NvLottieTables.Lottie.REDUCED_MOTION_FRAME);
         final int playSeq = table.u32(row, NvLottieTables.Lottie.PLAY_SEQ);
+        final boolean hasTint = table.isPresent(row, NvLottieTables.Lottie.TINT);
+        final int tintRgba = hasTint ? table.color(row, NvLottieTables.Lottie.TINT) : 0;
+        final int slotsId = table.u32(row, NvLottieTables.Lottie.SLOTS);
         return new LottieProps(
                 assetId,
                 playing,
@@ -112,7 +215,10 @@ public final class LottieProps {
                 startFrame,
                 endFrame,
                 reducedMotionFrame,
-                playSeq);
+                playSeq,
+                hasTint,
+                tintRgba,
+                slotsId);
     }
 
     @Override
@@ -130,7 +236,10 @@ public final class LottieProps {
                 && Float.compare(startFrame, p.startFrame) == 0
                 && Float.compare(endFrame, p.endFrame) == 0
                 && Float.compare(reducedMotionFrame, p.reducedMotionFrame) == 0
-                && playSeq == p.playSeq;
+                && playSeq == p.playSeq
+                && hasTint == p.hasTint
+                && tintRgba == p.tintRgba
+                && slotsId == p.slotsId;
     }
 
     @Override
@@ -146,6 +255,9 @@ public final class LottieProps {
         h = 31 * h + Float.floatToIntBits(endFrame);
         h = 31 * h + Float.floatToIntBits(reducedMotionFrame);
         h = 31 * h + playSeq;
+        h = 31 * h + (hasTint ? 1 : 0);
+        h = 31 * h + tintRgba;
+        h = 31 * h + slotsId;
         return h;
     }
 }
