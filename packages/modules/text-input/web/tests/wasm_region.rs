@@ -565,3 +565,81 @@ fn a_region_to_read_can_be_copied_and_not_changed() {
     assert_eq!(page.asked(), []);
     assert_eq!(page.shown(), ["one", "two"]);
 }
+
+/// Spelling helpers and translators write into the page as they like. In a region they do it in
+/// several fields at once, and put elements of their own between the blocks.
+#[wasm_bindgen_test]
+async fn what_others_write_in_a_region_is_heard_and_nothing_else_stays() {
+    let mut page = Page::new(&["one", "two", "three", "four"]);
+    let mut seed = 11_u32;
+    let mut random = move |below: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) % below
+    };
+    let mut known = page.shown();
+    let own = |name: &str| document().create_element(name).expect("element");
+    for round in 0..80 {
+        let mut did = Vec::new();
+        for _ in 0..=random(2) {
+            let ix = random(4) as usize;
+            let kind = random(6);
+            did.push((kind, ix));
+            let field = page.field(ix);
+            let run = field.first_child();
+            match (kind, run) {
+                (0, Some(run)) => run.set_text_content(Some("spelled")),
+                (1, Some(run)) => {
+                    let font = own("font");
+                    field.replace_child(&font, &run).expect("replace");
+                    font.append_child(&run).expect("wrap");
+                }
+                (2, _) => field.set_inner_html("<b>trans</b><i>lated</i>"),
+                (3, _) => {
+                    let el = own("x-helper");
+                    el.set_attribute("contenteditable", "false").expect("attribute");
+                    let row = field.parent_element().expect("row");
+                    row.insert_before(&el, Some(&field)).expect("insert");
+                }
+                (4, _) => drop(page.element().prepend_with_node_1(&own("x-helper"))),
+                _ => field.set_attribute("data-helper", "1").expect("attribute"),
+            }
+        }
+        let written = page.shown();
+        settle().await;
+        for heard in page.asked() {
+            match heard {
+                Change(ix, text) => {
+                    // An app writes back what it hears.
+                    let field = page.fields[ix];
+                    page.commit(|tx| {
+                        tx.edit::<TextInput>(field).value(&text);
+                    });
+                    known[ix] = text;
+                }
+                other => panic!("round {round} {did:?}: {other:?}"),
+            }
+        }
+        assert_eq!(page.shown(), written, "round {round} {did:?}: text was lost");
+        assert_eq!(known, written, "round {round} {did:?}: the app does not know it");
+        for ix in 0..4 {
+            let html = page.field(ix).inner_html();
+            let is_own = !["<font", "<b>", "<i>"].iter().any(|tag| html.contains(tag));
+            assert!(is_own, "round {round} {did:?}: {html}");
+        }
+        // The app goes on: with other text, and with the order of the blocks.
+        if random(4) == 0 {
+            let ix = random(4) as usize;
+            let (field, region) = (page.fields[ix], page.region);
+            page.rows.swap(ix, 0);
+            page.fields.swap(ix, 0);
+            let rows = page.rows.clone();
+            page.commit(|tx| {
+                tx.edit::<TextInput>(field).value("app");
+                tx.set_children(region, &rows);
+            });
+            known.swap(ix, 0);
+            known[0] = "app".to_owned();
+            assert_eq!(page.shown(), known, "round {round}: after the app wrote");
+        }
+    }
+}
