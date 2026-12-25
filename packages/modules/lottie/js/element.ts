@@ -1,7 +1,13 @@
 import { NvLottiePolicy } from '../web/ts/nv_lottie_policy.generated.ts';
 import { NvLottieFit, NvLottieLoopMode } from '../ts/nv_lottie_tables.generated.ts';
 import type { LottieClient } from '../web/ts/lottie_hybrid.generated.ts';
-import { NvLottieCanvasPlayer } from './player.ts';
+import {
+  NvLottieCanvasPlayer,
+  type LottieColorInput,
+  type LottieMarker,
+  type LottiePlaybackConfigInput,
+  type LottieSlotsInput,
+} from './player.ts';
 
 export type LottieLoopModeInput = number | 'once' | 'loop' | 'ping-pong' | 'pingpong';
 export type LottieFitInput = number | 'contain' | 'cover' | 'fill';
@@ -83,9 +89,9 @@ const BaseHTMLElement: typeof HTMLElement =
     : (class {} as unknown as typeof HTMLElement);
 
 /**
- * Light-DOM Custom Element `<nv-lottie>` rendering compiled flat `nv.res.lottie` assets
- * or JSON strings (compiled via a registered/provided `LottieClient` and cached) onto a
- * DPR-scaled `<canvas>` with 0 Hz idle scheduling.
+ * Light-DOM Custom Element `<nv-lottie>` rendering compiled flat `nv.res.lottie` (`NVLT` v2)
+ * assets or JSON strings onto a DPR-scaled `<canvas>` with 0 Hz idle scheduling, property slots,
+ * markers, dashes, gradients, track mattes, and RTL mirroring.
  */
 export class NvLottieElement extends BaseHTMLElement {
   static readonly observedAttributes: readonly string[] = [
@@ -99,6 +105,11 @@ export class NvLottieElement extends BaseHTMLElement {
     'reduced-motion-frame',
     'play-seq',
     'reduced-motion',
+    'tint',
+    'mirror-directional',
+    'inherit-text-color',
+    'rtl',
+    'marker',
     'json',
   ];
 
@@ -119,6 +130,12 @@ export class NvLottieElement extends BaseHTMLElement {
   private _reducedMotionFrame = -1.0;
   private _playSeq = 0;
   private _reducedMotion = false;
+  private _tint: LottieColorInput | null = null;
+  private _slots: LottieSlotsInput | null = null;
+  private _mirrorDirectional = false;
+  private _inheritTextColor = false;
+  private _rtl = false;
+  private _marker: string | null = null;
 
   get asset(): Uint8Array | Uint32Array | null {
     return this._asset;
@@ -228,8 +245,60 @@ export class NvLottieElement extends BaseHTMLElement {
     this.syncConfig();
   }
 
+  get tint(): LottieColorInput | null {
+    return this._tint;
+  }
+  set tint(value: LottieColorInput | null) {
+    this._tint = value ?? null;
+    this.syncConfig();
+  }
+
+  get slots(): LottieSlotsInput | null {
+    return this._slots;
+  }
+  set slots(value: LottieSlotsInput | null) {
+    this._slots = value ?? null;
+    this.syncConfig();
+  }
+
+  get mirrorDirectional(): boolean {
+    return this._mirrorDirectional;
+  }
+  set mirrorDirectional(value: boolean) {
+    this._mirrorDirectional = Boolean(value);
+    this.syncConfig();
+  }
+
+  get inheritTextColor(): boolean {
+    return this._inheritTextColor;
+  }
+  set inheritTextColor(value: boolean) {
+    this._inheritTextColor = Boolean(value);
+    this.syncConfig();
+  }
+
+  get rtl(): boolean {
+    return this._rtl;
+  }
+  set rtl(value: boolean) {
+    this._rtl = Boolean(value);
+    this.syncConfig();
+  }
+
+  get marker(): string | null {
+    return this._marker;
+  }
+  set marker(value: string | null) {
+    this._marker = value && value.length > 0 ? value : null;
+    this.syncConfig();
+  }
+
   get currentFrame(): number {
     return this.player ? this.player.playback.frame : 0.0;
+  }
+
+  findMarker(name: string): LottieMarker | null {
+    return this.player ? this.player.findMarker(name) : null;
   }
 
   play(): void {
@@ -328,6 +397,21 @@ export class NvLottieElement extends BaseHTMLElement {
       case 'reduced-motion':
         this._reducedMotion = parseBoolAttr(newValue, false);
         break;
+      case 'tint':
+        this._tint = newValue && newValue.trim().length > 0 ? newValue.trim() : null;
+        break;
+      case 'mirror-directional':
+        this._mirrorDirectional = parseBoolAttr(newValue, false);
+        break;
+      case 'inherit-text-color':
+        this._inheritTextColor = parseBoolAttr(newValue, false);
+        break;
+      case 'rtl':
+        this._rtl = parseBoolAttr(newValue, false);
+        break;
+      case 'marker':
+        this._marker = newValue && newValue.length > 0 ? newValue : null;
+        break;
       case 'json':
         this._json = newValue;
         this.syncJson();
@@ -338,18 +422,28 @@ export class NvLottieElement extends BaseHTMLElement {
     this.syncConfig();
   }
 
-  private buildConfig() {
+  private buildConfig(): LottiePlaybackConfigInput {
+    let flags = 0;
+    if (this._reducedMotion) flags |= NvLottiePolicy.lottieFlagReducedMotion;
+    if (this._mirrorDirectional) flags |= NvLottiePolicy.lottieFlagMirrorDirectional;
+    if (this._inheritTextColor) flags |= NvLottiePolicy.lottieFlagInheritTextColor;
     return {
       playing: this._playing,
       loopMode: this._loopMode,
       fit: this._fit,
-      flags: this._reducedMotion ? NvLottiePolicy.lottieFlagReducedMotion : 0,
+      flags,
       speed: this._speed,
       progress: this._progress,
       startFrame: this._startFrame,
       endFrame: this._endFrame,
       reducedMotionFrame: this._reducedMotionFrame,
       playSeq: this._playSeq,
+      tint: this._tint,
+      slots: this._slots,
+      mirrorDirectional: this._mirrorDirectional,
+      inheritTextColor: this._inheritTextColor,
+      rtl: this._rtl,
+      marker: this._marker,
     };
   }
 

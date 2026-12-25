@@ -1,20 +1,28 @@
 import { NvLottieFormatPolicy } from '../web/ts/nv_lottie_format_policy.generated.ts';
 import { NvLottiePolicy } from '../web/ts/nv_lottie_policy.generated.ts';
 import { NvLottieFit, NvLottieLoopMode } from '../ts/nv_lottie_tables.generated.ts';
-import { LottieEvaluator } from './evaluator.ts';
-import { LottieHeader } from './header.ts';
 import {
-  LOTTIE_CMD_CLOSE,
-  LOTTIE_CMD_CUBIC,
-  LOTTIE_CMD_LINE,
-  LOTTIE_CMD_MOVE,
-  lottieClamp,
-  lottieComputeFit,
-  lottiePosMod,
-} from './geometry.ts';
+  LottieMattePool,
+  renderLottieToCanvas2D,
+  type MatteCanvasFactory,
+} from './canvas_paint.ts';
+import { LottieEvaluator } from './evaluator.ts';
+import { lottieClamp, lottiePosMod } from './geometry.ts';
+import {
+  LottieHeader,
+  LottieSlotOverridesView,
+  findMarkerByName,
+  parseLottieColor,
+  resolveSlotOverrides,
+  type LottieColorInput,
+  type LottieColorRgba,
+  type LottieMarker,
+  type LottieSlotsInput,
+} from './header.ts';
 
-export { LottieEvaluator } from './evaluator.ts';
-export { LottieHeader, bitsToF32 } from './header.ts';
+export * from './canvas_paint.ts';
+export * from './evaluator.ts';
+export * from './header.ts';
 
 export interface LottiePlaybackConfig {
   playing: boolean;
@@ -27,6 +35,31 @@ export interface LottiePlaybackConfig {
   endFrame: number;
   reducedMotionFrame: number;
   playSeq: number;
+  tint: LottieColorRgba | null;
+  slots: LottieSlotOverridesView | null;
+  mirrorDirectional: boolean;
+  inheritTextColor: boolean;
+  rtl: boolean;
+  marker: string | null;
+}
+
+export interface LottiePlaybackConfigInput {
+  playing?: boolean;
+  loopMode?: number;
+  fit?: number;
+  flags?: number;
+  speed?: number;
+  progress?: number;
+  startFrame?: number;
+  endFrame?: number;
+  reducedMotionFrame?: number;
+  playSeq?: number;
+  tint?: LottieColorInput | null;
+  slots?: LottieSlotsInput | null;
+  mirrorDirectional?: boolean;
+  inheritTextColor?: boolean;
+  rtl?: boolean;
+  marker?: string | null;
 }
 
 export function defaultLottieConfig(): LottiePlaybackConfig {
@@ -41,17 +74,50 @@ export function defaultLottieConfig(): LottiePlaybackConfig {
     endFrame: -1.0,
     reducedMotionFrame: -1.0,
     playSeq: 0,
+    tint: null,
+    slots: null,
+    mirrorDirectional: false,
+    inheritTextColor: false,
+    rtl: false,
+    marker: null,
   };
 }
 
 export function sanitizeLottieConfig(
-  input: Partial<LottiePlaybackConfig>,
+  input: LottiePlaybackConfigInput,
   target: LottiePlaybackConfig = defaultLottieConfig(),
 ): LottiePlaybackConfig {
   if (input.playing !== undefined) target.playing = Boolean(input.playing);
   if (input.loopMode !== undefined) target.loopMode = input.loopMode | 0;
   if (input.fit !== undefined) target.fit = input.fit | 0;
-  if (input.flags !== undefined) target.flags = input.flags >>> 0;
+  if (input.flags !== undefined) {
+    target.flags = input.flags >>> 0;
+    if (input.mirrorDirectional === undefined) {
+      target.mirrorDirectional =
+        (target.flags & NvLottiePolicy.lottieFlagMirrorDirectional) !== 0;
+    }
+    if (input.inheritTextColor === undefined) {
+      target.inheritTextColor =
+        (target.flags & NvLottiePolicy.lottieFlagInheritTextColor) !== 0;
+    }
+  }
+  if (input.mirrorDirectional !== undefined) {
+    target.mirrorDirectional = Boolean(input.mirrorDirectional);
+    if (target.mirrorDirectional) {
+      target.flags |= NvLottiePolicy.lottieFlagMirrorDirectional;
+    } else {
+      target.flags &= ~NvLottiePolicy.lottieFlagMirrorDirectional;
+    }
+  }
+  if (input.inheritTextColor !== undefined) {
+    target.inheritTextColor = Boolean(input.inheritTextColor);
+    if (target.inheritTextColor) {
+      target.flags |= NvLottiePolicy.lottieFlagInheritTextColor;
+    } else {
+      target.flags &= ~NvLottiePolicy.lottieFlagInheritTextColor;
+    }
+  }
+  if (input.rtl !== undefined) target.rtl = Boolean(input.rtl);
   if (input.speed !== undefined) {
     target.speed = Number.isFinite(input.speed) ? lottieClamp(input.speed, -16.0, 16.0) : 1.0;
   }
@@ -70,6 +136,11 @@ export function sanitizeLottieConfig(
       : -1.0;
   }
   if (input.playSeq !== undefined) target.playSeq = input.playSeq >>> 0;
+  if (input.tint !== undefined) target.tint = parseLottieColor(input.tint);
+  if (input.slots !== undefined) target.slots = resolveSlotOverrides(input.slots);
+  if (input.marker !== undefined) {
+    target.marker = input.marker && input.marker.length > 0 ? input.marker : null;
+  }
   return target;
 }
 
@@ -88,6 +159,31 @@ export function prefersReducedMotionMedia(): boolean {
   }
 }
 
+function resolveSegmentBounds(
+  p: LottiePlaybackConfig,
+  h: LottieHeader,
+  words: Uint32Array | null | undefined,
+  out2: Float32Array,
+): void {
+  const lo = h.inFrame < h.outFrame ? h.inFrame : h.outFrame;
+  const hi = h.inFrame > h.outFrame ? h.inFrame : h.outFrame;
+  let mStart = lo;
+  let mEnd = hi;
+  if (p.marker !== null && words) {
+    const m = findMarkerByName(words, h, p.marker);
+    if (m) {
+      mStart = lottieClamp(m.time, lo, hi);
+      mEnd = lottieClamp(m.endFrame, lo, hi);
+    }
+  }
+  const rs = p.startFrame >= 0.0 ? lottieClamp(p.startFrame, lo, hi) : mStart;
+  const re = p.endFrame >= 0.0 ? lottieClamp(p.endFrame, lo, hi) : mEnd;
+  out2[0] = rs < re ? rs : re;
+  out2[1] = rs > re ? rs : re;
+}
+
+const SEG_TMP = new Float32Array(2);
+
 /**
  * Zero-alloc playback state machine for one Lottie animation.
  * Idles at 0 Hz (`wantsTick === false`) when paused, scrubbed, finished in `Once` mode,
@@ -103,6 +199,7 @@ export class LottiePlayback {
   private lastPlaySeq = 0;
   private lastHashLo = 0;
   private lastHashHi = 0;
+  private lastMarker: string | null = null;
 
   static posMod(x: number, m: number): number {
     return lottiePosMod(x, m);
@@ -112,6 +209,7 @@ export class LottiePlayback {
     p: LottiePlaybackConfig,
     h: LottieHeader,
     forceReducedMotion = false,
+    words?: Uint32Array | null,
   ): boolean {
     const hasScrub = Number.isFinite(p.progress) && p.progress >= 0.0;
     if (
@@ -123,18 +221,16 @@ export class LottiePlayback {
     ) {
       return false;
     }
-    const lo = h.inFrame < h.outFrame ? h.inFrame : h.outFrame;
-    const hi = h.inFrame > h.outFrame ? h.inFrame : h.outFrame;
-    const s = p.startFrame >= 0.0 ? lottieClamp(p.startFrame, lo, hi) : lo;
-    const e = p.endFrame >= 0.0 ? lottieClamp(p.endFrame, lo, hi) : hi;
-    if (Math.abs(e - s) <= 1e-4) return false;
+    resolveSegmentBounds(p, h, words, SEG_TMP);
+    if (Math.abs(SEG_TMP[1] - SEG_TMP[0]) <= 1e-4) return false;
     if (
       p.loopMode === NvLottieLoopMode.ONCE &&
       this.initialized &&
       this.completed &&
       this.lastPlaySeq === p.playSeq &&
       this.lastHashLo === h.hashLo &&
-      this.lastHashHi === h.hashHi
+      this.lastHashHi === h.hashHi &&
+      this.lastMarker === p.marker
     ) {
       return false;
     }
@@ -146,26 +242,26 @@ export class LottiePlayback {
     h: LottieHeader,
     dtSec: number,
     forceReducedMotion = false,
+    words?: Uint32Array | null,
   ): void {
     this.justCompleted = false;
-    const lo = h.inFrame < h.outFrame ? h.inFrame : h.outFrame;
-    const hi = h.inFrame > h.outFrame ? h.inFrame : h.outFrame;
-    const rs = p.startFrame >= 0.0 ? lottieClamp(p.startFrame, lo, hi) : lo;
-    const re = p.endFrame >= 0.0 ? lottieClamp(p.endFrame, lo, hi) : hi;
-    const segS = rs < re ? rs : re;
-    const segE = rs > re ? rs : re;
+    resolveSegmentBounds(p, h, words, SEG_TMP);
+    const segS = SEG_TMP[0];
+    const segE = SEG_TMP[1];
     const span = segE > segS ? segE - segS : 0.0;
 
     if (
       !this.initialized ||
       this.lastHashLo !== h.hashLo ||
       this.lastHashHi !== h.hashHi ||
-      this.lastPlaySeq !== p.playSeq
+      this.lastPlaySeq !== p.playSeq ||
+      this.lastMarker !== p.marker
     ) {
       this.initialized = true;
       this.lastHashLo = h.hashLo;
       this.lastHashHi = h.hashHi;
       this.lastPlaySeq = p.playSeq;
+      this.lastMarker = p.marker;
       this.completed = false;
       this.pingDir = 1.0;
       this.frame = p.speed < 0.0 ? segE : segS;
@@ -234,112 +330,16 @@ export class LottiePlayback {
   }
 }
 
-const FIT_MAT = new Float32Array(6);
-
-function argbToCss(argb: number): string {
-  const a = (argb >>> 24) & 0xff;
-  const r = (argb >>> 16) & 0xff;
-  const g = (argb >>> 8) & 0xff;
-  const b = argb & 0xff;
-  if (a === 255) return `rgb(${r},${g},${b})`;
-  return `rgba(${r},${g},${b},${(a / 255.0).toFixed(4)})`;
-}
-
-function capToCss(cap: number): CanvasLineCap {
-  if (cap === 2) return 'round';
-  if (cap === 3) return 'square';
-  return 'butt';
-}
-
-function joinToCss(join: number): CanvasLineJoin {
-  if (join === 2) return 'round';
-  if (join === 3) return 'bevel';
-  return 'miter';
-}
-
-/**
- * Renders the current evaluated frame in `evaluator` directly onto any `CanvasRenderingContext2D`.
- */
-export function renderLottieToCanvas2D(
-  ctx: CanvasRenderingContext2D,
-  evaluator: LottieEvaluator,
-  header: LottieHeader,
-  cssWidth: number,
-  cssHeight: number,
-  dpr: number,
-  fit: number,
-): void {
-  const safeDpr = Number.isFinite(dpr) && dpr > 0.0 ? lottieClamp(dpr, 1.0, 4.0) : 1.0;
-  const bw = Math.max(1, Math.round(cssWidth * safeDpr));
-  const bh = Math.max(1, Math.round(cssHeight * safeDpr));
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, bw, bh);
-
-  if (evaluator.cmdCount === 0) return;
-
-  lottieComputeFit(header.width, header.height, cssWidth, cssHeight, fit, FIT_MAT);
-  ctx.setTransform(
-    FIT_MAT[0] * safeDpr,
-    FIT_MAT[1] * safeDpr,
-    FIT_MAT[2] * safeDpr,
-    FIT_MAT[3] * safeDpr,
-    FIT_MAT[4] * safeDpr,
-    FIT_MAT[5] * safeDpr,
-  );
-
-  const path = evaluator.pathCmds;
-  const kinds = path.kinds;
-  const coords = path.coords;
-
-  for (let i = 0; i < evaluator.cmdCount; i++) {
-    const start = evaluator.cmdStart[i];
-    const end = evaluator.cmdEnd[i];
-    ctx.beginPath();
-    for (let k = start; k < end; k++) {
-      const kind = kinds[k];
-      const o = k * 6;
-      if (kind === LOTTIE_CMD_MOVE) {
-        ctx.moveTo(coords[o], coords[o + 1]);
-      } else if (kind === LOTTIE_CMD_LINE) {
-        ctx.lineTo(coords[o], coords[o + 1]);
-      } else if (kind === LOTTIE_CMD_CUBIC) {
-        ctx.bezierCurveTo(
-          coords[o],
-          coords[o + 1],
-          coords[o + 2],
-          coords[o + 3],
-          coords[o + 4],
-          coords[o + 5],
-        );
-      } else if (kind === LOTTIE_CMD_CLOSE) {
-        ctx.closePath();
-      }
-    }
-
-    const cssColor = argbToCss(evaluator.cmdArgb[i]);
-    if (evaluator.cmdIsStroke[i] !== 0) {
-      ctx.strokeStyle = cssColor;
-      ctx.lineWidth = evaluator.cmdStrokeWidth[i];
-      ctx.lineCap = capToCss(evaluator.cmdCap[i]);
-      ctx.lineJoin = joinToCss(evaluator.cmdJoin[i]);
-      ctx.miterLimit = evaluator.cmdMiter[i];
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = cssColor;
-      ctx.fill(evaluator.cmdEvenOdd[i] !== 0 ? 'evenodd' : 'nonzero');
-    }
-  }
-}
-
 export interface NvLottieCanvasPlayerOptions {
-  config?: Partial<LottiePlaybackConfig>;
+  config?: LottiePlaybackConfigInput;
   onComplete?: (frame: number) => void;
   respectReducedMotion?: boolean;
+  createMatteCanvas?: MatteCanvasFactory;
 }
 
 /**
  * Self-contained zero-alloc Canvas2D Lottie player with 0 Hz idle `requestAnimationFrame`
- * scheduling and `prefers-reduced-motion` support.
+ * scheduling, `prefers-reduced-motion`, property slots, markers, dashes, gradients, mattes, and RTL.
  */
 export class NvLottieCanvasPlayer {
   readonly header: LottieHeader = new LottieHeader();
@@ -349,7 +349,13 @@ export class NvLottieCanvasPlayer {
 
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
+  private readonly mattePool: LottieMattePool;
   private readonly respectReducedMotion: boolean;
+  private readonly evalOpts: {
+    slots: LottieSlotOverridesView | null;
+    primaryColor: LottieColorRgba | null;
+    mirrorX: boolean;
+  } = { slots: null, primaryColor: null, mirrorX: false };
   private onComplete?: (frame: number) => void;
   private words: Uint32Array | null = null;
   private rafId = 0;
@@ -375,6 +381,7 @@ export class NvLottieCanvasPlayer {
   constructor(canvas: HTMLCanvasElement, options: NvLottieCanvasPlayerOptions = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
+    this.mattePool = new LottieMattePool(options.createMatteCanvas);
     this.config = sanitizeLottieConfig(options.config ?? {});
     this.onComplete = options.onComplete;
     this.respectReducedMotion = options.respectReducedMotion ?? true;
@@ -423,11 +430,35 @@ export class NvLottieCanvasPlayer {
     return true;
   }
 
-  setConfig(partial: Partial<LottiePlaybackConfig>): void {
+  setConfig(partial: LottiePlaybackConfigInput): void {
     sanitizeLottieConfig(partial, this.config);
-    if (this.words) {
-      this.syncAndRender(0.0);
-    }
+    if (this.words) this.syncAndRender(0.0);
+  }
+
+  setTint(tint: LottieColorInput | null): void {
+    this.setConfig({ tint });
+  }
+
+  setSlots(slots: LottieSlotsInput | null): void {
+    this.setConfig({ slots });
+  }
+
+  setMirrorDirectional(enabled: boolean): void {
+    this.setConfig({ mirrorDirectional: enabled });
+  }
+
+  setRtl(rtl: boolean): void {
+    this.setConfig({ rtl });
+  }
+
+  setMarker(marker: string | null): boolean {
+    this.setConfig({ marker, startFrame: -1.0, endFrame: -1.0 });
+    if (!marker || !this.words) return marker === null;
+    return findMarkerByName(this.words, this.header, marker) !== null;
+  }
+
+  findMarker(name: string): LottieMarker | null {
+    return this.words ? findMarkerByName(this.words, this.header, name) : null;
   }
 
   play(): void {
@@ -451,9 +482,7 @@ export class NvLottieCanvasPlayer {
   }
 
   renderNow(): void {
-    if (this.words) {
-      this.syncAndRender(0.0);
-    }
+    if (this.words) this.syncAndRender(0.0);
   }
 
   dispose(): void {
@@ -470,18 +499,58 @@ export class NvLottieCanvasPlayer {
     return this.mediaQuery ? this.mediaQuery.matches : prefersReducedMotionMedia();
   }
 
+  private effectiveMirrorX(): boolean {
+    const mirror =
+      this.config.mirrorDirectional ||
+      (this.config.flags & NvLottiePolicy.lottieFlagMirrorDirectional) !== 0;
+    if (!mirror) return false;
+    if (this.config.rtl) return true;
+    if (typeof this.canvas.dir === 'string' && this.canvas.dir.toLowerCase() === 'rtl') return true;
+    if (typeof this.canvas.closest === 'function') {
+      const dirEl = this.canvas.closest('[dir]');
+      if (dirEl && dirEl.getAttribute('dir')?.toLowerCase() === 'rtl') return true;
+    }
+    if (typeof getComputedStyle === 'function' && typeof Element !== 'undefined' && this.canvas instanceof Element) {
+      try {
+        if (getComputedStyle(this.canvas).direction === 'rtl') return true;
+      } catch {
+        // ignore detached or mock elements
+      }
+    }
+    return false;
+  }
+
+  private effectivePrimaryColor(): LottieColorRgba | null {
+    if (this.config.tint !== null) return this.config.tint;
+    const inherit =
+      this.config.inheritTextColor ||
+      (this.config.flags & NvLottiePolicy.lottieFlagInheritTextColor) !== 0;
+    if (!inherit) return null;
+    if (typeof getComputedStyle === 'function' && typeof Element !== 'undefined' && this.canvas instanceof Element) {
+      try {
+        return parseLottieColor(getComputedStyle(this.canvas).color);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
   private syncAndRender(dtSec: number): void {
     if (this.disposed || !this.words) return;
     const reduced = this.effectiveReducedMotion();
-    this.playback.step(this.config, this.header, dtSec, reduced);
-    this.evaluator.evaluateFrame(this.words, this.header, this.playback.frame);
+    this.playback.step(this.config, this.header, dtSec, reduced, this.words);
+    this.evalOpts.slots = this.config.slots;
+    this.evalOpts.primaryColor = this.effectivePrimaryColor();
+    this.evalOpts.mirrorX = this.effectiveMirrorX();
+    this.evaluator.evaluateFrame(this.words, this.header, this.playback.frame, this.evalOpts);
     this.drawCurrent();
 
     if (this.playback.justCompleted && this.onComplete) {
       this.onComplete(this.playback.frame);
     }
 
-    if (this.playback.wantsTick(this.config, this.header, reduced)) {
+    if (this.playback.wantsTick(this.config, this.header, reduced, this.words)) {
       this.armRaf();
     } else {
       this.lastTsMs = null;
@@ -525,6 +594,7 @@ export class NvLottieCanvasPlayer {
       cssH,
       dpr,
       this.config.fit,
+      this.mattePool,
     );
   }
 

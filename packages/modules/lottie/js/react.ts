@@ -1,4 +1,5 @@
 import type { LottieClient } from '../web/ts/lottie_hybrid.generated.ts';
+import type { LottieColorInput, LottieSlotsInput } from './player.ts';
 import {
   defineNvLottieElement,
   type LottieFitInput,
@@ -24,9 +25,9 @@ export interface NvLottieProps {
   speed?: number;
   /** Explicit scrubbed progress in `0..1`, or `< 0` for free-running playback. */
   progress?: number;
-  /** Optional segment start frame (`< 0` uses asset `inFrame`). */
+  /** Optional segment start frame (`< 0` uses asset `inFrame` or active `marker`). */
   startFrame?: number;
-  /** Optional segment end frame (`< 0` uses asset `outFrame`). */
+  /** Optional segment end frame (`< 0` uses asset `outFrame` or active `marker`). */
   endFrame?: number;
   /** Static poster frame rendered under reduced motion (`< 0` uses segment start). */
   reducedMotionFrame?: number;
@@ -34,6 +35,18 @@ export interface NvLottieProps {
   playSeq?: number;
   /** Forces static `reducedMotionFrame` poster rendering. */
   reducedMotion?: boolean;
+  /** Optional convenience tint overriding the `"color.primary"` property slot. */
+  tint?: LottieColorInput | null;
+  /** Optional Lottie 2.0 property slot overrides (`NVLS` bytes/words, view, or key-value map). */
+  slots?: LottieSlotsInput | null;
+  /** Enables horizontal geometry mirroring when rendered in RTL direction. */
+  mirrorDirectional?: boolean;
+  /** Binds `"color.primary"` to inherited CSS text color when `tint` is unset. */
+  inheritTextColor?: boolean;
+  /** Explicit RTL layout flag paired with `mirrorDirectional`. */
+  rtl?: boolean;
+  /** Named marker (`cm`) selecting the active playback segment `[time, time + duration]`. */
+  marker?: string | null;
   /** Fired when a `Once` animation reaches its final frame. */
   onComplete?: (event: CustomEvent<NvLottieCompleteDetail>) => void;
   className?: string;
@@ -79,6 +92,12 @@ export function applyNvLottieProps(el: NvLottieElement, props: NvLottieProps): (
   if (props.reducedMotionFrame !== undefined) el.reducedMotionFrame = props.reducedMotionFrame;
   if (props.playSeq !== undefined) el.playSeq = props.playSeq;
   if (props.reducedMotion !== undefined) el.reducedMotion = props.reducedMotion;
+  if (props.tint !== undefined) el.tint = props.tint;
+  if (props.slots !== undefined) el.slots = props.slots;
+  if (props.mirrorDirectional !== undefined) el.mirrorDirectional = props.mirrorDirectional;
+  if (props.inheritTextColor !== undefined) el.inheritTextColor = props.inheritTextColor;
+  if (props.rtl !== undefined) el.rtl = props.rtl;
+  if (props.marker !== undefined) el.marker = props.marker;
 
   const handler = props.onComplete;
   if (!handler) return () => {};
@@ -89,6 +108,31 @@ export function applyNvLottieProps(el: NvLottieElement, props: NvLottieProps): (
   return () => {
     el.removeEventListener('complete', listener);
   };
+}
+
+function propsDeps(props: NvLottieProps): readonly unknown[] {
+  return [
+    props.asset,
+    props.json,
+    props.client,
+    props.playing,
+    props.loopMode,
+    props.fit,
+    props.speed,
+    props.progress,
+    props.startFrame,
+    props.endFrame,
+    props.reducedMotionFrame,
+    props.playSeq,
+    props.reducedMotion,
+    props.tint,
+    props.slots,
+    props.mirrorDirectional,
+    props.inheritTextColor,
+    props.rtl,
+    props.marker,
+    props.onComplete,
+  ];
 }
 
 /**
@@ -114,22 +158,7 @@ export function createNvLottie<ElementResult = unknown>(
       const el = ref.current;
       if (!el) return;
       return applyNvLottieProps(el, props);
-    }, [
-      props.asset,
-      props.json,
-      props.client,
-      props.playing,
-      props.loopMode,
-      props.fit,
-      props.speed,
-      props.progress,
-      props.startFrame,
-      props.endFrame,
-      props.reducedMotionFrame,
-      props.playSeq,
-      props.reducedMotion,
-      props.onComplete,
-    ]);
+    }, propsDeps(props));
 
     return react.createElement('nv-lottie', {
       ref,
@@ -166,22 +195,7 @@ export function NvLottie(props: NvLottieStandaloneProps): unknown {
     const el = ref.current;
     if (!el) return;
     return applyNvLottieProps(el, props);
-  }, [
-    props.asset,
-    props.json,
-    props.client,
-    props.playing,
-    props.loopMode,
-    props.fit,
-    props.speed,
-    props.progress,
-    props.startFrame,
-    props.endFrame,
-    props.reducedMotionFrame,
-    props.playSeq,
-    props.reducedMotion,
-    props.onComplete,
-  ]);
+  }, propsDeps(props));
   return react.createElement('nv-lottie', {
     ref,
     id: props.id,
