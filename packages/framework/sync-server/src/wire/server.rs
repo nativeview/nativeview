@@ -373,26 +373,25 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                         }
                         if config.has_any_thin_selector()
                             && let Some(pool) = &ui_pool
+                            && let Some((room_id, factory)) = config.select_thin_client(&info)
                         {
-                            if let Some((room_id, factory)) = config.select_thin_client(&info) {
-                                let spawn_ctx = ctx.clone();
-                                let spawn_pool = pool.clone();
-                                let spawn_thin = Arc::clone(&thin_state);
-                                let output_cap = config.ui_session_output_cap;
-                                ctx.wire.runtime_handle().spawn(async move {
-                                    attach_thin_client_session(
-                                        spawn_ctx,
-                                        spawn_pool,
-                                        session_id,
-                                        room_id,
-                                        person,
-                                        factory,
-                                        output_cap,
-                                        spawn_thin,
-                                    )
-                                    .await;
-                                });
-                            }
+                            let spawn_ctx = ctx.clone();
+                            let spawn_pool = pool.clone();
+                            let spawn_thin = Arc::clone(&thin_state);
+                            let output_cap = config.ui_session_output_cap;
+                            ctx.wire.runtime_handle().spawn(async move {
+                                attach_thin_client_session(
+                                    spawn_ctx,
+                                    spawn_pool,
+                                    session_id,
+                                    room_id,
+                                    person,
+                                    factory,
+                                    output_cap,
+                                    spawn_thin,
+                                )
+                                .await;
+                            });
                         }
                     }
                     NvWireServerEvent::Frame { session_id, frame, .. } => {

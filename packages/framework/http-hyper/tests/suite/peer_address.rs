@@ -35,10 +35,8 @@ async fn ask(stream: &mut TcpStream) -> String {
         let length: usize = head
             .lines()
             .find_map(|l| {
-                l.to_ascii_lowercase()
-                    .strip_prefix("content-length: ")?
-                    .parse()
-                    .ok()
+                let (name, value) = l.split_once(": ")?;
+                name.eq_ignore_ascii_case("content-length").then(|| value.parse().ok())?
             })
             .expect("content-length");
         if body.len() == length {

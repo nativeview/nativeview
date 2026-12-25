@@ -185,7 +185,7 @@ fn connect(node: &Node1, kind: NvWireTransportKind, who: &str, peer: u64) -> Wir
         config = config
             .with_ws_header("Origin", "http://localhost")
             .with_ws_header("Sec-Fetch-Site", "same-origin")
-            .with_ws_header("Cookie", &format!("user={who}"));
+            .with_ws_header("Cookie", format!("user={who}"));
     }
     let room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
         ROOM,

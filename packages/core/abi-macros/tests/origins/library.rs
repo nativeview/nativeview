@@ -191,7 +191,7 @@ macro_rules! builders {
                 self.0.push(Location::caller());
             }
 
-            #[allow(improper_ctypes_definitions, reason = "only the calling convention matters")]
+            #[allow(improper_ctypes_definitions, clippy::wrong_self_convention, reason = "only the calling convention matters")]
             pub extern "C" fn from_c(self) -> Self {
                 self
             }

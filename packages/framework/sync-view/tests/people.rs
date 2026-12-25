@@ -72,7 +72,8 @@ impl Net {
 #[test]
 fn an_author_name_and_the_own_role_follow_the_server() {
     let reader = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(ROOM, READER));
-    let seen: Rc<RefCell<Vec<(Option<String>, PeerRole)>>> = Rc::default();
+    type Seen = Vec<(Option<String>, PeerRole)>;
+    let seen: Rc<RefCell<Seen>> = Rc::default();
     let (mounted, log) = (reader.clone(), Rc::clone(&seen));
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         RoomProvider::new(mounted, move || {
