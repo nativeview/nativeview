@@ -182,12 +182,18 @@ pub use view::{
     StaticFalse, StaticTrue, StaticWitness, TextPropWitness, View, ViewFn, ViewWitness, WithStatic,
 };
 
+/// The macros alone: `crate::view` also names the module `view`, and a crate that re-exports this one
+/// under that name could not take the macro from the prelude.
 #[cfg(feature = "macros")]
-pub use nativeview_view_macros::{FlatState, ReactiveStore};
-#[cfg(all(feature = "macros", not(feature = "origins")))]
-pub use nativeview_view_macros::{component, view};
-#[cfg(all(feature = "macros", feature = "origins"))]
-pub use nativeview_view_macros::{component_with_origins as component, view_with_origins as view};
+mod macros {
+    #[cfg(not(feature = "origins"))]
+    pub use nativeview_view_macros::{component, view};
+    #[cfg(feature = "origins")]
+    pub use nativeview_view_macros::{component_with_origins as component, view_with_origins as view};
+    pub use nativeview_view_macros::{FlatState, ReactiveStore};
+}
+#[cfg(feature = "macros")]
+pub use macros::{component, view, FlatState, ReactiveStore};
 
 #[doc(hidden)]
 pub mod __macro_support {
@@ -256,5 +262,5 @@ pub mod prelude {
         StaticWitness, View, WithStatic,
     };
     #[cfg(feature = "macros")]
-    pub use crate::{component, view, FlatState, ReactiveStore};
+    pub use crate::macros::{component, view, FlatState, ReactiveStore};
 }
