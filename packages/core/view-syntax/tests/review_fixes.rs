@@ -117,3 +117,65 @@ fn finding15_closure_generic_return_types_and_as_casts_parse_cleanly_in_args() {
     assert_eq!(args[4].value().raw, "z > 0");
     assert_eq!(args[5].value().raw, "\"x\"");
 }
+
+#[test]
+fn logical_or_in_args_and_if_heads_is_never_confused_with_closure_start() {
+    let block = parse_view_body(
+        r#"
+        LiveCollabBar(
+            compact: move || is_mobile.get() || compact_header.get(),
+            variant: LiveCollabBarVariant::Preview,
+            zero_arg: || true,
+            or_closure: a || |b, c| b + c,
+            bit_or_closure: a | |b, c| b + c,
+            chained: x.get() || y.get() || z.get(),
+        )
+        if is_mobile.get() || compact_header.get() {
+            Text("mobile or compact")
+        }
+        "#,
+    )
+    .expect("parse logical-or alongside closures and following named args");
+
+    let ViewNode::Element(el) = &block.children[0] else {
+        panic!("expected Element");
+    };
+    let args = el.args.as_ref().expect("args");
+    assert_eq!(args.len(), 6);
+    let names: Vec<&str> = args
+        .iter()
+        .map(|a| match a {
+            ViewArg::Named { name, .. } => name.as_str(),
+            ViewArg::Positional { .. } => "<pos>",
+        })
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "compact",
+            "variant",
+            "zero_arg",
+            "or_closure",
+            "bit_or_closure",
+            "chained"
+        ]
+    );
+    assert_eq!(
+        args[0].value().raw,
+        "move || is_mobile.get() || compact_header.get()"
+    );
+    assert_eq!(args[1].value().raw, "LiveCollabBarVariant::Preview");
+    assert_eq!(args[2].value().raw, "|| true");
+    assert_eq!(args[3].value().raw, "a || |b, c| b + c");
+    assert_eq!(args[4].value().raw, "a | |b, c| b + c");
+    assert_eq!(args[5].value().raw, "x.get() || y.get() || z.get()");
+
+    let ViewNode::If(if_node) = &block.children[1] else {
+        panic!("expected If node");
+    };
+    assert_eq!(if_node.branches.len(), 1);
+    assert!(matches!(
+        &if_node.branches[0].cond,
+        IfCond::Expr(e) if e.raw == "is_mobile.get() || compact_header.get()"
+    ));
+}

@@ -186,15 +186,21 @@ pub(crate) fn find_head_body_brace(
             operand_expected = true;
             continue;
         }
-        if lex.is_punct(cur, b'|') && operand_expected {
-            if cur + 1 < end && lex.is_punct(cur + 1, b'|') {
-                cur = skip_closure_return_type(lex, cur + 2, end);
+        if lex.is_punct(cur, b'|') {
+            if operand_expected {
+                if is_adjacent_double_pipe(lex, cur, end) {
+                    cur = skip_closure_return_type(lex, cur + 2, end);
+                    operand_expected = true;
+                    continue;
+                }
+                in_closure_params = true;
+                cur += 1;
+                continue;
+            } else if is_adjacent_double_pipe(lex, cur, end) {
+                cur += 2;
                 operand_expected = true;
                 continue;
             }
-            in_closure_params = true;
-            cur += 1;
-            continue;
         }
         if lex.is_punct(cur, b'{') {
             let close = lex.close(cur);
@@ -234,6 +240,16 @@ pub(crate) fn find_head_body_brace(
         cur = lex.step_over(cur);
     }
     None
+}
+
+/// Returns `true` when `pos` and `pos + 1` are two adjacent `|` tokens with no whitespace between
+/// them (i.e. Rust's `||` token, never two separate `|` tokens such as `a | |b| c`).
+#[inline]
+pub(crate) fn is_adjacent_double_pipe(lex: &Lex<'_>, pos: usize, limit: usize) -> bool {
+    pos + 1 < limit
+        && lex.is_punct(pos, b'|')
+        && lex.is_punct(pos + 1, b'|')
+        && lex.span(pos).end == lex.span(pos + 1).start
 }
 
 /// If `pos` begins with `->`, skips a closure return type up to its mandatory `{` body token.

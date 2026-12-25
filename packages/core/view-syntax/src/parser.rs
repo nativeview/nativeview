@@ -3,7 +3,9 @@
 use crate::ast::{CallNode, ElementNode, ExprNode, ExprSpan, TextLitNode, ViewArg, ViewBlock, ViewNode};
 use crate::interp::analyze_string_literal;
 use crate::lexer::{ByteSpan, Lex, LexTables, Tok};
-use crate::scanner::{is_control_keyword, skip_closure_return_type, token_expects_operand};
+use crate::scanner::{
+    is_adjacent_double_pipe, is_control_keyword, skip_closure_return_type, token_expects_operand,
+};
 use crate::SyntaxError;
 
 /// Parses the contents of one `view! { ... }` macro body (without surrounding braces).
@@ -389,7 +391,7 @@ impl<'a> ViewParser<'a> {
                     operand_expected = true;
                     continue;
                 } else if angle_depth == 0 && operand_expected {
-                    if cur + 1 < limit && self.lex.is_punct(cur + 1, b'|') {
+                    if is_adjacent_double_pipe(self.lex, cur, limit) {
                         in_as_type = false;
                         cur = skip_closure_return_type(self.lex, cur + 2, limit);
                         operand_expected = true;
@@ -399,6 +401,11 @@ impl<'a> ViewParser<'a> {
                     in_as_type = false;
                     operand_expected = true;
                     cur += 1;
+                    continue;
+                } else if angle_depth == 0 && is_adjacent_double_pipe(self.lex, cur, limit) {
+                    in_as_type = false;
+                    operand_expected = true;
+                    cur += 2;
                     continue;
                 }
             }
