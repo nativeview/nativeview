@@ -280,16 +280,49 @@ fn DialVisuals(
     let thumb_tid = format!("{base_id}-thumb");
     let readout_tid = format!("{base_id}-value");
 
-    // Layer 1: Vector arc track + inactive ticks (`rotary-dial-track`) and active fill + active
-    // ticks + overscroll + optional needle (`rotary-dial-fill`) via `nv.svg`.
+    // Layer 1: Static rail + all ticks (`rotary-dial-track`, independent of value/angle) and
+    // dynamic active fill + lit ticks + overscroll + needle (`rotary-dial-fill`) via `nv.svg`.
     #[cfg(feature = "svg")]
     let ring_layer = {
+        use nativeview_interop::traits::{use_trait, HighContrast};
         use nativeview_reactive::Memo;
         use nativeview_svg::SvgValue;
         use nativeview_view::{table_value, LeafNode};
 
-        let pictures = Memo::new(move || {
+        let high_contrast = Memo::new(move || use_theme().is_high_contrast() || use_trait::<HighContrast>());
+        let rail_picture = Memo::new(move || {
             let theme = use_theme();
+            let hc = high_contrast.get();
+            let size = size_copy.get().max(80.0);
+            let tw = track_w_copy.get().clamp(4.0, size * 0.14);
+            let thumb_r = (tw * 1.15).max(11.0);
+            let track_r = (size * 0.5 - thumb_r - 3.0).max(18.0);
+            let detents = detents_copy.get();
+            let ticks = show_ticks_copy.get().unwrap_or(detents.is_some());
+            let map = RotaryDialMapping {
+                unbounded: unbounded_copy.get(),
+                start_angle_rad: start_copy.get(),
+                sweep_angle_rad: sweep_copy.get(),
+                detent_count: detents,
+                ..RotaryDialMapping::default()
+            };
+            paint::build_dial_rail_picture(&paint::DialRailSpec {
+                size,
+                track_radius: track_r,
+                track_width: tw,
+                unbounded: map.unbounded,
+                start_angle_rad: map.start_rad(),
+                sweep_angle_rad: map.sweep_rad(),
+                detent_count: detents,
+                show_ticks: ticks,
+                high_contrast: hc,
+                track_color: ColorRgba::from(theme.border.default),
+                tick_color: ColorRgba::from(theme.border.strong),
+            })
+        });
+        let fill_picture = Memo::new(move || {
+            let theme = use_theme();
+            let hc = high_contrast.get();
             let snap = use_rotary_dial();
             let size = size_copy.get().max(80.0);
             let tw = track_w_copy.get().clamp(4.0, size * 0.14);
@@ -297,7 +330,6 @@ fn DialVisuals(
             let track_r = (size * 0.5 - thumb_r - 3.0).max(18.0);
             let detents = detents_copy.get();
             let ticks = show_ticks_copy.get().unwrap_or(detents.is_some());
-
             let map = RotaryDialMapping {
                 min: min_copy.get(),
                 max: max_copy.get(),
@@ -309,8 +341,7 @@ fn DialVisuals(
                 detent_count: detents,
                 ..RotaryDialMapping::default()
             };
-
-            let pics = paint::build_dial_pictures(&paint::DialPaintSpec {
+            paint::build_dial_fill_picture(&paint::DialFillSpec {
                 size,
                 track_radius: track_r,
                 track_width: tw,
@@ -323,35 +354,19 @@ fn DialVisuals(
                 detent_count: detents,
                 show_ticks: ticks,
                 show_needle: show_needle_copy.get(),
-                track_color: ColorRgba::from(theme.border.default),
+                high_contrast: hc,
                 fill_color: ColorRgba::from(theme.status.accent.solid),
                 overscroll_color: ColorRgba::from(theme.status.warning.text),
-                tick_color: ColorRgba::from(theme.border.strong),
                 active_tick_color: ColorRgba::from(theme.status.accent.text),
                 needle_color: ColorRgba::from(if snap.overscroll_rad.abs() > 1e-3 {
                     theme.status.warning.text
                 } else {
                     theme.status.accent.text
                 }),
-            });
-            (pics.track, pics.fill)
+            })
         });
 
-        let svg_layer = move |slot: &'static str, pick_fill: bool| {
-            let row_prop = Prop::Derived(Box::new(move || {
-                let pic = pictures.with(|(track, fill)| {
-                    if pick_fill {
-                        fill.clone()
-                    } else {
-                        track.clone()
-                    }
-                });
-                SvgValue {
-                    picture: Some(pic),
-                    tint: None,
-                    mirror_directional: false,
-                }
-            }));
+        let svg_layer = move |slot: &'static str, row_prop: Prop<SvgValue>| {
             LeafNode::new()
                 .data_slot(slot)
                 .aria(AriaProps::new().hidden(true))
@@ -368,10 +383,29 @@ fn DialVisuals(
                 })
         };
 
-        (
-            svg_layer("rotary-dial-track", false),
-            svg_layer("rotary-dial-fill", true),
-        )
+        let rail_prop = Prop::Derived(Box::new(move || SvgValue {
+            picture: Some(rail_picture.get()),
+            tint: high_contrast.get().then(|| use_theme().border.strong.into()),
+            mirror_directional: false,
+        }));
+        let fill_prop = Prop::Derived(Box::new(move || {
+            let tint = high_contrast.get().then(|| {
+                let theme = use_theme();
+                let color = if use_rotary_dial().overscroll_rad.abs() > 1e-3 {
+                    theme.status.warning.text
+                } else {
+                    theme.status.accent.solid
+                };
+                color.into()
+            });
+            SvgValue {
+                picture: Some(fill_picture.get()),
+                tint,
+                mirror_directional: false,
+            }
+        }));
+
+        (svg_layer("rotary-dial-track", rail_prop), svg_layer("rotary-dial-fill", fill_prop))
     };
 
     #[cfg(not(feature = "svg"))]

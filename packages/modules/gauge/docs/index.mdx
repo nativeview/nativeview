@@ -382,7 +382,7 @@ The fill can start anywhere, for example at yesterday's price:
 ```rust file=../../../../examples/nativeview-docs-site/snippets/ui_components.rs region=dial_origin
 ```
 
-A gradient is drawn opaque on a `Band`. With reduced motion, the fill and the marker are at the new value at once. The scale runs clockwise in right-to-left layouts too. Screen readers read one meter with `label` and `value_text`; the views you put into the dial are hidden from them, so put no controls there.
+A gradient is drawn opaque on a `Band`. With reduced motion, the fill and the marker are at the new value at once. The scale runs clockwise in right-to-left layouts too. In high-contrast and forced-colors modes, dials with a fill narrow the track into a thin rail (smaller dots or shorter ticks on dotted/ticked scales) and draw in system ink so the value stays readable without relying on hue; server-rendered pages without JavaScript keep the normal shape until hydrated. Screen readers read one meter with `label` and `value_text`; the views you put into the dial are hidden from them, so put no controls there.
 
 Use `Gauge` instead in home screen and lock screen widgets, where the system draws the gauge.
 

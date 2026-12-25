@@ -5,13 +5,15 @@ mod paint;
 #[cfg(test)]
 mod tests;
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_gauge::Gauge;
+use nativeview_interop::traits::{use_trait, HighContrast};
 use nativeview_motion::value::{use_animated_signal, with_spring, with_timing};
 use nativeview_motion::{EasingCurve, SpringSpec};
 use nativeview_reactive::{untrack, Memo};
+use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
-use nativeview_svg::{SvgPicture, SvgValue};
+use nativeview_svg::{Paint, SvgPicture, SvgValue};
 use nativeview_tables::tables::AriaRole;
 use nativeview_tables::transform::Transform2D;
 use nativeview_view::{
@@ -22,7 +24,7 @@ pub use nativeview_svg::GradientStop;
 pub use paint::{DialPaint, DialScale, DialShape};
 
 use crate::theme::use_theme;
-use paint::{DialDot, DialGeometry};
+use paint::{DialDot, DialGeometry, DialLayerRole};
 
 /// What marks a dial's value on its scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -129,38 +131,81 @@ pub fn Dial(
         origin.get().map_or(0.0, |o| Gauge::normalize(o, min, max))
     }));
 
+    let high_contrast = Memo::new(move || use_theme().is_high_contrast() || use_trait::<HighContrast>());
     let track_paint = Memo::new(move || track.get().unwrap_or_else(|| use_theme().border.default.into()));
-    let track_shapes = Memo::new(move || track_paint.with(|p| geometry.get().track(p)));
     let fill_paint = Memo::new(move || {
         let below = if at() < origin_at() { fill_below.get() } else { None };
         below.or_else(|| fill.get()).unwrap_or_else(|| use_theme().status.accent.solid.into())
     });
-    let gap = move || (marker.get() == DialMarker::Dot).then(|| DialDot { at: at(), color: None });
-    let picture_leaf = move |slot: &'static str, picture: Box<dyn Fn() -> SvgPicture>| {
+    let has_fill = Memo::new(move || fill_paint.with(|p| *p != DialPaint::None));
+    let track_shapes = Memo::new(move || {
+        let role = if high_contrast.get() {
+            if has_fill.get() { DialLayerRole::HighContrastRail } else { DialLayerRole::HighContrastSolid }
+        } else {
+            DialLayerRole::Normal
+        };
+        track_paint.with(|p| geometry.get().track_with_role(p, role))
+    });
+    let gap = move || (marker.get() == DialMarker::Dot).then(|| DialDot { at: at(), paint: None });
+    let picture_leaf = move |slot: &'static str, build: Box<dyn Fn() -> (SvgPicture, Option<Rgba>)>| {
         LeafNode::new()
             .data_slot(slot)
             .aria(AriaProps::new().hidden(true))
-            .with(table_value::<SvgValue, _>(Prop::Derived(Box::new(move || SvgValue {
-                picture: Some(picture()),
-                ..SvgValue::default()
+            .with(table_value::<SvgValue, _>(Prop::Derived(Box::new(move || {
+                let (picture, tint) = build();
+                SvgValue { picture: Some(picture), tint, mirror_directional: false }
             }))))
             .style(move || layer())
     };
-    let track_layer = picture_leaf("dial-track", Box::new(move || geometry.get().picture(track_shapes.get(), gap())));
+    let track_layer = picture_leaf(
+        "dial-track",
+        Box::new(move || {
+            let hc = high_contrast.get();
+            let tint = hc.then(|| {
+                let theme = use_theme();
+                let color: ColorRgba = if track.get().is_none() {
+                    theme.border.strong
+                } else {
+                    track_paint.with(|p| match *p {
+                        DialPaint::Solid(c) => c,
+                        DialPaint::Gradient(_) => theme.border.strong,
+                        DialPaint::None => ColorRgba::TRANSPARENT,
+                    })
+                };
+                color.into()
+            });
+            (geometry.get().picture(track_shapes.get(), gap()), tint)
+        }),
+    );
     let value_layer = picture_leaf(
         "dial-value",
         Box::new(move || {
             let geometry = geometry.get();
             let value = at();
+            let hc = high_contrast.get();
+            let role = if hc { DialLayerRole::HighContrastSolid } else { DialLayerRole::Normal };
             fill_paint.with(|fill| {
                 let dot = gap().map(|gap| DialDot {
-                    color: Some(match fill {
-                        DialPaint::None => track_paint.with(|track| track.color_at(value)),
-                        fill => fill.color_at(value),
+                    paint: Some(if hc {
+                        Paint::CURRENT_COLOR
+                    } else {
+                        match fill {
+                            DialPaint::None => track_paint.with(|track| track.color_at(value)).into(),
+                            fill => fill.color_at(value).into(),
+                        }
                     }),
                     ..gap
                 });
-                geometry.picture(geometry.fill(fill, origin_at(), value), dot)
+                let tint = hc.then(|| {
+                    let theme = use_theme();
+                    let color = match *fill {
+                        DialPaint::Solid(c) => c,
+                        DialPaint::Gradient(_) => theme.status.accent.solid,
+                        DialPaint::None => theme.text.primary,
+                    };
+                    color.into()
+                });
+                (geometry.picture(geometry.fill_with_role(fill, origin_at(), value, role), dot), tint)
             })
         }),
     );

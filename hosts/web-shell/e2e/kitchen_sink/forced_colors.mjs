@@ -12,6 +12,8 @@
  * - Captures optional QA screenshots for visual inspection.
  */
 
+import { runForcedColorsDialsSuite } from "./forced_colors_dials.mjs";
+
 /**
  * Hovers the Kitchen Sink Tooltip trigger with a real CDP pointer move (its child is a plain,
  * non-focusable view, so focus cannot open it), waits until the bubble is open AND its anchored
@@ -269,6 +271,9 @@ export async function runForcedColorsBehavioralSuite({
         probe.style.cssText = 'position:fixed;left:-9999px;top:0;';
         probe.innerHTML = [
           '<button class="nv" disabled id="p-dis-btn">D</button>',
+          '<button class="nv" disabled><svg class="nv" id="p-dis-btn-svg" viewBox="0 0 10 10"><path d="M0 0h10"/></svg></button>',
+          '<div class="nv" aria-disabled="true"><svg class="nv" id="p-dis-aria-svg" viewBox="0 0 10 10"><path d="M0 0h10"/></svg></div>',
+          '<a class="nv" href="#x"><svg class="nv" id="p-link-svg" viewBox="0 0 10 10"><path d="M0 0h10"/></svg></a>',
           '<div class="nv" role="switch" aria-checked="true"><div class="nv" id="p-en-sw" style="border:1px solid transparent"></div></div>',
           '<div class="nv" role="switch" aria-checked="true" aria-disabled="true"><div class="nv" id="p-dis-sw" style="border:1px solid transparent"></div></div>',
           '<button class="nv" role="tab" aria-selected="true" id="p-en-tab">T</button>',
@@ -280,13 +285,16 @@ export async function runForcedColorsBehavioralSuite({
         let cascade = null;
         try {
           const gray = getComputedStyle(probe.querySelector('#p-dis-btn')).borderTopColor;
+          const disBtnSvg = getComputedStyle(probe.querySelector('#p-dis-btn-svg')).color;
+          const disAriaSvg = getComputedStyle(probe.querySelector('#p-dis-aria-svg')).color;
+          const linkSvg = getComputedStyle(probe.querySelector('#p-link-svg')).color;
           const enSw = getComputedStyle(probe.querySelector('#p-en-sw')).borderTopColor;
           const disSw = getComputedStyle(probe.querySelector('#p-dis-sw')).borderTopColor;
           const enTab = getComputedStyle(probe.querySelector('#p-en-tab')).borderTopColor;
           const disTab = getComputedStyle(probe.querySelector('#p-dis-tab')).borderTopColor;
           const enInv = getComputedStyle(probe.querySelector('#p-en-inv')).borderTopColor;
           const disInv = getComputedStyle(probe.querySelector('#p-dis-inv')).borderTopColor;
-          cascade = { gray, enSw, disSw, enTab, disTab, enInv, disInv };
+          cascade = { gray, disBtnSvg, disAriaSvg, linkSvg, enSw, disSw, enTab, disTab, enInv, disInv };
         } finally {
           probe.remove();
         }
@@ -315,7 +323,10 @@ export async function runForcedColorsBehavioralSuite({
       fcForms.cascade.disTab !== fcForms.cascade.gray ||
       fcForms.cascade.disTab === fcForms.cascade.enTab ||
       fcForms.cascade.disInv !== fcForms.cascade.gray ||
-      fcForms.cascade.disInv === fcForms.cascade.enInv
+      fcForms.cascade.disInv === fcForms.cascade.enInv ||
+      fcForms.cascade.disBtnSvg !== fcForms.cascade.gray ||
+      fcForms.cascade.disAriaSvg !== fcForms.cascade.gray ||
+      fcForms.cascade.linkSvg === fcForms.cascade.gray
     ) {
       throw new Error(`[ForcedColors] Forms/cascade assertions failed: ${JSON.stringify(fcForms)}`);
     }
@@ -448,8 +459,10 @@ export async function runForcedColorsBehavioralSuite({
       throw new Error(`[ForcedColors] Tabs forced-colors assertion failed: ${JSON.stringify(fcTabs)}`);
     }
 
+    await runForcedColorsDialsSuite({ cdp, evalJs, waitForCondition, clickElement, pressKey, qaDir });
+
     console.log(
-      `    PASS Forced Colors (contrast=High, Ghost 0-jump ${fcOverview.ghostW.toFixed(1)}x${fcOverview.ghostH.toFixed(1)}, Tooltip 0-jump ${fcTooltip.w.toFixed(1)}x${fcTooltip.h.toFixed(1)}, :focus-visible=${fcOverview.focusOutlineW}px, Tabs distinct Highlight, Switch thumb=${fcForms.switchThumbBorderW}px, invalid=${fcForms.invalidBorderW}px ${fcForms.invalidBorderStyle}, disabled GrayText precedence ok)`
+      `    PASS Forced Colors (contrast=High, Ghost 0-jump ${fcOverview.ghostW.toFixed(1)}x${fcOverview.ghostH.toFixed(1)}, Tooltip 0-jump ${fcTooltip.w.toFixed(1)}x${fcTooltip.h.toFixed(1)}, :focus-visible=${fcOverview.focusOutlineW}px, Tabs distinct Highlight, Switch thumb=${fcForms.switchThumbBorderW}px, invalid=${fcForms.invalidBorderW}px ${fcForms.invalidBorderStyle}, disabled GrayText + Dial/RotaryDial pixel contrast & shape ok)`
     );
   } finally {
     await cdp.send("Emulation.setEmulatedMedia", { features: [] });

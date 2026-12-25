@@ -54,7 +54,7 @@ fn a_fill_without_length_draws_nothing_and_runs_both_ways() {
 #[test]
 fn the_gap_is_cut_out_of_the_scale_and_the_dot_lies_in_it() {
     let g = geometry(DialShape::Open, DialScale::Band);
-    let dot = DialDot { at: 0.5, color: Some(RED) };
+    let dot = DialDot { at: 0.5, paint: Some(RED.into()) };
     let picture = g.picture(g.track(&GRAY.into()), Some(dot));
     let items = picture.items();
     let [SvgItem::Clip { path, children, .. }, SvgItem::Shape(shape)] = &items[..] else { panic!("{items:?}") };
@@ -95,7 +95,7 @@ fn degenerate_sizes_draw_nothing_and_invalid_angles_fall_back() {
         let g = DialGeometry { size, thickness, shape: DialShape::Ring, scale: DialScale::Band };
         assert!(g.track(&RED.into()).is_empty(), "{size} {thickness}");
         assert!(g.fill(&RED.into(), 0.0, 1.0).is_empty());
-        assert_eq!(g.picture(Vec::new(), Some(DialDot { at: 0.5, color: Some(RED) })).shape_count(), 0);
+        assert_eq!(g.picture(Vec::new(), Some(DialDot { at: 0.5, paint: Some(RED.into()) })).shape_count(), 0);
     }
     let odd = geometry(DialShape::Arc { start_rad: f32::NAN, sweep_rad: 1.0 }, DialScale::Band);
     assert_eq!(odd.arc(), geometry(DialShape::Open, DialScale::Band).arc());
@@ -351,4 +351,86 @@ fn the_dial_grows_with_the_system_text_size() {
     assert_eq!(width(1.0), 100.0);
     assert_eq!(width(2.0), Theme::LIGHT.with_text_scale(2.0).scaled_control_px(100.0));
     assert!(width(2.0) > 150.0);
+}
+
+#[test]
+fn high_contrast_encodes_value_by_shape_and_renders_slot_free_web_svg() {
+    use nativeview_backend_web::WebBackend;
+    use nativeview_interop::traits::HighContrast;
+    use nativeview_svg_web::SvgWebSystem;
+    use crate::theme::{Theme, ThemeProvider};
+
+    let render_dial = |hc_trait: bool, theme: Theme, scale: DialScale, no_fill: bool| {
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let mut b = Dial::builder()
+                .value(70.0)
+                .max(100.0)
+                .size_px(100.0)
+                .thickness_px(Some(10.0))
+                .scale(scale)
+                .test_id("dial");
+            if no_fill {
+                b = b.fill(DialPaint::None).marker(DialMarker::Dot);
+            }
+            TraitValueScope::<HighContrast, _>::new(
+                hc_trait,
+                ThemeProvider::builder().theme(theme).children(AnyView::new(b.build())).build(),
+            )
+        });
+        let _ = surface.reconcile(FrameId(1));
+        surface
+    };
+
+    // Normal mode: literal colors, equal stroke widths, no Svg::tint.
+    let normal = render_dial(false, Theme::LIGHT, DialScale::Band, false);
+    let dial_n = normal.store().get_by_test_id("dial").unwrap();
+    let (track_n, fill_n) = (normal.store().children(dial_n)[0], normal.store().children(dial_n)[1]);
+    let track_n_row = normal.store().try_row::<Svg>(track_n).unwrap();
+    let fill_n_row = normal.store().try_row::<Svg>(fill_n).unwrap();
+    assert!(track_n_row.tint().is_none() && fill_n_row.tint().is_none());
+    let track_n_w = normal.store().resource::<SvgPicture>(track_n_row.picture()).unwrap().shapes().next().unwrap().stroke_width();
+    let fill_n_w = normal.store().resource::<SvgPicture>(fill_n_row.picture()).unwrap().shapes().next().unwrap().stroke_width();
+    assert!((track_n_w - 10.0).abs() < 1e-3 && (fill_n_w - 10.0).abs() < 1e-3);
+
+    // High-contrast trait on a pinned light theme: thin rail vs full fill, Paint::CURRENT_COLOR + tint.
+    let hc = render_dial(true, Theme::LIGHT, DialScale::Band, false);
+    let dial_hc = hc.store().get_by_test_id("dial").unwrap();
+    let (track_hc, fill_hc) = (hc.store().children(dial_hc)[0], hc.store().children(dial_hc)[1]);
+    let track_hc_row = hc.store().try_row::<Svg>(track_hc).unwrap();
+    let fill_hc_row = hc.store().try_row::<Svg>(fill_hc).unwrap();
+    assert!(track_hc_row.tint().is_some() && fill_hc_row.tint().is_some());
+    let track_hc_s = hc.store().resource::<SvgPicture>(track_hc_row.picture()).unwrap().shapes().next().unwrap();
+    let fill_hc_s = hc.store().resource::<SvgPicture>(fill_hc_row.picture()).unwrap().shapes().next().unwrap();
+    assert_eq!(track_hc_s.stroke_width(), 2.5, "thin rail under high contrast");
+    assert_eq!(fill_hc_s.stroke_width(), 10.0, "full-weight fill under high contrast");
+    assert_eq!(track_hc_s.stroke(), Some(Paint::CURRENT_COLOR));
+    assert_eq!(fill_hc_s.stroke(), Some(Paint::CURRENT_COLOR));
+
+    // Real WebBackend + SvgWebSystem output: currentColor var, distinct widths, zero data-slot in SVG CSS.
+    let mut web = WebBackend::new();
+    web.register_table_system(SvgWebSystem);
+    let ssr = web.render_ssr(hc.store());
+    assert!(ssr.html.contains("stroke=\"var(--nv-svg-tint,currentColor)\""), "{}", ssr.html);
+    assert!(ssr.html.contains("stroke-width=\"2.5\""), "{}", ssr.html);
+    assert!(ssr.html.contains("stroke-width=\"10\""), "{}", ssr.html);
+    assert!(
+        ssr.style_css.contains("@media (forced-colors:active){svg.nv{--nv-svg-tint:currentColor!important}}"),
+        "{}",
+        ssr.style_css
+    );
+    assert!(!ssr.style_css.contains("data-slot"), "no UI slot names in SVG CSS: {}", ssr.style_css);
+
+    // No-fill dial (like AQI) keeps full track weight even in high-contrast theme.
+    let no_fill = render_dial(false, Theme::HIGH_CONTRAST_LIGHT, DialScale::Band, true);
+    let dial_nf = no_fill.store().get_by_test_id("dial").unwrap();
+    let track_nf = no_fill.store().children(dial_nf)[0];
+    let track_nf_pic = no_fill.store().resource::<SvgPicture>(no_fill.store().try_row::<Svg>(track_nf).unwrap().picture()).unwrap();
+    assert_eq!(track_nf_pic.shapes().next().unwrap().stroke_width(), 10.0);
+
+    // Dots scale in high contrast: small unlit dots vs full lit dots.
+    let dots = render_dial(true, Theme::LIGHT, DialScale::Dots(20), false);
+    let dial_d = dots.store().get_by_test_id("dial").unwrap();
+    let track_d_w = dots.store().resource::<SvgPicture>(dots.store().try_row::<Svg>(dots.store().children(dial_d)[0]).unwrap().picture()).unwrap().shapes().next().unwrap().stroke_width();
+    let fill_d_w = dots.store().resource::<SvgPicture>(dots.store().try_row::<Svg>(dots.store().children(dial_d)[1]).unwrap().picture()).unwrap().shapes().next().unwrap().stroke_width();
+    assert!(track_d_w < fill_d_w * 0.5, "rail dots ({track_d_w}) must be clearly smaller than fill dots ({fill_d_w})");
 }

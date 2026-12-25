@@ -13,7 +13,7 @@ use core::f64::consts::{FRAC_PI_2, TAU};
 use nativeview_abi::ColorRgba;
 
 use super::{
-    Affine2D, GradientStop, LinearGradient, SpreadMethod, StrokeCap, VectorPathCmd, VectorShape, MAX_SVG_GRADIENT_STOPS,
+    Affine2D, GradientStop, LinearGradient, Paint, SpreadMethod, StrokeCap, VectorPathCmd, VectorShape, MAX_SVG_GRADIENT_STOPS,
 };
 
 /// Appends the cubics of the arc from `from` to `to` (radii `rx`/`ry`, x-axis rotation in
@@ -218,8 +218,8 @@ impl CircularArc {
     }
 
     /// The arc stroked with round caps.
-    pub fn stroke(&self, width: f32, color: ColorRgba) -> VectorShape {
-        VectorShape::stroked(self.path(), color, width)
+    pub fn stroke(&self, width: f32, paint: impl Into<Paint>) -> VectorShape {
+        VectorShape::stroked(self.path(), paint, width)
     }
 
     /// The part `from..to` stroked in the colors `stops` has there, `stops` spanning the whole

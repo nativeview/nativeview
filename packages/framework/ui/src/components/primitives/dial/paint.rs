@@ -5,7 +5,7 @@ use core::f32::consts::{FRAC_PI_2, TAU};
 
 use nativeview_abi::ColorRgba;
 use nativeview_primitives::rotary_dial::{DEFAULT_DIAL_START_ANGLE_RAD, DEFAULT_DIAL_SWEEP_ANGLE_RAD};
-use nativeview_svg::{CircularArc, FillRule, GradientStop, SvgItem, SvgPicture, VectorPathCmd, VectorShape};
+use nativeview_svg::{CircularArc, FillRule, GradientStop, Paint, SvgItem, SvgPicture, VectorPathCmd, VectorShape};
 
 /// Part of the circle a dial covers.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -76,6 +76,29 @@ impl DialPaint {
     }
 }
 
+/// How a dial layer encodes its weight and ink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DialLayerRole {
+    /// Normal mode: literal colors / gradients at full scale weight.
+    Normal,
+    /// High-contrast unlit rail: thinner band, smaller dots, or shorter ticks in `currentColor`.
+    HighContrastRail,
+    /// High-contrast active fill or standalone scale: full weight in `currentColor`.
+    HighContrastSolid,
+}
+
+/// Thin-rail stroke width in high-contrast mode when a full-weight fill sits over the track.
+#[inline]
+pub(super) fn high_contrast_rail_width(thickness: f32) -> f32 {
+    (thickness * 0.25).clamp(2.0, 3.5).min(thickness * 0.45)
+}
+
+/// Unlit-dot diameter in high-contrast mode when full-size lit dots sit over the track.
+#[inline]
+pub(super) fn high_contrast_dot_width(thickness: f32) -> f32 {
+    (thickness * 0.42).clamp(1.4, 3.5).min(thickness * 0.5)
+}
+
 /// Radius of the gap around a marker dot, in scale thicknesses.
 const GAP_RADIUS: f32 = 0.85;
 
@@ -124,8 +147,8 @@ impl DialGeometry {
                 children: scale.into_iter().map(SvgItem::Shape).collect(),
             });
         }
-        if let Some(color) = marker.color {
-            items.push(SvgItem::Shape(self.arc().slice(marker.at, marker.at).stroke(self.thickness, color)));
+        if let Some(paint) = marker.paint {
+            items.push(SvgItem::Shape(self.arc().slice(marker.at, marker.at).stroke(self.thickness, paint)));
         }
         SvgPicture::from_items(view_box, items)
     }
@@ -134,31 +157,66 @@ impl DialGeometry {
         self.thickness > 0.0 && self.arc().radius > 0.0
     }
 
-    /// Draws `paint` on the scale from fraction `from` to fraction `to`.
-    fn paint(&self, out: &mut Vec<VectorShape>, paint: &DialPaint, from: f32, to: f32) {
+    /// Draws `paint` on the scale from fraction `from` to fraction `to` using `role`.
+    fn paint_with_role(&self, out: &mut Vec<VectorShape>, paint: &DialPaint, from: f32, to: f32, role: DialLayerRole) {
         if *paint == DialPaint::None || !self.is_visible() {
             return;
         }
         let arc = self.arc();
         let (count, half, width) = match self.scale {
             DialScale::Band => {
-                match paint {
-                    DialPaint::Gradient(stops) => out.extend(arc.stroke_gradient(self.thickness, stops, from, to)),
-                    _ => out.push(arc.slice(from, to).stroke(self.thickness, paint.color_at(0.0))),
+                match role {
+                    DialLayerRole::Normal => match paint {
+                        DialPaint::Gradient(stops) => out.extend(arc.stroke_gradient(self.thickness, stops, from, to)),
+                        _ => out.push(arc.slice(from, to).stroke(self.thickness, paint.color_at(0.0))),
+                    },
+                    DialLayerRole::HighContrastRail => {
+                        out.push(arc.slice(from, to).stroke(high_contrast_rail_width(self.thickness), Paint::CURRENT_COLOR));
+                    }
+                    DialLayerRole::HighContrastSolid => {
+                        out.push(arc.slice(from, to).stroke(self.thickness, Paint::CURRENT_COLOR));
+                    }
                 }
                 return;
             }
-            DialScale::Dots(count) => (count, 0.0, self.thickness),
+            DialScale::Dots(count) => {
+                let w = match role {
+                    DialLayerRole::HighContrastRail => high_contrast_dot_width(self.thickness),
+                    DialLayerRole::Normal | DialLayerRole::HighContrastSolid => self.thickness,
+                };
+                (count, 0.0, w)
+            }
             // Round caps reach half the line's width past its ends.
             DialScale::Ticks(count) => {
-                let width = (self.size / 64.0).clamp(1.0, self.thickness);
-                (count, (self.thickness - width) * 0.5, width)
+                let base_w = (self.size / 64.0).clamp(1.0, self.thickness);
+                let full_half = (self.thickness - base_w) * 0.5;
+                match role {
+                    DialLayerRole::Normal => (count, full_half, base_w),
+                    DialLayerRole::HighContrastRail => {
+                        let w = (base_w * 0.85).max(1.0).min(self.thickness);
+                        (count, (full_half * 0.42).max(0.0), w)
+                    }
+                    DialLayerRole::HighContrastSolid => {
+                        let w = (base_w * 1.25).min(self.thickness);
+                        (count, ((self.thickness - w) * 0.5).max(0.0), w)
+                    }
+                }
             }
         };
         // An open scale has a mark at both ends. On a circle the last mark's step ends at the
         // first mark, so `k` of `count` steps light `k` marks.
         let end = if arc.is_closed() { -EPS } else { EPS };
         let (lo, hi) = (from.min(to) - EPS, from.max(to) + end);
+        if role != DialLayerRole::Normal {
+            let mut path = Vec::new();
+            for t in arc.marks(count).filter(|t| (lo..=hi).contains(t)) {
+                arc.push_tick(&mut path, t, -half, half);
+            }
+            if !path.is_empty() {
+                out.push(VectorShape::stroked(path, Paint::CURRENT_COLOR, width));
+            }
+            return;
+        }
         // Marks of one color share a shape.
         let mut run: Option<(ColorRgba, Vec<_>)> = None;
         for t in arc.marks(count).filter(|t| (lo..=hi).contains(t)) {
@@ -175,20 +233,32 @@ impl DialGeometry {
         }
     }
 
-    /// The whole scale in `track`.
-    pub fn track(&self, track: &DialPaint) -> Vec<VectorShape> {
+    /// The whole scale in `track` under `role`.
+    pub fn track_with_role(&self, track: &DialPaint, role: DialLayerRole) -> Vec<VectorShape> {
         let mut shapes = Vec::new();
-        self.paint(&mut shapes, track, 0.0, 1.0);
+        self.paint_with_role(&mut shapes, track, 0.0, 1.0, role);
         shapes
     }
 
-    /// The scale between `origin` and `value` (fractions) in `fill`.
-    pub fn fill(&self, fill: &DialPaint, origin: f32, value: f32) -> Vec<VectorShape> {
+    /// The whole scale in `track` (normal mode).
+    #[cfg(test)]
+    pub fn track(&self, track: &DialPaint) -> Vec<VectorShape> {
+        self.track_with_role(track, DialLayerRole::Normal)
+    }
+
+    /// The scale between `origin` and `value` (fractions) in `fill` under `role`.
+    pub fn fill_with_role(&self, fill: &DialPaint, origin: f32, value: f32, role: DialLayerRole) -> Vec<VectorShape> {
         let mut shapes = Vec::new();
         if (value - origin).abs() > EPS {
-            self.paint(&mut shapes, fill, origin, value);
+            self.paint_with_role(&mut shapes, fill, origin, value, role);
         }
         shapes
+    }
+
+    /// The scale between `origin` and `value` (fractions) in `fill` (normal mode).
+    #[cfg(test)]
+    pub fn fill(&self, fill: &DialPaint, origin: f32, value: f32) -> Vec<VectorShape> {
+        self.fill_with_role(fill, origin, value, DialLayerRole::Normal)
     }
 }
 
@@ -198,5 +268,5 @@ pub(super) struct DialDot {
     /// Fraction of the scale.
     pub at: f32,
     /// `None` cuts the gap only.
-    pub color: Option<ColorRgba>,
+    pub paint: Option<Paint>,
 }

@@ -10,7 +10,7 @@ use nativeview_style::TypedStyle;
 use nativeview_svg::{Paint, SvgPicture, SvgValue, VectorShape, parse_svg_path_data};
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    Appearance, GradientStop, Dial, DialMarker, DialPaint, DialScale, DialShape, Skin, ThemeConfig, ThemeProvider, use_theme,
+    GradientStop, Dial, DialMarker, DialPaint, DialScale, DialShape, Skin, ThemeConfig, ThemeMode, ThemeProvider, use_theme,
 };
 use nativeview_view::{AnyView, LeafNode, Node, Prop, Text, View, component, table_value, view};
 
@@ -257,7 +257,7 @@ fn orbit() -> AnyView {
                 marker_view: glyph(SATELLITE, 18.0, ink),
                 marker_turns: true,
             ) {
-                Node(style: TypedStyle::new().width_px(12.0).height_px(12.0).radius(6.0).border(6.0, BLUE))
+                Node(style: TypedStyle::new().width_px(12.0).height_px(12.0).radius(6.0).bg(BLUE))
             }
         }
     })
@@ -310,10 +310,10 @@ pub fn DialGallery(
         with_repeat(with_timing(span, (span * 1_000.0) as u32, EasingCurve::Linear), Repeat::Infinite, false)
     });
     let step = Memo::new(move || still.unwrap_or_else(|| (seconds.get() / STEP_S) as usize % STEPS));
-    let appearance = if dark { Appearance::DARK } else { Appearance::LIGHT };
-    let theme = ThemeConfig::new(Skin::Precision).resolve(appearance);
+    let mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
+    let config = ThemeConfig::new(Skin::Precision).with_mode(mode);
     view! {
-        ThemeProvider(theme: theme) {
+        ThemeProvider(config: Some(config)) {
             Node(style: move || {
                 TypedStyle::col()
                     .align(FlexAlign::Center)
