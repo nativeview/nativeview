@@ -343,8 +343,6 @@ fn extract_field_ident(pat: &Pat, idx: usize) -> syn::Result<Ident> {
     }
 }
 
-}
-
 #[cfg(test)]
 mod tests {
     use super::expand_component;
