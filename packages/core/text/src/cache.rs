@@ -116,14 +116,17 @@ pub(crate) fn min_content_wrap(word_break: WordBreak, overflow_wrap: OverflowWra
     }
 }
 
-/// How far a line may stick out of its wrap width: more than the error of subtracting `f32` box
-/// edges, less than anything visible. A text whose line is exactly as wide as its box keeps it.
-const WRAP_TOLERANCE: f32 = 1.0 / 64.0;
-
-/// Sets the wrap width and height limit of `buffer`: the only place that does, so measuring,
-/// painting, hit-testing and caret movement break the same lines for the same box width.
-pub(crate) fn set_buffer_size(buffer: &mut Buffer, wrap_width: Option<f32>, height: Option<f32>) {
-    buffer.set_size(wrap_width.map(|w| w + WRAP_TOLERANCE), height);
+/// The width at which the text of a box of `rect_width` wraps when it is painted, hit-tested, or
+/// its nodes are located.
+///
+/// It is wider than the box on purpose. Text is measured at the exact width of its content, and
+/// layout then moves the edges of every box to whole pixels, which can take almost a pixel away.
+/// Wrapping at the narrower width would break more lines than the box is high for. The other way
+/// round, a wider text can need a line less than measured, and the box shows a blank line.
+#[inline]
+pub fn wrap_width_from_rect(rect_width: f32) -> Option<f32> {
+    (rect_width.is_finite() && rect_width > 0.0)
+        .then(|| canonical_f32((rect_width.min(MAX_LAYOUT_WIDTH) + 0.25).ceil()))
 }
 
 /// Sanitizes and quantizes `align_width` to quarter-pixel steps, guaranteed finite & `>= 0.0`
@@ -222,7 +225,7 @@ pub(crate) fn layout_text_with_family(
 ) -> Buffer {
     let mut buffer = Buffer::new_empty(Metrics::new(params.font_size, params.line_height()));
     buffer.set_wrap(Wrap::WordOrGlyph);
-    set_buffer_size(&mut buffer, params.wrap_width, None);
+    buffer.set_size(params.wrap_width, None);
     {
         let family = if !font_family.trim().is_empty() {
             font_system.resolve_css_family(font_family)

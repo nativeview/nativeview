@@ -12,7 +12,7 @@ use nativeview_hash::xxh64;
 use nativeview_tables::tables::{CornerCurve, TextAlign};
 use nativeview_text::{
     canonical_f32, effective_paragraph_align, for_each_bitmap_cell_in_glyph,
-    for_each_bitmap_glyph_pass, sanitize_font_size, sanitize_font_weight,
+    for_each_bitmap_glyph_pass, sanitize_font_size, sanitize_font_weight, wrap_width_from_rect,
     CosmicTextEngine, OutlineCommand, ShapedParagraph, ShapedRuns, TextLayoutParams,
 };
 use rustc_hash::FxHashMap;
@@ -78,8 +78,9 @@ impl TextShapingCache {
         box_width: f32,
     ) -> &ShapedRuns {
         self.sync_epoch(engine.font_epoch());
-        let params = TextLayoutParams::new(font_size, font_weight, text_align, Some(box_width), box_width);
-        let width_bits = canonical_f32(box_width).to_bits();
+        let wrap_width = wrap_width_from_rect(box_width);
+        let params = TextLayoutParams::new(font_size, font_weight, text_align, wrap_width, box_width);
+        let width_bits = canonical_f32((box_width * 4.0).round() * 0.25).to_bits();
         let fs_bits = params.font_size_bits();
         let key = plain_cache_key(text, fs_bits, params.font_weight, params.text_align, width_bits);
 
@@ -118,7 +119,7 @@ impl TextShapingCache {
         box_width: f32,
     ) -> Option<&ShapedParagraph> {
         self.sync_epoch(engine.font_epoch());
-        let width_bits = canonical_f32(box_width).to_bits();
+        let width_bits = canonical_f32((box_width * 4.0).round() * 0.25).to_bits();
         let key = paragraph_cache_key(para.paint_hash, width_bits);
 
         let hit = self

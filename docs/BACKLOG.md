@@ -66,6 +66,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
 
 ## P1 — Styling, Layout, Effects & Rendering Engine
 
+- [ ] **Color emoji are painted in the color of the text on Linux**: `color_emoji_preserves_rgba_color_adjacent_text_tinting_and_inline_baseline_stability` (`packages/backends/skia`) fails on the CI machine (`fonts-noto-color-emoji` is installed): 😀 has ink where it should, and not one pixel of color. Find out which face the fallback picks and in which format its glyphs are.
+- [ ] **Text can show a blank line below it in a box of a fractional width**: text is measured at the exact width of its content and painted at the width of its box after that was moved to whole pixels, rounded up (`wrap_width_from_rect`). When the text needs a line less at the wider width, the box stays as high as measured. Exact would be to paint at the width layout measured with.
 - [ ] **Balanced headings and visual order**: `TypedStyle` has neither `text-wrap: balance | pretty` nor `order`. Pages set the first in a document stylesheet and rebuild a flex row as a grid for the second (moving a navigation row below the brand on a narrow screen).
 - [ ] **Style IR v2 Deferred Follow-Ups (`before:`/`after:`, SVG `clip-path: path(...)`)**:
   - Evaluate cross-platform `before:` / `after:` pseudo-elements (explicitly deferred from Style IR v2).

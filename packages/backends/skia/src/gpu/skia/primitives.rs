@@ -18,7 +18,7 @@ use crate::gpu::shadow_geometry::{
     MAX_BLUR_SIGMA,
 };
 use crate::text::{CosmicTextEngine, TextAlign};
-use crate::text_cache::{sanitize_font_size, sanitize_font_weight, TextLayoutParams};
+use crate::text_cache::{sanitize_font_size, sanitize_font_weight, wrap_width_from_rect, TextLayoutParams};
 
 /// Returns `(geom_scale, min_axis_scale)` of `canvas`'s current local-to-device 2D affine CTM.
 /// Delegates to [`linear_ctm_scales`] (`sx.sqrt() * sy.sqrt()`) to avoid `sx * sy` overflow.
@@ -514,7 +514,8 @@ pub(crate) fn draw_text_cached(
         draw_bitmap_text_skia(canvas, text_paint, params);
         return;
     }
-    let layout_params = TextLayoutParams::new(font_size, font_weight, text_align, Some(rect.width), rect.width);
+    let wrap_width = wrap_width_from_rect(rect.width);
+    let layout_params = TextLayoutParams::new(font_size, font_weight, text_align, wrap_width, rect.width);
     let Some(blob) = caches.get_or_build_text_blob(font_mgr, text_engine, text, layout_params) else {
         // If typeface decoding failed (e.g. corrupt font file), degrade gracefully to the
         // embedded 5x7 bitmap fallback so text never silently vanishes.

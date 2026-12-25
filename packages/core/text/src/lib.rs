@@ -44,7 +44,7 @@ pub use bitmap_font::{
 pub use cache::{
     canonical_f32, line_align_offset_logical, line_height_for, normalize_text_align,
     parse_font_weight, sanitize_align_width, sanitize_font_size, sanitize_font_weight,
-    sanitize_wrap_width, FontFaceSource, ShapedGlyph, ShapedRuns, TextAlign,
+    sanitize_wrap_width, wrap_width_from_rect, FontFaceSource, ShapedGlyph, ShapedRuns, TextAlign,
     TextLayoutParams, DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, LINE_HEIGHT_MULTIPLIER,
 };
 pub use family::{
