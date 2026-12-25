@@ -4,6 +4,7 @@ mod commands;
 mod foreign;
 mod fragments;
 mod harness;
+mod html;
 mod random;
 mod refusals;
 mod rewrites;

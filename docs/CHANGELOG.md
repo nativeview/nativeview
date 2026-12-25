@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## The editor reads and writes the clipboard's HTML
+
+- **`HtmlRules` (`packages/framework/editor/src/html/`)**: an app names the blocks and the formatting it knows; `read` turns pasted HTML into a `Fragment` for `Editor::paste`, `write` turns a copy into HTML. What an app does not know keeps its words and loses its looks. Nothing is run, and addresses other than web, mail, and phone become plain text.
+- **Word and Google Docs**: Word's lists, which are paragraphs with a typed sign, are lists again, and the wrapper that Google Docs writes in bold is not bold.
+- **Hidden text is left out and reported (`Pasted::hidden`)**: text that its page did not show, by style, size, or the color of its ground.
+
+---
+
 ## A Busy Button Keeps Its Size
 
 - **`loading` never resizes a button**: `Button` put dots in front of its label and grew, `IconButton` swapped its icon for them. Both now keep their content in place, hide it by opacity, and draw the dots on top. The content stays the accessible name.
