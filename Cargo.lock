@@ -4499,7 +4499,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-animated-icons"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4519,7 +4519,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-animated-icons-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-animated-icons",
  "nativeview-lottie",
