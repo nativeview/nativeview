@@ -13,6 +13,7 @@ use nativeview_lottie::LottieAsset;
 
 use super::archive::{
     collect_files_recursive, decode_tgs_gzip, extract_dotlottie_json, extract_tgz_entries,
+    is_metadata_json,
 };
 
 /// Default npm registry endpoint for `@lottiefiles/generative-icons`.
@@ -362,12 +363,41 @@ fn compile_entries(
         return Err(format!("invalid animated icon pack prefix {prefix:?}"));
     }
 
+    let mut license_spdx = opts.license_spdx.clone();
+    let mut author = opts.author.clone();
+    let mut version = opts.version.clone();
     let mut reverse_companions: HashSet<String> = HashSet::new();
     let mut staged: BTreeMap<String, StagedSource> = BTreeMap::new();
     let mut skipped: Vec<(String, String)> = Vec::new();
 
     for (rel_path, bytes) in raw_entries {
         let lower_path = rel_path.to_ascii_lowercase();
+        let file_name = Path::new(&lower_path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if is_metadata_json(file_name) {
+            if matches!(file_name, "manifest.json" | "package.json")
+                && let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            {
+                if license_spdx.is_empty()
+                    && let Some(v) = meta.get("license").and_then(serde_json::Value::as_str)
+                {
+                    license_spdx = v.to_owned();
+                }
+                if version.is_empty()
+                    && let Some(v) = meta.get("version").and_then(serde_json::Value::as_str)
+                {
+                    version = v.to_owned();
+                }
+                if author.is_empty()
+                    && let Some(v) = meta.get("author").and_then(serde_json::Value::as_str)
+                {
+                    author = v.to_owned();
+                }
+            }
+            continue;
+        }
         let ext = if lower_path.ends_with(".lottie") {
             "lottie"
         } else if lower_path.ends_with(".tgs") {
@@ -447,9 +477,9 @@ fn compile_entries(
     }
 
     let mut builder = AnimatedIconPackBuilder::new(prefix.clone())
-        .license_spdx(opts.license_spdx.clone())
-        .author(opts.author.clone())
-        .version(opts.version.clone())
+        .license_spdx(license_spdx.clone())
+        .author(author)
+        .version(version)
         .include_names(opts.include_names);
 
     let mut packed_count = 0usize;
@@ -476,7 +506,7 @@ fn compile_entries(
     let bytes = builder.build().map_err(|e| e.to_string())?;
     Ok(AnimatedPackReport {
         prefix,
-        license_spdx: opts.license_spdx.clone(),
+        license_spdx,
         packed_count,
         skipped,
         bytes,

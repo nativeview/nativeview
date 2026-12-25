@@ -15,6 +15,22 @@ const MAX_TGZ_STREAM_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_TGZ_ENTRIES: usize = 16_384;
 const MAX_TGZ_TOTAL_BYTES: usize = 128 * 1024 * 1024;
 
+/// Returns `true` for non-Lottie catalog/package/schema JSON metadata files that should be
+/// skipped when scanning animated icon directories or npm tarballs.
+pub(crate) fn is_metadata_json(file_name: &str) -> bool {
+    matches!(
+        file_name,
+        "manifest.json"
+            | "package.json"
+            | "metadata.json"
+            | "catalog.json"
+            | "release.json"
+            | "tsconfig.json"
+            | "composer.json"
+    ) || file_name.ends_with(".icon.json")
+        || file_name.ends_with(".schema.json")
+}
+
 pub(crate) fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in std::fs::read_dir(dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?

@@ -162,6 +162,18 @@ pub fn detect_animated_icon_flags(
     if asset.header().slot_count > 0 {
         flags = flags.union(AnimatedIconFlags::HAS_SLOTS);
     }
+    let color_slot_count = (0..asset.header().slot_count as usize)
+        .filter_map(|i| asset.view().slot_at(i))
+        .filter(|s| s.kind == nativeview_lottie::policy::LOTTIE_SLOT_COLOR)
+        .count();
+    if asset.header().gradient_count > 0
+        || color_slot_count >= 2
+        || asset.slot("color.secondary").is_some()
+        || asset.slot("color.accent").is_some()
+        || asset.slot("color.surface").is_some()
+    {
+        flags = flags.union(AnimatedIconFlags::MULTICOLOR);
+    }
     let has_stateful_marker = asset.marker("active").is_some()
         || asset.marker("select").is_some()
         || asset.marker("deselect").is_some()
