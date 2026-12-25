@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `v0.2.0` Full-Catalog Multi-Registry Release
+
+- **Expanded every publish pipeline from Wave 1 subsets to the full repository catalog at `0.2.0`**:
+  - **Rust / crates.io**: expanded from 191 to **265** publishable crates across 22 topological layers (wired `nativeview-editor` behind `nativeview`'s `editor` feature, removed parent-escape paths in `camera`/`desktop-menu`/`layout-yoga` `build.rs`, mirrored `nv/os_modules/win_display_layout.h` into `nativeview-module-build`, fixed `gio-unix-2.0` Linux linkage in `packages/modules/share/build.rs` and `cxx/cmake/NvModuleCxx.cmake`, and synced all crate READMEs).
+  - **npm (`@nativeview/*`)**: expanded from 17 to **61** publishable packages (56 on-disk manifests including `@nativeview/widgets` + 5 staged CLI platform binaries), removed monorepo escape paths in `@nativeview/host` / `query` / `http` / `storage`, split `napi_transport.ts` under the 650-line limit, and published **61/61** packages with Sigstore provenance (`nv 0.2.0` clean-room verified).
+  - **Maven Central (`io.github.nativeview:*`)**: expanded from 35 to **97** Android/Compose/JVM artifacts (`gradle/publish-settings.gradle.kts`, fixed `host-java` Javadoc warnings, added missing `desktop-menu/android/settings.gradle.kts`), published **97/97** artifacts to `repo1.maven.org`, and clean-room verified.
+  - **SwiftPM (`nativeview/nativeview-swift`) & Unified CMake SDK**: expanded `swift_mirror` from 33 to **118** library products (**162** targets across all 67 non-example `Package.swift` manifests) and `sdk.rs` from 54 to all **63/63** capability modules; published and clean-room verified `v0.2.0` GitHub Release (SLSA L3 provenance), Unified CMake SDK, SwiftPM mirror, and Homebrew tap (`nativeview/tap/nativeview`).
+  - **pub.dev (`nativeview_*`)**: expanded from 64 to **100** publishable Dart/Flutter packages across 5 topological layers + **7** Darwin podspecs with generalized `nv-repo pub stage-darwin-vendor` staging; published the first **51/100** packages (48 brand-new packages + `nativeview_standard_flutter` await pub.dev's 12 new-packages/day quota) and clean-room verified `nativeview_host 0.2.0`.
+
+---
+
 ## Animated Vector Icons and Lottie `NVLT` v2
 
 - **`NVLT` v2 and `NVLS` v1 across every host (`packages/modules/lottie/`)**: upgraded the flat Lottie binary format, JSON parser, builder, and every host evaluator and renderer (Rust/Skia, Web/WASM, TUI, C++20, Apple CoreGraphics/SwiftUI, Windows Direct2D, GTK4 Cairo, Qt 6 `QPainter`, Android Views, Jetpack Compose, Dart/Flutter, and TypeScript Canvas2D) with Lottie 2.0 property slots (`nv.res.lottie_slots`, `"NVLS"`), sorted named markers (`O(log M)`), linear and radial gradients with focal points, stroke dashes, alpha and inverted-alpha track mattes (including `masksProperties` lowering to synthetic mattes), directional RTL mirroring, tint and inherited `Typography::color`, and zero-allocation static-word backing (`LottieWords::Static`).
