@@ -87,7 +87,7 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('taps dispatch press events and wheel / drag scroll the container', (tester) async {
+  testWidgets('taps dispatch press events, a cancelled contact none', (tester) async {
     final seen = <RuntimeEvent>[];
     c.onEvent = seen.add;
     await tester.pumpWidget(liveHost(c));
@@ -140,6 +140,15 @@ void main() {
     expect(c.withTree(_texts), textBeforeCancel, reason: 'a cancelled contact never presses');
     expect(c.frameCount, greaterThan(framesBefore));
     expect(() => c.sendCommand('bad', {'v': Object()}), throwsArgumentError);
+
+  });
+
+  // On a fresh surface: a tap may have opened something that covers the page.
+  testWidgets('wheel, drag and trackpad scroll the container', (tester) async {
+    final seen = <RuntimeEvent>[];
+    c.onEvent = seen.add;
+    await tester.pumpWidget(liveHost(c));
+    await settle(tester, c);
 
     // A point where the innermost scroll container is a tall one: it takes the wheel there.
     final (scroller, at) = c.withTree((t) {
