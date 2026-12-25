@@ -5959,6 +5959,7 @@ dependencies = [
  "nativeview-view-syntax",
  "nativeview-workspace-hack",
  "syn 2.0.119",
+ "unicode-width",
 ]
 
 [[package]]

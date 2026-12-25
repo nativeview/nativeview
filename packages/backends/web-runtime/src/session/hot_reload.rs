@@ -1,8 +1,51 @@
 //! Dev-only binary hot-reload action types and `WebAppSession::handle_hot_patch*` methods.
 
+use nativeview_abi::SurfaceId;
 use nativeview_engine::HotPatchMsg;
 
 use crate::session::WebAppSession;
+
+/// Builds a surface- and mount-scoped `sessionStorage` key for preserving reactive state across
+/// a Tier-2 web reload.
+pub fn reload_state_storage_key(ws_url: &str, surface_id: SurfaceId, mount_id: &str) -> String {
+    format!("nv:dev:reload_state:{ws_url}:{}:{mount_id}", surface_id.raw())
+}
+
+/// Encodes a pre-reload state snapshot for `sessionStorage`, attaching `place_remap` **only** when
+/// `base_generation != 0 && current_generation == base_generation`, and tagging the payload with
+/// the target `generation`.
+pub fn encode_reload_state(
+    generation: u64,
+    snapshot: &[u8],
+    base_generation: u64,
+    current_generation: u64,
+    place_remap: &[u8],
+) -> String {
+    let remap = if base_generation != 0 && current_generation == base_generation {
+        place_remap
+    } else {
+        &[]
+    };
+    let remapped = nativeview_abi::attach_place_remap(snapshot, remap);
+    let payload = remapped.as_deref().unwrap_or(snapshot);
+    let mut out = format!("{generation}:");
+    nativeview_abi::codec::base64::encode_into(payload, &mut out);
+    out
+}
+
+/// Decodes a `sessionStorage` entry written by [`encode_reload_state`], returning
+/// `(target_generation, raw_snapshot_bytes)`.
+pub fn decode_reload_state(raw: &str) -> Result<(u64, Vec<u8>), String> {
+    let (gen_str, b64) = raw
+        .split_once(':')
+        .ok_or_else(|| "missing generation prefix in reload state".to_owned())?;
+    let generation = gen_str
+        .parse::<u64>()
+        .map_err(|err| format!("invalid generation `{gen_str}` in reload state: {err}"))?;
+    let bytes = nativeview_abi::codec::base64::decode(b64)
+        .map_err(|err| format!("invalid base64 in reload state: {err}"))?;
+    Ok((generation, bytes))
+}
 
 /// Outcome of handling one `nv dev` WebSocket `HotPatchMsg`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +61,8 @@ pub enum HotReloadAction {
     ReloadPage {
         /// Monotonic dev-server build generation number.
         generation: u64,
+        /// Build generation that `place_remap` maps back to (`0` when no remap applies).
+        base_generation: u64,
         /// Rebuilt artifact path reported by `nv dev`.
         dylib_path: String,
         /// Rebuild duration in milliseconds.
@@ -65,11 +110,13 @@ impl WebAppSession {
             }
             HotPatchMsg::DylibReload {
                 generation,
+                base_generation,
                 dylib_path,
                 build_ms,
                 place_remap,
             } => Ok(HotReloadAction::ReloadPage {
                 generation,
+                base_generation,
                 dylib_path,
                 build_ms,
                 place_remap,
@@ -236,6 +283,69 @@ impl WebAppSession {
             }
         }
         resp.to_bytes().unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_abi::codec::NvEncode;
+    use nativeview_abi::{FilePlaceRemap, PlaceHunk, PlaceRemap};
+
+    #[test]
+    fn reload_state_storage_key_scopes_ws_surface_and_mount_id() {
+        let k1 = reload_state_storage_key("ws://127.0.0.1:8089", SurfaceId::ROOT, "nv-root");
+        let k2 = reload_state_storage_key("ws://127.0.0.1:8089", SurfaceId::from_raw_or_null(2), "nv-root");
+        let k3 = reload_state_storage_key("ws://127.0.0.1:8089", SurfaceId::ROOT, "nv-side");
+        assert_ne!(k1, k2);
+        assert_ne!(k1, k3);
+        assert_ne!(k2, k3);
+    }
+
+    #[test]
+    fn reload_state_encode_decode_gates_place_remap_by_base_generation_and_rejects_corrupt_data() {
+        // Minimal valid empty NVSS v1 snapshot (header only, 0 slots, valid xxh64 checksum).
+        let mut nvss = vec![0u8; nativeview_abi::STATE_SNAPSHOT_HEADER_BYTES];
+        nvss[0..4].copy_from_slice(&nativeview_abi::STATE_SNAPSHOT_MAGIC);
+        nvss[4..8].copy_from_slice(&nativeview_abi::STATE_SNAPSHOT_VERSION.to_le_bytes());
+        let csum = nativeview_abi::xxh64(&[], 0);
+        nvss[20..28].copy_from_slice(&csum.to_le_bytes());
+
+        let remap = PlaceRemap {
+            files: vec![FilePlaceRemap {
+                file: "src/main.rs".into(),
+                hunks: vec![PlaceHunk {
+                    new_start_line: 1,
+                    new_start_col: 1,
+                    new_end_line: 5,
+                    new_end_col: 1,
+                    old_start_line: 1,
+                    old_start_col: 1,
+                    old_end_line: 1,
+                    old_end_col: 1,
+                }],
+                fallback_unmapped: false,
+            }],
+        }
+        .encode_to_vec()
+        .unwrap();
+
+        // Matching base_generation (1 == 1) attaches PlaceRemap metadata (snapshot grows).
+        let matching = encode_reload_state(2, &nvss, 1, 1, &remap);
+        let (gen_ok, bytes_ok) = decode_reload_state(&matching).expect("decode matching");
+        assert_eq!(gen_ok, 2);
+        assert!(bytes_ok.len() > nvss.len(), "matching base_generation must attach place_remap");
+
+        // Wrong base_generation (host on gen 1 receives 2->3 remap) skips PlaceRemap cleanly!
+        let wrong_base = encode_reload_state(3, &nvss, 2, 1, &remap);
+        let (gen_wb, bytes_wb) = decode_reload_state(&wrong_base).expect("decode wrong base");
+        assert_eq!(gen_wb, 3);
+        assert_eq!(bytes_wb, nvss, "wrong base_generation must not attach place_remap");
+
+        // Corrupt storage entries return explicit errors rather than panicking.
+        assert!(decode_reload_state("no-colon").is_err());
+        assert!(decode_reload_state("notanumber:AAAA").is_err());
+        assert!(decode_reload_state("2:!!!not-base64!!!").is_err());
     }
 }
 

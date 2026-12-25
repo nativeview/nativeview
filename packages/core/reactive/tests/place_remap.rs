@@ -4,7 +4,7 @@
 use nativeview_abi::codec::NvEncode;
 use nativeview_reactive::{
     attach_place_remap, FilePlaceRemap, FlushMode, PlaceHunk, PlaceRemap, ReactiveRuntime,
-    Signal, SlabConflictPolicy, SnapshotError,
+    Signal, SlabConflictPolicy,
 };
 
 // Each helper below places `Signal::new(...)` at an exact, measurable `file!():line!():column!()`.
@@ -165,6 +165,7 @@ fn line_and_column_shifted_signals_preserve_state_across_rebuilds_without_collis
                     old_end_col: 1,
                 },
             ],
+            fallback_unmapped: false,
         }],
     };
     let _ = (old_counter_col, new_counter_col, old_del_col, new_rep_col);
@@ -227,6 +228,7 @@ fn line_and_column_shifted_signals_preserve_state_across_rebuilds_without_collis
                 old_end_line: new_counter_line,
                 old_end_col: 1,
             }],
+            fallback_unmapped: false,
         }],
     };
     let snap2_with_remap =
@@ -267,6 +269,7 @@ fn three_way_hot_reload_merge_also_respects_place_remap() {
                 old_end_line: old_line,
                 old_end_col: 1,
             }],
+            fallback_unmapped: false,
         }],
     };
     let archived_remapped =
@@ -283,14 +286,152 @@ fn three_way_hot_reload_merge_also_respects_place_remap() {
 }
 
 #[test]
-fn corrupt_place_remap_metadata_is_rejected_cleanly() {
+fn corrupt_place_remap_metadata_is_ignored_and_preserves_state() {
     let rt1 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
     let snap = rt1.run(|| {
-        let s = Signal::new(5i32);
+        let s = gen1_above();
         s.set(9);
         rt1.dump_all_state()
     });
     let bad = attach_place_remap(&snap, &[0xFF, 0xFF, 0xFF, 0xFF]).expect("wraps valid NVSS");
     let rt2 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
-    assert_eq!(rt2.load_state_snapshot(&bad), Err(SnapshotError::CorruptSlotHeader));
+    rt2.load_state_snapshot(&bad)
+        .expect("corrupt place_remap metadata must be ignored rather than wiping snapshot state");
+    rt2.run(|| {
+        let s = gen1_above();
+        assert_eq!(s.get(), 9, "surviving unshifted signal must restore despite corrupt remap");
+    });
+}
+
+#[test]
+fn inserting_deleting_or_reordering_signals_in_same_scope_preserves_surviving_signals() {
+    #[inline(never)]
+    fn sig_a() -> Signal<i32> {
+        Signal::new(1i32)
+    }
+    #[inline(never)]
+    fn sig_b() -> Signal<i32> {
+        Signal::new(2i32)
+    }
+    #[inline(never)]
+    fn sig_c() -> Signal<i32> {
+        Signal::new(3i32)
+    }
+    #[inline(never)]
+    fn sig_fresh() -> Signal<i32> {
+        Signal::new(99i32)
+    }
+    #[inline(never)]
+    fn sig_loop_item() -> Signal<i32> {
+        Signal::new(0i32)
+    }
+
+    // Gen 1: create A, B, C, and 3 loop signals from one callsite inside the SAME root scope.
+    let rt1 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    let snap = rt1.run(|| {
+        let a = sig_a();
+        let b = sig_b();
+        let c = sig_c();
+        let l0 = sig_loop_item();
+        let l1 = sig_loop_item();
+        let l2 = sig_loop_item();
+        a.set(10);
+        b.set(20);
+        c.set(30);
+        l0.set(100);
+        l1.set(200);
+        l2.set(300);
+        rt1.dump_all_state()
+    });
+
+    // Case 1: Insert `sig_fresh` BEFORE A, B, C, and the loop -> every surviving signal keeps its value!
+    let rt_insert = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt_insert.load_state_snapshot(&snap).unwrap();
+    rt_insert.run(|| {
+        let fresh = sig_fresh();
+        let a = sig_a();
+        let b = sig_b();
+        let c = sig_c();
+        let l0 = sig_loop_item();
+        let l1 = sig_loop_item();
+        let l2 = sig_loop_item();
+        assert_eq!(fresh.get(), 99);
+        assert_eq!((a.get(), b.get(), c.get()), (10, 20, 30));
+        assert_eq!((l0.get(), l1.get(), l2.get()), (100, 200, 300));
+    });
+
+    // Case 2: Delete `sig_a` (the first signal) -> B, C, and loop keep exact values!
+    let rt_delete = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt_delete.load_state_snapshot(&snap).unwrap();
+    rt_delete.run(|| {
+        let b = sig_b();
+        let c = sig_c();
+        let l0 = sig_loop_item();
+        let l1 = sig_loop_item();
+        assert_eq!((b.get(), c.get()), (20, 30));
+        assert_eq!((l0.get(), l1.get()), (100, 200));
+    });
+
+    // Case 3: Reorder C before B before A -> all three keep exact values!
+    let rt_reorder = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt_reorder.load_state_snapshot(&snap).unwrap();
+    rt_reorder.run(|| {
+        let c = sig_c();
+        let b = sig_b();
+        let a = sig_a();
+        assert_eq!((a.get(), b.get(), c.get()), (10, 20, 30));
+    });
+}
+
+#[test]
+fn unsure_file_fallback_unmapped_preserves_state_when_build_already_has_new_lines() {
+    let this_file = file!().replace('\\', "/");
+    // Simulate a build that ALREADY compiled the shifted (Gen 2) lines because the file was saved
+    // mid-build (`unsure`): its snapshot contains the Gen 2 line key, while the remap maps Gen 2 -> Gen 1.
+    let rt_already_new = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    let (snap_new_lines, new_line) = rt_already_new.run(|| {
+        let (c, l, _) = gen2_counter_shifted_lines();
+        c.set(321);
+        (rt_already_new.dump_all_state(), l)
+    });
+    let old_line = ReactiveRuntime::new().run(|| gen1_counter().1);
+
+    let make_remap = |fallback_unmapped: bool| {
+        PlaceRemap {
+            files: vec![FilePlaceRemap {
+                file: this_file.clone(),
+                hunks: vec![PlaceHunk {
+                    new_start_line: old_line,
+                    new_start_col: 1,
+                    new_end_line: new_line,
+                    new_end_col: 1,
+                    old_start_line: old_line,
+                    old_start_col: 1,
+                    old_end_line: old_line,
+                    old_end_col: 1,
+                }],
+                fallback_unmapped,
+            }],
+        }
+        .encode_to_vec()
+        .unwrap()
+    };
+
+    // With fallback_unmapped = true (unsure file), miss on old_key falls back to new_key -> 321!
+    let snap_unsure = attach_place_remap(&snap_new_lines, &make_remap(true)).unwrap();
+    let rt_ok = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt_ok.load_state_snapshot(&snap_unsure).unwrap();
+    rt_ok.run(|| {
+        let (c, _, _) = gen2_counter_shifted_lines();
+        assert_eq!(c.get(), 321, "unsure file must fall back to unmapped key on remapped miss");
+    });
+
+    // With fallback_unmapped = false, miss on old_key initializes to default (0).
+    let snap_strict = attach_place_remap(&snap_new_lines, &make_remap(false)).unwrap();
+    let rt_strict = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt_strict.load_state_snapshot(&snap_strict).unwrap();
+    rt_strict.run(|| {
+        let (c, _, _) = gen2_counter_shifted_lines();
+        assert_eq!(c.get(), 0);
+    });
 }

@@ -422,51 +422,37 @@ impl ManagedHotApp {
 
     /// Transactionally reloads from `new_dylib_path` for `surface_id`, preserving state snapshots,
     /// mount props, host/direct/wake bindings, and [`SharedTickHooks`].
-    pub fn reload(&mut self, new_dylib_path: &Path, surface_id: SurfaceId) -> Result<u64, LoaderError> {
-        self.reload_with_generation(new_dylib_path, surface_id, 0)
-    }
-
-    /// Like [`Self::reload`], ensuring the loaded generation is at least `min_generation` (and
-    /// strictly greater than the previous generation).
-    pub fn reload_with_generation(
+    /// Transactionally reloads the app from `new_dylib_path`, ensuring the loaded generation is at
+    /// least `min_generation` (and strictly greater than the previous generation).
+    ///
+    /// Optional encoded `PlaceRemap` bytes are attached onto the captured `NVSS` state snapshot
+    /// **only** when `base_generation != 0 && self.generation == base_generation`, preventing
+    /// wrong-base remaps from corrupting surviving signals.
+    pub fn reload(
         &mut self,
         new_dylib_path: &Path,
         surface_id: SurfaceId,
         min_generation: u64,
-    ) -> Result<u64, LoaderError> {
-        self.reload_with_generation_remap(new_dylib_path, surface_id, min_generation, &[])
-    }
-
-    /// Like [`Self::reload_with_generation`], attaching optional encoded `PlaceRemap` bytes onto
-    /// the captured `NVSS` state snapshot so line-shifted reactive signals preserve their values.
-    pub fn reload_with_generation_remap(
-        &mut self,
-        new_dylib_path: &Path,
-        surface_id: SurfaceId,
-        min_generation: u64,
+        base_generation: u64,
         place_remap: &[u8],
     ) -> Result<u64, LoaderError> {
         let next_gen = min_generation.max(self.generation.saturating_add(1));
-        self.reload_with(surface_id, place_remap, |prior| {
+        self.reload_with(surface_id, base_generation, place_remap, |prior| {
             HotAppInstance::load(new_dylib_path, surface_id, next_gen, prior)
         })
     }
 
     /// Transactionally reloads this surface from an already-loaded shared [`NvAppModule`]
-    /// (`[INV:multi-surface-shared-dylib]`).
-    pub fn reload_from_module(&mut self, new_module: &NvAppModule) -> Result<u64, LoaderError> {
-        self.reload_from_module_remap(new_module, &[])
-    }
-
-    /// Like [`Self::reload_from_module`], attaching optional encoded `PlaceRemap` bytes onto the
-    /// captured `NVSS` state snapshot before restoring into the reloaded module.
-    pub fn reload_from_module_remap(
+    /// (`[INV:multi-surface-shared-dylib]`), applying `place_remap` only when
+    /// `base_generation != 0 && self.generation == base_generation`.
+    pub fn reload_from_module(
         &mut self,
         new_module: &NvAppModule,
+        base_generation: u64,
         place_remap: &[u8],
     ) -> Result<u64, LoaderError> {
         let surface_id = self.surface_id;
-        self.reload_with(surface_id, place_remap, |prior| {
+        self.reload_with(surface_id, base_generation, place_remap, |prior| {
             HotAppInstance::from_module(new_module, surface_id, prior)
         })
     }
@@ -511,13 +497,19 @@ impl ManagedHotApp {
     fn reload_with(
         &mut self,
         surface_id: SurfaceId,
+        base_generation: u64,
         place_remap: &[u8],
         load_candidate: impl FnOnce(Option<&[u8]>) -> Result<HotAppInstance, LoaderError>,
     ) -> Result<u64, LoaderError> {
         self.capture_saved_state();
+        let effective_remap = if base_generation != 0 && self.generation == base_generation {
+            place_remap
+        } else {
+            &[]
+        };
         let remapped = self
             .prior_state()
-            .and_then(|raw| nativeview_abi::attach_place_remap(raw, place_remap));
+            .and_then(|raw| nativeview_abi::attach_place_remap(raw, effective_remap));
         let prior = remapped.as_deref().or_else(|| self.prior_state());
         let candidate = load_candidate(prior)?;
         let (next_slot, next_direct) = self.bindings.next_bindings_with_caps(

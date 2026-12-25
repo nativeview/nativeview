@@ -35,6 +35,29 @@ pub(crate) struct WatchLoopState {
     pub dev_log: Arc<DevLogSink>,
 }
 
+/// Per-target `(base_generation, encoded PlaceRemap)` computed for one Tier-2 rebuild so native
+/// and web hosts each remap against their own last successful build.
+#[derive(Debug, Default)]
+pub(crate) struct BuildRemap {
+    pub native_base_gen: u64,
+    pub native_remap: Vec<u8>,
+    pub web_base_gen: u64,
+    pub web_remap: Vec<u8>,
+}
+
+/// Per-target result of one Tier-2 rebuild cycle.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BuildOutcome {
+    pub native_ok: bool,
+    pub web_ok: bool,
+}
+
+impl BuildOutcome {
+    pub(crate) const fn ok(native_ok: bool, web_ok: bool) -> Self {
+        Self { native_ok, web_ok }
+    }
+}
+
 /// Runs the blocking `notify` + `ForceScan` watch loop for `nv dev`, dispatching Tier-1 `view!`
 /// hot-patches or Tier-2 incremental rebuilds.
 pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
@@ -43,7 +66,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     start_pair_server: FPair,
     sync_standalone_web: FWebSync,
 ) where
-    FBuild: Fn(u64, &[PathBuf], &str, Option<&str>, &[u8]) -> bool,
+    FBuild: Fn(u64, &[PathBuf], &str, Option<&str>, &BuildRemap) -> BuildOutcome,
     FPair: Fn(),
     FWebSync: Fn(),
 {
@@ -77,20 +100,26 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     } else {
         live.record_failed(initial_snapshot);
     }
-    // Builds what is saved now, attaching the place-remap table from the running build to the new
-    // snapshot so Tier-2 reloads preserve reactive signal state across line/column shifts.
+    // Builds what is saved now, attaching independent place-remap tables for native and web hosts
+    // from each target's own last successful build.
     let rebuild = |live: &mut Live, has_built_once: &mut bool, generation: u64, paths: &[PathBuf], why: &str| {
         let snapshot = Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, paths);
-        let place_remap = if *has_built_once {
-            live.place_remap_to(&snapshot)
+        let remap = if *has_built_once {
+            let (native_base_gen, native_remap) = live.compute_place_remap(&snapshot);
+            let (web_base_gen, web_remap) = live.compute_web_place_remap(&snapshot);
+            BuildRemap { native_base_gen, native_remap, web_base_gen, web_remap }
         } else {
-            Vec::new()
+            BuildRemap::default()
         };
-        if !build_once(generation, paths, "tier2", Some(why), &place_remap) {
+        let outcome = build_once(generation, paths, "tier2", Some(why), &remap);
+        if outcome.web_ok {
+            live.adopt_web_snapshot(generation, &snapshot);
+        }
+        if !outcome.native_ok {
             live.record_failed(snapshot);
             return;
         }
-        live.adopt_snapshot(snapshot);
+        live.adopt_native_snapshot(generation, snapshot);
         if !std::mem::replace(has_built_once, true) {
             start_pair_server();
             let _ = skia_ready_tx.try_send(());
@@ -122,7 +151,69 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
         let mut changed_paths: Vec<PathBuf> = Vec::new();
         let mut force_scan_epoch: Option<u64> = None;
         let mut rebuild_because: Option<String> = None;
-        let mut show_reply: Option<Sender<Option<String>>> = None;
+        let mut show_replies: Vec<Sender<Option<String>>> = Vec::new();
+        let mut shutdown = false;
+
+        let apply_trigger = |trig: Result<WatchTrigger, _>,
+                                 live: &mut Live,
+                                 generation: &mut u64,
+                                 changed_paths: &mut Vec<PathBuf>,
+                                 force_scan_epoch: &mut Option<u64>,
+                                 rebuild_because: &mut Option<String>,
+                                 show_replies: &mut Vec<Sender<Option<String>>>,
+                                 shutdown: &mut bool| {
+            match trig {
+                Ok(WatchTrigger::ForceScan { paths, target_scan_epoch }) => {
+                    *force_scan_epoch = Some(target_scan_epoch);
+                    drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, changed_paths);
+                    for p in live.disk_changed_paths(&watch_roots, &web_asset_paths, &excluded_dirs, &paths) {
+                        if !changed_paths.contains(&p) {
+                            changed_paths.push(p);
+                        }
+                    }
+                }
+                Ok(WatchTrigger::ForceRebuild { why }) => {
+                    *rebuild_because = Some(why);
+                }
+                // Several hosts can refuse the same edits, and one build is enough.
+                Ok(WatchTrigger::HostNeedsBuild { refused, .. }) if refused <= built_generation => {}
+                Ok(WatchTrigger::HostNeedsBuild { why, .. }) => {
+                    *rebuild_because = Some(why);
+                }
+                Ok(WatchTrigger::Show(show)) if show.is_too_late() => {}
+                Ok(WatchTrigger::Show(Show::Preview { path, text, reply, .. })) => {
+                    let shown = live.preview(path, &text).and_then(|()| live.message(*generation + 1));
+                    if let Ok(message) = &shown {
+                        *generation += 1;
+                        tier1.preview(message, *generation);
+                    }
+                    // What was shown before stays.
+                    let _ = reply.send(shown.err());
+                }
+                Ok(WatchTrigger::Show(Show::EndPreview { reply })) => {
+                    if live.end_preview() {
+                        *generation += 1;
+                        show_saved(live, &tier1, *generation);
+                    }
+                    let _ = reply.send(None);
+                }
+                Ok(WatchTrigger::Show(Show::Saved { paths, reply })) => {
+                    for path in paths {
+                        if !changed_paths.contains(&path) {
+                            changed_paths.push(path);
+                        }
+                    }
+                    show_replies.push(reply);
+                }
+                Ok(WatchTrigger::Shutdown) => {
+                    if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                        let _ = tx.send(PairControlMsg::Shutdown);
+                    }
+                    *shutdown = true;
+                }
+                Err(_) => *shutdown = true,
+            }
+        };
 
         select! {
             recv(notify_rx) -> ev => {
@@ -133,76 +224,49 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                     }
                     std::thread::sleep(Duration::from_millis(40));
                     drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, &mut changed_paths);
+                    // Drain any `Show::Saved` (or other trigger) sent during the 40ms debounce
+                    // window so `show_replies` receives this save's exact `needs_build` outcome.
+                    while let Ok(trig) = trigger_rx.try_recv() {
+                        apply_trigger(
+                            Ok(trig),
+                            &mut live,
+                            &mut generation,
+                            &mut changed_paths,
+                            &mut force_scan_epoch,
+                            &mut rebuild_because,
+                            &mut show_replies,
+                            &mut shutdown,
+                        );
+                        if shutdown {
+                            break;
+                        }
+                    }
                 }
             }
             recv(trigger_rx) -> trig => {
-                match trig {
-                    Ok(WatchTrigger::ForceScan { paths, target_scan_epoch }) => {
-                        force_scan_epoch = Some(target_scan_epoch);
-                        drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, &mut changed_paths);
-                        for p in live.disk_changed_paths(
-                            &watch_roots,
-                            &web_asset_paths,
-                            &excluded_dirs,
-                            &paths,
-                        ) {
-                            if !changed_paths.contains(&p) {
-                                changed_paths.push(p);
-                            }
-                        }
-                    }
-                    Ok(WatchTrigger::ForceRebuild { why }) => {
-                        rebuild_because = Some(why);
-                    }
-                    // Several hosts can refuse the same edits, and one build is enough.
-                    Ok(WatchTrigger::HostNeedsBuild { refused, .. }) if refused <= built_generation => continue,
-                    Ok(WatchTrigger::HostNeedsBuild { why, .. }) => {
-                        rebuild_because = Some(why);
-                    }
-                    Ok(WatchTrigger::Show(show)) if show.is_too_late() => {}
-                    Ok(WatchTrigger::Show(Show::Preview { path, text, reply, .. })) => {
-                        let shown = live.preview(path, &text).and_then(|()| live.message(generation + 1));
-                        if let Ok(message) = &shown {
-                            generation += 1;
-                            tier1.preview(message, generation);
-                        }
-                        // What was shown before stays.
-                        let _ = reply.send(shown.err());
-                    }
-                    Ok(WatchTrigger::Show(Show::EndPreview { reply })) => {
-                        if live.end_preview() {
-                            generation += 1;
-                            show_saved(&live, &tier1, generation);
-                        }
-                        let _ = reply.send(None);
-                    }
-                    Ok(WatchTrigger::Show(Show::Saved { paths, reply })) => {
-                        for path in paths {
-                            if !changed_paths.contains(&path) {
-                                changed_paths.push(path);
-                            }
-                        }
-                        show_reply = Some(reply);
-                    }
-                    Ok(WatchTrigger::Shutdown) => {
-                        if let Some(tx) = pair_tx_slot
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .as_ref()
-                        {
-                            let _ = tx.send(PairControlMsg::Shutdown);
-                        }
-                        break;
-                    }
-                    Err(_) => break,
-                }
+                apply_trigger(
+                    trig,
+                    &mut live,
+                    &mut generation,
+                    &mut changed_paths,
+                    &mut force_scan_epoch,
+                    &mut rebuild_because,
+                    &mut show_replies,
+                    &mut shutdown,
+                );
             }
+        }
+        if shutdown {
+            break;
         }
 
         if let Some(why) = rebuild_because {
             generation += 1;
             built_generation = generation;
             rebuild(&mut live, &mut has_built_once, generation, &[], &why);
+            for reply in show_replies.drain(..) {
+                let _ = reply.send(Some(why.clone()));
+            }
             continue;
         }
 
@@ -221,7 +285,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
             } else {
                 live.save(&changed_paths).and_then(|changed| Ok((live.message(generation)?, changed)))
             };
-            if let Some(reply) = show_reply.take() {
+            for reply in show_replies.drain(..) {
                 let _ = reply.send(saved.as_ref().err().cloned());
             }
             let first = changed_paths[0].display();
@@ -254,12 +318,15 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
         }
         // The system was faster to report the file, and it is built or shown already. Something that was
         // tried out before the save can have come behind that.
-        if let Some(reply) = show_reply {
+        if !show_replies.is_empty() {
             if live.end_preview() {
                 generation += 1;
                 show_saved(&live, &tier1, generation);
             }
-            let _ = reply.send(live.has_failed().then(|| "the build failed".to_owned()));
+            let failed = live.has_failed().then(|| "the build failed".to_owned());
+            for reply in show_replies {
+                let _ = reply.send(failed.clone());
+            }
         }
 
         if let Some(epoch) = force_scan_epoch {

@@ -142,6 +142,9 @@ impl DesktopApp for MockCounterApp {
         &mut self,
         new_dylib_path: &Path,
         _surface_id: SurfaceId,
+        _generation: u64,
+        _base_generation: u64,
+        _place_remap: &[u8],
     ) -> Result<u64, DesktopHostError> {
         self.reloaded_paths.push(new_dylib_path.to_path_buf());
         self.generation += 1;
@@ -189,6 +192,7 @@ fn handles_tier1_edits_tier2_dylib_reload_and_dev_status() {
     let updated = session
         .handle_hot_patch(HotPatchMsg::DylibReload {
             generation: 2,
+            base_generation: 1,
             dylib_path: "target/debug/libnativeview_example_kitchen_sink.dylib".into(),
             build_ms: 185,
             place_remap: Vec::new(),
@@ -233,6 +237,7 @@ fn websocket_hot_reload_client_receives_messages_and_invokes_wake() {
         };
         let m2 = HotPatchMsg::DylibReload {
             generation: 3,
+            base_generation: 2,
             dylib_path: "target/debug/libdemo.dylib".into(),
             build_ms: 210,
             place_remap: vec![1, 2],
@@ -270,6 +275,7 @@ fn websocket_hot_reload_client_receives_messages_and_invokes_wake() {
         second,
         HotPatchMsg::DylibReload {
             generation: 3,
+            base_generation: 2,
             dylib_path: "target/debug/libdemo.dylib".into(),
             build_ms: 210,
             place_remap: vec![1, 2],

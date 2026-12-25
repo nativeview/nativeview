@@ -46,7 +46,7 @@ impl DesktopApp for ButtonApp {
     fn apply_hot_patch(&mut self, _: &[u8]) -> bool {
         false
     }
-    fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+    fn reload(&mut self, _: &Path, _: SurfaceId, _: u64, _: u64, _: &[u8]) -> Result<u64, DesktopHostError> {
         Ok(1)
     }
 }

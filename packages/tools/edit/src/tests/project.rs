@@ -61,7 +61,10 @@ fn multi_file_atomic_edit_undo_redo_restores_exact_bytes() {
 
     // Undo step 1 restores a.rs, b.rs, c.rs and deletes new_comp.rs atomically.
     let undone1 = project.undo().unwrap();
-    assert!(undone1.contains(&DiskOp::Delete { path: p("src/new_comp.rs") }));
+    assert!(undone1.contains(&DiskOp::Delete {
+        path: p("src/new_comp.rs"),
+        expected: "pub fn NewComp() {}\n".into(),
+    }));
     assert!(!project.contains(Path::new("src/new_comp.rs")));
     for (name, src) in files {
         assert_eq!(project.document(Path::new(name)).unwrap().text(), src);
@@ -117,7 +120,10 @@ fn created_file_undo_deletes_when_unchanged_and_drops_when_externally_modified()
         ])
         .unwrap();
     let undone = project.undo().unwrap();
-    assert!(undone.contains(&DiskOp::Delete { path: p("src/b.rs") }));
+    assert!(undone.contains(&DiskOp::Delete {
+        path: p("src/b.rs"),
+        expected: "pub fn b() {}\n".into(),
+    }));
     assert!(!project.contains(Path::new("src/b.rs")));
     assert_eq!(project.document(Path::new("src/main.rs")).unwrap().text(), "mod a;\n");
 
@@ -173,7 +179,14 @@ fn foreign_save_touching_one_file_of_multi_file_step_invalidates_whole_step_and_
     // b.rs before Step 2) MUST also be dropped, while Step 0 on unrelated c.rs SURVIVES!
     project.external_save(Path::new("a.rs"), "let a = 99;\n");
     let undone = project.undo().expect("unrelated step on c.rs survives");
-    assert_eq!(undone, vec![DiskOp::Write { path: p("c.rs"), text: "let c = 1;\n".into() }]);
+    assert_eq!(
+        undone,
+        vec![DiskOp::Replace {
+            path: p("c.rs"),
+            expected: "let c = 2;\n".into(),
+            text: "let c = 1;\n".into(),
+        }]
+    );
     assert_eq!(project.undo(), None);
     assert_eq!(project.document(Path::new("a.rs")).unwrap().text(), "let a = 99;\n");
     assert_eq!(project.document(Path::new("b.rs")).unwrap().text(), "let b = 3;\n");
@@ -353,4 +366,73 @@ fn randomized_multi_file_edit_foreign_save_and_undo_redo_fuzz() {
             }
         }
     }
+}
+
+#[test]
+fn insert_over_tracked_file_invalidates_conflicting_history() {
+    let mut project = Project::new();
+    project.insert("a.rs", "let a = 1;\n");
+    project
+        .apply_step(vec![StepOp::Edited {
+            path: p("a.rs"),
+            patch: text_patch("let a = 1;\n", "1", "2"),
+        }])
+        .unwrap();
+    assert!(project.can_undo());
+    // Replacing an already-tracked file via `insert` must rebase/invalidate conflicting history
+    // rather than letting a later `undo` corrupt the newly inserted text.
+    project.insert("a.rs", "let a = 999;\n");
+    assert!(!project.can_undo());
+    assert_eq!(project.undo(), None);
+    assert_eq!(project.document(Path::new("a.rs")).unwrap().text(), "let a = 999;\n");
+}
+
+#[test]
+fn rustc_location_column_matches_display_width_for_tabs_cjk_accents_and_combining_marks() {
+    use crate::Document;
+
+    #[track_caller]
+    fn here() -> &'static core::panic::Location<'static> {
+        core::panic::Location::caller()
+    }
+
+    // Real rustc `Location::caller()` sites preceded by tabs, wide CJK, accented chars, emoji,
+    // and combining marks (`e\u{0301}` = `é`).
+    #[rustfmt::skip]
+    let locs = [
+	    /*tab*/ here(),
+        /*中文*/ here(),
+        /* 合計 */ here(),
+        /*éé*/ here(),
+        /*😀*/ here(),
+        /*é*/ here(),
+    ];
+    let src = include_str!("project.rs");
+    let doc = Document::new(src);
+    for loc in locs {
+        let off = doc
+            .offset(loc.line(), loc.column())
+            .unwrap_or_else(|| panic!("offset failed for {}:{}", loc.line(), loc.column()));
+        assert!(
+            src[off..].starts_with("here()"),
+            "offset at {}:{} landed on {:?}, expected `here()`",
+            loc.line(),
+            loc.column(),
+            &src[off..off.saturating_add(16).min(src.len())]
+        );
+        assert_eq!(doc.position(off), (loc.line(), loc.column()));
+    }
+
+    // Verify `Patch::hunks` also uses exact rustc display widths when editing before wide/tab text.
+    let old = "\t/*中文*/ let x = here();\n";
+    let new = "\t/* 合計 */ let x = here();\n";
+    let patch = Patch::between(old, new);
+    let hunks = patch.hunks(old);
+    assert_eq!(hunks.len(), 1);
+    let old_doc = Document::new(old);
+    let new_doc = Document::new(new);
+    let old_here = old_doc.position(old.find("here()").unwrap());
+    let new_here = new_doc.position(new.find("here()").unwrap());
+    let h = hunks[0];
+    assert_eq!(old_here.1 - h.old_end.1, new_here.1 - h.new_end.1);
 }

@@ -175,8 +175,9 @@ mod tests {
     }
 
     #[test]
-    fn columns_count_characters() {
-        assert_eq!(code("Text(\"Größe 😀\"), gap\n", 1, 18).as_deref(), Some("gap"));
+    fn columns_match_rustc_display_width() {
+        // `😀` has display width 2 in rustc `Location::column()`, so `gap` starts at column 19.
+        assert_eq!(code("Text(\"Größe 😀\"), gap\n", 1, 19).as_deref(), Some("gap"));
     }
 
     #[test]

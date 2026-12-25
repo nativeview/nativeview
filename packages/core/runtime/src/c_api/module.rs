@@ -119,7 +119,7 @@ pub(super) unsafe extern "C" fn rt_module_reload(
                     return err.status().as_i32();
                 }
             };
-            match mod_ref.reload_with_remap(path, carry_state != 0, remap) {
+            match mod_ref.reload(path, carry_state != 0, remap) {
                 Ok(_) => NvRuntimeStatus::Ok.as_i32(),
                 Err(err) => {
                     set_last_error(err.to_string());

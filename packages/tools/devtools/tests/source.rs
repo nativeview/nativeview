@@ -480,3 +480,38 @@ fn an_app_without_nv_dev_only_names_places() {
     assert!(!store.row::<Interaction>(place).focusable());
     assert!(!panel.has("nv-dt-source"));
 }
+
+#[test]
+fn multi_file_save_surfaces_saved_filenames_in_status_note() {
+    let answer = SourceAnswer {
+        saved: vec!["src/card.rs".into(), "src/recipe.rs".into()],
+        can_undo: true,
+        ..SourceAnswer::default()
+    };
+    let transport = Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| match req {
+        DevToolsRequest::GetTree { .. } => DevToolsResponse::Tree(Source::tree(3)),
+        DevToolsRequest::GetNodeDetail { node_id, .. } => {
+            DevToolsResponse::NodeDetail(Source::default().detail(*node_id))
+        }
+        DevToolsRequest::Source(SourceRequest::Undo) => DevToolsResponse::Source(answer.clone()),
+        _ => DevToolsResponse::Source(SourceAnswer::default()),
+    })));
+    let surface = SurfaceId::from_raw_or_null(PANEL);
+    let (mut app, state) =
+        build_devtools_app(surface, transport, DevToolsDockMode::Right, DevToolsCallbacks::default());
+    let _ = app.surface_mut().reconcile_frame(FrameId(1));
+    app.surface().run_in_runtime(|| state.undo_source());
+    let _ = app.surface_mut().reconcile_frame(FrameId(2));
+    let store = app.surface().store();
+    let note = store.find_by_test_id("nv-dt-note").expect("multi-file save note rendered");
+    let mut text = String::new();
+    let mut stack = vec![note];
+    while let Some(id) = stack.pop() {
+        let t = store.row::<nativeview_tables::tables::TextContent>(id).text();
+        if !t.is_empty() {
+            text.push_str(t);
+        }
+        stack.extend(store.children(id).iter().rev().copied());
+    }
+    assert_eq!(text, "Saved 2 files (card.rs, recipe.rs)");
+}

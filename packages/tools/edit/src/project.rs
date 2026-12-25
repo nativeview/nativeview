@@ -39,17 +39,31 @@ impl StepOp {
 /// Disk operation produced when a [`Project`] step is applied, undone, or redone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiskOp {
-    /// Create or replace `path` with `text`.
-    Write {
+    /// Create a brand-new file at `path` with `text` (must fail without overwriting if `path`
+    /// already exists on disk).
+    Create {
         /// Target file path.
         path: PathBuf,
         /// Full content to write.
         text: String,
     },
-    /// Delete `path` (when undoing a [`StepOp::Created`]).
+    /// Replace an existing file at `path` with `text`, verifying its current on-disk bytes match
+    /// `expected` so concurrent editor saves are never silently clobbered.
+    Replace {
+        /// Target file path.
+        path: PathBuf,
+        /// Expected pre-commit file text.
+        expected: String,
+        /// Full replacement content to write.
+        text: String,
+    },
+    /// Delete `path` (when undoing a [`StepOp::Created`]), verifying its current on-disk bytes
+    /// match `expected` before unlinking.
     Delete {
         /// Target file path.
         path: PathBuf,
+        /// Expected on-disk text before deleting.
+        expected: String,
     },
 }
 
@@ -57,7 +71,7 @@ impl DiskOp {
     /// The file path this disk operation targets.
     pub fn path(&self) -> &Path {
         match self {
-            Self::Write { path, .. } | Self::Delete { path } => path,
+            Self::Create { path, .. } | Self::Replace { path, .. } | Self::Delete { path, .. } => path,
         }
     }
 }
@@ -86,9 +100,18 @@ impl Project {
         Self::default()
     }
 
-    /// Inserts or replaces a tracked file without recording a history step (e.g. initial load).
+    /// Inserts a tracked file without recording a history step (e.g. initial load).
+    ///
+    /// If `path` is already tracked, routes the update through [`Self::external_save`] so any
+    /// conflicting undo/redo steps are rebased or invalidated rather than corrupting the new text.
     pub fn insert(&mut self, path: impl Into<PathBuf>, text: impl Into<Arc<str>>) {
-        self.files.insert(path.into(), Document::new(text));
+        let path = path.into();
+        let text: Arc<str> = text.into();
+        if self.files.contains_key(&path) {
+            self.external_save(&path, &text);
+        } else {
+            self.files.insert(path, Document::new(text));
+        }
     }
 
     /// Borrows the tracked [`Document`] for `path`, if present.
@@ -250,7 +273,7 @@ impl Project {
                 Staged::Created { text } => {
                     self.files.insert(path.clone(), Document::new(text.as_str()));
                     undo_step.push(StepOp::Created { path: path.clone(), text: text.clone() });
-                    disk_ops.push(DiskOp::Write { path, text });
+                    disk_ops.push(DiskOp::Create { path, text });
                 }
                 Staged::Edited { before, current, patch } => {
                     if patch.is_empty() {
@@ -260,7 +283,7 @@ impl Project {
                     let doc = self.files.get_mut(&path).expect("validated existing doc");
                     doc.apply(&patch);
                     undo_step.push(StepOp::Edited { path: path.clone(), patch: inv });
-                    disk_ops.push(DiskOp::Write { path, text: current });
+                    disk_ops.push(DiskOp::Replace { path, expected: before, text: current });
                 }
             }
         }
@@ -326,16 +349,17 @@ impl Project {
                 match op {
                     StepOp::Edited { path, patch } => {
                         let doc = self.files.get_mut(&path).expect("verified existing doc");
-                        let fwd = patch.inverse(doc.text());
+                        let expected = doc.text().to_owned();
+                        let fwd = patch.inverse(&expected);
                         doc.apply(&patch);
                         let text = doc.text().to_owned();
                         redo_step.push(StepOp::Edited { path: path.clone(), patch: fwd });
-                        disk_ops.push(DiskOp::Write { path, text });
+                        disk_ops.push(DiskOp::Replace { path, expected, text });
                     }
                     StepOp::Created { path, text } => {
                         self.files.remove(&path);
-                        redo_step.push(StepOp::Created { path: path.clone(), text });
-                        disk_ops.push(DiskOp::Delete { path });
+                        redo_step.push(StepOp::Created { path: path.clone(), text: text.clone() });
+                        disk_ops.push(DiskOp::Delete { path, expected: text });
                     }
                 }
             }
@@ -359,16 +383,17 @@ impl Project {
                 match op {
                     StepOp::Edited { path, patch } => {
                         let doc = self.files.get_mut(&path).expect("verified existing doc");
-                        let inv = patch.inverse(doc.text());
+                        let expected = doc.text().to_owned();
+                        let inv = patch.inverse(&expected);
                         doc.apply(&patch);
                         let text = doc.text().to_owned();
                         undo_step.push(StepOp::Edited { path: path.clone(), patch: inv });
-                        disk_ops.push(DiskOp::Write { path, text });
+                        disk_ops.push(DiskOp::Replace { path, expected, text });
                     }
                     StepOp::Created { path, text } => {
                         self.files.insert(path.clone(), Document::new(text.as_str()));
                         undo_step.push(StepOp::Created { path: path.clone(), text: text.clone() });
-                        disk_ops.push(DiskOp::Write { path, text });
+                        disk_ops.push(DiskOp::Create { path, text });
                     }
                 }
             }

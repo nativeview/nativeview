@@ -328,7 +328,7 @@ mod tests {
         fn render(&mut self, _frame_id: FrameId) -> &[u8] { &[] }
         fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool { false }
         fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool { false }
-        fn reload(&mut self, _p: &Path, _s: SurfaceId) -> Result<u64, DesktopHostError> { Ok(1) }
+        fn reload(&mut self, _p: &Path, _s: SurfaceId, _g: u64, _b: u64, _r: &[u8]) -> Result<u64, DesktopHostError> { Ok(1) }
     }
 
     struct ScriptedHook {
@@ -452,7 +452,7 @@ mod tests {
             false
         }
         fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool { false }
-        fn reload(&mut self, _p: &Path, _s: SurfaceId) -> Result<u64, DesktopHostError> { Ok(1) }
+        fn reload(&mut self, _p: &Path, _s: SurfaceId, _g: u64, _b: u64, _r: &[u8]) -> Result<u64, DesktopHostError> { Ok(1) }
         fn tick(&mut self, now_ms: u64) -> bool {
             self.ticks += 1;
             match self.job {

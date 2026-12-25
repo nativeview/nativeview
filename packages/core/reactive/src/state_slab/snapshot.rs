@@ -2,7 +2,10 @@
 //! zero-copy adoption (`load_snapshot`), pre-mount 3-way hot-reload merge, and `StateFile` I/O.
 
 use nativeview_abi::codec::{ByteReader, NvDecode};
-use nativeview_abi::{xxh64, PlaceRemap, RemappedPlace, PLACE_REMAP_META_TAG};
+use nativeview_abi::{
+    xxh64, PlaceRemap, RemappedPlace, PLACE_REMAP_META_TAG, STATE_SLOT_HEADER_BYTES,
+    STATE_SNAPSHOT_HEADER_BYTES, STATE_SNAPSHOT_MAGIC, STATE_SNAPSHOT_VERSION,
+};
 use nativeview_engine::{PersistenceError, StateFile, StateSaveOutcome};
 use nativeview_store::Span;
 use rustc_hash::FxHashMap;
@@ -12,17 +15,17 @@ use crate::ids::SlotId;
 use super::flat::{FlatState, SlabData};
 use super::merge::{merge_three_way, MergeOutcome, SlabConflictPolicy};
 use super::scoped::{SCOPE_ROOT_META_TAG, SLOT_SCOPE_META};
-use super::{SlotHeader, StateSlab, SLOT_LIVE, SLOT_PERSIST, SLOT_STORAGE_BYTES, SLOT_VOLATILE};
+use super::{Callsite, SlotHeader, StateSlab, SLOT_LIVE, SLOT_PERSIST, SLOT_STORAGE_BYTES, SLOT_VOLATILE};
 pub use super::types::{HydrationReport, SnapshotError};
 
 /// Magic bytes prefixing every `StateSlab` snapshot (`"NVSS"`).
-pub const SNAPSHOT_MAGIC: [u8; 4] = *b"NVSS";
+pub const SNAPSHOT_MAGIC: [u8; 4] = STATE_SNAPSHOT_MAGIC;
 /// Snapshot format version.
-pub const SNAPSHOT_VERSION: u32 = 1;
-/// Fixed snapshot file header length in bytes (`magic + version + slot_count + words_len + bytes_len + checksum`).
-pub const SNAPSHOT_HEADER_BYTES: usize = 28;
+pub const SNAPSHOT_VERSION: u32 = STATE_SNAPSHOT_VERSION;
+/// Fixed snapshot file header length in bytes.
+pub const SNAPSHOT_HEADER_BYTES: usize = STATE_SNAPSHOT_HEADER_BYTES;
 /// Encoded size of one [`SlotHeader`] record in bytes.
-pub const SLOT_HEADER_BYTES: usize = 28;
+pub const SLOT_HEADER_BYTES: usize = STATE_SLOT_HEADER_BYTES;
 
 /// Validated snapshot ready for O(1) key lookup during Frame-0 mount.
 pub(crate) struct ParsedSnapshot {
@@ -101,14 +104,11 @@ impl ParsedSnapshot {
         r.read_u32_words_into(words_len, &mut words)?;
         let bytes = r.read_exact(bytes_len)?.to_vec();
         r.finish()?;
-        let place_remap = match remap_span {
-            Some((start, end)) => {
-                let remap = PlaceRemap::decode_exact(&bytes[start..end])
-                    .map_err(|_| SnapshotError::CorruptSlotHeader)?;
-                (!remap.is_empty()).then_some(remap)
-            }
-            None => None,
-        };
+        // Corrupt place-remap metadata is ignored rather than rejecting the whole snapshot so
+        // surviving unshifted signals still restore cleanly.
+        let place_remap = remap_span.and_then(|(start, end)| {
+            PlaceRemap::decode_exact(&bytes[start..end]).ok().filter(|r| !r.is_empty())
+        });
         let claimed = vec![false; headers.len()];
 
         Ok(Self {
@@ -159,22 +159,23 @@ impl ParsedSnapshot {
     }
 
     #[inline]
-    pub(crate) fn resolve_lookup_key(
+    pub(crate) fn lookup_slot(
         &self,
         new_key: u64,
-        callsite: Option<(&str, u32, u32, u64, u32)>,
-    ) -> Option<u64> {
-        let (Some(remap), Some((file, line, col, path_hash, ord))) =
-            (self.place_remap.as_ref(), callsite)
-        else {
-            return Some(new_key);
+        callsite: Option<Callsite<'_>>,
+    ) -> Option<(u64, usize, &SlotHeader, SlabData<'_>)> {
+        let lookup = |k| self.get_by_key(k).map(|(idx, hdr, data)| (k, idx, hdr, data));
+        let (Some(remap), Some(cs)) = (self.place_remap.as_ref(), callsite) else {
+            return lookup(new_key);
         };
-        match remap.map_to_old(file, line, col) {
-            RemappedPlace::Unchanged => Some(new_key),
+        let (mapped, fallback) = remap.map_to_old_with_fallback(cs.file, cs.line, cs.col);
+        match mapped {
+            RemappedPlace::Unchanged => lookup(new_key),
             RemappedPlace::Moved(old_line, old_col) => {
-                Some(super::callsite_slot_key(file, old_line, old_col, path_hash, ord))
+                let old_key = super::callsite_slot_key(cs.file, old_line, old_col, cs.path_hash, cs.ord);
+                lookup(old_key).or_else(|| fallback.then(|| lookup(new_key)).flatten())
             }
-            RemappedPlace::Replaced => None,
+            RemappedPlace::Replaced => fallback.then(|| lookup(new_key)).flatten(),
         }
     }
 }
@@ -312,18 +313,13 @@ impl StateSlab {
     pub(crate) fn hydrate_or_write_spans<T: FlatState>(
         &mut self,
         key: u64,
-        callsite: Option<(&str, u32, u32, u64, u32)>,
+        callsite: Option<Callsite<'_>>,
         old_word_span: Span<u32>,
         old_byte_span: Span<u8>,
         scoped_snap_idx: Option<usize>,
     ) -> (Span<u32>, Span<u8>, u32, u32, bool) {
         let (ws, bs, off, len, missed, _) = self.hydrate_spans_impl::<T>(
-            key,
-            callsite,
-            old_word_span,
-            old_byte_span,
-            true,
-            scoped_snap_idx,
+            key, callsite, old_word_span, old_byte_span, true, scoped_snap_idx,
         );
         (ws, bs, off, len, missed)
     }
@@ -337,20 +333,13 @@ impl StateSlab {
         old_byte_span: Span<u8>,
         scoped_snap_idx: Option<usize>,
     ) -> (Span<u32>, Span<u8>, u32, u32, bool, bool) {
-        self.hydrate_spans_impl::<T>(
-            key,
-            None,
-            old_word_span,
-            old_byte_span,
-            false,
-            scoped_snap_idx,
-        )
+        self.hydrate_spans_impl::<T>(key, None, old_word_span, old_byte_span, false, scoped_snap_idx)
     }
 
     fn hydrate_spans_impl<T: FlatState>(
         &mut self,
         key: u64,
-        callsite: Option<(&str, u32, u32, u64, u32)>,
+        callsite: Option<Callsite<'_>>,
         old_word_span: Span<u32>,
         old_byte_span: Span<u8>,
         write_default_on_miss: bool,
@@ -420,9 +409,7 @@ impl StateSlab {
         if let Some(snap) = active_snap.or(self.pending_snapshot.as_mut())
             && (scoped_snap_idx.is_some() || self.pending_hot_reload.is_none())
         {
-            if let Some(lookup_key) = snap.resolve_lookup_key(key, callsite)
-                && let Some((snap_idx, hdr, snap_data)) = snap.get_by_key(lookup_key)
-            {
+            if let Some((_, snap_idx, hdr, snap_data)) = snap.lookup_slot(key, callsite) {
                 if hdr.type_tag != T::TYPE_TAG {
                     snap.claimed[snap_idx] = true;
                     report.type_mismatches += 1;
@@ -439,9 +426,7 @@ impl StateSlab {
                 missed_default = true;
             }
         } else if let Some(hr) = self.pending_hot_reload.as_mut() {
-            if let Some(lookup_key) = hr.archived.resolve_lookup_key(key, callsite)
-                && let Some((arch_idx, hdr, arch_data)) = hr.archived.get_by_key(lookup_key)
-            {
+            if let Some((lookup_key, arch_idx, hdr, arch_data)) = hr.archived.lookup_slot(key, callsite) {
                 if hdr.type_tag != T::TYPE_TAG {
                     hr.archived.claimed[arch_idx] = true;
                     report.type_mismatches += 1;

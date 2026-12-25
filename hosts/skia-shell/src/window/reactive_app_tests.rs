@@ -154,6 +154,7 @@ fn reactive_skia_app_runs_headlessly_with_skia_shell_services_and_async_wake() {
     let err = session
         .handle_hot_patch(HotPatchMsg::DylibReload {
             generation: 2,
+            base_generation: 1,
             dylib_path: "nonexistent.dylib".into(),
             build_ms: 5,
             place_remap: Vec::new(),

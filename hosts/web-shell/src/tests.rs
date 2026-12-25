@@ -157,6 +157,7 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
     // Tier-2 DylibReload over a binary NV_HOT_PATCH frame.
     let reload = HotPatchMsg::DylibReload {
         generation: 4,
+        base_generation: 3,
         dylib_path: "target/debug/libnativeview_example_kitchen_sink.dylib".into(),
         build_ms: 215,
         place_remap: vec![7, 8],
@@ -168,6 +169,7 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
         act2,
         HotReloadAction::ReloadPage {
             generation: 4,
+            base_generation: 3,
             dylib_path: "target/debug/libnativeview_example_kitchen_sink.dylib".into(),
             build_ms: 215,
             place_remap: vec![7, 8],

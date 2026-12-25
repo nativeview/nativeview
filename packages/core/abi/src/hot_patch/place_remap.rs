@@ -1,23 +1,40 @@
-//! Compact source place-remap table sent across Tier-2 rebuilds so `StateSlab` hydration
+//! Compact source place-remap table sent across Tier-2 rebuilds so `StateSlab` Frame-0 hydration
 //! preserves reactive signal state when source lines or columns shift.
+//!
+//! `PlaceRemap` is only decoded and consulted during Frame-0 snapshot hydration (zero steady-state
+//! reads/writes overhead and zero steady-state allocations after `finish_frame_zero`).
 
 use nativeview_codec::{ByteReader, ByteSink, CodecError, NvDecode, NvEncode};
 use nativeview_hash::xxh64;
+
+/// Magic bytes prefixing every `StateSlab` snapshot (`"NVSS"`).
+pub const STATE_SNAPSHOT_MAGIC: [u8; 4] = *b"NVSS";
+/// `StateSlab` snapshot format version.
+pub const STATE_SNAPSHOT_VERSION: u32 = 1;
+/// Fixed snapshot file header length in bytes (`magic + version + slot_count + words_len + bytes_len + checksum`).
+pub const STATE_SNAPSHOT_HEADER_BYTES: usize = 28;
+/// Encoded size of one `SlotHeader` record in bytes.
+pub const STATE_SLOT_HEADER_BYTES: usize = 28;
+/// Slot flag: slot is currently occupied by a live signal.
+pub const STATE_SLOT_LIVE: u32 = 1 << 0;
+/// Slot flag: explicitly tagged for cold disk persistence (`.persist("key")`).
+pub const STATE_SLOT_PERSIST: u32 = 1 << 1;
+/// Slot flag: transient state skipped by cold disk persistence (`.volatile()`).
+pub const STATE_SLOT_VOLATILE: u32 = 1 << 2;
+/// Slot flag: payload lives in `bytes` pool instead of `words` pool.
+pub const STATE_SLOT_STORAGE_BYTES: u32 = 1 << 3;
+/// Non-live metadata header flag used for scope/place-remap metadata records inside `NVSS` v1.
+pub const STATE_SLOT_SCOPE_META: u32 = 1 << 4;
 
 /// Deterministic `type_tag` for the non-live `NVSS` v1 metadata header carrying an encoded
 /// [`PlaceRemap`] inside a hot-reload state snapshot.
 pub const PLACE_REMAP_META_TAG: u64 = xxh64(b"nv.state.place_remap", 0);
 
-const SNAPSHOT_MAGIC: [u8; 4] = *b"NVSS";
-const SNAPSHOT_VERSION: u32 = 1;
-const SNAPSHOT_HEADER_BYTES: usize = 28;
-const SLOT_HEADER_BYTES: usize = 28;
-/// Matches `SLOT_STORAGE_BYTES | SLOT_SCOPE_META` in `nativeview-reactive::state_slab`.
-const SLOT_REMAP_META_FLAGS: u32 = (1 << 4) | (1 << 3);
+const SLOT_REMAP_META_FLAGS: u32 = STATE_SLOT_SCOPE_META | STATE_SLOT_STORAGE_BYTES;
 
 /// One contiguous edit hunk in a source file, pairing its range in the old build with its range in
-/// the new build (all line and column numbers are 1-based, character columns matching
-/// [`core::panic::Location`]).
+/// the new build (all line and column numbers are 1-based, using rustc display-width columns
+/// matching [`core::panic::Location::column`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlaceHunk {
     /// 1-based start line in the new build.
@@ -75,22 +92,28 @@ pub struct FilePlaceRemap {
     pub file: String,
     /// Edit hunks sorted ascending by `(new_start_line, new_start_col)`.
     pub hunks: Vec<PlaceHunk>,
+    /// When `true`, the file was modified while the base build was running (so the running build
+    /// may already contain the newer lines). Hydration tries the mapped key first and falls back
+    /// to the unmapped new-build key on miss instead of dropping state.
+    pub fallback_unmapped: bool,
 }
 
 impl NvEncode for FilePlaceRemap {
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         self.file.encode(w)?;
-        self.hunks.encode(w)
+        self.hunks.encode(w)?;
+        self.fallback_unmapped.encode(w)
     }
 }
 
 impl NvDecode for FilePlaceRemap {
-    const MIN_ENCODED_BYTES: usize = 8;
+    const MIN_ENCODED_BYTES: usize = 9;
 
     fn decode(r: &mut ByteReader<'_>) -> Result<Self, CodecError> {
         let file = String::decode(r)?;
         let hunks = Vec::<PlaceHunk>::decode(r)?;
-        Ok(Self { file, hunks })
+        let fallback_unmapped = bool::decode(r)?;
+        Ok(Self { file, hunks, fallback_unmapped })
     }
 }
 
@@ -137,33 +160,45 @@ impl PlaceRemap {
 
     /// Maps a new-build `(file, new_line, new_col)` back to the old build's coordinates.
     pub fn map_to_old(&self, file: &str, new_line: u32, new_col: u32) -> RemappedPlace {
+        self.map_to_old_with_fallback(file, new_line, new_col).0
+    }
+
+    /// Maps a new-build `(file, new_line, new_col)` back to the old build's coordinates and also
+    /// reports whether the file allows falling back to the unmapped key on miss (`fallback_unmapped`).
+    pub fn map_to_old_with_fallback(
+        &self,
+        file: &str,
+        new_line: u32,
+        new_col: u32,
+    ) -> (RemappedPlace, bool) {
         let Some(entry) = self.files.iter().find(|f| is_same_file(&f.file, file)) else {
-            return RemappedPlace::Unchanged;
+            return (RemappedPlace::Unchanged, false);
         };
         if entry.hunks.is_empty() {
-            return RemappedPlace::Unchanged;
+            return (RemappedPlace::Unchanged, entry.fallback_unmapped);
         }
         let pos = (new_line, new_col);
         let idx = entry
             .hunks
             .partition_point(|h| (h.new_start_line, h.new_start_col) <= pos);
         if idx == 0 {
-            return RemappedPlace::Unchanged;
+            return (RemappedPlace::Unchanged, entry.fallback_unmapped);
         }
         let h = &entry.hunks[idx - 1];
         if pos < (h.new_end_line, h.new_end_col) {
-            return RemappedPlace::Replaced;
+            return (RemappedPlace::Replaced, entry.fallback_unmapped);
         }
         let (old_line, old_col) = if new_line == h.new_end_line {
             (h.old_end_line, h.old_end_col.saturating_add(new_col - h.new_end_col))
         } else {
             (h.old_end_line.saturating_add(new_line - h.new_end_line), new_col)
         };
-        if (old_line, old_col) == pos {
+        let place = if (old_line, old_col) == pos {
             RemappedPlace::Unchanged
         } else {
             RemappedPlace::Moved(old_line, old_col)
-        }
+        };
+        (place, entry.fallback_unmapped)
     }
 }
 
@@ -173,24 +208,24 @@ impl PlaceRemap {
 /// Returns `None` if `snapshot` or `place_remap` is empty, or if `snapshot` is not a valid `NVSS`
 /// v1 buffer (allowing callers to fall back to `snapshot` untouched for custom non-`NVSS` apps).
 pub fn attach_place_remap(snapshot: &[u8], place_remap: &[u8]) -> Option<Vec<u8>> {
-    if snapshot.len() < SNAPSHOT_HEADER_BYTES || place_remap.is_empty() {
+    if snapshot.len() < STATE_SNAPSHOT_HEADER_BYTES || place_remap.is_empty() {
         return None;
     }
-    if snapshot[0..4] != SNAPSHOT_MAGIC {
+    if snapshot[0..4] != STATE_SNAPSHOT_MAGIC {
         return None;
     }
     let version = u32::from_le_bytes(snapshot[4..8].try_into().ok()?);
-    if version != SNAPSHOT_VERSION {
+    if version != STATE_SNAPSHOT_VERSION {
         return None;
     }
     let slot_count = u32::from_le_bytes(snapshot[8..12].try_into().ok()?) as usize;
     let words_len = u32::from_le_bytes(snapshot[12..16].try_into().ok()?) as usize;
     let bytes_len = u32::from_le_bytes(snapshot[16..20].try_into().ok()?) as usize;
 
-    let headers_bytes = slot_count.checked_mul(SLOT_HEADER_BYTES)?;
+    let headers_bytes = slot_count.checked_mul(STATE_SLOT_HEADER_BYTES)?;
     let words_bytes = words_len.checked_mul(4)?;
     let expected_payload = headers_bytes.checked_add(words_bytes)?.checked_add(bytes_len)?;
-    if snapshot.len() != SNAPSHOT_HEADER_BYTES.checked_add(expected_payload)? {
+    if snapshot.len() != STATE_SNAPSHOT_HEADER_BYTES.checked_add(expected_payload)? {
         return None;
     }
 
@@ -202,14 +237,14 @@ pub fn attach_place_remap(snapshot: &[u8], place_remap: &[u8]) -> Option<Vec<u8>
     let mut out = Vec::with_capacity(
         snapshot
             .len()
-            .checked_add(SLOT_HEADER_BYTES)?
+            .checked_add(STATE_SLOT_HEADER_BYTES)?
             .checked_add(place_remap.len())?,
     );
-    out.resize(SNAPSHOT_HEADER_BYTES, 0);
+    out.resize(STATE_SNAPSHOT_HEADER_BYTES, 0);
 
-    let headers_end = SNAPSHOT_HEADER_BYTES + headers_bytes;
+    let headers_end = STATE_SNAPSHOT_HEADER_BYTES + headers_bytes;
     // Copy existing slot headers verbatim, then append the non-live place-remap metadata header.
-    out.extend_from_slice(&snapshot[SNAPSHOT_HEADER_BYTES..headers_end]);
+    out.extend_from_slice(&snapshot[STATE_SNAPSHOT_HEADER_BYTES..headers_end]);
     out.extend_from_slice(&0u64.to_le_bytes()); // key
     out.extend_from_slice(&PLACE_REMAP_META_TAG.to_le_bytes()); // type_tag
     out.extend_from_slice(&remap_offset.to_le_bytes()); // offset in bytes pool
@@ -220,9 +255,9 @@ pub fn attach_place_remap(snapshot: &[u8], place_remap: &[u8]) -> Option<Vec<u8>
     out.extend_from_slice(&snapshot[headers_end..]);
     out.extend_from_slice(place_remap);
 
-    let checksum = xxh64(&out[SNAPSHOT_HEADER_BYTES..], 0);
-    out[0..4].copy_from_slice(&SNAPSHOT_MAGIC);
-    out[4..8].copy_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
+    let checksum = xxh64(&out[STATE_SNAPSHOT_HEADER_BYTES..], 0);
+    out[0..4].copy_from_slice(&STATE_SNAPSHOT_MAGIC);
+    out[4..8].copy_from_slice(&STATE_SNAPSHOT_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&new_slot_count.to_le_bytes());
     out[12..16].copy_from_slice(&(words_len as u32).to_le_bytes());
     out[16..20].copy_from_slice(&new_bytes_len.to_le_bytes());

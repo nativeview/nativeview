@@ -99,7 +99,7 @@ fn top_layer_modal_backdrop_and_popover_outside_click_emit_close_events() {
         fn apply_hot_patch(&mut self, _: &[u8]) -> bool {
             false
         }
-        fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+        fn reload(&mut self, _: &Path, _: SurfaceId, _: u64, _: u64, _: &[u8]) -> Result<u64, DesktopHostError> {
             Ok(1)
         }
     }
@@ -243,7 +243,7 @@ fn top_layer_interior_clicks_keep_overlays_open_and_backdrop_closes_modal_with_n
         fn apply_hot_patch(&mut self, _: &[u8]) -> bool {
             false
         }
-        fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+        fn reload(&mut self, _: &Path, _: SurfaceId, _: u64, _: u64, _: &[u8]) -> Result<u64, DesktopHostError> {
             Ok(1)
         }
     }
@@ -421,7 +421,7 @@ fn alert_modal_blocks_backdrop_without_closing_and_manual_toast_never_light_dism
         fn apply_hot_patch(&mut self, _: &[u8]) -> bool {
             false
         }
-        fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+        fn reload(&mut self, _: &Path, _: SurfaceId, _: u64, _: u64, _: &[u8]) -> Result<u64, DesktopHostError> {
             Ok(1)
         }
     }

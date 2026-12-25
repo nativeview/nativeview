@@ -137,6 +137,7 @@ fn desktop_session_accesskit_full_sync_actions_scroll_and_reload_epoch_invalidat
     session
         .handle_hot_patch(HotPatchMsg::DylibReload {
             generation: 2,
+            base_generation: 1,
             dylib_path: "dummy.dylib".into(),
             build_ms: 10,
             place_remap: Vec::new(),

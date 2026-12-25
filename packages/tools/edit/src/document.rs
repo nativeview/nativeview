@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::change::Patch;
+use crate::change::{display_col_of, display_col_offset, Patch};
 use crate::edit::{patch, Edit, EditError};
 
 /// A source file that is edited by tools and by a text editor, while places of older builds still
@@ -81,25 +81,27 @@ impl Document {
         Some(combined)
     }
 
-    /// Where the thing is now that build `id` had at `line` and `column` (both from 1, the column
-    /// in characters). `None` when it is gone, or the build is not known.
+    /// Where the thing is now that build `id` had at `line` and `column` (both from 1, column in
+    /// rustc display width matching [`core::panic::Location::column`]). `None` when it is gone, or
+    /// the build is not known.
     pub fn find(&self, id: u64, line: u32, column: u32) -> Option<usize> {
         let build = self.builds.iter().find(|b| b.id == id)?;
         let offset = offset(&build.text, line, column)?;
         build.since.iter().try_fold(offset, |at, change| change.map(at))
     }
 
-    /// Where `line` and `column` are in the text of now, both from 1.
+    /// Where `line` and `column` are in the text of now, both from 1 (rustc display width).
     pub fn offset(&self, line: u32, column: u32) -> Option<usize> {
         offset(&self.text, line, column)
     }
 
-    /// Line and column of `offset` in the text of now, both from 1.
+    /// Line and column of `offset` in the text of now, both from 1 (rustc display width).
     pub fn position(&self, offset: usize) -> (u32, u32) {
         let before = self.text[..offset].trim_start_matches('\u{feff}');
         let line = before.matches('\n').count() + 1;
-        let column = before.chars().rev().take_while(|&c| c != '\n').count() + 1;
-        (line as u32, column as u32)
+        let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+        let column = display_col_of(&before[line_start..]);
+        (line as u32, column)
     }
 
     /// Computes the [`Patch`] that `edit` would make at `offset` without mutating this document.
@@ -140,16 +142,15 @@ impl Document {
     }
 }
 
-/// Byte offset of a line and a column, both from 1.
+/// Byte offset of a 1-based line and rustc display-width column.
 fn offset(text: &str, line: u32, column: u32) -> Option<usize> {
-    let (line, column) = (line.checked_sub(1)? as usize, column.checked_sub(1)? as usize);
-    let start: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
-    if text.split_inclusive('\n').count() < line {
+    let line_idx = line.checked_sub(1)? as usize;
+    let start: usize = text.split_inclusive('\n').take(line_idx).map(str::len).sum();
+    if text.split_inclusive('\n').count() < line_idx {
         return None;
     }
     // The compiler does not count a byte order mark.
     let start = if start == 0 && text.starts_with('\u{feff}') { 3 } else { start };
-    let line = text[start..].split('\n').next()?;
-    let ends = line.char_indices().map(|(i, _)| i).chain([line.len()]);
-    ends.skip(column).next().map(|i| start + i)
+    let line_text = text[start..].split('\n').next()?;
+    display_col_offset(line_text, column).map(|i| start + i)
 }

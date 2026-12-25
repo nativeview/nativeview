@@ -70,7 +70,7 @@ impl DesktopApp for StaticSceneApp {
     fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
         false
     }
-    fn reload(&mut self, _p: &Path, _s: SurfaceId) -> Result<u64, DesktopHostError> {
+    fn reload(&mut self, _p: &Path, _s: SurfaceId, _g: u64, _b: u64, _r: &[u8]) -> Result<u64, DesktopHostError> {
         Ok(1)
     }
 }

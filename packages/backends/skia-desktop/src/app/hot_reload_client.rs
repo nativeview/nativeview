@@ -45,6 +45,7 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
             }
             HotPatchMsg::DylibReload {
                 generation,
+                base_generation,
                 dylib_path,
                 build_ms,
                 place_remap,
@@ -63,7 +64,7 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
                         return Err(err);
                     }
                 };
-                match self.app.reload_with_remap(&resolved, self.surface_id, place_remap) {
+                match self.app.reload(&resolved, self.surface_id, *generation, *base_generation, place_remap) {
                     Ok(new_gen) => {
                         self.reset_replica_after_reload(layout);
                         let swap_ms = t0.elapsed().as_millis();
@@ -192,6 +193,7 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
         &mut self,
         new_module: &nativeview_engine::NvAppModule,
         generation: u64,
+        base_generation: u64,
         build_ms: u64,
         place_remap: &[u8],
         rasterize: bool,
@@ -200,7 +202,7 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
         let layout = self
             .layout_choice
             .build_layout_engine_with(self.host_bridge.as_deref())?;
-        let new_gen = self.app.reload_from_module(new_module, place_remap)?;
+        let new_gen = self.app.reload_from_module(new_module, base_generation, place_remap)?;
         self.reset_replica_after_reload(layout);
         let swap_ms = t0.elapsed().as_millis();
         self.status_banner = Some(format!(

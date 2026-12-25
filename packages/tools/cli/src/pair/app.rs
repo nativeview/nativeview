@@ -25,11 +25,14 @@ pub(crate) trait PairedApp {
     fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
         false
     }
-    fn reload(&mut self, _dylib_path: &Path) -> Result<u64, String> {
+    fn reload(
+        &mut self,
+        _dylib_path: &Path,
+        _generation: u64,
+        _base_generation: u64,
+        _place_remap: &[u8],
+    ) -> Result<u64, String> {
         Ok(1)
-    }
-    fn reload_with_remap(&mut self, dylib_path: &Path, _place_remap: &[u8]) -> Result<u64, String> {
-        self.reload(dylib_path)
     }
     fn drain_direct_events(&mut self) -> bool {
         false
@@ -65,13 +68,16 @@ impl PairedApp for PairedHotApp {
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
         self.0.apply_hot_patch(patch)
     }
-    fn reload(&mut self, dylib_path: &Path) -> Result<u64, String> {
-        self.reload_with_remap(dylib_path, &[])
-    }
-    fn reload_with_remap(&mut self, dylib_path: &Path, place_remap: &[u8]) -> Result<u64, String> {
+    fn reload(
+        &mut self,
+        dylib_path: &Path,
+        generation: u64,
+        base_generation: u64,
+        place_remap: &[u8],
+    ) -> Result<u64, String> {
         let surface_id = self.0.surface_id();
         self.0
-            .reload_with_generation_remap(dylib_path, surface_id, 0, place_remap)
+            .reload(dylib_path, surface_id, generation, base_generation, place_remap)
             .map_err(|e| format!("cdylib hot-swap failed: {e}"))
     }
     fn drain_direct_events(&mut self) -> bool {

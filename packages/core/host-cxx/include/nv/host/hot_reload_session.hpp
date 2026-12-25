@@ -142,7 +142,9 @@ class HotReloadClient {
       const auto t0 = std::chrono::steady_clock::now();
       const std::string resolved = resolve_hot_reload_dylib_path(dr->dylib_path);
       HotReloadApplyResult res{false, false, "tier-2 handler not configured"};
-      if (callbacks_.reload_tier2) res = callbacks_.reload_tier2(dr->generation, resolved, dr->build_ms, dr->place_remap);
+      const uint64_t rg = reloaded_generation_.load(std::memory_order_acquire);
+      const std::span<const uint8_t> remap = (dr->base_generation != 0u && (rg == 0u ? 1u : rg) == dr->base_generation) ? std::span<const uint8_t>(dr->place_remap) : std::span<const uint8_t>{};
+      if (callbacks_.reload_tier2) res = callbacks_.reload_tier2(dr->generation, resolved, dr->build_ms, remap);
       if (res.ok) reloaded_generation_.store(dr->generation, std::memory_order_release);
       (void)ws_.send_binary(
           encode_reload_ack(dr->generation, res.ok, res.applied, elapsed_ms_since(t0), res.detail));

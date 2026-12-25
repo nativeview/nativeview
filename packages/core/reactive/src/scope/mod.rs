@@ -26,6 +26,7 @@ pub use activity::{
 };
 pub(crate) use dispose::dispose_scope_inner;
 pub use place::{create_keyed_child_scope, ChildPlace};
+pub(crate) use place::CallsiteOrdinals;
 
 /// Lifecycle state of a scope.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -56,7 +57,7 @@ pub(crate) struct ScopeRecord {
     pub(crate) parent: Option<ScopeId>,
     pub(crate) depth: u32,
     pub(crate) path_hash: u64,
-    pub(crate) next_signal_ordinal: u32,
+    pub(crate) signal_callsites: CallsiteOrdinals,
     pub(crate) next_child_ordinal: u32,
     pub(crate) children: Vec<ScopeId>,
     pub(crate) state: ScopeState,
@@ -90,7 +91,7 @@ impl ScopeRecord {
             parent: None,
             depth: 0,
             path_hash: xxh64(b"nv.scope.root", 0),
-            next_signal_ordinal: 0,
+            signal_callsites: CallsiteOrdinals::default(),
             next_child_ordinal: 0,
             children: Vec::new(),
             state: ScopeState::Alive,
@@ -128,7 +129,7 @@ impl ScopeRecord {
         self.parent = Some(parent);
         self.depth = depth;
         self.path_hash = path_hash;
-        self.next_signal_ordinal = 0;
+        self.signal_callsites.clear();
         self.next_child_ordinal = 0;
         self.children.clear();
         self.state = ScopeState::Alive;
@@ -335,18 +336,24 @@ impl ScopeTree {
             return;
         }
         let node = &mut self.records[scope.index as usize];
-        if node.next_signal_ordinal == 0 && node.next_child_ordinal == 0 {
+        if node.signal_callsites.is_empty() && node.next_child_ordinal == 0 {
             node.path_hash = path_hash;
         }
     }
 
-    pub(crate) fn next_signal_key_parts(&mut self, scope: ScopeId) -> Option<(u64, u32)> {
+    pub(crate) fn next_signal_key_parts(
+        &mut self,
+        scope: ScopeId,
+        callsite_hash: Option<u64>,
+    ) -> Option<(u64, u32)> {
         if !self.is_alive(scope) {
             return None;
         }
         let n = &mut self.records[scope.index as usize];
-        let ord = n.next_signal_ordinal;
-        n.next_signal_ordinal = ord.wrapping_add(1);
+        let ord = match callsite_hash {
+            Some(hash) => n.signal_callsites.next_for(hash),
+            None => 0,
+        };
         Some((n.path_hash, ord))
     }
 

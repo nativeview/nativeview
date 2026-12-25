@@ -360,6 +360,7 @@ impl AppHost {
             }
             HotPatchMsg::DylibReload {
                 generation,
+                base_generation,
                 dylib_path: raw,
                 place_remap,
                 ..
@@ -369,7 +370,7 @@ impl AppHost {
                 } else {
                     resolve_dylib_path(raw)
                 };
-                app.reload_with_generation_remap(&path, SurfaceId::ROOT, *generation, place_remap)
+                app.reload(&path, SurfaceId::ROOT, *generation, *base_generation, place_remap)
                     .map_err(|e| format!("hot reload failed: {e}"))?;
                 *dylib_path = path;
                 if !app.has_direct_binding() {

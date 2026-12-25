@@ -1,9 +1,66 @@
-//! Places of child scopes in the scope tree, which persisted state is found by.
+//! Places of child scopes and per-callsite signal ordinals in the scope tree, which persisted
+//! state is found by.
+//!
+//! Note: child scope ordinals (`reserve_child_ordinal`) currently count sequentially within each
+//! parent scope (needed for `ChildPlace` branch-sharing in `view` control flow); reordering
+//! unkeyed child scopes still shifts their ordinals unless `create_keyed_child_scope` is used.
 
 use crate::ids::ScopeId;
 use crate::runtime::with_runtime;
 
 use super::ScopeTree;
+
+/// Compact per-callsite signal ordinal counter stored inline inside [`super::ScopeRecord`].
+///
+/// Counts `0, 1, 2, …` independently for each distinct `(file, line, col)` callsite within a
+/// scope so inserting, deleting, or reordering another `Signal::new` in the same scope never
+/// shifts surviving signals' keys. Stores up to 16 distinct callsites inline with zero heap
+/// allocation, spilling to `Vec` only beyond that.
+#[derive(Default)]
+pub(crate) struct CallsiteOrdinals {
+    inline: [(u64, u32); 16],
+    inline_len: u8,
+    overflow: Vec<(u64, u32)>,
+}
+
+impl CallsiteOrdinals {
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.inline_len == 0 && self.overflow.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.inline_len = 0;
+        self.overflow.clear();
+    }
+
+    #[inline]
+    pub(crate) fn next_for(&mut self, callsite_hash: u64) -> u32 {
+        let len = self.inline_len as usize;
+        for entry in &mut self.inline[..len] {
+            if entry.0 == callsite_hash {
+                let ord = entry.1;
+                entry.1 = ord.wrapping_add(1);
+                return ord;
+            }
+        }
+        for entry in &mut self.overflow {
+            if entry.0 == callsite_hash {
+                let ord = entry.1;
+                entry.1 = ord.wrapping_add(1);
+                return ord;
+            }
+        }
+        if len < self.inline.len() {
+            self.inline[len] = (callsite_hash, 1);
+            self.inline_len = (len + 1) as u8;
+        } else {
+            self.overflow.push((callsite_hash, 1));
+        }
+        0
+    }
+}
 
 impl ScopeTree {
     pub(crate) fn create_child(&mut self, parent: ScopeId) -> Option<ScopeId> {

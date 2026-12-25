@@ -55,7 +55,7 @@ use ws::{DevWsHub, WsHubEvent};
 use std::process::Command as ProcessCommand;
 #[cfg(test)]
 use std::time::Duration;
-use watch_loop::{run_watch_loop, WatchLoopState};
+use watch_loop::{run_watch_loop, BuildOutcome, BuildRemap, WatchLoopState};
 #[cfg(test)]
 use web::{
     format_standalone_web_url, resolve_dev_web_topology, should_force_tier2_for_web,
@@ -346,7 +346,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let coord = Arc::clone(&coord);
         let dev_log = Arc::clone(&dev_log);
         let headless_tui_snapshot = headless_tui_snapshot.clone();
-        move |generation: u64, files: &[PathBuf], tier: &str, reason: Option<&str>, place_remap: &[u8]| -> bool {
+        move |generation: u64, files: &[PathBuf], tier: &str, reason: Option<&str>, remap: &BuildRemap| -> BuildOutcome {
             let seq = coord.begin_cycle(generation, tier, files, reason);
             let t0 = Instant::now();
             let build_res = cargo_diag::build_package_cdylib_detailed(&app_for_build, &dev_log);
@@ -361,7 +361,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                         "[gen {generation}] build failed after {elapsed_ms}ms: {err_msg}"
                     ));
                     coord.record_error(seq, generation, tier, files, elapsed_ms, err_msg, diags);
-                    return false;
+                    return BuildOutcome::ok(false, false);
                 }
             };
 
@@ -395,9 +395,10 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 && !pair_enabled
             {
                 coord.record_error(seq, generation, tier, files, elapsed_ms, err, Vec::new());
-                return false;
+                return BuildOutcome::ok(false, false);
             }
-            let msg = make_dylib_reload_msg(generation, &built_dylib, elapsed_ms, place_remap);
+            let native_msg = make_dylib_reload_msg(generation, remap.native_base_gen, &built_dylib, elapsed_ms, &remap.native_remap);
+            let web_msg = (!web_failed).then(|| make_dylib_reload_msg(generation, remap.web_base_gen, &built_dylib, elapsed_ms, &remap.web_remap));
             if let Some(ref refresh_snapshot) = headless_tui_snapshot {
                 refresh_snapshot(&built_dylib);
             }
@@ -424,19 +425,20 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 if web_hash.is_some() { " + web-wasm" } else { "" },
                 built_dylib.display()
             ));
-            let _ = ws_hub.broadcast_filtered(&msg, web_failed);
+            let _ = ws_hub.broadcast_split(&native_msg, web_msg.as_ref());
             if let Some(tx) = pair_tx
                 && tx
                     .send(PairControlMsg::DylibReload {
                         generation,
+                        base_generation: remap.native_base_gen,
                         path: built_dylib.clone(),
-                        place_remap: place_remap.to_vec(),
+                        place_remap: remap.native_remap.clone(),
                     })
                     .is_err()
             {
                 coord.mark_pair_send_failed(generation, "pairing session thread exited".to_owned());
             }
-            true
+            BuildOutcome::ok(true, web_topology_for_build.is_enabled() && !web_failed)
         }
     };
 
@@ -506,7 +508,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     };
 
     let initial_snapshot = live::Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, &[]);
-    let initial_ok = build_once(1, &[], "initial", None, &[]);
+    let initial_ok = build_once(1, &[], "initial", None, &BuildRemap::default()).native_ok;
     if initial_ok {
         start_pair_server();
     }

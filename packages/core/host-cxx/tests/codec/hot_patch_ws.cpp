@@ -217,11 +217,16 @@ void test_loopback_hot_reload_session() {
   };
   cbs.reload_tier2 = [&](uint64_t gen, std::string_view path, uint64_t build_ms,
                          std::span<const uint8_t> place_remap) {
-    CHECK(gen == 12u);
-    CHECK(place_remap.size() == 2u && place_remap[0] == 9u && place_remap[1] == 8u);
-    captured_dylib.assign(path);
-    captured_build_ms = build_ms;
-    return HotReloadApplyResult{true, true, "tier2-ok"};
+    if (gen == 12u) {
+      CHECK(place_remap.size() == 2u && place_remap[0] == 9u && place_remap[1] == 8u);
+      captured_dylib.assign(path);
+      captured_build_ms = build_ms;
+      return HotReloadApplyResult{true, true, "tier2-ok"};
+    }
+    // Wrong base_generation (99 != 12) must strip place_remap before invoking reload_tier2.
+    CHECK(gen == 13u);
+    CHECK(place_remap.empty());
+    return HotReloadApplyResult{true, true, "tier2-wrong-base-ok"};
   };
   cbs.on_status = [&](std::string_view msg, uint64_t ms) {
     captured_status.assign(msg);
@@ -231,7 +236,8 @@ void test_loopback_hot_reload_session() {
   const std::array<uint8_t, 6> edits = {1u, 2u, 3u, 4u, 5u, 6u};
   const std::vector<uint8_t> se_bin = *encode_source_edits(11u, edits);
   const std::array<uint8_t, 2> remap = {9u, 8u};
-  const std::vector<uint8_t> dr_bin = *encode_dylib_reload(12u, "/tmp/fake_app.dylib", 175u, remap);
+  const std::vector<uint8_t> dr_bin = *encode_dylib_reload(12u, 1u, "/tmp/fake_app.dylib", 175u, remap);
+  const std::vector<uint8_t> dr_wrong_base_bin = *encode_dylib_reload(13u, 99u, "/tmp/fake_app.dylib", 10u, remap);
   const std::vector<uint8_t> st_bin = encode_dev_status("Hot reload: connected", 5u);
 
   std::atomic<bool> server_ok{false};
@@ -287,7 +293,18 @@ void test_loopback_hot_reload_session() {
       return;
     }
 
-    // Force disconnect and verify client reconnects with reloaded_generation == 12.
+    // Send a second DylibReload with a mismatched base_generation (99 != 12); client must strip remap.
+    if (!server.send_frame(true, 0x2u, dr_wrong_base_bin)) return;
+    LoopbackWsServer::ClientFrame ack3_f;
+    if (!server.recv_frame(ack3_f) || ack3_f.opcode != 0x2u) return;
+    HotPatchMsg ack3_msg;
+    if (!decode_hot_patch(ack3_f.payload, ack3_msg)) return;
+    const auto* ack3 = std::get_if<ReloadAckMsg>(&ack3_msg);
+    if (ack3 == nullptr || ack3->generation != 13u || !ack3->ok || !ack3->applied || ack3->detail != "tier2-wrong-base-ok") {
+      return;
+    }
+
+    // Force disconnect and verify client reconnects with reloaded_generation == 13.
     server.close_peer();
     if (!server.accept_and_handshake()) return;
     LoopbackWsServer::ClientFrame hello2_f;
@@ -295,7 +312,7 @@ void test_loopback_hot_reload_session() {
     HotPatchMsg hello2_msg;
     if (!decode_hot_patch(hello2_f.payload, hello2_msg)) return;
     const auto* hello2 = std::get_if<ClientHelloMsg>(&hello2_msg);
-    if (hello2 == nullptr || hello2->client_kind != "test-host" || hello2->reloaded_generation != 12u) return;
+    if (hello2 == nullptr || hello2->client_kind != "test-host" || hello2->reloaded_generation != 13u) return;
 
     server_ok.store(true, std::memory_order_release);
   });
@@ -318,7 +335,7 @@ void test_loopback_hot_reload_session() {
   CHECK(captured_tier1_raw == se_bin);
   CHECK(captured_dylib == "/tmp/fake_app.dylib" && captured_build_ms == 175u);
   CHECK(captured_status == "Hot reload: connected" && captured_status_ms == 5u);
-  CHECK(client.reloaded_generation() == 12u);
+  CHECK(client.reloaded_generation() == 13u);
 
   const auto t0 = std::chrono::steady_clock::now();
   client.stop();

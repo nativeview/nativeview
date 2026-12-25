@@ -467,6 +467,7 @@ fn hot_dylib_clean_frames_direct_ffi_wake_tick_and_reload_lifecycle() {
     let bad_reload = host.apply_hot_patch(
         &HotPatchMsg::DylibReload {
             generation: 2,
+            base_generation: 1,
             dylib_path: dir.path().join("nonexistent.dylib").to_string_lossy().into_owned(),
             build_ms: 0,
             place_remap: Vec::new(),
@@ -488,6 +489,7 @@ fn hot_dylib_clean_frames_direct_ffi_wake_tick_and_reload_lifecycle() {
         .apply_hot_patch(
             &HotPatchMsg::DylibReload {
                 generation: 2,
+                base_generation: 1,
                 dylib_path: dylib_v2.to_string_lossy().into_owned(),
                 build_ms: 0,
                 place_remap: Vec::new(),

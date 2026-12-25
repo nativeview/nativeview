@@ -51,7 +51,8 @@ use crate::runtime::{
     try_with_owned_runtime, try_with_pinned_owned_runtime, with_pinned_runtime,
 };
 use crate::state_slab::{
-    callsite_slot_key, slot_key, FlatState, FlatStateOwned, StateSlab, SLOT_PERSIST, SLOT_VOLATILE,
+    callsite_fingerprint, callsite_slot_key, slot_key, Callsite, FlatState, FlatStateOwned,
+    SlotAllocSpec, StateSlab, SLOT_PERSIST, SLOT_VOLATILE,
 };
 
 pub use copy_prop::CopyProp;
@@ -250,11 +251,14 @@ impl<T: FlatState> Signal<T> {
     ) -> Self {
         with_pinned_runtime(|rt| {
             let scope = explicit_scope.unwrap_or_else(|| rt.current_scope.get());
+            let cs_hash = explicit_key
+                .is_none()
+                .then(|| callsite_fingerprint(loc.file(), loc.line(), loc.column()));
             let (path_hash, ord, scoped_snap_idx) = {
                 let mut core = rt.core.borrow_mut();
                 let (path_hash, ord) = core
                     .scopes
-                    .next_signal_key_parts(scope)
+                    .next_signal_key_parts(scope, cs_hash)
                     .expect("cannot create Signal on disposed scope");
                 let scoped_idx = if rt.scoped_snapshot_depth.get() > 0 {
                     let slab = rt.state_slab.borrow();
@@ -268,18 +272,26 @@ impl<T: FlatState> Signal<T> {
                 Some(k) => (k, None),
                 None => (
                     callsite_slot_key(loc.file(), loc.line(), loc.column(), path_hash, ord),
-                    Some((loc.file(), loc.line(), loc.column(), path_hash, ord)),
+                    Some(Callsite {
+                        file: loc.file(),
+                        line: loc.line(),
+                        col: loc.column(),
+                        path_hash,
+                        ord,
+                    }),
                 ),
             };
             let id = rt.state_slab.borrow_mut().alloc_slot(
-                scope,
-                key,
-                callsite,
-                flags,
+                SlotAllocSpec {
+                    owner_scope: scope,
+                    key,
+                    callsite,
+                    flags,
+                    materialize,
+                    with_erased,
+                    scoped_snap_idx,
+                },
                 &initial,
-                materialize,
-                with_erased,
-                scoped_snap_idx,
             );
             let mut core = rt.core.borrow_mut();
             core.register_flat_dep(id);

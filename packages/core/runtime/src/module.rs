@@ -218,15 +218,10 @@ impl RuntimeModule {
     ///    and **zero** Gen `N` surfaces are mutated.
     /// 6. Atomically commits Gen `N+1` across all locked surfaces, drops write locks, destroys all
     ///    Gen `N` handles outside locks, flushes wakes, and finally drops Gen `N`'s `NvAppModule`.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn reload(&self, new_path: &Path, carry_state: bool) -> Result<u64, RuntimeError> {
-        self.reload_with_remap(new_path, carry_state, &[])
-    }
-
     /// Transactionally reloads this module from `new_path`, attaching optional encoded
     /// `PlaceRemap` bytes onto each captured `NVSS` state snapshot before restoring into Gen N+1.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn reload_with_remap(
+    pub fn reload(
         &self,
         new_path: &Path,
         carry_state: bool,
@@ -247,13 +242,7 @@ impl RuntimeModule {
 
     /// Transactionally reloads this module from `new_path` (unsupported on `wasm32`).
     #[cfg(target_arch = "wasm32")]
-    pub fn reload(&self, _new_path: &Path, _carry_state: bool) -> Result<u64, RuntimeError> {
-        Err(RuntimeError::Unsupported("app files need a native filesystem"))
-    }
-
-    /// Transactionally reloads this module from `new_path` with place remapping (unsupported on `wasm32`).
-    #[cfg(target_arch = "wasm32")]
-    pub fn reload_with_remap(
+    pub fn reload(
         &self,
         _new_path: &Path,
         _carry_state: bool,
@@ -263,18 +252,9 @@ impl RuntimeModule {
     }
 
     /// Transactional multi-surface reload using an in-process / statically linked
-    /// `nv_get_interface` entry point (useful for static swaps and unit tests on all targets).
+    /// `nv_get_interface` entry point, attaching optional encoded `PlaceRemap` bytes onto each
+    /// captured `NVSS` snapshot before restoring into Gen N+1.
     pub fn reload_from_interface(
-        &self,
-        get_iface: NvGetInterfaceFn,
-        carry_state: bool,
-    ) -> Result<u64, RuntimeError> {
-        self.reload_from_interface_with_remap(get_iface, carry_state, &[])
-    }
-
-    /// Like [`Self::reload_from_interface`], attaching optional encoded `PlaceRemap` bytes onto
-    /// each captured `NVSS` snapshot before restoring into Gen N+1.
-    pub fn reload_from_interface_with_remap(
         &self,
         get_iface: NvGetInterfaceFn,
         carry_state: bool,

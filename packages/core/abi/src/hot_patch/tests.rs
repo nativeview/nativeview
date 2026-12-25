@@ -11,6 +11,7 @@ fn hot_patch_roundtrips_all_variants_and_rejects_corrupt_inputs() {
             2u8,
             HotPatchMsg::DylibReload {
                 generation: 99,
+                base_generation: 98,
                 dylib_path: "target/debug/libnativeview_studio_workspace.dylib".into(),
                 build_ms: 287,
                 place_remap: vec![1, 2, 3],
@@ -190,6 +191,7 @@ fn hosts_learn_what_goes_to_the_app_and_what_is_acknowledged() {
     assert!(edits.outcome(false).is_err());
     let reload = HotPatchMsg::DylibReload {
         generation: 4,
+        base_generation: 3,
         dylib_path: String::new(),
         build_ms: 0,
         place_remap: Vec::new(),
@@ -229,6 +231,7 @@ fn place_remap_roundtrips_maps_lines_cols_and_handles_windows_slashes() {
                     old_end_col: 12,
                 },
             ],
+            fallback_unmapped: false,
         }],
     };
     let bytes = remap.encode_to_vec().unwrap();

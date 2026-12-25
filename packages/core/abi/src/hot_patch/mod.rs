@@ -1,4 +1,4 @@
-//! Single-source binary v3 `NV_HOT_PATCH` 2-tier hot-reload & DevTools wire protocol.
+//! Single-source binary v4 `NV_HOT_PATCH` 2-tier hot-reload & DevTools wire protocol.
 //!
 //! Declared once via [`nativeview_codec::define_wire_protocol!`]: the Rust [`HotPatchMsg`] enum,
 //! framing constants, binary codec (`to_bytes` / `from_bytes`), and [`HOT_PATCH_PROTOCOL_DESC`]
@@ -16,6 +16,9 @@ mod tests;
 
 pub use place_remap::{
     attach_place_remap, FilePlaceRemap, PlaceHunk, PlaceRemap, RemappedPlace, PLACE_REMAP_META_TAG,
+    STATE_SLOT_HEADER_BYTES, STATE_SLOT_LIVE, STATE_SLOT_PERSIST, STATE_SLOT_SCOPE_META,
+    STATE_SLOT_STORAGE_BYTES, STATE_SLOT_VOLATILE, STATE_SNAPSHOT_HEADER_BYTES,
+    STATE_SNAPSHOT_MAGIC, STATE_SNAPSHOT_VERSION,
 };
 
 /// Error returned when decoding a binary `NV_HOT_PATCH` [`HotPatchMsg`] frame.
@@ -78,7 +81,7 @@ impl fmt::Display for HotPatchDecodeError {
 impl std::error::Error for HotPatchDecodeError {}
 
 nativeview_codec::define_wire_protocol! {
-    /// Unified 2-tier hot-reload protocol broadcast by `nv dev` over WebSocket (binary v3
+    /// Unified 2-tier hot-reload protocol broadcast by `nv dev` over WebSocket (binary v4
     /// frames, see [`HotPatchMsg::to_bytes`]) to Desktop Skia, iOS Simulator/Device, Android
     /// Emulator/Device, native C++ shells, and Web clients, and handed to apps through
     /// `NvDevApi::apply_hot_patch`. There is no JSON form and no CSS attribute string payload.
@@ -86,7 +89,7 @@ nativeview_codec::define_wire_protocol! {
         stem: "HotPatch",
         desc: HOT_PATCH_PROTOCOL_DESC,
         magic_const: HOT_PATCH_WIRE_MAGIC = *b"NV_HOT_PATCH\0\0\0\0",
-        version_const: HOT_PATCH_VERSION = 3,
+        version_const: HOT_PATCH_VERSION = 4,
         variants: {
             /// Tier 1 (<10ms, zero recompile, works on physical iOS devices & browsers): what somebody
             /// edited since the app was built, by its place in the source. Replaces the edits of the
@@ -102,11 +105,15 @@ nativeview_codec::define_wire_protocol! {
             2 => DylibReload {
                 /// Monotonic hot-reload generation counter.
                 generation: u64,
+                /// Build generation that `place_remap` maps back to (`0` when no remap applies).
+                /// Hosts apply `place_remap` only when their running build generation equals
+                /// `base_generation`, preventing wrong-base remaps from wiping surviving signals.
+                base_generation: u64,
                 /// Filesystem path to the newly compiled `cdylib`.
                 dylib_path: String,
                 /// Compiler build duration in milliseconds.
                 build_ms: u64,
-                /// Encoded [`PlaceRemap`] mapping new-build locations back to the previous build
+                /// Encoded [`PlaceRemap`] mapping new-build locations back to `base_generation`
                 /// so `StateSlab` hydration preserves reactive signals across line/column shifts.
                 place_remap: Vec<u8>,
             },

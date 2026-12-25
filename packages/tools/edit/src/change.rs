@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use unicode_width::UnicodeWidthChar;
+
 /// `with` takes the place of the bytes in `range`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
@@ -24,8 +26,8 @@ impl Change {
     }
 }
 
-/// One edit hunk in 1-based `(line, column)` coordinates (character columns, matching
-/// [`core::panic::Location`]).
+/// One edit hunk in 1-based `(line, column)` coordinates using rustc display-width columns
+/// (matching [`core::panic::Location::column`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hunk {
     /// 1-based `(line, col)` where the replaced range starts in the old text.
@@ -437,13 +439,63 @@ pub(crate) fn join_touching(mut changes: Vec<Change>) -> Vec<Change> {
     out
 }
 
+/// Column display width of `ch` matching `rustc` `core::panic::Location::column()`:
+/// tabs advance by 4 columns, wide Unicode characters by 2, zero-width characters by 0,
+/// and standard ASCII/Latin characters by 1.
+#[inline]
+pub(crate) fn rustc_char_width(ch: char) -> u32 {
+    if ch == '\t' {
+        4
+    } else {
+        ch.width().unwrap_or(0) as u32
+    }
+}
+
+/// 1-based display column after `prefix` (a slice of a single line with any leading BOM stripped).
+#[inline]
+pub(crate) fn display_col_of(prefix: &str) -> u32 {
+    let mut col = 1u32;
+    for ch in prefix.chars() {
+        col += rustc_char_width(ch);
+    }
+    col
+}
+
+/// Byte offset inside a single line `line_text` (no trailing `\n`, leading BOM stripped) for a
+/// 1-based rustc display `column`. Skips zero-width combining characters attached to the preceding
+/// base character so token starts land on the actual base character.
+pub(crate) fn display_col_offset(line_text: &str, column: u32) -> Option<usize> {
+    if column == 0 {
+        return None;
+    }
+    let mut col = 1u32;
+    let mut zero_width_hit: Option<usize> = None;
+    for (idx, ch) in line_text.char_indices() {
+        let w = rustc_char_width(ch);
+        if col == column {
+            if w > 0 {
+                return Some(idx);
+            }
+            zero_width_hit.get_or_insert(idx);
+        } else if col > column {
+            return None;
+        }
+        col += w;
+    }
+    if col == column {
+        Some(line_text.len())
+    } else {
+        zero_width_hit
+    }
+}
+
 fn advance_pos((mut line, mut col): (u32, u32), text: &str) -> (u32, u32) {
     for ch in text.chars() {
         if ch == '\n' {
             line += 1;
             col = 1;
         } else {
-            col += 1;
+            col += rustc_char_width(ch);
         }
     }
     (line, col)

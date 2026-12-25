@@ -143,7 +143,8 @@ impl DevToolsState {
         self.steps_changed(&answer);
         self.status_error.set(None);
         self.source.is_building.set(answer.needs_build.is_some());
-        self.status_note.set(answer.needs_build.map(|why| format!("Saved. It is on screen after a build: {why}")));
+        let note = format_saved_note(&answer.saved, answer.needs_build.as_deref());
+        self.status_note.set(note);
         if let Some(id) = untrack(|| self.selected_id.get()) {
             self.fetch_detail(id);
         }
@@ -240,5 +241,23 @@ impl DevToolsState {
                 state.detail.set(Some(detail));
             }
         });
+    }
+}
+
+fn format_saved_note(saved: &[String], needs_build: Option<&str>) -> Option<String> {
+    let prefix = if saved.len() > 1 {
+        let names: Vec<&str> = saved
+            .iter()
+            .map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p.as_str()))
+            .collect();
+        Some(format!("Saved {} files ({})", names.len(), names.join(", ")))
+    } else {
+        None
+    };
+    match (prefix, needs_build) {
+        (Some(p), Some(why)) => Some(format!("{p}. It is on screen after a build: {why}")),
+        (Some(p), None) => Some(p),
+        (None, Some(why)) => Some(format!("Saved. It is on screen after a build: {why}")),
+        (None, None) => None,
     }
 }

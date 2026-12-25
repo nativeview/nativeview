@@ -32,6 +32,7 @@ fn hot_patch_msg_roundtrip_all_variants_and_wire_tags() {
         (
             HotPatchMsg::DylibReload {
                 generation: u64::MAX,
+                base_generation: u64::MAX - 1,
                 dylib_path: "/tmp/libnv_app.dylib".into(),
                 build_ms: 215,
                 place_remap: vec![1, 2, 3],

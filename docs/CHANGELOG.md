@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Multi-File Source Steps and Reactive State Across Line-Shifting Rebuilds
+
+- **`nativeview_edit::Project`**: holds all tracked source files under one unified cross-file undo/redo history (`StepOp::Edited` / `StepOp::Created` producing `DiskOp::Create` / `DiskOp::Replace` / `DiskOp::Delete`). Foreign saves touching any file of a multi-file step drop the whole step and dependent older steps on affected files so a step is never half-undone. Undoing a created file deletes it only when its content still matches.
+- **Hardened multi-file disk commits (`nv dev`)**: stages sibling temp files per target directory, preserves file permissions and refuses read-only targets, creates and tracks new parent directories (pruning empty ones on rollback and undo), rejects non-clobbering creates over existing files and concurrent editor saves, and surfaces rollback failures. `SourceAnswer.saved` and `Show::Saved` carry all saved paths in one cycle (`DEVTOOLS_WIRE_VERSION = 3`), and DevTools shows saved basenames on multi-file changes.
+- **Signal state survives line- and column-shifting Tier-2 rebuilds**: `nv dev` computes rustc display-width (`unicode-width`, tab = 4) `PlaceRemap` hunks independently for native and web build bases (marking mid-build `unsure` files `fallback_unmapped`), and sends them in `HotPatchMsg::DylibReload` (`HOT_PATCH_VERSION = 4`) with `base_generation`. Every host (Skia, TUI, Pair, C++ desktop shells, Web `sessionStorage`) gates remap attachment on `running_generation == base_generation` and embeds `PlaceRemap` as a non-live `NVSS` metadata record. `StateSlab` counts signal ordinals per `(file, line, col)` callsite within each scope so adding, removing, or reordering signals preserves every surviving signal.
+
+---
+
 ## `v0.2.0` Full-Catalog Multi-Registry Release
 
 - **Expanded every publish pipeline from Wave 1 subsets to the full repository catalog at `0.2.0`**:
@@ -40,7 +48,6 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Reduced motion across hosts & `FrameTickRegistry`**: `use_trait::<ReducedMotion>()` follows the browser's `prefers-reduced-motion` setting on the web (including live changes). `FrameTickRegistry` remembers `reduced_motion` and `compositor_anim_caps` so live and late-registered `FrameTickHook`s inherit them uniformly across `SurfaceRuntime`, `AppTickHooksCompositorHook`, Skia `DesktopSession`, and `WebAppSession`, and `ReactiveRuntimeApp::inherit_host_state_from` preserves all host traits across state-restore rebuilds.
 - **High-contrast & forced-colors (`forced-colors: active`) on dials**: `window_env` delivers `HighContrast` (`(prefers-contrast: more), (forced-colors: active)`) to every web app; the web base reset and `SvgWebSystem` map tinted SVG ink to system colors (`CanvasText` / `ButtonText` / `LinkText` / `GrayText`) with a single slot-free `--nv-svg-tint: currentColor !important` rule; `Dial` and `RotaryDial` switch to a thin rail (smaller dots / shorter ticks) under full-weight fills in high-contrast modes so values remain legible by shape; and `RotaryDial` builds its static rail and dynamic fill in independent memos so dragging leaves `rotary-dial-track` untouched.
 - The gauge showcase plays eight dials with `--dials`, and on the web with `?dials`.
-
 
 ---
 

@@ -31,7 +31,7 @@ use super::super::tui::{run_tui_interactive_with_bin, TuiSessionConfig};
 #[cfg(unix)]
 use super::super::tui::{prepare_tui_dev_runtime, render_headless_tui_snapshot};
 #[cfg(unix)]
-use super::super::watch_loop::{run_watch_loop, WatchLoopState};
+use super::super::watch_loop::{run_watch_loop, BuildOutcome, BuildRemap, WatchLoopState};
 #[cfg(unix)]
 use super::super::ws::DevWsHub;
 #[cfg(unix)]
@@ -464,11 +464,11 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
     let watch_thread = std::thread::spawn(move || {
         run_watch_loop(
             watch_state,
-            move |generation, _files, _tier, _reason, _place_remap| {
+            move |generation, _files, _tier, _reason, _remap: &BuildRemap| {
                 build_count_c.fetch_add(1, Ordering::SeqCst);
                 let built_dylib = dir_c.join(format!("libdemo-gen{generation}.dylib"));
                 refresh_hook(&built_dylib);
-                true
+                BuildOutcome::ok(true, false)
             },
             || {},
             || {},

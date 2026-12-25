@@ -30,7 +30,7 @@ fn hot_reload_helpers_cover_platform_paths_and_filters() {
         "examples/studio-workspace/src/.ui.rs.swp"
     )));
 
-    let msg = make_dylib_reload_msg(3, &dylib, 180, &[1, 2, 3]);
+    let msg = make_dylib_reload_msg(3, 2, &dylib, 180, &[1, 2, 3]);
     assert_eq!(
         HotPatchMsg::from_bytes(&msg.to_bytes().unwrap()).unwrap(),
         msg
@@ -507,7 +507,8 @@ fn tier2_place_remap_tracks_line_and_column_shifts_between_builds() {
     std::fs::write(src.join("page.rs"), &page_v2).unwrap();
     let snap_v2 = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
 
-    let raw = live.place_remap_to(&snap_v2);
+    let (base_gen, raw) = live.compute_place_remap(&snap_v2);
+    assert_eq!(base_gen, 1);
     assert!(!raw.is_empty());
     let remap = PlaceRemap::decode_exact(&raw).expect("valid encoded PlaceRemap");
     // `Node(class: "p-4")` moved from line 3 col 9 -> line 15 col 9.
@@ -518,6 +519,74 @@ fn tier2_place_remap_tracks_line_and_column_shifts_between_builds() {
     assert_eq!(remap.map_to_old("app/src/page.rs", 5, 1), RemappedPlace::Replaced);
     // Unchanged file `other.rs` stays Unchanged.
     assert_eq!(remap.map_to_old("app/src/other.rs", 1, 29), RemappedPlace::Unchanged);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn native_and_web_build_bases_stay_independent_and_unsure_sets_fallback_unmapped() {
+    use nativeview_abi::{PlaceRemap, RemappedPlace};
+    use nativeview_codec::NvDecode as _;
+
+    let dir = std::env::temp_dir().join(format!(
+        "nv-dev-independent-bases-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let src = dir.join("app/src");
+    std::fs::create_dir_all(&src).unwrap();
+    let v1 = "fn page() {\n    let s = Signal::new(0);\n}\n";
+    std::fs::write(src.join("page.rs"), v1).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let src = dir.join("app/src");
+    let roots = [src.clone()];
+
+    // Gen 1 succeeds for both native and web.
+    let snap1 = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
+    let sources = crate::source::SharedSources::new(&roots);
+    let mut live = super::super::live::Live::new(&dir, sources);
+    live.adopt_snapshot(snap1);
+
+    // Gen 2: insert 5 lines. Native build succeeds; web build FAILS (web base stays at Gen 1!).
+    let v2 = format!("{}{v1}", "// g2\n".repeat(5));
+    std::fs::write(src.join("page.rs"), &v2).unwrap();
+    let snap2 = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
+    let (nat_b2, _) = live.compute_place_remap(&snap2);
+    let (web_b2, _) = live.compute_web_place_remap(&snap2);
+    assert_eq!((nat_b2, web_b2), (1, 1));
+    live.adopt_native_snapshot(2, snap2);
+
+    // Gen 3: insert 4 more lines (+9 total since Gen 1, +4 since Gen 2).
+    // Native remap MUST have base_gen=2 (+4 shift); web remap MUST have base_gen=1 (+9 shift)!
+    let v3 = format!("{}{v2}", "// g3\n".repeat(4));
+    std::fs::write(src.join("page.rs"), &v3).unwrap();
+    let snap3 = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
+    let (nat_b3, nat_raw3) = live.compute_place_remap(&snap3);
+    let (web_b3, web_raw3) = live.compute_web_place_remap(&snap3);
+    assert_eq!(nat_b3, 2, "native base advanced to gen 2");
+    assert_eq!(web_b3, 1, "web base stayed on gen 1 after web build failed");
+    let nat_remap3 = PlaceRemap::decode_exact(&nat_raw3).unwrap();
+    let web_remap3 = PlaceRemap::decode_exact(&web_raw3).unwrap();
+    assert_eq!(nat_remap3.map_to_old("app/src/page.rs", 11, 13), RemappedPlace::Moved(7, 13));
+    assert_eq!(web_remap3.map_to_old("app/src/page.rs", 11, 13), RemappedPlace::Moved(2, 13));
+
+    // Unsure file (modified right at/after snapshot timestamp) sets fallback_unmapped = true.
+    let mut snap_unsure = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
+    snap_unsure.taken = Some(std::time::SystemTime::UNIX_EPOCH);
+    live.adopt_native_snapshot(3, snap_unsure);
+    let v4 = format!("// g4\n{v3}");
+    std::fs::write(src.join("page.rs"), &v4).unwrap();
+    let snap4 = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
+    let (nat_b4, nat_raw4) = live.compute_place_remap(&snap4);
+    assert_eq!(nat_b4, 3);
+    let nat_remap4 = PlaceRemap::decode_exact(&nat_raw4).unwrap();
+    assert!(
+        nat_remap4.files[0].fallback_unmapped,
+        "unsure file must set fallback_unmapped=true"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

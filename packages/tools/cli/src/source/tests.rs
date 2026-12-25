@@ -403,27 +403,30 @@ fn atomic_disk_commit_rolls_back_all_files_and_cleans_temp_files_on_rename_failu
     fs::write(&removed, "original removed").unwrap();
 
     let ops = vec![
-        DiskOp::Write { path: a.clone(), text: "modified a".into() },
-        DiskOp::Write { path: created.clone(), text: "brand new".into() },
-        DiskOp::Delete { path: removed.clone() },
-        DiskOp::Write { path: b.clone(), text: "modified b".into() },
+        DiskOp::Replace { path: a.clone(), expected: "original a".into(), text: "modified a".into() },
+        DiskOp::Create { path: created.clone(), text: "brand new".into() },
+        DiskOp::Delete { path: removed.clone(), expected: "original removed".into() },
+        DiskOp::Replace { path: b.clone(), expected: "original b".into(), text: "modified b".into() },
     ];
 
-    // Fail on the 3rd rename (`b.rs`) AFTER `a.rs` was overwritten, `created.rs` was created, and
+    // Fail on the 2nd rename (`b.rs`) AFTER `a.rs` was overwritten, `created.rs` was created, and
     // `removed.rs` was deleted. Every single change must be rolled back with zero stray `.tmp`s!
     let mut renames = 0usize;
     let err = commit_disk_ops_with(
         &ops,
+        &std::collections::HashMap::new(),
         |from, to| {
             renames += 1;
-            if renames == 3 {
+            if renames == 2 {
                 return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "simulated rename failure"));
             }
             fs::rename(from, to)
         },
+        |from, to| fs::hard_link(from, to),
         |path| fs::remove_file(path),
     )
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(err.contains("simulated rename failure"), "{err}");
 
     assert_eq!(fs::read_to_string(&a).unwrap(), "original a");
@@ -487,4 +490,68 @@ fn multi_file_step_and_created_file_undo_redo_return_all_saved_paths() {
     assert!(app.text("page.rs").contains("Teams"));
     assert_eq!(fs::read_to_string(&extra_path).unwrap(), "pub fn extra() {}\n");
     assert_eq!(shown.recv().unwrap().1.len(), 3);
+}
+
+#[test]
+fn created_file_made_during_build_retains_undo_history_after_adopt_build() {
+    let app = App::new();
+    let card_path = app.path("card.rs");
+    let page_path = app.path("page.rs");
+    let extra_path = app.dir.path().join("src/created_mid_build.rs");
+
+    // Snapshot captured BEFORE `extra_path` was created (as happens when a build starts first).
+    let build_files = vec![
+        (card_path.clone(), CARD.to_owned()),
+        (page_path.clone(), PAGE.to_owned()),
+    ];
+    app.sources
+        .lock()
+        .apply_step(vec![StepOp::Created { path: extra_path.clone(), text: "pub fn mid() {}\n".into() }])
+        .unwrap();
+    assert!(extra_path.exists());
+
+    // Build completes and adopts its older snapshot; `extra_path` still exists on disk so its
+    // `Created` undo step must survive!
+    app.sources.lock().adopt_build(build_files.iter().map(|(k, v)| (k, v)));
+    assert!(app.sources.lock().answer(&[], None).can_undo);
+    app.sources.lock().step_back(false).unwrap();
+    assert!(!extra_path.exists());
+}
+
+#[test]
+fn concurrent_save_before_apply_step_and_transient_read_error_preserve_safety() {
+    let app = App::new();
+    let card_path = app.path("card.rs");
+    let p_card = Patch::new(vec![Change::new(
+        CARD.find("p-4").unwrap()..CARD.find("p-4").unwrap() + 3,
+        "p-8",
+    )]);
+    // Concurrent external write happens after `Sources` synced, right before `apply_step` commits.
+    fs::write(&card_path, format!("{CARD}// Concurrent\n")).unwrap();
+    let err = app
+        .sources
+        .lock()
+        .apply_step(vec![StepOp::Edited { path: card_path.clone(), patch: p_card }])
+        .unwrap_err();
+    assert!(err.contains("changed on disk"), "{err}");
+    assert!(app.text("card.rs").contains("Concurrent"), "concurrent save must not be clobbered");
+
+    // L3: invalid UTF-8 read failure during undo must return an error without dropping undo history!
+    let page_path = app.path("page.rs");
+    let p_page = Patch::new(vec![Change::new(
+        PAGE.find("Plans").unwrap()..PAGE.find("Plans").unwrap() + 5,
+        "Teams",
+    )]);
+    app.sources
+        .lock()
+        .apply_step(vec![StepOp::Edited { path: page_path.clone(), patch: p_page }])
+        .unwrap();
+    assert!(app.sources.lock().answer(&[], None).can_undo);
+    fs::write(&page_path, [0xFFu8, 0xFE, 0xFD]).unwrap();
+    let err_utf8 = app.sources.lock().step_back(false).unwrap_err();
+    assert!(err_utf8.contains("cannot read"), "{err_utf8}");
+    assert!(
+        app.sources.lock().answer(&[], None).can_undo,
+        "transient read error must not drop undo history"
+    );
 }

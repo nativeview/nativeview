@@ -202,18 +202,30 @@ where
         None => session_val.app_slug().map(str::to_owned),
     };
     #[cfg(feature = "dev")]
-    let restored_from_dev_reload = if !is_reset
-        && let Some(ref url) = ws_url
+    let (restored_from_dev_reload, active_dev_gen) = if let Some(ref url) = ws_url
         && let Ok(Some(storage)) = window.session_storage()
     {
-        let key = format!("nv:dev:reload_state:{url}");
-        let encoded = storage.get_item(&key).ok().flatten();
+        let key = crate::session::hot_reload::reload_state_storage_key(url, surface_id, mount_id);
+        let raw = storage.get_item(&key).ok().flatten();
+        // Always remove the one-shot reload payload (including on `?reset`) so stale state never lingers.
         let _ = storage.remove_item(&key);
-        encoded
-            .and_then(|b64| nativeview_abi::codec::base64::decode(b64.as_bytes()).ok())
-            .is_some_and(|bytes| session_val.try_restore_state(&bytes))
+        if is_reset {
+            (false, 1u64)
+        } else if let Some(raw) = raw {
+            match crate::session::hot_reload::decode_reload_state(&raw) {
+                Ok((reload_gen, bytes)) => (session_val.try_restore_state(&bytes), reload_gen.max(1)),
+                Err(err) => {
+                    web_sys::console::warn_1(&JsValue::from_str(&format!(
+                        "[NV Web] ignoring corrupt dev reload state: {err}"
+                    )));
+                    (false, 1u64)
+                }
+            }
+        } else {
+            (false, 1u64)
+        }
     } else {
-        false
+        (false, 1u64)
     };
     #[cfg(not(feature = "dev"))]
     let restored_from_dev_reload = false;
@@ -408,7 +420,7 @@ where
 
     #[cfg(feature = "dev")]
     let hot_reload = match ws_url.filter(|u| !u.trim().is_empty()) {
-        Some(url) => connect_hot_reload(&url, Rc::downgrade(&session)).ok(),
+        Some(url) => connect_hot_reload(&url, surface_id, mount_id, active_dev_gen, Rc::downgrade(&session)).ok(),
         None => {
             if surface_id == DEFAULT_SURFACE_ID {
                 set_hud_status("disabled", "Hot reload: disabled");

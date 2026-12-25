@@ -68,7 +68,7 @@ impl DesktopApp for ReplayApp {
         false
     }
 
-    fn reload(&mut self, _path: &Path, _surface_id: SurfaceId) -> Result<u64, DesktopHostError> {
+    fn reload(&mut self, _path: &Path, _surface_id: SurfaceId, _g: u64, _b: u64, _r: &[u8]) -> Result<u64, DesktopHostError> {
         Ok(1)
     }
 }

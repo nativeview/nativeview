@@ -94,7 +94,7 @@ impl PairedApp for ToolkitLabelApp {
         changed
     }
 
-    fn reload(&mut self, _dylib_path: &std::path::Path) -> Result<u64, String> {
+    fn reload(&mut self, _dylib_path: &std::path::Path, _generation: u64, _base_generation: u64, _place_remap: &[u8]) -> Result<u64, String> {
         Ok(2)
     }
 }
@@ -179,6 +179,7 @@ fn pair_session_hands_its_app_the_paired_hosts_environment_latest_wins_and_repla
     let (tx, rx) = unbounded();
     tx.send(PairControlMsg::DylibReload {
         generation: 2,
+        base_generation: 1,
         path: PathBuf::from("reloaded.dylib"),
         place_remap: Vec::new(),
     })

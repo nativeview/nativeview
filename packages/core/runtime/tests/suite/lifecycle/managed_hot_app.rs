@@ -184,13 +184,13 @@ fn managed_hot_app_enforces_lifecycle_reload_and_unbind_order() {
 
     // Failed reload leaves v1 untouched and preserves snapshot.
     assert!(app
-        .reload_with_generation(&dir.path().join("missing.dylib"), SurfaceId::ROOT, 5)
+        .reload(&dir.path().join("missing.dylib"), SurfaceId::ROOT, 5, 1, &[])
         .is_err());
     assert_eq!(app.generation(), 1);
 
     // Successful reload honors min_generation floor (7) and restores snapshot + launch props.
     let gen2 = app
-        .reload_with_generation(&dylib_v2, SurfaceId::ROOT, 7)
+        .reload(&dylib_v2, SurfaceId::ROOT, 7, 1, &[])
         .expect("reload v2");
     assert_eq!(gen2, 7);
     assert_eq!(app.generation(), 7);
@@ -198,7 +198,7 @@ fn managed_hot_app_enforces_lifecycle_reload_and_unbind_order() {
     // Reload from shared NvAppModule preserves state, bindings, props, and tick hooks.
     let mod_v3 = NvAppModule::load_generation(&dylib_v3, "nv-managed-test", 8)
         .expect("load v3 module");
-    let gen3 = app.reload_from_module(&mod_v3).expect("reload_from_module v3");
+    let gen3 = app.reload_from_module(&mod_v3, 7, &[]).expect("reload_from_module v3");
     assert_eq!(gen3, 8);
     assert_eq!(app.generation(), 8);
 
@@ -254,9 +254,9 @@ fn a_reload_restores_the_live_apps_state_and_nothing_older() {
     let empty = build_lifecycle_cdylib_with_state(dir.path(), "state_empty", &log_path, "empty", "");
     let last = build_lifecycle_cdylib(dir.path(), "state_last", &log_path, "last");
     let mut app = ManagedHotApp::load(&full, SurfaceId::ROOT).expect("load");
-    app.reload(&empty, SurfaceId::ROOT).expect("reload into the app without state");
-    assert!(app.reload(&dir.path().join("missing.dylib"), SurfaceId::ROOT).is_err());
-    app.reload(&last, SurfaceId::ROOT).expect("reload from the app without state");
+    app.reload(&empty, SurfaceId::ROOT, 0, 1, &[]).expect("reload into the app without state");
+    assert!(app.reload(&dir.path().join("missing.dylib"), SurfaceId::ROOT, 0, 2, &[]).is_err());
+    app.reload(&last, SurfaceId::ROOT, 0, 2, &[]).expect("reload from the app without state");
     drop(app);
     let log = std::fs::read_to_string(&log_path).expect("read lifecycle log");
     assert!(log.contains("empty:restore:7"), "{log}");

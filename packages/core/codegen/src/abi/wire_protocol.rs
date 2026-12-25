@@ -335,6 +335,7 @@ pub fn hot_patch_vectors() -> Result<Vec<HotPatchVector>, CodegenError> {
             "dylib_reload",
             HotPatchMsg::DylibReload {
                 generation: 99,
+                base_generation: 98,
                 dylib_path: "target/debug/libapp.dylib".into(),
                 build_ms: 287,
                 place_remap: vec![0x01, 0x02, 0x03],

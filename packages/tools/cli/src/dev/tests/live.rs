@@ -1,10 +1,7 @@
 //! What somebody saves or tries out reaches the running app without a build.
 
-use std::net::TcpStream;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::{net::TcpStream, path::PathBuf, thread::JoinHandle, time::Duration};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use nativeview_codec::NvDecode;
@@ -16,11 +13,8 @@ use nativeview_style_live::{call_program, class_program, Code, Edit, Expr};
 use tungstenite::{client::IntoClientRequest, stream::MaybeTlsStream, Message, WebSocket};
 
 use super::super::control::{ControlRequest, DevCoordinator, WatchTrigger};
-use super::super::live::Live;
-use super::super::session::DevSessionFiles;
-use super::super::tty::DevLogSink;
-use super::super::watch_loop::{run_watch_loop, WatchLoopState};
-use super::super::ws::{DevWsHub, WsHubEvent};
+use super::super::watch_loop::{run_watch_loop, BuildOutcome, BuildRemap, WatchLoopState};
+use super::super::{live::Live, session::DevSessionFiles, tty::DevLogSink, ws::{DevWsHub, WsHubEvent}};
 use crate::source::SharedSources;
 
 const PAGE: &str = r#"fn page() -> impl View {
@@ -285,6 +279,7 @@ fn a_host_that_connects_later_gets_the_edits_since_the_build() {
 
     let reload = HotPatchMsg::DylibReload {
         generation: 4,
+        base_generation: 1,
         dylib_path: "app".into(),
         build_ms: 1,
         place_remap: Vec::new(),
@@ -306,6 +301,7 @@ fn a_build_without_the_web_reaches_native_hosts_only() {
     let (mut native, mut page) = (connect_silently(&hub), connect_silently(&hub));
     let reload = HotPatchMsg::DylibReload {
         generation: 2,
+        base_generation: 1,
         dylib_path: "app".into(),
         build_ms: 1,
         place_remap: Vec::new(),
@@ -394,8 +390,9 @@ impl Daemon {
             dev_log: DevLogSink::console(),
         };
         let (built, builds) = unbounded();
-        let build = move |_: u64, _: &[PathBuf], _: &str, why: Option<&str>, _: &[u8]| {
-            built.send(why.unwrap_or_default().to_owned()).is_ok()
+        let build = move |_: u64, _: &[PathBuf], _: &str, why: Option<&str>, _: &BuildRemap| {
+            let ok = built.send(why.unwrap_or_default().to_owned()).is_ok();
+            BuildOutcome::ok(ok, ok)
         };
         let watch_loop = std::thread::spawn(move || run_watch_loop(state, build, || {}, || {}));
         Self { app, coord, hub, triggers, builds, watch_loop: Some(watch_loop) }

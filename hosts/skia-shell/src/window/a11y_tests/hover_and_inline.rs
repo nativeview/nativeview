@@ -92,7 +92,7 @@ fn hover_wire_frame_during_cursor_moved_and_leave_syncs_accesskit() {
         fn apply_hot_patch(&mut self, _: &[u8]) -> bool {
             false
         }
-        fn reload(&mut self, _: &std::path::Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+        fn reload(&mut self, _: &std::path::Path, _: SurfaceId, _: u64, _: u64, _: &[u8]) -> Result<u64, DesktopHostError> {
             self.generation += 1;
             Ok(self.generation)
         }
@@ -180,6 +180,9 @@ fn a11y_click_and_scroll_into_view_on_inline_link_dispatch_inline_glyph_center()
             &mut self,
             _: &std::path::Path,
             _: SurfaceId,
+            _: u64,
+            _: u64,
+            _: &[u8],
         ) -> Result<u64, DesktopHostError> {
             Ok(1)
         }

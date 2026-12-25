@@ -199,7 +199,7 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
     assert_eq!(slot.render(FrameId(2)), b"f=2;bound=1;themes=2;state=2;scheme=2");
 
     // Tier-2 reload preserves state=2, seeds retained Dark snapshot onto Gen 2, zero dangling pointers.
-    let gen2 = slot.reload(&dylib, SurfaceId::ROOT).expect("reload gen 2");
+    let gen2 = slot.reload(&dylib, SurfaceId::ROOT, 0, 1, &[]).expect("reload gen 2");
     assert_eq!(gen2, 2);
     assert_eq!(slot.render(FrameId(3)), b"f=3;bound=1;themes=1;state=2;scheme=2");
     assert!(slot.dispatch_events(tick.as_validated()));
@@ -472,7 +472,7 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
     assert!(!reg.completion_sink().complete_ok(secondary_host_id, b"stale-sec".to_vec()));
 
     // Failed transactional reload leaves Gen 1 alive with its in-flight request completely intact!
-    assert!(primary.reload(&dir.path().join("missing.dylib"), SurfaceId::ROOT).is_err());
+    assert!(primary.reload(&dir.path().join("missing.dylib"), SurfaceId::ROOT, 0, 1, &[]).is_err());
     assert_eq!(reg.completion_sink().in_flight_count(), 1);
 
     // Complete primary's pending request -> wake fires -> DesktopWindowHost drains and delivers!
@@ -502,7 +502,7 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
     let gen1_rebound_id = *handler.ids.lock().unwrap().last().unwrap();
     assert_eq!(reg.completion_sink().in_flight_count(), 1);
 
-    let gen2 = host.session_mut().app_mut().reload(&dylib, SurfaceId::ROOT).expect("reload gen 2");
+    let gen2 = host.session_mut().app_mut().reload(&dylib, SurfaceId::ROOT, 0, 1, &[]).expect("reload gen 2");
     assert_eq!(gen2, 2);
     // Gen 1's old request was discarded without queuing Cancelled; only Gen 2's new request lives.
     assert_eq!(reg.completion_sink().in_flight_count(), 1);
@@ -608,7 +608,7 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
     let (_mem, services) = make_memory_services();
     let mut slot = HotAppSlot::load(&dylib, SurfaceId::ROOT).expect("load probe");
     assert!(slot.bind_host_services(Some(Arc::clone(services.core_services()))));
-    let gen2 = slot.reload(&dylib, SurfaceId::ROOT).expect("reload probe");
+    let gen2 = slot.reload(&dylib, SurfaceId::ROOT, 0, 1, &[]).expect("reload probe");
     assert_eq!(gen2, 2);
     drop(slot);
 

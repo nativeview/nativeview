@@ -188,7 +188,7 @@ fn desktop_session_hot_dylib_drives_nv_iface_tick_hooks_across_frame0_tick_and_r
     // Reload: Gen 1 hook destroyed before Gen 1 surface_destroy, Gen 2 resets to -56.0.
     let gen2 = session
         .app_mut()
-        .reload(&dylib, SurfaceId::ROOT)
+        .reload(&dylib, SurfaceId::ROOT, 0, 1, &[])
         .expect("reload gen 2");
     assert_eq!(gen2, 2);
     session.ingest_frame().expect("gen 2 frame 0");

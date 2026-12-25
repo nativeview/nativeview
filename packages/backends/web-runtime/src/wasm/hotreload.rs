@@ -85,6 +85,9 @@ fn answered(req_id: u64, payload: Vec<u8>) {
 
 pub(crate) fn connect_hot_reload(
     ws_url: &str,
+    surface_id: nativeview_abi::SurfaceId,
+    mount_id: &str,
+    current_build_gen: u64,
     session: Weak<RefCell<WebAppSession>>,
 ) -> Result<HotReloadSocket, JsValue> {
     let socket = web_sys::WebSocket::new(ws_url)?;
@@ -92,7 +95,7 @@ pub(crate) fn connect_hot_reload(
     set_hud_status("connecting", &format!("Hot reload: connecting ({ws_url})"));
 
     let gen_key = format!("nv:dev:pending_gen:{ws_url}");
-    let state_key = format!("nv:dev:reload_state:{ws_url}");
+    let state_key = crate::session::hot_reload::reload_state_storage_key(ws_url, surface_id, mount_id);
     let (url_open, ws_open, key_open) = (ws_url.to_string(), socket.clone(), gen_key.clone());
     let on_open = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
         web_sys::console::log_1(&JsValue::from_str(&format!("[NV Web] Connected: {url_open}")));
@@ -180,6 +183,7 @@ pub(crate) fn connect_hot_reload(
                 }
                 Ok(HotReloadAction::ReloadPage {
                     generation,
+                    base_generation,
                     build_ms,
                     place_remap,
                     ..
@@ -190,14 +194,22 @@ pub(crate) fn connect_hot_reload(
                     );
                     if let Some(w) = web_sys::window() {
                         if let Ok(Some(s)) = w.session_storage() {
-                            let _ = s.set_item(&gen_key, &generation.to_string());
+                            if let Err(err) = s.set_item(&gen_key, &generation.to_string()) {
+                                web_sys::console::warn_1(&err);
+                            }
                             if let Ok(mut guard) = session.try_borrow_mut()
                                 && let Some(raw) = guard.snapshot_all_state()
                             {
-                                let payload = nativeview_abi::attach_place_remap(&raw, &place_remap)
-                                    .unwrap_or(raw);
-                                let encoded = nativeview_abi::codec::base64::encode(&payload);
-                                let _ = s.set_item(&state_key, &encoded);
+                                let encoded = crate::session::hot_reload::encode_reload_state(
+                                    generation,
+                                    &raw,
+                                    base_generation,
+                                    current_build_gen,
+                                    &place_remap,
+                                );
+                                if let Err(err) = s.set_item(&state_key, &encoded) {
+                                    web_sys::console::warn_1(&err);
+                                }
                             }
                         }
                         let _ = w.location().reload();

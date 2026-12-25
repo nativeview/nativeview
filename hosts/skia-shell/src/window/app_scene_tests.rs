@@ -248,7 +248,7 @@ fn headless_controller_pumps_remote_frame_wakes_at_zero_visible_windows() {
         fn render(&mut self, _frame_id: FrameId) -> &[u8] { &[] }
         fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool { false }
         fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool { false }
-        fn reload(&mut self, _path: &Path, _sid: SurfaceId) -> Result<u64, DesktopHostError> {
+        fn reload(&mut self, _path: &Path, _sid: SurfaceId, _g: u64, _b: u64, _r: &[u8]) -> Result<u64, DesktopHostError> {
             Ok(1)
         }
         fn has_pending_remote_frame(&self) -> bool {

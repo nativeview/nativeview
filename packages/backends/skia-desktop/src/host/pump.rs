@@ -164,6 +164,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             let t0 = Instant::now();
             if let HotPatchMsg::DylibReload {
                 generation,
+                base_generation,
                 dylib_path,
                 build_ms,
                 place_remap,
@@ -171,16 +172,18 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 && let Some(shared) = self.shared_module.clone()
             {
                 let resolved = resolve_dylib_path(dylib_path);
-                let next_gen = shared
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .generation()
-                    .saturating_add(1);
+                let next_gen = (*generation).max(
+                    shared
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .generation()
+                        .saturating_add(1),
+                );
                 match NvAppModule::load_generation(&resolved, "nv-hotswap", next_gen) {
                     Ok(new_mod) => {
                         let mut first_err: Option<String> = None;
                         for session in self.headless_surfaces.values_mut() {
-                            if let Err(err) = session.handle_shared_module_reload(&new_mod, *generation, *build_ms, place_remap, false) {
+                            if let Err(err) = session.handle_shared_module_reload(&new_mod, *generation, *base_generation, *build_ms, place_remap, false) {
                                 eprintln!("[nativeview-backend-skia-desktop] headless reload error: {err}");
                                 if first_err.is_none() {
                                     first_err = Some(err.to_string());
@@ -188,7 +191,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             }
                         }
                         for sw in self.windows.values_mut() {
-                            if let Err(err) = sw.session.handle_shared_module_reload(&new_mod, *generation, *build_ms, place_remap, !sw.hibernated) {
+                            if let Err(err) = sw.session.handle_shared_module_reload(&new_mod, *generation, *base_generation, *build_ms, place_remap, !sw.hibernated) {
                                 eprintln!("[nativeview-backend-skia-desktop] {err}");
                                 if first_err.is_none() {
                                     first_err = Some(err.to_string());

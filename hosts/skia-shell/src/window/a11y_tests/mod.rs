@@ -182,6 +182,9 @@ impl DesktopApp for A11yTestApp {
         &mut self,
         _dylib_path: &std::path::Path,
         _surface_id: SurfaceId,
+        _generation: u64,
+        _base_generation: u64,
+        _place_remap: &[u8],
     ) -> Result<u64, DesktopHostError> {
         self.generation += 1;
         self.frame_buf.clear();
@@ -245,7 +248,7 @@ impl DesktopApp for RecordingApp {
     fn apply_hot_patch(&mut self, _: &[u8]) -> bool {
         false
     }
-    fn reload(&mut self, _: &std::path::Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+    fn reload(&mut self, _: &std::path::Path, _: SurfaceId, _: u64, _: u64, _: &[u8]) -> Result<u64, DesktopHostError> {
         self.generation += 1;
         Ok(self.generation)
     }

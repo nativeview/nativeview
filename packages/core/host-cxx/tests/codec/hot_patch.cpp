@@ -92,14 +92,14 @@ void test_all_variant_fields_and_helpers() {
   // 2. DylibReload
   {
     const std::array<uint8_t, 3> remap = {0x01u, 0x02u, 0x03u};
-    const auto bin = encode_dylib_reload(99u, "target/debug/libapp.dylib", 287u, remap);
+    const auto bin = encode_dylib_reload(99u, 98u, "target/debug/libapp.dylib", 287u, remap);
     CHECK(bin.has_value());
     CHECK(bin->size() == sizeof(hot_patch_vectors::kBytes_dylib_reload));
     CHECK(std::memcmp(bin->data(), hot_patch_vectors::kBytes_dylib_reload, bin->size()) == 0);
     HotPatchMsg decoded;
     CHECK(decode_hot_patch(*bin, decoded));
     const auto* got = std::get_if<DylibReloadMsg>(&decoded);
-    CHECK(got != nullptr && got->generation == 99u &&
+    CHECK(got != nullptr && got->generation == 99u && got->base_generation == 98u &&
           got->dylib_path == "target/debug/libapp.dylib" && got->build_ms == 287u &&
           got->place_remap.size() == 3u &&
           std::memcmp(got->place_remap.data(), remap.data(), remap.size()) == 0);
@@ -225,7 +225,7 @@ void test_error_classes_and_encode_bounds() {
   }
 
   // Strict encoding rejects invalid UTF-8 in every string-carrying variant and oversized payloads.
-  CHECK(!encode_hot_patch(DylibReloadMsg{1u, "\xFF", 2u, {}}).has_value());
+  CHECK(!encode_hot_patch(DylibReloadMsg{1u, 0u, "\xFF", 2u, {}}).has_value());
   CHECK(!encode_hot_patch(DevStatusMsg{"\xFF", 2u}).has_value());
   CHECK(!encode_hot_patch(ReloadAckMsg{1u, true, true, 2u, "\xFF"}).has_value());
   CHECK(!encode_hot_patch(ClientHelloMsg{"web", "\xFF", 2u}).has_value());
@@ -291,7 +291,7 @@ void test_zero_alloc_stack_encode() {
       ClientHelloMsg{"macos", "a1b2c3d4e5f60718", 99u},
       ReloadAckMsg{99u, true, true, 14u, ""},
       DevStatusMsg{"watching 4 crates", 8u},
-      DylibReloadMsg{99u, "target/debug/libapp.dylib", 287u, {0x01u, 0x02u, 0x03u}},
+      DylibReloadMsg{99u, 98u, "target/debug/libapp.dylib", 287u, {0x01u, 0x02u, 0x03u}},
       DebugRequestMsg{7u, {0x4Eu, 0x56u, 0x01u, 0x02u, 0xFEu, 0xFFu}},
       DebugResponseMsg{7u, {9u, 8u, 7u, 0u, 255u}},
       SourceEditsMsg{100u, {0u, 1u, 254u, 255u}},

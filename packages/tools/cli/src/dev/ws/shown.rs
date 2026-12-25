@@ -86,6 +86,7 @@ mod tests {
     fn build(generation: u64) -> HotPatchMsg {
         HotPatchMsg::DylibReload {
             generation,
+            base_generation: generation.saturating_sub(1),
             dylib_path: String::new(),
             build_ms: 1,
             place_remap: Vec::new(),

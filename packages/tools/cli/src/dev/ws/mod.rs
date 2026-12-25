@@ -64,6 +64,20 @@ impl Hosts {
         }
     }
 
+    /// Sends `bytes` to web peers only (`is_web == Some(true)`).
+    fn send_web_only(&mut self, bytes: &[u8]) -> usize {
+        let mut delivered = 0;
+        self.peers.retain(|_, peer| {
+            if peer.is_web != Some(true) {
+                return true;
+            }
+            let sent = peer.tx.try_send(bytes.to_vec()).is_ok();
+            delivered += usize::from(sent);
+            sent
+        });
+        delivered
+    }
+
     /// Sends `bytes` to every host, or with `skip_web` to all but the pages. One that does not read
     /// is dropped, so that `wait` fails fast rather than hanging.
     fn send(&mut self, bytes: &[u8], skip_web: bool) -> usize {
@@ -212,6 +226,31 @@ impl DevWsHub {
                 }
             })
             .ok()
+    }
+
+    /// Broadcasts `native_msg` to native peers and (when `web_msg` is `Some`) `web_msg` to web
+    /// peers, allowing independent `base_generation` / `place_remap` payloads when native and web
+    /// build bases have diverged after a failed web build.
+    pub(crate) fn broadcast_split(
+        &self,
+        native_msg: &HotPatchMsg,
+        web_msg: Option<&HotPatchMsg>,
+    ) -> usize {
+        match web_msg {
+            None => self.broadcast_filtered(native_msg, true),
+            Some(wm) if wm == native_msg => self.broadcast_filtered(native_msg, false),
+            Some(wm) => {
+                let Some(native_bytes) = self.encode(native_msg) else { return 0 };
+                let Some(web_bytes) = self.encode(wm) else {
+                    return self.broadcast_filtered(native_msg, true);
+                };
+                let mut hosts = self.hosts.lock();
+                hosts.shown.note(native_msg, false);
+                let n = hosts.send(&native_bytes, true);
+                let w = hosts.send_web_only(&web_bytes);
+                n + w
+            }
+        }
     }
 
     /// Broadcasts `msg` to connected peers, optionally skipping `web` peers (e.g. when a WASM

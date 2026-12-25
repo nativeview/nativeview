@@ -152,12 +152,14 @@ pub(crate) fn is_relevant_source_path(path: &Path) -> bool {
 
 pub(crate) fn make_dylib_reload_msg(
     generation: u64,
+    base_generation: u64,
     dylib_path: &Path,
     build_ms: u64,
     place_remap: &[u8],
 ) -> HotPatchMsg {
     HotPatchMsg::DylibReload {
         generation,
+        base_generation,
         dylib_path: dylib_path.to_string_lossy().into_owned(),
         build_ms,
         place_remap: place_remap.to_vec(),

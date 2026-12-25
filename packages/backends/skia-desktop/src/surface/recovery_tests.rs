@@ -64,7 +64,7 @@ impl DesktopApp for SolidColorApp {
     fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
         false
     }
-    fn reload(&mut self, _p: &Path, _sid: SurfaceId) -> Result<u64, DesktopHostError> {
+    fn reload(&mut self, _p: &Path, _sid: SurfaceId, _g: u64, _b: u64, _r: &[u8]) -> Result<u64, DesktopHostError> {
         Ok(1)
     }
 }

@@ -9,11 +9,13 @@ mod serve;
 mod tests;
 mod text;
 
+use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nativeview_cargo::{canonicalize_preserving_missing, SourceRoots};
-use nativeview_edit::{component, made_by_position, params, Document, Edit, Input, Patch, Project, StepOp};
+use nativeview_edit::{component, made_by_position, params, DiskOp, Document, Edit, Input, Patch, Project, StepOp};
 use nativeview_engine::devtools::{SourceAnswer, SourceChange, SourceEdit, SourcePlace};
 
 pub(crate) use cli::{parse_place, print_answer, SourceAction};
@@ -40,6 +42,9 @@ impl SharedSources {
 pub(crate) struct Sources {
     roots: SourceRoots,
     project: Project,
+    /// Parent directories newly created when a `StepOp::Created` file was committed (child-before-parent),
+    /// so undoing that creation removes empty directories we created without touching pre-existing ones.
+    created_dirs: HashMap<PathBuf, Vec<PathBuf>>,
     /// Number of the build that the hosts run.
     build: u64,
 }
@@ -70,7 +75,9 @@ impl Sources {
             .filter(|(_, doc)| doc.text_of(build).is_some())
             .map(|(path, _)| path.clone())
             .collect();
-        self.project.retain_files(|path| retained.iter().any(|keep| keep == path));
+        // Retain files present in the build snapshot OR still present on disk (e.g. a `Created`
+        // file written while the build was running must keep its undo history).
+        self.project.retain_files(|path| retained.iter().any(|keep| keep == path) || path.exists());
     }
 
     /// Somebody saved `text` in the file `path`.
@@ -179,7 +186,10 @@ impl Sources {
         if disk_ops.is_empty() {
             return Ok(Vec::new());
         }
-        commit::commit_disk_ops(&disk_ops)?;
+        let outcome = self.commit_checked(&disk_ops)?;
+        for (path, dirs) in outcome.created_dirs {
+            self.created_dirs.insert(path, dirs);
+        }
         let paths: Vec<PathBuf> = disk_ops.into_iter().map(|op| op.path().to_path_buf()).collect();
         self.project = next;
         Ok(paths)
@@ -212,7 +222,7 @@ impl Sources {
             let mut invalidated = false;
             for path in &paths {
                 let before = self.project.step_count(again);
-                self.sync_from_disk(path);
+                self.sync_from_disk(path)?;
                 if self.project.step_count(again) != before {
                     invalidated = true;
                     break;
@@ -226,10 +236,30 @@ impl Sources {
                 self.project = next;
                 continue;
             };
-            commit::commit_disk_ops(&disk_ops)?;
+            let outcome = self.commit_checked(&disk_ops)?;
+            for op in &disk_ops {
+                if let DiskOp::Delete { path, .. } = op {
+                    self.created_dirs.remove(path);
+                }
+            }
+            for (path, dirs) in outcome.created_dirs {
+                self.created_dirs.insert(path, dirs);
+            }
             let changed: Vec<PathBuf> = disk_ops.into_iter().map(|op| op.path().to_path_buf()).collect();
             self.project = next;
             return Ok(changed);
+        }
+    }
+
+    fn commit_checked(&mut self, disk_ops: &[DiskOp]) -> Result<commit::CommitOutcome, String> {
+        match commit::commit_disk_ops(disk_ops, &self.created_dirs) {
+            Ok(outcome) => Ok(outcome),
+            Err(commit::CommitError::ConcurrentModification(path)) => {
+                // Re-sync the concurrently modified file so in-memory state reflects disk.
+                let _ = self.sync_from_disk(&path);
+                Err(commit::CommitError::ConcurrentModification(path).to_string())
+            }
+            Err(err) => Err(err.to_string()),
         }
     }
 
@@ -239,15 +269,19 @@ impl Sources {
         Ok(())
     }
 
-    fn sync_from_disk(&mut self, path: &Path) {
+    fn sync_from_disk(&mut self, path: &Path) -> Result<(), String> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 self.project.external_save(path, &text);
+                Ok(())
             }
-            Err(_) if self.project.contains(path) => {
-                self.project.external_delete(path);
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                if self.project.contains(path) {
+                    self.project.external_delete(path);
+                }
+                Ok(())
             }
-            Err(_) => {}
+            Err(e) => Err(format!("cannot read {}: {e}", path.display())),
         }
     }
 

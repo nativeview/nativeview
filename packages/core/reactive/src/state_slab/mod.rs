@@ -14,7 +14,9 @@ use std::collections::VecDeque;
 use std::mem::MaybeUninit;
 
 use nativeview_abi::codec::{ByteReader, CodecError};
-use nativeview_abi::xxh64;
+use nativeview_abi::{
+    xxh64, STATE_SLOT_LIVE, STATE_SLOT_PERSIST, STATE_SLOT_STORAGE_BYTES, STATE_SLOT_VOLATILE,
+};
 use nativeview_store::{Span, SpanPool};
 
 use crate::ids::{next_gen, ReactiveError, ScopeId, SlotId};
@@ -34,13 +36,34 @@ pub(crate) use scoped::ScopedSnapshotEntry;
 pub(crate) use snapshot::{ParsedSnapshot, PendingHotReload};
 
 /// Slot flag: slot is currently occupied by a live signal.
-pub const SLOT_LIVE: u32 = 1 << 0;
+pub const SLOT_LIVE: u32 = STATE_SLOT_LIVE;
 /// Slot flag: explicitly tagged for cold disk persistence (`.persist("key")`).
-pub const SLOT_PERSIST: u32 = 1 << 1;
+pub const SLOT_PERSIST: u32 = STATE_SLOT_PERSIST;
 /// Slot flag: transient state skipped by cold disk persistence (`.volatile()`).
-pub const SLOT_VOLATILE: u32 = 1 << 2;
+pub const SLOT_VOLATILE: u32 = STATE_SLOT_VOLATILE;
 /// Slot flag: payload lives in `bytes: SpanPool<u8>` instead of `words: SpanPool<u32>`.
-pub const SLOT_STORAGE_BYTES: u32 = 1 << 3;
+pub const SLOT_STORAGE_BYTES: u32 = STATE_SLOT_STORAGE_BYTES;
+
+/// Callsite identity passed during Frame-0 hydration so `PlaceRemap` can remap shifted signals.
+#[derive(Clone, Copy)]
+pub(crate) struct Callsite<'a> {
+    pub(crate) file: &'a str,
+    pub(crate) line: u32,
+    pub(crate) col: u32,
+    pub(crate) path_hash: u64,
+    pub(crate) ord: u32,
+}
+
+/// Slot allocation options bundled for [`StateSlab::alloc_slot`].
+pub(crate) struct SlotAllocSpec<'a> {
+    pub(crate) owner_scope: ScopeId,
+    pub(crate) key: u64,
+    pub(crate) callsite: Option<Callsite<'a>>,
+    pub(crate) flags: u32,
+    pub(crate) materialize: Option<MaterializeFn>,
+    pub(crate) with_erased: Option<WithFlatSlotFn>,
+    pub(crate) scoped_snap_idx: Option<usize>,
+}
 
 /// Flat, pointer-free descriptor for a single slot in [`StateSlab`].
 #[repr(C)]
@@ -224,17 +247,10 @@ impl StateSlab {
 
     /// Allocates a new flat slot for `T`, adopting from an active scoped snapshot,
     /// `pending_hot_reload`, or `pending_snapshot` when `(key, T::TYPE_TAG)` matches and validates.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn alloc_slot<T: FlatState>(
         &mut self,
-        owner_scope: ScopeId,
-        key: u64,
-        callsite: Option<(&str, u32, u32, u64, u32)>,
-        flags: u32,
+        spec: SlotAllocSpec<'_>,
         default_val: &T,
-        materialize: Option<MaterializeFn>,
-        with_erased: Option<WithFlatSlotFn>,
-        scoped_snap_idx: Option<usize>,
     ) -> SlotId {
         self.scratch_words.clear();
         self.scratch_bytes.clear();
@@ -242,13 +258,19 @@ impl StateSlab {
 
         let uses_bytes = T::USES_BYTE_SLAB;
         let storage_flag = if uses_bytes { SLOT_STORAGE_BYTES } else { 0 };
-        let final_flags = (flags & !(SLOT_LIVE | SLOT_STORAGE_BYTES)) | SLOT_LIVE | storage_flag;
+        let final_flags = (spec.flags & !(SLOT_LIVE | SLOT_STORAGE_BYTES)) | SLOT_LIVE | storage_flag;
 
         let (word_span, byte_span, offset, len, missed_default) = self
-            .hydrate_or_write_spans::<T>(key, callsite, Span::EMPTY, Span::EMPTY, scoped_snap_idx);
+            .hydrate_or_write_spans::<T>(
+                spec.key,
+                spec.callsite,
+                Span::EMPTY,
+                Span::EMPTY,
+                spec.scoped_snap_idx,
+            );
 
         let header = SlotHeader {
-            key,
+            key: spec.key,
             type_tag: T::TYPE_TAG,
             offset,
             len,
@@ -260,12 +282,12 @@ impl StateSlab {
             let generation = self.meta[i].generation;
             self.headers[i] = header;
             let m = &mut self.meta[i];
-            m.owner_scope = owner_scope;
+            m.owner_scope = spec.owner_scope;
             m.word_span = word_span;
             m.byte_span = byte_span;
             m.rust_type_id = TypeId::of::<T>();
-            m.materialize = materialize;
-            m.with_erased = with_erased;
+            m.materialize = spec.materialize;
+            m.with_erased = spec.with_erased;
             m.write_from_ptr = Some(write_ref::<T>);
             m.validate = T::validate_slab_bytes;
             m.hydrated_from_default = missed_default;
@@ -275,12 +297,12 @@ impl StateSlab {
             self.headers.push(header);
             self.meta.push(SlotMeta {
                 generation: 1,
-                owner_scope,
+                owner_scope: spec.owner_scope,
                 word_span,
                 byte_span,
                 rust_type_id: TypeId::of::<T>(),
-                materialize,
-                with_erased,
+                materialize: spec.materialize,
+                with_erased: spec.with_erased,
                 write_from_ptr: Some(write_ref::<T>),
                 validate: T::validate_slab_bytes,
                 hydrated_from_default: missed_default,
@@ -569,7 +591,18 @@ pub const fn slot_key(name: &str) -> u64 {
     xxh64(name.as_bytes(), 0)
 }
 
-/// Computes a deterministic 64-bit slot key from a call site + per-scope ordinal (`xxh64`).
+/// Computes a deterministic 64-bit fingerprint for a source `(file, line, col)` call site.
+#[inline]
+pub(crate) fn callsite_fingerprint(file: &str, line: u32, col: u32) -> u64 {
+    let file_hash = xxh64(file.as_bytes(), 0);
+    let mut buf = [0u8; 16];
+    buf[0..8].copy_from_slice(&file_hash.to_le_bytes());
+    buf[8..12].copy_from_slice(&line.to_le_bytes());
+    buf[12..16].copy_from_slice(&col.to_le_bytes());
+    xxh64(&buf, 0)
+}
+
+/// Computes a deterministic 64-bit slot key from a call site + per-callsite ordinal (`xxh64`).
 #[inline]
 pub fn callsite_slot_key(
     file: &str,

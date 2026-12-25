@@ -27,7 +27,7 @@ pub(crate) struct WatchSnapshot {
     /// Hash of the content of all files. `None`: it is gone.
     seen: HashMap<PathBuf, Option<u64>>,
     /// When reading them started.
-    taken: Option<SystemTime>,
+    pub(crate) taken: Option<SystemTime>,
 }
 
 fn is_ignored_dir_name(name: &str) -> bool {
@@ -107,12 +107,25 @@ fn visit_asset_files(path: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(
 /// The edits of one file, by the lines of the build.
 type Edits = Vec<Edit>;
 
+/// Last successful web build's source snapshot and generation, tracked independently from the
+/// native build so a failed web build never advances web's place-remap base.
+#[derive(Debug, Default)]
+struct WebBuildBase {
+    generation: u64,
+    files: HashMap<PathBuf, String>,
+    unsure: HashSet<PathBuf>,
+}
+
 /// What differs from the last build.
 #[derive(Debug, Default)]
 pub(crate) struct Live {
     workspace_root: Option<PathBuf>,
     /// Among others the source that the running app was built from.
     sources: SharedSources,
+    /// Generation of the native build currently running on native hosts (`0` before first build).
+    native_base_gen: u64,
+    /// Independent base for web hosts (only advances when a web build succeeds).
+    web_base: Option<WebBuildBase>,
     /// The edits of each saved file that differs from the build.
     saved: BTreeMap<PathBuf, Edits>,
     /// A file as somebody tries it out.
@@ -167,10 +180,13 @@ impl Live {
         snap
     }
 
-    /// Computes a compact binary [`PlaceRemap`] mapping every `.rs` file's new-build `(line, col)`
-    /// positions in `next` back to the build currently running on hosts, so Tier-2 reloads
-    /// preserve reactive signal state across line and column shifts.
-    pub(crate) fn place_remap_to(&self, next: &WatchSnapshot) -> Vec<u8> {
+    /// Computes `(base_generation, encoded PlaceRemap)` mapping `next` back to the native build
+    /// currently running on hosts. Files saved while the running build was in flight are marked
+    /// `fallback_unmapped: true` so hydration tries the remapped key first and falls back on miss.
+    pub(crate) fn compute_place_remap(&self, next: &WatchSnapshot) -> (u64, Vec<u8>) {
+        if self.native_base_gen == 0 {
+            return (0, Vec::new());
+        }
         let sources = self.sources.lock();
         let mut files = Vec::new();
         for (path, new_text) in &next.rs_files {
@@ -183,43 +199,70 @@ impl Live {
             let patch = sources
                 .patch_since_build(path, new_text)
                 .unwrap_or_else(|| Patch::between(old_text, new_text));
-            let hunks: Vec<PlaceHunk> = patch
-                .hunks(old_text)
-                .into_iter()
-                .map(|h| PlaceHunk {
-                    new_start_line: h.new_start.0,
-                    new_start_col: h.new_start.1,
-                    new_end_line: h.new_end.0,
-                    new_end_col: h.new_end.1,
-                    old_start_line: h.old_start.0,
-                    old_start_col: h.old_start.1,
-                    old_end_line: h.old_end.0,
-                    old_end_col: h.old_end.1,
-                })
-                .collect();
+            let hunks = hunks_of(&patch, old_text);
             if !hunks.is_empty() {
-                files.push(FilePlaceRemap { file: self.compiled_name(path), hunks });
+                files.push(FilePlaceRemap {
+                    file: self.compiled_name(path),
+                    hunks,
+                    fallback_unmapped: self.unsure.contains(path),
+                });
             }
         }
-        if files.is_empty() {
-            return Vec::new();
-        }
-        files.sort_by(|a, b| a.file.cmp(&b.file));
-        PlaceRemap { files }.encode_to_vec().unwrap_or_default()
+        (self.native_base_gen, encode_remap_files(files))
     }
 
-    /// The hosts run a build that was made from `snap`.
+    /// Computes `(base_generation, encoded PlaceRemap)` mapping `next` back to the last successful
+    /// **web** build, tracked independently from the native build so a failed web build never
+    /// advances web's remap base.
+    pub(crate) fn compute_web_place_remap(&self, next: &WatchSnapshot) -> (u64, Vec<u8>) {
+        let Some(ref base) = self.web_base else {
+            return (0, Vec::new());
+        };
+        let mut files = Vec::new();
+        for (path, new_text) in &next.rs_files {
+            let Some(old_text) = base.files.get(path) else {
+                continue;
+            };
+            if old_text == new_text {
+                continue;
+            }
+            let patch = Patch::between(old_text, new_text);
+            let hunks = hunks_of(&patch, old_text);
+            if !hunks.is_empty() {
+                files.push(FilePlaceRemap {
+                    file: self.compiled_name(path),
+                    hunks,
+                    fallback_unmapped: base.unsure.contains(path),
+                });
+            }
+        }
+        (base.generation, encode_remap_files(files))
+    }
+
+    /// Both native and web hosts run the initial build made from `snap` (generation 1).
     pub(crate) fn adopt_snapshot(&mut self, snap: WatchSnapshot) {
+        self.adopt_web_snapshot(1, &snap);
+        self.adopt_native_snapshot(1, snap);
+    }
+
+    /// Native hosts run a build of `generation` made from `snap`.
+    pub(crate) fn adopt_native_snapshot(&mut self, generation: u64, snap: WatchSnapshot) {
         self.sources.lock().adopt_build(&snap.rs_files);
+        self.native_base_gen = generation;
         self.saved.clear();
         self.preview = None;
-        let saved_since = |path: &Path| {
-            let saved = std::fs::metadata(path).and_then(|file| file.modified()).ok();
-            saved.zip(snap.taken).is_some_and(|(saved, taken)| saved >= taken)
-        };
-        self.unsure = snap.rs_files.into_keys().filter(|path| saved_since(path)).collect();
+        self.unsure = unsure_paths(&snap);
         self.seen = snap.seen;
         self.has_failed = false;
+    }
+
+    /// Web hosts run a build of `generation` made from `snap`.
+    pub(crate) fn adopt_web_snapshot(&mut self, generation: u64, snap: &WatchSnapshot) {
+        self.web_base = Some(WebBuildBase {
+            generation,
+            files: snap.rs_files.clone(),
+            unsure: unsure_paths(snap),
+        });
     }
 
     /// `path` as `core::panic::Location` names it in the app: relative to the workspace, or in full
@@ -387,6 +430,39 @@ impl Live {
         let edits = edits.encode_to_vec().map_err(|e| e.to_string())?;
         Ok(HotPatchMsg::SourceEdits { generation, edits })
     }
+}
+
+fn hunks_of(patch: &Patch, old_text: &str) -> Vec<PlaceHunk> {
+    patch
+        .hunks(old_text)
+        .into_iter()
+        .map(|h| PlaceHunk {
+            new_start_line: h.new_start.0,
+            new_start_col: h.new_start.1,
+            new_end_line: h.new_end.0,
+            new_end_col: h.new_end.1,
+            old_start_line: h.old_start.0,
+            old_start_col: h.old_start.1,
+            old_end_line: h.old_end.0,
+            old_end_col: h.old_end.1,
+        })
+        .collect()
+}
+
+fn encode_remap_files(mut files: Vec<FilePlaceRemap>) -> Vec<u8> {
+    if files.is_empty() {
+        return Vec::new();
+    }
+    files.sort_by(|a, b| a.file.cmp(&b.file));
+    PlaceRemap { files }.encode_to_vec().unwrap_or_default()
+}
+
+fn unsure_paths(snap: &WatchSnapshot) -> HashSet<PathBuf> {
+    let saved_since = |path: &Path| {
+        let saved = std::fs::metadata(path).and_then(|file| file.modified()).ok();
+        saved.zip(snap.taken).is_some_and(|(saved, taken)| saved >= taken)
+    };
+    snap.rs_files.keys().filter(|path| saved_since(path)).cloned().collect()
 }
 
 fn log_line(edits: &[Edit]) -> String {

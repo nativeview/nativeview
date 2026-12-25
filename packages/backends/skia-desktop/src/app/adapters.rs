@@ -32,7 +32,7 @@ impl DesktopApp for PairReplicaClient {
     /// itself does not change.
     fn dispatch_host_batch(&mut self, batch: &[u8]) -> bool { let _ = self.report_host_events(batch); false }
     fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool { false }
-    fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> { Err(DesktopHostError::Reload("paired remote session does not support local dylib reload".into())) }
+    fn reload(&mut self, _: &Path, _: SurfaceId, _: u64, _: u64, _: &[u8]) -> Result<u64, DesktopHostError> { Err(DesktopHostError::Reload("paired remote session does not support local dylib reload".into())) }
     fn install_wake_callback(&mut self, wake: Arc<dyn Fn() + Send + Sync>) { self.set_wake_callback(Some(wake)); }
     fn has_pending_remote_frame(&self) -> bool { self.has_pending_frame() }
     fn remote_status_banner(&self) -> Option<String> { Some(PairReplicaClient::remote_status_banner(self)) }
@@ -102,7 +102,7 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
         if applied { self.generation = self.generation.saturating_add(1); }
         applied
     }
-    fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> { Err(DesktopHostError::Reload("in-process RuntimeApp does not support dylib reload".into())) }
+    fn reload(&mut self, _: &Path, _: SurfaceId, _: u64, _: u64, _: &[u8]) -> Result<u64, DesktopHostError> { Err(DesktopHostError::Reload("in-process RuntimeApp does not support dylib reload".into())) }
     fn has_host_interface(&self) -> bool { true }
     fn has_direct_host_interface(&self) -> bool { true }
     fn bind_host_services(&mut self, services: Option<Arc<CoreHostServices>>) -> bool { self.hosted.bind_host_services(services) }

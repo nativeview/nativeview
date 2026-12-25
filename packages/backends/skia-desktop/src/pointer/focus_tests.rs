@@ -152,6 +152,9 @@ impl DesktopApp for PointerAndFocusApp {
         &mut self,
         _new_dylib_path: &Path,
         _surface_id: SurfaceId,
+        _generation: u64,
+        _base_generation: u64,
+        _place_remap: &[u8],
     ) -> Result<u64, DesktopHostError> {
         Ok(1)
     }
@@ -466,7 +469,7 @@ fn p1_3_disabled_ancestor_blocks_and_revokes_desktop_pointer_capture() {
         fn apply_hot_patch(&mut self, _: &[u8]) -> bool {
             false
         }
-        fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+        fn reload(&mut self, _: &Path, _: SurfaceId, _: u64, _: u64, _: &[u8]) -> Result<u64, DesktopHostError> {
             Ok(1)
         }
     }
@@ -562,7 +565,7 @@ fn unhandled_tab_falls_through_to_keydown_when_no_focusable_nodes() {
         fn apply_hot_patch(&mut self, _: &[u8]) -> bool {
             false
         }
-        fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+        fn reload(&mut self, _: &Path, _: SurfaceId, _: u64, _: u64, _: &[u8]) -> Result<u64, DesktopHostError> {
             Ok(1)
         }
     }

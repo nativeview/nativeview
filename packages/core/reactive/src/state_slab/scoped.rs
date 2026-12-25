@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::xxh64;
+use nativeview_abi::{xxh64, STATE_SLOT_SCOPE_META};
 
 use crate::ids::{ScopeId, SlotId};
 use crate::runtime::{in_scope, RuntimeInner};
@@ -13,7 +13,7 @@ use super::{SlotHeader, StateSlab, SLOT_STORAGE_BYTES, SLOT_VOLATILE};
 
 /// Non-live metadata header flag used to carry subtree root metadata inside an `NVSS` v1 snapshot
 /// without affecting `by_key` lookups, slot counts, or snapshot diffs.
-pub(crate) const SLOT_SCOPE_META: u32 = 1 << 4;
+pub(crate) const SLOT_SCOPE_META: u32 = STATE_SLOT_SCOPE_META;
 
 /// Deterministic `type_tag` identifying the subtree root `path_hash` metadata record.
 pub(crate) const SCOPE_ROOT_META_TAG: u64 = xxh64(b"nv.scope.subtree_root_path_hash", 0);
