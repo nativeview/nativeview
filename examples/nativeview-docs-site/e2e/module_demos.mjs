@@ -68,6 +68,8 @@ const demos = {
     await sleep(1400);
   },
   glass: async (cdp, shot) => {
+    const blurred = `["glass-zoom-out", "glass-favorite", "glass-zoom-in"].filter((id) => getComputedStyle(document.querySelector('[data-testid="' + id + '"]')).backdropFilter.includes("blur"))`;
+    assert((await cdp.eval(`${blurred}.length`)) === 3, "all three buttons are made of glass");
     await click(cdp, "glass-zoom-in");
     await click(cdp, "glass-favorite");
     await cdp.waitFor(`!${byId("glass-zoom-out")}.disabled`, 2000, "zoom out enabled");
@@ -75,6 +77,9 @@ const demos = {
     await click(cdp, "pg-mod-glass-variant-option-clear");
     await sleep(200);
     await shot("clear");
+    await click(cdp, "pg-mod-glass-variant-option-tinted");
+    await sleep(200);
+    await shot("tinted");
   },
   particles: async (cdp, shot) => {
     await click(cdp, "savings-add");

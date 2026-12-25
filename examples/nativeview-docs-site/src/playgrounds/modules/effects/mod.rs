@@ -36,7 +36,7 @@ define_split_view!(
 pub(super) fn register(reg: &mut PlaygroundRegistry) {
     reg.register_split(
         PlaygroundMeta::new("module-glass", "Glass", glass::source())
-            .with_description("Zoom the photo with the glass buttons, and move them apart until they separate.")
+            .with_description("Zoom the photo with the glass buttons and switch the kind of glass.")
             .with_default_height(400),
         || pg_effects_split(GLASS),
     );

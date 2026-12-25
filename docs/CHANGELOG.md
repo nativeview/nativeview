@@ -9,6 +9,8 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Six module pages** open with a working example: a profile header, a video player, a payment check mark, a photo viewer with glass buttons, a savings goal, and a weather header. The `Code` tab shows the source the site compiles.
 - **`every_module_has_a_live_demo`** fails when a module page has no demo. The list of pages without one only shrinks.
 - **`nv.shader` on Web** holds its animation while the reader prefers reduced motion and goes on from the same point when that changes. Lottie, Particles, Motion, and Shader share one check in `nativeview-backend-web`.
+- **`Button` and `IconButton`** keep the glass their caller gives them. A glass modifier now takes back only the glass it attached.
+- **The main WASM bundle of split web apps** no longer holds code that only a lazy chunk uses. On the docs site it shrank from 1.75 to 1.21 MB (Brotli).
 - **`nativeview-video` on Web** plays files of the page's own origin by path (`/clips/intro.mp4`).
 
 ---

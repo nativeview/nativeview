@@ -78,6 +78,7 @@ const MODULES_WITHOUT_A_DEMO: &[&str] = &[
     "storage",
     "system-env",
     "tv",
+    "updater",
     "web-auth",
     "web-element",
     "web-html",
