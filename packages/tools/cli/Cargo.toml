@@ -67,7 +67,7 @@ nativeview-svg = { workspace = true, features = ["markup"] }
 nativeview-system-env = { workspace = true }
 nativeview-web-delivery = { workspace = true }
 nativeview-web-pack = { workspace = true, features = ["bundle", "bindgen"] }
-tiny-skia = { workspace = true }
+tiny-skia = { workspace = true, features = ["png-format"] }
 usvg = { workspace = true }
 
 [dev-dependencies]
