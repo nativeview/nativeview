@@ -1,6 +1,7 @@
 /// Opt-in [NvTablePainter] Scene Adapter for `nv.lottie` ([LottieTable]) evaluating flat
-/// `nv.res.lottie` assets via typed-data [LottieEvaluator], painting through the shared
-/// [LottieCanvasPainter], and scheduling VSync frames **only while playing** (0 Hz at rest).
+/// `NVLT` v2 `nv.res.lottie` assets via typed-data [LottieEvaluator] (with property slots,
+/// tint/inherited text color, RTL mirroring, gradients, dashes, and track mattes), painting
+/// through [LottieCanvasPainter], and scheduling VSync frames **only while playing** (0 Hz at rest).
 library;
 
 import 'dart:async' show Timer;
@@ -24,6 +25,9 @@ final class _NodePlayer {
   int lastResId = 0;
   int lastVersion = -1;
   bool valid = false;
+  LottieSlotOverridesView? slotsView;
+  int lastSlotsResId = 0;
+  int lastSlotsVersion = -1;
   int? lastTickMicros;
   bool seenThisFrame = false;
   bool active = false;
@@ -60,6 +64,13 @@ final class NvLottieTablePainter extends NvTablePainter {
 
   @visibleForTesting
   double? currentFrameOf(int nodeId) => _players[nodeId]?.playback.frame;
+
+  /// Looks up a named marker on the cached asset currently loaded for [nodeId].
+  LottieMarker? findMarkerOf(int nodeId, String name) {
+    final entry = _players[nodeId];
+    if (entry == null || !entry.valid || entry.words == null) return null;
+    return findMarkerByName(entry.words!, entry.header, name);
+  }
 
   @override
   Key64 get tableKey => LottieTable.key;
@@ -153,6 +164,27 @@ final class NvLottieTablePainter extends NvTablePainter {
     }
     if (!entry.valid || entry.words == null) return;
 
+    if (props.slotsId != 0) {
+      final sVer = versions.versionOf(props.slotsId);
+      if (entry.lastSlotsResId != props.slotsId || entry.lastSlotsVersion != sVer) {
+        entry.lastSlotsResId = props.slotsId;
+        entry.lastSlotsVersion = sVer;
+        final sBytes = resources.payload(props.slotsId, expectedKind: LottieTable.slotsResourceKind);
+        entry.slotsView = sBytes != null ? LottieSlotOverridesView.tryDecode(sBytes) : null;
+      }
+    } else if (entry.lastSlotsResId != 0) {
+      entry.lastSlotsResId = 0;
+      entry.lastSlotsVersion = -1;
+      entry.slotsView = null;
+    }
+
+    int? primaryColor = props.tint;
+    if (primaryColor == null && props.inheritTextColor) {
+      final typo = ctx.tree.s.findTable(TypographyTable.key);
+      primaryColor = nvInheritedTextColor(ctx.tree.s, typo, index);
+    }
+    final mirrorX = props.mirrorDirectional && ctx.tree.effectiveIsRtl(index);
+
     final forceRM = _systemReducedMotion();
     final now = _nowMicros();
     final dtS = entry.lastTickMicros != null
@@ -161,7 +193,14 @@ final class NvLottieTablePainter extends NvTablePainter {
     entry.playback.step(props, entry.header, dtS, forceReducedMotion: forceRM);
     entry.active = entry.playback.active;
     entry.lastTickMicros = entry.active ? now : null;
-    entry.evaluator.evaluateFrame(entry.words!, entry.header, entry.playback.frame);
+    entry.evaluator.evaluateFrame(
+      entry.words!,
+      entry.header,
+      entry.playback.frame,
+      slots: entry.slotsView,
+      primaryColor: primaryColor,
+      mirrorX: mirrorX,
+    );
 
     _canvasPainter.paintFitted(
       ctx.canvas,

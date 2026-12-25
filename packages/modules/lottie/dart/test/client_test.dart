@@ -44,6 +44,7 @@ Uint8List _buildSolidAssetBytes(double w, double h, double fps, double ip, doubl
   words[lb + 12] = _f32Bits(w);
   words[lb + 13] = _f32Bits(h);
   words[lb + 14] = _f32Bits(1.0);
+  words[lb + 17] = NvLottieFormatPolicy.lottieNoneIndex;
   final bd = ByteData(total * 4);
   for (var i = 0; i < total; i++) {
     bd.setUint32(i * 4, words[i], Endian.little);

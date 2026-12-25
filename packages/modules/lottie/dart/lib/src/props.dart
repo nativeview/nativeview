@@ -1,10 +1,13 @@
 import 'dart:typed_data';
 
-import 'package:nativeview_host/nativeview_host.dart' show TableReader;
+import 'package:nativeview_host/nativeview_host.dart' show Key64, TableReader;
 
 import 'nv_lottie_format_policy.generated.dart';
 import 'nv_lottie_policy.generated.dart';
 import 'nv_lottie_tables.generated.dart';
+import 'slots.dart';
+
+export 'slots.dart';
 
 /// Decoded `nv.lottie` table row or standalone playback configuration using single-source
 /// generated field specs & policy.
@@ -21,7 +24,13 @@ final class LottieProps {
     this.endFrame = -1.0,
     this.reducedMotionFrame = -1.0,
     this.playSeq = 0,
-  });
+    this.tint,
+    this.slotsId = 0,
+    this.slotsWords,
+    bool mirrorDirectional = false,
+    bool inheritTextColor = false,
+  })  : _mirrorDirectional = mirrorDirectional,
+        _inheritTextColor = inheritTextColor;
 
   final int assetId;
   final bool playing;
@@ -35,10 +44,51 @@ final class LottieProps {
   final double reducedMotionFrame;
   final int playSeq;
 
+  /// Optional packed RGBA8888 (`r | g<<8 | b<<16 | a<<24`) tint overriding `"color.primary"`.
+  final int? tint;
+
+  /// Optional `nv.res.lottie_slots` resource identifier (`0` when unset).
+  final int slotsId;
+
+  /// Optional pre-decoded `NVLS` v1 word slab for standalone evaluation.
+  final Uint32List? slotsWords;
+
+  final bool _mirrorDirectional;
+  final bool _inheritTextColor;
+
   bool get isReducedMotion => (flags & NvLottiePolicy.lottieFlagReducedMotion) != 0;
+  bool get mirrorDirectional =>
+      _mirrorDirectional || (flags & NvLottiePolicy.lottieFlagMirrorDirectional) != 0;
+  bool get inheritTextColor =>
+      _inheritTextColor || (flags & NvLottiePolicy.lottieFlagInheritTextColor) != 0;
   bool get hasScrub => progress.isFinite && progress >= 0.0;
 
+  /// Returns a copy of these props restricted to the named marker segment if found in [asset].
+  LottieProps withMarker(LottieAsset asset, String name) {
+    final m = asset.marker(name);
+    if (m == null) return this;
+    return LottieProps(
+      assetId: assetId,
+      playing: playing,
+      loopMode: loopMode,
+      fit: fit,
+      flags: flags,
+      speed: speed,
+      progress: progress,
+      startFrame: m.time,
+      endFrame: m.endFrame,
+      reducedMotionFrame: reducedMotionFrame,
+      playSeq: playSeq,
+      tint: tint,
+      slotsId: slotsId,
+      slotsWords: slotsWords,
+      mirrorDirectional: _mirrorDirectional,
+      inheritTextColor: _inheritTextColor,
+    );
+  }
+
   factory LottieProps.decode(TableReader table, int row) {
+    final flags = table.u32(row, LottieTable.lottieFlags);
     final speedRaw = table.f32(row, LottieTable.speed);
     final progRaw = table.f32(row, LottieTable.progress);
     final startRaw = table.f32(row, LottieTable.startFrame);
@@ -49,13 +99,17 @@ final class LottieProps {
       playing: table.boolean(row, LottieTable.playing),
       loopMode: table.enumValue(row, LottieTable.loopMode),
       fit: table.enumValue(row, LottieTable.fit),
-      flags: table.u32(row, LottieTable.lottieFlags),
+      flags: flags,
       speed: speedRaw.isFinite ? speedRaw.clamp(-16.0, 16.0) : 1.0,
       progress: progRaw.isFinite ? progRaw : -1.0,
       startFrame: startRaw.isFinite ? startRaw : -1.0,
       endFrame: endRaw.isFinite ? endRaw : -1.0,
       reducedMotionFrame: rmRaw.isFinite ? rmRaw : -1.0,
       playSeq: table.u32(row, LottieTable.playSeq),
+      tint: table.optColor(row, LottieTable.tint)?.packed,
+      slotsId: table.resource(row, LottieTable.slots),
+      mirrorDirectional: (flags & NvLottiePolicy.lottieFlagMirrorDirectional) != 0,
+      inheritTextColor: (flags & NvLottiePolicy.lottieFlagInheritTextColor) != 0,
     );
   }
 }
@@ -64,9 +118,6 @@ final class LottieProps {
 final class LottieAsset {
   LottieAsset._(this.words, this.header);
 
-  /// Decodes and validates canonical little-endian `nv.res.lottie` bytes.
-  ///
-  /// Returns `null` if [bytes] is malformed or fails header validation.
   static LottieAsset? tryDecode(Uint8List bytes) {
     final words = LottieHeader.decodeWords(bytes);
     if (words == null) return null;
@@ -75,8 +126,6 @@ final class LottieAsset {
     return LottieAsset._(words, header);
   }
 
-  /// Decodes and validates canonical little-endian `nv.res.lottie` bytes, throwing a
-  /// [FormatException] when invalid.
   factory LottieAsset.decode(Uint8List bytes) {
     final asset = tryDecode(bytes);
     if (asset == null) {
@@ -100,10 +149,17 @@ final class LottieAsset {
   int get layerCount => header.layerCount;
   int get shapeCount => header.shapeCount;
   int get compCount => header.compCount;
+  int get markerCount => header.markerCount;
+  int get slotCount => header.slotCount;
+  int get gradientCount => header.gradientCount;
+  int get dashCount => header.dashCount;
   int get wordCount => words.length;
+
+  LottieMarker? marker(String name) => findMarkerByName(words, header, name);
+  LottieMarker? markerByKey(Key64 key) => findMarker(words, header, key.lo, key.hi);
 }
 
-/// Decoded header metadata of a validated flat `nv.res.lottie` word slab.
+/// Decoded header metadata of a validated flat `NVLT` v2 `nv.res.lottie` word slab.
 final class LottieHeader {
   int hashLo = 0;
   int hashHi = 0;
@@ -119,12 +175,20 @@ final class LottieHeader {
   int pathKfCount = 0;
   int floatCount = 0;
   int compCount = 0;
+  int markerCount = 0;
+  int slotCount = 0;
+  int gradientCount = 0;
+  int dashCount = 0;
   int offComps = 0;
   int offLayers = 0;
   int offShapes = 0;
   int offTracks = 0;
   int offKeyframes = 0;
   int offPathKfs = 0;
+  int offMarkers = 0;
+  int offSlots = 0;
+  int offGradients = 0;
+  int offDashes = 0;
   int offFloats = 0;
 
   static final ByteData _scratchF32 = ByteData(4);
@@ -132,6 +196,11 @@ final class LottieHeader {
   static double bitsToF32(int word) {
     _scratchF32.setUint32(0, word & 0xFFFFFFFF, Endian.little);
     return _scratchF32.getFloat32(0, Endian.little);
+  }
+
+  static int f32ToBits(double value) {
+    _scratchF32.setFloat32(0, value, Endian.little);
+    return _scratchF32.getUint32(0, Endian.little);
   }
 
   static Uint32List? decodeWords(Uint8List bytes) {
@@ -178,9 +247,17 @@ final class LottieHeader {
     pathKfCount = words[13];
     floatCount = words[14];
     compCount = words[15];
+    markerCount = words[16];
+    slotCount = words[17];
+    gradientCount = words[18];
+    dashCount = words[19];
     if (compCount <= 0 ||
         layerCount > NvLottieFormatPolicy.lottieMaxLayers ||
-        shapeCount > NvLottieFormatPolicy.lottieMaxShapes) {
+        shapeCount > NvLottieFormatPolicy.lottieMaxShapes ||
+        markerCount > NvLottieFormatPolicy.lottieMaxMarkers ||
+        slotCount > NvLottieFormatPolicy.lottieMaxSlots ||
+        gradientCount > NvLottieFormatPolicy.lottieMaxGradients ||
+        dashCount > NvLottieFormatPolicy.lottieMaxDashes) {
       return false;
     }
     offComps = NvLottieFormatPolicy.lottieHeaderWords;
@@ -189,7 +266,11 @@ final class LottieHeader {
     offTracks = offShapes + shapeCount * NvLottieFormatPolicy.lottieShapeWords;
     offKeyframes = offTracks + trackCount * NvLottieFormatPolicy.lottieTrackWords;
     offPathKfs = offKeyframes + keyframeCount * NvLottieFormatPolicy.lottieKeyframeWords;
-    offFloats = offPathKfs + pathKfCount * NvLottieFormatPolicy.lottiePathKfWords;
+    offMarkers = offPathKfs + pathKfCount * NvLottieFormatPolicy.lottiePathKfWords;
+    offSlots = offMarkers + markerCount * NvLottieFormatPolicy.lottieMarkerWords;
+    offGradients = offSlots + slotCount * NvLottieFormatPolicy.lottieSlotWords;
+    offDashes = offGradients + gradientCount * NvLottieFormatPolicy.lottieGradientWords;
+    offFloats = offDashes + dashCount * NvLottieFormatPolicy.lottieDashWords;
     return offFloats + floatCount == words.length;
   }
 }
