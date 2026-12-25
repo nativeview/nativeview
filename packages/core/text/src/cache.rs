@@ -116,11 +116,14 @@ pub(crate) fn min_content_wrap(word_break: WordBreak, overflow_wrap: OverflowWra
     }
 }
 
-/// Computes the padded wrap width from a layout box width, shared across backends.
-#[inline]
-pub fn wrap_width_from_rect(rect_width: f32) -> Option<f32> {
-    (rect_width.is_finite() && rect_width > 0.0)
-        .then(|| canonical_f32((rect_width.min(MAX_LAYOUT_WIDTH) + 0.25).ceil()))
+/// How far a line may stick out of its wrap width: more than the error of subtracting `f32` box
+/// edges, less than anything visible. A text whose line is exactly as wide as its box keeps it.
+const WRAP_TOLERANCE: f32 = 1.0 / 64.0;
+
+/// Sets the wrap width and height limit of `buffer`: the only place that does, so measuring,
+/// painting, hit-testing and caret movement break the same lines for the same box width.
+pub(crate) fn set_buffer_size(buffer: &mut Buffer, wrap_width: Option<f32>, height: Option<f32>) {
+    buffer.set_size(wrap_width.map(|w| w + WRAP_TOLERANCE), height);
 }
 
 /// Sanitizes and quantizes `align_width` to quarter-pixel steps, guaranteed finite & `>= 0.0`
@@ -219,7 +222,7 @@ pub(crate) fn layout_text_with_family(
 ) -> Buffer {
     let mut buffer = Buffer::new_empty(Metrics::new(params.font_size, params.line_height()));
     buffer.set_wrap(Wrap::WordOrGlyph);
-    buffer.set_size(params.wrap_width, None);
+    set_buffer_size(&mut buffer, params.wrap_width, None);
     {
         let family = if !font_family.trim().is_empty() {
             font_system.resolve_css_family(font_family)

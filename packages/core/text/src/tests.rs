@@ -186,6 +186,26 @@ fn shaped_runs_match_cosmic_layout_across_rtl_emoji_ligatures_and_wrapped_align(
     }
 }
 
+/// A box of a fractional width, or exactly as wide as its longest line, holds every painted line.
+#[test]
+fn painted_text_breaks_the_lines_it_was_measured_with() {
+    let engine = CosmicTextEngine::new();
+    if !engine.has_system_fonts() {
+        return;
+    }
+    let text = "one text of several words that wraps at a different place for almost every width";
+    let line_height = crate::line_height_for(14.0);
+    let mut shaped = ShapedRuns::default();
+    for step in 0..400 {
+        let width = 60.0 + step as f32 * 0.3;
+        let (_, height) = engine.measure_text_uncached(text, 14.0, 400, Some(width));
+        assert!(engine.shape_runs(text, 14.0, 400, TextAlign::Left, Some(width), width, &mut shaped));
+        let painted = shaped.glyphs.iter().map(|g| (g.y / line_height) as usize).max().unwrap_or(0) + 1;
+        let measured = (height / line_height).round() as usize;
+        assert_eq!(painted, measured, "lines at a width of {width}");
+    }
+}
+
 #[test]
 fn custom_font_source_loading_and_harfbuzz_metrics_caret_hit_test() {
     use nativeview_layout::{TextMeasurer, TextStyle};

@@ -17,7 +17,6 @@ use super::{
 };
 use crate::cache::{
     line_align_offset_logical, line_height_for, sanitize_font_size, sanitize_font_weight,
-    wrap_width_from_rect,
 };
 use crate::CosmicTextEngine;
 
@@ -356,7 +355,7 @@ impl CosmicTextEngine {
             return self.has_system_fonts();
         }
         let view = para.as_view();
-        let wrap_w = wrap_width_from_rect(box_width);
+        let wrap_w = Some(box_width);
         let align = effective_paragraph_align(para.span.text_align, para.span.base_direction);
         let has_variations = para.runs.iter().any(|r| r.font_var_len > 0);
         let buffer = {

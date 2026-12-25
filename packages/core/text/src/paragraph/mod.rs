@@ -26,7 +26,7 @@ use nativeview_tables::tables::{
 use crate::cache::{
     canonical_f32, is_min_content_probe, line_align_offset_logical, line_height_for,
     min_content_wrap, normalize_text_align, sanitize_font_size,
-    sanitize_wrap_width, wrap_width_from_rect, MIN_CONTENT_PROBE_WIDTH,
+    sanitize_wrap_width, MIN_CONTENT_PROBE_WIDTH,
 };
 use crate::fallback::FontSystemSlot;
 pub use crate::family::{
@@ -309,7 +309,8 @@ pub(super) fn build_paragraph_buffer(
     } else {
         first_lh
     };
-    buffer.set_size(
+    crate::cache::set_buffer_size(
+        &mut buffer,
         effective_w,
         crate::font_source::max_lines_shape_height(view.max_lines, max_run_lh),
     );
@@ -474,7 +475,7 @@ impl CosmicTextEngine {
             return heuristic_hit_test_paragraph(view, box_width, local_x, local_y);
         }
 
-        let width_bits = canonical_f32((box_width * 4.0).round() * 0.25).to_bits();
+        let width_bits = canonical_f32(box_width).to_bits();
         let (layout_hash, cache_key) = hash_paragraph_hit_layout(view, width_bits);
         if let Ok(mut cache) = self.para_hit_cache.lock()
             && let Some(entry) = cache.get_mut(&cache_key)
@@ -484,7 +485,7 @@ impl CosmicTextEngine {
             return entry.hit_test(runs, local_x, local_y);
         }
 
-        let wrap_w = wrap_width_from_rect(box_width);
+        let wrap_w = Some(box_width);
         let align = effective_paragraph_align(view.text_align, view.base_direction);
         let (entry, epoch) = {
             let mut font_system = self.lock_font_system();
@@ -553,7 +554,7 @@ impl CosmicTextEngine {
         if runs.is_empty() || paragraph_text_str(view).is_empty() || !self.has_system_fonts() {
             return None;
         }
-        let wrap_w = wrap_width_from_rect(box_width);
+        let wrap_w = Some(box_width);
         let align = effective_paragraph_align(view.text_align, view.base_direction);
         let mut font_system = self.lock_font_system();
         let buffer = build_paragraph_buffer(&mut font_system, view, wrap_w)?;

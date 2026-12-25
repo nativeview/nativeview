@@ -361,7 +361,7 @@ pub(crate) fn shape_styled_buffer(
 ) -> Buffer {
     let mut buffer = Buffer::new_empty(Metrics::new(fs, lh));
     buffer.set_wrap(wrap);
-    buffer.set_size(wrap_w, max_lines_shape_height(style.max_lines, lh));
+    crate::cache::set_buffer_size(&mut buffer, wrap_w, max_lines_shape_height(style.max_lines, lh));
     let transformed = style.text_transform.apply_cow(text);
     let visible_text = prefix_at_max_explicit_lines(transformed.as_ref(), style.max_lines);
     let font_style = match style.font_style {

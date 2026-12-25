@@ -167,7 +167,7 @@ impl super::renderer_cache::SkiaRendererCaches {
         box_width: f32,
     ) -> Option<Rc<CachedParagraphBlobs>> {
         if para.text.is_empty() || para.runs.is_empty() { return None; }
-        let width_bits = canonical_f32((box_width * 4.0).round() * 0.25).to_bits();
+        let width_bits = canonical_f32(box_width).to_bits();
         let key = paragraph_cache_key(para.paint_hash, width_bits);
         if let Some(entry) = self.paragraph_blobs.get_mut(&key)
             && entry.paint_hash == para.paint_hash
