@@ -16,11 +16,14 @@
 // frame layout hash against this build's C / C++ halves.
 #include <nv/generated/nv_java_contract.generated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -88,8 +91,39 @@ struct CachedDirectBuffers {
   }
 };
 
-/// A Java `NativeRuntime.TextMeasurer` held as a `GlobalRef` with resolved zero-copy
-/// `ParagraphView` measure & hit-test methods and cached `DirectByteBuffer` views.
+/// Native memory of its own behind one `DirectByteBuffer`, for short data that is somewhere else on
+/// every call: copying it costs less than a new `DirectByteBuffer`, and no call allocates.
+struct CopiedDirectBuffer {
+  std::vector<std::byte> bytes;
+  jobject ref = nullptr;
+
+  [[nodiscard]] bool put(JNIEnv* env, const void* ptr, size_t len, jobject* out) noexcept {
+    *out = nullptr;
+    if (ptr == nullptr || len == 0u) return true;
+    if (len > bytes.size()) {
+      release(env);
+      bytes.resize(std::bit_ceil(std::max(len, size_t{1024})));
+    }
+    if (ref == nullptr) {
+      jobject local = env->NewDirectByteBuffer(bytes.data(), static_cast<jlong>(bytes.size()));
+      if (local == nullptr) { (void)nv::host::jni::clear_exception(env); return false; }
+      ref = env->NewGlobalRef(local);
+      env->DeleteLocalRef(local);
+      if (ref == nullptr) { (void)nv::host::jni::clear_exception(env); return false; }
+    }
+    std::memcpy(bytes.data(), ptr, len);
+    *out = ref;
+    return true;
+  }
+
+  void release(JNIEnv* env) noexcept {
+    if (ref != nullptr && env != nullptr) env->DeleteGlobalRef(ref);
+    ref = nullptr;
+  }
+};
+
+/// A Java `NativeRuntime.TextMeasurer` held as a `GlobalRef` with its resolved
+/// `ParagraphView` measure & hit-test methods and the `DirectByteBuffer`s they read.
 struct JavaMeasurer {
   jobject target = nullptr;
   jmethodID measure_view_method = nullptr;
@@ -99,11 +133,11 @@ struct JavaMeasurer {
   jobject view_obj = nullptr;
   jmethodID view_attach = nullptr;
   jmethodID view_detach = nullptr;
-  /// Texts, runs, and the text slab move between a few allocations from frame to frame.
-  CachedDirectBuffers<4> text_buf;
-  CachedDirectBuffers<4> runs_buf;
+  CopiedDirectBuffer text_buf;
+  CopiedDirectBuffer runs_buf;
+  CopiedDirectBuffer settings_buf;
+  /// Shared by all paragraphs and possibly large, so read in place.
   CachedDirectBuffers<4> families_buf;
-  CachedDirectBuffers<4> settings_buf;
 
   JavaMeasurer() noexcept = default;
   JavaMeasurer(const JavaMeasurer&) = delete;

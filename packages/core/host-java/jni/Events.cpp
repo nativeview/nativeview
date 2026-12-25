@@ -97,11 +97,8 @@ void on_intrinsic_size_invalidated(void* ctx) {
 constexpr const char* kParagraphViewAttachSig =
     "(Ljava/nio/ByteBuffer;IILjava/nio/ByteBuffer;ILjava/nio/ByteBuffer;ILjava/nio/ByteBuffer;IIIIIII)V";
 
-/// Binds `para`'s flat POD slices (`text`, `runs`, `font_families_slab`, `font_settings`) onto
-/// `m.view_obj` via cached zero-copy `DirectByteBuffer`s (zero C++ heap allocations, zero JVM
-/// arrays/strings). When `para.text` sits inside `para.font_families_slab` (the common
-/// `NodeStore::text_slab` path), `text` aliases `families_buf` at a byte offset with zero extra
-/// `NewDirectByteBuffer` calls across distinct text nodes.
+/// Hands `para` to `m.view_obj` as `DirectByteBuffer`s: text, runs and font settings copied into
+/// buffers of the measurer, the font families in place. Allocates nothing once those are large enough.
 bool attach_paragraph_view(JNIEnv* env, nv::android::JavaMeasurer& m, const NvTextParagraphView& para) {
   const uint32_t run_count = (para.runs != nullptr) ? para.run_count : 0u;
   const uint32_t setting_count = (para.font_settings != nullptr) ? para.font_setting_count : 0u;
@@ -116,31 +113,21 @@ bool attach_paragraph_view(JNIEnv* env, nv::android::JavaMeasurer& m, const NvTe
     return false;
   }
   jobject text_ref = nullptr;
-  jint text_off = 0;
-  if (para.text.ptr != nullptr && para.text.len > 0u) {
-    const auto text_addr = reinterpret_cast<uintptr_t>(para.text.ptr);
-    const auto fam_addr = reinterpret_cast<uintptr_t>(para.font_families_slab.ptr);
-    if (families_ref != nullptr && text_addr >= fam_addr &&
-        (text_addr - fam_addr) <= para.font_families_slab.len &&
-        para.text.len <= para.font_families_slab.len - (text_addr - fam_addr)) {
-      text_ref = families_ref;
-      text_off = static_cast<jint>(text_addr - fam_addr);
-    } else if (!m.text_buf.sync(env, para.text.ptr, para.text.len, &text_ref)) {
-      return false;
-    }
+  if (!m.text_buf.put(env, para.text.ptr, para.text.len, &text_ref)) {
+    return false;
   }
   jobject runs_ref = nullptr;
   const size_t runs_bytes = static_cast<size_t>(run_count) * sizeof(NvTextRun);
-  if (!m.runs_buf.sync(env, para.runs, runs_bytes, &runs_ref)) {
+  if (!m.runs_buf.put(env, para.runs, runs_bytes, &runs_ref)) {
     return false;
   }
   jobject settings_ref = nullptr;
   const size_t settings_bytes = static_cast<size_t>(setting_count) * sizeof(NvFontSetting);
-  if (!m.settings_buf.sync(env, para.font_settings, settings_bytes, &settings_ref)) {
+  if (!m.settings_buf.put(env, para.font_settings, settings_bytes, &settings_ref)) {
     return false;
   }
   env->CallVoidMethod(
-      m.view_obj, m.view_attach, text_ref, text_off, static_cast<jint>(para.text.len), runs_ref,
+      m.view_obj, m.view_attach, text_ref, 0, static_cast<jint>(para.text.len), runs_ref,
       static_cast<jint>(run_count), families_ref, static_cast<jint>(para.font_families_slab.len), settings_ref,
       static_cast<jint>(setting_count), static_cast<jint>(para.text_align), static_cast<jint>(para.base_direction),
       static_cast<jint>(para.max_lines), static_cast<jint>(para.white_space), static_cast<jint>(para.word_break),
@@ -149,7 +136,7 @@ bool attach_paragraph_view(JNIEnv* env, nv::android::JavaMeasurer& m, const NvTe
 }
 
 /// `NvRuntimeMeasureParagraphFn` over `NativeRuntime.TextMeasurer#measureParagraphView`: passes
-/// cached zero-copy `DirectByteBuffer` views over `NvTextParagraphView` without per-call marshaling.
+/// `NvTextParagraphView` as `DirectByteBuffer`s, without strings or arrays.
 void on_measure(void* ctx, const NvTextParagraphView* para, float max_width, float* out_w, float* out_h) {
   if (para == nullptr) return;
   auto* s = static_cast<AndroidSurface*>(ctx);
