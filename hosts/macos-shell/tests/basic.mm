@@ -212,8 +212,7 @@ int main() {
       const CGSize idealMax = [binView measureNvSurfaceWithMaxWidth:CGFLOAT_MAX maxHeight:CGFLOAT_MAX];
       CHECK(near(idealMax.width, 320.0) && near(idealMax.height, 200.0));
 
-      [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
-      CHECK(viewInvalidations >= 1 && hostInvalidations >= 1);
+      CHECK(macos_test::run_loop_until([&] { return viewInvalidations >= 1 && hostInvalidations >= 1; }));
 
       // Zero-dimension live measurement (`(320, 0)` and `(0, 0)`) and `dispatchNvCustomEvent:payloadBytes:`.
       RCTNvMacComponentView *zeroView = make_view();

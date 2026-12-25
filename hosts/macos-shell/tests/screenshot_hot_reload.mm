@@ -69,9 +69,14 @@ struct DecodedRgba {
   bool pixel_near(uint32_t x, uint32_t y, uint8_t r, uint8_t g, uint8_t b, int tol = 12) const {
     if (x >= width || y >= height) return false;
     const size_t off = (static_cast<size_t>(y) * width + x) * 4u;
-    return std::abs(static_cast<int>(pixels[off + 0u]) - static_cast<int>(r)) <= tol &&
-           std::abs(static_cast<int>(pixels[off + 1u]) - static_cast<int>(g)) <= tol &&
-           std::abs(static_cast<int>(pixels[off + 2u]) - static_cast<int>(b)) <= tol;
+    const bool near = std::abs(static_cast<int>(pixels[off + 0u]) - static_cast<int>(r)) <= tol &&
+                      std::abs(static_cast<int>(pixels[off + 1u]) - static_cast<int>(g)) <= tol &&
+                      std::abs(static_cast<int>(pixels[off + 2u]) - static_cast<int>(b)) <= tol;
+    if (!near) {
+      std::fprintf(stderr, "pixel %u,%u is %u,%u,%u,%u instead of %u,%u,%u\n", x, y, pixels[off], pixels[off + 1u],
+                   pixels[off + 2u], pixels[off + 3u], r, g, b);
+    }
+    return near;
   }
 };
 

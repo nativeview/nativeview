@@ -705,8 +705,7 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
     dispatch_semaphore_signal(done);
   });
   dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-  pump_default_runloop_once();
-  CHECK([view.nvHost preallocPoolCount] == 0u);
+  CHECK(macos_test::run_loop_until([&] { return [view.nvHost preallocPoolCount] == 0u; }));
   CHECK([view.nvHost runIdlePreallocSlice] == 0u);
 
   [view.nvHost resumePreallocAfterMemoryPressure];

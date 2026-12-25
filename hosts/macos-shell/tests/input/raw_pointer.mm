@@ -195,7 +195,10 @@ int main() {
     CHECK(!hover_swallowed);
     CHECK(count_events(NV_INTERACTION_EVENT_POINTER_UP, kHoverBox) == 1u);
     // Spin main queue one tick so the scoped release suppression expires (no sticky flag for VoiceOver / programmatic click).
-    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    // Asking takes the flag back too, so the tick is measured by a block queued behind it.
+    __block BOOL ticked = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ ticked = YES; });
+    CHECK(macos_test::run_loop_until([&] { return ticked; }));
     CHECK(![host _consumeRawPointerRelease]);
 
     // 5. Raw primary click on pressable kButton emits exactly one Press and prevents duplicate recognizer press.

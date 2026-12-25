@@ -113,6 +113,9 @@ jobs:
           test -n "$xcode" || { ls /Applications; echo "::error::no Xcode 26 on this image"; exit 1; }
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
+          # The image reduces motion, and then no animation runs that a test could see.
+          defaults write com.apple.universalaccess reduceMotion -bool false || sudo defaults write com.apple.universalaccess reduceMotion -bool false
+          defaults read com.apple.universalaccess || true
 
       # `rust-toolchain.toml` lists the components and cross targets every suite needs.
       - name: Setup Rust toolchain

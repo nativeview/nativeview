@@ -467,6 +467,9 @@ void test_live_app_ime_uaf_transform_submit_focus_and_detach() {
   fire_did_change(f2, ed);
   LiveTextInputApp::batches.clear();
   blur_text_field(f2);
+  for (int i = 0; i < 500 && LiveTextInputApp::batches.empty(); ++i) {
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+  }
   EXPECT(LiveTextInputApp::batches.size() == 1u && LiveTextInputApp::batches[0].size() == 2u);
   EXPECT(LiveTextInputApp::batches[0][0].kind == NV_TEXT_INPUT_EVENT_COMPOSITION_END);
   EXPECT(LiveTextInputApp::batches[0][1].table == NV_TABLE_INTERACTION &&

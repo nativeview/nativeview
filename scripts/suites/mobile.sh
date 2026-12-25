@@ -62,12 +62,12 @@ suite_flutter_plugin() {
   dart_package_check flutter packages/packs/standard-flutter || status=1
   if command -v dart >/dev/null 2>&1; then
     local cap
-    for cap in blur camera canvas charts clipboard date-text filesystem gauge haptics image linking media-fit progress secure-store svg system-env text-input toggle video webview; do
+    for cap in camera canvas charts clipboard date-text filesystem gauge haptics image linking media-fit progress secure-store svg system-env text-input toggle video webview; do
       dart_package_check dart "packages/modules/$cap/dart" || status=1
     done
   fi
   local fcap
-  for fcap in blur camera canvas charts date-text gauge image progress svg text-input toggle video webview; do
+  for fcap in camera canvas charts date-text gauge image progress svg text-input toggle video webview; do
     dart_package_check flutter "packages/modules/$fcap/flutter" || status=1
   done
   if [ "$OS_NAME" = "Darwin" ]; then

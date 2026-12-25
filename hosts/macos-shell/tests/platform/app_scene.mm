@@ -259,7 +259,9 @@ int main() {
       ++invalidationCount;
     };
     [flyoutView simulatePressOnNodeId:nv::apple::DemoApp::kButton atPoint:NSMakePoint(4, 4)];
-    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    for (int i = 0; i < 500 && invalidationCount == 0; ++i) {
+      [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
     NV_CHECK(invalidationCount >= 1);
 
     // Outside-click ignoring status-item button window.

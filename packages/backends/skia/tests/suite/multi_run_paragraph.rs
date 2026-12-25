@@ -9,7 +9,7 @@ use nativeview_abi::{ColorRgba, SurfaceId};
 use nativeview_backend_skia::{
     CursorKind, FocusModality, PixelBuffer, SkiaBackend, FOCUS_RING_COLOR,
 };
-use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::rules::{StyleRule, StyleRules};
@@ -922,9 +922,8 @@ fn the_box_of_a_paragraph_holds_all_of_its_lines_at_every_width() {
         (p, children[59])
     };
 
-    let mut wrong = Vec::new();
-    for tenths in (1200..2400).step_by(7) {
-        let width = tenths as f32 / 10.0;
+    // The space between the last line and the end of the box.
+    let mut spare_at = |width: f32| -> Option<(f32, f32, LayoutRect)> {
         let mut changes = ChangeSet::default();
         {
             let mut tx = store.tx();
@@ -937,14 +936,23 @@ fn the_box_of_a_paragraph_holds_all_of_its_lines_at_every_width() {
         changes.created.extend_from_slice(store.children(para));
         backend.commit(&store, &changes).expect("commit");
         if !backend.text_engine().has_system_fonts() {
-            return;
+            return None;
         }
         let bounds = backend.layout_of(para).expect("paragraph");
         let line = backend.inline_node_bounds(&store, para, last).expect("last word");
-        let spare = bounds.y + bounds.height - (line.y + line.height);
-        if !(-1.0..=2.0).contains(&spare) {
-            wrong.push((width, spare));
+        Some((width, bounds.y + bounds.height - (line.y + line.height), line))
+    };
+    let mut wrong = Vec::new();
+    for tenths in (1200..2400).step_by(7) {
+        let Some(at) = spare_at(tenths as f32 / 10.0) else {
+            return;
+        };
+        if !(-1.0..=2.0).contains(&at.1) {
+            wrong.push(at);
         }
     }
-    assert!(wrong.is_empty(), "(width, space below the last line): {wrong:?}");
+    if let Some(&(width, ..)) = wrong.first() {
+        let near: Vec<_> = (-10..=10).filter_map(|i| spare_at(width + i as f32 * 0.02)).map(|(w, spare, _)| (w, spare)).collect();
+        panic!("(width, space below the last line, last word): {wrong:?}\naround the first: {near:?}");
+    }
 }
