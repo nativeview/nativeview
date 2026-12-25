@@ -356,10 +356,17 @@ export async function tryResolveQueryWasmBytes(): Promise<Uint8Array | null> {
         candidates.push(`${normalized}/wasm32-unknown-unknown/${profile}/nativeview_query.wasm`);
       }
     }
-    for (const profile of ['wasm-release', 'release', 'debug']) {
-      candidates.push(
-        new URL(`../../../../target/wasm32-unknown-unknown/${profile}/nativeview_query.wasm`, import.meta.url),
-      );
+    let cur: URL | null = new URL('./', import.meta.url);
+    for (let depth = 0; depth < 6 && cur; depth += 1) {
+      if (fs.existsSync?.(new URL('Cargo.toml', cur))) {
+        for (const profile of ['wasm-release', 'release', 'debug']) {
+          candidates.push(
+            new URL(`target/wasm32-unknown-unknown/${profile}/nativeview_query.wasm`, cur),
+          );
+        }
+      }
+      const parent: URL = new URL('../', cur);
+      cur = parent.href === cur.href ? null : parent;
     }
   }
   for (const candidate of candidates) {

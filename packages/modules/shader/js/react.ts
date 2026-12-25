@@ -57,7 +57,7 @@ export function applyNvShaderProps(el: NvShaderElement, props: NvShaderProps): v
   }
   if (props.uniforms !== undefined) el.uniforms = props.uniforms;
   if (props.timeS !== undefined) el.timeS = props.timeS;
-  if (props.animate !== undefined) el.animate = props.animate;
+  if (props.animate !== undefined) el.animated = props.animate;
   if (props.paused !== undefined) el.paused = props.paused;
   if (props.clipToBounds !== undefined) el.clipToBounds = props.clipToBounds;
   if (props.cornerRadius !== undefined) el.cornerRadius = props.cornerRadius;

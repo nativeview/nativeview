@@ -108,10 +108,11 @@ export class NvShaderElement extends BaseHTMLElement {
     this.renderFrame();
   }
 
-  get animate(): boolean {
+  /** Enables continuous animation (`false` stays at 0 Hz). Named `animated` to avoid shadowing `Element.prototype.animate()`. */
+  get animated(): boolean {
     return this._animate;
   }
-  set animate(value: boolean) {
+  set animated(value: boolean) {
     const next = Boolean(value);
     if (this._animate === next) return;
     this._animate = next;
@@ -174,13 +175,13 @@ export class NvShaderElement extends BaseHTMLElement {
   attributeChangedCallback(name: string, _oldValue: string | null, newValue: string | null): void {
     switch (name) {
       case 'preset':
-        this.preset = newValue ?? 'mesh-gradient';
+        this.preset = parseShaderPreset((newValue ?? 'mesh-gradient') as ShaderPresetInput);
         break;
       case 'time-s':
         this.timeS = parseNumAttr(newValue, 0);
         break;
       case 'animate':
-        this.animate = parseBoolAttr(newValue, false);
+        this.animated = parseBoolAttr(newValue, false);
         break;
       case 'paused':
         this.paused = parseBoolAttr(newValue, false);

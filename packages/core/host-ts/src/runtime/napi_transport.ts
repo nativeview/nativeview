@@ -231,6 +231,35 @@ function dylibName(stem: string): string {
   return `lib${stem}.so`;
 }
 
+function parentDirUrl(url: URL): URL | null {
+  const parent = new URL('../', url);
+  return parent.href === url.href ? null : parent;
+}
+
+function collectWorkspaceTargetCandidates(
+  baseUrl: string | URL,
+  relTargetPaths: readonly string[],
+  fsMod: NodeFsBuiltin | null,
+): string[] {
+  const out: string[] = [];
+  let cur: URL | null;
+  try {
+    cur = new URL('./', baseUrl);
+  } catch {
+    return out;
+  }
+  for (let depth = 0; depth < 6 && cur; depth += 1) {
+    const cargoPath = toFsPath(new URL('Cargo.toml', cur));
+    if (fsMod?.existsSync?.(cargoPath)) {
+      for (const rel of relTargetPaths) {
+        out.push(toFsPath(new URL(`target/${rel}`, cur)));
+      }
+    }
+    cur = parentDirUrl(cur);
+  }
+  return out;
+}
+
 let _cachedAddonPath: string | null = null;
 let _cachedAddon: NvNapiAddon | null = null;
 
@@ -253,8 +282,10 @@ export function loadNapiAddon(addonPath?: string): NvNapiAddon | null {
   if (addonPath) candidates.push(addonPath);
   const envPath = proc?.env?.NV_HOST_NAPI_ADDON;
   if (envPath) candidates.push(envPath);
-  candidates.push(new URL('../../napi/build/nv_host_napi.node', import.meta.url));
-  candidates.push(new URL('../napi/build/nv_host_napi.node', import.meta.url));
+  const addonDir1 = new URL('../', import.meta.url);
+  const addonDir2 = parentDirUrl(addonDir1);
+  if (addonDir2) candidates.push(new URL('napi/build/nv_host_napi.node', addonDir2));
+  candidates.push(new URL('napi/build/nv_host_napi.node', addonDir1));
 
   for (const cand of candidates) {
     const p = toFsPath(cand);
@@ -292,8 +323,9 @@ export function resolveRuntimeLibraryPath(explicitPath?: string): string | null 
     candidates.push(`${targetDir}/release/${libName}`);
     candidates.push(`${targetDir}/debug/${libName}`);
   }
-  candidates.push(new URL(`../../../../../target/release/${libName}`, import.meta.url));
-  candidates.push(new URL(`../../../../../target/debug/${libName}`, import.meta.url));
+  candidates.push(
+    ...collectWorkspaceTargetCandidates(import.meta.url, [`release/${libName}`, `debug/${libName}`], fsMod),
+  );
 
   for (const cand of candidates) {
     const p = toFsPath(cand);
@@ -543,10 +575,9 @@ export function tryAutoLoadNativeModule(
     candidates.push(`${targetDir}/debug/${libName}`);
   }
   const baseUrl = options?.moduleUrl ?? import.meta.url;
-  candidates.push(new URL(`../../../../../target/release/${libName}`, baseUrl));
-  candidates.push(new URL(`../../../../../target/debug/${libName}`, baseUrl));
-  candidates.push(new URL(`../../../../target/release/${libName}`, baseUrl));
-  candidates.push(new URL(`../../../../target/debug/${libName}`, baseUrl));
+  candidates.push(
+    ...collectWorkspaceTargetCandidates(baseUrl, [`release/${libName}`, `debug/${libName}`], fsMod),
+  );
 
   let foundPath: string | null = null;
   for (const cand of candidates) {

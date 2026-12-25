@@ -14,8 +14,16 @@
     "skipLibCheck": true,
     "baseUrl": ".",
     "paths": {
-      "@nativeview/host": ["../../../core/host-ts/src/index.ts"],
-      "@nativeview/host/*": ["../../../core/host-ts/src/*"]
+      "@nativeview/host": [
+        "./node_modules/@nativeview/host/dist/index.d.ts",
+        "../../../core/host-ts/dist/index.d.ts",
+        "../../../core/host-ts/src/index.ts"
+      ],
+      "@nativeview/host/*": [
+        "./node_modules/@nativeview/host/dist/*",
+        "../../../core/host-ts/dist/*",
+        "../../../core/host-ts/src/*"
+      ]
     }
   },
   "include": [

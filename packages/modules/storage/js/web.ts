@@ -132,8 +132,10 @@ function tryAutoLoadStorageSync(): void {
   const candidates: Array<string | URL> = [];
   const envPath = proc?.env?.NV_STORAGE_WASM;
   if (envPath) candidates.push(envPath);
-  candidates.push(new URL('../wasm/nativeview_storage.wasm', import.meta.url));
-  candidates.push(new URL('../../wasm/nativeview_storage.wasm', import.meta.url));
+  const parentDir = new URL('../', import.meta.url);
+  const pkgRootDir = new URL('../', parentDir);
+  candidates.push(new URL('wasm/nativeview_storage.wasm', parentDir));
+  candidates.push(new URL('wasm/nativeview_storage.wasm', pkgRootDir));
   for (const candidate of candidates) {
     try {
       if (fs.existsSync && !fs.existsSync(candidate)) continue;

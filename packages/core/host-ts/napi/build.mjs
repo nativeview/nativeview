@@ -8,16 +8,33 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const napiDir = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(napiDir, '../../../..');
 const outDir = process.env.NV_HOST_NAPI_OUT_DIR
   ? resolve(process.env.NV_HOST_NAPI_OUT_DIR)
   : join(napiDir, 'build');
 const outPath = join(outDir, 'nv_host_napi.node');
-const abiInclude = join(repoRoot, 'packages/core/host-cxx/include');
 
-if (!existsSync(join(abiInclude, 'nv/generated/nv_runtime_abi.generated.h'))) {
+function findAbiIncludeDir() {
+  if (process.env.NV_ABI_INCLUDE_DIR) {
+    return resolve(process.env.NV_ABI_INCLUDE_DIR);
+  }
+  let cur = napiDir;
+  for (let depth = 0; depth < 6; depth += 1) {
+    const candidate = join(cur, 'packages', 'core', 'host-cxx', 'include');
+    if (existsSync(join(candidate, 'nv/generated/nv_runtime_abi.generated.h'))) {
+      return candidate;
+    }
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+
+const abiInclude = findAbiIncludeDir();
+
+if (!abiInclude || !existsSync(join(abiInclude, 'nv/generated/nv_runtime_abi.generated.h'))) {
   throw new Error(
-    'nv_runtime_abi.generated.h is missing; run `cargo xtask codegen abi` first.',
+    'nv_runtime_abi.generated.h is missing; run `cargo xtask codegen abi` first or set NV_ABI_INCLUDE_DIR.',
   );
 }
 
