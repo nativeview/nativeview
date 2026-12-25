@@ -508,6 +508,17 @@ fn color_emoji_preserves_rgba_color_adjacent_text_tinting_and_inline_baseline_st
         }
         (warm, untinted, buckets)
     };
+    // The first and last column of every run of columns that are not white.
+    let inked_columns = |buf: &PixelBuffer| -> Vec<(u32, u32)> {
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for x in (0..460u32).filter(|&x| (0..64).any(|y| buf.get_rgb(x, y).unwrap() != (255, 255, 255))) {
+            match runs.last_mut() {
+                Some(run) if run.1 + 1 == x => run.1 = x,
+                _ => runs.push((x, x)),
+            }
+        }
+        runs
+    };
     for (path_name, buf, x_off) in [("DrawText", &draw_buf, draw_x_off), ("MultiRunParagraph", &para_buf, 0.0)] {
         let mut all_buckets = BTreeSet::new();
         for (slot_idx, &ex) in emoji_xs.iter().enumerate() {
@@ -524,7 +535,9 @@ fn color_emoji_preserves_rgba_color_adjacent_text_tinting_and_inline_baseline_st
             } else {
                 assert!(
                     warm_px >= 8,
-                    "{path_name}: emoji slot #{slot_idx} (x={sx0}..{sx1}) missing warm RGBA pixels ({warm_px})"
+                    "{path_name}: emoji slot #{slot_idx} (x={sx0}..{sx1}) missing warm RGBA pixels ({warm_px}); \
+                     {untinted_px} untinted, slots at {emoji_xs:?}, inked columns {:?}",
+                    inked_columns(buf)
                 );
             }
             all_buckets.extend(buckets);

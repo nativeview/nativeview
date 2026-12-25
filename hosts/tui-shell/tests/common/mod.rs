@@ -391,9 +391,15 @@ mod unix_pty {
             let before = self.raw_log.len();
             self.write_bytes(bytes);
             let saw = self.pump_until(Duration::from_secs(2), |_, raw| raw.len() > before);
-            assert!(
-                saw,
-                "expected PTY output after sending {:?} (child: {:?}, last output: {}):\n{}",
+            if saw {
+                return;
+            }
+            // Tells a host that hangs from one that saw the input and had nothing to draw.
+            let (rows, cols) = self.parser.screen().size();
+            self.resize(cols.get() + 2, rows.get());
+            let answers_resize = self.pump_until(Duration::from_secs(2), |_, raw| raw.len() > before);
+            panic!(
+                "expected PTY output after sending {:?} (child: {:?}, answers a resize: {answers_resize}, last output: {}):\n{}",
                 String::from_utf8_lossy(bytes),
                 self.child.0.try_wait(),
                 self.raw_log[before.saturating_sub(400)..].escape_ascii(),
