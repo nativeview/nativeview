@@ -32,29 +32,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Rust toolchain
-        uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/setup-docs-build
         with:
+          cache-key: docs-examples-nightly
           components: rust-src
-          targets: wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: docs-examples-nightly
-
-      - name: Install WASM build tools
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends \
-            binaryen \
-            brotli
 
       - name: Setup Node.js (web-shell apps.json queries)
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-
-      - name: Generate NV ABI & policy bindings
-        run: cargo run --locked -p nativeview-abi-codegen -- --quiet
 
       - name: Build lazy-loaded WASM example apps (Studio & Kitchen Sink)
         env:
@@ -68,84 +54,16 @@ jobs:
           path: hosts/web-shell/pkg
           retention-days: 1
 
-  build-site:
-    name: Build Static Landing, Docs & Site
-    needs: build-examples
-    if: ${{ !cancelled() && !inputs.verified_site_run_id && needs.build-examples.result == 'success' }}
+  build-companion:
+    name: Build Companion WASM guests
+    if: ${{ !inputs.verified_site_run_id }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Rust toolchain
-        uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/setup-docs-build
         with:
-          targets: wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: docs-site-stable
-
-      - name: Install WASM build tools and Skia link dependencies
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends \
-            binaryen \
-            brotli \
-            libfreetype-dev \
-            libfontconfig-dev
-
-      - name: Download prebuilt WASM example bundles
-        uses: actions/download-artifact@v4
-        with:
-          name: web-shell-pkg
-          path: hosts/web-shell/pkg
-
-      - name: Generate and verify NV ABI bindings
-        run: |
-          cargo run --locked -p nativeview-abi-codegen -- --quiet
-          cargo run --locked -p nativeview-abi-codegen -- --check --quiet
-
-      - name: Overlay bench-data history before docs build if orphan branch exists
-        run: |
-          set +e
-          git ls-remote --exit-code --heads origin bench-data >/dev/null 2>&1
-          rc=$?
-          set -e
-          if [ "$rc" -eq 0 ]; then
-            git fetch --no-tags --depth=1 origin bench-data
-            tmp="$(mktemp benchmarks/history.jsonl.XXXXXX)"
-            trap 'rm -f "$tmp"' EXIT
-            if git show FETCH_HEAD:history.jsonl > "$tmp" && [ -s "$tmp" ]; then
-              mv -f "$tmp" benchmarks/history.jsonl
-              echo "Staged origin/bench-data:history.jsonl into benchmarks/history.jsonl"
-            else
-              echo "origin/bench-data:history.jsonl missing or empty; keeping checked-in benchmarks/history.jsonl"
-            fi
-          elif [ "$rc" -eq 2 ]; then
-            echo "origin/bench-data not present yet; keeping checked-in benchmarks/history.jsonl"
-          else
-            echo "git ls-remote origin bench-data failed with exit code $rc" >&2
-            exit "$rc"
-          fi
-
-      - name: Generate Rust API reference index (api.nv-api)
-        env:
-          NV_SKIP_CODEGEN: "1"
-        run: cargo run --locked -p nativeview-cli -- docs api
-
-      - name: Build static SSR Landing, Docs & Examples site
-        env:
-          NV_SKIP_CODEGEN: "1"
-        run: |
-          cargo run --locked --profile docs-build -p nativeview-docs-site --bin nativeview-docs-site -- build \
-            --content docs/content \
-            --out dist/docs \
-            --base-path "" \
-            --site-url https://nativeview.org \
-            --web-shell-dist hosts/web-shell \
-            --strict-tools
-
-      - name: Verify packed split routes in Chrome
-        run: node examples/nativeview-docs-site/e2e/split_routes.mjs dist/docs
+          cache-key: docs-companion
 
       - name: Build Companion WASM guest bundles (docs-site & kitchen-sink)
         env:
@@ -162,10 +80,76 @@ jobs:
           COMPANION_MANIFEST_ED25519_KEY: ${{ secrets.COMPANION_MANIFEST_ED25519_KEY }}
         run: |
           cargo run --locked -p nativeview-xtask -- docs-site well-known \
-            --out dist/docs \
+            --out dist/companion-site \
             --site-url https://nativeview.org \
             --route /examples/kitchen-sink=dist/companion-staging/kitchen-sink:kitchen_sink \
             --route /=dist/companion-staging/docs-site:docs_site
+
+      - name: Upload Companion files of the site
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-site
+          path: dist/companion-site
+          # `.well-known/` is a hidden directory.
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # Runs beside the two jobs above: it compiles for longer than the example apps take, and fetches
+  # what they built right before the step that needs it.
+  build-site:
+    name: Build Static Landing, Docs & Site
+    if: ${{ !inputs.verified_site_run_id }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-docs-build
+        with:
+          cache-key: docs-site-stable
+
+      - name: Verify NV ABI bindings
+        run: cargo run --locked -p nativeview-abi-codegen -- --check --quiet
+
+      - name: Generate Rust API reference index (api.nv-api)
+        env:
+          NV_SKIP_CODEGEN: "1"
+        run: cargo run --locked -p nativeview-cli -- docs api
+
+      - name: Compile the site generator
+        env:
+          NV_SKIP_CODEGEN: "1"
+        run: cargo build --locked --profile docs-build -p nativeview-docs-site --bin nativeview-docs-site
+
+      # The pages contain the hashed file names of the example apps.
+      - name: Fetch WASM example bundles
+        uses: ./.github/actions/await-artifact
+        with:
+          job: Build WASM Example Apps (Studio & Kitchen Sink)
+          name: web-shell-pkg
+          path: hosts/web-shell/pkg
+
+      - name: Build static SSR Landing, Docs & Examples site
+        env:
+          NV_SKIP_CODEGEN: "1"
+        run: |
+          cargo run --locked --profile docs-build -p nativeview-docs-site --bin nativeview-docs-site -- build \
+            --content docs/content \
+            --out dist/docs \
+            --base-path "" \
+            --site-url https://nativeview.org \
+            --web-shell-dist hosts/web-shell \
+            --strict-tools
+
+      - name: Verify packed split routes in Chrome
+        run: node examples/nativeview-docs-site/e2e/split_routes.mjs dist/docs
+
+      - name: Fetch Companion files
+        uses: ./.github/actions/await-artifact
+        with:
+          job: Build Companion WASM guests
+          name: companion-site
+          path: dist/docs
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

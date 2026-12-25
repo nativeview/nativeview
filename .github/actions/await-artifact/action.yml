@@ -1,0 +1,42 @@
+name: Await artifact
+description: >-
+  Waits until another job of this run succeeded and downloads its artifact. Unlike `needs`, the
+  calling job can start and compile in the meantime. Fails as soon as the other job does.
+  Needs `actions: read`.
+
+inputs:
+  job:
+    description: Display name of the job that uploads the artifact.
+    required: true
+  name:
+    description: Name of the artifact.
+    required: true
+  path:
+    description: Directory to download into.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        JOB: ${{ inputs.job }}
+      run: |
+        deadline=$((SECONDS + 3600))
+        while ((SECONDS < deadline)); do
+          # An API error is no answer, and `gh` prints its body: ask again.
+          conclusion="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+            --jq '.jobs[] | select(.name == env.JOB) | .conclusion // "pending"')" || conclusion=pending
+          case "$conclusion" in
+            success) exit 0 ;;
+            pending | "") sleep 10 ;;
+            *) echo "::error::job '$JOB' ended with: $conclusion"; exit 1 ;;
+          esac
+        done
+        echo "::error::job '$JOB' did not finish within an hour"
+        exit 1
+    - uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}

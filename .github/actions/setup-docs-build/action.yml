@@ -1,0 +1,59 @@
+name: Setup docs build
+description: >-
+  What every job of the docs workflow builds from: toolchain, cache, packages, generated ABI
+  bindings and the recorded benchmark history.
+
+inputs:
+  cache-key:
+    description: Prefix of the job's Rust build cache.
+    required: true
+  components:
+    description: Comma-separated extra rustup components.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-rust
+      with:
+        targets: wasm32-unknown-unknown
+        components: ${{ inputs.components }}
+    - uses: Swatinem/rust-cache@v2
+      with:
+        prefix-key: ${{ inputs.cache-key }}
+    - name: Install WASM build tools and Skia link dependencies
+      shell: bash
+      run: |
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+          binaryen \
+          brotli \
+          libfreetype-dev \
+          libfontconfig-dev
+    - name: Generate NV ABI & policy bindings
+      shell: bash
+      run: cargo run --locked -p nativeview-abi-codegen -- --quiet
+    # The site and its Companion guest embed the history.
+    - name: Overlay bench-data history if the orphan branch exists
+      shell: bash
+      run: |
+        set +e
+        git ls-remote --exit-code --heads origin bench-data >/dev/null 2>&1
+        rc=$?
+        set -e
+        if [ "$rc" -eq 0 ]; then
+          git fetch --no-tags --depth=1 origin bench-data
+          tmp="$(mktemp benchmarks/history.jsonl.XXXXXX)"
+          trap 'rm -f "$tmp"' EXIT
+          if git show FETCH_HEAD:history.jsonl > "$tmp" && [ -s "$tmp" ]; then
+            mv -f "$tmp" benchmarks/history.jsonl
+            echo "Staged origin/bench-data:history.jsonl into benchmarks/history.jsonl"
+          else
+            echo "origin/bench-data:history.jsonl missing or empty; keeping checked-in benchmarks/history.jsonl"
+          fi
+        elif [ "$rc" -eq 2 ]; then
+          echo "origin/bench-data not present yet; keeping checked-in benchmarks/history.jsonl"
+        else
+          echo "git ls-remote origin bench-data failed with exit code $rc" >&2
+          exit "$rc"
+        fi
