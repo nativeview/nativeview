@@ -145,7 +145,7 @@ final class RouterTransportTests: XCTestCase {
         XCTAssertEqual(try router.invokeSync(serviceId: kSvcTest, methodId: kMethodEcho, request: []), [])
         let msg15 = Array("swift-hello-123".utf8)
         XCTAssertEqual(try router.invokeSync(serviceId: kSvcTest, methodId: kMethodEcho, request: msg15), msg15)
-        let msg16k = (0..<(16 * 1024)).map { UInt8(($0 * 19 + 5) & 0xFF) }
+        let msg16k = (0..<16 * 1024).map { (i: Int) -> UInt8 in UInt8(truncatingIfNeeded: i * 19 + 5) }
         XCTAssertEqual(try router.invokeSync(serviceId: kSvcTest, methodId: kMethodEcho, request: msg16k), msg16k)
 
         // 2. Error propagation & Finding 8 (exhausted BufferTooSmall -> internalError, not errMessage).

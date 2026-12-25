@@ -273,8 +273,7 @@ static CVReturn nv_mac_display_link_cb(CVDisplayLinkRef,
   _config.reduced_motion_frame = params.reduced_motion_frame;
   _config.play_seq = params.play_seq;
 
-  const bool sysRM = system_reduced_motion();
-  if (sysRM) {
+  if (!self.nvIgnoresSystemReducedMotionForTesting && system_reduced_motion()) {
     _config.flags |= NV_LOTTIE_FLAG_REDUCED_MOTION;
   }
   _usingReducedMotion = _config.reduced_motion() ? YES : NO;

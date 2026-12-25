@@ -52,6 +52,10 @@ final class NvAppleSurfaceRepresentableTests: XCTestCase {
 
         try view.loadNvDylib(atPath: appPath, surfaceId: 7)
         view.renderNvFrame()
+        // Reactive work renders after a wake of the runtime, delivered through the main queue.
+        for _ in 0 ..< 200 where view.nvNodeCount == 0 {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
         XCTAssertGreaterThan(view.nvNodeCount, 0, "fixture app must reconcile native views on Apple surface")
     }
 }

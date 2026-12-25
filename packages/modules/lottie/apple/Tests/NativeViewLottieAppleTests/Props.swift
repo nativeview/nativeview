@@ -81,6 +81,7 @@ final class NvLottiePropsTests: XCTestCase {
     func testAppleLottieViewOnCompleteInOnceModeAndReplay() {
         let asset = makeMinimalLottieAsset(fps: 60.0, inFrame: 0.0, outFrame: 6.0)
         let view = NvAppleLottieView(frame: CGRect(x: 0, y: 0, width: 120, height: 80))
+        view.nvIgnoresSystemReducedMotionForTesting = true
 
         var completions = 0
         view.nvOnComplete = {
@@ -119,6 +120,7 @@ final class NvLottiePropsTests: XCTestCase {
     func testAppleLottieViewLoopModeDoesNotFireOnComplete() {
         let asset = makeMinimalLottieAsset(fps: 60.0, inFrame: 0.0, outFrame: 6.0)
         let view = NvAppleLottieView(frame: CGRect(x: 0, y: 0, width: 120, height: 80))
+        view.nvIgnoresSystemReducedMotionForTesting = true
 
         var completions = 0
         view.nvOnComplete = {

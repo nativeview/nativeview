@@ -76,6 +76,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^nvOnComplete)(void);
 
 - (void)applyLottieParams:(NvAppleLottieParams)params assetData:(nullable NSData *)assetData;
+/// Tests of playback set it, so they also hold on a machine that reduces motion.
+@property (nonatomic) BOOL nvIgnoresSystemReducedMotionForTesting;
 - (void)stepForTestingDeltaSeconds:(float)dtSeconds;
 - (void)stopDisplayLink;
 @end

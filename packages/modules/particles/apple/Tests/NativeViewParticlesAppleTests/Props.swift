@@ -36,6 +36,7 @@ final class ParticlesPropsTests: XCTestCase {
         XCTAssertEqual(view.nvEmitterLayer.emitterCells?.first?.yAcceleration, 0)
     }
 
+    @MainActor
     func testPresetsAndStandaloneSwiftUIViewConstruction() {
         let confetti = NvParticlesProps.confetti(burstSeq: 3)
         XCTAssertEqual(confetti.shape, .confetti)

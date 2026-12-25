@@ -21,13 +21,7 @@ public enum NvNativeComponentPropsCodec {
         out[1] = UInt8(truncatingIfNeeded: len >> 8)
         out[2] = UInt8(truncatingIfNeeded: len >> 16)
         out[3] = UInt8(truncatingIfNeeded: len >> 24)
-        if !raw.isEmpty {
-            raw.withUnsafeBytes { src in
-                for i in 0 ..< raw.count {
-                    out[4 + i] = src[i]
-                }
-            }
-        }
+        out.replaceSubrange(4 ..< 4 + raw.count, with: raw)
         return out
     }
 
