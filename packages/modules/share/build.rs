@@ -86,7 +86,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let compiled_gio = compile_linux_pkg_core(&LinuxPkgCoreConfig {
-        pkg: "gio-2.0",
+        pkg: "gio-unix-2.0",
         rustc_cfg: "nv_linux_gio",
         source: "linux/core.c",
         header: "linux/include/nv/share/linux/core.h",
