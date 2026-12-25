@@ -25,6 +25,7 @@ pub mod showcase_docs;
 pub mod state_border;
 pub mod ui_focus;
 pub mod ui_primitives;
+pub mod ui_silos;
 pub mod viewport_meta;
 
 use crate::{
@@ -89,6 +90,7 @@ report_violations![
     dup_functions::DuplicateFunctionReport,
     dup_functions::near::NearDuplicateReport,
     guards::ui_primitives::UiPrimitivesReport,
+    guards::ui_silos::PublicImportsReport,
 ];
 
 macro_rules! repo_guards {
@@ -195,6 +197,8 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hygiene::theme::check_no_theme_tree_scraping,
     idx guards::ui_focus::check_ui_controls_no_focus_signal_hack,
     idx guards::ui_primitives::check_ui_composes_primitives,
+    idx guards::ui_silos::check_ui_components_public_imports,
+    idx guards::ui_silos::check_zero_embedded_component_templates,
     idx native::widgets::check_widgets_no_static_init_registry,
     idx dag::check_zero_dioxus,
     idx dag::app_export::check_app_export_leaf_only,

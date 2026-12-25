@@ -29,7 +29,7 @@ pub use guards::{
     effective_display as effective_display_guard, langtabs as langtabs_guard,
     motion as motion_guard, persistence as persistence_guard, progress as progress_guard,
     showcase_docs as showcase_docs_guard, state_border as state_border_guard,
-    ui_focus as ui_focus_guard, ui_primitives as ui_primitives_guard,
+    ui_focus as ui_focus_guard, ui_primitives as ui_primitives_guard, ui_silos as ui_silos_guard,
     viewport_meta as viewport_meta_guard,
 };
 pub use guards::eviction::{

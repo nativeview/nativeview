@@ -151,6 +151,7 @@ pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/placement/module_leaves/baseline.rs", "MODULE_FOREIGN_LEAF_LOC_CEILINGS", Direction::ShrinkOnly, sized_pair_row),
     table("packages/tools/arch-invariants/src/guards/ui_primitives/baseline.rs", "UI_BYPASSES_PRIMITIVES_ALLOWLIST", Direction::ShrinkOnly, key_pair_row),
     table("packages/tools/arch-invariants/src/guards/ui_primitives/baseline.rs", "DOCS_SHADOW_PRIMITIVES_ALLOWLIST", Direction::ShrinkOnly, first_str_row),
+    table("packages/tools/arch-invariants/src/guards/ui_silos/baseline.rs", "UI_COMPONENTS_PRIVATE_IMPORT_ALLOWLIST", Direction::ShrinkOnly, first_str_row),
     table("packages/tools/arch-invariants/src/host_runtimes/duplicates/baseline.rs", "DUPLICATE_HOST_RUNTIME_ALLOWLIST", Direction::ShrinkOnly, key_pair_row),
     table("packages/tools/arch-invariants/src/dup_functions/near/baseline/c_family.rs", "NEAR_DUP_C_FAMILY_ALLOWLIST", Direction::ShrinkOnly, key_pair_row),
     table("packages/tools/arch-invariants/src/dup_functions/near/baseline/managed.rs", "NEAR_DUP_MANAGED_ALLOWLIST", Direction::ShrinkOnly, key_pair_row),

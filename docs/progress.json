@@ -411,6 +411,15 @@
         ]
       },
       {
+        "id": "blocks",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Compiled workspace crate for nv add copy-in starter blocks (8), reactive hooks (2), OKLCH theme packs (3), and 120 Hz motion/visual effects (6) written against live nativeview-ui props, exposed via opt-in source-catalog feature with unit/render tests, CountingAlloc guards, and Criterion benches.",
+        "gaps": [
+          "No live browser or native OS visual QA harness dedicated to individual starter blocks beyond headless ReactiveSurface render tests and nv add compile-checks."
+        ]
+      },
+      {
         "id": "companion",
         "level": "L1",
         "disposition": "keep-and-harden",

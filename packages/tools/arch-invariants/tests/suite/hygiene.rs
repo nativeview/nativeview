@@ -6,6 +6,7 @@ use nativeview_arch_invariants::{
     docs_site_ui_guard, dom_readback, dup_functions, hot_path, hygiene, inline_style_keys,
     is_self_invariant_file, langtabs_guard, progress_guard, purity, repo_index, scene_abi_guard,
     showcase_docs_guard, spec_registry, theme_hygiene, ui_focus_guard, ui_primitives_guard,
+    ui_silos_guard,
     viewport_meta_guard, Stage, Violation,
 };
 
@@ -463,6 +464,30 @@ fn ui_components_compose_headless_primitives() {
     assert_no_violations(
         "Styled UI components compose the headless widget they are a kind of, and `packages/framework/docs/src/primitives/` holds no shadow primitives ([INV:ui-composes-primitives])",
         &report.violations,
+    );
+}
+
+/// Enforces [INV:ui-components-public-imports].
+#[test]
+fn ui_components_use_only_public_imports() {
+    let report = ui_silos_guard::check_ui_components_public_imports(repo_index());
+    assert!(
+        report.component_files >= 40,
+        "UI public-imports scan must visit the component files so it cannot pass vacuously (got {})",
+        report.component_files
+    );
+    assert_no_violations(
+        "nativeview-ui components under packages/framework/ui/src/components/ only reference public items outside their own file ([INV:ui-components-public-imports])",
+        &report.violations,
+    );
+}
+
+/// Enforces [INV:zero-embedded-component-templates].
+#[test]
+fn cli_add_has_zero_embedded_component_templates() {
+    assert_no_violations(
+        "packages/tools/cli/src/add/ contains zero embedded Rust component template strings (`#[component]` / `view!`) ([INV:zero-embedded-component-templates])",
+        &ui_silos_guard::check_zero_embedded_component_templates(repo_index()),
     );
 }
 
