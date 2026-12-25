@@ -22,6 +22,7 @@ pub(crate) struct AxisMeta {
 #[derive(Clone, Copy)]
 pub(crate) enum LayerMode {
     Spec,
+    SingleSlotSpec,
     Resolved,
 }
 
@@ -129,7 +130,12 @@ pub(crate) fn build_axis_meta(def: &RecipeDef, vg: &VariantGroup) -> syn::Result
         ));
     }
 
-    let enum_name = format_ident!("{}{}", def.name, to_pascal_case(&vg.name.to_string()));
+    let raw_name = def.name.to_string();
+    let stem = raw_name
+        .strip_suffix("Recipe")
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&raw_name);
+    let enum_name = format_ident!("{stem}{}", to_pascal_case(&vg.name.to_string()));
     let mut variants = Vec::with_capacity(vg.arms.len());
     let mut seen_variants = BTreeSet::new();
     for arm in &vg.arms {
@@ -290,7 +296,7 @@ pub(crate) fn emit_props_def(
     let doc = format!("Variant selection props for [`{}`].", def.name);
     quote! {
         #[doc = #doc]
-        #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::cmp::PartialEq, ::core::cmp::Eq)]
+        #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::marker::Copy, ::core::cmp::PartialEq, ::core::cmp::Eq)]
         #vis struct #props_name {
             #(#fields)*
         }
@@ -379,6 +385,19 @@ pub(crate) fn emit_resolved_struct(
             )*
         }
     }
+}
+
+/// Emits sequential `StyleSpec::merge` fallback statements targeting `__nv_slot` for one slot.
+pub(crate) fn emit_single_slot_spec_stmts(
+    def: &RecipeDef,
+    axes: &[AxisMeta],
+    axis_map: &BTreeMap<String, usize>,
+    has_base_props: bool,
+    slot: &Ident,
+) -> syn::Result<TokenStream> {
+    let mut filter = BTreeSet::new();
+    filter.insert(slot.to_string());
+    emit_layer_stmts_filtered(def, axes, axis_map, has_base_props, LayerMode::SingleSlotSpec, Some(&filter))
 }
 
 /// Emits sequential `StyleSpec::merge` fallback statements only for slots in `slot_filter`.
@@ -498,6 +517,12 @@ fn emit_apply_compiled_spec(slot: &Ident, spec_ts: &TokenStream, mode: LayerMode
             {
                 let __prev = ::core::mem::take(&mut __nv_out.#slot);
                 __nv_out.#slot = __prev.merge(#spec_ts);
+            }
+        },
+        LayerMode::SingleSlotSpec => quote! {
+            {
+                let __prev = ::core::mem::take(&mut __nv_slot);
+                __nv_slot = __prev.merge(#spec_ts);
             }
         },
         LayerMode::Resolved => quote! {

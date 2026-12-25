@@ -14,8 +14,8 @@ use syn::{Ident, LitStr};
 
 use nativeview_style_lower::compile_tw_layers;
 
-use super::emit::{emit_slot_fallback_stmts, AxisMeta};
-use super::parse::{RecipeDef, VariantCondition, VariantKey};
+use super::emit::{emit_single_slot_spec_stmts, emit_slot_fallback_stmts, AxisMeta};
+use super::parse::{RecipeDef, RecipeMode, VariantCondition, VariantKey};
 
 /// Upper bound on Cartesian variant combinations per slot before falling back to layer merging.
 const MAX_SPECIALIZED_COMBOS: usize = 64;
@@ -47,6 +47,91 @@ impl AxisBranch {
     }
 }
 
+/// Whether a slot name is safe to expose as a direct method on the recipe struct without
+/// colliding with `resolve` or `resolve_specs`.
+pub(crate) fn has_slot_method(slot: &Ident) -> bool {
+    !matches!(slot.to_string().as_str(), "resolve" | "resolve_specs")
+}
+
+/// Emits one per-slot convenience method (`pub fn <slot>(&self, props: <Props>) -> StyleSpec`)
+/// for every declared slot, resolving only that single slot with specialized 0-alloc `StyleSpec`
+/// emission and `origins` recording intact.
+pub(crate) fn emit_slot_methods(
+    def: &RecipeDef,
+    props_name: &Ident,
+    all_slots: &[Ident],
+    axes: &[AxisMeta],
+    axis_map: &BTreeMap<String, usize>,
+) -> syn::Result<TokenStream> {
+    let mut methods = Vec::with_capacity(all_slots.len());
+    let base_path = match &def.mode {
+        RecipeMode::Extends(p) => Some(p),
+        _ => None,
+    };
+    let has_base_props = base_path.is_some();
+    let base_props_ref = if !axes.is_empty() {
+        quote! { &props.base }
+    } else {
+        quote! { &props }
+    };
+    let inherited_set: BTreeSet<String> = def
+        .slots
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+
+    for slot in all_slots {
+        if !has_slot_method(slot) {
+            continue;
+        }
+        let body = if let Some(base_path) = base_path {
+            let init = if inherited_set.contains(&slot.to_string()) {
+                quote! {
+                    let mut __nv_slot = <#base_path as ::nativeview_style::SlotRecipe>::resolve_slots(
+                        &<#base_path as ::core::default::Default>::default(),
+                        #base_props_ref,
+                    ).#slot;
+                }
+            } else {
+                quote! {
+                    let mut __nv_slot = ::nativeview_style::StyleSpec::Empty;
+                }
+            };
+            let layers = emit_single_slot_spec_stmts(def, axes, axis_map, has_base_props, slot)?;
+            quote! {
+                #init
+                #layers
+                __nv_slot
+            }
+        } else if let Some(expr) = try_emit_specialized_slot(def, slot, axes, axis_map)? {
+            expr
+        } else {
+            let layers = emit_single_slot_spec_stmts(def, axes, axis_map, false, slot)?;
+            quote! {
+                let mut __nv_slot = ::nativeview_style::StyleSpec::Empty;
+                #layers
+                __nv_slot
+            }
+        };
+
+        let doc = format!(
+            "Resolves the `{slot}` slot into a cacheable [`StyleSpec`](::nativeview_style::StyleSpec)."
+        );
+        methods.push(quote! {
+            #[doc = #doc]
+            #[inline]
+            #[allow(unused_variables, unused_mut, unreachable_patterns)]
+            pub fn #slot(&self, props: #props_name) -> ::nativeview_style::StyleSpec {
+                #body
+            }
+        });
+    }
+
+    Ok(quote! { #(#methods)* })
+}
+
 /// Emits the body of `resolve_specs` (initializing `__nv_out` and populating every slot before
 /// consumer override merging) for a standalone (`extends`-free) recipe.
 pub(crate) fn emit_standalone_specs_body(
@@ -60,7 +145,9 @@ pub(crate) fn emit_standalone_specs_body(
     let mut fallback_slots: Vec<&Ident> = Vec::new();
 
     for slot in all_slots {
-        if let Some(expr) = try_emit_specialized_slot(def, slot, axes, axis_map)? {
+        if has_slot_method(slot) {
+            field_inits.push(quote! { #slot: self.#slot(*props) });
+        } else if let Some(expr) = try_emit_specialized_slot(def, slot, axes, axis_map)? {
             field_inits.push(quote! { #slot: #expr });
         } else {
             field_inits.push(quote! { #slot: ::nativeview_style::StyleSpec::Empty });
@@ -82,6 +169,17 @@ pub(crate) fn emit_standalone_specs_body(
     })
 }
 
+/// Emits per-slot convenience methods for every slot touched by a `for TargetRecipe` override.
+pub(crate) fn emit_override_for_slot_methods(
+    def: &RecipeDef,
+    props_name: &Ident,
+    axes: &[AxisMeta],
+    axis_map: &BTreeMap<String, usize>,
+) -> syn::Result<TokenStream> {
+    let touched = collect_touched_slots(def);
+    emit_slot_methods(def, props_name, &touched, axes, axis_map)
+}
+
 /// Emits the body of `resolve_specs` for a `for TargetRecipe` fresh-override recipe: starts from
 /// `TargetSlots::default()` (empty slots) and populates every touched slot via the same per-slot
 /// specialization (zero heap allocations, distinct `ThemeStyleCache` keys, full `origins` spans).
@@ -96,7 +194,9 @@ pub(crate) fn emit_override_for_specs_body(
     let mut fallback_slots: Vec<&Ident> = Vec::new();
 
     for slot in &touched {
-        if let Some(expr) = try_emit_specialized_slot(def, slot, axes, axis_map)? {
+        if has_slot_method(slot) {
+            assigns.push(quote! { __nv_out.#slot = self.#slot(*props); });
+        } else if let Some(expr) = try_emit_specialized_slot(def, slot, axes, axis_map)? {
             assigns.push(quote! { __nv_out.#slot = #expr; });
         } else {
             fallback_slots.push(slot);

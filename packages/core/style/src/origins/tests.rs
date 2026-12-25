@@ -209,15 +209,19 @@ fn a_layer_of_a_recipe_is_edited_wherever_it_is_used() {
     let cache = ThemeStyleCache::default();
     let (theme, env) = light();
     for large in [false, true] {
-        let spec = ChipRecipe.resolve_slots(&ChipRecipeProps { large }).root;
-        let built = spec.resolve(&theme, &env);
-        assert_eq!(built.again(&theme, &env), built);
-        assert_eq!(built.writes().len(), 2);
-        edits.set(&[(places(&built)[0], code(|s| s.gap(1.0)))]);
-        let mut expected = TypedStyle::new().gap(1.0);
-        let variant = if large { tw!("z-20 text-lg") } else { tw!("z-10") };
-        expected.merge(&variant.resolve(&theme, &env));
-        assert_eq!(spec.edited(&cache, &theme, &env).unwrap(), expected);
-        edits.set(&[]);
+        for spec in [
+            ChipRecipe.resolve_slots(&ChipRecipeProps { large }).root,
+            ChipRecipe.root(ChipRecipeProps { large }),
+        ] {
+            let built = spec.resolve(&theme, &env);
+            assert_eq!(built.again(&theme, &env), built);
+            assert_eq!(built.writes().len(), 2);
+            edits.set(&[(places(&built)[0], code(|s| s.gap(1.0)))]);
+            let mut expected = TypedStyle::new().gap(1.0);
+            let variant = if large { tw!("z-20 text-lg") } else { tw!("z-10") };
+            expected.merge(&variant.resolve(&theme, &env));
+            assert_eq!(spec.edited(&cache, &theme, &env).unwrap(), expected);
+            edits.set(&[]);
+        }
     }
 }

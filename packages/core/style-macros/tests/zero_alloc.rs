@@ -85,8 +85,8 @@ fn themed_tw_cache_hits_and_token_lookups_perform_zero_allocations() {
         rec_stats.allocs
     );
 
-    // Steady-state `recipe!` `resolve_specs` (empty overrides) + `ThemeStyleCache` hit must
-    // perform 0 heap allocations.
+    // Steady-state `recipe!` `resolve_specs` (empty overrides) + per-slot methods +
+    // `ThemeStyleCache` hit must perform 0 heap allocations.
     let (specs, specs_stats) =
         measure_allocs(|| black_box(ZeroAllocCard.resolve_specs(&props, &overrides)));
     assert_eq!(
@@ -94,15 +94,27 @@ fn themed_tw_cache_hits_and_token_lookups_perform_zero_allocations() {
         "ZeroAllocCard.resolve_specs allocated {} times",
         specs_stats.allocs
     );
+    let ((slot_root, slot_title), slot_stats) = measure_allocs(|| {
+        (
+            black_box(ZeroAllocCard.root(props)),
+            black_box(ZeroAllocCard.title(props)),
+        )
+    });
+    assert_eq!(
+        slot_stats.allocs, 0,
+        "ZeroAllocCard per-slot methods allocated {} times",
+        slot_stats.allocs
+    );
     let warm_card = specs.root.resolve_cached(&cache, &theme, &env);
     let (hit_card, hit_stats) =
-        measure_allocs(|| black_box(specs.root.resolve_cached(&cache, &theme, &env)));
+        measure_allocs(|| black_box(slot_root.resolve_cached(&cache, &theme, &env)));
     assert!(std::sync::Arc::ptr_eq(&warm_card, &hit_card));
     assert_eq!(
         hit_stats.allocs, 0,
         "ZeroAllocCard cache hit allocated {} times",
         hit_stats.allocs
     );
+    let _ = slot_title;
 }
 
 recipe! {
@@ -245,6 +257,10 @@ fn static_tw_and_static_recipe_perform_zero_allocations_after_warmup() {
             let specs = black_box(StaticChip.resolve_specs(&props, &overrides));
             assert!(matches!(specs.root, StyleSpec::Packed(_)));
             assert!(matches!(specs.label, StyleSpec::ConstPacked(_)));
+            let root = black_box(StaticChip.root(props));
+            let label = black_box(StaticChip.label(props));
+            assert!(matches!(root, StyleSpec::Packed(_)));
+            assert!(matches!(label, StyleSpec::ConstPacked(_)));
         }
     });
     assert_eq!(
@@ -283,6 +299,18 @@ fn recipe_for_override_performs_zero_allocations() {
         "FlatZeroAllocCard.resolve_specs allocated {} times",
         specs_stats.allocs
     );
+    let ((slot_root, slot_title), slot_stats) = measure_allocs(|| {
+        (
+            black_box(FlatZeroAllocCard.root(props)),
+            black_box(FlatZeroAllocCard.title(props)),
+        )
+    });
+    assert_eq!(
+        slot_stats.allocs, 0,
+        "FlatZeroAllocCard per-slot methods allocated {} times",
+        slot_stats.allocs
+    );
+    let _ = (slot_root, slot_title);
 
     let (resolved, resolve_stats) =
         measure_allocs(|| black_box(FlatZeroAllocCard.resolve(&props, &overrides, &theme, &env)));

@@ -15,7 +15,10 @@ use emit::{
     AxisMeta, LayerMode,
 };
 use parse::{RecipeDef, RecipeMode, SlotClass};
-use spec_emit::{emit_override_for_specs_body, emit_standalone_specs_body};
+use spec_emit::{
+    emit_override_for_slot_methods, emit_override_for_specs_body, emit_slot_methods,
+    emit_standalone_specs_body,
+};
 
 /// Entrypoint for `recipe! { ... }`. With `records` each class literal keeps its place in the source.
 pub(crate) fn expand_recipe(input: TokenStream, records: bool) -> TokenStream {
@@ -132,6 +135,14 @@ fn emit_recipe(def: &RecipeDef) -> syn::Result<TokenStream> {
             !axes.is_empty(),
         );
 
+    let slot_methods = match (&def.mode, &declared_slots) {
+        (_, Some(all_slots)) => emit_slot_methods(def, &props_name, all_slots, &axes, &axis_map)?,
+        (RecipeMode::OverrideFor(_), None) => {
+            emit_override_for_slot_methods(def, &props_name, &axes, &axis_map)?
+        }
+        _ => quote! {},
+    };
+
     let (specs_body, resolved_layers) = match (&def.mode, &declared_slots) {
         (RecipeMode::Standalone, Some(all_slots)) => {
             let specialized =
@@ -220,6 +231,8 @@ fn emit_recipe(def: &RecipeDef) -> syn::Result<TokenStream> {
         impl #name {
             /// Static list of slot names exposed by this recipe.
             pub const SLOT_NAMES: &'static [&'static str] = #slot_names_const;
+
+            #slot_methods
 
             /// Resolves every slot into a cacheable [`StyleSpec`](::nativeview_style::StyleSpec)
             /// with consumer `overrides` merged last.

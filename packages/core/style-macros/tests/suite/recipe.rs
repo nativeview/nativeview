@@ -81,8 +81,8 @@ fn recipe_resolves_defaults_variants_compounds_and_overrides() {
 
     // Default props: Primary + Md + loading=false
     let def_props = ButtonRecipeProps::default();
-    assert_eq!(def_props.variant, ButtonRecipeVariant::Primary);
-    assert_eq!(def_props.size, ButtonRecipeSize::Md);
+    assert_eq!(def_props.variant, ButtonVariant::Primary);
+    assert_eq!(def_props.size, ButtonSize::Md);
     assert!(!def_props.loading);
 
     let r = ButtonRecipe.resolve(&def_props, &ButtonRecipeSlots::default(), &theme, &env);
@@ -95,7 +95,7 @@ fn recipe_resolves_defaults_variants_compounds_and_overrides() {
 
     // Primary + Sm + loading=true triggers compound_variant (`px-2.5` = 10px) and loading.
     let sm_props = ButtonRecipeProps::default()
-        .size(ButtonRecipeSize::Sm)
+        .size(ButtonSize::Sm)
         .loading(true);
     let r_sm = ButtonRecipe.resolve(&sm_props, &ButtonRecipeSlots::default(), &theme, &env);
     assert_eq!(r_sm.root().layout().padding.left, 10.0);
@@ -103,7 +103,7 @@ fn recipe_resolves_defaults_variants_compounds_and_overrides() {
     assert_eq!(r_sm.root().pointer_events, Some(PointerEvents::None));
 
     // Ghost variant skips Primary compound_slots.
-    let ghost_props = ButtonRecipeProps::default().variant(ButtonRecipeVariant::Ghost);
+    let ghost_props = ButtonRecipeProps::default().variant(ButtonVariant::Ghost);
     let r_ghost = ButtonRecipe.resolve(&ghost_props, &ButtonRecipeSlots::default(), &theme, &env);
     assert_eq!(r_ghost.label().style().text_color, theme.color(SemanticColor::Foreground));
     assert!((r_ghost.icon().style().opacity - 1.0).abs() < 1e-5);
@@ -158,7 +158,7 @@ fn recipe_extends_inherits_base_and_supports_extra_slots_and_external_enums() {
     // 2. ExtendedBadgeButton adds `extra_slots: { badge }` and an external enum variant.
     assert_eq!(ExtendedBadgeButton::SLOT_NAMES, &["root", "label", "icon", "badge"]);
     let ext_props = ExtendedBadgeButtonProps::default()
-        .base(ButtonRecipeProps::default().size(ButtonRecipeSize::Sm))
+        .base(ButtonRecipeProps::default().size(ButtonSize::Sm))
         .tone(ExternalTone::Danger);
     let ext = ExtendedBadgeButton.resolve(
         &ext_props,
@@ -180,11 +180,11 @@ fn recipe_emits_distinct_cacheable_themed_ids_per_variant_combination() {
 
     let primary_md = ButtonRecipe.resolve_specs(&ButtonRecipeProps::default(), &empty_ov);
     let destructive_md = ButtonRecipe.resolve_specs(
-        &ButtonRecipeProps::default().variant(ButtonRecipeVariant::Destructive),
+        &ButtonRecipeProps::default().variant(ButtonVariant::Destructive),
         &empty_ov,
     );
     let primary_sm = ButtonRecipe.resolve_specs(
-        &ButtonRecipeProps::default().size(ButtonRecipeSize::Sm),
+        &ButtonRecipeProps::default().size(ButtonSize::Sm),
         &empty_ov,
     );
     let primary_loading = ButtonRecipe.resolve_specs(
@@ -234,12 +234,12 @@ recipe! {
             label: "font-medium",
         },
         variants: {
-            variant: ButtonRecipeVariant {
+            variant: ButtonVariant {
                 Primary => { root: "bg-secondary", label: "text-secondary-foreground" },
                 Destructive => { root: "bg-destructive", label: "text-destructive-foreground" },
                 Ghost => { root: "bg-transparent", label: "text-foreground" },
             },
-            size: ButtonRecipeSize {
+            size: ButtonSize {
                 Sm => { root: "px-2" },
                 Md => { root: "px-5" },
             },
@@ -256,6 +256,25 @@ recipe! {
     }
 }
 
+recipe! {
+    struct KpiCardRecipe {
+        slots: { root, label },
+        variants: {
+            variant: {
+                Default => {
+                    root: "flex-1 p-2.5 gap-1 bg-card rounded-lg",
+                    label: "text-xs text-muted-foreground",
+                },
+                Compact => {
+                    root: "flex-1 p-1 gap-0.5 bg-card rounded-md",
+                    label: "text-[10px] text-muted-foreground",
+                },
+            },
+        },
+        default_variants: { variant: Default },
+    }
+}
+
 #[test]
 fn recipe_for_override_shares_props_slots_and_replaces_styles_from_scratch() {
     fn assert_same_slot_recipe<R: SlotRecipe<Variants = ButtonRecipeProps, Slots = ButtonRecipeSlots>>(
@@ -269,7 +288,7 @@ fn recipe_for_override_shares_props_slots_and_replaces_styles_from_scratch() {
     let env = StyleEnv::default();
     let cache = ThemeStyleCache::new();
 
-    // Default props come from ButtonRecipeProps (Primary + Md + loading=false).
+    // Default props come from ButtonRecipeProps (Primary + Md + loading=false) and are Copy.
     let def_props = FlatButtonRecipeProps::default();
     let r = FlatButtonRecipe.resolve(&def_props, &FlatButtonRecipeSlots::default(), &theme, &env);
 
@@ -281,13 +300,19 @@ fn recipe_for_override_shares_props_slots_and_replaces_styles_from_scratch() {
     assert_eq!(r.label().style().text_color, theme.color(SemanticColor::SecondaryForeground));
     assert!((r.label().style().opacity - 0.8).abs() < 1e-5);
 
+    // Per-slot methods work directly on `for` recipes and reuse `Copy` props across closures.
+    let root_from_method = (move || FlatButtonRecipe.root(def_props))();
+    let label_from_method = (move || FlatButtonRecipe.label(def_props))();
+    assert_eq!(root_from_method.resolve(&theme, &env), *r.root());
+    assert_eq!(label_from_method.resolve(&theme, &env), *r.label());
+
     // Untouched slot (`icon`) stays completely empty (does NOT inherit ButtonRecipe's `shrink-0`).
     let specs = FlatButtonRecipe.resolve_specs(&def_props, &FlatButtonRecipeSlots::default());
     assert!(specs.icon.is_empty(), "untouched `icon` slot must stay StyleSpec::Empty");
 
     // Compound variant + bool variant apply cleanly.
     let sm_loading = ButtonRecipeProps::default()
-        .size(ButtonRecipeSize::Sm)
+        .size(ButtonSize::Sm)
         .loading(true);
     let r_sm = FlatButtonRecipe.resolve(&sm_loading, &FlatButtonRecipeSlots::default(), &theme, &env);
     assert_eq!(r_sm.root().layout().padding.left, 6.0); // px-1.5
@@ -304,7 +329,7 @@ fn recipe_for_override_shares_props_slots_and_replaces_styles_from_scratch() {
 
     // Distinct cacheable StyleSpec::Themed IDs per variant combination.
     let specs_ghost = FlatButtonRecipe.resolve_specs(
-        &ButtonRecipeProps::default().variant(ButtonRecipeVariant::Ghost),
+        &ButtonRecipeProps::default().variant(ButtonVariant::Ghost),
         &FlatButtonRecipeSlots::default(),
     );
     let id_prim = match specs.root {
@@ -319,4 +344,34 @@ fn recipe_for_override_shares_props_slots_and_replaces_styles_from_scratch() {
     let p1 = specs.root.resolve_cached(&cache, &theme, &env);
     let p2 = specs_ghost.root.resolve_cached(&cache, &theme, &env);
     assert!(!std::sync::Arc::ptr_eq(&p1, &p2));
+}
+
+#[test]
+fn per_slot_methods_and_copy_props_work_across_multiple_move_closures() {
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+
+    // Enum name strips trailing `Recipe` -> `KpiCardVariant`.
+    let look = KpiCardRecipeProps { variant: KpiCardVariant::Compact };
+    // `KpiCardRecipeProps: Copy` allows capturing `look` by value in multiple `move` closures.
+    let root_closure = move || KpiCardRecipe.root(look);
+    let label_closure = move || KpiCardRecipe.label(look);
+
+    let root_spec = root_closure();
+    let label_spec = label_closure();
+    let all_specs = KpiCardRecipe.resolve_specs(&look, &KpiCardRecipeSlots::default());
+
+    assert_eq!(root_spec.resolve(&theme, &env), all_specs.root.resolve(&theme, &env));
+    assert_eq!(label_spec.resolve(&theme, &env), all_specs.label.resolve(&theme, &env));
+    assert_eq!(root_spec.resolve(&theme, &env).layout().padding.left, 4.0);
+
+    // Extending recipes with declared slots also expose per-slot methods.
+    let ext_look = ExtendedBadgeButtonProps::default()
+        .base(ButtonRecipeProps::default().size(ButtonSize::Sm))
+        .tone(ExternalTone::Danger);
+    let badge_spec = ExtendedBadgeButton.badge(ext_look);
+    assert_eq!(
+        badge_spec.resolve(&theme, &env).style().background,
+        theme.color(SemanticColor::Destructive)
+    );
 }
