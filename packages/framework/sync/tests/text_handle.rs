@@ -30,7 +30,10 @@ fn exchange<P: RoomPolicy>(handle: &RoomHandle, room: &mut Room<P>) {
 
 fn joined<P: RoomPolicy>(policy: P) -> (RoomHandle, Room<P>) {
     let mut room = Room::with_policy(RoomConfig::new(ROOM), policy);
-    let handle = RoomHandle::local_client(ROOM, PeerId::new(1));
+    let handle = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        ROOM,
+        PeerId::new(1),
+    ));
     handle.with_client_mut(|client| client.connect());
     exchange(&handle, &mut room);
     (handle, room)
@@ -46,7 +49,10 @@ fn text(handle: &RoomHandle) -> String {
 
 #[test]
 fn a_passage_of_a_text_nobody_has_written_to_is_known() {
-    let handle = RoomHandle::local_client(ROOM, PeerId::new(1));
+    let handle = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        ROOM,
+        PeerId::new(1),
+    ));
     let place = handle.text_passage(BODY, 0..0).expect("passage");
     assert_eq!(handle.text_passage_state(BODY, &place), PassageState::Same);
     let typed = handle.edit_text(BODY, false, |e| e.insert(0, "first"));
@@ -63,6 +69,7 @@ impl RoomPolicy for House {
         &self,
         _: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         match record {
             CrdtRecord::Text { op, .. }

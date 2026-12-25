@@ -18,10 +18,20 @@ fn ui_host_peer_ids_disjoint_across_nodes_and_commit_host_records_converges() {
     let _g2 = node2.attach_broker(Arc::clone(&broker) as Arc<dyn RoomBroker>);
 
     let sub1 = node1
-        .open_ui_subscription(room_id, PresenceSubscription::None, 1_000)
+        .open_ui_subscription(
+            room_id,
+            &nativeview_sync::Person::anonymous(),
+            PresenceSubscription::None,
+            1_000,
+        )
         .expect("sub1");
     let sub2 = node2
-        .open_ui_subscription(room_id, PresenceSubscription::None, 1_000)
+        .open_ui_subscription(
+            room_id,
+            &nativeview_sync::Person::anonymous(),
+            PresenceSubscription::None,
+            1_000,
+        )
         .expect("sub2");
 
     assert!(is_reserved_server_peer(sub1.host_peer));
@@ -36,17 +46,31 @@ fn ui_host_peer_ids_disjoint_across_nodes_and_commit_host_records_converges() {
 
     // Concurrent host-UI mutations on both nodes must generate distinct OpIds and converge.
     let mut out = Vec::new();
-    let _ = sub1.room_handle.pn_increment(CLICKS_KEY.state_key(), 4).unwrap();
-    let _ = sub1.room_handle.rga_push(ITEMS_KEY, &"ui-1".to_owned()).unwrap();
+    let _ = sub1
+        .room_handle
+        .pn_increment(CLICKS_KEY.state_key(), 4)
+        .unwrap();
+    let _ = sub1
+        .room_handle
+        .rga_push(ITEMS_KEY, &"ui-1".to_owned())
+        .unwrap();
     let mut recs1 = Vec::new();
     sub1.room_handle.take_host_records(&mut recs1);
-    sub1.commit_host_records(recs1, 1_010, &mut out).expect("commit1");
+    sub1.commit_host_records(recs1, 1_010, &mut out)
+        .expect("commit1");
 
-    let _ = sub2.room_handle.pn_increment(CLICKS_KEY.state_key(), 6).unwrap();
-    let _ = sub2.room_handle.rga_push(ITEMS_KEY, &"ui-2".to_owned()).unwrap();
+    let _ = sub2
+        .room_handle
+        .pn_increment(CLICKS_KEY.state_key(), 6)
+        .unwrap();
+    let _ = sub2
+        .room_handle
+        .rga_push(ITEMS_KEY, &"ui-2".to_owned())
+        .unwrap();
     let mut recs2 = Vec::new();
     sub2.room_handle.take_host_records(&mut recs2);
-    sub2.commit_host_records(recs2, 1_020, &mut out).expect("commit2");
+    sub2.commit_host_records(recs2, 1_020, &mut out)
+        .expect("commit2");
 
     assert_eq!(
         node1.with_room_doc(room_id, |d| d.canonical_digest()),
@@ -60,7 +84,9 @@ fn ui_host_peer_ids_disjoint_across_nodes_and_commit_host_records_converges() {
     );
     assert_eq!(
         node2
-            .with_room_doc(room_id, |d| d.read_rga(ITEMS_KEY.state_key()).map(|l| l.visible_len()))
+            .with_room_doc(room_id, |d| d
+                .read_rga(ITEMS_KEY.state_key())
+                .map(|l| l.visible_len()))
             .flatten(),
         Some(2)
     );
@@ -99,13 +125,21 @@ fn superseded_guard_ignores_stale_broker_and_drop_preserves_new_attachment() {
     sender_node
         .mutate_room_doc(
             room_id,
-            |doc| Ok(vec![doc.set_lww(TITLE_KEY.state_key(), &"Stale Broker".to_owned(), 1_000)?]),
+            |doc| {
+                Ok(vec![doc.set_lww(
+                    TITLE_KEY.state_key(),
+                    &"Stale Broker".to_owned(),
+                    1_000,
+                )?])
+            },
             &mut out,
         )
         .expect("mutate on old broker");
     assert_eq!(
         registry
-            .with_room_doc(room_id, |d| d.read_lww_str(TITLE_KEY.state_key()).map(str::to_owned))
+            .with_room_doc(room_id, |d| d
+                .read_lww_str(TITLE_KEY.state_key())
+                .map(str::to_owned))
             .flatten(),
         None,
         "superseded broker callback must be rejected by attachment_id check"
@@ -126,13 +160,21 @@ fn superseded_guard_ignores_stale_broker_and_drop_preserves_new_attachment() {
     registry
         .mutate_room_doc(
             room_id,
-            |doc| Ok(vec![doc.set_lww(TITLE_KEY.state_key(), &"Live New Broker".to_owned(), 2_000)?]),
+            |doc| {
+                Ok(vec![doc.set_lww(
+                    TITLE_KEY.state_key(),
+                    &"Live New Broker".to_owned(),
+                    2_000,
+                )?])
+            },
             &mut out,
         )
         .expect("mutate on new broker");
     assert_eq!(
         peer_new
-            .with_room_doc(room_id, |d| d.read_lww_str(TITLE_KEY.state_key()).map(str::to_owned))
+            .with_room_doc(room_id, |d| d
+                .read_lww_str(TITLE_KEY.state_key())
+                .map(str::to_owned))
             .flatten()
             .as_deref(),
         Some("Live New Broker")
@@ -153,6 +195,7 @@ impl RoomPolicy for RejectOddSeqPolicy {
         &self,
         _principal: &PeerPrincipal,
         record: &CrdtRecord,
+        _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         let op = record.op_ids().id;
         if op.seq % 2 == 1 {
@@ -181,7 +224,7 @@ fn skipped_and_rejected_ops_on_node1_do_not_stall_node2_gap_limit() {
     let peer = PeerId::new(500);
     join_local_peer(&node1, room_id, sid, peer, 1_000);
 
-    let mut client = nativeview_sync::SyncClient::new(room_id, peer);
+    let mut client = nativeview_sync::SyncClient::with_peer_id(room_id, peer);
     let mut out = Vec::new();
     // Emit 20 sequential ops (10 odd rejected on Node 1, 10 even accepted -> 10 gaps > cap 2).
     for i in 1..=20u64 {
@@ -197,7 +240,7 @@ fn skipped_and_rejected_ops_on_node1_do_not_stall_node2_gap_limit() {
         let bytes = SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
-                room_epoch: 1,
+                room_epoch: node1.with_room_doc(room_id, |doc| doc.room_epoch()).unwrap(),
                 delta,
             },
         )
@@ -211,7 +254,9 @@ fn skipped_and_rejected_ops_on_node1_do_not_stall_node2_gap_limit() {
 
     assert_eq!(
         node2
-            .with_room_doc(room_id, |d| d.read_lww_str(TITLE_KEY.state_key()).map(str::to_owned))
+            .with_room_doc(room_id, |d| d
+                .read_lww_str(TITLE_KEY.state_key())
+                .map(str::to_owned))
             .flatten()
             .as_deref(),
         Some("v20"),
@@ -231,8 +276,12 @@ fn stale_remote_peer_left_delayed_snapshot_seq_rejoin_and_ttl_ownership() {
     let node2 = RoomRegistry::new();
     node1.create_default_room(RoomConfig::new(room_id).with_presence_ttl_ms(100));
     node2.create_default_room(RoomConfig::new(room_id).with_presence_ttl_ms(100));
-    let _g1 = node1.attach_broker_with_node_id(1, Arc::clone(&broker) as Arc<dyn RoomBroker>).unwrap();
-    let _g2 = node2.attach_broker_with_node_id(2, Arc::clone(&broker) as Arc<dyn RoomBroker>).unwrap();
+    let _g1 = node1
+        .attach_broker_with_node_id(1, Arc::clone(&broker) as Arc<dyn RoomBroker>)
+        .unwrap();
+    let _g2 = node2
+        .attach_broker_with_node_id(2, Arc::clone(&broker) as Arc<dyn RoomBroker>)
+        .unwrap();
 
     let leave_packets = Arc::new(AtomicUsize::new(0));
     let leave_cb = Arc::clone(&leave_packets);
@@ -254,12 +303,19 @@ fn stale_remote_peer_left_delayed_snapshot_seq_rejoin_and_ttl_ownership() {
     // 1. Stale remote PeerLeft from Node 1 MUST NOT evict active local Peer B on Node 2.
     let mut out = Vec::new();
     let p_b = encode_presence_update(room_id, peer_b, 1, Some((1.0, 2.0)), false, b"bob", 1_010);
-    node2.handle_presence_bytes(sid2, &p_b, 1_010, &mut out).unwrap();
+    node2
+        .handle_presence_bytes(sid2, &p_b, 1_010, &mut out)
+        .unwrap();
     let mut stack = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
     let stale_entry = PresenceEntryRef::new(peer_b, 0, None, true, &[]).unwrap();
-    let stale_len =
-        encode_single_presence_into(room_id, PresenceOp::PeerLeft, 1_020, stale_entry, &mut stack)
-            .unwrap();
+    let stale_len = encode_single_presence_into(
+        room_id,
+        PresenceOp::PeerLeft,
+        1_020,
+        stale_entry,
+        &mut stack,
+    )
+    .unwrap();
     with_encoded_room_packet(
         RoomBrokerKind::PresenceLeave,
         1,
@@ -269,16 +325,24 @@ fn stale_remote_peer_left_delayed_snapshot_seq_rejoin_and_ttl_ownership() {
     )
     .unwrap();
     assert!(
-        node2.with_room_presence(room_id, |p| p.get(peer_b).is_some()).unwrap(),
+        node2
+            .with_room_presence(room_id, |p| p.get(peer_b).is_some())
+            .unwrap(),
         "stale remote PeerLeft must not evict an actively connected local session"
     );
 
     // 2. Delayed BatchSnapshot with older seq=1 MUST NOT regress newer remote peer at seq=5.
     let p_a5 = encode_presence_update(room_id, peer_a, 5, Some((50.0, 60.0)), false, b"v5", 1_030);
-    node1.handle_presence_bytes(sid1, &p_a5, 1_030, &mut out).unwrap();
+    node1
+        .handle_presence_bytes(sid1, &p_a5, 1_030, &mut out)
+        .unwrap();
     assert_eq!(
         node2
-            .with_room_presence(room_id, |p| p.get(peer_a).map(|(s, m)| (s.seq, s.cursor(), m.to_vec())))
+            .with_room_presence(room_id, |p| p.get(peer_a).map(|(s, m)| (
+                s.seq,
+                s.cursor(),
+                m.to_vec()
+            )))
             .flatten(),
         Some((5, Some((50.0, 60.0)), b"v5".to_vec()))
     );
@@ -301,7 +365,11 @@ fn stale_remote_peer_left_delayed_snapshot_seq_rejoin_and_ttl_ownership() {
     .unwrap();
     assert_eq!(
         node2
-            .with_room_presence(room_id, |p| p.get(peer_a).map(|(s, m)| (s.seq, s.cursor(), m.to_vec())))
+            .with_room_presence(room_id, |p| p.get(peer_a).map(|(s, m)| (
+                s.seq,
+                s.cursor(),
+                m.to_vec()
+            )))
             .flatten(),
         Some((5, Some((50.0, 60.0)), b"v5".to_vec())),
         "delayed resync BatchSnapshot must not regress newer remote presence seq/cursor/meta"
@@ -347,10 +415,14 @@ fn stale_remote_peer_left_delayed_snapshot_seq_rejoin_and_ttl_ownership() {
 
     // 4. PresenceOp::Update with PRESENCE_FLAG_LEAVING is classified as RoomBrokerKind::PresenceLeave.
     let p_a6 = encode_presence_update(room_id, peer_a, 6, Some((60.0, 70.0)), false, b"v6", 1_300);
-    node1.handle_presence_bytes(sid1, &p_a6, 1_300, &mut out).unwrap();
+    node1
+        .handle_presence_bytes(sid1, &p_a6, 1_300, &mut out)
+        .unwrap();
     leave_packets.store(0, Ordering::Relaxed);
     let p_a_leave = encode_presence_update(room_id, peer_a, 7, None, true, b"", 1_310);
-    node1.handle_presence_bytes(sid1, &p_a_leave, 1_310, &mut out).unwrap();
+    node1
+        .handle_presence_bytes(sid1, &p_a_leave, 1_310, &mut out)
+        .unwrap();
     assert_eq!(
         leave_packets.load(Ordering::Relaxed),
         1,
@@ -359,8 +431,14 @@ fn stale_remote_peer_left_delayed_snapshot_seq_rejoin_and_ttl_ownership() {
 
     // 5. Same-room re-join under a different peer_id emits PresenceLeave for old_peer.
     let p_a8 = encode_presence_update(room_id, peer_a, 8, Some((8.0, 9.0)), false, b"a", 1_320);
-    node1.handle_presence_bytes(sid1, &p_a8, 1_320, &mut out).unwrap();
-    assert!(node2.with_room_presence(room_id, |p| p.get(peer_a).is_some()).unwrap());
+    node1
+        .handle_presence_bytes(sid1, &p_a8, 1_320, &mut out)
+        .unwrap();
+    assert!(
+        node2
+            .with_room_presence(room_id, |p| p.get(peer_a).is_some())
+            .unwrap()
+    );
     leave_packets.store(0, Ordering::Relaxed);
     let peer_a_new = PeerId::new(11);
     join_local_peer(&node1, room_id, sid1, peer_a_new, 1_330);
@@ -369,7 +447,11 @@ fn stale_remote_peer_left_delayed_snapshot_seq_rejoin_and_ttl_ownership() {
         1,
         "same-room rejoin under a new peer_id must publish PresenceLeave for old_peer"
     );
-    assert!(node2.with_room_presence(room_id, |p| p.get(peer_a).is_none()).unwrap());
+    assert!(
+        node2
+            .with_room_presence(room_id, |p| p.get(peer_a).is_none())
+            .unwrap()
+    );
 }
 
 // ============================================================================
@@ -389,28 +471,42 @@ fn multi_room_isolation_unknown_room_and_corrupted_mismatched_payloads() {
     node1.create_default_room(RoomConfig::new(room_b));
     node2.create_default_room(RoomConfig::new(room_a));
     node2.create_default_room(RoomConfig::new(room_b));
-    let _g1 = node1.attach_broker_with_node_id(1, Arc::clone(&broker) as Arc<dyn RoomBroker>).unwrap();
-    let _g2 = node2.attach_broker_with_node_id(2, Arc::clone(&broker) as Arc<dyn RoomBroker>).unwrap();
+    let _g1 = node1
+        .attach_broker_with_node_id(1, Arc::clone(&broker) as Arc<dyn RoomBroker>)
+        .unwrap();
+    let _g2 = node2
+        .attach_broker_with_node_id(2, Arc::clone(&broker) as Arc<dyn RoomBroker>)
+        .unwrap();
 
     let mut out = Vec::new();
     node1
         .mutate_room_doc(
             room_a,
-            |doc| Ok(vec![doc.set_lww(TITLE_KEY.state_key(), &"Only A".to_owned(), 1_000)?]),
+            |doc| {
+                Ok(vec![doc.set_lww(
+                    TITLE_KEY.state_key(),
+                    &"Only A".to_owned(),
+                    1_000,
+                )?])
+            },
             &mut out,
         )
         .unwrap();
 
     assert_eq!(
         node2
-            .with_room_doc(room_a, |d| d.read_lww_str(TITLE_KEY.state_key()).map(str::to_owned))
+            .with_room_doc(room_a, |d| d
+                .read_lww_str(TITLE_KEY.state_key())
+                .map(str::to_owned))
             .flatten()
             .as_deref(),
         Some("Only A")
     );
     assert_eq!(
         node2
-            .with_room_doc(room_b, |d| d.read_lww_str(TITLE_KEY.state_key()).map(str::to_owned))
+            .with_room_doc(room_b, |d| d
+                .read_lww_str(TITLE_KEY.state_key())
+                .map(str::to_owned))
             .flatten(),
         None,
         "Room A mutations must never leak into Room B"
@@ -418,9 +514,21 @@ fn multi_room_isolation_unknown_room_and_corrupted_mismatched_payloads() {
 
     // Unknown room_id, corrupted SyncFrame/PresenceFrame, and mismatched inner frame.room_id.
     for (kind, rid, payload) in [
-        (RoomBrokerKind::CrdtDelta, room_unknown, b"garbage".as_slice()),
-        (RoomBrokerKind::CrdtDelta, room_a, b"not-a-sync-frame".as_slice()),
-        (RoomBrokerKind::PresenceUpdate, room_a, b"not-a-presence-frame".as_slice()),
+        (
+            RoomBrokerKind::CrdtDelta,
+            room_unknown,
+            b"garbage".as_slice(),
+        ),
+        (
+            RoomBrokerKind::CrdtDelta,
+            room_a,
+            b"not-a-sync-frame".as_slice(),
+        ),
+        (
+            RoomBrokerKind::PresenceUpdate,
+            room_a,
+            b"not-a-presence-frame".as_slice(),
+        ),
         (RoomBrokerKind::ResyncRequest, room_unknown, b"".as_slice()),
     ] {
         with_encoded_room_packet(kind, 99, rid, payload, |wire| broker.publish_packet(wire))
@@ -452,14 +560,18 @@ fn multi_room_isolation_unknown_room_and_corrupted_mismatched_payloads() {
 
     assert_eq!(
         node2
-            .with_room_doc(room_a, |d| d.read_lww_str(TITLE_KEY.state_key()).map(str::to_owned))
+            .with_room_doc(room_a, |d| d
+                .read_lww_str(TITLE_KEY.state_key())
+                .map(str::to_owned))
             .flatten()
             .as_deref(),
         Some("Only A")
     );
     assert_eq!(
         node2
-            .with_room_doc(room_b, |d| d.read_lww_str(TITLE_KEY.state_key()).map(str::to_owned))
+            .with_room_doc(room_b, |d| d
+                .read_lww_str(TITLE_KEY.state_key())
+                .map(str::to_owned))
             .flatten(),
         None
     );

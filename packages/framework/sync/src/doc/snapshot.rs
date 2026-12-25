@@ -3,17 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use nativeview_crdt::{
-    CrdtRecord, CrdtValue, GCounter, HlcClock, HlcTimestamp, LwwRegister, OrSet, PeerId,
-    PnCounter,
-    RgaList, VersionVector,
-};
+use nativeview_crdt::{CrdtRecord, CrdtValue, RgaList, VersionVector};
 
 use super::delta::record_slot_spec;
 use super::ops::apply_record_to_slot_inner;
 use super::{
-    SyncDoc, SyncSlotData, SyncSlotKind, SyncSlotMeta, SyncSlotPayload, SLOT_FLAG_HAS_VALUE,
-    SLOT_FLAG_IN_DIRTY_QUEUE,
+    SLOT_FLAG_HAS_VALUE, SLOT_FLAG_IN_DIRTY_QUEUE, SyncDoc, SyncSlotData, SyncSlotKind,
+    SyncSlotMeta, SyncSlotPayload,
 };
 use crate::error::SyncError;
 use crate::handles::{MaybeSend, MaybeSync, Shared, SharedAny, StateKey, SyncSlotId};
@@ -69,7 +65,10 @@ impl SyncDoc {
 
     /// Reads and caches a typed `Shared<T>` directly by dense [`SyncSlotId`] (O(1) slice index,
     /// zero HashMap lookup, zero decode/alloc on warm cache hit).
-    pub fn read_lww_typed_slot<T>(&mut self, slot: SyncSlotId) -> Result<Option<Shared<T>>, SyncError>
+    pub fn read_lww_typed_slot<T>(
+        &mut self,
+        slot: SyncSlotId,
+    ) -> Result<Option<Shared<T>>, SyncError>
     where
         T: SyncValue + MaybeSend + MaybeSync + 'static,
     {
@@ -120,14 +119,6 @@ impl SyncDoc {
             SyncSlotData::PnCounter { counter, .. } => Some(counter.value()),
             _ => None,
         }
-    }
-
-    /// Rebinds `local_peer` and resets the local HLC while keeping any pre-subscribed empty slots
-    /// intact (used when `JoinAck` assigns a fresh peer ID prior to any committed operations).
-    #[inline]
-    pub(crate) fn rebind_local_peer(&mut self, peer: PeerId) {
-        self.local_peer = peer;
-        self.hlc = HlcClock::new(peer);
     }
 
     /// Captures a clone of `key`'s current slot state, or `None` if the slot does not exist
@@ -233,6 +224,7 @@ impl SyncDoc {
         }
         self.version_vector = VersionVector::new();
         self.out_of_order_seqs.clear();
+        self.units.clear();
     }
 
     /// Atomically validates slot kind compatibility (against existing slots and intra-delta
@@ -281,36 +273,5 @@ impl SyncDoc {
             }
         }
         Ok(())
-    }
-}
-
-impl SyncSlotPayload {
-    pub(crate) fn empty(kind: SyncSlotKind, wire_entity_id: u64) -> Self {
-        let data = match kind {
-            SyncSlotKind::Lww => SyncSlotData::Lww {
-                register: LwwRegister::new(CrdtValue::Unit, HlcTimestamp::ZERO),
-                cached: None,
-            },
-            SyncSlotKind::RgaList => SyncSlotData::RgaList {
-                list: RgaList::new(),
-            },
-            SyncSlotKind::OrSet => SyncSlotData::OrSet {
-                u64_set: OrSet::new(),
-                str_set: OrSet::new(),
-            },
-            SyncSlotKind::PnCounter => SyncSlotData::PnCounter {
-                counter: PnCounter::new(),
-                peer_ops: BTreeMap::new(),
-            },
-            SyncSlotKind::GCounter => SyncSlotData::GCounter {
-                counter: GCounter::new(),
-                peer_ops: BTreeMap::new(),
-            },
-            SyncSlotKind::Text => SyncSlotData::Text(Box::default()),
-        };
-        Self {
-            wire_entity_id,
-            data,
-        }
     }
 }

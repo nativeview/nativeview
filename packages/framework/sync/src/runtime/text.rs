@@ -7,7 +7,7 @@ use nativeview_crdt::text::{
     AnchorBias, AnchorPosition, IdSpan, MarkKind, PassageState, TextAnchor, TextDeletion, TextEdit,
     TextHistory, TextMarkSpan, TextPassage, TextUndo,
 };
-use nativeview_crdt::{CrdtValue, TextSeq};
+use nativeview_crdt::{CrdtValue, OpId, TextSeq};
 
 use super::{RoomHandle, RuntimeState, SyncRoomBackend};
 use crate::doc::{SyncedTextChange, TextCommand, TextRevision, TextUpdate, text_record};
@@ -102,12 +102,44 @@ impl TextEditor<'_> {
     }
 }
 
+impl RuntimeState {
+    /// Begins the unit of one step. Returns its first operation, or `None` inside another unit.
+    fn begin_text_unit(&mut self) -> Option<OpId> {
+        let doc = self.backend.doc();
+        let first = OpId::new(doc.local_peer(), doc.last_local_seq() + 1);
+        self.backend.begin_unit().then_some(first)
+    }
+
+    /// Ends the unit of one step. If it failed, the history forgets what it did.
+    fn finish_text_unit<R>(
+        &mut self,
+        unit: Option<OpId>,
+        now_ms: u64,
+        out: Result<R, SyncError>,
+    ) -> Result<R, SyncError> {
+        let Some(first) = unit else {
+            return out;
+        };
+        let last = self.backend.doc().last_local_seq();
+        let ended = self.backend.end_unit(out.is_ok(), now_ms);
+        let out = out.and_then(|out| ended.map(|()| out));
+        if out.is_err() && last >= first.seq {
+            let ids = IdSpan::new(first, (last - first.seq + 1) as u32);
+            self.text_history.forget(ids);
+        }
+        out
+    }
+}
+
 /// What reverts one edit, and the operations that made it.
 type Entry = ((StateKey, TextUndo), IdSpan);
 
 impl RoomHandle {
     /// Runs `edit` as one step of the undo history. With `join`, the step continues the previous
     /// one, for example while the user keeps typing.
+    ///
+    /// The room accepts all edits of one call or none ([`Self::unit`]). If `edit` fails, nothing of it
+    /// stays.
     ///
     /// `edit` runs while the room is locked and must not call the room itself.
     pub fn edit_text<R>(
@@ -117,13 +149,16 @@ impl RoomHandle {
         edit: impl FnOnce(&mut TextEditor<'_>) -> Result<R, SyncError>,
     ) -> Result<R, SyncError> {
         self.commit(|st| {
-            edit(&mut TextEditor {
-                now_ms: st.clock.now_ms(),
+            let now_ms = st.clock.now_ms();
+            let unit = st.begin_text_unit();
+            let out = edit(&mut TextEditor {
+                now_ms,
                 backend: &mut st.backend,
                 history: &mut st.text_history,
                 key: key.state_key(),
                 join,
-            })
+            });
+            st.finish_text_unit(unit, now_ms, out)
         })
     }
 
@@ -149,16 +184,18 @@ impl RoomHandle {
         ) -> Result<bool, SyncError>,
     ) -> Result<bool, SyncError> {
         self.commit(|st| {
+            let now_ms = st.clock.now_ms();
+            let unit = st.begin_text_unit();
             let RuntimeState {
                 backend,
-                clock,
                 text_history,
                 ..
             } = st;
-            shift(text_history, &mut |(key, undo)| {
-                let edit = backend.edit_text(*key, &TextCommand::Revert(undo), clock.now_ms())?;
+            let out = shift(text_history, &mut |(key, undo)| {
+                let edit = backend.edit_text(*key, &TextCommand::Revert(undo), now_ms)?;
                 Ok(edit.map(|edit| edit.entry(*key)))
-            })
+            });
+            st.finish_text_unit(unit, now_ms, out)
         })
     }
 

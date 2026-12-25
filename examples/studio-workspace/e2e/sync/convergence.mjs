@@ -29,8 +29,8 @@ export async function runConvergenceAndCursorSuites({
   const tab1 = await openTab(chrome.debugPort, chrome.browserCdp, "Tab1-Alice");
   const tab2 = await openTab(chrome.debugPort, chrome.browserCdp, "Tab2-Bob");
 
-  const url1 = `${studioOrigin}/?app=studio&ws=off&sync=${encodeURIComponent(WSS_URL)}&sync_token=${encodeURIComponent(SYNC_TOKEN)}&peer=Alice&peer_id=11`;
-  const url2 = `${studioOrigin}/?app=studio&ws=off&sync=${encodeURIComponent(WSS_URL)}&sync_token=${encodeURIComponent(SYNC_TOKEN)}&peer=Bob&peer_id=22`;
+  const url1 = `${studioOrigin}/?app=studio&ws=off&sync=${encodeURIComponent(WSS_URL)}&sync_token=${encodeURIComponent(SYNC_TOKEN)}&peer=Alice`;
+  const url2 = `${studioOrigin}/?app=studio&ws=off&sync=${encodeURIComponent(WSS_URL)}&sync_token=${encodeURIComponent(SYNC_TOKEN)}&peer=Bob`;
 
   console.log(`==> [${dt()}] [1/6] Booting Tab 1 (Alice) & Tab 2 (Bob) Browser WASM over TLS WSS...`);
   await tab1.cdp.send("Page.navigate", { url: url1 });
@@ -202,7 +202,7 @@ export async function runConvergenceAndCursorSuites({
     evalJs(
       tab2.cdp,
       `(() => {
-        const el = document.querySelector('[data-testid="remote-cursor-11"]');
+        const el = document.querySelector('[data-testid^="remote-cursor-"][data-peer-name="Alice"]');
         if (!el) return null;
         const r = el.getBoundingClientRect();
         if (!(r.width > 0 && r.height > 0)) return null;
@@ -220,7 +220,7 @@ export async function runConvergenceAndCursorSuites({
   const cursorPassThrough = await evalJs(
     tab2.cdp,
     `(() => {
-      const el = document.querySelector('[data-testid="remote-cursor-11"]');
+      const el = document.querySelector('[data-testid^="remote-cursor-"][data-peer-name="Alice"]');
       if (!el) return null;
       const r = el.getBoundingClientRect();
       const pe = getComputedStyle(el).pointerEvents;
@@ -241,7 +241,7 @@ export async function runConvergenceAndCursorSuites({
     evalJs(
       tab1.cdp,
       `(() => {
-        const el = document.querySelector('[data-testid="remote-cursor-22"]');
+        const el = document.querySelector('[data-testid^="remote-cursor-"][data-peer-name="Bob"]');
         if (!el) return null;
         const r = el.getBoundingClientRect();
         if (!(r.width > 0 && r.height > 0)) return null;
@@ -257,7 +257,7 @@ export async function runConvergenceAndCursorSuites({
 
   await waitFor("Native QUIC peer receives remote cursors", async () => {
     const st = await nativePeer.state();
-    return st.includes("11:420.0,310.0") && st.includes("22:640.0,380.0");
+    return st.includes("Alice:420.0,310.0") && st.includes("Bob:640.0,380.0");
   });
 
   await saveScreenshot(tab1.cdp, screenshotDir, "studio-tab1-multiplayer-desktop.png");
@@ -303,7 +303,7 @@ export async function runConvergenceAndCursorSuites({
     evalJs(
       tab2.cdp,
       `(() => {
-        const el = document.querySelector('[data-testid="remote-cursor-11"]');
+        const el = document.querySelector('[data-testid^="remote-cursor-"][data-peer-name="Alice"]');
         if (!el) return false;
         const r = el.getBoundingClientRect();
         return Math.abs(r.left - ${finalBurstX}) <= 4 && Math.abs(r.top - ${finalBurstY}) <= 4;

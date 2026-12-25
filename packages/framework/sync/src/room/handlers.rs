@@ -1,23 +1,14 @@
 //! `Room` protocol handlers: anti-entropy digest, delta validation &
 //! `ServerValidated` monotone compensating CRDT emission, and reliable `PeerLeft` broadcast.
 
-use std::collections::BTreeMap;
-
 use bytes::Bytes;
 use nativeview_crdt::text::{IdSpan, TextError};
 use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, VersionVector};
 
-use super::security::{is_clock_ahead, validate_author};
-use super::{
-    OutboundChannel, OutboundPacket, Room, RoomPolicy, MAX_UNJOINED_OUTBOX,
-};
-use crate::doc::SyncSlotKind;
+use super::{MAX_UNJOINED_OUTBOX, OutboundChannel, OutboundPacket, Room, RoomPolicy};
 use crate::error::SyncError;
-use crate::handles::{SessionId, StateKey, SyncSlotId};
-use crate::wire::{
-    AuthorityMode, SyncBody, SyncFrame, SyncRejectReason, MAX_REJECT_DETAIL_BYTES,
-    SYNC_FLAG_AUTHORITATIVE_OVERRIDE,
-};
+use crate::handles::{SessionId, StateKey};
+use crate::wire::{MAX_REJECT_DETAIL_BYTES, SyncBody, SyncFrame, SyncRejectReason};
 
 impl<P: RoomPolicy> Room<P> {
     pub(crate) fn handle_digest(
@@ -26,6 +17,7 @@ impl<P: RoomPolicy> Room<P> {
         sender: PeerId,
         room_epoch: u32,
         remote_vv: VersionVector,
+        people: u64,
     ) -> Result<(), SyncError> {
         let Some(session) = self.peers.get(&session_id) else {
             return Err(SyncError::SessionNotFound(session_id));
@@ -58,8 +50,10 @@ impl<P: RoomPolicy> Room<P> {
 
         let catchup = self.doc.delta_since(&remote_vv);
         let server_behind = self.doc.version_vector().get(sender) < remote_vv.get(sender);
-        let peer_behind =
-            !catchup.records.is_empty() || !remote_vv.dominates(self.doc.version_vector());
+        // Whoever knows nothing may wait to take over the whole state, also when that is empty.
+        let peer_behind = remote_vv.is_empty()
+            || !catchup.records.is_empty()
+            || !remote_vv.dominates(self.doc.version_vector());
         let cap = self.config.per_peer_outbox_cap;
 
         let delta_bytes = if !peer_behind {
@@ -79,12 +73,16 @@ impl<P: RoomPolicy> Room<P> {
         };
 
         let refusals = self.repeated_refusals(sender)?;
+        let safe = self.safe_seq(sender);
         if let Some(session) = self.peers.get_mut(&session_id) {
             for frame in refusals {
                 session.push_reliable_control(OutboundChannel::ReliableSync, frame);
             }
+            // What was sent since may have been lost.
+            session.people_sent = session.people_sent.min(people);
+            session.role_changed |= session.principal.role != session.principal.requested;
             // An earlier acknowledgement may have been lost with its frame.
-            session.note_ack(self.doc.version_vector().get(sender));
+            session.note_ack(safe);
             if let Some(bytes) = delta_bytes {
                 session.push_reliable_delta(bytes, cap);
             }
@@ -102,7 +100,7 @@ impl<P: RoomPolicy> Room<P> {
         room_epoch: u32,
         delta: NvCrdtDelta,
         now_ms: u64,
-        mut applied_out: Option<&mut Vec<Bytes>>,
+        applied_out: Option<&mut Vec<Bytes>>,
     ) -> Result<(), SyncError> {
         let Some(principal) = self.peers.get(&session_id).map(|s| s.principal.clone()) else {
             return Err(SyncError::SessionNotFound(session_id));
@@ -132,215 +130,11 @@ impl<P: RoomPolicy> Room<P> {
                 actual: room_epoch,
             });
         }
-
-        let mut batch_ops = Vec::with_capacity(delta.records.len());
-        for rec in &delta.records {
-            if let Err((reason, err)) = validate_author(session_peer, rec) {
-                self.enqueue_reject_to_session(
-                    session_id,
-                    rec.op_ids(),
-                    reason,
-                    "security validation rejected record",
-                )?;
-                return Err(err);
-            }
-            batch_ops.push(rec.op_ids());
-        }
-
-        // When the peer sends a causal catch-up snapshot (`SYNC_FLAG_FULL_SNAPSHOT`), trust only
-        // its own peer frontier so coalesced CRDT overwrites pass the gap-budget preflight cleanly.
-        let session_cover = if is_catchup {
-            let mut vv = VersionVector::new();
-            let seq = delta.version_vector.get(session_peer);
-            if seq > 0 {
-                vv.set_max(session_peer, seq);
-            }
-            Some(vv)
-        } else {
-            None
-        };
-
-        if let Err(err) = self
-            .doc
-            .validate_gap_budget(&batch_ops, session_cover.as_ref())
-        {
-            self.enqueue_reject_to_session(
-                session_id,
-                IdSpan::new(OpId::new(session_peer, 0), 1),
-                SyncRejectReason::RateLimited,
-                "out-of-order sequence gap budget exceeded",
-            )?;
-            return Err(err);
-        }
-
-        // Every operation is judged once. A record that arrives again, alone or as part of a
-        // coalesced catch-up record, could get another verdict than the one its author knows.
-        let records: Vec<CrdtRecord> = delta
-            .records
-            .into_iter()
-            .flat_map(|rec| self.unjudged_parts(rec))
-            .collect();
-        let mut forward = vec![false; records.len()];
-        let mut rga_groups: BTreeMap<SyncSlotId, Vec<usize>> = BTreeMap::new();
-        let mut placeholders: Vec<CrdtRecord> = Vec::new();
-        let mut compensating_records = Vec::new();
-
-        for (rec_idx, rec) in records.iter().enumerate() {
-            let judged = if is_clock_ahead(rec, now_ms, self.config.max_clock_drift_ms) {
-                Err((
-                    SyncRejectReason::ClockDriftExceeded,
-                    "clock is too far ahead",
-                ))
-            } else {
-                self.policy.validate_record(&principal, rec)
-            };
-            let verdict = judged
-                .map_err(|(reason, detail)| (reason, detail, true))
-                .and_then(|()| match rec {
-                    CrdtRecord::RgaInsert {
-                        namespace, list_id, ..
-                    }
-                    | CrdtRecord::RgaDelete {
-                        namespace, list_id, ..
-                    } => {
-                        let key = StateKey::scoped(*namespace, *list_id, 0);
-                        let slot = self
-                            .doc
-                            .ensure_slot(key, SyncSlotKind::RgaList, *namespace, *list_id, 0)
-                            .map_err(slot_refusal)?;
-                        rga_groups.entry(slot).or_default().push(rec_idx);
-                        Ok(false)
-                    }
-                    CrdtRecord::Text { .. } => {
-                        self.accept_text(rec, now_ms, &mut placeholders)
-                    }
-                    _ => self
-                        .doc
-                        .apply_record_data(rec, now_ms)
-                        .map_err(slot_refusal),
-                });
-            match verdict {
-                Ok(changed) => forward[rec_idx] = changed,
-                Err((reason, detail, by_policy)) => {
-                    self.enqueue_reject_to_session(session_id, rec.op_ids(), reason, detail)?;
-                    self.refuse(rec, reason, now_ms, &mut placeholders)?;
-                    if by_policy
-                        && self.config.authority_mode == AuthorityMode::ServerValidated
-                        && let Some(comp) = self.build_compensating_record(rec, now_ms)
-                    {
-                        let _ = self.doc.apply_record_data(&comp, now_ms)?;
-                        compensating_records.push(comp);
-                    }
-                }
-            }
-        }
-
-        // Batch multi-record RGA bursts into one `RgaList::apply_batch` per slot (`O(N log N)`).
-        for (slot, indices) in rga_groups {
-            let _ = self
-                .doc
-                .apply_rga_batch_slot_data(slot, &records, &indices, |rec_idx| {
-                    forward[rec_idx] = true;
-                });
-        }
-
-        // Commit all judged ops (accepted and refused) + single-peer catch-up cover in one unified
-        // pass so reverse-ordered batches and policy rejections never freeze the peer.
-        self.doc
-            .observe_ops_batch(&batch_ops, session_cover.as_ref());
-
-        // The acknowledgement covers only the gapless prefix: an operation that is still missing
-        // must stay with its author until it is judged.
-        let acked = self.doc.version_vector().get(session_peer);
-        if let Some(session) = self.peers.get_mut(&session_id) {
-            session.note_ack(acked);
-        }
-
-        // The author may have dropped the refused characters already, and may have got returning
-        // ones without their text.
-        let returned = self.doc.take_returned_text();
-        if !placeholders.is_empty() || !returned.is_empty() {
-            let frame = self.supplement(placeholders.iter().chain(&returned).cloned().collect())?;
-            if let Some(session) = self.peers.get_mut(&session_id) {
-                session.push_reliable_delta(frame, self.config.per_peer_outbox_cap);
-            }
-        }
-
-        // Placeholders come first: accepted text hangs below them.
-        let mut accepted_records = placeholders;
-        for (rec, forward) in records.into_iter().zip(forward) {
-            if forward {
-                accepted_records.push(rec);
-            } else {
-                self.refusals.skip(rec.op_ids());
-            }
-        }
-
-        let cap = self.config.per_peer_outbox_cap;
-        if !accepted_records.is_empty() {
-            self.refusals
-                .take_skipped(session_peer, &mut accepted_records);
-            if self.peers.len() > 1 || applied_out.is_some() {
-                let outgoing = self.outgoing(&accepted_records, returned);
-                let mut fanout_vv = VersionVector::new();
-                for rec in &accepted_records {
-                    fanout_vv.observe(rec.op_ids().last());
-                }
-                let mut fanout = SyncFrame::new(
-                    self.config.room_id,
-                    SyncBody::SyncDelta {
-                        room_epoch: self.room_epoch,
-                        delta: NvCrdtDelta::new(session_peer, fanout_vv, accepted_records),
-                    },
-                );
-                let mut bytes = fanout.encode_bytes()?;
-                if let Some(out) = applied_out.as_deref_mut() {
-                    out.push(bytes.clone());
-                }
-                if let (Some(records), SyncBody::SyncDelta { delta, .. }) =
-                    (outgoing, &mut fanout.body)
-                {
-                    delta.records = records;
-                    bytes = fanout.encode_bytes()?;
-                }
-                for (&sid, session) in &mut self.peers {
-                    if sid != session_id {
-                        session.push_reliable_delta(bytes.clone(), cap);
-                    }
-                }
-            }
-        }
-
-        if !compensating_records.is_empty() {
-            let mut override_vv = VersionVector::new();
-            for rec in &compensating_records {
-                override_vv.observe(rec.op_ids().last());
-            }
-            let override_frame = SyncFrame::new(
-                self.config.room_id,
-                SyncBody::SyncDelta {
-                    room_epoch: self.room_epoch,
-                    delta: NvCrdtDelta::new(
-                        self.doc.local_peer(),
-                        override_vv,
-                        compensating_records,
-                    ),
-                },
-            )
-            .with_flags(SYNC_FLAG_AUTHORITATIVE_OVERRIDE);
-            let bytes = override_frame.encode_bytes()?;
-            if let Some(out) = applied_out {
-                out.push(bytes.clone());
-            }
-            for session in self.peers.values_mut() {
-                session.push_reliable_control(OutboundChannel::ReliableSync, bytes.clone());
-            }
-        }
-
-        Ok(())
+        self.judge(&principal, is_catchup, delta, now_ms, applied_out)
+            .map(|_| ())
     }
 
-    fn build_compensating_record(
+    pub(super) fn build_compensating_record(
         &mut self,
         rejected: &CrdtRecord,
         now_ms: u64,
@@ -407,8 +201,22 @@ impl<P: RoomPolicy> Room<P> {
             | CrdtRecord::RgaDelete { .. }
             // Text needs none: the author takes the operation back on its own.
             | CrdtRecord::Text { .. }
+            | CrdtRecord::RgaRefused { .. }
             | CrdtRecord::Skipped { .. } => None,
         }
+    }
+
+    /// Tells the author about a refusal; a hosted session gets it as a return value.
+    pub(super) fn reject_to_author(
+        &mut self,
+        author: Option<SessionId>,
+        rejected: IdSpan,
+        reason: SyncRejectReason,
+        detail: &str,
+    ) -> Result<(), SyncError> {
+        author.map_or(Ok(()), |sid| {
+            self.enqueue_reject_to_session(sid, rejected, reason, detail)
+        })
     }
 
     pub(crate) fn enqueue_reject_to_session(
@@ -473,6 +281,15 @@ impl<P: RoomPolicy> Room<P> {
         }
         self.unjoined_outbox.push_back((session_id, pkt));
     }
+}
+
+/// Record of a hosted session the room did not take.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefusedRecord {
+    /// The record.
+    pub record: CrdtRecord,
+    /// Why.
+    pub reason: SyncRejectReason,
 }
 
 /// Refusal of a record: reason, detail, and whether the policy (not the document) decided.

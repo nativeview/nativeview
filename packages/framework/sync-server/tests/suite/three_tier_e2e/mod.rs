@@ -28,38 +28,40 @@ use http_body_util::{BodyExt as _, Full};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_backend_web::{FormActionResponse, StreamingMode, WebBackend, NV_STREAM_END_TRAILER};
+use nativeview_backend_web::{
+    FormActionResponse, NV_STREAM_END_TRAILER, StreamingMode, WebBackend,
+};
 use nativeview_engine::StoreWireReplica;
 use nativeview_rpc::{
-    procedures, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, RpcStatus,
-    CONTENT_TYPE_FORM_URLENCODED,
+    CONTENT_TYPE_FORM_URLENCODED, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs,
+    RpcStatus, procedures,
 };
 use nativeview_server::{
-    extract_cookie_value, AnonymousAuth, AuthError, AuthResolver, CsrfPolicy, Cx, RpcRegistry,
-    Server, ServerConfig,
+    AnonymousAuth, AuthError, AuthResolver, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig,
+    extract_cookie_value,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, RealizationOrder};
 use nativeview_sync::{
     PeerId, RoomConfig, RoomId, RoomStatus, SyncCounterKey, SyncKey, SyncListKey,
 };
-use nativeview_sync_view::{
-    use_presence_reader, use_synced_counter, use_synced_list, use_synced_state, LiveInputSlot,
-    LiveSlot, RoomHandle, RoomProvider,
-};
 use nativeview_sync_server::{
-    extract_upgrade_principal, HtmlDsdConfig, HtmlDsdProjection, RoomRegistry, SyncLiveHttpConfig,
+    HtmlDsdConfig, HtmlDsdProjection, PeerConnectInfo, RoomRegistry, SyncLiveHttpConfig,
     SyncLiveHttpService, SyncWireServer, SyncWireServerConfig, SyncWsUpgradePolicy,
     UiHostAppFactory, UiHostPool, UiHostPoolConfig, UiProjection, WireSyncTransport,
+};
+use nativeview_sync_view::{
+    LiveInputSlot, LiveSlot, RoomHandle, RoomProvider, use_presence_reader, use_synced_counter,
+    use_synced_list, use_synced_state,
 };
 use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
 use nativeview_test_support::text::live_texts;
 use nativeview_view::{AriaProps, Node, ReactiveSurface, Text};
 use nativeview_web_html::{StreamBoundary, StreamSlotRole};
 use nativeview_wire::{
-    NvWireChannel, NvWireClient, NvWireClientConfig, NvWireFrame, NvWireKind, NvWireServer,
-    NvWireServerConfig, NvWireServerEvent, NvWireTransportError, NvWireTransportKind,
-    NvWireUri, ReconnectConfig, ReconnectingWireClient, WireInboundItem, WireResyncState,
-    DEFAULT_MAX_WIRE_FRAME_BYTES, NV_WIRE_FLAG_DATAGRAM,
+    DEFAULT_MAX_WIRE_FRAME_BYTES, NV_WIRE_FLAG_DATAGRAM, NvWireChannel, NvWireClient,
+    NvWireClientConfig, NvWireFrame, NvWireKind, NvWireServer, NvWireServerConfig,
+    NvWireServerEvent, NvWireTransportError, NvWireTransportKind, NvWireUri, ReconnectConfig,
+    ReconnectingWireClient, WireInboundItem, WireResyncState,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -99,8 +101,10 @@ fn make_board_surface(room: RoomHandle) -> ReactiveSurface {
                     Text(move || format!("title={}", *title.get())),
                     Text(move || {
                         let items = blocks.items();
-                        let summary =
-                            items.iter().map(|item| item.value.as_str()).collect::<Vec<_>>();
+                        let summary = items
+                            .iter()
+                            .map(|item| item.value.as_str())
+                            .collect::<Vec<_>>();
                         format!("blocks={}", summary.join(","))
                     }),
                     Text(move || format!("clicks={}", clicks.value())),
@@ -170,7 +174,6 @@ struct BoardHttpState {
     room_id: RoomId,
 }
 
-
 /// Spawns ONE real production `nativeview_http_hyper::serve_service_with_shutdown` listener serving BOTH
 /// HTTP/1.1 AND HTTP/2 (`auto::Builder`) concurrently on the same socket!
 async fn spawn_prod_http_server<S>(service: S) -> (SocketAddr, tokio::sync::oneshot::Sender<()>)
@@ -185,7 +188,9 @@ where
         + 'static,
     S::Future: Send + 'static,
 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind prod http");
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind prod http");
     let addr = listener.local_addr().expect("prod http addr");
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(async move {
@@ -246,7 +251,6 @@ async fn read_body_chunk_timeout(
         }
     }
 }
-
 
 mod backpressure;
 mod dsd_and_upgrade;

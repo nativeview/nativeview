@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
+use nativeview_crdt::Undoable;
 use nativeview_crdt::text::{IdSpan, TextUndo};
-use nativeview_crdt::{OpIdShift, Undoable};
 use nativeview_sync::{CborSync, StateKey, SyncClient, SyncError, TextCommand};
 
 use crate::log::{Aspect, Behind, Change, Entry, Id, Ids, SegmentId, Suggested, text_of_entry};
@@ -65,12 +65,6 @@ impl Undoable for Undo {
             Self::Entry { entry, .. } => !ids.contains((*entry).into()),
             // The history knows the entry that made them.
             Self::Withdraw { .. } | Self::Accept { .. } => true,
-        }
-    }
-
-    fn renumber(&mut self, shift: &OpIdShift) {
-        if let Self::Text(_, text) = self {
-            text.renumber(shift);
         }
     }
 }

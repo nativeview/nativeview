@@ -10,16 +10,16 @@
 use std::hint::black_box;
 
 use nativeview_sync::{
-    encode_single_presence_into, AuthorityMode, PeerId, PresenceEntryRef, PresenceOp, RoomId,
-    RoomStatus, SyncBody, SyncClient, SyncFrame, VersionVector, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    AuthorityMode, PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerId, PresenceEntryRef, PresenceOp, RoomId,
+    RoomStatus, SyncBody, SyncClient, SyncFrame, encode_single_presence_into,
 };
 use nativeview_sync_web::{
-    ActiveTransportKind, BrowserCapabilities, DriverAction, DriverIngestResult, ReconnectBackoff,
-    WebSyncConfig, WebSyncDriver, WireStreamDeframer, PRESENCE_WIRE_BUF_LEN,
+    ActiveTransportKind, BrowserCapabilities, DriverAction, DriverIngestResult,
+    PRESENCE_WIRE_BUF_LEN, ReconnectBackoff, WebSyncConfig, WebSyncDriver, WireStreamDeframer,
 };
 use nativeview_wire_core::{
-    encode_wire_frame_into_slice, NvWireChannel, NvWireFrame, NvWireHeader, NvWireHelloAck,
-    NvWireKind, DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_DATAGRAMS, NV_WIRE_FLAG_DATAGRAM,
+    DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_DATAGRAMS, NV_WIRE_FLAG_DATAGRAM, NvWireChannel,
+    NvWireFrame, NvWireHeader, NvWireHelloAck, NvWireKind, encode_wire_frame_into_slice,
 };
 
 use nativeview_test_support::count_allocs;
@@ -38,7 +38,7 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
         .with_webtransport_url("https://example.invalid:4433/nativeview-wire")
         .with_bearer_token("tok");
     let mut driver = WebSyncDriver::new(cfg, BrowserCapabilities::webtransport_and_websocket());
-    let mut client = SyncClient::new(room_id, PeerId::new(1));
+    let mut client = SyncClient::with_peer_id(room_id, PeerId::new(1));
 
     // Complete handshake so driver enters `Ready { WebTransport, datagrams_enabled: true }`.
     let tr = driver.begin_connect().expect("begin");
@@ -67,16 +67,21 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
             ..
         }
     ));
-    let _ = driver.drain_outbound_sync(&mut client, |_| {}).expect("drain join");
+    let _ = driver
+        .drain_outbound_sync(&mut client, |_| {})
+        .expect("drain join");
     let join_ack = SyncFrame::new(
         room_id,
         SyncBody::JoinAck {
-            assigned_peer_id: PeerId::new(1),
+            role: nativeview_sync::PeerRole::CrdtPeer,
             authority_mode: AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
             room_epoch: 1,
-            version_vector: VersionVector::new(),
+            seen: 0,
+            acked: 0,
+            behind: Vec::new(),
+            takes_over: false,
         },
     )
     .to_wire_frame(2)
@@ -93,7 +98,8 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
     let mut in_wire = [0u8; PRESENCE_WIRE_BUF_LEN];
     let mut out_wire = [0u8; PRESENCE_WIRE_BUF_LEN];
     let meta = b"cursor-meta";
-    let seed = PresenceEntryRef::new(PeerId::new(2), 1, Some((1.0, 2.0)), false, meta).expect("seed");
+    let seed =
+        PresenceEntryRef::new(PeerId::new(2), 1, Some((1.0, 2.0)), false, meta).expect("seed");
     let seed_plen =
         encode_single_presence_into(room_id, PresenceOp::Update, 1_010, seed, &mut p_payload)
             .expect("encode seed");
@@ -121,7 +127,9 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
         .expect("warm poll");
     driver.tick(&mut client, 1_100, |_| {}).expect("warm tick");
     client.enqueue_digest();
-    let _ = driver.drain_outbound_sync(&mut client, |_| {}).expect("warm sync drain");
+    let _ = driver
+        .drain_outbound_sync(&mut client, |_| {})
+        .expect("warm sync drain");
 
     let mut deframer = WireStreamDeframer::default();
     let mut backoff = ReconnectBackoff::new(250, 30_000, 42);

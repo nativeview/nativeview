@@ -2,80 +2,59 @@
 
 use bytes::Bytes;
 use nativeview_crdt::text::IdSpan;
-use nativeview_crdt::{OpId, PeerId};
+use nativeview_crdt::{OpId, PeerId, VersionVector};
 
-use super::{OutboundChannel, PeerPrincipal, PeerSession, Room, RoomPolicy, is_reserved_server_peer};
+use super::{
+    OutboundChannel, PeerPrincipal, PeerSession, Room, RoomPolicy, is_reserved_server_peer,
+};
 use crate::error::SyncError;
 use crate::handles::SessionId;
+use crate::people::Connection;
 use crate::presence::PresenceTickScratch;
-use crate::wire::{SyncBody, SyncFrame, SyncRejectReason};
+use crate::wire::{PeerRole, SyncBody, SyncFrame, SyncRejectReason};
 
 impl<P: RoomPolicy> Room<P> {
     /// Handles a [`SyncBody::JoinRoom`].
     pub(crate) fn handle_join(
         &mut self,
-        session_id: SessionId,
+        from: Connection,
         join: SyncBody,
         now_ms: u64,
     ) -> Result<(), SyncError> {
         let SyncBody::JoinRoom {
             peer_id,
-            role,
-            token,
+            role: requested,
             version_vector: mut client_vv,
             last_seq,
+            room_epoch,
+            accept_less,
         } = join
         else {
             return Ok(());
         };
-        if peer_id == self.config.server_peer_id
-            || peer_id == PeerId::SEED
-            || is_reserved_server_peer(peer_id)
-        {
-            self.enqueue_reject_to_session(
-                session_id,
-                IdSpan::new(OpId::new(peer_id, 0), 1),
-                SyncRejectReason::Unauthorized,
-                "reserved peer_id rejected",
-            )?;
-            return Err(SyncError::Unauthorized(SyncRejectReason::Unauthorized));
-        }
-
-        if !self.peers.contains_key(&session_id) && self.peers.len() >= self.config.max_peers {
-            self.enqueue_unjoined_reject(
-                session_id,
-                IdSpan::new(OpId::new(peer_id, 0), 1),
-                SyncRejectReason::RoomFull,
-                "room capacity reached",
-            )?;
-            return Err(SyncError::RoomFull {
-                max_peers: self.config.max_peers,
-            });
-        }
-
-        if let Some(&owner) = self.peer_id_to_session.get(&peer_id)
-            && owner != session_id
-        {
-            self.enqueue_reject_to_session(
-                session_id,
-                IdSpan::new(OpId::new(peer_id, 0), 1),
-                SyncRejectReason::Unauthorized,
-                "peer_id already bound to another session",
-            )?;
-            return Err(SyncError::Unauthorized(SyncRejectReason::Unauthorized));
-        }
-
-        if let Err(reason) =
-            self.policy
-                .authorize_join(self.config.room_id, peer_id, role, &token)
-        {
-            self.enqueue_reject_to_session(
-                session_id,
-                IdSpan::new(OpId::new(peer_id, 0), 1),
-                reason,
-                "join rejected by room policy",
-            )?;
-            return Err(SyncError::Unauthorized(reason));
+        let session_id = from.session_id;
+        let (role, replaced) = match self.admit(&from, peer_id, requested, last_seq) {
+            Ok(admitted) => admitted,
+            Err((reason, detail)) => {
+                // Whoever is refused is out, also when it took part until now.
+                let _ = self.on_peer_disconnected(session_id, now_ms);
+                self.enqueue_unjoined_reject(
+                    session_id,
+                    IdSpan::new(OpId::new(peer_id, 0), 1),
+                    reason,
+                    detail,
+                )?;
+                return Err(match reason {
+                    SyncRejectReason::RoomFull => SyncError::RoomFull {
+                        max_peers: self.config.max_peers,
+                    },
+                    _ => SyncError::Unauthorized(reason),
+                });
+            }
+        };
+        if let Some(old) = replaced {
+            let detail = "another connection uses this peer id now";
+            self.remove(old, SyncRejectReason::PeerIdTaken, detail, now_ms);
         }
 
         // If this session is re-joining under a different `peer_id`, cleanly evict the old
@@ -94,36 +73,59 @@ impl<P: RoomPolicy> Room<P> {
             }
         }
 
-        // A connection that was here before kept its state; a new one may not have.
-        if self.peer_id_to_session.get(&peer_id) != Some(&session_id)
-            && self.doc.last_known_seq(peer_id) > last_seq
-        {
-            self.abandon_lost_operations(peer_id, now_ms)?;
-            client_vv.forget(peer_id);
-        }
-
         // Clear any stale post-`PeerLeft` tombstone for this authenticated peer so a quick reload
         // with a fresh `SyncClient` (`seq = 1`) propagates immediately without a 15s stall.
         self.presence.clear_recently_left(peer_id);
 
+        self.bind_peer(peer_id, &from.person, from.as_of_ms, now_ms);
+        // The room may know a later description than the connection.
+        let person = self.people.get(from.person.id()).cloned();
         let principal = PeerPrincipal {
-            session_id,
+            session_id: Some(session_id),
             peer_id,
             role,
-            token,
+            requested,
+            person: person.unwrap_or(from.person),
         };
         let cap = self.config.per_peer_outbox_cap;
         let mut session = PeerSession::new(principal, cap);
 
+        // Clients only learn from the room, so one that knows more met it before it lost something.
+        let behind: Vec<(PeerId, u64)> = client_vv
+            .iter()
+            .filter(|&(peer, _)| peer != peer_id)
+            .filter_map(|(peer, seq)| {
+                let known = self.doc.version_vector().get(peer);
+                (known < seq).then_some((peer, known))
+            })
+            .collect();
+        // Work that hung below something lost was moved by its author. So whoever comes from before
+        // the room was loaded may have it in another place, and takes over the whole state, also
+        // when there is nothing in it. Other nodes have epochs of their own; that says nothing.
+        let is_from_before = room_epoch != 0 && room_epoch != self.room_epoch;
+        let takes_over = if behind.is_empty() {
+            is_from_before && !self.has_siblings
+        } else {
+            accept_less || !self.has_siblings
+        };
+        if takes_over {
+            client_vv = VersionVector::new();
+        } else if !behind.is_empty() {
+            self.wants_siblings = true;
+        }
+
         let ack = SyncFrame::new(
             self.config.room_id,
             SyncBody::JoinAck {
-                assigned_peer_id: peer_id,
+                role,
                 authority_mode: self.config.authority_mode,
                 presence_hz: self.config.presence_hz,
                 max_presence_bytes: self.config.max_presence_bytes,
                 room_epoch: self.room_epoch,
-                version_vector: self.doc.version_vector().clone(),
+                seen: self.doc.version_vector().get(peer_id),
+                acked: self.safe_seq(peer_id),
+                behind,
+                takes_over,
             },
         );
         // Refusals go first: the acknowledgement would tell the author that everything the room
@@ -134,7 +136,10 @@ impl<P: RoomPolicy> Room<P> {
         session.push_reliable_control(OutboundChannel::ReliableSync, ack.encode_bytes()?);
 
         let catchup = self.doc.delta_since(&client_vv);
-        if !catchup.records.is_empty() || !client_vv.dominates(self.doc.version_vector()) {
+        if takes_over
+            || !catchup.records.is_empty()
+            || !client_vv.dominates(self.doc.version_vector())
+        {
             let delta_frame = SyncFrame::new(
                 self.config.room_id,
                 SyncBody::SyncDelta {
@@ -166,5 +171,52 @@ impl<P: RoomPolicy> Room<P> {
         self.peer_id_to_session.insert(peer_id, session_id);
         self.peers.insert(session_id, session);
         Ok(())
+    }
+
+    /// Decides about a join: the role it gets, and the session it takes the place of.
+    fn admit(
+        &self,
+        from: &Connection,
+        peer_id: PeerId,
+        requested: PeerRole,
+        last_seq: u64,
+    ) -> Result<(PeerRole, Option<SessionId>), (SyncRejectReason, &'static str)> {
+        if peer_id == self.config.server_peer_id
+            || peer_id == PeerId::SEED
+            || is_reserved_server_peer(peer_id)
+        {
+            return Err((SyncRejectReason::Unauthorized, "reserved peer_id rejected"));
+        }
+        let role = self
+            .policy
+            .authorize(self.config.room_id, &from.person, peer_id, requested)
+            .map_err(|reason| (reason, "join rejected by room policy"))?;
+        if !self.people.may_use(peer_id, from.person.id()) {
+            return Err((
+                SyncRejectReason::PeerIdTaken,
+                "peer_id belongs to another person",
+            ));
+        }
+        if self.doc.last_known_seq(peer_id) > last_seq {
+            return Err((
+                SyncRejectReason::PeerIdTaken,
+                "peer_id was used by another local state",
+            ));
+        }
+        let owner = self.peer_id_to_session.get(&peer_id).copied();
+        let replaced = owner.filter(|&sid| sid != from.session_id);
+        // A connection that broke off can linger here for a while; its person gets back in at once.
+        // Nobody can tell whether two anonymous connections are the same person.
+        if replaced.is_some() && from.person.is_anonymous() {
+            return Err((
+                SyncRejectReason::PeerIdBusy,
+                "peer_id already bound to another session",
+            ));
+        }
+        let joined = self.peers.contains_key(&from.session_id) || replaced.is_some();
+        if !joined && self.peers.len() >= self.config.max_peers {
+            return Err((SyncRejectReason::RoomFull, "room capacity reached"));
+        }
+        Ok((role, replaced))
     }
 }

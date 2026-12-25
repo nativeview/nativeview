@@ -4,6 +4,42 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## What a user does in one go is accepted or refused as a whole
+
+- **Units (`SyncClient::unit`, `RoomHandle::unit`)**: everything written inside reaches the room as one. It accepts all of it or nothing, everybody else gets it at once, and if the action fails halfway, nobody ever sees it. Before, a refused record left the rest of the action behind: a card gone from one list and in no other, or a passage deleted without the text that replaces it.
+- **`RoomPolicy::validate_unit`** gets the records together with the document before them, for rules about how they belong together. By default it asks `validate_record` for each.
+- **The commands of `nativeview-editor`** and each call of `RoomHandle::edit_text` are units.
+- **A list entry behind a refused one** keeps its place, also for people who join later.
+- **`MAX_UNIT_BYTES`** (4 MiB) limits one unit; a larger one is an error for its author (`SyncError::PayloadTooLarge`), and nothing of it is written.
+- **Changed API**: wire version 7, `NvCrdtDelta::units` (version 3), `CrdtRecord::RgaRefused`, and `Room::commit_hosted_records` takes the units (`RoomHandle::units_among`).
+
+---
+
+## Rooms survive an older copy, and nobody loses work without knowing
+
+- **A `PeerId` belongs to one local state** (wire version 6). `SyncClient::new(room)` draws it at random; whoever starts without state is a new peer of the same person. Before, an app chose the id, and a client that had lost its state had to renumber what it did before joining. That is gone: `take_renumbered`, `OpIdShift`, `Undoable::renumber`. A second state with the same id is refused (`PeerIdTaken`) instead of mixing both texts.
+- **The room confirms what is stored.** With `RoomStorage::App`, authors hear that their work is safe after `confirm_saved`, not when the server has it in memory. `unsaved_rooms`, `save_room`, and `confirm_saved` are the steps.
+- **A server that goes on from an older copy** is noticed: every start of a room has an epoch of its own. Clients send their own work again, also words typed inside or behind text that is gone. What others wrote is set aside, shown with `set_aside_texts`, and taken back only if `RoomPolicy::accept_offer` allows it. Before, clients kept text the room did not have, and later edits next to it never arrived.
+- **Refusals that pass are retried**: a full room, a room that does not exist yet, or a peer id whose old connection lingers (`PeerIdBusy`), after 1 to 30 seconds. `SyncClient::tick` drives it.
+- **Changed API**: `SyncClient::new` and `RoomHandle::local_client` take no peer id, `with_role` and `with_presence_limits` replace `with_options`, `Room::save` returns `SavedRoom`. `createRoom` in the generated SDKs takes only the name; `peerId`, `setAside`, `offerSetAside`, and `dropSetAside` are new.
+- **Limit**: a room can have 65,536 peers that wrote something; a join could name 4,096.
+
+---
+
+## People and access in rooms
+
+- **The server says who is behind a peer (`packages/framework/sync/src/people.rs`, wire version 5)**. Rooms used to know only what a client sent: a token, and in presence a name of its own choice.
+  - `Person` (stable id, name, picture) comes from the connection: `SyncWireServerConfig::with_person_resolver` for QUIC, WebTransport, and WebSocket, `SyncLiveHttpService::with_person` for hosted pages, `Connection` for a bare `Room`.
+  - A peer id belongs to its person for good. Somebody else who joins with it is refused (`PeerIdTaken`), also after a restart. The same person gets in at once, even while an old connection lingers; before, they were locked out until the server noticed.
+  - Clients learn the person of every author and everyone present (`RoomHandle::person_of`, `present_people`, `use_people`, `PeerMeta::person`; `person` and `PeerPresence.person` in the generated SDKs). A new name (`describe_person`) shows everywhere, also on old texts.
+- **Access can change while people are connected**: `recheck_access` asks the `RoomPolicy` again, for one person or all, one room or all, on every server node. A reader cannot write from the next record on. Whoever is out gets the reason as the last frame: what waited in the room or in the queue of `NvWireServer` is withdrawn (`withdraw_queued`). The client keeps what it had not sent and does not knock again by itself.
+- **Sessions the server hosts obey the policy.** `commit_host_records` used to write into the room without asking it. Now the policy admits them, judges their records, and ends them with the access; they take back what it refuses.
+- **Rooms can be saved** (`Room::save` / `restore`, `RoomRegistry::save_room` / `restore_room`): document, people, and refusals their authors may not have heard of.
+- **Changed API**: `RoomPolicy::authorize_join` is `authorize` and returns the granted role; `validate_record` also gets the `People`. The join token is gone from `SyncClient`, `JoinRoom`, and `PeerPrincipal`. `open_ui_subscription` and `open_html_dsd_stream` take the person. `PeerConnectInfo::user` replaces `extract_upgrade_principal`. The room broker speaks `NVSB` version 2.
+- **Fixed on the way**: a member whose next join was refused stayed in the room and went on receiving everything; `nativeview-sync` with the feature `devtools` did not compile.
+
+---
+
 ## A Server Knows Who Connects
 
 - **`serve_connections_with_config` (`nativeview-http-hyper`)** makes the service of each accepted connection from the address of its other end. `serve_service_with_config` dropped that address, so a server could neither limit callers nor tell a header written by its reverse proxy from one written by a client. It costs nothing per request; `serve_service_with_config` is now the case in which all connections share one service.

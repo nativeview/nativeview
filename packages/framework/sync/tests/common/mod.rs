@@ -1,10 +1,13 @@
 //! A room with several editors at one text, driven frame by frame.
 #![allow(dead_code, reason = "every test binary uses its own part")]
 
+pub mod people;
+
 use nativeview_sync::text::{TextEdit, TextOp, TextSeq, TextUndo};
 use nativeview_sync::{
-    CrdtRecord, MemorySyncHub, NvCrdtDelta, PeerId, PeerRole, RoomConfig, RoomId, RoomPolicy,
-    SessionId, StateKey, SyncBody, SyncClient, SyncError, SyncFrame, TextCommand, VersionVector,
+    CrdtRecord, MemorySyncHub, NvCrdtDelta, PeerId, PeerRole, Person, RoomConfig, RoomId,
+    RoomPolicy, SessionId, StateKey, SyncBody, SyncClient, SyncError, SyncFrame, TextCommand,
+    VersionVector,
 };
 
 pub const ROOM: RoomId = RoomId::of("text");
@@ -17,8 +20,12 @@ pub struct Desk<P: RoomPolicy> {
 
 impl<P: RoomPolicy> Desk<P> {
     pub fn with_policy(policy: P, seed: u64) -> Self {
+        Self::with_config(RoomConfig::new(ROOM), policy, seed)
+    }
+
+    pub fn with_config(config: RoomConfig, policy: P, seed: u64) -> Self {
         Self {
-            hub: MemorySyncHub::with_policy(RoomConfig::new(ROOM), policy, seed),
+            hub: MemorySyncHub::with_policy(config, policy, seed),
             now: 1_000,
         }
     }
@@ -28,8 +35,16 @@ impl<P: RoomPolicy> Desk<P> {
     }
 
     pub fn join_as(&mut self, peer: u64, role: PeerRole) -> SessionId {
-        let client = SyncClient::with_options(ROOM, PeerId::new(peer), role, "", 64, 60_000);
+        let client = SyncClient::with_peer_id(ROOM, PeerId::new(peer)).with_role(role);
         let sid = self.hub.add_client(client);
+        self.pump();
+        sid
+    }
+
+    /// Connects `peer` over a connection the server found `person` behind.
+    pub fn join_person(&mut self, person: &Person, peer: u64) -> SessionId {
+        let client = SyncClient::with_peer_id(ROOM, PeerId::new(peer));
+        let sid = self.hub.add_client_of(person.clone(), client);
         self.pump();
         sid
     }
@@ -85,7 +100,7 @@ impl<P: RoomPolicy> Desk<P> {
         };
         let delta = NvCrdtDelta::new(sender, VersionVector::new(), vec![record]);
         let body = SyncBody::SyncDelta {
-            room_epoch: 1,
+            room_epoch: self.hub.room().room_epoch(),
             delta,
         };
         let bytes = SyncFrame::new(ROOM, body).encode().expect("encode");

@@ -4,14 +4,14 @@
 use std::io::{self, BufRead as _, Write as _};
 use std::time::Duration;
 
-use nativeview_sync::{PeerId, RoomId, RoomStatus};
+use nativeview_sync::{RoomId, RoomStatus};
 use nativeview_sync_server::{WireSyncTransport, current_epoch_ms};
 use nativeview_sync_view::RoomHandle;
 use nativeview_wire::{NvWireClientConfig, NvWireTransportKind, NvWireUri, ReconnectConfig};
 
 use nativeview_studio_workspace_app::{
     DEFAULT_STUDIO_ROOM_NAME, DEFAULT_WORKSPACE_TITLE, SHARED_NOTES_KEY, SYNC_EDITS_COUNTER_KEY,
-    StudioPeerMeta, WORKSPACE_TITLE_KEY,
+    StudioPeerMeta, WORKSPACE_TITLE_KEY, demo_login_token,
 };
 
 pub(crate) struct NativePeerArgs {
@@ -20,7 +20,6 @@ pub(crate) struct NativePeerArgs {
     pub cert_sha256: [u8; 32],
     pub token: String,
     pub room_name: String,
-    pub peer_id: u64,
     pub peer_name: String,
 }
 
@@ -51,7 +50,11 @@ fn format_state_line(room: &RoomHandle) -> String {
     let cursors = room
         .remote_cursors()
         .iter()
-        .map(|c| format!("{}:{:.1},{:.1}", c.peer_id.0, c.x, c.y))
+        .map(|c| {
+            let person = room.person_of(c.peer_id);
+            let name = person.as_ref().map_or("unknown", |p| p.name());
+            format!("{name}:{:.1},{:.1}", c.x, c.y)
+        })
         .collect::<Vec<_>>()
         .join(";");
     let status = match room.status() {
@@ -72,22 +75,23 @@ pub(crate) async fn run_native_peer(args: NativePeerArgs) -> Result<(), String> 
     } else {
         RoomId::of(&args.room_name)
     };
-    let room = RoomHandle::local_client(room_id, PeerId::new(args.peer_id.max(1)));
-    let meta = StudioPeerMeta::new(args.peer_name.clone(), "native-quic");
+    let room = RoomHandle::local_client(room_id);
+    let meta = StudioPeerMeta::new("native-quic");
     let _ = room.set_local_meta(&meta);
 
+    let token = demo_login_token(&args.token, &args.peer_name);
     let uri = NvWireUri {
         host: args.host.clone(),
         quic_port: Some(args.quic_port),
         wss_port: None,
-        token: args.token.clone(),
+        token: token.clone(),
         cert_sha256: Some(args.cert_sha256),
         transport: NvWireTransportKind::Quic,
         path: "/wire".to_owned(),
         width: None,
         height: None,
     };
-    let cfg = NvWireClientConfig::new(args.token, format!("native:{}", args.peer_name))
+    let cfg = NvWireClientConfig::new(token, format!("native:{}", args.peer_name))
         .with_cert_sha256(args.cert_sha256);
 
     let mut transport = WireSyncTransport::connect_sync(

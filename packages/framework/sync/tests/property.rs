@@ -3,15 +3,16 @@
 
 use nativeview_sync::text::IdSpan;
 use nativeview_sync::{
-    decode_cbor_bounded, encode_presence_frame_into, encode_single_presence_into,
-    impl_sync_value_cbor, seq_is_newer, validate_cbor_slice, AuthorityMode, CborSync, CrdtRecord,
-    CrdtValue, HlcTimestamp, MemorySyncHub, NetworkFaults, OpId, OutboundChannel, PeerId,
-    PeerPrincipal, PeerRole, PresenceEntryHeader, PresenceEntryRef, PresenceFrameHeader,
-    PresenceFrameView, PresenceIngestOutcome, PresenceOp, PresenceTable, PresenceThrottler,
-    PresenceTickScratch, Room, RoomConfig, RoomId, RoomPolicy, RoomStatus, SessionId, StateKey,
-    SyncBody, SyncClient, SyncDoc, SyncError, SyncFrame, SyncKeyScope, SyncRejectReason, SyncValue,
-    VersionVector, MAX_PRESENCE_ENTRIES, MAX_PRESENCE_FRAME_BYTES, MAX_PRESENCE_PAYLOAD_BYTES,
-    PRESENCE_FLAG_HAS_CURSOR, PRESENCE_FLAG_HAS_META, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    AuthorityMode, CborSync, CrdtRecord, CrdtValue, HlcTimestamp, MAX_PRESENCE_ENTRIES,
+    MAX_PRESENCE_FRAME_BYTES, MAX_PRESENCE_PAYLOAD_BYTES, MemorySyncHub, NetworkFaults, OpId,
+    OutboundChannel, PRESENCE_FLAG_HAS_CURSOR, PRESENCE_FLAG_HAS_META,
+    PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerId, PeerPrincipal, PeerRole, Person, PresenceEntryHeader,
+    PresenceEntryRef, PresenceFrameHeader, PresenceFrameView, PresenceIngestOutcome, PresenceOp,
+    PresenceTable, PresenceThrottler, PresenceTickScratch, Room, RoomConfig, RoomId, RoomPolicy,
+    RoomStatus, SessionId, StateKey, SyncBody, SyncClient, SyncDoc, SyncError, SyncFrame,
+    SyncKeyScope, SyncRejectReason, SyncValue, VersionVector, decode_cbor_bounded,
+    encode_presence_frame_into, encode_single_presence_into, impl_sync_value_cbor, seq_is_newer,
+    validate_cbor_slice,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
@@ -73,8 +74,14 @@ fn handles_and_sync_value_primitives_and_cbor_roundtrip() {
     assert_eq!(true.to_crdt_value().unwrap(), CrdtValue::Bool(true));
     assert_eq!(42u32.to_crdt_value().unwrap(), CrdtValue::U32(42));
     assert_eq!((-9i64).to_crdt_value().unwrap(), CrdtValue::I64(-9));
-    assert_eq!((-0.0f32).to_crdt_value().unwrap(), (0.0f32).to_crdt_value().unwrap());
-    assert_eq!(f64::NAN.to_crdt_value().unwrap(), (-f64::NAN).to_crdt_value().unwrap());
+    assert_eq!(
+        (-0.0f32).to_crdt_value().unwrap(),
+        (0.0f32).to_crdt_value().unwrap()
+    );
+    assert_eq!(
+        f64::NAN.to_crdt_value().unwrap(),
+        (-f64::NAN).to_crdt_value().unwrap()
+    );
 
     // User struct via CBOR into SyncDoc with Shared<T> cache invalidation on write.
     let mut doc = SyncDoc::new(PeerId::new(1));
@@ -87,7 +94,10 @@ fn handles_and_sync_value_primitives_and_cbor_roundtrip() {
     let r1 = doc.read_lww_typed::<DocBlock>(bk).unwrap().unwrap();
     let r2 = doc.read_lww_typed::<DocBlock>(bk).unwrap().unwrap();
     assert_eq!(&*r1, &b1);
-    assert!(std::sync::Arc::ptr_eq(&r1, &r2), "cached Shared<T> must reuse same allocation");
+    assert!(
+        std::sync::Arc::ptr_eq(&r1, &r2),
+        "cached Shared<T> must reuse same allocation"
+    );
 
     let b2 = DocBlock {
         heading: "Updated".into(),
@@ -125,7 +135,7 @@ fn randomized_multi_peer_convergence_with_drop_reorder_duplicate_partition_heal(
             0x1234_5678_0000 + round,
         );
         let sids: Vec<SessionId> = (1..=5u64)
-            .map(|p| hub.add_client(SyncClient::new(room_id, PeerId::new(p))))
+            .map(|p| hub.add_client(SyncClient::with_peer_id(room_id, PeerId::new(p))))
             .collect();
 
         // Initial clean join handshake.
@@ -174,9 +184,13 @@ fn randomized_multi_peer_convergence_with_drop_reorder_duplicate_partition_heal(
                 }
                 3 => {
                     if rng.range(2) == 0 {
-                        let _ = client.pn_increment(counter_key, (rng.next_u64() % 5) + 1).unwrap();
+                        let _ = client
+                            .pn_increment(counter_key, (rng.next_u64() % 5) + 1)
+                            .unwrap();
                     } else {
-                        let _ = client.pn_decrement(counter_key, (rng.next_u64() % 3) + 1).unwrap();
+                        let _ = client
+                            .pn_decrement(counter_key, (rng.next_u64() % 3) + 1)
+                            .unwrap();
                     }
                 }
                 4 => {
@@ -254,9 +268,10 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
             room_id,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: p1,
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: VersionVector::new(),
             },
         ),
@@ -274,7 +289,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
         SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
-                room_epoch: 1,
+                room_epoch: room.room_epoch(),
                 delta: nativeview_sync::NvCrdtDelta::new(
                     p1,
                     legit_doc.version_vector().clone(),
@@ -291,7 +306,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
     let spoof_sender = SyncFrame::new(
         room_id,
         SyncBody::SyncDelta {
-            room_epoch: 1,
+            room_epoch: room.room_epoch(),
             delta: nativeview_sync::NvCrdtDelta::new(
                 p2,
                 VersionVector::new(),
@@ -316,7 +331,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
     let spoof_op = SyncFrame::new(
         room_id,
         SyncBody::SyncDelta {
-            room_epoch: 1,
+            room_epoch: room.room_epoch(),
             delta: nativeview_sync::NvCrdtDelta::new(
                 p1,
                 VersionVector::new(),
@@ -351,7 +366,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
     let spoof_ts_peer = SyncFrame::new(
         room_id,
         SyncBody::SyncDelta {
-            room_epoch: 1,
+            room_epoch: room.room_epoch(),
             delta: nativeview_sync::NvCrdtDelta::new(
                 p1,
                 VersionVector::new(),
@@ -376,7 +391,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
     let too_far = SyncFrame::new(
         room_id,
         SyncBody::SyncDelta {
-            room_epoch: 1,
+            room_epoch: room.room_epoch(),
             delta: nativeview_sync::NvCrdtDelta::new(
                 p1,
                 VersionVector::new(),
@@ -412,7 +427,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
     let at_boundary = SyncFrame::new(
         room_id,
         SyncBody::SyncDelta {
-            room_epoch: 1,
+            room_epoch: room.room_epoch(),
             delta: nativeview_sync::NvCrdtDelta::new(
                 p1,
                 VersionVector::new(),
@@ -450,17 +465,17 @@ fn server_validated_mode_emits_reject_and_monotone_compensating_crdt_convergence
     }
 
     impl RoomPolicy for StrictPolicy {
-        fn authorize_join(
+        fn authorize(
             &self,
             _room_id: RoomId,
+            person: &Person,
             _peer_id: PeerId,
-            _role: PeerRole,
-            token: &str,
-        ) -> Result<(), SyncRejectReason> {
-            if token == "banned" {
+            requested: PeerRole,
+        ) -> Result<PeerRole, SyncRejectReason> {
+            if person.id().as_str() == "banned" {
                 Err(SyncRejectReason::Unauthorized)
             } else {
-                Ok(())
+                Ok(requested)
             }
         }
 
@@ -468,27 +483,28 @@ fn server_validated_mode_emits_reject_and_monotone_compensating_crdt_convergence
             &self,
             principal: &PeerPrincipal,
             record: &CrdtRecord,
+            _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {
-            if principal.role == PeerRole::ReadOnly {
-                return Err((SyncRejectReason::Unauthorized, "read-only"));
-            }
             match record {
                 CrdtRecord::LwwSet { entity_id, .. }
                     if *entity_id == self.locked_key.raw()
                         && principal.peer_id != self.admin_peer =>
                 {
-                    Err((SyncRejectReason::Unauthorized, "only admin may edit locked key"))
+                    Err((
+                        SyncRejectReason::Unauthorized,
+                        "only admin may edit locked key",
+                    ))
                 }
                 CrdtRecord::RgaInsert {
                     value: CrdtValue::Utf8(s),
                     ..
-                } if s.contains("FORBIDDEN") =>
-                {
+                } if s.contains("FORBIDDEN") => {
                     Err((SyncRejectReason::ConflictRejected, "forbidden block text"))
                 }
-                CrdtRecord::OrSetAddString { key, .. } if key == "admin-badge" => {
-                    Err((SyncRejectReason::Unauthorized, "cannot self-assign admin badge"))
-                }
+                CrdtRecord::OrSetAddString { key, .. } if key == "admin-badge" => Err((
+                    SyncRejectReason::Unauthorized,
+                    "cannot self-assign admin badge",
+                )),
                 _ => Ok(()),
             }
         }
@@ -510,16 +526,13 @@ fn server_validated_mode_emits_reject_and_monotone_compensating_crdt_convergence
         99,
     );
 
-    let s_admin = hub.add_client(SyncClient::new(room_id, admin_peer));
-    let s_user = hub.add_client(SyncClient::new(room_id, user_peer));
-    let s_banned = hub.add_client(SyncClient::with_options(
-        room_id,
-        PeerId::new(99),
-        PeerRole::CrdtPeer,
-        "banned",
-        16,
-        15_000,
-    ));
+    let s_admin = hub.add_client(SyncClient::with_peer_id(room_id, admin_peer));
+    let s_user = hub.add_client(SyncClient::with_peer_id(room_id, user_peer));
+    let banned = Person::new("banned", "Mallory").unwrap();
+    let s_banned = hub.add_client_of(
+        banned,
+        SyncClient::with_peer_id(room_id, PeerId::new(99)),
+    );
     hub.pump_until_idle(1_000, 16).unwrap();
 
     // Banned peer was rejected and never admitted.
@@ -545,7 +558,9 @@ fn server_validated_mode_emits_reject_and_monotone_compensating_crdt_convergence
     {
         let u = hub.client_mut(s_user).unwrap();
         u.set_lww(locked, &"Hacked".to_owned(), 1_200).unwrap();
-        let _ = u.rga_push(list_key, &"FORBIDDEN payload".to_owned()).unwrap();
+        let _ = u
+            .rga_push(list_key, &"FORBIDDEN payload".to_owned())
+            .unwrap();
         let _ = u.orset_add_string(3, "admin-badge".into()).unwrap();
         // Locally, user saw its optimistic state before server reply.
         assert_eq!(u.doc().read_lww_str(locked), Some("Hacked"));
@@ -559,7 +574,12 @@ fn server_validated_mode_emits_reject_and_monotone_compensating_crdt_convergence
     assert_eq!(u.rejections().len(), 3);
     assert_eq!(u.doc().read_lww_str(locked), Some("Authoritative"));
     assert_eq!(u.doc().read_rga_visible_ids(list_key).unwrap().len(), 0);
-    assert!(!u.doc().read_orset_string(3).unwrap().contains(&"admin-badge".to_owned()));
+    assert!(
+        !u.doc()
+            .read_orset_string(3)
+            .unwrap()
+            .contains(&"admin-badge".to_owned())
+    );
     assert_eq!(
         u.doc().canonical_digest(),
         hub.room().doc().canonical_digest()
@@ -610,7 +630,9 @@ fn presence_rfc1982_seq_wrap_ttl_sweep_and_reliable_disconnect_peer_left() {
     );
 
     // Oversized > 256 B metadata rejected.
-    assert!(PresenceEntryRef::new(p1, 1, None, false, &[0u8; MAX_PRESENCE_PAYLOAD_BYTES + 1]).is_err());
+    assert!(
+        PresenceEntryRef::new(p1, 1, None, false, &[0u8; MAX_PRESENCE_PAYLOAD_BYTES + 1]).is_err()
+    );
 
     // TTL expiration sweep: alive at 1_050 + 15_000, expired at 1_050 + 15_001.
     let mut expired = Vec::new();
@@ -623,22 +645,40 @@ fn presence_rfc1982_seq_wrap_ttl_sweep_and_reliable_disconnect_peer_left() {
     let mut th = PresenceThrottler::default();
     let mut buf = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
     th.set_cursor(5.0, 6.0);
-    assert!(th.poll_flush_into(room_id, p1, 1_000, &mut buf).unwrap().is_some());
-    assert!(th.poll_flush_into(room_id, p1, 5_999, &mut buf).unwrap().is_none());
-    assert!(th.poll_flush_into(room_id, p1, 6_000, &mut buf).unwrap().is_some());
+    assert!(
+        th.poll_flush_into(room_id, p1, 1_000, &mut buf)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        th.poll_flush_into(room_id, p1, 5_999, &mut buf)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        th.poll_flush_into(room_id, p1, 6_000, &mut buf)
+            .unwrap()
+            .is_some()
+    );
 
     // Disconnect cleanup over MemorySyncHub: even with 100% datagram loss, reliable PeerLeft
     // evicts the disconnected peer so zero ghost cursors remain!
     let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
-    let sa = hub.add_client(SyncClient::new(room_id, PeerId::new(1)));
-    let sb = hub.add_client(SyncClient::new(room_id, PeerId::new(2)));
+    let sa = hub.add_client(SyncClient::with_peer_id(room_id, PeerId::new(1)));
+    let sb = hub.add_client(SyncClient::with_peer_id(room_id, PeerId::new(2)));
     hub.pump_until_idle(1_000, 16).unwrap();
 
     hub.client_mut(sa).unwrap().set_cursor(120.0, 240.0);
     hub.tick_presence(1_050).unwrap();
     assert_eq!(hub.client(sb).unwrap().presence().active_count(), 1);
     assert_eq!(
-        hub.client(sb).unwrap().presence().get(PeerId::new(1)).unwrap().0.cursor(),
+        hub.client(sb)
+            .unwrap()
+            .presence()
+            .get(PeerId::new(1))
+            .unwrap()
+            .0
+            .cursor(),
         Some((120.0, 240.0))
     );
 
@@ -664,8 +704,8 @@ fn bounded_outbox_backpressure_recovers_via_sync_digest_anti_entropy() {
 
     let s_fast = SessionId::new(1).unwrap();
     let s_slow = SessionId::new(2).unwrap();
-    let mut c_fast = SyncClient::new(room_id, PeerId::new(1));
-    let mut c_slow = SyncClient::new(room_id, PeerId::new(2));
+    let mut c_fast = SyncClient::with_peer_id(room_id, PeerId::new(1));
+    let mut c_slow = SyncClient::with_peer_id(room_id, PeerId::new(2));
     c_fast.connect();
     c_slow.connect();
 
@@ -678,23 +718,26 @@ fn bounded_outbox_backpressure_recovers_via_sync_digest_anti_entropy() {
     room.drain_peer_outbound(s_fast, &mut out);
     for pkt in out.drain(..) {
         c_fast
-            .handle_sync_frame(SyncFrame::decode(&pkt.payload, 16 * 1024 * 1024).unwrap(), 1_000)
+            .handle_sync_frame(
+                SyncFrame::decode(&pkt.payload, 16 * 1024 * 1024).unwrap(),
+                1_000,
+            )
             .unwrap();
     }
     room.drain_peer_outbound(s_slow, &mut out);
     for pkt in out.drain(..) {
         c_slow
-            .handle_sync_frame(SyncFrame::decode(&pkt.payload, 16 * 1024 * 1024).unwrap(), 1_000)
+            .handle_sync_frame(
+                SyncFrame::decode(&pkt.payload, 16 * 1024 * 1024).unwrap(),
+                1_000,
+            )
             .unwrap();
     }
 
     // Fast peer pushes 32 distinct updates while slow peer never drains its outbox.
     for i in 1..=32u64 {
         let k_i = StateKey::scoped(1, i, 0);
-        let rec = c_fast
-            .doc_mut()
-            .set_lww(k_i, &i, 2_000 + i)
-            .unwrap();
+        let rec = c_fast.doc_mut().set_lww(k_i, &i, 2_000 + i).unwrap();
         let delta = nativeview_sync::NvCrdtDelta::new(
             PeerId::new(1),
             c_fast.doc().version_vector().clone(),
@@ -705,7 +748,7 @@ fn bounded_outbox_backpressure_recovers_via_sync_digest_anti_entropy() {
             SyncFrame::new(
                 room_id,
                 SyncBody::SyncDelta {
-                    room_epoch: 1,
+                    room_epoch: room.room_epoch(),
                     delta,
                 },
             ),
@@ -736,7 +779,8 @@ fn bounded_outbox_backpressure_recovers_via_sync_digest_anti_entropy() {
             }
         }
         while let Some(frame) = c_slow.pop_sync_outbound() {
-            room.handle_sync_frame(s_slow, frame, 3_000 + round).unwrap();
+            room.handle_sync_frame(s_slow, frame, 3_000 + round)
+                .unwrap();
         }
     }
 
@@ -762,21 +806,25 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
             room_id,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: PeerId::new(1),
                 role: PeerRole::CrdtPeer,
-                token: "tok-123".into(),
                 version_vector: vv.clone(),
             },
         ),
         SyncFrame::new(
             room_id,
             SyncBody::JoinAck {
-                assigned_peer_id: PeerId::new(1),
+                role: nativeview_sync::PeerRole::CrdtPeer,
                 authority_mode: AuthorityMode::ServerValidated,
                 presence_hz: 30,
                 max_presence_bytes: 256,
                 room_epoch: 2,
-                version_vector: vv.clone(),
+                seen: 7,
+                acked: 5,
+                behind: vec![(PeerId::new(4), 9)],
+                takes_over: true,
             },
         ),
         SyncFrame::new(
@@ -791,6 +839,7 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
                 sender: PeerId::new(1),
                 room_epoch: 2,
                 version_vector: vv.clone(),
+                people: 0,
             },
         ),
         SyncFrame::new(
@@ -825,7 +874,8 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
         // Wire envelope round-trip (`NvWireFrame`).
         let wire = frame.to_wire_frame(1).unwrap();
         let wire_bytes = wire.encode().unwrap();
-        let wire_ref = nativeview_wire_core::NvWireFrameRef::decode(&wire_bytes, 1024 * 1024).unwrap();
+        let wire_ref =
+            nativeview_wire_core::NvWireFrameRef::decode(&wire_bytes, 1024 * 1024).unwrap();
         assert_eq!(
             SyncFrame::from_wire_frame(wire_ref, 1024 * 1024).unwrap(),
             *frame
@@ -867,7 +917,8 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
 
     // PresenceFrame round-trip + every truncation + MTU cap + meta_len > 256 + bad flags.
     let mut pbuf = [0u8; MAX_PRESENCE_FRAME_BYTES];
-    let entry = PresenceEntryRef::new(PeerId::new(42), 7, Some((12.5, -3.25)), false, b"abc").unwrap();
+    let entry =
+        PresenceEntryRef::new(PeerId::new(42), 7, Some((12.5, -3.25)), false, b"abc").unwrap();
     let hdr = PresenceFrameHeader::new(PresenceOp::Update, 1, room_id, 555);
     let plen = encode_presence_frame_into(hdr, &[entry], &mut pbuf).unwrap();
     let view = PresenceFrameView::decode(&pbuf[..plen]).unwrap();
@@ -914,7 +965,10 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
     let n_frames = big_table
         .flush_dirty_frames_into(room_id, 1_000, &mut scratch)
         .unwrap();
-    assert!(n_frames >= 8, "256 * 40 B must split across multiple MTU datagrams");
+    assert!(
+        n_frames >= 8,
+        "256 * 40 B must split across multiple MTU datagrams"
+    );
     let mut decoded_total = 0usize;
     for i in 0..n_frames {
         let slice = scratch.frame_slice(i).unwrap();

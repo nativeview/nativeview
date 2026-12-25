@@ -31,7 +31,10 @@ mod native {
     fn bench_sync_view_hot_paths(c: &mut Criterion) {
         let room_id = RoomId::of("bench.sync_view");
         let clock = Shared::new(ManualSyncClock::new(10_000));
-        let room = RoomHandle::local_client_with_clock(room_id, PeerId::new(1), clock);
+        let room = RoomHandle::from_client_with_clock(
+        nativeview_sync::SyncClient::with_peer_id(room_id, PeerId::new(1)),
+        clock,
+    );
 
         for i in 0..256u64 {
             let k = SyncKey::<u64>::from_state_key(StateKey::from_raw(0x2000 + i));

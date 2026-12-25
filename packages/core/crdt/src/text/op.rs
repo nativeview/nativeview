@@ -5,8 +5,8 @@ use nativeview_codec::NvCodec;
 use super::anchor::{AnchorBias, TextAnchor};
 use super::take_back::DeleteEntry;
 use super::{TextError, id_add};
-use crate::hlc::{HlcTimestamp, OpId};
-use crate::ranges::{IdSet, OpIdShift};
+use crate::hlc::{HlcTimestamp, OpId, PeerId};
+use crate::ranges::IdSet;
 use crate::records::CrdtValue;
 
 /// Side on which a run hangs below its Fugue parent character.
@@ -196,6 +196,25 @@ impl TextOp {
         }
     }
 
+    /// Bytes held by its text, values, and lists.
+    pub fn heap_bytes(&self) -> usize {
+        let spans = |spans: &[IdSpan]| core::mem::size_of_val(spans);
+        match self {
+            Self::Insert { body, .. } => match body {
+                TextBody::Text(text) => text.len(),
+                _ => 0,
+            },
+            Self::Delete { spans: chars, .. } => spans(chars),
+            Self::Mark { value, .. } => value.as_ref().map_or(0, CrdtValue::heap_bytes),
+            Self::TakeBack {
+                targets,
+                chars,
+                fill,
+                ..
+            } => spans(targets) + spans(chars) + fill.iter().map(|f| f.text.len()).sum::<usize>(),
+        }
+    }
+
     /// The part of this operation that takes the ids `skip..skip + take` of [`Self::op_ids`].
     ///
     /// `skip` must be smaller than their number.
@@ -271,6 +290,21 @@ impl TextOp {
                 true
             }
             (
+                Self::Insert {
+                    body: TextBody::Refused(len),
+                    ..
+                },
+                Self::Insert {
+                    parent: Some(parent),
+                    side: TextSide::Right,
+                    body: TextBody::Refused(tail),
+                    ..
+                },
+            ) if *parent == ids.last() => {
+                *len += tail;
+                true
+            }
+            (
                 Self::Delete { steps, spans, .. },
                 Self::Delete {
                     steps: next_steps,
@@ -285,37 +319,6 @@ impl TextOp {
                 joined
             }
             _ => false,
-        }
-    }
-
-    /// Moves every id in this operation, for renumbering operations nobody else has seen.
-    pub fn renumber(&mut self, shift: &OpIdShift) {
-        match self {
-            Self::Insert { id, parent, .. } => {
-                shift.id(id);
-                parent.iter_mut().for_each(|id| shift.id(id));
-            }
-            Self::Delete { op, spans, .. } => {
-                shift.id(op);
-                shift.spans(spans);
-            }
-            Self::Mark { op, start, end, .. } => {
-                for id in [op, &mut start.id, &mut end.id] {
-                    shift.id(id);
-                }
-            }
-            Self::TakeBack {
-                op,
-                targets,
-                chars,
-                fill,
-                ..
-            } => {
-                shift.id(op);
-                shift.spans(targets);
-                shift.spans(chars);
-                fill.iter_mut().for_each(|f| shift.id(&mut f.span.id));
-            }
         }
     }
 
@@ -345,9 +348,13 @@ impl TextOp {
 
     /// Whether this operation changes something other people made: their characters, or what they
     /// deleted or formatted. Formatting always may, because a range names only its ends.
-    pub fn concerns_others(&self) -> bool {
+    ///
+    /// `is_same_person` tells whether another peer is the author as well, on a second device or in
+    /// an earlier session. Without it, their own text would count as somebody else's there.
+    pub fn concerns_others(&self, is_same_person: impl Fn(PeerId) -> bool) -> bool {
         let author = self.op_ids().id.peer;
-        let other = |spans: &[IdSpan]| spans.iter().any(|s| s.id.peer != author);
+        let is_other = |span: &IdSpan| span.id.peer != author && !is_same_person(span.id.peer);
+        let other = |spans: &[IdSpan]| spans.iter().any(is_other);
         match self {
             Self::Insert { .. } => false,
             Self::Delete { spans, .. } => other(spans),

@@ -31,7 +31,7 @@
 //!
 //! ```rust
 //! use nativeview_sync::{
-//!     MemorySyncHub, PeerId, RoomConfig, RoomId, SyncClient, SyncKey,
+//!     MemorySyncHub, RoomConfig, RoomId, SyncClient, SyncKey,
 //! };
 //!
 //! const TITLE: SyncKey<String> = SyncKey::of("doc.title");
@@ -39,8 +39,8 @@
 //! let room_id = RoomId::of("design-review");
 //! let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
 //!
-//! let alice = hub.add_client(SyncClient::new(room_id, PeerId::new(1)));
-//! let bob = hub.add_client(SyncClient::new(room_id, PeerId::new(2)));
+//! let alice = hub.add_client(SyncClient::new(room_id));
+//! let bob = hub.add_client(SyncClient::new(room_id));
 //! hub.pump_until_idle(1_000, 8).unwrap();
 //!
 //! hub.client_mut(alice)
@@ -65,6 +65,9 @@
 //! - **Bounded Presence**: [`PresenceTable`], [`PresenceThrottler`], and
 //!   [`PresenceTickScratch`] pack 20–30 Hz cursor and metadata updates into
 //!   MTU-bounded (`<= 1,180 B`) frames with zero steady-state allocations.
+//! - **People**: the server says which [`Person`] is behind a [`PeerId`], and the room keeps it for
+//!   good ([`People`]), so everyone can name the author of any piece of text.
+//!   [`Room::recheck_access`] changes or ends access while people are connected.
 //! - **Room & Client State Machines**: [`Room`] enforces [`RoomPolicy`],
 //!   [`AuthorityMode`], HLC drift bounds, and per-peer outbox caps;
 //!   [`SyncClient`] provides local-first optimistic writes and rollback;
@@ -88,9 +91,11 @@ pub mod clock;
 pub mod devtools;
 pub mod direct;
 pub mod doc;
+mod entropy;
 pub mod error;
 pub mod handles;
 pub mod hub;
+pub mod people;
 pub mod presence;
 pub mod room;
 pub mod runtime;
@@ -99,71 +104,77 @@ pub mod wire;
 
 pub use presence::state as presence_state;
 
-pub use client::{RejectedOp, RoomStatus, SyncClient};
-pub use direct::DirectSyncEngine;
-#[cfg(not(target_arch = "wasm32"))]
-pub use runtime::service as runtime_service;
-#[cfg(not(target_arch = "wasm32"))]
-pub use runtime::service::{
-    register_sync_direct_service, sync_runtime_service, unregister_sync_direct_service,
-    wire_to_direct_sync_service, SyncRuntimeServiceHandle, SyncRuntimeServiceOps,
-};
-#[cfg(feature = "devtools")]
-pub use devtools::{
-    register_sync_devtools_plugin, sync_devtools_plugin, sync_devtools_plugin_with_log,
-    SyncDevToolsLog, SyncDevToolsTarget, SyncLogEntry, SyncLogKind, SYNC_DEVTOOLS_PLUGIN_ID,
-};
+pub use client::{MAX_UNIT_BYTES, RejectedOp, RoomStatus, SyncClient};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use clock::SystemSyncClock;
-pub use clock::{default_sync_clock, ManualSyncClock, SyncClock};
+pub use clock::{ManualSyncClock, SyncClock, default_sync_clock};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    SYNC_DEVTOOLS_PLUGIN_ID, SyncDevToolsLog, SyncDevToolsTarget, SyncLogEntry, SyncLogKind,
+    register_sync_devtools_plugin, sync_devtools_plugin, sync_devtools_plugin_with_log,
+};
+pub use direct::DirectSyncEngine;
 pub use doc::{
-    SyncDoc, SyncSlotData, SyncSlotKind, SyncSlotMeta, SyncSlotPayload, SyncedTextChange,
-    TextCommand, TextRevision, TextSlot, TextUpdate, DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS, HARD_MAX_SYNC_SLOTS,
-    SLOT_FLAG_HAS_VALUE, SLOT_FLAG_IN_DIRTY_QUEUE, SLOT_FLAG_SCOPED_KEY,
+    DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS, HARD_MAX_SYNC_SLOTS,
+    SLOT_FLAG_HAS_VALUE, SLOT_FLAG_IN_DIRTY_QUEUE, SLOT_FLAG_SCOPED_KEY, SyncDoc, SyncSlotData,
+    SyncSlotKind, SyncSlotMeta, SyncSlotPayload, SyncedTextChange, TextCommand, TextRevision,
+    TextSlot, TextUpdate,
 };
 pub use error::SyncError;
 pub use handles::{
-    MaybeSend, MaybeSync, RoomId, SeededKeyBuildHasher, SeededKeyHasher, SessionId, Shared,
-    StateKey, SyncCounterKey, SyncKey, SyncKeyScope, SyncListKey, SyncSlotId, SyncTextKey, ORSET_KEY_SEED,
-    ROOM_ID_SEED, STATE_KEY_SEED,
+    MaybeSend, MaybeSync, ORSET_KEY_SEED, ROOM_ID_SEED, RoomId, STATE_KEY_SEED,
+    SeededKeyBuildHasher, SeededKeyHasher, SessionId, Shared, StateKey, SyncCounterKey, SyncKey,
+    SyncKeyScope, SyncListKey, SyncSlotId, SyncTextKey,
 };
 pub use hub::{MemorySyncHub, NetworkFaults};
 pub use nativeview_crdt::text;
 pub use nativeview_crdt::{
-    CrdtRecord, CrdtValue, HlcClock, HlcTimestamp, NvCrdtDelta, OpId, PeerId, VersionVector,
+    CrdtRecord, CrdtValue, HlcClock, HlcTimestamp, NvCrdtDelta, OpId, PeerId, Unit, VersionVector,
+};
+pub use people::{
+    Connection, MAX_IDLE_PEERS_PER_PERSON, MAX_PERSON_ID_BYTES, MAX_PERSON_IMAGE_BYTES,
+    MAX_PERSON_NAME_BYTES, PeerOwner, People, PeopleUpdate, Person, PersonId, PersonRecord,
 };
 pub use presence::{
-    decode_presence_meta, encode_presence_meta_into, seq_is_newer, PresenceIngestOutcome,
-    PresenceSlotMeta, PresenceTable, PresenceThrottler, PresenceTickScratch, SyncedSelection,
     DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_HEARTBEAT_MS, DEFAULT_PRESENCE_INTERVAL_MS,
-    DEFAULT_PRESENCE_TTL_MS, HARD_MAX_PRESENCE_PEERS,
+    DEFAULT_PRESENCE_TTL_MS, HARD_MAX_PRESENCE_PEERS, PresenceIngestOutcome, PresenceSlotMeta,
+    PresenceTable, PresenceThrottler, PresenceTickScratch, SyncedSelection, decode_presence_meta,
+    encode_presence_meta_into, seq_is_newer,
 };
-pub use presence_state::{PeerCursor, PeerMeta, PeerPresence};
+pub use presence_state::{PeerCursor, PeerMeta, PeerPresence, PresentPerson};
 pub use room::{
-    is_reserved_server_peer, AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal, Room,
-    RoomConfig, RoomPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP,
-    MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX,
-    RESERVED_SERVER_NODE_PEER_MIN, RESERVED_SERVER_PEER_MIN,
+    AllowAllPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP,
+    MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX, OutboundChannel,
+    OutboundPacket, PeerPrincipal, RESERVED_SERVER_NODE_PEER_MIN, RESERVED_SERVER_PEER_MIN,
+    RefusedRecord, Room, RoomConfig, RoomPolicy, RoomStorage, SaveMark, SavedRoom,
+    is_reserved_server_peer,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use runtime::service as runtime_service;
+#[cfg(not(target_arch = "wasm32"))]
+pub use runtime::service::{
+    SyncRuntimeServiceHandle, SyncRuntimeServiceOps, register_sync_direct_service,
+    sync_runtime_service, unregister_sync_direct_service, wire_to_direct_sync_service,
 };
 pub use runtime::{
     DirtyUiSnapshot, OutboundWakeCb, OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomRuntime,
     SyncRuntime, TextEditor, UiWakeCb,
 };
 pub use value::{
-    decode_cbor_bounded, decode_cbor_crdt_value, encode_cbor_crdt_value, validate_cbor_slice,
-    CborSync, SyncValue, MAX_SYNC_CBOR_BYTES, MAX_SYNC_CBOR_COLLECTION_LEN, MAX_SYNC_CBOR_DEPTH,
-    MAX_SYNC_CBOR_ITEMS,
+    CborSync, MAX_SYNC_CBOR_BYTES, MAX_SYNC_CBOR_COLLECTION_LEN, MAX_SYNC_CBOR_DEPTH,
+    MAX_SYNC_CBOR_ITEMS, SyncValue, decode_cbor_bounded, decode_cbor_crdt_value,
+    encode_cbor_crdt_value, validate_cbor_slice,
 };
 pub use wire::{
-    encode_presence_frame_into, encode_single_presence_into, AuthorityMode, PeerRole,
-    PresenceEntriesIter, PresenceEntry, PresenceEntryHeader, PresenceEntryRef, PresenceFrame,
-    PresenceFrameHeader, PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SyncFrameHeader,
-    SyncOp, SyncRejectReason, MAX_JOIN_TOKEN_BYTES, MAX_JOIN_VV_ENTRIES, MAX_PRESENCE_ENTRIES,
-    MAX_PRESENCE_FRAME_BYTES, MAX_PRESENCE_PAYLOAD_BYTES, MAX_REJECT_DETAIL_BYTES,
-    PRESENCE_ENTRY_HEADER_LEN, PRESENCE_FLAGS_KNOWN_MASK, PRESENCE_FLAG_HAS_CURSOR,
-    PRESENCE_FLAG_HAS_META, PRESENCE_FLAG_LEAVING, PRESENCE_FRAME_VERSION, PRESENCE_HEADER_LEN,
-    PRESENCE_SINGLE_UPDATE_BUF_LEN, SYNC_FLAGS_KNOWN_MASK, SYNC_FLAG_AUTHORITATIVE_OVERRIDE,
-    SYNC_FLAG_FULL_SNAPSHOT, SYNC_FRAME_HEADER_LEN, SYNC_FRAME_VERSION,
+    AuthorityMode, MAX_PEOPLE, MAX_PEOPLE_PEERS, MAX_PRESENCE_ENTRIES, MAX_PRESENCE_FRAME_BYTES,
+    MAX_PRESENCE_PAYLOAD_BYTES, MAX_REJECT_DETAIL_BYTES, PRESENCE_ENTRY_HEADER_LEN,
+    PRESENCE_FLAG_HAS_CURSOR, PRESENCE_FLAG_HAS_META, PRESENCE_FLAG_LEAVING,
+    PRESENCE_FLAGS_KNOWN_MASK, PRESENCE_FRAME_VERSION, PRESENCE_HEADER_LEN,
+    PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerRole, PresenceEntriesIter, PresenceEntry,
+    PresenceEntryHeader, PresenceEntryRef, PresenceFrame, PresenceFrameHeader, PresenceFrameView,
+    PresenceOp, SYNC_FLAG_AUTHORITATIVE_OVERRIDE, SYNC_FLAG_FULL_SNAPSHOT, SYNC_FLAGS_KNOWN_MASK,
+    SYNC_FRAME_HEADER_LEN, SYNC_FRAME_VERSION, SyncBody, SyncFrame, SyncFrameHeader, SyncOp,
+    SyncRejectReason, encode_presence_frame_into, encode_single_presence_into,
 };
 
 #[cfg(doctest)]

@@ -3,20 +3,24 @@
 //! lazy per-slot rollback/rebase on `SyncReject`, and reconnect `JoinRoom`/`SyncDigest` catch-up.
 
 mod ingress;
+mod rewind;
 mod rollback;
 mod text;
+mod unit;
 
 use std::collections::{HashMap, VecDeque};
 
 use nativeview_crdt::text::IdSpan;
-use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, OpIdShift, PeerId, SeqRanges, VersionVector};
+use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, SeqRanges, Unit, VersionVector};
+pub use unit::MAX_UNIT_BYTES;
 
-use crate::doc::{record_state_key, SlotSnapshot, SyncDoc};
+use crate::doc::{SlotSnapshot, SyncDoc, record_state_key};
 use crate::error::SyncError;
 use crate::handles::{RoomId, SeededKeyBuildHasher, StateKey};
+use crate::people::People;
 use crate::presence::{
-    PresenceTable, PresenceThrottler, DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_HEARTBEAT_MS,
-    DEFAULT_PRESENCE_INTERVAL_MS, DEFAULT_PRESENCE_TTL_MS,
+    DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_HEARTBEAT_MS, DEFAULT_PRESENCE_INTERVAL_MS,
+    DEFAULT_PRESENCE_TTL_MS, PresenceTable, PresenceThrottler,
 };
 use crate::value::SyncValue;
 use crate::wire::{AuthorityMode, PeerRole, SyncBody, SyncFrame, SyncRejectReason};
@@ -52,8 +56,11 @@ pub struct RejectedOp {
 pub struct SyncClient {
     pub(crate) room_id: RoomId,
     pub(crate) peer_id: PeerId,
+    /// Role to ask for.
+    pub(crate) requested: PeerRole,
+    /// Role the room granted.
     pub(crate) role: PeerRole,
-    pub(crate) token: String,
+    pub(crate) people: People,
     pub(crate) status: RoomStatus,
     pub(crate) doc: SyncDoc,
     pub(crate) presence: PresenceTable,
@@ -65,14 +72,18 @@ pub struct SyncClient {
     pub(crate) join_refusal: Option<RejectedOp>,
     /// A delta overtook the acknowledgement of joining and was dropped.
     pub(crate) missed_delta: bool,
-    /// How the operations made before joining were renumbered, until somebody asks.
-    pub(crate) renumbered: Option<OpIdShift>,
-    /// Counts made before joining by a peer that lost its local state, to be added once it knows
-    /// what it had counted before.
-    pub(crate) owed_counts: Vec<CrdtRecord>,
+    /// The room knows less than this client.
+    pub(crate) behind: Option<rewind::Behind>,
+    /// What others wrote and the room lost.
+    pub(crate) set_aside: Vec<CrdtRecord>,
+    /// Which of them belong together.
+    pub(crate) set_aside_units: Vec<Unit>,
+    /// When to try again to join a room that could not take this client, and how long the pause
+    /// before that is.
+    pub(crate) retry: Option<(u64, u64)>,
     /// Refused text operations nobody has asked for yet.
     pub(crate) refused: Vec<IdSpan>,
-    /// Highest own operation the room confirmed to have judged.
+    /// Highest own operation that is safe with the server.
     pub(crate) judged_through: u64,
     /// Highest own operation that was ever handed to the transport.
     pub(crate) sent_through: u64,
@@ -85,41 +96,53 @@ pub struct SyncClient {
     pub(crate) authority_mode: AuthorityMode,
     pub(crate) room_epoch: u32,
     pub(crate) presence_hz: u8,
+    /// Epoch whose state this client has. Behind [`Self::room_epoch`] while it still waits for the
+    /// state of a room that knows less.
+    pub(crate) state_epoch: u32,
+    /// First operation of the unit that is being written.
+    pub(crate) open_unit: Option<u64>,
+}
+
+/// First pause before joining again.
+const FIRST_RETRY_MS: u64 = 1_000;
+/// Longest pause before joining again.
+const LONGEST_RETRY_MS: u64 = 30_000;
+
+/// Draws an id for a new local state, outside the ids a server uses for itself.
+fn random_peer_id() -> PeerId {
+    loop {
+        let id = PeerId::new(crate::entropy::random_u64());
+        if id != PeerId::SEED && !crate::room::is_reserved_server_peer(id) {
+            return id;
+        }
+    }
 }
 
 impl SyncClient {
-    /// Creates a new offline-ready `SyncClient` for `(room_id, peer_id)`.
+    /// Creates an offline-ready `SyncClient` with an empty local state.
     ///
-    /// `peer_id` names one connection: two at the same time need two ids, also when one person has
-    /// both open. The same id may come back later, with or without its local state.
-    pub fn new(room_id: RoomId, peer_id: PeerId) -> Self {
-        Self::with_options(
-            room_id,
-            peer_id,
-            PeerRole::CrdtPeer,
-            String::new(),
-            DEFAULT_MAX_PRESENCE_PEERS,
-            DEFAULT_PRESENCE_TTL_MS,
-        )
+    /// It gets a [`PeerId`] of its own. That id names this local state, not a device or a person:
+    /// whoever starts without the earlier state is a new peer, and the server knows that both belong
+    /// to the same person ([`Self::people`]). So two states can never use the same operation ids.
+    pub fn new(room_id: RoomId) -> Self {
+        Self::with_peer_id(room_id, random_peer_id())
     }
 
-    /// Creates an offline-ready `SyncClient` with explicit role, auth token, and presence bounds.
-    pub fn with_options(
-        room_id: RoomId,
-        peer_id: PeerId,
-        role: PeerRole,
-        token: impl Into<String>,
-        max_peers: usize,
-        presence_ttl_ms: u64,
-    ) -> Self {
+    /// Creates a client with a chosen id, for tests that have to come out the same every time.
+    ///
+    /// **Never use this in an app.** Two states with one id give the same ids to different
+    /// operations, and text of one turns up in the place of text of the other.
+    pub fn with_peer_id(room_id: RoomId, peer_id: PeerId) -> Self {
+        let role = PeerRole::CrdtPeer;
         Self {
             room_id,
             peer_id,
+            requested: role,
             role,
-            token: token.into(),
+            people: People::default(),
             status: RoomStatus::Offline,
             doc: SyncDoc::new(peer_id),
-            presence: PresenceTable::new(max_peers, presence_ttl_ms),
+            presence: PresenceTable::new(DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_TTL_MS),
             throttler: PresenceThrottler::new(
                 DEFAULT_PRESENCE_INTERVAL_MS,
                 DEFAULT_PRESENCE_HEARTBEAT_MS,
@@ -128,8 +151,10 @@ impl SyncClient {
             unacked_records: Vec::new(),
             join_refusal: None,
             missed_delta: false,
-            renumbered: None,
-            owed_counts: Vec::new(),
+            behind: None,
+            set_aside: Vec::new(),
+            set_aside_units: Vec::new(),
+            retry: None,
             refused: Vec::new(),
             judged_through: 0,
             sent_through: 0,
@@ -141,76 +166,128 @@ impl SyncClient {
             authority_mode: AuthorityMode::CrdtPeer,
             room_epoch: 0,
             presence_hz: 30,
+            state_epoch: 0,
+            open_unit: None,
         }
+    }
+
+    /// Asks for `role` instead of [`PeerRole::CrdtPeer`]. The room decides ([`Self::role`]).
+    #[must_use]
+    pub fn with_role(mut self, role: PeerRole) -> Self {
+        (self.requested, self.role) = (role, role);
+        self
+    }
+
+    /// Sets how many peers this client shows and after how long without a sign it drops one.
+    #[must_use]
+    pub fn with_presence_limits(mut self, max_peers: usize, ttl_ms: u64) -> Self {
+        self.presence = PresenceTable::new(max_peers, ttl_ms);
+        self
     }
 
     /// Returns the target [`RoomId`].
     #[inline]
-    pub const fn room_id(&self) -> RoomId { self.room_id }
+    pub const fn room_id(&self) -> RoomId {
+        self.room_id
+    }
 
-    /// Returns this client's assigned [`PeerId`].
+    /// Returns the [`PeerId`] of this local state, the author of everything written here.
     #[inline]
-    pub const fn peer_id(&self) -> PeerId { self.peer_id }
+    pub const fn peer_id(&self) -> PeerId {
+        self.peer_id
+    }
 
-    /// Returns this client's negotiated [`PeerRole`].
+    /// What this client may do. The room decides when it joins and can change it at any time; edits
+    /// of a [`PeerRole::ReadOnly`] client are refused and taken back.
     #[inline]
-    pub const fn role(&self) -> PeerRole { self.role }
+    pub const fn role(&self) -> PeerRole {
+        self.role
+    }
 
     /// Returns the current [`RoomStatus`].
     #[inline]
-    pub const fn status(&self) -> RoomStatus { self.status }
+    pub const fn status(&self) -> RoomStatus {
+        self.status
+    }
 
     /// Why the room does not take this client, while [`Self::status`] is [`RoomStatus::Refused`].
     #[inline]
-    pub const fn join_refusal(&self) -> Option<&RejectedOp> { self.join_refusal.as_ref() }
+    pub const fn join_refusal(&self) -> Option<&RejectedOp> {
+        self.join_refusal.as_ref()
+    }
 
-    /// Sets the authorization token of the next [`Self::connect`].
+    /// The people of this room and their peers, as the server knows them. Names the author of any
+    /// piece of text, also when they left long ago.
     #[inline]
-    pub fn set_token(&mut self, token: impl Into<String>) { self.token = token.into(); }
+    pub const fn people(&self) -> &People {
+        &self.people
+    }
 
     /// Returns the room's negotiated [`AuthorityMode`].
     #[inline]
-    pub const fn authority_mode(&self) -> AuthorityMode { self.authority_mode }
+    pub const fn authority_mode(&self) -> AuthorityMode {
+        self.authority_mode
+    }
 
     /// Returns the latest room epoch received in `JoinAck`.
     #[inline]
-    pub const fn room_epoch(&self) -> u32 { self.room_epoch }
+    pub const fn room_epoch(&self) -> u32 {
+        self.room_epoch
+    }
 
     /// Returns the room-negotiated presence publish rate in Hz.
     #[inline]
-    pub const fn presence_hz(&self) -> u8 { self.presence_hz }
+    pub const fn presence_hz(&self) -> u8 {
+        self.presence_hz
+    }
 
     /// Returns a shared reference to the local [`SyncDoc`].
     #[inline]
-    pub const fn doc(&self) -> &SyncDoc { &self.doc }
+    pub const fn doc(&self) -> &SyncDoc {
+        &self.doc
+    }
 
     /// Returns a mutable reference to the local [`SyncDoc`].
     #[inline]
-    pub fn doc_mut(&mut self) -> &mut SyncDoc { &mut self.doc }
+    pub fn doc_mut(&mut self) -> &mut SyncDoc {
+        &mut self.doc
+    }
 
     /// Returns a shared reference to the remote [`PresenceTable`].
     #[inline]
-    pub const fn presence(&self) -> &PresenceTable { &self.presence }
+    pub const fn presence(&self) -> &PresenceTable {
+        &self.presence
+    }
 
     /// Returns a mutable reference to the remote [`PresenceTable`].
     #[inline]
-    pub fn presence_mut(&mut self) -> &mut PresenceTable { &mut self.presence }
+    pub fn presence_mut(&mut self) -> &mut PresenceTable {
+        &mut self.presence
+    }
 
     /// Returns a shared reference to the local [`PresenceThrottler`].
     #[inline]
-    pub const fn throttler(&self) -> &PresenceThrottler { &self.throttler }
+    pub const fn throttler(&self) -> &PresenceThrottler {
+        &self.throttler
+    }
 
     /// Returns a mutable reference to the local [`PresenceThrottler`].
     #[inline]
-    pub fn throttler_mut(&mut self) -> &mut PresenceThrottler { &mut self.throttler }
+    pub fn throttler_mut(&mut self) -> &mut PresenceThrottler {
+        &mut self.throttler
+    }
 
     /// Returns the number of local optimistic records awaiting server `SyncAck`.
     #[inline]
-    pub fn pending_ack_count(&self) -> usize { self.unacked_records.len() }
+    pub fn pending_ack_count(&self) -> usize {
+        self.unacked_records.len()
+    }
 
     /// Returns all [`RejectedOp`] records received from the server since the last clear.
     #[inline]
-    pub fn rejections(&self) -> &[RejectedOp] { &self.rejections }
+    pub fn rejections(&self) -> &[RejectedOp] {
+        &self.rejections
+    }
 
     /// Clears recorded server rejections and per-key rejection states.
     #[inline]
@@ -229,16 +306,48 @@ impl SyncClient {
     pub fn connect(&mut self) {
         self.status = RoomStatus::Connecting;
         self.join_refusal = None;
+        self.behind = None;
+        self.send_join(false);
+    }
+
+    fn send_join(&mut self, accept_less: bool) {
+        self.people.expect_all();
         self.sync_outbox.push_back(SyncFrame::new(
             self.room_id,
             SyncBody::JoinRoom {
                 peer_id: self.peer_id,
-                role: self.role,
-                token: self.token.clone(),
+                role: self.requested,
                 version_vector: self.doc.reported_version(),
-                last_seq: self.sent_through,
+                last_seq: self.doc.last_local_seq(),
+                room_epoch: self.state_epoch,
+                accept_less,
             },
         ));
+    }
+
+    /// Does what is due at `now_ms`: tries again to join a room that could not take this client for
+    /// a reason that passes ([`SyncRejectReason::is_temporary`]), with growing pauses. Transports
+    /// call it regularly.
+    pub fn tick(&mut self, now_ms: u64) {
+        if self.status == RoomStatus::Refused
+            && let Some((at, _)) = self.retry
+            && now_ms >= at
+        {
+            self.connect();
+        }
+        self.look_again(now_ms);
+    }
+
+    /// Plans the next attempt after a refusal that passes.
+    fn plan_retry(&mut self, reason: SyncRejectReason, now_ms: u64) {
+        let pause = self.retry.map_or(FIRST_RETRY_MS, |(_, pause)| {
+            pause.saturating_mul(2).min(LONGEST_RETRY_MS)
+        });
+        // Clients that were turned away together should not all come back together.
+        let spread = self.peer_id.as_u64() % (pause / 4);
+        self.retry = reason
+            .is_temporary()
+            .then(|| (now_ms.saturating_add(pause + spread), pause));
     }
 
     /// Cleanly leaves the room, flushing any pending local deltas before queueing `LeaveRoom`,
@@ -265,6 +374,7 @@ impl SyncClient {
     /// `unacked_records` for catch-up on reconnect).
     pub fn on_transport_lost(&mut self) {
         self.status = RoomStatus::Offline;
+        self.behind = None;
         self.presence.clear();
         self.pending_records.clear();
         self.sync_outbox.clear();
@@ -417,7 +527,9 @@ impl SyncClient {
 
     /// Flushes queued local mutations into a single outbound `SyncDelta` frame when connected.
     pub fn flush_local_deltas(&mut self) {
-        if self.pending_records.is_empty()
+        if self.behind.is_some()
+            || self.open_unit.is_some()
+            || self.pending_records.is_empty()
             || (self.status != RoomStatus::Connected && self.status != RoomStatus::Syncing)
         {
             return;
@@ -428,7 +540,8 @@ impl SyncClient {
             vv.observe(rec.op_ids().last());
         }
         self.sent_through = self.sent_through.max(vv.get(self.peer_id));
-        let delta = NvCrdtDelta::new(self.peer_id, vv, records);
+        let units = self.doc.units.among(&records);
+        let delta = NvCrdtDelta::new(self.peer_id, vv, records).with_units(units);
         self.sync_outbox.push_back(SyncFrame::new(
             self.room_id,
             SyncBody::SyncDelta {
@@ -465,6 +578,9 @@ impl SyncClient {
     }
 
     /// Updates local custom presence metadata (`<= negotiated max_presence_bytes`, zero allocs).
+    ///
+    /// Others get it unchecked, as something this client says about itself. Who it is, they learn
+    /// from [`Self::people`].
     #[inline]
     pub fn set_presence_meta(&mut self, meta: &[u8]) -> Result<(), SyncError> {
         self.throttler.set_meta(meta)
@@ -477,6 +593,9 @@ impl SyncClient {
         now_ms: u64,
         dst: &mut [u8],
     ) -> Result<Option<usize>, SyncError> {
+        if self.status == RoomStatus::Refused {
+            return Ok(None);
+        }
         self.throttler
             .poll_flush_into(self.room_id, self.peer_id, now_ms, dst)
     }
@@ -490,7 +609,9 @@ impl SyncClient {
         let online = self.status == RoomStatus::Connected || self.status == RoomStatus::Syncing;
         // Everything not sent yet is still open for more: the queue while online, all of it offline.
         let open = !online || !self.pending_records.is_empty();
+        let last = self.unacked_records.last().map(|last| last.op_ids().last());
         let joined = open
+            && last.is_some_and(|last| self.can_join(last, rec.op_ids().id))
             && self
                 .unacked_records
                 .last_mut()

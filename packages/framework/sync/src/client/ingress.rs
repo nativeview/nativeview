@@ -4,15 +4,20 @@ use nativeview_crdt::OpId;
 use nativeview_crdt::text::{IdSpan, TextError};
 
 use crate::error::SyncError;
-use crate::wire::{
-    PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SyncRejectReason,
-};
+use crate::wire::{PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SyncRejectReason};
 
 use super::{RejectedOp, RoomStatus, SyncClient};
 
 impl SyncClient {
-    fn refuse_join(&mut self, reason: SyncRejectReason, detail: String) {
+    /// The room does not take this client, or not any more. What it wrote and the room has not
+    /// confirmed stays, for a later join.
+    fn refuse_join(&mut self, reason: SyncRejectReason, detail: String, now_ms: u64) {
         self.status = RoomStatus::Refused;
+        self.behind = None;
+        self.presence.clear();
+        self.pending_records.clear();
+        self.sync_outbox.clear();
+        self.plan_retry(reason, now_ms);
         let refusal = RejectedOp {
             ops: IdSpan::new(OpId::new(self.peer_id, 0), 1),
             reason,
@@ -38,7 +43,8 @@ impl SyncClient {
                 if let SyncError::UnsupportedVersion(_) = error
                     && self.status == RoomStatus::Connecting
                 {
-                    self.refuse_join(SyncRejectReason::UnsupportedVersion, error.to_string());
+                    let reason = SyncRejectReason::UnsupportedVersion;
+                    self.refuse_join(reason, error.to_string(), now_ms);
                 }
                 Err(error)
             }
@@ -54,26 +60,20 @@ impl SyncClient {
             });
         }
         let is_catchup = frame.completes(self.doc.version_vector());
+        let is_whole = is_catchup && frame.since.is_empty();
         match frame.body {
             SyncBody::JoinAck {
-                assigned_peer_id,
+                role,
                 authority_mode,
                 presence_hz,
                 max_presence_bytes,
                 room_epoch,
-                version_vector: server_vv,
+                seen,
+                acked,
+                behind,
+                takes_over,
             } => {
-                if assigned_peer_id != self.peer_id {
-                    if self.doc.version_vector().is_empty() && self.unacked_records.is_empty() {
-                        self.peer_id = assigned_peer_id;
-                        self.doc.rebind_local_peer(assigned_peer_id);
-                    } else {
-                        return Err(SyncError::PeerSpoofing {
-                            session_peer: self.peer_id,
-                            record_peer: assigned_peer_id,
-                        });
-                    }
-                }
+                self.role = role;
                 self.authority_mode = authority_mode;
                 self.presence_hz = presence_hz.max(1);
                 self.room_epoch = room_epoch;
@@ -83,41 +83,33 @@ impl SyncClient {
                     .set_interval_ms((1_000u64 / u64::from(self.presence_hz)).max(1));
                 self.throttler.set_max_meta_bytes(max_presence_bytes);
                 self.throttler.reset_for_join();
-                self.status = RoomStatus::Connected;
                 self.join_refusal = None;
-
-                let server_seen_local = server_vv.get(self.peer_id);
-                if server_seen_local > self.sent_through {
-                    self.renumber_unsent(server_seen_local, now_ms);
-                }
-                if server_seen_local > 0 {
-                    self.confirm_ops_through(server_seen_local);
-                    self.doc.reserve_local_seq(server_seen_local);
-                }
-
-                // Push any local offline edits missing from the server's version vector.
-                let offline_delta = self.catch_up_for(&server_vv);
-                if !offline_delta.records.is_empty()
-                    || self.doc.version_vector().get(self.peer_id) > server_seen_local
-                {
-                    self.sync_outbox.push_back(
-                        SyncFrame::new(
-                            self.room_id,
-                            SyncBody::SyncDelta {
-                                room_epoch: self.room_epoch,
-                                delta: offline_delta,
-                            },
-                        )
-                        .as_catch_up(server_vv),
-                    );
+                self.retry = None;
+                self.confirm_ops_through(acked);
+                if behind.is_empty() && !takes_over {
+                    self.behind = None;
+                    self.state_epoch = room_epoch;
+                    self.status = RoomStatus::Connected;
+                    self.push_own_since(seen);
+                } else {
+                    self.status = RoomStatus::Syncing;
+                    self.begin_rewind(behind, seen, takes_over, now_ms);
                 }
                 if core::mem::take(&mut self.missed_delta) {
                     self.enqueue_digest_frame();
                 }
             }
+            // Only the acknowledgement tells which of its own operations the room already knows, so
+            // nothing can be merged before it.
+            SyncBody::SyncDelta { .. } | SyncBody::SyncDigest { .. }
+                if matches!(self.status, RoomStatus::Connecting | RoomStatus::Refused) =>
+            {
+                self.missed_delta = true;
+            }
             SyncBody::SyncDigest {
                 room_epoch,
                 version_vector: remote_vv,
+                people,
                 ..
             } => {
                 if self.room_epoch != 0 && room_epoch != self.room_epoch {
@@ -126,33 +118,15 @@ impl SyncClient {
                         actual: room_epoch,
                     });
                 }
-                let server_seen_local = remote_vv.get(self.peer_id);
-                if server_seen_local > 0 {
-                    self.confirm_ops_through(server_seen_local);
+                let seen = remote_vv.get(self.peer_id);
+                if self.behind.is_none() && self.doc.last_local_seq() > seen {
+                    self.push_own_since(seen);
                 }
-                let catchup = self.catch_up_for(&remote_vv);
-                if !catchup.records.is_empty()
-                    || self.doc.version_vector().get(self.peer_id) > server_seen_local
+                if !self.doc.reported_version().dominates(&remote_vv)
+                    || self.people.revision() < people
                 {
-                    self.sync_outbox.push_back(
-                        SyncFrame::new(
-                            self.room_id,
-                            SyncBody::SyncDelta {
-                                room_epoch: self.room_epoch,
-                                delta: catchup,
-                            },
-                        )
-                        .as_catch_up(remote_vv.clone()),
-                    );
-                }
-                if !self.doc.reported_version().dominates(&remote_vv) {
                     self.enqueue_digest_frame();
                 }
-            }
-            // Only the acknowledgement tells which of its own operations the room already knows, so
-            // nothing can be merged before it.
-            SyncBody::SyncDelta { .. } if self.status == RoomStatus::Connecting => {
-                self.missed_delta = true;
             }
             SyncBody::SyncDelta { room_epoch, delta } => {
                 if self.room_epoch != 0 && room_epoch != self.room_epoch {
@@ -160,6 +134,9 @@ impl SyncClient {
                         expected: self.room_epoch,
                         actual: room_epoch,
                     });
+                }
+                if is_whole && self.behind.as_ref().is_some_and(|b| b.is_settled) {
+                    return self.adopt_room_state(&delta, now_ms);
                 }
                 match self
                     .doc
@@ -173,7 +150,6 @@ impl SyncClient {
                             && delta.version_vector.get(self.peer_id) >= self.judged_through =>
                     {
                         self.doc.close_own_gaps();
-                        self.settle_owed_counts()?;
                     }
                     Ok(_) => {}
                     // Too much is missing to keep more: ask for a complete catch-up instead of
@@ -204,8 +180,23 @@ impl SyncClient {
                 detail,
             } => {
                 // Sequence number 0 stands for no operation: this is about the client itself.
-                if rejected.id.seq == 0 && self.status == RoomStatus::Connecting {
-                    self.refuse_join(reason, detail);
+                if rejected.id.seq == 0
+                    && (self.status == RoomStatus::Connecting || reason.ends_membership())
+                {
+                    if reason == SyncRejectReason::NotJoined && self.status != RoomStatus::Refused {
+                        self.on_reconnect();
+                    } else {
+                        self.refuse_join(reason, detail, now_ms);
+                    }
+                    return Ok(());
+                }
+                // An offer in the name of someone else: nothing here has to be taken back.
+                if rejected.id.seq != 0 && rejected.id.peer != self.peer_id {
+                    self.rejections.push(RejectedOp {
+                        ops: rejected,
+                        reason,
+                        detail,
+                    });
                     return Ok(());
                 }
                 if self.is_retracted(rejected) {
@@ -223,7 +214,13 @@ impl SyncClient {
                     detail,
                 });
             }
-            SyncBody::JoinRoom { .. } | SyncBody::LeaveRoom { .. } => {}
+            SyncBody::People(update) => {
+                if !self.people.follow(&update) {
+                    self.enqueue_digest_frame();
+                }
+            }
+            SyncBody::AccessChanged { role } => self.role = role,
+            SyncBody::JoinRoom { .. } | SyncBody::LeaveRoom { .. } | SyncBody::Offer(_) => {}
         }
         Ok(())
     }

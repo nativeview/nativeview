@@ -5,22 +5,22 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_engine::Viewport;
 use nativeview_engine::devtools::{
     DevToolsPlugin, PluginInspectContext, PluginSurfaceFrame, PluginUiEvent, PluginValue,
 };
-use nativeview_engine::Viewport;
 use nativeview_reactive::{LocalSignal, ScopeId};
 use nativeview_store::NodeStore;
 use nativeview_sync::{
-    sync_devtools_plugin, sync_devtools_plugin_with_log, ManualSyncClock, PeerId,
-    PresenceEntryHeader, PresenceEntryRef, RoomHandle, RoomId, RoomStatus, StateKey, SyncBody,
-    SyncClient, SyncCounterKey, SyncDevToolsLog, SyncFrame, SyncKey, SyncListKey,
-    SyncRejectReason, PRESENCE_FLAG_HAS_CURSOR, PRESENCE_FLAG_HAS_META, SYNC_DEVTOOLS_PLUGIN_ID,
+    ManualSyncClock, PRESENCE_FLAG_HAS_CURSOR, PRESENCE_FLAG_HAS_META, PeerId, PresenceEntryHeader,
+    PresenceEntryRef, RoomHandle, RoomId, RoomStatus, SYNC_DEVTOOLS_PLUGIN_ID, StateKey, SyncBody,
+    SyncClient, SyncCounterKey, SyncDevToolsLog, SyncFrame, SyncKey, SyncListKey, SyncRejectReason,
+    sync_devtools_plugin, sync_devtools_plugin_with_log,
 };
 use nativeview_tables::tables::DebugId;
 use nativeview_test_support::text::live_texts;
-use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
+use nativeview_view::devtools::PluginSurfaceView;
 
 struct MirroredPluginHarness {
     inspected: NodeStore,
@@ -77,7 +77,9 @@ impl MirroredPluginHarness {
     }
 
     fn has_text_containing(&self, needle: &str) -> bool {
-        live_texts(self.host.store()).iter().any(|t| t.contains(needle))
+        live_texts(self.host.store())
+            .iter()
+            .any(|t| t.contains(needle))
     }
 
     fn click_test_id(&mut self, plugin: &mut dyn DevToolsPlugin, test_id: &str) {
@@ -157,7 +159,10 @@ fn sync_plugin_headless_snapshot_and_actions_inspect_all_crdt_kinds_peers_and_lo
 
     let room_id = RoomId::of("design-board");
     let clock = Arc::new(ManualSyncClock::new(1_000));
-    let handle = RoomHandle::local_client_with_clock(room_id, PeerId::new(7), clock);
+    let handle = RoomHandle::from_client_with_clock(
+        SyncClient::with_peer_id(room_id, PeerId::new(7)),
+        clock,
+    );
 
     handle.set_lww(TITLE, &"Roadmap v2".to_owned()).unwrap();
     handle.rga_push(TASKS, &"Ship 4E".to_owned()).unwrap();
@@ -183,8 +188,17 @@ fn sync_plugin_headless_snapshot_and_actions_inspect_all_crdt_kinds_peers_and_lo
     assert_eq!(meta.category, "state");
     assert!(meta.has_ui);
     let action_names: Vec<&str> = meta.actions.iter().map(|a| a.name.as_str()).collect();
-    for required in ["get_state", "list_entries", "list_peers", "clear_log", "flush"] {
-        assert!(action_names.contains(&required), "missing action `{required}`");
+    for required in [
+        "get_state",
+        "list_entries",
+        "list_peers",
+        "clear_log",
+        "flush",
+    ] {
+        assert!(
+            action_names.contains(&required),
+            "missing action `{required}`"
+        );
     }
 
     let inspected = NodeStore::new();
@@ -196,28 +210,55 @@ fn sync_plugin_headless_snapshot_and_actions_inspect_all_crdt_kinds_peers_and_lo
     };
 
     let state = plugin.invoke("get_state", &[], &pctx).unwrap();
-    assert_eq!(state.get("local_peer_id").and_then(PluginValue::as_i64), Some(7));
-    assert_eq!(state.get("status").and_then(PluginValue::as_str), Some("Offline"));
-    assert_eq!(state.get("slot_count").and_then(PluginValue::as_i64), Some(5));
-    assert_eq!(state.get("active_peers").and_then(PluginValue::as_i64), Some(1));
-    assert_eq!(state.get("log_count").and_then(PluginValue::as_i64), Some(2));
+    assert_eq!(
+        state.get("local_peer_id").and_then(PluginValue::as_i64),
+        Some(7)
+    );
+    assert_eq!(
+        state.get("status").and_then(PluginValue::as_str),
+        Some("Offline")
+    );
+    assert_eq!(
+        state.get("slot_count").and_then(PluginValue::as_i64),
+        Some(5)
+    );
+    assert_eq!(
+        state.get("active_peers").and_then(PluginValue::as_i64),
+        Some(1)
+    );
+    assert_eq!(
+        state.get("log_count").and_then(PluginValue::as_i64),
+        Some(2)
+    );
 
     let all_entries = plugin.invoke("list_entries", &[], &pctx).unwrap();
-    assert_eq!(all_entries.get("count").and_then(PluginValue::as_i64), Some(5));
+    assert_eq!(
+        all_entries.get("count").and_then(PluginValue::as_i64),
+        Some(5)
+    );
 
     let lww_entries = plugin
-        .invoke("list_entries", &[("kind".into(), PluginValue::str("lww"))], &pctx)
+        .invoke(
+            "list_entries",
+            &[("kind".into(), PluginValue::str("lww"))],
+            &pctx,
+        )
         .unwrap();
-    assert_eq!(lww_entries.get("count").and_then(PluginValue::as_i64), Some(1));
+    assert_eq!(
+        lww_entries.get("count").and_then(PluginValue::as_i64),
+        Some(1)
+    );
     let lww_list = match lww_entries.get("entries") {
         Some(PluginValue::List(list)) => list,
         _ => unreachable!("entries list expected"),
     };
-    assert!(lww_list[0]
-        .get("label")
-        .and_then(PluginValue::as_str)
-        .unwrap()
-        .starts_with("doc.title"));
+    assert!(
+        lww_list[0]
+            .get("label")
+            .and_then(PluginValue::as_str)
+            .unwrap()
+            .starts_with("doc.title")
+    );
     assert_eq!(
         lww_list[0].get("value").and_then(PluginValue::as_str),
         Some("\"Roadmap v2\"")
@@ -229,9 +270,14 @@ fn sync_plugin_headless_snapshot_and_actions_inspect_all_crdt_kinds_peers_and_lo
         Some(PluginValue::List(list)) => list,
         _ => unreachable!("peers list expected"),
     };
-    assert_eq!(peer_list[0].get("peer_id").and_then(PluginValue::as_i64), Some(9));
     assert_eq!(
-        peer_list[0].get("meta_preview").and_then(PluginValue::as_str),
+        peer_list[0].get("peer_id").and_then(PluginValue::as_i64),
+        Some(9)
+    );
+    assert_eq!(
+        peer_list[0]
+            .get("meta_preview")
+            .and_then(PluginValue::as_str),
         Some("Alice")
     );
 
@@ -243,7 +289,9 @@ fn sync_plugin_headless_snapshot_and_actions_inspect_all_crdt_kinds_peers_and_lo
     // clear_log empties both custom log entries and client rejections.
     let cleared = plugin.invoke("clear_log", &[], &pctx).unwrap();
     assert_eq!(
-        cleared.get("cleared_log_entries").and_then(PluginValue::as_i64),
+        cleared
+            .get("cleared_log_entries")
+            .and_then(PluginValue::as_i64),
         Some(2)
     );
     assert!(log.entries().is_empty());
@@ -255,7 +303,10 @@ fn sync_plugin_ui_roundtrip_filter_flush_and_clear_log_on_connected_client() {
     const SCORE: SyncCounterKey = SyncCounterKey::of("doc.score");
 
     let room_id = RoomId::of("collab-room");
-    let client = Arc::new(Mutex::new(SyncClient::new(room_id, PeerId::new(11))));
+    let client = Arc::new(Mutex::new(SyncClient::with_peer_id(
+        room_id,
+        PeerId::new(11),
+    )));
     {
         let mut c = client.lock().unwrap();
         c.connect();
@@ -264,7 +315,7 @@ fn sync_plugin_ui_roundtrip_filter_flush_and_clear_log_on_connected_client() {
             SyncFrame::new(
                 room_id,
                 SyncBody::JoinAck {
-                    assigned_peer_id: PeerId::new(11),
+                    role: nativeview_sync::PeerRole::CrdtPeer,
                     authority_mode: nativeview_sync::AuthorityMode::ServerValidated,
                     presence_hz: 30,
                     max_presence_bytes: 256,
@@ -277,10 +328,14 @@ fn sync_plugin_ui_roundtrip_filter_flush_and_clear_log_on_connected_client() {
         .unwrap();
         assert_eq!(c.status(), RoomStatus::Connected);
 
-        let op_title = c.set_lww(TITLE.state_key(), &"Spec".to_owned(), 1_010).unwrap();
+        let op_title = c
+            .set_lww(TITLE.state_key(), &"Spec".to_owned(), 1_010)
+            .unwrap();
         c.pn_increment(SCORE.state_key(), 10).unwrap();
 
-        // Simulate a server SyncReject so conflicts appear in the plugin log.
+        // Simulate a server SyncReject so conflicts appear in the plugin log. A refusal of something
+        // that was never sent would be ignored.
+        let _ = c.pop_sync_outbound();
         c.handle_sync_frame(
             SyncFrame::new(
                 room_id,
@@ -326,14 +381,21 @@ fn sync_plugin_ui_roundtrip_filter_flush_and_clear_log_on_connected_client() {
     assert!(harness.has_text_containing("No recorded sync operations or conflicts."));
 
     // Mutate externally & poll_ui -> updated counter value renders cleanly.
-    client.lock().unwrap().pn_increment(SCORE.state_key(), 5).unwrap();
+    client
+        .lock()
+        .unwrap()
+        .pn_increment(SCORE.state_key(), 5)
+        .unwrap();
     harness.poll(&mut plugin);
     assert!(harness.has_text_containing("15 (1 peers)"));
 }
 
 #[test]
 fn sync_plugin_default_constructor_accepts_room_handle() {
-    let handle = RoomHandle::local_client(RoomId::of("quick"), PeerId::new(1));
+    let handle = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        RoomId::of("quick"),
+        PeerId::new(1),
+    ));
     let mut plugin = sync_devtools_plugin(handle);
     let inspected = NodeStore::new();
     let pctx = PluginInspectContext {
@@ -343,5 +405,8 @@ fn sync_plugin_default_constructor_accepts_room_handle() {
         dark_mode: false,
     };
     let state = plugin.invoke("get_state", &[], &pctx).unwrap();
-    assert_eq!(state.get("local_peer_id").and_then(PluginValue::as_i64), Some(1));
+    assert_eq!(
+        state.get("local_peer_id").and_then(PluginValue::as_i64),
+        Some(1)
+    );
 }

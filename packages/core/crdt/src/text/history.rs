@@ -11,7 +11,7 @@ use super::order::RunBody;
 use super::{IdSpan, TextChange, TextError, TextInsert, TextOp, TextReference, TextSeq};
 use crate::history::{History, Undoable};
 use crate::hlc::OpId;
-use crate::ranges::{IdSet, OpIdShift};
+use crate::ranges::IdSet;
 
 /// A local edit: what to send, and what reverts it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,16 +75,6 @@ impl Undoable for TextUndo {
                 true
             }
             _ => false,
-        }
-    }
-
-    fn renumber(&mut self, shift: &OpIdShift) {
-        match self {
-            Self::Remove(spans) => shift.spans(spans),
-            Self::TakeBack { targets, chars, .. } => {
-                shift.spans(targets);
-                shift.spans(chars);
-            }
         }
     }
 
@@ -167,10 +157,6 @@ impl<K: PartialEq> Undoable for (K, TextUndo) {
 
     fn forget(&mut self, ids: IdSpan) -> bool {
         self.1.forget(ids)
-    }
-
-    fn renumber(&mut self, shift: &OpIdShift) {
-        self.1.renumber(shift);
     }
 }
 

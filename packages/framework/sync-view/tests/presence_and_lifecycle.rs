@@ -5,14 +5,14 @@
 use core::cell::{Cell, RefCell};
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::Waker;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use nativeview_abi::SurfaceId;
-use nativeview_reactive::{create_effect, try_use_context, Signal};
+use nativeview_reactive::{Signal, create_effect, try_use_context};
 use nativeview_sync::{
-    encode_single_presence_into, impl_sync_value_cbor, CrdtValue, PeerId, PresenceEntryRef,
-    PresenceOp, RoomId, SyncError, SyncKey, SyncSlotId, SyncValue, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    CrdtValue, PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerId, PresenceEntryRef, PresenceOp, RoomId,
+    SyncError, SyncKey, SyncSlotId, SyncValue, encode_single_presence_into, impl_sync_value_cbor,
 };
 use nativeview_sync_view::prelude::*;
 use nativeview_view::{KeyedRemount, Node, ReactiveSurface, Show, Text};
@@ -43,7 +43,10 @@ fn pump_surface(surface: &mut ReactiveSurface, frame: &mut u64) {
 #[test]
 fn cursor_30hz_updates_trigger_zero_meta_effect_runs_and_zero_meta_decodes() {
     let room_id = RoomId::of("test.view.cursor_isolation");
-    let room = RoomHandle::local_client(room_id, PeerId::new(1));
+    let room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        room_id,
+        PeerId::new(1),
+    ));
 
     let meta_runs = Rc::new(Cell::new(0usize));
     let cursor_runs = Rc::new(Cell::new(0usize));
@@ -136,8 +139,9 @@ fn cursor_30hz_updates_trigger_zero_meta_effect_runs_and_zero_meta_decodes() {
             &bob_bytes,
         )
         .expect("cursor entry");
-        let n = encode_single_presence_into(room_id, PresenceOp::Update, now as u32, entry, &mut buf)
-            .expect("encode move");
+        let n =
+            encode_single_presence_into(room_id, PresenceOp::Update, now as u32, entry, &mut buf)
+                .expect("encode move");
         let _ = room
             .ingest_presence_bytes(&buf[..n], now)
             .expect("ingest move");
@@ -187,7 +191,10 @@ fn cursor_30hz_updates_trigger_zero_meta_effect_runs_and_zero_meta_decodes() {
         }
     }
 
-    let cbor_room = RoomHandle::local_client(room_id, PeerId::new(1));
+    let cbor_room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        room_id,
+        PeerId::new(1),
+    ));
     cbor_room
         .set_local_meta(&CountedMeta("self".to_owned()))
         .expect("local meta");
@@ -213,8 +220,9 @@ fn cursor_30hz_updates_trigger_zero_meta_effect_runs_and_zero_meta_decodes() {
             b"bob",
         )
         .expect("entry");
-        let n = encode_single_presence_into(room_id, PresenceOp::Update, now as u32, entry, &mut buf)
-            .expect("encode");
+        let n =
+            encode_single_presence_into(room_id, PresenceOp::Update, now as u32, entry, &mut buf)
+                .expect("encode");
         let _ = cbor_room
             .ingest_presence_bytes(&buf[..n], now)
             .expect("ingest");
@@ -226,7 +234,10 @@ fn cursor_30hz_updates_trigger_zero_meta_effect_runs_and_zero_meta_decodes() {
 
 #[test]
 fn key_switch_and_unmount_recycle_detached_triggers_with_zero_leaks() {
-    let room = RoomHandle::local_client(RoomId::of("test.view.recycle"), PeerId::new(1));
+    let room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        RoomId::of("test.view.recycle"),
+        PeerId::new(1),
+    ));
     let bridge_box: Rc<RefCell<Option<SyncBridge>>> = Rc::new(RefCell::new(None));
     type CtrlSignals = (Signal<bool>, Signal<u64>);
     let ctrl_box: Rc<RefCell<Option<CtrlSignals>>> = Rc::new(RefCell::new(None));
@@ -284,7 +295,10 @@ fn key_switch_and_unmount_recycle_detached_triggers_with_zero_leaks() {
 
 #[test]
 fn panic_in_default_during_use_synced_state_and_rebind_does_not_leak_or_double_release() {
-    let room = RoomHandle::local_client(RoomId::of("test.view.panic_safety"), PeerId::new(1));
+    let room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        RoomId::of("test.view.panic_safety"),
+        PeerId::new(1),
+    ));
     let k1 = SyncKey::<u64>::from_state_key(StateKey::from_raw(901));
     let k2 = SyncKey::<u64>::from_state_key(StateKey::from_raw(902));
     let k3 = SyncKey::<u64>::from_state_key(StateKey::from_raw(903));
@@ -356,7 +370,10 @@ fn panic_in_default_during_use_synced_state_and_rebind_does_not_leak_or_double_r
 
 #[test]
 fn unmounted_sync_bridge_acquire_slot_trigger_returns_dead_trigger_without_leaking() {
-    let room = RoomHandle::local_client(RoomId::of("test.view.unmounted_bridge"), PeerId::new(1));
+    let room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        RoomId::of("test.view.unmounted_bridge"),
+        PeerId::new(1),
+    ));
     let bridge_box: Rc<RefCell<Option<SyncBridge>>> = Rc::new(RefCell::new(None));
     let show_box: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
     let bb = Rc::clone(&bridge_box);

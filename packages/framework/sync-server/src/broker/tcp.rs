@@ -1,23 +1,23 @@
 //! Auto-reconnecting TCP client broker ([`TcpRoomBroker`]) and shared 4-byte LE length-prefixed
-//! `NVSB` v1 TCP stream framing helpers.
+//! `NVSB` v2 TCP stream framing helpers.
 
 use core::fmt;
 use std::io::IoSlice;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, watch, Notify};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::AbortHandle;
 
 use super::codec::{
-    RoomBrokerHeader, RoomBrokerPacketView, MAX_ROOM_BROKER_FRAME_BYTES, ROOM_BROKER_HEADER_LEN,
+    MAX_ROOM_BROKER_FRAME_BYTES, ROOM_BROKER_HEADER_LEN, RoomBrokerHeader, RoomBrokerPacketView,
 };
-pub use super::relay::{TcpRoomRelay, TcpRoomRelayConfig, DEFAULT_TCP_RELAY_MAX_PEERS};
+pub use super::relay::{DEFAULT_TCP_RELAY_MAX_PEERS, TcpRoomRelay, TcpRoomRelayConfig};
 use super::{RoomBroker, RoomBrokerCallback, RoomBrokerSubscription, SubscriberList};
 
 /// Default bounded per-peer outbound frame queue capacity on [`TcpRoomRelay`] and [`TcpRoomBroker`].
@@ -50,7 +50,7 @@ pub struct TcpRoomBrokerConfig {
     pub initial_backoff: Duration,
     /// Maximum exponential reconnect backoff delay (`>= initial_backoff`).
     pub max_backoff: Duration,
-    /// Maximum permitted `NVSB` v1 frame byte length (`<= MAX_ROOM_BROKER_FRAME_BYTES`).
+    /// Maximum permitted `NVSB` v2 frame byte length (`<= MAX_ROOM_BROKER_FRAME_BYTES`).
     pub max_frame_bytes: usize,
     /// Maximum time allowed to finish reading an in-progress frame (`>= 100 ms`).
     pub frame_read_timeout: Duration,
@@ -88,7 +88,7 @@ impl TcpRoomBrokerConfig {
         self
     }
 
-    /// Sets the maximum accepted `NVSB` v1 frame length in bytes.
+    /// Sets the maximum accepted `NVSB` v2 frame length in bytes.
     #[inline]
     pub const fn with_max_frame_bytes(mut self, max_bytes: usize) -> Self {
         self.max_frame_bytes = if max_bytes < ROOM_BROKER_HEADER_LEN {
@@ -348,9 +348,13 @@ async fn run_tcp_broker_supervisor(
 
         let read_loop = async {
             let mut read_buf = Vec::with_capacity(512);
-            while let Ok(hdr) =
-                read_broker_frame(&mut reader, max_frame_bytes, frame_read_timeout, &mut read_buf)
-                    .await
+            while let Ok(hdr) = read_broker_frame(
+                &mut reader,
+                max_frame_bytes,
+                frame_read_timeout,
+                &mut read_buf,
+            )
+            .await
             {
                 read_exchanged.store(true, Ordering::Release);
                 if let Ok(view) = hdr.into_view(&read_buf[ROOM_BROKER_HEADER_LEN..]) {
@@ -476,7 +480,7 @@ async fn sleep_or_shutdown(delay: Duration, shutdown_rx: &mut watch::Receiver<bo
     }
 }
 
-/// Reads one 4-byte LE length-prefixed `NVSB` v1 frame, validating the 27-byte header on the
+/// Reads one 4-byte LE length-prefixed `NVSB` v2 frame, validating the 27-byte header on the
 /// stack BEFORE allocating payload bytes, bounding in-progress reads with `frame_read_timeout`,
 /// and shrinking oversized reusable buffers back to `<= 64 KiB` on smaller subsequent frames.
 pub(super) async fn read_broker_frame<R: AsyncReadExt + Unpin>(

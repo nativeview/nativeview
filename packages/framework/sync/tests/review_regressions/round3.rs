@@ -10,6 +10,7 @@ fn r3_p0_1_server_validated_compensating_ops_advance_server_vv_and_doc_mut() {
             &self,
             principal: &PeerPrincipal,
             _record: &CrdtRecord,
+            _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {
             if principal.peer_id == self.blocked {
                 Err((SyncRejectReason::Unauthorized, "blocked user"))
@@ -37,9 +38,10 @@ fn r3_p0_1_server_validated_compensating_ops_advance_server_vv_and_doc_mut() {
                 room_id,
                 SyncBody::JoinRoom {
                     last_seq: 0,
+                    room_epoch: 0,
+                    accept_less: false,
                     peer_id: pid,
                     role: PeerRole::CrdtPeer,
-                    token: String::new(),
                     version_vector: VersionVector::new(),
                 },
             ),
@@ -61,7 +63,7 @@ fn r3_p0_1_server_validated_compensating_ops_advance_server_vv_and_doc_mut() {
         SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
-                room_epoch: 1,
+                room_epoch: room.room_epoch(),
                 delta: NvCrdtDelta::new(
                     admin,
                     admin_doc.version_vector().clone(),
@@ -101,7 +103,7 @@ fn r3_p0_1_server_validated_compensating_ops_advance_server_vv_and_doc_mut() {
         SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
-                room_epoch: 1,
+                room_epoch: room.room_epoch(),
                 delta: NvCrdtDelta::new(user, VersionVector::new(), rejected_batch),
             },
         ),

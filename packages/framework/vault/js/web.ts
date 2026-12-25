@@ -33,23 +33,8 @@ export async function loadVaultWasm(
   const imports: WebAssembly.Imports = {
     ...host.imports(),
     nv_vault: {
-      nv_vault_getrandom(ptr: number, len: number): number {
-        const mem = wasmMemory;
-        const cryptoApi = globalThis.crypto;
-        if (!mem || !cryptoApi || typeof cryptoApi.getRandomValues !== 'function') {
-          return -1;
-        }
-        const total = len >>> 0;
-        const base = ptr >>> 0;
-        if (total === 0) return 0;
-        const view = new Uint8Array(mem.buffer, base, total);
-        const maxChunk = 65536;
-        for (let off = 0; off < total; off += maxChunk) {
-          const end = Math.min(off + maxChunk, total);
-          cryptoApi.getRandomValues(view.subarray(off, end));
-        }
-        return 0;
-      },
+      nv_vault_getrandom: (ptr: number, len: number): number =>
+        _nv.fillWasmRandom(wasmMemory, ptr, len),
     },
   };
 

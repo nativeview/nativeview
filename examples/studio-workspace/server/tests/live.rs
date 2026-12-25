@@ -22,7 +22,7 @@ use nativeview_studio_workspace_app::{
     SYNC_EDITS_COUNTER_KEY, WORKSPACE_TITLE_KEY, make_studio_live_room_surface,
     register_web_systems,
 };
-use nativeview_sync::{PeerId, RoomConfig, RoomStatus};
+use nativeview_sync::{RoomConfig, RoomStatus};
 use nativeview_sync_server::{
     HtmlDsdConfig, RoomRegistry, SyncLiveHttpConfig, SyncLiveHttpService, SyncWireServer,
     SyncWireServerConfig, UiHostPool, UiHostPoolConfig, UiHostAppFactory,
@@ -234,7 +234,7 @@ async fn studio_live_room_three_tier_quic_and_http2_dsd_convergence() {
     });
 
     // Connect Native QUIC CRDT peer via WireSyncTransport.
-    let native_room = RoomHandle::local_client(STUDIO_ROOM_ID, PeerId::new(77));
+    let native_room = RoomHandle::local_client(STUDIO_ROOM_ID);
     let quic_uri = NvWireUri {
         host: "127.0.0.1".to_owned(),
         quic_port: Some(wire_server.quic_addr().port()),

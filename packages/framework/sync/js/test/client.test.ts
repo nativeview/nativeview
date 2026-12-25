@@ -6,6 +6,8 @@ import { dirname, resolve } from 'node:path';
 
 import * as _nv from '@nativeview/host';
 import {
+  RefusalReason,
+  RoomAccess,
   RoomStatus,
   SyncClient,
   SyncMethods,
@@ -34,9 +36,11 @@ test('SyncClient.fromWasm + WasmServiceRouter run live CRDT, SyncValue tagged un
 
   try {
     for (const client of [direct, routed]) {
-      const alice = client.createRoom('design-review', 1n);
-      const bob = client.createRoom('design-review', 2n);
+      const alice = client.createRoom('design-review');
+      const bob = client.createRoom('design-review');
       assert.equal(client.liveRoomCount(), 2);
+      const aliceId = client.peerId(alice);
+      assert.notEqual(aliceId, client.peerId(bob), 'every state has an id of its own');
       assert.equal(client.status(alice), RoomStatus.Offline);
 
       // 1. EXT-3 Push Events: fan-out to 2 concurrent docChanged subscribers + unsubscribe.
@@ -76,7 +80,7 @@ test('SyncClient.fromWasm + WasmServiceRouter run live CRDT, SyncValue tagged un
       for (let i = 0; i < variants.length; i += 1) {
         const [k, v] = variants[i]!;
         const op = client.setLww(alice, k, v, 1_000n + BigInt(i));
-        assert.equal(op.peerId, 1n);
+        assert.equal(op.peerId, aliceId);
         assert.deepEqual(client.getLww(alice, k), v);
       }
 
@@ -139,7 +143,7 @@ test('SyncClient.fromWasm + WasmServiceRouter run live CRDT, SyncValue tagged un
       assert.equal(client.ingestPresenceFrame(bob, frame, 3_010n), 1);
       await pTask;
       assert.equal(presenceEvents.length, 1);
-      assert.equal(presenceEvents[0]?.peers[0]?.peerId, 1n);
+      assert.equal(presenceEvents[0]?.peers[0]?.peerId, aliceId);
       assert.deepEqual(presenceEvents[0]?.peers[0]?.meta, metaBytes);
       assert.equal(client.peers(bob).length, 1);
 
@@ -154,6 +158,23 @@ test('SyncClient.fromWasm + WasmServiceRouter run live CRDT, SyncValue tagged un
       refusal[32] = 8;
       client.ingestSyncFrame(alice, refusal, 3_020n);
       assert.equal(client.status(alice), RoomStatus.Refused);
+      assert.equal(client.refusal(alice)?.reason, RefusalReason.UnsupportedVersion);
+      assert.equal(client.access(alice), RoomAccess.ReadWrite);
+
+      // The room says that peer 2 is "Ann", with id "a": operation 8, then the update.
+      assert.equal(client.person(alice, 2n), null);
+      const people = new Uint8Array([
+        ...refusal.subarray(0, 12),
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+        97, 3, 0, 0, 0, 65, 110, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      ]);
+      people[1] = 8;
+      client.ingestSyncFrame(alice, people, 3_030n);
+      assert.deepEqual(client.person(alice, 2n), { id: 'a', name: 'Ann', image: null });
+
+      assert.deepEqual(client.setAside(alice), []);
+      assert.equal(client.offerSetAside(alice), false);
 
       // 5. EXT-4 RAII handle close, double-close, use-after-close, Symbol.dispose.
       alice.close();

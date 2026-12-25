@@ -8,8 +8,8 @@ use nativeview_codec::canonical_f32_bits;
 
 use crate::handles::SharedAny;
 use crate::{
-    decode_presence_meta, MaybeSend, MaybeSync, PeerId, PresenceTable, Shared, SyncError,
-    SyncValue, MAX_PRESENCE_PAYLOAD_BYTES,
+    MAX_PRESENCE_PAYLOAD_BYTES, MaybeSend, MaybeSync, PeerId, People, Person, PresenceTable,
+    Shared, SyncError, SyncValue, decode_presence_meta,
 };
 
 /// Lightweight POD remote cursor entry returned by `presence.cursors()` (zero CBOR decoding).
@@ -31,7 +31,10 @@ pub struct PeerMeta<P> {
     pub peer_id: PeerId,
     /// `true` when this entry represents the local peer.
     pub is_self: bool,
-    /// Decoded custom metadata value, or `None` if absent or incompatible with `P`.
+    /// Who this is, as the server knows it. `None` when it does not, or has not told yet.
+    pub person: Option<Person>,
+    /// What the peer says about itself, decoded: anyone can claim anything here. `None` if absent
+    /// or incompatible with `P`.
     pub meta: Option<P>,
 }
 
@@ -43,10 +46,23 @@ pub struct PeerPresence<P> {
     pub peer_id: PeerId,
     /// `true` when this entry represents the local peer.
     pub is_self: bool,
+    /// Who this is, as the server knows it. `None` when it does not, or has not told yet.
+    pub person: Option<Person>,
     /// Current `(x, y)` cursor coordinates, if advertised.
     pub cursor: Option<(f32, f32)>,
-    /// Decoded custom metadata value, if present.
+    /// What the peer says about itself, if anything: anyone can claim anything here.
     pub meta: Option<P>,
+}
+
+/// A person who is in the room right now, with all their devices and tabs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresentPerson {
+    /// Who this is, as the server knows it. `None` when it does not.
+    pub person: Option<Person>,
+    /// `true` when this is the user of this room handle.
+    pub is_self: bool,
+    /// Their peers. Each has its own cursor and its own metadata.
+    pub peers: Vec<PeerId>,
 }
 
 /// Inline stack-backed local peer presence state (`0` heap allocations on cursor updates).
@@ -81,8 +97,12 @@ impl Default for LocalPresenceState {
 impl LocalPresenceState {
     #[inline]
     pub(crate) fn cursor(&self) -> Option<(f32, f32)> {
-        self.has_cursor
-            .then(|| (f32::from_bits(self.cursor_x_bits), f32::from_bits(self.cursor_y_bits)))
+        self.has_cursor.then(|| {
+            (
+                f32::from_bits(self.cursor_x_bits),
+                f32::from_bits(self.cursor_y_bits),
+            )
+        })
     }
 
     #[inline]
@@ -181,6 +201,7 @@ impl PresenceSnapshotCaches {
         local_peer: PeerId,
         local: &LocalPresenceState,
         table: &PresenceTable,
+        people: &People,
     ) -> Shared<[PeerMeta<P>]>
     where
         P: SyncValue + MaybeSend + MaybeSync + 'static,
@@ -194,11 +215,13 @@ impl PresenceSnapshotCaches {
             return Shared::clone(&*hit);
         }
 
+        let who = |peer| people.of_peer(peer).filter(|p| !p.is_anonymous()).cloned();
         let mut list = Vec::with_capacity(table.active_count() + usize::from(local.registered));
         if local.registered {
             list.push(PeerMeta {
                 peer_id: local_peer,
                 is_self: true,
+                person: who(local_peer),
                 meta: decode_presence_meta::<P>(local.meta_slice()),
             });
         }
@@ -209,6 +232,7 @@ impl PresenceSnapshotCaches {
             list.push(PeerMeta {
                 peer_id: slot.peer_id,
                 is_self: slot.peer_id == local_peer,
+                person: who(slot.peer_id),
                 meta: decode_presence_meta::<P>(meta_bytes),
             });
         }
@@ -226,6 +250,7 @@ impl PresenceSnapshotCaches {
         local_peer: PeerId,
         local: &LocalPresenceState,
         table: &PresenceTable,
+        people: &People,
     ) -> Shared<[PeerPresence<P>]>
     where
         P: SyncValue + Clone + MaybeSend + MaybeSync + 'static,
@@ -241,7 +266,8 @@ impl PresenceSnapshotCaches {
 
         // Join against cached `peers_meta` so 30 Hz cursor moves perform ZERO CBOR decodes
         // while `meta_ver` is unchanged (`peers_meta` is already sorted by `(!is_self, peer_id)`).
-        let peers_meta = self.get_or_build_peers_meta::<P>(meta_ver, local_peer, local, table);
+        let peers_meta =
+            self.get_or_build_peers_meta::<P>(meta_ver, local_peer, local, table, people);
         let mut list = Vec::with_capacity(peers_meta.len());
         for pm in peers_meta.iter() {
             if pm.is_self {
@@ -251,6 +277,7 @@ impl PresenceSnapshotCaches {
             list.push(PeerPresence {
                 peer_id: pm.peer_id,
                 is_self: false,
+                person: pm.person.clone(),
                 cursor,
                 meta: pm.meta.clone(),
             });
@@ -261,20 +288,20 @@ impl PresenceSnapshotCaches {
         built
     }
 
+    /// `key` holds the versions of the remote cursors and of the local one.
     pub(crate) fn get_or_build_all<P>(
         &mut self,
         meta_ver: u32,
-        cursor_ver: u32,
-        local_cursor_ver: u32,
+        key: (u32, u32),
         local_peer: PeerId,
         local: &LocalPresenceState,
         table: &PresenceTable,
+        people: &People,
     ) -> Shared<[PeerPresence<P>]>
     where
         P: SyncValue + Clone + MaybeSend + MaybeSync + 'static,
     {
         let ty = TypeId::of::<P>();
-        let key = (cursor_ver, local_cursor_ver);
         if let Some((v, tid, any)) = self.all.as_ref()
             && *v == key
             && *tid == ty
@@ -283,7 +310,8 @@ impl PresenceSnapshotCaches {
             return Shared::clone(&*hit);
         }
 
-        let peers_meta = self.get_or_build_peers_meta::<P>(meta_ver, local_peer, local, table);
+        let peers_meta =
+            self.get_or_build_peers_meta::<P>(meta_ver, local_peer, local, table, people);
         let mut list = Vec::with_capacity(peers_meta.len());
         for pm in peers_meta.iter() {
             let cursor = if pm.is_self && local.registered {
@@ -294,6 +322,7 @@ impl PresenceSnapshotCaches {
             list.push(PeerPresence {
                 peer_id: pm.peer_id,
                 is_self: pm.is_self,
+                person: pm.person.clone(),
                 cursor,
                 meta: pm.meta.clone(),
             });

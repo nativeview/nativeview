@@ -2,6 +2,7 @@
 //! nobody ever reads a sentence that no one wrote.
 
 use nativeview_editor::{EditorError, Passage, Position};
+use nativeview_sync::RoomPolicy;
 
 use super::harness::{Desk, TEXT};
 
@@ -9,7 +10,7 @@ const SENTENCE: &str = "Payment is due within 14 days.";
 
 type Act<'a> = &'a dyn Fn(&mut Desk, usize);
 
-pub fn passage(desk: &Desk, who: usize, text: &str) -> Passage {
+pub fn passage<P: RoomPolicy>(desk: &Desk<P>, who: usize, text: &str) -> Passage {
     let from = desk.find(who, text);
     let to = Position::new(from.block, from.offset + text.len());
     let editor = &desk.people[who].editor;
@@ -18,7 +19,7 @@ pub fn passage(desk: &Desk, who: usize, text: &str) -> Passage {
         .expect("passage")
 }
 
-pub fn rewrite(desk: &mut Desk, who: usize, old: &str, new: &str) {
+pub fn rewrite<P: RoomPolicy>(desk: &mut Desk<P>, who: usize, old: &str, new: &str) {
     let passage = passage(desk, who, old);
     desk.act(who, |e, c, now| e.rewrite(c, now, &passage, new));
 }
@@ -44,7 +45,7 @@ fn deleted(text: &'static str) -> impl Fn(&mut Desk, usize) {
     }
 }
 
-pub fn undo(desk: &mut Desk, who: usize) -> bool {
+pub fn undo<P: RoomPolicy>(desk: &mut Desk<P>, who: usize) -> bool {
     desk.act(who, |e, c, now| e.undo(c, now))
 }
 
@@ -53,7 +54,7 @@ pub fn redo(desk: &mut Desk, who: usize) -> bool {
 }
 
 /// What somebody sees, open passages with all their versions in a fixed order.
-pub fn seen(desk: &Desk, who: usize) -> Vec<String> {
+pub fn seen<P: RoomPolicy>(desk: &Desk<P>, who: usize) -> Vec<String> {
     let doc = desk.client(who).doc();
     let show = |text: String| {
         let (Some(from), Some(to)) = (text.find('{'), text.find('}')) else {

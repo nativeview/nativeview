@@ -1,25 +1,27 @@
 //! Binary CRDT delta wire format (`NvCrdtDelta`) with `XXH64` integrity verification.
 //!
-//! Layout (little-endian): `magic("NV_CRDT")` | `version(u16=2)` | `sender(u64)` |
-//! `vv_len(u32)` + `(peer:u64, seq:u64)*` | `record_count(u32)` + `(rec_len:u32, tag:u8, body)*` |
+//! Layout (little-endian): `magic("NV_CRDT")` | `version(u16=3)` | `sender(u64)` |
+//! `vv_len(u32)` + `(peer:u64, seq:u64)*` | `unit_count(u32)` + `(id:OpId, len:u32)*` |
+//! `record_count(u32)` + `(rec_len:u32, tag:u8, body)*` |
 //! `checksum(u64 XXH64 over all preceding bytes)`.
 
-use nativeview_hash::xxh64;
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvDecode, NvEncode};
+use nativeview_hash::xxh64;
 
 use super::hlc::{HlcTimestamp, OpId, PeerId, VersionVector};
-pub use super::records::{CrdtRecord, CrdtValue, CrdtWireError};
+pub use super::records::{CrdtRecord, CrdtValue, CrdtWireError, Unit};
 use super::text::IdSpan;
 use super::text::wire::{decode_text_op, encode_text_op};
 
 /// 8-byte self-documenting ASCII magic identifying `NvCrdtDelta` binary frames.
 pub const NV_CRDT_DELTA_MAGIC: [u8; 8] = *b"NV_CRDT\0";
-/// Current `NvCrdtDelta` wire format version (`2`, with `XXH64` checksum).
-pub const NV_CRDT_DELTA_VERSION: u16 = 2;
+/// Current `NvCrdtDelta` wire format version.
+pub const NV_CRDT_DELTA_VERSION: u16 = 3;
 /// Domain-separated `XXH64` seed for `NvCrdtDelta` integrity checksums.
 pub const NV_CRDT_XXH64_SEED: u64 = 0x4E56_455F_4352_4454; // "NV_CRDT"
-/// Minimum valid frame size: magic(8) + ver(2) + sender(8) + vv_len(4) + rec_count(4) + cksum(8).
-pub const NV_CRDT_DELTA_MIN_LEN: usize = 34;
+/// Minimum valid frame size: magic(8) + ver(2) + sender(8) + vv_len(4) + unit_count(4) +
+/// rec_count(4) + cksum(8).
+pub const NV_CRDT_DELTA_MIN_LEN: usize = 38;
 /// Maximum accepted binary `NvCrdtDelta` frame length in bytes (16 MiB).
 pub const MAX_WIRE_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum number of entries allowed in a decoded `VersionVector`.
@@ -39,6 +41,7 @@ const TAG_RGA_DELETE: u8 = 7;
 const TAG_ORSET_ADD_STR: u8 = 8;
 const TAG_TEXT: u8 = 9;
 const TAG_SKIPPED: u8 = 10;
+const TAG_RGA_REFUSED: u8 = 11;
 
 const VAL_UNIT: u8 = 0;
 const VAL_BOOL: u8 = 1;
@@ -61,18 +64,28 @@ pub struct NvCrdtDelta {
     pub sender: PeerId,
     /// Sender's causal frontier at the time the delta was constructed.
     pub version_vector: VersionVector,
+    /// Units among the records, in ascending order: each is accepted or refused as a whole.
+    pub units: Vec<Unit>,
     /// Ordered sequence of CRDT operation records.
     pub records: Vec<CrdtRecord>,
 }
 
 impl NvCrdtDelta {
-    /// Creates an [`NvCrdtDelta`] from `sender`, `version_vector`, and `records`.
+    /// Creates an [`NvCrdtDelta`] from `sender`, `version_vector`, and `records`, without units.
     pub fn new(sender: PeerId, version_vector: VersionVector, records: Vec<CrdtRecord>) -> Self {
         Self {
             sender,
             version_vector,
+            units: Vec::new(),
             records,
         }
+    }
+
+    /// Says which records belong together. `units` must be in ascending order.
+    #[must_use]
+    pub fn with_units(mut self, units: Vec<Unit>) -> Self {
+        self.units = units;
+        self
     }
 
     /// Encodes this delta into a freshly allocated `XXH64`-verified binary frame.
@@ -104,6 +117,13 @@ impl NvCrdtDelta {
         for (peer, seq) in self.version_vector.iter() {
             peer.encode(w)?;
             w.write_u64(seq);
+        }
+
+        check_limit("units", self.units.len(), MAX_RECORDS)?;
+        w.write_u32(self.units.len() as u32);
+        for unit in &self.units {
+            unit.ids.id.encode(w)?;
+            w.write_u32(unit.ids.len);
         }
 
         w.write_u32(self.records.len() as u32);
@@ -163,6 +183,20 @@ impl NvCrdtDelta {
             version_vector.set_max(peer, seq);
         }
 
+        let unit_count = r.read_u32()? as usize;
+        check_limit("units", unit_count, MAX_RECORDS)?;
+        r.ensure_remaining(unit_count.saturating_mul(20))?;
+        let mut units: Vec<Unit> = Vec::with_capacity(unit_count);
+        for _ in 0..unit_count {
+            let unit = Unit {
+                ids: decode_ids(&mut r)?,
+            };
+            if units.last().is_some_and(|last| !last.is_before(&unit)) {
+                return Err(CrdtWireError::InvalidPayload("units overlap"));
+            }
+            units.push(unit);
+        }
+
         let record_count = r.read_u32()? as usize;
         check_limit("records", record_count, MAX_RECORDS)?;
         r.ensure_remaining(record_count.saturating_mul(5))?;
@@ -181,13 +215,25 @@ impl NvCrdtDelta {
         Ok(Self {
             sender,
             version_vector,
+            units,
             records,
         })
     }
 }
 
+fn decode_ids(r: &mut ByteReader<'_>) -> Result<IdSpan, CrdtWireError> {
+    let ids = IdSpan::new(OpId::decode(r)?, r.read_u32()?);
+    ids.validate()
+        .map_err(|_| CrdtWireError::InvalidPayload("id span is invalid"))?;
+    Ok(ids)
+}
+
 #[inline]
-pub(crate) fn check_limit(kind: &'static str, count: usize, max: usize) -> Result<(), CrdtWireError> {
+pub(crate) fn check_limit(
+    kind: &'static str,
+    count: usize,
+    max: usize,
+) -> Result<(), CrdtWireError> {
     if count > max {
         Err(CrdtWireError::LimitExceeded { kind, count, max })
     } else {
@@ -373,8 +419,27 @@ fn encode_record(rec: &CrdtRecord, w: &mut ByteWriter) -> Result<(), CrdtWireErr
             ids.id.encode(w)?;
             w.write_u32(ids.len);
         }
+        CrdtRecord::RgaRefused {
+            namespace,
+            list_id,
+            id,
+            after_id,
+        } => {
+            w.write_u8(TAG_RGA_REFUSED);
+            w.write_u16(*namespace);
+            w.write_u64(*list_id);
+            id.encode(w)?;
+            after_id.encode(w)?;
+        }
     }
     Ok(())
+}
+
+fn decode_anchor(r: &mut ByteReader<'_>) -> Result<Option<OpId>, CrdtWireError> {
+    r.read_opt(OpId::decode).map_err(|e| match e {
+        CodecError::BadBool(_) => CrdtWireError::InvalidPayload("RGA anchor flag must be 0 or 1"),
+        other => CrdtWireError::from(other),
+    })
 }
 
 fn decode_record(r: &mut ByteReader<'_>) -> Result<CrdtRecord, CrdtWireError> {
@@ -416,14 +481,7 @@ fn decode_record(r: &mut ByteReader<'_>) -> Result<CrdtRecord, CrdtWireError> {
             let namespace = r.read_u16()?;
             let list_id = r.read_u64()?;
             let id = OpId::decode(r)?;
-            let after_id = r
-                .read_opt(OpId::decode)
-                .map_err(|e| match e {
-                    CodecError::BadBool(_) => {
-                        CrdtWireError::InvalidPayload("RGA anchor flag must be 0 or 1")
-                    }
-                    other => CrdtWireError::from(other),
-                })?;
+            let after_id = decode_anchor(r)?;
             Ok(CrdtRecord::RgaInsert {
                 namespace,
                 list_id,
@@ -448,12 +506,15 @@ fn decode_record(r: &mut ByteReader<'_>) -> Result<CrdtRecord, CrdtWireError> {
             text_id: r.read_u64()?,
             op: decode_text_op(r)?,
         }),
-        TAG_SKIPPED => {
-            let ids = IdSpan::new(OpId::decode(r)?, r.read_u32()?);
-            ids.validate()
-                .map_err(|_| CrdtWireError::InvalidPayload("skipped id span is invalid"))?;
-            Ok(CrdtRecord::Skipped { ids })
-        }
+        TAG_SKIPPED => Ok(CrdtRecord::Skipped {
+            ids: decode_ids(r)?,
+        }),
+        TAG_RGA_REFUSED => Ok(CrdtRecord::RgaRefused {
+            namespace: r.read_u16()?,
+            list_id: r.read_u64()?,
+            id: OpId::decode(r)?,
+            after_id: decode_anchor(r)?,
+        }),
         other => Err(CrdtWireError::UnknownOpTag(other)),
     }
 }

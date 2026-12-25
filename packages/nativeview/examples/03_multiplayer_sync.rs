@@ -6,15 +6,15 @@
 //! cargo run -p nativeview --example 03_multiplayer_sync --features sync
 //! ```
 
-use nativeview::sync::{MemorySyncHub, PeerId, RoomConfig, RoomId, StateKey, SyncClient};
+use nativeview::sync::{MemorySyncHub, RoomConfig, RoomId, StateKey, SyncClient};
 
 const ROOM: RoomId = RoomId::of("examples.board.1");
 const TITLE: StateKey = StateKey::of("doc.title");
 
 fn main() {
     let mut hub = MemorySyncHub::new(RoomConfig::new(ROOM));
-    let alice = hub.add_client(SyncClient::new(ROOM, PeerId::new(1)));
-    let bob = hub.add_client(SyncClient::new(ROOM, PeerId::new(2)));
+    let alice = hub.add_client(SyncClient::new(ROOM));
+    let bob = hub.add_client(SyncClient::new(ROOM));
 
     if let Err(err) = hub.pump_until_idle(1_000, 16) {
         eprintln!("handshake failed: {err:?}");

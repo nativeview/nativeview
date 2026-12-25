@@ -86,7 +86,7 @@ export async function runFormSecurityAndResilienceSuites({
       evalJs(
         tab1.cdp,
         `(() => {
-          const cur = document.querySelector('[data-testid="remote-cursor-22"]');
+          const cur = document.querySelector('[data-testid^="remote-cursor-"][data-peer-name="Bob"]');
           const cnt = document.querySelector('[data-testid="collab-online-count"]')?.textContent?.trim();
           return !cur && cnt === "2 online";
         })()`,
@@ -169,7 +169,7 @@ export async function runFormSecurityAndResilienceSuites({
       })()`,
     ),
   );
-  const wtOnlyUrl = `${studioOrigin}/?app=studio&ws=off&wt=${encodeURIComponent(server.info.WT_URL)}&sync_token=${encodeURIComponent(SYNC_TOKEN)}&peer=WtProbe&peer_id=44`;
+  const wtOnlyUrl = `${studioOrigin}/?app=studio&ws=off&wt=${encodeURIComponent(server.info.WT_URL)}&sync_token=${encodeURIComponent(SYNC_TOKEN)}&peer=WtProbe`;
   await tabWt.cdp.send("Page.navigate", { url: wtOnlyUrl });
   await waitFor("Tab4 ?wt= Studio WASM mounted", () =>
     evalJs(tabWt.cdp, `Boolean(document.querySelector('[data-testid="workspace-root"]'))`),

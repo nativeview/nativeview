@@ -24,7 +24,8 @@ use nativeview_view::{For, Node, ReactiveSurface, Show, Text, View, component, v
 
 use crate::collab::{
     DEFAULT_WORKSPACE_TITLE, LIVE_ADD_NOTE_PATH, LIVE_UPDATE_TITLE_PATH, SHARED_NOTES_KEY,
-    SYNC_EDITS_COUNTER_KEY, StudioPeerMeta, WORKSPACE_TITLE_KEY, peer_tone,
+    SYNC_EDITS_COUNTER_KEY, StudioPeerMeta, WORKSPACE_TITLE_KEY, peer_look,
+    peer_tone,
 };
 use crate::state::StudioConfig;
 use crate::theme::studio_theme;
@@ -156,12 +157,8 @@ fn StudioLiveRoomView(
                                     .iter()
                                     .map(|peer| {
                                         let pid = peer.peer_id.0;
-                                        let (name, cidx) = match &peer.meta {
-                                            Some(m) if !m.name.is_empty() => {
-                                                (m.name.clone(), m.color_idx)
-                                            }
-                                            _ => (format!("Peer-{pid}"), (pid % 5) as u8),
-                                        };
+                                        let (name, cidx) =
+                                            peer_look(peer.person.as_ref(), peer.peer_id);
                                         (pid, name, cidx)
                                     })
                                     .collect::<Vec<_>>()

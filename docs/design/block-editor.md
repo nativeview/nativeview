@@ -126,10 +126,17 @@ Built in `packages/framework/sync` (`doc/text.rs`, `client/text.rs`, `room/text.
 
 - **One id per character.** A text record takes a range of its author's sequence numbers, so gap tracking works on ranges. Typing that was not sent yet joins the last record.
 - **Refusal.** The author retracts exactly the refused operation. If accepted text hangs below refused text, the room keeps the refused ids as an invisible placeholder and sends it along; it creates one only when something accepted refers to it, so a peer without write permission leaves no trace.
+- **Units: all or nothing** (`SyncClient::unit`, `RoomHandle::unit`, `RoomPolicy::validate_unit`). What a user does in one go has consecutive ids and one verdict. A delta names its units next to its records (`NvCrdtDelta::units`), so nothing about a record changes and a catch-up can send joined runs of text; the receiver cuts them at the border of a unit. The room checks everything that could fail (the rule, the kind of every slot, limits, references) before it applies the first record. Every replica remembers which operations were one unit (`SyncDoc::unit_of`), so its author sends it whole again after a lost connection. An action that fails halfway is taken back and nobody hears of it. `RoomHandle::edit_text` is one unit, and so is every command of the editor.
+  A unit may take 4 MiB, about 1,300 pages of plain text. It travels in one frame, which holds 16 MiB: a whole room has to fit into one for whoever joins, so parts of a unit in several frames would only allow documents nobody can open.
+- **A refused list entry leaves its place** (`CrdtRecord::RgaRefused`) if an accepted one stands behind it, as refused text does.
 - **One verdict.** The room judges every operation once, even when it arrives again inside a larger catch-up record. It repeats its refusals whenever the author asks for a catch-up.
 - **Text typed and deleted before it was sent** never leaves the client, online or offline, unless its author undoes the delete later.
 - **Nobody decides about text that does not exist yet.** The room refuses a delete of characters, or a statement about a delete, that it has never seen. Only an author's own operations may overtake each other and wait.
-- **Starting again without local state.** `JoinRoom` carries the highest number the client ever sent. If the room knows a higher one, the peer lost its state: the room closes the gaps nobody can fill any more, and the client renumbers what it did before joining, which nobody has seen yet. A new peer id per start would avoid the renumbering, but every start would add an entry to all version vectors for good (a join carries at most 4,096), and a person's text would belong to a different author each time.
+- **A peer id belongs to one local state.** It is random. Whoever starts without local state is a new peer, so no id is ever used twice and nothing has to be renumbered. The author of a text is the person behind the peer, not the peer. A join carries the last number the client used; if the room knows a later one, somebody uses a copy of an older state, and the room refuses it. The price is one entry in all version vectors per session that wrote something (measured: 16 bytes in every join and digest, so 32 KB after 2,000 such sessions; a keystroke stays at 126 bytes).
+- **The room confirms what is stored** (`RoomStorage::App`, `Room::confirm_saved`). Everyone else sees an edit at once; only its author waits.
+- **A room that knows less than a client** went on from an older copy. It draws a new epoch each time it is loaded, so clients compare what they know. The client takes over the state of the room and sends its own operations again, under the ids they had. What has lost its place goes to where its left neighbor is now (`client/rewind.rs`). Others may know the old place, so after a restart of the room every client takes over its whole state once. What others wrote is set aside, because the room cannot tell whether they really wrote it. Rejected: merging it into the document on the client alone, which leaves two versions that never meet; sending it as before, which lets everybody write in the name of others.
+- **People.** A `PeerId` is the author of a run; the room keeps whose it is (`Room::people`, `sync/src/people.rs`) for good, as part of its saved state. The person comes from the connection, never from the client. A policy gets the principal and the people, so “may this person take back that delete” can be answered for all their devices.
+- **Access changes** while connected: `Room::recheck_access` asks the policy again. Whoever is out hears `AccessRevoked` and nothing else; what they had queued stays with them.
 - **Refused joins** end in `RoomStatus::Refused` with a reason, also when client and room speak different versions: the frame header and the refusal never change their layout. Local edits stay and reach the room if a later join succeeds.
 - **Granularity.** A policy judges records, and a paragraph typed offline is one record. Policies decide who may write where; they cannot censor words.
 - **Observers** hold a revision. `changes` returns splices and formatting ranges since then, flagged local or remote, or asks for a full read when more than 256 changes were missed.
@@ -215,7 +222,7 @@ Rejected: writing the new text into the same sequence. Both versions then stand 
 
 ### 3.4 Statements (planned)
 
-This replaces how § 3.3 replaces passages, decides about suggestions, and undoes. Nothing of it is built yet.
+This replaces how § 3.3 replaces passages, decides about suggestions, and undoes. Step 1 of the order at the end is built.
 
 **The problem.** A rewrite is two things today: deletes in the old text and an entry in the log. Each has its own rule for who switched it off (`Votes` in the text, voices in the log), and both travel and are judged on their own. Whenever the two disagree, words are lost or a sentence appears that nobody wrote: two people who decide differently at the same time leave two empty versions, a refused entry leaves its deletes behind, and undoing a rewrite below another one puts the old words next to the new ones.
 
@@ -227,13 +234,10 @@ This replaces how § 3.3 replaces passages, decides about suggestions, and undoe
 
 #### Units: all or nothing
 
-`CrdtRecord::Unit` holds the records of one user action with consecutive ids of one author. The room gives one verdict for it, everybody applies it in one go, and a refusal names all its ids, so the author takes all of it back. This belongs in `nativeview-sync`, not in the editor: moving a card from one list to another or a booking with its counter have the same problem.
+Built, see § 3.2. This belongs in `nativeview-sync`, not in the editor: moving a card from one list to another or a booking with its counter have the same problem.
 
-- `RoomPolicy::validate_unit(principal, doc, records)` judges it. By default it asks `validate_record` for each record, and one refusal refuses all. A policy that wants "text of this peer only with its origin" can now see both together; `nativeview_editor::names_its_origin(records, kind)` answers that question.
-- The room checks everything that could fail (kind of the slot, limits, references) before it applies the first record.
-- A single record, such as a keystroke, is its own unit and travels as today. Typing does not join a unit.
-- The author remembers where its units begin and end, so a catch-up sends them whole again. A unit larger than a frame is an error for its author before anything is written.
-- A refused list entry that accepted ones hang below becomes a placeholder, as refused text does today.
+- A policy that wants "text of this peer only with its origin" sees both together in `validate_unit`; `nativeview_editor::names_its_origin(records, kind)` answers that question.
+- A single record, such as a keystroke, is its own unit and travels as it is. Typing does not join a unit.
 
 #### Saying what is in effect
 
@@ -380,7 +384,7 @@ A keystroke costs a whole read, and seven times the blocks cost twenty times as 
 
 Each step lands alone, green, with the table above as tests that are red first.
 
-1. `Unit` and `validate_unit` in `nativeview-crdt` and `nativeview-sync`, placeholders for refused list entries. The editor sends its transactions as units. This closes P12.
+1. (Built, § 3.2.) `Unit` and `validate_unit` in `nativeview-crdt` and `nativeview-sync`, placeholders for refused list entries. The editor sends its transactions as units. This closes P12.
 2. `Say` in both crates, `History` on top of it, `TakeBack` goes. The editor's undo becomes `Say`, `rank` goes.
 3. One `passage_state`, places, conflicts, `Choose`, versions with authors and choices. This closes P1 to P9, P20, P21.
 4. Proposed units, `withdraw`, `Beside`, states for every part. This closes P16 to P18.

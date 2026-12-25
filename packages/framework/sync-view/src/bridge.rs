@@ -6,11 +6,11 @@ use core::marker::PhantomData;
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    create_child_scope, current_scope_id, current_surface_waker, in_scope, notify_triggers,
-    on_cleanup_in_scope, provide_context_in_scope, register_drain_hook, try_use_context, ScopeId,
-    SlotTriggerTable, StoredValue, Trigger,
+    ScopeId, SlotTriggerTable, StoredValue, Trigger, create_child_scope, current_scope_id,
+    current_surface_waker, in_scope, notify_triggers, on_cleanup_in_scope,
+    provide_context_in_scope, register_drain_hook, try_use_context,
 };
-use nativeview_sync::{RejectedOp, RoomStatus, Shared, SyncSlotId};
+use nativeview_sync::{PeerRole, RejectedOp, RoomStatus, Shared, SyncSlotId};
 use nativeview_view::{ChildTarget, IntoProp, KeyedRemount, MountCx, Prop, View};
 
 use crate::runtime::RoomHandle;
@@ -105,13 +105,14 @@ impl SyncBridge {
         &self.room
     }
 
-    /// Returns the reactive [`Trigger`] notified when [`RoomStatus`] changes.
+    /// Returns the reactive [`Trigger`] notified when [`RoomStatus`] or the role of the user changes.
     #[inline]
     pub fn status_trigger(&self) -> Trigger {
         self.status_trigger
     }
 
-    /// Returns the reactive [`Trigger`] notified on peer join, leave, or metadata edits.
+    /// Returns the reactive [`Trigger`] notified on peer join, leave, or metadata edits, and
+    /// when people of the room change.
     #[inline]
     pub fn presence_meta_trigger(&self) -> Trigger {
         self.presence_meta_trigger
@@ -241,9 +242,7 @@ impl UseRoomStatus {
     /// document or presence updates).
     #[inline]
     pub fn get(&self) -> RoomStatus {
-        let (room, trig) = self
-            .bridge
-            .with(|b| (b.room().clone(), b.status_trigger()));
+        let (room, trig) = self.bridge.with(|b| (b.room().clone(), b.status_trigger()));
         trig.track();
         room.status()
     }
@@ -259,6 +258,13 @@ impl UseRoomStatus {
     pub fn refusal(&self) -> Option<RejectedOp> {
         let _ = self.get();
         self.bridge.with(|b| b.room().join_refusal())
+    }
+
+    /// What the room lets the user do, for example to lock an editor for a
+    /// [`PeerRole::ReadOnly`] user. The server can change it while connected. Tracks the status.
+    pub fn role(&self) -> PeerRole {
+        let _ = self.get();
+        self.bridge.with(|b| b.room().role())
     }
 
     /// Convenience helper checking `self.get() == RoomStatus::Connected`.

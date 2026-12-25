@@ -4,7 +4,6 @@ use std::fmt;
 
 use nativeview_codec::CodecError;
 
-use crate::ranges::OpIdShift;
 use super::hlc::{HlcTimestamp, OpId, PeerId};
 use super::text::{IdSpan, TextOp};
 
@@ -244,6 +243,18 @@ pub enum CrdtRecord {
         /// The operation.
         op: TextOp,
     },
+    /// Place of a list element whose insert was refused. It is never visible. Accepted elements
+    /// hang below it, so everybody needs to know where it stood.
+    RgaRefused {
+        /// Logical namespace ID.
+        namespace: u16,
+        /// List entity identifier.
+        list_id: u64,
+        /// Operation ID of the refused insert.
+        id: OpId,
+        /// Anchor element ID (`None` = list head).
+        after_id: Option<OpId>,
+    },
     /// Operations the sender does not pass on, because they were refused or had no effect. The
     /// receiver counts them as seen, so its version vector has no gap.
     Skipped {
@@ -265,39 +276,39 @@ impl CrdtRecord {
             Self::OrSetRemove { remove_op, .. } | Self::RgaDelete { remove_op, .. } => {
                 IdSpan::new(*remove_op, 1)
             }
-            Self::RgaInsert { id, .. } => IdSpan::new(*id, 1),
+            Self::RgaInsert { id, .. } | Self::RgaRefused { id, .. } => IdSpan::new(*id, 1),
             Self::Text { op, .. } => op.op_ids(),
             Self::Skipped { ids } => *ids,
         }
     }
 
-    /// Moves every id in this record, for renumbering operations nobody else has seen.
-    pub fn renumber(&mut self, shift: &OpIdShift) {
+    /// Bytes held by its text, values, and lists.
+    pub fn heap_bytes(&self) -> usize {
         match self {
-            Self::LwwSet { op_id, .. }
-            | Self::GCounterSet { op_id, .. }
-            | Self::PnCounterSet { op_id, .. }
-            | Self::OrSetAddU64 { op_id, .. }
-            | Self::OrSetAddString { op_id, .. } => shift.id(op_id),
-            Self::OrSetRemove {
-                removed_tag: target,
-                remove_op,
-                ..
-            }
-            | Self::RgaDelete {
-                target_id: target,
-                remove_op,
-                ..
-            } => {
-                shift.id(target);
-                shift.id(remove_op);
-            }
-            Self::RgaInsert { id, after_id, .. } => {
-                shift.id(id);
-                after_id.iter_mut().for_each(|id| shift.id(id));
-            }
-            Self::Text { op, .. } => op.renumber(shift),
-            Self::Skipped { ids } => shift.id(&mut ids.id),
+            Self::LwwSet { value, .. } | Self::RgaInsert { value, .. } => value.heap_bytes(),
+            Self::OrSetAddString { key, .. } => key.len(),
+            Self::Text { op, .. } => op.heap_bytes(),
+            _ => 0,
         }
+    }
+}
+
+/// Operations of one author that count together or not at all: what one user action did to any
+/// number of slots.
+///
+/// Whoever judges them gives one verdict, and a refusal takes all of them back. Records in a unit
+/// have consecutive ids. Some may be missing, because later ones of the same author replaced them
+/// before they were sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Unit {
+    /// All its ids.
+    pub ids: IdSpan,
+}
+
+impl Unit {
+    /// Whether this unit comes before `other` in a list of them.
+    pub(crate) fn is_before(&self, other: &Self) -> bool {
+        let (last, first) = (self.ids.last(), other.ids.id);
+        (last.peer.0, last.seq) < (first.peer.0, first.seq)
     }
 }

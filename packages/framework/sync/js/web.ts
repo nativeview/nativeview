@@ -6,8 +6,11 @@ import {
   decodeSyncOpIdWire,
   decodeSyncValueWire,
   encodePeerPresenceWire,
+  encodeRoomRefusalWire,
+  encodeSetAsideTextWire,
   encodeSyncListItemWire,
   encodeSyncOpIdWire,
+  encodeSyncPersonWire,
   encodeSyncValueWire,
   type SyncDirectWasmExports,
 } from './sync_hybrid.generated.ts';
@@ -30,8 +33,17 @@ export async function loadSyncWasm(
   router?: _nv.WasmServiceRouter,
 ): Promise<LoadedSyncModule> {
   const host = new _nv.DirectWasmHost();
-  const instance = await _nv.instantiateWasmModule(source, host.imports());
+  let memory: WebAssembly.Memory | null = null;
+  const imports: WebAssembly.Imports = {
+    ...host.imports(),
+    nv_sync: {
+      nv_sync_getrandom: (ptr: number, len: number): number =>
+        _nv.fillWasmRandom(memory, ptr, len),
+    },
+  };
+  const instance = await _nv.instantiateWasmModule(source, imports);
   const exports = instance.exports as unknown as SyncDirectWasmExports;
+  memory = exports.memory;
   const client = SyncClient.fromWasm(exports, host);
   let unregister: (() => void) | null = null;
   let disposed = false;
@@ -55,9 +67,8 @@ export async function loadSyncWasm(
           case SyncMethods.createRoom: {
             const r = new _nv.WireReader(request);
             const roomName = r.readStr();
-            const peerId = r.readU64();
             r.requireEnd();
-            const h = client.createRoom(roomName, peerId);
+            const h = client.createRoom(roomName);
             const w = new _nv.WireWriter();
             w.putU64(h.requireRawValue());
             return w.toBytes();
@@ -76,6 +87,68 @@ export async function loadSyncWasm(
             const out = client.status(new SyncRoomHandle(raw));
             const w = new _nv.WireWriter();
             w.putU32(out);
+            return w.toBytes();
+          }
+          case SyncMethods.peerId: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            const out = client.peerId(new SyncRoomHandle(raw));
+            const w = new _nv.WireWriter();
+            w.putU64(out);
+            return w.toBytes();
+          }
+          case SyncMethods.setAside: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            const list = client.setAside(new SyncRoomHandle(raw));
+            const w = new _nv.WireWriter();
+            w.putU32(list.length);
+            for (const text of list) encodeSetAsideTextWire(w, text);
+            return w.toBytes();
+          }
+          case SyncMethods.offerSetAside: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            return new Uint8Array([client.offerSetAside(new SyncRoomHandle(raw)) ? 1 : 0]);
+          }
+          case SyncMethods.dropSetAside: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            client.dropSetAside(new SyncRoomHandle(raw));
+            return new Uint8Array(0);
+          }
+          case SyncMethods.refusal: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            const out = client.refusal(new SyncRoomHandle(raw));
+            const w = new _nv.WireWriter();
+            w.putU8(out === null ? 0 : 1);
+            if (out !== null) encodeRoomRefusalWire(w, out);
+            return w.toBytes();
+          }
+          case SyncMethods.access: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            const out = client.access(new SyncRoomHandle(raw));
+            const w = new _nv.WireWriter();
+            w.putU32(out);
+            return w.toBytes();
+          }
+          case SyncMethods.person: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const peerId = r.readU64();
+            r.requireEnd();
+            const out = client.person(new SyncRoomHandle(raw), peerId);
+            const w = new _nv.WireWriter();
+            w.putU8(out === null ? 0 : 1);
+            if (out !== null) encodeSyncPersonWire(w, out);
             return w.toBytes();
           }
           case SyncMethods.connect: {

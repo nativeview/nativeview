@@ -10,20 +10,19 @@
 //! 4. `TcpRoomBroker` outbound overflow resync recovery without livelock + 3-node bounded resync
 //!    amplification check.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use nativeview_crdt::PeerId;
 use nativeview_sync::{
-    decode_presence_meta, RoomConfig, RoomHandle, RoomId, RoomStatus, SyncCounterKey, SyncKey,
-    SyncListKey, RESERVED_SERVER_NODE_PEER_MIN,
+    RESERVED_SERVER_NODE_PEER_MIN, RoomConfig, RoomHandle, RoomId, RoomStatus, SyncCounterKey,
+    SyncKey, SyncListKey, decode_presence_meta,
 };
 use nativeview_sync_server::{
-    encode_room_packet, RoomBroker, RoomBrokerKind, RoomBrokerNotification, RoomRegistry,
-    SyncWireServer, SyncWireServerConfig, TcpRoomBroker, TcpRoomBrokerConfig, TcpRoomRelay,
-    TcpRoomRelayConfig, WireSyncTransport, ROOM_BROKER_HEADER_LEN, ROOM_BROKER_MAGIC,
-    ROOM_BROKER_VERSION,
+    ROOM_BROKER_HEADER_LEN, ROOM_BROKER_MAGIC, ROOM_BROKER_VERSION, RoomBroker, RoomBrokerKind,
+    RoomBrokerNotification, RoomRegistry, SyncWireServer, SyncWireServerConfig, TcpRoomBroker,
+    TcpRoomBrokerConfig, TcpRoomRelay, TcpRoomRelayConfig, WireSyncTransport, encode_room_packet,
 };
 use nativeview_wire::{
     NvWireClientConfig, NvWireServer, NvWireServerConfig, NvWireTransportKind, NvWireUri,
@@ -78,9 +77,7 @@ async fn tcp_relay_and_broker_live_two_node_quic_e2e_and_partition_recovery() {
         broker_cfg,
     ));
     let broker2 = Arc::new(TcpRoomBroker::connect_with_config(
-        relay_addr,
-        handle,
-        broker_cfg,
+        relay_addr, handle, broker_cfg,
     ));
 
     assert!(
@@ -144,8 +141,10 @@ async fn tcp_relay_and_broker_live_two_node_quic_e2e_and_partition_recovery() {
 
     let peer_a = PeerId::new(1_001);
     let peer_b = PeerId::new(2_002);
-    let room_a = RoomHandle::local_client(room_id, peer_a);
-    let room_b = RoomHandle::local_client(room_id, peer_b);
+    let room_a =
+        RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(room_id, peer_a));
+    let room_b =
+        RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(room_id, peer_b));
 
     let cert1 = wire1.cert_sha256();
     let cert2 = wire2.cert_sha256();
@@ -304,8 +303,12 @@ async fn tcp_relay_and_broker_live_two_node_quic_e2e_and_partition_recovery() {
             let t = now_ms();
             let _ = client_a.pump(t);
             let _ = client_b.pump(t);
-            let d_n1 = reg1.with_room_doc(room_id, |d| d.canonical_digest()).unwrap();
-            let d_n2 = reg2.with_room_doc(room_id, |d| d.canonical_digest()).unwrap();
+            let d_n1 = reg1
+                .with_room_doc(room_id, |d| d.canonical_digest())
+                .unwrap();
+            let d_n2 = reg2
+                .with_room_doc(room_id, |d| d.canonical_digest())
+                .unwrap();
             let d_a = room_a.with_doc(|d| d.canonical_digest());
             let d_b = room_b.with_doc(|d| d.canonical_digest());
             let values_ok = room_a.with_doc(|d| {
@@ -414,8 +417,10 @@ async fn tcp_relay_and_broker_live_two_node_ws_e2e() {
 
     let peer_a = PeerId::new(3_001);
     let peer_b = PeerId::new(3_002);
-    let room_a = RoomHandle::local_client(room_id, peer_a);
-    let room_b = RoomHandle::local_client(room_id, peer_b);
+    let room_a =
+        RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(room_id, peer_a));
+    let room_b =
+        RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(room_id, peer_b));
 
     let ws_uri = |port: u16| NvWireUri {
         host: "127.0.0.1".to_owned(),
@@ -512,13 +517,19 @@ async fn tcp_relay_rejects_malformed_slowloris_and_evicts_slow_peer() {
     let mut bad_big = TcpStream::connect(addr).await.expect("connect bad big");
     let declared_len = (10 * 1024 * 1024u32).to_le_bytes();
     bad_big.write_all(&declared_len).await.unwrap();
-    bad_big.write_all(&[0u8; ROOM_BROKER_HEADER_LEN]).await.unwrap();
+    bad_big
+        .write_all(&[0u8; ROOM_BROKER_HEADER_LEN])
+        .await
+        .unwrap();
     let mut probe = [0u8; 1];
     let n = tokio::time::timeout(Duration::from_secs(2), bad_big.read(&mut probe))
         .await
         .expect("timeout")
         .unwrap_or(0);
-    assert_eq!(n, 0, "relay must close peer with invalid stack header before allocating payload");
+    assert_eq!(
+        n, 0,
+        "relay must close peer with invalid stack header before allocating payload"
+    );
 
     // 2. Slowloris mid-frame stall (writes 4-byte length prefix then stalls) times out cleanly.
     let mut slowloris = TcpStream::connect(addr).await.expect("connect slowloris");
@@ -534,7 +545,10 @@ async fn tcp_relay_rejects_malformed_slowloris_and_evicts_slow_peer() {
         .await
         .expect("slowloris timeout")
         .unwrap_or(0);
-    assert_eq!(n, 0, "relay must close slowloris peer on frame_read_timeout");
+    assert_eq!(
+        n, 0,
+        "relay must close slowloris peer on frame_read_timeout"
+    );
 
     // 3. Slow consumer whose bounded queue (cap=2) overflows is evicted cleanly.
     let _slow_peer = TcpStream::connect(addr).await.expect("connect slow peer");
@@ -616,7 +630,9 @@ async fn tcp_broker_overflow_resync_recovers_without_livelock_and_three_node_res
     let n1 = RoomRegistry::new();
     let n2 = RoomRegistry::new();
     let n3 = RoomRegistry::new();
-    let room_ids: Vec<RoomId> = (0..6).map(|i| RoomId::of(&format!("burst-room-{i}"))).collect();
+    let room_ids: Vec<RoomId> = (0..6)
+        .map(|i| RoomId::of(&format!("burst-room-{i}")))
+        .collect();
     for &rid in &room_ids {
         n1.create_default_room(
             RoomConfig::new(rid)
@@ -641,7 +657,13 @@ async fn tcp_broker_overflow_resync_recovers_without_livelock_and_three_node_res
         let rid = room_ids[(i as usize) % room_ids.len()];
         n1.mutate_room_doc(
             rid,
-            |doc| Ok(vec![doc.set_lww(TITLE_KEY.state_key(), &format!("msg-{i}"), 1_000 + i)?]),
+            |doc| {
+                Ok(vec![doc.set_lww(
+                    TITLE_KEY.state_key(),
+                    &format!("msg-{i}"),
+                    1_000 + i,
+                )?])
+            },
             &mut out,
         )
         .unwrap();
@@ -698,7 +720,13 @@ async fn tcp_broker_overflow_resync_recovers_without_livelock_and_three_node_res
     // One-sided edit on n1 while partitioned (n2 and n3 do NOT edit!).
     n1.mutate_room_doc(
         room_ids[0],
-        |doc| Ok(vec![doc.set_lww(KEY_A.state_key(), &"one-sided-heal".to_owned(), 9_000)?]),
+        |doc| {
+            Ok(vec![doc.set_lww(
+                KEY_A.state_key(),
+                &"one-sided-heal".to_owned(),
+                9_000,
+            )?])
+        },
         &mut out,
     )
     .unwrap();
@@ -706,9 +734,15 @@ async fn tcp_broker_overflow_resync_recovers_without_livelock_and_three_node_res
     let relay2 = TcpRoomRelay::bind(relay_addr).await.expect("rebind");
     assert!(
         wait_until(Duration::from_secs(4), || {
-            let d1 = n1.with_room_doc(room_ids[0], |d| d.canonical_digest()).unwrap();
-            let d2 = n2.with_room_doc(room_ids[0], |d| d.canonical_digest()).unwrap();
-            let d3 = n3.with_room_doc(room_ids[0], |d| d.canonical_digest()).unwrap();
+            let d1 = n1
+                .with_room_doc(room_ids[0], |d| d.canonical_digest())
+                .unwrap();
+            let d2 = n2
+                .with_room_doc(room_ids[0], |d| d.canonical_digest())
+                .unwrap();
+            let d3 = n3
+                .with_room_doc(room_ids[0], |d| d.canonical_digest())
+                .unwrap();
             d1 == d2 && d2 == d3
         })
         .await,

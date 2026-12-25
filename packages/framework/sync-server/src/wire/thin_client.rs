@@ -6,17 +6,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::BytesMut;
-use nativeview_sync::{RoomId, RoomPolicy};
+use nativeview_sync::{Person, RoomId, RoomPolicy, SyncError};
 use nativeview_wire::NvWireServer;
 use nativeview_wire::NvWireTransportError;
-use nativeview_wire_core::{NvWireChannel, NvWireHeader, NvWireKind};
+use nativeview_wire_core::{
+    NvWireChannel, NvWireFrame, NvWireHeader, NvWireKind, NvWireRejectReason,
+};
 use tokio::sync::{mpsc, watch};
 
-use super::dispatch::{encode_into_bytes, WireDispatchCtx};
-use crate::host_session::{UiHostAppFactory, UiHostPool};
+use super::dispatch::{WireDispatchCtx, encode_into_bytes};
+use crate::SyncServerError;
 use crate::host_session::UiHostControl;
+use crate::host_session::{UiHostAppFactory, UiHostPool};
 use crate::projection::{NvWireProjection, ProjectionOutput};
-use crate::registry::{current_epoch_ms, PresenceSubscription};
+use crate::registry::{PresenceSubscription, current_epoch_ms};
 
 pub(super) struct ThinSessionEntry {
     pub(super) control_tx: mpsc::Sender<UiHostControl>,
@@ -66,17 +69,28 @@ pub(super) async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
     pool: UiHostPool,
     session_id: u32,
     room_id: RoomId,
+    person: Person,
     factory: UiHostAppFactory,
     output_cap: usize,
     thin_state: Arc<Mutex<ThinSessionsState>>,
 ) {
     let out_ctx = ctx.clone();
-    let Ok(sub) =
-        ctx.registry
-            .open_ui_subscription(room_id, PresenceSubscription::Full, current_epoch_ms())
-    else {
-        ctx.wire.evict_peer(session_id);
-        return;
+    let sub = match ctx.registry.open_ui_subscription(
+        room_id,
+        &person,
+        PresenceSubscription::Full,
+        current_epoch_ms(),
+    ) {
+        Ok(sub) => sub,
+        // Closing the connection would only make the client connect again and again.
+        Err(SyncServerError::Sync(SyncError::Unauthorized(_))) => {
+            end_without_access(&ctx.wire, session_id);
+            return;
+        }
+        Err(_) => {
+            ctx.wire.evict_peer(session_id);
+            return;
+        }
     };
     let spawn_res = pool
         .spawn_session(
@@ -137,7 +151,7 @@ pub(super) async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
     let next_seq = Arc::clone(&ctx.next_seq);
     let shutdown_tx = handle.shutdown_tx.clone();
     let mut encode_buf = BytesMut::with_capacity(4096);
-    while let Some(out) = handle.output_rx.recv().await {
+    while let Some(out) = handle.next_output().await {
         let (kind, payload) = match out {
             ProjectionOutput::Initial(b) | ProjectionOutput::Resync(b) => {
                 (NvWireKind::SceneKeyframe, b)
@@ -181,4 +195,14 @@ pub(super) async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
         .sessions
         .remove(&session_id);
     let _ = shutdown_tx.send(true);
+    if handle.is_access_lost() {
+        end_without_access(&ctx.wire, session_id);
+    }
+}
+
+/// Withdraws what a thin client has not received yet, and tells it why nothing follows.
+fn end_without_access(wire: &NvWireServer, session_id: u32) {
+    wire.withdraw_queued(session_id, NvWireChannel::UiScene);
+    let reason = NvWireRejectReason::Unauthorized.encode("no access to this room");
+    let _ = wire.send_frame_to_peer(session_id, &NvWireFrame::new(NvWireKind::Reject, 0, reason));
 }

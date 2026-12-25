@@ -162,11 +162,14 @@ impl RoomPolicy for NoWriting {
         &self,
         principal: &PeerPrincipal,
         record: &CrdtRecord,
+        people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         let CrdtRecord::Text { op, .. } = record else {
             return Ok(());
         };
-        let writes = op.added_text().next().is_some() || op.hides_text() || op.concerns_others();
+        let is_mine = |peer| people.is_same_person(peer, principal.peer_id);
+        let writes =
+            op.added_text().next().is_some() || op.hides_text() || op.concerns_others(is_mine);
         if principal.peer_id == PeerId::new(3) && writes {
             return Err((SyncRejectReason::Unauthorized, "read only"));
         }
@@ -271,8 +274,8 @@ fn a_second_server_knows_deleted_text_and_keeps_it_to_itself() {
     let mut near = Room::with_policy(RoomConfig::new(ROOM), AllowAllPolicy);
     let mut far = Room::with_policy(RoomConfig::new(ROOM), AllowAllPolicy);
     let (one, two) = (SessionId::new(1).unwrap(), SessionId::new(2).unwrap());
-    let mut a = SyncClient::new(ROOM, PeerId::new(1));
-    let mut b = SyncClient::new(ROOM, PeerId::new(2));
+    let mut a = SyncClient::with_peer_id(ROOM, PeerId::new(1));
+    let mut b = SyncClient::with_peer_id(ROOM, PeerId::new(2));
     a.connect();
     let mut seen = Vec::new();
     let mut exchange = |a: &mut SyncClient, b: &mut SyncClient, far: &mut Room<_>, now: u64| {
@@ -284,7 +287,7 @@ fn a_second_server_knows_deleted_text_and_keeps_it_to_itself() {
             }
             for bytes in applied {
                 let frame = SyncFrame::decode(&bytes, 16 << 20).unwrap();
-                far.apply_remote_sync_frame(frame, bytes, now).unwrap();
+                far.apply_remote_sync_frame(frame, &bytes, now).unwrap();
             }
             while let Some(frame) = b.pop_sync_outbound() {
                 far.handle_sync_frame(two, frame, now).unwrap();

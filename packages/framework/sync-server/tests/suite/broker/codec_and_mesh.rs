@@ -5,7 +5,7 @@ use super::*;
 // ============================================================================
 
 #[test]
-fn nvsb_v1_codec_roundtrip_and_strict_rejections() {
+fn nvsb_codec_roundtrip_and_strict_rejections() {
     let room_id = RoomId::of("codec-test-room");
     let payload_kinds = [
         RoomBrokerKind::CrdtDelta,
@@ -52,8 +52,8 @@ fn nvsb_v1_codec_roundtrip_and_strict_rejections() {
     }
 
     // ResyncRequest round-trips with empty payload and rejects non-empty payload on encode & decode.
-    let resync_wire = encode_room_packet(RoomBrokerKind::ResyncRequest, 5, room_id, &[])
-        .expect("empty resync");
+    let resync_wire =
+        encode_room_packet(RoomBrokerKind::ResyncRequest, 5, room_id, &[]).expect("empty resync");
     assert_eq!(resync_wire.len(), ROOM_BROKER_HEADER_LEN);
     let resync_view = RoomBrokerPacketView::decode(&resync_wire).expect("decode empty resync");
     assert_eq!(resync_view.kind, RoomBrokerKind::ResyncRequest);
@@ -75,8 +75,7 @@ fn nvsb_v1_codec_roundtrip_and_strict_rejections() {
         Err(RoomBrokerCodecError::InvalidResyncPayload)
     );
 
-    let valid =
-        encode_room_packet(RoomBrokerKind::CrdtDelta, 7, room_id, b"hello").expect("valid");
+    let valid = encode_room_packet(RoomBrokerKind::CrdtDelta, 7, room_id, b"hello").expect("valid");
 
     // Bad magic.
     let mut bad_magic = valid.clone();
@@ -87,7 +86,7 @@ fn nvsb_v1_codec_roundtrip_and_strict_rejections() {
     );
 
     // Bad version.
-    for bad_ver in [0u8, 2, 255] {
+    for bad_ver in [0u8, ROOM_BROKER_VERSION - 1, ROOM_BROKER_VERSION + 1, 255] {
         let mut buf = valid.clone();
         buf[4] = bad_ver;
         assert_eq!(
@@ -99,7 +98,7 @@ fn nvsb_v1_codec_roundtrip_and_strict_rejections() {
     }
 
     // Unknown kind discriminant.
-    for bad_kind in [0u8, 6, 99, 255] {
+    for bad_kind in [0u8, 7, 99, 255] {
         let mut buf = valid.clone();
         buf[5] = bad_kind;
         assert_eq!(
@@ -183,13 +182,7 @@ fn nvsb_v1_codec_roundtrip_and_strict_rejections() {
     // Destination slice too small in `encode_room_packet_into`.
     let mut tiny_dst = [0u8; ROOM_BROKER_HEADER_LEN];
     assert_eq!(
-        encode_room_packet_into(
-            RoomBrokerKind::CrdtDelta,
-            1,
-            room_id,
-            b"abc",
-            &mut tiny_dst,
-        ),
+        encode_room_packet_into(RoomBrokerKind::CrdtDelta, 1, room_id, b"abc", &mut tiny_dst,),
         Err(RoomBrokerCodecError::Codec(CodecError::Truncated {
             needed: ROOM_BROKER_HEADER_LEN + 3,
             remaining: ROOM_BROKER_HEADER_LEN,
@@ -223,9 +216,11 @@ fn memory_broker_three_node_crdt_presence_peer_left_and_raii_detach() {
             .with_server_peer_id(PeerId::new(RESERVED_SERVER_NODE_PEER_MIN + 3)),
     );
 
-    assert!(node1
-        .attach_broker_with_node_id(0, Arc::clone(&broker) as Arc<dyn RoomBroker>)
-        .is_err());
+    assert!(
+        node1
+            .attach_broker_with_node_id(0, Arc::clone(&broker) as Arc<dyn RoomBroker>)
+            .is_err()
+    );
 
     let guard1 = node1
         .attach_broker_with_node_id(1, Arc::clone(&broker) as Arc<dyn RoomBroker>)
@@ -250,17 +245,33 @@ fn memory_broker_three_node_crdt_presence_peer_left_and_raii_detach() {
     }));
 
     let mut ui_meta_only = node3
-        .open_ui_subscription(room_id, PresenceSubscription::MetaOnly, 1_000)
+        .open_ui_subscription(
+            room_id,
+            &nativeview_sync::Person::anonymous(),
+            PresenceSubscription::MetaOnly,
+            1_000,
+        )
         .expect("meta_only ui sub");
     let mut ui_full = node3
-        .open_ui_subscription(room_id, PresenceSubscription::Full, 1_000)
+        .open_ui_subscription(
+            room_id,
+            &nativeview_sync::Person::anonymous(),
+            PresenceSubscription::Full,
+            1_000,
+        )
         .expect("full ui sub");
 
     let mut out = Vec::new();
     node1
         .mutate_room_doc(
             room_id,
-            |doc| Ok(vec![doc.set_lww(TITLE_KEY.state_key(), &"Shared Board".to_owned(), 1_000)?]),
+            |doc| {
+                Ok(vec![doc.set_lww(
+                    TITLE_KEY.state_key(),
+                    &"Shared Board".to_owned(),
+                    1_000,
+                )?])
+            },
             &mut out,
         )
         .expect("node1 lww");
@@ -269,14 +280,24 @@ fn memory_broker_three_node_crdt_presence_peer_left_and_raii_detach() {
     node2
         .mutate_room_doc(
             room_id,
-            |doc| Ok(vec![doc.rga_push(ITEMS_KEY.state_key(), &"item-n2".to_owned())?.1]),
+            |doc| {
+                Ok(vec![
+                    doc.rga_push(ITEMS_KEY.state_key(), &"item-n2".to_owned())?
+                        .1,
+                ])
+            },
             &mut out,
         )
         .expect("node2 rga");
     node3
         .mutate_room_doc(
             room_id,
-            |doc| Ok(vec![doc.rga_push(ITEMS_KEY.state_key(), &"item-n3".to_owned())?.1]),
+            |doc| {
+                Ok(vec![
+                    doc.rga_push(ITEMS_KEY.state_key(), &"item-n3".to_owned())?
+                        .1,
+                ])
+            },
             &mut out,
         )
         .expect("node3 rga");
@@ -327,15 +348,23 @@ fn memory_broker_three_node_crdt_presence_peer_left_and_raii_detach() {
 
     assert_eq!(delta_packets.load(Ordering::Relaxed), 9);
 
-    let d1 = node1.with_room_doc(room_id, |d| d.canonical_digest()).unwrap();
-    let d2 = node2.with_room_doc(room_id, |d| d.canonical_digest()).unwrap();
-    let d3 = node3.with_room_doc(room_id, |d| d.canonical_digest()).unwrap();
+    let d1 = node1
+        .with_room_doc(room_id, |d| d.canonical_digest())
+        .unwrap();
+    let d2 = node2
+        .with_room_doc(room_id, |d| d.canonical_digest())
+        .unwrap();
+    let d3 = node3
+        .with_room_doc(room_id, |d| d.canonical_digest())
+        .unwrap();
     assert_eq!(d1, d2);
     assert_eq!(d2, d3);
 
     for node in [&node1, &node2, &node3] {
         assert_eq!(
-            node.with_room_doc(room_id, |d| d.read_lww_str(TITLE_KEY.state_key()).map(str::to_owned))
+            node.with_room_doc(room_id, |d| d
+                .read_lww_str(TITLE_KEY.state_key())
+                .map(str::to_owned))
                 .flatten()
                 .as_deref(),
             Some("Shared Board")
@@ -362,16 +391,19 @@ fn memory_broker_three_node_crdt_presence_peer_left_and_raii_detach() {
         assert_eq!(items.len(), 2);
         assert!(items.contains(&"item-n2".to_owned()));
         assert!(items.contains(&"item-n3".to_owned()));
-        assert!(!node
-            .with_room_doc(room_id, |d| d
-                .read_orset_string(TAGS_NS)
-                .is_some_and(|s| s.contains(&"alpha".to_owned())))
-            .unwrap());
-        assert!(node
-            .with_room_doc(room_id, |d| d
+        assert!(
+            !node
+                .with_room_doc(room_id, |d| d
+                    .read_orset_string(TAGS_NS)
+                    .is_some_and(|s| s.contains(&"alpha".to_owned())))
+                .unwrap()
+        );
+        assert!(
+            node.with_room_doc(room_id, |d| d
                 .read_orset_string(TAGS_NS)
                 .is_some_and(|s| s.contains(&"beta".to_owned())))
-            .unwrap());
+                .unwrap()
+        );
     }
 
     while let Ok(ev) = ui_meta_only.rx.try_recv() {
@@ -387,46 +419,98 @@ fn memory_broker_three_node_crdt_presence_peer_left_and_raii_detach() {
     join_local_peer(&node1, room_id, sid_a, peer_a, 2_000);
     join_local_peer(&node2, room_id, sid_b, peer_b, 2_000);
 
-    let p_join = encode_presence_update(room_id, peer_a, 1, Some((10.0, 20.0)), false, b"alice", 2_010);
+    let p_join = encode_presence_update(
+        room_id,
+        peer_a,
+        1,
+        Some((10.0, 20.0)),
+        false,
+        b"alice",
+        2_010,
+    );
     out.clear();
     node1
         .handle_presence_bytes(sid_a, &p_join, 2_010, &mut out)
         .expect("peer A presence join");
-    assert!(matches!(ui_meta_only.rx.try_recv(), Ok(RoomUiEvent::Presence(_))));
-    assert!(matches!(ui_full.rx.try_recv(), Ok(RoomUiEvent::Presence(_))));
+    // Who joined, the sessions hear before that, as frames of the document channel.
+    let next = |ui: &mut nativeview_sync_server::UiRoomSubscription| loop {
+        match ui.rx.try_recv() {
+            Ok(RoomUiEvent::SyncDelta(_)) => {}
+            other => break other,
+        }
+    };
+    assert!(matches!(
+        next(&mut ui_meta_only),
+        Ok(RoomUiEvent::Presence(_))
+    ));
+    assert!(matches!(next(&mut ui_full), Ok(RoomUiEvent::Presence(_))));
 
-    let p_move = encode_presence_update(room_id, peer_a, 2, Some((99.0, 144.0)), false, b"alice", 2_050);
+    let p_move = encode_presence_update(
+        room_id,
+        peer_a,
+        2,
+        Some((99.0, 144.0)),
+        false,
+        b"alice",
+        2_050,
+    );
     out.clear();
     node1
         .handle_presence_bytes(sid_a, &p_move, 2_050, &mut out)
         .expect("peer A cursor move");
     assert!(ui_meta_only.rx.try_recv().is_err());
-    assert!(matches!(ui_full.rx.try_recv(), Ok(RoomUiEvent::Presence(_))));
+    assert!(matches!(
+        ui_full.rx.try_recv(),
+        Ok(RoomUiEvent::Presence(_))
+    ));
 
     node2.drain_room_outbound(room_id, &mut out);
     out.clear();
-    assert_eq!(node1.on_peer_disconnected(sid_a, 2_100, &mut out), Some(room_id));
-    assert!(node2.with_room_presence(room_id, |p| p.get(peer_a).is_none()).unwrap());
-    assert!(node3.with_room_presence(room_id, |p| p.get(peer_a).is_none()).unwrap());
+    assert_eq!(
+        node1.on_peer_disconnected(sid_a, 2_100, &mut out),
+        Some(room_id)
+    );
+    assert!(
+        node2
+            .with_room_presence(room_id, |p| p.get(peer_a).is_none())
+            .unwrap()
+    );
+    assert!(
+        node3
+            .with_room_presence(room_id, |p| p.get(peer_a).is_none())
+            .unwrap()
+    );
     let mut node2_out = Vec::new();
     node2.drain_room_outbound(room_id, &mut node2_out);
-    assert!(node2_out
-        .iter()
-        .any(|(sid, pkt)| *sid == sid_b && pkt.payload.get(1) == Some(&(PresenceOp::PeerLeft as u8))));
+    assert!(node2_out.iter().any(
+        |(sid, pkt)| *sid == sid_b && pkt.payload.get(1) == Some(&(PresenceOp::PeerLeft as u8))
+    ));
 
     // Simulated partition + trigger_resync_all().
     broker.set_partitioned(true);
     node1
         .mutate_room_doc(
             room_id,
-            |doc| Ok(vec![doc.set_lww(KEY_A.state_key(), &"split-1".to_owned(), 3_000)?]),
+            |doc| {
+                Ok(vec![doc.set_lww(
+                    KEY_A.state_key(),
+                    &"split-1".to_owned(),
+                    3_000,
+                )?])
+            },
             &mut out,
         )
         .expect("split node1");
     node2
         .mutate_room_doc(
             room_id,
-            |doc| Ok(vec![doc.set_lww(KEY_B.state_key(), &"split-2".to_owned(), 3_000)?]),
+            |doc| {
+                Ok(vec![doc.set_lww(
+                    KEY_B.state_key(),
+                    &"split-2".to_owned(),
+                    3_000,
+                )?])
+            },
             &mut out,
         )
         .expect("split node2");
@@ -447,13 +531,21 @@ fn memory_broker_three_node_crdt_presence_peer_left_and_raii_detach() {
     node1
         .mutate_room_doc(
             room_id,
-            |doc| Ok(vec![doc.set_lww(TITLE_KEY.state_key(), &"After Detach".to_owned(), 4_000)?]),
+            |doc| {
+                Ok(vec![doc.set_lww(
+                    TITLE_KEY.state_key(),
+                    &"After Detach".to_owned(),
+                    4_000,
+                )?])
+            },
             &mut out,
         )
         .expect("post detach write");
     assert_eq!(
         node3
-            .with_room_doc(room_id, |d| d.read_lww_str(TITLE_KEY.state_key()).map(str::to_owned))
+            .with_room_doc(room_id, |d| d
+                .read_lww_str(TITLE_KEY.state_key())
+                .map(str::to_owned))
             .flatten()
             .as_deref(),
         Some("Shared Board")
@@ -479,4 +571,3 @@ fn memory_broker_three_node_crdt_presence_peer_left_and_raii_detach() {
     .expect("encode overflow");
     assert_eq!(seen.load(Ordering::Relaxed), 10);
 }
-

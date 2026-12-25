@@ -3,33 +3,36 @@
 //! dirty-slot queue.
 
 mod delta;
-mod ops;
 mod gaps;
+mod ops;
+mod slot;
 mod snapshot;
 mod text;
+mod units;
 
-use core::mem::{align_of, offset_of, size_of};
 use std::collections::{BTreeMap, HashMap};
 
-use nativeview_codec::{canonical_f32_bits, canonical_f64_bits, NvCodec};
+use nativeview_codec::{canonical_f32_bits, canonical_f64_bits};
 use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{
-    CrdtValue, GCounter, HlcClock, HlcTimestamp, LwwRegister, OpId, OrSet, PeerId, PnCounter,
-    RgaList, SeqRanges, VersionVector,
+    CrdtValue, HlcClock, OpId, OrSet, PeerId, RgaList, SeqRanges, VersionVector,
 };
 
-pub use text::{
-    SyncedTextChange, TextCommand, TextRevision, TextSlot, TextUpdate, MAX_TEXT_CHANGES,
-};
 pub(crate) use delta::record_state_key;
-pub(crate) use snapshot::SlotSnapshot;
 pub(crate) use ops::record_timestamp;
+pub use slot::{
+    SLOT_FLAG_HAS_VALUE, SLOT_FLAG_IN_DIRTY_QUEUE, SLOT_FLAG_SCOPED_KEY, SyncSlotData,
+    SyncSlotKind, SyncSlotMeta, SyncSlotPayload,
+};
+pub(crate) use snapshot::SlotSnapshot;
+pub use text::{
+    MAX_TEXT_CHANGES, SyncedTextChange, TextCommand, TextRevision, TextSlot, TextUpdate,
+};
 pub(crate) use text::{text_part, text_record};
+pub(crate) use units::{Group, Units, group};
 
 use crate::error::SyncError;
-use crate::handles::{
-    MaybeSend, MaybeSync, SeededKeyBuildHasher, Shared, SharedAny, StateKey, SyncSlotId,
-};
+use crate::handles::{MaybeSend, MaybeSync, SeededKeyBuildHasher, Shared, StateKey, SyncSlotId};
 use crate::value::SyncValue;
 
 /// Default maximum CRDT slots allocated per [`SyncDoc`] (`65,536`).
@@ -43,190 +46,6 @@ pub const DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER: usize = 1_024;
 
 /// Hard bound on distinct peers tracked in `out_of_order_seqs`.
 pub(crate) const MAX_TRACKED_OUT_OF_ORDER_PEERS: usize = 4_096;
-
-/// Slot flag bit 0: slot is currently queued in `SyncDoc::dirty_slots`.
-pub const SLOT_FLAG_IN_DIRTY_QUEUE: u8 = 1 << 0;
-/// Slot flag bit 1: slot holds at least one committed value/op.
-pub const SLOT_FLAG_HAS_VALUE: u8 = 1 << 1;
-/// Slot flag bit 3: slot uses a non-zero `(namespace, field_id)` wire address.
-pub const SLOT_FLAG_SCOPED_KEY: u8 = 1 << 3;
-
-/// CRDT family stored in a [`SyncDoc`] slot.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
-pub enum SyncSlotKind {
-    /// Last-Write-Wins register (`LwwRegister<CrdtValue>`).
-    Lww = 1,
-    /// Replicated Growable Array ordered list (`RgaList<CrdtValue>`).
-    RgaList = 2,
-    /// Observed-Remove Set (`OrSet<u64>` / `OrSet<String>`).
-    OrSet = 3,
-    /// Signed Positive-Negative counter (`PnCounter`).
-    PnCounter = 4,
-    /// Grow-only unsigned counter (`GCounter`).
-    GCounter = 5,
-    /// Collaborative text ([`nativeview_crdt::TextSeq`]).
-    Text = 6,
-}
-
-/// Hot per-slot metadata packed into exactly one 64-byte cache line with zero heap pointers.
-#[repr(C, align(64))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SyncSlotMeta {
-    /// Canonical 64-bit state key identifying this slot.
-    pub state_key: StateKey,
-    /// HLC physical wall-clock timestamp (ms) of the latest winning write.
-    pub hlc_ms: u64,
-    /// HLC peer tie-breaker of the latest winning write.
-    pub hlc_peer: PeerId,
-    /// Sequence component of the latest applied [`OpId`].
-    pub op_seq: u64,
-    /// Peer component of the latest applied [`OpId`].
-    pub op_peer: PeerId,
-    /// Monotonic local revision counter incremented on every visible mutation.
-    pub data_version: u32,
-    /// Slot generation counter (`>= 1`).
-    pub slot_gen: u32,
-    /// Number of active UI hook subscribers retaining this slot.
-    pub subscriber_count: u32,
-    /// Room epoch in which this slot was last mutated.
-    pub room_epoch: u32,
-    /// HLC logical sub-millisecond counter of the latest winning write.
-    pub hlc_logical: u16,
-    /// Optional wire namespace for scoped CRDT addressing (`0` when unscoped).
-    pub namespace: u16,
-    /// Optional wire field ID for scoped CRDT addressing (`0` when unscoped).
-    pub field_id: u16,
-    /// CRDT family stored in the paired [`SyncSlotPayload`].
-    pub kind: SyncSlotKind,
-    /// Bitmask of `SLOT_FLAG_*` flags.
-    pub flags: u8,
-}
-
-impl SyncSlotMeta {
-    /// Creates an empty 64-byte [`SyncSlotMeta`] entry for `(state_key, kind)`.
-    #[inline]
-    pub const fn new(
-        state_key: StateKey,
-        kind: SyncSlotKind,
-        namespace: u16,
-        field_id: u16,
-        room_epoch: u32,
-    ) -> Self {
-        let scoped = if namespace != 0 || field_id != 0 {
-            SLOT_FLAG_SCOPED_KEY
-        } else {
-            0
-        };
-        Self {
-            state_key,
-            hlc_ms: 0,
-            hlc_peer: PeerId::SEED,
-            op_seq: 0,
-            op_peer: PeerId::SEED,
-            data_version: 0,
-            slot_gen: 1,
-            subscriber_count: 0,
-            room_epoch,
-            hlc_logical: 0,
-            namespace,
-            field_id,
-            kind,
-            flags: scoped,
-        }
-    }
-
-    /// Reconstructs the [`HlcTimestamp`] packed into this slot's hot metadata.
-    #[inline]
-    pub const fn hlc_timestamp(&self) -> HlcTimestamp {
-        HlcTimestamp::new(self.hlc_ms, self.hlc_logical, self.hlc_peer.as_u64())
-    }
-
-    /// Reconstructs the latest [`OpId`] packed into this slot's hot metadata.
-    #[inline]
-    pub const fn op_id(&self) -> OpId {
-        OpId::new(self.op_peer, self.op_seq)
-    }
-
-    /// Returns `true` when this slot is currently queued in `SyncDoc::dirty_slots`.
-    #[inline]
-    pub const fn is_dirty(&self) -> bool {
-        (self.flags & SLOT_FLAG_IN_DIRTY_QUEUE) != 0
-    }
-}
-
-/// Cold CRDT storage for one [`SyncDoc`] slot.
-pub enum SyncSlotData {
-    /// Last-Write-Wins register with an optional type-erased decoded value cache.
-    Lww {
-        /// Underlying wire-portable LWW register.
-        register: LwwRegister<CrdtValue>,
-        /// Lazily populated decoded `Shared<T>` cache invalidated on write.
-        cached: Option<SharedAny>,
-    },
-    /// Replicated Growable Array ordered list.
-    RgaList {
-        /// Underlying RGA list of [`CrdtValue`] items.
-        list: RgaList<CrdtValue>,
-    },
-    /// Observed-Remove Sets keyed by `u64` and `String` elements.
-    OrSet {
-        /// Observed-Remove Set of `u64` elements.
-        u64_set: OrSet<u64>,
-        /// Observed-Remove Set of UTF-8 `String` elements.
-        str_set: OrSet<String>,
-    },
-    /// Signed Positive-Negative counter with per-peer causal op tracking.
-    PnCounter {
-        /// Underlying PN-Counter state.
-        counter: PnCounter,
-        /// Latest [`OpId`] recorded per peer for delta export.
-        peer_ops: BTreeMap<PeerId, OpId>,
-    },
-    /// Grow-only unsigned counter with per-peer causal op tracking.
-    GCounter {
-        /// Underlying G-Counter state.
-        counter: GCounter,
-        /// Latest [`OpId`] recorded per peer for delta export.
-        peer_ops: BTreeMap<PeerId, OpId>,
-    },
-    /// Collaborative text with its recent changes.
-    Text(Box<TextSlot>),
-}
-
-impl Clone for SyncSlotData {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Lww { register, .. } => Self::Lww {
-                register: register.clone(),
-                cached: None,
-            },
-            Self::RgaList { list } => Self::RgaList { list: list.clone() },
-            Self::OrSet { u64_set, str_set } => Self::OrSet {
-                u64_set: u64_set.clone(),
-                str_set: str_set.clone(),
-            },
-            Self::PnCounter { counter, peer_ops } => Self::PnCounter {
-                counter: counter.clone(),
-                peer_ops: peer_ops.clone(),
-            },
-            Self::GCounter { counter, peer_ops } => Self::GCounter {
-                counter: counter.clone(),
-                peer_ops: peer_ops.clone(),
-            },
-            Self::Text(text) => Self::Text(text.clone()),
-        }
-    }
-}
-
-/// Cold slot payload paired 1-to-1 with [`SyncSlotMeta`].
-#[derive(Clone)]
-pub struct SyncSlotPayload {
-    /// Wire `entity_id` / `list_id` emitted into `CrdtRecord` (equals `state_key.raw()` when unscoped).
-    pub wire_entity_id: u64,
-    /// Underlying CRDT data container for this slot.
-    pub data: SyncSlotData,
-}
 
 /// Convergent data-oriented CRDT document shared by offline-first peers and authoritative rooms.
 pub struct SyncDoc {
@@ -245,6 +64,8 @@ pub struct SyncDoc {
     pub(crate) dirty_bitset: Vec<u64>,
     /// Characters the latest records made visible again, see `take_returned_text`.
     pub(crate) returned_text: Vec<(StateKey, IdSpan)>,
+    /// Which operations belong together.
+    pub(crate) units: Units,
 }
 
 impl SyncDoc {
@@ -279,36 +100,51 @@ impl SyncDoc {
             dirty_slots: Vec::new(),
             dirty_bitset: Vec::new(),
             returned_text: Vec::new(),
+            units: Units::default(),
         }
     }
 
     /// Returns the local [`PeerId`] that owns this document.
     #[inline]
-    pub const fn local_peer(&self) -> PeerId { self.local_peer }
+    pub const fn local_peer(&self) -> PeerId {
+        self.local_peer
+    }
 
     /// Returns a shared reference to the document's hybrid logical clock.
     #[inline]
-    pub const fn hlc(&self) -> &HlcClock { &self.hlc }
+    pub const fn hlc(&self) -> &HlcClock {
+        &self.hlc
+    }
 
     /// Returns a mutable reference to the document's hybrid logical clock.
     #[inline]
-    pub fn hlc_mut(&mut self) -> &mut HlcClock { &mut self.hlc }
+    pub fn hlc_mut(&mut self) -> &mut HlcClock {
+        &mut self.hlc
+    }
 
     /// Returns the causal [`VersionVector`] summarizing all observed peer sequences.
     #[inline]
-    pub const fn version_vector(&self) -> &VersionVector { &self.version_vector }
+    pub const fn version_vector(&self) -> &VersionVector {
+        &self.version_vector
+    }
 
     /// Returns the active room epoch stamped onto mutated slots.
     #[inline]
-    pub const fn room_epoch(&self) -> u32 { self.room_epoch }
+    pub const fn room_epoch(&self) -> u32 {
+        self.room_epoch
+    }
 
     /// Updates the room epoch stamped onto subsequently mutated slots.
     #[inline]
-    pub fn set_room_epoch(&mut self, epoch: u32) { self.room_epoch = epoch; }
+    pub fn set_room_epoch(&mut self, epoch: u32) {
+        self.room_epoch = epoch;
+    }
 
     /// Returns the number of allocated CRDT slots in this document.
     #[inline]
-    pub fn slot_count(&self) -> usize { self.meta.len() }
+    pub fn slot_count(&self) -> usize {
+        self.meta.len()
+    }
 
     /// Allocates the next strictly monotonic local [`OpId`] and advances `version_vector`.
     #[inline]
@@ -346,7 +182,9 @@ impl SyncDoc {
 
     /// Returns the contiguous slice of all hot [`SyncSlotMeta`] records.
     #[inline]
-    pub fn meta_slice(&self) -> &[SyncSlotMeta] { &self.meta }
+    pub fn meta_slice(&self) -> &[SyncSlotMeta] {
+        &self.meta
+    }
 
     /// Increments `subscriber_count` for `slot` (used by reactive bridges).
     #[inline]
@@ -623,22 +461,3 @@ impl SyncDoc {
         }
     }
 }
-
-const _: () = {
-    assert!(size_of::<SyncSlotMeta>() == 64);
-    assert!(align_of::<SyncSlotMeta>() == 64);
-    assert!(offset_of!(SyncSlotMeta, state_key) == 0);
-    assert!(offset_of!(SyncSlotMeta, hlc_ms) == 8);
-    assert!(offset_of!(SyncSlotMeta, hlc_peer) == 16);
-    assert!(offset_of!(SyncSlotMeta, op_seq) == 24);
-    assert!(offset_of!(SyncSlotMeta, op_peer) == 32);
-    assert!(offset_of!(SyncSlotMeta, data_version) == 40);
-    assert!(offset_of!(SyncSlotMeta, slot_gen) == 44);
-    assert!(offset_of!(SyncSlotMeta, subscriber_count) == 48);
-    assert!(offset_of!(SyncSlotMeta, room_epoch) == 52);
-    assert!(offset_of!(SyncSlotMeta, hlc_logical) == 56);
-    assert!(offset_of!(SyncSlotMeta, namespace) == 58);
-    assert!(offset_of!(SyncSlotMeta, field_id) == 60);
-    assert!(offset_of!(SyncSlotMeta, kind) == 62);
-    assert!(offset_of!(SyncSlotMeta, flags) == 63);
-};

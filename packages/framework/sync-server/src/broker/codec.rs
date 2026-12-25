@@ -1,4 +1,4 @@
-//! Binary `NVSB` v1 room broker wire codec (`packages/framework/sync-server`).
+//! Binary `NVSB` v2 room broker wire codec (`packages/framework/sync-server`).
 //!
 //! Compact framing carrying existing `nativeview-sync` `SyncFrame` / `PresenceFrame` encoded
 //! payloads across multi-node server clusters with zero duplicate CRDT/presence serialization:
@@ -6,8 +6,8 @@
 //! | Offset | Size | Field            | Notes |
 //! |--------|------|------------------|-------|
 //! | 0      | 4    | `magic`          | `*b"NVSB"` |
-//! | 4      | 1    | `version`        | `1` |
-//! | 5      | 1    | `kind`           | [`RoomBrokerKind`] (`1..=5`) |
+//! | 4      | 1    | `version`        | `2` |
+//! | 5      | 1    | `kind`           | [`RoomBrokerKind`] (`1..=6`) |
 //! | 6      | 1    | `flags`          | Reserved (`0`, non-zero rejected) |
 //! | 7      | 8    | `origin_node_id` | Non-zero `u64` LE (self-echo suppression) |
 //! | 15     | 8    | `room_id`        | [`RoomId`] (`u64` LE) |
@@ -24,15 +24,15 @@ use nativeview_sync::RoomId;
 pub const ROOM_BROKER_MAGIC: [u8; 4] = *b"NVSB";
 
 /// Current `NVSB` room broker wire format version.
-pub const ROOM_BROKER_VERSION: u8 = 1;
+pub const ROOM_BROKER_VERSION: u8 = 2;
 
-/// Fixed byte length of an `NVSB` v1 packet header (`4 + 1 + 1 + 1 + 8 + 8 + 4 = 27` bytes).
+/// Fixed byte length of an `NVSB` v2 packet header (`4 + 1 + 1 + 1 + 8 + 8 + 4 = 27` bytes).
 pub const ROOM_BROKER_HEADER_LEN: usize = 27;
 
-/// Hard maximum payload length carried inside one `NVSB` v1 packet (`16 MiB`, matching `MAX_WIRE_BYTES`).
+/// Hard maximum payload length carried inside one `NVSB` v2 packet (`16 MiB`, matching `MAX_WIRE_BYTES`).
 pub const MAX_ROOM_BROKER_PAYLOAD_BYTES: usize = MAX_WIRE_BYTES;
 
-/// Hard maximum total byte length of one `NVSB` v1 packet (header + payload).
+/// Hard maximum total byte length of one `NVSB` v2 packet (header + payload).
 pub const MAX_ROOM_BROKER_FRAME_BYTES: usize =
     ROOM_BROKER_HEADER_LEN + MAX_ROOM_BROKER_PAYLOAD_BYTES;
 
@@ -41,7 +41,7 @@ pub const MAX_ROOM_BROKER_FRAME_BYTES: usize =
 /// spilling cleanly to the heap for large `StateSnapshot` packets).
 pub const ROOM_BROKER_STACK_BUF_LEN: usize = 512;
 
-/// Discriminator identifying the payload carried by an `NVSB` v1 room broker packet.
+/// Discriminator identifying the payload carried by an `NVSB` v2 room broker packet.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum RoomBrokerKind {
@@ -54,11 +54,14 @@ pub enum RoomBrokerKind {
     /// Reliable `PresenceOp::PeerLeft` departure payload from a sibling server node.
     PresenceLeave = 4,
     /// Anti-entropy resync request asking peer nodes to emit `StateSnapshot` + local presence.
-    /// Must carry an empty (`0`-byte) payload in v1.
+    /// Must carry an empty (`0`-byte) payload.
     ResyncRequest = 5,
+    /// Access may have changed: every node asks its room policy again. The payload is the id of the
+    /// person this is about, empty for everybody; [`RoomId`] `0` means all rooms.
+    RecheckAccess = 6,
 }
 
-/// Allocation-free error returned by `NVSB` v1 room broker framing encoders and decoders.
+/// Allocation-free error returned by `NVSB` v2 room broker framing encoders and decoders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoomBrokerCodecError {
     /// Underlying `nativeview-codec` bounds, magic, version, enum, reserved, or trailing error.
@@ -119,13 +122,13 @@ impl std::error::Error for RoomBrokerCodecError {
     }
 }
 
-/// Validated fixed 27-byte `NVSB` v1 header decoded directly from a stack array before allocating
+/// Validated fixed 27-byte `NVSB` v2 header decoded directly from a stack array before allocating
 /// any payload storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomBrokerHeader {
     /// Validated packet kind.
     pub kind: RoomBrokerKind,
-    /// Validated flags byte (always `0` in v1).
+    /// Validated flags byte (always `0`).
     pub flags: u8,
     /// Non-zero originating server node identifier used for self-echo suppression.
     pub origin_node_id: u64,
@@ -136,7 +139,7 @@ pub struct RoomBrokerHeader {
 }
 
 impl RoomBrokerHeader {
-    /// Validates and decodes the fixed 27-byte `NVSB` v1 header with zero heap allocations.
+    /// Validates and decodes the fixed 27-byte `NVSB` v2 header with zero heap allocations.
     #[inline]
     pub fn decode(bytes: &[u8; ROOM_BROKER_HEADER_LEN]) -> Result<Self, RoomBrokerCodecError> {
         let mut r = ByteReader::new(bytes);
@@ -208,12 +211,12 @@ impl RoomBrokerHeader {
     }
 }
 
-/// Zero-copy borrowed view over a validated `NVSB` v1 room broker packet.
+/// Zero-copy borrowed view over a validated `NVSB` v2 room broker packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomBrokerPacketView<'a> {
     /// Validated packet kind (`CrdtDelta`, `StateSnapshot`, `PresenceUpdate`, `PresenceLeave`, `ResyncRequest`).
     pub kind: RoomBrokerKind,
-    /// Validated flags byte (always `0` in v1).
+    /// Validated flags byte (always `0`).
     pub flags: u8,
     /// Non-zero originating server node identifier used for self-echo suppression.
     pub origin_node_id: u64,
@@ -224,7 +227,7 @@ pub struct RoomBrokerPacketView<'a> {
 }
 
 impl<'a> RoomBrokerPacketView<'a> {
-    /// Validates and decodes an `NVSB` v1 packet from `bytes` with zero heap allocations.
+    /// Validates and decodes an `NVSB` v2 packet from `bytes` with zero heap allocations.
     ///
     /// Rejects oversized frames, bad magic, unsupported version, unknown `kind`, non-zero reserved
     /// `flags`, zero `origin_node_id`, non-empty `ResyncRequest` payloads, truncated headers or
@@ -237,12 +240,14 @@ impl<'a> RoomBrokerPacketView<'a> {
                 max: MAX_ROOM_BROKER_FRAME_BYTES,
             });
         }
-        let Ok(hdr_bytes) = <[u8; ROOM_BROKER_HEADER_LEN]>::try_from(
-            bytes.get(..ROOM_BROKER_HEADER_LEN).ok_or(CodecError::Truncated {
-                needed: ROOM_BROKER_HEADER_LEN,
-                remaining: bytes.len(),
-            })?,
-        ) else {
+        let Ok(hdr_bytes) =
+            <[u8; ROOM_BROKER_HEADER_LEN]>::try_from(bytes.get(..ROOM_BROKER_HEADER_LEN).ok_or(
+                CodecError::Truncated {
+                    needed: ROOM_BROKER_HEADER_LEN,
+                    remaining: bytes.len(),
+                },
+            )?)
+        else {
             return Err(CodecError::Truncated {
                 needed: ROOM_BROKER_HEADER_LEN,
                 remaining: bytes.len(),
@@ -272,16 +277,15 @@ fn validate_encode_inputs(
     if kind == RoomBrokerKind::ResyncRequest && payload_len != 0 {
         return Err(RoomBrokerCodecError::InvalidResyncPayload);
     }
-    let payload_len_u32 = u32::try_from(payload_len).map_err(|_| {
-        RoomBrokerCodecError::PayloadTooLarge {
+    let payload_len_u32 =
+        u32::try_from(payload_len).map_err(|_| RoomBrokerCodecError::PayloadTooLarge {
             len: payload_len,
             max: MAX_ROOM_BROKER_PAYLOAD_BYTES,
-        }
-    })?;
+        })?;
     Ok((ROOM_BROKER_HEADER_LEN + payload_len, payload_len_u32))
 }
 
-/// Validates inputs and writes one `NVSB` v1 packet into `dst` with zero heap allocations.
+/// Validates inputs and writes one `NVSB` v2 packet into `dst` with zero heap allocations.
 ///
 /// Returns the exact total byte length written (`ROOM_BROKER_HEADER_LEN + payload.len()`).
 pub fn encode_room_packet_into(
@@ -312,7 +316,7 @@ pub fn encode_room_packet_into(
     Ok(total)
 }
 
-/// Encodes one `NVSB` v1 packet onto a stack buffer (0 heap allocations whenever
+/// Encodes one `NVSB` v2 packet onto a stack buffer (0 heap allocations whenever
 /// `ROOM_BROKER_HEADER_LEN + payload.len() <= ROOM_BROKER_STACK_BUF_LEN`) or spills to a heap
 /// buffer for large snapshots, then invokes `f` with the encoded byte slice.
 pub fn with_encoded_room_packet<R>(
@@ -335,7 +339,7 @@ pub fn with_encoded_room_packet<R>(
     }
 }
 
-/// Encodes one `NVSB` v1 packet into an owned `Vec<u8>`.
+/// Encodes one `NVSB` v2 packet into an owned `Vec<u8>`.
 pub fn encode_room_packet(
     kind: RoomBrokerKind,
     origin_node_id: u64,

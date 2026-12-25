@@ -10,7 +10,7 @@ use nativeview_test_support::count_allocs;
 nativeview_test_support::install_counting_allocator!();
 
 fn document(blocks: usize) -> Result<(SyncClient, Editor), EditorError> {
-    let mut client = SyncClient::new(RoomId::of("allocations"), PeerId::new(1));
+    let mut client = SyncClient::with_peer_id(RoomId::of("allocations"), PeerId::new(1));
     let schema = Schema::new().with("paragraph", BlockContent::Text);
     let mut editor = Editor::new(StateKey::of("doc"), schema);
     let mut after = None;

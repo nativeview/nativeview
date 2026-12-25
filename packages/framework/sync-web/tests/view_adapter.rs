@@ -3,7 +3,7 @@
 
 use nativeview_sync::{
     OutboundChannel, PeerId, PresenceTickScratch, Room, RoomConfig, RoomId, RoomStatus, SessionId,
-    SyncKey,
+    SyncClient, SyncKey,
 };
 use nativeview_sync_view::{ManualSyncClock, RoomHandle, Shared, SyncClock};
 use nativeview_sync_web::{
@@ -39,7 +39,10 @@ fn view_room_driver_adapter_syncs_and_updates_sync_view_room_handle() {
     let mut scratch = PresenceTickScratch::with_capacity(8);
 
     let clock = Shared::new(ManualSyncClock::new(10_000));
-    let room = RoomHandle::local_client_with_clock(room_id, PeerId::new(1), clock);
+    let room = RoomHandle::from_client_with_clock(
+        SyncClient::with_peer_id(room_id, PeerId::new(1)),
+        clock,
+    );
     let cfg = WebSyncConfig::new("wss://sync.example/nativeview-wire")
         .with_webtransport_url("https://sync.example:4433/nativeview-wire")
         .with_bearer_token("view-tok");

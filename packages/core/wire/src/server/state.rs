@@ -21,6 +21,7 @@ use nativeview_wire_core::{
 
 use crate::auth::verify_bearer_token;
 use crate::framing::encode_wire_frame_parts;
+use super::outbound::{ReliableReceiver, ReliableSender, reliable_queue};
 use super::policy::{LatestBytesSlot, WsUpgradePolicy};
 use crate::{
     NvWireInboundMessage, NvWirePeerEvent, NvWireServerEvent, TokenVerifier,
@@ -106,7 +107,7 @@ pub(crate) struct PeerTable {
 pub(crate) struct PeerEntry {
     pub(crate) transport: NvWireTransportKind,
     /// Bounded reliable outbound lane (default cap `256`).
-    pub(crate) reliable_tx: mpsc::Sender<Bytes>,
+    pub(crate) reliable_tx: ReliableSender,
     /// Bounded lossless `Rpc | Push` lane (dedicated stream 1 or biased-first on stream 0).
     pub(crate) rpc_tx: mpsc::Sender<Bytes>,
     /// Direct QUIC/WT datagram handle or 1-slot coalesced WSS presence mailbox.
@@ -209,9 +210,9 @@ impl PeerEntry {
 /// Channels handed to a freshly activated peer task.
 pub(crate) struct RegisteredPeer {
     pub(crate) session_id: u32,
-    pub(crate) reliable_rx: mpsc::Receiver<Bytes>,
+    pub(crate) reliable_rx: ReliableReceiver,
     pub(crate) rpc_rx: mpsc::Receiver<Bytes>,
-    pub(crate) reply_tx: mpsc::Sender<Bytes>,
+    pub(crate) reply_tx: ReliableSender,
     pub(crate) latest_presence: Option<Arc<LatestBytesSlot>>,
     pub(crate) evict_notify: Arc<Notify>,
     pub(crate) evicted: Arc<AtomicBool>,
@@ -353,7 +354,7 @@ impl SharedServerState {
         transport: NvWireTransportKind,
         datagram_sink: PeerDatagramSink,
     ) -> RegisteredPeer {
-        let (reliable_tx, reliable_rx) = mpsc::channel(self.peer_outbound_cap.max(1));
+        let (reliable_tx, reliable_rx) = reliable_queue(self.peer_outbound_cap);
         let (rpc_tx, rpc_rx) = mpsc::channel(PEER_RPC_OUTBOUND_CAP);
         let reply_tx = reliable_tx.clone();
         let latest_presence = datagram_sink.ws_mailbox();
@@ -554,7 +555,7 @@ impl SharedServerState {
         session_id: u32,
         transport: NvWireTransportKind,
         frame: NvWireFrame,
-        reply_tx: &mpsc::Sender<Bytes>,
+        reply_tx: &ReliableSender,
     ) -> bool {
         self.frames_received.fetch_add(1, Ordering::Relaxed);
         self.wire_bytes_rx
@@ -600,7 +601,7 @@ impl SharedServerState {
         &self,
         session_id: u32,
         frame: &NvWireFrame,
-        reply_tx: &mpsc::Sender<Bytes>,
+        reply_tx: &ReliableSender,
     ) -> bool {
         let is_reconnect_init = frame.payload.as_slice() == [KEYFRAME_REQ_RECONNECT_INIT];
         // Lock ordering: `latest_keyframe` -> `peers`.

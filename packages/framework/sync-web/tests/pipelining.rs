@@ -7,8 +7,8 @@ use nativeview_sync_web::{
     WebSyncDriver, WsAuthMode,
 };
 use nativeview_wire_core::{
-    NvWireFrame, NvWireFrameRef, NvWireHello, NvWireHelloAck, NvWireKind, NvWireRejectReason,
-    DEFAULT_MAX_WIRE_FRAME_BYTES, DEFAULT_WIRE_SCHEMA_VERSION, NV_WS_SUBPROTOCOL,
+    DEFAULT_MAX_WIRE_FRAME_BYTES, DEFAULT_WIRE_SCHEMA_VERSION, NV_WS_SUBPROTOCOL, NvWireFrame,
+    NvWireFrameRef, NvWireHello, NvWireHelloAck, NvWireKind, NvWireRejectReason,
 };
 
 fn build_hello_ack(session_id: u32) -> Vec<u8> {
@@ -30,7 +30,7 @@ fn build_reject(reason: NvWireRejectReason, detail: &str) -> Vec<u8> {
 }
 
 fn make_client() -> SyncClient {
-    SyncClient::new(RoomId::of("room-pipe"), PeerId(7))
+    SyncClient::with_peer_id(RoomId::of("room-pipe"), PeerId(7))
 }
 
 #[test]
@@ -39,7 +39,10 @@ fn ws_auth_modes_configure_subprotocols_and_hello_bearer_token() {
         .with_bearer_token("ignored")
         .with_cookie_auth();
     assert_eq!(cookie_cfg.ws_auth_mode, WsAuthMode::Cookie);
-    assert_eq!(cookie_cfg.ws_subprotocols().unwrap(), vec![NV_WS_SUBPROTOCOL]);
+    assert_eq!(
+        cookie_cfg.ws_subprotocols().unwrap(),
+        vec![NV_WS_SUBPROTOCOL]
+    );
     assert_eq!(cookie_cfg.hello_bearer_token(), "");
 
     let mut driver = WebSyncDriver::new(cookie_cfg, BrowserCapabilities::websocket_only());
@@ -60,9 +63,11 @@ fn ws_auth_modes_configure_subprotocols_and_hello_bearer_token() {
     assert_eq!(ticket_cfg.hello_bearer_token(), "");
 
     // Invalid ticket characters must be rejected eagerly.
-    assert!(WebSyncConfig::new("wss://example.com/wire")
-        .with_upgrade_ticket("bad ticket with spaces")
-        .is_err());
+    assert!(
+        WebSyncConfig::new("wss://example.com/wire")
+            .with_upgrade_ticket("bad ticket with spaces")
+            .is_err()
+    );
 }
 
 #[test]
@@ -208,9 +213,7 @@ fn pipeline_hello_disabled_waits_for_hello_ack_before_join() {
 
     let mut flight = Vec::new();
     let count = driver
-        .on_transport_open_with_room(tr, false, &mut client, 1_000, |b| {
-            flight.push(b.to_vec())
-        })
+        .on_transport_open_with_room(tr, false, &mut client, 1_000, |b| flight.push(b.to_vec()))
         .unwrap();
     assert_eq!(count, 1);
     assert_eq!(flight.len(), 1);

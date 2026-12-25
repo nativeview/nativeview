@@ -11,14 +11,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub use self::codec::{
-    encode_room_packet, encode_room_packet_into, with_encoded_room_packet, RoomBrokerCodecError,
-    RoomBrokerHeader, RoomBrokerKind, RoomBrokerPacketView, MAX_ROOM_BROKER_FRAME_BYTES,
-    MAX_ROOM_BROKER_PAYLOAD_BYTES, ROOM_BROKER_HEADER_LEN, ROOM_BROKER_MAGIC,
-    ROOM_BROKER_STACK_BUF_LEN, ROOM_BROKER_VERSION,
+    MAX_ROOM_BROKER_FRAME_BYTES, MAX_ROOM_BROKER_PAYLOAD_BYTES, ROOM_BROKER_HEADER_LEN,
+    ROOM_BROKER_MAGIC, ROOM_BROKER_STACK_BUF_LEN, ROOM_BROKER_VERSION, RoomBrokerCodecError,
+    RoomBrokerHeader, RoomBrokerKind, RoomBrokerPacketView, encode_room_packet,
+    encode_room_packet_into, with_encoded_room_packet,
 };
 pub use self::tcp::{
-    TcpRoomBroker, TcpRoomBrokerConfig, TcpRoomRelay, TcpRoomRelayConfig,
-    DEFAULT_TCP_FRAME_READ_TIMEOUT, DEFAULT_TCP_RESYNC_COOLDOWN,
+    DEFAULT_TCP_FRAME_READ_TIMEOUT, DEFAULT_TCP_RESYNC_COOLDOWN, TcpRoomBroker,
+    TcpRoomBrokerConfig, TcpRoomRelay, TcpRoomRelayConfig,
 };
 
 /// Inline subscriber snapshot capacity ensuring 0 heap allocations during steady-state fanout for
@@ -41,7 +41,7 @@ pub fn next_broker_node_id() -> u64 {
 /// Notification delivered from a [`RoomBroker`] to a subscribed server node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoomBrokerNotification<'a> {
-    /// Validated borrowed `NVSB` v1 packet received from the broker bus.
+    /// Validated borrowed `NVSB` v2 packet received from the broker bus.
     Packet(RoomBrokerPacketView<'a>),
     /// Broker link reconnected after a disconnect, partition, or bounded queue overflow.
     ///
@@ -149,10 +149,10 @@ impl fmt::Debug for RoomBrokerBridgeGuard {
 /// built-in zero-dependency TCP relay ([`TcpRoomBroker`]), or external pub/sub buses (Redis,
 /// NATS, Kafka, etc.).
 pub trait RoomBroker: Send + Sync + 'static {
-    /// Publishes one encoded `NVSB` v1 room broker packet to sibling server nodes.
+    /// Publishes one encoded `NVSB` v2 room broker packet to sibling server nodes.
     fn publish_packet(&self, packet: &[u8]);
 
-    /// Attempts to publish one encoded `NVSB` v1 room broker packet, returning `true` if accepted
+    /// Attempts to publish one encoded `NVSB` v2 room broker packet, returning `true` if accepted
     /// or `false` if shed due to transport backpressure or disconnection.
     #[inline]
     fn try_publish_packet(&self, packet: &[u8]) -> bool {

@@ -28,9 +28,10 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
             room_a,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: PeerId::new(bad_peer),
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: VersionVector::new(),
             },
         )
@@ -40,7 +41,10 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
             .handle_sync_frame_bytes(SessionId::new(99).expect("s"), &bad_join, t0, &mut out)
             .expect_err("reserved server PeerId MUST be rejected");
         assert!(
-            matches!(err, nativeview_sync_server::SyncServerError::Sync(SyncError::Unauthorized(_))),
+            matches!(
+                err,
+                nativeview_sync_server::SyncServerError::Sync(SyncError::Unauthorized(_))
+            ),
             "expected Unauthorized for {bad_peer:#x}, got {err:?}"
         );
     }
@@ -54,15 +58,17 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
             room_a,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: PeerId::new(pid),
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: VersionVector::new(),
             },
         )
         .encode_bytes()
         .expect("enc");
-        reg.handle_sync_frame_bytes(sid, &join, t0, &mut out).expect("join");
+        reg.handle_sync_frame_bytes(sid, &join, t0, &mut out)
+            .expect("join");
     }
 
     let mut cursor_buf = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
@@ -114,7 +120,12 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
     assert!(any_expired, "peer 2 should have expired");
 
     let mut meta_sub = reg
-        .open_ui_subscription(room_a, PresenceSubscription::MetaOnly, t0 + 130)
+        .open_ui_subscription(
+            room_a,
+            &nativeview_sync::Person::anonymous(),
+            PresenceSubscription::MetaOnly,
+            t0 + 130,
+        )
         .expect("meta sub");
     assert!(
         meta_sub.host_peer.as_u64() >= RESERVED_SERVER_PEER_MIN
@@ -162,7 +173,7 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
     let ooo_frame = SyncFrame::new(
         room_a,
         SyncBody::SyncDelta {
-            room_epoch: 1,
+            room_epoch: reg.with_room_doc(room_a, |doc| doc.room_epoch()).unwrap(),
             delta: NvCrdtDelta::new(PeerId::new(10), VersionVector::new(), vec![ooo_rec]),
         },
     )
@@ -197,7 +208,13 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
         let val = format!("Burst-{i}");
         reg.mutate_room_doc(
             room_a,
-            |doc| Ok(vec![doc.set_lww(TITLE_KEY.state_key(), &val, t0 + 300 + u64::from(i))?]),
+            |doc| {
+                Ok(vec![doc.set_lww(
+                    TITLE_KEY.state_key(),
+                    &val,
+                    t0 + 300 + u64::from(i),
+                )?])
+            },
             &mut out,
         )
         .expect("mutate");
@@ -217,7 +234,10 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
         "bounded queue should have shed tail mutations before resync"
     );
     let did_resync = meta_sub.resync_if_needed(t0 + 501).expect("resync");
-    assert!(did_resync, "overflowed subscriber must trigger causal resync");
+    assert!(
+        did_resync,
+        "overflowed subscriber must trigger causal resync"
+    );
     let after_resync = meta_sub
         .room_handle
         .with_doc(|d| d.read_lww_str(TITLE_KEY.state_key()).map(str::to_owned));
@@ -229,9 +249,10 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
         room_a,
         SyncBody::JoinRoom {
             last_seq: 0,
+            room_epoch: 0,
+            accept_less: false,
             peer_id: PeerId::new(30),
             role: PeerRole::CrdtPeer,
-            token: String::new(),
             version_vector: VersionVector::new(),
         },
     )
@@ -245,9 +266,10 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
         room_b,
         SyncBody::JoinRoom {
             last_seq: 0,
+            room_epoch: 0,
+            accept_less: false,
             peer_id: PeerId::new(10),
             role: PeerRole::CrdtPeer,
-            token: String::new(),
             version_vector: VersionVector::new(),
         },
     )
@@ -255,8 +277,16 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
     .expect("enc");
     reg.handle_sync_frame_bytes(s1, &join_b, t0 + 610, &mut out)
         .expect("join room_b");
-    assert_eq!(reg.room_peer_count(room_a), 2, "s1 must be evicted from room_a");
-    assert_eq!(reg.room_peer_count(room_b), 1, "s1 must now belong to room_b");
+    assert_eq!(
+        reg.room_peer_count(room_a),
+        2,
+        "s1 must be evicted from room_a"
+    );
+    assert_eq!(
+        reg.room_peer_count(room_b),
+        1,
+        "s1 must now belong to room_b"
+    );
     assert!(
         reg.with_room_presence(room_a, |p| p.get_by_session(s1).is_none())
             .unwrap_or(false),
@@ -279,7 +309,10 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
             saw_ui_peer_left = true;
         }
     }
-    assert!(saw_ui_peer_left, "room_a UI subscriber must receive PeerLeft on room switch");
+    assert!(
+        saw_ui_peer_left,
+        "room_a UI subscriber must receive PeerLeft on room switch"
+    );
 }
 
 // ============================================================================
@@ -315,7 +348,9 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
 
     // Peer 1 connects over raw WS so we can pause reading to induce exact outbound Backpressure.
     let ws_url = format!("ws://{}/nativeview-wire", wire.wss_addr());
-    let (mut ws1, _) = tokio_tungstenite::connect_async(&ws_url).await.expect("ws1");
+    let (mut ws1, _) = tokio_tungstenite::connect_async(&ws_url)
+        .await
+        .expect("ws1");
     let hello1 = NvWireFrame::new(
         NvWireKind::Hello,
         0,
@@ -325,9 +360,11 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
     )
     .encode()
     .expect("enc");
-    ws1.send(tokio_tungstenite::tungstenite::Message::Binary(hello1.into()))
-        .await
-        .expect("send hello1");
+    ws1.send(tokio_tungstenite::tungstenite::Message::Binary(
+        hello1.into(),
+    ))
+    .await
+    .expect("send hello1");
     let _ack1 = tokio::time::timeout(Duration::from_secs(2), ws1.next())
         .await
         .expect("ack1");
@@ -335,9 +372,10 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
         room_id,
         SyncBody::JoinRoom {
             last_seq: 0,
+            room_epoch: 0,
+            accept_less: false,
             peer_id: PeerId::new(101),
             role: PeerRole::CrdtPeer,
-            token: String::new(),
             version_vector: VersionVector::new(),
         },
     )
@@ -347,9 +385,11 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
         .with_channel(NvWireChannel::StateSync)
         .encode()
         .expect("enc");
-    ws1.send(tokio_tungstenite::tungstenite::Message::Binary(join1_wire.into()))
-        .await
-        .expect("send join1");
+    ws1.send(tokio_tungstenite::tungstenite::Message::Binary(
+        join1_wire.into(),
+    ))
+    .await
+    .expect("send join1");
 
     let wait_p1 = Instant::now() + Duration::from_secs(2);
     while registry.room_peer_count(room_id) < 1 && Instant::now() < wait_p1 {
@@ -358,7 +398,10 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
     while let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(40), ws1.next()).await {}
 
     // Peer 2 joins via WireSyncTransport.
-    let p2_room = RoomHandle::local_client(room_id, PeerId::new(202));
+    let p2_room = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
+        room_id,
+        PeerId::new(202),
+    ));
     let mut p2 = WireSyncTransport::connect_sync(
         p2_room.clone(),
         quic_uri(wire.quic_addr().port(), &token, wire.cert_sha256()),
@@ -495,4 +538,3 @@ async fn p1_13_form_preflight_zero_body_read_and_cors_413_parity() {
         "413 body-read error on CORS RPC must preserve Access-Control-Allow-Origin"
     );
 }
-

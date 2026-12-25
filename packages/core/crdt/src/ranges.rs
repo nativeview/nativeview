@@ -129,40 +129,14 @@ impl SeqRanges {
     }
 }
 
-/// Moves the ids of one peer from some sequence number on, for operations that nobody else has seen
-/// yet: a peer that lost its local state starts numbering anew and learns later which numbers it
-/// used before.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OpIdShift {
-    /// Whose ids.
-    pub peer: PeerId,
-    /// First sequence number that moves.
-    pub from: u64,
-    /// How far.
-    pub by: u64,
-}
-
-impl OpIdShift {
-    /// Moves one id.
-    #[inline]
-    pub fn id(&self, id: &mut OpId) {
-        if id.peer == self.peer && id.seq >= self.from {
-            id.seq += self.by;
-        }
-    }
-
-    /// Moves spans. None may begin before [`Self::from`] and end behind it.
-    pub fn spans(&self, spans: &mut [IdSpan]) {
-        spans.iter_mut().for_each(|span| self.id(&mut span.id));
-    }
-}
-
 /// Set of operation or character ids of any number of peers.
+#[doc(hidden)]
 #[derive(Debug, Clone, Default)]
-pub(crate) struct IdSet(BTreeMap<u64, SeqRanges>);
+pub struct IdSet(BTreeMap<u64, SeqRanges>);
 
 impl IdSet {
-    pub(crate) fn insert(&mut self, span: IdSpan) {
+    /// Adds ids.
+    pub fn insert(&mut self, span: IdSpan) {
         let end = span.id.seq + u64::from(span.len);
         self.0
             .entry(span.id.peer.0)
@@ -170,7 +144,8 @@ impl IdSet {
             .insert(span.id.seq, end);
     }
 
-    pub(crate) fn remove(&mut self, span: IdSpan) {
+    /// Takes ids out.
+    pub fn remove(&mut self, span: IdSpan) {
         if let Some(ranges) = self.0.get_mut(&span.id.peer.0) {
             ranges.remove(span.id.seq, span.id.seq + u64::from(span.len));
             if ranges.is_empty() {
@@ -180,7 +155,7 @@ impl IdSet {
     }
 
     /// The parts of `span` in this set.
-    pub(crate) fn within(&self, span: IdSpan) -> impl Iterator<Item = IdSpan> + '_ {
+    pub fn within(&self, span: IdSpan) -> impl Iterator<Item = IdSpan> + '_ {
         let (start, end) = (span.id.seq, span.id.seq + u64::from(span.len));
         let ranges = self.0.get(&span.id.peer.0);
         ranges
@@ -190,7 +165,7 @@ impl IdSet {
     }
 
     /// The parts of `span` that are not in this set.
-    pub(crate) fn outside(&self, span: IdSpan) -> Vec<IdSpan> {
+    pub fn outside(&self, span: IdSpan) -> Vec<IdSpan> {
         let mut left = Self::default();
         left.insert(span);
         for part in self.within(span) {
@@ -200,7 +175,7 @@ impl IdSet {
     }
 
     /// All ids.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = IdSpan> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = IdSpan> + '_ {
         self.0.iter().flat_map(|(&peer, ranges)| {
             ranges.iter().map(move |(from, to)| {
                 IdSpan::new(OpId::new(PeerId(peer), from), (to - from) as u32)

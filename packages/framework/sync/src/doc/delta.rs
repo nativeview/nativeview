@@ -1,12 +1,13 @@
 //! Causal delta extraction (`delta_since`) and canonical convergence digest for [`SyncDoc`].
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use nativeview_hash::Xxh64Hasher;
 use nativeview_crdt::text::{IdSpan, TextOp, TextSeq};
 use nativeview_crdt::{CrdtRecord, CrdtValue, NvCrdtDelta, OpId, PeerId, VersionVector};
+use nativeview_hash::Xxh64Hasher;
 
-use super::{SyncDoc, SyncSlotData, SyncSlotKind, SLOT_FLAG_HAS_VALUE};
+use super::{SLOT_FLAG_HAS_VALUE, SyncDoc, SyncSlotData, SyncSlotKind};
 use crate::error::SyncError;
 use crate::handles::{StateKey, SyncSlotId};
 
@@ -51,6 +52,9 @@ pub(crate) fn record_slot_spec(
         }
         | CrdtRecord::RgaDelete {
             namespace, list_id, ..
+        }
+        | CrdtRecord::RgaRefused {
+            namespace, list_id, ..
         } => scoped(SyncSlotKind::RgaList, *namespace, *list_id, 0),
         CrdtRecord::Text {
             namespace, text_id, ..
@@ -89,7 +93,8 @@ impl SyncDoc {
             let payload = &self.payloads[idx];
             match &payload.data {
                 SyncSlotData::Lww { register, .. } => {
-                    if (meta.flags & SLOT_FLAG_HAS_VALUE) != 0 && !remote_vv.contains(meta.op_id()) {
+                    if (meta.flags & SLOT_FLAG_HAS_VALUE) != 0 && !remote_vv.contains(meta.op_id())
+                    {
                         records.push(CrdtRecord::LwwSet {
                             namespace: meta.namespace,
                             entity_id: payload.wire_entity_id,
@@ -109,6 +114,14 @@ impl SyncDoc {
                             id,
                             after_id,
                             value,
+                        });
+                    }
+                    for (id, after_id, _) in d.refused {
+                        records.push(CrdtRecord::RgaRefused {
+                            namespace: meta.namespace,
+                            list_id: payload.wire_entity_id,
+                            id,
+                            after_id,
                         });
                     }
                     for (target_id, remove_op) in d.deletes {
@@ -150,10 +163,7 @@ impl SyncDoc {
                 }
                 SyncSlotData::PnCounter { counter, peer_ops } => {
                     for (peer, pos, neg) in counter.peer_entries() {
-                        let op_id = peer_ops
-                            .get(&peer)
-                            .copied()
-                            .unwrap_or(OpId::new(peer, 1));
+                        let op_id = peer_ops.get(&peer).copied().unwrap_or(OpId::new(peer, 1));
                         if !remote_vv.contains(op_id) {
                             records.push(CrdtRecord::PnCounterSet {
                                 namespace: meta.namespace,
@@ -168,10 +178,7 @@ impl SyncDoc {
                 }
                 SyncSlotData::GCounter { counter, peer_ops } => {
                     for (peer, count) in counter.iter() {
-                        let op_id = peer_ops
-                            .get(&peer)
-                            .copied()
-                            .unwrap_or(OpId::new(peer, 1));
+                        let op_id = peer_ops.get(&peer).copied().unwrap_or(OpId::new(peer, 1));
                         if !remote_vv.contains(op_id) {
                             records.push(CrdtRecord::GCounterSet {
                                 namespace: meta.namespace,
@@ -195,6 +202,7 @@ impl SyncDoc {
             }
         }
         NvCrdtDelta::new(self.local_peer, self.version_vector.clone(), records)
+            .with_units(self.units.since(remote_vv))
     }
 
     /// Extracts a full causal catch-up [`NvCrdtDelta`] restricted strictly to records authored by
@@ -211,7 +219,9 @@ impl SyncDoc {
         if seq > 0 {
             vv.set_max(author, seq);
         }
-        NvCrdtDelta::new(author, vv, records)
+        let units = full.units.into_iter();
+        let units = units.filter(|unit| unit.ids.id.peer == author).collect();
+        NvCrdtDelta::new(author, vv, records).with_units(units)
     }
 
     /// Computes a deterministic zero-allocation `XXH64` digest over this document's causal
@@ -355,6 +365,9 @@ impl SyncDoc {
         self.returned_text.clear();
         let causal_cover = is_causal_catchup.then_some(&delta.version_vector);
         if delta.records.is_empty() {
+            for unit in &delta.units {
+                self.units.insert(*unit);
+            }
             if let Some(cover) = causal_cover {
                 self.merge_causal_frontier(cover);
             }
@@ -367,6 +380,9 @@ impl SyncDoc {
             let op = [rec.op_ids()];
             self.validate_gap_budget(&op, causal_cover)?;
             let changed = self.apply_record_data(rec, now_ms)?;
+            for unit in &delta.units {
+                self.units.insert(*unit);
+            }
             self.observe_ops_batch(&op, causal_cover);
             return Ok(usize::from(changed));
         }
@@ -377,7 +393,12 @@ impl SyncDoc {
         let rga_count = delta
             .records
             .iter()
-            .filter(|r| matches!(r, CrdtRecord::RgaInsert { .. } | CrdtRecord::RgaDelete { .. }))
+            .filter(|r| {
+                matches!(
+                    r,
+                    CrdtRecord::RgaInsert { .. } | CrdtRecord::RgaDelete { .. }
+                )
+            })
             .count();
 
         let mut applied = 0usize;
@@ -414,6 +435,9 @@ impl SyncDoc {
             }
         }
 
+        for unit in &delta.units {
+            self.units.insert(*unit);
+        }
         self.observe_ops_batch(&ops, causal_cover);
         Ok(applied)
     }
@@ -421,10 +445,10 @@ impl SyncDoc {
     /// Applies one or more pre-validated RGA records targeting `slot` WITHOUT touching
     /// `version_vector` / `out_of_order_seqs`. Uses the O(1) append fast path for a single record
     /// and a single `RgaList::apply_batch` rebuild (`O(N log N)`) for multi-record bursts.
-    pub(crate) fn apply_rga_batch_slot_data(
+    pub(crate) fn apply_rga_batch_slot_data<R: Borrow<CrdtRecord>>(
         &mut self,
         slot: SyncSlotId,
-        records: &[CrdtRecord],
+        records: &[R],
         indices: &[usize],
         mut on_changed: impl FnMut(usize),
     ) -> usize {
@@ -437,7 +461,7 @@ impl SyncDoc {
 
         if let SyncSlotData::RgaList { list } = &mut self.payloads[idx].data {
             if let &[rec_idx] = indices {
-                match &records[rec_idx] {
+                match Borrow::<CrdtRecord>::borrow(&records[rec_idx]) {
                     CrdtRecord::RgaInsert {
                         id,
                         after_id,
@@ -462,7 +486,7 @@ impl SyncDoc {
             } else {
                 list.apply_batch(|batch| {
                     for &rec_idx in indices {
-                        match &records[rec_idx] {
+                        match Borrow::<CrdtRecord>::borrow(&records[rec_idx]) {
                             CrdtRecord::RgaInsert {
                                 id,
                                 after_id,

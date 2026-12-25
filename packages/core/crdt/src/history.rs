@@ -8,7 +8,7 @@
 
 use std::collections::VecDeque;
 
-use crate::ranges::{IdSet, OpIdShift};
+use crate::ranges::IdSet;
 use crate::text::IdSpan;
 
 /// Steps a [`History`] keeps.
@@ -24,8 +24,6 @@ pub trait Undoable {
     /// Drops everything about the refused operations `ids`. Returns `false` when nothing is left to
     /// revert.
     fn forget(&mut self, ids: IdSpan) -> bool;
-    /// Follows operations that got other ids before anyone else saw them.
-    fn renumber(&mut self, shift: &OpIdShift);
 }
 
 #[derive(Debug, Clone)]
@@ -104,11 +102,6 @@ impl<E: Undoable> Part<E> {
             }
         }
         self.entry.forget(ids)
-    }
-
-    fn renumber(&mut self, shift: &OpIdShift) {
-        self.entry.renumber(shift);
-        shift.spans(&mut self.by);
     }
 }
 
@@ -228,18 +221,6 @@ impl<E: Undoable> History<E> {
                     parts: vec![part],
                 },
             ),
-        }
-    }
-
-    /// Follows operations that got other ids before anyone else saw them.
-    pub fn renumber(&mut self, shift: &OpIdShift) {
-        let steps = self.undo.iter_mut().chain(&mut self.redo);
-        steps
-            .flat_map(|step| &mut step.parts)
-            .for_each(|part| part.renumber(shift));
-        for replaced in &mut self.replaced {
-            replaced.part.renumber(shift);
-            shift.spans(&mut replaced.by);
         }
     }
 

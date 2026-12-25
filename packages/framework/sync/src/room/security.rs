@@ -14,13 +14,6 @@ pub(crate) fn validate_author(
 ) -> Result<(), (SyncRejectReason, SyncError)> {
     let stated = match rec {
         CrdtRecord::GCounterSet { peer, .. } | CrdtRecord::PnCounterSet { peer, .. } => Some(*peer),
-        // Only the room decides what is passed on.
-        CrdtRecord::Skipped { .. } => {
-            return Err((
-                SyncRejectReason::InvalidSchema,
-                SyncError::InvalidValue("a client cannot skip operations"),
-            ));
-        }
         _ => record_timestamp(rec).map(|timestamp| timestamp.peer_id),
     };
     for peer in [Some(rec.op_ids().id.peer), stated].into_iter().flatten() {

@@ -81,7 +81,7 @@ void main() {
 
   // #region quickstart
   final sync = SyncClient();
-  final room = sync.createRoom('design-review', 1);
+  final room = sync.createRoom('design-review');
   try {
     sync.setLww(room, 'doc.title', const SyncValueText('Launch Plan'), 1000);
     final title = sync.getLww(room, 'doc.title');

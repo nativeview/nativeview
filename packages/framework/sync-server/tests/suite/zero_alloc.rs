@@ -2,20 +2,19 @@
 //!
 //! Run with `cargo test --locked -p nativeview-sync-server --test zero_alloc -- --test-threads=1`.
 
-
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nativeview_backend_web::WebBackend;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_sync::{
-    encode_single_presence_into, PeerId, PeerRole, PresenceEntryHeader, PresenceEntryRef,
-    PresenceOp, RoomConfig, RoomId, SessionId, SyncBody, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerId, PeerRole, PresenceEntryHeader, PresenceEntryRef,
+    PresenceOp, RoomConfig, RoomId, SessionId, SyncBody, SyncFrame, encode_single_presence_into,
 };
 use nativeview_sync_server::{
-    with_encoded_room_packet, HtmlDsdConfig, HtmlDsdProjection, MemoryRoomBroker, RoomBroker,
-    RoomBrokerKind, RoomBrokerNotification, RoomBrokerPacketView, RoomRegistry,
-    SyncPresenceTickScratch, UiProjection,
+    HtmlDsdConfig, HtmlDsdProjection, MemoryRoomBroker, RoomBroker, RoomBrokerKind,
+    RoomBrokerNotification, RoomBrokerPacketView, RoomRegistry, SyncPresenceTickScratch,
+    UiProjection, with_encoded_room_packet,
 };
 use nativeview_tables::tables::TextContent;
 use nativeview_web_html::{StreamBoundary, StreamSlotRole};
@@ -52,9 +51,10 @@ fn room_registry_presence_tick_64_peers_is_zero_alloc() {
             room_id,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: pid,
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: Default::default(),
             },
         )
@@ -142,7 +142,10 @@ fn room_registry_presence_tick_64_peers_is_zero_alloc() {
         })
     });
     let (frames, any_expired) = res.expect("steady-state tick");
-    assert!(frames >= 1, "expected packed presence frame(s) for 64 peers");
+    assert!(
+        frames >= 1,
+        "expected packed presence frame(s) for 64 peers"
+    );
     assert!(!any_expired);
     assert!(frame_bytes_seen > 0);
     assert_eq!(peer_targets_seen, frames * peer_count);
@@ -313,9 +316,10 @@ fn room_registry_presence_tick_with_broker_attached_is_zero_alloc() {
         room_id,
         SyncBody::JoinRoom {
             last_seq: 0,
+            room_epoch: 0,
+            accept_less: false,
             peer_id: pid,
             role: PeerRole::CrdtPeer,
-            token: String::new(),
             version_vector: Default::default(),
         },
     )
@@ -339,14 +343,9 @@ fn room_registry_presence_tick_with_broker_attached_is_zero_alloc() {
             },
             meta: &[],
         };
-        let len = encode_single_presence_into(
-            room_id,
-            PresenceOp::Update,
-            ts as u32,
-            entry,
-            &mut stack,
-        )
-        .expect("encode");
+        let len =
+            encode_single_presence_into(room_id, PresenceOp::Update, ts as u32, entry, &mut stack)
+                .expect("encode");
         outbound.clear();
         registry
             .handle_presence_bytes(sid, &stack[..len], ts, &mut outbound)
@@ -414,9 +413,10 @@ fn two_node_memory_broker_presence_hot_path_is_zero_alloc() {
             room_id,
             SyncBody::JoinRoom {
                 last_seq: 0,
+                room_epoch: 0,
+                accept_less: false,
                 peer_id: pid,
                 role: PeerRole::CrdtPeer,
-                token: String::new(),
                 version_vector: Default::default(),
             },
         )

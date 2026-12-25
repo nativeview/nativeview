@@ -1,8 +1,7 @@
 //! Commands: the only way to change a document.
 
-
-use nativeview_crdt::{CrdtValue, History};
 use nativeview_crdt::text::MarkKind;
+use nativeview_crdt::{CrdtValue, History};
 use nativeview_sync::{StateKey, SyncClient, SyncDoc, TextCommand};
 
 use crate::error::EditorError;
@@ -64,6 +63,8 @@ impl Editor {
         Structure::read(doc, self.key)
     }
 
+    /// Runs a command. All it does is one unit: the room accepts all of it or nothing, and a command
+    /// that fails leaves nothing behind.
     pub(crate) fn run<R>(
         &mut self,
         client: &mut SyncClient,
@@ -72,10 +73,14 @@ impl Editor {
         command: impl FnOnce(&Schema, &mut Transaction<'_>) -> Result<R, EditorError>,
     ) -> Result<R, EditorError> {
         self.forget_refused(client);
-        let mut tx = Transaction::new(client, self.key, now_ms);
-        let result = command(&self.schema, &mut tx);
-        self.history.record(tx.step, join);
-        result
+        let (key, schema) = (self.key, &self.schema);
+        let (out, step) = client.unit(now_ms, |client| {
+            let mut tx = Transaction::new(client, key, now_ms);
+            let out = command(schema, &mut tx)?;
+            Ok::<_, EditorError>((out, tx.step))
+        })?;
+        self.history.record(step, join);
+        Ok(out)
     }
 
     /// Inserts a block behind `after`, or at the start of the document.
@@ -177,7 +182,9 @@ impl Editor {
         at: Position,
         kind: Option<&str>,
     ) -> Result<Position, EditorError> {
-        self.run(client, now_ms, false, |schema, tx| split(schema, tx, at, kind))
+        self.run(client, now_ms, false, |schema, tx| {
+            split(schema, tx, at, kind)
+        })
     }
 
     /// Joins a block with the one before it and returns the place where they meet. The front block
@@ -366,14 +373,20 @@ impl Editor {
         redo: bool,
     ) -> Result<bool, EditorError> {
         self.forget_refused(client);
-        let mut tx = Transaction::new(client, self.key, now_ms);
-        let stands_for = &mut self.stands_for;
-        let revert = |undo: &Undo| tx.revert(undo, stands_for);
-        let acted = if redo {
-            self.history.redo(revert)
-        } else {
-            self.history.undo(revert)
-        };
+        let (key, history, stands_for) = (self.key, &mut self.history, &mut self.stands_for);
+        let acted = client.unit(now_ms, |client| {
+            let mut tx = Transaction::new(client, key, now_ms);
+            let revert = |undo: &Undo| tx.revert(undo, stands_for);
+            if redo {
+                history.redo(revert)
+            } else {
+                history.undo(revert)
+            }
+        });
+        if acted.is_err() {
+            // What it had reverted is back.
+            self.forget_refused(client);
+        }
         Ok(acted?)
     }
 

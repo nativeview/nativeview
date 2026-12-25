@@ -48,6 +48,26 @@ impl NvWireServer {
         true
     }
 
+    /// Withdraws every frame of `channel` that still waits here for `session_id`, for example
+    /// because the peer lost access to what they contain. Frames sent after this call go out.
+    ///
+    /// A frame already handed to the transport cannot be called back.
+    pub fn withdraw_queued(&self, session_id: u32, channel: NvWireChannel) {
+        let mailbox = {
+            let table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(peer) = table.active.get(&session_id) else {
+                return;
+            };
+            peer.reliable_tx.withdraw(channel);
+            peer.datagram_sink.ws_mailbox()
+        };
+        if channel == NvWireChannel::Presence
+            && let Some(mailbox) = mailbox
+        {
+            let _ = mailbox.take();
+        }
+    }
+
     /// Sends an unreliable RFC 9221 datagram to a single peer (1-slot coalesced on WSS/WS)
     /// without cloning `frame`.
     pub fn send_datagram_to_peer(

@@ -96,7 +96,7 @@ fun main() {
 
     // #region quickstart
     SyncClient().use { sync ->
-        sync.createRoom("design-review", 1L).use { room ->
+        sync.createRoom("design-review").use { room ->
             sync.setLww(room, "doc.title", SyncValue.Text("Launch Plan"), 1_000L)
             val title = sync.getLww(room, "doc.title")
             check(title == SyncValue.Text("Launch Plan"))

@@ -2,6 +2,7 @@
 //! runtime ([`NvWireServer`]), per-peer RPC handles, and upgrade policies.
 
 mod ops;
+mod outbound;
 mod peers;
 pub mod policy;
 mod rpc;

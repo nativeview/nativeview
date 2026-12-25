@@ -8,7 +8,7 @@ use bytes::Bytes;
 use nativeview_abi::{EventBatchBuf, FrameId};
 use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES};
 use nativeview_store::ChangeSet;
-use nativeview_sync::{OutboundPacket, RoomPolicy, SessionId, SyncFrame};
+use nativeview_sync::{OutboundPacket, PeerRole, RoomPolicy, SessionId, SyncFrame};
 use nativeview_view::ReactiveSurface;
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 
@@ -77,12 +77,23 @@ fn flush_host_records<P, OnOut>(
     }
     let recs = core::mem::take(host_records);
     outbound.clear();
-    if sub
-        .commit_host_records(recs, current_epoch_ms(), outbound)
-        .is_ok()
-        && !outbound.is_empty()
-    {
+    let now_ms = current_epoch_ms();
+    let _ = sub.commit_host_records(recs, now_ms, outbound);
+    if !outbound.is_empty() {
         on_host_outbound(outbound);
+    }
+    // What the room refused may hang below what it accepted.
+    let _ = sub.resync_if_needed(now_ms);
+}
+
+/// Role of a hosted session, `None` once its person lost access.
+pub(crate) type SessionAccess = watch::Receiver<Option<PeerRole>>;
+
+/// Waits until the person of this session loses access.
+pub(crate) async fn access_lost(access: &mut SessionAccess) {
+    if access.wait_for(Option::is_none).await.is_err() {
+        // The session ended in another way, which its channels tell.
+        core::future::pending::<()>().await;
     }
 }
 
@@ -102,12 +113,14 @@ pub(crate) async fn wait_session_shutdown(rx: &mut watch::Receiver<bool>) {
 async fn send_output_or_shutdown(
     output_tx: &mpsc::Sender<ProjectionOutput>,
     shutdown_rx: &mut watch::Receiver<bool>,
+    access: &mut SessionAccess,
     out: ProjectionOutput,
 ) -> bool {
     let is_final = matches!(out, ProjectionOutput::Final(_));
     tokio::select! {
         biased;
         _ = wait_session_shutdown(shutdown_rx) => false,
+        _ = access_lost(access) => false,
         res = output_tx.send(out) => res.is_ok() && !is_final,
     }
 }
@@ -163,6 +176,8 @@ pub(crate) async fn run_ui_host_session_core<P, Pr, OnOut>(
     });
 
     let mut control_rx = Some(control_rx);
+    let mut access = sub.access.clone();
+    let mut role = sub.access.clone();
     loop {
         if projection.is_closed() || *shutdown_rx.borrow() {
             break;
@@ -170,6 +185,14 @@ pub(crate) async fn run_ui_host_session_core<P, Pr, OnOut>(
         tokio::select! {
             biased;
             _ = wait_session_shutdown(&mut shutdown_rx) => break,
+            _ = access_lost(&mut access) => break,
+            // The surface wakes up from this by itself.
+            Ok(()) = role.changed() => {
+                let now = *role.borrow_and_update();
+                if let Some(now) = now {
+                    sub.room_handle.set_in_process_role(now);
+                }
+            }
             _ = output_tx.closed() => break,
             ctrl = async {
                 match control_rx.as_mut() {
@@ -185,7 +208,7 @@ pub(crate) async fn run_ui_host_session_core<P, Pr, OnOut>(
                     UiHostControl::Close => break,
                     UiHostControl::KeyframeRequest => {
                         if let Ok(Some(out)) = projection.emit_resync(surface.store())
-                            && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
+                            && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, &mut access, out).await
                         {
                             break;
                         }
@@ -203,7 +226,7 @@ pub(crate) async fn run_ui_host_session_core<P, Pr, OnOut>(
                             flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
                             if changed
                                 && let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged)
-                                && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
+                                && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, &mut access, out).await
                             {
                                 break;
                             }
@@ -228,7 +251,7 @@ pub(crate) async fn run_ui_host_session_core<P, Pr, OnOut>(
                 flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
                 if changed
                     && let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged)
-                    && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
+                    && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, &mut access, out).await
                 {
                     break;
                 }
@@ -239,7 +262,7 @@ pub(crate) async fn run_ui_host_session_core<P, Pr, OnOut>(
                 flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
                 if changed
                     && let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged)
-                    && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
+                    && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, &mut access, out).await
                 {
                     break;
                 }
@@ -256,6 +279,7 @@ pub(crate) async fn run_ui_host_session_core<P, Pr, OnOut>(
                     && !send_output_or_shutdown(
                         &output_tx,
                         &mut shutdown_rx,
+                        &mut access,
                         ProjectionOutput::Commit(ka_bytes.clone()),
                     )
                     .await

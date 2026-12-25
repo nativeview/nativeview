@@ -1,14 +1,15 @@
-//! Text records in a [`Room`]: merging accepted ones and dealing with references to refused text.
+//! Records in a [`Room`] that refer to others: what was judged before, and what hangs below something
+//! refused.
 
 use bytes::Bytes;
-use nativeview_crdt::text::{IdSpan, TextBody, TextOp, TextReference, TextSeq, TextSide};
-use nativeview_crdt::{CrdtRecord, NvCrdtDelta, PeerId, VersionVector};
+use nativeview_crdt::text::{IdSpan, TextOp, TextReference, TextSeq};
+use nativeview_crdt::{CrdtRecord, IdSet, NvCrdtDelta, PeerId, VersionVector};
 
-use super::handlers::{Refused, slot_refusal};
+use super::handlers::Refused;
+use super::refusals::placeholder;
 use super::{Room, RoomPolicy};
-use crate::doc::{record_state_key, text_part, text_record};
+use crate::doc::{record_state_key, text_part};
 use crate::error::SyncError;
-use crate::handles::StateKey;
 use crate::wire::{SyncBody, SyncFrame, SyncRejectReason};
 
 impl<P: RoomPolicy> Room<P> {
@@ -31,6 +32,12 @@ impl<P: RoomPolicy> Room<P> {
         };
         if parts == [ids] {
             return vec![rec];
+        }
+        if let CrdtRecord::Skipped { .. } = rec {
+            return parts
+                .into_iter()
+                .map(|ids| CrdtRecord::Skipped { ids })
+                .collect();
         }
         if !matches!(rec, CrdtRecord::Text { .. }) {
             return Vec::new();
@@ -76,10 +83,30 @@ impl<P: RoomPolicy> Room<P> {
         .encode_bytes()
     }
 
-    fn missing_in(&self, key: StateKey, op: &TextOp) -> Vec<TextReference> {
-        match self.doc.read_text(key) {
-            Some(text) => text.missing_references(op),
-            None => TextSeq::new().missing_references(op),
+    /// What `rec` refers to that the document does not have.
+    fn missing_in(&self, rec: &CrdtRecord) -> Vec<TextReference> {
+        match (record_state_key(rec), rec) {
+            (Some(key), CrdtRecord::Text { op, .. }) => match self.doc.read_text(key) {
+                Some(text) => text.missing_references(op),
+                None => TextSeq::new().missing_references(op),
+            },
+            (
+                Some(key),
+                CrdtRecord::RgaInsert {
+                    after_id: Some(after),
+                    ..
+                }
+                | CrdtRecord::RgaRefused {
+                    after_id: Some(after),
+                    ..
+                },
+            ) => {
+                let list = self.doc.read_rga(key);
+                let is_known = list.is_some_and(|list| list.get(*after).is_some());
+                let missing = (!is_known).then(|| TextReference::Chars(IdSpan::new(*after, 1)));
+                missing.into_iter().collect()
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -88,80 +115,83 @@ impl<P: RoomPolicy> Room<P> {
         self.doc.unobserved(ids) != [ids]
     }
 
-    /// Merges an accepted text record. Returns whether other peers need it.
+    /// Finds the refused operations `rec` hangs below. Its author may have gone on behind something
+    /// that was refused in the meantime. Its place then becomes an invisible placeholder, for this
+    /// room and for everyone else.
     ///
-    /// Its author may have typed on after text that was refused in the meantime. The refused
-    /// characters then become invisible placeholders, for this room and for everyone else.
-    pub(super) fn accept_text(
-        &mut self,
+    /// `together` are the records that arrive as one unit with `rec`. Appends the placeholders the
+    /// room does not have yet to `out`, each behind those it hangs below itself.
+    pub(super) fn find_placeholders(
+        &self,
         rec: &CrdtRecord,
-        now_ms: u64,
-        placeholders: &mut Vec<CrdtRecord>,
-    ) -> Result<bool, Refused> {
-        let CrdtRecord::Text {
-            namespace,
-            text_id,
-            op,
-        } = rec
-        else {
-            return Ok(false);
-        };
-        let key = StateKey::scoped(*namespace, *text_id, 0);
-        // A placeholder can itself hang below refused text, so work from the top down. Each step
-        // puts one refusal in its place, where it is not missing any more even if it has to wait
-        // for text that is still on its way. So this ends after at most all remembered refusals.
-        let mut path: Vec<TextOp> = Vec::new();
+        together: &[CrdtRecord],
+        out: &mut Vec<CrdtRecord>,
+    ) -> Result<(), Refused> {
+        let mut there: IdSet = together
+            .iter()
+            .chain(&*out)
+            .map(CrdtRecord::op_ids)
+            .collect();
+        // A placeholder can itself hang below something refused, so work from the top down. Each
+        // step puts one refusal in its place. So this ends after at most all remembered refusals.
+        let mut path: Vec<CrdtRecord> = Vec::new();
         loop {
-            if let Some(next) = self.next_placeholder(key, path.last().unwrap_or(op))? {
-                if path.contains(&next) {
+            let top = path.last().unwrap_or(rec);
+            if let Some(next) = self.next_placeholder(top, &there)? {
+                if path.contains(next) {
                     return Err((
                         SyncRejectReason::InvalidSchema,
-                        "refused text refers to itself",
+                        "refused operations refer to each other",
                         false,
                     ));
                 }
-                path.push(next);
+                path.push(next.clone());
                 continue;
             }
-            let Some(op) = path.pop() else {
-                break;
+            let Some(placeholder) = path.pop() else {
+                return Ok(());
             };
-            let placeholder = CrdtRecord::Text {
-                namespace: *namespace,
-                text_id: *text_id,
-                op,
-            };
-            if self
-                .doc
-                .apply_record_data(&placeholder, now_ms)
-                .map_err(slot_refusal)?
-            {
-                placeholders.push(placeholder);
-            }
+            there.insert(placeholder.op_ids());
+            out.push(placeholder);
         }
-        self.doc
-            .apply_record_data(rec, now_ms)
-            .map_err(slot_refusal)
     }
 
-    /// First refused text `op` refers to that has no placeholder yet.
-    fn next_placeholder(&self, key: StateKey, op: &TextOp) -> Result<Option<TextOp>, Refused> {
+    /// First refused operation `rec` refers to that has no placeholder yet and is not in `there`.
+    fn next_placeholder(
+        &self,
+        rec: &CrdtRecord,
+        there: &IdSet,
+    ) -> Result<Option<&CrdtRecord>, Refused> {
+        let Some(key) = record_state_key(rec) else {
+            return Ok(None);
+        };
         // Deleting characters that do not exist yet, or taking back a delete that has not been made,
         // would decide about something another person is going to do. The author's own can be
         // missing because a frame got lost.
-        let own = op.op_ids();
-        let early = |ids: IdSpan| {
-            matches!(op, TextOp::Delete { .. } | TextOp::TakeBack { .. })
-                && (ids.id.peer != own.id.peer || ids.last().seq >= own.id.seq)
-        };
-        for reference in self.missing_in(key, op) {
-            let ids = reference.ids();
-            let gone = match reference {
+        let own = rec.op_ids();
+        let decides = matches!(
+            rec,
+            CrdtRecord::Text {
+                op: TextOp::Delete { .. } | TextOp::TakeBack { .. },
+                ..
+            }
+        );
+        let early =
+            |ids: IdSpan| decides && (ids.id.peer != own.id.peer || ids.last().seq >= own.id.seq);
+        let is_text = matches!(rec, CrdtRecord::Text { .. });
+        let missing = self.missing_in(rec).into_iter();
+        for reference in missing.flat_map(|reference| {
+            let parts = there.outside(reference.ids()).into_iter();
+            parts.map(move |ids| (reference, ids))
+        }) {
+            let (kind, ids) = reference;
+            let gone = match kind {
                 TextReference::Chars(_) => {
                     if let Some(placeholder) = self.refusals.placeholder_in(key, ids) {
                         return Ok(Some(placeholder));
                     }
-                    self.is_judged(ids)
+                    // An entry behind one the room has forgotten comes at the end of the list.
+                    is_text && self.is_judged(ids)
                 }
                 // A statement about an own delete that was refused has no effect and harms nobody.
                 TextReference::Ops(_) => false,
@@ -177,94 +207,33 @@ impl<P: RoomPolicy> Room<P> {
         Ok(None)
     }
 
-    /// Remembers a refused record. Operations that arrived earlier and wait for refused text get
+    /// Remembers where a refused record stood. Operations that arrived earlier and wait for it get
     /// their placeholder now.
-    pub(super) fn refuse(
+    pub(super) fn keep_place(
         &mut self,
         rec: &CrdtRecord,
-        reason: SyncRejectReason,
         now_ms: u64,
         placeholders: &mut Vec<CrdtRecord>,
     ) -> Result<(), SyncError> {
-        let Some(key) = record_state_key(rec) else {
+        let (Some(key), Some(place)) = (record_state_key(rec), placeholder(rec)) else {
             return Ok(());
         };
-        self.refusals.refuse(rec, key, reason);
         let ids = rec.op_ids();
-        if let CrdtRecord::Text {
-            namespace,
-            text_id,
-            op: TextOp::Insert { .. },
-        } = rec
-            && self
-                .doc
-                .read_text(key)
-                .is_some_and(|t| !t.awaited(ids).is_empty())
-            && let Some(op) = self.refusals.placeholder_in(key, ids)
-        {
-            let placeholder = CrdtRecord::Text {
-                namespace: *namespace,
-                text_id: *text_id,
-                op,
-            };
-            if let Ok(true) = self.accept_text(&placeholder, now_ms, placeholders) {
-                placeholders.push(placeholder);
-            }
-        }
-        Ok(())
-    }
-
-    /// Closes the gaps in the operations of `peer`, who lost its local state and cannot send them
-    /// any more. Its next ones are numbered behind everything known.
-    ///
-    /// Text that hangs below a lost character is not lost with it: the character gets a placeholder
-    /// at the end of the document, because nobody knows where it was.
-    pub(super) fn abandon_lost_operations(
-        &mut self,
-        peer: PeerId,
-        now_ms: u64,
-    ) -> Result<(), SyncError> {
-        let mut records = Vec::new();
-        for gap in self.doc.gaps_of(peer) {
-            for (key, awaited) in self.doc.awaited_text(gap) {
-                for span in awaited {
-                    records.push(text_record(
-                        key,
-                        TextOp::Insert {
-                            id: span.id,
-                            parent: None,
-                            side: TextSide::Right,
-                            body: TextBody::Refused(span.len),
-                        },
-                    ));
-                }
-            }
-            self.refusals.skip(gap);
-            self.doc.observe_ops(gap);
-        }
-        for record in &records {
-            self.doc.apply_record_data(record, now_ms)?;
-        }
-        records.extend(self.doc.take_returned_text());
-        self.refusals.take_skipped(peer, &mut records);
-        if records.is_empty() {
+        let text = self.doc.read_text(key);
+        let list = self.doc.read_rga(key);
+        let is_awaited = text.is_some_and(|text| !text.awaited(ids).is_empty())
+            || list.is_some_and(|list| list.is_awaited(ids.id));
+        self.refusals.keep_place(place.clone());
+        if !is_awaited {
             return Ok(());
         }
-        let mut seen = VersionVector::new();
-        for record in &records {
-            seen.observe(record.op_ids().last());
-        }
-        let frame = SyncFrame::new(
-            self.config.room_id,
-            SyncBody::SyncDelta {
-                room_epoch: self.room_epoch,
-                delta: NvCrdtDelta::new(peer, seen, records),
-            },
-        )
-        .encode_bytes()?;
-        let cap = self.config.per_peer_outbox_cap;
-        for session in self.peers.values_mut() {
-            session.push_reliable_delta(frame.clone(), cap);
+        if let Ok(mut needed) = self.check_records(core::slice::from_ref(&place)) {
+            needed.push(place);
+            for place in needed {
+                if self.doc.apply_record_data(&place, now_ms)? {
+                    placeholders.push(place);
+                }
+            }
         }
         Ok(())
     }

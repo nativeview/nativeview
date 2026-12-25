@@ -13,23 +13,23 @@
 //!    expiry `PresenceLeave`, same-room re-join `old_peer` leave, and `PRESENCE_FLAG_LEAVING` kind.
 //! 7. Multi-room isolation, unknown `room_id`, and corrupted / mismatched-`room_id` inner payloads.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nativeview_codec::CodecError;
 use nativeview_crdt::{CrdtRecord, CrdtValue, PeerId};
 use nativeview_sync::{
-    encode_single_presence_into, is_reserved_server_peer, PeerPrincipal, PeerRole,
-    PresenceEntryRef, PresenceOp, RoomConfig, RoomId, RoomPolicy, SessionId, SyncBody,
-    SyncCounterKey, SyncFrame, SyncKey, SyncListKey, SyncRejectReason,
-    PRESENCE_SINGLE_UPDATE_BUF_LEN, RESERVED_SERVER_NODE_PEER_MIN, RESERVED_SERVER_PEER_MIN,
+    PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerPrincipal, PeerRole, PresenceEntryRef, PresenceOp,
+    RESERVED_SERVER_NODE_PEER_MIN, RESERVED_SERVER_PEER_MIN, RoomConfig, RoomId, RoomPolicy,
+    SessionId, SyncBody, SyncCounterKey, SyncFrame, SyncKey, SyncListKey, SyncRejectReason,
+    encode_single_presence_into, is_reserved_server_peer,
 };
 use nativeview_sync_server::{
-    encode_room_packet, encode_room_packet_into, with_encoded_room_packet, MemoryRoomBroker,
-    PresenceSubscription, RoomBroker, RoomBrokerCodecError, RoomBrokerHeader, RoomBrokerKind,
+    MAX_ROOM_BROKER_FRAME_BYTES, MAX_ROOM_BROKER_PAYLOAD_BYTES, MemoryRoomBroker,
+    PresenceSubscription, ROOM_BROKER_HEADER_LEN, ROOM_BROKER_MAGIC, ROOM_BROKER_STACK_BUF_LEN,
+    ROOM_BROKER_VERSION, RoomBroker, RoomBrokerCodecError, RoomBrokerHeader, RoomBrokerKind,
     RoomBrokerNotification, RoomBrokerPacketView, RoomRegistry, RoomUiEvent,
-    SyncPresenceTickScratch, MAX_ROOM_BROKER_FRAME_BYTES, MAX_ROOM_BROKER_PAYLOAD_BYTES,
-    ROOM_BROKER_HEADER_LEN, ROOM_BROKER_MAGIC, ROOM_BROKER_STACK_BUF_LEN, ROOM_BROKER_VERSION,
+    SyncPresenceTickScratch, encode_room_packet, encode_room_packet_into, with_encoded_room_packet,
 };
 
 const TITLE_KEY: SyncKey<String> = SyncKey::of("broker.title");
@@ -50,9 +50,10 @@ fn join_local_peer<P: RoomPolicy + Send + 'static>(
         room_id,
         SyncBody::JoinRoom {
             last_seq: 0,
+            room_epoch: 0,
+            accept_less: false,
             peer_id,
             role: PeerRole::CrdtPeer,
-            token: String::new(),
             version_vector: Default::default(),
         },
     )
@@ -80,7 +81,6 @@ fn encode_presence_update(
             .expect("encode presence");
     stack[..len].to_vec()
 }
-
 
 mod codec_and_mesh;
 mod lifecycle_and_isolation;

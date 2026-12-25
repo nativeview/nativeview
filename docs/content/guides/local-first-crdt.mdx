@@ -113,7 +113,7 @@ let decoded = NvCrdtDelta::decode(&wire_bytes).unwrap();
 
 ```rust title="Rust (nativeview-sync)"
 use nativeview_sync::{
-    MemorySyncHub, PeerId, RoomConfig, RoomId, StateKey, SyncClient, SyncKey,
+    MemorySyncHub, RoomConfig, RoomId, StateKey, SyncClient, SyncKey,
 };
 
 const TITLE: SyncKey<String> = SyncKey::of("doc.title");
@@ -122,8 +122,8 @@ const VOTES: StateKey = StateKey::of("votes");
 let room_id = RoomId::of("design-review");
 let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
 
-let alice = hub.add_client(SyncClient::new(room_id, PeerId::new(1)));
-let bob = hub.add_client(SyncClient::new(room_id, PeerId::new(2)));
+let alice = hub.add_client(SyncClient::new(room_id));
+let bob = hub.add_client(SyncClient::new(room_id));
 hub.pump_until_idle(1_000, 8).unwrap();
 
 hub.client_mut(alice)
@@ -141,7 +141,7 @@ assert_eq!(hub.client(bob).unwrap().doc().read_pn_counter(VOTES), Some(3));
 import NativeViewSyncDirect
 
 let sync = SyncClient()
-let room = try sync.createRoom(roomName: "design-review", peerId: 1)
+let room = try sync.createRoom(roomName: "design-review")
 
 _ = try sync.setLww(room: room, key: "doc.title", value: .text("Launch Plan"), nowMs: 1_000)
 let title = try sync.getLww(room: room, key: "doc.title")
@@ -157,7 +157,7 @@ import io.github.nativeview.hybrid.SyncClient
 import io.github.nativeview.hybrid.SyncValue
 
 SyncClient().use { sync ->
-    sync.createRoom("design-review", 1L).use { room ->
+    sync.createRoom("design-review").use { room ->
         sync.setLww(room, "doc.title", SyncValue.Text("Launch Plan"), 1_000L)
         val title = sync.getLww(room, "doc.title")
         check(title == SyncValue.Text("Launch Plan"))
@@ -172,7 +172,7 @@ SyncClient().use { sync ->
 import 'package:nativeview_sync_dart/ffi.dart';
 
 final sync = SyncClient();
-final room = sync.createRoom('design-review', 1);
+final room = sync.createRoom('design-review');
 try {
   sync.setLww(room, 'doc.title', const SyncValueText('Launch Plan'), 1000);
   final title = sync.getLww(room, 'doc.title');
@@ -193,7 +193,7 @@ try {
 #include <nv/sync/SyncHybridSpec.generated.hpp>
 
 nv::hybrid::SyncClient sync;
-auto room = sync.create_room("design-review", 1u).value();
+auto room = sync.create_room("design-review").value();
 
 (void)sync.set_lww(room, "doc.title", nv::hybrid::SyncValue{nv::hybrid::SyncValue::Text{"Launch Plan"}}, 1000u).value();
 auto title = sync.get_lww(room, "doc.title").value();
@@ -211,7 +211,7 @@ if (sync.counter_value(room, "votes").value() != 3) {
 import { SyncClient } from '@nativeview/sync';
 
 const sync = new SyncClient();
-const room = sync.createRoom('design-review', 1n);
+const room = sync.createRoom('design-review');
 try {
   sync.setLww(room, 'doc.title', { tag: 'Text', value: 'Launch Plan' }, 1_000n);
   const title = sync.getLww(room, 'doc.title');

@@ -89,23 +89,13 @@ impl SyncDoc {
         last.map_or(self.version_vector.get(peer), |(_, end)| end - 1)
     }
 
-    /// Operations of `peer` that are missing below the highest known one.
-    pub(crate) fn gaps_of(&self, peer: PeerId) -> Vec<IdSpan> {
-        let mut out = Vec::new();
-        let mut at = self.version_vector.get(peer) + 1;
-        for (start, end) in self
-            .out_of_order_seqs
-            .get(&peer)
-            .into_iter()
-            .flat_map(SeqRanges::iter)
-        {
-            while at < start {
-                let len = u32::try_from(start - at).unwrap_or(u32::MAX);
-                out.push(IdSpan::new(OpId::new(peer, at), len));
-                at += u64::from(len);
-            }
-            at = end;
-        }
+    /// Operations known behind a gap, as `(peer, start, end)` with exclusive `end`.
+    pub(crate) fn ahead_of_gaps(&self) -> Vec<(PeerId, u64, u64)> {
+        let peers = self.out_of_order_seqs.iter();
+        let mut out: Vec<_> = peers
+            .flat_map(|(&peer, ranges)| ranges.iter().map(move |(s, e)| (peer, s, e)))
+            .collect();
+        out.sort_unstable();
         out
     }
 
