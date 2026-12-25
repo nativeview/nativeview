@@ -508,9 +508,9 @@ pub fn derive_event_enum(input: TokenStream) -> TokenStream {
 ///
 /// - `#[origins(callers)]` on a function or an `impl` block: every function passes its caller on
 ///   (`#[track_caller]`).
-/// - `#[origins(writes)]` on an `impl` block of a style: builders `fn(mut self, ..) -> Self` go
-///   through `Self::record_write`, which notes the caller and what the call sets. Builders that
-///   take `self` pass their caller on.
+/// - `#[origins(writes)]` on an `impl` block of a style: builders `fn(self, ..) -> Self` go through
+///   `Self::record_write`, which notes the caller and what the call sets. A builder made of others
+///   is one write. When it takes a closure or a reference it passes its caller on instead.
 ///
 /// Arguments of a recorded builder must be `Clone`, or `impl Into<T>` / `impl IntoIterator` of
 /// something that is. The body gets the converted value, so it has to name the type:

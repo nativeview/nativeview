@@ -209,17 +209,9 @@ unsafe extern "C" {
 }
 
 fn hot_patch_bytes() -> Vec<u8> {
-    HotPatchMsg::TemplatePatch {
-        generation: 1,
-        template_key: 0,
-        node_path: vec![],
-        target_test_id: None,
-        row_patch_words: vec![],
-        text_updates: vec![(0, "x".into())],
-        text_replacements: vec![],
-    }
-    .to_bytes()
-    .expect("encode hot patch")
+    HotPatchMsg::SourceEdits { generation: 1, edits: vec![1, 2] }
+        .to_bytes()
+        .expect("encode hot patch")
 }
 
 #[test]

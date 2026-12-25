@@ -7,22 +7,19 @@ use std::sync::Arc;
 
 use crate::origins;
 use nativeview_reactive::{create_effect_with_payload_in_scope, try_use_context, untrack, ScopeId};
+use nativeview_abi::{ColorRgba, SEMANTIC_COLOR_COUNT};
 use nativeview_store::NodeId;
 use nativeview_style::{ConstPackedStyle, PackedStyle, StyleOverrideMask, StyleSpec, TypedStyle};
 use nativeview_tables::tables::Interaction;
 
-use crate::context::{with_mount_cx, MountCx};
+use crate::context::MountCx;
 use crate::prop::{IntoOptTextProp, IntoProp, IntoStyleSpecProp, OptProp, Prop};
-use crate::theme::{
-    ambient_theme_values, fallback_style_cache, resolve_env_for_scope, ThemeScope,
-};
+use crate::theme::{ambient_theme_values, style_cache, with_theme_and_env, ThemeScope};
 
-use self::dynamic::{
-    apply_dynamic_spec_effect, apply_dynamic_typed, apply_packed_effect, AppliedClass,
-};
+use self::dynamic::{apply_dynamic_spec_effect, apply_packed_effect, AppliedClass};
 use super::fast_ops::FastOp;
 use super::{
-    apply_reactive_style_opt, mount_style_only, ElementCore, ElementStyle, ErasedClass, LeafNode,
+    apply_reactive_style_opt, mount_once, mount_style_only, mount_typed_once, ElementCore, ElementStyle, ErasedClass, LeafNode,
     Node, TextView,
 };
 
@@ -107,12 +104,9 @@ fn mount_class_and_style(
         | (Prop::Static(spec), ElementStyle::Optional(OptProp::Static(Some(overlay))))
             if !spec.is_theme_dependent() =>
         {
-            let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
             let mut merged = spec.into_static_owned();
             merged.merge(&overlay);
-            let overrides = cx.style_overrides(node).copied();
-            merged.apply_initial_to_tx(&mut cx.tx, node, overrides.as_ref());
-            super::resync_scroll_if_attached(cx, node, had_scroll);
+            mount_typed_once(cx, node, scope, merged);
         }
         (class_prop, style_slot) => {
             mount_combined_reactive(class_prop, style_slot, node, scope);
@@ -120,23 +114,32 @@ fn mount_class_and_style(
     }
 }
 
-/// Applies a compile-time `tw!(...)` [`ConstPackedStyle`] directly to `node` with zero
-/// `ElementCore` / `ErasedClass` boxing (used by `mount_class_only` and `StaticTemplate`).
+/// Applies a compile-time `tw!(...)` [`ConstPackedStyle`] directly to `node`, without an effect
+/// unless its colors can change.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(crate) fn mount_const_packed_style(
+fn mount_const_packed_style(
     cp: &'static ConstPackedStyle,
     cx: &mut MountCx<'_>,
     node: NodeId,
     scope: ScopeId,
 ) {
     if !cp.has_semantic_colors() {
-        let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
-        let overrides = cx.style_overrides(node).copied();
-        cp.apply_to_tx_with_palette(&mut cx.tx, node, None, overrides.as_ref());
-        super::resync_scroll_if_attached(cx, node, had_scroll);
+        mount_const_with_palette(cp, None, cx, node, scope);
     } else {
         mount_const_packed_semantic(cp, cx, node, scope);
     }
+}
+
+fn mount_const_with_palette(
+    cp: &'static ConstPackedStyle,
+    palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+    cx: &mut MountCx<'_>,
+    node: NodeId,
+    scope: ScopeId,
+) {
+    mount_once(cx, node, scope, StyleSpec::ConstPacked(cp), |_, tx, overrides| {
+        cp.apply_to_tx_with_palette(tx, node, palette, overrides);
+    });
 }
 
 pub(crate) fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>, node: NodeId, scope: ScopeId) {
@@ -149,27 +152,14 @@ pub(crate) fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>
         // Zero-closure fast path: static non-themed spec applied once during mount with zero
         // reactive effect subscription and zero ThemeStyleCache lookup.
         Prop::Static(spec) if !spec.is_theme_dependent() => {
-            let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
-            let overrides = cx.style_overrides(node).copied();
-            apply_static_spec(&spec, &mut cx.tx, node, overrides.as_ref());
-            super::resync_scroll_if_attached(cx, node, had_scroll);
+            mount_once(cx, node, scope, spec, |spec, tx, overrides| {
+                apply_static_spec(spec, tx, node, overrides);
+            });
         }
         // Dynamically composed theme/env closure: apply directly as TypedStyle without borrowing
         // ThemeStyleCache or baking unused PackedStyle patches on every update.
-        Prop::Static(StyleSpec::Dynamic(f)) => {
-            let theme_scope = try_use_context::<ThemeScope>();
-            let mut prev: Option<AppliedClass> = None;
-            let mut prev_overrides: Option<StyleOverrideMask> = None;
-            create_effect_with_payload_in_scope(scope, move |payload| {
-                let env = resolve_env_for_scope(theme_scope.as_ref());
-                let resolved = if let Some(ref ts) = theme_scope {
-                    ts.with_theme(|theme| f(theme, &env))
-                } else {
-                    let theme = ambient_theme_values();
-                    f(&theme, &env)
-                };
-                apply_dynamic_typed(payload, node, &resolved, &mut prev, &mut prev_overrides);
-            });
+        Prop::Static(spec @ StyleSpec::Dynamic(_)) => {
+            mount_spec_effect(spec, node, scope, try_use_context::<ThemeScope>());
         }
         // Store-native pure semantic-color fast path: inside a `ScopedTheme`, resolve once at mount
         // (binding `SemanticColorBindings` into `NodeStore::tokens`) with ZERO per-node reactive
@@ -179,30 +169,18 @@ pub(crate) fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>
             if let Some(ref ts) = theme_scope
                 && ts.palette_id().is_some()
             {
-                let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
                 let next = untrack(|| resolve_themed_spec_packed(&spec, Some(ts)));
-                let overrides = cx.style_overrides(node).copied();
-                next.apply_to_tx_with_prev(None, &mut cx.tx, node, overrides.as_ref());
-                super::resync_scroll_if_attached(cx, node, had_scroll);
-            } else {
-                let mut prev: Option<Arc<PackedStyle>> = None;
-                let mut prev_overrides: Option<StyleOverrideMask> = None;
-                create_effect_with_payload_in_scope(scope, move |payload| {
-                    let next = resolve_themed_spec_packed(&spec, theme_scope.as_ref());
-                    apply_packed_effect(payload, node, next, &mut prev, &mut prev_overrides);
+                mount_once(cx, node, scope, spec, |_, tx, overrides| {
+                    next.apply_to_tx_with_prev(None, tx, node, overrides);
                 });
+            } else {
+                mount_themed_effect(spec, node, scope, theme_scope);
             }
         }
         // Cached themed fast path: one lightweight effect subscribed to the lexical ThemeScope,
         // resolving through ThemeStyleCache to Arc<PackedStyle> with O(1) Arc::ptr_eq skip.
         Prop::Static(spec) => {
-            let theme_scope = try_use_context::<ThemeScope>();
-            let mut prev: Option<Arc<PackedStyle>> = None;
-            let mut prev_overrides: Option<StyleOverrideMask> = None;
-            create_effect_with_payload_in_scope(scope, move |payload| {
-                let next = resolve_themed_spec_packed(&spec, theme_scope.as_ref());
-                apply_packed_effect(payload, node, next, &mut prev, &mut prev_overrides);
-            });
+            mount_themed_effect(spec, node, scope, try_use_context::<ThemeScope>());
         }
         // Reactive class closure/signal path.
         reactive_class => {
@@ -227,14 +205,45 @@ pub(crate) fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>
     }
 }
 
+fn mount_themed_effect(
+    spec: StyleSpec,
+    node: NodeId,
+    scope: ScopeId,
+    theme_scope: Option<ThemeScope>,
+) {
+    let mut prev: Option<Arc<PackedStyle>> = None;
+    let mut prev_overrides: Option<StyleOverrideMask> = None;
+    create_effect_with_payload_in_scope(scope, move |payload| {
+        #[cfg(feature = "origins")]
+        let edited = crate::origins::edited_now(&spec, theme_scope.as_ref()).map(PackedStyle::new_arc);
+        #[cfg(not(feature = "origins"))]
+        let edited: Option<Arc<PackedStyle>> = None;
+        let next = edited.unwrap_or_else(|| resolve_themed_spec_packed(&spec, theme_scope.as_ref()));
+        apply_packed_effect(payload, node, next, &mut prev, &mut prev_overrides);
+    });
+}
+
+/// Applies `spec` again whenever the theme changes.
+fn mount_spec_effect(
+    spec: StyleSpec,
+    node: NodeId,
+    scope: ScopeId,
+    theme_scope: Option<ThemeScope>,
+) {
+    let mut prev: Option<AppliedClass> = None;
+    let mut prev_overrides: Option<StyleOverrideMask> = None;
+    create_effect_with_payload_in_scope(scope, move |payload| {
+        let theme_scope = theme_scope.as_ref();
+        apply_dynamic_spec_effect(payload, node, &spec, theme_scope, &mut prev, &mut prev_overrides);
+    });
+}
+
 fn mount_const_packed_semantic(
     cp: &'static ConstPackedStyle,
     cx: &mut MountCx<'_>,
     node: NodeId,
     scope: ScopeId,
 ) {
-    let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
-    let overrides = cx.style_overrides(node).copied();
     let theme_scope = try_use_context::<ThemeScope>();
     if let Some(ref ts) = theme_scope {
         if let Some(pid) = ts.palette_id() {
@@ -249,30 +258,15 @@ fn mount_const_packed_semantic(
                 .palette(pid)
                 .map(|p| p.colors)
                 .unwrap_or_else(|| untrack(|| ts.with_theme(|t| t.colors)));
-            cp.apply_to_tx_with_palette(&mut cx.tx, node, Some(&scoped_colors), overrides.as_ref());
-            super::resync_scroll_if_attached(cx, node, had_scroll);
+            mount_const_with_palette(cp, Some(&scoped_colors), cx, node, scope);
             return;
         }
-        let ts = ts.clone();
-        create_effect_with_payload_in_scope(scope, move |payload| {
-            let palette = ts.with_theme(|t| t.colors);
-            let _ = with_mount_cx(payload, |cx| {
-                if !cx.tx.store().is_live(node) {
-                    return;
-                }
-                let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
-                let ov = cx.style_overrides(node).copied();
-                cp.apply_to_tx_with_palette(&mut cx.tx, node, Some(&palette), ov.as_ref());
-                super::resync_scroll_if_attached(cx, node, had_scroll);
-            });
-        });
+        mount_spec_effect(StyleSpec::ConstPacked(cp), node, scope, theme_scope);
     } else if cx.tx.store().resolve_node_palette(node).is_some() {
-        cp.apply_to_tx_with_palette(&mut cx.tx, node, None, overrides.as_ref());
-        super::resync_scroll_if_attached(cx, node, had_scroll);
+        mount_const_with_palette(cp, None, cx, node, scope);
     } else {
         let theme = ambient_theme_values();
-        cp.apply_to_tx_with_palette(&mut cx.tx, node, Some(&theme.colors), overrides.as_ref());
-        super::resync_scroll_if_attached(cx, node, had_scroll);
+        mount_const_with_palette(cp, Some(&theme.colors), cx, node, scope);
     }
 }
 
@@ -341,18 +335,8 @@ pub(super) fn resolve_themed_spec_packed(
     spec: &StyleSpec,
     theme_scope: Option<&ThemeScope>,
 ) -> Arc<PackedStyle> {
-    let env = resolve_env_for_scope(theme_scope);
-    if let Some(ts) = theme_scope {
-        ts.with_theme(|theme| {
-            let cache = ts.cache().borrow();
-            spec.resolve_cached(&cache, theme, &env)
-        })
-    } else {
-        let theme = ambient_theme_values();
-        let cache_rc = fallback_style_cache();
-        let cache = cache_rc.borrow();
-        spec.resolve_cached(&cache, &theme, &env)
-    }
+    let cache = style_cache(theme_scope);
+    with_theme_and_env(theme_scope, |theme, env| spec.resolve_cached(&cache.borrow(), theme, env))
 }
 
 fn resolve_spec_typed(spec: &StyleSpec, theme_scope: Option<&ThemeScope>) -> TypedStyle {
@@ -376,15 +360,7 @@ fn resolve_spec_typed(spec: &StyleSpec, theme_scope: Option<&ThemeScope>) -> Typ
         | StyleSpec::DynamicKeyed(_) => {
             resolve_themed_spec_packed(spec, theme_scope).style().clone()
         }
-        StyleSpec::Dynamic(f) => {
-            let env = resolve_env_for_scope(theme_scope);
-            if let Some(ts) = theme_scope {
-                ts.with_theme(|theme| f(theme, &env))
-            } else {
-                let theme = ambient_theme_values();
-                f(&theme, &env)
-            }
-        }
+        StyleSpec::Dynamic(f) => with_theme_and_env(theme_scope, |theme, env| f(theme, env)),
     }
 }
 

@@ -1,7 +1,8 @@
 // Tests for `binary_ws_client.hpp` and `hot_reload_session.hpp` (wire codec parity is in `hot_patch.cpp`):
 // - RFC-6455 SHA-1/Base64 accept vector + URL parser edge cases
 // - Real loopback TCP RFC-6455 server testing ClientHello, fragmented Binary + interleaved Ping/Pong,
-//   TemplatePatch passthrough, DylibReload + ReloadAck, DevStatus, reconnect, and <100 ms teardown.
+//   SourceEdits passthrough, DylibReload + ReloadAck, DevStatus, reconnect, and <100 ms teardown.
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -225,22 +226,14 @@ void test_loopback_hot_reload_session() {
     captured_status_ms = ms;
   };
 
-  const TemplatePatchMsg tp{
-      .generation = 11u,
-      .template_key = 0x123456789ABCDEF0ULL,
-      .node_path = {1u, 0u},
-      .target_test_id = std::string("counter-text"),
-      .row_patch_words = {42u, 99u},
-      .text_updates = {{0u, "Patched"}},
-      .text_replacements = {},
-  };
-  const std::vector<uint8_t> tp_bin = *encode_template_patch(tp);
+  const std::array<uint8_t, 6> edits = {1u, 2u, 3u, 4u, 5u, 6u};
+  const std::vector<uint8_t> se_bin = *encode_source_edits(11u, edits);
   const std::vector<uint8_t> dr_bin = encode_dylib_reload(12u, "/tmp/fake_app.dylib", 175u);
   const std::vector<uint8_t> st_bin = encode_dev_status("Hot reload: connected", 5u);
 
   std::atomic<bool> server_ok{false};
   std::thread srv([&]() {
-    // Session 1: verify ClientHello, send fragmented TemplatePatch with interleaved Ping,
+    // Session 1: verify ClientHello, send fragmented SourceEdits with interleaved Ping,
     // verify Pong + ReloadAck, send DylibReload + DevStatus, verify ReloadAck, then drop peer.
     if (!server.accept_and_handshake()) return;
 
@@ -251,14 +244,14 @@ void test_loopback_hot_reload_session() {
     const auto* hello = std::get_if<ClientHelloMsg>(&hello_msg);
     if (hello == nullptr || hello->client_kind != "test-host" || hello->reloaded_generation != 0u) return;
 
-    // Fragment TemplatePatch into 3 chunks with an interleaved Ping between chunk 1 and chunk 2.
-    const size_t c1 = tp_bin.size() / 3u;
-    const size_t c2 = (tp_bin.size() * 2u) / 3u;
+    // Fragment SourceEdits into 3 chunks with an interleaved Ping between chunk 1 and chunk 2.
+    const size_t c1 = se_bin.size() / 3u;
+    const size_t c2 = (se_bin.size() * 2u) / 3u;
     const uint8_t ping_pl[4] = {'p', 'i', 'n', 'g'};
-    if (!server.send_frame(false, 0x2u, std::span<const uint8_t>(tp_bin.data(), c1))) return;
+    if (!server.send_frame(false, 0x2u, std::span<const uint8_t>(se_bin.data(), c1))) return;
     if (!server.send_frame(true, 0x9u, ping_pl)) return;
-    if (!server.send_frame(false, 0x0u, std::span<const uint8_t>(tp_bin.data() + c1, c2 - c1))) return;
-    if (!server.send_frame(true, 0x0u, std::span<const uint8_t>(tp_bin.data() + c2, tp_bin.size() - c2))) return;
+    if (!server.send_frame(false, 0x0u, std::span<const uint8_t>(se_bin.data() + c1, c2 - c1))) return;
+    if (!server.send_frame(true, 0x0u, std::span<const uint8_t>(se_bin.data() + c2, se_bin.size() - c2))) return;
 
     // Expect Pong + Tier-1 ReloadAck (Pong may arrive before or after Ack depending on timing).
     bool got_pong = false;
@@ -319,7 +312,7 @@ void test_loopback_hot_reload_session() {
 
   srv.join();
   CHECK(server_ok.load(std::memory_order_acquire));
-  CHECK(captured_tier1_raw == tp_bin);
+  CHECK(captured_tier1_raw == se_bin);
   CHECK(captured_dylib == "/tmp/fake_app.dylib" && captured_build_ms == 175u);
   CHECK(captured_status == "Hot reload: connected" && captured_status_ms == 5u);
   CHECK(client.reloaded_generation() == 12u);

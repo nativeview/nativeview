@@ -63,6 +63,15 @@ pub struct ComponentTrace {
     active_stack: Vec<ComponentId>,
     scope_to_component: FxHashMap<ScopeId, ComponentId>,
     node_owner: NodeSlotTable<ComponentId>,
+    /// The style of each node that has no effect for it. The first edit gives it one.
+    #[cfg(feature = "origins")]
+    pub(crate) applied_once: NodeSlotTable<nativeview_style::StyleSpec>,
+    /// The values that each node was given as an element.
+    #[cfg(feature = "origins")]
+    pub(crate) shown_ops: NodeSlotTable<crate::origins::ShownOps>,
+    /// The edits of the source that the surface shows ([`crate::origins::edits_so_far`]).
+    #[cfg(feature = "origins")]
+    pub(crate) seen_edits: u64,
 }
 
 impl ComponentTrace {
@@ -161,10 +170,18 @@ impl ComponentTrace {
         }
     }
 
+    /// Whether somebody edited the source since the surface looked.
+    #[cfg(feature = "origins")]
+    pub(crate) fn has_new_edits(&self) -> bool {
+        self.seen_edits != crate::origins::edits_so_far()
+    }
+
     /// Evicts `node` from the ownership table in O(1) when unmounted/destroyed.
     #[inline]
     pub fn unbind_node(&mut self, node: NodeId) {
         let _ = self.node_owner.remove(node);
+        #[cfg(feature = "origins")]
+        let _ = (self.applied_once.remove(node), self.shown_ops.remove(node));
     }
 
     /// Returns the immediate owning [`ComponentId`] of `node`, if any.
@@ -219,5 +236,10 @@ impl ComponentTrace {
         self.active_stack.clear();
         self.scope_to_component.clear();
         self.node_owner.reset();
+        #[cfg(feature = "origins")]
+        {
+            self.applied_once.reset();
+            self.shown_ops.reset();
+        }
     }
 }

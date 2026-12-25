@@ -10,8 +10,8 @@ use nativeview_style::{
     StylePayload, StyleSpec, ThemeValues, TypedStyle,
 };
 use nativeview_tables::tables::{
-    register_core_tables, BorderStyle, CornerShapeKind, Display, Layout, TextDecorationStyle,
-    Transform, Typography, Visual,
+    register_core_tables, BorderStyle, CornerCurve, CornerShapeKind, Display, Layout,
+    TextDecorationStyle, Transform, Typography, Visual,
 };
 use nativeview_test_support::measure_allocs;
 
@@ -228,6 +228,37 @@ fn const_packed_respects_override_mask_and_resolves_to_typed_style() {
     assert_eq!(resolved.style().border_style, BorderStyle::Dashed);
     assert_eq!(resolved.style().corner_shape, CornerShapeKind::Scoop);
     assert_eq!(resolved.semantic_colors().background, SemanticColorSlot::role(SemanticColor::Card.index() as u8));
+}
+
+/// Curve and shape of the corners reset each other, whichever way the style is written.
+#[test]
+fn a_constant_keeps_the_last_curve_or_shape_of_the_corners() {
+    const SQUIRCLE: CornerCurve = CornerCurve::Continuous;
+    macro_rules! same {
+        ($($name:ident($value:expr)),+ => $curve:ident $shape:ident) => {{
+            const BUILT: ConstStyleBuilder = ConstStyleBuilder::new()$(.$name($value))+;
+            const WORDS: [u32; BUILT.word_len()] = BUILT.write_into::<{ BUILT.word_len() }>();
+            static PACKED: ConstPackedStyle = ConstPackedStyle::from_validated(
+                &WORDS,
+                BUILT.layout_mask(),
+                BUILT.style_mask(),
+                BUILT.layout_ext_mask(),
+                BUILT.extra_mask(),
+            );
+            let decoded = StyleSpec::ConstPacked(&PACKED)
+                .resolve(&ThemeValues::light(), &nativeview_style::StyleEnv::default());
+            let style = decoded.style();
+            let expected = (CornerCurve::$curve, CornerShapeKind::$shape);
+            assert_eq!((style.corner_curve, style.corner_shape), expected);
+        }};
+    }
+    same!(corner_curve(SQUIRCLE) => Continuous Round);
+    same!(corner_curve(CornerCurve::Circular) => Circular Round);
+    same!(corner_shape(CornerShapeKind::Round) => Circular Round);
+    same!(corner_shape(CornerShapeKind::Bevel) => Circular Bevel);
+    same!(corner_curve(SQUIRCLE), corner_shape(CornerShapeKind::Bevel) => Continuous Bevel);
+    same!(corner_curve(SQUIRCLE), corner_shape(CornerShapeKind::Round) => Circular Round);
+    same!(corner_shape(CornerShapeKind::Bevel), corner_curve(SQUIRCLE) => Continuous Round);
 }
 
 #[test]

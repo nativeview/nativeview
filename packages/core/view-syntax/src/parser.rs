@@ -1,7 +1,6 @@
 //! Recursive-descent `view!` parser producing [`ViewBlock`] / [`ViewNode`] ASTs.
 
-use crate::anchor::AnchorKey;
-use crate::ast::{ElementNode, ExprNode, ExprSpan, TextLitNode, ViewArg, ViewBlock, ViewNode};
+use crate::ast::{CallNode, ElementNode, ExprNode, ExprSpan, TextLitNode, ViewArg, ViewBlock, ViewNode};
 use crate::interp::analyze_string_literal;
 use crate::lexer::{ByteSpan, Lex, LexTables, Tok};
 use crate::scanner::{is_control_keyword, skip_closure_return_type, token_expects_operand};
@@ -12,6 +11,23 @@ pub fn parse_view_body(src: &str) -> Result<ViewBlock, SyntaxError> {
     let tables = LexTables::tokenize(src).map_err(SyntaxError::from)?;
     let lex = tables.lex(src);
     parse_block_tokens(&lex, 0, lex.len(), ByteSpan::new(0, src.len()))
+}
+
+/// Parses the path and the argument list that start at token `pos` of any Rust source: an element of
+/// `view!`, a function, a constructor, or a method behind its dot.
+pub fn parse_call(lex: &Lex<'_>, pos: usize) -> Result<CallNode, SyntaxError> {
+    Ok(ViewParser { lex }.parse_call(pos, lex.len())?.0)
+}
+
+/// Parses the argument that starts at token `pos`, inside of an argument list.
+pub fn parse_arg(lex: &Lex<'_>, pos: usize) -> Result<ViewArg, SyntaxError> {
+    let parser = ViewParser { lex };
+    // Lists do not nest without a delimiter, so the innermost open one ends the argument.
+    let end = (0..pos).rev().map(|open| lex.close(open)).find(|&close| close > pos).unwrap_or(lex.len());
+    match parser.parse_args(pos, parser.find_arg_end(pos, end))?.0.pop() {
+        Some(arg) => Ok(arg),
+        None => Err(parser.err_at(pos, "expected an argument")),
+    }
 }
 
 pub(crate) fn parse_block_tokens(
@@ -117,8 +133,6 @@ impl<'a> ViewParser<'a> {
                     attrs,
                     expr,
                     span,
-                    path: Vec::new(),
-                    anchor: AnchorKey::NONE,
                 }),
                 close + 1,
             ));
@@ -138,8 +152,6 @@ impl<'a> ViewParser<'a> {
                     is_raw,
                     analysis,
                     span: ByteSpan::new(span_start, lit_span.end),
-                    path: Vec::new(),
-                    anchor: AnchorKey::NONE,
                 }),
                 pos + 1,
             ));
@@ -163,11 +175,12 @@ impl<'a> ViewParser<'a> {
         ))
     }
 
-    fn parse_element(
-        &mut self,
+    /// The call at `start`, the token behind it, and the token of a string that is its first argument.
+    fn parse_call(
+        &self,
         start: usize,
         end: usize,
-    ) -> Result<(ElementNode, usize), SyntaxError> {
+    ) -> Result<(CallNode, usize, Option<usize>), SyntaxError> {
         let mut path_segments = Vec::new();
         let mut pos = start;
         let leading_colon =
@@ -202,7 +215,7 @@ impl<'a> ViewParser<'a> {
             path_segments.push(seg.to_owned());
             pos += 3;
         }
-        let tag_span = self.lex.range_span(start, pos);
+        let path_span = self.lex.range_span(start, pos);
 
         let (args, args_span, first_pos_str_tok) = if pos < end && self.lex.is_punct(pos, b'(') {
             let close = self.lex.close(pos);
@@ -213,6 +226,17 @@ impl<'a> ViewParser<'a> {
         } else {
             (None, None, None)
         };
+        let call = CallNode { leading_colon, path_segments, generics, path_span, args, args_span };
+        Ok((call, pos, first_pos_str_tok))
+    }
+
+    fn parse_element(
+        &mut self,
+        start: usize,
+        end: usize,
+    ) -> Result<(ElementNode, usize), SyntaxError> {
+        let (call, mut pos, first_pos_str_tok) = self.parse_call(start, end)?;
+        let CallNode { leading_colon, path_segments, generics, path_span: tag_span, args, args_span } = call;
 
         let text_arg = if !leading_colon
             && path_segments.len() == 1
@@ -264,8 +288,6 @@ impl<'a> ViewParser<'a> {
                 text_arg,
                 children,
                 span,
-                path: Vec::new(),
-                anchor: AnchorKey::NONE,
             },
             pos,
         ))
@@ -296,7 +318,7 @@ impl<'a> ViewParser<'a> {
     }
 
     fn parse_args(
-        &mut self,
+        &self,
         start: usize,
         end: usize,
     ) -> Result<(Vec<ViewArg>, Option<usize>), SyntaxError> {

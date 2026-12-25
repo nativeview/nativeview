@@ -1,7 +1,6 @@
 //! Control-flow (`if` / `if let` / `else`, `match`, `for ... key ...`) parsing methods on
 //! [`ViewParser`].
 
-use crate::anchor::AnchorKey;
 use crate::ast::{
     ExprSpan, ForNode, IfBranch, IfCond, IfNode, MatchArm, MatchNode, ViewBlock,
 };
@@ -72,8 +71,6 @@ impl<'a> ViewParser<'a> {
                 branches,
                 else_branch,
                 span,
-                path: Vec::new(),
-                anchor: AnchorKey::NONE,
             },
             pos,
         ))
@@ -222,8 +219,6 @@ impl<'a> ViewParser<'a> {
                 scrutinee,
                 arms,
                 span,
-                path: Vec::new(),
-                anchor: AnchorKey::NONE,
             },
             arms_close + 1,
         ))
@@ -322,8 +317,6 @@ impl<'a> ViewParser<'a> {
                 key,
                 body,
                 span,
-                path: Vec::new(),
-                anchor: AnchorKey::NONE,
             },
             body_close + 1,
         ))

@@ -1,4 +1,4 @@
-//! Background full-duplex WebSocket client subscribing to `nv dev` (`HotPatchMsg` binary v2
+//! Background full-duplex WebSocket client subscribing to `nv dev` (binary `HotPatchMsg`
 //! frames), waking the `winit` event loop on incoming patches, and sending `ClientHello` /
 //! `ReloadAck` frames back with `<1 ms` latency via [`nativeview_wire::BinaryWsClient`].
 
@@ -10,7 +10,7 @@ pub use nv_runtime::{resolve_dylib_path, HotReloadClient};
 
 impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
     /// Processes a 2-tier hot-reload message from `nv dev` and returns `true` when the app
-    /// state / frame changed (for `TemplatePatch`: whether any template actually matched).
+    /// state / frame changed.
     pub fn handle_hot_patch(&mut self, msg: HotPatchMsg) -> Result<bool, crate::DesktopHostError> {
         self.handle_hot_patch_ref(&msg, None)
     }
@@ -21,7 +21,7 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
         encoded: Option<&[u8]>,
     ) -> Result<bool, crate::DesktopHostError> {
         match msg {
-            HotPatchMsg::TemplatePatch { generation, .. } => {
+            HotPatchMsg::SourceEdits { generation, .. } => {
                 let owned;
                 let bytes = match encoded {
                     Some(b) => b,
@@ -32,7 +32,9 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
                         &owned
                     }
                 };
-                let changed = self.app.apply_hot_patch(bytes);
+                let changed = msg
+                    .outcome(self.app.apply_hot_patch(bytes))
+                    .map_err(|why| crate::DesktopHostError::Reload(why.to_owned()))?;
                 self.status_banner = Some(format!("Tier-1 patch gen #{generation}"));
                 if changed {
                     self.render_and_rasterize()?;

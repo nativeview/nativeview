@@ -45,7 +45,7 @@ fn main() -> Result<(), String> {
 
 ## Developing with `cargo nv dev -t tui`
 
-Launch your app in the foreground terminal with live two-tier hot reload (`NV_HOT_PATCH` template patches and incremental `cdylib` reloads with `client_kind = "tui"`):
+Launch your app in the foreground terminal with live two-tier hot reload (edits of the source shown without a build, and incremental `cdylib` reloads, with `client_kind = "tui"`):
 
 ```bash title="Run a live TUI hot-reload session"
 cargo nv dev -p nativeview-studio-workspace -t tui

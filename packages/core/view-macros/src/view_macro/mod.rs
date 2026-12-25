@@ -7,8 +7,7 @@ mod interp;
 mod template;
 
 use nativeview_view_syntax::{
-    assign_anchors, parse_view_body, AnchorKey, ElementNode, TextLitNode, ViewArg, ViewBlock,
-    ViewNode,
+    parse_view_body, ElementNode, TextLitNode, ViewArg, ViewBlock, ViewNode,
 };
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
@@ -17,7 +16,6 @@ use self::args::{
     apply_named_args, build_element_path, is_static_named_arg, lower_named_arg_value, split_args,
     LoweredNamedArg,
 };
-use crate::anchors::resolve_view_site;
 pub(crate) use flat_tokens::{make_ident, FlatTokens};
 
 /// Accumulator for eager/reactive interpolation captures hoisted just outside a `LazyChildren`
@@ -29,22 +27,18 @@ pub(crate) struct HoistCtx {
 }
 
 /// Expands `view!`. With `records` everything it makes keeps its place in the source.
-pub(crate) fn expand_view(input: TokenStream, call_span: proc_macro::Span, records: bool) -> TokenStream {
+pub(crate) fn expand_view(input: TokenStream, records: bool) -> TokenStream {
     if input.is_empty() {
         return quote! { () };
     }
     let flat = FlatTokens::new(input, records);
-    let mut block = match parse_view_body(&flat.src) {
+    let block = match parse_view_body(&flat.src) {
         Ok(b) => b,
         Err(err) => {
             let span = flat.span_at_offset(err.offset);
             return syn::Error::new(span, err.to_string()).to_compile_error();
         }
     };
-
-    if let Some(site) = resolve_view_site(call_span) {
-        assign_anchors(&mut block, &site.rel_file, site.ordinal);
-    }
 
     // `view! { {expr} }` is the expression, with its type.
     if let [ViewNode::Expr(e)] = block.children.as_slice()
@@ -125,49 +119,23 @@ pub(crate) fn lower_node(
     hoist: Option<&mut HoistCtx>,
 ) -> syn::Result<TokenStream> {
     let hoist = if node.attrs().is_empty() { hoist } else { None };
-    let expr = match node {
-        ViewNode::Element(el) => lower_element(el, flat, hoist)?,
-        ViewNode::TextLit(lit) => lower_text_lit(lit, flat, hoist)?,
+    match node {
+        ViewNode::Element(el) => lower_element(el, flat, hoist),
+        ViewNode::TextLit(lit) => lower_text_lit(lit, flat, hoist),
         ViewNode::Expr(e) => {
             let ts = flat.expr_tokens(&e.expr);
-            if flat.records {
+            Ok(if flat.records {
                 let view = &flat.view_root;
                 let span = flat.first_span(e.expr.span);
                 let place = quote_spanned! { span => ::core::panic::Location::caller() };
                 quote! { #view::origins::placed({ #ts }, #place) }
             } else {
                 quote! { { #ts } }
-            }
+            })
         }
-        ViewNode::If(if_node) => control::lower_if(if_node, flat)?,
-        ViewNode::Match(match_node) => control::lower_match(match_node, flat)?,
-        ViewNode::For(for_node) => control::lower_for(for_node, flat)?,
-    };
-
-    Ok(maybe_wrap_anchor(node, expr, &flat.view_root))
-}
-
-pub(crate) fn maybe_wrap_anchor(node: &ViewNode, expr: TokenStream, view: &TokenStream) -> TokenStream {
-    if !node.is_direct_root_patchable() {
-        return expr;
-    }
-    let anchor = node.anchor();
-    if anchor == AnchorKey::NONE {
-        return expr;
-    }
-    let raw = anchor.raw();
-    quote! {
-        {
-            let __nv_view = #expr;
-            #[cfg(debug_assertions)]
-            {
-                #view::AnchoredView::new(#raw, __nv_view)
-            }
-            #[cfg(not(debug_assertions))]
-            {
-                __nv_view
-            }
-        }
+        ViewNode::If(if_node) => control::lower_if(if_node, flat),
+        ViewNode::Match(match_node) => control::lower_match(match_node, flat),
+        ViewNode::For(for_node) => control::lower_for(for_node, flat),
     }
 }
 
@@ -190,7 +158,7 @@ fn lower_text_lit(
     let view = &flat.view_root;
     let span = flat.first_span(lit.span);
     let is_static = matches!(lit.analysis, nativeview_view_syntax::StringAnalysis::Static(_));
-    let prop_expr = interp::lower_string_analysis(&lit.analysis, span, hoist, view)?;
+    let prop_expr = interp::lower_string_analysis(&lit.analysis, span, hoist, flat)?;
     let text = at_span(quote! { #view::Text }, span);
     let text = quote_spanned! { span => #text(#prop_expr) };
     if is_static {
@@ -346,12 +314,12 @@ fn lower_text_element(
                 let val_ts = if idx == 0
                     && let Some(ref analysis) = el.text_arg
                 {
-                    interp::lower_string_analysis(analysis, span, expr_hoist, &flat.view_root)?
+                    interp::lower_string_analysis(analysis, span, expr_hoist, flat)?
                 } else if let Some(analysis) = arg
                     .analyze_string_literal()
                     .map_err(|e| syn::Error::new(span, e.to_string()))?
                 {
-                    interp::lower_string_analysis(&analysis, span, expr_hoist, &flat.view_root)?
+                    interp::lower_string_analysis(&analysis, span, expr_hoist, flat)?
                 } else {
                     flat.expr_tokens(value)
                 };

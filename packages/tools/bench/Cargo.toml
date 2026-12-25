@@ -24,10 +24,10 @@ nativeview-motion = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-style = { workspace = true }
-nativeview-view = { workspace = true, features = ["macros", "hot-reload"] }
+nativeview-view = { workspace = true, features = ["macros"] }
 
 [dev-dependencies]
-nativeview-cli = { path = "../cli" }
+nativeview-edit = { workspace = true }
 nativeview-codegen = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
@@ -125,7 +125,7 @@ name = "input_dispatch"
 harness = false
 
 [[bench]]
-name = "view_diff"
+name = "live_edits"
 harness = false
 
 [[bench]]

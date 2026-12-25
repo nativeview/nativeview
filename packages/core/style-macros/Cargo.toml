@@ -18,7 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 proc-macro = true
 
 [dependencies]
-nativeview-hash = { workspace = true }
+nativeview-style-lower = { workspace = true }
 nativeview-style-syntax = { workspace = true }
 proc-macro-crate = { workspace = true }
 proc-macro2 = { workspace = true }

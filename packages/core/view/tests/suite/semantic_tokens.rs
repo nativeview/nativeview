@@ -334,8 +334,8 @@ fn nested_scoped_theme_mounts_const_packed_with_inner_palette_on_frame_one() {
 }
 
 #[test]
-fn nested_scoped_theme_binds_palette_through_anchored_view_siblings_and_show() {
-    use nativeview_view::{view, AnchoredView};
+fn nested_scoped_theme_binds_palette_through_siblings_and_show() {
+    use nativeview_view::view;
 
     let theme_h: Rc<RefCell<Option<LocalSignal<ThemeValues>>>> = Rc::new(RefCell::new(None));
     let show_h: Rc<RefCell<Option<LocalSignal<bool>>>> = Rc::new(RefCell::new(None));
@@ -348,14 +348,9 @@ fn nested_scoped_theme_binds_palette_through_anchored_view_siblings_and_show() {
         *th.borrow_mut() = Some(inner_theme);
         *sh.borrow_mut() = Some(show_extra);
 
-        let explicit_anchored = ScopedTheme::new(inner_theme)
-            .theme_id("explicit-anchor")
-            .child(AnchoredView::new(
-                0xDEAD_BEEF,
-                Node::new()
-                    .test_id("explicit-anchored-child")
-                    .class(tw!("bg-background text-foreground")),
-            ));
+        let explicit = ScopedTheme::new(inner_theme)
+            .theme_id("explicit")
+            .child(Node::new().test_id("explicit-child").class(tw!("bg-background text-foreground")));
 
         let macro_tree = view! {
             Node(test_id: "outer", class: "bg-background") {
@@ -369,25 +364,25 @@ fn nested_scoped_theme_binds_palette_through_anchored_view_siblings_and_show() {
             }
         };
 
-        ScopedTheme::new(ThemeValues::light()).child((macro_tree, explicit_anchored))
+        ScopedTheme::new(ThemeValues::light()).child((macro_tree, explicit))
     });
 
     surface.reconcile(FrameId(1));
     let explicit = surface
         .store()
-        .find_by_test_id("explicit-anchored-child")
-        .expect("explicit-anchored");
+        .find_by_test_id("explicit-child")
+        .expect("explicit");
     let anchored = surface.store().find_by_test_id("anchored-child").expect("anchored");
     let sibling = surface.store().find_by_test_id("sibling-child").expect("sibling");
     assert_eq!(
         surface.store().tokens().node_theme_attr(explicit),
-        Some("explicit-anchor"),
-        "explicit AnchoredView inside nested ScopedTheme must not swallow token palette binding"
+        Some("explicit"),
+        "a child of a nested ScopedTheme must bind its palette"
     );
     assert_eq!(
         surface.store().tokens().node_theme_attr(anchored),
         Some("anchored-preview"),
-        "view! macro AnchoredView inside nested ScopedTheme must not swallow token palette binding"
+        "so must a child in view!"
     );
     assert_eq!(
         surface.store().tokens().node_theme_attr(sibling),

@@ -1,6 +1,6 @@
 // Parity & round-trip tests for the generated single-source `nv_hot_patch.generated.hpp`:
-// - Decodes every Rust-encoded golden vector (`hot_patch_vectors.generated.hpp`) covering all 7
-//   variants (TemplatePatch, DylibReload, DevStatus, ReloadAck, ClientHello, DebugRequest,
+// - Decodes every Rust-encoded golden vector (`hot_patch_vectors.generated.hpp`) covering all
+//   variants (SourceEdits, DylibReload, DevStatus, ReloadAck, ClientHello, DebugRequest,
 //   DebugResponse), validates every field, and verifies byte-for-byte re-encoding identity.
 // - Tests strict truncation, trailing bytes, invalid magic, unsupported version, unknown variant,
 //   invalid bool, invalid UTF-8, OOM/limit rejection, UTF-8 sanitization, and zero-spill stack
@@ -70,30 +70,23 @@ void test_rust_golden_vectors_byte_for_byte_parity() {
     CHECK(!decode_hot_patch(extended, tmp, &te) && te == HotPatchDecodeError::TrailingBytes);
   }
 
-  // All 7 variant tags (1..=7) must be covered by the golden Rust vector suite.
+  // All variant tags (1..=7) must be covered by the golden Rust vector suite.
   CHECK(seen_tag_mask == 0xFEu);
 }
 
-void test_all_seven_variant_fields_and_helpers() {
-  // 1. TemplatePatch
+void test_all_variant_fields_and_helpers() {
+  // 1. SourceEdits
   {
-    const TemplatePatchMsg tp{
-        .generation = 42u,
-        .template_key = 0x5EED000000000002ULL,
-        .node_path = {0u, 2u, 1u},
-        .target_test_id = std::string("studio-panel"),
-        .row_patch_words = {1u, 0x11223344u, 0x55667788u, 1u, 0u, 0xFFFFFFFFu, 0x3F800000u},
-        .text_updates = {{0u, "AETHER"}, {3u, "\xE6\x9D\xB1\xE4\xBA\xAC\xE3\x83\x86\xE3\x82\xB9\xE3\x83\x88"}},
-        .text_replacements = {{"Old", "New"}},
-    };
-    const auto bin = encode_template_patch(tp);
+    const std::array<uint8_t, 4> edits = {0u, 1u, 254u, 255u};
+    const auto bin = encode_source_edits(100u, edits);
     CHECK(bin.has_value());
-    CHECK(bin->size() == sizeof(hot_patch_vectors::kBytes_template_patch_full));
-    CHECK(std::memcmp(bin->data(), hot_patch_vectors::kBytes_template_patch_full, bin->size()) == 0);
+    CHECK(bin->size() == sizeof(hot_patch_vectors::kBytes_source_edits));
+    CHECK(std::memcmp(bin->data(), hot_patch_vectors::kBytes_source_edits, bin->size()) == 0);
     HotPatchMsg decoded;
     CHECK(decode_hot_patch(*bin, decoded));
-    const auto* got = std::get_if<TemplatePatchMsg>(&decoded);
-    CHECK(got != nullptr && *got == tp);
+    const auto* got = std::get_if<SourceEditsMsg>(&decoded);
+    CHECK(got != nullptr && got->generation == 100u && got->edits.size() == 4u &&
+          std::memcmp(got->edits.data(), edits.data(), edits.size()) == 0);
   }
 
   // 2. DylibReload
@@ -194,8 +187,8 @@ void test_error_classes_and_encode_bounds() {
 
   std::vector<uint8_t> bad_bool(kHotPatchWireMagic.begin(), kHotPatchWireMagic.end());
   bad_bool.push_back(kHotPatchVersion);
-  bad_bool.push_back(static_cast<uint8_t>(HotPatchKind::TemplatePatch));
-  bad_bool.insert(bad_bool.end(), 20u, 0u);  // gen + key + node_path len=0
+  bad_bool.push_back(static_cast<uint8_t>(HotPatchKind::ReloadAck));
+  bad_bool.insert(bad_bool.end(), 8u, 0u);  // generation
   bad_bool.push_back(7u);
   CHECK(!decode_hot_patch(bad_bool, out, &err) && err == HotPatchDecodeError::InvalidBool);
 
@@ -205,13 +198,6 @@ void test_error_classes_and_encode_bounds() {
   bad_utf8.insert(bad_utf8.end(), {2u, 0u, 0u, 0u, 0xFFu, 0xFEu});
   bad_utf8.insert(bad_utf8.end(), 8u, 0u);
   CHECK(!decode_hot_patch(bad_utf8, out, &err) && err == HotPatchDecodeError::InvalidUtf8);
-
-  std::vector<uint8_t> bad_oom(kHotPatchWireMagic.begin(), kHotPatchWireMagic.end());
-  bad_oom.push_back(kHotPatchVersion);
-  bad_oom.push_back(static_cast<uint8_t>(HotPatchKind::TemplatePatch));
-  bad_oom.insert(bad_oom.end(), 16u, 0u);
-  bad_oom.insert(bad_oom.end(), 4u, 0xFFu);
-  CHECK(!decode_hot_patch(bad_oom, out, &err) && err == HotPatchDecodeError::LimitExceeded);
 
   // Oversized DebugRequest payload length must fail with LimitExceeded before reading payload bytes.
   std::vector<uint8_t> bad_dbg_oom(kHotPatchWireMagic.begin(), kHotPatchWireMagic.end());
@@ -225,18 +211,9 @@ void test_error_classes_and_encode_bounds() {
   bad_dbg_oom.push_back(static_cast<uint8_t>((over >> 24u) & 0xFFu));
   CHECK(!decode_hot_patch(bad_dbg_oom, out, &err) && err == HotPatchDecodeError::LimitExceeded);
 
-  // Strict encoder rejects oversized vectors and invalid UTF-8 strings.
-  TemplatePatchMsg bad_tp;
-  bad_tp.target_test_id = std::string("\xFF\xFE");
-  CHECK(!encode_template_patch(bad_tp).has_value());
-
-  TemplatePatchMsg too_many;
-  too_many.node_path.resize(static_cast<size_t>(kHotPatchMaxItems) + 1u, 0u);
-  CHECK(!encode_template_patch(too_many).has_value());
-
-  // A count within the limit but beyond the remaining input is truncation, not a limit error.
-  std::vector<uint8_t> short_vec(bad_oom.begin(), bad_oom.end() - 4);
-  short_vec.insert(short_vec.end(), {0x00u, 0x00u, 0x01u, 0x00u});  // 65536 u16s, 0 bytes left
+  // A length within the limit but beyond the remaining input is truncation, not a limit error.
+  std::vector<uint8_t> short_vec(bad_dbg_oom.begin(), bad_dbg_oom.end() - 4);
+  short_vec.insert(short_vec.end(), {0x00u, 0x00u, 0x01u, 0x00u});  // 65536 bytes, none left
   {
     nv::host::testing::AllocScope scope;
     CHECK(!decode_hot_patch(short_vec, out, &err) && err == HotPatchDecodeError::Truncated);
@@ -249,21 +226,17 @@ void test_error_classes_and_encode_bounds() {
   CHECK(!encode_hot_patch(ReloadAckMsg{1u, true, true, 2u, "\xFF"}).has_value());
   CHECK(!encode_hot_patch(ClientHelloMsg{"web", "\xFF", 2u}).has_value());
   const std::vector<uint8_t> oversized(static_cast<size_t>(kHotPatchMaxBytes) + 1u, 0u);
+  CHECK(!encode_source_edits(1u, oversized).has_value());
   CHECK(!encode_debug_request(1u, oversized).has_value());
   CHECK(!encode_debug_response(1u, oversized).has_value());
   CHECK(!encode_hot_patch(DebugRequestMsg{1u, oversized}).has_value());
 }
 
 void test_failed_encode_leaves_the_writer_untouched() {
-  TemplatePatchMsg late;  // only the last field is unencodable
-  late.node_path = {1u, 2u};
-  late.text_replacements = {{"ok", "\xFF"}};
-  TemplatePatchMsg many;
-  many.row_patch_words.resize(static_cast<size_t>(kHotPatchMaxItems) + 1u, 0u);
-  TemplatePatchMsg update;
-  update.text_updates = {{0u, "\xC3"}};
-  for (const TemplatePatchMsg& bad : {late, many, update}) {
-    const HotPatchMsg msg = bad;
+  // Only the last field is unencodable.
+  const ReloadAckMsg late{1u, true, true, 2u, "\xFF"};
+  const DebugResponseMsg large{1u, std::vector<uint8_t>(static_cast<size_t>(kHotPatchMaxBytes) + 1u, 0u)};
+  for (const HotPatchMsg& msg : {HotPatchMsg(late), HotPatchMsg(large)}) {
     WireWriter w;
     w.put_u8(0xABu);
     nv::host::testing::AllocScope scope;
@@ -311,15 +284,13 @@ void test_peek_reads_only_valid_headers() {
 void test_zero_alloc_stack_encode() {
   // Frames <= WireWriter::kInlineCap (256 B) encode with 0 heap allocations when reusing WireWriter.
   const HotPatchMsg msgs[] = {
-      TemplatePatchMsg{.generation = 1u, .node_path = {0u, 2u}, .target_test_id = "panel",
-                       .row_patch_words = {1u, 2u}, .text_updates = {{0u, "a"}},
-                       .text_replacements = {{"b", "c"}}},
       ClientHelloMsg{"macos", "a1b2c3d4e5f60718", 99u},
       ReloadAckMsg{99u, true, true, 14u, ""},
       DevStatusMsg{"watching 4 crates", 8u},
       DylibReloadMsg{99u, "target/debug/libapp.dylib", 287u},
       DebugRequestMsg{7u, {0x4Eu, 0x56u, 0x01u, 0x02u, 0xFEu, 0xFFu}},
       DebugResponseMsg{7u, {9u, 8u, 7u, 0u, 255u}},
+      SourceEditsMsg{100u, {0u, 1u, 254u, 255u}},
   };
   WireWriter w;
   for (const auto& msg : msgs) {
@@ -336,7 +307,7 @@ void test_zero_alloc_stack_encode() {
 
 int main() {
   test_rust_golden_vectors_byte_for_byte_parity();
-  test_all_seven_variant_fields_and_helpers();
+  test_all_variant_fields_and_helpers();
   test_error_classes_and_encode_bounds();
   test_failed_encode_leaves_the_writer_untouched();
   test_sanitized_strings_spill_once_and_cap_on_a_character();

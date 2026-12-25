@@ -6,7 +6,7 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::Ident;
 
-use crate::tw::compile_tw_lit;
+use nativeview_style_lower::compile_tw_lit;
 
 use super::parse::{RecipeDef, VariantAxisTy, VariantCondition, VariantGroup, VariantKey};
 

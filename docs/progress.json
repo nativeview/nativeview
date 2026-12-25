@@ -131,12 +131,6 @@
         ]
       },
       {
-        "id": "hot-reload",
-        "level": "L3",
-        "disposition": "keep",
-        "summary": "Zero-allocation Tier-1 hot-patch registry (AnchorIndex, NodeStore anchor bindings, live text/style patch application) with CountingAlloc guards and Criterion benches."
-      },
-      {
         "id": "hybrid-macros",
         "level": "L3",
         "disposition": "keep",
@@ -206,6 +200,24 @@
         "summary": "Framework-agnostic TypedStyle builder, merge/override bitmasks, and NodeStore table emitter shared by nativeview-view syntax with CountingAlloc guards and Criterion benches."
       },
       {
+        "id": "style-live",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Classes, style builder calls and values of elements as data: compiled by nv, carried out by apps in development builds. A test compares it with the compiled class for every documented class.",
+        "gaps": [
+          "Live real-target verification has been recorded on Skia desktop only."
+        ]
+      },
+      {
+        "id": "style-lower",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Translation of utility classes to TypedStyle builder calls, shared by the style macros and nv.",
+        "gaps": [
+          "No benchmark of its own; the macros and nv measure it."
+        ]
+      },
+      {
         "id": "style-macros",
         "level": "L3",
         "disposition": "keep",
@@ -236,7 +248,7 @@
         "id": "view",
         "level": "L3",
         "disposition": "keep",
-        "summary": "NodeStore-native Push-Pull reactive View tree (ReactiveSurface, zero-VNode fine-grained mounting, ChildGroupTree control flow, TypedStyle/fast-lane modifiers, event dispatch, and Tier-1 hot-reload anchors) with CountingAlloc 0-alloc guards and Criterion benches."
+        "summary": "NodeStore-native Push-Pull reactive View tree (ReactiveSurface, zero-VNode fine-grained mounting, ChildGroupTree control flow, TypedStyle/fast-lane modifiers, event dispatch, and source edits shown at their recorded place) with CountingAlloc 0-alloc guards and Criterion benches."
       },
       {
         "id": "view-macros",
@@ -248,7 +260,7 @@
         "id": "view-syntax",
         "level": "L3",
         "disposition": "keep",
-        "summary": "Canonical lexer, parser, AST, and AnchorKey path normalizer for the nativeview view! DSL shared between compile-time macros and nv dev Tier-1 hot-patch diffing with CountingAlloc 0-alloc guards and Criterion benches."
+        "summary": "Canonical lexer, parser, and AST of the nativeview view! DSL, shared by the macros and the edit engine of nv, with CountingAlloc 0-alloc guards and Criterion benches."
       },
       {
         "id": "wire",
@@ -2188,6 +2200,15 @@
         "summary": "Elements & Styles DevTools UI (docked or detached) rendered in its own surface and driven over the binary NV_DEVTOOLS protocol.",
         "gaps": [
           "Live real-target verification has not been recorded yet."
+        ]
+      },
+      {
+        "id": "edit",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Edits of Rust source for DevTools, nv debug and coding agents: changes the bytes of one value, finds places of a running build again, undoes to the byte, and says what an app can show without a build.",
+        "gaps": [
+          "Moving, inserting and removing elements is not there yet."
         ]
       },
       {

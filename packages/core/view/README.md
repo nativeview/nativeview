@@ -70,7 +70,6 @@ assert!(has_updated_text);
 | Feature | Default | Description |
 | :--- | :---: | :--- |
 | `macros` | **Yes** | Re-exports `view!`, `#[component]`, `#[derive(FlatState)]`, and `#[derive(ReactiveStore)]` from `nativeview-view-macros`. |
-| `hot-reload` | No | Enables `HotPatchIndex` template-anchor registration and Tier-1 hot patching on [`ReactiveSurface`](https://docs.rs/nativeview-view/latest/nativeview_view/?search=ReactiveSurface). |
 | `probe` | No | Exposes `RenderProbe` mount/remove/effect/event counters on [`ReactiveSurface`](https://docs.rs/nativeview-view/latest/nativeview_view/?search=ReactiveSurface). |
 
 ## Architecture & Key Types

@@ -5,7 +5,6 @@
 use nativeview_reactive::{current_scope_id, on_node_cleanup_in_scope};
 use nativeview_store::NodeId;
 use nativeview_style::StyleSpec;
-use nativeview_tables::tables::TextContent;
 use smallvec::SmallVec;
 
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
@@ -34,9 +33,6 @@ pub enum StaticOp {
     Text(u16, u16),
     /// Invoke dynamic slot `slots[slot_idx](cx, current_target)`.
     Slot(u16),
-    /// Attach hot-reload anchor `anchors[idx]` to the next static node emitted (no-op when
-    /// `not(feature = "hot-reload")`).
-    Anchor(u16),
     /// `places[idx]` is where the next static node was written.
     #[cfg(feature = "origins")]
     Place(u16),
@@ -50,8 +46,6 @@ pub struct StaticTemplate {
     pub texts: &'static [&'static str],
     /// Compile-time `tw!(...)` style factory table indexed by [`StaticOp`].
     pub styles: &'static [fn() -> StyleSpec],
-    /// Hot-reload anchor keys indexed by [`StaticOp::Anchor`].
-    pub anchors: &'static [u64],
     /// Places indexed by [`StaticOp::Place`].
     #[cfg(feature = "origins")]
     pub places: &'static [crate::origins::Place],
@@ -82,8 +76,15 @@ fn mount_bare_node(
         });
     });
 
-    if let Some(s) = text {
-        cx.tx.edit::<TextContent>(node).text(s);
+    if let Some(text) = text {
+        #[cfg(feature = "origins")]
+        {
+            let shown = crate::origins::ShownOps::of_text(text);
+            shown.apply(cx, node);
+            shown.follow_later(cx, node, scope);
+        }
+        #[cfg(not(feature = "origins"))]
+        super::write_text(&mut cx.tx, node, text);
     }
     if let Some(style_fn) = style {
         mount_class_only(Prop::Static(style_fn()), cx, node, scope);
@@ -101,6 +102,22 @@ fn resolve_style(styles: &'static [fn() -> StyleSpec], idx: u16) -> Option<fn() 
     }
 }
 
+/// A container that is open: its node, its children so far, and its region when it has one.
+type OpenNode = (NodeId, SmallVec<[NodeId; 8]>, Option<RegionId>);
+
+/// Mounts into the innermost open container, or into `target` when none is open.
+#[inline(always)]
+fn innermost<R>(
+    stack: &mut SmallVec<[OpenNode; 8]>,
+    target: &mut ChildTarget<'_>,
+    mount: impl FnOnce(&mut ChildTarget<'_>) -> R,
+) -> R {
+    match stack.last_mut() {
+        Some((parent, children, promoted)) => mount(&mut ChildTarget::direct(*parent, children, promoted)),
+        None => mount(target),
+    }
+}
+
 /// Executes a compile-time [`StaticTemplate`] directly into `NodeStore` with zero intermediate
 /// `Node` / `TextView` / `AnyView` allocations and a single non-generic interpreter function.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -110,10 +127,7 @@ pub fn mount_template(
     tpl: &'static StaticTemplate,
     slots: &mut [&mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>)],
 ) {
-    let mut stack: SmallVec<[(NodeId, SmallVec<[NodeId; 8]>, Option<RegionId>); 8]> =
-        SmallVec::new();
-    #[cfg(feature = "hot-reload")]
-    let mut pending_anchor: Option<u64> = None;
+    let mut stack: SmallVec<[OpenNode; 8]> = SmallVec::new();
     #[cfg(feature = "origins")]
     let mut place = None;
 
@@ -126,29 +140,9 @@ pub fn mount_template(
         match op {
             #[cfg(feature = "origins")]
             StaticOp::Place(idx) => place = Some(tpl.places[idx as usize]),
-            StaticOp::Anchor(idx) => {
-                #[cfg(feature = "hot-reload")]
-                {
-                    pending_anchor = Some(tpl.anchors[idx as usize]);
-                }
-                #[cfg(not(feature = "hot-reload"))]
-                {
-                    let _ = idx;
-                }
-            }
             StaticOp::OpenNode(style_idx) => {
                 let style = resolve_style(tpl.styles, style_idx);
-                let id = match stack.last_mut() {
-                    Some((parent, buf, promoted)) => {
-                        let mut sub = ChildTarget::direct(*parent, buf, promoted);
-                        mount_bare_node(cx, &mut sub, style, None)
-                    }
-                    None => mount_bare_node(cx, target, style, None),
-                };
-                #[cfg(feature = "hot-reload")]
-                if let Some(key) = pending_anchor.take() {
-                    cx.register_hot_patch_anchor(id, key);
-                }
+                let id = innermost(&mut stack, target, |target| mount_bare_node(cx, target, style, None));
                 stack.push((id, SmallVec::new(), None));
             }
             StaticOp::CloseNode => {
@@ -162,47 +156,15 @@ pub fn mount_template(
             }
             StaticOp::Leaf(style_idx) => {
                 let style = resolve_style(tpl.styles, style_idx);
-                let _id = match stack.last_mut() {
-                    Some((parent, buf, promoted)) => {
-                        let mut sub = ChildTarget::direct(*parent, buf, promoted);
-                        mount_bare_node(cx, &mut sub, style, None)
-                    }
-                    None => mount_bare_node(cx, target, style, None),
-                };
-                #[cfg(feature = "hot-reload")]
-                if let Some(key) = pending_anchor.take() {
-                    cx.register_hot_patch_anchor(_id, key);
-                }
+                innermost(&mut stack, target, |target| mount_bare_node(cx, target, style, None));
             }
             StaticOp::Text(text_idx, style_idx) => {
-                let text = tpl.texts[text_idx as usize];
+                let text = Some(tpl.texts[text_idx as usize]);
                 let style = resolve_style(tpl.styles, style_idx);
-                let _id = match stack.last_mut() {
-                    Some((parent, buf, promoted)) => {
-                        let mut sub = ChildTarget::direct(*parent, buf, promoted);
-                        mount_bare_node(cx, &mut sub, style, Some(text))
-                    }
-                    None => mount_bare_node(cx, target, style, Some(text)),
-                };
-                #[cfg(feature = "hot-reload")]
-                if let Some(key) = pending_anchor.take() {
-                    cx.register_hot_patch_anchor(_id, key);
-                }
+                innermost(&mut stack, target, |target| mount_bare_node(cx, target, style, text));
             }
             StaticOp::Slot(slot_idx) => {
-                #[cfg(feature = "hot-reload")]
-                {
-                    pending_anchor = None;
-                }
-                match stack.last_mut() {
-                    Some((parent, buf, promoted)) => {
-                        let mut sub = ChildTarget::direct(*parent, buf, promoted);
-                        (slots[slot_idx as usize])(cx, &mut sub);
-                    }
-                    None => {
-                        (slots[slot_idx as usize])(cx, target);
-                    }
-                }
+                innermost(&mut stack, target, |target| (slots[slot_idx as usize])(cx, target));
             }
         }
     }

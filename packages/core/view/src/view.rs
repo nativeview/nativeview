@@ -1,5 +1,4 @@
-//! Core [`View`] trait, type-erased [`AnyView`], remountable [`ChildrenFn`], and
-//! [`AnchoredView<V>`] hot-patch anchor capture.
+//! Core [`View`] trait, type-erased [`AnyView`], and remountable [`ChildrenFn`].
 
 use core::marker::PhantomData;
 use std::borrow::Cow;
@@ -436,48 +435,6 @@ impl<V: View + 'static, F: Fn() -> V + 'static>
     #[inline]
     fn into_children_fn(self) -> ChildrenFn {
         ChildrenFn::new(self.0)
-    }
-}
-
-/// Always-compiled anchor wrapper capturing the first root [`nativeview_store::NodeId`] emitted
-/// by `inner` and registering it in `HotPatchIndex` under `key`.
-///
-/// Compiles to a zero-cost inline no-op registration when `not(feature = "hot-reload")`.
-pub struct AnchoredView<V> {
-    /// Collision-free `xxh64` template identity key registered in `HotPatchIndex`.
-    pub key: u64,
-    /// Wrapped inner view whose first mounted node is anchored under `key`.
-    pub inner: V,
-}
-
-impl<V> AnchoredView<V> {
-    /// Wraps `inner` with hot-patch anchor key `key`.
-    #[inline]
-    pub const fn new(key: u64, inner: V) -> Self {
-        Self { key, inner }
-    }
-}
-
-impl<V: View> View for AnchoredView<V> {
-    const IS_STATIC: bool = V::IS_STATIC;
-
-    #[inline]
-    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        #[cfg(feature = "hot-reload")]
-        {
-            let mut captured = None;
-            target.with_anchor_capture(&mut captured, |sub| {
-                self.inner.mount(cx, sub);
-            });
-            if let Some(node) = captured {
-                cx.register_hot_patch_anchor(node, self.key);
-            }
-        }
-        #[cfg(not(feature = "hot-reload"))]
-        {
-            let _ = self.key;
-            self.inner.mount(cx, target);
-        }
     }
 }
 

@@ -4502,10 +4502,10 @@ dependencies = [
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-engine",
- "nativeview-hot-reload",
  "nativeview-interop",
  "nativeview-reactive",
  "nativeview-store",
+ "nativeview-style-live",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
@@ -4773,6 +4773,7 @@ dependencies = [
  "nativeview-app",
  "nativeview-backend-web",
  "nativeview-backend-web-runtime",
+ "nativeview-codec",
  "nativeview-engine",
  "nativeview-host-services",
  "nativeview-interop",
@@ -4780,6 +4781,7 @@ dependencies = [
  "nativeview-resources",
  "nativeview-store",
  "nativeview-style",
+ "nativeview-style-live",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
@@ -4804,8 +4806,8 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-canvas",
  "nativeview-canvas-skia",
- "nativeview-cli",
  "nativeview-codegen",
+ "nativeview-edit",
  "nativeview-engine",
  "nativeview-hash",
  "nativeview-host-services",
@@ -5213,15 +5215,17 @@ dependencies = [
  "bytes",
  "clap",
  "crossbeam-channel",
+ "gethostname",
  "nativeview-abi",
  "nativeview-assets",
  "nativeview-backend-headless",
  "nativeview-cargo",
  "nativeview-clipboard",
+ "nativeview-codec",
  "nativeview-codegen",
+ "nativeview-edit",
  "nativeview-engine",
  "nativeview-hash",
- "nativeview-hot-reload",
  "nativeview-icons",
  "nativeview-image",
  "nativeview-linking",
@@ -5234,6 +5238,7 @@ dependencies = [
  "nativeview-splash",
  "nativeview-store",
  "nativeview-style",
+ "nativeview-style-live",
  "nativeview-style-syntax",
  "nativeview-svg",
  "nativeview-system-env",
@@ -5713,16 +5718,17 @@ dependencies = [
  "nativeview-backend-skia",
  "nativeview-backend-skia-desktop",
  "nativeview-backend-web",
- "nativeview-cargo",
  "nativeview-engine",
  "nativeview-interop",
  "nativeview-layout",
  "nativeview-motion",
+ "nativeview-primitives",
  "nativeview-reactive",
  "nativeview-store",
  "nativeview-style",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-text-input",
  "nativeview-text-input-skia",
  "nativeview-ui",
  "nativeview-view",
@@ -5907,6 +5913,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-edit"
+version = "0.1.0"
+dependencies = [
+ "nativeview-hash",
+ "nativeview-style-live",
+ "nativeview-view-syntax",
+ "nativeview-workspace-hack",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "nativeview-editor"
 version = "0.1.0"
 dependencies = [
@@ -5929,7 +5946,6 @@ dependencies = [
  "nativeview-backend-headless",
  "nativeview-backend-web",
  "nativeview-engine",
- "nativeview-hot-reload",
  "nativeview-hybrid-macros",
  "nativeview-reactive",
  "nativeview-store",
@@ -5939,7 +5955,6 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
- "nativeview-view-syntax",
  "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
@@ -6666,21 +6681,6 @@ dependencies = [
  "nativeview-interop",
  "nativeview-test-support",
  "nativeview-workspace-hack",
-]
-
-[[package]]
-name = "nativeview-hot-reload"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nativeview-abi",
- "nativeview-engine",
- "nativeview-hash",
- "nativeview-store",
- "nativeview-tables",
- "nativeview-test-support",
- "nativeview-workspace-hack",
- "rustc-hash 2.1.4",
 ]
 
 [[package]]
@@ -8733,13 +8733,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-style-live"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-codec",
+ "nativeview-style",
+ "nativeview-style-live",
+ "nativeview-style-lower",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "nativeview-style-lower"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-style-syntax",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "nativeview-style-macros"
 version = "0.1.0"
 dependencies = [
  "nativeview-abi",
- "nativeview-hash",
  "nativeview-store",
  "nativeview-style",
+ "nativeview-style-lower",
  "nativeview-style-syntax",
  "nativeview-tables",
  "nativeview-test-support",
@@ -9558,13 +9588,13 @@ dependencies = [
  "nativeview-abi",
  "nativeview-abi-macros",
  "nativeview-backend-headless",
+ "nativeview-codec",
  "nativeview-engine",
- "nativeview-hash",
- "nativeview-hot-reload",
  "nativeview-interop",
  "nativeview-reactive",
  "nativeview-store",
  "nativeview-style",
+ "nativeview-style-live",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view-macros",
@@ -9580,7 +9610,6 @@ dependencies = [
  "nativeview-abi",
  "nativeview-engine",
  "nativeview-hash",
- "nativeview-hot-reload",
  "nativeview-reactive",
  "nativeview-store",
  "nativeview-style",
@@ -9600,7 +9629,6 @@ name = "nativeview-view-syntax"
 version = "0.1.0"
 dependencies = [
  "criterion",
- "nativeview-hash",
  "nativeview-test-support",
  "nativeview-workspace-hack",
 ]

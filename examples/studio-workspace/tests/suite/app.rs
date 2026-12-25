@@ -13,7 +13,7 @@ use nativeview_abi::{
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_tables::tables::Visual;
 use nativeview_engine::loader::HotAppInstance;
-use nativeview_engine::{BackendError, HotPatchMsg, NvApp, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_engine::{BackendError, NvApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_store::wire::{Op, WireError};
 use nativeview_studio_workspace_app::state::StudioConfig;
 use nativeview_studio_workspace_app::theme::{XRayPalette, studio_radius, studio_theme};
@@ -376,22 +376,6 @@ fn history_is_bounded_and_nv_app_snapshot_restore_roundtrips_cleanly() {
     let direct_props = unsafe { NvPropsRef::from_slice(&direct_entries) };
     assert!(app.set_props(direct_props));
     let _ = app.render(FrameId(1));
-    let mut rp = nativeview_store::RowPatch::new();
-    rp.set(nativeview_tables::tables::Visual::OPACITY, 0.95);
-    let mut words = Vec::new();
-    assert!(nativeview_store::FlatResource::write_words(&rp, &mut words));
-    let patch = HotPatchMsg::TemplatePatch {
-        generation: 1,
-        template_key: 0,
-        node_path: vec![0],
-        target_test_id: None,
-        row_patch_words: words,
-        text_updates: vec![],
-        text_replacements: vec![],
-    };
-    assert!(app.apply_hot_patch(&patch));
-    let _ = app.render(FrameId(2));
-
     let saved = app.snapshot_state().to_vec();
     assert!(!saved.is_empty());
     assert!(

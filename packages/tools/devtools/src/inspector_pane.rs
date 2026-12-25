@@ -15,6 +15,7 @@ use nativeview_view::{view, IntoAnyView, Match, Node, Show, Text, View};
 use crate::box_model::box_model_view;
 use crate::palette::DevToolsPalette;
 use crate::source::link::{component_path, place_row};
+use crate::source::pane::source_pane_view;
 use crate::state::DevToolsState;
 use crate::tables_view::table_card_view;
 use crate::MONO_FONT;
@@ -38,6 +39,7 @@ pub(crate) fn inspector_pane_view(
     let s_note_txt = state.clone();
     let s_edit_box = state.clone();
     let s_detail = state.clone();
+    let (s_header, s_header_view, s_source) = (state.clone(), state.clone(), state.clone());
 
     let s_dock = state.clone();
     Node::new()
@@ -102,6 +104,14 @@ pub(crate) fn inspector_pane_view(
             },
         ))
         .child(inline_editor_bar(s_edit_box, pal))
+        .child(Match::new(
+            move || s_header.detail.get(),
+            move |detail: &Option<NodeDetailInfo>| match detail {
+                Some(detail) => detail_header_view(s_header_view.clone(), pal, detail).into_any_view(),
+                None => ().into_any_view(),
+            },
+        ))
+        .child(source_pane_view(&s_source, pal))
         .child(Match::new(
             move || s_detail.detail.get(),
             move |opt_detail: &Option<NodeDetailInfo>| {
@@ -287,125 +297,129 @@ fn places_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
     places
 }
 
-fn detail_body_view(
+/// The selected node: its name, where it comes from, and what was changed for a while.
+fn detail_header_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
     state: DevToolsState,
-    pal: impl Fn() -> DevToolsPalette + Copy + 'static,
-    detail: NodeDetailInfo,
-) -> impl View {
+    pal: P,
+    detail: &NodeDetailInfo,
+) -> impl View + use<P> {
     let title = format!("#{} <{}>", detail.node_id, detail.primary_table);
-    let places = places_view(&state, pal, &detail);
-    let heat_line = if detail.dirty_commits > 0 || detail.paint_reemits > 0 || detail.layout_commits > 0 {
-        Some(format!(
+    let places = places_view(&state, pal, detail);
+    let heat_line = (detail.dirty_commits > 0 || detail.paint_reemits > 0 || detail.layout_commits > 0).then(|| {
+        format!(
             "heat: dirty={}  paint={}  layout={}",
             detail.dirty_commits, detail.paint_reemits, detail.layout_commits
-        ))
-    } else {
-        None
-    };
+        )
+    });
     let has_overrides = !detail.overridden_fields.is_empty();
-    let overridden_set: Vec<(u64, String)> = detail.overridden_fields.clone();
-    let forced_pseudo = detail.forced_pseudo;
-    let tables = detail.tables.clone();
-
     let s_reset_one = state.clone();
-    let s_reset_all = state.clone();
-    let s_defaults = state.clone();
-    let s_defaults_lbl = state.clone();
+    let s_reset_all = state;
 
-    let mut root = Node::new()
-        .style(TypedStyle::new().flex_col().gap(8.0))
+    Node::new()
+        .style(move || {
+            let p = pal();
+            TypedStyle::new()
+                .flex_col()
+                .gap(4.0)
+                .padding(8.0)
+                .border_radius(6.0)
+                .border_width(1.0)
+                .border_color(p.border)
+                .bg(p.bg_subtle)
+        })
         .child(
-            // Header card
             Node::new()
-                .style(move || {
-                    let p = pal();
+                .style(
                     TypedStyle::new()
-                        .flex_col()
-                        .gap(4.0)
-                        .padding(8.0)
-                        .border_radius(6.0)
-                        .border_width(1.0)
-                        .border_color(p.border)
-                        .bg(p.bg_subtle)
-                })
-                .child(
-                    Node::new()
-                        .style(
-                            TypedStyle::new()
-                                .flex_row()
-                                .align_items(FlexAlign::Center)
-                                .justify_content(FlexJustify::SpaceBetween)
-                                .gap(6.0),
-                        )
-                        .child(
-                            Node::new()
-                                .style(move || {
-                                    let p = pal();
-                                    TypedStyle::new()
-                                        .font_family(MONO_FONT)
-                                        .font_size(12.0)
-                                        .font_weight(700)
-                                        .text_color(p.tag)
-                                })
-                                .child(Text(title)),
-                        )
-                        .child(
-                            Node::new()
-                                .style(TypedStyle::new().flex_row().gap(4.0))
-                                .child(Show::new(has_overrides, move || {
-                                    let s_r = s_reset_one.clone();
-                                    Node::new()
-                                        .test_id("nv-dt-reset-node")
-                                        .style(move || {
-                                            let p = pal();
-                                            TypedStyle::new()
-                                                .cursor(CursorKind::Pointer)
-                                                .padding_xy(6.0, 2.0)
-                                                .border_radius(4.0)
-                                                .border_width(1.0)
-                                                .border_color(p.edited)
-                                                .bg(p.edited_bg)
-                                                .font_size(10.0)
-                                                .font_weight(600)
-                                                .text_color(p.edited)
-                                        })
-                                        .on_press(move |_| s_r.reset_overrides(false))
-                                        .child(Text("Reset node"))
-                                }))
-                                .child(
-                                    Node::new()
-                                        .test_id("nv-dt-reset-all")
-                                        .style(move || {
-                                            let p = pal();
-                                            TypedStyle::new()
-                                                .cursor(CursorKind::Pointer)
-                                                .padding_xy(6.0, 2.0)
-                                                .border_radius(4.0)
-                                                .border_width(1.0)
-                                                .border_color(p.border)
-                                                .bg(p.bg_elevated)
-                                                .font_size(10.0)
-                                                .text_color(p.text_muted)
-                                        })
-                                        .on_press(move |_| s_reset_all.reset_overrides(true))
-                                        .child(Text("Reset all")),
-                                ),
-                        ),
+                        .flex_row()
+                        .align_items(FlexAlign::Center)
+                        .justify_content(FlexJustify::SpaceBetween)
+                        .gap(6.0),
                 )
-                .child(places)
-                .child(Show::new(heat_line.is_some(), move || {
-                    let h = heat_line.clone().unwrap_or_default();
+                .child(
                     Node::new()
                         .style(move || {
                             let p = pal();
                             TypedStyle::new()
                                 .font_family(MONO_FONT)
-                                .font_size(10.0)
-                                .text_color(p.text_muted)
+                                .font_size(12.0)
+                                .font_weight(700)
+                                .text_color(p.tag)
                         })
-                        .child(Text(h))
-                })),
+                        .child(Text(title)),
+                )
+                .child(
+                    Node::new()
+                        .style(TypedStyle::new().flex_row().gap(4.0))
+                        .child(Show::new(has_overrides, move || {
+                            let s_r = s_reset_one.clone();
+                            Node::new()
+                                .test_id("nv-dt-reset-node")
+                                .style(move || {
+                                    let p = pal();
+                                    TypedStyle::new()
+                                        .cursor(CursorKind::Pointer)
+                                        .padding_xy(6.0, 2.0)
+                                        .border_radius(4.0)
+                                        .border_width(1.0)
+                                        .border_color(p.edited)
+                                        .bg(p.edited_bg)
+                                        .font_size(10.0)
+                                        .font_weight(600)
+                                        .text_color(p.edited)
+                                })
+                                .on_press(move |_| s_r.reset_overrides(false))
+                                .child(Text("Reset node"))
+                        }))
+                        .child(
+                            Node::new()
+                                .test_id("nv-dt-reset-all")
+                                .style(move || {
+                                    let p = pal();
+                                    TypedStyle::new()
+                                        .cursor(CursorKind::Pointer)
+                                        .padding_xy(6.0, 2.0)
+                                        .border_radius(4.0)
+                                        .border_width(1.0)
+                                        .border_color(p.border)
+                                        .bg(p.bg_elevated)
+                                        .font_size(10.0)
+                                        .text_color(p.text_muted)
+                                })
+                                .on_press(move |_| s_reset_all.reset_overrides(true))
+                                .child(Text("Reset all")),
+                        ),
+                ),
         )
+        .child(places)
+        .child(Show::new(heat_line.is_some(), move || {
+            let h = heat_line.clone().unwrap_or_default();
+            Node::new()
+                .style(move || {
+                    let p = pal();
+                    TypedStyle::new()
+                        .font_family(MONO_FONT)
+                        .font_size(10.0)
+                        .text_color(p.text_muted)
+                })
+                .child(Text(h))
+        }))
+}
+
+fn detail_body_view(
+    state: DevToolsState,
+    pal: impl Fn() -> DevToolsPalette + Copy + 'static,
+    detail: NodeDetailInfo,
+) -> impl View {
+    let overridden_set: Vec<(u64, String)> = detail.overridden_fields.clone();
+    let forced_pseudo = detail.forced_pseudo;
+    let tables = detail.tables.clone();
+
+    let s_defaults = state.clone();
+    let s_defaults_lbl = state.clone();
+
+    let mut root = Node::new()
+        .style(TypedStyle::new().flex_col().gap(8.0))
         .child(box_model_view(state.clone(), pal, &detail))
         .child(pseudo_bar_view(state.clone(), pal, forced_pseudo))
         .child(

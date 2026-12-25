@@ -13,8 +13,6 @@ use std::collections::BTreeSet;
 
 use nativeview_abi::{EventSet, ScrollEvent};
 use nativeview_engine::{BackendExtensionRegistrar, LayoutRect};
-#[cfg(feature = "hot-reload")]
-use nativeview_hot_reload::{AnchorKey, HotPatchIndex};
 use nativeview_reactive::{
     catch_boundary_panic, create_child_scope, current_scope_id, current_scope_is_faulted,
     dispose_scope_with_payload, in_scope, is_scope_alive, is_scope_faulted,
@@ -112,8 +110,6 @@ pub struct MountCx<'a> {
     pub(crate) pending_extensions: &'a mut Vec<PendingExtension>,
     pub(crate) applied_extension_keys: &'a mut FxHashSet<&'static str>,
     pub(crate) mounted_split_chunks: &'a mut BTreeSet<&'static str>,
-    #[cfg(feature = "hot-reload")]
-    pub(crate) hot_patches: &'a mut HotPatchIndex,
     #[cfg(feature = "devtools")]
     pub(crate) component_trace: Option<&'a mut ComponentTrace>,
     #[cfg(any(test, feature = "probe"))]
@@ -411,35 +407,6 @@ impl<'a> MountCx<'a> {
         });
     }
 
-    /// Registers `node` under hot-patch anchor `key` (zero-cost inline no-op when
-    /// `not(feature = "hot-reload")`). Preserves the innermost anchor if `node` is already bound.
-    #[inline]
-    pub fn register_hot_patch_anchor(&mut self, node: NodeId, key: u64) {
-        #[cfg(feature = "hot-reload")]
-        {
-            if self.hot_patches.anchor_of(node).is_none() {
-                self.hot_patches.register_anchor(node, AnchorKey::new(key));
-            }
-        }
-        #[cfg(not(feature = "hot-reload"))]
-        {
-            let _ = (node, key);
-        }
-    }
-
-    /// Unbinds `node` from the hot-patch anchor index (no-op when `not(feature = "hot-reload")`).
-    #[inline]
-    pub fn unbind_hot_patch_node(&mut self, node: NodeId) {
-        #[cfg(feature = "hot-reload")]
-        {
-            self.hot_patches.unbind_node(node);
-        }
-        #[cfg(not(feature = "hot-reload"))]
-        {
-            let _ = node;
-        }
-    }
-
     /// Registers a one-shot backend extension callback keyed by `key` to run via
     /// [`nativeview_engine::StoreBackend::apply_extension`] after reconciliation and strictly
     /// before [`nativeview_engine::StoreBackend::commit`] on the same frame.
@@ -604,7 +571,6 @@ impl<'a> MountCx<'a> {
         self.events.remove_node(node);
         self.node_rects.clear_node(node);
         self.regions.remove_parent_root(node);
-        self.unbind_hot_patch_node(node);
         self.unbind_component_node(node);
         if self.tx.store().is_live(node) {
             self.tx.remove(node);

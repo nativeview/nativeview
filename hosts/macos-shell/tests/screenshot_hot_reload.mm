@@ -3,7 +3,7 @@
 //     AppKit control + `NvApplePaintHostView` + upright `IOSurfaceRef`-backed `CALayer`
 //     sentinel pixels, and zero visible windows.
 // (b) Gradient backgrounds through NV02, retained layers and offscreen compositing.
-// (c) Loopback RFC-6455 WS server testing `ClientHello`, Tier-1 `TemplatePatch`,
+// (c) Loopback RFC-6455 WS server testing `ClientHello`, Tier-1 `SourceEdits`,
 //     Tier-2 state-preserving `DylibReload`, bad-dylib recovery, and `ReloadAck`.
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -37,7 +37,6 @@ namespace {
 using nv::host::ClientHelloMsg;
 using nv::host::HotPatchMsg;
 using nv::host::ReloadAckMsg;
-using nv::host::TemplatePatchMsg;
 using nv::host::testing::LoopbackWsServer;
 using nv::host::testing::ScratchDir;
 
@@ -481,15 +480,15 @@ void test_loopback_ws_hot_reload_and_recovery() {
     const auto *hello = std::get_if<ClientHelloMsg>(&helloMsg);
     if (hello == nullptr || hello->client_kind != "macos") return;
 
-    // 1. Tier-1 TemplatePatch -> expect ReloadAck(gen=1, ok=true).
-    const auto tpBytes = nv::host::encode_template_patch(TemplatePatchMsg{.generation = 1u});
-    if (!tpBytes || !server.send_binary(*tpBytes)) return;
+    // 1. Tier-1 SourceEdits -> expect ReloadAck(gen=1). An app that does not apply them has to be built.
+    const auto edits = nv::host::encode_source_edits(1u, {});
+    if (!edits || !server.send_binary(*edits)) return;
     LoopbackWsServer::ClientFrame ack1F;
     if (!server.recv_frame(ack1F) || ack1F.opcode != 0x2u) return;
     HotPatchMsg ack1Msg;
     if (!nv::host::decode_hot_patch(ack1F.payload, ack1Msg)) return;
     const auto *ack1 = std::get_if<ReloadAckMsg>(&ack1Msg);
-    if (ack1 == nullptr || ack1->generation != 1u || !ack1->ok) return;
+    if (ack1 == nullptr || ack1->generation != 1u || ack1->ok != ack1->applied) return;
 
     // 2. Tier-2 state-preserving DylibReload -> expect ReloadAck(gen=2, ok=true, applied=true).
     const auto dr2 = nv::host::encode_dylib_reload(2u, NV_TEST_STATEFUL_DYLIB, 42u);

@@ -193,71 +193,19 @@ fn kitchen_sink_app_rapid_clicks_and_unhandled_event_resilience() {
 }
 
 #[test]
-fn hot_patch_empty_and_out_of_bounds_edge_cases() {
+fn broken_hot_patches_leave_the_page_alone() {
     let mut session =
         WebAppSession::new_kitchen_sink(SurfaceId::ROOT, WebBackend::new(), Viewport::default());
     session.render_initial().expect("initial mount");
-
-    // Empty TemplatePatch succeeds with 0 mutations.
-    let empty_patch = HotPatchMsg::TemplatePatch {
-        generation: 1,
-        template_key: 0,
-        node_path: vec![],
-        target_test_id: None,
-        row_patch_words: vec![],
-        text_updates: vec![],
-        text_replacements: vec![],
-    };
-    let action = session
-        .handle_hot_patch_frame(&empty_patch.to_bytes().unwrap())
-        .expect("empty template patch");
-    assert_eq!(
-        action,
-        HotReloadAction::TemplatePatched {
-            generation: 1,
-            template_key: 0,
-            mutations: 0,
-        }
-    );
-
-    // Out-of-bounds text index does not panic and leaves DOM valid while binary RowPatch applies.
-    let mut rp = nativeview_store::RowPatch::new();
-    rp.set(
-        nativeview_tables::tables::Visual::BORDER_COLOR,
-        nativeview_store::Rgba::rgb(56, 189, 248),
-    );
-    let mut words = Vec::new();
-    assert!(nativeview_store::FlatResource::write_words(&rp, &mut words));
-    let oob_patch = HotPatchMsg::TemplatePatch {
-        generation: 2,
-        template_key: 0,
-        node_path: vec![],
-        target_test_id: Some("ks-counter-inc".into()),
-        row_patch_words: words,
-        text_updates: vec![(9999, "ignored-oob".into())],
-        text_replacements: vec![],
-    };
-    let oob_action = session
-        .handle_hot_patch_frame(&oob_patch.to_bytes().unwrap())
-        .expect("oob patch");
-    match oob_action {
-        HotReloadAction::TemplatePatched {
-            generation,
-            mutations,
-            ..
-        } => {
-            assert_eq!(generation, 2);
-            assert!(mutations > 0);
-        }
-        other => panic!("unexpected action: {other:?}"),
-    }
-    assert_balanced_dom(&session.render_html());
+    let broken = HotPatchMsg::SourceEdits { generation: 1, edits: vec![0xFF; 7] };
+    assert!(session.handle_hot_patch_frame(&broken.to_bytes().unwrap()).is_err());
 
     // Malformed payloads return Err without corrupting the session.
     assert!(session.handle_hot_patch_frame(b"").is_err());
     assert!(session.handle_hot_patch_frame(b"null").is_err());
     assert!(session.handle_hot_patch_frame(b"{\"type\":\"unknown\"}").is_err());
     assert!(session.handle_hot_patch_frame(b"NV_HOT_PATCH\0\0\0\x01").is_err());
+    assert_balanced_dom(&session.render_html());
 }
 
 #[cfg(target_arch = "wasm32")]

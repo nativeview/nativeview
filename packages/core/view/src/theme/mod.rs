@@ -488,8 +488,14 @@ impl View for ScopedTheme {
 }
 
 #[inline]
-pub(crate) fn fallback_style_cache() -> Rc<RefCell<ThemeStyleCache>> {
+fn fallback_style_cache() -> Rc<RefCell<ThemeStyleCache>> {
     FALLBACK_STYLE_CACHE.with(Rc::clone)
+}
+
+/// Where the styles for the themes of `scope` are kept.
+#[inline]
+pub(crate) fn style_cache(scope: Option<&ThemeScope>) -> Rc<RefCell<ThemeStyleCache>> {
+    scope.map_or_else(fallback_style_cache, |scope| Rc::clone(scope.cache()))
 }
 
 #[inline]
@@ -502,8 +508,21 @@ pub(crate) fn with_active_theme<R>(f: impl FnOnce(&ThemeValues) -> R) -> R {
     }
 }
 
+/// Runs `f` with the theme and the environment that apply in `scope`.
 #[inline]
-pub(crate) fn resolve_env_for_scope(scope: Option<&ThemeScope>) -> StyleEnv {
+pub(crate) fn with_theme_and_env<R>(
+    scope: Option<&ThemeScope>,
+    f: impl FnOnce(&ThemeValues, &StyleEnv) -> R,
+) -> R {
+    let env = resolve_env_for_scope(scope);
+    match scope {
+        Some(scope) => scope.with_theme(|theme| f(theme, &env)),
+        None => f(&ambient_theme_values(), &env),
+    }
+}
+
+#[inline]
+fn resolve_env_for_scope(scope: Option<&ThemeScope>) -> StyleEnv {
     if let Some(env) = scope.and_then(|s| s.env).and_then(ScopedEnvSource::get) {
         env
     } else {

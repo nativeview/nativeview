@@ -1,13 +1,9 @@
-//! End to end on a live `view!` `ReactiveSurface`: for every Tier-1 case, the `view_diff` patch
-//! applied to a surface mounted from `before.rs` must leave its store byte-identical (full `NV02`
-//! keyframe) to a fresh render of the edited `after.rs` item, without remounting. Edits that need
-//! a rebuild must classify as such.
+//! End to end on a live `view!` `ReactiveSurface`: what `nv dev` sends for each case leaves the store
+//! of a surface mounted from `before.rs` byte-identical (full `NV02` keyframe) to a fresh render of the
+//! edited `after.rs` item, without remounting. Everything else needs a build.
 //!
-//! Each case diffs the real `before.rs` text against the same text with only that case's item
-//! replaced by its `after.rs` version, under the `rel_file` `view!` itself anchors `before.rs`
-//! with, so the emitted `AnchorKey`s address the compiled baseline.
-
-#![cfg(debug_assertions)]
+//! Each case compares the real `before.rs` with the same text in which only that case's item is
+//! replaced by its `after.rs` version, so the places are those of the compiled `before.rs`.
 
 #[path = "hot_reload_equivalence/after.rs"]
 mod after;
@@ -16,26 +12,21 @@ mod before;
 
 use std::cell::Cell;
 use std::ops::Range;
-use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use nativeview_abi::{FrameId, SurfaceId};
-use nativeview_cli::view_diff::{ViewDiffOutcome, diff_view_source};
-use nativeview_engine::HotPatchMsg;
+use nativeview_codec::NvEncode;
+use nativeview_edit::{LiveEdit, NeedsBuild, live_edits};
 use nativeview_reactive::Signal;
 use nativeview_store::NodeId;
 use nativeview_store::wire::WireEncoder;
+use nativeview_style_live::Edit;
 use nativeview_view::prelude::*;
-use nativeview_view_syntax::{LexTables, resolve_workspace_rel_file};
+use nativeview_view_syntax::LexTables;
 
 const BEFORE: &str = include_str!("hot_reload_equivalence/before.rs");
 const AFTER: &str = include_str!("hot_reload_equivalence/after.rs");
-
-/// The `rel_file` `view!` resolves for `before.rs` (the anchor namespace of the live surface).
-fn before_rel_file() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/hot_reload_equivalence/before.rs");
-    resolve_workspace_rel_file(&path, None)
-}
 
 /// Byte range of the item `fn <name>` (including a leading `pub` and `#[...]` attributes).
 #[expect(clippy::panic, reason = "test helper: a missing fixture item fails the test")]
@@ -72,10 +63,10 @@ fn edited_source(name: &str) -> String {
     format!("{}{}{}", &BEFORE[..b.start], &AFTER[a], &BEFORE[b.end..])
 }
 
-fn diff_case(name: &str) -> ViewDiffOutcome {
+fn diff_case(name: &str) -> Result<Vec<LiveEdit>, NeedsBuild> {
     let edited = edited_source(name);
     assert_ne!(edited, BEFORE, "case `{name}` must edit its item");
-    diff_view_source(&before_rel_file(), BEFORE, &edited, 7)
+    live_edits(BEFORE, &edited)
 }
 
 fn keyframe(surface: &ReactiveSurface) -> Vec<u8> {
@@ -100,15 +91,19 @@ fn assert_same_scene(patched: &ReactiveSurface, fresh: &ReactiveSurface, case: &
     }
 }
 
-#[expect(clippy::panic, reason = "test helper: a non-Tier-1 outcome fails the test")]
-fn tier1_messages(case: &str) -> Vec<HotPatchMsg> {
-    match diff_case(case) {
-        ViewDiffOutcome::Tier1Patch { messages, .. } => {
-            assert!(!messages.is_empty(), "case `{case}`: empty Tier-1 patch");
-            messages
-        }
-        other => panic!("case `{case}`: expected a Tier-1 patch, got {other:?}"),
-    }
+#[expect(clippy::panic, reason = "test helper: a case that needs a build fails the test")]
+fn message(case: &str) -> Vec<u8> {
+    let edits = diff_case(case).unwrap_or_else(|why| panic!("case `{case}` needs a build: {why}"));
+    assert!(!edits.is_empty(), "case `{case}`: nothing to show");
+    let file = before::FILE;
+    let edit = |e: LiveEdit| Edit { file: file.to_owned(), line: e.line, column: e.column, code: e.code };
+    edits.into_iter().map(edit).collect::<Vec<_>>().encode_to_vec().expect("edits can be sent")
+}
+
+/// Edits belong to the process: one test at a time.
+fn alone() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Every node id of the mounted tree in pre-order (proves the patch did not remount).
@@ -123,13 +118,13 @@ fn node_ids(surface: &ReactiveSurface) -> Vec<NodeId> {
     out
 }
 
-/// Mounts `before`, applies the case's Tier-1 messages, and compares with a fresh `after` mount.
+/// Mounts `before`, shows it the edits of the case, and compares with a fresh `after` mount.
 fn check_equivalent<VB: View + 'static, VA: View + 'static>(
     case: &str,
     before: impl FnOnce() -> VB + 'static,
     after: impl FnOnce() -> VA + 'static,
 ) -> (ReactiveSurface, ReactiveSurface) {
-    let messages = tier1_messages(case);
+    let edits = message(case);
     let mut patched = ReactiveSurface::new(SurfaceId::ROOT, before);
     patched.reconcile(FrameId(1));
     let mut fresh = ReactiveSurface::new(SurfaceId::ROOT, after);
@@ -138,37 +133,40 @@ fn check_equivalent<VB: View + 'static, VA: View + 'static>(
     assert_ne!(before_scene, keyframe(&fresh), "case `{case}`: edit must change the scene");
 
     let ids = node_ids(&patched);
-    for msg in &messages {
-        assert!(patched.enqueue_hot_patch(msg), "case `{case}`: patch rejected: {msg:?}");
-    }
+    patched.set_source_edits(&edits).unwrap_or_else(|why| panic!("case `{case}`: {why}"));
     patched.reconcile(FrameId(2));
-    assert_eq!(node_ids(&patched), ids, "case `{case}`: hot patch remounted nodes");
+    assert_eq!(node_ids(&patched), ids, "case `{case}`: the edits remounted nodes");
     assert_same_scene(&patched, &fresh, case);
     (patched, fresh)
 }
 
 #[test]
 fn text_literal_patch_matches_fresh_render() {
+    let _alone = alone();
     check_equivalent("text_literal", before::text_literal, after::text_literal);
 }
 
 #[test]
 fn attribute_patch_matches_fresh_render() {
+    let _alone = alone();
     check_equivalent("attribute", before::attribute, after::attribute);
 }
 
 #[test]
 fn style_patch_matches_fresh_render() {
+    let _alone = alone();
     check_equivalent("style", before::style, after::style);
 }
 
 #[test]
 fn combined_text_and_style_patch_matches_fresh_render() {
+    let _alone = alone();
     check_equivalent("text_and_style", before::text_and_style, after::text_and_style);
 }
 
 #[test]
 fn nested_component_patch_matches_fresh_render() {
+    let _alone = alone();
     check_equivalent("Badge", before::nested_component, after::nested_component);
 }
 
@@ -189,6 +187,7 @@ fn with_count<V: View + 'static>(
 
 #[test]
 fn signal_bound_node_patch_matches_fresh_render_and_stays_reactive() {
+    let _alone = alone();
     let (before_root, pc) = with_count(before::signal_bound);
     let (after_root, fc) = with_count(after::signal_bound);
     let (mut patched, mut fresh) = check_equivalent("signal_bound", before_root, after_root);
@@ -201,8 +200,22 @@ fn signal_bound_node_patch_matches_fresh_render_and_stays_reactive() {
 }
 
 #[test]
+fn text_around_an_expression_matches_fresh_render_and_stays_reactive() {
+    let _alone = alone();
+    let (before_root, count) = with_count(before::interpolation_change);
+    let (after_root, fresh_count) = with_count(after::interpolation_change);
+    let (mut patched, mut fresh) = check_equivalent("interpolation_change", before_root, after_root);
+    let (count, fresh_count) = (count.get().expect("mounted"), fresh_count.get().expect("mounted"));
+    patched.run_in_runtime(|| count.set(7));
+    fresh.run_in_runtime(|| fresh_count.set(7));
+    patched.reconcile(FrameId(3));
+    fresh.reconcile(FrameId(2));
+    assert_same_scene(&patched, &fresh, "interpolation_change after signal write");
+}
+
+#[test]
 fn comment_only_edit_is_a_no_op() {
-    assert_eq!(diff_case("comment_only"), ViewDiffOutcome::NoOp);
+    assert_eq!(diff_case("comment_only"), Ok(Vec::new()));
 }
 
 #[test]
@@ -211,20 +224,16 @@ fn structural_and_logic_edits_fall_back_to_rebuild() {
         "add_child",
         "remove_child",
         "tag_change",
-        "interpolation_change",
         "control_flow",
         "logic_outside_view",
         "composite_call_change",
     ] {
-        match diff_case(case) {
-            ViewDiffOutcome::NeedsRebuild { reason } => assert!(!reason.is_empty(), "{case}"),
-            other => panic!("case `{case}` must need a rebuild, got {other:?}"),
-        }
+        assert!(diff_case(case).is_err(), "case `{case}` must need a build");
     }
 }
 
 /// The fallback fixtures are real code: both sides mount, and every rebuild-class edit really
-/// changes the rendered scene (so a Tier-1 patch could not have stood in for the rebuild), while
+/// changes the rendered scene (so an edit could not have stood in for the build), while
 /// the comment-only edit renders identically.
 #[test]
 fn fallback_fixtures_render() {
@@ -238,11 +247,6 @@ fn fallback_fixtures_render() {
         ("add_child", scene(before::add_child), scene(after::add_child)),
         ("remove_child", scene(before::remove_child), scene(after::remove_child)),
         ("tag_change", scene(before::tag_change), scene(after::tag_change)),
-        (
-            "interpolation_change",
-            scene(with_count(before::interpolation_change).0),
-            scene(with_count(after::interpolation_change).0),
-        ),
         (
             "control_flow",
             scene(with_count(before::control_flow).0),

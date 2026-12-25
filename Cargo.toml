@@ -23,8 +23,9 @@ members = [
     "packages/core/reactive",
     "packages/core/style",
     "packages/core/style-syntax",
+    "packages/core/style-lower",
+    "packages/core/style-live",
     "packages/core/style-macros",
-    "packages/core/hot-reload",
     "packages/core/view-syntax",
     "packages/core/view-macros",
     "packages/core/view",
@@ -90,6 +91,7 @@ members = [
     "packages/tools/web-pack",
     "packages/tools/web-probes",
     "packages/tools/devtools",
+    "packages/tools/edit",
     "packages/tools/export-fonts",
     "packages/tools/golden",
     "packages/tools/import-rn-tests",
@@ -330,6 +332,7 @@ nativeview-test-support = { path = "packages/tools/test-support" }
 nativeview-web-pack = { version = "=0.1.0", path = "packages/tools/web-pack", default-features = false }
 nativeview-web-probes = { path = "packages/tools/web-probes" }
 nativeview-devtools = { path = "packages/tools/devtools" }
+nativeview-edit = { version = "=0.1.0", path = "packages/tools/edit" }
 nativeview-export-fonts = { path = "packages/tools/export-fonts" }
 nativeview-scaffold = { path = "packages/tools/scaffold" }
 nativeview-structurizer = { path = "packages/tools/rustc-codegen-js/structurizer" }
@@ -351,9 +354,10 @@ nativeview-resources = { version = "=0.1.0", path = "packages/core/resources" }
 nativeview-runtime = { version = "=0.1.0", path = "packages/core/runtime" }
 nativeview-reactive = { version = "=0.1.0", path = "packages/core/reactive" }
 nativeview-style = { version = "=0.1.0", path = "packages/core/style" }
+nativeview-style-live = { version = "=0.1.0", path = "packages/core/style-live" }
+nativeview-style-lower = { version = "=0.1.0", path = "packages/core/style-lower" }
 nativeview-style-macros = { version = "=0.1.0", path = "packages/core/style-macros" }
 nativeview-style-syntax = { version = "=0.1.0", path = "packages/core/style-syntax" }
-nativeview-hot-reload = { version = "=0.1.0", path = "packages/core/hot-reload" }
 nativeview-view-syntax = { version = "=0.1.0", path = "packages/core/view-syntax" }
 nativeview-view-macros = { version = "=0.1.0", path = "packages/core/view-macros" }
 nativeview-view = { version = "=0.1.0", path = "packages/core/view" }
@@ -584,6 +588,7 @@ axum = { version = "0.8.9", default-features = false }
 taffy = { version = "=0.17.0", default-features = false, features = ["std", "flexbox", "grid", "content_size", "calc"] }
 cc = "1.11"
 libloading = "0.8.9"
+gethostname = "1.1.0"
 libc = "0.2.191"
 socket2 = { version = "0.6.5", default-features = false, features = ["all"] }
 clap = { version = "4.6.10", features = ["derive"] }

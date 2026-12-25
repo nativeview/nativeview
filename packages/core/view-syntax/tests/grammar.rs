@@ -1,80 +1,35 @@
 //! Unit tests for `nativeview-view-syntax`:
-//! - Deterministic `AnchorKey` XXH64 hashing & cross-OS path normalization
 //! - Full `view!` grammar (`Node`, `LeafNode`, `Text`, `Column`, `Button`, qualified paths,
 //!   bare string literals, `{ expr }`, `if` / `if let` / `else if` / `else`, `match`,
 //!   `for ... key ...` and static `for ...`)
-//! - Nested static AST path numbering & collision freedom
-//! - Tier-1 direct-root patchable allowlist classification
+//! - Elements of the view layer and components
 //! - String interpolation analyzer (static literals, reactive interpolations, local formatting).
 
 use nativeview_view_syntax::{
-    analyze_string_literal, compute_anchor_key, is_direct_root_patchable, parse_view_body,
-    parse_view_with_anchors, scan_file_views, scan_lex_views, unescape_rust_string,
-    workspace_rel_file, AnchorKey, IfCond, InterpClassification, InterpSlotKind, LexTables, LineCol,
-    StringAnalysis, Tok, ViewArg, ViewNode,
+    analyze_string_literal, parse_view_body, scan_file_views, scan_lex_views, unescape_rust_string,
+    IfCond, InterpClassification, InterpSlotKind, LexTables, LineCol, StringAnalysis, Tok, ViewArg,
+    ViewNode,
 };
 
 #[test]
-fn anchor_key_hashing_is_deterministic_normalized_and_non_zero() {
-    let a = compute_anchor_key("examples/embed-card/src/lib.rs", 2, &[0, 1, 3]);
-    let b = compute_anchor_key("./examples/embed-card/src/lib.rs", 2, &[0, 1, 3]);
-    let c = compute_anchor_key(r".\examples\embed-card\src\lib.rs", 2, &[0, 1, 3]);
-    let diff_ord = compute_anchor_key("examples/embed-card/src/lib.rs", 3, &[0, 1, 3]);
-    let diff_path = compute_anchor_key("examples/embed-card/src/lib.rs", 2, &[0, 13]);
-    let diff_file = compute_anchor_key("examples/embed-card/src/main.rs", 2, &[0, 1, 3]);
-
-    assert_ne!(a, AnchorKey::NONE);
-    assert_eq!(a, b);
-    assert_eq!(a, c);
-    assert_ne!(a, diff_ord);
-    assert_ne!(a, diff_path, "[0, 1, 3] must never collide with [0, 13]");
-    assert_ne!(a, diff_file);
-}
-
-#[test]
-fn tier1_direct_root_patchable_allowlist_classifies_primitives_vs_composites() {
-    for prim in ["Node", "LeafNode", "Text"] {
-        assert!(
-            is_direct_root_patchable(prim),
-            "{prim} must be Tier-1 direct-root patchable"
-        );
-    }
-    for comp in [
-        "Button", "Card", "Dialog", "Input", "Badge", "Tabs", "Modal", "Row", "Col", "Column",
-        "Pressable", "ScrollView",
-    ] {
-        assert!(
-            !is_direct_root_patchable(comp),
-            "{comp} is a composite component and must fall back to Tier-2"
-        );
-    }
-
-    let block = parse_view_with_anchors(
+fn elements_of_the_view_layer_are_told_from_components() {
+    let block = parse_view_body(
         r#"
-            Node(style: s) {
-                "bare literal"
-                Text("Count: {count}")
-                Button(label: "Save", on_press: move |_| save())
-                ui::Node(style: s) { "qualified" }
-            }
+            Node(style: s)
+            LeafNode()
+            Text("Count: {count}")
+            Button(label: "Save", on_press: move |_| save())
+            Column()
+            ui::Node(style: s)
+            Node::<T>()
         "#,
-        "src/app.rs",
-        0,
     )
     .expect("valid view!");
-
-    let ViewNode::Element(col) = &block.children[0] else {
-        panic!("expected Node");
-    };
-    assert!(col.is_direct_root_patchable());
-    let kids = &col.children.as_ref().expect("children").children;
-    assert!(kids[0].is_direct_root_patchable(), "bare string literal is Tier-1 patchable");
-    assert!(kids[1].is_direct_root_patchable(), "Text is Tier-1 patchable");
-    assert!(!kids[2].is_direct_root_patchable(), "Button is Tier-2 composite");
-    assert!(
-        !kids[3].is_direct_root_patchable(),
-        "path-qualified ui::Node must not be treated as unqualified primitive"
-    );
+    let primitive = block.children.iter().map(|child| {
+        let ViewNode::Element(el) = child else { panic!("expected an element") };
+        el.is_primitive()
+    });
+    assert_eq!(primitive.collect::<Vec<_>>(), [true, true, true, false, false, false, false]);
 }
 
 #[test]
@@ -119,17 +74,12 @@ fn parses_elements_args_text_expr_and_all_control_flow_constructs() {
         }
     "#;
 
-    let block = parse_view_with_anchors(src, "src/panel.rs", 1).expect("parse complex view!");
+    let block = parse_view_body(src).expect("parse complex view!");
     assert_eq!(block.children.len(), 1);
     let ViewNode::Element(root) = &block.children[0] else {
         panic!("expected Node");
     };
     assert_eq!(root.tag_name(), "Node");
-    assert_eq!(root.path, vec![0]);
-    assert_eq!(
-        root.anchor,
-        compute_anchor_key("src/panel.rs", 1, &[0])
-    );
 
     let root_args = root.args.as_ref().expect("root args");
     assert_eq!(root_args.len(), 2);
@@ -140,12 +90,10 @@ fn parses_elements_args_text_expr_and_all_control_flow_constructs() {
     assert_eq!(kids.len(), 8);
 
     // 0: LeafNode
-    assert_eq!(kids[0].path(), &[0, 0]);
     // 1: Text("Count: {count}")
     let ViewNode::Element(txt) = &kids[1] else {
         panic!("expected Text");
     };
-    assert_eq!(txt.path, vec![0, 1]);
     let txt_args = txt.args.as_ref().expect("text args");
     assert!(matches!(&txt_args[0], ViewArg::Positional { value, .. } if value.raw == "\"Count: {count}\""));
     assert!(txt.text_literal().is_some_and(|a| !a.is_static()));
@@ -154,22 +102,18 @@ fn parses_elements_args_text_expr_and_all_control_flow_constructs() {
         panic!("expected TextLit");
     };
     assert_eq!(lit.analysis.as_static(), Some("Static title"));
-    assert_eq!(lit.path, vec![0, 2]);
     // 3: { dynamic_badge() }
     let ViewNode::Expr(expr) = &kids[3] else {
         panic!("expected Expr");
     };
     assert_eq!(expr.expr.raw, "dynamic_badge()");
-    assert_eq!(expr.path, vec![0, 3]);
 
     // 4: if / else if let / else
     let ViewNode::If(if_node) = &kids[4] else {
         panic!("expected IfNode");
     };
-    assert_eq!(if_node.path, vec![0, 4]);
     assert_eq!(if_node.branches.len(), 2);
     assert!(matches!(&if_node.branches[0].cond, IfCond::Expr(e) if e.raw == "ready"));
-    assert_eq!(if_node.branches[0].body.children[0].path(), &[0, 4, 0, 0]);
     assert!(
         matches!(
             &if_node.branches[1].cond,
@@ -178,9 +122,7 @@ fn parses_elements_args_text_expr_and_all_control_flow_constructs() {
         "got {:?}",
         if_node.branches[1].cond
     );
-    assert_eq!(if_node.branches[1].body.children[0].path(), &[0, 4, 1, 0]);
     let else_body = if_node.else_branch.as_ref().expect("else branch");
-    assert_eq!(else_body.children[0].path(), &[0, 4, 2, 0]);
 
     // 5: match with single-node arms, guarded braced arm, and wildcard
     let ViewNode::Match(m) = &kids[5] else {
@@ -190,12 +132,9 @@ fn parses_elements_args_text_expr_and_all_control_flow_constructs() {
     assert_eq!(m.arms.len(), 3);
     assert_eq!(m.arms[0].pat.raw, "Status::Idle");
     assert!(m.arms[0].guard.is_none());
-    assert_eq!(m.arms[0].body.children[0].path(), &[0, 5, 0, 0]);
     assert_eq!(m.arms[1].pat.raw, "Status::Active(n)");
     assert_eq!(m.arms[1].guard.as_ref().expect("guard").raw, "n > 0");
-    assert_eq!(m.arms[1].body.children[0].path(), &[0, 5, 1, 0]);
     assert_eq!(m.arms[2].pat.raw, "_");
-    assert_eq!(m.arms[2].body.children[0].path(), &[0, 5, 2, 0]);
 
     // 6: keyed `for ... key |x| x.id`
     let ViewNode::For(f_keyed) = &kids[6] else {
@@ -204,14 +143,9 @@ fn parses_elements_args_text_expr_and_all_control_flow_constructs() {
     assert_eq!(f_keyed.pat.raw, "item");
     assert_eq!(f_keyed.iter.raw, "items.get()");
     assert_eq!(f_keyed.key.as_ref().expect("key").raw, "|x| x.id");
-    assert_eq!(f_keyed.body.children[0].path(), &[0, 6, 0, 0]);
     let ViewNode::Element(item_row) = &f_keyed.body.children[0] else {
         panic!("expected item Row");
     };
-    assert_eq!(
-        item_row.children.as_ref().expect("kids").children[0].path(),
-        &[0, 6, 0, 0, 0]
-    );
 
     // 7: unkeyed static `for`
     let ViewNode::For(f_static) = &kids[7] else {
@@ -220,7 +154,6 @@ fn parses_elements_args_text_expr_and_all_control_flow_constructs() {
     assert_eq!(f_static.pat.raw, "step");
     assert_eq!(f_static.iter.raw, "0..3");
     assert!(f_static.key.is_none());
-    assert_eq!(f_static.body.children[0].path(), &[0, 7, 0, 0]);
 }
 
 #[test]
@@ -273,23 +206,13 @@ fn scan_file_views_assigns_monotonic_ordinals_including_nested_views() {
         }
     "#;
 
-    let calls = scan_file_views(file_src, "src/ui/page.rs").expect("scan file");
+    let calls = scan_file_views(file_src).expect("scan file");
     assert_eq!(calls.len(), 3);
     assert_eq!(calls[0].ordinal, 0);
     assert_eq!(calls[1].ordinal, 1);
     assert_eq!(calls[2].ordinal, 2);
 
-    let r0 = calls[0].body.as_ref().expect("call 0 ok");
-    let r1 = calls[1].body.as_ref().expect("call 1 ok");
-    let r2 = calls[2].body.as_ref().expect("call 2 ok");
-    let a0 = r0.children[0].anchor();
-    let a1 = r1.children[0].anchor();
-    let a2 = r2.children[0].anchor();
-    assert_eq!(a0, compute_anchor_key("src/ui/page.rs", 0, &[0]));
-    assert_eq!(a1, compute_anchor_key("src/ui/page.rs", 1, &[0]));
-    assert_eq!(a2, compute_anchor_key("src/ui/page.rs", 2, &[0]));
-    assert_ne!(a0, a1);
-    assert_ne!(a1, a2);
+    assert!(calls.iter().all(|call| call.body.is_ok()));
 }
 
 #[test]
@@ -526,7 +449,7 @@ fn d() { view![Text(\"Brackets\")] }
 ";
     let tables = LexTables::tokenize(src).expect("lex");
     let lex = tables.lex(src);
-    let calls = scan_lex_views(&lex, "src/lib.rs");
+    let calls = scan_lex_views(&lex);
     assert_eq!(calls.len(), 4, "macro_rules! definitions must be skipped");
 
     assert_eq!(calls[0].ordinal, 0);
@@ -545,24 +468,7 @@ fn d() { view![Text(\"Brackets\")] }
     assert_eq!(calls[3].ordinal, 3);
     let d_root = calls[3].body.as_ref().expect("call 3 must still parse");
     assert_eq!(d_root.children.len(), 1);
-    assert_eq!(
-        d_root.children[0].anchor(),
-        compute_anchor_key("src/lib.rs", 3, &[0])
-    );
 
-    // Canonical workspace relative path normalizer.
-    assert_eq!(
-        workspace_rel_file(r"\\?\C:\Repo\examples\app\src\lib.rs", r"c:\Repo\"),
-        "examples/app/src/lib.rs"
-    );
-    assert_eq!(
-        workspace_rel_file("/workspace/nv/packages/core/src/lib.rs", "/workspace/nv"),
-        "packages/core/src/lib.rs"
-    );
-    assert_eq!(
-        workspace_rel_file(r".\src\main.rs", "/workspace/nv"),
-        "src/main.rs"
-    );
 }
 
 #[test]
@@ -592,7 +498,7 @@ fn parser_supports_cfg_attrs_turbofish_leading_colon_empty_match_arms_and_elemen
     assert_eq!(comp.attrs[0].slice(src), r#"#[cfg(feature = "a")]"#);
     assert!(comp.leading_colon);
     assert!(comp.is_path_qualified());
-    assert!(!comp.is_direct_root_patchable());
+    assert!(!comp.is_primitive());
     assert_eq!(comp.path_segments, vec!["my_crate", "Comp"]);
     assert_eq!(comp.generics.as_ref().expect("generics").raw, "<Vec<T>, U>");
     assert_eq!(comp.tag_span.slice(src), "::my_crate::Comp::<Vec<T>, U>");

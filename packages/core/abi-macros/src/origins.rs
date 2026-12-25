@@ -163,15 +163,19 @@ fn function(mut tokens: Vec<TokenTree>, mode: Mode) -> Result<Vec<TokenTree>, St
     };
     let params: Vec<TokenTree> = params.stream().into_iter().collect();
     let returns_self = punct_at(&tokens, params_at + 1, '-') && ident_at(&tokens, params_at + 3, "Self");
-    let builder = ident_at(&params, 0, "mut") && ident_at(&params, 1, "self") && !punct_at(&params, 2, ':');
+    let takes_self = |at: usize| ident_at(&params, at, "self") && !punct_at(&params, at + 1, ':');
+    let sets = ident_at(&params, 0, "mut") && takes_self(1);
+    // A builder made of others is one call in the source, so it is one write. One that takes a
+    // closure or a reference cannot run again: it passes its caller on to the builder that it calls.
+    let calls_others = takes_self(0) && !is_const && params_at == at + 2 && can_be_kept(&params[1..]);
 
-    if mode == Mode::Writes && builder && returns_self {
+    if mode == Mode::Writes && returns_self && (sets || calls_others) {
         if is_const {
             return Err("a `const fn` cannot record what it sets".into());
         }
-        record(&mut tokens, params_at, &params)?;
+        record(&mut tokens, params_at, &params[usize::from(sets)..])?;
     }
-    let passes_caller_on = mode == Mode::Callers || (returns_self && (builder || ident_at(&params, 0, "self")));
+    let passes_caller_on = mode == Mode::Callers || (returns_self && (sets || takes_self(0)));
     // A function with another ABI has no caller to pass on.
     if passes_caller_on && !tracked && !is_extern {
         // A converted argument is converted again by the body.
@@ -182,16 +186,27 @@ fn function(mut tokens: Vec<TokenTree>, mode: Mode) -> Result<Vec<TokenTree>, St
     Ok(tokens)
 }
 
+/// Whether the arguments can be kept for the next run: what [`record`] converts, and no other
+/// `impl Trait` and no reference.
+fn can_be_kept(params: &[TokenTree]) -> bool {
+    split_at(params, ',').into_iter().all(|param| {
+        let ty = (0..param.len()).find(|&i| punct_at(param, i, ':')).map_or(&[][..], |colon| &param[colon + 1..]);
+        let is_converted = converted(ty, "Into").or_else(|| converted(ty, "IntoIterator")).is_some();
+        let has = |found: &dyn Fn(usize) -> bool| (0..ty.len()).any(found);
+        is_converted || !(has(&|i| punct_at(ty, i, '&')) || has(&|i| ident_at(ty, i, "impl") || ident_at(ty, i, "dyn")))
+    })
+}
+
 /// Turns `fn gap(mut self, px: f32) -> Self { body }` into a call of `record_write` with the body
 /// as a closure over the style and the arguments. The closure runs on the style as it is, and once
-/// more on an empty one, which shows what the call sets.
+/// more on an empty one, which shows what the call sets. `params` starts with `self`.
 fn record(tokens: &mut [TokenTree], params_at: usize, params: &[TokenTree]) -> Result<(), String> {
-    let mut signature = vec![TokenTree::Ident(Ident::new("self", params[1].span()))];
+    let mut signature = vec![TokenTree::Ident(Ident::new("self", params[0].span()))];
     let (mut convert, mut names, mut patterns) = (Vec::new(), String::new(), Vec::new());
     // Lints that a parameter allows also count for the variable in the closure.
     let mut allowed = Vec::new();
     let comma = || TokenTree::Punct(Punct::new(',', Spacing::Alone));
-    for (n, param) in split_at(&params[2..], ',').into_iter().enumerate() {
+    for (n, param) in split_at(&params[1..], ',').into_iter().enumerate() {
         let (attrs, param) = param.split_at(after_attrs(param));
         let colon = (0..param.len())
             .find(|&i| punct_at(param, i, ':') && !path_sep_at(param, i) && (i == 0 || !path_sep_at(param, i - 1)))

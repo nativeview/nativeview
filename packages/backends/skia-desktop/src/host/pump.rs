@@ -225,13 +225,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     }
                 }
             }
-            let ack_gen = match msg {
-                HotPatchMsg::TemplatePatch { generation, .. } | HotPatchMsg::DylibReload { generation, .. } => Some(*generation),
-                _ => None,
-            };
-            let encoded = matches!(msg, HotPatchMsg::TemplatePatch { .. })
-                .then(|| msg.to_bytes().ok())
-                .flatten();
+            let ack_gen = msg.generation_to_acknowledge();
+            let encoded = msg.is_for_app().then(|| msg.to_bytes().ok()).flatten();
             let mut first_err: Option<String> = None;
             let mut any_updated = false;
             for session in self.headless_surfaces.values_mut() {
@@ -241,7 +236,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     Err(_) => {}
                 }
             }
-            let force_redraw = matches!(msg, HotPatchMsg::TemplatePatch { .. } | HotPatchMsg::DevStatus { .. });
+            let force_redraw = msg.is_for_app() || matches!(msg, HotPatchMsg::DevStatus { .. });
             for sw in self.windows.values_mut() {
                 let updated = match sw.session.handle_hot_patch_ref(msg, encoded.as_deref()) {
                     Ok(updated) => updated,

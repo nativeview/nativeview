@@ -1,6 +1,7 @@
 //! Dev-only browser WebSocket client for binary `NV_HOT_PATCH` hot-reload patches (`feature = "dev"`).
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Weak;
 
 use nativeview_engine::HotPatchMsg;
@@ -43,6 +44,45 @@ fn send_msg(ws: &web_sys::WebSocket, msg: &HotPatchMsg) {
     }
 }
 
+/// Gets the bytes of a `DevToolsResponse`.
+type Reply = Box<dyn FnOnce(Vec<u8>)>;
+
+/// Questions of this page to `nv dev`.
+#[derive(Default)]
+struct Asked {
+    socket: Option<web_sys::WebSocket>,
+    last_id: u64,
+    waiting: HashMap<u64, Reply>,
+}
+
+thread_local! {
+    static ASKED: RefCell<Asked> = RefCell::default();
+}
+
+/// Sends the bytes of a `DevToolsRequest` to `nv dev`, for the DevTools inside of the page. `reply`
+/// gets the answer later, or nothing at all when the connection ends before. `false`: there is no
+/// connection.
+pub fn ask_nv_dev(payload: Vec<u8>, reply: impl FnOnce(Vec<u8>) + 'static) -> bool {
+    ASKED.with_borrow_mut(|asked| {
+        let Some(socket) = asked.socket.clone().filter(|s| s.ready_state() == web_sys::WebSocket::OPEN) else {
+            return false;
+        };
+        asked.last_id += 1;
+        asked.waiting.insert(asked.last_id, Box::new(reply));
+        send_msg(&socket, &HotPatchMsg::DebugRequest { req_id: asked.last_id, payload });
+        true
+    })
+}
+
+/// Passes an answer of `nv dev` on.
+fn answered(req_id: u64, payload: Vec<u8>) {
+    // The reply may ask again.
+    let reply = ASKED.with_borrow_mut(|asked| asked.waiting.remove(&req_id));
+    if let Some(reply) = reply {
+        reply(payload);
+    }
+}
+
 pub(crate) fn connect_hot_reload(
     ws_url: &str,
     session: Weak<RefCell<WebAppSession>>,
@@ -56,6 +96,7 @@ pub(crate) fn connect_hot_reload(
     let on_open = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
         web_sys::console::log_1(&JsValue::from_str(&format!("[NV Web] Connected: {url_open}")));
         set_hud_status("connected", "Hot reload: connected");
+        ASKED.with_borrow_mut(|asked| *asked = Asked { socket: Some(ws_open.clone()), ..Asked::default() });
         let win = web_sys::window();
         let reloaded_generation = win
             .as_ref()
@@ -93,12 +134,9 @@ pub(crate) fn connect_hot_reload(
                 return;
             };
             let (msg_gen, res) = match HotPatchMsg::from_bytes(&bytes) {
+                Ok(HotPatchMsg::DebugResponse { req_id, payload }) => return answered(req_id, payload),
                 Ok(msg) => {
-                    let g = match &msg {
-                        HotPatchMsg::TemplatePatch { generation, .. }
-                        | HotPatchMsg::DylibReload { generation, .. } => *generation,
-                        _ => 0,
-                    };
+                    let g = msg.generation_to_acknowledge().unwrap_or(0);
                     let debug_req_id = match &msg {
                         HotPatchMsg::DebugRequest { req_id, .. } => Some(*req_id),
                         _ => None,
@@ -124,11 +162,7 @@ pub(crate) fn connect_hot_reload(
             };
             let applied_ms = (nativeview_backend_web::performance_now_ms() - t0).max(0.0).round() as u64;
             match res {
-                Ok(HotReloadAction::TemplatePatched {
-                    generation,
-                    mutations,
-                    ..
-                }) => {
+                Ok(HotReloadAction::Patched { generation, mutations }) => {
                     let mut ms = String::new();
                     nativeview_abi::num::write_f64(&mut ms, (nativeview_backend_web::performance_now_ms() - t0).max(0.0));
                     set_hud_status("patched", &format!("Patched gen {generation} ({ms}ms)"));

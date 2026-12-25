@@ -22,7 +22,6 @@ struct TemplateBuilder<'a> {
     ops: Vec<TokenStream>,
     texts: Vec<TokenStream>,
     styles: Vec<TokenStream>,
-    anchors: Vec<u64>,
     places: Vec<TokenStream>,
     slots: Vec<TokenStream>,
     has_static_op: bool,
@@ -35,26 +34,14 @@ impl<'a> TemplateBuilder<'a> {
             ops: Vec::new(),
             texts: Vec::new(),
             styles: Vec::new(),
-            anchors: Vec::new(),
             places: Vec::new(),
             slots: Vec::new(),
             has_static_op: false,
         }
     }
 
-    /// Emits what belongs to the static node that comes next: its hot-reload anchor and its place.
-    fn announce(&mut self, node: &ViewNode, span: ByteSpan) {
-        if node.is_direct_root_patchable()
-            && node.anchor() != nativeview_view_syntax::AnchorKey::NONE
-        {
-            let view = &self.flat.view_root;
-            let idx = self.anchors.len() as u16;
-            self.anchors.push(node.anchor().raw());
-            self.ops.push(quote! {
-                #[cfg(debug_assertions)]
-                #view::__macro_support::StaticOp::Anchor(#idx)
-            });
-        }
+    /// Emits the place of the static node that comes next.
+    fn place(&mut self, span: ByteSpan) {
         if self.flat.records {
             let view = &self.flat.view_root;
             let idx = self.places.len() as u16;
@@ -109,7 +96,7 @@ impl<'a> TemplateBuilder<'a> {
                 if let StringAnalysis::Static(ref s) = lit.analysis {
                     let span = self.flat.first_span(lit.span);
                     let t_idx = self.push_text(syn::LitStr::new(s, span));
-                    self.announce(node, lit.span);
+                    self.place(lit.span);
                     self.ops
                         .push(quote! { #view::__macro_support::StaticOp::Text(#t_idx, #no_style) });
                     self.has_static_op = true;
@@ -129,7 +116,7 @@ impl<'a> TemplateBuilder<'a> {
                         }
                         None => no_style,
                     };
-                    self.announce(node, el.tag_span);
+                    self.place(el.tag_span);
                     self.ops
                         .push(quote! { #view::__macro_support::StaticOp::Text(#t_idx, #s_expr) });
                     self.has_static_op = true;
@@ -145,7 +132,7 @@ impl<'a> TemplateBuilder<'a> {
                         }
                         None => no_style,
                     };
-                    self.announce(node, el.tag_span);
+                    self.place(el.tag_span);
                     self.ops
                         .push(quote! { #view::__macro_support::StaticOp::Leaf(#s_expr) });
                     self.has_static_op = true;
@@ -163,12 +150,12 @@ impl<'a> TemplateBuilder<'a> {
                     };
                     let children = el.children.as_ref().map_or(&[][..], |b| b.children.as_slice());
                     if children.is_empty() {
-                        self.announce(node, el.tag_span);
+                        self.place(el.tag_span);
                         self.ops
                             .push(quote! { #view::__macro_support::StaticOp::Leaf(#s_expr) });
                         self.has_static_op = true;
                     } else if children.iter().all(|c| c.attrs().is_empty()) {
-                        self.announce(node, el.tag_span);
+                        self.place(el.tag_span);
                         self.ops
                             .push(quote! { #view::__macro_support::StaticOp::OpenNode(#s_expr) });
                         self.has_static_op = true;
@@ -200,7 +187,6 @@ impl<'a> TemplateBuilder<'a> {
         let ops = self.ops;
         let texts = self.texts;
         let styles = self.styles;
-        let anchors = self.anchors;
         let places = self.flat.records.then(|| {
             let places = self.places;
             quote! { places: &[#(#places),*], }
@@ -213,16 +199,6 @@ impl<'a> TemplateBuilder<'a> {
                             ops: &[#(#ops),*],
                             texts: &[#(#texts),*],
                             styles: &[#(#styles),*],
-                            anchors: {
-                                #[cfg(debug_assertions)]
-                                {
-                                    &[#(#anchors),*]
-                                }
-                                #[cfg(not(debug_assertions))]
-                                {
-                                    &[]
-                                }
-                            },
                             #places
                         };
                     #view::__macro_support::tag_static(
@@ -271,16 +247,6 @@ impl<'a> TemplateBuilder<'a> {
                         ops: &[#(#ops),*],
                         texts: &[#(#texts),*],
                         styles: &[#(#styles),*],
-                        anchors: {
-                                #[cfg(debug_assertions)]
-                                {
-                                    &[#(#anchors),*]
-                                }
-                                #[cfg(not(debug_assertions))]
-                                {
-                                    &[]
-                                }
-                            },
                         #places
                     };
                 let __nv_w = #view::__macro_support::StaticTrue;

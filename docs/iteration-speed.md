@@ -7,7 +7,7 @@ Iteration speed is a hard architectural invariant of `native-view-engine`, not a
 | Tier | Trigger | Target Budget | Mechanism |
 | :--- | :--- | :--- | :--- |
 | **Tier 0: Headless Verification** | `cargo test` / `cargo nv inspect` | **< 300 ms** | Pure-Rust `nativeview-backend-headless` (`taffy` Flexbox + mutation log) + the C++20 `host-cxx` header-only suites via Ninja + `kache`/`ccache`. Zero Simulator/Xcode/Gradle. |
-| **Tier 1: `view!` / Style Hot Patch** | Edit text, style, or layout props while `nv dev` runs | **< 50 ms** | WebSocket `HotPatchMsg::TemplatePatch` applied in-place to the running `nativeview-engine` / `nativeview-view` instance. Works on Desktop, Simulators, Emulators, and **physical iOS/Android devices**. |
+| **Tier 1: `view!` / Style Hot Patch** | Edit text, style, or layout props while `nv dev` runs | **< 50 ms** | `nv` compares the source of the build with the source of now (`nativeview_edit::live_edits`) and sends what differs by place in one `HotPatchMsg::SourceEdits`. The running app writes the new classes, texts, and values at these places (`nativeview-view`, `origins` feature). Works on Desktop, Simulators, Emulators, and **physical iOS/Android devices**. |
 | **Tier 2: Rust Logic Hot Swap** | Edit Rust component logic / state / handlers while `nv dev` runs | **150–400 ms** | Native Host Shell (iOS Simulator / Android Emulator / macOS Skia) is compiled **once**. `nv dev` rebuilds only the thin app `cdylib` (`examples/<app>`) with `kache` + `split-debuginfo=unpacked`, stamps a versioned `.dylib`/`.so`, and pushes `HotPatchMsg::DylibReload`. Host snapshots app state, `dlopen`s the new generation via `nv_get_interface` (`NvSurfaceApi` + `NvDevApi`), and restores state. (Compatible with `subsecond` in-place jump-table patching.) |
 | **Tier 3: C++ Host Readers / Native Views** | Edit `packages/core/host-cxx` or `hosts/*` | **1–3 s** | `libnv_runtime` is built once; the C++ `host-cxx` readers are header-only, so Ninja + `kache`/`ccache` recompiles only the touched host sources. |
 
@@ -31,7 +31,7 @@ cargo nv dev wait examples/studio-workspace/src/lib.rs --require-host --json
 ```
 
 **When hot reload covers an edit vs when to rebuild:**
-- **Tier 1 (`< 50 ms`, zero recompile):** static text literals, `TypedStyle::...` literal chains, standalone numeric layout props.
+- **Tier 1 (`< 50 ms`, zero recompile):** class strings (`class: ".."`, `tw!`, `recipe!`), builder calls behind `TypedStyle::new()` with literal arguments, texts in `view!` (their expressions can move or go, a new one needs Tier 2), and literal values of `Node`, `LeafNode`, and `Text` such as `opacity: 0.5`.
 - **Tier 2 (`150–400 ms`, automatic `cdylib` swap + state preserved):** Rust logic, signals, event handlers, new structs/fields/enums, edits in transitive workspace crates (packages/ui/src, etc.).
 - **Tier 3 (host rebuild required — `nv dev wait` fails fast with `outside_watch_roots`):** `hosts/*`, `packages/core/host-*`, `packages/core/runtime`, `packages/core/abi`, native module leaves (`.m`/`.mm`/`.swift`/`.cpp`/`.kt`), `Cargo.toml` feature changes, and final PR verification.
 

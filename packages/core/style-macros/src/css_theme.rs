@@ -14,7 +14,7 @@ use nativeview_style_syntax::{
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
-use crate::color_math::rgba_tokens;
+use nativeview_style_lower::rgba_tokens;
 use crate::tokens_dsl::{semantic_color_ident, semantic_radius_ident};
 
 /// Entrypoint for `css_theme!("inline css")`.

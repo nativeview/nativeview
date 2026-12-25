@@ -5,7 +5,7 @@ Cross-platform desktop host (`nativeview-skia-shell`) that loads any compiled NV
 ## Features
 
 - **Pure Library / Host Split**: Mirrors `packages/backends/web` + `hosts/web-shell` — all `winit`, `softbuffer`, and WebSocket hot-reload host logic lives here while `packages/backends/skia` remains a pure rendering backend library.
-- **2-Tier Hot Reload (`nv dev`)**: Connects to `ws://127.0.0.1:8089` (configurable via `--ws <url>` or disabled via `--no-ws`) to apply Tier-1 template patches and Tier-2 `cdylib` reloads with state preservation.
+- **2-Tier Hot Reload (`nv dev`)**: Connects to `ws://127.0.0.1:8089` (configurable via `--ws <url>` or disabled via `--no-ws`) to show edits of the source without a build, and to load a new `cdylib` with the state of the app.
 - **Frame-0 `frame0.nv02` Pre-Warm**: Pass `--frame0 <path.nv02>` to pre-warm a cold `NodeStore` + live Taffy layout from an `NV02` keyframe before `dlopen` and atomically refresh it on exit. A frame of another build, window size, theme, text size, language or `--prop` set is not shown.
 - **Headless Screenshot Capture**: Pass `--screenshot <out.ppm> [--width W] [--height H] [--scale S]` to render headlessly without a display server and write a binary `P6` PPM image.
 - **Hardware GPU Swapchains**: Skia CPU raster is always compiled; forward `--features skia-metal`, `--features skia-vulkan`, or `--features skia-d3d` directly to `nativeview-backend-skia`.

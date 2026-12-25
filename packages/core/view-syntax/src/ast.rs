@@ -1,6 +1,5 @@
-//! Canonical AST types for `view!` syntax and deterministic `AnchorKey` path assignment.
+//! The tree of `view!` syntax.
 
-use crate::anchor::{compute_anchor_key, is_direct_root_patchable, AnchorKey};
 use crate::interp::{analyze_string_literal, StringAnalysis};
 use crate::lexer::{ByteSpan, LexTables, LineCol, Tok};
 use crate::SyntaxError;
@@ -52,40 +51,6 @@ pub enum ViewNode {
 }
 
 impl ViewNode {
-    /// Static child-index path assigned within the enclosing `view!` invocation.
-    pub fn path(&self) -> &[u16] {
-        match self {
-            Self::Element(n) => &n.path,
-            Self::TextLit(n) => &n.path,
-            Self::Expr(n) => &n.path,
-            Self::If(n) => &n.path,
-            Self::Match(n) => &n.path,
-            Self::For(n) => &n.path,
-        }
-    }
-
-    /// Deterministic `AnchorKey` assigned to this node (`AnchorKey::NONE` before `assign_anchors`).
-    pub fn anchor(&self) -> AnchorKey {
-        match self {
-            Self::Element(n) => n.anchor,
-            Self::TextLit(n) => n.anchor,
-            Self::Expr(n) => n.anchor,
-            Self::If(n) => n.anchor,
-            Self::Match(n) => n.anchor,
-            Self::For(n) => n.anchor,
-        }
-    }
-
-    /// Returns `true` iff this node is Tier-1 direct-root patchable (`Node`, `LeafNode`, `Text`, or
-    /// bare string literal).
-    pub fn is_direct_root_patchable(&self) -> bool {
-        match self {
-            Self::Element(el) => el.is_direct_root_patchable(),
-            Self::TextLit(_) => true,
-            Self::Expr(_) | Self::If(_) | Self::Match(_) | Self::For(_) => false,
-        }
-    }
-
     /// Byte span covering this node in the original `view!` source.
     pub fn span(&self) -> ByteSpan {
         match self {
@@ -167,6 +132,24 @@ impl ViewArg {
     }
 }
 
+/// A path with its argument list, in `view!` or in plain Rust (`Card(title: "A")`, `Card::new("A")`,
+/// `padding(4.0)`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallNode {
+    /// `true` when written with a leading `::` path root.
+    pub leading_colon: bool,
+    /// Path segments (e.g. `["Card", "new"]`).
+    pub path_segments: Vec<String>,
+    /// Generic arguments behind the path.
+    pub generics: Option<ExprSpan>,
+    /// Byte span of the path and its generics.
+    pub path_span: ByteSpan,
+    /// Arguments, when parentheses were written.
+    pub args: Option<Vec<ViewArg>>,
+    /// Byte span from `(` through the closing `)`.
+    pub args_span: Option<ByteSpan>,
+}
+
 /// Element or component invocation (`Node(style: s) { ... }`, `Text("Count: {n}")`, `Button(...)`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElementNode {
@@ -190,10 +173,6 @@ pub struct ElementNode {
     pub children: Option<ViewBlock>,
     /// Full byte span of this element invocation.
     pub span: ByteSpan,
-    /// Static child-index path populated by [`assign_anchors`].
-    pub path: Vec<u16>,
-    /// Deterministic hot-patch [`AnchorKey`] populated by [`assign_anchors`].
-    pub anchor: AnchorKey,
 }
 
 impl ElementNode {
@@ -209,12 +188,12 @@ impl ElementNode {
         self.leading_colon || self.path_segments.len() > 1
     }
 
-    /// Returns `true` iff this element is an unqualified, non-generic Tier-1 direct-root primitive.
-    #[inline]
-    pub fn is_direct_root_patchable(&self) -> bool {
+    /// Whether this is an element of `nativeview-view` itself, whose inputs are values of a node. All
+    /// others are components.
+    pub fn is_primitive(&self) -> bool {
         !self.is_path_qualified()
             && self.generics.is_none()
-            && is_direct_root_patchable(self.tag_name())
+            && matches!(self.tag_name(), "Node" | "LeafNode" | "Text")
     }
 
     /// Borrows the pre-computed [`StringAnalysis`] for an unqualified `Text("...")` literal arg.
@@ -237,10 +216,6 @@ pub struct TextLitNode {
     pub analysis: StringAnalysis,
     /// Byte span in the original `view!` source.
     pub span: ByteSpan,
-    /// Static child-index path populated by [`assign_anchors`].
-    pub path: Vec<u16>,
-    /// Deterministic hot-patch [`AnchorKey`] populated by [`assign_anchors`].
-    pub anchor: AnchorKey,
 }
 
 /// Dynamic brace expression child (`{ expr }`).
@@ -252,10 +227,6 @@ pub struct ExprNode {
     pub expr: ExprSpan,
     /// Byte span covering `{ ... }`.
     pub span: ByteSpan,
-    /// Static child-index path populated by [`assign_anchors`].
-    pub path: Vec<u16>,
-    /// Deterministic hot-patch [`AnchorKey`] populated by [`assign_anchors`].
-    pub anchor: AnchorKey,
 }
 
 /// Condition of an `if` / `else if` branch.
@@ -297,10 +268,6 @@ pub struct IfNode {
     pub else_branch: Option<ViewBlock>,
     /// Full byte span covering the entire `if` chain.
     pub span: ByteSpan,
-    /// Static child-index path populated by [`assign_anchors`].
-    pub path: Vec<u16>,
-    /// Deterministic hot-patch [`AnchorKey`] populated by [`assign_anchors`].
-    pub anchor: AnchorKey,
 }
 
 /// One arm inside a [`MatchNode`].
@@ -329,10 +296,6 @@ pub struct MatchNode {
     pub arms: Vec<MatchArm>,
     /// Full byte span covering the entire `match` expression.
     pub span: ByteSpan,
-    /// Static child-index path populated by [`assign_anchors`].
-    pub path: Vec<u16>,
-    /// Deterministic hot-patch [`AnchorKey`] populated by [`assign_anchors`].
-    pub anchor: AnchorKey,
 }
 
 /// `for pat in iter [key |x| expr] { ... }` control-flow node.
@@ -350,10 +313,6 @@ pub struct ForNode {
     pub body: ViewBlock,
     /// Full byte span covering the entire `for` loop.
     pub span: ByteSpan,
-    /// Static child-index path populated by [`assign_anchors`].
-    pub path: Vec<u16>,
-    /// Deterministic hot-patch [`AnchorKey`] populated by [`assign_anchors`].
-    pub anchor: AnchorKey,
 }
 
 /// One `view! { ... }` / `view!(...)` / `view![...]` macro invocation discovered in a `.rs` file.
@@ -369,79 +328,8 @@ pub struct ParsedViewCall {
     pub macro_end: LineCol,
     /// Byte span of the inner body tokens between opening and closing delimiters.
     pub body_span: ByteSpan,
-    /// Parsed AST with deterministic `path` and `anchor` populated, or per-call syntax error
-    /// isolated so one invalid or unrelated `view!` invocation never aborts scanning the file.
+    /// The parsed body, or its syntax error, isolated so one invalid or unrelated `view!` invocation never aborts scanning the file.
     pub body: Result<ViewBlock, SyntaxError>,
-}
-
-/// Assigns deterministic `static_ast_path` and `AnchorKey` values to every node in `block`.
-///
-/// Path numbering rules:
-/// - Siblings within a block receive `[0, 1, 2, ...]`.
-/// - Children of an element at `P` receive `[P..., 0]`, `[P..., 1]`, ...
-/// - `IfNode` at `P`: branch `i` children receive `[P..., i, j]`; `else` receives `[P..., branches.len(), j]`.
-/// - `MatchNode` at `P`: arm `i` children receive `[P..., i, j]`.
-/// - `ForNode` at `P`: body children receive `[P..., 0, j]`.
-pub fn assign_anchors(block: &mut ViewBlock, rel_file: &str, ordinal: u32) {
-    let mut stack = Vec::with_capacity(16);
-    assign_block(block, rel_file, ordinal, &mut stack);
-}
-
-fn assign_block(block: &mut ViewBlock, rel_file: &str, ordinal: u32, stack: &mut Vec<u16>) {
-    for (idx, child) in block.children.iter_mut().enumerate() {
-        let step = u16::try_from(idx).unwrap_or(u16::MAX);
-        stack.push(step);
-        let key = compute_anchor_key(rel_file, ordinal, stack);
-        match child {
-            ViewNode::Element(el) => {
-                el.path = stack.clone();
-                el.anchor = key;
-                if let Some(ref mut body) = el.children {
-                    assign_block(body, rel_file, ordinal, stack);
-                }
-            }
-            ViewNode::TextLit(t) => {
-                t.path = stack.clone();
-                t.anchor = key;
-            }
-            ViewNode::Expr(e) => {
-                e.path = stack.clone();
-                e.anchor = key;
-            }
-            ViewNode::If(node) => {
-                node.path = stack.clone();
-                node.anchor = key;
-                for (bi, branch) in node.branches.iter_mut().enumerate() {
-                    stack.push(u16::try_from(bi).unwrap_or(u16::MAX));
-                    assign_block(&mut branch.body, rel_file, ordinal, stack);
-                    stack.pop();
-                }
-                if let Some(ref mut else_body) = node.else_branch {
-                    let else_idx = u16::try_from(node.branches.len()).unwrap_or(u16::MAX);
-                    stack.push(else_idx);
-                    assign_block(else_body, rel_file, ordinal, stack);
-                    stack.pop();
-                }
-            }
-            ViewNode::Match(node) => {
-                node.path = stack.clone();
-                node.anchor = key;
-                for (ai, arm) in node.arms.iter_mut().enumerate() {
-                    stack.push(u16::try_from(ai).unwrap_or(u16::MAX));
-                    assign_block(&mut arm.body, rel_file, ordinal, stack);
-                    stack.pop();
-                }
-            }
-            ViewNode::For(node) => {
-                node.path = stack.clone();
-                node.anchor = key;
-                stack.push(0);
-                assign_block(&mut node.body, rel_file, ordinal, stack);
-                stack.pop();
-            }
-        }
-        stack.pop();
-    }
 }
 
 #[cfg(test)]
@@ -450,7 +338,7 @@ mod tests {
     use crate::parser::parse_view_body;
 
     #[test]
-    fn element_with_generics_is_not_direct_root_patchable() {
+    fn element_with_generics_is_not_primitive() {
         let block = parse_view_body("Node(gap: 8.0) Node::<i32>(gap: 8.0) ::Node(gap: 8.0)")
             .expect("parse elements");
         assert_eq!(block.children.len(), 3);
@@ -463,10 +351,10 @@ mod tests {
         let ViewNode::Element(leading) = &block.children[2] else {
             panic!("expected ::Node");
         };
-        assert!(plain.is_direct_root_patchable());
+        assert!(plain.is_primitive());
         assert!(generic.generics.is_some());
-        assert!(!generic.is_direct_root_patchable());
+        assert!(!generic.is_primitive());
         assert!(leading.leading_colon);
-        assert!(!leading.is_direct_root_patchable());
+        assert!(!leading.is_primitive());
     }
 }

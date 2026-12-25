@@ -90,7 +90,7 @@
 //! - [`ext`] — host extension points (`FrameTickRegistry`, `VsyncPacer`, `InputChain`,
 //!   `GestureArenas`, `SlotRegistry`, and `ScenePublishOverrides`).
 //! - `loader` — transactional `cdylib` hot-swap loading (`dynamic-loader` feature), driven by
-//!   binary v2 [`HotPatchMsg`] frames.
+//!   binary [`HotPatchMsg`] frames.
 //! - [`persistence`] — crash-atomic [`Frame0File`] (`frame0.nv02`) and [`StateFile`] (`state.nv`)
 //!   storage with `XXH64` integrity verification.
 //! - [`FrameProfiler`] & [`FrameTiming`] — 6-stage microsecond telemetry with Chrome/Perfetto JSON

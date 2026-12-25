@@ -7,7 +7,7 @@ use std::rc::Rc;
 use nativeview_abi::{EdgeInsets, FrameId, NodeId, SurfaceId};
 use nativeview_reactive::{FlatStateOwned, Signal};
 use nativeview_store::origins::{enter, writer, Writer};
-use nativeview_style::{tw, ThemeValues, TypedStyle};
+use nativeview_style::{ThemeValues, TypedStyle};
 use nativeview_tables::tables::{DebugId, Interaction, Layout, TextContent};
 use nativeview_view::{
     component, view, AnyView, ChildrenFn, For, KeepAliveSwitch, LeafNode, Modifier, MountBudget, MountCx, Node,
@@ -206,27 +206,4 @@ fn an_unmounted_component_leaves_nothing_behind() {
         assert!(words.iter().all(|word| word.places.is_some()));
         set(&mut surface, on, frame % 2 == 1, frame);
     }
-}
-
-#[cfg(feature = "hot-reload")]
-#[test]
-fn a_hot_patch_keeps_the_places() {
-    use nativeview_engine::HotPatchMsg;
-    use nativeview_view::AnchoredView;
-
-    let mut surface = mount(|| AnchoredView::new(7, Node::new().class(tw!("p-4")).child(Text("before")))); // @patched
-    let patch = |generation, content: &str| HotPatchMsg::TemplatePatch {
-        generation,
-        template_key: 7,
-        node_path: Vec::new(),
-        target_test_id: None,
-        row_patch_words: Vec::new(),
-        text_updates: vec![(0, content.into())],
-        text_replacements: Vec::new(),
-    };
-    assert!(surface.enqueue_hot_patch(&patch(1, "queued")));
-    surface.reconcile(FrameId(2));
-    HERE.assert_field::<TextContent>(&surface, text(&surface, "queued"), "text", "patched", "Text(");
-    assert!(surface.apply_hot_patch_now(&patch(2, "now")));
-    HERE.assert_field::<TextContent>(&surface, text(&surface, "now"), "text", "patched", "Text(");
 }

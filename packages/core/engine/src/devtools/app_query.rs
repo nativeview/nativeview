@@ -123,7 +123,7 @@ mod tests {
     use crate::devtools::{ComponentUse, SourcePlace};
 
     fn place(line: u32) -> SourcePlace {
-        SourcePlace { file: "src/app.rs".into(), line, col: 5, code: None }
+        SourcePlace { file: "src/app.rs".into(), line, col: 5, ..SourcePlace::default() }
     }
 
     fn origins(nodes: &[NodeId], fields: bool) -> Vec<NodeOrigin> {

@@ -19,7 +19,7 @@ use nativeview_view_syntax::{InterpPart, InterpSlotKind, InterpolatedString, Str
 use proc_macro2::{Group, Ident, Span, TokenStream, TokenTree};
 use quote::{format_ident, quote};
 
-use super::HoistCtx;
+use super::{FlatTokens, HoistCtx};
 
 /// Lowers `analysis` into an expression implementing `IntoTextProp<_>` (either a bare
 /// `&'static str` literal for static strings or a `TextProp` for interpolated strings).
@@ -27,14 +27,14 @@ pub(crate) fn lower_string_analysis(
     analysis: &StringAnalysis,
     span: Span,
     hoist: Option<&mut HoistCtx>,
-    view: &TokenStream,
+    flat: &FlatTokens,
 ) -> syn::Result<TokenStream> {
     match analysis {
         StringAnalysis::Static(s) => {
             let lit = syn::LitStr::new(s, span);
             Ok(quote! { #lit })
         }
-        StringAnalysis::Dynamic(interp) => lower_interpolated(interp, span, hoist, view),
+        StringAnalysis::Dynamic(interp) => lower_interpolated(interp, span, hoist, flat),
     }
 }
 
@@ -58,19 +58,25 @@ fn lower_interpolated(
     interp: &InterpolatedString,
     span: Span,
     mut hoist: Option<&mut HoistCtx>,
-    view: &TokenStream,
+    flat: &FlatTokens,
 ) -> syn::Result<TokenStream> {
+    let view = &flat.view_root;
     let mut fmt_str = String::with_capacity(interp.unescaped.len());
     let mut inline_captures: Vec<TokenStream> = Vec::new();
     let mut hoisted_slots: Vec<Ident> = Vec::new();
     let mut reactive_flags: Vec<Ident> = Vec::new();
     let mut format_args: Vec<TokenStream> = Vec::new();
+    // The text as parts, and what writes each hole.
+    let mut parts: Vec<TokenStream> = Vec::new();
+    let mut holes: Vec<TokenStream> = Vec::new();
     let mut always_reactive = false;
     let mut local_slot_idx = 0usize;
 
     for part in &interp.parts {
         match part {
             InterpPart::Literal(lit) => {
+                let text = syn::LitStr::new(lit, span);
+                parts.push(quote! { #view::origins::TextPart::Str(#text) });
                 for ch in lit.chars() {
                     match ch {
                         '{' => fmt_str.push_str("{{"),
@@ -93,23 +99,20 @@ fn lower_interpolated(
                     )
                 })?;
                 let expr_ts = respan_stream(raw_ts, span);
+                let hole = holes.len() as u32;
+                parts.push(quote! { #view::origins::TextPart::Hole(#hole) });
+                let single_fmt = match slot.format_spec {
+                    Some(ref spec) => format!("{{:{spec}}}"),
+                    None => "{}".to_owned(),
+                };
+                let single_fmt_lit = syn::LitStr::new(&single_fmt, span);
 
                 if slot.has_reactive_read_call() {
                     always_reactive = true;
-                    fmt_str.push('{');
-                    if let Some(ref spec) = slot.format_spec {
-                        fmt_str.push(':');
-                        fmt_str.push_str(spec);
-                    }
-                    fmt_str.push('}');
+                    fmt_str.push_str(&single_fmt);
+                    holes.push(quote! { #hole => ::core::write!(__nv_f, #single_fmt_lit, #expr_ts) });
                     format_args.push(expr_ts);
                 } else {
-                    let single_fmt = match slot.format_spec {
-                        Some(ref spec) => format!("{{:{spec}}}"),
-                        None => "{}".to_owned(),
-                    };
-                    let single_fmt_lit = syn::LitStr::new(&single_fmt, span);
-
                     let (r_ident, s_ident) = if let Some(ctx) = hoist.as_deref_mut() {
                         let idx = ctx.next_slot;
                         ctx.next_slot += 1;
@@ -141,6 +144,7 @@ fn lower_interpolated(
 
                     reactive_flags.push(r_ident);
                     fmt_str.push_str("{}");
+                    holes.push(quote! { #hole => ::core::write!(__nv_f, "{}", #s_ident) });
                     format_args.push(quote! { #s_ident });
                 }
             }
@@ -158,6 +162,31 @@ fn lower_interpolated(
             use #view::__macro_support::EagerInterpCapture as _;
         }
     });
+
+    if flat.records {
+        // In development builds the text around the expressions can change while the app runs.
+        let is_reactive = if always_reactive {
+            quote! { { let _ = (#(#reactive_flags,)*); true } }
+        } else {
+            quote! { false #(|| #reactive_flags)* }
+        };
+        return Ok(quote! {
+            {
+                #eager_import
+                #(#inline_captures)*
+                #(#clone_hoisted)*
+                #view::origins::Interpolated::new(#is_reactive, move || {
+                    #view::origins::interpolated(
+                        &[#(#parts),*],
+                        &|__nv_hole, __nv_f| match __nv_hole {
+                            #(#holes,)*
+                            _ => ::core::result::Result::Ok(()),
+                        },
+                    )
+                })
+            }
+        });
+    }
 
     if always_reactive {
         return Ok(quote! {

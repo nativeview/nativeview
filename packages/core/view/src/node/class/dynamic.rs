@@ -7,7 +7,7 @@ use nativeview_store::NodeId;
 use nativeview_style::{ConstPackedStyle, PackedStyle, StyleOverrideMask, StyleSpec, TypedStyle};
 
 use crate::context::with_mount_cx;
-use crate::theme::{ambient_theme_values, resolve_env_for_scope, ThemeScope};
+use crate::theme::{ambient_theme_values, with_theme_and_env, ThemeScope};
 
 use super::resolve_themed_spec_packed;
 
@@ -100,6 +100,10 @@ pub(super) fn apply_dynamic_spec_effect(
     prev: &mut Option<AppliedClass>,
     prev_overrides: &mut Option<StyleOverrideMask>,
 ) {
+    #[cfg(feature = "origins")]
+    if let Some(edited) = crate::origins::edited_now(spec, theme_scope) {
+        return apply_dynamic_typed(payload, node, &edited, prev, prev_overrides);
+    }
     match spec {
         StyleSpec::ConstPacked(cp) => {
             apply_dynamic_const_packed(payload, node, cp, theme_scope, prev, prev_overrides);
@@ -139,13 +143,7 @@ pub(super) fn apply_dynamic_spec_effect(
             apply_dynamic_typed(payload, node, ts, prev, prev_overrides);
         }
         StyleSpec::Dynamic(f) => {
-            let env = resolve_env_for_scope(theme_scope);
-            let resolved = if let Some(ts) = theme_scope {
-                ts.with_theme(|theme| f(theme, &env))
-            } else {
-                let theme = ambient_theme_values();
-                f(&theme, &env)
-            };
+            let resolved = with_theme_and_env(theme_scope, |theme, env| f(theme, env));
             apply_dynamic_typed(payload, node, &resolved, prev, prev_overrides);
         }
     }

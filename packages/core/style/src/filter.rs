@@ -158,7 +158,8 @@ macro_rules! filter_builders {
             /// (`blur` is a standard deviation).
             #[inline]
             pub fn drop_shadow(self, x: f32, y: f32, blur: f32, color: impl Into<ColorRgba>) -> Self {
-                let color = Rgba::from(color.into());
+                let color: ColorRgba = color.into();
+                let color = Rgba::from(color);
                 self.filter_upsert(FilterTarget::Content, Filter::DropShadow { x, y, blur, spread: 0.0, color })
             }
             /// `backdrop-filter: blur(px)`.

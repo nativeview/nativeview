@@ -1,7 +1,7 @@
 //! End-to-end contract & race-matrix tests for the agentic `nv dev` loop:
 //! - structured Cargo JSON compiler diagnostics + stderr fallback
 //! - transitive workspace path-dep watch roots
-//! - `WatchCache::disk_changed_paths`
+//! - `Live::disk_changed_paths`
 //! - worktree-scoped `session.json` / `events.jsonl` + concurrent `:0` isolation
 //! - `DevWsHub` + `DevCoordinator` + `DevControlServer` + `nv dev wait` race matrix
 
@@ -23,7 +23,7 @@ use super::super::session::{discover_live_session, now_unix_ms, DevSessionFiles,
 use super::super::wait::{run_dev_status, run_dev_wait, send_control_request, DevControlServer};
 use super::super::ws::{DevWsHub, WsHubEvent};
 use crate::pair::PairDaemonEvent;
-use crate::hot_diff::WatchCache;
+use super::super::live::Live;
 
 fn make_temp_dir(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -115,19 +115,18 @@ fn watch_cache_disk_changed_paths_detects_edits_and_new_files() {
     fs::write(&f1, "fn a() {}\n").unwrap();
     fs::write(&f2, "fn b() {}\n").unwrap();
 
-    let mut cache = WatchCache::new();
-    cache.seed_dir(&src);
-    assert!(cache.disk_changed_paths(std::slice::from_ref(&src), &[]).is_empty());
+    let cache = Live::built_from(&src);
+    assert!(cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], &[]).is_empty());
 
     fs::write(&f1, "fn a() { let _ = 1; }\n").unwrap();
     let f3 = src.join("c.rs");
     fs::write(&f3, "fn c() {}\n").unwrap();
 
-    let changed = cache.disk_changed_paths(std::slice::from_ref(&src), &[]);
+    let changed = cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], &[]);
     assert_eq!(changed.len(), 2);
-    let filtered = cache.disk_changed_paths(std::slice::from_ref(&src), std::slice::from_ref(&f2));
+    let filtered = cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], std::slice::from_ref(&f2));
     assert!(filtered.is_empty());
-    let filtered_hit = cache.disk_changed_paths(std::slice::from_ref(&src), std::slice::from_ref(&f1));
+    let filtered_hit = cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], std::slice::from_ref(&f1));
     assert_eq!(filtered_hit.len(), 1);
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -609,26 +608,25 @@ fn pre_build_snapshot_preserves_mid_build_edits_and_failed_build_dedups_disk_sca
     fs::write(&b, "fn b() {}\n").unwrap();
 
     // Pre-build snapshot taken BEFORE cargo build.
-    let snap = WatchCache::snapshot_roots(std::slice::from_ref(&src));
+    let snap = Live::snapshot(std::slice::from_ref(&src), &[], &[], &[]);
     // Mid-build edit to `b.rs` while Cargo is linking old `b.rs`.
     fs::write(&b, "fn b() { let _ = 42; }\n").unwrap();
 
-    let mut cache = WatchCache::new();
+    let mut cache = Live::default();
     cache.adopt_snapshot(snap);
     // `b.rs` MUST still be reported as changed so it isn't swallowed as NoOp!
-    let changed = cache.disk_changed_paths(std::slice::from_ref(&src), &[]);
+    let changed = cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], &[]);
     assert_eq!(changed.len(), 1);
     assert!(changed[0].ends_with("b.rs"));
 
     // Failed Tier-2 attempt records attempted hashes without clobbering good baseline:
     // repeated ForceScan on unchanged broken `b.rs` returns empty (zero redundant rebuilds).
-    let failed_snap = WatchCache::snapshot_roots(std::slice::from_ref(&src));
-    cache.record_attempted_snapshot(&failed_snap, &[]);
-    assert!(cache.disk_changed_paths(std::slice::from_ref(&src), &[]).is_empty());
+    cache.record_failed(Live::snapshot(std::slice::from_ref(&src), &[], &[], &[]));
+    assert!(cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], &[]).is_empty());
 
     // Deleting `a.rs` is detected even via directory filter.
     fs::remove_file(&a).unwrap();
-    let del_changed = cache.disk_changed_paths(std::slice::from_ref(&src), std::slice::from_ref(&src));
+    let del_changed = cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], std::slice::from_ref(&src));
     assert_eq!(del_changed.len(), 1);
     assert!(del_changed[0].ends_with("a.rs"));
 

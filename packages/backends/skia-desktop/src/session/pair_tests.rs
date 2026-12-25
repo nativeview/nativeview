@@ -219,15 +219,7 @@ fn hot_reload_client_decodes_hot_patch_and_ignores_text_frames() {
     let server = thread::spawn(move || {
         let (stream, _) = listener.accept().expect("accept client");
         let mut ws = tungstenite::accept(stream).expect("ws handshake");
-        let binary_msg = HotPatchMsg::TemplatePatch {
-            generation: 7,
-            template_key: nativeview_abi::xxh64(b"counter.rs#0", 0),
-            node_path: vec![0, 1],
-            target_test_id: Some("counter-title".into()),
-            row_patch_words: vec![],
-            text_updates: vec![(0, "Live HotPatch".into())],
-            text_replacements: vec![("Count: 0".into(), "Live HotPatch".into())],
-        };
+        let binary_msg = HotPatchMsg::SourceEdits { generation: 7, edits: vec![1, 2, 3] };
         let status_msg = HotPatchMsg::DevStatus {
             message: "Synced".into(),
             latency_ms: 2,
@@ -266,15 +258,7 @@ fn hot_reload_client_decodes_hot_patch_and_ignores_text_frames() {
 
     assert_eq!(
         first,
-        HotPatchMsg::TemplatePatch {
-            generation: 7,
-            template_key: nativeview_abi::xxh64(b"counter.rs#0", 0),
-            node_path: vec![0, 1],
-            target_test_id: Some("counter-title".into()),
-            row_patch_words: vec![],
-            text_updates: vec![(0, "Live HotPatch".into())],
-            text_replacements: vec![("Count: 0".into(), "Live HotPatch".into())],
-        }
+        HotPatchMsg::SourceEdits { generation: 7, edits: vec![1, 2, 3] }
     );
     assert_eq!(
         second,

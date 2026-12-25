@@ -610,42 +610,31 @@ fn reactive_surface_app_nv_app_and_route_keyed_multi_surface() {
 }
 
 // ---------------------------------------------------------------------------
-// 7. Hot-reload patch application (`feature = "hot-reload"`)
+// 7. Edits of the source while the app runs (`feature = "origins"`)
 // ---------------------------------------------------------------------------
 
-#[cfg(feature = "hot-reload")]
+#[cfg(feature = "origins")]
 #[test]
-fn runtime_app_apply_hot_patch_updates_anchored_text() {
-    use nativeview_engine::HotPatchMsg;
+fn an_edit_of_the_source_is_on_screen_with_the_next_frame() {
+    use nativeview_codec::NvEncode;
+    use nativeview_engine::{CapabilityUnsupported, HotPatchMsg};
+    use nativeview_style_live::{Code, Edit, Expr};
 
-    const KEY: u64 = 0x1122_3344_5566_7788;
-    let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
-        AnchoredView::new(KEY, Node::new().child(Text("before-patch")))
-    });
-
+    let line = line!() + 1;
+    let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || Text("before"));
     assert!(matches!(app.render_frame(FrameId(1)), AppFrame::Direct { .. }));
-    let anchored = app.surface().store().children(NodeId::ROOT)[0];
-    let text_node = app.surface().store().children(anchored)[0];
-    assert_eq!(
-        app.surface().store().row::<TextContent>(text_node).text(),
-        "before-patch"
-    );
-
-    let patch = HotPatchMsg::TemplatePatch {
-        generation: 1,
-        template_key: KEY,
-        node_path: Vec::new(),
-        target_test_id: None,
-        row_patch_words: Vec::new(),
-        text_updates: vec![(0, "after-patch".into())],
-        text_replacements: Vec::new(),
+    let text = app.surface().store().children(NodeId::ROOT)[0];
+    let edits = |line: u32| {
+        let code = Code::Value(Expr::Str("after".into()));
+        let edit = Edit { file: file!().into(), line, column: 69, code };
+        HotPatchMsg::SourceEdits { generation: 1, edits: vec![edit].encode_to_vec().unwrap() }
     };
-    assert_eq!(app.apply_hot_patch(&patch), Ok(true));
+    assert_eq!(app.apply_hot_patch(&edits(line)), Ok(true));
     assert!(matches!(app.render_frame(FrameId(2)), AppFrame::Direct { .. }));
-    assert_eq!(
-        app.surface().store().row::<TextContent>(text_node).text(),
-        "after-patch"
-    );
+    assert_eq!(app.surface().store().row::<TextContent>(text).text(), "after");
+    // What it does not know has to be built.
+    let status = HotPatchMsg::DevStatus { message: String::new(), latency_ms: 0 };
+    assert_eq!(app.apply_hot_patch(&status), Err(CapabilityUnsupported));
 }
 
 // ---------------------------------------------------------------------------

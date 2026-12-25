@@ -1,9 +1,12 @@
 //! MCP tool definitions (JSON Schema) and argument-to-[`DevToolsRequest`] decoding for `nv mcp`.
 
-use nativeview_engine::devtools::{DevToolsRequest, PluginValue, WireValue};
+use nativeview_engine::devtools::{
+    DevToolsRequest, PluginValue, SourceChange, SourceEdit, SourceRequest, WireValue,
+};
 use serde_json::{json, Value};
 
 use crate::debug::parse_pseudo_mask;
+use crate::source::parse_place;
 
 /// Returns the JSON array of MCP `tools/list` descriptors exposed by `nv mcp`.
 pub(crate) fn tool_definitions() -> Value {
@@ -84,6 +87,38 @@ pub(crate) fn tool_definitions() -> Value {
                     "node_id": { "type": "integer" },
                     "host": { "type": "string" }
                 }
+            }
+        },
+        {
+            "name": "nv_edit_source",
+            "description": "Change the source of the running app at one place and save the file. Every use of the component shows it at once; what only the compiler can do is built. Give exactly one of: add_classes/remove_classes, text, input+value, argument+value, remove_input.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["place"],
+                "properties": {
+                    "place": { "type": "string", "description": "FILE:LINE:COLUMN where the class string, element, component, or builder call stands in the file now. nv_inspect_node gives the places of a node, with `now` when code moved since the build." },
+                    "remove_classes": { "type": "array", "items": { "type": "string" }, "description": "Classes to take out of the class string at the place." },
+                    "add_classes": { "type": "array", "items": { "type": "string" }, "description": "Classes to add. The first one takes the place of the first removed one, and so on." },
+                    "text": { "type": "string", "description": "New text of the string or Text(..) at the place." },
+                    "input": { "type": "string", "description": "Named input of the element or component at the place. Needs `value`." },
+                    "argument": { "type": "integer", "description": "Number of an argument, from 0, such as 0 in padding(4.0). Needs `value`." },
+                    "value": { "type": "string", "description": "New value, a Rust expression." },
+                    "remove_input": { "type": "string", "description": "Named input to take away, so it has its default again." },
+                    "preview": { "type": "boolean", "description": "Show the change without saving it, until the next edit or nv_end_preview." }
+                }
+            }
+        },
+        {
+            "name": "nv_end_preview",
+            "description": "Show what is saved again after nv_edit_source with `preview`.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "nv_undo_source_edit",
+            "description": "Take the last change of nv_edit_source or of the DevTools back, byte for byte. With `redo`, make it again.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "redo": { "type": "boolean" } }
             }
         },
         {
@@ -247,6 +282,20 @@ pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCa
         "nv_reset_overrides" => DevToolsRequest::ResetOverrides {
             node_id: args.get("node_id").and_then(Value::as_u64).map(|v| v as u32),
         },
+        "nv_edit_source" => {
+            let edit = SourceEdit {
+                place: parse_place(req_str(args, "place")?)?,
+                change: decode_change(args)?,
+                component: None,
+            };
+            let preview = args.get("preview").and_then(Value::as_bool).unwrap_or(false);
+            DevToolsRequest::Source(if preview { SourceRequest::Preview(edit) } else { SourceRequest::Edit(edit) })
+        }
+        "nv_end_preview" => DevToolsRequest::Source(SourceRequest::EndPreview),
+        "nv_undo_source_edit" => {
+            let redo = args.get("redo").and_then(Value::as_bool).unwrap_or(false);
+            DevToolsRequest::Source(if redo { SourceRequest::Redo } else { SourceRequest::Undo })
+        }
         "nv_set_forced_pseudo" => DevToolsRequest::SetForcedPseudo {
             node_id: req_u32(args, "node_id")?,
             pseudo_mask: parse_pseudo_mask(req_str(args, "states")?)?,
@@ -280,6 +329,38 @@ pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCa
     };
 
     Ok(DecodedToolCall::Debug { host, request })
+}
+
+/// The one kind of change that `args` name.
+fn decode_change(args: &Value) -> Result<SourceChange, String> {
+    let classes = |key: &str| match args.get(key) {
+        None => Ok(None),
+        Some(list) => serde_json::from_value::<Vec<String>>(list.clone())
+            .map(Some)
+            .map_err(|_| format!("`{key}` has to be a list of classes")),
+    };
+    let (remove, add) = (classes("remove_classes")?, classes("add_classes")?);
+    let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
+    let mut changes = Vec::new();
+    if remove.is_some() || add.is_some() {
+        changes.push(SourceChange::Classes {
+            remove: remove.unwrap_or_default(),
+            add: add.unwrap_or_default(),
+        });
+    }
+    changes.extend(text("text").map(SourceChange::Text));
+    if let Some(name) = text("input") {
+        changes.push(SourceChange::Input { name, value: req_str(args, "value")?.to_owned() });
+    }
+    if args.get("argument").is_some() {
+        let (index, value) = (req_u32(args, "argument")?, req_str(args, "value")?.to_owned());
+        changes.push(SourceChange::Argument { index, value });
+    }
+    changes.extend(text("remove_input").map(SourceChange::RemoveInput));
+    match changes.len() {
+        1 => Ok(changes.remove(0)),
+        _ => Err("give exactly one of add_classes/remove_classes, text, input, argument, remove_input".to_owned()),
+    }
 }
 
 fn req_u32(args: &Value, key: &str) -> Result<u32, String> {
@@ -320,5 +401,63 @@ fn json_to_plugin_value(v: &Value) -> PluginValue {
                 .map(|(k, val)| (k.clone(), json_to_plugin_value(val)))
                 .collect(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decode(name: &str, args: Value) -> Result<SourceRequest, String> {
+        match decode_tool_call(name, &args)? {
+            DecodedToolCall::Debug { request: DevToolsRequest::Source(request), .. } => Ok(request),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_agent_edits_the_source_like_everybody_else() {
+        let change = |mut args: Value| {
+            args["place"] = json!("app/src/card.rs:12:9");
+            decode("nv_edit_source", args).map(|request| match request {
+                SourceRequest::Edit(edit) => {
+                    assert_eq!((edit.place.file.as_str(), edit.place.now), ("app/src/card.rs", Some((12, 9))));
+                    edit.change
+                }
+                other => panic!("{other:?}"),
+            })
+        };
+        assert_eq!(
+            change(json!({ "remove_classes": ["p-4"], "add_classes": ["p-6", "gap-2"] })),
+            Ok(SourceChange::Classes { remove: vec!["p-4".into()], add: vec!["p-6".into(), "gap-2".into()] })
+        );
+        assert_eq!(change(json!({ "text": "Prices" })), Ok(SourceChange::Text("Prices".into())));
+        assert_eq!(
+            change(json!({ "input": "wide", "value": "true" })),
+            Ok(SourceChange::Input { name: "wide".into(), value: "true".into() })
+        );
+        assert_eq!(
+            change(json!({ "argument": 0, "value": "8.0" })),
+            Ok(SourceChange::Argument { index: 0, value: "8.0".into() })
+        );
+        assert_eq!(change(json!({ "remove_input": "wide" })), Ok(SourceChange::RemoveInput("wide".into())));
+        for wrong in [
+            json!({}),
+            json!({ "text": "a", "add_classes": ["b"] }),
+            json!({ "input": "wide" }),
+            json!({ "add_classes": "p-4" }),
+        ] {
+            assert!(change(wrong.clone()).is_err(), "{wrong}");
+        }
+        assert!(decode("nv_edit_source", json!({ "text": "a" })).is_err(), "a place is needed");
+    }
+
+    #[test]
+    fn a_preview_ends_and_an_edit_is_undone() {
+        let preview = json!({ "place": "a.rs:1:1", "text": "b", "preview": true });
+        assert!(matches!(decode("nv_edit_source", preview), Ok(SourceRequest::Preview(_))));
+        assert_eq!(decode("nv_end_preview", json!({})), Ok(SourceRequest::EndPreview));
+        assert_eq!(decode("nv_undo_source_edit", json!({})), Ok(SourceRequest::Undo));
+        assert_eq!(decode("nv_undo_source_edit", json!({ "redo": true })), Ok(SourceRequest::Redo));
     }
 }

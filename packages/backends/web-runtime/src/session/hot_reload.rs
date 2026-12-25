@@ -1,4 +1,4 @@
-//! Dev-only v2 binary hot-reload action types and `WebAppSession::handle_hot_patch*` methods.
+//! Dev-only binary hot-reload action types and `WebAppSession::handle_hot_patch*` methods.
 
 use nativeview_engine::HotPatchMsg;
 
@@ -7,12 +7,10 @@ use crate::session::WebAppSession;
 /// Outcome of handling one `nv dev` WebSocket `HotPatchMsg`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotReloadAction {
-    /// Tier-1 binary `RowPatch` / text patch applied live without reloading the page.
-    TemplatePatched {
+    /// The app shows edits of its source without reloading the page.
+    Patched {
         /// Monotonic dev-server build generation number.
         generation: u64,
-        /// Target template key that was patched.
-        template_key: u64,
         /// Number of DOM mutations committed by the patch.
         mutations: u32,
     },
@@ -42,7 +40,7 @@ pub enum HotReloadAction {
 }
 
 impl WebAppSession {
-    /// Decodes and applies one binary v2 hot-patch frame from `nv dev`.
+    /// Decodes and applies one binary hot-patch frame from `nv dev`.
     pub fn handle_hot_patch_frame(&mut self, raw: &[u8]) -> Result<HotReloadAction, String> {
         let msg = HotPatchMsg::from_bytes(raw)
             .map_err(|e| format!("invalid NV_HOT_PATCH frame: {e}"))?;
@@ -53,23 +51,15 @@ impl WebAppSession {
     /// -> `render_and_submit()` path (identical to desktop Skia and native hosts).
     pub fn handle_hot_patch(&mut self, msg: HotPatchMsg) -> Result<HotReloadAction, String> {
         match msg {
-            ref msg @ HotPatchMsg::TemplatePatch {
-                generation,
-                template_key,
-                ..
-            } => {
+            ref msg @ HotPatchMsg::SourceEdits { generation, .. } => {
                 let mut mutations = 0u32;
-                if self.app.apply_hot_patch(msg) {
+                if msg.outcome(self.app.apply_hot_patch(msg))? {
                     let timing = self
                         .render_and_submit()
                         .map_err(|e| format!("failed to commit hot patch: {e}"))?;
                     mutations = timing.mutation_count;
                 }
-                Ok(HotReloadAction::TemplatePatched {
-                    generation,
-                    template_key,
-                    mutations,
-                })
+                Ok(HotReloadAction::Patched { generation, mutations })
             }
             HotPatchMsg::DylibReload {
                 generation,

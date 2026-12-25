@@ -30,10 +30,11 @@ mod mcp;
 mod new;
 mod pair;
 mod sdk;
+mod source;
 mod static_http;
 mod web_shell;
 
-pub(crate) use nativeview_cli::{add, cargo_env, codegen, hot_diff, manifest, shader, theme};
+pub(crate) use nativeview_cli::{add, cargo_env, codegen, manifest, shader, theme};
 
 use clap::{Parser, Subcommand};
 

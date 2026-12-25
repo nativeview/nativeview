@@ -34,9 +34,10 @@ pub const FORBIDDEN_STYLE_SYNTAX_RUNTIME_CRATES: &[&str] = &[
 ];
 
 /// Workspace crates permitted to declare a normal (non-dev, non-build) dependency on
-/// `nativeview-style-syntax` (proc-macros, CLI, xtask, arch-invariants).
+/// `nativeview-style-syntax` (class translation, proc-macros, CLI, xtask, arch-invariants).
 pub const ALLOWED_STYLE_SYNTAX_CONSUMERS: &[&str] = &[
     "nativeview-style-syntax",
+    "nativeview-style-lower",
     "nativeview-style-macros",
     "nativeview-view-macros",
     "nativeview-cli",

@@ -55,7 +55,6 @@ assert!(app.surface().store().live_nodes().count() >= 2);
 
 | Feature | Default | Description |
 | :--- | :--- | :--- |
-| `hot-reload` | No | Enables live Tier-1 `AnchorKey` hot-patching through `nativeview-hot-reload` |
 
 ## Key Types & Modules
 

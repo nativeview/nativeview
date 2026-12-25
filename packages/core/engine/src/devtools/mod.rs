@@ -14,6 +14,7 @@ mod diagnostics;
 mod origin;
 mod overrides;
 mod plugin;
+mod source;
 mod types;
 
 pub use agent::{
@@ -27,12 +28,13 @@ pub use diagnostics::{
     FlushTraceWire, ReactiveDepRefWire, ReactiveEffectWire, ReactiveGraphWire, ReactiveMemoWire,
     ReactiveSignalWire, ReactiveSubRefWire, TimeControlState, TimelineSnapshot,
 };
-pub use origin::{ComponentUse, FieldPlaces, NodeOrigin, SourcePlace};
+pub use origin::{ComponentUse, FieldPlaces, NodeOrigin, SourcePlace, SourceValue};
 pub use plugin::{
     register_global_devtools_plugin, unregister_global_devtools_plugin, DevToolsPlugin,
     DevToolsPluginMeta, PluginActionDesc, PluginInspectContext, PluginParamDesc,
     PluginSurfaceFrame, PluginUiEvent, PluginUiEventKind, PluginValue,
 };
+pub use source::{SourceAnswer, SourceChange, SourceEdit, SourceQuestion, SourceRequest};
 pub use types::{
     BoxEdgesWire, DevToolsRequest, DevToolsResponse, HitTestResult, NodeDetailInfo,
     TreeNodeInfo, TreeSnapshot, WarningEntry, WireFieldSnapshot,

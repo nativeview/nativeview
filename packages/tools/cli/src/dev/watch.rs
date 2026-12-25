@@ -1,12 +1,12 @@
-//! Source-watch helper utilities and `view!` change classification for `nv dev`.
+//! Source-watch helper utilities for `nv dev`.
 
 use std::path::{Component, Path, PathBuf};
 
 use crossbeam_channel::Receiver;
+use nativeview_cargo::canonicalize_preserving_missing;
 use nativeview_engine::HotPatchMsg;
 
 use crate::cargo_env::{self, AppContext};
-use crate::hot_diff;
 
 pub(crate) fn dylib_path_for_package_in(target_dir: &Path, package: &str) -> PathBuf {
     cargo_env::dylib_path_in(target_dir, package, false)
@@ -47,7 +47,7 @@ pub(crate) fn resolve_watch_roots(
 
     let mut roots = Vec::with_capacity(raw.len());
     for p in raw {
-        let canon = hot_diff::cache::canonicalize_preserving_missing(&p);
+        let canon = canonicalize_preserving_missing(&p);
         if !roots.contains(&canon) {
             roots.push(canon);
         }
@@ -172,7 +172,7 @@ pub(crate) fn collect_relevant_paths(
         return;
     }
     for p in &event.paths {
-        let canon = hot_diff::cache::canonicalize_preserving_missing(p);
+        let canon = canonicalize_preserving_missing(p);
         if is_relevant_source_path_in(&canon, watch_roots, excluded_dirs) && !out.contains(&canon) {
             out.push(canon);
         }
@@ -188,48 +188,4 @@ pub(crate) fn drain_notify_events(
     while let Ok(Ok(extra)) = rx.try_recv() {
         collect_relevant_paths(&extra, watch_roots, excluded_dirs, out);
     }
-}
-
-pub(crate) fn classify_watch_changes_logged(
-    has_built_once: bool,
-    changed_paths: &[PathBuf],
-    watch_cache: &mut hot_diff::WatchCache,
-    next_generation: u64,
-    dev_log: Option<&super::tty::DevLogSink>,
-) -> (Vec<(PathBuf, Vec<HotPatchMsg>)>, Option<String>) {
-    if !has_built_once {
-        return (Vec::new(), Some("awaiting first successful build".into()));
-    }
-    if changed_paths.is_empty() {
-        return (Vec::new(), Some("unspecified path event".into()));
-    }
-    match watch_cache.classify_batch(changed_paths, next_generation) {
-        Ok(batch) => {
-            let mut tier1_patches = Vec::with_capacity(batch.len());
-            for item in batch {
-                let file = item.path.display();
-                for line in item.logs {
-                    let msg = format!("[tier-1] {file}: {line}");
-                    if let Some(sink) = dev_log {
-                        sink.info(&msg);
-                    } else {
-                        println!("{msg}");
-                    }
-                }
-                tier1_patches.push((item.path, item.messages));
-            }
-            (tier1_patches, None)
-        }
-        Err(reason) => (Vec::new(), Some(reason)),
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn classify_watch_changes(
-    has_built_once: bool,
-    changed_paths: &[PathBuf],
-    watch_cache: &mut hot_diff::WatchCache,
-    next_generation: u64,
-) -> (Vec<(PathBuf, Vec<HotPatchMsg>)>, Option<String>) {
-    classify_watch_changes_logged(has_built_once, changed_paths, watch_cache, next_generation, None)
 }

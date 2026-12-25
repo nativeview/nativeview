@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use nativeview_reactive::{FlatStr, Memo, ReadSignal, Signal};
 use nativeview_store::{NodeId, Transaction};
 
+use crate::origins::{value_now, with_opt_text_now, with_text_now};
 use crate::prop::{
     memo_as_str, memo_opt_str, read_signal_as_str, read_signal_opt_str, OptProp, OptTextProp, Prop,
     TextProp,
@@ -19,7 +20,7 @@ pub(super) struct StaticCopy<T: Copy + 'static>(
 impl<T: Copy + 'static> FastPayload for StaticCopy<T> {
     const IS_REACTIVE: bool = false;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        (self.1)(tx, node, self.0);
+        (self.1)(tx, node, value_now(self.0));
     }
 }
 
@@ -109,7 +110,7 @@ pub(super) struct StaticStr(
 impl FastPayload for StaticStr {
     const IS_REACTIVE: bool = false;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        (self.1)(tx, node, self.0);
+        with_text_now(self.0, |s| (self.1)(tx, node, s));
     }
 }
 
@@ -120,7 +121,7 @@ pub(super) struct StaticString(
 impl FastPayload for StaticString {
     const IS_REACTIVE: bool = false;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        (self.1)(tx, node, self.0.as_str());
+        with_text_now(&self.0, |s| (self.1)(tx, node, s));
     }
 }
 
@@ -131,7 +132,20 @@ pub(super) struct StaticCow(
 impl FastPayload for StaticCow {
     const IS_REACTIVE: bool = false;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        (self.1)(tx, node, self.0.as_ref());
+        with_text_now(&self.0, |s| (self.1)(tx, node, s));
+    }
+}
+
+#[cfg(feature = "origins")]
+pub(super) struct MadeText(
+    pub(super) Box<dyn Fn() -> String>,
+    pub(super) fn(&mut Transaction<'_>, NodeId, &str),
+);
+#[cfg(feature = "origins")]
+impl FastPayload for MadeText {
+    const IS_REACTIVE: bool = false;
+    fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        (self.1)(tx, node, &(self.0)());
     }
 }
 
@@ -198,7 +212,7 @@ pub(super) struct StaticOptSomeStr(
 impl FastPayload for StaticOptSomeStr {
     const IS_REACTIVE: bool = false;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        (self.1)(tx, node, Some(self.0));
+        with_opt_text_now(Some(self.0), |s| (self.1)(tx, node, s));
     }
 }
 
@@ -209,7 +223,7 @@ pub(super) struct StaticOptCow(
 impl FastPayload for StaticOptCow {
     const IS_REACTIVE: bool = false;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        (self.1)(tx, node, self.0.as_deref());
+        with_opt_text_now(self.0.as_deref(), |s| (self.1)(tx, node, s));
     }
 }
 

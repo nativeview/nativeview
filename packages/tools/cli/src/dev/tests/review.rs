@@ -11,7 +11,7 @@ use super::*;
 use crate::build::apple::macos_bundle::compute_dev_bundle_stamp;
 use crate::build::web_bundle::{publish_staged_web_app, StagedStandaloneWeb};
 use super::super::session::now_unix_ms;
-use crate::hot_diff::WatchCache;
+use super::super::live::Live;
 
 fn make_temp(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -189,14 +189,14 @@ service_worker = "background.js"
     assert!(!assets.contains(&app_dir), "web.root = '.' must watch declared assets, not crate root");
 
     let watch_roots = resolve_watch_roots(&[], &app, &assets);
-    let excluded = vec![hot_diff::cache::canonicalize_preserving_missing(&app.target_directory)];
-    let snap = WatchCache::snapshot_roots_with_assets(&watch_roots, &assets, &excluded);
-    let mut cache = WatchCache::new();
+    let excluded = vec![nativeview_cargo::canonicalize_preserving_missing(&app.target_directory)];
+    let snap = Live::snapshot(&watch_roots, &assets, &excluded, &[]);
+    let mut cache = Live::default();
     cache.adopt_snapshot(snap);
 
     // Repeated ForceScans on unchanged web asset (both explicit filter & empty filter) return empty!
     assert!(cache
-        .disk_changed_paths_with_assets(
+        .disk_changed_paths(
             &watch_roots,
             &assets,
             &excluded,
@@ -204,20 +204,20 @@ service_worker = "background.js"
         )
         .is_empty());
     assert!(cache
-        .disk_changed_paths_with_assets(&watch_roots, &assets, &excluded, &[])
+        .disk_changed_paths(&watch_roots, &assets, &excluded, &[])
         .is_empty());
 
     // Editing `app.html` IS detected even on an empty-filter ForceScan.
     fs::write(&index_html, "<html>v2</html>").unwrap();
-    let changed = cache.disk_changed_paths_with_assets(&watch_roots, &assets, &excluded, &[]);
+    let changed = cache.disk_changed_paths(&watch_roots, &assets, &excluded, &[]);
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0], fs::canonicalize(&index_html).unwrap());
 
     // Adopting the new snapshot clears it cleanly again.
-    let snap2 = WatchCache::snapshot_roots_with_assets(&watch_roots, &assets, &excluded);
+    let snap2 = Live::snapshot(&watch_roots, &assets, &excluded, &[]);
     cache.adopt_snapshot(snap2);
     assert!(cache
-        .disk_changed_paths_with_assets(
+        .disk_changed_paths(
             &watch_roots,
             &assets,
             &excluded,
@@ -244,11 +244,11 @@ service_worker = "background.js"
         assert!(paths.contains(&dark));
         assert!(!paths.contains(&app_dir) && !paths.contains(&leaf));
         let roots = resolve_watch_roots(&[], &nested, &paths);
-        let mut cache = WatchCache::new();
-        cache.adopt_snapshot(WatchCache::snapshot_roots_with_assets(&roots, &paths, &excluded));
+        let mut cache = Live::default();
+        cache.adopt_snapshot(Live::snapshot(&roots, &paths, &excluded, &[]));
         fs::write(&icon, format!("<svg>{root}</svg>")).unwrap();
         assert_eq!(
-            cache.disk_changed_paths_with_assets(&roots, &paths, &excluded, &[]),
+            cache.disk_changed_paths(&roots, &paths, &excluded, &[]),
             vec![fs::canonicalize(&icon).unwrap()]
         );
     }

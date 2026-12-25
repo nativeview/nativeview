@@ -2,18 +2,19 @@
 //!
 //! Strictly gated under `feature = "dev"` so production Web WASM bundles ship zero DevTools bytes.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 
 use nativeview_abi::SurfaceId;
 use nativeview_backend_web::WebBackend;
+use nativeview_backend_web_runtime::wasm_hotreload::ask_nv_dev;
 use nativeview_backend_web_runtime::{
     start_surface_app_with_mode, MountMode, ReactiveWebApp, SurfaceRuntimeHooks, WebAppSession,
     WebSurfaceController,
 };
 use nativeview_devtools::{
-    build_devtools_app, DevToolsCallbacks, DevToolsDockMode, DevToolsState, FnTransport,
-    SharedTransport,
+    build_devtools_app, DevToolsCallbacks, DevToolsDockMode, DevToolsState, FnTransport, SharedTransport,
+    SourceFn,
 };
 use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse};
 use nativeview_engine::Viewport;
@@ -28,7 +29,7 @@ const DEVTOOLS_SURFACE_ID: u32 = 0xD700;
 /// Mounted browser DevTools panel controller (isolated `WebAppSession` + `NodeStore`).
 #[wasm_bindgen]
 pub struct WebDevToolsController {
-    inner: WebSurfaceController,
+    inner: Rc<WebSurfaceController>,
     state: DevToolsState,
 }
 
@@ -64,22 +65,44 @@ impl WebDevToolsController {
 
 impl WebDevToolsController {
     fn run_state<R>(&self, f: impl FnOnce(&DevToolsState) -> R) -> R {
-        let mut f = Some(f);
-        let res = self
-            .inner
-            .session()
-            .borrow()
-            .app()
-            .as_any()
-            .downcast_ref::<ReactiveWebApp>()
-            .and_then(|rw| {
-                let func = f.take()?;
-                Some(rw.app().surface().run_in_runtime(|| func(&self.state)))
-            });
-        let out = res.unwrap_or_else(|| (f.expect("fallback closure"))(&self.state));
-        let _ = self.inner.pump_async_work();
-        out
+        run_in_panel(&self.inner, || f(&self.state))
     }
+}
+
+/// Runs `f` in the reactive runtime of the panel, and draws what it changed.
+fn run_in_panel<R>(panel: &WebSurfaceController, f: impl FnOnce() -> R) -> R {
+    let mut f = Some(f);
+    let res = panel.session().borrow().app().as_any().downcast_ref::<ReactiveWebApp>().and_then(|rw| {
+        let func = f.take()?;
+        Some(rw.app().surface().run_in_runtime(func))
+    });
+    let out = res.unwrap_or_else(|| (f.expect("fallback closure"))());
+    let _ = panel.pump_async_work();
+    out
+}
+
+/// Asks `nv dev` over the connection of the page: the source is not in the browser. The answer comes
+/// later, when `panel` may be gone.
+fn ask_source(panel: Rc<RefCell<Weak<WebSurfaceController>>>) -> SourceFn {
+    Rc::new(move |request, reply| {
+        let error = |message: String| DevToolsResponse::Error { code: 503, message };
+        let payload = match DevToolsRequest::Source(request).to_bytes() {
+            Ok(payload) => payload,
+            Err(e) => return reply(error(e.to_string())),
+        };
+        // Whoever comes first gets the reply: the answer, or the missing connection.
+        let reply = Rc::new(Cell::new(Some(reply)));
+        let (panel, later) = (panel.clone(), Rc::clone(&reply));
+        let connected = ask_nv_dev(payload, move |bytes| {
+            if let (Some(panel), Some(reply)) = (panel.borrow().upgrade(), later.take()) {
+                let answer = DevToolsResponse::from_bytes(&bytes).unwrap_or_else(|e| error(e.to_string()));
+                run_in_panel(&panel, || reply(answer));
+            }
+        });
+        if !connected && let Some(reply) = reply.take() {
+            reply(error("only `nv dev` can change the source, and this page is not connected to it".to_owned()));
+        }
+    })
 }
 
 /// Mounts the isolated DevTools UI inside `container_id`, inspecting `target` exclusively through
@@ -124,6 +147,7 @@ pub fn mount_devtools_dock(
         },
     )));
 
+    let panel = Rc::new(RefCell::new(Weak::new()));
     let callbacks = DevToolsCallbacks {
         on_dock_change: Some(Rc::new(|mode: DevToolsDockMode| {
             notify_host_js("__nvOnDevToolsDockChange", JsValue::from_str(mode.as_str()));
@@ -131,14 +155,14 @@ pub fn mount_devtools_dock(
         on_close: Some(Rc::new(|| {
             notify_host_js("__nvOnDevToolsClose", JsValue::UNDEFINED);
         })),
-        on_open_source: None,
+        source: Some(ask_source(Rc::clone(&panel))),
     };
 
     let sid = SurfaceId::from_raw_or_null(DEVTOOLS_SURFACE_ID);
     let (dt_app, state) = build_devtools_app(sid, transport, initial_dock, callbacks);
     let rw = ReactiveWebApp::new(dt_app, |_| {}).with_backend_setup(register_dev_web_systems);
 
-    let inner = start_surface_app_with_mode(
+    let inner = Rc::new(start_surface_app_with_mode(
         "nv-devtools",
         sid,
         container_id,
@@ -149,7 +173,8 @@ pub fn mount_devtools_dock(
             WebAppSession::with_app(surface_id, Box::new(rw), backend, viewport)
         },
         SurfaceRuntimeHooks::default(),
-    )?;
+    )?);
+    *panel.borrow_mut() = Rc::downgrade(&inner);
 
     Ok(WebDevToolsController { inner, state })
 }

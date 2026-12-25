@@ -1,0 +1,29 @@
+[package]
+name = "nativeview-edit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Edits of Rust source that keep every other byte, find a place again after the text changed, and can be undone"
+keywords = ["nativeview", "gui", "devtools", "hot-reload"]
+categories = ["development-tools", "gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-style-live = { workspace = true, features = ["compile"] }
+nativeview-view-syntax = { workspace = true }
+syn = { workspace = true }
+
+[dev-dependencies]
+nativeview-hash = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

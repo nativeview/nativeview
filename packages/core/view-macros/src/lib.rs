@@ -4,8 +4,8 @@
 //!
 //! Most applications import these macros through the
 //! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate (`use nativeview::prelude::*`)
-//! or `nativeview-view::prelude::*`. This crate single-sources `view!` parsing and deterministic
-//! `XXH64` `AnchorKey` hashing from `nativeview-view-syntax`.
+//! or `nativeview-view::prelude::*`. The parser of `view!` is `nativeview-view-syntax`, which tools use
+//! too.
 //!
 //! ![Native View Engine Reactivity & View Macro Flow](https://nativeview.org/assets/docs/reactivity-flow.svg)
 //!
@@ -61,7 +61,6 @@
 
 extern crate proc_macro;
 
-mod anchors;
 mod component;
 mod crate_root;
 mod flat_state;
@@ -70,8 +69,7 @@ mod view_macro;
 
 use proc_macro::TokenStream;
 
-/// Declarative 1:1 typed Rust builder sugar for `nativeview-view` with debug-only hot-patch
-/// anchors bit-exact identical to `nativeview-cli`'s `view_diff`.
+/// Declarative 1:1 typed Rust builder sugar for `nativeview-view`.
 ///
 /// Supports:
 /// - **Elements & components**: `Node(test_id: "card", style: ...) { ... }`, `Text("Hello")`,
@@ -111,7 +109,7 @@ use proc_macro::TokenStream;
 /// ```
 #[proc_macro]
 pub fn view(input: TokenStream) -> TokenStream {
-    view_macro::expand_view(input.into(), proc_macro::Span::call_site(), false).into()
+    view_macro::expand_view(input.into(), false).into()
 }
 
 /// [`view!`] for builds that lead from the screen to the source: everything it makes keeps its
@@ -122,7 +120,7 @@ pub fn view(input: TokenStream) -> TokenStream {
 /// use it are built with.
 #[proc_macro]
 pub fn view_with_origins(input: TokenStream) -> TokenStream {
-    view_macro::expand_view(input.into(), proc_macro::Span::call_site(), true).into()
+    view_macro::expand_view(input.into(), true).into()
 }
 
 /// Transforms a component function into a lazy concrete `View` struct executing its single

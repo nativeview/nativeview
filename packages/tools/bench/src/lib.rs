@@ -403,9 +403,7 @@ unsafe extern "C" {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nativeview_engine::HotPatchMsg;
-    use nativeview_store::{FlatResource, RowPatch};
-    use nativeview_tables::tables::{TextContent, Visual};
+    use nativeview_tables::tables::TextContent;
     use nativeview_tables::test_id::TestIdExt;
 
     #[test]
@@ -430,32 +428,5 @@ mod tests {
         let diff_bytes = surface.render_nv02_slice(FrameId(2));
         assert!(!diff_bytes.is_empty(), "press update must produce NV02 delta");
         assert_eq!(surface.store().row::<TextContent>(count_id).text(), "Count: 1");
-
-        let mut words = Vec::new();
-        let mut rp = RowPatch::new();
-        rp.set(Visual::OPACITY, 0.85);
-        assert!(FlatResource::write_words(&rp, &mut words));
-        let patch = HotPatchMsg::TemplatePatch {
-            generation: 1,
-            template_key: 0,
-            node_path: Vec::new(),
-            target_test_id: Some("bench-eyebrow".to_owned()),
-            row_patch_words: words,
-            text_updates: vec![(0, "Hot Patch Gen 1".to_owned())],
-            text_replacements: Vec::new(),
-        };
-        assert!(surface.enqueue_hot_patch(&patch));
-        let patch_bytes = surface.render_nv02_slice(FrameId(3));
-        assert!(!patch_bytes.is_empty(), "hot patch must emit NV02 delta");
-
-        let eyebrow_id = surface
-            .store()
-            .get_by_test_id("bench-eyebrow")
-            .expect("bench-eyebrow node");
-        assert_eq!(
-            surface.store().row::<TextContent>(eyebrow_id).text(),
-            "Hot Patch Gen 1"
-        );
-        assert!((surface.store().row::<Visual>(eyebrow_id).opacity() - 0.85).abs() < 1e-5);
     }
 }

@@ -98,4 +98,4 @@ Node::new().child(
 
 ## Hot reload
 
-`nv dev` diffs saved `view!` sources and patches literal text and `TypedStyle` values in place by `AnchorKey` (Tier 1, no rebuild); any logic edit falls back to a Tier-2 rebuild that keeps `StateSlab` state. See the [CLI reference](/reference/cli).
+While `nv dev` runs, a saved change of a class, a text, a style builder call, or a literal value of `Node`, `LeafNode`, or `Text` shows on screen without a build, everywhere the code is used. Any other change is built and swapped in, and signals keep their values. See [Change a value in the source](/guides/devtools#change-a-value-in-the-source) and the [CLI reference](/reference/cli).

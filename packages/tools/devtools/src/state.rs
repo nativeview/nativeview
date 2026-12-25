@@ -10,12 +10,13 @@ use std::rc::Rc;
 
 use nativeview_engine::devtools::{
     A11yAuditSnapshot, DevToolsPluginMeta, DevToolsRequest, DevToolsResponse, DevToolsTransport,
-    NodeDetailInfo, PluginSurfaceFrame, ReactiveGraphWire, SourcePlace, TimelineSnapshot,
+    NodeDetailInfo, PluginSurfaceFrame, ReactiveGraphWire, TimelineSnapshot,
     TreeNodeInfo, TreeSnapshot, WarningEntry, WireValue,
 };
 use nativeview_reactive::{untrack, LocalSignal};
 
 use crate::dock::DevToolsDockMode;
+use crate::source::edit::{SourceEditing, SourceFn};
 
 /// Overlay flag bit for Box Model rings (`InspectorFlags::BOX_MODEL`).
 pub const OVERLAY_BOX_MODEL: u8 = 1 << 0;
@@ -61,9 +62,6 @@ pub enum DevToolsTab {
     Plugin(String),
 }
 
-/// Opens a place in the developer's editor, or says why it cannot.
-pub type OpenSourceFn = Rc<dyn Fn(&SourcePlace) -> Result<(), String>>;
-
 /// Optional host-level UI callbacks wired by the shell hosting [`crate::devtools_view`].
 #[derive(Clone, Default)]
 pub struct DevToolsCallbacks {
@@ -71,8 +69,8 @@ pub struct DevToolsCallbacks {
     pub on_dock_change: Option<Rc<dyn Fn(DevToolsDockMode)>>,
     /// Invoked when the user clicks the DevTools close (`×`) button.
     pub on_close: Option<Rc<dyn Fn()>>,
-    /// Invoked when the user clicks a place in the source. Without it places are plain text.
-    pub on_open_source: Option<OpenSourceFn>,
+    /// Asks `nv dev` about the source, where the transport reaches only the app.
+    pub source: Option<SourceFn>,
 }
 
 /// Active inline field editor draft (`table`, `field`, `raw_text`).
@@ -91,6 +89,7 @@ pub struct FieldEditDraft {
 pub struct DevToolsState {
     transport: SharedTransport,
     callbacks: DevToolsCallbacks,
+    pub(crate) source: SourceEditing,
     /// Current dock mode (`Right` = Mode B default, `Bottom` = Mode B, `Detached` = Mode A).
     pub dock_mode: LocalSignal<DevToolsDockMode>,
     /// Active top tab (`Elements` or `Warnings`).
@@ -148,6 +147,7 @@ impl DevToolsState {
         let state = Self {
             transport,
             callbacks,
+            source: SourceEditing::new(),
             dock_mode: LocalSignal::new(initial_dock),
             active_tab: LocalSignal::new(DevToolsTab::Elements),
             dark_mode: LocalSignal::new(true),
@@ -193,6 +193,7 @@ impl DevToolsState {
             max_depth: 0,
         }) {
             DevToolsResponse::Tree(snap) => {
+                self.source_refreshed();
                 self.overlay_flags.set(snap.overlay_flags);
                 let host_sel = snap.selected_node;
                 let cur_sel = untrack(|| self.selected_id.get());
@@ -287,8 +288,9 @@ impl DevToolsState {
             include_defaults,
         }) {
             DevToolsResponse::NodeDetail(d) => {
-                self.detail.set(Some(d));
+                self.detail.set(Some(d.clone()));
                 self.status_error.set(None);
+                self.read_source(d);
                 self.refresh_node_plugin_sections(node_id);
             }
             DevToolsResponse::Error { message, .. } => {
@@ -536,21 +538,14 @@ impl DevToolsState {
 
     /// Requests closing the DevTools UI.
     pub fn close(&self) {
+        self.cancel_source();
         if let Some(cb) = self.callbacks.on_close.as_ref() {
             cb();
         }
     }
 
-    /// Whether the host can open a place in the source.
-    pub fn can_open_source(&self) -> bool {
-        self.callbacks.on_open_source.is_some()
-    }
-
-    /// Opens `place` in the developer's editor.
-    pub fn open_source(&self, place: &SourcePlace) {
-        if let Some(open) = self.callbacks.on_open_source.as_ref() {
-            self.status_error.set(open(place).err());
-        }
+    pub(crate) fn source_fn(&self) -> Option<SourceFn> {
+        self.callbacks.source.clone()
     }
 
     /// Computes visible tree rows honoring `search_query` (retaining ancestors of matches) and

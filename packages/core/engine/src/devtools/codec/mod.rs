@@ -6,7 +6,7 @@ mod response;
 
 use core::fmt;
 
-use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
 
 use super::types::{
     DevToolsRequest, WireFieldSnapshot, WireTableSnapshot, WireValue,
@@ -21,8 +21,8 @@ pub const DEVTOOLS_WIRE_MAGIC: [u8; 16] = *b"NV_DEVTOOLS\0\0\0\0\0";
 pub const DEVTOOLS_WIRE_VERSION: u8 = 2;
 
 pub(super) const MAX_LIST: usize = 65_536;
-/// Least size of an encoded [`SourcePlace`]: file length, line, column, no code.
-pub(super) const MIN_PLACE_BYTES: usize = 13;
+/// Least size of an encoded [`SourcePlace`].
+pub(super) const MIN_PLACE_BYTES: usize = SourcePlace::MIN_ENCODED_BYTES;
 /// Least size of an encoded [`ComponentUse`]: name length, two missing places, no inputs.
 const MIN_COMPONENT_BYTES: usize = 10;
 const KIND_REQUEST: u8 = 1;
@@ -81,19 +81,11 @@ pub(super) fn read_rect(r: &mut ByteReader<'_>) -> Result<LayoutRect, DevToolsDe
 }
 
 pub(super) fn write_place(w: &mut ByteWriter, p: &SourcePlace) -> Result<(), CodecError> {
-    w.write_str_max(&p.file, DEFAULT_MAX_BYTES)?;
-    w.write_u32(p.line);
-    w.write_u32(p.col);
-    w.write_opt(p.code.as_deref(), |w, c| w.write_str_max(c, DEFAULT_MAX_BYTES))
+    p.encode(w)
 }
 
 pub(super) fn read_place(r: &mut ByteReader<'_>) -> Result<SourcePlace, CodecError> {
-    Ok(SourcePlace {
-        file: r.read_string(DEFAULT_MAX_BYTES)?,
-        line: r.read_u32()?,
-        col: r.read_u32()?,
-        code: r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?,
-    })
+    SourcePlace::decode(r)
 }
 
 pub(super) fn write_components(w: &mut ByteWriter, list: &[ComponentUse]) -> Result<(), CodecError> {
@@ -402,6 +394,10 @@ impl DevToolsRequest {
                 w.write_u32(*node_id);
                 w.write_bool(*dark_mode);
             }
+            Self::Source(request) => {
+                w.write_u8(20);
+                request.encode(&mut w)?;
+            }
         }
         Ok(w.into_bytes())
     }
@@ -489,6 +485,7 @@ impl DevToolsRequest {
                 node_id: r.read_u32()?,
                 dark_mode: r.read_bool()?,
             },
+            20 => Self::Source(NvDecode::decode(&mut r)?),
             other => return Err(DevToolsDecodeError::UnknownVariant(other)),
         };
         r.finish()?;

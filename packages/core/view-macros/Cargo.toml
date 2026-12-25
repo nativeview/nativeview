@@ -26,14 +26,13 @@ quote = { workspace = true }
 syn = { workspace = true }
 
 [dev-dependencies]
-nativeview-view = { path = "../view", features = ["hot-reload", "macros"] }
+nativeview-view = { path = "../view", features = ["macros"] }
 nativeview-reactive = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-abi = { version = "=0.1.0", path = "../abi", default-features = false }
 nativeview-engine = { version = "=0.1.0", path = "../engine", default-features = false }
-nativeview-hot-reload = { workspace = true }
 nativeview-test-support = { workspace = true, features = ["text"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

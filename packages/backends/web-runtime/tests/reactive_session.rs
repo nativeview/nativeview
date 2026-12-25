@@ -406,46 +406,33 @@ fn reactive_web_app_async_poll_work_and_max_pumps_yield_discipline() {
     );
 }
 
-#[cfg(feature = "dev")]
+#[cfg(feature = "origins")]
 #[test]
-fn reactive_web_app_applies_hot_patch_through_web_app_session() {
+fn an_edit_of_the_source_reaches_the_page() {
     use nativeview_backend_web_runtime::HotReloadAction;
+    use nativeview_codec::NvEncode;
     use nativeview_engine::HotPatchMsg;
-    use nativeview_view::AnchoredView;
+    use nativeview_style_live::{Code, Edit, Expr};
 
-    const ANCHOR: u64 = 0xDEAD_BEEF_1020_3040;
+    let line = line!() + 3;
     let mut session = WebAppSession::new_reactive(
         SurfaceId::ROOT,
-        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
-            AnchoredView::new(ANCHOR, Node::new().child(Text("before-patch")))
-        }),
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || Text("before")),
         |_| {},
         WebBackend::new(),
         default_vp(),
     );
     session.render_initial().expect("initial frame");
-    assert!(session.render_html().contains("before-patch"));
+    assert!(session.render_html().contains("before"));
 
-    let action = session
-        .handle_hot_patch(HotPatchMsg::TemplatePatch {
-            generation: 1,
-            template_key: ANCHOR,
-            node_path: Vec::new(),
-            target_test_id: None,
-            row_patch_words: Vec::new(),
-            text_updates: vec![(0, "after-patch".into())],
-            text_replacements: Vec::new(),
-        })
-        .expect("hot patch");
-    assert!(matches!(
-        action,
-        HotReloadAction::TemplatePatched {
-            generation: 1,
-            template_key: ANCHOR,
-            mutations,
-        } if mutations > 0
-    ));
-    assert!(session.render_html().contains("after-patch"));
+    let edits = |code| {
+        let edit = Edit { file: file!().into(), line, column: 59, code: Code::Value(code) };
+        HotPatchMsg::SourceEdits { generation: 1, edits: vec![edit].encode_to_vec().unwrap() }
+    };
+    let action = session.handle_hot_patch(edits(Expr::Str("after".into()))).expect("the page shows it");
+    assert!(matches!(action, HotReloadAction::Patched { generation: 1, mutations } if mutations > 0));
+    assert!(session.render_html().contains("after"));
+    assert!(session.handle_hot_patch(edits(Expr::Const("app::TITLE".into()))).is_err(), "needs a build");
 }
 
 #[test]

@@ -14,7 +14,7 @@
 //! Cyan4973 XXH64 output:
 //!
 //! ```rust
-//! use nativeview_hash::{const_id, xxh64, AnchorKey, Key64, Xxh64Hasher};
+//! use nativeview_hash::{const_id, xxh64, Key64, Xxh64Hasher};
 //!
 //! // Compile-time identity keys (resolved once at build time):
 //! const VISUAL_TABLE: Key64 = Key64::of("nv.visual");
@@ -29,12 +29,6 @@
 //! hasher.update(b"native");
 //! hasher.update(b"view");
 //! assert_eq!(hasher.digest(), xxh64(b"nativeview", 0));
-//!
-//! // Cross-platform AST anchor key for hot-reload patching:
-//! let a = AnchorKey::compute("./src\\app.rs", 0, &[1, 2]);
-//! let b = AnchorKey::compute("src/app.rs", 0, &[1, 2]);
-//! assert_eq!(a, b);
-//! assert!(a.is_some());
 //! ```
 //!
 //! ## Architecture & Key Types
@@ -42,8 +36,6 @@
 //! - [`xxh64`] & [`const_id`] — `const fn` Cyan4973-compatible 64-bit XXH64 over `&[u8]` and `&str`.
 //! - [`Key64`] — `#[repr(transparent)]` 64-bit identity key with [`Key64::lo`] / [`Key64::hi`]
 //!   32-bit halves so 53-bit JavaScript and Dart-web runtimes compare keys without `BigInt`.
-//! - [`AnchorKey`] — Collision-free 64-bit AST site anchor normalized across Windows/POSIX paths
-//!   (`0` maps to `1`; [`AnchorKey::NONE`] marks unkeyed patches).
 //! - [`Xxh64Hasher`] — Streaming `const`-capable hasher implementing [`core::hash::Hasher`] with
 //!   canonical float hashing ([`Xxh64Hasher::update_f32`]).
 //! - `is_sha256_hex`, `hex_lower` (feature `alloc`) and `sha256_bytes` / `sha256_hex` (feature
@@ -65,7 +57,6 @@ pub use digest::is_sha256_hex;
 #[cfg(feature = "sha256")]
 pub use digest::{sha256_bytes, sha256_hex};
 
-use core::fmt;
 use core::hash::Hasher;
 
 /// XXH64 reference prime constant `PRIME64_1`.
@@ -317,116 +308,6 @@ impl Key64 {
     #[inline]
     pub const fn hi(self) -> u32 {
         (self.0 >> 32) as u32
-    }
-}
-
-/// Collision-free 64-bit `XXH64` anchor identity for a patchable `view!` AST site:
-/// `xxh64(normalized_rel_file \0 ordinal_le \0 static_ast_path_u16_le)` (`0 -> 1`).
-///
-/// `AnchorKey::NONE` (`0`) is reserved for unkeyed patches (e.g. `target_test_id` or untargeted
-/// exact `text_replacements`).
-///
-/// # Examples
-///
-/// ```rust
-/// use nativeview_hash::AnchorKey;
-///
-/// let key = AnchorKey::compute("src/views/card.rs", 0, &[0, 3]);
-/// assert!(key.is_some());
-/// assert_eq!(AnchorKey::from_raw(key.raw()), Some(key));
-/// assert_eq!(AnchorKey::from_raw(0), None);
-/// ```
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
-pub struct AnchorKey(pub u64);
-
-impl AnchorKey {
-    /// Sentinel value meaning "no anchor key".
-    pub const NONE: Self = Self(0);
-
-    /// Wraps a raw `u64` value as an [`AnchorKey`] (where `0` represents [`Self::NONE`]).
-    #[inline]
-    pub const fn new(raw: u64) -> Self {
-        Self(raw)
-    }
-
-    /// Converts a non-zero raw `u64` into `Some(AnchorKey)`, returning `None` for `0`.
-    #[inline]
-    pub const fn from_raw(raw: u64) -> Option<Self> {
-        if raw == 0 { None } else { Some(Self(raw)) }
-    }
-
-    /// Returns the underlying raw `u64` value (`0` for [`Self::NONE`]).
-    #[inline]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-
-    /// Returns `true` if this key is [`Self::NONE`] (`0`).
-    #[inline]
-    pub const fn is_none(self) -> bool {
-        self.0 == 0
-    }
-
-    /// Returns `true` if this key is non-zero.
-    #[inline]
-    pub const fn is_some(self) -> bool {
-        self.0 != 0
-    }
-
-    /// Computes the canonical `AnchorKey` for `(rel_file, ordinal, static_ast_path)` with zero
-    /// heap allocations.
-    ///
-    /// Normalizes Windows `\` separators to `/` and strips leading `./` or `.\` segments so
-    /// compile-time `view!` macro anchors and `nv dev` (`view_diff`) always agree across OSes.
-    /// Never returns [`AnchorKey::NONE`] (`0` maps to `1`).
-    pub fn compute(rel_file: &str, ordinal: u32, static_ast_path: &[u16]) -> Self {
-        let mut h = Xxh64Hasher::new(0);
-        let mut bytes = rel_file.as_bytes();
-        while bytes.len() >= 2 && bytes[0] == b'.' && (bytes[1] == b'/' || bytes[1] == b'\\') {
-            bytes = &bytes[2..];
-        }
-        let mut seg_start = 0usize;
-        for (i, &b) in bytes.iter().enumerate() {
-            if b == b'\\' {
-                if seg_start < i {
-                    h.update(&bytes[seg_start..i]);
-                }
-                h.update(b"/");
-                seg_start = i + 1;
-            }
-        }
-        if seg_start < bytes.len() {
-            h.update(&bytes[seg_start..]);
-        }
-        h.update(b"\0");
-        h.update_u32(ordinal);
-        h.update(b"\0");
-        for &step in static_ast_path {
-            h.update(&step.to_le_bytes());
-        }
-        let digest = h.digest();
-        Self(if digest == 0 { 1 } else { digest })
-    }
-}
-
-impl From<u64> for AnchorKey {
-    #[inline]
-    fn from(raw: u64) -> Self {
-        Self(raw)
-    }
-}
-
-impl From<AnchorKey> for u64 {
-    #[inline]
-    fn from(key: AnchorKey) -> Self {
-        key.0
-    }
-}
-
-impl fmt::Display for AnchorKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "AnchorKey(0x{:016x})", self.0)
     }
 }
 

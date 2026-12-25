@@ -8,9 +8,9 @@ Mounts any `native-view-engine` reactive app directly into browser DOM via `nati
 2. **`WebBackend::mount_into(container)`** decodes the `CommandBuffer` and mutates real `web_sys::Element` nodes, applying Flexbox `LayoutProps` + `StyleProps` via `HtmlElement::style().set_css_text(...)`.
 3. **Interactive DOM Events**: Table-scoped `EventSet` listeners (`InteractionEvent::Press`, `TextInputEvent::Change`, etc.) drive lazy `0 -> 1` / `1 -> 0` root DOM delegation via `SurfaceEventTracker`, pushing 64-byte `NvEvent`s into a shared `Rc<RefCell<EventBatchBuf>>` and triggering an immediate incremental re-render (`drain_events -> ReactiveRuntimeApp::dispatch_events -> commit_to`).
 4. **2-Tier Hot Reload (`nv dev`, `dev` bundle only)**: `?dev` connects a browser `WebSocket` to `ws://<host>:8089` (`?ws=<url>` picks another endpoint) consuming binary `NV_HOT_PATCH` `nativeview_engine::HotPatchMsg` frames (text frames are ignored):
-   - `template_patch`: Applies Tier-1 live text/style updates directly (<50ms, zero page reload).
-   - `dylib_reload`: Logs generation & build time and cleanly reloads the page.
-   - `dev_status`: Logs status and updates the top HUD badge.
+   - `SourceEdits`: Shows edited classes, texts and values in the running app, without a page reload.
+   - `DylibReload`: Logs generation & build time and cleanly reloads the page.
+   - `DevStatus`: Logs status and updates the top HUD badge.
 
 ## Prerequisites
 

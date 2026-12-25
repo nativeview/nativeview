@@ -1,0 +1,46 @@
+[package]
+name = "nativeview-style-live"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Edited utility classes and style builder calls in a running nativeview app, without a compiler."
+keywords = ["nativeview", "gui", "style", "tailwind", "hot-reload"]
+categories = ["development-tools", "gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# Source to program, for tools.
+compile = ["dep:nativeview-style-lower", "dep:proc-macro2", "dep:quote", "dep:syn"]
+# Carries out a program, for apps in development builds.
+run = ["dep:nativeview-style", "dep:nativeview-tables"]
+
+[dependencies]
+nativeview-codec = { workspace = true }
+# Classes such as `transition-colors` are builders of this feature.
+nativeview-style = { workspace = true, optional = true, features = ["physics"] }
+nativeview-style-lower = { workspace = true, optional = true }
+nativeview-tables = { workspace = true, optional = true }
+proc-macro2 = { workspace = true, optional = true }
+quote = { workspace = true, optional = true }
+syn = { workspace = true, optional = true, features = ["full"] }
+
+[dev-dependencies]
+criterion = { workspace = true }
+nativeview-style-live = { path = ".", features = ["compile", "run"] }
+nativeview-test-support = { workspace = true }
+
+[[bench]]
+name = "eval"
+harness = false
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

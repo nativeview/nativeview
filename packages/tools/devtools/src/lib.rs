@@ -14,6 +14,7 @@ pub mod dock;
 mod inspector_pane;
 pub mod palette;
 mod plugin;
+mod pressable;
 mod reactivity_pane;
 #[cfg(feature = "skia")]
 pub mod skia_dock;
@@ -38,6 +39,7 @@ pub use dock::{
 };
 pub use nativeview_view::devtools::{kit, PluginSurfaceView, PluginUiContext, ViewDevToolsPlugin};
 pub use palette::DevToolsPalette;
+pub use source::edit::{SourceFn, SourceReply};
 #[cfg(feature = "skia")]
 pub use skia_dock::{run_detached_devtools_window, DockedSkiaSession};
 pub use state::{

@@ -6,16 +6,16 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{select, unbounded, Receiver, Sender};
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
-use nativeview_engine::HotPatchMsg;
 
 use crate::pair::PairControlMsg;
-use crate::hot_diff;
-use crate::hot_diff::cache::WatchSnapshot;
 
 use super::control::{DevCoordinator, WatchTrigger};
+use super::live::{Live, WatchSnapshot};
+use super::tier1::Tier1;
 use super::tty::DevLogSink;
-use super::watch::{classify_watch_changes_logged, collect_relevant_paths, drain_notify_events};
+use super::watch::{collect_relevant_paths, drain_notify_events};
 use super::ws::DevWsHub;
+use crate::source::Show;
 
 /// Shared runtime handles consumed by [`run_watch_loop`].
 pub(crate) struct WatchLoopState {
@@ -65,12 +65,31 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     } = state;
 
     let mut has_built_once = initial_ok;
-    let mut watch_cache = hot_diff::WatchCache::with_workspace_root(workspace_root);
+    let mut live = Live::new(&workspace_root, coord.sources());
+    let tier1 = Tier1 {
+        ws_hub,
+        pair_tx_slot: Arc::clone(&pair_tx_slot),
+        coord: Arc::clone(&coord),
+        dev_log: Arc::clone(&dev_log),
+    };
     if has_built_once {
-        watch_cache.adopt_snapshot(initial_snapshot);
+        live.adopt_snapshot(initial_snapshot);
     } else {
-        watch_cache.record_attempted_snapshot(&initial_snapshot, &[]);
+        live.record_failed(initial_snapshot);
     }
+    // Builds what is saved now.
+    let rebuild = |live: &mut Live, has_built_once: &mut bool, generation: u64, paths: &[PathBuf], why: &str| {
+        let snapshot = Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, paths);
+        if !build_once(generation, paths, "tier2", Some(why)) {
+            live.record_failed(snapshot);
+            return;
+        }
+        live.adopt_snapshot(snapshot);
+        if !std::mem::replace(has_built_once, true) {
+            start_pair_server();
+            let _ = skia_ready_tx.try_send(());
+        }
+    };
 
     let (notify_tx, notify_rx) = unbounded();
     let mut watcher = RecommendedWatcher::new(
@@ -87,15 +106,17 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     }
 
     let mut generation = 1u64;
+    let mut built_generation = generation;
     dev_log.info(&format!(
         "Watching {} root(s) ({} cached .rs file(s) for Tier-1 hot-patch; Ctrl-C to stop)...",
         watch_roots.len(),
-        watch_cache.len()
+        live.len()
     ));
     loop {
         let mut changed_paths: Vec<PathBuf> = Vec::new();
         let mut force_scan_epoch: Option<u64> = None;
-        let mut manual_rebuild = false;
+        let mut rebuild_because: Option<String> = None;
+        let mut show_reply: Option<Sender<Option<String>>> = None;
 
         select! {
             recv(notify_rx) -> ev => {
@@ -113,7 +134,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                     Ok(WatchTrigger::ForceScan { paths, target_scan_epoch }) => {
                         force_scan_epoch = Some(target_scan_epoch);
                         drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, &mut changed_paths);
-                        for p in watch_cache.disk_changed_paths_with_assets(
+                        for p in live.disk_changed_paths(
                             &watch_roots,
                             &web_asset_paths,
                             &excluded_dirs,
@@ -124,8 +145,34 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                             }
                         }
                     }
-                    Ok(WatchTrigger::ForceRebuild) => {
-                        manual_rebuild = true;
+                    Ok(WatchTrigger::ForceRebuild { why }) => {
+                        rebuild_because = Some(why);
+                    }
+                    // Several hosts can refuse the same edits, and one build is enough.
+                    Ok(WatchTrigger::HostNeedsBuild { refused, .. }) if refused <= built_generation => continue,
+                    Ok(WatchTrigger::HostNeedsBuild { why, .. }) => {
+                        rebuild_because = Some(why);
+                    }
+                    Ok(WatchTrigger::Show(show)) if show.is_too_late() => {}
+                    Ok(WatchTrigger::Show(Show::Preview { path, text, reply, .. })) => {
+                        let shown = live.preview(path, &text).and_then(|()| live.message(generation + 1));
+                        if let Ok(message) = &shown {
+                            generation += 1;
+                            tier1.preview(message, generation);
+                        }
+                        // What was shown before stays.
+                        let _ = reply.send(shown.err());
+                    }
+                    Ok(WatchTrigger::Show(Show::EndPreview { reply })) => {
+                        if live.end_preview() {
+                            generation += 1;
+                            show_saved(&live, &tier1, generation);
+                        }
+                        let _ = reply.send(None);
+                    }
+                    Ok(WatchTrigger::Show(Show::Saved { path, reply })) => {
+                        changed_paths.push(path);
+                        show_reply = Some(reply);
                     }
                     Ok(WatchTrigger::Shutdown) => {
                         if let Some(tx) = pair_tx_slot
@@ -142,152 +189,78 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
             }
         }
 
-        if manual_rebuild {
-            let pre_build_snap = hot_diff::WatchCache::snapshot_roots_with_assets(
-                &watch_roots,
-                &web_asset_paths,
-                &excluded_dirs,
-            );
+        if let Some(why) = rebuild_because {
             generation += 1;
-            if build_once(generation, &[], "tier2", Some("manual rebuild shortcut")) {
-                let first_success = !has_built_once;
-                has_built_once = true;
-                watch_cache.adopt_snapshot(pre_build_snap);
-                if first_success {
-                    start_pair_server();
-                    let _ = skia_ready_tx.try_send(());
-                }
-            }
+            built_generation = generation;
+            rebuild(&mut live, &mut has_built_once, generation, &[], &why);
             continue;
         }
 
+        // What a tool saved is seen a second time when the system reports it.
+        changed_paths.retain(|path| live.is_new(path));
         if !changed_paths.is_empty() {
-            let next_gen = generation + 1;
-            let t_diff = Instant::now();
-            let (tier1_patches, fallback_reason) = if force_tier2_for_web {
-                (Vec::new(), Some("standalone web PWA requires WASM rebuild".to_owned()))
+            // What was tried out ends with the save. The message about the save says so too: what was
+            // there before is not shown in between.
+            let was_trying = live.end_preview();
+            generation += 1;
+            let since = Instant::now();
+            let saved = if force_tier2_for_web {
+                Err("standalone web PWA requires WASM rebuild".to_owned())
+            } else if !has_built_once {
+                Err("awaiting first successful build".to_owned())
             } else {
-                classify_watch_changes_logged(
-                    has_built_once,
-                    &changed_paths,
-                    &mut watch_cache,
-                    next_gen,
-                    Some(&dev_log),
-                )
+                live.save(&changed_paths).and_then(|changed| Ok((live.message(generation)?, changed)))
             };
-            if let Some(reason) = fallback_reason {
-                if let Some(first) = changed_paths.first() {
-                    dev_log.info(&format!(
-                        "[tier-2] {} ({reason}) — rebuilding...",
-                        first.display()
-                    ));
-                }
-                // Snapshot watched `.rs` files + web assets BEFORE invoking Cargo so any edit
-                // saved mid-build differs from the adopted baseline on the next scan.
-                let pre_build_snap = hot_diff::WatchCache::snapshot_roots_with_assets(
-                    &watch_roots,
-                    &web_asset_paths,
-                    &excluded_dirs,
-                );
-                generation = next_gen;
-                if build_once(generation, &changed_paths, "tier2", Some(&reason)) {
-                    let first_success = !has_built_once;
-                    has_built_once = true;
-                    watch_cache.adopt_snapshot(pre_build_snap);
-                    if first_success {
-                        start_pair_server();
-                        let _ = skia_ready_tx.try_send(());
-                    }
-                } else {
-                    watch_cache.record_attempted_snapshot(&pre_build_snap, &changed_paths);
-                }
-            } else if tier1_patches.is_empty() {
-                if let Some(first) = changed_paths.first() {
-                    dev_log.info(&format!(
-                        "[watch] {} — comment/whitespace-only edit (no-op)",
-                        first.display()
-                    ));
-                }
-                coord.record_noop(generation, &changed_paths);
-            } else {
-                // Assign a distinct monotonic generation to each Tier-1 patch message and
-                // publish `last_gen` to `coord` BEFORE broadcasting / batch-sending to pair
-                // so multi-element edits settle only after the final patch is rendered.
-                let mut stamped_ws: Vec<HotPatchMsg> = Vec::new();
-                let mut pair_batch: Vec<Vec<u8>> = Vec::new();
-                let mut patched_paths: Vec<PathBuf> = Vec::new();
-                for (path, messages) in tier1_patches {
-                    patched_paths.push(path);
-                    for mut msg in messages {
+            if let Some(reply) = show_reply.take() {
+                let _ = reply.send(saved.as_ref().err().cloned());
+            }
+            let first = changed_paths[0].display();
+            match saved {
+                Err(reason) => {
+                    if was_trying {
+                        show_saved(&live, &tier1, generation);
                         generation += 1;
-                        if let HotPatchMsg::TemplatePatch { generation: ref mut g, .. } = msg {
-                            *g = generation;
-                        }
-                        if let Ok(bytes) = msg.to_bytes() {
-                            pair_batch.push(bytes);
-                        }
-                        stamped_ws.push(msg);
                     }
+                    dev_log.info(&format!("[tier-2] {first} ({reason}) — rebuilding..."));
+                    built_generation = generation;
+                    rebuild(&mut live, &mut has_built_once, generation, &changed_paths, &reason);
                 }
-                let last_gen = generation;
-                let seq = coord.begin_cycle(last_gen, "tier1", &changed_paths, None);
-                let elapsed_ms = t_diff.elapsed().as_millis() as u64;
-                let pair_tx = pair_tx_slot
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                let has_pair = pair_tx.is_some() && !pair_batch.is_empty();
-                coord.record_built(
-                    seq,
-                    last_gen,
-                    "tier1",
-                    &changed_paths,
-                    elapsed_ms,
-                    None,
-                    None,
-                    0,
-                    has_pair,
-                );
-                for msg in &stamped_ws {
-                    let _ = ws_hub.broadcast(msg);
+                Ok((_, changed)) if changed.is_empty() => {
+                    dev_log.info(&format!("[watch] {first} — nothing on screen is different (no-op)"));
+                    if was_trying {
+                        show_saved(&live, &tier1, generation);
+                    } else {
+                        generation -= 1;
+                    }
+                    coord.record_noop(generation, &changed_paths);
                 }
-                if let Some(tx) = pair_tx
-                    && !pair_batch.is_empty()
-                    && tx
-                        .send(PairControlMsg::Tier1Batch {
-                            generation: last_gen,
-                            patches: pair_batch,
-                        })
-                        .is_err()
-                {
-                    coord.mark_pair_send_failed(
-                        last_gen,
-                        "pairing session thread exited".to_owned(),
-                    );
-                }
-                for path in patched_paths {
-                    let status = HotPatchMsg::DevStatus {
-                        message: format!(
-                            "[tier-1] patched {} in {}ms (0 cargo build)",
-                            path.display(),
-                            elapsed_ms
-                        ),
-                        latency_ms: elapsed_ms,
-                    };
-                    let _ = ws_hub.broadcast(&status);
-                    dev_log.info(&format!(
-                        "[tier-1] patched {} in {elapsed_ms}ms (0 cargo build)",
-                        path.display()
-                    ));
-                }
-                if sync_standalone_web_on_tier1 {
-                    sync_standalone_web();
+                Ok((message, changed)) => {
+                    tier1.save(&message, generation, &changed, since);
+                    if sync_standalone_web_on_tier1 {
+                        sync_standalone_web();
+                    }
                 }
             }
+        }
+        // The system was faster to report the file, and it is built or shown already. Something that was
+        // tried out before the save can have come behind that.
+        if let Some(reply) = show_reply {
+            if live.end_preview() {
+                generation += 1;
+                show_saved(&live, &tier1, generation);
+            }
+            let _ = reply.send(live.has_failed().then(|| "the build failed".to_owned()));
         }
 
         if let Some(epoch) = force_scan_epoch {
             coord.mark_scan_completed(epoch);
         }
+    }
+}
+
+/// Shows what is saved, after something else was tried out.
+fn show_saved(live: &Live, tier1: &Tier1, generation: u64) {
+    if let Ok(message) = live.message(generation) {
+        tier1.preview(&message, generation);
     }
 }

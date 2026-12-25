@@ -1,6 +1,6 @@
 # Studio: designing and editing an app in its own source
 
-> **Status:** Direction approved (2026-12-24). Two prototypes on the branch `feat/design-studio` answered the open technical questions (§ 3.5, § 5.3). Nothing is shipped.
+> **Status:** Direction approved (2026-12-24). Slices 1 and 2 are shipped (§ 12). The prototype for slice 4 is on the branch `feat/design-studio` (§ 5.3).
 > **Scope:** `packages/core/{style,view,view-macros,style-macros,reactive}` (origins, live structure), new `packages/tools/edit` (edit engine), new `packages/tools/studio` (the app), `packages/tools/cli` (project service, MCP), new `packages/modules/graphic` (drawing)
 > **Backlog:** Studio
 
@@ -133,7 +133,7 @@ target = a thing in the project (component, element, variant, token, …), never
 
 - **Smallest change.** An edit replaces the bytes of one value or inserts one element in the style of its neighbors. Comments and formatting around it stay. Undo restores the exact bytes.
 - **Checked before it is written.** Props, their types, and their defaults come from `#[component]`. An unknown prop, a wrong type, or a missing required prop is refused with a reason.
-- **Same meaning everywhere.** A class is parsed by `nativeview-style-syntax`, the parser of the macros. The service lowers it to the same `RowPatch` words the macro would emit.
+- **Same meaning everywhere.** A class is translated by `nativeview-style-lower`, the code behind the macros. An edit therefore looks like the next build (§ 5.4).
 - **One undo step per gesture.** While the pointer moves, only the running app changes. Releasing writes the source once.
 
 ### 4.1 Identity
@@ -158,11 +158,9 @@ The service applies edits one after another, whoever sends them. Two people chan
 
 | Change | How | Needs a compiler |
 | :-- | :-- | :-- |
-| value: class, style, text, number | `RowPatch` onto the live nodes | no |
+| value: class, style, text, number | the write at that place runs again with the new code (§ 5.4) | no |
 | structure: move, wrap, insert, remove, known component with literal props | new template for the running `view!` (§ 5.2) | no |
 | logic: a new expression, handler, or prop | rebuild and swap; state is kept | yes, in the background |
-
-Hot reload patches text, numbers, and `TypedStyle` chains today. It does not patch class literals, although they are the most frequent way styles are written in the example apps (593 of 1,342 style arguments, against 235 chains).
 
 Studio only sends edits that are correct by construction, and every edit is still compiled in the background. If that fails, the edit is taken back and explained. A designer never sees a compiler message.
 
@@ -194,6 +192,18 @@ The last row is why § 4.1 names state by identity. `create_keyed_child_scope` a
 The prototype mounts the whole page again. In an unoptimized build that takes 0.1 to 0.2 ms for the small page, 3.4 ms for 1,007 nodes, and 74 ms for 10,007 (median of 9). Mounting only the component that changed is therefore part of slice 4, not a later optimization.
 
 Not shown yet: that `view!` can emit such a table for every element, that `#[component]` can register its constructor, and loops and conditions as slots inside a changed structure.
+
+### 5.4 A changed class, text, or value
+
+An app knows nothing about class names: parsing them is work for the compiler, and no app may link the parser. So `nv` translates an edited class into the same builder calls that `tw!` would generate, and sends the calls as data. The app carries them out by name with its own theme, platform, and direction (`nativeview-style-live`). There is no second implementation of a class that could mean something else: a test compares both for every documented class, in seven surroundings.
+
+The app applies the calls to a *place*. A recorded write (§ 3.1) can run again, so a style is made once more from its writes, with the new code where a place was edited. That is why an edit shows in every use at once, in a view that opens later, after the theme changes, and in the branch of a condition that is not on screen yet.
+
+The values of an element and its text work the same way. The app keeps how each one is written, and writes all of a node again, in their order, when one of them was edited. A text with expressions in it is sent as its parts (`"{count} left"` is hole 0 and a text), because only the compiler can carry out an expression. So the words can change, and an expression can move or go, but a new one needs a build.
+
+`nv` never sends a difference to the last message. It compares the source of the build with the source of now, and sends everything that differs. Undoing an edit is then the same as any other save, and a host that connects late is told the same as all others.
+
+What the app cannot carry out, such as `padding(theme::GAP)`, it refuses, and `nv` builds.
 
 ## 6. Variants of the world: examples and checks
 
@@ -298,8 +308,8 @@ Content that comes from a store was written in the store. The same selection and
 | Today | Becomes |
 | :-- | :-- |
 | `SetFieldOverride` (changes that vanish) | an edit, previewed and written |
-| `view_diff` and `hot_diff` lowering | `nativeview-edit`, one lowering for both |
-| `AnchorKey` as address of an element | the recorded place, looked up in the source of the build. DevTools already uses it |
+| `view_diff` and `hot_diff` lowering | `nativeview_edit::live_edits` and places. Done |
+| `AnchorKey` as address of an element | the recorded place, looked up in the source of the build. Done |
 | `PlaygroundMeta`, workbench samples | examples |
 | `ThemeStudio` export as text to paste | edits of the theme |
 | `nv add` templates beside `nativeview-ui` | one source for both |
@@ -311,7 +321,7 @@ Each one is a complete path from a click to the source, with an agent able to do
 | # | Slice | Done when |
 | --: | :-- | :-- |
 | 1 | **Origins.** § 3 for elements, components, styles, props. Shipped | in the two example apps that use most of the engine, each value that differs from its default has a place, checked by a test; release builds contain nothing of it; its price in development builds is known |
-| 2 | **Change a component.** Edit engine for values, class patches, identity, undo, component tree in DevTools, MCP tools | random edits keep all other bytes; undo restores the file; a change shows in all uses before the pointer is released |
+| 2 | **Change a component.** Edit engine for values, class patches, identity, undo, values of the source in DevTools, MCP tools. Shipped | random edits keep all other bytes; undo restores the file; a change shows in all uses before the pointer is released |
 | 3 | **Variants.** Derive the first and further variants, component page, copy from the library | a derived variant changes no pixel elsewhere, on every example |
 | 4 | **Structure.** Live templates, stable state, insert, move, wrap, extract | no compiler for any of them; state survives all of them |
 | 5 | **Examples and checks.** `#[story]`, contexts, break ruler | planted faults are found at the exact pixel; the documentation uses examples |

@@ -65,13 +65,48 @@ With the `origins` feature of `nativeview`, `nativeview-app`, or `nativeview-vie
 
 The place is the code that ran. If `if selected { tw!("p-8") } else { tw!("p-2") }` is on screen, it is the branch that was taken.
 
-Pressing a place opens it in the editor named by `NV_EDITOR`, `VISUAL`, or `EDITOR` (`code`, `cursor`, `windsurf`, `zed`, `subl`, `rustrover`, `idea`, `xed`, and others that open in a window), else in the first of them that is installed. Put quotes around a program path with spaces when arguments follow it. Only Rust files of the app, its workspace, and the crates Cargo downloaded are opened. In a browser, places are shown but cannot be pressed.
+Pressing a place opens it in the editor named by `NV_EDITOR`, `VISUAL`, or `EDITOR` (`code`, `cursor`, `windsurf`, `zed`, `subl`, `rustrover`, `idea`, `xed`, and others that open in a window), else in the first of them that is installed. Put quotes around a program path with spaces when arguments follow it. Only Rust files of the app, its workspace, and the crates Cargo downloaded are opened. `cargo nv dev` opens the editor, so this also works from DevTools in a browser.
 
 `cargo nv debug inspect <ID>` prints the same with the source text, and `cargo nv mcp` returns it to a coding agent.
 
 `cargo nv dev` turns the feature on by itself for an app that depends on one of these crates. A crate that only wraps the app, such as a `cdylib` of its own, declares the feature and passes it on: `origins = ["my-app/origins"]`. An app that implements `NvApp` by hand forwards `inspect` to its `ReactiveRuntimeApp`, like `apply_hot_patch`.
 
 Leave the feature out of release builds: it makes every style larger and slower to apply.
+
+## Change a Value in the Source
+
+While `cargo nv dev` runs, the detached DevTools window or browser tab on the same computer can change the source. The **Source** section of a selected node lists the values that are written in its source: class strings, texts, the arguments of style builders, and the inputs of its component. Type over one to change it:
+
+- **Typing** shows the change on screen, without a build and without saving.
+- **Enter**, or leaving the field, saves the file. Only the bytes of that value change; comments and formatting stay.
+- **Escape** shows what is saved again.
+- **Undo** and **Redo** go through the saved changes one by one, across files. Undo restores the exact bytes and keeps what was typed elsewhere in the file since.
+
+The line above the values names the component they belong to and how many of its uses are on screen, because a change in the component changes all of them. An input such as `title` belongs to the one place that uses the component. The app shows a new input after a build, which starts when you save it.
+
+A text with an expression in it is listed the way it is written, such as `{count} items`. The words around the expression can change, and it can move or go.
+
+A value that is calculated, such as `padding(size * 2.0)`, is not in the list. Press its place to change it in the editor.
+
+These show at once, also when you save the file in your editor:
+
+- class strings: `class: ".."`, `tw!("..")`, and the strings of `recipe!`,
+- builder calls behind `TypedStyle::new()` whose arguments are literals, constants of `nativeview-style`, or colors,
+- texts in `view!`. In `"{count} items"` the words can change, and `{count}` can move or go,
+- literal values of `Node`, `LeafNode`, and `Text`, such as `opacity: 0.5`.
+
+For anything else, `cargo nv dev` builds and swaps the app, which keeps its state.
+
+A phone, or DevTools on another computer, shows the changes but cannot make them.
+
+The same changes can be made from a terminal and by a coding agent. A place is `FILE:LINE:COLUMN` in the file as it is now, the way `cargo nv debug inspect` prints it:
+
+```bash title="Change a class, look at it, take it back"
+cargo nv debug source edit src/card.rs:12:15 --remove-class p-4 --add-class p-6
+cargo nv debug source edit src/card.rs:13:18 --arg 0=8.0 --preview
+cargo nv debug source end-preview
+cargo nv debug source undo
+```
 
 <LangOnly lang="rust">
 
@@ -176,6 +211,6 @@ cargo nv debug plugin snapshot nv.router
 cargo nv debug plugin invoke nv.theme_env set_color_scheme --arg scheme=dark
 cargo nv debug export --out /tmp/diagnostics.json
 
-# Start the stdio JSON-RPC MCP server (16 tools) for editor / agent clients:
+# Start the stdio JSON-RPC MCP server for editor / agent clients:
 cargo nv mcp
 ```

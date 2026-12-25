@@ -9,7 +9,7 @@ use nativeview_store::{
 };
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{
-    AlignItems, Direction, GridItem, GridLayout, HitOutset, Interaction, JustifyContent, Layout,
+    AlignItems, CornerShapeKind, Direction, GridItem, GridLayout, HitOutset, Interaction, JustifyContent, Layout,
     Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
@@ -296,11 +296,17 @@ fn decode_visual_table(
     if prop_written(m, Visual::BORDER_RADIUS) {
         *out = core::mem::take(out).radius(Visual::BORDER_RADIUS.get(r));
     }
+    // A round shape and a curve each reset the other, and a constant always writes both: the round
+    // shape goes first, so that a squircle stays, and every other shape goes last.
+    let shape = prop_written(m, Visual::CORNER_SHAPE).then(|| Visual::CORNER_SHAPE.get(r));
+    if let Some(CornerShapeKind::Round) = shape {
+        *out = core::mem::take(out).corner_shape_kind(CornerShapeKind::Round);
+    }
     if prop_written(m, Visual::CORNER_CURVE) {
         *out = core::mem::take(out).corner_curve(Visual::CORNER_CURVE.get(r));
     }
-    if prop_written(m, Visual::CORNER_SHAPE) {
-        *out = core::mem::take(out).corner_shape_kind(Visual::CORNER_SHAPE.get(r));
+    if let Some(shape) = shape.filter(|shape| *shape != CornerShapeKind::Round) {
+        *out = core::mem::take(out).corner_shape_kind(shape);
     }
     if prop_written(m, Visual::BORDER_STYLE) {
         *out = core::mem::take(out).border_style(Visual::BORDER_STYLE.get(r));

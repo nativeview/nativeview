@@ -10,7 +10,7 @@ use nativeview_backend_skia::SkiaBackend;
 use nativeview_backend_web::WebBackend;
 use nativeview_cargo::find_workspace_root;
 use nativeview_engine::loader::HotAppInstance;
-use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_engine::{NvApp, RuntimeApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_example_kitchen_sink_app::{
     create_surface, decode_kitchen_sink_state, encode_kitchen_sink_state, DensityPreset,
     GallerySection, KitchenSinkModule, KitchenSinkState, LocalePreset, SpringPreset, ThemeMode,
@@ -132,24 +132,6 @@ fn single_command_buffer_drives_headless_skia_and_web_with_events() {
 
     assert!(headless.render_ascii_tree(app.surface().store()).contains("Count: 2"));
     assert!(web.render_html(app.surface().store()).contains("Count: 2"));
-
-    // Tier-1 hot patch changes live style via binary RowPatch without recompile.
-    let mut rp = nativeview_store::RowPatch::new();
-    rp.set(nativeview_tables::tables::Visual::OPACITY, 0.9);
-    let mut words = Vec::new();
-    assert!(nativeview_store::FlatResource::write_words(&rp, &mut words));
-    let patched = app
-        .apply_hot_patch(&HotPatchMsg::TemplatePatch {
-            generation: 1,
-            template_key: 0,
-            node_path: vec![0],
-            target_test_id: None,
-            row_patch_words: words,
-            text_updates: vec![],
-            text_replacements: vec![],
-        })
-        .unwrap_or(false);
-    assert!(patched);
 }
 
 #[test]

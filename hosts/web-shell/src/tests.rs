@@ -39,7 +39,7 @@ use nativeview_image::{Image, ImageFit, ImageSrc, ImageSrcView};
     feature = "app-kitchen-sink",
     feature = "dev"
 ))]
-use nativeview_tables::tables::{Interaction, TextContent};
+use nativeview_tables::tables::Interaction;
 #[cfg(all(
     feature = "app-studio",
     feature = "app-kitchen-sink",
@@ -144,47 +144,15 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
         WebAppSession::new_kitchen_sink(SurfaceId::ROOT, WebBackend::new(), Viewport::default());
     session.render_initial().unwrap();
 
-    // Tier-1 TemplatePatch over binary NV_HOT_PATCH v2 wire frame.
-    let mut rp = nativeview_store::RowPatch::new();
-    rp.set(
-        nativeview_tables::tables::Visual::BORDER_COLOR,
-        nativeview_store::Rgba::rgb(56, 189, 248),
-    );
-    let mut words = Vec::new();
-    assert!(nativeview_store::FlatResource::write_words(&rp, &mut words));
-    let tpl_key = nativeview_abi::xxh64(b"examples/kitchen-sink/src/shell.rs#1", 0);
-    let tpl = HotPatchMsg::TemplatePatch {
-        generation: 3,
-        template_key: tpl_key,
-        node_path: vec![],
-        target_test_id: Some("ks-counter-inc".into()),
-        row_patch_words: words,
-        text_updates: vec![(0, "NV LIVE PATCHED".into())],
-        text_replacements: vec![],
-    };
-    let act1 = session
-        .handle_hot_patch_frame(&tpl.to_bytes().unwrap())
-        .unwrap();
-    match act1 {
-        HotReloadAction::TemplatePatched {
-            generation,
-            template_key,
-            mutations,
-        } => {
-            assert_eq!(generation, 3);
-            assert_eq!(template_key, tpl_key);
-            assert!(mutations > 0);
-        }
-        other => panic!("unexpected action: {other:?}"),
+    // Tier-1: edits of the source, here none. An app without its places has to be built.
+    let edits = nativeview_codec::NvEncode::encode_to_vec(&Vec::<u8>::new()).unwrap();
+    let edits = HotPatchMsg::SourceEdits { generation: 3, edits };
+    let act1 = session.handle_hot_patch_frame(&edits.to_bytes().unwrap());
+    if cfg!(feature = "origins") {
+        assert_eq!(act1, Ok(HotReloadAction::Patched { generation: 3, mutations: 0 }));
+    } else {
+        assert!(act1.is_err());
     }
-    assert!(session.render_html().contains("NV LIVE PATCHED"));
-    let store = session.store();
-    assert!(store.live_nodes().any(|id| store
-        .try_row::<TextContent>(id)
-        .is_some_and(|t| t.text() == "NV LIVE PATCHED")));
-    assert!(store.live_nodes().any(|id| store
-        .try_row::<nativeview_tables::tables::Visual>(id)
-        .is_some_and(|v| v.border_color() == nativeview_store::Rgba::rgb(56, 189, 248))));
 
     // Tier-2 DylibReload over a binary NV_HOT_PATCH frame.
     let reload = HotPatchMsg::DylibReload {

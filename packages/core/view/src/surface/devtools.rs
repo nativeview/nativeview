@@ -29,6 +29,18 @@ impl ReactiveSurface {
         }
     }
 
+    /// Shows what somebody edited in the source, on what is on screen and on what comes later. `edits`
+    /// is all of it, as an encoded `Vec<nativeview_style_live::Edit>`: a place that is missing shows
+    /// what the app was built with. The other surfaces of the process show it in their next frame.
+    #[cfg(feature = "origins")]
+    pub fn set_source_edits(&mut self, edits: &[u8]) -> Result<(), String> {
+        // It knows which nodes show something that was applied once.
+        self.component_trace.as_ref().ok_or("this surface does not trace its components")?;
+        crate::origins::receive_edits(edits)?;
+        self.runtime.set_external_dirty(true);
+        Ok(())
+    }
+
     /// Where each of `nodes` comes from, see [`Self::origin_of`].
     pub fn origins_of(&self, nodes: &[NodeId], fields: bool) -> Vec<NodeOrigin> {
         nodes.iter().map(|&node| self.origin_of(node, fields)).collect()

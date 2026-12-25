@@ -117,7 +117,7 @@ fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_text() {
                                     file: "src/card.rs".into(),
                                     line,
                                     col,
-                                    code: None,
+                                    ..SourcePlace::default()
                                 };
                                 let component = |name: &str| ComponentUse {
                                     name: name.into(),

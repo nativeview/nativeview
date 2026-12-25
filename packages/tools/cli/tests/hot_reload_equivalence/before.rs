@@ -6,6 +6,9 @@ use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_view::prelude::*;
 
+/// This file, as the places in it name it.
+pub const FILE: &str = file!();
+
 pub fn text_literal() -> impl View {
     view! {
         Node(test_id: "root") {

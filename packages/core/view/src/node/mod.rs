@@ -14,8 +14,8 @@ use core::ptr::NonNull;
 use nativeview_reactive::{
     create_effect_with_payload_in_scope, current_scope_id, on_node_cleanup_in_scope, ScopeId,
 };
-use nativeview_store::NodeId;
-use nativeview_style::{StyleOverrideMask, TypedStyle};
+use nativeview_store::{NodeId, Transaction};
+use nativeview_style::{IntoStyleSpec, StyleOverrideMask, TypedStyle};
 use nativeview_tables::tables::TextContent;
 use smallvec::SmallVec;
 
@@ -32,6 +32,8 @@ pub use self::fast_ops::FastOp;
 pub use self::data::NodeDataExt;
 pub use self::list::{ListItem, ListMarker, OrderedList, UnorderedList};
 use self::fast_ops::{flush_reactive_fast_batch, ElementOp, ReactiveFastBatch};
+#[cfg(feature = "origins")]
+pub(crate) use self::fast_ops::SharedOp;
 
 /// Static, required-reactive, or optional-reactive style slot on [`ElementCore`].
 #[derive(Default)]
@@ -105,6 +107,24 @@ pub(crate) fn resync_scroll_if_attached(cx: &mut MountCx<'_>, node: NodeId, had_
     }
 }
 
+/// Applies `style` once: it does not change by itself.
+#[inline]
+#[cfg_attr(not(feature = "origins"), expect(unused_variables, reason = "nothing is edited"))]
+pub(crate) fn mount_once<S: IntoStyleSpec>(
+    cx: &mut MountCx<'_>,
+    node: NodeId,
+    scope: ScopeId,
+    style: S,
+    apply: impl FnOnce(&S, &mut Transaction<'_>, Option<&StyleOverrideMask>),
+) {
+    let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
+    let overrides = cx.style_overrides(node).copied();
+    apply(&style, &mut cx.tx, overrides.as_ref());
+    resync_scroll_if_attached(cx, node, had_scroll);
+    #[cfg(feature = "origins")]
+    crate::origins::follow_later(cx, node, scope, style.into_style_spec());
+}
+
 pub(crate) fn apply_reactive_style_cx(
     cx: &mut MountCx<'_>,
     node: NodeId,
@@ -161,6 +181,10 @@ pub(crate) fn apply_reactive_style_opt(
     prev: &mut Option<TypedStyle>,
     prev_overrides: &mut Option<StyleOverrideMask>,
 ) {
+    #[cfg(feature = "origins")]
+    let edited = next.and_then(crate::origins::edited_style_now);
+    #[cfg(feature = "origins")]
+    let next = edited.as_ref().or(next);
     let _ = with_mount_cx(payload, |cx| {
         apply_reactive_style_cx(cx, node, next, prev, prev_overrides);
     });
@@ -173,14 +197,17 @@ pub(crate) fn mount_static_style_only(
     style: ElementStyle,
     cx: &mut MountCx<'_>,
     node: NodeId,
-    _scope: ScopeId,
+    scope: ScopeId,
 ) {
     if let ElementStyle::Static(style) = style {
-        let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
-        let overrides = cx.style_overrides(node).copied();
-        style.apply_initial_to_tx(&mut cx.tx, node, overrides.as_ref());
-        resync_scroll_if_attached(cx, node, had_scroll);
+        mount_typed_once(cx, node, scope, style);
     }
+}
+
+pub(crate) fn mount_typed_once(cx: &mut MountCx<'_>, node: NodeId, scope: ScopeId, style: TypedStyle) {
+    mount_once(cx, node, scope, style, |style, tx, overrides| {
+        style.apply_initial_to_tx(tx, node, overrides);
+    });
 }
 
 /// Static or reactive `.style(...)` / `.style_opt(...)` mount hook with zero `.class(...)`
@@ -197,10 +224,7 @@ pub(crate) fn mount_style_only(
         ElementStyle::Static(style)
         | ElementStyle::Required(Prop::Static(style))
         | ElementStyle::Optional(OptProp::Static(Some(style))) => {
-            let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
-            let overrides = cx.style_overrides(node).copied();
-            style.apply_initial_to_tx(&mut cx.tx, node, overrides.as_ref());
-            resync_scroll_if_attached(cx, node, had_scroll);
+            mount_typed_once(cx, node, scope, style);
         }
         ElementStyle::Required(reactive_style) => {
             let mut prev: Option<TypedStyle> = None;
@@ -335,6 +359,8 @@ impl ElementCore {
         let mut reactive_batch = ReactiveFastBatch::new();
         #[cfg(feature = "origins")]
         let mut places = self.origin.op_places();
+        #[cfg(feature = "origins")]
+        let mut shown = crate::origins::ShownOps::default();
         for op in self.ops {
             if cx.scope_is_faulted() {
                 return node;
@@ -342,9 +368,14 @@ impl ElementCore {
             #[cfg(feature = "origins")]
             let _op = places.next().map(crate::origins::enter_at);
             match op {
-                ElementOp::Fast(fast) => {
-                    if let Some(reactive) = fast.apply_if_static(&mut cx.tx, node) {
-                        reactive_batch.push(reactive);
+                ElementOp::Fast(op) => {
+                    let op = op.of_writer();
+                    #[cfg(feature = "origins")]
+                    shown.push(&op);
+                    if op.is_reactive() {
+                        reactive_batch.push(op);
+                    } else {
+                        op.apply(&mut cx.tx, node);
                     }
                 }
                 ElementOp::StaticMod(m) => {
@@ -361,6 +392,8 @@ impl ElementCore {
         }
 
         flush_reactive_fast_batch(&mut reactive_batch, node, scope);
+        #[cfg(feature = "origins")]
+        shown.follow_later(cx, node, scope);
         if let Some(mount_style) = self.style_hook {
             mount_style(self.class, self.style, cx, node, scope);
         }
@@ -487,6 +520,10 @@ impl View for TextView {
     }
 }
 
+pub(crate) fn write_text(tx: &mut Transaction<'_>, node: NodeId, text: &str) {
+    tx.edit::<TextContent>(node).text(text);
+}
+
 /// Convenience helper mounting a single [`LeafNode`] + [`TextContent::text`] (reactive when
 /// [`TextProp`](crate::prop::TextProp) is reactive, static when static — 1 `NodeStore` node,
 /// zero wrapper!).
@@ -495,9 +532,7 @@ impl View for TextView {
 #[origins(callers)]
 pub fn Text<M>(content: impl IntoTextProp<M>) -> TextView {
     TextView {
-        content: content.into_text_fast_op(|tx, n, s| {
-            tx.edit::<TextContent>(n).text(s);
-        }),
+        content: content.into_text_fast_op(write_text),
         core: ElementCore::here(),
     }
 }

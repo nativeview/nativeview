@@ -518,9 +518,6 @@ pub fn check_core_view_minimal_deps(graph: &PackageGraph) -> Vec<Violation> {
             "nativeview-interop" => {
                 check_named_features_banned(graph, pkg_id, &["reactive"], inv, CORE_VIEW_BANNED_DEPS, false, &mut violations);
             }
-            "nativeview-view" => {
-                check_named_features_banned(graph, pkg_id, &["hot-reload"], inv, CORE_VIEW_BANNED_DEPS, false, &mut violations);
-            }
             _ => {}
         }
     }

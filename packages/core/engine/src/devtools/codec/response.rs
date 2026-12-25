@@ -1,6 +1,6 @@
 //! [`DevToolsResponse`] binary framing (`NV_DEVTOOLS`) and protocol roundtrip tests.
 
-use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
 
 use super::diagnostics::{
     read_a11y_audit, read_reactivity_graph, read_timeline, write_a11y_audit,
@@ -151,6 +151,10 @@ impl DevToolsResponse {
                         Ok(())
                     })?;
                 }
+            }
+            Self::Source(answer) => {
+                w.write_u8(13);
+                answer.encode(&mut w)?;
             }
             Self::Ack { ok, message } => {
                 w.write_u8(5);
@@ -382,6 +386,7 @@ impl DevToolsResponse {
                 value: read_plugin_value(&mut r, 0)?,
             },
             12 => Self::PluginFrame(read_plugin_frame(&mut r)?),
+            13 => Self::Source(NvDecode::decode(&mut r)?),
             other => return Err(DevToolsDecodeError::UnknownVariant(other)),
         };
         r.finish()?;
@@ -395,11 +400,20 @@ mod tests {
     use crate::devtools::types::{
         DevToolsRequest, WireFieldSnapshot, WireTableSnapshot, WireValue,
     };
-    use crate::devtools::{ComponentUse, SourcePlace};
+    use crate::devtools::{
+        ComponentUse, SourceAnswer, SourceChange, SourceEdit, SourcePlace, SourceQuestion, SourceRequest, SourceValue,
+    };
     use crate::LayoutRect;
 
     fn place(line: u32, code: Option<&str>) -> SourcePlace {
-        SourcePlace { file: "src/app.rs".into(), line, col: 9, code: code.map(str::to_owned) }
+        SourcePlace {
+            file: "src/app.rs".into(),
+            line,
+            col: 9,
+            code: code.map(str::to_owned),
+            now: code.map(|_| (line + 2, 11)),
+            value: code.map(|code| SourceValue { name: "class".into(), text: code.to_owned() }),
+        }
     }
 
     #[test]
@@ -422,6 +436,31 @@ mod tests {
                 raw_text: Some("#ff0055".into()),
             },
             DevToolsRequest::ResetOverrides { node_id: None },
+            DevToolsRequest::Source(SourceRequest::Preview(SourceEdit {
+                place: place(3, None),
+                change: SourceChange::Classes { remove: vec!["p-4".into()], add: vec!["p-6".into(), "gap-1".into()] },
+                component: Some(place(1, Some("fn card()"))),
+            })),
+            DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+                place: place(3, None),
+                change: SourceChange::Argument { index: 0, value: "8.0".into() },
+                component: None,
+            })),
+            DevToolsRequest::Source(SourceRequest::Read(vec![
+                SourceQuestion { place: place(3, None), input: None, component: None },
+                SourceQuestion {
+                    place: place(4, None),
+                    input: Some("title".into()),
+                    component: Some(place(1, None)),
+                },
+            ])),
+            DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+                place: place(3, None),
+                change: SourceChange::Type { input: Some("title".into()), text: "Prices".into() },
+                component: None,
+            })),
+            DevToolsRequest::Source(SourceRequest::Undo),
+            DevToolsRequest::Source(SourceRequest::Open(place(8, None))),
             DevToolsRequest::SetForcedPseudo { node_id: 4, pseudo_mask: 0x05 },
         ];
         for req in &reqs {
@@ -522,6 +561,13 @@ mod tests {
                 warnings: 1,
                 rect: None,
             }]),
+            DevToolsResponse::Source(SourceAnswer {
+                places: vec![place(3, Some("\"p-4\"")), place(9, None)],
+                saved: Some("src/app.rs".into()),
+                needs_build: Some("a style was added".into()),
+                can_undo: true,
+                can_redo: false,
+            }),
             DevToolsResponse::Ack { ok: true, message: "applied".into() },
             DevToolsResponse::Error { code: 404, message: "missing".into() },
         ];

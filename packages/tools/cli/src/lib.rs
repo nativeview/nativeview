@@ -36,8 +36,8 @@
 //! ## Library API
 //!
 //! As a library, `nativeview_cli` exposes the declarative `nativeview.toml` [`manifest`] schema,
-//! Cargo/SDK environment resolution in [`cargo_env`], source hot-patch diffing ([`hot_diff`],
-//! [`view_diff`]), multi-language [`codegen`] orchestration, and [`pair_host`] capability routing:
+//! Cargo/SDK environment resolution in [`cargo_env`], multi-language [`codegen`]
+//! orchestration, and [`pair_host`] capability routing:
 //!
 //! ```rust
 //! use nativeview_cli::manifest::AppPresenceConfig;
@@ -66,7 +66,3 @@ pub mod pair_host;
 pub mod shader;
 /// CSS theme importer and WCAG contrast auditor (`nv theme import`).
 pub mod theme;
-/// Incremental source-to-hot-patch diffing for Tier-1 hot reload.
-pub mod hot_diff;
-/// `view!` AST structural diffing for sub-second hot reload patches.
-pub mod view_diff;

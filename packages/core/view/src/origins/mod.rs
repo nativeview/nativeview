@@ -6,12 +6,50 @@
 //! made. [`WrittenBy`] is that writer. It is nothing at all in builds that do not record.
 
 #[cfg(feature = "origins")]
+mod edits;
+#[cfg(feature = "origins")]
 mod recorded;
+#[cfg(feature = "origins")]
+mod text;
 
 use nativeview_style::TypedStyle;
 
 #[cfg(feature = "origins")]
+pub(crate) use edits::{edited_now, edited_style_now, edits_so_far, follow_edits, follow_later, receive_edits, ShownOps};
+#[cfg(feature = "origins")]
 pub use recorded::*;
+#[cfg(feature = "origins")]
+pub use text::{interpolated, Interpolated, TextPart};
+
+/// `built`, or the value that stands now where the current writer stands.
+#[inline(always)]
+pub(crate) fn value_now<T: 'static>(built: T) -> T {
+    #[cfg(feature = "origins")]
+    if let Some(edited) = edits::edited_value() {
+        return edited;
+    }
+    built
+}
+
+/// [`value_now`] for a text.
+#[inline(always)]
+pub(crate) fn with_text_now(built: &str, write: impl FnOnce(&str)) {
+    #[cfg(feature = "origins")]
+    if let Some(edited) = edits::edited_value::<String>() {
+        return write(&edited);
+    }
+    write(built);
+}
+
+/// [`value_now`] for a text that can be left out.
+#[inline(always)]
+pub(crate) fn with_opt_text_now(built: Option<&str>, write: impl FnOnce(Option<&str>)) {
+    #[cfg(feature = "origins")]
+    if let Some(edited) = edits::edited_value::<Option<String>>() {
+        return write(edited.as_deref());
+    }
+    write(built);
+}
 
 /// Whose writes they are.
 #[derive(Clone, Copy)]
@@ -24,9 +62,6 @@ pub(crate) struct Writing(#[cfg(feature = "origins")] #[expect(dead_code, reason
 impl WrittenBy {
     /// Whoever calls the store. A surface starts with this one: it may run inside another surface.
     pub(crate) const CALLER: Self = Self(#[cfg(feature = "origins")] Some(Writer::Caller));
-    /// A developer tool: what is on screen keeps its places in the source.
-    #[cfg(feature = "hot-reload")]
-    pub(crate) const TOOL: Self = Self(#[cfg(feature = "origins")] Some(Writer::Tool));
     /// Whoever writes when it is entered: the engine only passes on what somebody else wrote.
     pub(crate) const PASSED_ON: Self = Self(#[cfg(feature = "origins")] None);
 
@@ -51,10 +86,14 @@ impl WrittenBy {
 
     /// Runs `write` on `style` for an element that the engine adds. What it sets belongs to the
     /// control in the source, and not to the line in the engine.
-    pub(crate) fn style(self, style: TypedStyle, write: impl Fn(TypedStyle) -> TypedStyle) -> TypedStyle {
+    pub(crate) fn style(
+        self,
+        style: TypedStyle,
+        write: impl Fn(TypedStyle) -> TypedStyle + Send + Sync + 'static,
+    ) -> TypedStyle {
         #[cfg(feature = "origins")]
         if let Some(place) = self.place() {
-            return style.write_at(place, write);
+            return style.record_at(place, write);
         }
         write(style)
     }
@@ -63,7 +102,7 @@ impl WrittenBy {
     #[cfg(feature = "origins")]
     pub(crate) fn place(self) -> Option<Place> {
         match self.0? {
-            Writer::At(place) | Writer::Component(place) => Some(place),
+            Writer::At(place) | Writer::Component(place) | Writer::Edited(place) => Some(place),
             Writer::Caller | Writer::Style | Writer::Tool => None,
         }
     }

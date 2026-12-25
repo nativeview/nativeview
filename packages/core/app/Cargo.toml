@@ -16,7 +16,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
-hot-reload = ["dep:nativeview-hot-reload", "nativeview-view/hot-reload"]
 devtools = ["nativeview-engine/devtools", "nativeview-view/devtools"]
 # Records where everything on screen was written. Development builds only.
 origins = ["devtools", "nativeview-view/origins"]
@@ -30,9 +29,9 @@ nativeview-abi = { version = "=0.1.0", path = "../abi", default-features = false
 nativeview-codec = { workspace = true }
 nativeview-engine = { version = "=0.1.0", path = "../engine", default-features = false }
 nativeview-interop = { version = "=0.1.0", path = "../interop", default-features = false, features = ["reactive"] }
-nativeview-hot-reload = { workspace = true, optional = true }
 
 [dev-dependencies]
+nativeview-style-live = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

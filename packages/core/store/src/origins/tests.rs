@@ -160,6 +160,39 @@ fn fields_that_share_a_word_keep_their_own_places() {
     assert_eq!(place(&store, node, "clip"), Some(clip));
 }
 
+/// An edit in the source shows where nothing else was set on top of it, field by field.
+#[test]
+fn an_edit_changes_only_what_its_place_still_sets() {
+    let (mut store, node) = store_with_node();
+    let (edited, later) = (here(), here());
+    let write = |store: &mut NodeStore, writer, size: f32, on: bool, label: &str| {
+        let _w = enter(writer);
+        store.tx().edit::<Box2>(node).width(size).height(size).round(on).clip(on).depth(Some(size)).label(label);
+    };
+    let read = |store: &NodeStore| {
+        let row = store.row::<Box2>(node);
+        (row.width(), row.height(), row.round(), row.clip(), row.depth(), row.label().to_owned())
+    };
+    write(&mut store, Writer::At(edited), 1.0, false, "built");
+    write(&mut store, Writer::Edited(edited), 2.0, true, "edited");
+    assert_eq!(read(&store), (2.0, 2.0, true, true, Some(2.0), "edited".to_owned()));
+    {
+        let _w = enter(Writer::At(later));
+        store.tx().edit::<Box2>(node).height(9.0).clip(false).label("later");
+    }
+    write(&mut store, Writer::Edited(edited), 3.0, true, "again");
+    assert_eq!(read(&store), (3.0, 9.0, true, false, Some(3.0), "later".to_owned()));
+    assert_eq!(place(&store, node, "width"), Some(edited));
+    assert_eq!(place(&store, node, "clip"), Some(later));
+    // What nobody set can be set by an edit.
+    let bar = |store: &NodeStore| store.row::<ScrollBox>(node).bar();
+    {
+        let _w = enter(Writer::Edited(edited));
+        store.tx().edit::<ScrollBox>(node).bar(5.0);
+    }
+    assert_eq!(bar(&store), 5.0);
+}
+
 #[test]
 fn a_value_in_two_words_leads_to_its_writer() {
     let (mut store, node) = store_with_node();

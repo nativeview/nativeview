@@ -310,13 +310,13 @@ mod tests {
         )
         .is_none());
 
-        // 3. tools/list exposes all 16 DevTools tools (12 core + 3 runtime plugin + 1 export bundle)
+        // 3. tools/list exposes all DevTools tools (12 core + 3 source + 3 runtime plugin + 1 export bundle)
         let list = handle_jsonrpc_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
             &mut mock,
         )
         .expect("list reply");
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 16);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 19);
 
         // 4. tools/call -> nv_set_override dispatches exact DevToolsRequest
         let call = handle_jsonrpc_line(

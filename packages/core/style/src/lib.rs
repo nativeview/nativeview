@@ -90,6 +90,8 @@ pub mod material;
 mod merge;
 mod origins;
 #[cfg(feature = "origins")]
+pub use origins::{StyleCode, STYLE_EDITS};
+#[cfg(feature = "origins")]
 #[doc(hidden)]
 pub use nativeview_abi_macros::origins;
 #[cfg(not(feature = "origins"))]

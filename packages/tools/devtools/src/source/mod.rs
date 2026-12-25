@@ -1,5 +1,6 @@
-//! Places in the source: links in the inspector, and the editor they open.
+//! The source of the inspected app: where everything was written, and changes there.
 
-#[cfg(feature = "skia")]
-pub(crate) mod editor;
+pub(crate) mod edit;
 pub(crate) mod link;
+pub(crate) mod pane;
+pub(crate) mod value;

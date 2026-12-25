@@ -1,5 +1,5 @@
 //! [`ReactiveSurface`]: owns the pinned `NodeStore`, `ReactiveRuntime` (`FlushMode::Manual`),
-//! `ChildGroupTree`, `EventRegistry`, `StyleOverrideMask` table, optional `HotPatchIndex`, and
+//! `ChildGroupTree`, `EventRegistry`, `StyleOverrideMask` table, and
 //! drives the strict `poll_work` / `wait_for_work` / `reconcile` / `dispatch_events` lifecycle.
 
 use core::cell::Cell;
@@ -14,8 +14,6 @@ use rustc_hash::FxHashSet;
 
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend, WakeBridge, WakeCallback};
-#[cfg(feature = "hot-reload")]
-use nativeview_hot_reload::{HotPatchIndex, PendingHotPatchQueue};
 
 mod diagnostics;
 pub use diagnostics::set_surface_warning_sink;
@@ -24,8 +22,6 @@ use memory_pressure::MemoryPressureBus;
 pub use memory_pressure::{on_memory_pressure, on_memory_pressure_in_scope, MemoryPressureBridge};
 #[cfg(feature = "devtools")]
 mod devtools;
-#[cfg(feature = "hot-reload")]
-mod hot_reload;
 mod ops;
 #[cfg(test)]
 mod tests;
@@ -110,10 +106,6 @@ pub struct ReactiveSurface {
     pub(super) pending_extensions: Vec<PendingExtension>,
     applied_extension_keys: FxHashSet<&'static str>,
     pub(super) mounted_split_chunks: BTreeSet<&'static str>,
-    #[cfg(feature = "hot-reload")]
-    hot_patches: HotPatchIndex,
-    #[cfg(feature = "hot-reload")]
-    pending_hot_patches: PendingHotPatchQueue,
     #[cfg(feature = "devtools")]
     component_trace: Option<Box<ComponentTrace>>,
     last_changes: ChangeSet,
@@ -188,10 +180,6 @@ impl ReactiveSurface {
             pending_extensions: Vec::new(),
             applied_extension_keys: FxHashSet::default(),
             mounted_split_chunks: BTreeSet::new(),
-            #[cfg(feature = "hot-reload")]
-            hot_patches: HotPatchIndex::new(),
-            #[cfg(feature = "hot-reload")]
-            pending_hot_patches: PendingHotPatchQueue::new(),
             #[cfg(feature = "devtools")]
             component_trace: Some(Box::new(ComponentTrace::new())),
             last_changes: ChangeSet::default(),
@@ -313,13 +301,13 @@ impl ReactiveSurface {
     }
 
     /// Returns `true` if this surface has an unmounted root, pending reactive/async work,
-    /// dirty parent child lists, pending post-mount hooks, or pending hot patches.
+    /// dirty parent child lists, pending post-mount hooks, or edits of the source to show.
     #[inline]
     pub fn has_dirty_work(&self) -> bool {
         self.root_factory.is_some()
             || self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
-            || self.has_pending_hot_patches()
+            || self.has_new_edits()
             || self.memory_pressure_bridge.has_pending()
             || self.has_ready_frame_jobs()
             || self.runtime.has_dirty_work()
@@ -403,7 +391,7 @@ impl ReactiveSurface {
         let external = self.root_factory.is_some()
             || self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
-            || self.has_pending_hot_patches()
+            || self.has_new_edits()
             || self.has_ready_frame_jobs()
             || drained_pressure;
         self.runtime.set_external_dirty(external);
@@ -423,19 +411,16 @@ impl ReactiveSurface {
         self.events.frame_jobs.has_ready()
     }
 
+    /// Whether the source was edited and the screen does not show it yet.
     #[inline]
-    fn has_pending_hot_patches(&self) -> bool {
-        #[cfg(feature = "hot-reload")]
-        {
-            !self.pending_hot_patches.is_empty()
-        }
-        #[cfg(not(feature = "hot-reload"))]
-        {
-            false
-        }
+    fn has_new_edits(&self) -> bool {
+        #[cfg(feature = "origins")]
+        return self.component_trace.as_ref().is_some_and(|trace| trace.has_new_edits());
+        #[cfg(not(feature = "origins"))]
+        false
     }
 
-    /// Reconciles pending reactive effects, batched `dirty_parents`, optional hot patches, and
+    /// Reconciles pending reactive effects, batched `dirty_parents`, and
     /// connected `on_post_mount` hooks inside a single `NodeStore` `Transaction`.
     pub fn reconcile(&mut self, _frame_id: FrameId) -> &ChangeSet {
         let _enter = self.runtime.enter();
@@ -459,8 +444,6 @@ impl ReactiveSurface {
             pending_extensions: &mut self.pending_extensions,
             applied_extension_keys: &mut self.applied_extension_keys,
             mounted_split_chunks: &mut self.mounted_split_chunks,
-            #[cfg(feature = "hot-reload")]
-            hot_patches: &mut self.hot_patches,
             #[cfg(feature = "devtools")]
             component_trace: self.component_trace.as_deref_mut(),
             #[cfg(any(test, feature = "probe"))]
@@ -500,6 +483,9 @@ impl ReactiveSurface {
             }
         }
 
+        #[cfg(feature = "origins")]
+        crate::origins::follow_edits(&mut mount_cx);
+
         // Flush reactive waves with `&mut MountCx` payload and end-of-wave `dirty_parents` commits.
         let res = flush_mount_cx(&self.active_cx_ptr, &mut mount_cx);
         #[cfg(any(test, feature = "probe"))]
@@ -510,14 +496,6 @@ impl ReactiveSurface {
         let _ = res;
 
         mount_cx.commit_dirty_parents();
-
-        #[cfg(feature = "hot-reload")]
-        {
-            let _writer = WrittenBy::TOOL.enter();
-            let _ = self
-                .pending_hot_patches
-                .apply_all(mount_cx.hot_patches, &mut mount_cx.tx);
-        }
 
         // The effects above settled what changed; spend the rest of the frame's budget on queued
         // `FrameJob`s, settling each step before the next.
@@ -561,7 +539,7 @@ impl ReactiveSurface {
         let remaining_external = self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
             || self.has_ready_frame_jobs()
-            || self.has_pending_hot_patches();
+            || self.has_new_edits();
         self.runtime.set_external_dirty(remaining_external);
         &self.last_changes
     }
@@ -626,8 +604,6 @@ impl Drop for ReactiveSurface {
             pending_extensions: &mut self.pending_extensions,
             applied_extension_keys: &mut self.applied_extension_keys,
             mounted_split_chunks: &mut self.mounted_split_chunks,
-            #[cfg(feature = "hot-reload")]
-            hot_patches: &mut self.hot_patches,
             #[cfg(feature = "devtools")]
             component_trace: self.component_trace.as_deref_mut(),
             #[cfg(any(test, feature = "probe"))]

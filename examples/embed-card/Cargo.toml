@@ -10,7 +10,6 @@ name = "embed_card"
 crate-type = ["rlib", "staticlib", "cdylib"]
 
 [features]
-hot-reload = ["nativeview-app/hot-reload", "nativeview-view/hot-reload"]
 web = [
     "dep:nativeview-backend-web",
     "dep:nativeview-svg-web",
@@ -37,13 +36,11 @@ js-sys = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = ["DomRect", "Element", "ResizeObserver", "Window"] }
 
 [dev-dependencies]
-nativeview-app = { workspace = true, features = ["hot-reload"] }
+nativeview-app = { workspace = true }
 nativeview-backend-headless = { workspace = true }
-nativeview-hot-reload = { workspace = true }
 nativeview-test-support = { workspace = true, features = ["text"] }
 nativeview-store = { workspace = true }
-nativeview-view = { workspace = true, features = ["macros", "hot-reload"] }
-nativeview-view-syntax = { workspace = true }
+nativeview-view = { workspace = true, features = ["macros"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-workspace-hack = { workspace = true }

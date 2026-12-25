@@ -228,7 +228,7 @@ mod tests {
     use nativeview_reactive::{spawn, LocalSignal};
     use nativeview_tables::tables::TextContent;
     use nativeview_tables::TestIdExt;
-    use nativeview_view::{AnchoredView, Node, Text};
+    use nativeview_view::{Node, Text};
 
     use super::*;
     use crate::DesktopSession;
@@ -337,9 +337,7 @@ mod tests {
         assert_eq!(read_replica_lbl(&session), "count=1 status=DONE");
         assert!(!session.app_mut().poll_async_work());
 
-        // Verify `DesktopWindowHost::new_runtime_app` binds host services + Direct-FFI and
-        // supports Tier-1 hot-patching via `nativeview-app/hot-reload`.
-        const ANCHOR: u64 = 0x51A1_0000_0000_0001;
+        // Verify `DesktopWindowHost::new_runtime_app` binds host services + Direct-FFI.
         let direct_seen = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
         let direct_seen_view = Arc::clone(&direct_seen);
         let mut host = DesktopWindowHost::new_runtime_app(
@@ -348,7 +346,7 @@ mod tests {
                 use_direct_event(HostServiceId(0x0044), 9, move |payload| {
                     seen.lock().unwrap().push(payload.to_vec());
                 });
-                AnchoredView::new(ANCHOR, Node::new().child(Text("host-ok").test_id("host-lbl")))
+                Node::new().child(Text("host-ok").test_id("host-lbl"))
             }),
             DesktopPreviewOptions::default(),
         )
@@ -403,18 +401,9 @@ mod tests {
             "prior measure_cache probe must have been evicted on font_scale_x1000 change"
         );
 
-        let patch_bytes = HotPatchMsg::TemplatePatch {
-            generation: 2,
-            template_key: ANCHOR,
-            node_path: Vec::new(),
-            target_test_id: None,
-            row_patch_words: Vec::new(),
-            text_updates: vec![(0, "host-patched".into())],
-            text_replacements: Vec::new(),
-        }
-        .to_bytes()
-        .expect("encode hot patch");
-        assert!(host.session_mut().app_mut().apply_hot_patch(&patch_bytes));
+        // Without its places the app cannot show an edit of its source, and says so.
+        let edits = HotPatchMsg::SourceEdits { generation: 2, edits: Vec::new() }.to_bytes().expect("encode edits");
+        assert!(!host.session_mut().app_mut().apply_hot_patch(&edits));
         host.session_mut().render_and_rasterize().unwrap();
         let lbl_id = host.session().replica().store().get_by_test_id("host-lbl").unwrap();
         assert_eq!(
@@ -424,7 +413,7 @@ mod tests {
                 .try_row::<TextContent>(lbl_id)
                 .unwrap()
                 .text(),
-            "host-patched"
+            "host-ok"
         );
     }
 }

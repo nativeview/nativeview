@@ -119,9 +119,9 @@ pub enum VariantHelperKind {
 /// One variant in a wire protocol, as the C++20 template sees it.
 #[derive(Debug)]
 pub struct WireVariantView {
-    /// Pascal-case variant name (`TemplatePatch`, `DebugRequest`).
+    /// Pascal-case variant name (`SourceEdits`, `DebugRequest`).
     pub name: &'static str,
-    /// Snake-case variant name (`template_patch`, `debug_request`).
+    /// Snake-case variant name (`source_edits`, `debug_request`).
     pub snake: String,
     /// Zero-based index inside `std::variant<...>`.
     pub index: usize,
@@ -290,7 +290,7 @@ pub fn generate_hot_patch_cxx_header() -> Result<GeneratedFile, CodegenError> {
 /// One golden Rust-encoded `HotPatchMsg` frame for C++ byte-for-byte parity testing.
 #[derive(Debug)]
 pub struct HotPatchVector {
-    /// Human-readable vector name (`template_patch_full`, `debug_request_payload`).
+    /// Human-readable vector name (`source_edits`, `debug_request_payload`).
     pub name: &'static str,
     /// Expected variant tag (`1..=7`).
     pub tag: u8,
@@ -327,34 +327,10 @@ struct CxxHotPatchVectors<'a> {
     vectors: &'a [HotPatchVector],
 }
 
-/// Builds deterministic golden wire vectors covering every `HotPatchMsg` variant (1–7) by
+/// Builds deterministic golden wire vectors covering every `HotPatchMsg` variant by
 /// encoding real Rust `HotPatchMsg` values with `HotPatchMsg::to_bytes()`.
 pub fn hot_patch_vectors() -> Result<Vec<HotPatchVector>, CodegenError> {
-    let cases: [(&'static str, HotPatchMsg); 11] = [
-        (
-            "template_patch_full",
-            HotPatchMsg::TemplatePatch {
-                generation: 42,
-                template_key: 0x5EED_0000_0000_0002_u64,
-                node_path: vec![0, 2, 1],
-                target_test_id: Some("studio-panel".into()),
-                row_patch_words: vec![1, 0x1122_3344, 0x5566_7788, 1, 0, u32::MAX, 0x3F80_0000],
-                text_updates: vec![(0, "AETHER".into()), (3, "東京テスト".into())],
-                text_replacements: vec![("Old".into(), "New".into())],
-            },
-        ),
-        (
-            "template_patch_empty",
-            HotPatchMsg::TemplatePatch {
-                generation: 1,
-                template_key: 0,
-                node_path: vec![],
-                target_test_id: None,
-                row_patch_words: vec![],
-                text_updates: vec![],
-                text_replacements: vec![],
-            },
-        ),
+    let cases: [(&'static str, HotPatchMsg); 10] = [
         (
             "dylib_reload",
             HotPatchMsg::DylibReload {
@@ -426,6 +402,13 @@ pub fn hot_patch_vectors() -> Result<Vec<HotPatchVector>, CodegenError> {
                 payload: vec![],
             },
         ),
+        (
+            "source_edits",
+            HotPatchMsg::SourceEdits {
+                generation: 100,
+                edits: vec![0, 1, 254, 255],
+            },
+        ),
     ];
 
     let mut out = Vec::with_capacity(cases.len());
@@ -444,7 +427,7 @@ pub fn hot_patch_vectors() -> Result<Vec<HotPatchVector>, CodegenError> {
 }
 
 /// Renders `packages/core/host-cxx/tests/hot_patch_vectors.generated.hpp` with Rust-encoded
-/// golden wire frames for all 7 `HotPatchMsg` variants.
+/// golden wire frames for all `HotPatchMsg` variants.
 pub fn generate_hot_patch_vector_file() -> Result<GeneratedFile, CodegenError> {
     let vectors = hot_patch_vectors()?;
     render(

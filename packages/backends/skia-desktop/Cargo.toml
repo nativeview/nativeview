@@ -26,7 +26,7 @@ devtools = ["nativeview-store/devtools", "nativeview-engine/devtools", "nativevi
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-app = { workspace = true, features = ["hot-reload"] }
+nativeview-app = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }

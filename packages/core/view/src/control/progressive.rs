@@ -270,7 +270,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
                     Node::added(by)
                         .style(move || {
                             let height = height_sig.get();
-                            by.style(TypedStyle::new(), |s| {
+                            by.style(TypedStyle::new(), move |s| {
                                 s.width_pct(100.0).height_px(height).flex_shrink(0.0)
                             })
                         })

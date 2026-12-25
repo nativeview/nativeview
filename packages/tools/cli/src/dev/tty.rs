@@ -413,7 +413,7 @@ pub(crate) fn spawn_tty_shortcuts(
                             }
                             DevShortcut::ForceRebuild => {
                                 println!("==> [r] Triggering rebuild...");
-                                let _ = trigger_tx.send(WatchTrigger::ForceRebuild);
+                                let _ = trigger_tx.send(WatchTrigger::ForceRebuild { why: "manual rebuild shortcut".to_owned() });
                             }
                             DevShortcut::Quit => {
                                 println!("==> [q] Stopping `nv dev`...");

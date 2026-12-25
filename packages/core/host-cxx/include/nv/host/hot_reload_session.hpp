@@ -3,7 +3,7 @@
 // Wraps `BinaryWsClient` + `nv_hot_patch.generated.hpp` with coalesced UI-thread wake marshaling:
 // - Automatically sends `ClientHello(client_kind, bundle_hash, reloaded_generation)` on open/reconnect.
 // - Coalesces incoming WS bursts into a single `on_wake` post until `drain_on_main_thread()` runs.
-// - Dispatches `TemplatePatch` (Tier-1, raw wire bytes), `DylibReload` (Tier-2), and `DevStatus`.
+// - Dispatches `SourceEdits` (Tier-1, raw wire bytes), `DylibReload` (Tier-2), and `DevStatus`.
 // - Measures `steady_clock` apply+render latency and sends `ReloadAck` AFTER surfaces re-render.
 #pragma once
 
@@ -34,7 +34,7 @@ struct HotReloadApplyResult {
 struct HotReloadCallbacks {
   /// Posted from the WS worker thread (coalesced) to schedule `drain_on_main_thread()` on UI thread.
   std::function<void()> on_wake;
-  /// UI thread: apply raw `NV_HOT_PATCH` v2 Tier-1 frame bytes across active surfaces.
+  /// UI thread: apply raw `NV_HOT_PATCH` Tier-1 frame bytes across active surfaces.
   std::function<HotReloadApplyResult(uint64_t generation, std::span<const uint8_t> raw_frame)> apply_tier1;
   /// UI thread: hot-reload Tier-2 app cdylib (preserving state) and re-render active surfaces.
   std::function<HotReloadApplyResult(uint64_t generation, std::string_view dylib_path, uint64_t build_ms)> reload_tier2;
@@ -77,7 +77,7 @@ class HotReloadClient {
     return reloaded_generation_.load(std::memory_order_acquire);
   }
 
-  /// Drains all queued `NV_HOT_PATCH` v2 frames on the UI thread, invoking callbacks and sending
+  /// Drains all queued `NV_HOT_PATCH` frames on the UI thread, invoking callbacks and sending
   /// `ReloadAck` with measured apply+render latency. Returns number of handled frames.
   size_t drain_on_main_thread() {
     size_t handled = 0u;
@@ -115,6 +115,20 @@ class HotReloadClient {
     return dt > 0 ? static_cast<uint64_t>(dt) : 0u;
   }
 
+  // Hands a message to the app, which reads it itself, and acknowledges it. `nv dev` builds when the
+  // app refuses it.
+  bool apply_in_app(uint64_t generation, std::span<const uint8_t> raw) {
+    const auto t0 = std::chrono::steady_clock::now();
+    HotReloadApplyResult res{false, false, "tier-1 handler not configured"};
+    if (callbacks_.apply_tier1) res = callbacks_.apply_tier1(generation, raw);
+    if (res.ok && !res.applied) {
+      res = {false, false, "the app cannot show an edit of its source without a build"};
+    }
+    (void)ws_.send_binary(
+        encode_reload_ack(generation, res.ok, res.applied, elapsed_ms_since(t0), res.detail));
+    return true;
+  }
+
   bool handle_frame(std::span<const uint8_t> raw) {
     // C++ shells serve no DevTools: drop those frames before their payload is copied.
     const std::optional<HotPatchKind> kind = peek_hot_patch_kind(raw);
@@ -123,14 +137,7 @@ class HotReloadClient {
     }
     HotPatchMsg msg;
     if (!decode_hot_patch(raw, msg)) return false;
-    if (const auto* tp = std::get_if<TemplatePatchMsg>(&msg)) {
-      const auto t0 = std::chrono::steady_clock::now();
-      HotReloadApplyResult res{false, false, "tier-1 handler not configured"};
-      if (callbacks_.apply_tier1) res = callbacks_.apply_tier1(tp->generation, raw);
-      (void)ws_.send_binary(
-          encode_reload_ack(tp->generation, res.ok, res.applied, elapsed_ms_since(t0), res.detail));
-      return true;
-    }
+    if (const auto* se = std::get_if<SourceEditsMsg>(&msg)) return apply_in_app(se->generation, raw);
     if (const auto* dr = std::get_if<DylibReloadMsg>(&msg)) {
       const auto t0 = std::chrono::steady_clock::now();
       const std::string resolved = resolve_hot_reload_dylib_path(dr->dylib_path);

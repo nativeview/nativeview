@@ -40,7 +40,7 @@ use crate::build::host_cache::HostShell;
 use crate::cargo_env::NvSdkRoot;
 use crate::dev::launch::DevLaunchTarget;
 #[cfg(unix)]
-use crate::hot_diff::WatchCache;
+use super::super::live::Live;
 
 #[cfg(unix)]
 static ENV_MUTEX: Mutex<()> = Mutex::new(());
@@ -436,7 +436,7 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
     let ws_hub = Arc::new(DevWsHub::bind("127.0.0.1:0", ws_ev_tx).unwrap());
     let (skia_ready_tx, skia_ready_rx) = bounded::<()>(1);
     let initial_snapshot =
-        WatchCache::snapshot_roots_with_assets(std::slice::from_ref(&src_dir), &[], &[]);
+        Live::snapshot(std::slice::from_ref(&src_dir), &[], &[], &[]);
 
     let watch_state = WatchLoopState {
         workspace_root: dir.clone(),
@@ -476,7 +476,7 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
     });
 
     // 1st successful build after initial failure (via ForceRebuild): writes tui-screenshot.txt.
-    trigger_tx.send(WatchTrigger::ForceRebuild).unwrap();
+    trigger_tx.send(WatchTrigger::ForceRebuild { why: "test".to_owned() }).unwrap();
     skia_ready_rx
         .recv_timeout(Duration::from_secs(3))
         .expect("first rebuild after failure signals ready");
@@ -485,7 +485,7 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
     assert!(first_shot.contains("libdemo-gen2.dylib"), "got: {first_shot}");
 
     // 2nd rebuild in the watch loop: refreshes tui-screenshot.txt with new generation.
-    trigger_tx.send(WatchTrigger::ForceRebuild).unwrap();
+    trigger_tx.send(WatchTrigger::ForceRebuild { why: "test".to_owned() }).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     let mut second_shot = String::new();
     while std::time::Instant::now() < deadline {

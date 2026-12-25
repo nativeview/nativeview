@@ -159,6 +159,16 @@ impl<'a> RowWriter<'a> {
         self.origin.note(_word, _mask);
     }
 
+    /// The bits `mask` of `word` that the current writer may change: all of them, unless it shows an
+    /// edit of the source (`Writer::Edited`).
+    #[inline(always)]
+    fn own(&self, _word: usize, mask: u32) -> u32 {
+        #[cfg(feature = "origins")]
+        return self.origin.own(_word, mask);
+        #[cfg(not(feature = "origins"))]
+        mask
+    }
+
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn mark_with_effects(&mut self, word: usize, changed: u32, effect_bits: u8) {
@@ -264,6 +274,7 @@ impl<'a> RowWriter<'a> {
             "RowWriter::put cannot overwrite string/resource word {word} on `{}`",
             self.desc.name()
         );
+        let mask = self.own(word, mask);
         let w = &mut self.row[word];
         let old = *w;
         let new = (old & !mask) | ((bits << shift) & mask);
@@ -295,6 +306,9 @@ impl<'a> RowWriter<'a> {
             "RowWriter::put_str: word {word} is not a declared string word on `{}`",
             self.desc.name()
         );
+        if self.own(word, u32::MAX) == 0 {
+            return;
+        }
         self.note(word, u32::MAX);
         let old = StrSpan::new(self.row[word], self.row[word + 1]);
         if self.text.str_unchecked(old) == text {
@@ -338,6 +352,9 @@ impl<'a> RowWriter<'a> {
             "RowWriter::put_resource: word {word} is not a declared resource word on `{}`",
             self.desc.name()
         );
+        if self.own(word, u32::MAX) == 0 {
+            return;
+        }
         let id = match value {
             Some(v) => self.resources.intern(v),
             None => ResourceId::NONE,
@@ -358,6 +375,9 @@ impl<'a> RowWriter<'a> {
             "RowWriter::put_resource_with: word {word} is not a declared resource word on `{}`",
             self.desc.name()
         );
+        if self.own(word, u32::MAX) == 0 {
+            return;
+        }
         let id = self
             .resources
             .try_intern_with::<R>(write)
@@ -374,6 +394,9 @@ impl<'a> RowWriter<'a> {
             "RowWriter::put_resource_ephemeral: word {word} is not a declared resource word on `{}`",
             self.desc.name()
         );
+        if self.own(word, u32::MAX) == 0 {
+            return;
+        }
         let old = ResourceId(self.row[word]);
         let id = self.resources.set_ephemeral(old, value);
         if id == old && !id.is_none() {
@@ -397,6 +420,9 @@ impl<'a> RowWriter<'a> {
             "RowWriter::put_resource_ephemeral_with: word {word} is not a declared resource word on `{}`",
             self.desc.name()
         );
+        if self.own(word, u32::MAX) == 0 {
+            return;
+        }
         let old = ResourceId(self.row[word]);
         let id = self
             .resources
@@ -427,6 +453,9 @@ impl<'a> RowWriter<'a> {
         }
         if !id.is_none() && !self.resources.is_live_of::<R>(id) {
             return false;
+        }
+        if self.own(word, u32::MAX) == 0 {
+            return true;
         }
         if ResourceId(self.row[word]) == id {
             self.note(word, u32::MAX);

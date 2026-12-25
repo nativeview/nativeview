@@ -7,6 +7,7 @@
 //!
 //! Nothing is inferred from names or text: a branch that did not run left no record.
 
+mod edited;
 mod resolve;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ use crate::store::NodeStore;
 use crate::table::TableSlot;
 use crate::tx::{Transaction, TxCore};
 
+pub use edited::{Edited, Edits};
 pub use resolve::{OriginResolver, ValueOrigin};
 
 /// A place in the source.
@@ -37,6 +39,9 @@ pub enum Writer {
     Component(Place),
     /// The element, modifier or component input written here, however deep the write happens.
     At(Place),
+    /// The code at this place, which somebody edited while the app runs. It changes what the place
+    /// sets, and leaves alone what another place has set since.
+    Edited(Place),
     /// The style of the node ([`TxCore::add_style_writes`]).
     Style,
     /// A developer tool that changes a value for a while. The recorded place stays what it was.
@@ -160,11 +165,21 @@ impl<'a> RowOrigin<'a> {
         }
     }
 
+    /// The bits `mask` of `word` that the writer may change.
+    pub(crate) fn own(&self, word: usize, mask: u32) -> u32 {
+        let Writer::Edited(place) = self.writer else { return mask };
+        let is_other = |w: &&FieldWrite| w.slot == self.slot && w.word as usize == word && w.place != Some(place);
+        self.node.fields.iter().filter(is_other).fold(mask, |own, other| own & !other.mask)
+    }
+
     pub(crate) fn note(&mut self, word: usize, mask: u32) {
+        if mask == 0 {
+            return;
+        }
         let place = match self.writer {
             Writer::Tool => return,
             Writer::Style => None,
-            Writer::At(place) => Some(place),
+            Writer::At(place) | Writer::Edited(place) => Some(place),
             Writer::Caller | Writer::Component(_) => Some(self.caller),
         };
         self.node.note(self.slot, word, mask, place);
@@ -197,7 +212,7 @@ impl TxCore<'_> {
     #[track_caller]
     pub(crate) fn note_created(&mut self, node: NodeId) {
         let place = match writer() {
-            Writer::At(place) => place,
+            Writer::At(place) | Writer::Edited(place) => place,
             _ => Location::caller(),
         };
         self.store

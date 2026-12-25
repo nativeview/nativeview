@@ -4,5 +4,8 @@
 #[macro_use]
 mod support;
 
+mod edits;
 mod passed_on;
+mod session;
+mod values;
 mod written;

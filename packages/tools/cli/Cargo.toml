@@ -26,6 +26,7 @@ path = "src/main.rs"
 bytes = { workspace = true }
 clap = { workspace = true }
 crossbeam-channel = { workspace = true }
+gethostname = { workspace = true }
 notify = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -36,10 +37,13 @@ tungstenite = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-assets = { workspace = true }
 nativeview-cargo = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-edit = { workspace = true }
 nativeview-hash = { workspace = true, features = ["sha256"] }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true, features = ["devtools"] }
 nativeview-style = { workspace = true }
+nativeview-style-live = { workspace = true }
 nativeview-style-syntax = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true, features = ["devtools"] }
@@ -64,11 +68,10 @@ usvg = { workspace = true }
 
 [dev-dependencies]
 nativeview-backend-headless = { workspace = true }
-nativeview-hot-reload = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-test-support = { workspace = true }
 roxmltree = { workspace = true }
-nativeview-view = { workspace = true, features = ["macros", "hot-reload"] }
+nativeview-view = { workspace = true, features = ["macros", "origins"] }
 syn = { workspace = true }
 tempfile = { workspace = true }
 

@@ -47,7 +47,7 @@ struct TrackRouterNodeView<V> {
 impl<V: View> View for TrackRouterNodeView<V> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let mut captured = None;
-        target.with_anchor_capture(&mut captured, |sub| {
+        target.capture_first_node(&mut captured, |sub| {
             self.inner.mount(cx, sub);
         });
         if let Some(node) = captured {

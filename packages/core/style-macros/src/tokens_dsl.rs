@@ -6,7 +6,8 @@ use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::{braced, parenthesized, Expr, Ident, LitBool, LitFloat, LitInt, LitStr, Token, Visibility};
 
-use crate::color_math::{eval_color_expr, oklch_to_srgb, rgba_tokens};
+use nativeview_style_lower::rgba_tokens;
+use nativeview_style_syntax::eval::color::{eval_color_expr, oklch_to_srgb};
 
 /// Entrypoint for `define_tokens! { ... }`.
 pub(crate) fn expand_define_tokens(input: TokenStream) -> TokenStream {

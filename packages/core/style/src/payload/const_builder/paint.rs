@@ -81,10 +81,14 @@ impl ConstStyleBuilder {
         self
     }
 
-    /// Sets `Visual::CORNER_SHAPE`.
+    /// Sets `Visual::CORNER_SHAPE` (and resets `Visual::CORNER_CURVE` for a round one).
     pub const fn corner_shape(mut self, v: CornerShapeKind) -> Self {
         self.buf = set_prop(self.buf, Visual::CORNER_SHAPE, v as u32);
         self.style_mask |= S_CORNER_SHAPE;
+        if matches!(v, CornerShapeKind::Round) {
+            self.buf = set_prop(self.buf, Visual::CORNER_CURVE, CornerCurve::Circular as u32);
+            self.style_mask |= S_CORNER_CURVE;
+        }
         self
     }
 

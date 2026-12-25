@@ -34,14 +34,12 @@
 
 extern crate proc_macro;
 
-mod color_math;
 mod crate_root;
 mod css_theme;
-mod palette;
 mod recipe;
 mod tokens_dsl;
-mod tw;
 
+use nativeview_style_lower as tw;
 use proc_macro::TokenStream;
 
 /// Compiles a Tailwind CSS v4 / Uniwind utility class string into a `::nativeview_style::StyleSpec`

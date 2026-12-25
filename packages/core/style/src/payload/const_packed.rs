@@ -382,7 +382,7 @@ impl ConstPackedStyle {
     ) -> TypedStyle {
         let style = super::decode::decode_patch_to_typed_style(self.patch_view(), palette);
         #[cfg(feature = "origins")]
-        let style = style.made_of(self.writes());
+        let style = self.origins_of_decoded(style);
         style
     }
 }

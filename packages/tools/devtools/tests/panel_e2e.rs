@@ -15,7 +15,7 @@ use nativeview_devtools::{
 };
 use nativeview_engine::devtools::{
     DevToolsAgent, DevToolsContext, DevToolsRequest, DevToolsResponse, DevToolsStore, NodeHeatInfo,
-    SourcePlace, PSEUDO_HOVER,
+    SourceAnswer, SourcePlace, SourceRequest, PSEUDO_HOVER,
 };
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_layout::compute_node_diagnostics;
@@ -178,7 +178,7 @@ fn devtools_ui_isolates_store_picks_edits_switches_dock_modes_and_resets() {
             dock_log.borrow_mut().push(mode);
         })),
         on_close: None,
-        on_open_source: None,
+        source: None,
     };
 
     // Build isolated DevTools surface in default Mode B (`Right` docked) and mount Frame 1.
@@ -383,7 +383,7 @@ fn press(dt_app: &mut nativeview_app::ReactiveRuntimeApp, test_id: &str, frame: 
 
 /// Adds places to `response`, like an app that records them.
 fn with_places(mut response: DevToolsResponse) -> DevToolsResponse {
-    let place = |line| Some(SourcePlace { file: "app/src/card.rs".into(), line, col: 9, code: None });
+    let place = |line| Some(SourcePlace { file: "app/src/card.rs".into(), line, col: 9, ..SourcePlace::default() });
     match &mut response {
         DevToolsResponse::Tree(tree) => {
             for node in &mut tree.nodes {
@@ -408,23 +408,28 @@ fn with_places(mut response: DevToolsResponse) -> DevToolsResponse {
 fn the_inspector_shows_and_opens_the_places_in_the_source() {
     let fixture = Rc::new(RefCell::new(InspectedFixture::new()));
     let fx = Rc::clone(&fixture);
-    let transport = Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| {
-        with_places(fx.borrow_mut().handle(req))
-    })));
     let opened: Rc<RefCell<Vec<String>>> = Rc::default();
     let log = Rc::clone(&opened);
-    let callbacks = DevToolsCallbacks {
-        on_open_source: Some(Rc::new(move |place| {
+    let transport = Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| match req {
+        DevToolsRequest::Source(SourceRequest::Open(place)) => {
             log.borrow_mut().push(place.to_string());
-            if log.borrow().len() > 3 { Err("no editor".to_owned()) } else { Ok(()) }
-        })),
-        ..DevToolsCallbacks::default()
-    };
+            match log.borrow().len() {
+                1..=3 => DevToolsResponse::Source(SourceAnswer::default()),
+                _ => DevToolsResponse::Error { code: 400, message: "no editor".to_owned() },
+            }
+        }
+        // `nv dev` is there.
+        DevToolsRequest::Source(SourceRequest::Read(asked)) => {
+            let places = asked.iter().map(|question| question.place.clone()).collect();
+            DevToolsResponse::Source(SourceAnswer { places, ..SourceAnswer::default() })
+        }
+        req => with_places(fx.borrow_mut().handle(req)),
+    })));
     let (mut dt_app, dt_state) = build_devtools_app(
         SurfaceId::from_raw_or_null(99),
         transport,
         DevToolsDockMode::Right,
-        callbacks,
+        DevToolsCallbacks::default(),
     );
     let _ = dt_app.surface_mut().reconcile_frame(FrameId(1));
     let detail = dt_app.surface().run_in_runtime(|| {

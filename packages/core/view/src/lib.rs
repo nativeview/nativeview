@@ -55,7 +55,6 @@
 //! | Feature | Default | Description |
 //! | :--- | :---: | :--- |
 //! | `macros` | **Yes** | Re-exports `view!`, `#[component]`, `#[derive(FlatState)]`, and `#[derive(ReactiveStore)]` from `nativeview-view-macros`. |
-//! | `hot-reload` | No | Enables `HotPatchIndex` template-anchor registration and Tier-1 hot patching on [`ReactiveSurface`]. |
 //! | `probe` | No | Exposes `RenderProbe` mount/remove/effect/event counters on [`ReactiveSurface`]. |
 //!
 //! ## Architecture & Key Types
@@ -178,7 +177,7 @@ pub use theme::{
 };
 pub use traits::{PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope};
 pub use view::{
-    AnchoredView, AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, StaticAnd,
+    AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, StaticAnd,
     StaticFalse, StaticTrue, StaticWitness, TextPropWitness, View, ViewFn, ViewWitness, WithStatic,
 };
 
@@ -258,7 +257,7 @@ pub mod prelude {
         PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope,
     };
     pub use crate::view::{
-        AnchoredView, AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren,
+        AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren,
         StaticWitness, View, WithStatic,
     };
     #[cfg(feature = "macros")]

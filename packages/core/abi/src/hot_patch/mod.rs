@@ -1,4 +1,4 @@
-//! Single-source binary v2 `NV_HOT_PATCH` 2-tier hot-reload & DevTools wire protocol.
+//! Single-source binary v3 `NV_HOT_PATCH` 2-tier hot-reload & DevTools wire protocol.
 //!
 //! Declared once via [`nativeview_codec::define_wire_protocol!`]: the Rust [`HotPatchMsg`] enum,
 //! framing constants, binary codec (`to_bytes` / `from_bytes`), and [`HOT_PATCH_PROTOCOL_DESC`]
@@ -73,7 +73,7 @@ impl fmt::Display for HotPatchDecodeError {
 impl std::error::Error for HotPatchDecodeError {}
 
 nativeview_codec::define_wire_protocol! {
-    /// Unified 2-tier hot-reload protocol broadcast by `nv dev` over WebSocket (binary v2
+    /// Unified 2-tier hot-reload protocol broadcast by `nv dev` over WebSocket (binary v3
     /// frames, see [`HotPatchMsg::to_bytes`]) to Desktop Skia, iOS Simulator/Device, Android
     /// Emulator/Device, native C++ shells, and Web clients, and handed to apps through
     /// `NvDevApi::apply_hot_patch`. There is no JSON form and no CSS attribute string payload.
@@ -81,27 +81,16 @@ nativeview_codec::define_wire_protocol! {
         stem: "HotPatch",
         desc: HOT_PATCH_PROTOCOL_DESC,
         magic_const: HOT_PATCH_WIRE_MAGIC = *b"NV_HOT_PATCH\0\0\0\0",
-        version_const: HOT_PATCH_VERSION = 2,
+        version_const: HOT_PATCH_VERSION = 3,
         variants: {
-            /// Tier 1 (<10ms, zero recompile, works on physical iOS devices & browsers):
-            /// Applies a binary `nativeview_store::RowPatch` and/or targeted text update directly onto
-            /// matching `NodeStore` nodes identified by `(template_key, node_path)` or `target_test_id`.
-            1 => TemplatePatch {
+            /// Tier 1 (<10ms, zero recompile, works on physical iOS devices & browsers): what somebody
+            /// edited since the app was built, by its place in the source. Replaces the edits of the
+            /// last message, so an undone edit is one that is missing.
+            1 => SourceEdits {
                 /// Monotonic hot-reload generation counter.
                 generation: u64,
-                /// Collision-free `xxh64` template identity (`view!` `AnchorKey`); `0` if unkeyed.
-                template_key: u64,
-                /// Structural child-index path inside the template tree (from template root).
-                node_path: Vec<u16>,
-                /// Optional `test_id` / `data-testid` / `testID` fallback targeting a specific element.
-                target_test_id: Option<String>,
-                /// Flat `u32` words encoded by `nativeview_store::RowPatch::write_words` (validated via
-                /// `RowPatchView::from_words` and applied directly via `Transaction::apply_row_patch`).
-                row_patch_words: Vec<u32>,
-                /// Positional `(text_index, new_text)` updates.
-                text_updates: Vec<(u32, String)>,
-                /// Exact `(old_text, new_text)` static text replacements scoped to the target.
-                text_replacements: Vec<(String, String)>,
+                /// `Vec<nativeview_style_live::Edit>`, encoded.
+                edits: Vec<u8>,
             },
             /// Tier 2 (150-400ms, desktop + iOS Simulator + Android):
             /// Instructs the host shell to hot-swap the compiled Rust app cdylib while preserving state.
@@ -120,7 +109,7 @@ nativeview_codec::define_wire_protocol! {
                 /// Measured patch or build latency in milliseconds.
                 latency_ms: u64,
             },
-            /// Client -> daemon acknowledgement emitted after a `TemplatePatch` or `DylibReload`
+            /// Client -> daemon acknowledgement emitted after `SourceEdits` or a `DylibReload`
             /// has been applied (and presented, when a visible surface exists) or failed.
             4 => ReloadAck {
                 /// Generation counter of the acknowledged patch or reload.
@@ -163,9 +152,33 @@ nativeview_codec::define_wire_protocol! {
 }
 
 impl HotPatchMsg {
-    /// Decodes a compact binary v2 hot-patch frame.
+    /// Decodes a compact binary v3 hot-patch frame.
     #[inline]
     pub fn from_bytes(raw: &[u8]) -> Result<Self, HotPatchDecodeError> {
         Self::decode_raw(raw).map_err(HotPatchDecodeError::from)
+    }
+
+    /// Whether the app applies this message itself, through `NvDevApi::apply_hot_patch`.
+    pub const fn is_for_app(&self) -> bool {
+        matches!(self, Self::SourceEdits { .. })
+    }
+
+    /// What a host reports when the app `applied` this message or did not. Edits that the app cannot
+    /// carry out need a build.
+    pub const fn outcome(&self, applied: bool) -> Result<bool, &'static str> {
+        match self {
+            Self::SourceEdits { .. } if !applied => {
+                Err("the app cannot show an edit of its source without a build")
+            }
+            _ => Ok(applied),
+        }
+    }
+
+    /// The generation that a host acknowledges with [`Self::ReloadAck`].
+    pub const fn generation_to_acknowledge(&self) -> Option<u64> {
+        match self {
+            Self::DylibReload { generation, .. } | Self::SourceEdits { generation, .. } => Some(*generation),
+            _ => None,
+        }
     }
 }

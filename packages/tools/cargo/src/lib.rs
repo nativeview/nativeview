@@ -6,6 +6,7 @@
 //!   [`artifact::parse_bin_artifact`] read the stdout of a Cargo build run with
 //!   `--message-format=json-render-diagnostics` and return the exact files Cargo reported, so
 //!   callers never guess `target/<profile>/lib<name>.<ext>` paths.
+//! - [`source_path`] names a file as `core::panic::Location` names it.
 //! - [`SourceRoots`] finds the source files a running app reports, and only those.
 //!
 //! ```rust,no_run
@@ -24,8 +25,10 @@
 //! ```
 
 pub mod artifact;
+mod paths;
 mod source;
 
+pub use paths::{canonicalize_preserving_missing, source_path};
 pub use source::SourceRoots;
 
 use std::path::{Path, PathBuf};

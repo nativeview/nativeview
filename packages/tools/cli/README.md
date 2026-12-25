@@ -52,8 +52,8 @@ nv doctor              # Verify local Rust, platform SDK, and toolchain setup
 ## Library API
 
 As a library, `nativeview_cli` exposes the declarative `nativeview.toml` [`manifest`](https://docs.rs/nativeview-cli/latest/nativeview_cli/?search=manifest) schema,
-Cargo/SDK environment resolution in [`cargo_env`](https://docs.rs/nativeview-cli/latest/nativeview_cli/?search=cargo_env), source hot-patch diffing ([`hot_diff`](https://docs.rs/nativeview-cli/latest/nativeview_cli/?search=hot_diff),
-[`view_diff`](https://docs.rs/nativeview-cli/latest/nativeview_cli/?search=view_diff)), multi-language [`codegen`](https://docs.rs/nativeview-cli/latest/nativeview_cli/?search=codegen) orchestration, and [`pair_host`](https://docs.rs/nativeview-cli/latest/nativeview_cli/?search=pair_host) capability routing:
+Cargo/SDK environment resolution in [`cargo_env`](https://docs.rs/nativeview-cli/latest/nativeview_cli/?search=cargo_env), multi-language [`codegen`](https://docs.rs/nativeview-cli/latest/nativeview_cli/?search=codegen)
+orchestration, and [`pair_host`](https://docs.rs/nativeview-cli/latest/nativeview_cli/?search=pair_host) capability routing:
 
 ```rust
 use nativeview_cli::manifest::AppPresenceConfig;

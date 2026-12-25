@@ -2,33 +2,40 @@
 
 use nativeview_abi::FlexAlign;
 use nativeview_engine::devtools::{ComponentUse, SourcePlace};
+use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap};
-use nativeview_view::{AriaProps, Node, Text, View};
+use nativeview_view::{Node, Text, View};
 
 use crate::palette::DevToolsPalette;
+use crate::pressable::pressable;
 use crate::state::DevToolsState;
 use crate::MONO_FONT;
 
 /// `card.rs:12`, enough to recognize a place next to its full path in the accessible name.
 pub(crate) fn short_place(place: &SourcePlace) -> String {
     let file = place.file.rsplit(['/', '\\']).next().unwrap_or(&place.file);
-    format!("{file}:{}", place.line)
+    format!("{file}:{}", line(place))
 }
 
-/// Makes `node` open `place` in the editor, where the host can open one.
+/// The line where `place` is now.
+fn line(place: &SourcePlace) -> u32 {
+    place.now.map_or(place.line, |(line, _)| line)
+}
+
+/// Makes `node` open `place` in the editor, when `nv dev` is there to do it.
 fn opens(node: Node, state: &DevToolsState, place: &SourcePlace) -> Node {
-    if !state.can_open_source() {
+    if !untrack(|| state.has_source()) {
         return node;
     }
-    let label = format!("Open {}, line {}", place.file, place.line);
+    let label = format!("Open {}, line {}", place.file, line(place));
     let (state, place) = (state.clone(), place.clone());
-    node.aria(AriaProps::new().role(AriaRole::Link).label(label))
-        .on_press(move |_| state.open_source(&place))
+    pressable(node, AriaRole::Link, label, move || state.open_source(&place))
 }
 
+/// The pointer over what [`opens`].
 fn cursor(state: &DevToolsState) -> CursorKind {
-    if state.can_open_source() { CursorKind::Pointer } else { CursorKind::Default }
+    if untrack(|| state.has_source()) { CursorKind::Pointer } else { CursorKind::Default }
 }
 
 /// A short link such as `card.rs:12`. `more` places that also set the value are counted behind it.
@@ -122,8 +129,7 @@ pub(crate) fn component_path<P: Fn() -> DevToolsPalette + Copy + 'static>(
         let name = Text(component.name.clone());
         path = match &component.defined {
             Some(place) => {
-                let cursor = cursor(state);
-                let link = Node::new().style(move || TypedStyle::new().cursor(cursor));
+                let link = Node::new().style(TypedStyle::new().cursor(cursor(state)));
                 path.child(opens(link, state, place).child(name))
             }
             None => path.child(name),
@@ -138,9 +144,11 @@ mod tests {
 
     #[test]
     fn a_short_place_is_the_file_name_and_the_line() {
-        let place = |file: &str| SourcePlace { file: file.into(), line: 7, col: 3, code: None };
+        let place = |file: &str| SourcePlace { file: file.into(), line: 7, col: 3, ..SourcePlace::default() };
         assert_eq!(short_place(&place("packages/ui/src/card.rs")), "card.rs:7");
         assert_eq!(short_place(&place(r"src\card.rs")), "card.rs:7");
         assert_eq!(short_place(&place("card.rs")), "card.rs:7");
+        let moved = SourcePlace { now: Some((9, 3)), ..place("card.rs") };
+        assert_eq!(short_place(&moved), "card.rs:9");
     }
 }

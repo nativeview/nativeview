@@ -1,0 +1,371 @@
+//! What the hosts show besides the build they run: the difference between the source of the build and
+//! the source of now.
+//!
+//! It is always the whole difference ([`nativeview_edit::live_edits`]), however many saves came in
+//! between. Undoing a change is then a save like any other, and what somebody only tries out takes the
+//! place of the saved file until it ends. Nothing else is remembered.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use nativeview_abi::xxh64;
+use nativeview_cargo::{canonicalize_preserving_missing, source_path};
+use nativeview_codec::NvEncode;
+use nativeview_edit::live_edits;
+use nativeview_engine::HotPatchMsg;
+use nativeview_style_live::Edit;
+
+use crate::source::SharedSources;
+
+/// The watched files as they were before a build started. Whatever is saved during the build differs
+/// from it.
+#[derive(Debug, Default)]
+pub(crate) struct WatchSnapshot {
+    /// The `.rs` files with their text.
+    rs_files: HashMap<PathBuf, String>,
+    /// Hash of the content of all files. `None`: it is gone.
+    seen: HashMap<PathBuf, Option<u64>>,
+    /// When reading them started.
+    taken: Option<SystemTime>,
+}
+
+fn is_ignored_dir_name(name: &str) -> bool {
+    matches!(name, "target" | ".git" | "dist" | "node_modules" | "pkg") || name.starts_with('.')
+}
+
+fn is_ignored_file_name(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return true;
+    };
+    name.starts_with('.') || name.ends_with('~') || name.ends_with(".swp") || name.ends_with(".tmp")
+}
+
+fn is_excluded_dir(path: &Path, excluded_dirs: &[PathBuf]) -> bool {
+    if excluded_dirs.is_empty() {
+        return false;
+    }
+    let canon = canonicalize_preserving_missing(path);
+    excluded_dirs.iter().any(|ex| canon.starts_with(ex))
+}
+
+fn visit_rs_files(dir: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(PathBuf)) {
+    if is_excluded_dir(dir, excluded_dirs) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && is_ignored_dir_name(name)
+            {
+                continue;
+            }
+            visit_rs_files(&path, excluded_dirs, f);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            f(path);
+        }
+    }
+}
+
+fn visit_asset_files(path: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(PathBuf)) {
+    if path.is_file() {
+        if path.extension().and_then(|e| e.to_str()) != Some("rs")
+            && !is_ignored_file_name(path)
+            && !is_excluded_dir(path, excluded_dirs)
+        {
+            f(path.to_path_buf());
+        }
+        return;
+    }
+    if !path.is_dir() || is_excluded_dir(path, excluded_dirs) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let child = entry.path();
+        if child.is_dir() {
+            if let Some(name) = child.file_name().and_then(|n| n.to_str())
+                && is_ignored_dir_name(name)
+            {
+                continue;
+            }
+            visit_asset_files(&child, excluded_dirs, f);
+        } else if child.extension().and_then(|e| e.to_str()) != Some("rs")
+            && !is_ignored_file_name(&child)
+        {
+            f(child);
+        }
+    }
+}
+
+/// The edits of one file, by the lines of the build.
+type Edits = Vec<Edit>;
+
+/// What differs from the last build.
+#[derive(Debug, Default)]
+pub(crate) struct Live {
+    workspace_root: Option<PathBuf>,
+    /// Among others the source that the running app was built from.
+    sources: SharedSources,
+    /// The edits of each saved file that differs from the build.
+    saved: BTreeMap<PathBuf, Edits>,
+    /// A file as somebody tries it out.
+    preview: Option<(PathBuf, Edits)>,
+    /// Hash of the content of each file when it was last built or shown, whether that worked or not.
+    /// `None`: it was gone.
+    seen: HashMap<PathBuf, Option<u64>>,
+    /// Files that were saved while the app was built. The compiler read them before or after that, so
+    /// nobody knows where the build has its places.
+    unsure: HashSet<PathBuf>,
+    /// The last build failed, and nothing was shown since.
+    has_failed: bool,
+}
+
+impl Live {
+    /// Files of `workspace_root` are named as the compiler names them there. `sources` is kept up to
+    /// date with what is built and saved.
+    pub(crate) fn new(workspace_root: &Path, sources: SharedSources) -> Self {
+        Self {
+            workspace_root: Some(canonicalize_preserving_missing(workspace_root)),
+            sources,
+            ..Self::default()
+        }
+    }
+
+    /// Reads all `.rs` files under `roots`, and the hashes of all other files under `asset_paths` and of
+    /// the `changed` ones, before a build starts.
+    pub(crate) fn snapshot(
+        roots: &[PathBuf],
+        asset_paths: &[PathBuf],
+        excluded_dirs: &[PathBuf],
+        changed: &[PathBuf],
+    ) -> WatchSnapshot {
+        let mut snap = WatchSnapshot { taken: Some(SystemTime::now()), ..WatchSnapshot::default() };
+        for root in roots {
+            visit_rs_files(root, excluded_dirs, &mut |path| {
+                if let Ok(src) = std::fs::read_to_string(&path) {
+                    let key = canonicalize_preserving_missing(&path);
+                    snap.seen.insert(key.clone(), Some(xxh64(src.as_bytes(), 0)));
+                    snap.rs_files.insert(key, src);
+                }
+            });
+        }
+        let mut hash = |path: PathBuf| {
+            let key = canonicalize_preserving_missing(&path);
+            snap.seen.entry(key).or_insert_with_key(|key| std::fs::read(key).ok().map(|bytes| xxh64(&bytes, 0)));
+        };
+        for asset in asset_paths {
+            visit_asset_files(asset, excluded_dirs, &mut hash);
+        }
+        changed.iter().cloned().for_each(hash);
+        snap
+    }
+
+    /// The hosts run a build that was made from `snap`.
+    pub(crate) fn adopt_snapshot(&mut self, snap: WatchSnapshot) {
+        self.sources.lock().adopt_build(&snap.rs_files);
+        self.saved.clear();
+        self.preview = None;
+        let saved_since = |path: &Path| {
+            let saved = std::fs::metadata(path).and_then(|file| file.modified()).ok();
+            saved.zip(snap.taken).is_some_and(|(saved, taken)| saved >= taken)
+        };
+        self.unsure = snap.rs_files.into_keys().filter(|path| saved_since(path)).collect();
+        self.seen = snap.seen;
+        self.has_failed = false;
+    }
+
+    /// `path` as `core::panic::Location` names it in the app: relative to the workspace, or in full
+    /// for a crate outside of it.
+    fn compiled_name(&self, path: &Path) -> String {
+        match self.workspace_root.as_deref().and_then(|root| path.strip_prefix(root).ok()) {
+            Some(inside) => inside.to_string_lossy().replace('\\', "/"),
+            None if self.workspace_root.is_some() => path.to_string_lossy().replace('\\', "/"),
+            None => source_path(path, None),
+        }
+    }
+
+    /// A build of `snap` failed. The hosts show what they did, and nothing is built again before a file
+    /// changes.
+    pub(crate) fn record_failed(&mut self, snap: WatchSnapshot) {
+        self.seen.extend(snap.seen);
+        self.has_failed = true;
+    }
+
+    /// Whether what is saved was built without success.
+    pub(crate) fn has_failed(&self) -> bool {
+        self.has_failed
+    }
+
+    /// Number of `.rs` files that the hosts were built from.
+    pub(crate) fn len(&self) -> usize {
+        self.sources.lock().len()
+    }
+
+    fn differs(&self, key: &Path, content: Option<&[u8]>) -> bool {
+        self.seen.get(key).copied().flatten() != content.map(|bytes| xxh64(bytes, 0))
+    }
+
+    /// Scans `.rs` files under `roots` and non-`.rs` web assets under `asset_paths` (or `filter`
+    /// paths/directories when non-empty) on disk and returns every changed/deleted file.
+    pub(crate) fn disk_changed_paths(
+        &self,
+        roots: &[PathBuf],
+        asset_paths: &[PathBuf],
+        excluded_dirs: &[PathBuf],
+        filter: &[PathBuf],
+    ) -> Vec<PathBuf> {
+        let mut changed = Vec::new();
+        let mut check_single = |path: &Path| {
+            let key = canonicalize_preserving_missing(path);
+            if !key.exists() {
+                if self.differs(&key, None) && !changed.contains(&key) {
+                    changed.push(key);
+                }
+                return;
+            }
+            if !key.is_file() || is_excluded_dir(&key, excluded_dirs) {
+                return;
+            }
+            let Ok(bytes) = std::fs::read(&key) else {
+                return;
+            };
+            if self.differs(&key, Some(&bytes)) && !changed.contains(&key) {
+                changed.push(key);
+            }
+        };
+
+        if !filter.is_empty() {
+            for p in filter {
+                if p.is_dir() {
+                    let dir_key = canonicalize_preserving_missing(p);
+                    visit_rs_files(&dir_key, excluded_dirs, &mut |f| check_single(&f));
+                    visit_asset_files(&dir_key, excluded_dirs, &mut |f| check_single(&f));
+                    for cached_key in self.seen.keys() {
+                        if cached_key.starts_with(&dir_key) && !cached_key.exists() {
+                            check_single(cached_key);
+                        }
+                    }
+                } else {
+                    check_single(p);
+                }
+            }
+            return changed;
+        }
+
+        for root in roots {
+            visit_rs_files(root, excluded_dirs, &mut |f| check_single(&f));
+        }
+        for asset in asset_paths {
+            visit_asset_files(asset, excluded_dirs, &mut |f| check_single(&f));
+        }
+        for cached_key in self.seen.keys() {
+            if !cached_key.exists() {
+                check_single(cached_key);
+            }
+        }
+        changed
+    }
+
+    /// Whether `path` has another content than when it was last looked at. A file that a tool saved is
+    /// seen twice: when the tool says so, and when the system does.
+    pub(crate) fn is_new(&self, path: &Path) -> bool {
+        let key = canonicalize_preserving_missing(path);
+        self.differs(&key, std::fs::read(&key).ok().as_deref())
+    }
+
+    /// Reads the saved `paths`, and returns what the log says about each file that looks different
+    /// now.
+    ///
+    /// # Errors
+    /// Why the hosts have to be built. They go on showing what they did.
+    pub(crate) fn save(&mut self, paths: &[PathBuf]) -> Result<Vec<(PathBuf, String)>, String> {
+        let mut read = Vec::with_capacity(paths.len());
+        for path in paths {
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                return Err(format!("non-Rust file changed: {}", path.display()));
+            }
+            let key = canonicalize_preserving_missing(path);
+            let text = std::fs::read_to_string(&key)
+                .map_err(|err| format!("could not read {}: {err}", path.display()))?;
+            self.sources.lock().saved(&key, &text);
+            read.push((key, text));
+        }
+        let edits = read.iter().map(|(key, text)| self.edits_of(key, text)).collect::<Result<Vec<_>, _>>()?;
+        let mut changed = Vec::new();
+        for ((key, text), edits) in read.into_iter().zip(edits) {
+            self.seen.insert(key.clone(), Some(xxh64(text.as_bytes(), 0)));
+            let log = log_line(&edits);
+            let before = match edits.is_empty() {
+                true => self.saved.remove(&key).unwrap_or_default(),
+                false => self.saved.insert(key.clone(), edits.clone()).unwrap_or_default(),
+            };
+            if before != edits {
+                changed.push((key, log));
+            }
+        }
+        self.has_failed = false;
+        Ok(changed)
+    }
+
+    /// Shows `path` with `text`, which is not saved.
+    pub(crate) fn preview(&mut self, path: PathBuf, text: &str) -> Result<(), String> {
+        let edits = self.edits_of(&path, text)?;
+        self.preview = Some((path, edits));
+        Ok(())
+    }
+
+    /// Shows what is saved again. `false`: it is what is shown.
+    pub(crate) fn end_preview(&mut self) -> bool {
+        self.preview.take().is_some()
+    }
+
+    fn edits_of(&self, path: &Path, text: &str) -> Result<Edits, String> {
+        if self.unsure.contains(path) {
+            return Err(format!("{} was saved while the app was built", path.display()));
+        }
+        let sources = self.sources.lock();
+        let built = sources.built(path).ok_or_else(|| format!("new uncached Rust file: {}", path.display()))?;
+        let file = self.compiled_name(path);
+        let edits = live_edits(built, text).map_err(|e| e.to_string())?.into_iter();
+        Ok(edits.map(|e| Edit { file: file.clone(), line: e.line, column: e.column, code: e.code }).collect())
+    }
+
+    /// Everything the hosts show besides their build.
+    pub(crate) fn message(&self, generation: u64) -> Result<HotPatchMsg, String> {
+        let shown = self.preview.as_ref();
+        let saved = self.saved.iter().filter(|(path, _)| shown.is_none_or(|(preview, _)| preview != *path));
+        let edits = saved.map(|(_, edits)| edits).chain(shown.map(|(_, edits)| edits));
+        let edits: Edits = edits.flatten().cloned().collect();
+        let edits = edits.encode_to_vec().map_err(|e| e.to_string())?;
+        Ok(HotPatchMsg::SourceEdits { generation, edits })
+    }
+}
+
+fn log_line(edits: &[Edit]) -> String {
+    let mut lines: Vec<u32> = edits.iter().map(|e| e.line).collect();
+    lines.sort_unstable();
+    lines.dedup();
+    let lines: Vec<String> = lines.iter().map(u32::to_string).collect();
+    match lines.as_slice() {
+        [] => "as it was built".to_owned(),
+        [line] => format!("line {line}"),
+        lines => format!("lines {}", lines.join(", ")),
+    }
+}
+
+#[cfg(test)]
+impl Live {
+    /// The hosts run a build of what is under `dir` now.
+    pub(crate) fn built_from(dir: &Path) -> Self {
+        let mut live = Self::default();
+        live.adopt_snapshot(Self::snapshot(&[dir.to_path_buf()], &[], &[], &[]));
+        live
+    }
+}

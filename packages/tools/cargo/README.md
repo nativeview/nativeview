@@ -18,6 +18,7 @@ Small Cargo helpers shared by the `nv` CLI, repository tooling, and integration 
   [`artifact::parse_bin_artifact`](https://docs.rs/nativeview-cargo/latest/nativeview_cargo/?search=artifact%3A%3Aparse_bin_artifact) read the stdout of a Cargo build run with
   `--message-format=json-render-diagnostics` and return the exact files Cargo reported, so
   callers never guess `target/<profile>/lib<name>.<ext>` paths.
+- [`source_path`](https://docs.rs/nativeview-cargo/latest/nativeview_cargo/?search=source_path) names a file as `core::panic::Location` names it.
 - [`SourceRoots`](https://docs.rs/nativeview-cargo/latest/nativeview_cargo/?search=SourceRoots) finds the source files a running app reports, and only those.
 
 ```rust

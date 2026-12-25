@@ -14,10 +14,12 @@ pub(crate) mod companion;
 pub(crate) mod control;
 mod diag;
 pub(crate) mod launch;
+mod live;
 pub(crate) mod session;
 pub(crate) mod settle;
 mod shutdown;
 mod skia;
+mod tier1;
 mod tty;
 mod tui;
 pub(crate) mod wait;
@@ -29,7 +31,6 @@ pub(crate) mod ws;
 use crate::cargo_env::{self, AppSelector};
 use diag as cargo_diag;
 use crate::pair::{self, PairControlMsg, PairDaemonEvent};
-use crate::hot_diff;
 use crate::web_shell::WebShellToolchain;
 use control::{DevCoordinator, WatchTrigger};
 use session::{print_dev_banner, DevSessionFiles, DevSessionInfo};
@@ -44,8 +45,7 @@ use tui::{prepare_tui_dev_runtime, run_preview_or_tui_mode, PreviewModeConfig};
 use wait::DevControlServer;
 #[cfg(test)]
 use watch::{
-    classify_watch_changes, is_relevant_source_path, is_relevant_source_path_in,
-    should_trigger_rebuild, web_dev_redirect,
+    is_relevant_source_path, is_relevant_source_path_in, should_trigger_rebuild, web_dev_redirect,
 };
 pub(crate) use watch::{
     dylib_path_for_package_in, make_dylib_reload_msg, resolve_watch_roots, ws_bind_addr,
@@ -201,11 +201,11 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
 
     let web_asset_paths = web::web_asset_watch_paths(&web_topology, &app, &manifest);
     let watch_roots = resolve_watch_roots(&opts.watch, &app, &web_asset_paths);
-    let mut excluded_dirs = vec![hot_diff::cache::canonicalize_preserving_missing(
+    let mut excluded_dirs = vec![nativeview_cargo::canonicalize_preserving_missing(
         &app.target_directory,
     )];
     if let Some(web_out) = web_topology.excluded_output_dir() {
-        let canon = hot_diff::cache::canonicalize_preserving_missing(web_out);
+        let canon = nativeview_cargo::canonicalize_preserving_missing(web_out);
         if !excluded_dirs.contains(&canon) {
             excluded_dirs.push(canon);
         }
@@ -504,11 +504,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         }
     };
 
-    let initial_snapshot = hot_diff::WatchCache::snapshot_roots_with_assets(
-        &watch_roots,
-        &web_asset_paths,
-        &excluded_dirs,
-    );
+    let initial_snapshot = live::Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, &[]);
     let initial_ok = build_once(1, &[], "initial", None);
     if initial_ok {
         start_pair_server();

@@ -603,8 +603,8 @@ fn style_v2_showcase_skia_layout_subgrid_parity_and_interactive_states() {
 
     let buf_light = render_skia(&mut module, &mut skia, 1, 1280, 2440, ColorRgba::WHITE);
 
-    // Verify `ScopedTheme` attached a live scoped palette to `ks-style-v2-theme-preview` even
-    // under `hot-reload` `AnchoredView` wrapping, and starts in Light mode.
+    // Verify `ScopedTheme` attached a live scoped palette to `ks-style-v2-theme-preview`, and starts
+    // in Light mode.
     let preview_id = module
         .surface()
         .store()

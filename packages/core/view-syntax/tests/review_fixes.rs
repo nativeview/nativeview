@@ -1,87 +1,10 @@
-//! Regression tests for `nativeview-view-syntax` covering single-sourced workspace/crate-root
-//! resolution (#6), Rust 2024 `if` let-chains (#10), expanded reactive read heuristics (#12),
+//! Regression tests for `nativeview-view-syntax` covering Rust 2024 `if` let-chains (#10), expanded reactive read heuristics (#12),
 //! and closure generic return types / `as` type casts in element args (#15).
 
 use nativeview_view_syntax::{
     analyze_string_literal, expr_has_reactive_read_call, parse_view_body,
-    resolve_workspace_rel_file, IfCond, InterpClassification, ViewArg, ViewNode,
+    IfCond, InterpClassification, ViewArg, ViewNode,
 };
-
-#[test]
-fn finding6_resolve_workspace_rel_file_handles_members_exclude_comments_and_explicit_ws() {
-    let base = std::env::temp_dir().join(format!(
-        "nv-view-syntax-ws-test-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&base);
-
-    let member_src = base.join("crates/app/src");
-    let excluded_src = base.join("examples/standalone/src");
-    let comment_src = base.join("examples/comment_fake/src");
-    let linked_src = base.join("external/linked/src");
-    std::fs::create_dir_all(&member_src).unwrap();
-    std::fs::create_dir_all(&excluded_src).unwrap();
-    std::fs::create_dir_all(&comment_src).unwrap();
-    std::fs::create_dir_all(&linked_src).unwrap();
-
-    std::fs::write(
-        base.join("Cargo.toml"),
-        "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"examples/standalone\"]\n",
-    )
-    .unwrap();
-    std::fs::write(
-        base.join("crates/app/Cargo.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        base.join("examples/standalone/Cargo.toml"),
-        "[package]\nname = \"standalone\"\nversion = \"0.1.0\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        base.join("examples/comment_fake/Cargo.toml"),
-        "# [workspace]\n[package]\nname = \"comment_fake\"\ndescription = \"\"\"\n[workspace]\n\"\"\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        base.join("external/linked/Cargo.toml"),
-        "[package]\nname = \"linked\"\nworkspace = \"../..\"\n",
-    )
-    .unwrap();
-
-    let member_file = member_src.join("lib.rs");
-    let excluded_file = excluded_src.join("main.rs");
-    let comment_file = comment_src.join("main.rs");
-    let linked_file = linked_src.join("lib.rs");
-    std::fs::write(&member_file, "").unwrap();
-    std::fs::write(&excluded_file, "").unwrap();
-    std::fs::write(&comment_file, "").unwrap();
-    std::fs::write(&linked_file, "").unwrap();
-
-    assert_eq!(
-        resolve_workspace_rel_file(&member_file, None),
-        "crates/app/src/lib.rs"
-    );
-    assert_eq!(
-        resolve_workspace_rel_file(&excluded_file, None),
-        "src/main.rs"
-    );
-    assert_eq!(
-        resolve_workspace_rel_file(&comment_file, None),
-        "src/main.rs"
-    );
-    assert_eq!(
-        resolve_workspace_rel_file(&linked_file, None),
-        "external/linked/src/lib.rs"
-    );
-    assert_eq!(
-        resolve_workspace_rel_file(&excluded_file, Some(&base)),
-        "examples/standalone/src/main.rs"
-    );
-
-    let _ = std::fs::remove_dir_all(&base);
-}
 
 #[test]
 fn finding10_if_let_chains_parse_as_let_chain_without_false_positives() {

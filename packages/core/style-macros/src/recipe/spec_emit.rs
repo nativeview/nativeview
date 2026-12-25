@@ -1,7 +1,7 @@
 //! Per-slot variant-specialized `StyleSpec` emitter for standalone `recipe!` definitions.
 //!
 //! When a slot's affecting variant axes have at most [`MAX_SPECIALIZED_COMBOS`] combinations,
-//! each `(slot, variant_combo)` lowers via [`crate::tw::compile_tw_layers`] into a single
+//! each `(slot, variant_combo)` lowers via [`compile_tw_layers`] into a single
 //! `StyleSpec::Static` or `xxh64`-keyed `StyleSpec::themed(id, fn)` — eliminating intermediate
 //! `StyleSpec::Dynamic` `Arc` closures and giving every variant combination its own deterministic,
 //! collision-free `ThemeStyleCache` key with zero heap allocations on `resolve_specs`.
@@ -12,7 +12,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Ident, LitStr};
 
-use crate::tw::compile_tw_layers;
+use nativeview_style_lower::compile_tw_layers;
 
 use super::emit::{emit_slot_fallback_stmts, AxisMeta};
 use super::parse::{RecipeDef, VariantCondition, VariantKey};

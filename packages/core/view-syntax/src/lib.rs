@@ -1,35 +1,32 @@
-//! Canonical zero-bloat `view!` syntax AST, parser, deterministic `XXH64` [`AnchorKey`] hasher,
-//! Tier-1 direct-root allowlist, and string interpolation analyzer.
+//! The syntax of `view!`: its tree, its parser, and the analysis of texts with expressions in them.
 //!
-//! `nativeview-view-syntax` is single-sourced between `nativeview-view-macros` (compile-time macro
-//! expansion) and `nativeview-cli`'s `view_diff` (hot-reload patch generation) with only
-//! `nativeview-hash` as a dependency — no `syn` or `proc-macro2` required. Most applications use
-//! the `view!` macro through the [`nativeview`](https://crates.io/crates/nativeview) umbrella
-//! crate rather than depending on this parser directly.
+//! `nativeview-view-macros` expands `view!` with this crate, and `nativeview-edit` changes the source
+//! with it, so both read the same thing. It has no dependencies. Most applications use the `view!`
+//! macro through the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate rather than
+//! depending on this parser directly.
 //!
 //! ![Native View Engine View Syntax & Reactivity Flow](https://nativeview.org/assets/docs/reactivity-flow.svg)
 //!
 //! ## Quick Start
 //!
-//! Parse a `view!` body and assign deterministic [`AnchorKey`]s for hot-patching or tooling:
+//! Parse a `view!` body:
 //!
 //! ```rust
-//! use nativeview_view_syntax::{parse_view_with_anchors, ViewNode};
+//! use nativeview_view_syntax::{parse_view_body, ViewNode};
 //!
 //! let src = r#"
 //!     Node(test_id: "card") {
 //!         Text("Count: {count}")
 //!     }
 //! "#;
-//! let block = parse_view_with_anchors(src, "src/app.rs", 0).expect("valid view! syntax");
+//! let block = parse_view_body(src).expect("valid view! syntax");
 //! assert_eq!(block.children.len(), 1);
 //!
 //! let ViewNode::Element(card) = &block.children[0] else {
 //!     panic!("expected Node element");
 //! };
 //! assert_eq!(card.tag_name(), "Node");
-//! assert!(card.is_direct_root_patchable());
-//! assert!(card.anchor.is_some());
+//! assert!(card.is_primitive());
 //! ```
 //!
 //! Analyze string literals for static vs reactive interpolation:
@@ -47,9 +44,8 @@
 //!
 //! ## Key Types & Functions
 //!
-//! - [`parse_view_body`] & [`parse_view_with_anchors`] — parse a `view!` macro body into a [`ViewBlock`].
+//! - [`parse_view_body`] — parses a `view!` macro body into a [`ViewBlock`].
 //! - [`scan_file_views`] & [`scan_lex_views`] — discover and parse every `view!` invocation in a `.rs` file.
-//! - [`compute_anchor_key`] & [`assign_anchors`] — deterministic `XXH64` [`AnchorKey`] assignment.
 //! - [`analyze_string_literal`] & [`StringAnalysis`] — static vs reactive `{...}` string interpolation analysis.
 //! - [`LexTables`] & [`Lex`] — reusable zero-dependency Rust source lexer with O(1) delimiter matching.
 
@@ -58,23 +54,17 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
-mod anchor;
 mod ast;
 mod control_flow;
 mod interp;
 mod lexer;
 mod parser;
 mod scanner;
-mod workspace;
 
 use core::fmt;
 
-pub use anchor::{
-    compute_anchor_key, is_direct_root_patchable, normalize_rel_file, workspace_rel_file,
-    AnchorKey, DIRECT_ROOT_PATCHABLE_TAGS,
-};
 pub use ast::{
-    assign_anchors, ElementNode, ExprNode, ExprSpan, ForNode, IfBranch, IfCond, IfNode, MatchArm,
+    CallNode, ElementNode, ExprNode, ExprSpan, ForNode, IfBranch, IfCond, IfNode, MatchArm,
     MatchNode, ParsedViewCall, TextLitNode, ViewArg, ViewBlock, ViewNode,
 };
 pub use interp::{
@@ -83,12 +73,8 @@ pub use interp::{
     InterpSlotKind, InterpolatedString, StringAnalysis,
 };
 pub use lexer::{ByteSpan, Lex, LexError, LexTables, LineCol, Tok, Token};
-pub use parser::parse_view_body;
+pub use parser::{parse_arg, parse_call, parse_view_body};
 pub use scanner::{is_macro_rules_at, scan_file_views, scan_lex_view_sites, scan_lex_views, ViewSite};
-pub use workspace::{
-    canonicalize_preserving_missing, find_crate_root, find_workspace_root,
-    resolve_workspace_rel_file,
-};
 
 /// Parse or lex error returned by [`parse_view_body`], [`scan_file_views`], or
 /// [`analyze_string_literal`].
@@ -139,16 +125,4 @@ impl From<LexError> for SyntaxError {
             }
         }
     }
-}
-
-/// Parses one `view!` body and immediately assigns deterministic `AnchorKey`s for
-/// `(rel_file, ordinal)`.
-pub fn parse_view_with_anchors(
-    src: &str,
-    rel_file: &str,
-    ordinal: u32,
-) -> Result<ViewBlock, SyntaxError> {
-    let mut block = parse_view_body(src)?;
-    assign_anchors(&mut block, rel_file, ordinal);
-    Ok(block)
 }

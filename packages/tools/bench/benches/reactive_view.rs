@@ -1,5 +1,5 @@
 //! `ReactiveSurface` (`nativeview-view`) Criterion benchmarks for core reactive workloads:
-//! - Counter surface initial frame NV02 render, Press -> incremental NV02 diff, and Tier-1 hot patch
+//! - Counter surface initial frame NV02 render, Press -> incremental NV02 diff
 //! - 32-row mount + NV02 encode
 //! - 32-node same-value and changed-value reactive updates (scalar, `TypedStyle`, `FlatStr`)
 //! - 4-deep pointer event bubbling
@@ -14,11 +14,10 @@ use nativeview_abi::{
     TimestampUs, NV_TABLE_INTERACTION,
 };
 use nativeview_bench::create_bench_reactive_surface;
-use nativeview_engine::HotPatchMsg;
 use nativeview_reactive::{FlatStr, LocalSignal, Signal};
-use nativeview_store::{FlatResource, NodeStore, RowPatch};
+use nativeview_store::NodeStore;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Interaction, Visual};
+use nativeview_tables::tables::Interaction;
 use nativeview_view::prelude::*;
 
 fn find_pressable_node_id(store: &NodeStore) -> NodeId {
@@ -70,46 +69,7 @@ fn bench_counter_surface(c: &mut Criterion) {
         });
     });
 
-    // 3. Tier-1 hot patch application (enqueue TemplatePatch + render NV02 delta).
-    let mut patch_surface = create_bench_reactive_surface();
-    let _ = patch_surface.render_nv02_slice(FrameId(1));
-    let mut generation = 1u64;
-    let mut pframe = FrameId(1);
-
-    let mut words_a = Vec::new();
-    let mut rp_a = RowPatch::new();
-    rp_a.set(Visual::OPACITY, 0.85);
-    assert!(FlatResource::write_words(&rp_a, &mut words_a));
-    let mut words_b = Vec::new();
-    let mut rp_b = RowPatch::new();
-    rp_b.set(Visual::OPACITY, 0.95);
-    assert!(FlatResource::write_words(&rp_b, &mut words_b));
-
-    group.bench_function("tier1_hot_patch_apply", |b| {
-        b.iter(|| {
-            generation += 1;
-            pframe = pframe.next();
-            let words = if generation.is_multiple_of(2) {
-                &words_a
-            } else {
-                &words_b
-            };
-            let patch = HotPatchMsg::TemplatePatch {
-                generation,
-                template_key: 0,
-                node_path: Vec::new(),
-                target_test_id: Some("bench-eyebrow".to_owned()),
-                row_patch_words: words.clone(),
-                text_updates: vec![(0, format!("Hot Patch Gen {generation}"))],
-                text_replacements: Vec::new(),
-            };
-            let accepted = patch_surface.enqueue_hot_patch(&patch);
-            debug_assert!(accepted);
-            black_box(patch_surface.render_nv02_slice(pframe).len())
-        });
-    });
-
-    // 4. 32-row mount + NV02 encode.
+    // 3. 32-row mount + NV02 encode.
     let mut nv02_buf = Vec::with_capacity(8192);
     group.bench_function("mount_32_rows_nv02", |b| {
         b.iter(|| {
@@ -133,7 +93,7 @@ fn bench_counter_surface(c: &mut Criterion) {
         });
     });
 
-    // 5. 32-node same-value and changed-value updates (scalar, TypedStyle, FlatStr).
+    // 4. 32-node same-value and changed-value updates (scalar, TypedStyle, FlatStr).
     let scalar_sigs_h = Rc::new(RefCell::new(Vec::<Signal<f32>>::with_capacity(32)));
     let ssh = Rc::clone(&scalar_sigs_h);
     let mut scalar_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
@@ -239,7 +199,7 @@ fn bench_counter_surface(c: &mut Criterion) {
         });
     });
 
-    // 6. 4-deep pointer event bubbling.
+    // 5. 4-deep pointer event bubbling.
     let leaf_h = Rc::new(RefCell::new(None::<NodeRef>));
     let counter = Rc::new(RefCell::new(0u64));
     let lh = Rc::clone(&leaf_h);

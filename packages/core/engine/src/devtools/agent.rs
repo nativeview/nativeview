@@ -293,6 +293,7 @@ impl DevToolsAgent {
                 raw_text.as_deref(),
                 &mut effects,
             ),
+            DevToolsRequest::Source(_) => super::source::not_in_the_app(),
             DevToolsRequest::ResetOverrides { node_id } => {
                 reset_overrides(
                     &mut self.overrides,

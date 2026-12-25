@@ -19,11 +19,12 @@ use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
 pub const BUILDER_TYPES: [&str; 4] = ["LeafNode", "Node", "TextView", "TypedStyle"];
 
 /// Files that define these types, or read a finished style: what they return is not a write.
-pub const NOT_BUILDERS: [&str; 3] = [
+pub const NOT_BUILDERS: [&str; 4] = [
     // `merged` / `merge_opt`: the writes of both styles are kept.
     "packages/core/style/src/merge.rs",
     // Defines what a write is.
-    "packages/core/style/src/origins.rs",
+    "packages/core/style/src/origins/mod.rs",
+    "packages/core/style/src/origins/recorded.rs",
     // Children: the child knows its own place.
     "packages/core/view/src/node/mod.rs",
 ];

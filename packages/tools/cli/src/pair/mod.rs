@@ -53,7 +53,8 @@ pub(crate) struct PairOptions {
 
 #[derive(Debug, Clone)]
 pub(crate) enum PairControlMsg {
-    Tier1Batch { generation: u64, patches: Vec<Vec<u8>> },
+    /// Edits of the source, encoded. A `preview` is not saved.
+    Tier1 { generation: u64, message: Vec<u8>, is_preview: bool },
     DylibReload { generation: u64, path: PathBuf },
     Shutdown,
 }
@@ -65,6 +66,8 @@ pub(crate) enum PairDaemonEvent {
     PeerDisconnected { session_id: u32 },
     ReloadApplied { generation: u64, wire_seq: Option<u32> },
     ReloadFailed { generation: u64, error: String },
+    /// The app cannot show what is saved.
+    NeedsBuild { refused: u64, why: String },
     PeerFrameAck { session_id: u32, acked_seq: u32, status: u8 },
 }
 
@@ -368,17 +371,11 @@ impl<A: PairedApp> PairSession<A> {
         if let Some(rx) = control_rx {
             while let Ok(msg) = rx.try_recv() {
                 match msg {
-                    PairControlMsg::Tier1Batch { generation, patches } => {
-                        let mut any_applied = false;
-                        for bytes in &patches {
-                            any_applied |= self.app.apply_hot_patch(bytes);
-                        }
-                        if !any_applied {
-                            if let Some(ref tx) = self.daemon_tx {
-                                let _ = tx.send(PairDaemonEvent::ReloadApplied {
-                                    generation,
-                                    wire_seq: None,
-                                });
+                    PairControlMsg::Tier1 { generation, message, is_preview } => {
+                        if !self.app.apply_hot_patch(&message) {
+                            if let Some(tx) = self.daemon_tx.as_ref().filter(|_| !is_preview) {
+                                let why = "the paired app cannot show an edit of its source without a build".to_owned();
+                                let _ = tx.send(PairDaemonEvent::NeedsBuild { refused: generation, why });
                             }
                         } else {
                             match self.render_and_broadcast(true) {

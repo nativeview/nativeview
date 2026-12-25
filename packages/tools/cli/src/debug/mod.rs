@@ -2,10 +2,10 @@
 //! style/field overrides against any host connected to a running `nv dev` daemon.
 
 pub(crate) mod export;
+mod plugin;
 pub(crate) mod print_s3;
 pub(crate) mod proxy;
 pub(crate) mod rpc;
-pub(crate) mod source_text;
 #[cfg(test)]
 mod tests;
 
@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use clap::Subcommand;
 use nativeview_engine::devtools::{
-    ComponentUse, DevToolsRequest, DevToolsResponse, NodeDetailInfo, PluginValue, SourcePlace, TreeSnapshot,
+    ComponentUse, DevToolsRequest, DevToolsResponse, NodeDetailInfo, SourcePlace, TreeSnapshot,
     WarningEntry, WireValue, PSEUDO_ACTIVE, PSEUDO_DISABLED, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE,
     PSEUDO_HOVER,
 };
@@ -22,6 +22,8 @@ use nativeview_engine::devtools::{
 use crate::dev::control::ControlRequest;
 use crate::dev::session::discover_live_session;
 use crate::dev::wait::{resolve_dev_client_workspace_dirs, send_control_request};
+use crate::source::{print_answer, SourceAction};
+use plugin::PluginCliAction;
 
 #[derive(Subcommand, Debug, Clone)]
 pub(crate) enum DebugAction {
@@ -115,6 +117,11 @@ pub(crate) enum DebugAction {
         #[command(subcommand)]
         action: PluginCliAction,
     },
+    /// Change the source of the running app: classes, texts, and values, with undo.
+    Source {
+        #[command(subcommand)]
+        action: SourceAction,
+    },
     /// Export a unified JSON diagnostic bundle (tree, warnings, reactivity, a11y, timeline, and all plugin snapshots).
     Export {
         /// Optional output file path (writes to stdout when omitted).
@@ -133,27 +140,6 @@ pub(crate) enum DebugAction {
     /// Internal binary stdio transport proxy used by `nv-devtools` (`[u32_le len][NV_DEVTOOLS]`).
     #[command(hide = true)]
     Proxy,
-}
-
-#[derive(Subcommand, Debug, Clone)]
-pub(crate) enum PluginCliAction {
-    /// List all runtime-registered DevTools plugins and their actions.
-    List,
-    /// Fetch a plugin's structured headless snapshot.
-    Snapshot {
-        /// Plugin identifier (e.g. `nv.router`, `nv.theme`).
-        plugin_id: String,
-    },
-    /// Invoke a named action on a registered DevTools plugin.
-    Invoke {
-        /// Plugin identifier.
-        plugin_id: String,
-        /// Action name declared by the plugin.
-        action: String,
-        /// Optional `key=value` arguments (repeatable).
-        #[arg(long = "arg")]
-        args: Vec<String>,
-    },
 }
 
 pub(crate) struct DebugOptions {
@@ -306,6 +292,7 @@ pub(crate) fn cmd_debug(opts: DebugOptions) {
             f.reset,
             f.nv02_bytes.len()
         ),
+        DevToolsResponse::Source(answer) => print_answer(answer),
         DevToolsResponse::Ack { message, .. } => println!("{message}"),
         DevToolsResponse::Error { code, message } => {
             eprintln!("error ({code}): {message}");
@@ -398,30 +385,8 @@ fn build_request(action: &DebugAction) -> Result<DevToolsRequest, String> {
                 step_ms: *step_ms,
             }
         }
-        DebugAction::Plugin { action } => match action {
-            PluginCliAction::List => DevToolsRequest::ListPlugins,
-            PluginCliAction::Snapshot { plugin_id } => DevToolsRequest::GetPluginSnapshot {
-                plugin_id: plugin_id.clone(),
-            },
-            PluginCliAction::Invoke {
-                plugin_id,
-                action,
-                args,
-            } => {
-                let mut parsed = Vec::with_capacity(args.len());
-                for item in args {
-                    let (k, v) = item
-                        .split_once('=')
-                        .ok_or_else(|| format!("expected `--arg key=value`, got `{item}`"))?;
-                    parsed.push((k.to_owned(), PluginValue::parse_loose(v)));
-                }
-                DevToolsRequest::InvokePluginAction {
-                    plugin_id: plugin_id.clone(),
-                    action: action.clone(),
-                    args: parsed,
-                }
-            }
-        },
+        DebugAction::Plugin { action } => action.request()?,
+        DebugAction::Source { action } => DevToolsRequest::Source(action.request()?),
     })
 }
 

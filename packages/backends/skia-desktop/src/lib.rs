@@ -10,7 +10,7 @@
 //!   `softbuffer` CPU fallback.
 //! - **Unified input, IME, scroll physics & drag-and-drop**: Full pointer capture, keyboard/Tab
 //!   focus traversal, smooth-wheel/momentum scroll chaining, and internal/OS drag-and-drop.
-//! - **2-tier WebSocket hot reload & Frame-0 persistence**: Sub-millisecond template patching,
+//! - **2-tier WebSocket hot reload & Frame-0 persistence**: Edits of the source shown without a build,
 //!   state-preserving `cdylib` hot swap ([`HotAppSlot`]), and `frame0.nv02` instant boot snapshots.
 //! - **Strictly module-free seams**: Optional OS capabilities (accessibility, clipboard, visual
 //!   inspector, Yoga layout, native plugins) plug in via [`DesktopHostBridge`].

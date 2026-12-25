@@ -44,6 +44,7 @@ fn builders_do_what_they_did_before() {
             .themed("dark")
             .card()
             .both()
+            .both_when(|| false)
             .with(Style::flag);
         assert_eq!(
             style.set,
@@ -93,13 +94,16 @@ fn a_builder_made_of_builders_is_one_write() {
     let line = line!() + 1;
     let style = recorded::Style::new().card();
     assert_eq!(style.writes, [(line, vec!["card".into(), "gap 1".into(), "flag".into()])]);
+    let line = line!() + 1;
+    let style = recorded::Style::new().both();
+    assert_eq!(style.writes, [(line, vec!["flag".into(), "gap 2".into()])]);
 }
 
 #[test]
 fn a_builder_that_passes_its_caller_on_keeps_the_line() {
     let line = line!() + 1;
-    let style = recorded::Style::new().both();
-    assert_eq!(style.writes, [(line, vec!["flag".into()]), (line, vec!["gap 2".into()])]);
+    let style = recorded::Style::new().both_when(|| true);
+    assert_eq!(style.writes, [(line, vec!["flag".into(), "gap 2".into()])]);
 }
 
 #[test]

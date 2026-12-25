@@ -354,9 +354,9 @@ impl AppHost {
             return Ok(false);
         };
         match msg {
-            HotPatchMsg::TemplatePatch { .. } => {
+            HotPatchMsg::SourceEdits { .. } => {
                 let bytes = msg.to_bytes().map_err(|e| format!("encode patch: {e:?}"))?;
-                Ok(app.apply_hot_patch(&bytes))
+                Ok(msg.outcome(app.apply_hot_patch(&bytes))?)
             }
             HotPatchMsg::DylibReload {
                 generation,

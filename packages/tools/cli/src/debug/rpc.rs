@@ -1,5 +1,6 @@
-//! Multiplexed DevTools RPC dispatch from `DevControlServer` to connected `DevWsHub` hosts,
-//! and adds the source text to the places they report.
+//! Multiplexed DevTools RPC dispatch from `DevControlServer` to connected `DevWsHub` hosts, which
+//! adds the source text to the places they report. Requests about the source stay here: the watch
+//! loop answers them.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -7,29 +8,59 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crossbeam_channel::{bounded, Sender};
-use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse};
+use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
+use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse, SourceRequest};
 use nativeview_engine::HotPatchMsg;
 
-use super::source_text::SourceText;
-use crate::dev::control::CoordinatorState;
-use crate::dev::settle::{collect_hosts, make_error_resp, ControlResponse};
+use crate::dev::control::{CoordinatorState, WatchTrigger};
+use crate::dev::settle::{collect_hosts, make_error_resp, ControlResponse, HostSummary};
 use crate::dev::ws::DevWsHub;
+use crate::source::{SharedSources, Started};
 
 pub(crate) struct DebugRpcState {
     ws_hub: Mutex<Option<Arc<DevWsHub>>>,
     next_req_id: AtomicU64,
     pending: Mutex<HashMap<u64, Sender<Vec<u8>>>>,
-    source_text: SourceText,
+    pub(crate) sources: SharedSources,
+    /// The host whose DevTools try something out.
+    previewing: Mutex<Option<u64>>,
+    /// Requests of hosts about the source, which one thread starts in the order they came in.
+    requests: Sender<HostRequest>,
+}
+
+/// What a host asks about the source.
+struct HostRequest {
+    request: SourceRequest,
+    watch_loop: Sender<WatchTrigger>,
+    /// Takes the answer. `None`: the host is gone.
+    respond: Option<Box<dyn FnOnce(DevToolsResponse) + Send>>,
+}
+
+fn serve_hosts(sources: &SharedSources, requests: &Receiver<HostRequest>) {
+    for HostRequest { request, watch_loop, respond } in requests {
+        let started = sources.start(request, &watch_loop);
+        let Some(respond) = respond else { continue };
+        match started {
+            Started::Answered(response) => respond(response),
+            // The next request does not wait until this one is on screen.
+            showing => drop(std::thread::spawn(move || respond(showing.finish()))),
+        }
+    }
 }
 
 impl DebugRpcState {
     pub(crate) fn new(watched_roots: &[PathBuf]) -> Self {
+        let sources = SharedSources::new(watched_roots);
+        let (requests, incoming) = unbounded();
+        let served = sources.clone();
+        std::thread::spawn(move || serve_hosts(&served, &incoming));
         Self {
             ws_hub: Mutex::new(None),
             next_req_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
-            source_text: SourceText::new(watched_roots),
+            sources,
+            previewing: Mutex::new(None),
+            requests,
         }
     }
 
@@ -48,9 +79,55 @@ impl DebugRpcState {
         }
     }
 
+    /// Answers a request about the source, which the DevTools inside of a host sent. It may have to
+    /// wait for the watch loop, and nothing else should wait for it. A phone in the same network can
+    /// show the app, but whoever writes source code can run anything on this computer.
+    pub(crate) fn answer_host(
+        &self,
+        watch_loop: Sender<WatchTrigger>,
+        peer_id: u64,
+        req_id: u64,
+        payload: Vec<u8>,
+        is_local: bool,
+    ) {
+        let Some(hub) = self.ws_hub.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+        let respond = move |response: DevToolsResponse| {
+            if let Ok(payload) = response.to_bytes() {
+                let _ = hub.send_to_peer(peer_id, &HotPatchMsg::DebugResponse { req_id, payload });
+            }
+        };
+        let (code, message) = match DevToolsRequest::from_bytes(&payload) {
+            Ok(DevToolsRequest::Source(request)) if is_local => {
+                if !matches!(request, SourceRequest::Read(_) | SourceRequest::Open(_)) {
+                    let is_preview = matches!(request, SourceRequest::Preview(_));
+                    *self.previewing.lock().unwrap_or_else(|e| e.into_inner()) = is_preview.then_some(peer_id);
+                }
+                let _ = self.requests.send(HostRequest { request, watch_loop, respond: Some(Box::new(respond)) });
+                return;
+            }
+            Ok(DevToolsRequest::Source(_)) => {
+                (403, "the source can only be read and changed on the computer that runs `nv dev`".to_owned())
+            }
+            Ok(_) => (501, "ask the app itself".to_owned()),
+            Err(e) => (400, e.to_string()),
+        };
+        respond(DevToolsResponse::Error { code, message });
+    }
+
+    /// A host is gone. Nobody is left to end what its DevTools tried out.
+    pub(crate) fn host_left(&self, peer_id: u64, watch_loop: &Sender<WatchTrigger>) {
+        let mut previewing = self.previewing.lock().unwrap_or_else(|e| e.into_inner());
+        if previewing.take_if(|peer| *peer == peer_id).is_some() {
+            // Behind what the host asked for before it left.
+            let (request, watch_loop) = (SourceRequest::EndPreview, watch_loop.clone());
+            let _ = self.requests.send(HostRequest { request, watch_loop, respond: None });
+        }
+    }
+
     pub(crate) fn dispatch(
         &self,
         coord_state: &Mutex<CoordinatorState>,
+        watch_loop: &Sender<WatchTrigger>,
         host_id: Option<&str>,
         request: DevToolsRequest,
         timeout_ms: u64,
@@ -68,6 +145,13 @@ impl DebugRpcState {
                 None => (None, None),
             };
             (peer_id, host_label, hosts, watched_roots)
+        };
+        let request = match request {
+            // No host is needed to change the source.
+            DevToolsRequest::Source(request) => {
+                return answer(self.sources.serve(request, watch_loop), hosts, watched_roots);
+            }
+            request => request,
         };
 
         let Some(peer_id) = peer_id else {
@@ -195,32 +279,34 @@ impl DebugRpcState {
             }
         };
 
-        self.source_text.fill(&mut decoded);
+        self.sources.lock().fill(&mut decoded);
+        answer(decoded, hosts, watched_roots)
+    }
+}
 
-        let ok = !matches!(decoded, DevToolsResponse::Error { .. });
-        let err = match &decoded {
-            DevToolsResponse::Error { message, .. } => Some(message.clone()),
-            _ => None,
-        };
-        ControlResponse {
-            ok,
-            status: if ok { "ok" } else { "error" }.to_owned(),
-            pid: None,
-            package: None,
-            seq: 0,
-            generation: 0,
-            tier: "debug".to_owned(),
-            build_ms: 0,
-            ack_ms: 0,
-            connected_hosts: hosts.len(),
-            acked_hosts: 0,
-            hosts,
-            watched_roots,
-            diagnostics: Vec::new(),
-            error: err,
-            hint: None,
-            debug_response: Some(decoded),
-        }
+fn answer(response: DevToolsResponse, hosts: Vec<HostSummary>, watched_roots: Vec<String>) -> ControlResponse {
+    let error = match &response {
+        DevToolsResponse::Error { message, .. } => Some(message.clone()),
+        _ => None,
+    };
+    ControlResponse {
+        ok: error.is_none(),
+        status: if error.is_none() { "ok" } else { "error" }.to_owned(),
+        pid: None,
+        package: None,
+        seq: 0,
+        generation: 0,
+        tier: "debug".to_owned(),
+        build_ms: 0,
+        ack_ms: 0,
+        connected_hosts: hosts.len(),
+        acked_hosts: 0,
+        hosts,
+        watched_roots,
+        diagnostics: Vec::new(),
+        error,
+        hint: None,
+        debug_response: Some(response),
     }
 }
 

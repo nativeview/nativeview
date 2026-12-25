@@ -3,10 +3,14 @@
 use core::fmt;
 use core::panic::Location;
 
+use nativeview_codec::NvCodec;
 use serde::{Deserialize, Serialize};
 
 /// A place in the source of the app.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Line and column are those of the source the app was built from. They stay the name of the place
+/// while the text around it changes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, NvCodec)]
 pub struct SourcePlace {
     /// Path as the compiler saw it: relative to the workspace for crates of the workspace.
     pub file: String,
@@ -14,19 +18,38 @@ pub struct SourcePlace {
     pub line: u32,
     /// 1-based column.
     pub col: u32,
-    /// Source text that starts at the place, added by `nv dev`.
+    /// Source text that stands at the place now, added by `nv dev`.
     pub code: Option<String>,
+    /// Line and column where the place is now, when it moved since the build. Added by `nv dev`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<(u32, u32)>,
+    /// The value at the place that somebody can type over ([`SourceChange::Type`]). Added by
+    /// `nv dev` for the source of the app: that of a library is only shown.
+    ///
+    /// [`SourceChange::Type`]: super::SourceChange::Type
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<SourceValue>,
+}
+
+/// A value that stands in the source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, NvCodec)]
+pub struct SourceValue {
+    /// What it is: `class`, `text`, or the name of the input or the builder that gets it.
+    pub name: String,
+    /// The value. A string has no quotes here.
+    pub text: String,
 }
 
 impl From<&Location<'_>> for SourcePlace {
     fn from(at: &Location<'_>) -> Self {
-        Self { file: at.file().to_owned(), line: at.line(), col: at.column(), code: None }
+        Self { file: at.file().to_owned(), line: at.line(), col: at.column(), ..Self::default() }
     }
 }
 
 impl fmt::Display for SourcePlace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}:{}", self.file, self.line, self.col)
+        let (line, col) = self.now.unwrap_or((self.line, self.col));
+        write!(f, "{}:{line}:{col}", self.file)
     }
 }
 

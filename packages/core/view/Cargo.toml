@@ -17,11 +17,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = ["macros"]
 macros = ["dep:nativeview-view-macros"]
-hot-reload = ["dep:nativeview-hot-reload"]
 devtools = ["nativeview-store/devtools", "nativeview-reactive/devtools", "nativeview-engine/devtools"]
 probe = []
 # Records where every element and style value was written. Development builds only.
-origins = ["devtools", "nativeview-reactive/origins", "nativeview-store/origins", "nativeview-style/origins"]
+origins = ["devtools", "nativeview-reactive/origins", "nativeview-store/origins", "nativeview-style/origins", "dep:nativeview-codec", "dep:nativeview-style-live"]
 
 [dependencies]
 nativeview-reactive = { workspace = true }
@@ -32,15 +31,17 @@ nativeview-abi-macros = { workspace = true }
 nativeview-abi = { version = "=0.1.0", path = "../abi", default-features = false }
 nativeview-engine = { version = "=0.1.0", path = "../engine", default-features = false }
 nativeview-interop = { version = "=0.1.0", path = "../interop", default-features = false, features = ["reactive"] }
-nativeview-hash = { workspace = true }
 nativeview-view-macros = { workspace = true, optional = true }
 smallvec = "1"
 rustc-hash = { workspace = true }
-nativeview-hot-reload = { workspace = true, optional = true }
+nativeview-codec = { workspace = true, optional = true }
+nativeview-style-live = { workspace = true, optional = true, features = ["run"] }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true, features = ["text"] }
 nativeview-backend-headless = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-style-live = { workspace = true, features = ["compile"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -49,6 +50,11 @@ nativeview-workspace-hack = { workspace = true }
 [[bench]]
 name = "bench"
 harness = false
+
+[[bench]]
+name = "source_edits"
+harness = false
+required-features = ["macros", "origins"]
 
 [lints]
 workspace = true

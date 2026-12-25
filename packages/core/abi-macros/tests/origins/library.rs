@@ -136,10 +136,15 @@ impl Style {
         self.gap(1.0).flag()
     }
 
-    /// Only passes its caller on.
+    /// Sets nothing itself.
     #[track_caller]
     pub fn both(self) -> Self {
         self.flag().gap(2.0)
+    }
+
+    /// A closure can run only once, so this passes its caller on.
+    pub fn both_when(self, on: impl FnOnce() -> bool) -> Self {
+        if on() { self.both() } else { self }
     }
 
     pub fn with(self, build: impl FnOnce(Self) -> Self) -> Self {

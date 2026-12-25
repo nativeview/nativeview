@@ -4,6 +4,22 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A Change in the Source Shows on Screen at Once
+
+- **Classes without a build**: saving a class string (`class: ".."`, `tw!`, `recipe!`) or a builder call behind `TypedStyle::new()` changes the running app in place, in every use, in views that open later, and in both themes. Before, `nv dev` knew only builder chains on elements written directly in `view!`, and rebuilt for every class.
+- **Texts and values the same way**: a text of `view!`, also with expressions in it (`"{count} items"`), and a literal value of `Node`, `LeafNode`, or `Text` change at their recorded place, in every use, in lists, and inside of closures. `nativeview_edit::live_edits` compares the source of the build with that of now token by token; what it cannot show it names, and `nv dev` builds.
+- **DevTools change the source**: the inspector lists the class strings, texts, builder arguments, and component inputs of a node. Typing shows a value, Enter saves the file, Escape takes it back, and undo restores the exact bytes across files. It says how many uses on screen a change affects.
+- **The same edits for terminals and coding agents**: `nv debug source edit|undo|redo|open` and the MCP tools `nv_edit_source`, `nv_end_preview`, `nv_undo_source_edit`.
+- **Places stay right while the source changes**: `nv dev` finds a place of the running build in the text of now, so line numbers in DevTools no longer drift after an edit. It also opens the editor, which now works from DevTools in a browser.
+- **`nativeview-edit`** changes the bytes of one value and nothing else, finds a place again after any change, and undoes an edit even when somebody typed around it.
+- **`nativeview-style-lower`**: the translation of classes to builder calls, taken out of `nativeview-style-macros`. **`nativeview-style-live`** carries it out in a development build. A test compares both for each documented class.
+- **One message**: `HotPatchMsg::SourceEdits` carries everything that differs from the build, to every host. A host that connects late is told the same, undoing is a save like any other, and a host whose app cannot show an edit answers `ok: false`, after which `nv dev` builds.
+- **Who may connect to `nv dev`**: pages in a browser only from this computer, or from the address they were opened with. Only programs on this computer can change the source.
+- **Constant classes keep their squircle**: `rounded-2xl corner-squircle` in a constant class showed round corners, and `corner-round` after it kept the curve.
+- **Removed**: the crate `nativeview-hot-reload`, `AnchorKey`, `HotPatchMsg::TemplatePatch` with its row patches, `hot_diff` and `view_diff` of the CLI, the `hot-reload` features of `nativeview-view` and `-app`, and the callback `on_open_source` of the DevTools (`nv dev` answers instead).
+
+---
+
 ## Terminal Apps From One Binary
 
 - **`nativeview::tui::run_reactive_app`** runs an app in the terminal of its own process, as `desktop` apps already ran in a window. Before, only `nativeview-tui-shell` had the event loop, and an app had to be a library it loads. `render_reactive_snapshot` draws one frame without a terminal, as text and SVG.

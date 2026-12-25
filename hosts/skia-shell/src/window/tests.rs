@@ -128,17 +128,10 @@ impl DesktopApp for MockCounterApp {
 
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
         match HotPatchMsg::from_bytes(patch) {
-            Ok(HotPatchMsg::TemplatePatch {
-                text_updates,
-                row_patch_words,
-                ..
-            }) => {
-                for (_, text) in text_updates {
-                    self.label = text;
-                }
-                if !row_patch_words.is_empty() {
-                    self.button_color = ColorRgba::rgb(249, 115, 22);
-                }
+            // The label, as this app writes it.
+            Ok(HotPatchMsg::SourceEdits { edits, .. }) => {
+                self.label = String::from_utf8(edits).unwrap();
+                self.button_color = ColorRgba::rgb(249, 115, 22);
                 true
             }
             _ => false,
@@ -161,7 +154,7 @@ impl DesktopApp for MockCounterApp {
 }
 
 #[test]
-fn handles_tier1_template_patch_tier2_dylib_reload_and_dev_status() {
+fn handles_tier1_edits_tier2_dylib_reload_and_dev_status() {
     let viewport = Viewport {
         width: 300.0,
         height: 200.0,
@@ -183,15 +176,7 @@ fn handles_tier1_template_patch_tier2_dylib_reload_and_dev_status() {
     assert_eq!(session.app().count, 1);
 
     let updated = session
-        .handle_hot_patch(HotPatchMsg::TemplatePatch {
-            generation: 2,
-            template_key: nativeview_abi::xxh64(b"counter.rs#0", 0),
-            node_path: vec![0],
-            target_test_id: None,
-            row_patch_words: vec![0],
-            text_updates: vec![(0, "Live".into())],
-            text_replacements: vec![],
-        })
+        .handle_hot_patch(HotPatchMsg::SourceEdits { generation: 2, edits: b"Live".to_vec() })
         .unwrap();
     assert!(updated);
     assert_eq!(session.app().generation(), 1);

@@ -16,8 +16,8 @@ and [`#[derive(ReactiveStore)]`](https://docs.rs/nativeview-view-macros/latest/n
 
 Most applications import these macros through the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate (`use nativeview::prelude::*`)
-or `nativeview-view::prelude::*`. This crate single-sources `view!` parsing and deterministic
-`XXH64` `AnchorKey` hashing from `nativeview-view-syntax`.
+or `nativeview-view::prelude::*`. The parser of `view!` is `nativeview-view-syntax`, which tools use
+too.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/reactivity-flow-dark.svg">

@@ -130,7 +130,7 @@ fn style_class_and_style_opt_ordering_parity() {
 }
 
 #[test]
-fn inline_fast_op_supports_interior_mutability_on_apply_reactive() {
+fn inline_fast_op_supports_interior_mutability_on_apply() {
     fn make_inline_fn_copy<T: Copy + 'static, F: Fn() -> T + 'static>(
         f: F,
         write: fn(&mut Transaction<'_>, NodeId, T),
@@ -164,14 +164,14 @@ fn inline_fast_op_supports_interior_mutability_on_apply_reactive() {
     let node = {
         let mut tx = store.tx();
         let id = tx.create();
-        op.apply_reactive(&mut tx, id);
+        op.apply(&mut tx, id);
         tx.commit_into(&mut changes);
         id
     };
     assert!((store.row::<Visual>(node).opacity() - 0.25).abs() < 1e-6);
 
     let mut tx = store.tx();
-    op.apply_reactive(&mut tx, node);
+    op.apply(&mut tx, node);
     tx.commit_into(&mut changes);
     assert!((store.row::<Visual>(node).opacity() - 0.5).abs() < 1e-6);
 }

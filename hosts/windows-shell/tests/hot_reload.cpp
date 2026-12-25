@@ -38,7 +38,6 @@ using namespace nv::win;
 using nv::host::ClientHelloMsg;
 using nv::host::HotPatchMsg;
 using nv::host::ReloadAckMsg;
-using nv::host::TemplatePatchMsg;
 using nv::host::demo::CounterApp;
 using nv::host::testing::LoopbackWsServer;
 using nv::host::testing::ScratchDir;
@@ -80,14 +79,15 @@ void test_loopback_ws_hot_reload() {
     const auto* hello = std::get_if<ClientHelloMsg>(&hello_msg);
     if (hello == nullptr || hello->client_kind != "windows") return;
 
-    const auto tp = nv::host::encode_template_patch(TemplatePatchMsg{.generation = 1u});
-    if (!tp || !server.send_binary(*tp)) return;
+    const auto edits = nv::host::encode_source_edits(1u, {});
+    if (!edits || !server.send_binary(*edits)) return;
     LoopbackWsServer::ClientFrame ack1_f;
     if (!server.recv_frame(ack1_f) || ack1_f.opcode != 0x2u) return;
     HotPatchMsg ack1_msg;
     if (!nv::host::decode_hot_patch(ack1_f.payload, ack1_msg)) return;
     const auto* ack1 = std::get_if<ReloadAckMsg>(&ack1_msg);
-    if (ack1 == nullptr || ack1->generation != 1u || !ack1->ok) return;
+    // An app that does not apply them has to be built.
+    if (ack1 == nullptr || ack1->generation != 1u || ack1->ok != ack1->applied) return;
 
     std::filesystem::copy_file(NV_TEST_COUNTER_DOUBLE_MODULE, app_path,
                                std::filesystem::copy_options::overwrite_existing);

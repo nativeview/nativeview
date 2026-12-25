@@ -7,7 +7,7 @@ use nativeview_codegen::{
 use nativeview_tables::tables::CORE_TABLE_DESCS;
 
 #[test]
-fn hot_patch_cxx_header_and_vectors_emit_all_seven_variants() {
+fn hot_patch_cxx_header_and_vectors_emit_all_variants() {
     let all = generate_all_abi_files(CORE_TABLE_DESCS, nativeview_tables::tables::CORE_FLAT_RECORDS).expect("generate_all_abi_files");
     let hdr = all
         .iter()
@@ -40,6 +40,7 @@ fn hot_patch_cxx_header_and_vectors_emit_all_seven_variants() {
     assert!(hdr.content.contains("decode_hot_patch("));
     assert!(vecs.content.contains("kBytes_debug_request_payload"));
     assert!(vecs.content.contains("kBytes_debug_response_payload"));
+    assert!(vecs.content.contains("kBytes_source_edits"));
 }
 
 #[test]

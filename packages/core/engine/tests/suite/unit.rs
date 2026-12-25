@@ -27,30 +27,8 @@ use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
 #[test]
 fn hot_patch_msg_roundtrip_all_variants_and_wire_tags() {
     let cases = vec![
-        (
-            HotPatchMsg::TemplatePatch {
-                generation: 42,
-                template_key: nativeview_abi::xxh64(b"card.rs#0", 0),
-                node_path: vec![0, 1],
-                target_test_id: None,
-                row_patch_words: vec![0],
-                text_updates: vec![(0, "Hello 🚀".into()), (3, "".into())],
-                text_replacements: vec![],
-            },
-            1,
-        ),
-        (
-            HotPatchMsg::TemplatePatch {
-                generation: 0,
-                template_key: 0,
-                node_path: vec![],
-                target_test_id: None,
-                row_patch_words: vec![],
-                text_updates: vec![],
-                text_replacements: vec![],
-            },
-            1,
-        ),
+        (HotPatchMsg::SourceEdits { generation: 42, edits: vec![0, 255] }, 1),
+        (HotPatchMsg::SourceEdits { generation: 0, edits: vec![] }, 1),
         (
             HotPatchMsg::DylibReload {
                 generation: u64::MAX,
@@ -182,7 +160,7 @@ impl NvApp for RoutingTestApp {
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> bool {
         match patch {
-            HotPatchMsg::TemplatePatch { .. } => {
+            HotPatchMsg::SourceEdits { .. } => {
                 self.patches_received.push(patch.clone());
                 true
             }
@@ -299,24 +277,16 @@ fn export_nv_app_routes_hot_patches_handles_nulls_and_defaults() {
             NvGestureDisposition::PassThrough
         );
 
-        // Valid TemplatePatch NV_HOT_PATCH v2 frame routes cleanly -> returns 1.
-        let valid_patch = HotPatchMsg::TemplatePatch {
-            generation: 1,
-            template_key: nativeview_abi::xxh64(b"root.rs#0", 0),
-            node_path: vec![0],
-            target_test_id: None,
-            row_patch_words: vec![0],
-            text_updates: vec![],
-            text_replacements: vec![],
-        }
-        .to_bytes()
-        .unwrap();
+        // Edits of the source go to the app -> returns 1.
+        let valid_patch = HotPatchMsg::SourceEdits { generation: 1, edits: vec![0] }
+            .to_bytes()
+            .unwrap();
         assert_eq!(
             (dev.apply_hot_patch)(handle, NvBufferSlice::from_slice(&valid_patch)),
             1
         );
 
-        // Non-template patch returns 0.
+        // Nothing else does -> returns 0.
         let status_patch = HotPatchMsg::DevStatus {
             message: "ping".into(),
             latency_ms: 1,
@@ -329,7 +299,7 @@ fn export_nv_app_routes_hot_patches_handles_nulls_and_defaults() {
         );
 
         // Garbage, JSON text and truncated frames are rejected with 0 before reaching the app.
-        let json_patch = br#"{"type":"template_patch","generation":1,"template_id":"root","attr_updates":[],"text_updates":[]}"#;
+        let json_patch = br#"{"type":"source_edits","generation":1,"edits":[]}"#;
         for bad in [
             &[0xFFu8, 0xFE, 0x80][..],
             &json_patch[..],

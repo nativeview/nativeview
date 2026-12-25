@@ -286,11 +286,7 @@ pub(crate) fn run(
         // Drain incoming hot-reload messages; queue ReloadAck until after the new frame flushes.
         if let Some(ws) = session.hot_reload() {
             for msg in ws.try_drain() {
-                let ack_gen = match &msg {
-                    HotPatchMsg::TemplatePatch { generation, .. }
-                    | HotPatchMsg::DylibReload { generation, .. } => Some(*generation),
-                    _ => None,
-                };
+                let ack_gen = msg.generation_to_acknowledge();
                 let t0 = Instant::now();
                 match host.apply_hot_patch(&msg, &tui_sys_env) {
                     Ok(applied) => {

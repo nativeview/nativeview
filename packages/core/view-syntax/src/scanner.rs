@@ -1,6 +1,6 @@
 //! Full-file `view!` scanner and Rust expression-boundary helpers shared by the parser.
 
-use crate::ast::{assign_anchors, ParsedViewCall, ViewBlock};
+use crate::ast::{ParsedViewCall, ViewBlock};
 use crate::lexer::{ByteSpan, Lex, LexTables, Tok};
 use crate::parser::parse_block_tokens;
 use crate::SyntaxError;
@@ -21,25 +21,23 @@ pub struct ViewSite {
 }
 
 impl ViewSite {
-    /// Parses this site's body and assigns its deterministic `AnchorKey`s for `rel_file`.
-    pub fn parse(&self, lex: &Lex<'_>, rel_file: &str) -> Result<ViewBlock, SyntaxError> {
-        let mut root = parse_block_tokens(lex, self.open + 1, self.close, self.body_span)?;
-        assign_anchors(&mut root, rel_file, self.ordinal);
-        Ok(root)
+    /// Parses this site's body.
+    pub fn parse(&self, lex: &Lex<'_>) -> Result<ViewBlock, SyntaxError> {
+        parse_block_tokens(lex, self.open + 1, self.close, self.body_span)
     }
 }
 
 /// Scans an entire `.rs` source file for every `view! { ... }` / `view!(...)` / `view![...]`
 /// invocation (skipping `macro_rules!` definitions, including nested invocations inside
 /// expressions/closures), isolates per-call parse errors into [`ParsedViewCall::body`], and
-/// assigns deterministic file-order ordinals, 1-based `LineCol` spans, and `AnchorKey`s.
-pub fn scan_file_views(src: &str, rel_file: &str) -> Result<Vec<ParsedViewCall>, SyntaxError> {
+/// assigns deterministic file-order ordinals and 1-based `LineCol` spans.
+pub fn scan_file_views(src: &str) -> Result<Vec<ParsedViewCall>, SyntaxError> {
     let tables = LexTables::tokenize(src).map_err(SyntaxError::from)?;
-    Ok(scan_lex_views(&tables.lex(src), rel_file))
+    Ok(scan_lex_views(&tables.lex(src)))
 }
 
 /// Scans an already-tokenized [`Lex`] for every `view!` invocation and parses each body.
-pub fn scan_lex_views(lex: &Lex<'_>, rel_file: &str) -> Vec<ParsedViewCall> {
+pub fn scan_lex_views(lex: &Lex<'_>) -> Vec<ParsedViewCall> {
     let mut sites = Vec::new();
     scan_lex_view_sites(lex, &mut sites);
     sites
@@ -50,7 +48,7 @@ pub fn scan_lex_views(lex: &Lex<'_>, rel_file: &str) -> Vec<ParsedViewCall> {
             macro_start: lex.line_col(site.macro_span.start),
             macro_end: lex.line_col(site.macro_span.end),
             body_span: site.body_span,
-            body: site.parse(lex, rel_file),
+            body: site.parse(lex),
         })
         .collect()
 }

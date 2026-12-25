@@ -279,6 +279,12 @@ impl FastOp {
         Self::from_payload(StaticCow(s, write))
     }
 
+    /// A text that is written once, and made again when somebody edits its place.
+    #[cfg(feature = "origins")]
+    pub(crate) fn made_text(make: Box<dyn Fn() -> String>, write: fn(&mut Transaction<'_>, NodeId, &str)) -> Self {
+        Self::from_payload(MadeText(make, write))
+    }
+
     #[inline]
     pub(crate) fn signal_flat_text(
         sig: Signal<FlatStr>,
@@ -408,39 +414,48 @@ impl FastOp {
         }
     }
 
-    /// Applies immediately onto `tx` when static (returning `None`), or returns `Some(self)` when
-    /// reactive so the caller can batch it into a single per-node effect.
-    pub(crate) fn apply_if_static(
-        mut self,
-        tx: &mut Transaction<'_>,
-        node: NodeId,
-    ) -> Option<Self> {
-        self.written_by = WrittenBy::now();
+    /// Whether the value can change by itself, so that the caller batches the op into the effect of
+    /// the node.
+    #[inline]
+    pub(crate) fn is_reactive(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            if self.vtable.is_reactive {
-                return Some(self);
-            }
-            // SAFETY: `self.storage` holds the initialized payload matching `self.vtable`.
-            unsafe {
-                (self.vtable.apply)(self.storage.0.get_mut().as_mut_ptr().cast::<u8>(), tx, node)
-            };
-            None
-        }
+        return self.vtable.is_reactive;
         #[cfg(target_arch = "wasm32")]
-        {
-            if self.is_reactive {
-                return Some(self);
-            }
-            self.payload.apply(tx, node);
-            None
-        }
+        return self.is_reactive;
     }
 
-    /// Evaluates a reactive fast-lane op (subscribing the active effect) and writes to `tx`.
+    /// The modifier that this op belongs to.
+    #[cfg(feature = "origins")]
+    pub(crate) fn written_by(&self) -> WrittenBy {
+        self.written_by
+    }
+
+    /// The op of the modifier that writes now.
     #[inline]
-    pub(crate) fn apply_reactive(&self, tx: &mut Transaction<'_>, node: NodeId) {
+    pub(crate) fn of_writer(mut self) -> SharedOp {
+        self.written_by = WrittenBy::now();
+        SharedOp::from(self)
+    }
+
+    /// Writes the value to `tx`. A reactive one subscribes the active effect.
+    #[inline]
+    pub(crate) fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
         let _writer = self.written_by.enter();
+        self.write(tx, node);
+    }
+
+    /// Writes the value again after somebody edited its place, where nothing else was set on top of
+    /// it.
+    #[cfg(feature = "origins")]
+    pub(crate) fn apply_edited(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        use nativeview_store::origins::{enter, Writer};
+
+        let _writer = self.written_by.place().map(|place| enter(Writer::Edited(place)));
+        self.write(tx, node);
+    }
+
+    #[inline]
+    fn write(&self, tx: &mut Transaction<'_>, node: NodeId) {
         #[cfg(not(target_arch = "wasm32"))]
         // SAFETY: `self.storage` holds the initialized payload matching `self.vtable`.
         unsafe {
@@ -450,6 +465,13 @@ impl FastOp {
         self.payload.apply(tx, node);
     }
 }
+
+/// A [`FastOp`] that stays after the mount: with the effect of its node, and where places are
+/// recorded also with [`crate::origins::ShownOps`], which runs it again after an edit.
+#[cfg(feature = "origins")]
+pub(crate) type SharedOp = std::rc::Rc<FastOp>;
+#[cfg(not(feature = "origins"))]
+pub(crate) type SharedOp = FastOp;
 
 /// Ordered per-element operation stored in [`super::ElementCore`].
 pub(crate) enum ElementOp {
@@ -465,11 +487,11 @@ pub(crate) enum ElementOp {
 }
 
 /// Inline buffer collecting reactive [`FastOp`]s during a single node mount.
-pub(crate) type ReactiveFastBatch = SmallVec<[FastOp; 4]>;
+pub(crate) type ReactiveFastBatch = SmallVec<[SharedOp; 4]>;
 
 /// Registers all pending reactive [`FastOp`]s in `batch` as a **single** `EffectSlot` in `scope`.
 ///
-/// Uses a lean single-op closure when `batch.len() == 1`, and an exact-fit `Box<[FastOp]>` slice
+/// Uses a lean single-op closure when `batch.len() == 1`, and an exact-fit `Box<[SharedOp]>` slice
 /// when `batch.len() >= 2` so long-lived effect closures never capture a stack-sized `SmallVec`.
 pub(crate) fn flush_reactive_fast_batch(
     batch: &mut ReactiveFastBatch,
@@ -485,7 +507,7 @@ pub(crate) fn flush_reactive_fast_batch(
         let _eid = create_effect_with_payload_in_scope(scope, move |payload| {
             let _ = with_mount_cx(payload, |cx| {
                 if cx.tx.store().is_live(node) && !cx.scope_is_faulted() {
-                    op.apply_reactive(&mut cx.tx, node);
+                    op.apply(&mut cx.tx, node);
                 }
             });
         });
@@ -493,7 +515,7 @@ pub(crate) fn flush_reactive_fast_batch(
         nativeview_reactive::devtools::bind_effect_node(_eid, node);
         return;
     }
-    let ops: Box<[FastOp]> = core::mem::take(batch).into_boxed_slice();
+    let ops: Box<[SharedOp]> = core::mem::take(batch).into_boxed_slice();
     let _eid = create_effect_with_payload_in_scope(scope, move |payload| {
         let _ = with_mount_cx(payload, |cx| {
             if !cx.tx.store().is_live(node) {
@@ -508,12 +530,12 @@ pub(crate) fn flush_reactive_fast_batch(
 
 /// Applies all ops in `batch` onto `cx.tx` for `node`, stopping early if a prior op faults the
 /// current reactive scope.
-pub(crate) fn apply_fast_batch_cx(batch: &[FastOp], cx: &mut MountCx<'_>, node: NodeId) {
+pub(crate) fn apply_fast_batch_cx(batch: &[SharedOp], cx: &mut MountCx<'_>, node: NodeId) {
     for op in batch {
         if cx.scope_is_faulted() {
             return;
         }
-        op.apply_reactive(&mut cx.tx, node);
+        op.apply(&mut cx.tx, node);
     }
 }
 

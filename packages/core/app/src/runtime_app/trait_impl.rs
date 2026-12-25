@@ -120,14 +120,11 @@ impl RuntimeApp for ReactiveRuntimeApp {
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {
-        #[cfg(feature = "hot-reload")]
-        {
-            Ok(self.surface.enqueue_hot_patch(patch))
-        }
-        #[cfg(not(feature = "hot-reload"))]
-        {
-            let _ = patch;
-            Err(CapabilityUnsupported)
+        match patch {
+            #[cfg(feature = "origins")]
+            HotPatchMsg::SourceEdits { edits, .. } => Ok(self.surface.set_source_edits(edits).is_ok()),
+            // An app that does not know its places is built again.
+            _ => Err(CapabilityUnsupported),
         }
     }
 

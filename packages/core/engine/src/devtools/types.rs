@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::diagnostics::{A11yAuditSnapshot, ReactiveGraphWire, TimelineSnapshot};
 use super::origin::{ComponentUse, SourcePlace};
 use super::plugin::{DevToolsPluginMeta, PluginSurfaceFrame, PluginUiEvent, PluginValue};
+use super::source::{SourceAnswer, SourceRequest};
 use crate::LayoutRect;
 
 /// Forced `:hover` pseudo-state bit.
@@ -534,6 +535,8 @@ pub enum DevToolsRequest {
         /// Active DevTools dark-mode flag.
         dark_mode: bool,
     },
+    /// Changes the source of the app. `nv dev` answers it.
+    Source(SourceRequest),
 }
 
 /// Response returned by a live host for a [`DevToolsRequest`].
@@ -564,6 +567,8 @@ pub enum DevToolsResponse {
     },
     /// `NV02` NativeView UI surface frame returned by a plugin UI request.
     PluginFrame(PluginSurfaceFrame),
+    /// What came of a [`DevToolsRequest::Source`].
+    Source(SourceAnswer),
     /// Mutation acknowledgement.
     Ack {
         /// Whether the command succeeded / changed state.

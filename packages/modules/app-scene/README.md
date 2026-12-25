@@ -2,12 +2,13 @@
 
 # `nativeview-app-scene`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-app-scene.svg)](https://crates.io/crates/nativeview-app-scene)
+[![docs.rs](https://docs.rs/nativeview-app-scene/badge.svg)](https://docs.rs/nativeview-app-scene)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/app-scene) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/app-scene)
+[Docs](https://nativeview.org/docs/modules/app-scene) · [API Reference](https://docs.rs/nativeview-app-scene) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/app-scene)
 
 Multi-window and multi-surface lifecycle, process presence (`Standard`, `Accessory`, `Adaptive`),
 anchored flyouts and popovers, parent-owned modal sheets, Picture-in-Picture, app badges, and
@@ -48,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Backed by native platform leaves on macOS (AppKit), iOS/iPadOS/visionOS (UIKit), Windows
 (Win32), Linux (GTK4 and Qt6), Android (Kotlin `Activity` / bottom sheets / PiP), Web
 (`wasm32` `window.open`, Document PiP, `[popover]`, MV3 extension popups), JS/TS, and
-Dart/Flutter, plus deterministic headless testing via `MemoryAppScene`.
+Dart/Flutter, plus deterministic headless testing via [`MemoryAppScene`](https://docs.rs/nativeview-app-scene/latest/nativeview_app_scene/?search=MemoryAppScene).
 
 See the full guides in `docs/` (rendered at <https://nativeview.org/docs/modules/app-scene>)
 for component wiring, anchored flyout sizing and debounce, close-request vetoes, host
