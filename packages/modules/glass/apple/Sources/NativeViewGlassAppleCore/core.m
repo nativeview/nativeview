@@ -9,8 +9,6 @@
 
 #if !TARGET_OS_WATCH
 
-static const uint32_t kNvGlassFlagInteractive = 1u << 0;
-
 static CGFloat nv_glass_clamp_radius(CGFloat radius, CGRect bounds) {
   if (!isfinite(radius) || radius <= 0.0) return 0.0;
   const CGFloat minSide = fmin(bounds.size.width, bounds.size.height);
@@ -308,7 +306,7 @@ NS_ASSUME_NONNULL_BEGIN
       }
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
       if (@available(macOS 27.0, *)) {
-        gv.effectIsInteractive = (flags & kNvGlassFlagInteractive) != 0u;
+        gv.effectIsInteractive = (flags & NV_GLASS_FLAG_INTERACTIVE) != 0u;
       }
 #endif
     }
@@ -342,7 +340,7 @@ NS_ASSUME_NONNULL_BEGIN
           ? UIGlassEffectStyleClear
           : UIGlassEffectStyleRegular;
       UIGlassEffect *ge = [UIGlassEffect effectWithStyle:style];
-      ge.interactive = (flags & kNvGlassFlagInteractive) != 0u;
+      ge.interactive = (flags & NV_GLASS_FLAG_INTERACTIVE) != 0u;
       if (hasTint && ((tintRgba >> 24u) & 0xFFu) > 0u) {
         ge.tintColor = nv_glass_uicolor(tintRgba);
       } else if (variantRaw == NV_APPLE_GLASS_VARIANT_TINTED) {
