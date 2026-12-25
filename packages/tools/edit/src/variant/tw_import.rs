@@ -1,16 +1,39 @@
-//! Coordinated `recipe` import insertion and unused-`tw` import cleanup.
+//! Coordinated `recipe` import insertion and unused-`tw` import cleanup, respecting inline
+//! `mod foo { ... }` scopes and child modules that inherit `tw` via `use super::*` / `super::tw`.
 
-use nativeview_view_syntax::{ByteSpan, Lex};
+use std::path::Path;
 
-use super::detect_newline;
+use nativeview_view_syntax::{ByteSpan, Lex, LexTables};
+
+use super::{detect_newline, line_indent};
 use crate::change::Change;
+use crate::project::Project;
 
-/// Coordinates ensuring `recipe` is in scope AND removing a now-unused `tw` import (when
-/// `remove_tw` is true) without ever producing overlapping [`Change`]s.
-pub(crate) fn plan_recipe_and_tw_imports(lex: &Lex<'_>, remove_tw: bool) -> Vec<Change> {
+/// Coordinates ensuring `recipe` is in scope for the component at `comp_item_start` AND removing
+/// a now-unused `tw` import (when `remove_tw` is true and no child module inherits it) without
+/// ever producing overlapping [`Change`]s.
+pub(crate) fn plan_recipe_and_tw_imports(
+    project: &Project,
+    def_path: &Path,
+    lex: &Lex<'_>,
+    comp_item_start: usize,
+    remove_tw: bool,
+) -> Vec<Change> {
     let src = lex.src;
+    let uses_nativeview_crate = src.contains("nativeview::");
+    let inline_mod = enclosing_inline_mod(lex, comp_item_start);
+    let (scope_start, scope_end) = inline_mod.map_or((0, lex.len()), |(open, close)| (open + 1, close));
+    let scope_indent = if let Some((open, _)) = inline_mod {
+        format!("{}    ", line_indent(src, lex.tokens[open].start))
+    } else {
+        String::new()
+    };
+
+    let keep_tw_for_children =
+        remove_tw && child_mod_uses_super_tw(project, def_path, lex, scope_start, scope_end, inline_mod.is_none());
+    let remove_tw = remove_tw && !keep_tw_for_children;
+
     let mut has_recipe = false;
-    let mut uses_nativeview_crate = false;
     let mut last_use_end: Option<usize> = None;
 
     struct UseStmt {
@@ -20,15 +43,15 @@ pub(crate) fn plan_recipe_and_tw_imports(lex: &Lex<'_>, remove_tw: bool) -> Vec<
     }
     let mut use_stmts: Vec<UseStmt> = Vec::new();
 
-    let mut i = 0usize;
-    while i < lex.len() {
+    let mut i = scope_start;
+    while i < scope_end {
         let mut item_start = i;
         if lex.is_ident(i, "pub") {
             let mut k = i + 1;
-            if k < lex.len() && lex.is_punct(k, b'(') {
+            if k < scope_end && lex.is_punct(k, b'(') {
                 k = lex.close(k) + 1;
             }
-            if k < lex.len() && lex.is_ident(k, "use") {
+            if k < scope_end && lex.is_ident(k, "use") {
                 i = k;
             } else {
                 item_start = i;
@@ -37,17 +60,13 @@ pub(crate) fn plan_recipe_and_tw_imports(lex: &Lex<'_>, remove_tw: bool) -> Vec<
         if lex.is_ident(i, "use") {
             let use_kw = i;
             let mut semi = i + 1;
-            while semi < lex.len() && !lex.is_punct(semi, b';') {
+            while semi < scope_end && !lex.is_punct(semi, b';') {
                 semi = lex.step_over(semi);
             }
-            if semi >= lex.len() {
+            if semi >= scope_end {
                 break;
             }
-            let use_slice = &src[lex.tokens[use_kw].start..lex.tokens[semi].end];
             last_use_end = Some(lex.tokens[semi].end);
-            if use_slice.contains("nativeview::") {
-                uses_nativeview_crate = true;
-            }
             if imports_recipe(lex, use_kw + 1, semi) {
                 has_recipe = true;
             }
@@ -139,13 +158,21 @@ pub(crate) fn plan_recipe_and_tw_imports(lex: &Lex<'_>, remove_tw: bool) -> Vec<
         if !inserted {
             let nl = detect_newline(src);
             let import_line = if uses_nativeview_crate {
-                format!("use nativeview::prelude::recipe;{nl}")
+                format!("{scope_indent}use nativeview::prelude::recipe;{nl}")
             } else {
-                format!("use nativeview_style::recipe;{nl}")
+                format!("{scope_indent}use nativeview_style::recipe;{nl}")
             };
             if let Some(end) = last_use_end {
                 let insert_at = src[end..].find('\n').map_or(src.len(), |n| end + n + 1);
                 changes.push(Change::new(insert_at..insert_at, import_line));
+            } else if let Some((mod_open, _)) = inline_mod {
+                let after_brace = lex.tokens[mod_open].end;
+                if src[after_brace..].starts_with('\n') || src[after_brace..].starts_with("\r\n") {
+                    let insert_at = after_brace + nl.len();
+                    changes.push(Change::new(insert_at..insert_at, import_line));
+                } else {
+                    changes.push(Change::new(after_brace..after_brace, format!("{nl}{import_line}")));
+                }
             } else {
                 let mut at = 0usize;
                 for line in src.split_inclusive('\n') {
@@ -162,6 +189,121 @@ pub(crate) fn plan_recipe_and_tw_imports(lex: &Lex<'_>, remove_tw: bool) -> Vec<
     }
 
     changes
+}
+
+/// Finds the innermost inline `mod <name> { ... }` block strictly containing byte `offset`.
+fn enclosing_inline_mod(lex: &Lex<'_>, offset: usize) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize)> = None;
+    let mut i = 0usize;
+    while i + 2 < lex.len() {
+        if lex.is_ident(i, "mod")
+            && lex.ident(i + 1).is_some()
+            && lex.is_punct(i + 2, b'{')
+        {
+            let open = i + 2;
+            let close = lex.close(open);
+            if offset > lex.tokens[open].start && offset < lex.tokens[close].end {
+                best = Some((open, close));
+            }
+        }
+        i += 1;
+    }
+    best
+}
+
+/// Returns `true` if any direct child module (inline `mod foo { ... }` or out-of-line `mod foo;`
+/// tracked in `project`) imports `super::*` or `super::tw` (so removing `tw` from the parent scope
+/// would break the child module).
+fn child_mod_uses_super_tw(
+    project: &Project,
+    def_path: &Path,
+    lex: &Lex<'_>,
+    scope_start: usize,
+    scope_end: usize,
+    is_file_root: bool,
+) -> bool {
+    let mut i = scope_start;
+    while i < scope_end {
+        if lex.is_ident(i, "mod") && i + 2 < scope_end {
+            if let Some(mod_name) = lex.ident(i + 1) {
+                if lex.is_punct(i + 2, b'{') {
+                    let open = i + 2;
+                    let close = lex.close(open);
+                    if scope_imports_super_tw(lex, open + 1, close) {
+                        return true;
+                    }
+                    i = close + 1;
+                    continue;
+                }
+                if is_file_root && lex.is_punct(i + 2, b';') {
+                    if external_child_mod_uses_super_tw(project, def_path, mod_name) {
+                        return true;
+                    }
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        if matches!(lex.punct_byte(i), Some(b'(' | b'[' | b'{')) {
+            i = lex.close(i) + 1;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn scope_imports_super_tw(lex: &Lex<'_>, start: usize, end: usize) -> bool {
+    let mut i = start;
+    while i < end {
+        if lex.is_ident(i, "use") {
+            let mut semi = i + 1;
+            while semi < end && !lex.is_punct(semi, b';') {
+                semi = lex.step_over(semi);
+            }
+            let slice = &lex.src[lex.tokens[i].start..lex.tokens[semi.min(end - 1)].end];
+            if slice.contains("super::") && (slice.contains('*') || slice_mentions_ident(lex, i + 1, semi, "tw")) {
+                return true;
+            }
+            i = semi + 1;
+            continue;
+        }
+        if matches!(lex.punct_byte(i), Some(b'(' | b'[' | b'{')) {
+            i = lex.close(i) + 1;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn slice_mentions_ident(lex: &Lex<'_>, start: usize, end: usize, name: &str) -> bool {
+    (start..end).any(|t| lex.is_ident(t, name))
+}
+
+fn external_child_mod_uses_super_tw(project: &Project, def_path: &Path, mod_name: &str) -> bool {
+    let Some(parent_dir) = def_path.parent() else { return false };
+    let stem = def_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let is_mod_root = matches!(stem, "lib" | "main" | "mod");
+    let mut candidates = Vec::new();
+    if is_mod_root {
+        candidates.push(parent_dir.join(format!("{mod_name}.rs")));
+        candidates.push(parent_dir.join(mod_name).join("mod.rs"));
+    } else {
+        candidates.push(parent_dir.join(stem).join(format!("{mod_name}.rs")));
+        candidates.push(parent_dir.join(stem).join(mod_name).join("mod.rs"));
+    }
+    for cand in candidates {
+        if let Some(doc) = project.document(&cand)
+            && let Ok(tables) = LexTables::tokenize(doc.text())
+        {
+            let child_lex = tables.lex(doc.text());
+            if scope_imports_super_tw(&child_lex, 0, child_lex.len()) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Returns `true` if `lex` contains any `tw!` macro invocation outside `replaced_spans`.

@@ -6,10 +6,13 @@
 
 mod closures;
 mod component;
+mod copy_analysis;
 mod derive;
 mod enum_match;
+mod enum_resolve;
 mod extend;
 mod imports;
+mod match_pats;
 mod props_wire;
 mod recipe_parse;
 mod tw_import;
@@ -182,7 +185,7 @@ impl Project {
                 let shared = derive::collect_shared_styles(&lex, &comp);
                 (plan.recipe, plan.axis, plan.prop_name, plan.enum_name, false, shared)
             } else {
-                let plan = derive::plan_first_variant(&lex, &comp, variant_name)?;
+                let plan = derive::plan_first_variant(self, def_path, &lex, &comp, variant_name)?;
                 file_changes.entry(def_path.to_path_buf()).or_default().extend(plan.changes);
                 let prop = plan.axis.clone();
                 (plan.recipe, plan.axis, Some(prop), plan.enum_name, true, plan.shared)
@@ -260,24 +263,7 @@ pub(crate) fn detect_newline(src: &str) -> &'static str {
     if src.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
-/// Converts `snake_case` to `PascalCase`, matching `nativeview-style-macros`.
-pub(crate) fn to_pascal_case(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for part in s.split(['_', '-']).filter(|p| !p.is_empty()) {
-        let mut chars = part.chars();
-        if let Some(first) = chars.next() {
-            out.extend(first.to_uppercase());
-            out.push_str(chars.as_str());
-        }
-    }
-    if out.is_empty() { "Variant".to_owned() } else { out }
-}
-
 /// Generated enum name for `recipe! { struct <recipe_name> { variants: { <axis>: { ... } } } }`.
 pub(crate) fn generated_enum_name(recipe_name: &str, axis_name: &str) -> String {
-    let stem = recipe_name
-        .strip_suffix("Recipe")
-        .filter(|s| !s.is_empty())
-        .unwrap_or(recipe_name);
-    format!("{stem}{}", to_pascal_case(axis_name))
+    nativeview_style_live::recipe_variant_enum_name(recipe_name, axis_name)
 }

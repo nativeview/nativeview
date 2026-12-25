@@ -106,21 +106,44 @@ pub(crate) fn update_props_usages_in_lex(
         }
 
         if lex.is_punct(i + 1, b'{') {
+            let pstart = path_start_tok(lex, i);
             let preceded_by_arrow =
-                i >= 2 && lex.is_punct(i - 2, b'-') && lex.is_punct(i - 1, b'>');
-            let preceded_by_type_kw = i > 0
+                pstart >= 2 && lex.is_punct(pstart - 2, b'-') && lex.is_punct(pstart - 1, b'>');
+            let open = i + 1;
+            let close = lex.close(open);
+            let is_for_loop_pat = pstart > 0
+                && lex.is_ident(pstart - 1, "for")
+                && close + 1 < lex.len()
+                && lex.is_ident(close + 1, "in");
+            let preceded_by_type_kw = !is_for_loop_pat
+                && pstart > 0
                 && matches!(
-                    lex.ident(i - 1),
-                    Some("struct" | "impl" | "trait" | "for" | "where")
+                    lex.ident(pstart - 1),
+                    Some("struct" | "impl" | "trait" | "for" | "where" | "type" | "enum" | "union" | "as")
                 );
             if preceded_by_arrow || preceded_by_type_kw {
                 i += 1;
                 continue;
             }
-            let open = i + 1;
-            let close = lex.close(open);
             let inside_text = &lex.src[lex.tokens[open].end..lex.tokens[close].start];
             let (has_field, has_rest) = struct_literal_has_field_or_rest(lex, open, close, axis);
+            if is_struct_pattern(lex, pstart, close) {
+                if !has_rest && !has_field {
+                    let close_start = lex.tokens[close].start;
+                    if inside_text.trim().is_empty() {
+                        out.push(Change::new(close_start..close_start, " .. "));
+                    } else {
+                        let prev_tok = close - 1;
+                        let insert = if lex.is_punct(prev_tok, b',') { " .." } else { ", .." };
+                        out.push(Change::new(
+                            lex.tokens[prev_tok].end..lex.tokens[prev_tok].end,
+                            insert,
+                        ));
+                    }
+                }
+                i = close + 1;
+                continue;
+            }
             if in_comp {
                 if !has_field {
                     let pos = lex.tokens[open].end;
@@ -158,6 +181,106 @@ pub(crate) fn update_props_usages_in_lex(
         i += 1;
     }
     wired_in_comp
+}
+
+/// Walks backwards from `ident_tok` over any `seg::` path prefix (including leading `::`) to find
+/// the first token of the path expression/type (e.g. `crate::ui::ChipRecipeProps` -> `crate`).
+fn path_start_tok(lex: &Lex<'_>, ident_tok: usize) -> usize {
+    let mut cur = ident_tok;
+    while cur >= 2 && lex.is_punct(cur - 1, b':') && lex.is_punct(cur - 2, b':') {
+        if cur >= 3 && lex.ident(cur - 3).is_some() {
+            cur -= 3;
+        } else {
+            cur -= 2;
+            break;
+        }
+    }
+    cur
+}
+
+/// Returns `true` when `Path { ... }` (spanning `pstart..=close`) sits in a Rust pattern position
+/// (`let`, `if let`, `while let`, `match` arm, `for`, function/closure parameter) where rest syntax
+/// is `..` rather than struct-update `..Default::default()`.
+fn is_struct_pattern(lex: &Lex<'_>, pstart: usize, close: usize) -> bool {
+    if is_pattern_context_at(lex, pstart, close) {
+        return true;
+    }
+    // Check if wrapped inside an outer pattern tuple/enum/slice such as `Some(Props { a }) = x`.
+    let mut depth = 0usize;
+    let mut scan = pstart;
+    while scan > 0 {
+        scan -= 1;
+        match lex.punct_byte(scan) {
+            Some(b')' | b']' | b'}') => depth += 1,
+            Some(b'(' | b'[') => {
+                if depth == 0 {
+                    let outer_close = lex.close(scan);
+                    let outer_start = if scan > 0 && lex.ident(scan - 1).is_some() {
+                        path_start_tok(lex, scan - 1)
+                    } else {
+                        scan
+                    };
+                    if is_pattern_context_at(lex, outer_start, outer_close) {
+                        return true;
+                    }
+                } else {
+                    depth -= 1;
+                }
+            }
+            Some(b'{') => {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+            Some(b';') if depth == 0 => break,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn is_pattern_context_at(lex: &Lex<'_>, start: usize, close: usize) -> bool {
+    // Check leading pattern introducers (`let`, `let mut`, `let ref`, `for`, `|` arm/closure).
+    let mut back = start;
+    while back > 0 {
+        if lex.is_punct(back - 1, b'&') {
+            back -= 1;
+            continue;
+        }
+        if matches!(lex.ident(back - 1), Some("mut" | "ref")) {
+            back -= 1;
+            continue;
+        }
+        if back >= 2 && lex.is_punct(back - 1, b'@') && lex.ident(back - 2).is_some() {
+            back -= 2;
+            continue;
+        }
+        break;
+    }
+    if back > 0 && matches!(lex.ident(back - 1), Some("let" | "for")) {
+        return true;
+    }
+
+    // Check tokens immediately following `close`.
+    let next = close + 1;
+    if next >= lex.len() {
+        return false;
+    }
+    if lex.is_punct(next, b'=') {
+        // `=` (let binding) or `=>` (match arm), but NOT `==`.
+        return !(next + 1 < lex.len() && lex.is_punct(next + 1, b'='));
+    }
+    if lex.is_punct(next, b':') && !(next + 1 < lex.len() && lex.is_punct(next + 1, b':')) {
+        return true;
+    }
+    if lex.is_punct(next, b'|') && !(next + 1 < lex.len() && lex.is_punct(next + 1, b'|')) {
+        return true;
+    }
+    if matches!(lex.ident(next), Some("in" | "if")) {
+        return true;
+    }
+    false
 }
 
 fn find_params_with_type(lex: &Lex<'_>, comp: &ComponentFn, enum_name: &str) -> Vec<String> {

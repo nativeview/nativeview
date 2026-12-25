@@ -40,6 +40,8 @@ mod run;
 
 #[cfg(feature = "compile")]
 pub use compile::{call_program, class_program, value_program, CompileError};
+#[cfg(feature = "compile")]
+pub use nativeview_style_lower::recipe_variant_enum_name;
 pub use program::{Code, Edit, Expr, Field, Part, Step, ENV, STYLE, THEME};
 #[cfg(feature = "run")]
 pub use run::RunError;

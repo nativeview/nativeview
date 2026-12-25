@@ -1,10 +1,11 @@
-//! Closure detection (safe `move` insertion without breaking borrows) and coordinated `recipe` /
-//! unused-`tw` import updates for first-variant derivation.
+//! Closure detection (safe `move` insertion without breaking borrows) for first-variant
+//! derivation.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_view_syntax::Lex;
 
+use super::copy_analysis::{format_string_idents, known_copy_bindings};
 use super::{collect_pat_ident_names, ComponentFn};
 
 /// Iterator adaptor method names whose direct closure argument does NOT need `move` inserted.
@@ -117,56 +118,70 @@ pub(crate) fn find_closures_in_body(lex: &Lex<'_>, start: usize, end: usize) -> 
     out
 }
 
-/// Returns `true` when `closure` references at least one outer local/parameter binding whose
-/// lexical scope encloses `closure` and that is also referenced elsewhere in `comp` outside
-/// `closure` (meaning `closure` borrows that outer binding in the original code, so inserting
-/// `move` would risk E0382/E0505 and is not needed because the closure is not `'static`).
+/// Returns `true` when `closure` references at least one non-`Copy` outer local/parameter binding
+/// whose lexical scope encloses `closure` and either:
+/// - is also referenced elsewhere in `comp` outside `closure` (including inside `format!("{x}")`),
+/// - or was declared outside a loop (`for`/`while`/`loop`) that encloses `closure` (moving it into
+///   a closure created inside a loop would cause E0382 on the second iteration).
 pub(crate) fn closure_borrows_shared_outer(
     lex: &Lex<'_>,
     comp: &ComponentFn,
     closure: &BodyClosure,
     all_closures: &[BodyClosure],
 ) -> bool {
-    // 1. Collect bindings whose lexical scope actually encloses `closure`:
-    //    - `comp`'s function parameters
-    //    - parameters of any ancestor closure strictly enclosing `closure`
-    //    - `let`/`for` declarations in `comp` that sit outside all non-ancestor (sibling/inner) closures.
-    let mut enclosing_outer: BTreeSet<String> = BTreeSet::new();
+    // 1. Collect bindings whose lexical scope encloses `closure` alongside their declaration token
+    //    index, plus bindings known to be `Copy` (such as `&'static str`, primitives, `Signal`).
+    let copy_bindings = known_copy_bindings(lex, comp);
+    let mut enclosing_outer: BTreeMap<String, usize> = BTreeMap::new();
     if let Some(ps) = crate::signature::params(lex.src, comp.name_span.start) {
-        enclosing_outer.extend(ps.into_iter().map(|p| p.name));
+        for p in ps {
+            enclosing_outer.insert(p.name, comp.params_open);
+        }
     }
     let mut non_ancestor_ranges: Vec<(usize, usize)> = Vec::new();
     for other in all_closures {
         let is_ancestor = other.pipe_start < closure.pipe_start
             && other.body_start <= closure.pipe_start
             && other.body_end >= closure.body_end;
+        let start_tok = lex
+            .tokens
+            .partition_point(|tok| tok.start < other.pipe_start);
         if is_ancestor {
+            let mut ancestor_params = BTreeSet::new();
             collect_closure_param_names(
                 lex,
                 other.params_toks.0,
                 other.params_toks.1,
-                &mut enclosing_outer,
+                &mut ancestor_params,
             );
+            for name in ancestor_params {
+                enclosing_outer.insert(name, start_tok);
+            }
         } else {
-            let start_tok = lex
-                .tokens
-                .partition_point(|tok| tok.start < other.pipe_start);
             non_ancestor_ranges.push((start_tok, other.body_toks.1));
         }
     }
-    collect_local_decls_outside(
+    visit_local_decl_pats(
         lex,
         comp.body_open + 1,
         comp.body_close,
         &non_ancestor_ranges,
-        &mut enclosing_outer,
+        |pat_start, pat_end| {
+            let mut names = BTreeSet::new();
+            collect_pat_ident_names(lex, pat_start, pat_end, &mut names);
+            for name in names {
+                enclosing_outer.entry(name).or_insert(pat_start);
+            }
+        },
     );
 
     // 2. Collect all bindings introduced inside `closure` (its own params, nested closure params,
     //    and inner `let`/`for` declarations) so shadowed names are never mistaken for outer captures.
     let mut closure_locals: BTreeSet<String> = BTreeSet::new();
     collect_closure_param_names(lex, closure.params_toks.0, closure.params_toks.1, &mut closure_locals);
-    collect_local_decls_in_range(lex, closure.body_toks.0, closure.body_toks.1, &mut closure_locals);
+    visit_local_decl_pats(lex, closure.body_toks.0, closure.body_toks.1, &[], |s, e| {
+        collect_pat_ident_names(lex, s, e, &mut closure_locals);
+    });
     for nested in all_closures {
         if nested.pipe_start >= closure.body_start && nested.body_end <= closure.body_end {
             collect_closure_param_names(
@@ -181,24 +196,54 @@ pub(crate) fn closure_borrows_shared_outer(
     let mut used_outer: BTreeSet<String> = BTreeSet::new();
     for t in closure.body_toks.0..closure.body_toks.1 {
         if let Some(id) = ident_value_ref(lex, t, closure.body_toks.1)
-            && enclosing_outer.contains(id)
+            && enclosing_outer.contains_key(id)
             && !closure_locals.contains(id)
+            && !copy_bindings.contains(id)
         {
             used_outer.insert(id.to_owned());
+        } else if let Some(str_ids) = format_string_idents(lex, t) {
+            for id in str_ids {
+                if enclosing_outer.contains_key(id.as_str())
+                    && !closure_locals.contains(id.as_str())
+                    && !copy_bindings.contains(id.as_str())
+                {
+                    used_outer.insert(id);
+                }
+            }
         }
     }
     if used_outer.is_empty() {
         return false;
     }
 
-    // 3. Check if any identifier in `used_outer` is referenced anywhere else in `comp` outside
-    //    `closure` (skipping `let`/`for` binding declaration tokens themselves).
     let closure_full_start = lex
         .tokens
         .partition_point(|tok| tok.start < closure.pipe_start);
     let closure_full_end = closure.body_toks.1;
+
+    // 3. If `closure` sits inside a loop (`for`/`while`/`loop`), any non-`Copy` capture declared
+    //    outside that loop cannot be moved into the closure without causing E0382 on iteration 2.
+    let loop_bodies = collect_loop_body_ranges(lex, comp.body_open + 1, comp.body_close);
+    for (loop_start, loop_end) in loop_bodies {
+        if closure_full_start >= loop_start && closure_full_end <= loop_end {
+            for id in &used_outer {
+                if enclosing_outer.get(id).is_some_and(|&decl| decl < loop_start) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    // 4. Check if any identifier in `used_outer` is referenced anywhere else in `comp` outside
+    //    `closure` (skipping `let`/`for` binding declaration tokens themselves).
     let mut decl_toks: BTreeSet<usize> = BTreeSet::new();
-    collect_local_decl_tokens(lex, comp.body_open + 1, comp.body_close, &mut decl_toks);
+    visit_local_decl_pats(lex, comp.body_open + 1, comp.body_close, &[], |s, e| {
+        for t in s..e {
+            if lex.ident(t).is_some() {
+                decl_toks.insert(t);
+            }
+        }
+    });
 
     for t in comp.body_open + 1..comp.body_close {
         if t >= closure_full_start && t < closure_full_end {
@@ -212,16 +257,23 @@ pub(crate) fn closure_borrows_shared_outer(
         {
             return true;
         }
+        if let Some(str_ids) = format_string_idents(lex, t)
+            && str_ids.iter().any(|id| used_outer.contains(id))
+        {
+            return true;
+        }
     }
     false
 }
 
-fn collect_local_decls_outside(
+/// Visits the pattern token range `(pat_start, pat_end)` of every `let` and `for` binding
+/// declaration in `start..end`, skipping any token falling within `excluded`.
+fn visit_local_decl_pats(
     lex: &Lex<'_>,
     start: usize,
     end: usize,
     excluded: &[(usize, usize)],
-    out: &mut BTreeSet<String>,
+    mut on_pat: impl FnMut(usize, usize),
 ) {
     let mut i = start;
     while i < end {
@@ -238,7 +290,7 @@ fn collect_local_decls_outside(
             {
                 pat_end = lex.step_over(pat_end);
             }
-            collect_pat_ident_names(lex, i + 1, pat_end, out);
+            on_pat(i + 1, pat_end);
             i = pat_end;
             continue;
         }
@@ -247,7 +299,7 @@ fn collect_local_decls_outside(
             while pat_end < end && !lex.is_ident(pat_end, "in") {
                 pat_end = lex.step_over(pat_end);
             }
-            collect_pat_ident_names(lex, i + 1, pat_end, out);
+            on_pat(i + 1, pat_end);
             i = pat_end;
             continue;
         }
@@ -280,80 +332,27 @@ pub(crate) fn collect_closure_param_names(
     }
 }
 
-fn collect_local_decls_in_range(
-    lex: &Lex<'_>,
-    start: usize,
-    end: usize,
-    out: &mut BTreeSet<String>,
-) {
+/// Collects token ranges `(body_open + 1, body_close)` of every `for`/`while`/`loop` body in
+/// `start..end`.
+fn collect_loop_body_ranges(lex: &Lex<'_>, start: usize, end: usize) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
     let mut i = start;
     while i < end {
-        if lex.is_ident(i, "let") {
-            let mut pat_end = i + 1;
-            while pat_end < end
-                && !lex.is_punct(pat_end, b'=')
-                && !lex.is_punct(pat_end, b';')
-                && !(lex.is_punct(pat_end, b':') && !lex.is_punct(pat_end + 1, b':'))
-            {
-                pat_end = lex.step_over(pat_end);
+        if lex.is_ident(i, "loop") && i + 1 < end && lex.is_punct(i + 1, b'{') {
+            let open = i + 1;
+            ranges.push((open + 1, lex.close(open)));
+        } else if lex.is_ident(i, "for") || lex.is_ident(i, "while") {
+            let mut cur = i + 1;
+            while cur < end && !lex.is_punct(cur, b'{') && !lex.is_punct(cur, b';') {
+                cur = lex.step_over(cur);
             }
-            collect_pat_ident_names(lex, i + 1, pat_end, out);
-            i = pat_end;
-            continue;
-        }
-        if lex.is_ident(i, "for") {
-            let mut pat_end = i + 1;
-            while pat_end < end && !lex.is_ident(pat_end, "in") {
-                pat_end = lex.step_over(pat_end);
+            if cur < end && lex.is_punct(cur, b'{') {
+                ranges.push((cur + 1, lex.close(cur)));
             }
-            collect_pat_ident_names(lex, i + 1, pat_end, out);
-            i = pat_end;
-            continue;
         }
         i += 1;
     }
-}
-
-fn collect_local_decl_tokens(
-    lex: &Lex<'_>,
-    start: usize,
-    end: usize,
-    out: &mut BTreeSet<usize>,
-) {
-    let mut i = start;
-    while i < end {
-        if lex.is_ident(i, "let") {
-            let mut pat_end = i + 1;
-            while pat_end < end
-                && !lex.is_punct(pat_end, b'=')
-                && !lex.is_punct(pat_end, b';')
-                && !(lex.is_punct(pat_end, b':') && !lex.is_punct(pat_end + 1, b':'))
-            {
-                pat_end = lex.step_over(pat_end);
-            }
-            for t in i + 1..pat_end {
-                if lex.ident(t).is_some() {
-                    out.insert(t);
-                }
-            }
-            i = pat_end;
-            continue;
-        }
-        if lex.is_ident(i, "for") {
-            let mut pat_end = i + 1;
-            while pat_end < end && !lex.is_ident(pat_end, "in") {
-                pat_end = lex.step_over(pat_end);
-            }
-            for t in i + 1..pat_end {
-                if lex.ident(t).is_some() {
-                    out.insert(t);
-                }
-            }
-            i = pat_end;
-            continue;
-        }
-        i += 1;
-    }
+    ranges
 }
 
 /// Returns the identifier at token `t` if it looks like a local variable reference (not a field

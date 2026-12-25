@@ -1,6 +1,7 @@
 //! First-variant derivation: converts a component's class literals into a new `recipe!`.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use nativeview_view_syntax::{is_macro_rules_at, is_rust_keyword, ByteSpan, Lex, ViewArg};
 
@@ -12,6 +13,7 @@ use super::{
 };
 use crate::change::{display_position, Change};
 use crate::edit::EditError;
+use crate::project::Project;
 use crate::source::{first_line, Source};
 
 pub(crate) struct FirstVariantPlan {
@@ -34,6 +36,8 @@ struct CollectedLiteral {
 /// Plans all byte-exact changes to derive the first variant (`Default` + `variant_name`) for
 /// `comp` when `comp` does not yet use a `recipe!`.
 pub(crate) fn plan_first_variant(
+    project: &Project,
+    def_path: &Path,
     lex: &Lex<'_>,
     comp: &ComponentFn,
     variant_name: &str,
@@ -107,7 +111,7 @@ pub(crate) fn plan_first_variant(
     let mut changes: Vec<Change> = Vec::new();
     let replaced_spans: Vec<ByteSpan> = literals.iter().map(|l| l.replace_span).collect();
     let remove_tw = !file_has_remaining_tw_macro(lex, &replaced_spans);
-    changes.extend(plan_recipe_and_tw_imports(lex, remove_tw));
+    changes.extend(plan_recipe_and_tw_imports(project, def_path, lex, comp.item_start, remove_tw));
 
     let nl = detect_newline(lex.src);
     let indent = line_indent(lex.src, comp.item_start);

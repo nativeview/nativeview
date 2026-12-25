@@ -34,6 +34,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::{quote, quote_spanned};
 
 pub use color_lower::math::rgba_tokens;
+pub use nativeview_style_syntax::recipe_variant_enum_name;
 
 use analyze::ClassifiedVariants;
 use borders::{is_divide_utility, lower_group_divide};

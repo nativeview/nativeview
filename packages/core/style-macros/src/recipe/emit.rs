@@ -130,12 +130,9 @@ pub(crate) fn build_axis_meta(def: &RecipeDef, vg: &VariantGroup) -> syn::Result
         ));
     }
 
-    let raw_name = def.name.to_string();
-    let stem = raw_name
-        .strip_suffix("Recipe")
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&raw_name);
-    let enum_name = format_ident!("{stem}{}", to_pascal_case(&vg.name.to_string()));
+    let enum_name_str =
+        nativeview_style_syntax::recipe_variant_enum_name(&def.name.to_string(), &vg.name.to_string());
+    let enum_name = format_ident!("{enum_name_str}");
     let mut variants = Vec::with_capacity(vg.arms.len());
     let mut seen_variants = BTreeSet::new();
     for arm in &vg.arms {
@@ -586,20 +583,4 @@ fn build_when_cond(
         parts.push(quote! { props.#field == #pat });
     }
     Ok(Some(quote! { #(#parts)&&* }))
-}
-
-fn to_pascal_case(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for part in s.split(['_', '-']).filter(|p| !p.is_empty()) {
-        let mut chars = part.chars();
-        if let Some(first) = chars.next() {
-            out.extend(first.to_uppercase());
-            out.push_str(chars.as_str());
-        }
-    }
-    if out.is_empty() {
-        "Variant".to_owned()
-    } else {
-        out
-    }
 }

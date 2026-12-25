@@ -6,4 +6,5 @@ mod random;
 mod read;
 mod signatures;
 mod variant_edge_cases;
+mod variant_hardening;
 mod variants;

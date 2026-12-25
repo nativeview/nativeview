@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use nativeview_view_syntax::{ByteSpan, Lex, LexTables, SyntaxError};
 
-use super::enum_match::{find_exhaustive_match, find_project_enum, insert_enum_variant_change};
+use super::enum_match::find_exhaustive_match;
+use super::enum_resolve::{insert_enum_variant_change, resolve_project_enum};
 use super::props_wire::{resolve_component_axis_prop, update_props_usages_in_lex};
 use super::recipe_parse::{parse_recipes, ParsedAxis, ParsedRecipe};
 use super::{
@@ -206,12 +207,13 @@ fn extend_existing_axis(
     let mut file_changes: BTreeMap<PathBuf, Vec<Change>> = BTreeMap::new();
     let enum_name = if let Some(ref explicit_ty) = axis.explicit_ty {
         let simple_name = explicit_ty.rsplit("::").next().unwrap_or(explicit_ty).trim().to_owned();
-        let enum_loc = find_project_enum(project, &simple_name).ok_or_else(|| {
-            EditError::Variant(format!(
-                "variant axis `{}` uses external enum `{explicit_ty}` from a library; copy the component into the app to add variants",
-                axis.name
-            ))
-        })?;
+        let enum_loc = resolve_project_enum(project, recipe_path, recipe_lex, explicit_ty)?
+            .ok_or_else(|| {
+                EditError::Variant(format!(
+                    "variant axis `{}` uses external enum `{explicit_ty}` from a library; copy the component into the app to add variants",
+                    axis.name
+                ))
+            })?;
         if enum_loc.variants.iter().any(|v| v == variant_name) {
             return Err(EditError::Variant(format!(
                 "enum `{simple_name}` already has a variant `{variant_name}`"

@@ -467,6 +467,27 @@ impl Project {
         stack.last().map(|step| step.ops.iter().map(|op| op.path().to_path_buf()).collect())
     }
 
+    /// Returns `true` when `id` is currently present on the undo stack.
+    pub fn has_undo_step(&self, id: StepId) -> bool {
+        self.undo.iter().any(|step| step.id == id)
+    }
+
+    /// Collects the deduplicated file paths touched by any of `ids` currently on the undo stack.
+    pub fn step_paths_for(&self, ids: &[StepId]) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for step in &self.undo {
+            if ids.contains(&step.id) {
+                for op in &step.ops {
+                    let path = op.path().to_path_buf();
+                    if !out.contains(&path) {
+                        out.push(path);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub(crate) fn can_apply_undo_step(&self, step: &[StepOp]) -> bool {
         step.iter().all(|op| match op {
             StepOp::Edited { path, patch } => self.files.get(path).is_some_and(|d| patch.fits(d.text())),

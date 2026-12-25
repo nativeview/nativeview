@@ -111,3 +111,31 @@ pub fn line_col_at(src: &str, offset: usize) -> LineCol {
 pub const fn hash_style_key(input: &str) -> u64 {
     nativeview_hash::xxh64(input.as_bytes(), 0)
 }
+
+/// Converts a `snake_case` or `kebab-case` identifier to `PascalCase` (defaulting to `"Variant"`
+/// when empty).
+pub fn snake_to_pascal_case(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for part in s.split(['_', '-']).filter(|p| !p.is_empty()) {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            out.extend(first.to_uppercase());
+            out.push_str(chars.as_str());
+        }
+    }
+    if out.is_empty() {
+        "Variant".to_owned()
+    } else {
+        out
+    }
+}
+
+/// Computes the generated enum name for a `recipe!` axis, dropping a trailing `"Recipe"` suffix
+/// from `recipe_name` when non-empty (e.g. `("KpiCardRecipe", "variant") -> "KpiCardVariant"`).
+pub fn recipe_variant_enum_name(recipe_name: &str, axis_name: &str) -> String {
+    let stem = recipe_name
+        .strip_suffix("Recipe")
+        .filter(|s| !s.is_empty())
+        .unwrap_or(recipe_name);
+    format!("{stem}{}", snake_to_pascal_case(axis_name))
+}

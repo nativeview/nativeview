@@ -115,4 +115,6 @@ pub use css::{
     Rgba8, ThemeDecl, ThemePropKind, ThemeRule, ThemeScope,
 };
 pub use error::{bounded_edit_distance, closest_match, CssParseError, StyleSyntaxError};
-pub use span::{hash_style_key, line_col_at, ByteSpan, LineCol};
+pub use span::{
+    hash_style_key, line_col_at, recipe_variant_enum_name, snake_to_pascal_case, ByteSpan, LineCol,
+};

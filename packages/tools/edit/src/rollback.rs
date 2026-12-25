@@ -18,8 +18,10 @@ impl Project {
     ///   returns [`RollbackOutcome::Conflicted`].
     pub fn rollback_step(&mut self, id: StepId) -> RollbackOutcome {
         let Some(pos) = self.undo.iter().position(|s| s.id == id) else {
-            if self.redo.last().is_some_and(|s| s.id == id) {
-                self.redo.pop();
+            if let Some(rpos) = self.redo.iter().position(|s| s.id == id) {
+                // `redo` stores steps oldest-to-redo-last (`redo.last()` is next to redo): steps
+                // at `0..=rpos` are this failed step and any later steps that depended on it.
+                self.redo.drain(..=rpos);
             }
             return RollbackOutcome::AlreadyUndone;
         };
@@ -32,6 +34,8 @@ impl Project {
             }
             let step = self.undo.pop().expect("verified top step");
             let mut disk_ops = Vec::with_capacity(step.ops.len());
+            let mut applied_patches: HashMap<PathBuf, Patch> = HashMap::new();
+            let mut deleted_paths: HashSet<PathBuf> = HashSet::new();
             for op in step.ops {
                 match op {
                     StepOp::Edited { path, patch } => {
@@ -39,14 +43,17 @@ impl Project {
                         let expected = doc.text().to_owned();
                         doc.apply(&patch);
                         let text = doc.text().to_owned();
+                        applied_patches.insert(path.clone(), patch);
                         disk_ops.push(DiskOp::Replace { path, expected, text });
                     }
                     StepOp::Created { path, text } => {
                         self.files.remove(&path);
+                        deleted_paths.insert(path.clone());
                         disk_ops.push(DiskOp::Delete { path, expected: text });
                     }
                 }
             }
+            rebase_steps(&mut self.redo, &applied_patches, &deleted_paths);
             return RollbackOutcome::Reverted(disk_ops);
         }
 
