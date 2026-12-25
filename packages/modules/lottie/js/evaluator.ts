@@ -18,13 +18,16 @@ import {
 } from './header.ts';
 import { LottieTrimScratch } from './trim.ts';
 
-export const LOTTIE_DRAW_FILL = 0;
-export const LOTTIE_DRAW_STROKE = 1;
-export const LOTTIE_DRAW_GRADIENT_FILL = 2;
-export const LOTTIE_DRAW_GRADIENT_STROKE = 3;
-export const LOTTIE_DRAW_BEGIN_MATTE_LAYER = 4;
-export const LOTTIE_DRAW_BEGIN_MATTE_MASK = 5;
-export const LOTTIE_DRAW_END_MATTE_LAYER = 6;
+export const LottieDrawOp = {
+  solidFill: 0,
+  solidStroke: 1,
+  gradFill: 2,
+  gradStroke: 3,
+  matteBegin: 4,
+  matteMask: 5,
+  matteEnd: 6,
+} as const;
+export type LottieDrawOp = (typeof LottieDrawOp)[keyof typeof LottieDrawOp];
 
 export interface LottieEvalOptions {
   readonly slots?: LottieSlotOverridesView | null;
@@ -66,10 +69,10 @@ export class LottieEvaluator {
     NvLottieFormatPolicy.lottieMaxParentDepth + 1,
   );
   private readonly compXfStack: Float32Array = new Float32Array(
-    (NvLottieFormatPolicy.lottieMaxPrecompDepth + 3) * 6,
+    (NvLottieFormatPolicy.lottieMaxPrecompDepth + 4) * 6,
   );
   private readonly groupXfStack: Float32Array = new Float32Array(
-    (NvLottieFormatPolicy.lottieMaxGroupDepth + 3) * 6,
+    (NvLottieFormatPolicy.lottieMaxGroupDepth + 4) * 6,
   );
   private readonly tmpMat: Float32Array = new Float32Array(6);
 
@@ -124,17 +127,17 @@ export class LottieEvaluator {
   }
 
   private pushCmd(
-    kind: number, cs: number, ce: number, argb: number, eoOrInv: boolean,
+    op: LottieDrawOp, cs: number, ce: number, argb: number, eoOrInv: boolean,
     sw: number, cap: number, join: number, ml: number,
     gradKind: number, stopStart: number, stopEnd: number,
     dashStart: number, dashEnd: number, dashOffset: number,
   ): void {
     this.ensureCmdCap();
     const i = this.cmdCount++;
-    this.cmdKind[i] = kind;
+    this.cmdKind[i] = op;
     this.cmdStart[i] = cs;
     this.cmdEnd[i] = ce;
-    this.cmdIsStroke[i] = kind === LOTTIE_DRAW_STROKE || kind === LOTTIE_DRAW_GRADIENT_STROKE ? 1 : 0;
+    this.cmdIsStroke[i] = op === LottieDrawOp.solidStroke || op === LottieDrawOp.gradStroke ? 1 : 0;
     this.cmdArgb[i] = argb >>> 0;
     this.cmdEvenOdd[i] = eoOrInv ? 1 : 0;
     this.cmdStrokeWidth[i] = sw;
@@ -142,7 +145,7 @@ export class LottieEvaluator {
     this.cmdJoin[i] = join;
     this.cmdMiter[i] = ml;
     this.cmdGradKind[i] = gradKind;
-    if (kind === LOTTIE_DRAW_GRADIENT_FILL || kind === LOTTIE_DRAW_GRADIENT_STROKE) {
+    if (op === LottieDrawOp.gradFill || op === LottieDrawOp.gradStroke) {
       const go = i * 6;
       const gp = this.tracks.tmpGradPts;
       for (let c = 0; c < 6; c++) this.cmdGradGeom[go + c] = gp[c];
@@ -245,7 +248,7 @@ export class LottieEvaluator {
   ): void {
     const lb = h.offLayers + li * NvLottieFormatPolicy.lottieLayerWords;
     const matteMode = w[lb + 16];
-    const matteLayer = w[lb + 17];
+    const matteIdx = w[lb + 17];
     const validMatteMode =
       matteMode === NvLottieFormatPolicy.lottieMatteAlpha ||
       matteMode === NvLottieFormatPolicy.lottieMatteAlphaInverted ||
@@ -254,8 +257,8 @@ export class LottieEvaluator {
     const hasMatte =
       matteMode !== NvLottieFormatPolicy.lottieMatteNone &&
       validMatteMode &&
-      matteLayer !== NvLottieFormatPolicy.lottieNoneIndex &&
-      matteLayer < h.layerCount &&
+      matteIdx !== NvLottieFormatPolicy.lottieNoneIndex &&
+      matteIdx < h.layerCount &&
       matteDepth < NvLottieFormatPolicy.lottieMaxMatteDepth;
 
     if (!hasMatte) {
@@ -264,7 +267,7 @@ export class LottieEvaluator {
     }
 
     const beginIdx = this.cmdCount;
-    this.pushCmd(LOTTIE_DRAW_BEGIN_MATTE_LAYER, 0, 0, 0, false, 0, 1, 1, 4, 0, 0, 0, 0, 0, 0);
+    this.pushCmd(LottieDrawOp.matteBegin, 0, 0, 0, false, 0, 1, 1, 4, 0, 0, 0, 0, 0, 0);
     const contentStart = this.cmdCount;
 
     this.evalLayerBody(w, h, li, frame, parentXfOff, parentOp, depth, matteDepth);
@@ -276,14 +279,14 @@ export class LottieEvaluator {
     const inverted =
       matteMode === NvLottieFormatPolicy.lottieMatteAlphaInverted ||
       matteMode === NvLottieFormatPolicy.lottieMatteLumaInverted;
-    this.pushCmd(LOTTIE_DRAW_BEGIN_MATTE_MASK, 0, 0, 0, inverted, 0, 1, 1, 4, 0, 0, 0, 0, 0, 0);
+    this.pushCmd(LottieDrawOp.matteMask, 0, 0, 0, inverted, 0, 1, 1, 4, 0, 0, 0, 0, 0, 0);
 
-    const mlb = h.offLayers + matteLayer * NvLottieFormatPolicy.lottieLayerWords;
+    const mlb = h.offLayers + matteIdx * NvLottieFormatPolicy.lottieLayerWords;
     if ((w[mlb + 15] & NvLottieFormatPolicy.lottieLayerFlagHidden) === 0) {
-      this.evalLayerWithMatte(w, h, matteLayer, frame, parentXfOff, 1.0, depth, matteDepth + 1);
+      this.evalLayerWithMatte(w, h, matteIdx, frame, parentXfOff, 1.0, depth, matteDepth + 1);
     }
 
-    this.pushCmd(LOTTIE_DRAW_END_MATTE_LAYER, 0, 0, 0, false, 0, 1, 1, 4, 0, 0, 0, 0, 0, 0);
+    this.pushCmd(LottieDrawOp.matteEnd, 0, 0, 0, false, 0, 1, 1, 4, 0, 0, 0, 0, 0, 0);
   }
 
   private evalLayerBody(
@@ -312,7 +315,7 @@ export class LottieEvaluator {
           lottieEmitRect(sw * 0.5, sh * 0.5, sw, sh, 0.0, false, this.compXfStack, layerXfOff, this.pathCmds);
           if (this.pathCmds.count > cs) {
             this.pushCmd(
-              LOTTIE_DRAW_FILL, cs, this.pathCmds.count,
+              LottieDrawOp.solidFill, cs, this.pathCmds.count,
               ((a << 24) | (r << 16) | (g << 8) | b) >>> 0, false, 0, 1, 1, 4, 0, 0, 0, 0, 0, 0,
             );
           }
@@ -337,7 +340,12 @@ export class LottieEvaluator {
     xfOff: number, opacity: number, hasTrim: boolean,
     trimS: number, trimE: number, trimO: number, trimInd: boolean, depth: number,
   ): void {
-    if (depth > NvLottieFormatPolicy.lottieMaxGroupDepth || startSi >= endSi || endSi > h.shapeCount) {
+    if (
+      depth > NvLottieFormatPolicy.lottieMaxGroupDepth ||
+      startSi < 0 ||
+      startSi >= endSi ||
+      endSi > h.shapeCount
+    ) {
       return;
     }
     const tr = this.tracks;
@@ -346,12 +354,18 @@ export class LottieEvaluator {
     while (si < endSi) {
       const sb = h.offShapes + si * NvLottieFormatPolicy.lottieShapeWords;
       const kind = w[sb], hidden = (w[sb + 11] & 1) !== 0;
-      this.pushChild(si);
       if (kind === NvLottieFormatPolicy.lottieShapeGroupStart) {
-        si += 1 + w[sb + 8] + 1;
+        const childCount = w[sb + 8];
+        if (childCount < 0 || childCount >= endSi - si - 1) break;
+        const groupEndIdx = si + 1 + childCount;
+        const eb = h.offShapes + groupEndIdx * NvLottieFormatPolicy.lottieShapeWords;
+        if (w[eb] !== NvLottieFormatPolicy.lottieShapeGroupEnd) break;
+        this.pushChild(si);
+        si = groupEndIdx + 1;
       } else if (kind === NvLottieFormatPolicy.lottieShapeGroupEnd) {
         si++;
       } else {
+        this.pushChild(si);
         if (kind === NvLottieFormatPolicy.lottieShapeTrim && !hidden) {
           hasTrim = true;
           trimS = tr.eval1d(w, h, w[sb + 1], frame, 0.0);
@@ -375,16 +389,18 @@ export class LottieEvaluator {
         tr.evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         const px = tr.out[0], py = tr.out[1];
         tr.evalTrack(w, h, w[sb + 2], frame, 0.0, 0.0, 0.0);
+        const reversed = w[sb + 10] === 3;
         lottieEmitRect(
           px, py, tr.out[0], tr.out[1],
-          tr.eval1d(w, h, w[sb + 3], frame, 0.0), w[sb + 10] === 3,
+          tr.eval1d(w, h, w[sb + 3], frame, 0.0), reversed,
           this.groupXfStack, xfOff, this.geoCmds,
         );
       } else if (kind === NvLottieFormatPolicy.lottieShapeEllipse) {
         tr.evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         const px = tr.out[0], py = tr.out[1];
         tr.evalTrack(w, h, w[sb + 2], frame, 0.0, 0.0, 0.0);
-        lottieEmitEllipse(px, py, tr.out[0], tr.out[1], w[sb + 10] === 3, this.groupXfStack, xfOff, this.geoCmds);
+        const reversed = w[sb + 10] === 3;
+        lottieEmitEllipse(px, py, tr.out[0], tr.out[1], reversed, this.groupXfStack, xfOff, this.geoCmds);
       } else if (kind === NvLottieFormatPolicy.lottieShapePolystar) {
         tr.evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         const px = tr.out[0], py = tr.out[1];
@@ -432,10 +448,11 @@ export class LottieEvaluator {
         const fo = lottieClamp(tr.eval1d(w, h, w[sb + 2], frame, 100.0) * 0.01, 0.0, 1.0);
         const a = lottieClamp(Math.round(opacity * fo * ca * 255.0), 0, 255);
         if (a > 0) {
+          const evenOdd = w[sb + 10] === 2;
           this.emitPaint(
             geoStart, geoEnd, hasTrim, trimS, trimE, trimO, trimInd,
-            LOTTIE_DRAW_FILL, ((a << 24) | (r << 16) | (g << 8) | b) >>> 0,
-            w[sb + 10] === 2, 0.0, 1, 1, 4.0, 0, 0, 0, 0, 0, 0.0,
+            LottieDrawOp.solidFill, ((a << 24) | (r << 16) | (g << 8) | b) >>> 0,
+            evenOdd, 0.0, 1, 1, 4.0, 0, 0, 0, 0, 0, 0.0,
           );
         }
       } else if (kind === NvLottieFormatPolicy.lottieShapeStroke && geoEnd > geoStart) {
@@ -453,7 +470,7 @@ export class LottieEvaluator {
           const aux2 = w[sb + 10];
           this.emitPaint(
             geoStart, geoEnd, hasTrim, trimS, trimE, trimO, trimInd,
-            LOTTIE_DRAW_STROKE, ((a << 24) | (r << 16) | (g << 8) | b) >>> 0,
+            LottieDrawOp.solidStroke, ((a << 24) | (r << 16) | (g << 8) | b) >>> 0,
             false, sw, aux2 & 0xf, (aux2 >>> 4) & 0xf, Math.max((aux2 >>> 8) * 0.1, 1.0),
             0, 0, 0, tr.dashStart, tr.dashEnd, tr.dashOffset,
           );
@@ -462,15 +479,17 @@ export class LottieEvaluator {
         const go = lottieClamp(tr.eval1d(w, h, w[sb + 3], frame, 100.0) * 0.01, 0.0, 1.0);
         const effOp = opacity * go;
         if (effOp > 1e-4) {
+          const gradType = w[sb + 9];
           const gKind =
-            w[sb + 9] === NvLottieFormatPolicy.lottieGradientRadial
+            gradType === NvLottieFormatPolicy.lottieGradientRadial
               ? NvLottieFormatPolicy.lottieGradientRadial
               : NvLottieFormatPolicy.lottieGradientLinear;
           tr.evalGradientGeometry(w, h, gKind, w[sb + 1], w[sb + 2], w[sb + 4], w[sb + 5], frame, this.groupXfStack, xfOff);
           tr.evalGradientStops(w, h, w[sb + 8], frame, effOp);
+          const evenOdd = w[sb + 10] === 2;
           this.emitPaint(
             geoStart, geoEnd, hasTrim, trimS, trimE, trimO, trimInd,
-            LOTTIE_DRAW_GRADIENT_FILL, 0, w[sb + 10] === 2, 0.0, 1, 1, 4.0,
+            LottieDrawOp.gradFill, 0, evenOdd, 0.0, 1, 1, 4.0,
             gKind, tr.stopStart, tr.stopEnd, 0, 0, 0.0,
           );
         }
@@ -491,7 +510,7 @@ export class LottieEvaluator {
           const aux2 = w[sb + 10];
           this.emitPaint(
             geoStart, geoEnd, hasTrim, trimS, trimE, trimO, trimInd,
-            LOTTIE_DRAW_GRADIENT_STROKE, 0, false, sw,
+            LottieDrawOp.gradStroke, 0, false, sw,
             aux2 & 0xf, (aux2 >>> 4) & 0xf, Math.max((aux2 >>> 8) * 0.1, 1.0),
             gKind, tr.stopStart, tr.stopEnd, tr.dashStart, tr.dashEnd, tr.dashOffset,
           );
@@ -504,7 +523,7 @@ export class LottieEvaluator {
 
   private emitPaint(
     gs: number, ge: number, hasTrim: boolean, ts: number, te: number, to: number, ind: boolean,
-    kind: number, argb: number, eo: boolean, sw: number, cap: number, join: number, ml: number,
+    op: LottieDrawOp, argb: number, eo: boolean, sw: number, cap: number, join: number, ml: number,
     gradKind: number, stopStart: number, stopEnd: number,
     dashStart: number, dashEnd: number, dashOffset: number,
   ): void {
@@ -517,7 +536,7 @@ export class LottieEvaluator {
     }
     if (this.pathCmds.count > cs) {
       this.pushCmd(
-        kind, cs, this.pathCmds.count, argb, eo, sw, cap, join, ml,
+        op, cs, this.pathCmds.count, argb, eo, sw, cap, join, ml,
         gradKind, stopStart, stopEnd, dashStart, dashEnd, dashOffset,
       );
     }

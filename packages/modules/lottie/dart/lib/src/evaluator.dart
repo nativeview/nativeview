@@ -9,37 +9,43 @@ import 'props.dart';
 
 part 'evaluator_tracks.dart';
 
-/// Evaluated command kinds in [LottieEvaluator.cmdKind].
-const int lottieDrawFill = 0;
-const int lottieDrawStroke = 1;
-const int lottieDrawGradientFill = 2;
-const int lottieDrawGradientStroke = 3;
-const int lottieDrawBeginMatteLayer = 4;
-const int lottieDrawBeginMatteMask = 5;
-const int lottieDrawEndMatteLayer = 6;
+/// Evaluated draw operations stored by index in [LottieEvaluator.cmdKind].
+enum LottieDrawOp {
+  solidFill,
+  solidStroke,
+  gradFill,
+  gradStroke,
+  matteBegin,
+  matteMask,
+  matteEnd,
+}
 
 /// Typed-data per-frame evaluator over validated flat `NVLT` v2 `nv.res.lottie` word slabs.
 final class LottieEvaluator {
   static final Key64 _keyColorPrimary = Key64.of('color.primary');
+  static const int _initialCmdCapacity = 64;
 
   int cmdCount = 0;
-  Int32List cmdStart = Int32List(64);
-  Int32List cmdEnd = Int32List(64);
-  Uint8List cmdKind = Uint8List(64);
-  Uint32List cmdArgb = Uint32List(64);
-  Uint8List cmdEvenOdd = Uint8List(64);
-  Float32List cmdStrokeWidth = Float32List(64);
-  Uint8List cmdCap = Uint8List(64);
-  Uint8List cmdJoin = Uint8List(64);
-  Float32List cmdMiter = Float32List(64);
-  Int32List cmdDashStart = Int32List(64);
-  Int32List cmdDashEnd = Int32List(64);
-  Float32List cmdDashOffset = Float32List(64);
-  Uint8List cmdGradKind = Uint8List(64);
-  Float32List cmdGradPts = Float32List(64 * 6);
-  Int32List cmdStopStart = Int32List(64);
-  Int32List cmdStopEnd = Int32List(64);
-  Uint8List cmdMatteInverted = Uint8List(64);
+  Int32List cmdStart = Int32List(_initialCmdCapacity);
+  Int32List cmdEnd = Int32List(_initialCmdCapacity);
+  Uint8List cmdKind = Uint8List(_initialCmdCapacity);
+  Uint32List cmdArgb = Uint32List(_initialCmdCapacity);
+  Uint8List cmdEvenOdd = Uint8List(_initialCmdCapacity);
+  Float32List cmdStrokeWidth = Float32List(_initialCmdCapacity);
+  Uint8List cmdCap = Uint8List(_initialCmdCapacity);
+  Uint8List cmdJoin = Uint8List(_initialCmdCapacity);
+  Float32List cmdMiter = Float32List(_initialCmdCapacity);
+  Int32List cmdDashStart = Int32List(_initialCmdCapacity);
+  Int32List cmdDashEnd = Int32List(_initialCmdCapacity);
+  Float32List cmdDashOffset = Float32List(_initialCmdCapacity);
+  Uint8List cmdGradKind = Uint8List(_initialCmdCapacity);
+  Float32List cmdGradPts = Float32List(_initialCmdCapacity * 6);
+  Int32List cmdStopStart = Int32List(_initialCmdCapacity);
+  Int32List cmdStopEnd = Int32List(_initialCmdCapacity);
+  Uint8List cmdMatteInverted = Uint8List(_initialCmdCapacity);
+
+  /// Returns the typed [LottieDrawOp] for command [index].
+  LottieDrawOp cmdOp(int index) => LottieDrawOp.values[cmdKind[index]];
 
   int gradStopCount = 0;
   Float32List gradStopOffset = Float32List(64);
@@ -56,6 +62,7 @@ final class LottieEvaluator {
   int _childLen = 0;
   final Int32List _parentChain = Int32List(NvLottieFormatPolicy.lottieMaxParentDepth + 1);
   final Float32List _tmpTrack = Float32List(4);
+  final Float32List _tmpSlot = Float32List(4);
   final Float32List _tmpMat = Float32List(6);
   final Float32List _tmpV0 = Float32List(6);
   final Float32List _tmpV1 = Float32List(6);
@@ -105,16 +112,16 @@ final class LottieEvaluator {
     return cmdCount++;
   }
 
-  void _pushSolidCmd(int cs, int ce, int kind, int argb, bool eo, double sw, int cap, int join, double ml, int ds, int de, double doff) {
+  void _pushSolidCmd(int cs, int ce, LottieDrawOp op, int argb, bool eo, double sw, int cap, int join, double ml, int ds, int de, double doff) {
     final i = _allocCmd();
-    cmdStart[i] = cs; cmdEnd[i] = ce; cmdKind[i] = kind; cmdArgb[i] = argb;
+    cmdStart[i] = cs; cmdEnd[i] = ce; cmdKind[i] = op.index; cmdArgb[i] = argb;
     cmdEvenOdd[i] = eo ? 1 : 0; cmdStrokeWidth[i] = sw; cmdCap[i] = cap; cmdJoin[i] = join; cmdMiter[i] = ml;
     cmdDashStart[i] = ds; cmdDashEnd[i] = de; cmdDashOffset[i] = doff;
   }
 
-  void _pushGradientCmd(int cs, int ce, int kind, int gradKind, int s0, int s1, bool eo, double sw, int cap, int join, double ml, int ds, int de, double doff) {
+  void _pushGradientCmd(int cs, int ce, LottieDrawOp op, int gradKind, int s0, int s1, bool eo, double sw, int cap, int join, double ml, int ds, int de, double doff) {
     final i = _allocCmd();
-    cmdStart[i] = cs; cmdEnd[i] = ce; cmdKind[i] = kind;
+    cmdStart[i] = cs; cmdEnd[i] = ce; cmdKind[i] = op.index;
     cmdEvenOdd[i] = eo ? 1 : 0; cmdStrokeWidth[i] = sw; cmdCap[i] = cap; cmdJoin[i] = join; cmdMiter[i] = ml;
     cmdDashStart[i] = ds; cmdDashEnd[i] = de; cmdDashOffset[i] = doff;
     cmdGradKind[i] = gradKind; cmdStopStart[i] = s0; cmdStopEnd[i] = s1;
@@ -122,9 +129,9 @@ final class LottieEvaluator {
     for (var c = 0; c < 6; c++) { cmdGradPts[o + c] = _tmpGradPts[c]; }
   }
 
-  void _pushMatteCmd(int kind, {bool inverted = false}) {
+  void _pushMatteCmd(LottieDrawOp op, {bool inverted = false}) {
     final i = _allocCmd();
-    cmdStart[i] = 0; cmdEnd[i] = 0; cmdKind[i] = kind; cmdMatteInverted[i] = inverted ? 1 : 0;
+    cmdStart[i] = 0; cmdEnd[i] = 0; cmdKind[i] = op.index; cmdMatteInverted[i] = inverted ? 1 : 0;
   }
 
   void _pushGradStop(double offset, double r, double g, double b, double a, double opMul) {
@@ -206,17 +213,22 @@ final class LottieEvaluator {
   void _evalLayerWithMatte(Uint32List w, LottieHeader h, int li, double frame, Float32List parentXf, double parentOp, int precompDepth, int matteDepth) {
     final lb = h.offLayers + li * NvLottieFormatPolicy.lottieLayerWords;
     final matteMode = w[lb + 16];
-    final matteLayer = w[lb + 17];
+    final matteIdx = w[lb + 17];
+    final validMatteMode = matteMode == NvLottieFormatPolicy.lottieMatteAlpha ||
+        matteMode == NvLottieFormatPolicy.lottieMatteAlphaInverted ||
+        matteMode == NvLottieFormatPolicy.lottieMatteLuma ||
+        matteMode == NvLottieFormatPolicy.lottieMatteLumaInverted;
     final hasMatte = matteMode != NvLottieFormatPolicy.lottieMatteNone &&
-        matteLayer != NvLottieFormatPolicy.lottieNoneIndex &&
-        matteLayer < h.layerCount &&
+        validMatteMode &&
+        matteIdx != NvLottieFormatPolicy.lottieNoneIndex &&
+        matteIdx < h.layerCount &&
         matteDepth < NvLottieFormatPolicy.lottieMaxMatteDepth;
     if (!hasMatte) {
       _evalLayerBody(w, h, li, frame, parentXf, parentOp, precompDepth, matteDepth);
       return;
     }
     final beginIdx = cmdCount;
-    _pushMatteCmd(lottieDrawBeginMatteLayer);
+    _pushMatteCmd(LottieDrawOp.matteBegin);
     final contentStart = cmdCount;
     _evalLayerBody(w, h, li, frame, parentXf, parentOp, precompDepth, matteDepth);
     if (cmdCount == contentStart) {
@@ -225,12 +237,12 @@ final class LottieEvaluator {
     }
     final inverted = matteMode == NvLottieFormatPolicy.lottieMatteAlphaInverted ||
         matteMode == NvLottieFormatPolicy.lottieMatteLumaInverted;
-    _pushMatteCmd(lottieDrawBeginMatteMask, inverted: inverted);
-    final mlb = h.offLayers + matteLayer * NvLottieFormatPolicy.lottieLayerWords;
+    _pushMatteCmd(LottieDrawOp.matteMask, inverted: inverted);
+    final mlb = h.offLayers + matteIdx * NvLottieFormatPolicy.lottieLayerWords;
     if ((w[mlb + 15] & NvLottieFormatPolicy.lottieLayerFlagHidden) == 0) {
-      _evalLayerWithMatte(w, h, matteLayer, frame, parentXf, 1.0, precompDepth, matteDepth + 1);
+      _evalLayerWithMatte(w, h, matteIdx, frame, parentXf, 1.0, precompDepth, matteDepth + 1);
     }
-    _pushMatteCmd(lottieDrawEndMatteLayer);
+    _pushMatteCmd(LottieDrawOp.matteEnd);
   }
 
   void _evalLayerBody(Uint32List w, LottieHeader h, int li, double frame, Float32List parentXf, double parentOp, int precompDepth, int matteDepth) {
@@ -255,7 +267,7 @@ final class LottieEvaluator {
           final cs = pathCmds.count;
           lottieEmitRect(sw * 0.5, sh * 0.5, sw, sh, 0.0, false, layerXf, pathCmds);
           if (pathCmds.count > cs) {
-            _pushSolidCmd(cs, pathCmds.count, lottieDrawFill, (a << 24) | (r << 16) | (g << 8) | b, false, 0.0, 1, 1, 4.0, 0, 0, 0.0);
+            _pushSolidCmd(cs, pathCmds.count, LottieDrawOp.solidFill, (a << 24) | (r << 16) | (g << 8) | b, false, 0.0, 1, 1, 4.0, 0, 0, 0.0);
           }
         }
       }
@@ -275,19 +287,25 @@ final class LottieEvaluator {
   }
 
   void _evalShapeScope(Uint32List w, LottieHeader h, int startSi, int endSi, double frame, Float32List xf, double opacity, bool hasTrim, double trimS, double trimE, double trimO, bool trimInd, int depth) {
-    if (depth > NvLottieFormatPolicy.lottieMaxGroupDepth || startSi >= endSi || endSi > h.shapeCount) return;
+    if (depth > NvLottieFormatPolicy.lottieMaxGroupDepth || startSi < 0 || startSi >= endSi || endSi > h.shapeCount) return;
     final listBase = _childLen;
     var si = startSi;
     while (si < endSi) {
       final sb = h.offShapes + si * NvLottieFormatPolicy.lottieShapeWords;
       final kind = w[sb];
       final hidden = (w[sb + 11] & 1) != 0;
-      _pushChild(si);
       if (kind == NvLottieFormatPolicy.lottieShapeGroupStart) {
-        si += 1 + w[sb + 8] + 1;
+        final childCount = w[sb + 8];
+        if (childCount < 0 || childCount >= endSi - si - 1) break;
+        final groupEndIdx = si + 1 + childCount;
+        final eb = h.offShapes + groupEndIdx * NvLottieFormatPolicy.lottieShapeWords;
+        if (w[eb] != NvLottieFormatPolicy.lottieShapeGroupEnd) break;
+        _pushChild(si);
+        si = groupEndIdx + 1;
       } else if (kind == NvLottieFormatPolicy.lottieShapeGroupEnd) {
         si++;
       } else {
+        _pushChild(si);
         if (kind == NvLottieFormatPolicy.lottieShapeTrim && !hidden) {
           hasTrim = true;
           trimS = _eval1d(w, h, w[sb + 1], frame, 0.0);
@@ -312,12 +330,14 @@ final class LottieEvaluator {
         _evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         final px = _tmpTrack[0], py = _tmpTrack[1];
         _evalTrack(w, h, w[sb + 2], frame, 0.0, 0.0, 0.0);
-        lottieEmitRect(px, py, _tmpTrack[0], _tmpTrack[1], _eval1d(w, h, w[sb + 3], frame, 0.0), w[sb + 10] == 3, xf, _geoCmds);
+        final reversed = w[sb + 10] == 3;
+        lottieEmitRect(px, py, _tmpTrack[0], _tmpTrack[1], _eval1d(w, h, w[sb + 3], frame, 0.0), reversed, xf, _geoCmds);
       } else if (kind == NvLottieFormatPolicy.lottieShapeEllipse) {
         _evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         final px = _tmpTrack[0], py = _tmpTrack[1];
         _evalTrack(w, h, w[sb + 2], frame, 0.0, 0.0, 0.0);
-        lottieEmitEllipse(px, py, _tmpTrack[0], _tmpTrack[1], w[sb + 10] == 3, xf, _geoCmds);
+        final reversed = w[sb + 10] == 3;
+        lottieEmitEllipse(px, py, _tmpTrack[0], _tmpTrack[1], reversed, xf, _geoCmds);
       } else if (kind == NvLottieFormatPolicy.lottieShapePolystar) {
         _evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         final px = _tmpTrack[0], py = _tmpTrack[1];
@@ -361,7 +381,8 @@ final class LottieEvaluator {
         if (a > 0) {
           final cs = _appendPaintPath(geoStart, geoEnd, hasTrim, trimS, trimE, trimO, trimInd);
           if (pathCmds.count > cs) {
-            _pushSolidCmd(cs, pathCmds.count, lottieDrawFill, (a << 24) | (r << 16) | (g << 8) | b, w[sb + 10] == 2, 0.0, 1, 1, 4.0, 0, 0, 0.0);
+            final evenOdd = w[sb + 10] == 2;
+            _pushSolidCmd(cs, pathCmds.count, LottieDrawOp.solidFill, (a << 24) | (r << 16) | (g << 8) | b, evenOdd, 0.0, 1, 1, 4.0, 0, 0, 0.0);
           }
         }
       } else if (kind == NvLottieFormatPolicy.lottieShapeStroke && geoEnd > geoStart) {
@@ -379,20 +400,22 @@ final class LottieEvaluator {
           final aux2 = w[sb + 10];
           final cs = _appendPaintPath(geoStart, geoEnd, hasTrim, trimS, trimE, trimO, trimInd);
           if (pathCmds.count > cs) {
-            _pushSolidCmd(cs, pathCmds.count, lottieDrawStroke, (a << 24) | (r << 16) | (g << 8) | b, false, sw, aux2 & 0xF, (aux2 >>> 4) & 0xF, math.max((aux2 >>> 8) * 0.1, 1.0), _tmpDashStart, _tmpDashEnd, _tmpDashOffset);
+            _pushSolidCmd(cs, pathCmds.count, LottieDrawOp.solidStroke, (a << 24) | (r << 16) | (g << 8) | b, false, sw, aux2 & 0xF, (aux2 >>> 4) & 0xF, math.max((aux2 >>> 8) * 0.1, 1.0), _tmpDashStart, _tmpDashEnd, _tmpDashOffset);
           }
         }
       } else if (kind == NvLottieFormatPolicy.lottieShapeGradientFill && geoEnd > geoStart) {
         final go = (_eval1d(w, h, w[sb + 3], frame, 100.0) * 0.01).clamp(0.0, 1.0);
         final effOp = opacity * go;
         if (effOp > 1e-4) {
-          final isRadial = w[sb + 9] == NvLottieFormatPolicy.lottieGradientRadial;
+          final gradType = w[sb + 9];
+          final isRadial = gradType == NvLottieFormatPolicy.lottieGradientRadial;
           final gk = isRadial ? NvLottieFormatPolicy.lottieGradientRadial : NvLottieFormatPolicy.lottieGradientLinear;
           _evalGradientGeom(w, h, isRadial, w[sb + 1], w[sb + 2], w[sb + 4], w[sb + 5], frame, xf);
           _evalGradientStops(w, h, w[sb + 8], frame, effOp);
           final cs = _appendPaintPath(geoStart, geoEnd, hasTrim, trimS, trimE, trimO, trimInd);
           if (pathCmds.count > cs) {
-            _pushGradientCmd(cs, pathCmds.count, lottieDrawGradientFill, gk, _tmpStopStart, _tmpStopEnd, w[sb + 10] == 2, 0.0, 1, 1, 4.0, 0, 0, 0.0);
+            final evenOdd = w[sb + 10] == 2;
+            _pushGradientCmd(cs, pathCmds.count, LottieDrawOp.gradFill, gk, _tmpStopStart, _tmpStopEnd, evenOdd, 0.0, 1, 1, 4.0, 0, 0, 0.0);
           }
         }
       } else if (kind == NvLottieFormatPolicy.lottieShapeGradientStroke && geoEnd > geoStart) {
@@ -410,7 +433,7 @@ final class LottieEvaluator {
           final aux2 = w[sb + 10];
           final cs = _appendPaintPath(geoStart, geoEnd, hasTrim, trimS, trimE, trimO, trimInd);
           if (pathCmds.count > cs) {
-            _pushGradientCmd(cs, pathCmds.count, lottieDrawGradientStroke, gk, _tmpStopStart, _tmpStopEnd, false, sw, aux2 & 0xF, (aux2 >>> 4) & 0xF, math.max((aux2 >>> 8) * 0.1, 1.0), _tmpDashStart, _tmpDashEnd, _tmpDashOffset);
+            _pushGradientCmd(cs, pathCmds.count, LottieDrawOp.gradStroke, gk, _tmpStopStart, _tmpStopEnd, false, sw, aux2 & 0xF, (aux2 >>> 4) & 0xF, math.max((aux2 >>> 8) * 0.1, 1.0), _tmpDashStart, _tmpDashEnd, _tmpDashOffset);
           }
         }
       }

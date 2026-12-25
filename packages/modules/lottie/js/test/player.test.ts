@@ -6,14 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 import * as _nv from '@nativeview/host';
 import {
-  LOTTIE_DRAW_BEGIN_MATTE_LAYER,
-  LOTTIE_DRAW_BEGIN_MATTE_MASK,
-  LOTTIE_DRAW_END_MATTE_LAYER,
-  LOTTIE_DRAW_FILL,
-  LOTTIE_DRAW_GRADIENT_FILL,
-  LOTTIE_DRAW_GRADIENT_STROKE,
-  LOTTIE_DRAW_STROKE,
   LottieClient,
+  LottieDrawOp,
   LottieEvaluator,
   LottieHeader,
   LottieMattePool,
@@ -561,17 +555,17 @@ test('LottieEvaluator resolves slots, primaryColor fallback, slot defaultTrack, 
 
   // Expect matte markers present
   const kinds = Array.from(ev.cmdKind.subarray(0, ev.cmdCount));
-  assert.ok(kinds.includes(LOTTIE_DRAW_BEGIN_MATTE_LAYER));
-  assert.ok(kinds.includes(LOTTIE_DRAW_BEGIN_MATTE_MASK));
-  assert.ok(kinds.includes(LOTTIE_DRAW_END_MATTE_LAYER));
-  const maskIdx = kinds.indexOf(LOTTIE_DRAW_BEGIN_MATTE_MASK);
+  assert.ok(kinds.includes(LottieDrawOp.matteBegin));
+  assert.ok(kinds.includes(LottieDrawOp.matteMask));
+  assert.ok(kinds.includes(LottieDrawOp.matteEnd));
+  const maskIdx = kinds.indexOf(LottieDrawOp.matteMask);
   assert.equal(ev.cmdEvenOdd[maskIdx], 0, 'Alpha matte should have inverted=0');
 
   // Verify slot-overridden fill color (explicit slot wins over primaryColor) & alpha multiplication:
   // style.solid = 50% (0.5) * color.alpha (128/255) * 255 ≈ 64
   let foundSlotFill = -1;
   for (let i = 0; i < ev.cmdCount; i++) {
-    if (ev.cmdKind[i] === LOTTIE_DRAW_FILL) {
+    if (ev.cmdKind[i] === LottieDrawOp.solidFill) {
       const c = ev.cmdArgb[i];
       if (((c >>> 16) & 0xff) === 255 && ((c >>> 8) & 0xff) === 64) {
         foundSlotFill = i;
@@ -598,7 +592,7 @@ test('LottieEvaluator resolves slots, primaryColor fallback, slot defaultTrack, 
   // Dashed stroke: width overridden to 10, dashes=[8, 4], animated offset at frame 30 = 6.0
   let strokeIdx = -1;
   for (let i = 0; i < ev.cmdCount; i++) {
-    if (ev.cmdKind[i] === LOTTIE_DRAW_STROKE) {
+    if (ev.cmdKind[i] === LottieDrawOp.solidStroke) {
       strokeIdx = i;
       break;
     }
@@ -616,7 +610,7 @@ test('LottieEvaluator resolves slots, primaryColor fallback, slot defaultTrack, 
   // start=[60,60], end=[10,60], focal=[60,85]
   let radIdx = -1;
   for (let i = 0; i < ev.cmdCount; i++) {
-    if (ev.cmdKind[i] === LOTTIE_DRAW_GRADIENT_FILL) {
+    if (ev.cmdKind[i] === LottieDrawOp.gradFill) {
       radIdx = i;
       break;
     }
@@ -643,7 +637,7 @@ test('LottieEvaluator resolves slots, primaryColor fallback, slot defaultTrack, 
   // Linear gradient stroke present with dashes
   let gsIdx = -1;
   for (let i = 0; i < ev.cmdCount; i++) {
-    if (ev.cmdKind[i] === LOTTIE_DRAW_GRADIENT_STROKE) {
+    if (ev.cmdKind[i] === LottieDrawOp.gradStroke) {
       gsIdx = i;
       break;
     }
@@ -657,7 +651,7 @@ test('LottieEvaluator resolves slots, primaryColor fallback, slot defaultTrack, 
   ev.evaluateFrame(words, h, 0.0, { primaryColor: { r: 200, g: 100, b: 50, a: 255 } });
   let foundTint = false;
   for (let i = 0; i < ev.cmdCount; i++) {
-    if (ev.cmdKind[i] === LOTTIE_DRAW_STROKE && ev.cmdArgb[i] === 0xffc8_6432) {
+    if (ev.cmdKind[i] === LottieDrawOp.solidStroke && ev.cmdArgb[i] === 0xffc8_6432) {
       foundTint = true;
     }
   }
@@ -667,7 +661,7 @@ test('LottieEvaluator resolves slots, primaryColor fallback, slot defaultTrack, 
   ev.evaluateFrame(words, h, 0.0);
   let foundDefault = false;
   for (let i = 0; i < ev.cmdCount; i++) {
-    if (ev.cmdKind[i] === LOTTIE_DRAW_STROKE) {
+    if (ev.cmdKind[i] === LottieDrawOp.solidStroke) {
       const c = ev.cmdArgb[i];
       const r = (c >>> 16) & 0xff;
       const b = c & 0xff;
@@ -683,7 +677,7 @@ test('LottieEvaluator resolves slots, primaryColor fallback, slot defaultTrack, 
   ev.evaluateFrame(oddWords, oddH, 0.0);
   let oddStroke = -1;
   for (let i = 0; i < ev.cmdCount; i++) {
-    if (ev.cmdKind[i] === LOTTIE_DRAW_STROKE) {
+    if (ev.cmdKind[i] === LottieDrawOp.solidStroke) {
       oddStroke = i;
       break;
     }
@@ -753,7 +747,7 @@ test('Canvas2D renders gradients, dashes, alpha & inverted-alpha mattes with cac
   assert.equal(emH.parse(emptyMatteWords), true);
   ev.evaluateFrame(emptyMatteWords, emH, 30.0);
   const emKinds = Array.from(ev.cmdKind.subarray(0, ev.cmdCount));
-  assert.equal(emKinds.includes(LOTTIE_DRAW_BEGIN_MATTE_LAYER), false);
+  assert.equal(emKinds.includes(LottieDrawOp.matteBegin), false);
 
   // 4. Headless fallback when no mattePool / DOM canvas is available skips mask draw cleanly
   const headlessMain = createMockCanvas(120, 120);
@@ -916,7 +910,7 @@ test('NvLottieCanvasPlayer exposes tint, slots, mirrorDirectional/rtl, marker, a
   player.setSlots({ 'style.outline.width': 12 });
   let strokeWidth = 0;
   for (let i = 0; i < player.evaluator.cmdCount; i++) {
-    if (player.evaluator.cmdKind[i] === LOTTIE_DRAW_STROKE) {
+    if (player.evaluator.cmdKind[i] === LottieDrawOp.solidStroke) {
       strokeWidth = player.evaluator.cmdStrokeWidth[i];
       break;
     }
@@ -1117,4 +1111,171 @@ test('LottieClient.fromWasm + WasmServiceRouter compile and inspect NVLT v2 Lott
   } finally {
     loaded.dispose();
   }
+});
+
+test('F3 regressions: P0-1 malformed GROUP_START, P1-6 NVLS kind, P1-7 radial focal clamp, P1-9 reducedMotionFrame, P1-10 degenerate linear gradient', () => {
+  const NONE = NvLottieFormatPolicy.lottieNoneIndex;
+
+  // P0-1: malformed GROUP_START childCount & missing GROUP_END never read out of bounds
+  const buildBadGroup = (childCount: number, tailKind: number): Uint32Array => {
+    const floats = [50, 50, 40, 40, 1, 0, 0].map(f32ToBits);
+    return new Uint32Array([
+      NvLottieFormatPolicy.lottieAssetMagic,
+      NvLottieFormatPolicy.lottieAssetVersion,
+      0xbad0_0001, 0,
+      f32ToBits(100), f32ToBits(100), f32ToBits(60), f32ToBits(0), f32ToBits(60),
+      1, 4, 3, 0, 0, floats.length, 1, 0, 0, 0, 0,
+      0, 1,
+      NvLottieFormatPolicy.lottieLayerShape, NONE, f32ToBits(0), f32ToBits(60), f32ToBits(0),
+      NONE, NONE, NONE, NONE, NONE, 0, 4, 0, 0, f32ToBits(1), 0, 0, NONE,
+      NvLottieFormatPolicy.lottieShapeGroupStart, NONE, NONE, NONE, NONE, NONE, NONE, NONE, childCount >>> 0, 0, 0, 0,
+      NvLottieFormatPolicy.lottieShapeRect, 0, 1, NONE, NONE, NONE, NONE, NONE, 0, 0, 0, 0,
+      NvLottieFormatPolicy.lottieShapeFill, 2, NONE, NONE, NONE, NONE, NONE, NONE, 0, 0, 1, 0,
+      tailKind, NONE, NONE, NONE, NONE, NONE, NONE, NONE, 0, 0, 0, 0,
+      2, 0, 0, NONE,
+      2, 2, 0, NONE,
+      3, 4, 0, NONE,
+      ...floats,
+    ]);
+  };
+  const ev = new LottieEvaluator();
+  for (const bad of [
+    buildBadGroup(99, NvLottieFormatPolicy.lottieShapeGroupEnd),
+    buildBadGroup(0xffff_ffff, NvLottieFormatPolicy.lottieShapeGroupEnd),
+    buildBadGroup(3, NvLottieFormatPolicy.lottieShapeGroupEnd),
+    buildBadGroup(2, NvLottieFormatPolicy.lottieShapeRect),
+  ]) {
+    const bh = new LottieHeader();
+    assert.equal(bh.parse(bad), true);
+    ev.evaluateFrame(bad, bh, 0.0);
+    assert.equal(ev.cmdCount, 0);
+  }
+
+  // P1-6: mismatched NVLS slot kind is ignored; vec4 supplies alpha on color slot
+  const v2Words = buildV2LottieWords({ separateSlotDefaultTrack: true });
+  const v2H = new LottieHeader();
+  assert.equal(v2H.parse(v2Words), true);
+  const badSlotWords = buildSlotOverrides({
+    'color.primary': { kind: 'scalar', value: 0.5 },
+    'style.outline.width': { kind: 'color', value: '#ff0000' },
+  });
+  const badSlots = new LottieSlotOverridesView();
+  assert.equal(badSlots.parse(badSlotWords), true);
+  ev.evaluateFrame(v2Words, v2H, 0.0, { slots: badSlots });
+  let strokeCmd = -1;
+  for (let i = 0; i < ev.cmdCount; i++) {
+    if (ev.cmdKind[i] === LottieDrawOp.solidStroke) {
+      strokeCmd = i;
+      break;
+    }
+  }
+  assert.ok(strokeCmd >= 0);
+  assert.ok(Math.abs(ev.cmdStrokeWidth[strokeCmd] - 4.0) < 1e-3, 'mismatched color override ignored on scalar width');
+  const strokeArgb = ev.cmdArgb[strokeCmd];
+  assert.equal((strokeArgb >>> 24) & 0xff, 255);
+  assert.ok(Math.abs(((strokeArgb >>> 16) & 0xff) - 26) <= 1, 'mismatched scalar override fell back to default color');
+
+  const vec4SlotWords = buildSlotOverrides({
+    'color.primary': { kind: 'vec4', value: [1.0, 0.0, 0.5, 0.5] },
+  });
+  const vec4Slots = new LottieSlotOverridesView();
+  assert.equal(vec4Slots.parse(vec4SlotWords), true);
+  ev.evaluateFrame(v2Words, v2H, 0.0, { slots: vec4Slots });
+  const v4Argb = ev.cmdArgb[strokeCmd];
+  assert.ok(Math.abs(((v4Argb >>> 24) & 0xff) - 128) <= 2);
+
+  // P1-7: non-uniform scale clamps post-transform radial gradient focal inside 0.99 * radius
+  const radFloats = [
+    60, 60, // track 0: pos
+    20, 200, // track 1: scale (0.2x X, 2.0x Y)
+    0, 0, // track 2: rect pos / grad start
+    100, 100, // track 3: rect size
+    50, 0, // track 4: grad end (post-scale radius 10 along X)
+    50, // track 5: hl_len = 50%
+    90, // track 6: hl_angle = 90 deg -> scaled focal (0, 50) > radius 10
+    0, 1, 0, 0, 1,
+    1, 0, 0, 1, 1,
+  ].map(f32ToBits);
+  const radWords = new Uint32Array([
+    NvLottieFormatPolicy.lottieAssetMagic,
+    NvLottieFormatPolicy.lottieAssetVersion,
+    0xf0ca_1001, 0,
+    f32ToBits(120), f32ToBits(120), f32ToBits(60), f32ToBits(0), f32ToBits(60),
+    1, 2, 7, 0, 0, radFloats.length, 1, 0, 0, 1, 0,
+    0, 1,
+    NvLottieFormatPolicy.lottieLayerShape, NONE, f32ToBits(0), f32ToBits(60), f32ToBits(0),
+    NONE, 0, 1, NONE, NONE, 0, 2, 0, 0, f32ToBits(1), 0, 0, NONE,
+    NvLottieFormatPolicy.lottieShapeRect, 2, 3, NONE, NONE, NONE, NONE, NONE, 0, 0, 0, 0,
+    NvLottieFormatPolicy.lottieShapeGradientFill, 2, 4, NONE, 5, 6, NONE, NONE,
+    0, NvLottieFormatPolicy.lottieGradientRadial, 1, 0,
+    2, 0, 0, NONE,
+    2, 2, 0, NONE,
+    2, 4, 0, NONE,
+    2, 6, 0, NONE,
+    2, 8, 0, NONE,
+    1, 10, 0, NONE,
+    1, 11, 0, NONE,
+    2, 12, 0, 0,
+    ...radFloats,
+  ]);
+  const rh = new LottieHeader();
+  assert.equal(rh.parse(radWords), true);
+  ev.evaluateFrame(radWords, rh, 0.0);
+  assert.equal(ev.cmdCount, 1);
+  const sx = ev.cmdGradGeom[0], sy = ev.cmdGradGeom[1];
+  const ex = ev.cmdGradGeom[2], ey = ev.cmdGradGeom[3];
+  const fx = ev.cmdGradGeom[4], fy = ev.cmdGradGeom[5];
+  const radius = Math.hypot(ex - sx, ey - sy);
+  const fDist = Math.hypot(fx - sx, fy - sy);
+  assert.ok(Math.abs(radius - 10.0) < 1e-3);
+  assert.ok(fDist <= radius * 0.99 + 1e-4);
+  assert.ok(Math.abs(fy - sy - 9.9) < 1e-3);
+
+  // P1-9: explicit reducedMotionFrame clamps to [inFrame, outFrame], not [segStart, segEnd]
+  const pb = new LottiePlayback();
+  const rmCfg = sanitizeLottieConfig({
+    playing: true,
+    flags: NvLottiePolicy.lottieFlagReducedMotion,
+    startFrame: 20,
+    endFrame: 40,
+    reducedMotionFrame: 55,
+  });
+  pb.step(rmCfg, v2H, 1.0 / 60.0);
+  assert.equal(pb.frame, 55);
+  rmCfg.reducedMotionFrame = 999;
+  pb.step(rmCfg, v2H, 1.0 / 60.0);
+  assert.equal(pb.frame, 60);
+
+  // P1-10: degenerate linear gradient (start == end) falls back to x1 = x0 + 1
+  const degFloats = [
+    50, 50, // track 0: pos / start / end
+    100, 100, // track 1: size
+    0, 1, 0, 0, 1,
+    1, 0, 0, 1, 1,
+  ].map(f32ToBits);
+  const degWords = new Uint32Array([
+    NvLottieFormatPolicy.lottieAssetMagic,
+    NvLottieFormatPolicy.lottieAssetVersion,
+    0xde9e_0001, 0,
+    f32ToBits(100), f32ToBits(100), f32ToBits(60), f32ToBits(0), f32ToBits(60),
+    1, 2, 2, 0, 0, degFloats.length, 1, 0, 0, 1, 0,
+    0, 1,
+    NvLottieFormatPolicy.lottieLayerShape, NONE, f32ToBits(0), f32ToBits(60), f32ToBits(0),
+    NONE, NONE, NONE, NONE, NONE, 0, 2, 0, 0, f32ToBits(1), 0, 0, NONE,
+    NvLottieFormatPolicy.lottieShapeRect, 0, 1, NONE, NONE, NONE, NONE, NONE, 0, 0, 0, 0,
+    NvLottieFormatPolicy.lottieShapeGradientFill, 0, 0, NONE, NONE, NONE, NONE, NONE,
+    0, NvLottieFormatPolicy.lottieGradientLinear, 1, 0,
+    2, 0, 0, NONE,
+    2, 2, 0, NONE,
+    2, 4, 0, 0,
+    ...degFloats,
+  ]);
+  const dh = new LottieHeader();
+  assert.equal(dh.parse(degWords), true);
+  ev.evaluateFrame(degWords, dh, 0.0);
+  const degCanvas = createMockCanvas(100, 100);
+  renderLottieToCanvas2D(degCanvas.ctx, ev, dh, 100, 100, 1, NvLottieFit.CONTAIN);
+  assert.equal(degCanvas.gradients.length, 1);
+  assert.equal(degCanvas.gradients[0].kind, 'linear');
+  assert.deepEqual(degCanvas.gradients[0].args, [50, 50, 51, 50]);
 });

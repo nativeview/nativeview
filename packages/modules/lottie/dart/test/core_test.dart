@@ -372,7 +372,7 @@ void main() {
     final eval = LottieEvaluator();
     eval.evaluateFrame(words, h, pb.frame);
     expect(eval.cmdCount, 1);
-    expect(eval.cmdKind[0], lottieDrawFill);
+    expect(eval.cmdOp(0), LottieDrawOp.solidFill);
   });
 
   test('Named markers O(log M) unsigned 64-bit lookup and LottieProps.withMarker', () {
@@ -451,8 +451,8 @@ void main() {
       primaryColor: _packRgba(0, 255, 0),
     );
     // Reverse painter's order on layer 2 shapes [Rect, Fill, Stroke] -> Stroke (0), Fill (1).
-    expect(eval.cmdKind[0], lottieDrawStroke);
-    expect(eval.cmdKind[1], lottieDrawFill);
+    expect(eval.cmdOp(0), LottieDrawOp.solidStroke);
+    expect(eval.cmdOp(1), LottieDrawOp.solidFill);
     final fillArgb = eval.cmdArgb[1];
     expect((fillArgb >>> 16) & 0xFF, 255);
     expect((fillArgb >>> 8) & 0xFF, 64);
@@ -496,14 +496,14 @@ void main() {
     // Layer 2 (bottom): Stroke (0), Fill (1)
     // Layer 1 (matted): BeginMatteLayer (2), GradientFill (3), BeginMatteMask (4), Fill (5), EndMatteLayer (6)
     expect(eval.cmdCount, 7);
-    expect(eval.cmdKind[0], lottieDrawStroke);
-    expect(eval.cmdKind[1], lottieDrawFill);
-    expect(eval.cmdKind[2], lottieDrawBeginMatteLayer);
-    expect(eval.cmdKind[3], lottieDrawGradientFill);
-    expect(eval.cmdKind[4], lottieDrawBeginMatteMask);
+    expect(eval.cmdOp(0), LottieDrawOp.solidStroke);
+    expect(eval.cmdOp(1), LottieDrawOp.solidFill);
+    expect(eval.cmdOp(2), LottieDrawOp.matteBegin);
+    expect(eval.cmdOp(3), LottieDrawOp.gradFill);
+    expect(eval.cmdOp(4), LottieDrawOp.matteMask);
     expect(eval.cmdMatteInverted[4], 0);
-    expect(eval.cmdKind[5], lottieDrawFill);
-    expect(eval.cmdKind[6], lottieDrawEndMatteLayer);
+    expect(eval.cmdOp(5), LottieDrawOp.solidFill);
+    expect(eval.cmdOp(6), LottieDrawOp.matteEnd);
 
     // Mask layer (cmd 5) must have alpha 255 (parentOp = 1.0 even though layer 1 had 50% opacity!).
     expect((eval.cmdArgb[5] >>> 24) & 0xFF, 255);
@@ -561,7 +561,7 @@ void main() {
     );
     final invH = LottieHeader()..parse(invWords);
     eval.evaluateFrame(invWords, invH, 0.0);
-    expect(eval.cmdKind[4], lottieDrawBeginMatteMask);
+    expect(eval.cmdOp(4), LottieDrawOp.matteMask);
     expect(eval.cmdMatteInverted[4], 1);
     final ods = eval.cmdDashStart[0];
     final ode = eval.cmdDashEnd[0];
@@ -611,7 +611,7 @@ void main() {
     expect(h.parse(words), isTrue);
     final eval = LottieEvaluator()..evaluateFrame(words, h, 0.0);
     expect(eval.cmdCount, 1);
-    expect(eval.cmdKind[0], lottieDrawGradientStroke);
+    expect(eval.cmdOp(0), LottieDrawOp.gradStroke);
     expect(eval.cmdGradKind[0], NvLottieFormatPolicy.lottieGradientRadial);
     expect(eval.cmdStrokeWidth[0], closeTo(6.0, 1e-3));
     expect(eval.cmdDashEnd[0] - eval.cmdDashStart[0], 2);
@@ -620,5 +620,146 @@ void main() {
     expect(eval.cmdDashOffset[0], closeTo(2.0, 1e-3));
     expect(eval.cmdStopEnd[0] - eval.cmdStopStart[0], 2);
     expect((eval.gradStopArgb[eval.cmdStopStart[0] + 1] >>> 24) & 0xFF, inInclusiveRange(126, 129));
+  });
+
+  test('P0-1: malformed GROUP_START childCount and missing GROUP_END never read out of bounds', () {
+    Uint32List buildBadGroupAsset({required int childCount, required int tailKind}) {
+      final floats = <double>[50.0, 50.0, 40.0, 40.0, 1.0, 0.0, 0.0];
+      return Uint32List.fromList(<int>[
+        NvLottieFormatPolicy.lottieAssetMagic,
+        NvLottieFormatPolicy.lottieAssetVersion,
+        0xBAD00001, 0,
+        _f32(100.0), _f32(100.0), _f32(60.0), _f32(0.0), _f32(60.0),
+        1, 4, 3, 0, 0, floats.length, 1, 0, 0, 0, 0,
+        0, 1,
+        NvLottieFormatPolicy.lottieLayerShape, _none, _f32(0.0), _f32(60.0), _f32(0.0),
+        _none, _none, _none, _none, _none, 0, 4, 0, 0, _f32(1.0), 0, 0, _none,
+        NvLottieFormatPolicy.lottieShapeGroupStart, _none, _none, _none, _none, _none, _none, _none, childCount, 0, 0, 0,
+        NvLottieFormatPolicy.lottieShapeRect, 0, 1, _none, _none, _none, _none, _none, 0, 0, 0, 0,
+        NvLottieFormatPolicy.lottieShapeFill, 2, _none, _none, _none, _none, _none, _none, 0, 0, 1, 0,
+        tailKind, _none, _none, _none, _none, _none, _none, _none, 0, 0, 0, 0,
+        2, 0, 0, _none,
+        2, 2, 0, _none,
+        3, 4, 0, _none,
+        for (final f in floats) _f32(f),
+      ]);
+    }
+
+    final eval = LottieEvaluator();
+    for (final words in [
+      buildBadGroupAsset(childCount: 99, tailKind: NvLottieFormatPolicy.lottieShapeGroupEnd),
+      buildBadGroupAsset(childCount: 0xFFFFFFFF, tailKind: NvLottieFormatPolicy.lottieShapeGroupEnd),
+      buildBadGroupAsset(childCount: 3, tailKind: NvLottieFormatPolicy.lottieShapeGroupEnd),
+      buildBadGroupAsset(childCount: 2, tailKind: NvLottieFormatPolicy.lottieShapeRect),
+    ]) {
+      final h = LottieHeader();
+      expect(h.parse(words), isTrue);
+      eval.evaluateFrame(words, h, 0.0);
+      expect(eval.cmdCount, 0);
+    }
+  });
+
+  test('P1-6: NVLS slot kind mismatches are ignored and only color/vec4 supply alpha', () {
+    final words = buildFullV2AssetWords(useDefaultTrackTest: true);
+    final h = LottieHeader()..parse(words);
+    final eval = LottieEvaluator();
+
+    // Passing scalar for color.primary and color for style.outline.width must be ignored.
+    final mismatched = LottieSlotOverridesBuilder()
+        .withScalar('color.primary', 0.5)
+        .withColor('style.outline.width', 255, 0, 0, 255)
+        .build();
+    eval.evaluateFrame(words, h, 30.0, slots: mismatched);
+    // color.primary falls back to defaultTrack blue (0.1, 0.2, 0.9), alpha 255.
+    final argb = eval.cmdArgb[1];
+    expect((argb >>> 24) & 0xFF, 255);
+    expect((argb >>> 16) & 0xFF, closeTo(0.1 * 255, 1));
+    expect((argb >>> 8) & 0xFF, closeTo(0.2 * 255, 1));
+    expect(argb & 0xFF, closeTo(0.9 * 255, 1));
+    // style.outline.width falls back to 4.0 (not 1.0 from color r channel).
+    expect(eval.cmdStrokeWidth[0], closeTo(4.0, 1e-3));
+
+    // Vec4 override on color.primary supplies alpha properly.
+    final vec4Color = LottieSlotOverridesBuilder()
+        .withVec4('color.primary', 1.0, 0.0, 0.5, 0.5)
+        .build();
+    eval.evaluateFrame(words, h, 30.0, slots: vec4Color);
+    final v4Argb = eval.cmdArgb[1];
+    expect(((v4Argb >>> 24) & 0xFF - 128).abs(), lessThanOrEqualTo(2));
+    expect((v4Argb >>> 16) & 0xFF, 255);
+    expect(v4Argb & 0xFF, inInclusiveRange(126, 129));
+  });
+
+  test('P1-7: non-uniform scale clamps post-transform radial gradient focal inside 0.99 * radius', () {
+    final floats = <double>[
+      60.0, 60.0, // track 0: layer pos
+      20.0, 200.0, // track 1: non-uniform scale (0.2x X, 2.0x Y)
+      0.0, 0.0, // track 2: rect pos / grad start
+      100.0, 100.0, // track 3: rect size
+      50.0, 0.0, // track 4: grad end (local radius 50 -> scaled radius 10 along X)
+      50.0, // track 5: hl_len = 50%
+      90.0, // track 6: hl_angle = 90 deg -> local focal (0, 25) -> scaled (0, 50) > radius 10!
+      0.0, 1.0, 0.0, 0.0, 1.0,
+      1.0, 0.0, 0.0, 1.0, 1.0,
+    ];
+    final words = Uint32List.fromList(<int>[
+      NvLottieFormatPolicy.lottieAssetMagic,
+      NvLottieFormatPolicy.lottieAssetVersion,
+      0xF0CA1001, 0,
+      _f32(120.0), _f32(120.0), _f32(60.0), _f32(0.0), _f32(60.0),
+      1, 2, 7, 0, 0, floats.length, 1, 0, 0, 1, 0,
+      0, 1,
+      NvLottieFormatPolicy.lottieLayerShape, _none, _f32(0.0), _f32(60.0), _f32(0.0),
+      _none, 0, 1, _none, _none, 0, 2, 0, 0, _f32(1.0), 0, 0, _none,
+      NvLottieFormatPolicy.lottieShapeRect, 2, 3, _none, _none, _none, _none, _none, 0, 0, 0, 0,
+      NvLottieFormatPolicy.lottieShapeGradientFill, 2, 4, _none, 5, 6, _none, _none,
+      0, NvLottieFormatPolicy.lottieGradientRadial, 1, 0,
+      2, 0, 0, _none,
+      2, 2, 0, _none,
+      2, 4, 0, _none,
+      2, 6, 0, _none,
+      2, 8, 0, _none,
+      1, 10, 0, _none,
+      1, 11, 0, _none,
+      2, 12, 0, 0,
+      for (final f in floats) _f32(f),
+    ]);
+    final h = LottieHeader();
+    expect(h.parse(words), isTrue);
+    final eval = LottieEvaluator()..evaluateFrame(words, h, 0.0);
+    expect(eval.cmdCount, 1);
+    final sx = eval.cmdGradPts[0], sy = eval.cmdGradPts[1];
+    final ex = eval.cmdGradPts[2], ey = eval.cmdGradPts[3];
+    final fx = eval.cmdGradPts[4], fy = eval.cmdGradPts[5];
+    final rad = ((ex - sx) * (ex - sx) + (ey - sy) * (ey - sy));
+    final fDistSq = ((fx - sx) * (fx - sx) + (fy - sy) * (fy - sy));
+    expect(rad, closeTo(100.0, 1e-3)); // radius == 10.0
+    expect(fDistSq, lessThanOrEqualTo(rad * 0.99 * 0.99 + 1e-4));
+    expect(fy - sy, closeTo(9.9, 1e-3));
+  });
+
+  test('P1-9: explicit reducedMotionFrame clamps to [inFrame, outFrame], not [segStart, segEnd]', () {
+    final words = buildSolidAssetWords(100, 100, 60, 0, 60);
+    final h = LottieHeader()..parse(words);
+    final pb = LottiePlayback();
+    const props = LottieProps(
+      playing: true,
+      flags: NvLottiePolicy.lottieFlagReducedMotion,
+      startFrame: 20.0,
+      endFrame: 40.0,
+      reducedMotionFrame: 55.0,
+    );
+    pb.step(props, h, 0.016);
+    expect(pb.frame, closeTo(55.0, 1e-4));
+
+    const overProps = LottieProps(
+      playing: true,
+      flags: NvLottiePolicy.lottieFlagReducedMotion,
+      startFrame: 20.0,
+      endFrame: 40.0,
+      reducedMotionFrame: 999.0,
+    );
+    pb.step(overProps, h, 0.016);
+    expect(pb.frame, closeTo(60.0, 1e-4));
   });
 }

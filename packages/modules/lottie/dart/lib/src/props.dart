@@ -337,7 +337,7 @@ final class LottiePlayback {
     }
 
     if (forceReducedMotion || p.isReducedMotion) {
-      frame = p.reducedMotionFrame >= 0.0 ? _clamp(p.reducedMotionFrame, segS, segE) : segS;
+      frame = p.reducedMotionFrame >= 0.0 ? _clamp(p.reducedMotionFrame, lo, hi) : segS;
       active = false;
       return;
     }

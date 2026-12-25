@@ -268,8 +268,10 @@ export class LottiePlayback {
     }
 
     if (forceReducedMotion || isReducedMotionFlag(p.flags)) {
+      const lo = h.inFrame < h.outFrame ? h.inFrame : h.outFrame;
+      const hi = h.inFrame > h.outFrame ? h.inFrame : h.outFrame;
       this.frame =
-        p.reducedMotionFrame >= 0.0 ? lottieClamp(p.reducedMotionFrame, segS, segE) : segS;
+        p.reducedMotionFrame >= 0.0 ? lottieClamp(p.reducedMotionFrame, lo, hi) : segS;
       this.active = false;
       return;
     }

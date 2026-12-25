@@ -1,14 +1,5 @@
 import { NvLottieFormatPolicy } from '../web/ts/nv_lottie_format_policy.generated.ts';
-import {
-  LOTTIE_DRAW_BEGIN_MATTE_LAYER,
-  LOTTIE_DRAW_BEGIN_MATTE_MASK,
-  LOTTIE_DRAW_END_MATTE_LAYER,
-  LOTTIE_DRAW_FILL,
-  LOTTIE_DRAW_GRADIENT_FILL,
-  LOTTIE_DRAW_GRADIENT_STROKE,
-  LOTTIE_DRAW_STROKE,
-  LottieEvaluator,
-} from './evaluator.ts';
+import { LottieDrawOp, LottieEvaluator } from './evaluator.ts';
 import {
   LOTTIE_CMD_CLOSE,
   LOTTIE_CMD_CUBIC,
@@ -146,7 +137,13 @@ function buildCanvasGradient(
     const radius = Math.max(Math.hypot(ex - sx, ey - sy), 1e-4);
     grad = ctx.createRadialGradient(fx, fy, 0.0, sx, sy, radius);
   } else {
-    grad = ctx.createLinearGradient(sx, sy, ex, ey);
+    let x1 = ex;
+    let y1 = ey;
+    if (Math.hypot(x1 - sx, y1 - sy) <= 1e-4) {
+      x1 = sx + 1.0;
+      y1 = sy;
+    }
+    grad = ctx.createLinearGradient(sx, sy, x1, y1);
   }
   const offsets = evaluator.gradStopOffset;
   const colors = evaluator.gradStopArgb;
@@ -225,8 +222,8 @@ export function renderLottieToCanvas2D(
   let skipMaskDepth = 0;
 
   for (let i = 0; i < evaluator.cmdCount; i++) {
-    const drawKind = evaluator.cmdKind[i];
-    if (drawKind === LOTTIE_DRAW_BEGIN_MATTE_LAYER) {
+    const drawOp = evaluator.cmdKind[i];
+    if (drawOp === LottieDrawOp.matteBegin) {
       if (!pool) pool = getDefaultMattePool();
       if (skipDepth === 0 && activeLen < maxMatte && pool.acquire(activeLen, bw, bh, FIT_MAT, safeDpr)) {
         pool.stackPoolIdx[activeLen] = activeLen;
@@ -238,7 +235,7 @@ export function renderLottieToCanvas2D(
       }
       continue;
     }
-    if (drawKind === LOTTIE_DRAW_BEGIN_MATTE_MASK) {
+    if (drawOp === LottieDrawOp.matteMask) {
       if (skipDepth > 0) {
         skipMaskDepth++;
       } else if (pool && activeLen > 0) {
@@ -247,7 +244,7 @@ export function renderLottieToCanvas2D(
       }
       continue;
     }
-    if (drawKind === LOTTIE_DRAW_END_MATTE_LAYER) {
+    if (drawOp === LottieDrawOp.matteEnd) {
       if (skipDepth > 0) {
         skipDepth--;
         if (skipMaskDepth > 0) skipMaskDepth--;
@@ -304,20 +301,20 @@ export function renderLottieToCanvas2D(
       }
     }
 
-    if (drawKind === LOTTIE_DRAW_FILL) {
+    if (drawOp === LottieDrawOp.solidFill) {
       ctx.fillStyle = argbToCss(evaluator.cmdArgb[i]);
       ctx.fill(evaluator.cmdEvenOdd[i] !== 0 ? 'evenodd' : 'nonzero');
-    } else if (drawKind === LOTTIE_DRAW_STROKE) {
+    } else if (drawOp === LottieDrawOp.solidStroke) {
       ctx.strokeStyle = argbToCss(evaluator.cmdArgb[i]);
       applyStrokeStyle(ctx, evaluator, i);
       ctx.stroke();
-    } else if (drawKind === LOTTIE_DRAW_GRADIENT_FILL) {
+    } else if (drawOp === LottieDrawOp.gradFill) {
       const grad = buildCanvasGradient(ctx, evaluator, i);
       if (grad) {
         ctx.fillStyle = grad;
         ctx.fill(evaluator.cmdEvenOdd[i] !== 0 ? 'evenodd' : 'nonzero');
       }
-    } else if (drawKind === LOTTIE_DRAW_GRADIENT_STROKE) {
+    } else if (drawOp === LottieDrawOp.gradStroke) {
       const grad = buildCanvasGradient(ctx, evaluator, i);
       if (grad) {
         ctx.strokeStyle = grad;

@@ -121,7 +121,9 @@ final class LottieSlotOverridesView {
   bool get isEmpty => count == 0;
 
   /// Zero-alloc O(log N) binary search writing `[v0, v1, v2, v3]` into [out4] when present.
-  bool lookupInto(int keyLo, int keyHi, Float32List out4) {
+  ///
+  /// Returns the slot kind (`>= 0`) when present, or `-1` when absent.
+  int lookupInto(int keyLo, int keyHi, Float32List out4) {
     var lo = 0;
     var hi = count;
     while (lo < hi) {
@@ -130,11 +132,11 @@ final class LottieSlotOverridesView {
           mid * NvLottieFormatPolicy.lottieSlotsEntryWords;
       final cmp = lottieCmpU64(words[b], words[b + 1], keyLo, keyHi);
       if (cmp == 0) {
-        out4[0] = LottieHeader.bitsToF32(words[b + 3]);
-        out4[1] = LottieHeader.bitsToF32(words[b + 4]);
-        out4[2] = LottieHeader.bitsToF32(words[b + 5]);
-        out4[3] = LottieHeader.bitsToF32(words[b + 6]);
-        return true;
+        final valBase = b + 3;
+        for (var c = 0; c < 4; c++) {
+          out4[c] = LottieHeader.bitsToF32(words[valBase + c]);
+        }
+        return words[b + 2];
       }
       if (cmp < 0) {
         lo = mid + 1;
@@ -142,7 +144,7 @@ final class LottieSlotOverridesView {
         hi = mid;
       }
     }
-    return false;
+    return -1;
   }
 
   /// O(log N) lookup returning `(kind, v0, v1, v2, v3)` for [key], or `null` when absent.

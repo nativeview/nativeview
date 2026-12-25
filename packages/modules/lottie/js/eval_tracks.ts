@@ -146,15 +146,28 @@ export class LottieTrackCtx {
       const sb = h.offSlots + slotIdx * NvLottieFormatPolicy.lottieSlotWords;
       const keyLo = w[sb] >>> 0;
       const keyHi = w[sb + 1] >>> 0;
-      if (this.slots !== null && this.slots.lookupInto(keyLo, keyHi, this.tmpSlot) >= 0) {
-        this.out[0] = this.tmpSlot[0];
-        this.out[1] = this.tmpSlot[1];
-        this.out[2] = this.tmpSlot[2];
-        this.out[3] = this.tmpSlot[3];
-        return true;
+      const slotKind = w[sb + 2] >>> 0;
+      if (this.slots !== null) {
+        const ovKind = this.slots.lookupInto(keyLo, keyHi, this.tmpSlot);
+        if (ovKind >= 0) {
+          const ovIsAlpha =
+            ovKind === NvLottieFormatPolicy.lottieSlotColor ||
+            ovKind === NvLottieFormatPolicy.lottieSlotVec4;
+          const slotIsAlpha =
+            slotKind === NvLottieFormatPolicy.lottieSlotColor ||
+            slotKind === NvLottieFormatPolicy.lottieSlotVec4;
+          if (ovKind === slotKind || (ovIsAlpha && slotIsAlpha)) {
+            this.out[0] = this.tmpSlot[0];
+            this.out[1] = this.tmpSlot[1];
+            this.out[2] = this.tmpSlot[2];
+            this.out[3] = this.tmpSlot[3];
+            return ovIsAlpha;
+          }
+        }
       }
       if (
         this.hasPrimary &&
+        slotKind === NvLottieFormatPolicy.lottieSlotColor &&
         keyLo === LOTTIE_KEY_COLOR_PRIMARY_LO &&
         keyHi === LOTTIE_KEY_COLOR_PRIMARY_HI
       ) {
@@ -203,12 +216,35 @@ export class LottieTrackCtx {
     }
     const m0 = xf[xfOff], m1 = xf[xfOff + 1], m2 = xf[xfOff + 2];
     const m3 = xf[xfOff + 3], m4 = xf[xfOff + 4], m5 = xf[xfOff + 5];
-    this.tmpGradPts[0] = m0 * sx + m2 * sy + m4;
-    this.tmpGradPts[1] = m1 * sx + m3 * sy + m5;
-    this.tmpGradPts[2] = m0 * ex + m2 * ey + m4;
-    this.tmpGradPts[3] = m1 * ex + m3 * ey + m5;
-    this.tmpGradPts[4] = m0 * fx + m2 * fy + m4;
-    this.tmpGradPts[5] = m1 * fx + m3 * fy + m5;
+    const tsx = m0 * sx + m2 * sy + m4;
+    const tsy = m1 * sx + m3 * sy + m5;
+    const tex = m0 * ex + m2 * ey + m4;
+    const tey = m1 * ex + m3 * ey + m5;
+    let tfx = m0 * fx + m2 * fy + m4;
+    let tfy = m1 * fx + m3 * fy + m5;
+    if (kind === NvLottieFormatPolicy.lottieGradientRadial) {
+      const rad = Math.hypot(tex - tsx, tey - tsy);
+      const fdx = tfx - tsx;
+      const fdy = tfy - tsy;
+      const fDist = Math.hypot(fdx, fdy);
+      const maxF = rad * 0.99;
+      if (fDist > maxF) {
+        if (fDist > 1e-6 && maxF > 0.0) {
+          const s = maxF / fDist;
+          tfx = tsx + fdx * s;
+          tfy = tsy + fdy * s;
+        } else {
+          tfx = tsx;
+          tfy = tsy;
+        }
+      }
+    }
+    this.tmpGradPts[0] = tsx;
+    this.tmpGradPts[1] = tsy;
+    this.tmpGradPts[2] = tex;
+    this.tmpGradPts[3] = tey;
+    this.tmpGradPts[4] = tfx;
+    this.tmpGradPts[5] = tfy;
   }
 
   private emitGradStopsAt(

@@ -14,11 +14,26 @@ extension _LottieEvalTracks on LottieEvaluator {
       final sb = h.offSlots + slotIdx * NvLottieFormatPolicy.lottieSlotWords;
       final keyLo = w[sb];
       final keyHi = w[sb + 1];
-      if (_activeSlots != null && _activeSlots!.lookupInto(keyLo, keyHi, _tmpTrack)) {
-        return true;
+      final slotKind = w[sb + 2];
+      if (_activeSlots != null) {
+        final ovKind = _activeSlots!.lookupInto(keyLo, keyHi, _tmpSlot);
+        if (ovKind >= 0) {
+          final ovIsAlpha = ovKind == NvLottieFormatPolicy.lottieSlotColor ||
+              ovKind == NvLottieFormatPolicy.lottieSlotVec4;
+          final slotIsAlpha = slotKind == NvLottieFormatPolicy.lottieSlotColor ||
+              slotKind == NvLottieFormatPolicy.lottieSlotVec4;
+          if (ovKind == slotKind || (ovIsAlpha && slotIsAlpha)) {
+            _tmpTrack[0] = _tmpSlot[0];
+            _tmpTrack[1] = _tmpSlot[1];
+            _tmpTrack[2] = _tmpSlot[2];
+            _tmpTrack[3] = _tmpSlot[3];
+            return ovIsAlpha;
+          }
+        }
       }
       final pc = _activePrimaryColor;
       if (pc != null &&
+          slotKind == NvLottieFormatPolicy.lottieSlotColor &&
           keyLo == LottieEvaluator._keyColorPrimary.lo &&
           keyHi == LottieEvaluator._keyColorPrimary.hi) {
         _tmpTrack[0] = (pc & 0xFF) / 255.0;
@@ -111,12 +126,35 @@ extension _LottieEvalTracks on LottieEvaluator {
         fy = sy + math.sin(ang) * radius * hlPct;
       }
     }
-    _tmpGradPts[0] = xf[0] * sx + xf[2] * sy + xf[4];
-    _tmpGradPts[1] = xf[1] * sx + xf[3] * sy + xf[5];
-    _tmpGradPts[2] = xf[0] * ex + xf[2] * ey + xf[4];
-    _tmpGradPts[3] = xf[1] * ex + xf[3] * ey + xf[5];
-    _tmpGradPts[4] = xf[0] * fx + xf[2] * fy + xf[4];
-    _tmpGradPts[5] = xf[1] * fx + xf[3] * fy + xf[5];
+    final tsx = xf[0] * sx + xf[2] * sy + xf[4];
+    final tsy = xf[1] * sx + xf[3] * sy + xf[5];
+    final tex = xf[0] * ex + xf[2] * ey + xf[4];
+    final tey = xf[1] * ex + xf[3] * ey + xf[5];
+    var tfx = xf[0] * fx + xf[2] * fy + xf[4];
+    var tfy = xf[1] * fx + xf[3] * fy + xf[5];
+    if (isRadial) {
+      final rad = math.sqrt((tex - tsx) * (tex - tsx) + (tey - tsy) * (tey - tsy));
+      final fdx = tfx - tsx;
+      final fdy = tfy - tsy;
+      final fDist = math.sqrt(fdx * fdx + fdy * fdy);
+      final maxF = rad * 0.99;
+      if (fDist > maxF) {
+        if (fDist > 1e-6 && maxF > 0.0) {
+          final s = maxF / fDist;
+          tfx = tsx + fdx * s;
+          tfy = tsy + fdy * s;
+        } else {
+          tfx = tsx;
+          tfy = tsy;
+        }
+      }
+    }
+    _tmpGradPts[0] = tsx;
+    _tmpGradPts[1] = tsy;
+    _tmpGradPts[2] = tex;
+    _tmpGradPts[3] = tey;
+    _tmpGradPts[4] = tfx;
+    _tmpGradPts[5] = tfy;
   }
 
   void _evalGradientStops(Uint32List w, LottieHeader h, int gradIdx, double frame, double opMul) {
@@ -126,7 +164,8 @@ extension _LottieEvalTracks on LottieEvaluator {
       return;
     }
     final gb = h.offGradients + gradIdx * NvLottieFormatPolicy.lottieGradientWords;
-    final sc = w[gb], first = w[gb + 1], kfc = w[gb + 2];
+    final sc = math.min(w[gb], NvLottieFormatPolicy.lottieMaxGradientStops);
+    final first = w[gb + 1], kfc = w[gb + 2];
 
     void emitAt(int foff) {
       for (var i = 0; i < sc; i++) {
@@ -176,14 +215,20 @@ extension _LottieEvalTracks on LottieEvaluator {
   }
 
   void _evalDashes(Uint32List w, LottieHeader h, int firstDash, int count, int offsetTid, double frame, double scale) {
-    if (count <= 0 || firstDash + count > h.dashCount) {
+    final clampedCount = math.min(count, NvLottieFormatPolicy.lottieMaxDashItems);
+    if (clampedCount <= 0 || firstDash < 0 || firstDash + clampedCount > h.dashCount) {
       _tmpDashStart = 0; _tmpDashEnd = 0; _tmpDashOffset = 0.0;
       return;
     }
     final start = dashCount;
     var sum = 0.0;
-    for (var i = 0; i < count; i++) {
+    for (var i = 0; i < clampedCount; i++) {
       final db = h.offDashes + (firstDash + i) * NvLottieFormatPolicy.lottieDashWords;
+      final dKind = w[db];
+      if (dKind != NvLottieFormatPolicy.lottieDashLength &&
+          dKind != NvLottieFormatPolicy.lottieDashGap) {
+        continue;
+      }
       final v = math.max(_eval1d(w, h, w[db + 1], frame, 0.0) * scale, 0.0);
       sum += v;
       _pushDash(v);

@@ -530,4 +530,62 @@ void main() {
     expect(focalPx.$1, greaterThan(220));
     expect(oppPx.$3, greaterThan(focalPx.$3 + 120));
   });
+
+  test('P0-3: 11 tiny dashes (1e-5 each, duplicated sum 2.2e-4 > 1e-4) paint immediately without hanging', () async {
+    // 11 dashes of 1e-5 each -> odd count duplicated to 22 -> period = 2.2e-4 > 1e-4, maxSeg = 1e-5 <= 1e-5.
+    const dashCount = 11;
+    final floats = <double>[
+      1.0, 0.0, 0.0, // track 0: red
+      8.0, // track 1: stroke width
+      1e-5, // track 2: tiny dash length
+      // path kf 0: line from (10, 50) to (90, 50)
+      10.0, 50.0, 0.0, 0.0, 0.0, 0.0,
+      90.0, 50.0, 0.0, 0.0, 0.0, 0.0,
+    ];
+    final words = Uint32List.fromList(<int>[
+      NvLottieFormatPolicy.lottieAssetMagic,
+      NvLottieFormatPolicy.lottieAssetVersion,
+      0xDA540011, 0,
+      _f32Bits(100.0), _f32Bits(100.0), _f32Bits(60.0), _f32Bits(0.0), _f32Bits(60.0),
+      1, 2, 3, 0, 1, floats.length, 1, 0, 0, 0, dashCount,
+      0, 1,
+      NvLottieFormatPolicy.lottieLayerShape, _none, _f32Bits(0.0), _f32Bits(60.0), _f32Bits(0.0),
+      _none, _none, _none, _none, _none, 0, 2, 0, 0, _f32Bits(1.0), 0, 0, _none,
+      NvLottieFormatPolicy.lottieShapePath, _none, _none, _none, _none, _none, _none, _none, 0, 1, 0, 0,
+      NvLottieFormatPolicy.lottieShapeStroke, 0, _none, 1, _none, _none, _none, _none, 0, dashCount, 40 << 8, 0,
+      3, 0, 0, _none,
+      1, 3, 0, _none,
+      1, 4, 0, _none,
+      _f32Bits(0.0), 2, 5, _f32Bits(0.0), _f32Bits(0.0), _f32Bits(1.0), _f32Bits(1.0), 0,
+      for (var k = 0; k < dashCount; k++) ...[
+        (k & 1) == 0 ? NvLottieFormatPolicy.lottieDashLength : NvLottieFormatPolicy.lottieDashGap,
+        2,
+      ],
+      for (final f in floats) _f32Bits(f),
+    ]);
+
+    final header = LottieHeader();
+    expect(header.parse(words), isTrue);
+    final eval = LottieEvaluator()..evaluateFrame(words, header, 0.0);
+    expect(eval.cmdCount, 1);
+    expect(eval.cmdDashEnd[0] - eval.cmdDashStart[0], dashCount * 2);
+
+    final painter = LottieCanvasPainter();
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final sw = Stopwatch()..start();
+    painter.paintFitted(canvas, const Rect.fromLTWH(0, 0, 100, 100), header, eval);
+    sw.stop();
+    expect(sw.elapsedMilliseconds, lessThan(2000));
+
+    final pic = recorder.endRecording();
+    final img = await pic.toImage(100, 100);
+    final raw = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+    img.dispose();
+    pic.dispose();
+    final rgba = raw!.buffer.asUint8List();
+    // Falls back cleanly to solid stroke along y=50.
+    expect(_pixelAt(rgba, 100, 50, 50).$1, greaterThan(220));
+    expect(_pixelAt(rgba, 100, 50, 50).$4, greaterThan(220));
+  });
 }

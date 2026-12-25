@@ -143,23 +143,30 @@ final class LottieCanvasPainter {
     if (count < 2) return source;
     final dashes = eval.dashFloats;
     var period = 0.0;
+    var maxSeg = 0.0;
     for (var k = 0; k < count; k++) {
-      period += dashes[ds + k];
+      final seg = dashes[ds + k];
+      period += seg;
+      if (seg > maxSeg) maxSeg = seg;
     }
-    if (period <= 1e-4) return source;
+    if (period <= 1e-4 || maxSeg <= 1e-5) return source;
 
     var phase = eval.cmdDashOffset[i] % period;
     if (phase < 0.0) phase += period;
 
     var startIdx = 0;
     var skip = phase;
-    while (skip > 0.0) {
+    for (var step = 0; step < count && skip > 0.0; step++) {
       final seg = dashes[ds + startIdx];
       if (skip < seg) break;
       skip -= seg;
       startIdx = (startIdx + 1) % count;
     }
-    final firstRem = dashes[ds + startIdx] - skip;
+    var firstRem = dashes[ds + startIdx] - skip;
+    if (firstRem <= 1e-5) {
+      startIdx = (startIdx + 1) % count;
+      firstRem = dashes[ds + startIdx];
+    }
 
     _dashedPath.reset();
     for (final metric in source.computeMetrics()) {
@@ -168,6 +175,8 @@ final class LottieCanvasPainter {
       var dist = 0.0;
       var idx = startIdx;
       var segLen = firstRem;
+      var cycleSteps = 0;
+      var cycleStartDist = dist;
       while (dist < len) {
         if (segLen > 1e-5) {
           final end = math.min(dist + segLen, len);
@@ -178,6 +187,12 @@ final class LottieCanvasPainter {
         }
         idx = (idx + 1) % count;
         segLen = dashes[ds + idx];
+        cycleSteps++;
+        if (cycleSteps >= count) {
+          if (dist - cycleStartDist <= 1e-5) break;
+          cycleSteps = 0;
+          cycleStartDist = dist;
+        }
       }
     }
     return _dashedPath;
@@ -201,20 +216,20 @@ final class LottieCanvasPainter {
     var openMatteLayers = 0;
     try {
       for (var i = 0; i < eval.cmdCount; i++) {
-        final kind = eval.cmdKind[i];
-        if (kind == lottieDrawBeginMatteLayer) {
+        final op = eval.cmdOp(i);
+        if (op == LottieDrawOp.matteBegin) {
           canvas.saveLayer(compBounds, _matteLayerPaint);
           openMatteLayers++;
           continue;
         }
-        if (kind == lottieDrawBeginMatteMask) {
+        if (op == LottieDrawOp.matteMask) {
           _matteMaskPaint.blendMode =
               eval.cmdMatteInverted[i] != 0 ? BlendMode.dstOut : BlendMode.dstIn;
           canvas.saveLayer(compBounds, _matteMaskPaint);
           openMatteLayers++;
           continue;
         }
-        if (kind == lottieDrawEndMatteLayer) {
+        if (op == LottieDrawOp.matteEnd) {
           if (openMatteLayers >= 2) {
             canvas.restore();
             canvas.restore();
@@ -248,18 +263,18 @@ final class LottieCanvasPainter {
           }
         }
 
-        if (kind == lottieDrawFill) {
+        if (op == LottieDrawOp.solidFill) {
           _fillPaint
             ..shader = null
             ..color = Color(eval.cmdArgb[i]);
           canvas.drawPath(_path, _fillPaint);
-        } else if (kind == lottieDrawStroke) {
+        } else if (op == LottieDrawOp.solidStroke) {
           _strokePaint
             ..shader = null
             ..color = Color(eval.cmdArgb[i]);
           _configureStroke(eval, i);
           canvas.drawPath(_resolveStrokePath(_path, eval, i), _strokePaint);
-        } else if (kind == lottieDrawGradientFill) {
+        } else if (op == LottieDrawOp.gradFill) {
           final shader = _buildGradientShader(eval, i);
           if (shader != null) {
             _fillPaint
@@ -267,7 +282,7 @@ final class LottieCanvasPainter {
               ..shader = shader;
             canvas.drawPath(_path, _fillPaint);
           }
-        } else if (kind == lottieDrawGradientStroke) {
+        } else if (op == LottieDrawOp.gradStroke) {
           final shader = _buildGradientShader(eval, i);
           if (shader != null) {
             _strokePaint
