@@ -496,10 +496,25 @@ mod diagnostic_tests {
 
     #[test]
     fn recipe_for_override_diagnostics_and_origins_recording() {
+        let slots_err = recipe::expand_recipe(
+            quote! {
+                pub struct BadForSlots for TargetRecipe {
+                    slots: { root },
+                    base: { root: "p-2" },
+                }
+            },
+            false,
+        )
+        .to_string();
+        assert!(
+            slots_err.contains("compile_error")
+                && slots_err.contains("`slots` is not allowed on a `for` override"),
+            "got: {slots_err}"
+        );
+
         let extra_slots_err = recipe::expand_recipe(
             quote! {
                 pub struct BadForExtra for TargetRecipe {
-                    slots: { root },
                     extra_slots: { badge },
                     base: { root: "p-2" },
                 }
@@ -511,6 +526,22 @@ mod diagnostic_tests {
             extra_slots_err.contains("compile_error")
                 && extra_slots_err.contains("`extra_slots` is not allowed on a `for` override"),
             "got: {extra_slots_err}"
+        );
+
+        let empty_defaults_err = recipe::expand_recipe(
+            quote! {
+                pub struct BadForEmptyDefaults for TargetRecipe {
+                    default_variants: {},
+                }
+            },
+            false,
+        )
+        .to_string();
+        assert!(
+            empty_defaults_err.contains("compile_error")
+                && empty_defaults_err
+                    .contains("`default_variants` is not allowed on a `for` override"),
+            "got: {empty_defaults_err}"
         );
 
         let default_variants_err = recipe::expand_recipe(

@@ -13,8 +13,8 @@ use nativeview_view::{
     component, AriaProps, ForKeyed, ModifierList, Node, OptProp, OptTextProp, Text, TextProp, View,
 };
 
-use super::handle::TimeTravelHandle;
-use super::timeline::TimeTravelFrame;
+use crate::components::workbench::handle::TimeTravelHandle;
+use crate::components::workbench::timeline::TimeTravelFrame;
 use crate::parts::compact_toolbar_button;
 use crate::components::interactive::{with_subtle_nav_states, InteractionProps};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};

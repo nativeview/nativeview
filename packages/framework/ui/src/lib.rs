@@ -311,9 +311,10 @@ pub use components::{
 pub use components::{
     radio_nav_index, radio_tab_stop, throw_error, throw_ui_error, ui_error, AttachmentItem,
     AttachmentList, AttachmentPicker, AttachmentStatus, Button, ButtonRole, ButtonSize,
-    ButtonValue, ButtonVariant, CapturedError, ErrorBoundary, ErrorBoundaryReset, ErrorContext,
-    ErrorFallback, FormSubmitButton, IconButton, NativeButton, Pressable, PressableValue,
-    RadioGroup, TabList, TabListVariant, TabPanel, TabTrigger, TabsRoot, UiError, UiErrorReport,
+    ButtonValue, ButtonVariant, CapturedError, Checkbox, CheckboxState, ErrorBoundary,
+    ErrorBoundaryReset, ErrorContext, ErrorFallback, FormSubmitButton, IconButton, NativeButton,
+    Pressable, PressableValue, RadioGroup, TabList, TabListVariant, TabPanel, TabTrigger,
+    TabsRoot, UiError, UiErrorReport,
 };
 #[cfg(feature = "glass")]
 pub use nativeview_glass::{
@@ -327,7 +328,7 @@ pub use components::{
     TextInputTable, TextInputValue, TextSelection,
 };
 #[cfg(feature = "checkbox")]
-pub use components::{Checkbox, CheckboxState, CheckboxValue, NativeCheckbox};
+pub use components::{CheckboxValue, NativeCheckbox};
 #[cfg(feature = "toggle")]
 pub use components::{NativeSwitch, Switch, ToggleValue};
 #[cfg(all(feature = "button", feature = "toggle"))]

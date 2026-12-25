@@ -488,14 +488,27 @@ fn chained_extend_layers_on_top_of_base_look_and_preset() {
     assert_eq!(badge_root.layout().padding.top, 4.0, "applies second extend pt-1");
     assert_eq!(badge_root.layout().padding.bottom, 0.0, "preserves terminal py-0 bottom");
 
-    // Replacing badge recipe discards terminal badge tweaks without affecting terminal input.
+    // Replacing badge recipe with a custom `for BadgeRecipe` override discards terminal badge
+    // tweaks without affecting terminal input.
+    nativeview_style::recipe! {
+        struct BorderedBadgeOverride for BadgeRecipe {
+            base: {
+                root: "border rounded-md px-2 py-1",
+                label: "text-xs font-semibold",
+            },
+        }
+    }
     let term_replaced = RecipeTheme::for_platform_look(PlatformLook::Terminal)
-        .with_badge_recipe(BadgeRecipe);
+        .with_badge_recipe(BorderedBadgeOverride);
     let replaced_badge = resolve(
         &term_replaced.resolve_badge(&BadgeRecipeProps::default()).root,
         &tv,
     );
-    assert_eq!(replaced_badge.style().border_width, 1.0, "replaced badge uses plain BadgeRecipe");
+    assert_eq!(
+        replaced_badge.style().border_width,
+        1.0,
+        "replaced badge uses custom BorderedBadgeOverride"
+    );
     let term_input = resolve(
         &term_replaced.resolve_input(&InputRecipeProps::default()).field,
         &tv,

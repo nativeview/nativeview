@@ -1,7 +1,7 @@
 //! [`Dial`]: a value on a circular scale, composed from a track, a fill, a marker, and whatever
 //! the caller puts into the middle.
 
-mod paint;
+pub mod paint;
 #[cfg(test)]
 mod tests;
 

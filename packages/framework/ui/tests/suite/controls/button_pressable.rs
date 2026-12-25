@@ -400,3 +400,91 @@ fn button_and_icon_button_wrap_pressable_and_emit_clean_web_ssr() {
     assert!(ssr.html.contains("data-nv-pressable=\"\""), "{}", ssr.html);
     assert!(ssr.html.contains(">Confirm<"), "{}", ssr.html);
 }
+
+#[test]
+fn static_role_ui_button_on_web_attaches_no_extra_keydown_listener() {
+    use nativeview_abi::InteractionEvent;
+    use nativeview_view::{AnyView, Text};
+    let _guard =
+        nativeview_style::scoped_runtime_platform_kind(nativeview_style::PlatformKind::Web);
+    let h = UiHarness::new(|| {
+        Button::builder()
+            .test_id("web-static-btn")
+            .on_press(|()| {})
+            .children(AnyView::new(Text("Save")))
+            .build()
+    });
+    let id = h.find("web-static-btn");
+    let listeners = h.surface.store().row::<Interaction>(id).listeners();
+    assert!(
+        listeners.contains(InteractionEvent::Press),
+        "Web Button must still listen to Press"
+    );
+    assert!(
+        !listeners.contains(InteractionEvent::KeyDown),
+        "static-role UI Button on Web must not attach an extra reactive KeyDown listener"
+    );
+}
+
+#[test]
+fn card_slots_propagate_to_all_compound_sections() {
+    use nativeview_style::tw;
+    use nativeview_tables::tables::Layout;
+    use nativeview_ui::{
+        Card, CardContent, CardDescription, CardFooter, CardHeader, CardSlots, CardTitle,
+    };
+    use nativeview_view::{AnyView, Text};
+
+    let h = UiHarness::new(|| {
+        Card::builder()
+            .test_id("card-root")
+            .slots(CardSlots {
+                header: tw!("p-6"),
+                title: tw!("p-5"),
+                description: tw!("p-4"),
+                content: tw!("p-3"),
+                footer: tw!("p-2"),
+                ..CardSlots::default()
+            })
+            .children(AnyView::new((
+                CardHeader::builder()
+                    .test_id("card-hdr")
+                    .children(AnyView::new((
+                        CardTitle::builder()
+                            .test_id("card-ttl")
+                            .children(AnyView::new(Text("Title")))
+                            .build(),
+                        CardDescription::builder()
+                            .test_id("card-desc")
+                            .children(AnyView::new(Text("Desc")))
+                            .build(),
+                    )))
+                    .build(),
+                CardContent::builder()
+                    .test_id("card-cnt")
+                    .children(AnyView::new(Text("Body")))
+                    .build(),
+                CardFooter::builder()
+                    .test_id("card-ftr")
+                    .children(AnyView::new(Text("Footer")))
+                    .build(),
+            )))
+            .build()
+    });
+
+    for (tid, expected_px) in [
+        ("card-hdr", 24.0),
+        ("card-ttl", 20.0),
+        ("card-desc", 16.0),
+        ("card-cnt", 12.0),
+        ("card-ftr", 8.0),
+    ] {
+        let id = h.find(tid);
+        let pad_top = h.surface.store().row::<Layout>(id).padding_top().value();
+        assert_eq!(
+            pad_top,
+            expected_px,
+            "{tid} must receive its CardSlots override"
+        );
+    }
+}

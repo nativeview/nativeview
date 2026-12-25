@@ -182,7 +182,7 @@ pub use form_view::{use_form_context, Form, FormSubmitMethod, FormSubmitPayload}
 pub use form_view::{FormField, FormHiddenField};
 #[cfg(feature = "button")]
 pub use form_view::FormSubmitButton;
-#[cfg(feature = "checkbox")]
+#[cfg(feature = "button")]
 pub use forms::{Checkbox, CheckboxState};
 #[cfg(feature = "text-input")]
 pub use forms::Input;

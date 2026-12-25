@@ -1,191 +1,95 @@
-//! Public building blocks and shared reactive contexts used by `nativeview-ui` components.
-//!
-//! Publishing these primitives ensures that a component copied directly from `nativeview-ui` into
-//! application source (via `nv add` or Studio) compiles without accessing private internals AND
-//! shares the exact same reactive context [`core::any::TypeId`]s as the library components (for
-//! example, a copied `TabTrigger` still resolves a library `TabsRoot` via [`TabsContext`]).
+//! Feature-encapsulating control presentation, glass chrome, haptic, card-slot, and AI helpers
+//! published via `nativeview_ui::parts`.
 
 #[cfg(feature = "toggle")]
 use std::borrow::Cow;
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use std::rc::Rc;
 
 #[cfg(feature = "toggle")]
 use nativeview_abi::ColorRgba;
-#[cfg(any(feature = "checkbox", feature = "toggle", feature = "text-input"))]
-use nativeview_reactive::Callback;
-#[cfg(any(feature = "button", feature = "checkbox", feature = "toggle", feature = "overlays"))]
-use nativeview_reactive::CopyProp;
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
-use nativeview_reactive::untrack;
-#[cfg(feature = "text-input")]
-use nativeview_view::TextProp;
+use nativeview_reactive::{provide_context, try_use_context, untrack, Callback, CopyProp};
 #[cfg(feature = "toggle")]
-use nativeview_view::{table_value, ModifierList, OptProp, Prop};
+use nativeview_store::Rgba;
+#[cfg(feature = "checkbox")]
+use nativeview_style::{StyleSpec, TypedStyle};
 #[cfg(not(feature = "glass"))]
 use nativeview_view::Modifier;
-use nativeview_view::{AnyModifier, AnyView};
+#[cfg(feature = "toggle")]
+use nativeview_view::{table_value, ModifierList, OptProp, Prop};
+use nativeview_view::{AnyModifier, AnyView, View};
 
-pub use nativeview_engine::is_subtree_disabled;
-pub use nativeview_engine::semantics::{resolve_effective_visibility_hidden, StaticSemanticOracle};
-#[cfg(feature = "overlays")]
-pub use nativeview_layout::LayoutRect;
-pub use nativeview_primitives::id::use_instance_id;
-pub use nativeview_primitives::overlay::{use_close_latch, use_close_latch_with, CloseLatch};
-pub use nativeview_primitives::pressable::{
-    is_activation_key, is_space_key, matches_activation_keys, PressActivationKeys,
-};
-pub use nativeview_store::{NodeId, NodeStore, Rgba, ValidatedEvent, MAX_TREE_DEPTH};
-pub use nativeview_timer::{now_ms, sleep_ms};
-
-pub use crate::components::control_chrome::{
-    compact_toggle_chip, compact_toolbar_button, slider_fill_style, slider_rail_style,
-    slider_thumb_style, slider_track_style, use_is_rtl, SliderMetrics,
-};
-pub use crate::components::feedback::tooltip::{
-    apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
-    TooltipTriggerContext,
-};
-#[cfg(feature = "overlays")]
-pub use crate::components::html_tables::{html_dialog_mod, html_popover_mod, OverlaySpec};
-#[cfg(feature = "motion")]
-pub use crate::components::html_tables::{html_details_mod, html_summary_mod};
-pub use crate::components::html_tables::{
-    html_data_attrs_mod, html_form_control_name_mod, html_form_mod, html_invoker_mod,
-};
-#[cfg(feature = "button")]
-pub use crate::components::inputs::actions::{
-    busy_content_class, busy_indicator, fire_press, resolve_button_role, PressHapticProp,
-};
-pub use crate::components::inputs::field_text::{field_base_id, field_root, FieldText, OptText};
-#[cfg(any(feature = "button", feature = "overlays"))]
-pub use crate::components::inputs::form_view::use_choice_form_value;
+#[cfg(feature = "checkbox")]
+use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
-pub use crate::components::inputs::form_view::CheckedFormField;
-#[cfg(feature = "text-input")]
-pub use crate::components::inputs::form_view::HiddenInput;
-pub use crate::components::inputs::form_view::{
-    use_form_value, use_form_value_pair, FormSubmitContext,
-};
-pub use crate::components::interactive::{custom_event_f64, InteractionProps};
-#[cfg(feature = "button")]
-pub use crate::components::layout::tabs::TabsContext;
+use crate::components::inputs::field_text::OptText;
 #[cfg(feature = "overlays")]
-pub use crate::components::overlays::close::{use_modal_close_latch_with, ModalCloseLatch};
-#[cfg(feature = "overlays")]
-pub use crate::components::overlays::dropdown_sub::render_dropdown_sub_items;
-#[cfg(feature = "overlays")]
-pub use crate::components::overlays::{
-    anchored_position_data, apply_anchored_viewport_bounds, register_trap_cleanup,
-    resolve_anchored_position, TrapCleanupState,
-};
-pub use crate::components::table::{
-    resolve_table_recipe, use_table_context, use_table_slots, TableContext, TableSectionKind,
-};
-#[cfg(feature = "virtual-list")]
-pub use crate::components::virtual_window::{
-    clamp_scroll, next_nonzero_seq, sanitize_extent, UniformVirtualWindow, UniformWindow,
-};
+use crate::components::html_tables::OverlaySpec;
+#[cfg(feature = "toggle")]
+use crate::components::inputs::actions::PressHapticProp;
+#[cfg(feature = "checkbox")]
+use crate::recipes::{merge_slot_and_class, CheckboxSlots};
+use crate::recipes::CardSlots;
 
-#[cfg(feature = "ai")]
-pub use crate::ai::AiProviderContext;
 #[cfg(feature = "checkbox")]
 pub use nativeview_checkbox::CheckboxState;
-#[cfg(feature = "gauge")]
-pub use nativeview_gauge::GaugeValue;
-#[cfg(feature = "progress")]
-pub use nativeview_progress::ProgressValue;
-#[cfg(feature = "shortcuts")]
-pub use crate::shortcuts::{ActiveShortcutScope, ShortcutContext};
-#[cfg(all(feature = "shortcuts", feature = "overlays"))]
-pub use crate::shortcuts::{use_modal_shortcut_barrier, ModalShortcutBarrier};
-pub use crate::theme::style_cache::cursor_pointer_spec;
 
-/// Visual elevation and border style for [`crate::Card`].
+/// Tri-state checkbox value (`Unchecked`, `Checked`, `Indeterminate`).
 ///
-/// Defined in [`crate::parts`] so copied `Card` components and library `CardRecipeProps` always
-/// share the exact same Rust type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CardVariant {
-    /// Raised surface with border and subtle light-mode drop shadow.
+/// Re-exported from `nativeview-checkbox` when `feature = "checkbox"` is enabled, and provided
+/// directly here otherwise so copied `Checkbox` components compile under default `nativeview-ui`
+/// features.
+#[cfg(not(feature = "checkbox"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CheckboxState {
+    /// Unchecked state (`aria-checked="false"`).
     #[default]
-    Elevated,
-    /// Base surface framed with a crisp 1px border and no shadow.
-    Outlined,
-    /// Soft tinted surface without drop shadow.
-    Subtle,
+    Unchecked,
+    /// Checked state (`aria-checked="true"`).
+    Checked,
+    /// Mixed / indeterminate state (`aria-checked="mixed"`).
+    Indeterminate,
 }
 
-/// Visual surface style for [`crate::Toolbar`].
-///
-/// Defined in [`crate::parts`] so copied `Toolbar` components and library `ToolbarRecipeProps`
-/// always share the exact same Rust type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ToolbarVariant {
-    /// Raised/base bar surface with subtle border (default; automatically upgrades to Liquid Glass
-    /// when `Theme::prefers_glass_chrome()` is `true`).
-    #[default]
-    Surface,
-    /// Recessed subtle surface well for secondary/inline toolbars.
-    Subtle,
-    /// Chrome-free transparent container.
-    Transparent,
-    /// Translucent Liquid Glass bar (`nv.glass`) over backdrop content.
-    Glass,
-}
-
-/// Item entry rendered inside [`crate::DropdownMenu`] and [`crate::ContextMenu`].
-///
-/// Defined in [`crate::parts`] so copied menu components share the exact same item type with
-/// [`render_dropdown_sub_items`] and library menus.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MenuItem {
-    /// Stable identifier passed to `on_select` when activated.
-    pub id: String,
-    /// Visible menu item text label.
-    pub label: String,
-    /// When `true`, keyboard and pointer activation skip this item.
-    pub disabled: bool,
-    /// When `true`, renders the label using the danger/error text color.
-    pub destructive: bool,
-    /// Optional nested submenu items (empty for leaf actions).
-    pub children: Vec<MenuItem>,
-}
-
-impl MenuItem {
-    /// Creates an enabled, non-destructive leaf menu item.
-    pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            disabled: false,
-            destructive: false,
-            children: Vec::new(),
-        }
-    }
-
-    /// Sets whether this menu item is disabled.
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    /// Sets whether this menu item represents a destructive action.
-    pub fn destructive(mut self, destructive: bool) -> Self {
-        self.destructive = destructive;
-        self
-    }
-
-    /// Attaches nested submenu items, turning this entry into a cascading submenu trigger.
-    pub fn children(mut self, children: impl Into<Vec<MenuItem>>) -> Self {
-        self.children = children.into();
-        self
-    }
-
-    /// Returns `true` when this entry hosts a nested submenu.
+#[cfg(not(feature = "checkbox"))]
+impl CheckboxState {
+    /// Returns `true` when in the [`Self::Checked`] state.
     #[inline]
-    pub fn is_submenu(&self) -> bool {
-        !self.children.is_empty()
+    pub const fn is_checked(self) -> bool {
+        matches!(self, Self::Checked)
+    }
+
+    /// Returns the next boolean checked state when toggled by the user.
+    #[inline]
+    pub const fn toggled_bool(self) -> bool {
+        !matches!(self, Self::Checked)
+    }
+}
+
+#[cfg(not(feature = "checkbox"))]
+impl From<bool> for CheckboxState {
+    #[inline]
+    fn from(checked: bool) -> Self {
+        if checked { Self::Checked } else { Self::Unchecked }
+    }
+}
+
+/// Provides [`CardSlots`] from [`crate::Card`] down to [`crate::CardHeader`], [`crate::CardTitle`],
+/// [`crate::CardDescription`], [`crate::CardContent`], and [`crate::CardFooter`].
+#[derive(Clone, Default)]
+pub struct CardSlotsContext {
+    slots: CardSlots,
+}
+
+impl CardSlotsContext {
+    /// Provides `slots` into the current reactive scope when any sub-slot is non-empty.
+    pub fn provide(slots: CardSlots) {
+        provide_context(Self { slots });
+    }
+
+    /// Reads the enclosing [`CardSlots`] from the current reactive scope, if any.
+    #[inline]
+    pub fn try_use() -> Option<CardSlots> {
+        try_use_context::<Self>().map(|c| c.slots)
     }
 }
 
@@ -240,22 +144,118 @@ pub fn native_button_leaf(
     crate::presentation::native_leaf_when::<nativeview_button::Button>(presentation)
 }
 
-/// Switches between native `nv.checkbox` leaf and drawn `Checkbox` according to `presentation`.
-#[cfg(feature = "checkbox")]
-pub fn checkbox_leaf_presentation<N, D>(
+/// Props forwarded from [`crate::Checkbox`] when mounting an OS-native `nv.checkbox` leaf.
+pub struct NativeCheckboxMount<R> {
+    /// Current tri-state checked value.
+    pub checked: CopyProp<CheckboxState>,
+    /// Disabled flag.
+    pub disabled: CopyProp<bool>,
+    /// Visible label.
+    pub label: crate::components::inputs::field_text::OptText,
+    /// Submitted form value.
+    pub value: crate::components::inputs::field_text::OptText,
+    /// Optional DOM/a11y id.
+    pub id: crate::components::inputs::field_text::OptText,
+    /// Optional `aria-describedby`.
+    pub aria_describedby: crate::components::inputs::field_text::OptText,
+    /// Optional accessibility label.
+    pub accessibility_label: crate::components::inputs::field_text::OptText,
+    /// Optional test id.
+    pub test_id: crate::components::inputs::field_text::OptText,
+    /// Optional form field name.
+    pub name: Option<String>,
+    /// Change callback.
+    pub on_change: Option<Callback<bool>>,
+    /// Declarative toggle action.
+    pub action: Option<crate::ToggleAction>,
+    /// Extra root class.
+    pub class: CopyProp<nativeview_style::StyleSpec>,
+    /// Slot overrides.
+    pub slots: crate::recipes::CheckboxSlots,
+    /// Inline style override.
+    pub nv_style: CopyProp<Option<nativeview_style::TypedStyle>>,
+    /// Caller modifier factory.
+    pub with: nativeview_view::ModifierFn,
+    /// Slot resolver closure.
+    pub resolve_slots: R,
+}
+
+/// Switches between OS-native `NativeCheckbox` (`nv.checkbox`) and `drawn()` according to
+/// `presentation`, compiling cleanly whether or not `feature = "checkbox"` is enabled.
+pub fn checkbox_native_or_drawn<R, D>(
     presentation: CopyProp<Option<crate::presentation::PresentationPolicy>>,
-    native: impl Fn() -> N + 'static,
+    native_props: NativeCheckboxMount<R>,
     drawn: impl Fn() -> D + 'static,
 ) -> AnyView
 where
-    N: nativeview_view::View + 'static,
-    D: nativeview_view::View + 'static,
+    R: Fn() -> crate::recipes::CheckboxRecipeSlots + Clone + 'static,
+    D: View + 'static,
 {
-    AnyView::new(crate::presentation::leaf_presentation::<
-        nativeview_checkbox::Checkbox,
-        _,
-        _,
-    >(presentation, native, drawn))
+    #[cfg(feature = "checkbox")]
+    {
+        let native = move || {
+            let field = FieldText::new(
+                &field_base_id("nv-checkbox", native_props.id, native_props.test_id),
+                native_props.label,
+                native_props.accessibility_label,
+            );
+            let mut mods = native_props.with.call();
+            mods.push(field.labelled_by_aria());
+            let mut leaf = crate::components::native_checkbox::NativeCheckbox::builder()
+                .checked(native_props.checked)
+                .disabled(native_props.disabled)
+                .label(native_props.label)
+                .value(native_props.value)
+                .id(native_props.id)
+                .aria_describedby(native_props.aria_describedby)
+                .accessibility_label(native_props.accessibility_label)
+                .test_id(native_props.test_id)
+                .with(mods);
+            if let Some(n) = native_props.name.clone() {
+                leaf = leaf.name(n);
+            }
+            if let Some(cb) = native_props.on_change {
+                leaf = leaf.on_change(cb);
+            }
+            if let Some(act) = native_props.action.clone() {
+                leaf = leaf.action(act);
+            }
+            let checked = native_props.checked;
+            let toggle = toggle_on_label_press(
+                native_props.disabled,
+                move || untrack(|| checked.get()).toggled_bool(),
+                native_props.on_change,
+                native_props.action.clone(),
+            );
+            let CheckboxSlots { root: slot_root, label: slot_label, .. } =
+                native_props.slots.clone();
+            let resolve_root = native_props.resolve_slots.clone();
+            let resolve_label = native_props.resolve_slots.clone();
+            let class: CopyProp<StyleSpec> = native_props.class;
+            let nv_style: CopyProp<Option<TypedStyle>> = native_props.nv_style;
+            field_root(
+                "checkbox-root",
+                move || merge_slot_and_class(resolve_root().root, slot_root.clone(), class.get()),
+                nv_style,
+            )
+            .child(leaf.build())
+            .child(field.label_view(
+                "checkbox-label",
+                move || resolve_label().label.merge(slot_label.clone()),
+                Some(toggle),
+            ))
+        };
+        AnyView::new(crate::presentation::leaf_presentation::<
+            nativeview_checkbox::Checkbox,
+            _,
+            _,
+        >(presentation, native, drawn))
+    }
+    #[cfg(not(feature = "checkbox"))]
+    {
+        let _ = (presentation, native_props);
+        AnyView::new(drawn())
+    }
 }
 
 /// Switches between native `nv.toggle` leaf and drawn `Switch` according to `presentation`.
@@ -266,8 +266,8 @@ pub fn switch_leaf_presentation<N, D>(
     drawn: impl Fn() -> D + 'static,
 ) -> AnyView
 where
-    N: nativeview_view::View + 'static,
-    D: nativeview_view::View + 'static,
+    N: View + 'static,
+    D: View + 'static,
 {
     AnyView::new(crate::presentation::leaf_presentation::<
         nativeview_toggle::Toggle,
@@ -330,7 +330,6 @@ pub fn switch_haptic_prop(
 
 /// The callback a checkable control's visible label fires on press: toggles it to `next()`
 /// through `on_change` and `action`, like pressing the control itself.
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
 pub fn toggle_on_label_press(
     disabled: CopyProp<bool>,
     next: impl Fn() -> bool + 'static,
@@ -356,7 +355,12 @@ pub fn toggle_on_label_press(
 pub fn hidden_input_view(name: String, value: nativeview_view::TextProp) -> AnyView {
     #[cfg(feature = "text-input")]
     {
-        AnyView::new(HiddenInput::builder().name(name).value(value).build())
+        AnyView::new(
+            crate::components::inputs::form_view::HiddenInput::builder()
+                .name(name)
+                .value(value)
+                .build(),
+        )
     }
     #[cfg(not(feature = "text-input"))]
     {
@@ -374,8 +378,8 @@ pub fn select_leaf_presentation<N, D>(
     drawn: impl Fn() -> D + 'static,
 ) -> AnyView
 where
-    N: nativeview_view::View + 'static,
-    D: nativeview_view::View + 'static,
+    N: View + 'static,
+    D: View + 'static,
 {
     #[cfg(feature = "select")]
     {
@@ -422,9 +426,7 @@ pub fn input_ai_suggestions_view(
             bar = bar.on_select(cb);
         } else if let Some(change_cb) = on_change {
             bar = bar.on_select(move |item: crate::SuggestionItem| {
-                if !nativeview_reactive::untrack(|| disabled.get())
-                    && !nativeview_reactive::untrack(|| read_only.get())
-                {
+                if !untrack(|| disabled.get()) && !untrack(|| read_only.get()) {
                     let _ = change_cb.try_call(item.value);
                 }
             });
@@ -449,11 +451,6 @@ pub fn input_ai_suggestions_view(
         AnyView::empty()
     }
 }
-
-/// Ensures `TextProp` stays referenced when `text-input` is enabled without unused-import lints.
-#[cfg(feature = "text-input")]
-#[allow(dead_code)]
-fn _text_prop_anchor(_: TextProp) {}
 
 /// Attaches or detaches manual-popover overlay + HTML semantics for a floating [`crate::SheetDock`].
 #[cfg(feature = "overlays")]

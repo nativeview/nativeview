@@ -9,7 +9,7 @@ use nativeview_view::{
     component, ChildrenFn, ModifierList, OptProp, OptTextProp, Prop, View,
 };
 
-pub use super::sheet::{
+pub use crate::components::overlays::sheet::{
     DragHandoff, PresenterEffectConfig, Sheet, SheetDetent, SheetEdge, SheetSnapOutcome,
     SheetState, SheetVariant,
 };

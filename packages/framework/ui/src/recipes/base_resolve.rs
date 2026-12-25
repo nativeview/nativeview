@@ -1,5 +1,4 @@
-//! Thin per-widget base recipe dispatch injecting the active [`Skin`] and `terminal` flag into
-//! each recipe's declarative `recipe!` axes.
+//! Thin per-widget base recipe dispatch after [`super::RecipeTheme`] injects `(skin, terminal)`.
 //!
 //! All skin and terminal styling lives as declarative `recipe!` data in [`super::controls`] and
 //! [`super::overlays`] (zero hand-coded `tw!()` overrides in Rust), so copying a recipe or
@@ -10,6 +9,7 @@
 //! products (`ButtonRecipe`, `IconButtonRecipe`) cache their resolved slots in a bounded
 //! thread-local table so steady-state resolution also allocates nothing.
 
+use std::borrow::Cow;
 #[cfg(feature = "button")]
 use std::cell::RefCell;
 
@@ -26,15 +26,114 @@ use super::controls::{
 };
 use super::controls::{
     BadgeRecipe, BadgeRecipeProps, BadgeRecipeSlots, CardRecipe, CardRecipeProps, CardRecipeSlots,
-    InputRecipe, InputRecipeProps, InputRecipeSlots,
+    CheckboxRecipeProps, DialogRecipeProps, InputRecipe, InputRecipeProps, InputRecipeSlots,
+    SwitchRecipeProps, TabsRecipeProps,
 };
+use super::data::{
+    AccordionRecipeProps, CollapsibleRecipeProps, DatePickerRecipeProps, SeparatorRecipeProps,
+    TableRecipeProps,
+};
+use super::forms::{
+    GaugeRecipeProps, ProgressRecipeProps, RadioGroupRecipeProps, SliderRecipeProps,
+};
+use super::navigation::{AppShellRecipeProps, NavbarRecipeProps, ToolbarRecipeProps};
 #[cfg(feature = "overlays")]
 use super::overlays::{
-    ComboboxRecipe, ComboboxRecipeProps, ComboboxRecipeSlots, ContextMenuRecipe,
-    ContextMenuRecipeProps, ContextMenuRecipeSlots, DropdownMenuRecipe, DropdownMenuRecipeProps,
-    DropdownMenuRecipeSlots, PopoverRecipe, PopoverRecipeProps, PopoverRecipeSlots, SelectRecipe,
-    SelectRecipeProps, SelectRecipeSlots,
+    BottomSheetRecipeProps, ComboboxRecipe, ComboboxRecipeProps, ComboboxRecipeSlots,
+    ContextMenuRecipe, ContextMenuRecipeProps, ContextMenuRecipeSlots, DropdownMenuRecipe,
+    DropdownMenuRecipeProps, DropdownMenuRecipeSlots, HoverCardRecipeProps, PopoverRecipe,
+    PopoverRecipeProps, PopoverRecipeSlots, SelectRecipe, SelectRecipeProps, SelectRecipeSlots,
+    SheetDockRecipeProps, SheetRecipeProps, ToastRecipeProps, TooltipRecipeProps,
 };
+
+/// Injects the active [`super::RecipeTheme`] `(skin, terminal)` into recipes declaring those axes.
+pub(crate) trait TuneSkinLook: Clone {
+    #[inline]
+    fn tune_skin_look(&self, _skin: Skin, _terminal: bool) -> Cow<'_, Self> {
+        Cow::Borrowed(self)
+    }
+}
+
+macro_rules! impl_tune_skin_look {
+    ($($(#[$meta:meta])* $ty:ty),* $(,)?) => {
+        $(
+            $(#[$meta])*
+            impl TuneSkinLook for $ty {
+                #[inline]
+                fn tune_skin_look(&self, skin: Skin, terminal: bool) -> Cow<'_, Self> {
+                    if self.skin == skin && self.terminal == terminal {
+                        Cow::Borrowed(self)
+                    } else {
+                        let mut tuned = self.clone();
+                        tuned.skin = skin;
+                        tuned.terminal = terminal;
+                        Cow::Owned(tuned)
+                    }
+                }
+            }
+        )*
+    };
+}
+
+macro_rules! impl_noop_skin_look {
+    ($($(#[$meta:meta])* $ty:ty),* $(,)?) => {
+        $(
+            $(#[$meta])*
+            impl TuneSkinLook for $ty {}
+        )*
+    };
+}
+
+impl_tune_skin_look!(
+    #[cfg(feature = "button")]
+    ButtonRecipeProps,
+    #[cfg(feature = "button")]
+    IconButtonRecipeProps,
+    BadgeRecipeProps,
+    CardRecipeProps,
+    InputRecipeProps,
+    #[cfg(feature = "overlays")]
+    SelectRecipeProps,
+    #[cfg(feature = "overlays")]
+    ComboboxRecipeProps,
+    #[cfg(feature = "overlays")]
+    PopoverRecipeProps,
+    #[cfg(feature = "overlays")]
+    DropdownMenuRecipeProps,
+    #[cfg(feature = "overlays")]
+    ContextMenuRecipeProps,
+);
+
+impl_noop_skin_look!(
+    DialogRecipeProps,
+    TabsRecipeProps,
+    SwitchRecipeProps,
+    CheckboxRecipeProps,
+    SliderRecipeProps,
+    RadioGroupRecipeProps,
+    ProgressRecipeProps,
+    GaugeRecipeProps,
+    AccordionRecipeProps,
+    CollapsibleRecipeProps,
+    TableRecipeProps,
+    DatePickerRecipeProps,
+    SeparatorRecipeProps,
+    NavbarRecipeProps,
+    ToolbarRecipeProps,
+    AppShellRecipeProps,
+    #[cfg(feature = "overlays")]
+    SheetRecipeProps,
+    #[cfg(feature = "overlays")]
+    SheetDockRecipeProps,
+    #[cfg(feature = "overlays")]
+    BottomSheetRecipeProps,
+    #[cfg(feature = "overlays")]
+    HoverCardRecipeProps,
+    #[cfg(feature = "overlays")]
+    TooltipRecipeProps,
+    #[cfg(feature = "overlays")]
+    ToastRecipeProps,
+);
 
 #[cfg(feature = "button")]
 const MAX_SLOT_CACHE_ENTRIES: usize = 1024;
@@ -68,128 +167,74 @@ const fn skin_key(skin: Skin, terminal: bool, bits: u64) -> u64 {
 }
 
 #[cfg(feature = "button")]
-pub(crate) fn button(
-    skin: Skin,
-    terminal: bool,
-    props: &ButtonRecipeProps,
-) -> ButtonRecipeSlots {
-    let mut tuned = props.clone();
-    tuned.skin = skin;
-    tuned.terminal = terminal;
-    let bits = (tuned.variant as u64)
-        | ((tuned.size as u64) << 4)
-        | ((tuned.loading as u64) << 8)
-        | ((tuned.disabled as u64) << 9);
+pub(crate) fn button(props: &ButtonRecipeProps) -> ButtonRecipeSlots {
+    let bits = (props.variant as u64)
+        | ((props.size as u64) << 4)
+        | ((props.loading as u64) << 8)
+        | ((props.disabled as u64) << 9);
     cached_slots!(
         BUTTON_CACHE,
         ButtonRecipeSlots,
-        skin_key(skin, terminal, bits),
-        ButtonRecipe.resolve_slots(&tuned)
+        skin_key(props.skin, props.terminal, bits),
+        ButtonRecipe.resolve_slots(props)
     )
 }
 
 #[cfg(feature = "button")]
-pub(crate) fn icon_button(
-    skin: Skin,
-    terminal: bool,
-    props: &IconButtonRecipeProps,
-) -> IconButtonRecipeSlots {
-    let mut tuned = props.clone();
-    tuned.skin = skin;
-    tuned.terminal = terminal;
-    let bits = (tuned.variant as u64)
-        | ((tuned.size as u64) << 4)
-        | ((tuned.loading as u64) << 8)
-        | ((tuned.disabled as u64) << 9);
+pub(crate) fn icon_button(props: &IconButtonRecipeProps) -> IconButtonRecipeSlots {
+    let bits = (props.variant as u64)
+        | ((props.size as u64) << 4)
+        | ((props.loading as u64) << 8)
+        | ((props.disabled as u64) << 9);
     cached_slots!(
         ICON_BUTTON_CACHE,
         IconButtonRecipeSlots,
-        skin_key(skin, terminal, bits),
-        IconButtonRecipe.resolve_slots(&tuned)
+        skin_key(props.skin, props.terminal, bits),
+        IconButtonRecipe.resolve_slots(props)
     )
 }
 
 #[inline]
-pub(crate) fn badge(skin: Skin, terminal: bool, props: &BadgeRecipeProps) -> BadgeRecipeSlots {
-    let mut tuned = props.clone();
-    tuned.skin = skin;
-    tuned.terminal = terminal;
-    BadgeRecipe.resolve_slots(&tuned)
+pub(crate) fn badge(props: &BadgeRecipeProps) -> BadgeRecipeSlots {
+    BadgeRecipe.resolve_slots(props)
 }
 
 #[inline]
-pub(crate) fn card(skin: Skin, terminal: bool, props: &CardRecipeProps) -> CardRecipeSlots {
-    let mut tuned = props.clone();
-    tuned.skin = skin;
-    tuned.terminal = terminal;
-    CardRecipe.resolve_slots(&tuned)
+pub(crate) fn card(props: &CardRecipeProps) -> CardRecipeSlots {
+    CardRecipe.resolve_slots(props)
 }
 
 #[inline]
-pub(crate) fn input(skin: Skin, terminal: bool, props: &InputRecipeProps) -> InputRecipeSlots {
-    let mut tuned = props.clone();
-    tuned.skin = skin;
-    tuned.terminal = terminal;
-    InputRecipe.resolve_slots(&tuned)
+pub(crate) fn input(props: &InputRecipeProps) -> InputRecipeSlots {
+    InputRecipe.resolve_slots(props)
 }
 
 #[cfg(feature = "overlays")]
 #[inline]
-pub(crate) fn select(skin: Skin, terminal: bool, props: &SelectRecipeProps) -> SelectRecipeSlots {
-    let mut tuned = props.clone();
-    tuned.skin = skin;
-    tuned.terminal = terminal;
-    SelectRecipe.resolve_slots(&tuned)
+pub(crate) fn select(props: &SelectRecipeProps) -> SelectRecipeSlots {
+    SelectRecipe.resolve_slots(props)
 }
 
 #[cfg(feature = "overlays")]
 #[inline]
-pub(crate) fn popover(
-    skin: Skin,
-    terminal: bool,
-    props: &PopoverRecipeProps,
-) -> PopoverRecipeSlots {
-    let mut tuned = props.clone();
-    tuned.skin = skin;
-    tuned.terminal = terminal;
-    PopoverRecipe.resolve_slots(&tuned)
+pub(crate) fn popover(props: &PopoverRecipeProps) -> PopoverRecipeSlots {
+    PopoverRecipe.resolve_slots(props)
 }
 
 #[cfg(feature = "overlays")]
 #[inline]
-pub(crate) fn combobox(
-    skin: Skin,
-    terminal: bool,
-    props: &ComboboxRecipeProps,
-) -> ComboboxRecipeSlots {
-    let mut tuned = props.clone();
-    tuned.skin = skin;
-    tuned.terminal = terminal;
-    ComboboxRecipe.resolve_slots(&tuned)
+pub(crate) fn combobox(props: &ComboboxRecipeProps) -> ComboboxRecipeSlots {
+    ComboboxRecipe.resolve_slots(props)
 }
 
 #[cfg(feature = "overlays")]
 #[inline]
-pub(crate) fn dropdown_menu(
-    skin: Skin,
-    terminal: bool,
-    props: &DropdownMenuRecipeProps,
-) -> DropdownMenuRecipeSlots {
-    let mut tuned = props.clone();
-    tuned.skin = skin;
-    tuned.terminal = terminal;
-    DropdownMenuRecipe.resolve_slots(&tuned)
+pub(crate) fn dropdown_menu(props: &DropdownMenuRecipeProps) -> DropdownMenuRecipeSlots {
+    DropdownMenuRecipe.resolve_slots(props)
 }
 
 #[cfg(feature = "overlays")]
 #[inline]
-pub(crate) fn context_menu(
-    skin: Skin,
-    terminal: bool,
-    props: &ContextMenuRecipeProps,
-) -> ContextMenuRecipeSlots {
-    let mut tuned = props.clone();
-    tuned.skin = skin;
-    tuned.terminal = terminal;
-    ContextMenuRecipe.resolve_slots(&tuned)
+pub(crate) fn context_menu(props: &ContextMenuRecipeProps) -> ContextMenuRecipeSlots {
+    ContextMenuRecipe.resolve_slots(props)
 }

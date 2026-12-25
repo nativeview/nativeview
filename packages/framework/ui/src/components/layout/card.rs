@@ -46,7 +46,8 @@ pub fn Card(
     let class = class.into_copy();
     let nv_style = nv_style.into_copy();
     let recipe_theme = try_use_recipe_theme();
-    let slot_root = slots.root;
+    let slot_root = slots.root.clone();
+    crate::parts::CardSlotsContext::provide(slots);
 
     let root_class = Prop::Derived(Box::new(move || {
         let props = CardRecipeProps {
@@ -103,6 +104,36 @@ pub fn Card(
     node.child(children)
 }
 
+fn card_section(
+    data_slot: &'static str,
+    slot_picker: fn(CardSlots) -> StyleSpec,
+    class: Prop<StyleSpec>,
+    nv_style: OptProp<TypedStyle>,
+    with: ModifierList,
+    test_id: OptTextProp,
+    children: AnyView,
+) -> impl View {
+    let class = class.into_copy();
+    let recipe_theme = try_use_recipe_theme();
+    let slot_override = crate::parts::CardSlotsContext::try_use()
+        .map(slot_picker)
+        .unwrap_or_default();
+    Node::new()
+        .test_id(test_id)
+        .data_slot(data_slot)
+        .with(with)
+        .class(move || {
+            let props = CardRecipeProps::default();
+            let resolved = match recipe_theme {
+                Some(sig) => sig.with(|rt| rt.resolve_card(&props)),
+                None => CardRecipe.resolve_slots(&props),
+            };
+            merge_slot_and_class(slot_picker(resolved), slot_override.clone(), class.get())
+        })
+        .style_opt(nv_style)
+        .child(children)
+}
+
 /// Top header container inside a [`Card`], styled by [`CardRecipe`]'s `header` slot.
 #[component]
 pub fn CardHeader(
@@ -112,22 +143,7 @@ pub fn CardHeader(
     #[prop(default)] test_id: OptTextProp,
     children: AnyView,
 ) -> impl View {
-    let class = class.into_copy();
-    let recipe_theme = try_use_recipe_theme();
-    Node::new()
-        .test_id(test_id)
-        .data_slot("card-header")
-        .with(with)
-        .class(move || {
-            let props = CardRecipeProps::default();
-            let resolved = match recipe_theme {
-                Some(sig) => sig.with(|rt| rt.resolve_card(&props)),
-                None => CardRecipe.resolve_slots(&props),
-            };
-            resolved.header.merge(class.get())
-        })
-        .style_opt(nv_style)
-        .child(children)
+    card_section("card-header", |s| s.header, class, nv_style, with, test_id, children)
 }
 
 /// Title container inside a [`CardHeader`], styled by [`CardRecipe`]'s `title` slot.
@@ -139,22 +155,7 @@ pub fn CardTitle(
     #[prop(default)] test_id: OptTextProp,
     children: AnyView,
 ) -> impl View {
-    let class = class.into_copy();
-    let recipe_theme = try_use_recipe_theme();
-    Node::new()
-        .test_id(test_id)
-        .data_slot("card-title")
-        .with(with)
-        .class(move || {
-            let props = CardRecipeProps::default();
-            let resolved = match recipe_theme {
-                Some(sig) => sig.with(|rt| rt.resolve_card(&props)),
-                None => CardRecipe.resolve_slots(&props),
-            };
-            resolved.title.merge(class.get())
-        })
-        .style_opt(nv_style)
-        .child(children)
+    card_section("card-title", |s| s.title, class, nv_style, with, test_id, children)
 }
 
 /// Subtitle / supporting description inside a [`CardHeader`], styled by [`CardRecipe`]'s
@@ -167,22 +168,7 @@ pub fn CardDescription(
     #[prop(default)] test_id: OptTextProp,
     children: AnyView,
 ) -> impl View {
-    let class = class.into_copy();
-    let recipe_theme = try_use_recipe_theme();
-    Node::new()
-        .test_id(test_id)
-        .data_slot("card-description")
-        .with(with)
-        .class(move || {
-            let props = CardRecipeProps::default();
-            let resolved = match recipe_theme {
-                Some(sig) => sig.with(|rt| rt.resolve_card(&props)),
-                None => CardRecipe.resolve_slots(&props),
-            };
-            resolved.description.merge(class.get())
-        })
-        .style_opt(nv_style)
-        .child(children)
+    card_section("card-description", |s| s.description, class, nv_style, with, test_id, children)
 }
 
 /// Main body container inside a [`Card`], styled by [`CardRecipe`]'s `content` slot.
@@ -194,22 +180,7 @@ pub fn CardContent(
     #[prop(default)] test_id: OptTextProp,
     children: AnyView,
 ) -> impl View {
-    let class = class.into_copy();
-    let recipe_theme = try_use_recipe_theme();
-    Node::new()
-        .test_id(test_id)
-        .data_slot("card-content")
-        .with(with)
-        .class(move || {
-            let props = CardRecipeProps::default();
-            let resolved = match recipe_theme {
-                Some(sig) => sig.with(|rt| rt.resolve_card(&props)),
-                None => CardRecipe.resolve_slots(&props),
-            };
-            resolved.content.merge(class.get())
-        })
-        .style_opt(nv_style)
-        .child(children)
+    card_section("card-content", |s| s.content, class, nv_style, with, test_id, children)
 }
 
 /// Action footer row inside a [`Card`], styled by [`CardRecipe`]'s `footer` slot.
@@ -221,20 +192,5 @@ pub fn CardFooter(
     #[prop(default)] test_id: OptTextProp,
     children: AnyView,
 ) -> impl View {
-    let class = class.into_copy();
-    let recipe_theme = try_use_recipe_theme();
-    Node::new()
-        .test_id(test_id)
-        .data_slot("card-footer")
-        .with(with)
-        .class(move || {
-            let props = CardRecipeProps::default();
-            let resolved = match recipe_theme {
-                Some(sig) => sig.with(|rt| rt.resolve_card(&props)),
-                None => CardRecipe.resolve_slots(&props),
-            };
-            resolved.footer.merge(class.get())
-        })
-        .style_opt(nv_style)
-        .child(children)
+    card_section("card-footer", |s| s.footer, class, nv_style, with, test_id, children)
 }

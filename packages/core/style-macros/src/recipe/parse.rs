@@ -119,18 +119,22 @@ impl Parse for RecipeDef {
         braced!(body in input);
 
         let mut slots = None;
+        let mut slots_span = None;
         let mut extra_slots = Vec::new();
+        let mut extra_slots_span = None;
         let mut base = Vec::new();
         let mut variants = Vec::new();
         let mut compound_variants = Vec::new();
         let mut compound_slots = Vec::new();
         let mut default_variants = Vec::new();
+        let mut default_variants_span = None;
 
         while !body.is_empty() {
             let section: Ident = body.parse()?;
             let _: Token![:] = body.parse()?;
             match section.to_string().as_str() {
                 "slots" => {
+                    slots_span = Some(section.span());
                     let inner;
                     braced!(inner in body);
                     let list: Punctuated<Ident, Token![,]> =
@@ -138,6 +142,7 @@ impl Parse for RecipeDef {
                     slots = Some(list.into_iter().collect());
                 }
                 "extra_slots" => {
+                    extra_slots_span = Some(section.span());
                     let inner;
                     braced!(inner in body);
                     let list: Punctuated<Ident, Token![,]> =
@@ -172,6 +177,7 @@ impl Parse for RecipeDef {
                     }
                 }
                 "default_variants" => {
+                    default_variants_span = Some(section.span());
                     default_variants = parse_condition_block(&body)?;
                 }
                 other => {
@@ -194,15 +200,21 @@ impl Parse for RecipeDef {
         }
 
         if matches!(mode, RecipeMode::OverrideFor(_)) {
-            if !extra_slots.is_empty() {
+            if let Some(span) = slots_span {
                 return Err(syn::Error::new(
-                    extra_slots[0].span(),
+                    span,
+                    "`slots` is not allowed on a `for` override recipe because it reuses the target recipe's `Slots` type",
+                ));
+            }
+            if let Some(span) = extra_slots_span {
+                return Err(syn::Error::new(
+                    span,
                     "`extra_slots` is not allowed on a `for` override recipe because it reuses the target recipe's `Slots` type",
                 ));
             }
-            if !default_variants.is_empty() {
+            if let Some(span) = default_variants_span {
                 return Err(syn::Error::new(
-                    default_variants[0].axis.span(),
+                    span,
                     "`default_variants` is not allowed on a `for` override recipe because defaults come from the target recipe's `Props` type",
                 ));
             }

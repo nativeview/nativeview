@@ -8,25 +8,16 @@ use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::{AlignItems, FlexDirection, Overflow};
 use nativeview_view::{AnyView, For, Node, Prop, Show};
 
-use crate::parts::use_is_rtl;
+use crate::parts::{
+    slider_fill_span, slider_fluid_icon_nudge, slider_fluid_stretch, slider_fluid_track_thickness,
+    slider_neutral_fraction, slider_tick_fraction, slider_tick_metrics, use_is_rtl,
+};
 use crate::components::slider_state::SliderRange;
 use crate::focus::Orientation;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::{Theme, use_theme};
 
-#[cfg(feature = "slider")]
-pub use nativeview_slider::SliderStyle;
-
-/// Visual and interaction style of a [`super::slider::Slider`].
-#[cfg(not(feature = "slider"))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum SliderStyle {
-    /// Standard slider with a thumb handle.
-    #[default]
-    Default,
-    /// Thumbless fluid capsule track that expands on press and rubber-band stretches at bounds.
-    Fluid,
-}
+pub use crate::parts::SliderStyle;
 
 /// Steps `cur` by `delta` discrete tick indices within `[lo, hi]` for `tick_count >= 2`,
 /// clamping to `0..=tick_count - 1`.
@@ -64,24 +55,7 @@ pub(crate) fn fluid_stretch_for_norm(norm: f32, invert_axis: bool) -> f32 {
     } else {
         0.0
     };
-    #[cfg(feature = "slider")]
-    {
-        use nativeview_slider::policy::{slider_default_length, slider_fluid_stretch_limit};
-        nativeview_slider::rubber_band_stretch(
-            over * slider_default_length(),
-            slider_fluid_stretch_limit(),
-        )
-    }
-    #[cfg(not(feature = "slider"))]
-    {
-        if !over.is_finite() || over == 0.0 {
-            return 0.0;
-        }
-        let lim = 17.0f64;
-        let abs_x = f64::from((over * 160.0).abs());
-        let mag = (abs_x * lim * 0.55) / (lim + 0.55 * abs_x);
-        (if over < 0.0 { -mag } else { mag }) as f32
-    }
+    slider_fluid_stretch(over)
 }
 
 /// Applies the rubber-band overscroll transform along the slider's travel axis.
@@ -118,27 +92,7 @@ pub(crate) fn apply_fluid_rail_style(
     dragging: bool,
     stretch: f32,
 ) -> TypedStyle {
-    #[cfg(feature = "slider")]
-    let thick = {
-        use nativeview_slider::policy::{
-            slider_fluid_expanded_thickness, slider_fluid_rest_thickness,
-            slider_fluid_stretch_limit,
-        };
-        let lim = slider_fluid_stretch_limit();
-        nativeview_slider::fluid_track_thickness(
-            slider_fluid_rest_thickness(),
-            slider_fluid_expanded_thickness(),
-            if dragging { 1.0 } else { 0.0 },
-            stretch / lim,
-        )
-    };
-    #[cfg(not(feature = "slider"))]
-    let thick = {
-        let lim = 17.0f32;
-        let base = if dragging { 14.0 } else { 7.0 };
-        let sr = (stretch.abs() / lim).clamp(0.0, 1.0);
-        (base * (1.0 - 0.14 * sr)).max(1.0)
-    };
+    let thick = slider_fluid_track_thickness(dragging, stretch);
     // Crisp borderless filled capsule: always keep `theme.radius.full` + `overflow(Overflow::Hidden)`
     // so corners stay perfectly semicircular across 7px <-> 14px expansion without radius lag.
     s = s
@@ -169,15 +123,7 @@ pub(crate) fn slider_ticks_layer(
     orientation: CopyProp<Orientation>,
     direction: CopyProp<Option<LayoutDirection>>,
 ) -> impl nativeview_view::View {
-    #[cfg(not(feature = "slider"))]
-    let _ = neutral;
-    #[cfg(feature = "slider")]
-    let (max_ticks, tick_d) = (
-        nativeview_slider::policy::slider_max_rendered_ticks(),
-        nativeview_slider::policy::slider_tick_diameter(),
-    );
-    #[cfg(not(feature = "slider"))]
-    let (max_ticks, tick_d) = (51u16, 4.0f32);
+    let (max_ticks, tick_d) = slider_tick_metrics();
 
     Show::new(
         CopyProp::from_derived(move || tick_count.get() >= 2),
@@ -216,24 +162,16 @@ pub(crate) fn slider_ticks_layer(
                         Node::new().data_slot("slider-tick").style(move || {
                             let i = idx_sig.get();
                             let count = tick_count.get().min(max_ticks).max(2);
-                            #[cfg(feature = "slider")]
-                            let tf = nativeview_slider::slider_tick_fraction(i, count);
-                            #[cfg(not(feature = "slider"))]
-                            let tf = f32::from(i) / f32::from(count - 1);
+                            let tf = slider_tick_fraction(i, count);
 
                             let r = range.get();
                             let frac = r.percent(current.get()) / 100.0;
-                            #[cfg(feature = "slider")]
-                            let (fill_start, fill_end) = {
-                                let nf = nativeview_slider::slider_neutral_fraction(
-                                    neutral.get().map(|v| v as f32),
-                                    r.min() as f32,
-                                    r.max() as f32,
-                                );
-                                nativeview_slider::slider_fill_span(frac, nf)
-                            };
-                            #[cfg(not(feature = "slider"))]
-                            let (fill_start, fill_end) = (0.0f32, frac);
+                            let nf = slider_neutral_fraction(
+                                neutral.get().map(|v| v as f32),
+                                r.min() as f32,
+                                r.max() as f32,
+                            );
+                            let (fill_start, fill_end) = slider_fill_span(frac, nf);
 
                             let on_active = fill_end > fill_start
                                 && tf >= fill_start - 1e-4
@@ -294,19 +232,7 @@ pub(crate) fn slider_neutral_marker_layer(
     let neutral_frac = move || -> Option<f32> {
         let nv = neutral.get()?;
         let r = range.get();
-        #[cfg(feature = "slider")]
-        {
-            nativeview_slider::slider_neutral_fraction(Some(nv as f32), r.min() as f32, r.max() as f32)
-        }
-        #[cfg(not(feature = "slider"))]
-        {
-            let span = r.max() - r.min();
-            if span > 0.0 && nv >= r.min() && nv <= r.max() {
-                Some(((nv - r.min()) / span) as f32)
-            } else {
-                None
-            }
-        }
+        slider_neutral_fraction(Some(nv as f32), r.min() as f32, r.max() as f32)
     };
 
     Show::new(
@@ -362,28 +288,8 @@ pub(crate) fn slider_neutral_marker_layer(
 
 #[inline]
 fn nudge_style(stretch: f32, is_leading: bool, is_vertical: bool, is_rtl: bool) -> TypedStyle {
-    #[cfg(feature = "slider")]
-    let max_nudge = nativeview_slider::policy::slider_fluid_icon_nudge();
-    #[cfg(not(feature = "slider"))]
-    let max_nudge = 8.0f32;
-
     let active = if is_leading { stretch < 0.0 } else { stretch > 0.0 };
-    let nudge = if active {
-        #[cfg(feature = "slider")]
-        {
-            nativeview_slider::fluid_icon_nudge(
-                stretch,
-                nativeview_slider::policy::slider_fluid_stretch_limit(),
-                max_nudge,
-            )
-        }
-        #[cfg(not(feature = "slider"))]
-        {
-            (stretch / 17.0).clamp(-1.0, 1.0) * max_nudge
-        }
-    } else {
-        0.0
-    };
+    let (nudge, max_nudge) = slider_fluid_icon_nudge(stretch, active);
     let mut s = TypedStyle::new().flex_shrink(0.0).transition_transform();
     if nudge.abs() > 1e-3 {
         let ratio = (nudge.abs() / max_nudge.max(1.0)).clamp(0.0, 1.0);

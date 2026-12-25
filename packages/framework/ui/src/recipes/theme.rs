@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use nativeview_style::SlotRecipe;
 
-use super::base_resolve;
+use super::base_resolve::{self, TuneSkinLook};
 #[cfg(feature = "button")]
 use super::controls::{
     ButtonRecipeProps, ButtonRecipeSlots, IconButtonRecipeProps, IconButtonRecipeSlots,
@@ -133,14 +133,12 @@ macro_rules! define_recipe_theme_slots {
                     mut self,
                     f: impl Fn(&$props, &mut $slots) + Send + Sync + 'static,
                 ) -> Self {
-                    let skin = self.skin;
-                    let terminal = self.terminal;
                     let ov = self.overrides_mut();
                     let prev = ov.$field.take();
                     ov.$field = Some(Arc::new(move |props| {
                         let mut slots = match prev {
                             Some(ref p) => p(props),
-                            None => ($base_fn)(skin, terminal, props),
+                            None => ($base_fn)(props),
                         };
                         f(props, &mut slots);
                         slots
@@ -152,12 +150,13 @@ macro_rules! define_recipe_theme_slots {
                 #[doc = concat!("Resolves the ", $doc_target, " recipe slots for `props`.")]
                 #[inline]
                 pub fn $resolve_fn(&self, props: &$props) -> $slots {
+                    let tuned = props.tune_skin_look(self.skin, self.terminal);
                     if let Some(ref ov) = self.overrides
                         && let Some(ref f) = ov.$field
                     {
-                        return f(props);
+                        return f(&tuned);
                     }
-                    ($base_fn)(self.skin, self.terminal, props)
+                    ($base_fn)(&tuned)
                 }
             )*
         }
@@ -322,7 +321,7 @@ define_recipe_theme_slots! {
         with_dialog_recipe,
         extend_dialog,
         resolve_dialog,
-        |_, _, props: &DialogRecipeProps| DialogRecipe.resolve_slots(props),
+        |props: &DialogRecipeProps| DialogRecipe.resolve_slots(props),
         DialogRecipeProps,
         DialogRecipeSlots,
         "`Dialog`"
@@ -331,7 +330,7 @@ define_recipe_theme_slots! {
         with_tabs_recipe,
         extend_tabs,
         resolve_tabs,
-        |_, _, props: &TabsRecipeProps| TabsRecipe.resolve_slots(props),
+        |props: &TabsRecipeProps| TabsRecipe.resolve_slots(props),
         TabsRecipeProps,
         TabsRecipeSlots,
         "`TabsRoot`"
@@ -340,7 +339,7 @@ define_recipe_theme_slots! {
         with_switch_recipe,
         extend_switch,
         resolve_switch,
-        |_, _, props: &SwitchRecipeProps| SwitchRecipe.resolve_slots(props),
+        |props: &SwitchRecipeProps| SwitchRecipe.resolve_slots(props),
         SwitchRecipeProps,
         SwitchRecipeSlots,
         "`Switch`"
@@ -349,7 +348,7 @@ define_recipe_theme_slots! {
         with_checkbox_recipe,
         extend_checkbox,
         resolve_checkbox,
-        |_, _, props: &CheckboxRecipeProps| CheckboxRecipe.resolve_slots(props),
+        |props: &CheckboxRecipeProps| CheckboxRecipe.resolve_slots(props),
         CheckboxRecipeProps,
         CheckboxRecipeSlots,
         "`Checkbox`"
@@ -358,7 +357,7 @@ define_recipe_theme_slots! {
         with_slider_recipe,
         extend_slider,
         resolve_slider,
-        |_, _, props: &SliderRecipeProps| SliderRecipe.resolve_slots(props),
+        |props: &SliderRecipeProps| SliderRecipe.resolve_slots(props),
         SliderRecipeProps,
         SliderRecipeSlots,
         "[`crate::Slider`]"
@@ -367,7 +366,7 @@ define_recipe_theme_slots! {
         with_radio_group_recipe,
         extend_radio_group,
         resolve_radio_group,
-        |_, _, props: &RadioGroupRecipeProps| RadioGroupRecipe.resolve_slots(props),
+        |props: &RadioGroupRecipeProps| RadioGroupRecipe.resolve_slots(props),
         RadioGroupRecipeProps,
         RadioGroupRecipeSlots,
         "`RadioGroup`"
@@ -376,7 +375,7 @@ define_recipe_theme_slots! {
         with_progress_recipe,
         extend_progress,
         resolve_progress,
-        |_, _, props: &ProgressRecipeProps| ProgressRecipe.resolve_slots(props),
+        |props: &ProgressRecipeProps| ProgressRecipe.resolve_slots(props),
         ProgressRecipeProps,
         ProgressRecipeSlots,
         "`Progress`"
@@ -385,7 +384,7 @@ define_recipe_theme_slots! {
         with_gauge_recipe,
         extend_gauge,
         resolve_gauge,
-        |_, _, props: &GaugeRecipeProps| GaugeRecipe.resolve_slots(props),
+        |props: &GaugeRecipeProps| GaugeRecipe.resolve_slots(props),
         GaugeRecipeProps,
         GaugeRecipeSlots,
         "`Gauge`"
@@ -394,7 +393,7 @@ define_recipe_theme_slots! {
         with_accordion_recipe,
         extend_accordion,
         resolve_accordion,
-        |_, _, props: &AccordionRecipeProps| AccordionRecipe.resolve_slots(props),
+        |props: &AccordionRecipeProps| AccordionRecipe.resolve_slots(props),
         AccordionRecipeProps,
         AccordionRecipeSlots,
         "`Accordion`"
@@ -403,7 +402,7 @@ define_recipe_theme_slots! {
         with_collapsible_recipe,
         extend_collapsible,
         resolve_collapsible,
-        |_, _, props: &CollapsibleRecipeProps| CollapsibleRecipe.resolve_slots(props),
+        |props: &CollapsibleRecipeProps| CollapsibleRecipe.resolve_slots(props),
         CollapsibleRecipeProps,
         CollapsibleRecipeSlots,
         "[`crate::Collapsible`]"
@@ -412,7 +411,7 @@ define_recipe_theme_slots! {
         with_table_recipe,
         extend_table,
         resolve_table,
-        |_, _, props: &TableRecipeProps| TableRecipe.resolve_slots(props),
+        |props: &TableRecipeProps| TableRecipe.resolve_slots(props),
         TableRecipeProps,
         TableRecipeSlots,
         "[`crate::Table`]"
@@ -421,7 +420,7 @@ define_recipe_theme_slots! {
         with_date_picker_recipe,
         extend_date_picker,
         resolve_date_picker,
-        |_, _, props: &DatePickerRecipeProps| DatePickerRecipe.resolve_slots(props),
+        |props: &DatePickerRecipeProps| DatePickerRecipe.resolve_slots(props),
         DatePickerRecipeProps,
         DatePickerRecipeSlots,
         "`DatePicker`"
@@ -430,7 +429,7 @@ define_recipe_theme_slots! {
         with_separator_recipe,
         extend_separator,
         resolve_separator,
-        |_, _, props: &SeparatorRecipeProps| SeparatorRecipe.resolve_slots(props),
+        |props: &SeparatorRecipeProps| SeparatorRecipe.resolve_slots(props),
         SeparatorRecipeProps,
         SeparatorRecipeSlots,
         "[`crate::Separator`]"
@@ -439,7 +438,7 @@ define_recipe_theme_slots! {
         with_navbar_recipe,
         extend_navbar,
         resolve_navbar,
-        |_, _, props: &NavbarRecipeProps| NavbarRecipe.resolve_slots(props),
+        |props: &NavbarRecipeProps| NavbarRecipe.resolve_slots(props),
         NavbarRecipeProps,
         NavbarRecipeSlots,
         "[`crate::Navbar`]"
@@ -448,7 +447,7 @@ define_recipe_theme_slots! {
         with_toolbar_recipe,
         extend_toolbar,
         resolve_toolbar,
-        |_, _, props: &ToolbarRecipeProps| ToolbarRecipe.resolve_slots(props),
+        |props: &ToolbarRecipeProps| ToolbarRecipe.resolve_slots(props),
         ToolbarRecipeProps,
         ToolbarRecipeSlots,
         "[`crate::Toolbar`]"
@@ -457,7 +456,7 @@ define_recipe_theme_slots! {
         with_app_shell_recipe,
         extend_app_shell,
         resolve_app_shell,
-        |_, _, props: &AppShellRecipeProps| AppShellRecipe.resolve_slots(props),
+        |props: &AppShellRecipeProps| AppShellRecipe.resolve_slots(props),
         AppShellRecipeProps,
         AppShellRecipeSlots,
         "[`crate::AppShell`]"
@@ -487,7 +486,7 @@ define_recipe_theme_slots! {
         with_sheet_recipe,
         extend_sheet,
         resolve_sheet,
-        |_, _, props: &SheetRecipeProps| SheetRecipe.resolve_slots(props),
+        |props: &SheetRecipeProps| SheetRecipe.resolve_slots(props),
         SheetRecipeProps,
         SheetRecipeSlots,
         "[`crate::Sheet`]"
@@ -497,7 +496,7 @@ define_recipe_theme_slots! {
         with_sheet_dock_recipe,
         extend_sheet_dock,
         resolve_sheet_dock,
-        |_, _, props: &SheetDockRecipeProps| SheetDockRecipe.resolve_slots(props),
+        |props: &SheetDockRecipeProps| SheetDockRecipe.resolve_slots(props),
         SheetDockRecipeProps,
         SheetDockRecipeSlots,
         "[`crate::SheetDock`]"
@@ -507,7 +506,7 @@ define_recipe_theme_slots! {
         with_bottom_sheet_recipe,
         extend_bottom_sheet,
         resolve_bottom_sheet,
-        |_, _, props: &BottomSheetRecipeProps| BottomSheetRecipe.resolve_slots(props),
+        |props: &BottomSheetRecipeProps| BottomSheetRecipe.resolve_slots(props),
         BottomSheetRecipeProps,
         BottomSheetRecipeSlots,
         "[`crate::BottomSheet`]"
@@ -547,7 +546,7 @@ define_recipe_theme_slots! {
         with_hover_card_recipe,
         extend_hover_card,
         resolve_hover_card,
-        |_, _, props: &HoverCardRecipeProps| HoverCardRecipe.resolve_slots(props),
+        |props: &HoverCardRecipeProps| HoverCardRecipe.resolve_slots(props),
         HoverCardRecipeProps,
         HoverCardRecipeSlots,
         "[`crate::HoverCard`]"
@@ -557,7 +556,7 @@ define_recipe_theme_slots! {
         with_tooltip_recipe,
         extend_tooltip,
         resolve_tooltip,
-        |_, _, props: &TooltipRecipeProps| TooltipRecipe.resolve_slots(props),
+        |props: &TooltipRecipeProps| TooltipRecipe.resolve_slots(props),
         TooltipRecipeProps,
         TooltipRecipeSlots,
         "[`crate::Tooltip`]"
@@ -567,7 +566,7 @@ define_recipe_theme_slots! {
         with_toast_recipe,
         extend_toast,
         resolve_toast,
-        |_, _, props: &ToastRecipeProps| ToastRecipe.resolve_slots(props),
+        |props: &ToastRecipeProps| ToastRecipe.resolve_slots(props),
         ToastRecipeProps,
         ToastRecipeSlots,
         "[`crate::ToastViewport`]"

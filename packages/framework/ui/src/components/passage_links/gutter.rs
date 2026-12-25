@@ -7,7 +7,7 @@ use nativeview_style::TypedStyle;
 use nativeview_svg::{Paint, StrokeCap, StrokeDash, SvgPicture, SvgValue, VectorPathCmd, VectorShape};
 use nativeview_view::{component, table_value, AriaProps, use_node_rect, use_node_ref, Node, OptProp, OptTextProp, Prop, View};
 
-use super::{Attachment, LinkSide, PassageLinks};
+use crate::components::passage_links::{Attachment, LinkSide, PassageLinks};
 
 /// How the connector of one passage is drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]

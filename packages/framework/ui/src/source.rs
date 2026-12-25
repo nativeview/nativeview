@@ -338,14 +338,3 @@ pub const COMPONENT_SOURCES: &[ComponentSource] = &[
         }],
     },
 ];
-
-/// Looks up a copyable component source entry by canonical name (ASCII case-insensitive,
-/// normalizing `-` and `_`).
-#[must_use]
-pub fn find_component_source(name: &str) -> Option<&'static ComponentSource> {
-    let norm = name.trim().replace('-', "_");
-    COMPONENT_SOURCES.iter().find(|c| {
-        c.name.eq_ignore_ascii_case(name.trim())
-            || c.name.replace('-', "_").eq_ignore_ascii_case(&norm)
-    })
-}

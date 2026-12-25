@@ -15,7 +15,8 @@ use nativeview_view::{
     WhenModifier,
 };
 
-use super::types::{PressAction, PressActivationKeys, PressHapticProp};
+use crate::components::actions::PressAction;
+use crate::parts::{PressActivationKeys, PressHapticProp};
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
 };
@@ -170,19 +171,32 @@ pub fn Pressable(
         OptProp::Static(None)
     };
 
+    let role_opt = if aria_role.is_reactive() {
+        OptProp::Derived(Box::new(move || Some(aria_role.get())))
+    } else {
+        OptProp::Static(Some(untrack(|| aria_role.get())))
+    };
+    let button_role_opt = if role.is_reactive() || button_type_copy.is_reactive() {
+        OptProp::Derived(Box::new(move || {
+            Some(resolve_button_role(
+                role.get(),
+                button_type_copy.get().as_deref(),
+            ))
+        }))
+    } else {
+        OptProp::Static(Some(untrack(|| {
+            resolve_button_role(role.get(), button_type_copy.get().as_deref())
+        })))
+    };
+
     let mut builder = nativeview_primitives::Pressable::builder()
         .disabled(disabled)
         .loading(loading)
         .focusable(focusable)
         .keep_focus_on_press(keep_focus_on_press)
         .tab_index(tab_index)
-        .role(OptProp::Derived(Box::new(move || Some(aria_role.get()))))
-        .button_role(OptProp::Derived(Box::new(move || {
-            Some(resolve_button_role(
-                role.get(),
-                button_type_copy.get().as_deref(),
-            ))
-        })))
+        .role(role_opt)
+        .button_role(button_role_opt)
         .activation_keys(activation_keys)
         .haptic(haptic)
         .id(id)

@@ -4,179 +4,26 @@
 //! `aria-labelledby`, and roving `tabIndex` with keyboard arrow/`Home`/`End` navigation
 //! powered by [`RovingFocus`].
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::hash::HashMap;
 use nativeview_abi::InteractionEvent;
-use nativeview_reactive::{
-    create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback, LocalSignal,
-};
+use nativeview_reactive::{create_effect, on_cleanup, untrack, Callback};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use crate::parts::{
-    is_subtree_disabled, resolve_effective_visibility_hidden, NodeId, NodeStore,
-    StaticSemanticOracle, MAX_TREE_DEPTH,
-};
-use nativeview_tables::tables::{
-    Accessibility, AriaOrientation, AriaRole, AriaTriState, Display, Interaction, Layout,
-    Visibility, Visual,
-};
+use nativeview_tables::tables::{AriaOrientation, AriaRole, AriaTriState, Interaction};
 use nativeview_view::{
     component, table_fn, use_controlled_signal, use_node_ref, AnyView, AriaProps, ChildrenFn,
-    ControlledSignal, ModifierList, Node, NodeRef, OptProp, OptTextProp, Prop, Show,
-    TypedEventModifier, View, WhenModifier,
+    ModifierList, Node, OptProp, OptTextProp, Prop, Show, TypedEventModifier, View, WhenModifier,
 };
 
 use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::components::interactive::{use_instance_id, InteractionProps};
-use crate::focus::{FocusableEntry, Orientation, RovingFocus};
+use crate::focus::Orientation;
 use crate::recipes::{
     merge_slot_and_class, try_use_recipe_theme, TabsRecipe, TabsRecipeProps, TabsSlots,
 };
 use crate::theme::use_theme;
 
-/// Visual surface style for [`TabList`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TabListVariant {
-    /// Standard subtle tab bar surface (default; automatically upgrades to Liquid Glass when
-    /// `Theme::prefers_glass_chrome()` is `true`).
-    #[default]
-    Surface,
-    /// Translucent Liquid Glass tab bar (`nv.glass`) over backdrop content.
-    Glass,
-}
-
-/// Reactive context provided by [`TabsRoot`] to [`TabList`], [`TabTrigger`], and [`TabPanel`].
-///
-/// Published via `nativeview_ui::parts::TabsContext` so a copied `TabTrigger` or `TabPanel` still
-/// resolves an enclosing library [`TabsRoot`] by the exact same `TypeId`.
-#[derive(Clone)]
-pub struct TabsContext {
-    active: ControlledSignal<String>,
-    /// Live mounted [`TabTrigger`] nodes mapped to their tab `value`. Order and disabled state are
-    /// derived strictly from the live [`NodeStore`] subtree at key-navigation time, so keyed
-    /// [`nativeview_view::For`] reorders, middle insertions, and unmounts stay consistent with
-    /// document order without a render-order roster.
-    tabs: Rc<RefCell<HashMap<NodeId, String>>>,
-    root_node: NodeRef,
-    orientation: Orientation,
-    id_prefix: String,
-    slots: TabsSlots,
-    glass_list: LocalSignal<bool>,
-}
-
-impl TabsContext {
-    fn register_node(&self, node: NodeId, value: String) {
-        self.tabs.borrow_mut().insert(node, value);
-    }
-
-    fn unregister_node(&self, node: NodeId) {
-        self.tabs.borrow_mut().remove(&node);
-    }
-
-    fn select(&self, next: String) {
-        if untrack(|| self.active.get()) != next {
-            self.active.set(next);
-        }
-    }
-
-    /// Collects live, visible [`TabTrigger`] entries owned by this `TabsContext` in exact pre-order
-    /// [`NodeStore`] tree order under the enclosing `tablist` (or `TabsRoot` fallback).
-    fn collect_live_tabs(&self, store: &NodeStore, from: NodeId) -> Vec<FocusableEntry> {
-        let root_bound = self.root_node.get().filter(|&id| store.is_live(id));
-        let mut scope_root = None;
-        if root_bound != Some(from) {
-            let mut cur = store.parent(from);
-            for _ in 0..MAX_TREE_DEPTH {
-                let Some(p) = cur else {
-                    break;
-                };
-                if store
-                    .try_row::<Accessibility>(p)
-                    .and_then(|a| a.role())
-                    == Some(AriaRole::TabList)
-                {
-                    scope_root = Some(p);
-                    break;
-                }
-                if root_bound == Some(p) {
-                    break;
-                }
-                let next = store.parent(p);
-                if next == Some(p) {
-                    break;
-                }
-                cur = next;
-            }
-        }
-        let root = scope_root.or(root_bound).unwrap_or(from);
-
-        let tabs = self.tabs.borrow();
-        let mut items = Vec::with_capacity(tabs.len());
-        let mut stack = Vec::with_capacity(16);
-        if store.is_live(root) && store.is_connected(root) {
-            let parent_hidden = store
-                .parent(root)
-                .filter(|&p| p != root)
-                .is_some_and(|p| resolve_effective_visibility_hidden(store, &StaticSemanticOracle, p));
-            stack.push((root, parent_hidden));
-        }
-        while let Some((node, parent_hidden)) = stack.pop() {
-            if !store.is_live(node)
-                || store
-                    .try_row::<Layout>(node)
-                    .is_some_and(|l| l.display() == Display::None)
-            {
-                continue;
-            }
-            let node_hidden = match store
-                .try_row::<Visual>(node)
-                .map_or(Visibility::Inherit, |v| v.visibility())
-            {
-                Visibility::Hidden => true,
-                Visibility::Visible => false,
-                Visibility::Inherit => parent_hidden,
-            };
-            if let Some(val) = tabs.get(&node) {
-                if !node_hidden {
-                    items.push(FocusableEntry::disabled(
-                        val.clone(),
-                        is_subtree_disabled(store, node),
-                    ));
-                }
-                continue;
-            }
-            let children = store.children(node);
-            for &child in children.iter().rev() {
-                stack.push((child, node_hidden));
-            }
-        }
-        items
-    }
-
-    fn navigate_key(&self, store: &NodeStore, current_node: NodeId, key: &str) -> bool {
-        let items = self.collect_live_tabs(store, current_node);
-        let mut roving = RovingFocus::with_items(self.orientation, items);
-        let cur = untrack(|| self.active.get());
-        let _ = roving.set_active_id(&cur);
-        if let Some(next_idx) = roving.handle_key(key)
-            && let Some(entry) = roving.items().get(next_idx)
-        {
-            self.select(entry.id.clone());
-            true
-        } else {
-            false
-        }
-    }
-
-    fn tab_id(&self, value: &str) -> String {
-        format!("{}-tab-{value}", self.id_prefix)
-    }
-
-    fn panel_id(&self, value: &str) -> String {
-        format!("{}-panel-{value}", self.id_prefix)
-    }
-}
+pub use crate::parts::{TabListVariant, TabsContext};
 
 /// Root provider for a tabbed interface.
 #[component]
@@ -215,16 +62,7 @@ pub fn TabsRoot(
 
     let root_slot = slots.root.clone();
     let root_node = use_node_ref();
-    let ctx = TabsContext {
-        active,
-        tabs: Rc::new(RefCell::new(HashMap::default())),
-        root_node,
-        orientation,
-        id_prefix: prefix,
-        slots,
-        glass_list: LocalSignal::new(false),
-    };
-    provide_context(ctx);
+    let _ctx = TabsContext::provide(active, root_node, orientation, prefix, slots);
 
     let class = class.into_copy();
     let recipe_theme = try_use_recipe_theme();
@@ -264,13 +102,13 @@ pub fn TabList(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let ctx = try_use_context::<TabsContext>();
+    let ctx = TabsContext::try_use();
     let orientation = ctx
         .as_ref()
-        .map(|c| c.orientation)
+        .map(|c| c.orientation())
         .unwrap_or(Orientation::Horizontal);
-    let glass_sig = ctx.as_ref().map(|c| c.glass_list);
-    let slot_list = ctx.map(|c| c.slots.list).unwrap_or_default();
+    let glass_sig = ctx.as_ref().map(|c| c.glass_list());
+    let slot_list = ctx.map(|c| c.slots().list.clone()).unwrap_or_default();
     let variant = variant.into_copy();
     let class = class.into_copy();
     let recipe_theme = try_use_recipe_theme();
@@ -335,20 +173,20 @@ pub fn TabTrigger(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let ctx = try_use_context::<TabsContext>();
+    let ctx = TabsContext::try_use();
     let disabled = disabled.into_copy();
     let class = class.into_copy();
     let recipe_theme = try_use_recipe_theme();
     let is_vertical = ctx
         .as_ref()
-        .is_some_and(|c| c.orientation == Orientation::Vertical);
+        .is_some_and(|c| c.orientation() == Orientation::Vertical);
     let slot_trigger = ctx
         .as_ref()
-        .map(|c| c.slots.trigger.clone())
+        .map(|c| c.slots().trigger.clone())
         .unwrap_or_default();
     let slot_trigger_label = ctx
         .as_ref()
-        .map(|c| c.slots.trigger_label.clone())
+        .map(|c| c.slots().trigger_label.clone())
         .unwrap_or_default();
 
     let register_mod = ctx.as_ref().map(|c| {
@@ -380,7 +218,7 @@ pub fn TabTrigger(
     let is_selected = move || {
         ctx_sel
             .as_ref()
-            .is_some_and(|c| c.active.get() == val_sel)
+            .is_some_and(|c| c.active().get() == val_sel)
     };
 
     let is_sel_aria = is_selected.clone();
@@ -389,7 +227,7 @@ pub fn TabTrigger(
     let is_sel_glass = is_selected.clone();
     let is_sel_text = is_selected;
 
-    let glass_sig_trigger = ctx.as_ref().map(|c| c.glass_list);
+    let glass_sig_trigger = ctx.as_ref().map(|c| c.glass_list());
     let glass_sig_label = glass_sig_trigger;
     let nv_style = nv_style.into_copy();
 
@@ -547,7 +385,7 @@ pub fn TabPanel(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     children: ChildrenFn,
 ) -> impl View {
-    let ctx = try_use_context::<TabsContext>();
+    let ctx = TabsContext::try_use();
     let labelled_by = ctx
         .as_ref()
         .map(|c| c.tab_id(&value))
@@ -561,17 +399,17 @@ pub fn TabPanel(
         .unwrap_or_else(|| canonical_panel_id.clone());
     let is_vertical = ctx
         .as_ref()
-        .is_some_and(|c| c.orientation == Orientation::Vertical);
+        .is_some_and(|c| c.orientation() == Orientation::Vertical);
     let slot_panel = ctx
         .as_ref()
-        .map(|c| c.slots.panel.clone())
+        .map(|c| c.slots().panel.clone())
         .unwrap_or_default();
     let class = class.into_copy();
     let nv_style = nv_style.into_copy();
     let recipe_theme = try_use_recipe_theme();
 
     let is_active = Prop::Derived(Box::new(move || {
-        ctx.as_ref().is_some_and(|c| c.active.get() == value)
+        ctx.as_ref().is_some_and(|c| c.active().get() == value)
     }));
 
     Show::new(is_active, move || {

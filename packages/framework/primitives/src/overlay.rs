@@ -63,9 +63,9 @@ impl CloseLatch {
             return false;
         }
         self.close_pending.set(true);
+        on_close();
         let next = self.reconcile_tick.peek().wrapping_add(1);
         let _ = self.reconcile_tick.try_set(next);
-        on_close();
         true
     }
 
@@ -139,4 +139,51 @@ pub fn with_overlay_close(node: Node, open: CopyProp<bool>, on_close: Callback<(
             let _ = on_close.try_call(());
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use nativeview_reactive::{batch, CopyProp, FlushMode, ReactiveRuntime, Signal};
+
+    use super::*;
+
+    #[test]
+    fn close_latch_deduplicates_reentrant_close_outside_batch_and_recovers_after_veto() {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+        let _guard = rt.enter();
+        let open = Signal::new(true);
+        let latch = use_close_latch(CopyProp::from_signal(open));
+        let calls = Rc::new(Cell::new(0u32));
+
+        // 1. Re-entrant close inside `on_close` outside any batch (parent vetoes close).
+        let calls_outer = Rc::clone(&calls);
+        let closed = latch.close(|| {
+            calls_outer.set(calls_outer.get() + 1);
+            let nested = latch.close(|| {
+                calls_outer.set(calls_outer.get() + 100);
+            });
+            assert!(!nested, "re-entrant close inside on_close must be deduplicated");
+        });
+        assert!(closed);
+        assert_eq!(calls.get(), 1);
+        // After parent vetoed (`open` still true), reconcile cleared `close_pending` so a later
+        // close attempt succeeds.
+        assert!(latch.is_open());
+
+        // 2. Two closes inside the same batch fire `on_close` once.
+        batch(|| {
+            assert!(latch.close(|| {
+                calls.set(calls.get() + 1);
+                open.set(false);
+            }));
+            assert!(!latch.close(|| {
+                calls.set(calls.get() + 100);
+            }));
+        });
+        assert_eq!(calls.get(), 2);
+        assert!(!latch.is_open());
+    }
 }

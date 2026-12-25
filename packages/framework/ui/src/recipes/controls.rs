@@ -163,7 +163,7 @@ recipe! {
                     spinner: "text-foreground",
                 },
                 Glass => {
-                    root: "bg-transparent border-transparent rounded-full hover:bg-accent/35 active:bg-accent/55",
+                    root: "bg-transparent border-transparent hc:border-2 hc:border-border rounded-full hover:bg-accent/35 active:bg-accent/55",
                     icon: "text-foreground",
                     spinner: "text-foreground",
                 },

@@ -13,8 +13,8 @@ use nativeview_view::{
     TextProp, TypedEventModifier, View,
 };
 
-use super::pressable::{fire_press, resolve_button_role};
-use super::types::{is_activation_key, PressAction, PressHapticProp};
+use crate::components::actions::PressAction;
+use crate::parts::{fire_press, is_activation_key, resolve_button_role, PressHapticProp};
 use crate::components::interactive::InteractionProps;
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,

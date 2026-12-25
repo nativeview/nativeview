@@ -17,11 +17,9 @@ use nativeview_reactive::{
 };
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, AriaRole, TextAlign};
-#[cfg(any(feature = "text-input", feature = "checkbox", feature = "toggle"))]
-use nativeview_view::TextProp;
 use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, Text, View,
+    Show, Text, TextProp, View,
 };
 
 #[cfg(feature = "button")]
@@ -342,7 +340,6 @@ pub use super::form_bindings::{use_form_value, use_form_value_pair};
 /// Native checkable form field (checkbox, switch): submits `value` (default `"on"`, like HTML)
 /// while checked and is omitted from the submission while unchecked; a restored draft re-applies
 /// the checked state through `on_change` (or `action_invoke` when `on_change` is unset).
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
 #[component]
 pub fn CheckedFormField(
     #[prop(into)] name: String,

@@ -85,7 +85,7 @@ impl DialPaint {
 
 /// How a dial layer encodes its weight and ink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DialLayerRole {
+pub enum DialLayerRole {
     /// Normal mode: literal colors / gradients at full scale weight.
     Normal,
     /// High-contrast unlit rail: thinner band, smaller dots, or shorter ticks in `currentColor`.
@@ -114,10 +114,14 @@ const EPS: f32 = 1e-4;
 
 /// Size and scale of a dial.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct DialGeometry {
+pub struct DialGeometry {
+    /// Outer square diameter in logical pixels.
     pub size: f32,
+    /// Stroke thickness of the circular scale in logical pixels.
     pub thickness: f32,
+    /// Angular span shape of the dial.
     pub shape: DialShape,
+    /// Visual scale subdivision (band, dots, or ticks).
     pub scale: DialScale,
 }
 
@@ -346,7 +350,7 @@ impl DialGeometry {
 
 /// Circular cut-out gap at a dial's value, with an optional marker dot in it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct DialGap {
+pub struct DialGap {
     /// Fraction of the scale.
     pub at: f32,
     /// Cut-out radius in viewBox units.

@@ -111,9 +111,10 @@ pub use crate::components::{
 pub use crate::components::{
     throw_error, throw_ui_error, ui_error, AttachmentItem, AttachmentList, AttachmentPicker,
     AttachmentStatus, Button, ButtonRole, ButtonSize, ButtonValue, ButtonVariant,
-    CapturedError, ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorContext,
-    ErrorFallback, FormSubmitButton, IconButton, NativeButton, Pressable, PressableValue,
-    RadioGroup, TabList, TabListVariant, TabPanel, TabTrigger, TabsRoot, UiError, UiErrorReport,
+    CapturedError, Checkbox, CheckboxState, ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset,
+    ErrorContext, ErrorFallback, FormSubmitButton, IconButton, NativeButton, Pressable,
+    PressableValue, RadioGroup, TabList, TabListVariant, TabPanel, TabTrigger, TabsRoot, UiError,
+    UiErrorReport,
 };
 #[cfg(feature = "glass")]
 pub use nativeview_glass::{
@@ -136,7 +137,7 @@ pub use crate::components::{
     TextInputTable, TextInputValue, TextSelection,
 };
 #[cfg(feature = "checkbox")]
-pub use crate::components::{Checkbox, CheckboxState, CheckboxValue, NativeCheckbox};
+pub use crate::components::{CheckboxValue, NativeCheckbox};
 #[cfg(feature = "toggle")]
 pub use crate::components::{NativeSwitch, Switch, ToggleValue};
 #[cfg(all(feature = "button", feature = "toggle"))]

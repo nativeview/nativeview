@@ -2,53 +2,54 @@
 
 #[cfg(feature = "toggle")]
 use nativeview_abi::ColorRgba;
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
+#[cfg(any(feature = "button", feature = "toggle"))]
 use nativeview_reactive::{untrack, Callback};
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
+#[cfg(any(feature = "button", feature = "toggle"))]
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
+#[cfg(any(feature = "button", feature = "toggle"))]
 use nativeview_tables::tables::{AriaRole, AriaTriState};
-#[cfg(feature = "checkbox")]
+#[cfg(feature = "button")]
 use nativeview_view::{ModifierList, Text};
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
+#[cfg(any(feature = "button", feature = "toggle"))]
 use nativeview_view::{
     component, AnyView, ModifierFn, Node, OptProp, OptTextProp, Prop, View,
 };
 
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
+#[cfg(any(feature = "button", feature = "toggle"))]
 use crate::presentation::PresentationPolicy;
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
+#[cfg(any(feature = "button", feature = "toggle"))]
 use crate::components::actions::{PressActivationKeys, Pressable, ToggleAction};
-#[cfg(feature = "checkbox")]
-use crate::components::native_checkbox::NativeCheckbox;
 #[cfg(feature = "toggle")]
 use crate::components::native_switch::NativeSwitch;
 #[cfg(feature = "toggle")]
 use crate::components::actions::PressHapticProp;
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
+#[cfg(any(feature = "button", feature = "toggle"))]
 use crate::components::form_view::CheckedFormField;
-#[cfg(feature = "checkbox")]
-use crate::parts::checkbox_leaf_presentation;
+#[cfg(feature = "button")]
+use crate::parts::{checkbox_native_or_drawn, NativeCheckboxMount};
 #[cfg(feature = "toggle")]
-use crate::parts::{switch_haptic_prop, switch_leaf_presentation, switch_toggle_table_mod};
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
-use crate::parts::{field_base_id, field_root, toggle_on_label_press, FieldText};
+use crate::parts::{
+    field_root, switch_haptic_prop, switch_leaf_presentation, switch_toggle_table_mod,
+    toggle_on_label_press,
+};
+#[cfg(any(feature = "button", feature = "toggle"))]
+use crate::parts::{field_base_id, FieldText};
 #[cfg(feature = "text-input")]
 pub use crate::components::inputs::input::Input;
-#[cfg(feature = "checkbox")]
+#[cfg(feature = "button")]
 use crate::recipes::{CheckboxRecipe, CheckboxRecipeProps, CheckboxSlots};
 #[cfg(feature = "toggle")]
 use crate::recipes::{SwitchRecipe, SwitchRecipeProps, SwitchSlots};
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
+#[cfg(any(feature = "button", feature = "toggle"))]
 use crate::recipes::{merge_slot_and_class, try_use_recipe_theme};
 
-#[cfg(feature = "checkbox")]
+#[cfg(feature = "button")]
 pub use crate::parts::CheckboxState;
 
 /// Accessible tri-state checkbox (`CheckboxState`, `aria-checked="true"|"false"|"mixed"`,
 /// `Space`-only toggle, draft-safe `FormHiddenField`, and `TooltipTriggerContext` integration)
 /// built on [`Pressable`].
-#[cfg(feature = "checkbox")]
+#[cfg(feature = "button")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Checkbox(
@@ -95,54 +96,23 @@ pub fn Checkbox(
         }
     };
 
-    let native = {
-        let name = name.clone();
-        let action = action.clone();
-        let with = with.clone();
-        let slots = slots.clone();
-        move || {
-            let field = FieldText::new(&field_base_id("nv-checkbox", id, test_id), label_copy, a11y_copy);
-            let mut mods = with.call();
-            mods.push(field.labelled_by_aria());
-            let mut leaf = NativeCheckbox::builder()
-                .checked(checked)
-                .disabled(disabled)
-                .label(label_copy)
-                .value(value)
-                .id(id)
-                .aria_describedby(aria_describedby)
-                .accessibility_label(a11y_copy)
-                .test_id(test_id)
-                .with(mods);
-            if let Some(n) = name.clone() {
-                leaf = leaf.name(n);
-            }
-            if let Some(cb) = on_change {
-                leaf = leaf.on_change(cb);
-            }
-            if let Some(act) = action.clone() {
-                leaf = leaf.action(act);
-            }
-            let toggle = toggle_on_label_press(
-                disabled,
-                move || untrack(|| checked.get()).toggled_bool(),
-                on_change,
-                action.clone(),
-            );
-            let CheckboxSlots { root: slot_root, label: slot_label, .. } = slots.clone();
-            // The leaf, then its label, which toggles it like an HTML `<label>`.
-            field_root(
-                "checkbox-root",
-                move || merge_slot_and_class(resolve_cb_slots().root, slot_root.clone(), class.get()),
-                nv_style,
-            )
-            .child(leaf.build())
-            .child(field.label_view(
-                "checkbox-label",
-                move || resolve_cb_slots().label.merge(slot_label.clone()),
-                Some(toggle),
-            ))
-        }
+    let native_mount = NativeCheckboxMount {
+        checked,
+        disabled,
+        label: label_copy,
+        value,
+        id,
+        aria_describedby,
+        accessibility_label: a11y_copy,
+        test_id,
+        name: name.clone(),
+        on_change,
+        action: action.clone(),
+        class,
+        slots: slots.clone(),
+        nv_style,
+        with: with.clone(),
+        resolve_slots: resolve_cb_slots,
     };
 
     let drawn = move || {
@@ -247,7 +217,7 @@ pub fn Checkbox(
         AnyView::new(pressable.build())
     };
 
-    checkbox_leaf_presentation(presentation, native, drawn)
+    checkbox_native_or_drawn(presentation, native_mount, drawn)
 }
 
 /// Accessible toggle switch (`accessibilityRole="switch"`, `aria-checked`, `Space`/`Enter` toggle)

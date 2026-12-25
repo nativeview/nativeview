@@ -16,10 +16,6 @@ use nativeview_view::{
     TextProp, View,
 };
 
-#[cfg(feature = "slider")]
-use crate::components::native_slider::NativeSlider;
-#[cfg(feature = "slider")]
-use nativeview_slider::{quantize_slider_ticks, slider_fill_span, slider_neutral_fraction};
 use crate::components::inputs::slider_fluid::{
     apply_fluid_rail_style, fluid_stretch_for_norm, slider_neutral_marker_layer,
     slider_ticks_layer, step_by_ticks, wrap_flanking_slots, SliderStyle,
@@ -27,8 +23,9 @@ use crate::components::inputs::slider_fluid::{
 use crate::presentation::PresentationPolicy;
 
 use crate::parts::{
-    slider_fill_style, slider_rail_style, slider_thumb_style, slider_track_style,
-    use_is_rtl, SliderMetrics,
+    slider_fill_span, slider_fill_style, slider_native_or_drawn, slider_neutral_fraction,
+    slider_quantize_ticks, slider_rail_style, slider_thumb_style, slider_track_style, use_is_rtl,
+    NativeSliderMount, SliderMetrics,
 };
 use crate::components::form_view::use_form_value;
 use crate::parts::{field_base_id, field_root, hidden_input_view, FieldText};
@@ -110,7 +107,6 @@ pub fn Slider(
     let snap_to_ticks_copy = snap_to_ticks.into_copy();
     let stretch_sig = LocalSignal::new(0.0f32);
     let dragging_sig = LocalSignal::new(false);
-    #[cfg(feature = "slider")]
     let has_flanking = leading.is_some() || trailing.is_some();
 
     let reset_fluid_interaction = move || {
@@ -149,9 +145,8 @@ pub fn Slider(
     let quantize_input = move |raw: f64| -> f64 {
         let r = range.get();
         let tc = tick_count_copy.get();
-        #[cfg(feature = "slider")]
         if snap_to_ticks_copy.get() && tc >= 2 {
-            return f64::from(quantize_slider_ticks(
+            return f64::from(slider_quantize_ticks(
                 raw as f32,
                 r.min() as f32,
                 r.max() as f32,
@@ -160,8 +155,6 @@ pub fn Slider(
                 true,
             ));
         }
-        #[cfg(not(feature = "slider"))]
-        let _ = tc;
         r.quantize(raw)
     };
     let current = CopyProp::from_derived(move || quantize_input(value_copy.get()));
@@ -170,58 +163,32 @@ pub fn Slider(
             .with_messages(helper_copy, error_copy)
     };
 
-    #[cfg(feature = "slider")]
-    let native = {
-        let name = name.clone();
-        let with = with.clone();
-        move || {
-            let field = field_text();
-            let mut mods = with.call();
-            mods.push(field.labelled_by_aria());
-            let mut native = NativeSlider::builder()
-                .value(value_copy)
-                .min(min_copy)
-                .max(max_copy)
-                .step(step_copy)
-                .page_steps(page_steps_copy)
-                .orientation(orientation_copy)
-                .direction(direction_copy)
-                .disabled(disabled_copy)
-                .label(label_copy)
-                .value_text(value_text_copy)
-                .style(style_copy)
-                .neutral_value(neutral_copy)
-                .tick_count(tick_count_copy)
-                .snap_to_ticks(snap_to_ticks_copy)
-                .id(id_copy)
-                .aria_describedby(field.described_by(Some(aria_desc_copy), None))
-                .accessibility_label(a11y_copy)
-                .test_id(tid_copy)
-                // A horizontal slider spans its field, as the drawn track does.
-                .nv_style(move || {
-                    (orientation_copy.get() == Orientation::Horizontal)
-                        .then(|| TypedStyle::new().width_pct(100.0))
-                })
-                .with(mods);
-            if let Some(n) = name.clone() {
-                native = native.name(n);
-            }
-            if let Some(cb) = on_change {
-                native = native.on_change(cb);
-            }
-            if let Some(cb) = on_commit {
-                native = native.on_commit(cb);
-            }
-            if has_flanking || on_stretch.is_some() {
-                native = native.on_stretch(Callback::new(move |s: f64| {
-                    stretch_sig.set(s as f32);
-                    if let Some(cb) = on_stretch {
-                        let _ = cb.try_call(s);
-                    }
-                }));
-            }
-            native.build()
-        }
+    let native_mount = NativeSliderMount {
+        value: value_copy,
+        min: min_copy,
+        max: max_copy,
+        step: step_copy,
+        page_steps: page_steps_copy,
+        orientation: orientation_copy,
+        direction: direction_copy,
+        disabled: disabled_copy,
+        label: label_copy,
+        value_text: value_text_copy,
+        style: style_copy,
+        neutral_value: neutral_copy,
+        tick_count: tick_count_copy,
+        snap_to_ticks: snap_to_ticks_copy,
+        id: id_copy,
+        aria_describedby: aria_desc_copy,
+        accessibility_label: a11y_copy,
+        test_id: tid_copy,
+        name: name.clone(),
+        on_change,
+        on_commit,
+        on_stretch,
+        has_flanking,
+        stretch_sig,
+        with: with.clone(),
     };
 
     let drawn_slots = slots.clone();
@@ -444,18 +411,13 @@ pub fn Slider(
                                         let is_rtl = use_is_rtl(direction_copy.get());
                                         let r = range.get();
                                         let pct = r.percent(current.get());
-                                        #[cfg(feature = "slider")]
-                                        let (start_pct, len_pct) = {
-                                            let nf = slider_neutral_fraction(
-                                                neutral_copy.get().map(|v| v as f32),
-                                                r.min() as f32,
-                                                r.max() as f32,
-                                            );
-                                            let (s0, s1) = slider_fill_span(pct / 100.0, nf);
-                                            (s0 * 100.0, (s1 - s0) * 100.0)
-                                        };
-                                        #[cfg(not(feature = "slider"))]
-                                        let (start_pct, len_pct) = (0.0, pct);
+                                        let nf = slider_neutral_fraction(
+                                            neutral_copy.get().map(|v| v as f32),
+                                            r.min() as f32,
+                                            r.max() as f32,
+                                        );
+                                        let (s0, s1) = slider_fill_span(pct / 100.0, nf);
+                                        let (start_pct, len_pct) = (s0 * 100.0, (s1 - s0) * 100.0);
                                         slider_fill_style(&theme, start_pct, len_pct, is_vertical, is_rtl)
                                     }),
                             )
@@ -504,20 +466,8 @@ pub fn Slider(
         AnyView::new((track, hidden_field))
     };
 
-    #[cfg(feature = "slider")]
-    let (is_native, control) = (
-        crate::presentation::native_leaf_when::<nativeview_slider::Slider>(presentation),
-        AnyView::new(crate::presentation::leaf_presentation::<nativeview_slider::Slider, _, _>(
-            presentation,
-            native,
-            drawn,
-        )),
-    );
-    #[cfg(not(feature = "slider"))]
-    let (is_native, control) = {
-        let _ = presentation;
-        (|| false, drawn())
-    };
+    let (is_native, control) =
+        slider_native_or_drawn(presentation, field_text, native_mount, drawn);
 
     let field = field_text();
     let SliderSlots { root, label, value, helper, error, .. } = slots;
@@ -539,9 +489,9 @@ pub fn Slider(
             nv_style_copy,
         )
         .test_id(OptTextProp::Derived(Box::new(move || {
-            (!is_native()).then(|| Cow::Owned(base_id.clone()))
+            (!is_native.get()).then(|| Cow::Owned(base_id.clone()))
         })))
-        .when(Prop::Derived(Box::new(move || !is_native())), move || with.call())
+        .when(Prop::Derived(Box::new(move || !is_native.get())), move || with.call())
         .child(slider_header(
             &field,
             show_value_copy,
