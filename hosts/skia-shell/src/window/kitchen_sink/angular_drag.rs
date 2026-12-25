@@ -85,8 +85,10 @@ fn save_png(session: &mut Session, name: &str) {
 fn step_frames(session: &mut Session, frames: u32) {
     for _ in 0..frames {
         let _ = session.tick_animations_dt(1.0 / 60.0);
-        session.render_and_rasterize().expect("frame rasterize");
+        session.ingest_frame().expect("frame");
     }
+    // Only the last one is looked at, and painting is nearly all the time a frame takes here.
+    session.render_and_rasterize().expect("frame rasterize");
 }
 
 /// Drags along an arc in `steps` moves that are `step_ms` apart on the input clock, however long

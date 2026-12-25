@@ -43,8 +43,10 @@ fn session() -> Session {
 fn frames(s: &mut Session, frames: u32) {
     for _ in 0..frames {
         let _ = s.tick_animations_dt(DT);
-        s.render_and_rasterize().expect("frame");
+        s.ingest_frame().expect("frame");
     }
+    // Only the last one is looked at, and painting is nearly all the time a frame takes here.
+    s.render_and_rasterize().expect("frame");
 }
 
 /// 1.5 s of frames: every finite animation of the card has ended (the `animate-spin` and pulse

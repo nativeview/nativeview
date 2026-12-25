@@ -331,7 +331,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     assert!(cam_ios.contains("-DNV_MODULES="));
     assert!(cam_ios.contains("ios-sim-shell-debug-ios17.0-"));
     assert!(cam_ios.contains("-DCMAKE_C_COMPILER=/usr/bin/clang"));
-    assert!(cam_ios.contains("NvCameraDemo.app/libnv_app.dylib"));
+    assert!(cam_ios.replace('\\', "/").contains("NvCameraDemo.app/libnv_app.dylib"), "{cam_ios}");
     assert!(cam_ios.contains("device   iPhone 16 Pro (headless=true)"));
     assert!(cam_ios.contains("xcrun simctl launch iPhone 16 Pro io.github.nativeview.camera.demo"));
 
