@@ -1,6 +1,7 @@
 //! Deterministic pure-Rust `.zip` writer (Store + Deflate, CRC-32, Unix external attributes,
 //! ZIP64-safe) and verifier/reader.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{BufWriter, Cursor, Read, Write};
 use std::path::Path;
@@ -120,20 +121,8 @@ struct ZipCdRecord {
 }
 
 /// Writes a deterministic, ZIP64-safe pure-Rust `.zip` archive with Unix permissions in external
-/// attributes and fixed DOS timestamps.
+/// attributes and fixed DOS timestamps to `dest`.
 pub(crate) fn write_zip_entries(entries: &[ZipEntryInput], dest: &Path) -> Result<(), String> {
-    let mut prepared: Vec<(String, bool, &ZipEntryInput)> = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let is_dir = entry.path.ends_with('/') || (entry.unix_mode & 0o170_000) == 0o040_000;
-        let norm = normalize_archive_rel_path(&entry.path)?;
-        let final_name = if is_dir { format!("{norm}/") } else { norm };
-        if final_name.len() > usize::from(u16::MAX) {
-            return Err(format!("zip entry name exceeds 65535 bytes: '{final_name}'"));
-        }
-        prepared.push((final_name, is_dir, entry));
-    }
-    prepared.sort_by(|a, b| a.0.cmp(&b.0));
-
     if let Some(parent) = dest.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -142,7 +131,32 @@ pub(crate) fn write_zip_entries(entries: &[ZipEntryInput], dest: &Path) -> Resul
     }
     let file =
         File::create(dest).map_err(|e| format!("failed to create '{}': {e}", dest.display()))?;
-    let mut out = BufWriter::new(file);
+    write_zip_entries_to_writer(entries, file)
+}
+
+/// Writes a deterministic, ZIP64-safe pure-Rust `.zip` archive into any [`Write`] sink,
+/// rejecting duplicate normalized entry paths.
+pub(crate) fn write_zip_entries_to_writer<W: Write>(
+    entries: &[ZipEntryInput],
+    writer: W,
+) -> Result<(), String> {
+    let mut prepared: Vec<(String, bool, &ZipEntryInput)> = Vec::with_capacity(entries.len());
+    let mut seen_paths = BTreeSet::new();
+    for entry in entries {
+        let is_dir = entry.path.ends_with('/') || (entry.unix_mode & 0o170_000) == 0o040_000;
+        let norm = normalize_archive_rel_path(&entry.path)?;
+        let final_name = if is_dir { format!("{norm}/") } else { norm.clone() };
+        if !seen_paths.insert(norm) {
+            return Err(format!("duplicate normalized zip entry path: '{final_name}'"));
+        }
+        if final_name.len() > usize::from(u16::MAX) {
+            return Err(format!("zip entry name exceeds 65535 bytes: '{final_name}'"));
+        }
+        prepared.push((final_name, is_dir, entry));
+    }
+    prepared.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut out = BufWriter::new(writer);
     let mut offset: u64 = 0;
     let mut cd_records = Vec::with_capacity(prepared.len());
 
@@ -318,7 +332,7 @@ pub(crate) fn write_zip_entries(entries: &[ZipEntryInput], dest: &Path) -> Resul
     eocd.extend_from_slice(&eocd_cd_off.to_le_bytes());
     eocd.extend_from_slice(&0u16.to_le_bytes());
     out.write_all(&eocd).map_err(|e| format!("failed writing zip EOCD: {e}"))?;
-    out.flush().map_err(|e| format!("failed flushing '{}': {e}", dest.display()))
+    out.flush().map_err(|e| format!("failed flushing zip output: {e}"))
 }
 
 fn read_u16_le(buf: &[u8], off: usize) -> Result<u16, String> {
@@ -344,8 +358,66 @@ fn read_u64_le(buf: &[u8], off: usize) -> Result<u64, String> {
     ]))
 }
 
-/// Reads and verifies a `.zip` archive (central directory, local headers, Store/Deflate payloads,
-/// CRC-32 checksums, and Unix permissions).
+struct Zip64ExtraFields {
+    uncomp_size: Option<u64>,
+    comp_size: Option<u64>,
+    local_offset: Option<u64>,
+}
+
+/// Parses a PKWARE APPNOTE §4.5.3 ZIP64 Extended Information Extra Field (`0x0001`), returning
+/// the 64-bit values for any fields marked `0xFFFF_FFFF` in the Central Directory header.
+fn parse_zip64_extra(
+    extra: &[u8],
+    need_uncomp: bool,
+    need_comp: bool,
+    need_local_off: bool,
+) -> Result<Zip64ExtraFields, String> {
+    let mut off = 0usize;
+    while off + 4 <= extra.len() {
+        let header_id = read_u16_le(extra, off)?;
+        let data_len = usize::from(read_u16_le(extra, off + 2)?);
+        let data_start = off + 4;
+        let data_end = data_start
+            .checked_add(data_len)
+            .ok_or_else(|| "zip extra field length overflow".to_owned())?;
+        if data_end > extra.len() {
+            return Err("truncated zip extra field block".to_owned());
+        }
+        if header_id == 0x0001 {
+            let block = &extra[data_start..data_end];
+            let mut cur = 0usize;
+            let uncomp_size = if need_uncomp {
+                let v = read_u64_le(block, cur)
+                    .map_err(|_| "ZIP64 extra field missing uncompressed size".to_owned())?;
+                cur += 8;
+                Some(v)
+            } else {
+                None
+            };
+            let comp_size = if need_comp {
+                let v = read_u64_le(block, cur)
+                    .map_err(|_| "ZIP64 extra field missing compressed size".to_owned())?;
+                cur += 8;
+                Some(v)
+            } else {
+                None
+            };
+            let local_offset = if need_local_off {
+                let v = read_u64_le(block, cur)
+                    .map_err(|_| "ZIP64 extra field missing local header offset".to_owned())?;
+                Some(v)
+            } else {
+                None
+            };
+            return Ok(Zip64ExtraFields { uncomp_size, comp_size, local_offset });
+        }
+        off = data_end;
+    }
+    Err("zip entry uses ZIP64 0xFFFFFFFF sentinel without a 0x0001 extra field".to_owned())
+}
+
+/// Reads and verifies a `.zip` archive (central directory, ZIP64 `0x0001` extra fields, local
+/// headers, bounded Store/Deflate payloads, CRC-32 checksums, and Unix permissions).
 pub(crate) fn read_zip_entries(archive: &Path) -> Result<Vec<ReadZipEntry>, String> {
     let bytes =
         fs::read(archive).map_err(|e| format!("failed to read '{}': {e}", archive.display()))?;
@@ -363,7 +435,8 @@ pub(crate) fn read_zip_entries(archive: &Path) -> Result<Vec<ReadZipEntry>, Stri
     let mut cd_offset = u64::from(read_u32_le(&bytes, eocd_pos + 16)?);
 
     if eocd_pos >= 20 && &bytes[eocd_pos - 20..eocd_pos - 16] == b"PK\x06\x07" {
-        let eocd64_off = read_u64_le(&bytes, eocd_pos - 12)? as usize;
+        let eocd64_off = usize::try_from(read_u64_le(&bytes, eocd_pos - 12)?)
+            .map_err(|_| "ZIP64 EOCD offset overflow".to_owned())?;
         if bytes.get(eocd64_off..eocd64_off + 4) != Some(b"PK\x06\x06") {
             return Err("invalid ZIP64 EOCD signature".to_owned());
         }
@@ -372,14 +445,18 @@ pub(crate) fn read_zip_entries(archive: &Path) -> Result<Vec<ReadZipEntry>, Stri
         cd_offset = read_u64_le(&bytes, eocd64_off + 48)?;
     }
 
-    let cd_end = cd_offset
-        .checked_add(cd_size)
-        .ok_or_else(|| "zip central directory overflow".to_owned())? as usize;
+    let cd_end = usize::try_from(
+        cd_offset
+            .checked_add(cd_size)
+            .ok_or_else(|| "zip central directory overflow".to_owned())?,
+    )
+    .map_err(|_| "zip central directory exceeds addressable memory".to_owned())?;
     if cd_end > bytes.len() {
         return Err("zip central directory exceeds archive length".to_owned());
     }
 
-    let mut pos = cd_offset as usize;
+    let mut pos = usize::try_from(cd_offset)
+        .map_err(|_| "zip central directory offset overflow".to_owned())?;
     let mut out = Vec::with_capacity(total_entries.min(4096) as usize);
     for _ in 0..total_entries {
         if bytes.get(pos..pos + 4) != Some(b"PK\x01\x02") {
@@ -387,24 +464,50 @@ pub(crate) fn read_zip_entries(archive: &Path) -> Result<Vec<ReadZipEntry>, Stri
         }
         let method_id = read_u16_le(&bytes, pos + 10)?;
         let expected_crc = read_u32_le(&bytes, pos + 16)?;
-        let comp_size = u64::from(read_u32_le(&bytes, pos + 20)?);
-        let uncomp_size = u64::from(read_u32_le(&bytes, pos + 24)?);
+        let comp32 = read_u32_le(&bytes, pos + 20)?;
+        let uncomp32 = read_u32_le(&bytes, pos + 24)?;
         let name_len = usize::from(read_u16_le(&bytes, pos + 28)?);
         let extra_len = usize::from(read_u16_le(&bytes, pos + 30)?);
         let comment_len = usize::from(read_u16_le(&bytes, pos + 32)?);
         let external_attr = read_u32_le(&bytes, pos + 38)?;
-        let local_off = u64::from(read_u32_le(&bytes, pos + 42)?) as usize;
+        let local_off32 = read_u32_le(&bytes, pos + 42)?;
 
         let name_start = pos + 46;
+        let name_end = name_start + name_len;
         let name_slice = bytes
-            .get(name_start..name_start + name_len)
+            .get(name_start..name_end)
             .ok_or_else(|| "truncated zip central directory entry name".to_owned())?;
         let raw_name =
             std::str::from_utf8(name_slice).map_err(|_| "non-UTF-8 zip entry name".to_owned())?;
         let is_dir = raw_name.ends_with('/');
         let norm = normalize_archive_rel_path(raw_name)?;
         let path = if is_dir { format!("{norm}/") } else { norm };
-        pos = name_start + name_len + extra_len + comment_len;
+
+        let extra_end = name_end + extra_len;
+        let extra_slice = bytes
+            .get(name_end..extra_end)
+            .ok_or_else(|| format!("truncated zip central directory extra field for '{path}'"))?;
+        pos = extra_end + comment_len;
+
+        let need_uncomp64 = uncomp32 == u32::MAX;
+        let need_comp64 = comp32 == u32::MAX;
+        let need_off64 = local_off32 == u32::MAX;
+        let (uncomp_size, comp_size, local_off_u64) =
+            if need_uncomp64 || need_comp64 || need_off64 {
+                let z64 = parse_zip64_extra(extra_slice, need_uncomp64, need_comp64, need_off64)?;
+                (
+                    z64.uncomp_size.unwrap_or_else(|| u64::from(uncomp32)),
+                    z64.comp_size.unwrap_or_else(|| u64::from(comp32)),
+                    z64.local_offset.unwrap_or_else(|| u64::from(local_off32)),
+                )
+            } else {
+                (u64::from(uncomp32), u64::from(comp32), u64::from(local_off32))
+            };
+
+        let local_off = usize::try_from(local_off_u64)
+            .map_err(|_| format!("zip local header offset overflow for '{path}'"))?;
+        let comp_len = usize::try_from(comp_size)
+            .map_err(|_| format!("zip compressed size overflow for '{path}'"))?;
 
         if bytes.get(local_off..local_off + 4) != Some(b"PK\x03\x04") {
             return Err(format!("invalid local file header signature for '{path}'"));
@@ -413,7 +516,7 @@ pub(crate) fn read_zip_entries(archive: &Path) -> Result<Vec<ReadZipEntry>, Stri
         let lfh_extra_len = usize::from(read_u16_le(&bytes, local_off + 28)?);
         let data_start = local_off + 30 + lfh_name_len + lfh_extra_len;
         let data_end = data_start
-            .checked_add(comp_size as usize)
+            .checked_add(comp_len)
             .ok_or_else(|| "zip entry length overflow".to_owned())?;
         let comp_slice = bytes
             .get(data_start..data_end)
@@ -422,10 +525,16 @@ pub(crate) fn read_zip_entries(archive: &Path) -> Result<Vec<ReadZipEntry>, Stri
         let (compression, data) = match method_id {
             0 => (ZipCompression::Store, comp_slice.to_vec()),
             8 => {
-                let mut dec = DeflateDecoder::new(Cursor::new(comp_slice));
+                let mut dec =
+                    DeflateDecoder::new(Cursor::new(comp_slice)).take(uncomp_size.saturating_add(1));
                 let mut inflated = Vec::with_capacity(uncomp_size.min(64 * 1024 * 1024) as usize);
                 dec.read_to_end(&mut inflated)
                     .map_err(|e| format!("failed to inflate zip entry '{path}': {e}"))?;
+                if inflated.len() as u64 > uncomp_size {
+                    return Err(format!(
+                        "zip entry '{path}' decompressed beyond declared size ({uncomp_size} bytes; possible zip bomb)"
+                    ));
+                }
                 (ZipCompression::Deflate, inflated)
             }
             other => return Err(format!("unsupported zip compression method {other} for '{path}'")),

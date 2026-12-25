@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
@@ -374,18 +374,23 @@ pub fn parse_sha256sums(content: &str) -> Result<Vec<(String, String)>, String> 
                 "{SHA256SUMS_FILENAME}:{line_no}: expected '<64-hex-sha256>  <filename>'"
             ));
         };
-        let hash = hash_raw.to_ascii_lowercase();
+        let hash: String = hash_raw.chars().map(|c| c.to_ascii_lowercase()).collect();
         if !is_sha256_hex(&hash) {
             return Err(format!(
                 "{SHA256SUMS_FILENAME}:{line_no}: invalid SHA-256 hex digest '{hash_raw}'"
             ));
         }
+        let mut comps = Path::new(name).components();
+        let single_normal =
+            matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none();
         if name.is_empty()
             || name == "."
             || name == ".."
             || name.contains('/')
             || name.contains('\\')
+            || name.contains(':')
             || name.contains('\0')
+            || !single_normal
         {
             return Err(format!(
                 "{SHA256SUMS_FILENAME}:{line_no}: unsafe or invalid filename '{name}'"

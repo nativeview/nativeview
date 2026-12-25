@@ -56,9 +56,10 @@ fn github_happy_path_creates_draft_uploads_files_and_publishes_with_prerelease_d
     let env = MapEnv::from_pairs(&[("MY_GH_TOKEN", "ghp_SECRET_DO_NOT_LEAK_12345")]);
 
     let mut mock = MockHttpTransport::new();
-    // 1. GET tag -> 404
+    // 1. GET tag -> 404, 2. GET releases?per_page=100 -> [] (no existing draft)
     mock.push_json(404, &json!({"message": "Not Found"}), vec![])
-        // 2. POST create draft release
+        .push_json(200, &json!([]), vec![])
+        // 3. POST create draft release
         .push_json(
             201,
             &json!({
@@ -99,10 +100,14 @@ fn github_happy_path_creates_draft_uploads_files_and_publishes_with_prerelease_d
     assert_eq!(out.external_id.as_deref(), Some("4201"));
     assert_eq!(out.uploaded.len(), 5);
     assert_eq!(mock.remaining(), 0);
-    assert_eq!(mock.requests().len(), 8);
+    assert_eq!(mock.requests().len(), 9);
+
+    // Verify 2nd request queried releases list for existing drafts.
+    assert_eq!(mock.requests()[1].method, HttpMethod::Get);
+    assert!(mock.requests()[1].url.ends_with("/repos/acme/app/releases?per_page=100"));
 
     // Verify POST create sent draft=true and prerelease=true (auto-detected from SemVer).
-    let create_req = &mock.requests()[1];
+    let create_req = &mock.requests()[2];
     assert_eq!(create_req.method, HttpMethod::Post);
     let create_json = body_json(&create_req.body);
     assert_eq!(create_json["tag_name"], json!("v1.2.3-rc.1"));
@@ -112,18 +117,18 @@ fn github_happy_path_creates_draft_uploads_files_and_publishes_with_prerelease_d
 
     // Verify all 5 uploads stream via HttpBody::File to uploads.github.com with immutable files first.
     let upload_urls: Vec<&str> =
-        mock.requests()[2..7].iter().map(|r| r.url.as_str()).collect();
+        mock.requests()[3..8].iter().map(|r| r.url.as_str()).collect();
     assert!(upload_urls[0].ends_with("?name=Acme-1.2.3-rc.1.dmg"));
     assert!(upload_urls[1].ends_with("?name=SHA256SUMS.txt"));
     assert!(upload_urls[2].ends_with("?name=Acme.appinstaller"));
     assert!(upload_urls[3].ends_with("?name=appcast.xml"));
     assert!(upload_urls[4].ends_with("?name=latest.json"));
-    for req in &mock.requests()[2..7] {
+    for req in &mock.requests()[3..8] {
         assert!(matches!(req.body, HttpBody::File(_)), "uploads must stream via HttpBody::File");
     }
 
     // Verify PATCH published draft=false and prerelease=true.
-    let patch_req = &mock.requests()[7];
+    let patch_req = &mock.requests()[8];
     assert_eq!(patch_req.method, HttpMethod::Patch);
     assert!(patch_req.url.ends_with("/releases/4201"));
     assert_eq!(body_json(&patch_req.body), json!({"draft": false, "prerelease": true}));
@@ -256,4 +261,68 @@ fn github_skips_colliding_asset_when_clobber_is_false() {
     assert!(out.uploaded.is_empty());
     assert_eq!(mock.requests().len(), 1);
     assert!(out.notes.iter().any(|n| n.contains("skipped existing asset")));
+}
+
+#[test]
+fn github_reuses_existing_draft_release_when_tag_endpoint_returns_404() {
+    let dir = tempfile::tempdir().unwrap();
+    let dmg = dir.path().join("Acme-3.0.0.dmg");
+    fs::write(&dmg, b"dmg-v3").unwrap();
+
+    let manifest = NvManifest::parse_toml(
+        r#"
+        [deploy.github]
+        repo = "acme/app"
+        "#,
+    )
+    .unwrap();
+    let mut opts = DeployOptions::new(manifest, "com.acme.app", "Acme", "3.0.0");
+    opts.artifacts = vec![DeployArtifact::from_path(&dmg).unwrap()];
+    opts.retry_policy = zero_delay_retry();
+    let env = MapEnv::from_pairs(&[("GITHUB_TOKEN", "ghp_draft_tok")]);
+
+    let mut mock = MockHttpTransport::new();
+    // 1. GET /releases/tags/v3.0.0 -> 404 (drafts are invisible to the tags endpoint)
+    mock.push_json(404, &json!({"message": "Not Found"}), vec![])
+        // 2. GET /releases?per_page=100 -> finds existing draft id=888
+        .push_json(
+            200,
+            &json!([
+                {
+                    "id": 777,
+                    "tag_name": "v2.9.0",
+                    "draft": false,
+                    "assets": []
+                },
+                {
+                    "id": 888,
+                    "tag_name": "v3.0.0",
+                    "draft": true,
+                    "html_url": "https://github.com/acme/app/releases/tag/untagged-888",
+                    "upload_url": "https://uploads.github.com/repos/acme/app/releases/888/assets{?name,label}",
+                    "assets": [{"id": 55, "name": "Acme-3.0.0.dmg"}]
+                }
+            ]),
+            vec![],
+        )
+        // 3. DELETE colliding asset 55
+        .push_json(204, &json!(null), vec![])
+        // 4. POST upload asset
+        .push_json(201, &json!({"browser_download_url": "https://dl.example/Acme-3.0.0.dmg"}), vec![])
+        // 5. PATCH publish existing draft 888
+        .push_json(
+            200,
+            &json!({"id": 888, "html_url": "https://github.com/acme/app/releases/tag/v3.0.0"}),
+            vec![],
+        );
+
+    let out = deploy_github(&opts, &env, &mut mock).unwrap();
+    assert_eq!(out.external_id.as_deref(), Some("888"));
+    assert_eq!(mock.remaining(), 0);
+    assert_eq!(mock.requests().len(), 5);
+    assert!(out.notes.iter().any(|n| n.contains("reused existing draft")));
+    assert!(
+        !mock.requests().iter().any(|r| r.method == HttpMethod::Post && r.url.ends_with("/releases")),
+        "must NOT POST a duplicate release when an existing draft matches tag_name"
+    );
 }

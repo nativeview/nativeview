@@ -247,26 +247,9 @@ pub fn format_rfc2822_utc(unix_secs: u64) -> String {
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
 
-    let days = (unix_secs / 86_400) as i64;
-    let rem = unix_secs % 86_400;
-    let hour = rem / 3_600;
-    let minute = (rem % 3_600) / 60;
-    let second = rem % 60;
-
-    // 1970-01-01 was a Thursday (index 4).
-    let weekday = WEEKDAYS[(days.rem_euclid(7) as usize + 4) % 7];
-
-    // Howard Hinnant's civil-from-days algorithm.
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month_idx = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(month_idx <= 2);
+    let (year, month_idx, day, hour, minute, second, weekday_idx) =
+        super::sigv4::unix_secs_to_utc_calendar(unix_secs);
+    let weekday = WEEKDAYS[weekday_idx];
     let month = MONTHS[(month_idx - 1) as usize];
 
     format!("{weekday}, {day:02} {month} {year:04} {hour:02}:{minute:02}:{second:02} +0000")

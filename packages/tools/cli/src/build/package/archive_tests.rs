@@ -138,6 +138,132 @@ fn pure_rust_zip_is_deterministic_preserves_unix_modes_and_detects_crc_tamper() 
     let bad_zip = dir.path().join("bad.zip");
     fs::write(&bad_zip, &tampered).expect("write tampered");
     assert!(read_zip_entries(&bad_zip).is_err());
+
+    // Duplicate normalized paths (e.g. `a/b.txt` + `a//b.txt`, or file/dir collision `a/b` + `a/b/`) must be rejected.
+    let dup_inputs = vec![
+        ZipEntryInput {
+            path: "a/b.txt".to_owned(),
+            data: b"one".to_vec(),
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Store,
+        },
+        ZipEntryInput {
+            path: "a//b.txt".to_owned(),
+            data: b"two".to_vec(),
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Store,
+        },
+    ];
+    let dup_err = write_zip_entries(&dup_inputs, &dir.path().join("dup.zip")).unwrap_err();
+    assert!(dup_err.contains("duplicate"), "{dup_err}");
+
+    let dup_dir_inputs = vec![
+        ZipEntryInput {
+            path: "a/b".to_owned(),
+            data: b"one".to_vec(),
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Store,
+        },
+        ZipEntryInput {
+            path: "a/b/".to_owned(),
+            data: Vec::new(),
+            unix_mode: 0o040_755,
+            compression: ZipCompression::Store,
+        },
+    ];
+    let dup_dir_err =
+        write_zip_entries(&dup_dir_inputs, &dir.path().join("dup-dir.zip")).unwrap_err();
+    assert!(dup_dir_err.contains("duplicate"), "{dup_dir_err}");
+
+    // Decompression bomb: declared uncomp_size (16) smaller than actual inflated stream (65536).
+    let bomb_zip = dir.path().join("bomb.zip");
+    write_zip_entries(
+        &[ZipEntryInput {
+            path: "zeros.bin".to_owned(),
+            data: vec![0u8; 65_536],
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Deflate,
+        }],
+        &bomb_zip,
+    )
+    .expect("write bomb base");
+    let mut bomb_bytes = fs::read(&bomb_zip).unwrap();
+    let cd_pos = bomb_bytes
+        .windows(4)
+        .position(|w| w == b"PK\x01\x02")
+        .expect("central dir");
+    // Patch Central Directory uncompressed size (offset +24) down to 16 bytes.
+    bomb_bytes[cd_pos + 24..cd_pos + 28].copy_from_slice(&16u32.to_le_bytes());
+    fs::write(&bomb_zip, &bomb_bytes).unwrap();
+    let bomb_err = read_zip_entries(&bomb_zip).unwrap_err();
+    assert!(bomb_err.contains("zip bomb") || bomb_err.contains("beyond declared size"), "{bomb_err}");
+
+    // Synthetic ZIP64 entry with 0xFFFF_FFFF sentinels and 0x0001 extra field must decode cleanly.
+    let z64_path = dir.path().join("zip64.zip");
+    let payload = b"zip64-extra-field-verified";
+    let mut crc = flate2::Crc::new();
+    crc.update(payload);
+    let crc32 = crc.sum();
+    let name = b"hello.txt";
+    let mut z64 = Vec::new();
+    // Local file header at offset 0
+    z64.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+    z64.extend_from_slice(&45u16.to_le_bytes());
+    z64.extend_from_slice(&0x0800u16.to_le_bytes());
+    z64.extend_from_slice(&0u16.to_le_bytes()); // Store
+    z64.extend_from_slice(&0u16.to_le_bytes());
+    z64.extend_from_slice(&0x0021u16.to_le_bytes());
+    z64.extend_from_slice(&crc32.to_le_bytes());
+    z64.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    z64.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    z64.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    z64.extend_from_slice(&0u16.to_le_bytes());
+    z64.extend_from_slice(name);
+    z64.extend_from_slice(payload);
+    let cd_off = z64.len() as u32;
+    // ZIP64 0x0001 extra block (uncomp64 + comp64 + local_off64 = 24 bytes)
+    let mut extra = Vec::new();
+    extra.extend_from_slice(&0x0001u16.to_le_bytes());
+    extra.extend_from_slice(&24u16.to_le_bytes());
+    extra.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    extra.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    extra.extend_from_slice(&0u64.to_le_bytes());
+    // Central Directory entry with 0xFFFF_FFFF sentinels
+    let cd_start = z64.len();
+    z64.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+    z64.extend_from_slice(&((3u16 << 8) | 45u16).to_le_bytes());
+    z64.extend_from_slice(&45u16.to_le_bytes());
+    z64.extend_from_slice(&0x0800u16.to_le_bytes());
+    z64.extend_from_slice(&0u16.to_le_bytes());
+    z64.extend_from_slice(&0u16.to_le_bytes());
+    z64.extend_from_slice(&0x0021u16.to_le_bytes());
+    z64.extend_from_slice(&crc32.to_le_bytes());
+    z64.extend_from_slice(&u32::MAX.to_le_bytes()); // comp32 sentinel
+    z64.extend_from_slice(&u32::MAX.to_le_bytes()); // uncomp32 sentinel
+    z64.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    z64.extend_from_slice(&(extra.len() as u16).to_le_bytes());
+    z64.extend_from_slice(&0u16.to_le_bytes());
+    z64.extend_from_slice(&0u16.to_le_bytes());
+    z64.extend_from_slice(&0u16.to_le_bytes());
+    z64.extend_from_slice(&(0o100_644u32 << 16).to_le_bytes());
+    z64.extend_from_slice(&u32::MAX.to_le_bytes()); // local_off32 sentinel
+    z64.extend_from_slice(name);
+    z64.extend_from_slice(&extra);
+    let cd_len = (z64.len() - cd_start) as u32;
+    // EOCD
+    z64.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    z64.extend_from_slice(&0u16.to_le_bytes());
+    z64.extend_from_slice(&0u16.to_le_bytes());
+    z64.extend_from_slice(&1u16.to_le_bytes());
+    z64.extend_from_slice(&1u16.to_le_bytes());
+    z64.extend_from_slice(&cd_len.to_le_bytes());
+    z64.extend_from_slice(&cd_off.to_le_bytes());
+    z64.extend_from_slice(&0u16.to_le_bytes());
+    fs::write(&z64_path, &z64).unwrap();
+    let decoded64 = read_zip_entries(&z64_path).expect("ZIP64 0x0001 extra field parses");
+    assert_eq!(decoded64.len(), 1);
+    assert_eq!(decoded64[0].path, "hello.txt");
+    assert_eq!(decoded64[0].data, payload);
 }
 
 #[test]

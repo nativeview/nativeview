@@ -150,6 +150,11 @@ fn submit_macos_uses_mac_os_platform_everywhere() {
     .unwrap();
 
     assert_eq!(out.submission_id, "sub-mac-1");
+    assert!(
+        mock.requests()[0].url.contains("filter[preReleaseVersion.platform]=MAC_OS"),
+        "build query must scope by platform: {}",
+        mock.requests()[0].url
+    );
     assert!(mock.requests()[1].url.contains("filter[platform]=MAC_OS"));
     assert_eq!(
         req_body_json(&mock.requests()[2].body)["data"]["attributes"]["platform"],
@@ -244,4 +249,46 @@ fn submit_formats_structured_asc_api_errors() {
     assert!(msg.contains("409"), "{msg}");
     assert!(msg.contains("STATE_ERROR"), "{msg}");
     assert!(msg.contains("Missing App Store screenshots."), "{msg}");
+}
+
+#[test]
+fn asc_build_query_filters_ios_platform_and_scrubs_jwt_from_errors() {
+    let secret_jwt = "eyJhbGciOiJFUzI1NiJ9.SUPER_SECRET_ASC_JWT.sig";
+    let mut mock = MockHttpTransport::new();
+    mock.push_json(
+        401,
+        &json!({
+            "errors": [{
+                "status": "401",
+                "code": "NOT_AUTHORIZED",
+                "title": "Unauthorized",
+                "detail": format!("Rejected token {secret_jwt}")
+            }]
+        }),
+        vec![],
+    );
+
+    let req = AscSubmitRequest {
+        platform: AscPlatform::Ios,
+        bundle_id: "com.example.app".to_owned(),
+        app_store_id: Some("12345".to_owned()),
+        short_version: "1.0.0".to_owned(),
+        build_number: "9".to_owned(),
+        poll_interval: Duration::from_millis(1),
+        poll_timeout: Duration::from_secs(10),
+    };
+    let err = submit_build_with_transport(
+        &mut mock,
+        || Ok(secret_jwt.to_owned()),
+        |_| {},
+        &req,
+    )
+    .unwrap_err();
+    assert!(
+        mock.requests()[0].url.contains("filter[preReleaseVersion.platform]=IOS"),
+        "iOS build query must filter by platform=IOS: {}",
+        mock.requests()[0].url
+    );
+    assert!(!err.contains(secret_jwt), "JWT leaked into ASC error: {err}");
+    assert!(err.contains("<redacted:ASC_JWT>"), "expected redaction placeholder: {err}");
 }

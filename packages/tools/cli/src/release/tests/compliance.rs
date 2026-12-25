@@ -119,6 +119,46 @@ fn ota_manifest_end_to_end_and_store_compliance_rejections() {
     }
     assert!(validate_ota_rel_path("libs/libfoo.so.1.2").is_err());
     assert!(validate_ota_rel_path("../escape.txt").is_err());
+    // Windows drive-relative and ADS colon paths must be rejected on all OSes.
+    assert!(validate_ota_rel_path("C:evil.txt").is_err());
+    assert!(validate_ota_rel_path("C:/evil.txt").is_err());
+    assert!(validate_ota_rel_path("assets/logo.png:stream").is_err());
+
+    let valid_sha = "a".repeat(64);
+    assert!(parse_sha256sums(&format!("{valid_sha}  C:evil.bin\n")).is_err());
+    assert!(parse_sha256sums(&format!("{valid_sha}  app.bin:ads\n")).is_err());
+    assert!(parse_sha256sums(&format!("{valid_sha}  ../escape.bin\n")).is_err());
+    assert!(parse_sha256sums(&format!("{valid_sha}  sub/file.bin\n")).is_err());
+    assert!(parse_sha256sums(&format!("{valid_sha}  app-1.0.0.tar.zst\n")).is_ok());
+
+    // Unified validated .appinstaller emitter rejects invalid URIs, publishers, and versions.
+    let base_ai = AppInstallerXmlOptions {
+        appinstaller_uri: "https://updates.example.com/App.appinstaller".to_owned(),
+        msix_uri: "https://updates.example.com/App-1.0.0.msix".to_owned(),
+        identity_name: "Acme.App".to_owned(),
+        publisher: "CN=Acme Ltd".to_owned(),
+        version: "1.0.0.0".to_owned(),
+        processor_architecture: "x86_64".to_owned(),
+        hours_between_checks: 24,
+        show_prompt: false,
+        update_blocks_activation: false,
+    };
+    assert!(render_appinstaller_xml(&base_ai).is_ok());
+    assert!(render_appinstaller_xml(&AppInstallerXmlOptions {
+        appinstaller_uri: "ftp://updates.example.com/App.appinstaller".to_owned(),
+        ..base_ai.clone()
+    })
+    .is_err());
+    assert!(render_appinstaller_xml(&AppInstallerXmlOptions {
+        publisher: "Acme Ltd".to_owned(),
+        ..base_ai.clone()
+    })
+    .is_err());
+    assert!(render_appinstaller_xml(&AppInstallerXmlOptions {
+        version: "1.0.0".to_owned(),
+        ..base_ai
+    })
+    .is_err());
 
     // ELF disguised as `.png` in assets_dir rejected.
     let bad_assets_dir = tmp.path().join("assets-bad-magic");

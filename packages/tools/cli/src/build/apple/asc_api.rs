@@ -14,8 +14,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 use crate::net::{
-    send_with_retry, CurlHttpTransport, HttpMethod, HttpRequest, HttpTransport, RetryPolicy,
-    SecretValue,
+    sanitize_secrets, send_with_retry, url_encode_component, CurlHttpTransport, HttpMethod,
+    HttpRequest, HttpTransport, RetryPolicy, SecretValue,
 };
 use crate::release::mint_asc_es256_jwt;
 
@@ -195,39 +195,44 @@ where
 {
     let url = format!("{ASC_API_BASE}{path_and_query}");
     let bearer = SecretValue::new("ASC_JWT", format!("Bearer {}", token.expose_secret()));
+    let secrets = [token, &bearer];
     let mut req = HttpRequest::new(method, &url)
         .header("Accept", "application/json")
-        .secret_header("Authorization", bearer);
+        .secret_header("Authorization", bearer.clone());
     if let Some(payload) = body {
-        req = req
-            .body_json(payload)
-            .map_err(|e| format!("failed to build ASC JSON request ({method:?} {url}): {e}"))?;
+        req = req.body_json(payload).map_err(|e| {
+            sanitize_secrets(
+                &format!("failed to build ASC JSON request ({method:?} {url}): {e}"),
+                &secrets,
+            )
+        })?;
     }
     let policy = RetryPolicy::default();
-    let resp = send_with_retry(transport, &req, &policy, sleep_fn)
-        .map_err(|e| format!("App Store Connect request failed ({} {url}): {e}", method.as_str()))?;
+    let resp = send_with_retry(transport, &req, &policy, sleep_fn).map_err(|e| {
+        sanitize_secrets(
+            &format!("App Store Connect request failed ({} {url}): {e}", method.as_str()),
+            &secrets,
+        )
+    })?;
     let body_text = String::from_utf8_lossy(&resp.body);
     if !resp.is_success() {
-        return Err(format_asc_api_error(method.as_str(), &url, resp.status, &body_text));
+        return Err(sanitize_secrets(
+            &format_asc_api_error(method.as_str(), &url, resp.status, &body_text),
+            &secrets,
+        ));
     }
     if body_text.trim().is_empty() {
         return Ok(Value::Null);
     }
     serde_json::from_str(&body_text).map_err(|e| {
-        format!("failed to parse App Store Connect JSON response ({} {url}): {e}", method.as_str())
+        sanitize_secrets(
+            &format!(
+                "failed to parse App Store Connect JSON response ({} {url}): {e}",
+                method.as_str()
+            ),
+            &secrets,
+        )
     })
-}
-
-fn url_encode_query_value(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 /// Production entry point: submits an uploaded iOS or macOS build for App Store Review via the
@@ -292,7 +297,7 @@ where
     if let Some(explicit) = req.app_store_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         return Ok(explicit.to_owned());
     }
-    let q = format!("/apps?filter[bundleId]={}&limit=1", url_encode_query_value(&req.bundle_id));
+    let q = format!("/apps?filter[bundleId]={}&limit=1", url_encode_component(&req.bundle_id));
     let resp = asc_json_request(transport, HttpMethod::Get, &q, token, None, sleep_fn)?;
     resp.get("data")
         .and_then(Value::as_array)
@@ -344,10 +349,11 @@ where
         app_id
     );
     let build_query = format!(
-        "/builds?filter[app]={}&filter[version]={}&filter[preReleaseVersion.version]={}&limit=5",
-        url_encode_query_value(app_id),
-        url_encode_query_value(&req.build_number),
-        url_encode_query_value(&req.short_version),
+        "/builds?filter[app]={}&filter[version]={}&filter[preReleaseVersion.version]={}&filter[preReleaseVersion.platform]={}&limit=5",
+        url_encode_component(app_id),
+        url_encode_component(&req.build_number),
+        url_encode_component(&req.short_version),
+        url_encode_component(req.platform.asc_api_value()),
     );
     let poll_start = Instant::now();
     loop {
@@ -425,8 +431,8 @@ where
     refresh_token_if_needed(&mut token, &mut token_minted_at, &mut mint_token)?;
     let versions_query = format!(
         "/apps/{}/appStoreVersions?filter[platform]={}&filter[appStoreState]=PREPARE_FOR_SUBMISSION,DEVELOPER_REJECTED,REJECTED,METADATA_REJECTED,INVALID_BINARY",
-        url_encode_query_value(&app_id),
-        url_encode_query_value(platform_str),
+        url_encode_component(&app_id),
+        url_encode_component(platform_str),
     );
     let versions_resp =
         asc_json_request(transport, HttpMethod::Get, &versions_query, &token, None, &mut sleep_fn)?;
@@ -465,7 +471,7 @@ where
         asc_json_request(
             transport,
             HttpMethod::Patch,
-            &format!("/appStoreVersions/{}", url_encode_query_value(&existing_id)),
+            &format!("/appStoreVersions/{}", url_encode_component(&existing_id)),
             &token,
             Some(&patch_body),
             &mut sleep_fn,
@@ -521,7 +527,7 @@ where
     asc_json_request(
         transport,
         HttpMethod::Patch,
-        &format!("/appStoreVersions/{}/relationships/build", url_encode_query_value(&version_id)),
+        &format!("/appStoreVersions/{}/relationships/build", url_encode_component(&version_id)),
         &token,
         Some(&attach_body),
         &mut sleep_fn,
@@ -602,7 +608,7 @@ where
     asc_json_request(
         transport,
         HttpMethod::Patch,
-        &format!("/reviewSubmissions/{}", url_encode_query_value(&submission_id)),
+        &format!("/reviewSubmissions/{}", url_encode_component(&submission_id)),
         &token,
         Some(&confirm_body),
         &mut sleep_fn,

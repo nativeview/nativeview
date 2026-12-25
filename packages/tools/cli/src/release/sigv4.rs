@@ -53,10 +53,10 @@ pub struct AwsSigV4Headers {
     pub authorization: String,
 }
 
-fn aws_uri_encode(input: &str, encode_slash: bool) -> String {
+fn aws_uri_encode_bytes(input: &[u8], encode_slash: bool) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(input.len());
-    for b in input.bytes() {
+    for &b in input {
         let is_unreserved =
             b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~');
         if is_unreserved || (!encode_slash && b == b'/') {
@@ -70,7 +70,7 @@ fn aws_uri_encode(input: &str, encode_slash: bool) -> String {
     out
 }
 
-fn percent_decode(input: &str) -> String {
+fn percent_decode_bytes(input: &str) -> Vec<u8> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -86,7 +86,7 @@ fn percent_decode(input: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
+    out
 }
 
 const fn hex_nibble(b: u8) -> Option<u8> {
@@ -98,15 +98,16 @@ const fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-fn parse_sigv4_url(url: &str) -> Result<(&str, &str, &str), CryptoError> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .ok_or_else(|| {
-            CryptoError::InvalidInput(format!(
-                "SigV4 URL must start with http:// or https://: '{url}'"
-            ))
-        })?;
+fn parse_sigv4_url(url: &str) -> Result<(String, &str, &str), CryptoError> {
+    let (is_https, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = url.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return Err(CryptoError::InvalidInput(format!(
+            "SigV4 URL must start with http:// or https://: '{url}'"
+        )));
+    };
     let (authority, path_and_query) = match rest.find(['/', '?']) {
         Some(idx) => (&rest[..idx], &rest[idx..]),
         None => (rest, ""),
@@ -114,13 +115,33 @@ fn parse_sigv4_url(url: &str) -> Result<(&str, &str, &str), CryptoError> {
     if authority.is_empty() {
         return Err(CryptoError::InvalidInput(format!("SigV4 URL missing host: '{url}'")));
     }
+    let lowered: String = authority.chars().map(|c| c.to_ascii_lowercase()).collect();
+    let default_port = if is_https { ":443" } else { ":80" };
+    let canonical_host = lowered
+        .strip_suffix(default_port)
+        .filter(|h| !h.is_empty())
+        .unwrap_or(&lowered)
+        .to_owned();
     let without_fragment = path_and_query.split('#').next().unwrap_or("");
     let (raw_path, raw_query) = match without_fragment.split_once('?') {
         Some((p, q)) => (p, q),
         None => (without_fragment, ""),
     };
     let path = if raw_path.is_empty() { "/" } else { raw_path };
-    Ok((authority, path, raw_query))
+    Ok((canonical_host, path, raw_query))
+}
+
+fn canonicalize_uri_path(raw_path: &str) -> String {
+    let encoded: Vec<String> = raw_path
+        .split('/')
+        .map(|seg| aws_uri_encode_bytes(&percent_decode_bytes(seg), true))
+        .collect();
+    let joined = encoded.join("/");
+    if joined.starts_with('/') {
+        joined
+    } else {
+        format!("/{joined}")
+    }
 }
 
 fn canonicalize_query_string(raw_query: &str) -> String {
@@ -133,8 +154,8 @@ fn canonicalize_query_string(raw_query: &str) -> String {
         .map(|part| {
             let (k, v) = part.split_once('=').unwrap_or((part, ""));
             (
-                aws_uri_encode(&percent_decode(k), true),
-                aws_uri_encode(&percent_decode(v), true),
+                aws_uri_encode_bytes(&percent_decode_bytes(k), true),
+                aws_uri_encode_bytes(&percent_decode_bytes(v), true),
             )
         })
         .collect();
@@ -195,7 +216,7 @@ pub fn sign_aws_sigv4(params: &AwsSigV4Params<'_>) -> Result<AwsSigV4Headers, Cr
 
     let (host, raw_path, raw_query) = parse_sigv4_url(params.url)?;
     let date_stamp = &params.amz_date[..8];
-    let canonical_uri = aws_uri_encode(&percent_decode(raw_path), false);
+    let canonical_uri = canonicalize_uri_path(raw_path);
     let canonical_query = canonicalize_query_string(raw_query);
 
     let mut header_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -206,7 +227,7 @@ pub fn sign_aws_sigv4(params: &AwsSigV4Params<'_>) -> Result<AwsSigV4Headers, Cr
             .or_default()
             .push(normalize_header_value(v));
     }
-    header_map.insert("host".to_owned(), vec![normalize_header_value(host)]);
+    header_map.insert("host".to_owned(), vec![normalize_header_value(&host)]);
     header_map.insert(
         "x-amz-content-sha256".to_owned(),
         vec![normalize_header_value(params.content_sha256)],
@@ -259,7 +280,7 @@ pub fn sign_aws_sigv4(params: &AwsSigV4Params<'_>) -> Result<AwsSigV4Headers, Cr
     );
 
     Ok(AwsSigV4Headers {
-        host: host.to_owned(),
+        host,
         amz_date: params.amz_date.to_owned(),
         content_sha256: params.content_sha256.to_owned(),
         security_token: params.session_token.map(str::to_owned),
@@ -269,17 +290,18 @@ pub fn sign_aws_sigv4(params: &AwsSigV4Params<'_>) -> Result<AwsSigV4Headers, Cr
     })
 }
 
-/// Formats a [`SystemTime`] as an AWS SigV4 UTC timestamp (`YYYYMMDDTHHMMSSZ`).
+/// Splits Unix epoch seconds into `(year, month, day, hour, minute, second, weekday_sun0)`
+/// in proleptic Gregorian UTC using Howard Hinnant's civil-from-days algorithm.
 #[must_use]
-pub fn format_amz_date(time: SystemTime) -> String {
-    let secs = time.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
+pub(crate) fn unix_secs_to_utc_calendar(unix_secs: u64) -> (i64, u64, u64, u64, u64, u64, usize) {
+    let days = (unix_secs / 86_400) as i64;
+    let rem = unix_secs % 86_400;
     let hour = rem / 3_600;
     let minute = (rem % 3_600) / 60;
     let second = rem % 60;
+    // 1970-01-01 was a Thursday (index 4 where Sun = 0).
+    let weekday = (days.rem_euclid(7) as usize + 4) % 7;
 
-    // Howard Hinnant's civil-from-days algorithm (Gregorian proleptic calendar).
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;
@@ -291,5 +313,13 @@ pub fn format_amz_date(time: SystemTime) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = y + i64::from(month <= 2);
 
+    (year, month, day, hour, minute, second, weekday)
+}
+
+/// Formats a [`SystemTime`] as an AWS SigV4 UTC timestamp (`YYYYMMDDTHHMMSSZ`).
+#[must_use]
+pub fn format_amz_date(time: SystemTime) -> String {
+    let secs = time.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let (year, month, day, hour, minute, second, _) = unix_secs_to_utc_calendar(secs);
     format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
 }

@@ -2,7 +2,8 @@
 //!
 //! Scaffolds `.github/workflows/release.yml` calling `nv package` + `nv release` + `nv deploy`
 //! tailored to the selected platforms and deployment channels, with complete GitHub Secrets
-//! documentation and `v*.*.*` tag triggers.
+//! documentation, `v*.*.*` tag triggers, `NV_SIGN_*` signing alignment, and zero shell-expression
+//! injection from untrusted workflow inputs or git refs.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -69,7 +70,43 @@ fn normalize_channels(raw: &[DeployChannel]) -> Vec<DeployChannel> {
     out
 }
 
-fn required_secrets_doc(platforms: &[&str], channels: &[DeployChannel]) -> Vec<(&'static str, &'static str)> {
+/// Sanitizes an arbitrary application name for safe single-line YAML header emission, stripping
+/// control characters/newlines and double-quoting whenever YAML-significant tokens appear.
+fn format_yaml_workflow_name(raw_app_name: Option<&str>) -> String {
+    let cleaned: String = raw_app_name
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let title = if cleaned.is_empty() {
+        "Release".to_owned()
+    } else {
+        format!("Release {cleaned}")
+    };
+
+    let needs_quoting = title.chars().any(|c| {
+        matches!(
+            c,
+            ':' | '#' | '"' | '\'' | '{' | '}' | '[' | ']' | ',' | '&' | '*' | '!' | '|' | '>'
+                | '%' | '@' | '`' | '\\'
+        )
+    });
+    if needs_quoting {
+        let escaped = title.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{escaped}\"")
+    } else {
+        title
+    }
+}
+
+fn required_secrets_doc(
+    platforms: &[&str],
+    channels: &[DeployChannel],
+) -> Vec<(&'static str, &'static str)> {
     let mut docs: Vec<(&'static str, &'static str)> = vec![(
         "NV_RELEASE_SIGNING_KEY",
         "Ed25519 PKCS#8 private key (PEM or base64) used by `nv release sign` & `nv release manifest`",
@@ -81,22 +118,30 @@ fn required_secrets_doc(platforms: &[&str], channels: &[DeployChannel]) -> Vec<(
             "Base64-encoded Apple Developer ID / Distribution .p12 signing certificate",
         ));
         docs.push(("NV_APPLE_CERT_PASSWORD", "Password for the Apple .p12 signing certificate"));
+        docs.push((
+            "NV_SIGN_APPLE_IDENTITY",
+            "Apple codesign identity (e.g. `Developer ID Application: ...` or `Apple Distribution: ...`)",
+        ));
+        docs.push(("NV_SIGN_APPLE_TEAM_ID", "Apple Developer 10-character Team ID"));
     }
     if platforms.contains(&"windows") {
         docs.push((
             "NV_WINDOWS_PFX_BASE64",
-            "Base64-encoded Windows Authenticode .pfx signing certificate",
+            "Base64-encoded Windows Authenticode .pfx signing certificate (decoded to `NV_SIGN_WINDOWS_PFX`)",
         ));
-        docs.push(("NV_WINDOWS_PFX_PASSWORD", "Password for the Windows .pfx certificate"));
+        docs.push((
+            "NV_SIGN_WINDOWS_PFX_PASS",
+            "Password for the Windows Authenticode .pfx certificate",
+        ));
     }
     if platforms.contains(&"android") {
         docs.push((
             "NV_ANDROID_KEYSTORE_BASE64",
-            "Base64-encoded Android release upload keystore (.jks/.keystore)",
+            "Base64-encoded Android release upload keystore (decoded to `NV_SIGN_ANDROID_KEYSTORE`)",
         ));
-        docs.push(("NV_ANDROID_KEYSTORE_PASSWORD", "Android release keystore password"));
-        docs.push(("NV_ANDROID_KEY_ALIAS", "Android release signing key alias"));
-        docs.push(("NV_ANDROID_KEY_PASSWORD", "Android release signing key password"));
+        docs.push(("NV_SIGN_ANDROID_KEY_ALIAS", "Android release signing key alias"));
+        docs.push(("NV_SIGN_ANDROID_STORE_PASS", "Android release keystore password"));
+        docs.push(("NV_SIGN_ANDROID_KEY_PASS", "Android release signing key password"));
     }
 
     if channels.contains(&DeployChannel::Github) {
@@ -144,16 +189,103 @@ fn runner_for_platform(platform: &str) -> &'static str {
     }
 }
 
+fn write_platform_signing_setup(out: &mut String, platform: &str) {
+    match platform {
+        "macos" | "ios" => {
+            let _ = writeln!(out, "      - name: Import Apple signing certificate");
+            let _ = writeln!(out, "        shell: bash");
+            let _ = writeln!(out, "        env:");
+            let _ = writeln!(
+                out,
+                "          NV_APPLE_CERT_P12_BASE64: ${{{{ secrets.NV_APPLE_CERT_P12_BASE64 }}}}"
+            );
+            let _ = writeln!(
+                out,
+                "          NV_APPLE_CERT_PASSWORD: ${{{{ secrets.NV_APPLE_CERT_PASSWORD }}}}"
+            );
+            let _ = writeln!(out, "        run: |");
+            let _ = writeln!(out, "          set -euo pipefail");
+            let _ = writeln!(out, "          if [ -n \"${{NV_APPLE_CERT_P12_BASE64:-}}\" ]; then");
+            let _ = writeln!(out, "            umask 077");
+            let _ = writeln!(out, "            p12_path=\"$RUNNER_TEMP/apple-cert.p12\"");
+            let _ = writeln!(out, "            kc_path=\"$RUNNER_TEMP/nv-signing.keychain-db\"");
+            let _ = writeln!(out, "            kc_pass=\"$(openssl rand -hex 24)\"");
+            let _ = writeln!(
+                out,
+                "            printf '%s' \"$NV_APPLE_CERT_P12_BASE64\" | base64 --decode > \"$p12_path\""
+            );
+            let _ = writeln!(out, "            chmod 0600 \"$p12_path\"");
+            let _ = writeln!(out, "            security create-keychain -p \"$kc_pass\" \"$kc_path\"");
+            let _ = writeln!(out, "            security set-keychain-settings -lut 21600 \"$kc_path\"");
+            let _ = writeln!(out, "            security unlock-keychain -p \"$kc_pass\" \"$kc_path\"");
+            let _ = writeln!(
+                out,
+                "            security import \"$p12_path\" -P \"$NV_APPLE_CERT_PASSWORD\" -A -t cert -f pkcs12 -k \"$kc_path\""
+            );
+            let _ = writeln!(
+                out,
+                "            security set-key-partition-list -S apple-tool:,apple: -k \"$kc_pass\" \"$kc_path\""
+            );
+            let _ = writeln!(out, "            security list-keychains -d user -s \"$kc_path\" login.keychain-db");
+            let _ = writeln!(out, "            rm -f \"$p12_path\"");
+            let _ = writeln!(out, "            echo \"NV_SIGN_APPLE_KEYCHAIN=$kc_path\" >> \"$GITHUB_ENV\"");
+            let _ = writeln!(out, "          fi");
+        }
+        "windows" => {
+            let _ = writeln!(out, "      - name: Decode Windows Authenticode certificate");
+            let _ = writeln!(out, "        shell: bash");
+            let _ = writeln!(out, "        env:");
+            let _ = writeln!(
+                out,
+                "          NV_WINDOWS_PFX_BASE64: ${{{{ secrets.NV_WINDOWS_PFX_BASE64 }}}}"
+            );
+            let _ = writeln!(out, "        run: |");
+            let _ = writeln!(out, "          set -euo pipefail");
+            let _ = writeln!(out, "          if [ -n \"${{NV_WINDOWS_PFX_BASE64:-}}\" ]; then");
+            let _ = writeln!(out, "            umask 077");
+            let _ = writeln!(out, "            pfx_path=\"$RUNNER_TEMP/windows-cert.pfx\"");
+            let _ = writeln!(
+                out,
+                "            printf '%s' \"$NV_WINDOWS_PFX_BASE64\" | base64 --decode > \"$pfx_path\""
+            );
+            let _ = writeln!(out, "            chmod 0600 \"$pfx_path\"");
+            let _ = writeln!(out, "            echo \"NV_SIGN_WINDOWS_PFX=$pfx_path\" >> \"$GITHUB_ENV\"");
+            let _ = writeln!(out, "          fi");
+        }
+        "android" => {
+            let _ = writeln!(out, "      - name: Decode Android release keystore");
+            let _ = writeln!(out, "        shell: bash");
+            let _ = writeln!(out, "        env:");
+            let _ = writeln!(
+                out,
+                "          NV_ANDROID_KEYSTORE_BASE64: ${{{{ secrets.NV_ANDROID_KEYSTORE_BASE64 }}}}"
+            );
+            let _ = writeln!(out, "        run: |");
+            let _ = writeln!(out, "          set -euo pipefail");
+            let _ = writeln!(out, "          if [ -n \"${{NV_ANDROID_KEYSTORE_BASE64:-}}\" ]; then");
+            let _ = writeln!(out, "            umask 077");
+            let _ = writeln!(out, "            ks_path=\"$RUNNER_TEMP/android-release.keystore\"");
+            let _ = writeln!(
+                out,
+                "            printf '%s' \"$NV_ANDROID_KEYSTORE_BASE64\" | base64 --decode > \"$ks_path\""
+            );
+            let _ = writeln!(out, "            chmod 0600 \"$ks_path\"");
+            let _ = writeln!(
+                out,
+                "            echo \"NV_SIGN_ANDROID_KEYSTORE=$ks_path\" >> \"$GITHUB_ENV\""
+            );
+            let _ = writeln!(out, "          fi");
+        }
+        _ => {}
+    }
+}
+
 /// Renders a production-ready multi-OS `.github/workflows/release.yml` document.
 pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String, String> {
     let platforms = normalize_platforms(&opts.platforms)?;
     let channels = normalize_channels(&opts.channels);
     let secrets_doc = required_secrets_doc(&platforms, &channels);
-
-    let workflow_name = match opts.app_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(name) => format!("Release {name}"),
-        None => "Release".to_owned(),
-    };
+    let workflow_name = format_yaml_workflow_name(opts.app_name.as_deref());
 
     let mut out = String::with_capacity(4096);
     let _ = writeln!(out, "# Generated by `nv deploy init` (Native View Engine).");
@@ -214,6 +346,7 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
         let _ = writeln!(out, "        uses: actions/checkout@v4");
         let _ = writeln!(out, "      - name: Install Rust toolchain");
         let _ = writeln!(out, "        uses: dtolnay/rust-toolchain@stable");
+        write_platform_signing_setup(&mut out, platform);
         let _ = writeln!(out, "      - name: Package {platform} artifacts");
         let _ = writeln!(out, "        shell: bash");
         if matches!(platform, "macos" | "ios" | "windows" | "android") {
@@ -222,39 +355,31 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
                 "macos" | "ios" => {
                     let _ = writeln!(
                         out,
-                        "          NV_APPLE_CERT_P12_BASE64: ${{{{ secrets.NV_APPLE_CERT_P12_BASE64 }}}}"
+                        "          NV_SIGN_APPLE_IDENTITY: ${{{{ secrets.NV_SIGN_APPLE_IDENTITY }}}}"
                     );
                     let _ = writeln!(
                         out,
-                        "          NV_APPLE_CERT_PASSWORD: ${{{{ secrets.NV_APPLE_CERT_PASSWORD }}}}"
+                        "          NV_SIGN_APPLE_TEAM_ID: ${{{{ secrets.NV_SIGN_APPLE_TEAM_ID }}}}"
                     );
                 }
                 "windows" => {
                     let _ = writeln!(
                         out,
-                        "          NV_WINDOWS_PFX_BASE64: ${{{{ secrets.NV_WINDOWS_PFX_BASE64 }}}}"
-                    );
-                    let _ = writeln!(
-                        out,
-                        "          NV_WINDOWS_PFX_PASSWORD: ${{{{ secrets.NV_WINDOWS_PFX_PASSWORD }}}}"
+                        "          NV_SIGN_WINDOWS_PFX_PASS: ${{{{ secrets.NV_SIGN_WINDOWS_PFX_PASS }}}}"
                     );
                 }
                 "android" => {
                     let _ = writeln!(
                         out,
-                        "          NV_ANDROID_KEYSTORE_BASE64: ${{{{ secrets.NV_ANDROID_KEYSTORE_BASE64 }}}}"
+                        "          NV_SIGN_ANDROID_KEY_ALIAS: ${{{{ secrets.NV_SIGN_ANDROID_KEY_ALIAS }}}}"
                     );
                     let _ = writeln!(
                         out,
-                        "          NV_ANDROID_KEYSTORE_PASSWORD: ${{{{ secrets.NV_ANDROID_KEYSTORE_PASSWORD }}}}"
+                        "          NV_SIGN_ANDROID_STORE_PASS: ${{{{ secrets.NV_SIGN_ANDROID_STORE_PASS }}}}"
                     );
                     let _ = writeln!(
                         out,
-                        "          NV_ANDROID_KEY_ALIAS: ${{{{ secrets.NV_ANDROID_KEY_ALIAS }}}}"
-                    );
-                    let _ = writeln!(
-                        out,
-                        "          NV_ANDROID_KEY_PASSWORD: ${{{{ secrets.NV_ANDROID_KEY_PASSWORD }}}}"
+                        "          NV_SIGN_ANDROID_KEY_PASS: ${{{{ secrets.NV_SIGN_ANDROID_KEY_PASS }}}}"
                     );
                 }
                 _ => {}
@@ -307,12 +432,13 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
         let _ = writeln!(out, "          NV_ASC_KEY_ID: ${{{{ secrets.NV_ASC_KEY_ID }}}}");
         let _ = writeln!(out, "        run: |");
         let _ = writeln!(out, "          set -euo pipefail");
+        let _ = writeln!(out, "          umask 077");
         let _ = writeln!(out, "          key_path=\"$RUNNER_TEMP/AuthKey_${{NV_ASC_KEY_ID}}.p8\"");
         let _ = writeln!(
             out,
             "          printf '%s' \"$NV_ASC_KEY_P8_BASE64\" | base64 --decode > \"$key_path\""
         );
-        let _ = writeln!(out, "          chmod 600 \"$key_path\"");
+        let _ = writeln!(out, "          chmod 0600 \"$key_path\"");
         let _ = writeln!(out, "          echo \"NV_ASC_KEY_PATH=$key_path\" >> \"$GITHUB_ENV\"");
     }
 
@@ -323,9 +449,11 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
         out,
         "          NV_RELEASE_SIGNING_KEY: ${{{{ secrets.NV_RELEASE_SIGNING_KEY }}}}"
     );
+    let _ = writeln!(out, "          INPUT_VERSION: ${{{{ inputs.version }}}}");
+    let _ = writeln!(out, "          GITHUB_REF_NAME: ${{{{ github.ref_name }}}}");
     let _ = writeln!(out, "        run: |");
     let _ = writeln!(out, "          set -euo pipefail");
-    let _ = writeln!(out, "          VERSION=\"${{{{ inputs.version || github.ref_name }}}}\"");
+    let _ = writeln!(out, "          VERSION=\"${{INPUT_VERSION:-$GITHUB_REF_NAME}}\"");
     let _ = writeln!(out, "          VERSION=\"${{VERSION#v}}\"");
     let _ = writeln!(out, "          nv release sign --dir dist");
     let _ = writeln!(out, "          nv release manifest --dir dist --version \"$VERSION\"");
@@ -333,6 +461,9 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
     let _ = writeln!(out, "      - name: Deploy to configured channels");
     let _ = writeln!(out, "        shell: bash");
     let _ = writeln!(out, "        env:");
+    let _ = writeln!(out, "          INPUT_VERSION: ${{{{ inputs.version }}}}");
+    let _ = writeln!(out, "          GITHUB_REF_NAME: ${{{{ github.ref_name }}}}");
+    let _ = writeln!(out, "          INPUT_DRY_RUN: ${{{{ inputs.dry_run }}}}");
     if channels.contains(&DeployChannel::Github) {
         let _ = writeln!(out, "          GITHUB_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}");
     }
@@ -377,10 +508,10 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
 
     let _ = writeln!(out, "        run: |");
     let _ = writeln!(out, "          set -euo pipefail");
-    let _ = writeln!(out, "          VERSION=\"${{{{ inputs.version || github.ref_name }}}}\"");
+    let _ = writeln!(out, "          VERSION=\"${{INPUT_VERSION:-$GITHUB_REF_NAME}}\"");
     let _ = writeln!(out, "          VERSION=\"${{VERSION#v}}\"");
     let _ = writeln!(out, "          EXTRA_ARGS=()");
-    let _ = writeln!(out, "          if [ \"${{{{ inputs.dry_run }}}}\" = \"true\" ]; then");
+    let _ = writeln!(out, "          if [ \"${{INPUT_DRY_RUN:-}}\" = \"true\" ]; then");
     let _ = writeln!(out, "            EXTRA_ARGS+=(--dry-run)");
     let _ = writeln!(out, "          fi");
     for ch in &channels {

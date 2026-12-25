@@ -225,4 +225,33 @@ fn distribution_policy_aab_detection_and_dry_run_plan() {
         &release_signing,
     )
     .is_err());
+
+    // View shell rejects multi-ABI `.apk` requests instead of mislabeling a single-ABI APK.
+    let multi_err = format_android_package_plan(
+        Path::new("/tmp/android-out"),
+        &play_manifest,
+        &info,
+        AndroidShell::View,
+        &[PackageFormat::Apk],
+        None,
+        true,
+        &release_signing,
+    )
+    .expect_err("View shell must reject multi-ABI packaging");
+    assert!(multi_err.contains("single ABI") && multi_err.contains("--shell compose"), "{multi_err}");
+
+    // View shell succeeds when explicitly scoped to a single ABI.
+    let single_abi = vec!["arm64-v8a".to_owned()];
+    let view_plan = format_android_package_plan(
+        Path::new("/tmp/android-out"),
+        &play_manifest,
+        &info,
+        AndroidShell::View,
+        &[PackageFormat::Apk],
+        Some(&single_abi),
+        true,
+        &release_signing,
+    )
+    .expect("single-ABI View shell plan succeeds");
+    assert!(view_plan.contains("abis          arm64-v8a"));
 }

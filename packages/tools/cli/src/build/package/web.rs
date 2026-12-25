@@ -9,46 +9,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest, WebSwStrategy};
+use nativeview_cli::release::{
+    build_sw_manifest_from_precache, should_exclude_from_sw_precache, SwManifest, SwPrecacheEntry,
+    SW_MANIFEST_FILENAME, SW_SCRIPT_FILENAME,
+};
+#[cfg(test)]
+use nativeview_cli::release::SW_MANIFEST_SCHEMA_VERSION;
 use nativeview_hash::sha256_hex;
 use nativeview_web_delivery::manifest::{AssetManifest, ASSET_MANIFEST_FILENAME};
-use serde::{Deserialize, Serialize};
 
 use crate::build::package::archive::{write_tar_zst, DEFAULT_ZSTD_LEVEL};
 use crate::build::package::zip::write_zip_from_dir;
 use crate::build::package::{resolved_artifact_stem, PackageArtifact, PackageFormat};
 use crate::build::web_bundle::BuiltWebBundle;
-
-/// Canonical Service Worker manifest filename emitted into `pwa/`.
-pub(crate) const SW_MANIFEST_FILENAME: &str = "sw-manifest.json";
-/// Canonical Service Worker script filename emitted into `pwa/`.
-pub(crate) const SW_SCRIPT_FILENAME: &str = "sw.js";
-/// Current `sw-manifest.json` schema version.
-pub(crate) const SW_MANIFEST_SCHEMA_VERSION: u32 = 1;
-
-/// Single precached asset entry inside `sw-manifest.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SwPrecacheEntry {
-    /// Root-relative asset URL (always starting with `/`, e.g. `"/index.html"`).
-    pub url: String,
-    /// Lowercase 64-character SHA-256 hex digest of the file bytes.
-    pub sha256: String,
-    /// Exact asset byte size.
-    pub size_bytes: u64,
-    /// Short 16-character revision prefix derived from `sha256`.
-    pub revision: String,
-}
-
-/// Deterministic `sw-manifest.json` emitted for Web PWA offline caching and update checks.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SwManifest {
-    pub schema_version: u32,
-    pub version: String,
-    pub revision: String,
-    pub strategy: String,
-    pub cache_prefix: String,
-    pub cache_name: String,
-    pub precache: Vec<SwPrecacheEntry>,
-}
 
 /// Inputs for universal Web packaging (`nv package -t web`).
 pub(crate) struct WebPackageSpec<'a> {
@@ -104,19 +77,7 @@ pub(crate) fn resolved_sw_cache_prefix(manifest: &NvManifest, info: &ManifestApp
 }
 
 fn should_exclude_from_precache(rel_path: &str) -> bool {
-    if rel_path == SW_SCRIPT_FILENAME
-        || rel_path == SW_MANIFEST_FILENAME
-        || rel_path == "_headers"
-        || rel_path == "_redirects"
-        || rel_path == "vercel.json"
-        || rel_path == "netlify.toml"
-        || rel_path == "firebase.json"
-        || rel_path.starts_with(".well-known/")
-    {
-        return true;
-    }
-    let lower = rel_path.to_ascii_lowercase();
-    lower.ends_with(".br") || lower.ends_with(".gz") || lower.ends_with(".zst") || lower.ends_with(".dcb")
+    should_exclude_from_sw_precache(rel_path)
 }
 
 fn collect_pwa_precache_files(
@@ -198,7 +159,7 @@ fn collect_pwa_precache_files(
     Ok(())
 }
 
-/// Builds a deterministic [`SwManifest`] from `pwa_dir`, `[package.web].sw_strategy`, and
+/// Builds a deterministic unified [`SwManifest`] from `pwa_dir`, `[package.web].sw_strategy`, and
 /// `[package.web].sw_cache_prefix`.
 pub(crate) fn build_sw_manifest(
     pwa_dir: &Path,
@@ -208,17 +169,14 @@ pub(crate) fn build_sw_manifest(
     let mut files = BTreeMap::new();
     collect_pwa_precache_files(pwa_dir, &mut files)?;
 
-    let strategy = manifest.package.web.sw_strategy.as_str().to_owned();
+    let strategy = manifest.package.web.sw_strategy.as_str();
     let cache_prefix = resolved_sw_cache_prefix(manifest, info);
-    let version = info.package_version.clone();
+    let version = &info.package_version;
 
     let mut precache = Vec::with_capacity(files.len());
-    let mut rev_input = String::new();
-    rev_input.push_str(&format!("v1\0{version}\0{strategy}\0{cache_prefix}\0"));
     for (rel, bytes) in files {
         let hash = sha256_hex(&bytes);
         let url = format!("/{}", rel.trim_start_matches('/'));
-        rev_input.push_str(&format!("{url}\0{hash}\n"));
         precache.push(SwPrecacheEntry {
             url,
             revision: hash[..16].to_owned(),
@@ -227,18 +185,16 @@ pub(crate) fn build_sw_manifest(
         });
     }
 
-    let revision = sha256_hex(rev_input.as_bytes());
-    let cache_name = format!("{cache_prefix}-{}", &revision[..12]);
+    let sw_js_path = pwa_dir.join(SW_SCRIPT_FILENAME);
+    let sw_hash = if sw_js_path.is_file() {
+        let bytes = fs::read(&sw_js_path)
+            .map_err(|e| format!("failed to read '{}': {e}", sw_js_path.display()))?;
+        Some(sha256_hex(&bytes))
+    } else {
+        None
+    };
 
-    Ok(SwManifest {
-        schema_version: SW_MANIFEST_SCHEMA_VERSION,
-        version,
-        revision,
-        strategy,
-        cache_prefix,
-        cache_name,
-        precache,
-    })
+    Ok(build_sw_manifest_from_precache(version, strategy, &cache_prefix, precache, sw_hash))
 }
 
 /// Renders a production Service Worker (`sw.js`) supporting precache,
@@ -250,7 +206,7 @@ pub(crate) fn render_service_worker_js(sw_manifest: &SwManifest) -> Result<Strin
         .map_err(|e| format!("failed serializing SW precache list: {e}"))?;
     let cache_name_json = serde_json::to_string(&sw_manifest.cache_name)
         .map_err(|e| format!("failed serializing SW cache_name: {e}"))?;
-    let cache_prefix_json = serde_json::to_string(&sw_manifest.cache_prefix)
+    let cache_prefix_json = serde_json::to_string(sw_manifest.cache_prefix())
         .map_err(|e| format!("failed serializing SW cache_prefix: {e}"))?;
     let strategy_json = serde_json::to_string(&sw_manifest.strategy)
         .map_err(|e| format!("failed serializing SW strategy: {e}"))?;
@@ -409,18 +365,19 @@ pub(crate) fn package_web_app(spec: &WebPackageSpec<'_>) -> Result<WebPackageOut
     let formats = resolve_web_package_formats(spec.manifest, spec.formats, has_extension)?;
     let stem = resolved_artifact_stem(spec.manifest, spec.info);
 
-    let sw_manifest = build_sw_manifest(&spec.bundle.pwa_dir, spec.manifest, spec.info)?;
+    let mut sw_manifest = build_sw_manifest(&spec.bundle.pwa_dir, spec.manifest, spec.info)?;
+    let sw_script_path = spec.bundle.pwa_dir.join(SW_SCRIPT_FILENAME);
+    let sw_js = render_service_worker_js(&sw_manifest)?;
+    fs::write(&sw_script_path, sw_js.as_bytes())
+        .map_err(|e| format!("failed to write '{}': {e}", sw_script_path.display()))?;
+    sw_manifest.sw_hash = Some(sha256_hex(sw_js.as_bytes()));
+
     let sw_manifest_path = spec.bundle.pwa_dir.join(SW_MANIFEST_FILENAME);
     let mut sw_json = serde_json::to_string_pretty(&sw_manifest)
         .map_err(|e| format!("failed serializing sw-manifest.json: {e}"))?;
     sw_json.push('\n');
     fs::write(&sw_manifest_path, sw_json.as_bytes())
         .map_err(|e| format!("failed to write '{}': {e}", sw_manifest_path.display()))?;
-
-    let sw_script_path = spec.bundle.pwa_dir.join(SW_SCRIPT_FILENAME);
-    let sw_js = render_service_worker_js(&sw_manifest)?;
-    fs::write(&sw_script_path, sw_js.as_bytes())
-        .map_err(|e| format!("failed to write '{}': {e}", sw_script_path.display()))?;
 
     let mut artifacts = Vec::new();
     if formats.contains(&PackageFormat::SwManifest) || formats.contains(&PackageFormat::Pwa) {

@@ -11,7 +11,10 @@ use flate2::{Compression, GzBuilder};
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 use tar::{Builder as TarBuilder, EntryType, Header as TarHeader};
 
-use super::{maybe_sign_linux_artifact, sanitize_single_line, LinuxPackageSpec};
+use super::{
+    maybe_sign_linux_artifact, render_linux_bin_wrapper, sanitize_single_line,
+    validate_linux_filename_segment, LinuxPackageSpec,
+};
 use crate::build::artwork::linux_icon_png;
 use crate::build::assets_stage::{stage_assets, AssetStageSpec};
 use crate::build::package::archive::{ArchiveEntry, ArchiveEntryKind, DEFAULT_ZSTD_LEVEL};
@@ -75,7 +78,7 @@ pub(crate) fn md5_hex(data: &[u8]) -> String {
     let mut c0: u32 = 0x98ba_dcfe;
     let mut d0: u32 = 0x1032_5476;
 
-    for chunk in padded.chunks_exact(64) {
+    for chunk in padded.as_chunks::<64>().0 {
         let mut m = [0u32; 16];
         for (i, slot) in m.iter_mut().enumerate() {
             let off = i * 4;
@@ -331,6 +334,9 @@ pub(crate) fn package_linux_deb(
     let executable = spec.manifest.resolved_executable(spec.info);
     let app_id = spec.manifest.resolved_id(spec.info);
 
+    validate_linux_filename_segment("executable", &executable)?;
+    validate_linux_filename_segment("app_id", &app_id)?;
+
     let bin_bytes = fs::read(spec.shell_binary)
         .map_err(|e| format!("failed to read '{}': {e}", spec.shell_binary.display()))?;
     let desktop_bytes = spec
@@ -340,11 +346,6 @@ pub(crate) fn package_linux_deb(
     let icon_bytes = linux_icon_png(spec.manifest_dir, &spec.manifest.app)?;
 
     let mut files = vec![
-        ArchiveEntry {
-            path: format!("usr/bin/{executable}"),
-            mode: 0o755,
-            kind: ArchiveEntryKind::File(bin_bytes),
-        },
         ArchiveEntry {
             path: format!("usr/share/applications/{app_id}.desktop"),
             mode: 0o644,
@@ -357,9 +358,30 @@ pub(crate) fn package_linux_deb(
         },
     ];
 
+    if spec.app_dylib.is_some() {
+        let wrapper = render_linux_bin_wrapper(&deb_pkg, &executable)?;
+        files.push(ArchiveEntry {
+            path: format!("usr/bin/{executable}"),
+            mode: 0o755,
+            kind: ArchiveEntryKind::File(wrapper.into_bytes()),
+        });
+        files.push(ArchiveEntry {
+            path: format!("usr/lib/{deb_pkg}/{executable}"),
+            mode: 0o755,
+            kind: ArchiveEntryKind::File(bin_bytes),
+        });
+    } else {
+        files.push(ArchiveEntry {
+            path: format!("usr/bin/{executable}"),
+            mode: 0o755,
+            kind: ArchiveEntryKind::File(bin_bytes),
+        });
+    }
+
     if let Some(dylib) = spec.app_dylib
         && let Some(name) = dylib.file_name().and_then(|n| n.to_str())
     {
+        validate_linux_filename_segment("library", name)?;
         let bytes = fs::read(dylib)
             .map_err(|e| format!("failed to read '{}': {e}", dylib.display()))?;
         files.push(ArchiveEntry {
@@ -370,6 +392,7 @@ pub(crate) fn package_linux_deb(
     }
     for extra in spec.extra_files {
         if let Some(name) = extra.file_name().and_then(|n| n.to_str()) {
+            validate_linux_filename_segment("extra file", name)?;
             let bytes = fs::read(extra)
                 .map_err(|e| format!("failed to read '{}': {e}", extra.display()))?;
             files.push(ArchiveEntry {

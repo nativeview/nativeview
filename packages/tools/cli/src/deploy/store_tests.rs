@@ -21,10 +21,10 @@ use crate::release::encode_pem_block;
 
 use super::apple::{
     build_altool_upload_args, deploy_apple, AppleDeployProvider, AppleDeployRuntimeOptions,
-    AppleUploadRunner,
+    AppleUploadRunner, StagedApiKeyDir,
 };
 use super::google_play::{parse_google_service_account, GooglePlayDeployProvider};
-use super::microsoft_store::MicrosoftStoreDeployProvider;
+use super::microsoft_store::{MicrosoftStoreDeployProvider, TempZipGuard};
 use super::{DeployArtifact, DeployOptions, DeployProvider};
 
 // Synthetic unit-test-only 2048-bit RSA PKCS#8 DER fixture (never used outside unit tests).
@@ -561,4 +561,80 @@ fn microsoft_store_redacts_sas_signature_and_client_secret_on_blob_failure() {
     assert!(!err.contains("SUPER_SECRET_AZURE_CRED"), "client secret leaked: {err}");
     assert!(!err.contains("BEARER_SECRET_XYZ"), "bearer token leaked: {err}");
     assert!(err.contains("<redacted-query>"), "{err}");
+}
+
+#[test]
+fn exclusive_temp_files_use_strict_modes_and_entra_scrubs_urlencoded_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    // 1. StagedApiKeyDir::prepare uses exclusive 0700 dir + 0600 file and rejects traversal key_id.
+    let raw_key = dir.path().join("custom.p8");
+    fs::write(&raw_key, b"-----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----\n")
+        .unwrap();
+    let bad_auth = AscAuthKey {
+        key_path: raw_key.clone(),
+        key_id: "../escape".to_owned(),
+        issuer_id: "iss".to_owned(),
+    };
+    assert!(StagedApiKeyDir::prepare(&bad_auth).is_err());
+
+    let auth = AscAuthKey {
+        key_path: raw_key,
+        key_id: "TESTKEY99".to_owned(),
+        issuer_id: "iss".to_owned(),
+    };
+    let staged_dir_path;
+    {
+        let staged = StagedApiKeyDir::prepare(&auth).expect("stage p8");
+        staged_dir_path = staged.dir.clone();
+        let staged_key = staged.dir.join("AuthKey_TESTKEY99.p8");
+        assert!(staged_key.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&staged.dir).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(&staged_key).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+    assert!(!staged_dir_path.exists(), "StagedApiKeyDir must clean up on Drop");
+
+    // 2. TempZipGuard::bundle_packages creates exclusive 0600 zip and cleans up on Drop.
+    let msix = dir.path().join("App.msix");
+    fs::write(&msix, b"MSIX-DATA").unwrap();
+    let art = DeployArtifact::from_path(&msix).unwrap();
+    let zip_path;
+    {
+        let guard = TempZipGuard::bundle_packages(&[&art]).expect("bundle zip");
+        zip_path = guard.0.clone();
+        assert!(zip_path.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&zip_path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let entries = read_zip_entries(&zip_path).expect("valid zip");
+        assert_eq!(entries.len(), 1);
+    }
+    assert!(!zip_path.exists(), "TempZipGuard must clean up on Drop");
+
+    // 3. Entra ID OAuth2 error scrubs BOTH raw and URL-encoded client_secret.
+    let raw_secret = "s3cr+t/val=ue&1%2";
+    let encoded_secret = crate::net::url_encode_component(raw_secret);
+    let mut opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "1.0.0");
+    opts.artifacts = vec![art];
+    opts.retry_policy = zero_delay_retry();
+    let env = MapEnv::from_pairs(&[
+        ("AZURE_TENANT_ID", "t1"),
+        ("AZURE_CLIENT_ID", "c1"),
+        ("AZURE_CLIENT_SECRET", raw_secret),
+        ("MS_STORE_APP_ID", "APP123"),
+    ]);
+    let mut mock = MockHttpTransport::new();
+    mock.push_json(
+        401,
+        &json!({"error_description": format!("Bad secret raw={raw_secret} enc={encoded_secret}")}),
+        vec![],
+    );
+    let err = MicrosoftStoreDeployProvider::new().deploy(&opts, &env, &mut mock).unwrap_err();
+    assert!(!err.contains(raw_secret), "raw secret leaked: {err}");
+    assert!(!err.contains(&encoded_secret), "url-encoded secret leaked: {err}");
 }

@@ -82,3 +82,16 @@ impl EnvLookup for MapEnv {
         self.0.get(key).filter(|v| !v.trim().is_empty()).cloned()
     }
 }
+
+/// Scrubs any secret value occurrences from `text`, replacing them with `<redacted:ENV_VAR>`.
+#[must_use]
+pub fn sanitize_secrets(text: &str, secrets: &[&SecretValue]) -> String {
+    let mut out = text.to_owned();
+    for secret in secrets {
+        let raw = secret.expose_secret();
+        if !raw.is_empty() && out.contains(raw) {
+            out = out.replace(raw, &secret.redacted_placeholder());
+        }
+    }
+    out
+}

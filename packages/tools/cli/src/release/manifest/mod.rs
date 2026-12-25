@@ -22,7 +22,10 @@ use super::crypto::{
     derive_ed25519_public_key, parse_ed25519_public_key_input, sign_domain_ed25519,
     verify_domain_ed25519, NATIVE_MANIFEST_DOMAIN,
 };
-use super::emitters::{build_sw_manifest_from_dir, render_appinstaller_xml, AppInstallerXmlOptions};
+use super::emitters::{
+    build_sw_manifest_from_dir, render_appinstaller_xml, semver_to_msix_version,
+    AppInstallerXmlOptions, DEFAULT_SW_STRATEGY,
+};
 use super::sign::resolve_private_key_der;
 use super::sparkle::{write_appcast_xml, SparkleAppcastOptions};
 
@@ -364,7 +367,7 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
             msix_uri,
             identity_name,
             publisher,
-            version: version.clone(),
+            version: semver_to_msix_version(&version),
             processor_architecture: arch.to_owned(),
             hours_between_checks: ai.hours_between_checks,
             show_prompt: false,
@@ -383,11 +386,9 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         let sw_doc = build_sw_manifest_from_dir(
             &sw.web_dir,
             &version,
-            opts.sequence,
-            &channel,
+            DEFAULT_SW_STRATEGY,
             sw_base,
             sw.cache_prefix.as_deref().unwrap_or("nv-sw"),
-            published_at,
         )?;
         let mut json = serde_json::to_string_pretty(&sw_doc)
             .map_err(|e| format!("failed to serialize sw-manifest.json: {e}"))?;

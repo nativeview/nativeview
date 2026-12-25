@@ -212,15 +212,18 @@ fn partition_s3_upload_batches(
     (immutable, mutable)
 }
 
-fn upload_s3_object(
+fn upload_s3_object<FNow>(
     cfg: &ResolvedS3Config,
     opts: &DeployOptions,
     artifact: &DeployArtifact,
     cache_control: &str,
-    amz_date: &str,
+    now_fn: &mut FNow,
     transport: &mut dyn HttpTransport,
     secrets: &[&SecretValue],
-) -> Result<(String, String), String> {
+) -> Result<(String, String), String>
+where
+    FNow: FnMut() -> String,
+{
     if !artifact.path.is_file() {
         return Err(format!(
             "S3 deploy artifact not found on disk: '{}'",
@@ -231,6 +234,7 @@ fn upload_s3_object(
     let url = build_s3_object_url(&cfg.endpoint, &cfg.bucket, &object_key, cfg.path_style)?;
     let (content_sha256, _size) = sha256_file_hex(&artifact.path)
         .map_err(|e| format!("failed hashing '{}' for S3 upload: {e}", artifact.path.display()))?;
+    let amz_date = now_fn();
 
     let extra_headers = [
         ("cache-control", cache_control),
@@ -244,7 +248,7 @@ fn upload_s3_object(
         access_key_id: cfg.access_key_id.expose_secret(),
         secret_access_key: cfg.secret_access_key.expose_secret(),
         session_token: cfg.session_token.as_ref().map(SecretValue::expose_secret),
-        amz_date,
+        amz_date: &amz_date,
         content_sha256: &content_sha256,
         extra_headers: &extra_headers,
     })
@@ -283,22 +287,36 @@ fn upload_s3_object(
 }
 
 /// Executes an S3 / Cloudflare R2 / MinIO deployment with strict immutable-first, manifest-last
-/// atomic cutover ordering.
+/// atomic cutover ordering, computing a fresh SigV4 `x-amz-date` per object.
 pub(crate) fn deploy_s3(
     opts: &DeployOptions,
     env: &dyn EnvLookup,
     transport: &mut dyn HttpTransport,
     amz_date_override: Option<&str>,
 ) -> Result<DeployOutcome, String> {
+    deploy_s3_with_clock(opts, env, transport, || {
+        amz_date_override
+            .map(str::to_owned)
+            .unwrap_or_else(|| format_amz_date(SystemTime::now()))
+    })
+}
+
+/// Executes an S3 deployment using an injectable per-object UTC timestamp provider.
+pub(crate) fn deploy_s3_with_clock<FNow>(
+    opts: &DeployOptions,
+    env: &dyn EnvLookup,
+    transport: &mut dyn HttpTransport,
+    mut now_fn: FNow,
+) -> Result<DeployOutcome, String>
+where
+    FNow: FnMut() -> String,
+{
     let cfg = resolve_s3_config(opts, env)?;
     let mut secret_refs: Vec<&SecretValue> = vec![&cfg.access_key_id, &cfg.secret_access_key];
     if let Some(ref tok) = cfg.session_token {
         secret_refs.push(tok);
     }
 
-    let amz_date = amz_date_override
-        .map(str::to_owned)
-        .unwrap_or_else(|| format_amz_date(SystemTime::now()));
     let (immutable_batch, mutable_batch) = partition_s3_upload_batches(&opts.artifacts);
 
     let mut uploaded = Vec::with_capacity(opts.artifacts.len());
@@ -311,7 +329,7 @@ pub(crate) fn deploy_s3(
             opts,
             art,
             &cfg.immutable_cache_control,
-            &amz_date,
+            &mut now_fn,
             transport,
             &secret_refs,
         )?;
@@ -326,7 +344,7 @@ pub(crate) fn deploy_s3(
             opts,
             art,
             &cfg.manifest_cache_control,
-            &amz_date,
+            &mut now_fn,
             transport,
             &secret_refs,
         )?;

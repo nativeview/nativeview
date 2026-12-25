@@ -37,8 +37,10 @@ pub use delta::{
     NVDELTA_MAGIC, NVDELTA_VERSION,
 };
 pub use emitters::{
-    build_sw_manifest_from_dir, normalize_msix_arch, render_appinstaller_xml,
-    semver_to_msix_version, AppInstallerXmlOptions, SwManifest, SwManifestAsset,
+    build_sw_manifest_from_dir, build_sw_manifest_from_precache, normalize_msix_arch,
+    render_appinstaller_xml, semver_to_msix_version, should_exclude_from_sw_precache,
+    AppInstallerXmlOptions, SwManifest, SwPrecacheEntry, DEFAULT_SW_STRATEGY,
+    SW_MANIFEST_FILENAME, SW_MANIFEST_SCHEMA_VERSION, SW_SCRIPT_FILENAME,
 };
 pub use keygen::{
     run_keygen, run_keygen_with_material, update_manifest_updater_pubkey, KeygenOptions,

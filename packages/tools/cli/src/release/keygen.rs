@@ -8,9 +8,12 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
+
 use crate::manifest::NvManifest;
 
-use super::crypto::{generate_ed25519_keypair, Ed25519KeypairMaterial};
+use super::crypto::{generate_ed25519_keypair, sha256_bytes_hex, Ed25519KeypairMaterial};
 
 /// Options for [`run_keygen`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,27 +294,68 @@ fn extract_assignment_key(line: &str) -> Option<String> {
     }
 }
 
-/// Surgically updates `[updater].pubkey` or `[updater.pubkeys].<key_id>` inside `original` TOML
-/// text without disturbing unrelated sections, key ordering, or comments.
-pub fn update_manifest_updater_pubkey(
-    original: &str,
-    key_id: &str,
-    pubkey_b64: &str,
-    use_pubkeys_table: bool,
-) -> Result<String, String> {
-    let target_section = if use_pubkeys_table {
-        "updater.pubkeys"
+fn extract_assignment_string_value(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
+        return None;
+    }
+    let (_, rhs) = trimmed.split_once('=')?;
+    let val = rhs.split('#').next()?.trim();
+    if let Some(unquoted) = val.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        Some(unquoted.to_owned())
     } else {
-        "updater"
-    };
-    let target_key = if use_pubkeys_table { key_id } else { "pubkey" };
+        val.strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+            .map(str::to_owned)
+    }
+}
+
+fn derive_pubkey_key_id(pubkey_b64: &str) -> Result<String, String> {
+    let bytes = STANDARD
+        .decode(pubkey_b64.trim())
+        .map_err(|e| format!("invalid legacy [updater].pubkey base64 during rotation: {e}"))?;
+    if bytes.len() != 32 {
+        return Err(format!(
+            "legacy [updater].pubkey must decode to 32 raw bytes during rotation (got {})",
+            bytes.len()
+        ));
+    }
+    Ok(sha256_bytes_hex(&bytes)[..16].to_owned())
+}
+
+fn strip_legacy_updater_pubkey(lines: &mut Vec<String>) -> Option<String> {
+    let mut in_updater = false;
+    let mut found_idx = None;
+    let mut found_val = None;
+    for (idx, line) in lines.iter().enumerate() {
+        if let Some(header) = parse_section_header(line) {
+            in_updater = header == "updater";
+            continue;
+        }
+        if in_updater && extract_assignment_key(line).as_deref() == Some("pubkey") {
+            found_val = extract_assignment_string_value(line);
+            found_idx = Some(idx);
+            break;
+        }
+    }
+    if let Some(idx) = found_idx {
+        lines.remove(idx);
+    }
+    found_val
+}
+
+fn upsert_section_key(
+    out_lines: &mut Vec<String>,
+    target_section: &str,
+    target_key: &str,
+    pubkey_b64: &str,
+    insert_after_updater: bool,
+) {
     let assignment_line = format!("{} = \"{pubkey_b64}\"", format_toml_key(target_key));
 
-    let lines: Vec<&str> = original.lines().collect();
     let mut section_start: Option<usize> = None;
-    let mut section_end: usize = lines.len();
-
-    for (idx, line) in lines.iter().enumerate() {
+    let mut section_end: usize = out_lines.len();
+    for (idx, line) in out_lines.iter().enumerate() {
         if let Some(header) = parse_section_header(line) {
             if section_start.is_some() {
                 section_end = idx;
@@ -323,54 +367,78 @@ pub fn update_manifest_updater_pubkey(
         }
     }
 
-    let mut out_lines: Vec<String> = lines.iter().map(|s| (*s).to_owned()).collect();
-
     if let Some(start) = section_start {
-        let mut replaced = false;
         for line in &mut out_lines[start + 1..section_end] {
             if extract_assignment_key(line).as_deref() == Some(target_key) {
-                *line = assignment_line.clone();
-                replaced = true;
-                break;
+                *line = assignment_line;
+                return;
             }
         }
-        if !replaced {
-            // Insert after the last non-empty line in the target section (before trailing blanks).
-            let mut insert_at = section_end;
-            while insert_at > start + 1 && out_lines[insert_at - 1].trim().is_empty() {
-                insert_at -= 1;
-            }
-            out_lines.insert(insert_at, assignment_line);
+        let mut insert_at = section_end;
+        while insert_at > start + 1 && out_lines[insert_at - 1].trim().is_empty() {
+            insert_at -= 1;
         }
-    } else {
-        // Section does not exist yet: insert cleanly right after `[updater]` if adding
-        // `[updater.pubkeys]` and `[updater]` exists, otherwise append at end of file.
-        let mut insert_at = out_lines.len();
-        if use_pubkeys_table {
-            let mut updater_start = None;
-            for (idx, line) in lines.iter().enumerate() {
-                if let Some(header) = parse_section_header(line) {
-                    if updater_start.is_some() {
-                        insert_at = idx;
-                        break;
-                    }
-                    if header == "updater" {
-                        updater_start = Some(idx);
-                    }
+        out_lines.insert(insert_at, assignment_line);
+        return;
+    }
+
+    let mut insert_at = out_lines.len();
+    if insert_after_updater {
+        let mut updater_start = None;
+        for (idx, line) in out_lines.iter().enumerate() {
+            if let Some(header) = parse_section_header(line) {
+                if updater_start.is_some() {
+                    insert_at = idx;
+                    break;
+                }
+                if header == "updater" {
+                    updater_start = Some(idx);
                 }
             }
         }
+    }
 
-        let mut block = Vec::new();
-        if insert_at > 0 && !out_lines[insert_at - 1].trim().is_empty() {
-            block.push(String::new());
+    let mut block = Vec::new();
+    if insert_at > 0 && !out_lines[insert_at - 1].trim().is_empty() {
+        block.push(String::new());
+    }
+    block.push(format!("[{target_section}]"));
+    block.push(assignment_line);
+    if insert_at < out_lines.len() && !out_lines[insert_at].trim().is_empty() {
+        block.push(String::new());
+    }
+    out_lines.splice(insert_at..insert_at, block);
+}
+
+/// Surgically updates `[updater].pubkey` or `[updater.pubkeys].<key_id>` inside `original` TOML
+/// text without disturbing unrelated sections, key ordering, or comments.
+///
+/// When `use_pubkeys_table` is `true`, any existing legacy `[updater].pubkey` is migrated into
+/// `[updater.pubkeys]` under its derived 16-hex-char `key_id` so rotation state is unambiguous.
+pub fn update_manifest_updater_pubkey(
+    original: &str,
+    key_id: &str,
+    pubkey_b64: &str,
+    use_pubkeys_table: bool,
+) -> Result<String, String> {
+    let mut out_lines: Vec<String> = original.lines().map(str::to_owned).collect();
+
+    if use_pubkeys_table {
+        if let Some(legacy_pubkey) = strip_legacy_updater_pubkey(&mut out_lines) {
+            let legacy_key_id = derive_pubkey_key_id(&legacy_pubkey)?;
+            if legacy_key_id != key_id {
+                upsert_section_key(
+                    &mut out_lines,
+                    "updater.pubkeys",
+                    &legacy_key_id,
+                    &legacy_pubkey,
+                    true,
+                );
+            }
         }
-        block.push(format!("[{target_section}]"));
-        block.push(assignment_line);
-        if insert_at < out_lines.len() && !out_lines[insert_at].trim().is_empty() {
-            block.push(String::new());
-        }
-        out_lines.splice(insert_at..insert_at, block);
+        upsert_section_key(&mut out_lines, "updater.pubkeys", key_id, pubkey_b64, true);
+    } else {
+        upsert_section_key(&mut out_lines, "updater", "pubkey", pubkey_b64, false);
     }
 
     let mut result = out_lines.join("\n");

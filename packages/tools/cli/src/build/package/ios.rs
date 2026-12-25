@@ -521,7 +521,7 @@ pub(crate) fn execute_ios_archive_and_export(
         if spec.upload {
             uploaded = true;
         } else if let Some(dir) = export_dir {
-            ipa_path_out = find_exported_ipa(&dir, spec.scheme_name).ok();
+            ipa_path_out = Some(find_exported_ipa(&dir, spec.scheme_name)?);
             export_dir_out = Some(dir);
         }
     }

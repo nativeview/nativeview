@@ -247,6 +247,85 @@ fn aws_sigv4_matches_official_s3_test_vectors_and_supports_path_style_and_sts() 
     // format_amz_date sanity check on known epoch (2013-05-24T00:00:00Z = 1369353600)
     assert_eq!(format_amz_date(UNIX_EPOCH + Duration::from_secs(1_369_353_600)), "20130524T000000Z");
     assert_eq!(format_amz_date(UNIX_EPOCH), "19700101T000000Z");
+
+    // Canonical Host lowercasing, default port stripping (:443 / :80), non-default port retention,
+    // and `%2F` per-segment encoding without decoding `%2F` into literal `/`.
+    let upper_https = sign_aws_sigv4(&AwsSigV4Params {
+        method: "GET",
+        url: "https://EXAMPLEBUCKET.S3.AMAZONAWS.COM:443/test.txt",
+        region: "us-east-1",
+        service: "s3",
+        access_key_id: "AKIAIOSFODNN7EXAMPLE",
+        secret_access_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        session_token: None,
+        amz_date: "20130524T000000Z",
+        content_sha256: &empty_hash,
+        extra_headers: &[("Range", "bytes=0-9")],
+    })
+    .expect("sigv4 uppercase https:443");
+    assert_eq!(upper_https.host, "examplebucket.s3.amazonaws.com");
+    assert_eq!(upper_https.signature, get_res.signature);
+
+    let http_default_port = sign_aws_sigv4(&AwsSigV4Params {
+        method: "GET",
+        url: "http://MINIO.LOCAL:80/bucket/file.bin",
+        region: "us-east-1",
+        service: "s3",
+        access_key_id: "AK",
+        secret_access_key: "SK",
+        session_token: None,
+        amz_date: "20260401T120000Z",
+        content_sha256: &empty_hash,
+        extra_headers: &[],
+    })
+    .expect("sigv4 http:80");
+    assert_eq!(http_default_port.host, "minio.local");
+
+    let custom_port = sign_aws_sigv4(&AwsSigV4Params {
+        method: "GET",
+        url: "http://MINIO.LOCAL:9000/bucket/file.bin",
+        region: "us-east-1",
+        service: "s3",
+        access_key_id: "AK",
+        secret_access_key: "SK",
+        session_token: None,
+        amz_date: "20260401T120000Z",
+        content_sha256: &empty_hash,
+        extra_headers: &[],
+    })
+    .expect("sigv4 http:9000");
+    assert_eq!(custom_port.host, "minio.local:9000");
+
+    let encoded_slash = sign_aws_sigv4(&AwsSigV4Params {
+        method: "GET",
+        url: "https://examplebucket.s3.amazonaws.com/dir/a%2Fb",
+        region: "us-east-1",
+        service: "s3",
+        access_key_id: "AK",
+        secret_access_key: "SK",
+        session_token: None,
+        amz_date: "20260401T120000Z",
+        content_sha256: &empty_hash,
+        extra_headers: &[],
+    })
+    .expect("sigv4 encoded slash");
+    let literal_slash = sign_aws_sigv4(&AwsSigV4Params {
+        method: "GET",
+        url: "https://examplebucket.s3.amazonaws.com/dir/a/b",
+        region: "us-east-1",
+        service: "s3",
+        access_key_id: "AK",
+        secret_access_key: "SK",
+        session_token: None,
+        amz_date: "20260401T120000Z",
+        content_sha256: &empty_hash,
+        extra_headers: &[],
+    })
+    .expect("sigv4 literal slash");
+    assert_ne!(
+        encoded_slash.signature, literal_slash.signature,
+        "%2F inside a path segment must stay encoded and not collapse into a literal /"
+    );
 }
 
 #[test]

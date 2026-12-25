@@ -46,6 +46,7 @@ fn web_packager_emits_sw_manifest_sw_js_pwa_tar_zst_and_mv3_extension_zip() {
     fs::write(pwa_dir.join("assets/app.abcd1234.js.br"), b"compressed-br").unwrap();
     fs::write(pwa_dir.join("assets/app.abcd1234.js.gz"), b"compressed-gz").unwrap();
     fs::write(pwa_dir.join("assets/app.ef567890.wasm"), b"\x00asm\x01\x00\x00\x00").unwrap();
+    fs::write(pwa_dir.join("assets.nvmanifest"), b"NVAM0001test-assets").unwrap();
     fs::write(pwa_dir.join("_headers"), "/*\n  X-Test: 1\n").unwrap();
 
     let assets_manifest = AssetManifest {
@@ -96,7 +97,7 @@ fn web_packager_emits_sw_manifest_sw_js_pwa_tar_zst_and_mv3_extension_zip() {
     })
     .expect("package web app");
 
-    // 1. Verify `sw-manifest.json` excludes `.br`/`.gz`/`_headers`/`sw.js`/`sw-manifest.json`.
+    // 1. Verify `sw-manifest.json` uses unified host.js schema & excludes `.br`/`.gz`/`_headers`/`sw.js`/`sw-manifest.json`.
     assert!(packaged.sw_manifest_path.is_file());
     let parsed_sw: SwManifest =
         serde_json::from_str(&fs::read_to_string(&packaged.sw_manifest_path).unwrap())
@@ -104,9 +105,32 @@ fn web_packager_emits_sw_manifest_sw_js_pwa_tar_zst_and_mv3_extension_zip() {
     assert_eq!(parsed_sw.schema_version, SW_MANIFEST_SCHEMA_VERSION);
     assert_eq!(parsed_sw.version, "3.2.1");
     assert_eq!(parsed_sw.strategy, "stale-while-revalidate");
-    assert_eq!(parsed_sw.cache_prefix, "acme-cache");
+    assert_eq!(parsed_sw.cache_prefix(), "acme-cache");
     assert_eq!(parsed_sw.revision.len(), 64);
     assert!(parsed_sw.cache_name.starts_with("acme-cache-"));
+    assert_eq!(
+        parsed_sw.wasm_hash.as_deref(),
+        Some(sha256_hex(b"\x00asm\x01\x00\x00\x00").as_str())
+    );
+    assert_eq!(
+        parsed_sw.assets_hash.as_deref(),
+        Some(sha256_hex(b"NVAM0001test-assets").as_str())
+    );
+    assert_eq!(parsed_sw.assets_manifest_url.as_deref(), Some("/assets.nvmanifest"));
+
+    let sw_js_bytes = fs::read(&packaged.sw_script_path).expect("read sw.js bytes");
+    assert_eq!(parsed_sw.sw_hash.as_deref(), Some(sha256_hex(&sw_js_bytes).as_str()));
+
+    // Verify `release::build_sw_manifest_from_dir` produces the exact same schema & hashes.
+    let from_release = nativeview_cli::release::build_sw_manifest_from_dir(
+        &pwa_dir,
+        "3.2.1",
+        "stale-while-revalidate",
+        "",
+        "acme-cache",
+    )
+    .expect("release sw manifest");
+    assert_eq!(from_release, parsed_sw);
 
     let urls: Vec<&str> = parsed_sw.precache.iter().map(|e| e.url.as_str()).collect();
     assert!(urls.contains(&"/index.html"), "urls: {urls:?}");

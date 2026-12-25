@@ -286,9 +286,7 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
     if manifest_path.is_file() {
         let pkg = PackageManifest::read_file(&manifest_path)?;
         for art in pkg.artifacts {
-            let path = if art.path.is_absolute() {
-                art.path
-            } else if art.path.is_file() {
+            let path = if art.path.is_absolute() || art.path.is_file() {
                 art.path
             } else {
                 artifacts_dir.join(&art.filename)
@@ -452,10 +450,10 @@ pub(crate) fn resolve_optional_secret_env(
     primary_env: Option<&str>,
     fallback_envs: &[&str],
 ) -> Option<SecretValue> {
-    if let Some(name) = primary_env {
-        if let Some(val) = env.get_var(name) {
-            return Some(SecretValue::new(name, val));
-        }
+    if let Some(name) = primary_env
+        && let Some(val) = env.get_var(name)
+    {
+        return Some(SecretValue::new(name, val));
     }
     for &name in fallback_envs {
         if Some(name) != primary_env
@@ -487,10 +485,10 @@ pub(crate) fn resolve_optional_non_secret_env(
     primary_env: Option<&str>,
     fallback_envs: &[&str],
 ) -> Option<(String, String)> {
-    if let Some(name) = primary_env {
-        if let Some(val) = env.get_var(name) {
-            return Some((name.to_owned(), val.trim().to_owned()));
-        }
+    if let Some(name) = primary_env
+        && let Some(val) = env.get_var(name)
+    {
+        return Some((name.to_owned(), val.trim().to_owned()));
     }
     for &name in fallback_envs {
         if Some(name) != primary_env
@@ -515,45 +513,7 @@ fn format_env_candidates(primary: Option<&str>, fallbacks: &[&str]) -> String {
     names.join(" (or ") + &")".repeat(names.len().saturating_sub(1))
 }
 
-/// Percent-encodes a single URI query value or path segment per RFC 3986 unreserved characters.
-#[must_use]
-pub(crate) fn url_encode_component(raw: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(raw.len());
-    for b in raw.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push('%');
-            out.push(HEX[usize::from(b >> 4)] as char);
-            out.push(HEX[usize::from(b & 0x0f)] as char);
-        }
-    }
-    out
-}
-
-/// Percent-encodes each `/`-delimited path segment while preserving `/` separators.
-#[must_use]
-pub(crate) fn url_encode_path_segments(path: &str) -> String {
-    path.split('/')
-        .filter(|seg| !seg.is_empty())
-        .map(url_encode_component)
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-/// Scrubs any secret value occurrences from `text`, replacing them with `<redacted:ENV_VAR>`.
-#[must_use]
-pub(crate) fn sanitize_secrets(text: &str, secrets: &[&SecretValue]) -> String {
-    let mut out = text.to_owned();
-    for secret in secrets {
-        let raw = secret.expose_secret();
-        if !raw.is_empty() && out.contains(raw) {
-            out = out.replace(raw, &secret.redacted_placeholder());
-        }
-    }
-    out
-}
+pub(crate) use crate::net::{sanitize_secrets, url_encode_component, url_encode_path_segments};
 
 /// Redacts query parameters from signed URLs (such as Azure SAS `fileUploadUrl`) before logging.
 #[must_use]

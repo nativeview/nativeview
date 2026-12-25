@@ -471,7 +471,7 @@ fn format_android_plan(
     let gradlew = sdk_root.path().join("packages/backends/compose/gradlew");
     let tasks = if is_release_signed { "assembleRelease bundleRelease" } else { "assembleDebug" };
     let apk = android_companion_apk_path(&plan.out_dir, &exe, &info.package_version, !is_release_signed);
-    let aab = android_companion_aab_path(&plan.out_dir, &exe, &info.package_version);
+    let aab = android_companion_aab_path(&plan.out_dir, &exe, &info.package_version, !is_release_signed);
     let links: Vec<String> = manifest
         .android
         .app_links

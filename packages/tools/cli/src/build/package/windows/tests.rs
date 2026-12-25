@@ -102,7 +102,7 @@ fn nsis_and_inno_scripts_honor_scope_shortcuts_arp_registry_and_license() {
         license_path: Some(PathBuf::from("/tmp/LICENSE.txt")),
     };
 
-    let nsis_user = render_nsis_script(&base_spec);
+    let nsis_user = render_nsis_script(&base_spec).expect("nsis user");
     assert!(nsis_user.contains("RequestExecutionLevel user"));
     assert!(nsis_user.contains("InstallDir \"$LOCALAPPDATA\\Programs\\Acme Studio $$Pro\""));
     assert!(nsis_user.contains("SetShellVarContext current"));
@@ -111,20 +111,55 @@ fn nsis_and_inno_scripts_honor_scope_shortcuts_arp_registry_and_license() {
     assert!(nsis_user.contains("CreateShortcut \"$DESKTOP\\Acme Studio $$Pro.lnk\""));
     assert!(nsis_user.contains("CreateShortcut \"$SMPROGRAMS\\Acme Studio $$Pro\\Acme Studio $$Pro.lnk\""));
     assert!(nsis_user.contains("!insertmacro MUI_PAGE_LICENSE \"\\tmp\\LICENSE.txt\""));
+    assert!(!nsis_user.contains("RMDir /r \"$INSTDIR\""), "NSIS must never blindly RMDir /r $INSTDIR");
+    assert!(nsis_user.contains("Delete \"$INSTDIR\\AcmeStudio.exe\""));
+    assert!(nsis_user.contains("Delete \"$INSTDIR\\Uninstall.exe\""));
+    assert!(nsis_user.contains("RMDir \"$INSTDIR\"\n"));
 
     let mut machine_spec = base_spec.clone();
     machine_spec.scope = WindowsInstallerScope::PerMachine;
     machine_spec.license_path = None;
-    let nsis_machine = render_nsis_script(&machine_spec);
+    let nsis_machine = render_nsis_script(&machine_spec).expect("nsis machine");
     assert!(nsis_machine.contains("RequestExecutionLevel admin"));
     assert!(nsis_machine.contains("InstallDir \"$PROGRAMFILES64\\Acme Studio $$Pro\""));
     assert!(nsis_machine.contains("SetShellVarContext all"));
     assert!(nsis_machine.contains("WriteRegStr HKLM "));
     assert!(!nsis_machine.contains("MUI_PAGE_LICENSE"));
 
+    // Verify tracked-file uninstall and sanitized `.lnk` names when stage_dir has nested assets
+    // and app_name contains Windows-illegal filename characters (`:`, `/`, `,`, `}`).
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let stage = tmp.path().join("stage");
+    fs::create_dir_all(stage.join("assets/icons")).unwrap();
+    fs::write(stage.join("AcmeStudio.exe"), b"MZ").unwrap();
+    fs::write(stage.join("assets/icons/logo.png"), b"png").unwrap();
+
+    let tricky_spec = WindowsExeInstallerSpec {
+        app_name: "Acme: Pro, {v2} 100%/Fast".to_owned(),
+        app_id: "com.acme.studio".to_owned(),
+        stage_dir: stage,
+        output_exe: tmp.path().join("out/Acme\"Setup.exe"),
+        ..base_spec.clone()
+    };
+    let nsis_tricky = render_nsis_script(&tricky_spec).expect("nsis tricky");
+    assert!(nsis_tricky.contains("CreateShortcut \"$DESKTOP\\Acme Pro, {v2} 100%Fast.lnk\""), "{nsis_tricky}");
+    assert!(nsis_tricky.contains("Delete \"$INSTDIR\\assets\\icons\\logo.png\""));
+    assert!(nsis_tricky.contains("RMDir \"$INSTDIR\\assets\\icons\"\n  RMDir \"$INSTDIR\\assets\"\n  RMDir \"$INSTDIR\""));
+    assert!(!nsis_tricky.contains("RMDir /r"));
+
+    // Invalid app_id with backslash or control chars must be rejected by both NSIS and Inno.
+    let bad_id_spec = WindowsExeInstallerSpec {
+        app_id: "com.acme\\..\\Other".to_owned(),
+        ..base_spec.clone()
+    };
+    assert!(render_nsis_script(&bad_id_spec).is_err());
+    assert!(render_inno_script(&bad_id_spec).is_err());
+
     let mut inno_user_spec = base_spec.clone();
     inno_user_spec.tool = ResolvedExeInstallerTool::Inno;
-    let inno_user = render_inno_script(&inno_user_spec);
+    let inno_user = render_inno_script(&inno_user_spec).expect("inno user");
+    assert!(inno_user.contains("AppId={{com.acme.studio}\n"), "Inno AppId must have single trailing }}:\n{inno_user}");
+    assert!(!inno_user.contains("AppId={{com.acme.studio}}"));
     assert!(inno_user.contains("PrivilegesRequired=lowest"));
     assert!(inno_user.contains("DefaultDirName={localappdata}\\Programs\\Acme Studio $Pro"));
     assert!(inno_user.contains("ArchitecturesAllowed=x64compatible"));
@@ -134,11 +169,18 @@ fn nsis_and_inno_scripts_honor_scope_shortcuts_arp_registry_and_license() {
     assert!(inno_user.contains("Name: \"{group}\\Acme Studio $Pro\""));
     assert!(inno_user.contains("UninstallDisplayIcon={app}\\AcmeStudio.exe"));
 
+    let inno_tricky = render_inno_script(&tricky_spec).expect("inno tricky");
+    assert!(
+        inno_tricky.contains("{cm:LaunchProgram,Acme: Pro%, {{v2%} 100%%/Fast}"),
+        "Inno cm:LaunchProgram must escape ',', '}}', and '%':\n{inno_tricky}"
+    );
+    assert!(inno_tricky.contains("OutputBaseFilename=Acme\"\"Setup\n"), "{inno_tricky}");
+
     let mut inno_arm = inno_user_spec;
     inno_arm.scope = WindowsInstallerScope::PerMachine;
     inno_arm.arch = WindowsArch::Arm64;
     inno_arm.license_path = None;
-    let inno_arm_str = render_inno_script(&inno_arm);
+    let inno_arm_str = render_inno_script(&inno_arm).expect("inno arm");
     assert!(inno_arm_str.contains("PrivilegesRequired=admin"));
     assert!(inno_arm_str.contains("DefaultDirName={autopf}\\Acme Studio $Pro"));
     assert!(inno_arm_str.contains("ArchitecturesAllowed=arm64"));

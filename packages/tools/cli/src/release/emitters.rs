@@ -1,7 +1,6 @@
-//! Auxiliary release feed emitters: Windows MSIX `.appinstaller` XML and Web Service Worker
-//! `sw-manifest.json`.
+//! Auxiliary release feed emitters: Windows MSIX `.appinstaller` XML and unified Web Service
+//! Worker `sw-manifest.json` matching `packages/modules/updater/web/js/host.js`.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,18 +9,27 @@ use serde::{Deserialize, Serialize};
 
 use super::crypto::{sha256_bytes_hex, sha256_file_hex};
 
+/// Canonical Service Worker manifest filename emitted into Web bundles.
+pub const SW_MANIFEST_FILENAME: &str = "sw-manifest.json";
+/// Canonical Service Worker script filename emitted into Web bundles.
+pub const SW_SCRIPT_FILENAME: &str = "sw.js";
+/// Current `sw-manifest.json` schema version.
+pub const SW_MANIFEST_SCHEMA_VERSION: u32 = 1;
+/// Default Service Worker caching strategy when unspecified.
+pub const DEFAULT_SW_STRATEGY: &str = "stale-while-revalidate";
+
 /// Inputs for rendering a Windows MSIX `.appinstaller` XML auto-update descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppInstallerXmlOptions {
-    /// Public HTTPS URI where the `.appinstaller` XML itself is hosted.
+    /// Public HTTPS/HTTP URI where the `.appinstaller` XML itself is hosted.
     pub appinstaller_uri: String,
-    /// Public HTTPS URI of the `.msix` package.
+    /// Public HTTPS/HTTP URI of the `.msix` package.
     pub msix_uri: String,
     /// MSIX package `<Identity Name="...">` (e.g. `"Contoso.MyApp"`).
     pub identity_name: String,
     /// MSIX package `<Identity Publisher="...">` (e.g. `"CN=Contoso Ltd"`).
     pub publisher: String,
-    /// Application SemVer (converted to 4-part MSIX version `major.minor.patch.0`).
+    /// 4-part MSIX version (`major.minor.patch.rev`, e.g. from [`semver_to_msix_version`]).
     pub version: String,
     /// Processor architecture (`x64`, `arm64`, `x86`, or `neutral`; Rust arch names are normalized).
     pub processor_architecture: String,
@@ -53,42 +61,88 @@ pub fn semver_to_msix_version(semver: &str) -> String {
 /// Normalizes a Rust/CLI architecture string to its MSIX `ProcessorArchitecture` spelling.
 #[must_use]
 pub fn normalize_msix_arch(arch: &str) -> &'static str {
-    match arch.trim().to_ascii_lowercase().as_str() {
-        "x86_64" | "x64" | "amd64" => "x64",
-        "aarch64" | "arm64" => "arm64",
-        "x86" | "i686" | "win32" => "x86",
-        _ => "neutral",
+    let t = arch.trim();
+    if t.eq_ignore_ascii_case("x86_64")
+        || t.eq_ignore_ascii_case("x64")
+        || t.eq_ignore_ascii_case("amd64")
+    {
+        "x64"
+    } else if t.eq_ignore_ascii_case("aarch64") || t.eq_ignore_ascii_case("arm64") {
+        "arm64"
+    } else if t.eq_ignore_ascii_case("x86")
+        || t.eq_ignore_ascii_case("i686")
+        || t.eq_ignore_ascii_case("win32")
+    {
+        "x86"
+    } else {
+        "neutral"
     }
 }
 
-/// Renders a Windows MSIX `.appinstaller` XML document (`appinstaller/2018` schema).
+fn validate_http_uri(field: &str, raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or_else(|| {
+            format!("invalid {field} '{trimmed}' (expected https:// or http:// URL)")
+        })?;
+    if rest.is_empty()
+        || rest.starts_with('/')
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(format!(
+            "invalid {field} '{trimmed}' (must include a host and contain no whitespace or control characters)"
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn validate_four_part_version(version: &str) -> Result<(), String> {
+    let parts: Vec<&str> = version.split('.').collect();
+    if parts.len() != 4
+        || parts.iter().any(|p| {
+            p.is_empty()
+                || !p.bytes().all(|b| b.is_ascii_digit())
+                || p.parse::<u16>().is_err()
+        })
+    {
+        return Err(format!(
+            "invalid Windows MSIX/AppInstaller version '{version}' (expected 4-part u16 version like '1.2.3.0')"
+        ));
+    }
+    Ok(())
+}
+
+/// Renders a validated, strictly XML-escaped Windows MSIX `.appinstaller` XML document
+/// (`appinstaller/2018` schema).
 pub fn render_appinstaller_xml(opts: &AppInstallerXmlOptions) -> Result<String, String> {
+    let uri = validate_http_uri("appinstaller_uri", &opts.appinstaller_uri)?;
+    let msix_uri = validate_http_uri("msix_uri", &opts.msix_uri)?;
+    validate_four_part_version(opts.version.trim())?;
+
+    let id_name = opts.identity_name.trim();
+    if id_name.is_empty() || id_name.chars().any(char::is_control) {
+        return Err("invalid MSIX Identity Name for .appinstaller XML".to_owned());
+    }
+    let publisher = opts.publisher.trim();
+    if !publisher.starts_with("CN=")
+        || publisher.len() <= 3
+        || publisher.chars().any(char::is_control)
+    {
+        return Err(format!(
+            "invalid MSIX Identity Publisher '{publisher}' for .appinstaller XML (expected 'CN=...')"
+        ));
+    }
     if opts.hours_between_checks > 255 {
         return Err(format!(
             "appinstaller hours_between_checks {} exceeds Windows MSIX maximum of 255",
             opts.hours_between_checks
         ));
     }
-    for (label, val) in [
-        ("appinstaller_uri", &opts.appinstaller_uri),
-        ("msix_uri", &opts.msix_uri),
-        ("identity_name", &opts.identity_name),
-        ("publisher", &opts.publisher),
-    ] {
-        if val.trim().is_empty() {
-            return Err(format!("appinstaller `{label}` must not be empty"));
-        }
-    }
 
-    let msix_version = semver_to_msix_version(&opts.version);
     let arch = normalize_msix_arch(&opts.processor_architecture);
-    let mut on_launch_attrs = format!("HoursBetweenUpdateChecks=\"{}\"", opts.hours_between_checks);
-    if opts.show_prompt {
-        on_launch_attrs.push_str(" ShowPrompt=\"true\"");
-    }
-    if opts.update_blocks_activation {
-        on_launch_attrs.push_str(" UpdateBlocksActivation=\"true\"");
-    }
+    let version = opts.version.trim();
 
     Ok(format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
@@ -103,59 +157,224 @@ pub fn render_appinstaller_xml(opts: &AppInstallerXmlOptions) -> Result<String, 
          \x20   ProcessorArchitecture=\"{arch}\"\n\
          \x20   Uri=\"{msix_uri}\" />\n\
          \x20 <UpdateSettings>\n\
-         \x20   <OnLaunch {on_launch_attrs} />\n\
+         \x20   <OnLaunch HoursBetweenUpdateChecks=\"{hours}\" ShowPrompt=\"{show_prompt}\" UpdateBlocksActivation=\"{blocks}\" />\n\
          \x20 </UpdateSettings>\n\
          </AppInstaller>\n",
-        ver = xml_escape(&msix_version),
-        uri = xml_escape(opts.appinstaller_uri.trim()),
-        name = xml_escape(opts.identity_name.trim()),
-        pub_dn = xml_escape(opts.publisher.trim()),
+        ver = xml_escape(version),
+        uri = xml_escape(&uri),
+        name = xml_escape(id_name),
+        pub_dn = xml_escape(publisher),
         arch = xml_escape(arch),
-        msix_uri = xml_escape(opts.msix_uri.trim()),
+        msix_uri = xml_escape(&msix_uri),
+        hours = opts.hours_between_checks,
+        show_prompt = if opts.show_prompt { "true" } else { "false" },
+        blocks = if opts.update_blocks_activation { "true" } else { "false" },
     ))
 }
 
-/// One content-hashed asset entry in a Web Service Worker `sw-manifest.json`.
+/// Single precached asset entry inside `sw-manifest.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SwManifestAsset {
-    /// Lowercase 64-char SHA-256 hex digest of the file.
-    pub sha256: String,
-    /// Exact byte length of the file.
-    pub size_bytes: u64,
-    /// Public URL path or absolute URL.
+pub struct SwPrecacheEntry {
+    /// Root-relative or absolute asset URL (e.g. `"/index.html"`).
     pub url: String,
+    /// Lowercase 64-character SHA-256 hex digest of the file bytes.
+    pub sha256: String,
+    /// Exact asset byte size.
+    pub size_bytes: u64,
+    /// Short 16-character revision prefix derived from `sha256`.
+    pub revision: String,
 }
 
-/// Deterministic Web Service Worker `sw-manifest.json` consumed by `web/js/host.js` for
-/// cache-busting and ETag-free diff updates.
+/// Unified, deterministic Web Service Worker `sw-manifest.json` emitted by both
+/// `nv package -t web` and `nv release manifest --sw-manifest`, matching
+/// `packages/modules/updater/web/js/host.js`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwManifest {
     /// Schema version (`1`).
     pub schema_version: u32,
     /// Application SemVer version string.
     pub version: String,
-    /// Monotonic release sequence number.
-    pub sequence: u64,
-    /// Release channel (e.g. `"stable"`).
-    pub channel: String,
-    /// Deterministic cache storage key (`<prefix>-<version>-<short_digest>`).
-    pub cache_key: String,
-    /// Publication Unix timestamp in seconds.
-    pub published_at: u64,
-    /// Sorted map of relative web asset path -> [`SwManifestAsset`].
-    pub assets: BTreeMap<String, SwManifestAsset>,
+    /// Deterministic 64-char SHA-256 revision digest across the precache inventory.
+    pub revision: String,
+    /// Deterministic Service Worker cache storage name (`<cache_prefix>-<short_revision>`).
+    pub cache_name: String,
+    /// Service Worker caching strategy (`stale-while-revalidate`, `cache-first`, `network-first`).
+    pub strategy: String,
+    /// SHA-256 digest of the WebAssembly bundle (`.wasm` files), if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wasm_hash: Option<String>,
+    /// SHA-256 digest of the generated Service Worker script (`sw.js`), if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sw_hash: Option<String>,
+    /// SHA-256 digest of static assets / `assets.nvmanifest`, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assets_hash: Option<String>,
+    /// Public URL of the binary `NVAM0001` asset manifest (`*.nvmanifest`), if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assets_manifest_url: Option<String>,
+    /// Deterministically sorted precache asset entries.
+    pub precache: Vec<SwPrecacheEntry>,
 }
 
-/// Builds a deterministic [`SwManifest`] by recursively scanning `web_dir` (skipping hidden files
-/// and `sw-manifest.json` itself).
+impl SwManifest {
+    /// Recovers the cache prefix embedded in [`Self::cache_name`].
+    #[must_use]
+    pub fn cache_prefix(&self) -> &str {
+        let rev_prefix = &self.revision[..12.min(self.revision.len())];
+        let suffix_len = 1 + rev_prefix.len();
+        if self.cache_name.len() > suffix_len
+            && self.cache_name.ends_with(rev_prefix)
+            && self.cache_name.as_bytes()[self.cache_name.len() - suffix_len] == b'-'
+        {
+            &self.cache_name[..self.cache_name.len() - suffix_len]
+        } else {
+            &self.cache_name
+        }
+    }
+}
+
+/// Returns `true` when `rel_path` should be excluded from the Service Worker precache list
+/// (hosting config, compressed sidecars, detached signatures, `sw.js`, and `sw-manifest.json`).
+#[must_use]
+pub fn should_exclude_from_sw_precache(rel_path: &str) -> bool {
+    if rel_path == SW_SCRIPT_FILENAME
+        || rel_path == SW_MANIFEST_FILENAME
+        || rel_path == "_headers"
+        || rel_path == "_redirects"
+        || rel_path == "vercel.json"
+        || rel_path == "netlify.toml"
+        || rel_path == "firebase.json"
+        || rel_path.starts_with(".well-known/")
+        || rel_path.split('/').any(|seg| seg.starts_with('.'))
+    {
+        return true;
+    }
+    ends_with_ci(rel_path, ".br")
+        || ends_with_ci(rel_path, ".gz")
+        || ends_with_ci(rel_path, ".zst")
+        || ends_with_ci(rel_path, ".dcb")
+        || ends_with_ci(rel_path, ".sig")
+}
+
+fn url_path_without_query(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or(url)
+}
+
+fn ends_with_ci(haystack: &str, suffix: &str) -> bool {
+    let Some(start) = haystack.len().checked_sub(suffix.len()) else {
+        return false;
+    };
+    haystack.is_char_boundary(start) && haystack[start..].eq_ignore_ascii_case(suffix)
+}
+
+/// Builds a unified [`SwManifest`] from a sorted or unsorted list of [`SwPrecacheEntry`] items,
+/// computing deterministic `revision`, `cache_name`, `wasm_hash`, `assets_hash`, and
+/// `assets_manifest_url` matching `packages/modules/updater/web/js/host.js`.
+#[must_use]
+pub fn build_sw_manifest_from_precache(
+    version: &str,
+    strategy: &str,
+    cache_prefix: &str,
+    mut precache: Vec<SwPrecacheEntry>,
+    sw_hash: Option<String>,
+) -> SwManifest {
+    precache.sort_by(|a, b| a.url.cmp(&b.url));
+
+    let eff_strategy = if strategy.trim().is_empty() {
+        DEFAULT_SW_STRATEGY
+    } else {
+        strategy.trim()
+    };
+    let eff_prefix = if cache_prefix.trim().is_empty() {
+        "nv-sw"
+    } else {
+        cache_prefix.trim()
+    };
+
+    let mut rev_input = format!("v1\0{version}\0{eff_strategy}\0{eff_prefix}\0");
+    let mut wasm_entries: Vec<&SwPrecacheEntry> = Vec::new();
+    let mut nvmanifest_entry: Option<&SwPrecacheEntry> = None;
+    let mut static_asset_entries: Vec<&SwPrecacheEntry> = Vec::new();
+
+    for entry in &precache {
+        rev_input.push_str(&entry.url);
+        rev_input.push('\0');
+        rev_input.push_str(&entry.sha256);
+        rev_input.push('\n');
+
+        let path = url_path_without_query(&entry.url);
+        if ends_with_ci(path, ".wasm") {
+            wasm_entries.push(entry);
+        } else if ends_with_ci(path, ".nvmanifest") {
+            let prefer = nvmanifest_entry.is_none()
+                || ends_with_ci(path, "/assets.nvmanifest")
+                || path.eq_ignore_ascii_case("assets.nvmanifest");
+            if prefer {
+                nvmanifest_entry = Some(entry);
+            }
+        } else if !ends_with_ci(path, ".js")
+            && !ends_with_ci(path, ".mjs")
+            && !ends_with_ci(path, ".html")
+        {
+            static_asset_entries.push(entry);
+        }
+    }
+
+    let wasm_hash = match wasm_entries.as_slice() {
+        [] => None,
+        [only] => Some(only.sha256.clone()),
+        many => {
+            let mut buf = String::new();
+            for e in many {
+                buf.push_str(&e.url);
+                buf.push('\0');
+                buf.push_str(&e.sha256);
+                buf.push('\n');
+            }
+            Some(sha256_bytes_hex(buf.as_bytes()))
+        }
+    };
+
+    let (assets_manifest_url, assets_hash) = if let Some(nv) = nvmanifest_entry {
+        (Some(nv.url.clone()), Some(nv.sha256.clone()))
+    } else if !static_asset_entries.is_empty() {
+        let mut buf = String::new();
+        for e in &static_asset_entries {
+            buf.push_str(&e.url);
+            buf.push('\0');
+            buf.push_str(&e.sha256);
+            buf.push('\n');
+        }
+        (None, Some(sha256_bytes_hex(buf.as_bytes())))
+    } else {
+        (None, None)
+    };
+
+    let revision = sha256_bytes_hex(rev_input.as_bytes());
+    let cache_name = format!("{eff_prefix}-{}", &revision[..12]);
+
+    SwManifest {
+        schema_version: SW_MANIFEST_SCHEMA_VERSION,
+        version: version.to_owned(),
+        revision,
+        cache_name,
+        strategy: eff_strategy.to_owned(),
+        wasm_hash,
+        sw_hash,
+        assets_hash,
+        assets_manifest_url,
+        precache,
+    }
+}
+
+/// Builds a deterministic unified [`SwManifest`] by recursively scanning `web_dir` (hashing
+/// `sw.js` into `sw_hash` when present while excluding it and `sw-manifest.json` from `precache`).
 pub fn build_sw_manifest_from_dir(
     web_dir: &Path,
     version: &str,
-    sequence: u64,
-    channel: &str,
+    strategy: &str,
     base_url: &str,
     cache_prefix: &str,
-    published_at: u64,
 ) -> Result<SwManifest, String> {
     if !web_dir.is_dir() {
         return Err(format!("web bundle directory not found: '{}'", web_dir.display()));
@@ -167,36 +386,31 @@ pub fn build_sw_manifest_from_dir(
         return Err(format!("web bundle directory '{}' contains no files", web_dir.display()));
     }
 
+    let sw_js_path = web_dir.join(SW_SCRIPT_FILENAME);
+    let sw_hash = if sw_js_path.is_file() {
+        Some(sha256_file_hex(&sw_js_path).map_err(|e| e.to_string())?.0)
+    } else {
+        None
+    };
+
     let base = base_url.trim_end_matches('/');
-    let mut assets = BTreeMap::new();
-    let mut fingerprint_input = String::new();
+    let mut precache = Vec::with_capacity(files.len());
     for (rel, full_path) in files {
         let (sha256, size_bytes) = sha256_file_hex(&full_path).map_err(|e| e.to_string())?;
-        fingerprint_input.push_str(&rel);
-        fingerprint_input.push(':');
-        fingerprint_input.push_str(&sha256);
-        fingerprint_input.push('\n');
         let url = if base.is_empty() {
-            format!("/{rel}")
+            format!("/{}", rel.trim_start_matches('/'))
         } else {
-            format!("{base}/{rel}")
+            format!("{base}/{}", rel.trim_start_matches('/'))
         };
-        assets.insert(rel, SwManifestAsset { sha256, size_bytes, url });
+        precache.push(SwPrecacheEntry {
+            url,
+            revision: sha256[..16].to_owned(),
+            sha256,
+            size_bytes,
+        });
     }
 
-    let short_hash = &sha256_bytes_hex(fingerprint_input.as_bytes())[..12];
-    let prefix = if cache_prefix.trim().is_empty() { "nv-sw" } else { cache_prefix.trim() };
-    let cache_key = format!("{prefix}-{version}-{short_hash}");
-
-    Ok(SwManifest {
-        schema_version: 1,
-        version: version.to_owned(),
-        sequence,
-        channel: channel.to_owned(),
-        cache_key,
-        published_at,
-        assets,
-    })
+    Ok(build_sw_manifest_from_precache(version, strategy, cache_prefix, precache, sw_hash))
 }
 
 fn collect_web_files_recursive(
@@ -218,7 +432,7 @@ fn collect_web_files_recursive(
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if name.starts_with('.') || name == "sw-manifest.json" || name.ends_with(".sig") {
+        if name.starts_with('.') {
             continue;
         }
         if path.is_dir() {
@@ -236,6 +450,9 @@ fn collect_web_files_recursive(
                 })
                 .collect::<Result<Vec<_>, _>>()?
                 .join("/");
+            if should_exclude_from_sw_precache(&rel_str) {
+                continue;
+            }
             out.push((rel_str, path));
         }
     }

@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest, WindowsArch};
-use nativeview_codegen::xml_escape;
+use nativeview_cli::release::{render_appinstaller_xml, AppInstallerXmlOptions};
 
 #[cfg(test)]
 pub(crate) use installer::{render_inno_script, render_nsis_script};
@@ -214,41 +214,6 @@ pub(crate) fn resolve_windows_identity(
     Ok(WindowsPackageIdentity { name, publisher, version, arch })
 }
 
-fn validate_http_uri(field: &str, raw: &str) -> Result<String, String> {
-    let trimmed = raw.trim();
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))
-        .ok_or_else(|| {
-            format!("invalid {field} '{trimmed}' (expected https:// or http:// URL)")
-        })?;
-    if rest.is_empty()
-        || rest.starts_with('/')
-        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
-        return Err(format!(
-            "invalid {field} '{trimmed}' (must include a host and contain no whitespace or control characters)"
-        ));
-    }
-    Ok(trimmed.to_owned())
-}
-
-fn validate_four_part_version(version: &str) -> Result<(), String> {
-    let parts: Vec<&str> = version.split('.').collect();
-    if parts.len() != 4
-        || parts.iter().any(|p| {
-            p.is_empty()
-                || !p.bytes().all(|b| b.is_ascii_digit())
-                || p.parse::<u16>().is_err()
-        })
-    {
-        return Err(format!(
-            "invalid Windows MSIX/AppInstaller version '{version}' (expected 4-part u16 version like '1.2.3.0')"
-        ));
-    }
-    Ok(())
-}
-
 impl AppInstallerSpec {
     /// Resolves an [`AppInstallerSpec`] from `nativeview.toml` (`[package.windows]` + `[windows]`),
     /// allowing optional CLI/release URI overrides.
@@ -288,56 +253,20 @@ impl AppInstallerSpec {
     }
 }
 
-/// Emits a validated, strictly XML-escaped MSIX `.appinstaller` XML document.
+/// Emits a validated, strictly XML-escaped MSIX `.appinstaller` XML document via the shared
+/// `nativeview_cli::release::render_appinstaller_xml` single source of truth.
 pub(crate) fn emit_appinstaller_xml(spec: &AppInstallerSpec) -> Result<String, String> {
-    let uri = validate_http_uri("appinstaller_uri", &spec.appinstaller_uri)?;
-    let pkg_uri = validate_http_uri("appinstaller_package_uri", &spec.package_uri)?;
-    validate_four_part_version(&spec.identity.version)?;
-    let id_name = spec.identity.name.trim();
-    if id_name.is_empty() || id_name.chars().any(char::is_control) {
-        return Err("invalid MSIX Identity Name for .appinstaller XML".to_owned());
-    }
-    let publisher = spec.identity.publisher.trim();
-    if !publisher.starts_with("CN=")
-        || publisher.len() <= 3
-        || publisher.chars().any(char::is_control)
-    {
-        return Err(format!(
-            "invalid MSIX Identity Publisher '{publisher}' for .appinstaller XML (expected 'CN=...')"
-        ));
-    }
-    if spec.hours_between_update_checks > 255 {
-        return Err(format!(
-            "invalid appinstaller_hours_between_checks {} (MSIX schema requires 0..=255)",
-            spec.hours_between_update_checks
-        ));
-    }
-    Ok(format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
-         <AppInstaller\n\
-         \x20 xmlns=\"http://schemas.microsoft.com/appx/appinstaller/2018\"\n\
-         \x20 Version=\"{version}\"\n\
-         \x20 Uri=\"{uri}\">\n\
-         \x20 <MainPackage\n\
-         \x20   Name=\"{name}\"\n\
-         \x20   Publisher=\"{publisher}\"\n\
-         \x20   Version=\"{version}\"\n\
-         \x20   ProcessorArchitecture=\"{arch}\"\n\
-         \x20   Uri=\"{pkg_uri}\" />\n\
-         \x20 <UpdateSettings>\n\
-         \x20   <OnLaunch HoursBetweenUpdateChecks=\"{hours}\" ShowPrompt=\"{show_prompt}\" UpdateBlocksActivation=\"{blocks}\" />\n\
-         \x20 </UpdateSettings>\n\
-         </AppInstaller>\n",
-        version = xml_escape(&spec.identity.version),
-        uri = xml_escape(&uri),
-        name = xml_escape(id_name),
-        publisher = xml_escape(publisher),
-        arch = spec.identity.arch.as_str(),
-        pkg_uri = xml_escape(&pkg_uri),
-        hours = spec.hours_between_update_checks,
-        show_prompt = if spec.show_prompt { "true" } else { "false" },
-        blocks = if spec.update_blocks_activation { "true" } else { "false" },
-    ))
+    render_appinstaller_xml(&AppInstallerXmlOptions {
+        appinstaller_uri: spec.appinstaller_uri.clone(),
+        msix_uri: spec.package_uri.clone(),
+        identity_name: spec.identity.name.clone(),
+        publisher: spec.identity.publisher.clone(),
+        version: spec.identity.version.clone(),
+        processor_architecture: spec.identity.arch.as_str().to_owned(),
+        hours_between_checks: spec.hours_between_update_checks,
+        show_prompt: spec.show_prompt,
+        update_blocks_activation: spec.update_blocks_activation,
+    })
 }
 
 /// Stages a Windows app binary, optional `app_dylib`, optional `a11y_dll`, extra files, and
@@ -347,7 +276,11 @@ pub(crate) fn stage_windows_app_dir(
     spec: &WindowsPackageSpec<'_>,
 ) -> Result<(String, Vec<PathBuf>), String> {
     let executable = spec.manifest.resolved_executable(spec.info);
-    let exe_filename = if executable.to_ascii_lowercase().ends_with(".exe") {
+    let exe_filename = if executable
+        .len()
+        .checked_sub(4)
+        .is_some_and(|s| executable.is_char_boundary(s) && executable[s..].eq_ignore_ascii_case(".exe"))
+    {
         executable
     } else {
         format!("{executable}.exe")

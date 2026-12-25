@@ -7,14 +7,16 @@
 //!    pure-Rust ES256 + [`HttpTransport`] client in [`crate::build::apple::asc_api`].
 
 use std::env;
-use std::fs;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use nativeview_cli::manifest::{AppleDeploySection, DeployChannel};
+use nativeview_hash::hex_lower;
+use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::build::apple::asc_api::{
     mint_asc_jwt, poll_build_until_valid_with_transport, submit_build_with_transport,
@@ -27,8 +29,6 @@ use super::{
     ends_with_ignore_ascii_case, resolve_secret_env, sanitize_secrets, DeployArtifact,
     DeployOptions, DeployOutcome, DeployPlan, DeployProvider,
 };
-
-static KEY_STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Subprocess runner abstraction for `xcrun altool --upload-app` (mockable in unit tests).
 pub(crate) trait AppleUploadRunner {
@@ -62,15 +62,24 @@ pub(crate) fn build_altool_upload_args(
     ]
 }
 
-struct StagedApiKeyDir {
-    dir: PathBuf,
+pub(crate) struct StagedApiKeyDir {
+    pub(crate) dir: PathBuf,
     cleanup: bool,
 }
 
 impl StagedApiKeyDir {
     /// Ensures `xcrun altool` can discover `AuthKey_<key_id>.p8` via `API_PRIVATE_KEYS_DIR`
-    /// without mutating the user's home directory.
-    fn prepare(auth: &AscAuthKey) -> Result<Self, String> {
+    /// without mutating the user's home directory, using an exclusive `0700` directory and
+    /// `0600` key file created before writing any private key bytes.
+    pub(crate) fn prepare(auth: &AscAuthKey) -> Result<Self, String> {
+        if auth.key_id.is_empty()
+            || auth.key_id.contains('/')
+            || auth.key_id.contains('\\')
+            || auth.key_id.contains("..")
+            || auth.key_id.chars().any(char::is_control)
+        {
+            return Err("invalid App Store Connect key_id for temporary key staging".to_owned());
+        }
         let expected_name = format!("AuthKey_{}.p8", auth.key_id);
         if auth.key_path.file_name().and_then(|n| n.to_str()) == Some(expected_name.as_str())
             && let Some(parent) = auth.key_path.parent()
@@ -79,29 +88,64 @@ impl StagedApiKeyDir {
             return Ok(Self { dir: parent.to_path_buf(), cleanup: false });
         }
 
-        let seq = KEY_STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let stage_dir = env::temp_dir().join(format!("nv-altool-keys-{}-{seq}", std::process::id()));
-        fs::create_dir_all(&stage_dir).map_err(|e| {
-            format!("failed to create temporary altool key directory '{}': {e}", stage_dir.display())
+        let key_bytes = fs::read(&auth.key_path).map_err(|e| {
+            format!(
+                "failed to read App Store Connect key '{}': {e}",
+                auth.key_path.display()
+            )
         })?;
+
+        let rng = SystemRandom::new();
+        let base_tmp = env::temp_dir();
+        let mut stage_dir = None;
+        for _ in 0..32 {
+            let mut rand_bytes = [0u8; 16];
+            rng.fill(&mut rand_bytes)
+                .map_err(|_| "failed generating random bytes for temporary key dir".to_owned())?;
+            let candidate =
+                base_tmp.join(format!("nv-altool-keys-{}-{}", std::process::id(), hex_lower(&rand_bytes)));
+            let mut builder = DirBuilder::new();
+            builder.recursive(false);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&candidate) {
+                Ok(()) => {
+                    stage_dir = Some(candidate);
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(format!(
+                        "failed to create temporary altool key directory '{}': {e}",
+                        candidate.display()
+                    ));
+                }
+            }
+        }
+        let stage_dir = stage_dir
+            .ok_or_else(|| "exhausted attempts creating exclusive temporary altool key directory".to_owned())?;
+
+        let target_key = stage_dir.join(&expected_name);
+        let mut open = OpenOptions::new();
+        open.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&stage_dir, fs::Permissions::from_mode(0o700));
+            use std::os::unix::fs::OpenOptionsExt;
+            open.mode(0o600);
         }
-        let target_key = stage_dir.join(&expected_name);
-        fs::copy(&auth.key_path, &target_key).map_err(|e| {
+        let write_res = open
+            .open(&target_key)
+            .and_then(|mut f| f.write_all(&key_bytes).and_then(|()| f.flush()));
+        if let Err(e) = write_res {
             let _ = fs::remove_dir_all(&stage_dir);
-            format!(
+            return Err(format!(
                 "failed to stage App Store Connect key '{}' into '{}': {e}",
                 auth.key_path.display(),
                 target_key.display()
-            )
-        })?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&target_key, fs::Permissions::from_mode(0o600));
+            ));
         }
         Ok(Self { dir: stage_dir, cleanup: true })
     }

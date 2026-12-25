@@ -88,6 +88,11 @@ pub fn build_curl_invocation(
 
     let mut argv = vec![
         "-sS".to_owned(),
+        "--globoff".to_owned(),
+        "--proto".to_owned(),
+        "=http,https".to_owned(),
+        "--proto-redir".to_owned(),
+        "=http,https".to_owned(),
         "--dump-header".to_owned(),
         headers_dump_path.to_string_lossy().into_owned(),
         "--config".to_owned(),
@@ -243,6 +248,32 @@ impl Drop for TempFileGuard {
     }
 }
 
+pub(crate) fn write_stdin_and_wait(
+    mut child: std::process::Child,
+    input: &[u8],
+) -> Result<std::process::Output, HttpError> {
+    let mut stdin_err: Option<std::io::Error> = None;
+    if let Some(mut stdin) = child.stdin.take()
+        && let Err(e) = stdin.write_all(input)
+        && e.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        stdin_err = Some(e);
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| HttpError::Io(format!("failed waiting for `curl`: {e}")))?;
+
+    if output.status.success()
+        && let Some(e) = stdin_err
+    {
+        return Err(HttpError::Io(format!(
+            "failed to write `curl --config -` stdin: {e}"
+        )));
+    }
+    Ok(output)
+}
+
 impl HttpTransport for CurlHttpTransport {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         if let HttpBody::File(ref path) = request.body
@@ -267,7 +298,7 @@ impl HttpTransport for CurlHttpTransport {
             self.default_timeout,
         )?;
 
-        let mut child = Command::new("curl")
+        let child = Command::new("curl")
             .args(&argv)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -275,15 +306,7 @@ impl HttpTransport for CurlHttpTransport {
             .spawn()
             .map_err(|e| HttpError::Io(format!("failed to spawn `curl`: {e}")))?;
 
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(config_stdin.as_bytes())
-                .map_err(|e| HttpError::Io(format!("failed to write `curl --config -` stdin: {e}")))?;
-        }
-
-        let output = child
-            .wait_with_output()
-            .map_err(|e| HttpError::Io(format!("failed waiting for `curl`: {e}")))?;
+        let output = write_stdin_and_wait(child, config_stdin.as_bytes())?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();

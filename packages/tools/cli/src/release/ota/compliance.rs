@@ -2,7 +2,7 @@
 //! (mirrors `nativeview_updater::ota::compliance` byte-for-byte).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Maximum OTA WASM module size matching `nativeview_updater::policy::MAX_WASM_BYTES` (32 MiB).
 pub const MAX_WASM_BYTES: u64 = 32 * 1024 * 1024;
@@ -30,10 +30,26 @@ pub fn validate_ota_rel_path(rel_path: &str) -> Result<(), String> {
     if rel_path.bytes().any(|b| b == 0) {
         return Err("store compliance violation: NUL byte in OTA asset path".to_owned());
     }
-    if rel_path.starts_with('/') || rel_path.starts_with('\\') || rel_path.contains('\\') {
+    if rel_path.starts_with('/')
+        || rel_path.starts_with('\\')
+        || rel_path.contains('\\')
+        || rel_path.contains(':')
+    {
         return Err(format!(
             "store compliance violation: non-relative OTA asset path `{rel_path}`"
         ));
+    }
+    let mut has_component = false;
+    for comp in Path::new(rel_path).components() {
+        if !matches!(comp, Component::Normal(_)) {
+            return Err(format!(
+                "store compliance violation: non-normal path component in OTA asset path `{rel_path}`"
+            ));
+        }
+        has_component = true;
+    }
+    if !has_component {
+        return Err("store compliance violation: empty OTA asset path".to_owned());
     }
     for segment in rel_path.split('/') {
         if segment.is_empty() || segment == "." || segment == ".." {
@@ -41,15 +57,20 @@ pub fn validate_ota_rel_path(rel_path: &str) -> Result<(), String> {
                 "store compliance violation: path traversal segment in OTA asset path `{rel_path}`"
             ));
         }
-        let lower = segment.to_ascii_lowercase();
         for &ext in BANNED_NATIVE_EXTENSIONS {
-            if lower.ends_with(ext) {
+            if segment
+                .len()
+                .checked_sub(ext.len())
+                .is_some_and(|start| {
+                    segment.is_char_boundary(start) && segment[start..].eq_ignore_ascii_case(ext)
+                })
+            {
                 return Err(format!(
                     "store compliance violation: banned native binary extension `{ext}` in OTA path `{rel_path}`"
                 ));
             }
         }
-        if lower.contains(".so.") {
+        if segment.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b".so.")) {
             return Err(format!(
                 "store compliance violation: banned versioned shared object in OTA path `{rel_path}`"
             ));

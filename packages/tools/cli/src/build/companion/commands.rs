@@ -2,7 +2,7 @@
 //!
 //! All platform packaging primitives live in `crate::build::package::{macos, ios, windows, linux, android}`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use nativeview_cli::manifest::NvManifest;
 
@@ -14,6 +14,10 @@ use crate::build::signing::apple::{resolve_apple_signing, ApplePlatform, Resolve
 use crate::build::signing::EnvLookup;
 use crate::build::target::ResolvedBuildPlan;
 
+pub(crate) use crate::build::package::android::{
+    android_package_aab_path as android_companion_aab_path,
+    android_package_apk_path as android_companion_apk_path,
+};
 #[cfg(test)]
 pub(crate) use crate::build::package::linux::stage_linux_appdir;
 pub(crate) use crate::build::package::linux::{build_appimagetool_command, linux_appimage_path};
@@ -75,20 +79,4 @@ pub(crate) fn resolve_ios_companion_mode(
         reason: "no Apple Team ID / distribution signing configured; falling back to ios-sim .app.zip"
             .to_owned(),
     })
-}
-
-/// Output `.apk` path for Android Companion builds.
-pub(crate) fn android_companion_apk_path(
-    out_dir: &Path,
-    executable: &str,
-    version: &str,
-    debug_fallback: bool,
-) -> PathBuf {
-    let suffix = if debug_fallback { "-debug" } else { "" };
-    out_dir.join(format!("{executable}-v{version}{suffix}.apk"))
-}
-
-/// Output `.aab` path for signed Android Companion builds.
-pub(crate) fn android_companion_aab_path(out_dir: &Path, executable: &str, version: &str) -> PathBuf {
-    out_dir.join(format!("{executable}-v{version}.aab"))
 }

@@ -94,8 +94,9 @@ fn run_deploy_all_executes_channels_in_deterministic_order_and_supports_dry_run(
     // S3: immutable dmg first, mutable latest.json second.
     mock.push_json(200, &json!(null), vec![])
         .push_json(200, &json!(null), vec![])
-        // GitHub: GET tag -> 404, POST draft release, POST dmg, POST latest.json, PATCH publish.
+        // GitHub: GET tag -> 404, GET releases -> [], POST draft release, POST dmg, POST latest.json, PATCH publish.
         .push_json(404, &json!({"message": "Not Found"}), vec![])
+        .push_json(200, &json!([]), vec![])
         .push_json(
             201,
             &json!({
@@ -230,6 +231,53 @@ fn deploy_init_renders_multi_os_workflow_with_exact_secrets_and_respects_force()
     assert!(yaml.contains("NV_ASC_KEY_P8_BASE64"));
     assert!(yaml.contains("NV_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON"));
     assert!(yaml.contains("NV_MS_STORE_CLIENT_SECRET"));
+    // Signing alignment: decode into $RUNNER_TEMP with chmod 0600 and export NV_SIGN_* vars.
+    assert!(yaml.contains("NV_SIGN_APPLE_KEYCHAIN="), "{yaml}");
+    assert!(yaml.contains("NV_SIGN_APPLE_IDENTITY:"), "{yaml}");
+    assert!(yaml.contains("NV_SIGN_WINDOWS_PFX="), "{yaml}");
+    assert!(yaml.contains("NV_SIGN_WINDOWS_PFX_PASS:"), "{yaml}");
+    assert!(yaml.contains("NV_SIGN_ANDROID_KEYSTORE="), "{yaml}");
+    assert!(yaml.contains("NV_SIGN_ANDROID_KEY_ALIAS:"), "{yaml}");
+    assert!(yaml.contains("NV_SIGN_ANDROID_STORE_PASS:"), "{yaml}");
+    assert!(yaml.contains("NV_SIGN_ANDROID_KEY_PASS:"), "{yaml}");
+    assert!(yaml.contains("chmod 0600"), "{yaml}");
+    assert!(yaml.contains("INPUT_VERSION: ${{ inputs.version }}"), "{yaml}");
+    assert!(yaml.contains("GITHUB_REF_NAME: ${{ github.ref_name }}"), "{yaml}");
+    assert!(yaml.contains("INPUT_DRY_RUN: ${{ inputs.dry_run }}"), "{yaml}");
+    // Security invariant: `${{` must NEVER appear inside any `run:` shell script block.
+    let mut in_run_block = false;
+    for line in yaml.lines() {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if trimmed.starts_with("run:") {
+            assert!(!trimmed.contains("${{"), "expression injection in run line: {line}");
+            in_run_block = trimmed == "run: |";
+            continue;
+        }
+        if in_run_block {
+            if !trimmed.is_empty() && indent <= 8 {
+                in_run_block = false;
+            } else {
+                assert!(
+                    !line.contains("${{"),
+                    "GitHub Actions expression found inside run block: {line}"
+                );
+            }
+        }
+    }
+    // Malicious app_name with newlines / YAML keys is sanitized to a safe single-line quoted title.
+    let evil = DeployInitOptions {
+        platforms: vec!["linux".to_owned()],
+        channels: vec![DeployChannel::Github],
+        app_name: Some("Acme\njobs:\n  pwn: true".to_owned()),
+        ..Default::default()
+    };
+    let evil_yaml = render_release_workflow(&evil).unwrap();
+    assert!(
+        evil_yaml.contains("name: \"Release Acme jobs: pwn: true\"\n"),
+        "expected sanitized single-line YAML name:\n{evil_yaml}"
+    );
+    assert!(!evil_yaml.contains("\n  pwn:"), "YAML key injection leaked:\n{evil_yaml}");
     // Apple deploy needs macos-15 runner for xcrun altool.
     assert!(yaml.contains("  release-and-deploy:\n    name: Release & Deploy\n    needs: [package-macos, package-windows, package-android]\n    runs-on: macos-15"));
 

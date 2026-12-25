@@ -314,6 +314,12 @@ pub(crate) fn package_android_app(
     }
 
     let abis = resolve_android_abis(spec.manifest, spec.cli_abis)?;
+    if spec.shell == AndroidShell::View && abis.len() > 1 {
+        return Err(format!(
+            "Android View shell (`--shell view`) only packages a single ABI at a time (requested: {}); pass a single `--abis <abi>` or use `--shell compose` for multi-ABI packaging",
+            abis.join(", ")
+        ));
+    }
     let info = spec.app.manifest_app_info();
     let app_id = spec.manifest.resolved_android_id(&info).map_err(|e| e.to_string())?;
     let stem = resolved_artifact_stem(spec.manifest, &info);
@@ -416,7 +422,7 @@ pub(crate) fn package_android_app(
             vec![PackageArtifact::from_file(
                 PackageFormat::Apk,
                 "android",
-                &abis.join("+"),
+                &primary.abi,
                 &final_apk,
                 is_release_signed,
                 None,
@@ -456,6 +462,12 @@ pub(crate) fn format_android_package_plan(
         );
     }
     let abis = resolve_android_abis(manifest, cli_abis)?;
+    if shell == AndroidShell::View && abis.len() > 1 {
+        return Err(format!(
+            "Android View shell (`--shell view`) only packages a single ABI at a time (requested: {}); pass a single `--abis <abi>` or use `--shell compose` for multi-ABI packaging",
+            abis.join(", ")
+        ));
+    }
     let stem = resolved_artifact_stem(manifest, info);
     let app_id = manifest.resolved_android_id(info).map_err(|e| e.to_string())?;
     let triples: Vec<&str> = abis

@@ -269,37 +269,68 @@ pub(crate) fn deploy_github(
         notes.push(format!("reused existing GitHub release for tag '{}'", cfg.tag));
         parse_github_release(&json_val, &cfg)?
     } else if get_resp.status == 404 {
-        let create_url = format!("{}/repos/{}/{}/releases", cfg.api_base, cfg.owner, cfg.repo);
-        let mut payload = json!({
-            "tag_name": cfg.tag,
-            "name": format!("{} {}", opts.app_name, cfg.tag),
-            "draft": true,
-            "prerelease": cfg.prerelease,
-            "generate_release_notes": cfg.generate_release_notes,
-        });
-        if let Some(body) = opts.release_notes.as_deref()
-            && let Some(obj) = payload.as_object_mut()
-        {
-            obj.insert("body".to_owned(), Value::String(body.to_owned()));
-        }
-        let create_req = github_request(HttpMethod::Post, &create_url, &cfg.token, opts)
-            .body_json(&payload)
-            .map_err(|e| format!("failed to serialize GitHub release payload: {e}"))?;
-        let create_resp =
-            send_deploy_request(transport, &create_req, &opts.retry_policy, &secrets)?;
-        if !create_resp.is_success() {
+        // GitHub's `/releases/tags/{tag}` returns 404 for draft releases; inspect recent
+        // releases to reuse an existing draft matching `tag_name` before creating a new one.
+        let list_url = format!(
+            "{}/repos/{}/{}/releases?per_page=100",
+            cfg.api_base, cfg.owner, cfg.repo
+        );
+        let list_req = github_request(HttpMethod::Get, &list_url, &cfg.token, opts);
+        let list_resp = send_deploy_request(transport, &list_req, &opts.retry_policy, &secrets)?;
+        if !list_resp.is_success() {
             return Err(format_github_error(
-                "create release",
-                create_resp.status,
-                &create_resp.body,
+                "list releases for draft lookup",
+                list_resp.status,
+                &list_resp.body,
                 &secrets,
             ));
         }
-        let json_val: Value = create_resp
+        let list_val: Value = list_resp
             .json()
-            .map_err(|e| sanitize_secrets(&format!("invalid created release JSON: {e}"), &secrets))?;
-        notes.push(format!("created draft GitHub release for tag '{}'", cfg.tag));
-        parse_github_release(&json_val, &cfg)?
+            .map_err(|e| sanitize_secrets(&format!("invalid GitHub releases list JSON: {e}"), &secrets))?;
+        let existing_draft = list_val.as_array().and_then(|arr| {
+            arr.iter().find(|item| {
+                item.get("tag_name").and_then(Value::as_str) == Some(cfg.tag.as_str())
+                    && item.get("draft").and_then(Value::as_bool) == Some(true)
+            })
+        });
+
+        if let Some(draft_val) = existing_draft {
+            notes.push(format!("reused existing draft GitHub release for tag '{}'", cfg.tag));
+            parse_github_release(draft_val, &cfg)?
+        } else {
+            let create_url = format!("{}/repos/{}/{}/releases", cfg.api_base, cfg.owner, cfg.repo);
+            let mut payload = json!({
+                "tag_name": cfg.tag,
+                "name": format!("{} {}", opts.app_name, cfg.tag),
+                "draft": true,
+                "prerelease": cfg.prerelease,
+                "generate_release_notes": cfg.generate_release_notes,
+            });
+            if let Some(body) = opts.release_notes.as_deref()
+                && let Some(obj) = payload.as_object_mut()
+            {
+                obj.insert("body".to_owned(), Value::String(body.to_owned()));
+            }
+            let create_req = github_request(HttpMethod::Post, &create_url, &cfg.token, opts)
+                .body_json(&payload)
+                .map_err(|e| format!("failed to serialize GitHub release payload: {e}"))?;
+            let create_resp =
+                send_deploy_request(transport, &create_req, &opts.retry_policy, &secrets)?;
+            if !create_resp.is_success() {
+                return Err(format_github_error(
+                    "create release",
+                    create_resp.status,
+                    &create_resp.body,
+                    &secrets,
+                ));
+            }
+            let json_val: Value = create_resp
+                .json()
+                .map_err(|e| sanitize_secrets(&format!("invalid created release JSON: {e}"), &secrets))?;
+            notes.push(format!("created draft GitHub release for tag '{}'", cfg.tag));
+            parse_github_release(&json_val, &cfg)?
+        }
     } else {
         return Err(format_github_error(
             "lookup release by tag",

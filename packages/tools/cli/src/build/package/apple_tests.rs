@@ -77,6 +77,21 @@ fn macos_pkg_component_plist_and_distribution_xml_enforce_invariants() {
     ));
     assert!(dist.contains("<os-version min=\"14.2\"/>"));
     assert!(dist.contains("version=\"2.3.4\" onConclusion=\"none\">AcmeDemo-component.pkg"));
+
+    // `<pkg-ref>` percent-encodes spaces, `#`, `%`, and `&` before XML escaping.
+    let dist_encoded = render_macos_pkg_distribution_xml(
+        "Acme & Co",
+        "com.acme.demo",
+        "2.3.4",
+        "14.2",
+        "universal",
+        "Acme Studio #1 & 100%-component.pkg",
+    );
+    roxmltree::Document::parse(&dist_encoded).expect("percent-encoded Distribution.xml is valid XML");
+    assert!(
+        dist_encoded.contains(">Acme%20Studio%20%231%20%26%20100%25-component.pkg</pkg-ref>"),
+        "{dist_encoded}"
+    );
 }
 
 #[test]

@@ -14,15 +14,15 @@
 //!    and all other cloned submission fields, then commit (`POST .../commit`) unless `--no-commit`.
 
 use std::env;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use serde_json::{json, Value};
 
 use nativeview_cli::manifest::{DeployChannel, MicrosoftStoreDeploySection};
+use nativeview_hash::hex_lower;
+use ring::rand::{SecureRandom, SystemRandom};
+use serde_json::{json, Value};
 
-use crate::build::package::archive::{write_zip_entries, ZipCompression, ZipEntryInput};
+use crate::build::package::zip::{write_zip_entries_to_writer, ZipCompression, ZipEntryInput};
 use crate::net::{EnvLookup, HttpMethod, HttpRequest, HttpTransport, SecretValue};
 
 use super::{
@@ -34,8 +34,6 @@ use super::{
 const DEFAULT_LOGIN_BASE: &str = "https://login.microsoftonline.com";
 const DEFAULT_PARTNER_CENTER_BASE: &str = "https://manage.devcenter.microsoft.com";
 const PARTNER_CENTER_SCOPE: &str = "https://manage.devcenter.microsoft.com/.default";
-
-static SUBMISSION_ZIP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Microsoft Store Partner Center Submission API [`DeployProvider`].
 #[derive(Debug, Clone)]
@@ -144,10 +142,10 @@ fn select_msix_artifacts(artifacts: &[DeployArtifact]) -> Result<Vec<&DeployArti
     Ok(selected)
 }
 
-struct TempZipGuard(PathBuf);
+pub(crate) struct TempZipGuard(pub(crate) PathBuf);
 
 impl TempZipGuard {
-    fn bundle_packages(artifacts: &[&DeployArtifact]) -> Result<Self, String> {
+    pub(crate) fn bundle_packages(artifacts: &[&DeployArtifact]) -> Result<Self, String> {
         let mut entries = Vec::with_capacity(artifacts.len());
         for art in artifacts {
             if !art.path.is_file() {
@@ -166,11 +164,42 @@ impl TempZipGuard {
                 compression: ZipCompression::Store,
             });
         }
-        let seq = SUBMISSION_ZIP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let zip_path = env::temp_dir()
-            .join(format!("nv-ms-store-submission-{}-{seq}.zip", std::process::id()));
-        write_zip_entries(&entries, &zip_path)?;
-        Ok(Self(zip_path))
+        let rng = SystemRandom::new();
+        let base_tmp = env::temp_dir();
+        for _ in 0..32 {
+            let mut rand_bytes = [0u8; 16];
+            rng.fill(&mut rand_bytes)
+                .map_err(|_| "failed generating random bytes for submission zip".to_owned())?;
+            let zip_path = base_tmp.join(format!(
+                "nv-ms-store-submission-{}-{}.zip",
+                std::process::id(),
+                hex_lower(&rand_bytes)
+            ));
+            let mut open = OpenOptions::new();
+            open.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                open.mode(0o600);
+            }
+            match open.open(&zip_path) {
+                Ok(file) => {
+                    if let Err(e) = write_zip_entries_to_writer(&entries, file) {
+                        let _ = fs::remove_file(&zip_path);
+                        return Err(e);
+                    }
+                    return Ok(Self(zip_path));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(format!(
+                        "failed to create exclusive submission zip '{}': {e}",
+                        zip_path.display()
+                    ));
+                }
+            }
+        }
+        Err("exhausted attempts creating exclusive Microsoft Store submission zip".to_owned())
     }
 }
 
@@ -231,10 +260,14 @@ fn fetch_entra_access_token(
         login_base.trim_end_matches('/'),
         url_encode_component(&cfg.tenant_id)
     );
+    let encoded_secret = SecretValue::new(
+        cfg.client_secret.source_env(),
+        url_encode_component(cfg.client_secret.expose_secret()),
+    );
     let body = format!(
         "grant_type=client_credentials&client_id={}&client_secret={}&scope={}",
         url_encode_component(&cfg.client_id),
-        url_encode_component(cfg.client_secret.expose_secret()),
+        encoded_secret.expose_secret(),
         url_encode_component(PARTNER_CENTER_SCOPE),
     );
     let mut req = HttpRequest::new(HttpMethod::Post, &token_url)
@@ -244,7 +277,7 @@ fn fetch_entra_access_token(
     if let Some(t) = opts.timeout {
         req = req.timeout(t);
     }
-    let secrets = [&cfg.client_secret];
+    let secrets = [&cfg.client_secret, &encoded_secret];
     let resp = send_deploy_request(transport, &req, &opts.retry_policy, &secrets)?;
     if !resp.is_success() {
         return Err(format_ms_error("Entra ID OAuth2 token exchange", resp.status, &resp.body, &secrets));

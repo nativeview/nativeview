@@ -7,6 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
+use nativeview_cli::net::url_encode_component;
 use nativeview_codegen::xml_escape;
 
 use super::archive::{
@@ -228,7 +229,10 @@ pub(crate) fn render_macos_pkg_distribution_xml(
          \x20 <choice id=\"{esc_id}\" visible=\"false\"><pkg-ref id=\"{esc_id}\"/></choice>\n\
          \x20 <pkg-ref id=\"{esc_id}\" version=\"{}\" onConclusion=\"none\">{}</pkg-ref>\n\
          </installer-gui-script>\n",
-        xml_escape(display_name), xml_escape(min_macos), xml_escape(version), xml_escape(component_pkg_filename),
+        xml_escape(display_name),
+        xml_escape(min_macos),
+        xml_escape(version),
+        xml_escape(&url_encode_component(component_pkg_filename)),
     )
 }
 

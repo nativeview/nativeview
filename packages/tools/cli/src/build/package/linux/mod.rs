@@ -75,6 +75,71 @@ pub(super) fn sanitize_single_line(raw: &str) -> String {
     raw.replace(['\r', '\n'], " ").trim().to_owned()
 }
 
+/// Validates a single Linux package filename segment against path separators, traversal,
+/// control characters, RPM macro markers (`%`), and POSIX shell metacharacters.
+pub(super) fn validate_linux_filename_segment(label: &str, name: &str) -> Result<(), String> {
+    if name.is_empty() || name == "." || name == ".." {
+        return Err(format!("invalid Linux package {label}: '{name}'"));
+    }
+    if name.chars().any(|c| {
+        c.is_control()
+            || matches!(
+                c,
+                '/' | '\\'
+                    | '%'
+                    | '\''
+                    | '"'
+                    | '`'
+                    | '$'
+                    | ';'
+                    | '|'
+                    | '&'
+                    | '<'
+                    | '>'
+                    | '('
+                    | ')'
+                    | '*'
+                    | '?'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | '~'
+                    | '!'
+            )
+    }) {
+        return Err(format!(
+            "Linux package {label} '{name}' contains disallowed control, path, or shell/RPM metacharacters"
+        ));
+    }
+    Ok(())
+}
+
+/// Validates a `/`-separated relative path inside a Linux package by checking every segment.
+pub(super) fn validate_linux_rel_path(label: &str, rel: &str) -> Result<(), String> {
+    if rel.is_empty() || rel.starts_with('/') || rel.ends_with('/') {
+        return Err(format!("invalid Linux package {label} relative path: '{rel}'"));
+    }
+    for seg in rel.split('/') {
+        validate_linux_filename_segment(label, seg)?;
+    }
+    Ok(())
+}
+
+/// Renders a thin POSIX `/bin/sh` launcher installed at `/usr/bin/<exe>` when shared libraries
+/// (such as `app_dylib`) are staged under `/usr/lib/<pkg>/`, ensuring `LD_LIBRARY_PATH` always
+/// resolves bundled libraries after system installation.
+pub(super) fn render_linux_bin_wrapper(pkg: &str, executable: &str) -> Result<String, String> {
+    validate_linux_filename_segment("package name", pkg)?;
+    validate_linux_filename_segment("executable", executable)?;
+    Ok(format!(
+        "#!/bin/sh\n\
+         set -eu\n\
+         export LD_LIBRARY_PATH=\"/usr/lib/{pkg}${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}\"\n\
+         exec '/usr/lib/{pkg}/{executable}' \"$@\"\n"
+    ))
+}
+
 pub(super) fn maybe_sign_linux_artifact(
     signing: &ResolvedLinuxSigning,
     artifact: &Path,

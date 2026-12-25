@@ -73,7 +73,14 @@ endpoints = ["https://updates.acme.invalid/{{channel}}/latest.json"]
     let rotated_toml = fs::read_to_string(&manifest_path).expect("read rotated manifest");
     assert!(!rotated_toml.contains("PRIVATE KEY"));
     let parsed2 = NvManifest::parse_toml(&rotated_toml).expect("valid rotated NvManifest");
-    assert_eq!(parsed2.updater.pubkey.as_deref(), Some(rep1.public_key_base64.as_str()));
+    assert_eq!(
+        parsed2.updater.pubkey, None,
+        "legacy [updater].pubkey must be migrated into [updater.pubkeys] on rotation"
+    );
+    assert_eq!(
+        parsed2.updater.pubkeys.get(&rep1.key_id).map(String::as_str),
+        Some(rep1.public_key_base64.as_str())
+    );
     assert_eq!(
         parsed2.updater.pubkeys.get("prod-2026-02").map(String::as_str),
         Some(rep2.public_key_base64.as_str())
@@ -257,8 +264,14 @@ fn end_to_end_pipeline_keygen_delta_sign_manifest_sparkle_appinstaller_and_sw() 
 
     let web_dir = tmp.path().join("web-dist");
     fs::create_dir_all(web_dir.join("assets")).unwrap();
+    let web_wasm = b"\x00asm\x01\x00\x00\x00";
+    let web_sw = b"self.addEventListener('message', () => {});";
+    let web_nvmanifest = b"NVAM0001fake-manifest";
     fs::write(web_dir.join("index.html"), "<!doctype html><h1>Acme</h1>").unwrap();
     fs::write(web_dir.join("assets/app.js"), "console.log('v2');").unwrap();
+    fs::write(web_dir.join("assets/app.wasm"), web_wasm).unwrap();
+    fs::write(web_dir.join("assets.nvmanifest"), web_nvmanifest).unwrap();
+    fs::write(web_dir.join("sw.js"), web_sw).unwrap();
 
     let out_dir = tmp.path().join("release-out");
     let latest_out = out_dir.join("latest.json");
@@ -364,10 +377,22 @@ fn end_to_end_pipeline_keygen_delta_sign_manifest_sparkle_appinstaller_and_sw() 
     assert_eq!(main_pkg.attribute("ProcessorArchitecture"), Some("x64"));
     assert_eq!(main_pkg.attribute("Publisher"), Some("CN=Acme Studio Inc"));
 
-    // Verify Web sw-manifest.json.
+    // Verify unified Web sw-manifest.json schema matching `packages/modules/updater/web/js/host.js`.
     let sw_doc: SwManifest = serde_json::from_str(&fs::read_to_string(&sw_out).unwrap()).unwrap();
+    assert_eq!(sw_doc.schema_version, SW_MANIFEST_SCHEMA_VERSION);
     assert_eq!(sw_doc.version, "2.0.0");
-    assert!(sw_doc.cache_key.starts_with("acme-sw-2.0.0-"));
-    assert!(sw_doc.assets.contains_key("index.html"));
-    assert!(sw_doc.assets.contains_key("assets/app.js"));
+    assert_eq!(sw_doc.strategy, DEFAULT_SW_STRATEGY);
+    assert_eq!(sw_doc.revision.len(), 64);
+    assert!(sw_doc.cache_name.starts_with("acme-sw-"), "cache_name={}", sw_doc.cache_name);
+    assert_eq!(sw_doc.wasm_hash.as_deref(), Some(sha256_bytes_hex(web_wasm).as_str()));
+    assert_eq!(sw_doc.sw_hash.as_deref(), Some(sha256_bytes_hex(web_sw).as_str()));
+    assert_eq!(sw_doc.assets_hash.as_deref(), Some(sha256_bytes_hex(web_nvmanifest).as_str()));
+    assert_eq!(
+        sw_doc.assets_manifest_url.as_deref(),
+        Some("https://cdn.acme.invalid/releases/v2.0.0/assets.nvmanifest")
+    );
+    let urls: Vec<&str> = sw_doc.precache.iter().map(|e| e.url.as_str()).collect();
+    assert!(urls.contains(&"https://cdn.acme.invalid/releases/v2.0.0/index.html"), "{urls:?}");
+    assert!(urls.contains(&"https://cdn.acme.invalid/releases/v2.0.0/assets/app.js"), "{urls:?}");
+    assert!(!urls.iter().any(|u| u.ends_with("/sw.js")), "sw.js must not be precached");
 }

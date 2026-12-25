@@ -26,10 +26,66 @@ fn secret_headers_never_appear_in_debug_or_curl_argv() {
             .expect("curl invocation builds");
 
     assert!(argv.iter().all(|a| !a.contains("ghp_super_secret_token_987654321")));
+    assert!(argv.contains(&"--globoff".to_owned()), "missing --globoff: {argv:?}");
+    assert!(argv.windows(2).any(|w| w == ["--proto", "=http,https"]), "missing --proto: {argv:?}");
+    assert!(
+        argv.windows(2).any(|w| w == ["--proto-redir", "=http,https"]),
+        "missing --proto-redir: {argv:?}"
+    );
     assert!(argv.windows(2).any(|w| w == ["--config", "-"]));
     assert!(argv.windows(2).any(|w| w == ["--upload-file", "/tmp/demo-artifact.tar.zst"]));
     assert!(config.contains("header = \"Authorization: ghp_super_secret_token_987654321\"\n"));
     assert!(config.contains("url = \"https://api.example.com/upload\"\n"));
+}
+
+#[test]
+fn curl_globoff_preserves_bracket_query_params_and_write_stdin_reaps_on_broken_pipe() {
+    // 1. Live curl with bracket query param (`?filter[bundleId]=...`) must NOT glob-fail.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().expect("local addr");
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut buf = [0u8; 4096];
+        let n = stream.read(&mut buf).expect("read");
+        let req_line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_owned();
+        let resp = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+        stream.write_all(resp).expect("write resp");
+        req_line
+    });
+
+    let mut transport = CurlHttpTransport::new();
+    let req = HttpRequest::new(
+        HttpMethod::Get,
+        format!("http://{addr}/v1/apps?filter[bundleId]=com.acme.app&limit=1"),
+    );
+    let resp = transport.send(&req).expect("curl GET with bracket query succeeds");
+    assert_eq!(resp.status, 200);
+    let req_line = server.join().expect("server thread");
+    assert!(
+        req_line.contains("/v1/apps?filter[bundleId]=com.acme.app&limit=1"),
+        "unexpected request line: {req_line}"
+    );
+
+    // 2. Child that closes stdin immediately and exits non-zero (BrokenPipe) must still be reaped
+    //    and preserve its stderr output.
+    #[cfg(unix)]
+    {
+        use std::process::{Command, Stdio};
+        let child = Command::new("/bin/sh")
+            .args(["-c", "exec 0<&-; echo 'curl-early-stderr' >&2; exit 22"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn sh");
+        // Write a large payload so write_all reliably observes BrokenPipe after stdin closes.
+        let big = vec![b'x'; 256 * 1024];
+        let out = super::super::curl::write_stdin_and_wait(child, &big)
+            .expect("write_stdin_and_wait must ignore BrokenPipe and reap child");
+        assert_eq!(out.status.code(), Some(22));
+        assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "curl-early-stderr");
+    }
 }
 
 #[test]

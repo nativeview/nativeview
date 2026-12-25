@@ -9,8 +9,8 @@ use serde_json::json;
 use crate::net::{HttpBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
 
 use super::s3::{
-    build_s3_object_url, deploy_s3, S3DeployProvider, DEFAULT_IMMUTABLE_CACHE_CONTROL,
-    DEFAULT_MANIFEST_CACHE_CONTROL,
+    build_s3_object_url, deploy_s3, deploy_s3_with_clock, S3DeployProvider,
+    DEFAULT_IMMUTABLE_CACHE_CONTROL, DEFAULT_MANIFEST_CACHE_CONTROL,
 };
 use super::{DeployArtifact, DeployOptions, DeployProvider};
 
@@ -233,4 +233,45 @@ fn s3_retries_transient_503_and_handles_path_and_vhost_urls() {
     let out = deploy_s3(&opts, &env, &mut mock, Some("20261225T120000Z")).unwrap();
     assert_eq!(out.uploaded, vec!["latest.json"]);
     assert_eq!(mock.requests().len(), 2);
+}
+
+#[test]
+fn s3_computes_fresh_amz_date_per_uploaded_object() {
+    let dir = tempfile::tempdir().unwrap();
+    let dmg = dir.path().join("Acme-1.0.0.dmg");
+    let latest = dir.path().join("latest.json");
+    fs::write(&dmg, b"dmg-payload").unwrap();
+    fs::write(&latest, br#"{"version":"1.0.0"}"#).unwrap();
+
+    let manifest = NvManifest::parse_toml(
+        r#"
+        [deploy.s3]
+        region = "us-east-1"
+        path_style = true
+        "#,
+    )
+    .unwrap();
+    let mut opts = DeployOptions::new(manifest, "com.acme.app", "Acme", "1.0.0");
+    opts.artifacts = vec![
+        DeployArtifact::from_path(&latest).unwrap(),
+        DeployArtifact::from_path(&dmg).unwrap(),
+    ];
+    opts.retry_policy = zero_delay_retry();
+
+    let env = MapEnv::from_pairs(&[
+        ("NV_S3_BUCKET", "bkt"),
+        ("NV_S3_ENDPOINT", "https://r2.example.com"),
+        ("NV_S3_ACCESS_KEY_ID", "AK"),
+        ("NV_S3_SECRET_ACCESS_KEY", "SK"),
+    ]);
+
+    let mut mock = MockHttpTransport::new();
+    mock.push_json(200, &json!(null), vec![])
+        .push_json(200, &json!(null), vec![]);
+
+    let mut ticks = ["20261225T120000Z", "20261225T121530Z"].into_iter();
+    deploy_s3_with_clock(&opts, &env, &mut mock, || ticks.next().unwrap().to_owned()).unwrap();
+
+    assert_eq!(header_value(&mock.requests()[0].headers, "x-amz-date"), Some("20261225T120000Z"));
+    assert_eq!(header_value(&mock.requests()[1].headers, "x-amz-date"), Some("20261225T121530Z"));
 }

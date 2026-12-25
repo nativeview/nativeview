@@ -141,6 +141,20 @@ fn pure_rust_deb_round_trips_ar_control_md5sums_and_data_tar_zst_deterministical
         }
     }
     assert_eq!(data_files.get("usr/bin/acme-studio").map(|(m, _)| *m), Some(0o755));
+    // With `app_dylib`, `/usr/bin/<exe>` is a thin POSIX wrapper setting LD_LIBRARY_PATH and
+    // exec'ing `/usr/lib/<pkg>/<exe>`.
+    let wrapper_text =
+        String::from_utf8(data_files.get("usr/bin/acme-studio").unwrap().1.clone()).unwrap();
+    assert!(wrapper_text.starts_with("#!/bin/sh\n"), "{wrapper_text}");
+    assert!(
+        wrapper_text.contains("LD_LIBRARY_PATH=\"/usr/lib/acme-studio${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\""),
+        "{wrapper_text}"
+    );
+    assert!(wrapper_text.contains("exec '/usr/lib/acme-studio/acme-studio' \"$@\""), "{wrapper_text}");
+    assert_eq!(
+        data_files.get("usr/lib/acme-studio/acme-studio"),
+        Some(&(0o755, b"\x7fELFfake-linux-binary".to_vec()))
+    );
     assert_eq!(
         data_files.get("usr/lib/acme-studio/libacme_studio.so").map(|(m, _)| *m),
         Some(0o644)
@@ -183,7 +197,10 @@ fn rpm_spec_rendering_tar_zst_and_dry_run_plan() {
         &info,
         Path::new("/tmp/rpm/STAGE"),
         &["libacme_studio.so".to_owned()],
-    );
+        &["assets/logo.png".to_owned()],
+        true,
+    )
+    .expect("render rpm spec");
     assert!(spec.contains("Name: acme-studio\n"));
     assert!(spec.contains("Version: 2.1.0~beta.1\n"));
     assert!(spec.contains("License: MIT\n"));
@@ -191,9 +208,58 @@ fn rpm_spec_rendering_tar_zst_and_dry_run_plan() {
     assert!(spec.contains("Packager: Acme Release Team <release@example.com>\n"));
     assert!(spec.contains("Requires: gtk4 >= 4.10\n"));
     assert!(spec.contains("Requires: glibc >= 2.34\n"));
+    assert!(spec.contains("install -m 0755 '/tmp/rpm/STAGE/usr/bin/acme-studio' '%{buildroot}/usr/bin/acme-studio'\n"));
+    assert!(spec.contains("install -m 0755 '/tmp/rpm/STAGE/usr/lib/acme-studio/acme-studio' '%{buildroot}/usr/lib/acme-studio/acme-studio'\n"));
+    assert!(spec.contains("mkdir -p '%{buildroot}/usr/lib/acme-studio/assets'\n"));
+    assert!(spec.contains("install -m 0644 '/tmp/rpm/STAGE/usr/lib/acme-studio/assets/logo.png' '%{buildroot}/usr/lib/acme-studio/assets/logo.png'\n"));
     assert!(spec.contains("%attr(0755, root, root) /usr/bin/acme-studio\n"));
+    assert!(spec.contains("%attr(0755, root, root) /usr/lib/acme-studio/acme-studio\n"));
     assert!(spec.contains("%attr(0644, root, root) /usr/lib/acme-studio/libacme_studio.so\n"));
+    assert!(spec.contains("%attr(0644, root, root) /usr/lib/acme-studio/assets/logo.png\n"));
     assert!(spec.contains("%attr(0644, root, root) /usr/share/applications/com.acme.studio.desktop\n"));
+
+    // RPM macro escaping (`%` -> `%%`) across all metadata/description fields & metachar rejection.
+    let mut macro_manifest = sample_linux_manifest();
+    macro_manifest.package.linux.summary = Some("100% native %{expand:pwn}".to_owned());
+    macro_manifest.package.linux.license = Some("MIT %macro".to_owned());
+    macro_manifest.package.linux.homepage = Some("https://example.com/%20studio".to_owned());
+    macro_manifest.package.linux.maintainer = Some("Team 100% <a@b.invalid>".to_owned());
+    macro_manifest.package.linux.depends_rpm = vec!["gtk4 >= 4.10 %evil".to_owned()];
+    let escaped_spec = render_linux_rpm_spec(
+        &macro_manifest,
+        &info,
+        Path::new("/tmp/rpm/STAGE"),
+        &[],
+        &[],
+        false,
+    )
+    .expect("escaped rpm spec");
+    assert!(escaped_spec.contains("Summary: 100%% native %%{expand:pwn}\n"), "{escaped_spec}");
+    assert!(escaped_spec.contains("License: MIT %%macro\n"), "{escaped_spec}");
+    assert!(escaped_spec.contains("URL: https://example.com/%%20studio\n"), "{escaped_spec}");
+    assert!(escaped_spec.contains("Packager: Team 100%% <a@b.invalid>\n"), "{escaped_spec}");
+    assert!(escaped_spec.contains("Requires: gtk4 >= 4.10 %%evil\n"), "{escaped_spec}");
+    assert!(escaped_spec.contains("%description\n100%% native %%{expand:pwn}\n"), "{escaped_spec}");
+
+    // Metacharacters / shell injection in filenames must be rejected.
+    assert!(render_linux_rpm_spec(
+        &manifest,
+        &info,
+        Path::new("/tmp/rpm/STAGE"),
+        &["libfoo.so;rm -rf /".to_owned()],
+        &[],
+        false,
+    )
+    .is_err());
+    assert!(render_linux_rpm_spec(
+        &manifest,
+        &info,
+        Path::new("/tmp/rpm/STAGE"),
+        &[],
+        &["assets/$(id).png".to_owned()],
+        false,
+    )
+    .is_err());
 
     let rpm_cmd = build_rpmbuild_command(
         Path::new("/tmp/out/.rpmbuild"),
