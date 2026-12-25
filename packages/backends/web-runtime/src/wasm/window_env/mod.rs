@@ -18,7 +18,7 @@ mod tests;
 
 use nativeview_abi::{
     ColorScheme, DisplayCutout, DisplayCutoutEdge, NvHostEventBatchBuilder, NV_EVENT_WINDOW_DISPLAY_CUTOUT,
-    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
     SERVICE_WINDOW,
 };
 use nativeview_interop::traits::PointerKind;
@@ -76,6 +76,8 @@ pub struct WindowEnv {
     pub pointer_kind: Option<PointerKind>,
     /// Between `beforeprint` and `afterprint`.
     pub printing: bool,
+    /// `prefers-reduced-motion: reduce`.
+    pub reduced_motion: bool,
 }
 
 impl WindowEnv {
@@ -87,6 +89,7 @@ impl WindowEnv {
         color_scheme: None,
         pointer_kind: None,
         printing: false,
+        reduced_motion: false,
     };
 }
 
@@ -110,8 +113,10 @@ impl EnvSignals {
     pub const PRINT_END: Self = Self(16);
     /// [`WindowEnv::printing`] begins. Only its event tells, so [`Self::ALL`] does not have it.
     pub const PRINT_BEGIN: Self = Self(32);
+    /// [`WindowEnv::reduced_motion`].
+    pub const REDUCED_MOTION: Self = Self(64);
     /// Every field, sampled outside of printing.
-    pub const ALL: Self = Self(31);
+    pub const ALL: Self = Self(1 | 2 | 4 | 8 | 16 | 64);
 
     /// What these signals make of [`WindowEnv::printing`].
     #[inline]
@@ -147,8 +152,8 @@ impl EnvSignals {
     }
 }
 
-/// The `SERVICE_WINDOW` host-event batch carrying the insets and pointer kind of `next` that
-/// differ from `prev` (`None` when they are unchanged). Safe area precedes keyboard, as on native hosts.
+/// The `SERVICE_WINDOW` host-event batch carrying the insets, pointer kind, and motion
+/// preference of `next` that differ from `prev` (`None` when they are unchanged). Safe area precedes keyboard, as on native hosts.
 pub fn encode_env_changes(prev: &WindowEnv, next: &WindowEnv) -> Option<Vec<u8>> {
     let safe_area = next.safe_area.sanitized();
     let safe_area_changed = safe_area != prev.safe_area.sanitized();
@@ -156,7 +161,8 @@ pub fn encode_env_changes(prev: &WindowEnv, next: &WindowEnv) -> Option<Vec<u8>>
     let cutout_changed = cutout != prev.display_cutout.sanitized();
     let keyboard_changed = next.keyboard != prev.keyboard;
     let pointer = next.pointer_kind.filter(|_| next.pointer_kind != prev.pointer_kind);
-    if !safe_area_changed && !cutout_changed && !keyboard_changed && pointer.is_none() {
+    let motion_changed = next.reduced_motion != prev.reduced_motion;
+    if !safe_area_changed && !cutout_changed && !keyboard_changed && !motion_changed && pointer.is_none() {
         return None;
     }
     let mut builder = NvHostEventBatchBuilder::with_capacity(224);
@@ -179,6 +185,11 @@ pub fn encode_env_changes(prev: &WindowEnv, next: &WindowEnv) -> Option<Vec<u8>>
     if let Some(kind) = pointer {
         builder
             .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_POINTER_KIND, &u32::from(kind as u8).to_le_bytes())
+            .ok()?;
+    }
+    if motion_changed {
+        builder
+            .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_REDUCED_MOTION, &u32::from(next.reduced_motion).to_le_bytes())
             .ok()?;
     }
     Some(builder.into_bytes())

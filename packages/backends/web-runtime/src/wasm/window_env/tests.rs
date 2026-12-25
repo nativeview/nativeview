@@ -59,7 +59,10 @@ fn env_signals_set_algebra() {
     let s = EnvSignals::SAFE_AREA.union(EnvSignals::KEYBOARD);
     assert!(s.contains(EnvSignals::SAFE_AREA) && s.contains(EnvSignals::KEYBOARD));
     assert!(!s.contains(EnvSignals::COLOR_SCHEME));
-    let appearance = EnvSignals::COLOR_SCHEME.union(EnvSignals::POINTER).union(EnvSignals::PRINT_END);
+    let appearance = EnvSignals::COLOR_SCHEME
+        .union(EnvSignals::POINTER)
+        .union(EnvSignals::PRINT_END)
+        .union(EnvSignals::REDUCED_MOTION);
     assert_eq!(s.union(appearance), EnvSignals::ALL);
     assert_eq!(EnvSignals::ALL.without(s), appearance);
     assert!(EnvSignals::ALL.without(EnvSignals::ALL).is_empty());
@@ -174,6 +177,7 @@ fn keyboard_samples_reach_the_trait_store_through_window_host_events() {
         color_scheme: Some(ColorScheme::Light),
         pointer_kind: None,
         printing: false,
+        reduced_motion: false,
     };
     assert!(session.seed_host_events(&encode_env_changes(&last, &boot).unwrap()));
     last = boot;
@@ -209,4 +213,23 @@ fn keyboard_samples_reach_the_trait_store_through_window_host_events() {
     assert!(session.set_color_scheme(ColorScheme::Dark).unwrap().is_some());
     assert!(session.render_html().contains(" dark"), "{}", session.render_html());
     assert!(session.set_color_scheme(ColorScheme::Dark).unwrap().is_none());
+}
+
+#[test]
+fn the_motion_preference_reaches_views_and_follows_changes() {
+    fn app_view() -> impl View {
+        Text(|| format!("reduced={}", use_trait::<nativeview_interop::traits::ReducedMotion>()))
+    }
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, app_view);
+    let mut session = WebAppSession::new_reactive(SurfaceId::ROOT, app, |_| {}, WebBackend::new(), Viewport::default());
+    let full = WindowEnv::INITIAL;
+    let reduced = WindowEnv { reduced_motion: true, ..full };
+    assert_eq!(encode_env_changes(&reduced, &reduced), None);
+
+    assert!(session.seed_host_events(&encode_env_changes(&full, &reduced).unwrap()));
+    session.render_and_submit().expect("frame 1");
+    assert!(session.render_html().contains("reduced=true"), "already in the first frame: {}", session.render_html());
+
+    assert!(session.dispatch_host_events(&encode_env_changes(&reduced, &full).unwrap()).unwrap().is_some());
+    assert!(session.render_html().contains("reduced=false"), "{}", session.render_html());
 }

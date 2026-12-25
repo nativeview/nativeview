@@ -39,6 +39,9 @@ const PREFERS_DARK_MEDIA_QUERY: &str = "(prefers-color-scheme: dark)";
 /// Matches while the primary pointer is a finger; changes when e.g. a mouse is connected.
 const COARSE_POINTER_MEDIA_QUERY: &str = "(pointer: coarse)";
 
+/// OS/browser request for less motion.
+const REDUCED_MOTION_MEDIA_QUERY: &str = "(prefers-reduced-motion: reduce)";
+
 /// Window events that change only the safe area.
 const SAFE_AREA_EVENTS: &[(EnvEventSource, &str)] =
     &[(EnvEventSource::Window, "resize"), (EnvEventSource::Window, "orientationchange")];
@@ -52,6 +55,7 @@ struct EnvState {
     virtual_keyboard: Option<web_sys::EventTarget>,
     dark_query: Option<web_sys::MediaQueryList>,
     coarse_query: Option<web_sys::MediaQueryList>,
+    reduced_motion_query: Option<web_sys::MediaQueryList>,
     keyboard: RefCell<KeyboardTracker>,
     last: Cell<WindowEnv>,
     /// Signals whose events arrived while the session was borrowed.
@@ -188,6 +192,11 @@ impl EnvState {
             next.pointer_kind = Some(if q.matches() { PointerKind::Coarse } else { PointerKind::Fine });
         }
         next.printing = signals.printing(next.printing);
+        if signals.contains(EnvSignals::REDUCED_MOTION)
+            && let Some(q) = self.reduced_motion_query.as_ref()
+        {
+            next.reduced_motion = q.matches();
+        }
         (next, follow_up)
     }
 
@@ -342,6 +351,7 @@ impl WindowEnvGuard {
             virtual_keyboard,
             dark_query: window.match_media(PREFERS_DARK_MEDIA_QUERY).ok().flatten(),
             coarse_query: window.match_media(COARSE_POINTER_MEDIA_QUERY).ok().flatten(),
+            reduced_motion_query: window.match_media(REDUCED_MOTION_MEDIA_QUERY).ok().flatten(),
             keyboard: RefCell::new(KeyboardTracker::new(
                 keyboard_tier(caps, KeyboardMode::Auto),
                 caps.has(WebCap::Touch),
@@ -383,6 +393,7 @@ impl WindowEnvGuard {
         }
         route(state.dark_query.clone().map(Into::into), "change", EnvSignals::COLOR_SCHEME);
         route(state.coarse_query.clone().map(Into::into), "change", EnvSignals::POINTER);
+        route(state.reduced_motion_query.clone().map(Into::into), "change", EnvSignals::REDUCED_MOTION);
 
         let listeners = routes
             .into_iter()

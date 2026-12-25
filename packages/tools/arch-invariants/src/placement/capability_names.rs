@@ -74,6 +74,8 @@ pub const CAPABILITY_NAME_EXCEPTIONS: &[CapabilityException] = &[
     shares_word("packages/backends/web/src/events/state.rs", "http", 1, "checks anchor href http(s) scheme for same-origin link interception, not the nv.http module"),
     shares_word("packages/backends/web/src/snapshot/mod.rs", "storage", 7, "instant-snapshot persistence through window.localStorage, not the nv.storage capability"),
     shares_word("packages/backends/web/src/ssr/streaming.rs", "http", 1, "returns standard HTTP response headers for streaming SSR HTML, not the nv.http module"),
+    shares_word("packages/backends/web-runtime/src/wasm/window_env/live.rs", "motion", 1, "names the browser's prefers-reduced-motion media query, not the nv.motion module"),
+    shares_word("packages/backends/web-runtime/src/wasm/window_env/mod.rs", "motion", 1, "names the signal of the browser's reduced-motion setting, not the nv.motion module"),
 ];
 
 /// One capability-named directory, file or item.
