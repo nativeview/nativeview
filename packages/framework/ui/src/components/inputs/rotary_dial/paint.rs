@@ -29,15 +29,26 @@ pub(crate) struct DialPaintSpec {
     pub needle_color: ColorRgba,
 }
 
-/// Builds the complete content-hashed [`SvgPicture`] for a rotary dial's track, ticks, active
-/// progress arc, and optional center needle indicator.
-pub(crate) fn build_dial_picture(spec: &DialPaintSpec) -> SvgPicture {
+/// Separated track and active-fill [`SvgPicture`] layers for [`super::RotaryDial`].
+///
+/// Keeping static track geometry (`rotary-dial-track`) separate from active fill, active ticks,
+/// overscroll, and needle geometry (`rotary-dial-fill`) lets forced-colors stylesheets map them
+/// distinctly to `CanvasText` and `Highlight`, matching [`crate::Dial`].
+pub(crate) struct DialPictures {
+    pub track: SvgPicture,
+    pub fill: SvgPicture,
+}
+
+/// Builds the content-hashed [`DialPictures`] (`track` and `fill`) for a rotary dial's track,
+/// detent ticks, active progress arc, overscroll extension, and optional center needle indicator.
+pub(crate) fn build_dial_pictures(spec: &DialPaintSpec) -> DialPictures {
     let size = spec.size.max(32.0);
     let cx = size * 0.5;
     let cy = size * 0.5;
     let r = spec.track_radius.max(8.0);
     let tw = spec.track_width.max(2.0);
-    let mut shapes = Vec::with_capacity(8);
+    let mut track_shapes = Vec::with_capacity(2);
+    let mut fill_shapes = Vec::with_capacity(4);
 
     // 1. Background track arc (full circle for unbounded spinner, open arc for bounded dial).
     let arc = |from: f32, to: f32| CircularArc::new((cx, cy), r, from, to - from);
@@ -47,10 +58,10 @@ pub(crate) fn build_dial_picture(spec: &DialPaintSpec) -> SvgPicture {
         arc(spec.start_angle_rad, spec.start_angle_rad + spec.sweep_angle_rad)
     };
     if track.sweep_rad.abs() > 1e-4 {
-        shapes.push(track.stroke(tw, spec.track_color));
+        track_shapes.push(track.stroke(tw, spec.track_color));
     }
 
-    // 2. Radial detent tick marks (batched into inactive + active paths for minimal shape count).
+    // 2. Radial detent tick marks (batched into inactive track + active fill paths).
     if spec.show_ticks {
         let count = spec
             .detent_count
@@ -97,10 +108,10 @@ pub(crate) fn build_dial_picture(spec: &DialPaintSpec) -> SvgPicture {
         }
 
         if !inactive_cmds.is_empty() {
-            shapes.push(VectorShape::stroked(inactive_cmds, spec.tick_color, 1.5));
+            track_shapes.push(VectorShape::stroked(inactive_cmds, spec.tick_color, 1.5));
         }
         if !active_cmds.is_empty() {
-            shapes.push(VectorShape::stroked(active_cmds, spec.active_tick_color, 2.0));
+            fill_shapes.push(VectorShape::stroked(active_cmds, spec.active_tick_color, 2.0));
         }
     }
 
@@ -117,12 +128,12 @@ pub(crate) fn build_dial_picture(spec: &DialPaintSpec) -> SvgPicture {
     };
     let overscrolled = spec.overscroll_rad.abs() > 1e-3;
     let fill_color = if overscrolled { spec.overscroll_color } else { spec.fill_color };
-    shapes.extend(fill.map(|f| f.stroke(tw, fill_color)));
+    fill_shapes.extend(fill.map(|f| f.stroke(tw, fill_color)));
 
     // 4. Optional overscroll elastic extension past bounded ends.
     if !spec.unbounded && overscrolled {
         let end = if spec.overscroll_rad > 0.0 { track.angle_at(1.0) } else { spec.start_angle_rad };
-        shapes.push(arc(end, end + spec.overscroll_rad).stroke(tw, spec.overscroll_color));
+        fill_shapes.push(arc(end, end + spec.overscroll_rad).stroke(tw, spec.overscroll_color));
     }
 
     // 5. Optional radial needle / rotor indicator line from inner hub toward the thumb.
@@ -131,8 +142,12 @@ pub(crate) fn build_dial_picture(spec: &DialPaintSpec) -> SvgPicture {
         let outer_r = (r - tw * 0.65).max(inner_r + 6.0);
         let mut needle = Vec::with_capacity(2);
         arc(spec.angle_rad, spec.angle_rad).push_tick(&mut needle, 0.0, inner_r - r, outer_r - r);
-        shapes.push(VectorShape::stroked(needle, spec.needle_color, 2.5));
+        fill_shapes.push(VectorShape::stroked(needle, spec.needle_color, 2.5));
     }
 
-    SvgPicture::new((0.0, 0.0, size, size), shapes)
+    let vb = (0.0, 0.0, size, size);
+    DialPictures {
+        track: SvgPicture::new(vb, track_shapes),
+        fill: SvgPicture::new(vb, fill_shapes),
+    }
 }

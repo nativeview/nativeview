@@ -90,4 +90,40 @@ fn styled_rotary_dial_renders_aria_slider_svg_and_handles_keys() {
         .expect("a11y");
     assert_eq!(a11y2.value_now(), Some(45.0));
     assert_eq!(a11y2.value_text(), "£45");
+
+    #[cfg(feature = "svg")]
+    {
+        use nativeview_svg::{Svg, SvgPicture};
+        use nativeview_tables::tables::DebugId;
+        let children = surface.store().children(slider_node);
+        let slot_of = |id: NodeId| {
+            surface
+                .store()
+                .try_row::<DebugId>(id)
+                .map(|d| d.slot().to_owned())
+                .unwrap_or_default()
+        };
+        let track = children
+            .iter()
+            .copied()
+            .find(|&n| slot_of(n) == "rotary-dial-track")
+            .expect("rotary-dial-track layer");
+        let fill = children
+            .iter()
+            .copied()
+            .find(|&n| slot_of(n) == "rotary-dial-fill")
+            .expect("rotary-dial-fill layer");
+        let track_row = surface.store().try_row::<Svg>(track).expect("track svg");
+        let fill_row = surface.store().try_row::<Svg>(fill).expect("fill svg");
+        let track_pic = surface
+            .store()
+            .resource::<SvgPicture>(track_row.picture())
+            .expect("track picture");
+        let fill_pic = surface
+            .store()
+            .resource::<SvgPicture>(fill_row.picture())
+            .expect("fill picture");
+        assert!(track_pic.shapes().count() >= 1, "track arc + inactive ticks");
+        assert!(fill_pic.shapes().count() >= 2, "active fill arc + active ticks + needle");
+    }
 }

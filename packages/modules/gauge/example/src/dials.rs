@@ -257,7 +257,7 @@ fn orbit() -> AnyView {
                 marker_view: glyph(SATELLITE, 18.0, ink),
                 marker_turns: true,
             ) {
-                Node(style: TypedStyle::new().width_px(12.0).height_px(12.0).radius(6.0).bg(BLUE))
+                Node(style: TypedStyle::new().width_px(12.0).height_px(12.0).radius(6.0).border(6.0, BLUE))
             }
         }
     })

@@ -280,13 +280,15 @@ fn DialVisuals(
     let thumb_tid = format!("{base_id}-thumb");
     let readout_tid = format!("{base_id}-value");
 
-    // Layer 1: Vector arc track, active fill, ticks, and optional needle via `nv.svg`.
+    // Layer 1: Vector arc track + inactive ticks (`rotary-dial-track`) and active fill + active
+    // ticks + overscroll + optional needle (`rotary-dial-fill`) via `nv.svg`.
     #[cfg(feature = "svg")]
     let ring_layer = {
+        use nativeview_reactive::Memo;
         use nativeview_svg::SvgValue;
         use nativeview_view::{table_value, LeafNode};
 
-        let row_prop = Prop::Derived(Box::new(move || {
+        let pictures = Memo::new(move || {
             let theme = use_theme();
             let snap = use_rotary_dial();
             let size = size_copy.get().max(80.0);
@@ -308,7 +310,7 @@ fn DialVisuals(
                 ..RotaryDialMapping::default()
             };
 
-            let pic = paint::build_dial_picture(&paint::DialPaintSpec {
+            let pics = paint::build_dial_pictures(&paint::DialPaintSpec {
                 size,
                 track_radius: track_r,
                 track_width: tw,
@@ -332,27 +334,44 @@ fn DialVisuals(
                     theme.status.accent.text
                 }),
             });
-            SvgValue {
-                picture: Some(pic),
-                tint: None,
-                mirror_directional: false,
-            }
-        }));
+            (pics.track, pics.fill)
+        });
 
-        LeafNode::new()
-            .data_slot("rotary-dial-track")
-            .aria(AriaProps::new().hidden(true))
-            .with(table_value::<SvgValue, _>(row_prop))
-            .style(move || {
-                let dim = size_copy.get().max(80.0);
-                TypedStyle::new()
-                    .position_absolute()
-                    .inset_left_px(0.0)
-                    .inset_top_px(0.0)
-                    .width_px(dim)
-                    .min_height_px(dim)
-                    .pointer_events_none()
-            })
+        let svg_layer = move |slot: &'static str, pick_fill: bool| {
+            let row_prop = Prop::Derived(Box::new(move || {
+                let pic = pictures.with(|(track, fill)| {
+                    if pick_fill {
+                        fill.clone()
+                    } else {
+                        track.clone()
+                    }
+                });
+                SvgValue {
+                    picture: Some(pic),
+                    tint: None,
+                    mirror_directional: false,
+                }
+            }));
+            LeafNode::new()
+                .data_slot(slot)
+                .aria(AriaProps::new().hidden(true))
+                .with(table_value::<SvgValue, _>(row_prop))
+                .style(move || {
+                    let dim = size_copy.get().max(80.0);
+                    TypedStyle::new()
+                        .position_absolute()
+                        .inset_left_px(0.0)
+                        .inset_top_px(0.0)
+                        .width_px(dim)
+                        .min_height_px(dim)
+                        .pointer_events_none()
+                })
+        };
+
+        (
+            svg_layer("rotary-dial-track", false),
+            svg_layer("rotary-dial-fill", true),
+        )
     };
 
     #[cfg(not(feature = "svg"))]
