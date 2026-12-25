@@ -9,8 +9,8 @@ use nativeview_layout::{
     AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, SizeConstraints, StoreLayoutEngine,
     TaffyStoreLayout,
 };
-use nativeview_store::{ChangeSet, Length, NodeStore, NvTable};
-use nativeview_tables::tables::{ContainerType, Layout, TextContent, Typography};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{ContainerType, Layout, TextContent, Typography, Visual};
 use nativeview_test_support::count_allocs;
 
 /// Non-core custom capability table with `effect::MEASURE` fields.
@@ -467,4 +467,73 @@ fn leaf_measure_hook_empty_fast_path_and_warm_measure_are_zero_alloc() {
         warm_allocs, 0,
         "warm LeafMeasureHook relayout allocated {warm_allocs} times"
     );
+}
+
+/// Lays out `leaf` in a column at its own `width` and returns its height.
+fn height_at(width: f32, padding: f32, border: f32, edit: impl Fn(&mut nativeview_store::Transaction<'_>, NodeId)) -> f32 {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let (root, leaf) = (tx.create(), tx.create());
+    tx.edit::<Layout>(root)
+        .flex_direction(FlexDirection::Column)
+        .align_items(FlexAlign::FlexStart);
+    tx.edit::<Layout>(leaf)
+        .width(Length::points(width))
+        .padding_left(Length::points(padding))
+        .padding_right(Length::points(padding));
+    tx.edit::<Visual>(leaf).border_width(border);
+    edit(&mut tx, leaf);
+    tx.set_children(root, &[leaf]);
+    tx.commit_into(&mut changes);
+    let mut engine = TaffyStoreLayout::new();
+    let _ = engine.register_measure_hook(CustomMeasuredLeaf::slot(), Arc::new(AreaHook));
+    engine.sync_changes(&store, &changes);
+    assert!(engine.compute_layout(&store, root, VP));
+    engine.layout_of(leaf).expect("leaf laid out").height
+}
+
+/// Covers `intrinsic_w` square points at whatever width it is given.
+struct AreaHook;
+
+impl LeafMeasureHook for AreaHook {
+    fn measure(&self, ctx: &LeafMeasureContext<'_>) -> Option<Size<f32>> {
+        let area = ctx.store.try_row::<CustomMeasuredLeaf>(ctx.node)?.intrinsic_w();
+        let available = match ctx.available_space.width {
+            AvailableSpace::Definite(w) => w,
+            _ => 100.0,
+        };
+        let width = ctx.known_dimensions.width.unwrap_or(available);
+        Some(Size { width, height: area / width })
+    }
+}
+
+/// Padding and border take room from the text, so it wraps and is as high as text without them in a
+/// box as wide as what they leave.
+#[test]
+fn a_leaf_of_known_width_is_measured_at_the_width_of_its_content() {
+    let text = "one text of several words that needs more lines the less room it has ".repeat(3);
+    let mut wrong = Vec::new();
+    for (width, padding, border) in [(200.0, 20.0, 0.0), (200.0, 0.0, 1.0), (240.0, 40.0, 3.0), (120.0, 16.0, 1.0)] {
+        let content = width - 2.0 * (padding + border);
+        let with_text = |width, padding, border| {
+            height_at(width, padding, border, |tx, leaf| {
+                tx.edit::<TextContent>(leaf).text(&text);
+            })
+        };
+        let with_hook = |width, padding, border| {
+            height_at(width, padding, border, |tx, leaf| {
+                tx.edit::<CustomMeasuredLeaf>(leaf).intrinsic_w(12_000.0);
+            })
+        };
+        for (kind, got, want) in [
+            ("text", with_text(width, padding, border), with_text(content, 0.0, 0.0) + 2.0 * border),
+            ("hook", with_hook(width, padding, border), with_hook(content, 0.0, 0.0) + 2.0 * border),
+        ] {
+            if (got - want).abs() > 0.5 {
+                wrong.push(format!("{kind} {width} wide, padding {padding}, border {border}: {got} high instead of {want}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

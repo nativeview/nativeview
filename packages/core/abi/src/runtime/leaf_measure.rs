@@ -69,10 +69,10 @@ pub struct NvLeafMeasureInput {
     /// Bitmask of `NV_LEAF_MEASURE_*` flags (`HAS_VISUAL_CHILDREN`, explicit typography flags).
     #[nativeview_abi(offset64 = 4)]
     pub flags: u32,
-    /// Definite border-box width known by layout (`NaN` when unconstrained).
+    /// Definite content-box width known by layout (`NaN` when unconstrained).
     #[nativeview_abi(offset64 = 8)]
     pub known_width: f32,
-    /// Definite border-box height known by layout (`NaN` when unconstrained).
+    /// Definite content-box height known by layout (`NaN` when unconstrained).
     #[nativeview_abi(offset64 = 12)]
     pub known_height: f32,
     /// Available horizontal space in points when `avail_width_kind == NV_AVAIL_SPACE_DEFINITE` (`0.0` otherwise).

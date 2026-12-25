@@ -107,7 +107,7 @@ pub struct LeafMeasureContext<'a> {
     pub store: &'a NodeStore,
     /// The leaf node being measured.
     pub node: NodeId,
-    /// Definite border-box dimensions already known by the layout engine (if any).
+    /// Content-box dimensions already fixed by the layout engine (if any).
     pub known_dimensions: Size<Option<f32>>,
     /// Available space from the parent container on each axis.
     pub available_space: Size<AvailableSpace>,
