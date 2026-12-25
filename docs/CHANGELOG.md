@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Layout: text with padding or a border is as high as its lines
+
+- Text of a known width with padding or a border of its own was measured as if that room were free for the text. Its box came out too low, and the last lines lay outside it. A text 200 wide with a padding of 20 on each side was 216 high instead of 281.
+- The same wrong width reached every `LeafMeasureHook` and the leaf measurers of all hosts. `known_dimensions` (`known_width`, `known_height`) is the content box now, as the Yoga engine already had it and as every module read it. A measurer of your own that subtracted padding and border from it must stop doing so.
+- Boxes that made room for the missing lines with a fixed height or extra padding may look too high now.
+
 ## Android: one painter for boxes, one call policy for services
 
 - **Boxes, outlines, masks, transforms**: Android Views and Jetpack Compose paint a box with the same classes in `packages/backends/android/…/internal`. `NvBoxPainter` paints shadows, fill and borders, `NvOutlinePainter` the focus ring and the outline, `NvMaskPainter` the mask, `NvBlendModes` and `NvTransformMatrix` the rest. They take plain values and a canvas. Three drawables of the Views backend and their copies in Compose are gone. A new test renders the same scenes with both and compares every pixel.
