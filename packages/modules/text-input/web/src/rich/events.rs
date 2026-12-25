@@ -160,14 +160,20 @@ impl Rich {
     /// `beforeinput`: everything that can be canceled becomes an edit of the text. What cannot be
     /// (a composition, whatever a browser calls it) is written by the browser and read afterwards.
     fn before_input(&self, ev: &web_sys::Event) {
-        let guard = self.fields().guard.clone();
-        guard.disarm();
+        self.end_task();
         self.answer(ev);
         if let Ok(host) = ev.composed_path().get(0).dyn_into::<web_sys::Element>()
             && ev.default_prevented()
         {
+            let guard = self.fields().guard.clone();
             guard.arm(&host);
         }
+    }
+
+    /// The task of the last canceled event is over.
+    fn end_task(&self) {
+        let guard = self.fields().guard.clone();
+        guard.disarm();
     }
 
     fn answer(&self, ev: &web_sys::Event) {
@@ -357,20 +363,13 @@ pub(crate) fn attach(ctx: &mut WebRootEventsCtx<'_>, rich: &Rich) {
         move |ev: web_sys::Event| f(&rich, &ev)
     };
     ctx.on_root("beforeinput", false, on(Rich::before_input));
-    ctx.on_root(
-        "compositionstart",
-        true,
-        on(|rich, _| {
-            let guard = rich.fields().guard.clone();
-            guard.disarm();
-        }),
-    );
+    ctx.on_root("compositionstart", true, on(|rich, _| rich.end_task()));
     ctx.on_root(
         "focusin",
         false,
         on(|rich, ev| {
             if rich.region_at(ev).is_some() {
-                rich.fields().select_wanted();
+                rich.fields().select_wanted(false);
             } else if let Some((node, _)) = rich.field_at(ev)
                 && let Some(field) = rich.fields().get_mut(node)
             {
@@ -379,7 +378,14 @@ pub(crate) fn attach(ctx: &mut WebRootEventsCtx<'_>, rich: &Rich) {
         }),
     );
     ctx.on_root("mouseup", false, on(Rich::whole_field));
-    ctx.on_document("selectionchange", false, on(|rich, _| rich.report_region()));
+    ctx.on_document(
+        "selectionchange",
+        false,
+        on(|rich, _| {
+            rich.end_task();
+            rich.report_region();
+        }),
+    );
     ctx.on_root("copy", false, on(|rich, ev| rich.copy(ev, false)));
     ctx.on_root("cut", false, on(|rich, ev| rich.copy(ev, true)));
     // Behind the app's own key handling, which may prevent the default.

@@ -39,6 +39,9 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     /// Table slot handled by this plugin (e.g. `Svg::slot()`, `Canvas::slot()`).
     fn slot(&self) -> TableSlot;
 
+    /// Registers the systems of tables that only work together with this one.
+    fn register_companions(&self, _registry: &mut SkiaTableRegistry) {}
+
     /// Draws `node` onto `target` in node-local logical coordinates. Returns `false` when it
     /// drew nothing (e.g. the node row or its resource is missing).
     ///

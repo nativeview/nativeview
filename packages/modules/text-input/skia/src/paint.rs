@@ -9,7 +9,7 @@ use nativeview_backend_skia::{
     RemovedNodeCursor, RemovedNodeLog, FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR,
     IME_PREEDIT_UNDERLINE_COLOR,
 };
-use nativeview_engine::editing::TextFocusState;
+use nativeview_text_input::editing::FieldFocus;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore, Rgba};
 use nativeview_text_input::{InputKind, TextInput, TextInputSpansView, painted_spans};
@@ -149,7 +149,7 @@ pub(crate) fn draw_text_input_cached(
     store: &NodeStore,
     id: NodeId,
     focus_key: u64,
-    read_focus: impl FnOnce() -> TextFocusState,
+    read_focus: impl FnOnce() -> FieldFocus,
     ctx: &mut DirectPaintCtx<'_>,
 ) {
     let Some(ti) = store.try_row::<TextInput>(id) else {
@@ -224,7 +224,7 @@ pub(crate) fn draw_text_input_cached(
 fn draw_text_input_direct(
     store: &NodeStore,
     id: NodeId,
-    focus: &TextFocusState,
+    focus: &FieldFocus,
     ctx: &mut DirectPaintCtx<'_>,
 ) {
     let Some(ti) = store.try_row::<TextInput>(id) else {
@@ -245,6 +245,7 @@ fn draw_text_input_direct(
     let font_weight = ctx.font_weight();
     let font_family = resolved_font_family(store, id);
 
+    let FieldFocus { state: focus, caret, ring } = focus;
     let is_focused = focus.focused_node == Some(id);
     let value = focus
         .uncontrolled_value
@@ -263,7 +264,7 @@ fn draw_text_input_direct(
     let origin = field.origin();
     let preedit = field.preedit();
 
-    if is_focused {
+    if *ring {
         stroke_rrect(ctx.target(), rect, radius, 2.0, FOCUS_RING_COLOR);
     }
 
@@ -324,7 +325,7 @@ fn draw_text_input_direct(
         }
     }
 
-    if is_focused {
+    if *caret {
         let caret = snap_caret_rect(field.caret(focus.caret_byte_index), text_rect, scale);
         fill_rrect(ctx.target(), caret, 0.0, FOCUS_RING_COLOR);
     }

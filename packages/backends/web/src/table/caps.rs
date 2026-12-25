@@ -1,6 +1,9 @@
-//! [`WebTableCaps`]: which hooks a [`WebTableSystem`](super::WebTableSystem) implements.
+//! [`WebTableCaps`]: the hooks a [`WebTableSystem`] implements.
 
 use std::ops::BitOr;
+
+#[cfg(doc)]
+use super::{WebSystemCommitCtx, WebTableRegistry, WebTableSystem};
 
 /// Capability flags declared by a [`WebTableSystem`] so [`WebTableRegistry`] precomputes `u128`
 /// dispatch masks and skips hooks a plugin does not implement.

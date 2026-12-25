@@ -4,6 +4,8 @@ use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_text_input::TextRegion;
+#[cfg(target_arch = "wasm32")]
+use nativeview_text_input::region_of;
 
 use crate::TextInputWebSystem;
 
@@ -18,18 +20,6 @@ impl TextRegionWebSystem {
     pub(crate) fn new(fields: TextInputWebSystem) -> Self {
         Self { fields }
     }
-}
-
-/// The region that reads `node` together with others.
-pub(crate) fn region_of(store: &NodeStore, node: NodeId) -> Option<NodeId> {
-    let mut at = store.parent(node);
-    while let Some(node) = at {
-        if store.has::<TextRegion>(node) {
-            return Some(node);
-        }
-        at = store.parent(node);
-    }
-    None
 }
 
 fn is_read_only(store: &NodeStore, region: NodeId) -> bool {

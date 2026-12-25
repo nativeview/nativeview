@@ -34,7 +34,7 @@ mod runs;
 use nativeview_backend_web::ResolvedNodeStyle;
 use nativeview_store::NodeStore;
 use nativeview_text_input::{
-    InputKind, TextInputRef, TextInputSpan, effective_multiline, is_password_input, painted_spans,
+    TextInputRef, TextInputSpan, effective_multiline, is_rich, painted_spans,
 };
 
 pub use runs::write_rich_html;
@@ -53,16 +53,6 @@ pub const RICH_STYLE_RULES: &str = concat!(
     "color:var(--nv-placeholder-color,GrayText);float:inline-start;height:0;pointer-events:none}",
     "[data-nv-no-text]{-webkit-user-select:none;user-select:none}",
 );
-
-/// Whether the field is an element edited in place instead of an `<input>` or `<textarea>`.
-/// Passwords, numbers, addresses, and whatever the browser fills in stay with its own controls.
-#[inline]
-pub fn is_rich(ti: TextInputRef<'_>) -> bool {
-    ti.rich()
-        && !is_password_input(ti)
-        && matches!(ti.input_kind(), InputKind::Text | InputKind::Search)
-        && ti.autofill().is_none()
-}
 
 /// `data-nv-rich` of a field: how its text wraps.
 pub(crate) fn rich_kind(ti: TextInputRef<'_>) -> &'static str {

@@ -84,6 +84,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
         plugin_dirty.clear();
         plugin_dirty.extend(focus_out.dirty.into_iter().flatten());
+        self.sync_edit_repaint(store, &mut plugin_dirty);
         self.table_registry.prepare_commit(store, changes, &mut self.plugin_epochs, &mut plugin_dirty);
         let base_dirty = std::mem::replace(&mut self.plugin_base_epoch_dirty, false);
         if base_dirty {

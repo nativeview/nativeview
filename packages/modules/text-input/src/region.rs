@@ -9,7 +9,9 @@ use nativeview_abi::{
     EventBatchBuf, EventEnum, NodeId, NvAbi, SurfaceId, TableEventInput, TimestampUs,
     ValidatedEvent,
 };
-use nativeview_store::NvTable;
+use nativeview_store::{NodeStore, NvTable};
+
+use crate::{TextInput, is_rich};
 
 /// Events of a [`TextRegion`], sent to its container.
 #[repr(u8)]
@@ -173,6 +175,34 @@ impl TextRegionRef<'_> {
             focus: TextPlace::new(NodeId::from_raw(self.focus_field())?, self.focus_offset()),
         })
     }
+}
+
+/// The region that reads `node` together with others.
+pub fn region_of(store: &NodeStore, node: NodeId) -> Option<NodeId> {
+    let mut at = store.parent(node);
+    while let Some(node) = at {
+        if store.has::<TextRegion>(node) {
+            return Some(node);
+        }
+        at = store.parent(node);
+    }
+    None
+}
+
+/// The fields a region reads as one text, in their order.
+pub fn region_fields(store: &NodeStore, region: NodeId) -> Vec<NodeId> {
+    fn collect(store: &NodeStore, node: NodeId, out: &mut Vec<NodeId>) {
+        for &child in store.children(node) {
+            if store.try_row::<TextInput>(child).is_some_and(is_rich) {
+                out.push(child);
+            } else {
+                collect(store, child, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    collect(store, region, &mut out);
+    out
 }
 
 /// What the user asks a region for ([`TextRegionEvent::Command`]).

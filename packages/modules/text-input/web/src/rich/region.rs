@@ -9,7 +9,7 @@ use nativeview_abi::hash::{HashMap, HashSet};
 use nativeview_store::{NodeStore, NvTable};
 use nativeview_text_input::{
     RegionCommand, RegionSelection, TextCommand, TextInput, TextPlace, TextRegion, TextRegionEvent,
-    TextRegionEventBufExt, TextRegionRef, TextSelection,
+    TextRegionEventBufExt, TextRegionRef, TextSelection, is_rich,
 };
 use wasm_bindgen::JsCast;
 use web_sys::{Element, Node};
@@ -165,8 +165,13 @@ impl RichFields {
         Some((node, self.get(node)?.element().clone()))
     }
 
-    /// Makes the selections that were asked for, in regions that have the focus.
-    pub(crate) fn select_wanted(&mut self) {
+    /// Makes the selections that were asked for, in regions that have the focus. While the user
+    /// composes, the caret is theirs, and moving it would end the composition.
+    pub(crate) fn select_wanted(&mut self, composing: bool) {
+        if composing {
+            self.regions.values_mut().for_each(|r| r.wanted = None);
+            return;
+        }
         let ready = |(&id, r): (&NodeId, &RichRegion)| Some((id, r.wanted.filter(|_| r.has_focus())?));
         let wanted: HashMap<NodeId, RegionSelection> = self.regions.iter().filter_map(ready).collect();
         for (id, selection) in wanted {
@@ -302,7 +307,7 @@ impl RichFields {
 
 /// Collects the outermost nodes below `node` without a field; `true` when `node` has one.
 fn seal(store: &NodeStore, node: NodeId, out: &mut HashSet<NodeId>) -> bool {
-    if store.try_row::<TextInput>(node).is_some_and(super::is_rich) {
+    if store.try_row::<TextInput>(node).is_some_and(is_rich) {
         return true;
     }
     let mut without = Vec::new();

@@ -46,6 +46,62 @@ fn field_text<'a>(
     FieldText::new(ctx.store, ctx.text_measurer, node, visual_rect, value, Some(&st.focus))
 }
 
+/// Where the caret stands after a step in its field, and the x to keep to. `None` when the field has
+/// no line above or below.
+pub(crate) fn caret_after(
+    st: &TextInputEditState,
+    ctx: &EditCtx<'_>,
+    node: NodeId,
+    visual_rect: LayoutRect,
+    step: CaretStep,
+    extend: bool,
+    goal_x: Option<f32>,
+) -> (Option<usize>, Option<f32>) {
+    let caret = st.focus.caret_byte_index;
+    let selection = st.focus.selection_range();
+    let is_secure = is_secure_node(ctx.store, node);
+    let (font_size, font_weight) = resolved_typography(ctx.store, node);
+    let current = effective_value_str(st, ctx.store, node).unwrap_or("");
+    let field = field_text(st, ctx, node, visual_rect);
+    let mut next_goal = None;
+    let next = match (step, selection) {
+        // Without Shift, an arrow first leaves the selection at its edge.
+        (CaretStep::Left, Some((start, _))) if !extend => start,
+        (CaretStep::Right, Some((_, end))) if !extend => end,
+        (CaretStep::Left, _) if is_secure => prev_grapheme_boundary(current, caret),
+        (CaretStep::Right, _) if is_secure => next_grapheme_boundary(current, caret),
+        (CaretStep::Left | CaretStep::Right, _) => {
+            let style = single_line_text_style(font_size, font_weight);
+            let delta = if step == CaretStep::Left { -1 } else { 1 };
+            ctx.text_measurer.move_caret_visual(current, &style, caret, delta)
+        }
+        (CaretStep::WordLeft | CaretStep::WordRight, _) => {
+            let back = (step == CaretStep::WordLeft) != field.reads_from_right(caret);
+            match (back, is_secure) {
+                (true, true) => 0,
+                (true, false) => prev_word_start(current, caret),
+                (false, true) => current.len(),
+                (false, false) => next_word_end(current, caret),
+            }
+        }
+        (CaretStep::LineStart, _) => field.line_bounds(caret).0,
+        (CaretStep::LineEnd, _) => field.line_bounds(caret).1,
+        (CaretStep::Up | CaretStep::Down, _) => {
+            let down = step == CaretStep::Down;
+            let from = match selection {
+                Some((start, end)) if !extend => if down { end } else { start },
+                _ => caret,
+            };
+            let x = goal_x.unwrap_or_else(|| field.caret(from).x);
+            next_goal = Some(x);
+                                return (field.next_line(from, down, x), next_goal)
+        }
+        (CaretStep::TextStart, _) => 0,
+        (CaretStep::TextEnd, _) => current.len(),
+    };
+    (Some(clamp_grapheme_boundary(current, next)), next_goal)
+}
+
 pub(crate) fn handle_key_inner(
     st: &mut TextInputEditState,
     ctx: &mut EditCtx<'_>,
@@ -62,7 +118,6 @@ pub(crate) fn handle_key_inner(
     let composing = st.focus.ime_preedit.is_some();
     let read_only = is_read_only_node(ctx.store, node);
     let is_secure = is_secure_node(ctx.store, node);
-    let (font_size, font_weight) = resolved_typography(ctx.store, node);
     let multiline = is_multiline_node(ctx.store, node);
 
     match classify_edit_key(key, multiline) {
@@ -129,49 +184,13 @@ pub(crate) fn handle_key_inner(
             if composing {
                 return EditKeyOutcome::Ignored;
             }
-            let (next_caret, next_anchor, next_goal) = {
+            let (next, next_goal) = caret_after(st, ctx, node, visual_rect, step, extend, goal_x);
+            let (next_caret, next_anchor) = {
                 let current = effective_value_str(st, ctx.store, node).unwrap_or("");
-                let field = field_text(st, ctx, node, visual_rect);
-                let mut next_goal = None;
-                let next = match (step, selection) {
-                    // Without Shift, an arrow first leaves the selection at its edge.
-                    (CaretStep::Left, Some((start, _))) if !extend => start,
-                    (CaretStep::Right, Some((_, end))) if !extend => end,
-                    (CaretStep::Left, _) if is_secure => prev_grapheme_boundary(current, caret),
-                    (CaretStep::Right, _) if is_secure => next_grapheme_boundary(current, caret),
-                    (CaretStep::Left | CaretStep::Right, _) => {
-                        let style = single_line_text_style(font_size, font_weight);
-                        let delta = if step == CaretStep::Left { -1 } else { 1 };
-                        ctx.text_measurer.move_caret_visual(current, &style, caret, delta)
-                    }
-                    (CaretStep::WordLeft | CaretStep::WordRight, _) => {
-                        let back = (step == CaretStep::WordLeft) != field.reads_from_right(caret);
-                        match (back, is_secure) {
-                            (true, true) => 0,
-                            (true, false) => prev_word_start(current, caret),
-                            (false, true) => current.len(),
-                            (false, false) => next_word_end(current, caret),
-                        }
-                    }
-                    (CaretStep::LineStart, _) => field.line_bounds(caret).0,
-                    (CaretStep::LineEnd, _) => field.line_bounds(caret).1,
-                    (CaretStep::Up | CaretStep::Down, _) => {
-                        let down = step == CaretStep::Down;
-                        let from = match selection {
-                            Some((start, end)) if !extend => if down { end } else { start },
-                            _ => caret,
-                        };
-                        let x = goal_x.unwrap_or_else(|| field.caret(from).x);
-                        next_goal = Some(x);
-                        let edge = if down { current.len() } else { 0 };
-                        field.next_line(from, down, x).unwrap_or(edge)
-                    }
-                    (CaretStep::TextStart, _) => 0,
-                    (CaretStep::TextEnd, _) => current.len(),
-                };
-                let next = clamp_grapheme_boundary(current, next);
+                // Past the first or last line, the caret goes to the end of the text.
+                let next = next.unwrap_or(if step == CaretStep::Up { 0 } else { current.len() });
                 let anchor = clamp_grapheme_boundary(current, anchor);
-                (next, if extend { anchor } else { next }, next_goal)
+                (next, if extend { anchor } else { next })
             };
             if (next_anchor, next_caret) == (anchor, caret) {
                 return EditKeyOutcome::Ignored;

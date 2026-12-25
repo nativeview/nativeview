@@ -3,12 +3,12 @@
 use nativeview_abi::NodeId;
 use nativeview_abi::hash::HashMap;
 use nativeview_store::NodeStore;
-use nativeview_text_input::{TextInput, TextInputRef, TextRegion};
+use nativeview_text_input::{TextInput, TextInputRef, TextRegion, region_of};
 
 use super::events::lock;
 use super::{Rules, spans_of};
 use crate::TextInputWebSystem;
-use crate::region::{lets_write, region_of};
+use crate::region::lets_write;
 
 fn rules_of(store: &NodeStore, node: NodeId, ti: TextInputRef<'_>) -> Rules {
     let locked = crate::is_disabled(store, node) || !lets_write(store, node);
@@ -53,7 +53,7 @@ impl TextInputWebSystem {
         if std::mem::take(&mut fields.unsealed) {
             fields.seal(store, live);
         }
-        fields.select_wanted();
+        fields.select_wanted(self.ime.is_composing());
         fields.guard.keep();
     }
 

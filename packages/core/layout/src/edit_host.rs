@@ -102,6 +102,8 @@ pub struct EditCtx<'a> {
     pub scale_factor: f32,
     /// Output event batch receiving emitted input/change/submit events.
     pub events: &'a mut EventBatchBuf,
+    /// Where a node is on the screen now, for a control that edits several nodes.
+    pub rect_of: &'a dyn Fn(NodeId) -> Option<LayoutRect>,
 }
 
 /// Renderer-neutral focused-node editing handler optionally exposed by editable-control plugins.
@@ -209,4 +211,13 @@ pub trait EditHandler: Send + Sync + 'static {
         node: NodeId,
         op: A11yEditOp<'_>,
     ) -> Option<EditOutcome>;
+
+    /// The node that shows the caret while `node` has the focus; another one where a container edits
+    /// the nodes in it.
+    fn caret_node(&self, node: NodeId) -> Option<NodeId> {
+        Some(node)
+    }
+
+    /// Hands out every node besides the focused one that looks different since the last call.
+    fn take_repaint(&self, _repaint: &mut dyn FnMut(NodeId)) {}
 }

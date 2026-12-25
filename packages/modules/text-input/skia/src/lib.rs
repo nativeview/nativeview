@@ -35,13 +35,13 @@ mod paint;
 mod spans_paint;
 
 use nativeview_backend_skia::{
-    DirectPaintCtx, EditHandler, PluginCanvas, SkiaPaintPhase, SkiaTableSystem,
+    DirectPaintCtx, EditHandler, PluginCanvas, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem,
 };
 use nativeview_engine::editing::TextFocusState;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Layout, TextContent, Typography};
-use nativeview_text_input::editing::TextInputEditController;
-use nativeview_text_input::TextInput;
+use nativeview_text_input::editing::{TextInputEditController, TextRegionEditor};
+use nativeview_text_input::{TextInput, TextRegion};
 
 use crate::geometry::{is_multiline_node, is_secure_node, is_text_input_node};
 
@@ -145,7 +145,7 @@ impl SkiaTableSystem for TextInputSkiaSystem {
             store,
             node,
             focus_key,
-            || self.controller.focus_state(),
+            || self.controller.field_focus(node),
             ctx,
         );
     }
@@ -165,6 +165,12 @@ impl SkiaTableSystem for TextInputSkiaSystem {
         Some(&self.controller)
     }
 
+    fn register_companions(&self, registry: &mut SkiaTableRegistry) {
+        registry.register(TextRegionSkiaSystem {
+            editor: TextRegionEditor::new(self.controller.clone()),
+        });
+    }
+
     fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId], _detached: &[NodeId]) {
         self.controller.prepare_batch(store, dirty);
     }
@@ -180,5 +186,25 @@ impl SkiaTableSystem for TextInputSkiaSystem {
 
     fn reset(&self) {
         self.controller.reset_edit_state();
+    }
+}
+
+/// Edits the fields of a [`TextRegion`] as one text. [`TextInputSkiaSystem`] brings it along.
+#[derive(Debug)]
+pub struct TextRegionSkiaSystem {
+    editor: TextRegionEditor,
+}
+
+impl SkiaTableSystem for TextRegionSkiaSystem {
+    fn slot(&self) -> TableSlot {
+        TextRegion::slot()
+    }
+
+    fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
+        false
+    }
+
+    fn edit_handler(&self) -> Option<&dyn EditHandler> {
+        Some(&self.editor)
     }
 }

@@ -117,9 +117,10 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let mut dirty = core::mem::take(&mut self.focus_dirty_scratch);
         dirty.clear();
         if prev != node_id {
-            for id in [prev, node_id].into_iter().flatten() {
+            dirty.extend([prev, node_id].into_iter().flatten());
+            self.take_edit_repaint(store, &mut dirty);
+            for &id in &dirty {
                 self.bump_plugin_epoch(id);
-                dirty.push(id);
             }
         }
         let change = self.layout_tree.scene_mut().set_focus_in_store(store, node_id, modality);
@@ -156,6 +157,22 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let view = self.layout_tree.scene().paragraphs()?.paragraph_view(store, paragraph_id)?;
         let local = self.text_engine.inline_node_bounds(&view, (para_rect.width - cl - cr).max(0.0), inline_id, store)?;
         Some(LayoutRect { x: para_rect.x + cl + local.x, y: para_rect.y + ct + local.y, width: local.width, height: local.height })
+    }
+
+    /// Adds the nodes that edit handlers want painted again besides the focused one.
+    fn take_edit_repaint(&self, store: &NodeStore, dirty: &mut Vec<NodeId>) {
+        self.table_registry.retained().for_each_edit_handler(|h| {
+            h.take_repaint(&mut |id| if store.is_live(id) && !dirty.contains(&id) { dirty.push(id) });
+        });
+    }
+
+    /// After the commit's focus recovery: `dirty` gets what the edit handlers changed.
+    pub(crate) fn sync_edit_repaint(&mut self, store: &NodeStore, dirty: &mut Vec<NodeId>) {
+        let known = dirty.len();
+        self.take_edit_repaint(store, dirty);
+        for &id in &dirty[known..] {
+            self.bump_plugin_epoch(id);
+        }
     }
 
     /// Mirrors the commit's scene focus recovery into `focused_node` and registered edit handlers.
