@@ -238,8 +238,9 @@ fn docs_build_skip_wasm_emits_one_page_per_sitemap_route_plus_search_index() {
     // Landing: SSR document with base-path-prefixed CTAs and no example WASM.
     let root_html = fs::read_to_string(out_dir.join("index.html")).expect("read root index.html");
     assert!(root_html.contains("<!doctype html>"));
-    assert!(root_html.contains("<style data-nv-base>"));
-    assert!(root_html.contains("<style data-nv-ssr data-nv-hashes=\""));
+    // The base rules and those every page shares are one hashed file, the page's own are inline.
+    assert!(root_html.contains("<link rel=\"stylesheet\" href=\"/nativeview/assets/"));
+    assert!(!root_html.contains("<style data-nv-base>"), "the shared stylesheet has the base rules");
     assert!(root_html.contains("<h1"));
     assert!(root_html.contains("Native-speed UI in Rust"));
     assert!(!root_html.contains("<script type=\"module\""), "--skip-wasm must not bootstrap hydration");

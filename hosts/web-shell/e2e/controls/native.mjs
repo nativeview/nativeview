@@ -42,10 +42,18 @@ const KEYS = {
 };
 
 async function setThemeMode(cdp, evalJs, waitForCondition, clickElement, targetLabel) {
-  const sel = `document.querySelector('#app [data-testid="ks-theme-toggle"]')`;
+  const byId = (id) => `document.querySelector('#app [data-testid="${id}"]')`;
+  const sel = byId("ks-theme-toggle");
+  // The theme control lives in the workbench popover.
+  const toggleWorkbench = async (open) => {
+    if ((await evalJs(cdp, `Boolean(${sel})`)) === open) return;
+    await clickElement(cdp, byId("ks-workbench-toggle"), `${open ? "Open" : "Close"} workbench`);
+    await waitForCondition(cdp, `Workbench ${open ? "open" : "closed"}`, `() => Boolean(${sel}) === ${open}`);
+  };
+  await toggleWorkbench(true);
   for (let i = 0; i < 4; i++) {
-    const cur = await evalJs(cdp, `(${sel}?.textContent || '').trim()`);
-    if (cur.includes(targetLabel)) return;
+    const cur = await evalJs(cdp, `${sel}.textContent.trim()`);
+    if (cur.includes(targetLabel)) break;
     await clickElement(cdp, sel, `Cycle theme toggle toward ${targetLabel}`);
     await waitForCondition(
       cdp,
@@ -58,6 +66,7 @@ async function setThemeMode(cdp, evalJs, waitForCondition, clickElement, targetL
     `Theme switched to ${targetLabel}`,
     `() => (${sel}?.textContent || '').includes(${JSON.stringify(targetLabel)})`
   );
+  await toggleWorkbench(false);
 }
 
 async function captureCardShots(cdp, evalJs, capturePng, qaDir, prefix) {

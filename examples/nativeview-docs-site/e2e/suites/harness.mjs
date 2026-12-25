@@ -297,6 +297,22 @@ export async function createPageCdp(debugPort) {
 // Flex items must keep their content size: an element whose content overflows its own
 // visible-overflow box was squeezed or collapsed by its container (e.g. a row-only
 // `flex: 1 1 0%` cell stacked into a column, or scroll content shrunk instead of scrolling).
+/** Opens or closes the workbench popover of the navbar, which holds the theme control. */
+export async function setWorkbench(cdp, open) {
+  const shown = `!!document.querySelector('[data-testid="docs-workbench-panel"]')`;
+  if ((await cdp.eval(shown)) !== open) {
+    await cdp.eval(`document.querySelector('[data-testid="docs-workbench-toggle"]').click()`);
+    await cdp.waitFor(`${shown} === ${open}`, 4000, open ? "workbench opens" : "workbench closes");
+  }
+}
+
+/** Chooses a theme mode (`system`, `light`, `dark`) the way a user does. */
+export async function pickTheme(cdp, mode) {
+  await setWorkbench(cdp, true);
+  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-${mode}"]').click()`);
+  await setWorkbench(cdp, false);
+}
+
 export const COLLAPSED_JS = `((doc) => [...doc.querySelectorAll(".nv")].filter((el) => {
   const cs = doc.defaultView.getComputedStyle(el);
   return !el.classList.contains("nv-s") && cs.overflowY === "visible"
