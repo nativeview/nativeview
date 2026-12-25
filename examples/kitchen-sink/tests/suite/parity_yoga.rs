@@ -171,6 +171,8 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
         "expected full kitchen-sink UI tree (>= 300 nodes), found {} nodes",
         node_ids.len()
     );
+    // The runs of a paragraph are lines of its box and have none of their own, in either engine.
+    node_ids.retain(|&id| taffy_backend.layout_of(id).is_some() || yoga_backend.layout_of(id).is_some());
 
     // Desktop 1280x800 @ 2x across all >= 300 kitchen-sink nodes (with zero app-code workarounds):
     // Yoga (`YGErrataNone`) omits CSS Flexbox §4.5 `min-width: auto = min-content` on overflowing
@@ -333,6 +335,9 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
     // any horizontal CSS §9.7 shrink divergence stays `<= 6.0px` on at most a few flex items.
     let mut mobile_resp_over_1px = 0usize;
     for &id in &m_full.created {
+        if m_taffy.layout_of(id).is_none() && m_yoga.layout_of(id).is_none() {
+            continue; // a run of a paragraph
+        }
         let tr = m_taffy.layout_of(id).unwrap();
         let yr = m_yoga.layout_of(id).unwrap();
         let dx = (tr.x - yr.x).abs();

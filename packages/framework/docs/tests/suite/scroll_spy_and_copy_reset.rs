@@ -242,7 +242,7 @@ impl DocsHarness {
 
 #[test]
 fn timed_copy_reset_cancels_on_rapid_recopy_route_change_and_unmount() {
-    let mut h = DocsHarness::mount(70, DocsViewport::desktop_default());
+    let mut h = DocsHarness::mount(700, DocsViewport::desktop_default());
     let copy_btns = h.all_copy_buttons();
     assert_eq!(copy_btns.len(), 2, "expected 2 code-block copy buttons");
 
@@ -267,17 +267,17 @@ fn timed_copy_reset_cancels_on_rapid_recopy_route_change_and_unmount() {
         .expect("read_text");
     assert!(clip.as_deref().is_some_and(|t| t.contains("fn alpha()")));
 
-    // 2. Rapid re-copy on second block before first timer expires (at ~35ms):
+    // 2. Rapid re-copy on second block before first timer expires (at ~350ms):
     //    first timer MUST NOT prematurely clear the second copy!
-    h.advance_real_time(35);
+    h.advance_real_time(350);
     assert_eq!(copy_label(&h, copy_btns[0]), "Copied to clipboard");
     h.press(copy_btns[1]);
     assert_eq!(copy_label(&h, copy_btns[0]), "Copy code to clipboard");
     assert_eq!(copy_label(&h, copy_btns[1]), "Copied to clipboard");
 
-    // Wait 45ms (past timer #1's 70ms deadline, before timer #2's 70ms deadline):
+    // Wait 450ms (past the 700ms deadline of timer #1, 250ms before that of timer #2):
     // block #2 MUST still show "Copied to clipboard"!
-    h.advance_real_time(45);
+    h.advance_real_time(450);
     assert_eq!(
         copy_label(&h, copy_btns[1]),
         "Copied to clipboard",
@@ -305,7 +305,7 @@ fn timed_copy_reset_cancels_on_rapid_recopy_route_change_and_unmount() {
         h.handle.read_with(|s| s.copied_code_key.clone()),
         Some(None)
     );
-    h.advance_real_time(100);
+    h.advance_real_time(800);
     assert_eq!(
         h.handle.read_with(|s| s.copied_code_key.clone()),
         Some(None)

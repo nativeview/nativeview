@@ -908,6 +908,7 @@ fn the_box_of_a_paragraph_holds_all_of_its_lines_at_every_width() {
         let p = tx.create();
         tx.edit::<Visual>(p).border_width(1.0).border_color(Rgba::BLACK);
         tx.edit::<Typography>(p).font_size(14.0);
+        tx.edit::<TextContent>(p).text("");
         let children: Vec<_> = (0..60)
             .map(|_| {
                 let child = tx.create();
