@@ -9,10 +9,20 @@ workspace:
   - packages/core/host-dart
   - packages/backends/flutter
 
-  # Wave 1 Pure-Dart Modules
-  - packages/modules/glass/dart
-  - packages/modules/particles/dart
-  - packages/modules/lottie/dart
+  # Framework Pure-Dart Packages
+  - packages/framework/i18n/dart
+  - packages/framework/math/dart
+  - packages/framework/mdx/dart
+  - packages/framework/query/dart
+  - packages/framework/router/dart
+  - packages/framework/sync/dart
+  - packages/framework/vault/dart
+
+  # Pure-Dart Modules
+  - packages/modules/adaptive-paint/dart
+  - packages/modules/ai/dart
+  - packages/modules/app-scene/dart
+  - packages/modules/assets/dart
   - packages/modules/button/dart
   - packages/modules/camera/dart
   - packages/modules/canvas/dart
@@ -23,35 +33,49 @@ workspace:
   - packages/modules/context-menu/dart
   - packages/modules/date-picker/dart
   - packages/modules/date-text/dart
+  - packages/modules/desktop-menu/dart
+  - packages/modules/document-extract/dart
   - packages/modules/filesystem/dart
   - packages/modules/gauge/dart
+  - packages/modules/gestures/dart
+  - packages/modules/glass/dart
+  - packages/modules/gpu-canvas/dart
+  - packages/modules/graph-layout/dart
   - packages/modules/haptics/dart
+  - packages/modules/http/dart
+  - packages/modules/icons/dart
   - packages/modules/image/dart
   - packages/modules/linking/dart
+  - packages/modules/lottie/dart
   - packages/modules/media-fit/dart
+  - packages/modules/media-picker/dart
+  - packages/modules/motion/dart
   - packages/modules/native-component/dart
   - packages/modules/notifications/dart
+  - packages/modules/particles/dart
   - packages/modules/progress/dart
   - packages/modules/secure-store/dart
   - packages/modules/segmented-control/dart
   - packages/modules/select/dart
   - packages/modules/shader/dart
   - packages/modules/share/dart
+  - packages/modules/shortcuts/dart
   - packages/modules/slider/dart
   - packages/modules/splash/dart
   - packages/modules/stepper/dart
+  - packages/modules/storage/dart
   - packages/modules/svg/dart
   - packages/modules/system-env/dart
   - packages/modules/text-input/dart
   - packages/modules/time-picker/dart
   - packages/modules/toggle/dart
+  - packages/modules/tv/dart
   - packages/modules/video/dart
+  - packages/modules/web-auth/dart
   - packages/modules/webview/dart
+  - packages/modules/widgets/dart
 
-  # Wave 1 Flutter Module Leaves
-  - packages/modules/glass/flutter
-  - packages/modules/particles/flutter
-  - packages/modules/lottie/flutter
+  # Flutter Module Leaves
   - packages/modules/button/flutter
   - packages/modules/camera/flutter
   - packages/modules/canvas/flutter
@@ -63,12 +87,18 @@ workspace:
   - packages/modules/date-picker/flutter
   - packages/modules/date-text/flutter
   - packages/modules/gauge/flutter
+  - packages/modules/glass/flutter
   - packages/modules/image/flutter
+  - packages/modules/lottie/flutter
+  - packages/modules/media-picker/flutter
   - packages/modules/native-component/flutter
+  - packages/modules/notifications/flutter
+  - packages/modules/particles/flutter
   - packages/modules/progress/flutter
   - packages/modules/segmented-control/flutter
   - packages/modules/select/flutter
   - packages/modules/shader/flutter
+  - packages/modules/share/flutter
   - packages/modules/slider/flutter
   - packages/modules/splash/flutter
   - packages/modules/stepper/flutter
@@ -78,26 +108,9 @@ workspace:
   - packages/modules/time-picker/flutter
   - packages/modules/toggle/flutter
   - packages/modules/video/flutter
+  - packages/modules/web-auth/flutter
   - packages/modules/webview/flutter
 
-  # Wave 1 Standard Pack & Test Support
+  # Standard Pack & Test Support
   - packages/packs/standard-flutter
   - packages/tools/test-support/flutter
-
-  # Unpublished L1 Modules (publish_to: none)
-  - packages/modules/adaptive-paint/dart
-  - packages/modules/ai/dart
-  - packages/modules/app-scene/dart
-  - packages/modules/assets/dart
-  - packages/modules/desktop-menu/dart
-  - packages/modules/gpu-canvas/dart
-  - packages/modules/http/dart
-  - packages/modules/icons/dart
-  - packages/modules/media-picker/dart
-  - packages/modules/notifications/flutter
-  - packages/modules/share/flutter
-  - packages/modules/storage/dart
-  - packages/framework/vault/dart
-  - packages/modules/web-auth/dart
-  - packages/modules/web-auth/flutter
-  - packages/modules/widgets/dart

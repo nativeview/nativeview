@@ -18,6 +18,9 @@ Pods
 build-host
 
 nv_camera_vendor/
+nv_notifications_vendor/
+nv_share_vendor/
+nv_web_auth_vendor/
 *.o
 *.a
 *.dylib

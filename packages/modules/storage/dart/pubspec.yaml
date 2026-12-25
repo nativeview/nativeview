@@ -3,7 +3,9 @@ description: >-
   NativeView Direct-First Hybrid FFI Storage client leaf for Dart and Flutter
   wrapping the crash-safe Rust WAL binary KV store.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
 
 environment:
   sdk: ^3.6.0

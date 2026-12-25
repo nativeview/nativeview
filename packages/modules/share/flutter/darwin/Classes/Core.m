@@ -1,1 +1,1 @@
-#import "../../../../apple/Sources/NativeViewShareAppleCore/core.m"
+#import "../../../apple/Sources/NativeViewShareAppleCore/core.m"

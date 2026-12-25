@@ -3,7 +3,9 @@ description: >-
   NativeView Icons Direct-FFI bindings (IconsClient, IconsModule) for NVIP icon packs, registry
   resolution, inline SVG emission, and typo suggestions.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
 
 environment:
   sdk: ^3.6.0

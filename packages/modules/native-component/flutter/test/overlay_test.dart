@@ -5,7 +5,7 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
 import 'package:nativeview_native_component_flutter/nativeview_native_component_flutter.dart';
 
-import '../../dart/test/rating_card_codec.dart';
+import 'rating_card_codec.dart';
 
 final _shape = TableShape(
   NativeComponentTable.key,

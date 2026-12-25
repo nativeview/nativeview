@@ -2,7 +2,9 @@ name: nativeview_app_scene_dart
 description: >-
   NativeView Direct-First Hybrid FFI App Scene host leaf for Dart and Flutter.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
 
 environment:
   sdk: ^3.6.0

@@ -15,7 +15,16 @@ val nvWebAuthStandaloneGradleTest =
 
 val nvWebAuthFlutterVersion: String = providers.gradleProperty("nativeviewVersion").orNull
     ?.takeIf { it.isNotBlank() }
-    ?: "0.1.0-rc.1"
+    ?: run {
+        val pubspec = file("../pubspec.yaml")
+        val match = if (pubspec.isFile) {
+            Regex("""(?m)^version:\s*([^\s#]+)""").find(pubspec.readText())
+        } else {
+            null
+        }
+        match?.groupValues?.get(1)?.trim('"', '\'')
+            ?: throw GradleException("Failed to resolve nativeview_web_auth_flutter version from ../pubspec.yaml")
+    }
 
 version = nvWebAuthFlutterVersion
 

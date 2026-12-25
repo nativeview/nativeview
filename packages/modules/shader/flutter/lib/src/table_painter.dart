@@ -317,7 +317,6 @@ final class NvShaderTablePainter extends NvTablePainter {
 
   /// Resolves a `(program, bindingEntry)` pair once per paint so a program returned by
   /// [resolver] is never paired with an unrelated [binding] slot layout.
-  @visibleForTesting
   static (P?, NvFlutterShaderProgram?) resolveFragmentTarget<P>({
     required int preset,
     required NvShaderSourceView? source,
@@ -344,7 +343,6 @@ final class NvShaderTablePainter extends NvTablePainter {
   ///   declared slot layout — including 0-uniform programs (zero `setFloat` calls).
   /// - Otherwise (program came from [fragmentProgramResolver] without [fragmentShaderBinder]),
   ///   writes the default `(width, height, timeS)` built-ins at slots `0..2`.
-  @visibleForTesting
   static void bindResolvedFragmentUniforms(
     NvFloatUniformSetter setFloat, {
     required NvFlutterShaderProgram? bindingEntry,
