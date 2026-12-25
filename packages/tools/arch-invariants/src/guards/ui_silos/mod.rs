@@ -3,6 +3,7 @@
 
 pub mod baseline;
 pub mod cli_templates;
+mod crate_graph;
 pub mod public_imports;
 
 pub use baseline::{UI_COMPONENTS_PRIVATE_IMPORT_ALLOWLIST, UI_PUBLIC_IMPORTS_BASELINE_FILE};

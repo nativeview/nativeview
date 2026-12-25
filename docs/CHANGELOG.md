@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Unified UI Silos (`nativeview-ui`, `nativeview-primitives`, `nv add`)
+
+- **`nativeview_ui::parts`** publishes shared component building blocks, feature-encapsulating native leaf helpers (`checkbox_native_or_drawn`, `slider_native_or_drawn`), ambient trait re-exports (`use_trait`, `SizeClass`, `ReducedMotion`), and canonical reactive contexts (`TabsContext`, `CardSlotsContext`, `TableContext`, `FormSubmitContext`, `TooltipTriggerContext`, `ShortcutContext`, `AiProviderContext`) so components copied from `nativeview-ui` share the exact same `TypeId` and interoperate with library components.
+- **`recipe! { struct MyRecipe for TargetRecipe { ... } }`** (`nativeview-style-macros`) lets applications override a library recipe with fresh styles while reusing the target recipe's `Props` and `Slots` types and preserving origin tracking and zero-allocation steady-state resolution.
+- **Skins as recipe data**: skin (`Precision`, `Shadcn`, `Editorial`, `Soft`) and `terminal` adjustments live declaratively inside `recipe!` definitions (`ButtonRecipe`, `IconButtonRecipe`, `BadgeRecipe`, `CardRecipe`, `InputRecipe`, `PopoverRecipe`, `SelectRecipe`, `ComboboxRecipe`, `DropdownMenuRecipe`, `ContextMenuRecipe`), and `RecipeTheme::resolve_*` propagates `(skin, terminal)` into installed `with_*_recipe` overrides before resolution.
+- **`Card` compound subcomponents**: `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, and `CardFooter` are real `nativeview-ui` components wired to `CardRecipe` and `Card(slots: ...)`.
+- **`nativeview-blocks` (`packages/framework/blocks/`)**: all 19 starter blocks, hooks, OKLCH theme packs, and motion/visual effects (with default timer-driven animation on `Marquee` and `NumberTicker`) are compiled and tested against real `nativeview-ui` APIs instead of drifting inside CLI string templates.
+- **`nv add` unification**: deleted all 24 embedded component template strings in `packages/tools/cli/src/add/`; `nv add` rewrites real `nativeview-ui` and `nativeview-blocks` sources via `syn`/`proc_macro2` token spans, routes copied component resolution through each file's own editable `recipe!` (preserving active `skin`/`terminal`), rewrites block imports to use local installed components, derives exact `crate_dependencies` and required `nativeview-ui` features from rendered tokens, and formats `--diff` via linear-space Myers unified diff.
+- **Architecture invariants**: added `[INV:ui-components-public-imports]` (with a 16-file shrink-only baseline for complex multi-file engines) and `[INV:zero-embedded-component-templates]` in `nativeview-arch-invariants`.
+
+---
+
 ## Multi-File Source Steps and Reactive State Across Line-Shifting Rebuilds
 
 - **`nativeview_edit::Project`**: holds all tracked source files under one unified cross-file undo/redo history (`StepOp::Edited` / `StepOp::Created` producing `DiskOp::Create` / `DiskOp::Replace` / `DiskOp::Delete`). Foreign saves touching any file of a multi-file step drop the whole step and dependent older steps on affected files so a step is never half-undone. Undoing a created file deletes it only when its content still matches.
