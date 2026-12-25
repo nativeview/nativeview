@@ -37,9 +37,10 @@ Future<String> loadProfile(HttpClient http, String url) async {
 
 // #region read-stream
 Future<void> readLog(HttpClient http, String url, void Function(Uint8List part) show) async {
-  // Without credits only the response head arrives, so nothing is missed before the listeners run.
-  final stream = http.openStream(0, get(url), 0);
+  // Listening starts first: a refused connection closes the stream at once.
+  late final int stream;
   final ended = http.streamClosed.firstWhere((end) => end.streamId == stream);
+  stream = http.openStream(0, get(url), 0);
   final parts = http.streamChunk.where((part) => part.streamId == stream).listen((part) {
     show(part.chunk);
     http.grantReadCredits(stream, part.chunk.length);
