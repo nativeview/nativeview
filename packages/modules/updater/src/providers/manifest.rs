@@ -209,13 +209,20 @@ impl NvManifestProvider {
             return Ok(None);
         }
 
-        let Some(platform) = manifest
-            .platforms
-            .into_iter()
-            .find(|p| p.target == ctx.target_platform)
-        else {
+        let mut platforms = manifest.platforms;
+        let platform_idx = platforms
+            .iter()
+            .position(|p| p.target == ctx.target_platform)
+            .or_else(|| {
+                ctx.target_platform
+                    .starts_with("macos-")
+                    .then(|| platforms.iter().position(|p| p.target == "macos-universal"))
+                    .flatten()
+            });
+        let Some(idx) = platform_idx else {
             return Ok(None);
         };
+        let platform = platforms.swap_remove(idx);
 
         let matching_delta = platform
             .deltas

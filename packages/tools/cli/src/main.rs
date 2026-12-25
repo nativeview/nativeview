@@ -6,6 +6,9 @@
 //! - `nv dev`       — starts the 2-tier hot-reload daemon (`--skia`, `--web` standalone PWA, `--pair`).
 //! - `nv pair`      — streams live `NvWireFrame` binary deltas over QUIC/WebTransport/WSS and ingests remote `InputEvents`.
 //! - `nv build`     — builds any NV app (desktop, iOS Simulator, Android, Web PWA, Companion `wasm-guest`, or `web-pkg` / `rn-pkg` / `nitro-ui-pkg`).
+//! - `nv package`   — packages signed distributables (`.app`, `.dmg`, `.pkg`, `.msix`, `.appinstaller`, `.AppImage`, `.deb`, `.rpm`, `.apk`, `.aab`, `.ipa`, Web PWA) and `package-artifacts.json`.
+//! - `nv release`   — manages Ed25519 release keys, checksums/signatures, `NVDELTA1` binary deltas, and signed native/OTA update manifests.
+//! - `nv deploy`    — publishes releases to GitHub Releases, S3/R2, App Store Connect, Google Play, Microsoft Store, and scaffolds CI workflows.
 //! - `nv run`       — builds and launches an NV app on desktop, iOS Simulator, Android, or Web.
 //! - `nv xcframework` — builds Apple Tier-3 staticlib targets and `.xcframework` bundles.
 //! - `nv sdk`       — installs, resolves, and verifies the cached read-only NativeView SDK (`sdk-manifest.json`).
@@ -18,9 +21,13 @@
 //! - `nv cache`     — inspects, configures, and pulls from the remote OCI (`ghcr.io/nativeview/kache-cache`) or S3/R2 `kache` cache.
 //! - `nv doctor`    — verifies Rust targets, CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and caches.
 
+mod args;
+mod args_release;
 mod build;
 mod cache;
-mod args;
+mod cmd_deploy;
+mod cmd_package;
+mod cmd_release;
 mod debug;
 pub(crate) mod deploy;
 mod dev;
@@ -35,15 +42,14 @@ mod source;
 mod static_http;
 mod web_shell;
 
-pub(crate) use nativeview_cli::{add, cargo_env, codegen, manifest, net, shader, theme};
-#[allow(unused_imports)]
-pub(crate) use nativeview_cli::release;
+pub(crate) use nativeview_cli::{add, cargo_env, codegen, manifest, net, release, shader, theme};
 
 use clap::{Parser, Subcommand};
 
 pub(crate) use crate::args::{
     BuildArgs, DebugArgs, DevArgs, InitArgs, McpArgs, PairArgs, RunArgs, ServeArgs, XcframeworkArgs,
 };
+pub(crate) use crate::args_release::{DeployAction, PackageArgs, ReleaseAction};
 
 use crate::add::AddArgs;
 use crate::build::{AppBuildOptions, AppRunOptions, XcframeworkOptions};
@@ -95,6 +101,18 @@ pub(crate) enum Commands {
     Pair(PairArgs),
     /// Build an NV app for desktop (macOS `.app`, Linux, Windows), iOS Simulator (`ios-sim`), physical iPhone (`ios` + `.xcodeproj`), Android APK (`view` | `compose`), Web (PWA + optional MV3 extension), or Companion WASM guest (`wasm-guest`).
     Build(BuildArgs),
+    /// Package distributable installers, archives, store bundles, and `package-artifacts.json` across macOS, iOS, Windows, Linux, Android, and Web.
+    Package(PackageArgs),
+    /// Generate Ed25519 updater keys, sign checksums/artifacts, compute `NVDELTA1` binary deltas, and emit signed release & OTA update manifests.
+    Release {
+        #[command(subcommand)]
+        action: ReleaseAction,
+    },
+    /// Publish releases across GitHub Releases, S3/R2, App Store Connect, Google Play, and Microsoft Store, or scaffold a GitHub Actions workflow.
+    Deploy {
+        #[command(subcommand)]
+        action: DeployAction,
+    },
     /// Build and launch an NV app on desktop, iOS Simulator, physical iPhone (`devicectl`), Android (`adb`), or serve its Web PWA over localhost.
     Run(RunArgs),
     /// Build Apple Tier-3 staticlib targets (`tvos`, `tvos-sim`, `visionos`, `visionos-sim`, `watchos`, `watchos-sim`) and `.xcframework` bundles.
@@ -285,6 +303,9 @@ fn main() {
             build_number, archive, export, upload, submit, asc_key_path, asc_key_id, asc_issuer_id,
             profile_args, signing,
         }),
+        Commands::Package(args) => cmd_package::cmd_package(args),
+        Commands::Release { action } => cmd_release::cmd_release(action),
+        Commands::Deploy { action } => cmd_deploy::cmd_deploy(action),
         Commands::Run(RunArgs {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
             device, team, headless, pair_only, pair_uri, pair_dev, app_clip, clip_url,

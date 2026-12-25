@@ -1,20 +1,14 @@
-//! Pure-Rust Unix `ar` writer/reader (for cross-platform `.deb`) and `.nvdelta` zstd binary
-//! delta encoder/decoder (`NVDELTA1`).
+//! Pure-Rust Unix `ar` writer/reader (for cross-platform `.deb`) and delegation to the single
+//! canonical 96-byte `NVDELTA1` zstd binary delta codec in [`crate::release::delta`].
 
 use std::fs;
 use std::path::Path;
 
-use nativeview_hash::sha256_bytes;
-use zstd::zstd_safe::{self, CCtx, CParameter, DCtx, DParameter};
-
-/// Magic header bytes for `.nvdelta` binary patches.
-pub(crate) const NVDELTA_MAGIC: &[u8; 8] = b"NVDELTA1";
-/// Current `.nvdelta` binary format version.
-pub(crate) const NVDELTA_VERSION: u32 = 1;
-/// Exact fixed byte length of the `.nvdelta` header preceding the zstd frame.
-pub(crate) const NVDELTA_HEADER_LEN: usize = 88;
-/// Safety upper bound on reconstructed `.nvdelta` target size (2 GiB).
-const MAX_NVDELTA_TARGET_SIZE: u64 = 2 * 1024 * 1024 * 1024;
+pub(crate) use crate::release::delta::{
+    apply_nvdelta as decode_nvdelta, apply_nvdelta_file as decode_nvdelta_file,
+    compute_delta_window_log, create_nvdelta as encode_nvdelta, parse_nvdelta_header,
+    NvDeltaHeader, NVDELTA_HEADER_LEN, NVDELTA_MAGIC, NVDELTA_VERSION,
+};
 
 /// Entry for a pure-Rust Unix `ar` archive (used for cross-platform `.deb` packaging).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,148 +116,8 @@ pub(crate) fn read_unix_ar(bytes: &[u8]) -> Result<Vec<(String, u32, Vec<u8>)>, 
     Ok(out)
 }
 
-/// Parsed 88-byte `NVDELTA1` binary delta header.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NvDeltaHeader {
-    /// Format version (`1`).
-    pub version: u32,
-    /// Zstd `WindowLog` covering `base.len() + target.len()`.
-    pub window_log: u32,
-    /// Expected SHA-256 of the base input bytes.
-    pub base_sha256: [u8; 32],
-    /// Expected SHA-256 of the reconstructed target bytes.
-    pub target_sha256: [u8; 32],
-    /// Exact byte length of the reconstructed target.
-    pub target_size: u64,
-}
-
-/// Computes the minimum zstd `WindowLog` (clamped to `20..=31`) covering `base_len + target_len`.
-#[must_use]
-pub(crate) fn compute_delta_window_log(base_len: usize, target_len: usize) -> u32 {
-    let combined = (base_len as u64).saturating_add(target_len as u64).max(1);
-    let mut w = 20u32;
-    let max_w: u32 = if usize::BITS >= 64 { 31 } else { 30 };
-    while w < max_w && (1u64 << w) < combined {
-        w += 1;
-    }
-    w
-}
-
-/// Parses and validates an 88-byte `NVDELTA1` header from `delta`.
-pub(crate) fn parse_nvdelta_header(delta: &[u8]) -> Result<NvDeltaHeader, String> {
-    if delta.len() < NVDELTA_HEADER_LEN {
-        return Err(format!(
-            "nvdelta truncated: {} bytes < {NVDELTA_HEADER_LEN}-byte header",
-            delta.len()
-        ));
-    }
-    if &delta[0..8] != NVDELTA_MAGIC {
-        return Err("invalid nvdelta magic (expected 'NVDELTA1')".to_owned());
-    }
-    let version = u32::from_le_bytes([delta[8], delta[9], delta[10], delta[11]]);
-    if version != NVDELTA_VERSION {
-        return Err(format!("unsupported nvdelta version {version} (expected {NVDELTA_VERSION})"));
-    }
-    let window_log = u32::from_le_bytes([delta[12], delta[13], delta[14], delta[15]]);
-    let max_w: u32 = if usize::BITS >= 64 { 31 } else { 30 };
-    if !(10..=max_w).contains(&window_log) {
-        return Err(format!("invalid nvdelta window_log {window_log} (expected 10..={max_w})"));
-    }
-    let mut base_sha256 = [0u8; 32];
-    base_sha256.copy_from_slice(&delta[16..48]);
-    let mut target_sha256 = [0u8; 32];
-    target_sha256.copy_from_slice(&delta[48..80]);
-    let target_size = u64::from_le_bytes([
-        delta[80], delta[81], delta[82], delta[83], delta[84], delta[85], delta[86], delta[87],
-    ]);
-    if target_size > MAX_NVDELTA_TARGET_SIZE {
-        return Err(format!(
-            "nvdelta target_size {target_size} exceeds safety cap {MAX_NVDELTA_TARGET_SIZE}"
-        ));
-    }
-    Ok(NvDeltaHeader { version, window_log, base_sha256, target_sha256, target_size })
-}
-
-/// Encodes a `.nvdelta` binary delta patch transforming `base` into `target` using zstd
-/// `CCtx::ref_prefix` + `EnableLongDistanceMatching(true)` + `WindowLog`.
-pub(crate) fn encode_nvdelta(base: &[u8], target: &[u8], level: i32) -> Result<Vec<u8>, String> {
-    let base_sha = sha256_bytes(base);
-    let target_sha = sha256_bytes(target);
-    let window_log = compute_delta_window_log(base.len(), target.len());
-
-    let mut cctx = CCtx::create();
-    cctx.set_parameter(CParameter::CompressionLevel(level))
-        .map_err(|c| format!("zstd CompressionLevel failed: {}", zstd_safe::get_error_name(c)))?;
-    cctx.set_parameter(CParameter::EnableLongDistanceMatching(true))
-        .map_err(|c| format!("zstd LDM enable failed: {}", zstd_safe::get_error_name(c)))?;
-    cctx.set_parameter(CParameter::WindowLog(window_log))
-        .map_err(|c| format!("zstd WindowLog({window_log}) failed: {}", zstd_safe::get_error_name(c)))?;
-    cctx.set_parameter(CParameter::ContentSizeFlag(true))
-        .map_err(|c| format!("zstd ContentSizeFlag failed: {}", zstd_safe::get_error_name(c)))?;
-    cctx.ref_prefix(base)
-        .map_err(|c| format!("zstd CCtx::ref_prefix failed: {}", zstd_safe::get_error_name(c)))?;
-
-    let bound = zstd_safe::compress_bound(target.len());
-    let mut payload = vec![0u8; bound];
-    let written = cctx
-        .compress2(&mut payload, target)
-        .map_err(|c| format!("zstd delta compress2 failed: {}", zstd_safe::get_error_name(c)))?;
-    payload.truncate(written);
-
-    let mut out = Vec::with_capacity(NVDELTA_HEADER_LEN + payload.len());
-    out.extend_from_slice(NVDELTA_MAGIC);
-    out.extend_from_slice(&NVDELTA_VERSION.to_le_bytes());
-    out.extend_from_slice(&window_log.to_le_bytes());
-    out.extend_from_slice(&base_sha);
-    out.extend_from_slice(&target_sha);
-    out.extend_from_slice(&(target.len() as u64).to_le_bytes());
-    out.extend_from_slice(&payload);
-    Ok(out)
-}
-
-/// Decodes and cryptographically verifies a `.nvdelta` binary delta patch against `base`,
-/// checking both base SHA-256 and reconstructed target SHA-256.
-pub(crate) fn decode_nvdelta(base: &[u8], delta: &[u8]) -> Result<Vec<u8>, String> {
-    let header = parse_nvdelta_header(delta)?;
-    let actual_base_sha = sha256_bytes(base);
-    if actual_base_sha != header.base_sha256 {
-        return Err("nvdelta base SHA-256 mismatch (patch does not match installed base)".to_owned());
-    }
-
-    let payload = &delta[NVDELTA_HEADER_LEN..];
-    let mut dctx = DCtx::create();
-    dctx.set_parameter(DParameter::WindowLogMax(header.window_log)).map_err(|c| {
-        format!(
-            "zstd WindowLogMax({}) failed: {}",
-            header.window_log,
-            zstd_safe::get_error_name(c)
-        )
-    })?;
-    dctx.ref_prefix(base)
-        .map_err(|c| format!("zstd DCtx::ref_prefix failed: {}", zstd_safe::get_error_name(c)))?;
-
-    let target_len = usize::try_from(header.target_size)
-        .map_err(|_| "nvdelta target_size exceeds platform addressable memory".to_owned())?;
-    let mut reconstructed = vec![0u8; target_len];
-    let written = dctx
-        .decompress(&mut reconstructed, payload)
-        .map_err(|c| format!("zstd delta decompress failed: {}", zstd_safe::get_error_name(c)))?;
-    if written != target_len {
-        return Err(format!(
-            "nvdelta reconstructed size mismatch (expected {target_len}, got {written})"
-        ));
-    }
-
-    let actual_target_sha = sha256_bytes(&reconstructed);
-    if actual_target_sha != header.target_sha256 {
-        return Err(
-            "nvdelta reconstructed target SHA-256 mismatch (corrupted or tampered patch)".to_owned(),
-        );
-    }
-    Ok(reconstructed)
-}
-
-/// Encodes a `.nvdelta` patch file on disk from `base_path` to `target_path`.
+/// Encodes a `.nvdelta` patch file on disk from `base_path` to `target_path` via the canonical
+/// 96-byte `NVDELTA1` codec in [`crate::release::delta`].
 pub(crate) fn encode_nvdelta_file(
     base_path: &Path,
     target_path: &Path,
@@ -283,29 +137,6 @@ pub(crate) fn encode_nvdelta_file(
             .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
     }
     fs::write(out_path, &patch)
-        .map_err(|e| format!("failed to write '{}': {e}", out_path.display()))?;
-    Ok(hdr)
-}
-
-/// Applies a `.nvdelta` patch file on disk to `base_path` and writes verified output to `out_path`.
-pub(crate) fn decode_nvdelta_file(
-    base_path: &Path,
-    delta_path: &Path,
-    out_path: &Path,
-) -> Result<NvDeltaHeader, String> {
-    let base = fs::read(base_path)
-        .map_err(|e| format!("failed to read base '{}': {e}", base_path.display()))?;
-    let delta = fs::read(delta_path)
-        .map_err(|e| format!("failed to read delta '{}': {e}", delta_path.display()))?;
-    let hdr = parse_nvdelta_header(&delta)?;
-    let reconstructed = decode_nvdelta(&base, &delta)?;
-    if let Some(parent) = out_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-    }
-    fs::write(out_path, &reconstructed)
         .map_err(|e| format!("failed to write '{}': {e}", out_path.display()))?;
     Ok(hdr)
 }

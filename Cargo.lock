@@ -5304,6 +5304,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-ui",
+ "nativeview-updater",
  "nativeview-view",
  "nativeview-view-syntax",
  "nativeview-web-delivery",

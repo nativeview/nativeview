@@ -82,6 +82,7 @@ usvg = { workspace = true }
 nativeview-backend-headless = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-test-support = { workspace = true }
+nativeview-updater = { workspace = true }
 roxmltree = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros", "origins"] }
 tempfile = { workspace = true }

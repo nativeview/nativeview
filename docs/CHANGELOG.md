@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Universal App Packaging, Self-Update, OTA & Multi-Channel Deployment
+
+- **Universal packaging (`nv package`)**: unified packaging across macOS (`.app`, `.dmg`, `.pkg` with non-relocatable component plist and dual-domain `Distribution.xml`, `.tar.zst`, `lipo`), iOS (`.xcarchive`, `.ipa`, App Clip validation, `ios-sim` `.app.zip`), Windows (`.msix`, `.appinstaller`, pure-Rust `.zip`, NSIS/Inno `.exe`), Linux (`AppDir`/`.AppImage`, pure-Rust `.deb`, `.rpm`, `.tar.zst`), Android (multi-ABI `.apk` + `.aab`), and Web (`sw-manifest.json`, `sw.js` with `NV_SKIP_WAITING`, PWA `.tar.zst`, MV3 `.zip`), all emitting `package-artifacts.json`.
+- **Release tooling (`nv release`)**: Ed25519 keygen (`0600` PEM + surgical `nativeview.toml` updates), deterministic `SHA256SUMS.txt` + `.sig` signing/verification, single unified 96-byte `NVDELTA1` zstd binary delta generation/verification, signed multi-target `latest.json` (+ Sparkle 2 `appcast.xml`, `.appinstaller`, `sw-manifest.json`), and store-compliant WASM + `NVAM0001` asset `ota-manifest.json`.
+- **Pluggable self-update & OTA module (`packages/modules/updater`)**: Direct-FFI hybrid module with pluggable Provider/Stager/Applier SPI (`NvManifestProvider`, `SparkleAppcastProvider`, `TauriJsonProvider`), 96-byte `NVDELTA1` reconstruction with full-download fallback, detached desktop atomic bundle swap + `healthy.marker` crash rollback, atomic A/B WASM/asset OTA slots with `MAX_BOOT_ATTEMPTS` rollback + blacklisting, and thin OS leaves across Apple, Android (Play In-App Updates + opt-in `android-direct`), Windows, Linux, Web, and Flutter/Dart/C++/TS SDK bindings.
+- **Multi-channel deployment (`nv deploy`)**: pure-Rust `ring`-signed streaming publishers for GitHub Releases, S3/R2 (immutable binaries first, mutable feeds last), Apple App Store Connect (iOS `.ipa` + macOS `.pkg`), Google Play Android Publisher API v3, Microsoft Store Partner Center, `nv deploy all`, and `nv deploy init` (`.github/workflows/release.yml` generator) with strict secret redaction.
+
+---
+
 ## Live Demos for Image, Video, Lottie, Glass, Particles, and Shader
 
 - **Six module pages** open with a working example: a profile header, a video player, a payment check mark, a photo viewer with glass buttons, a savings goal, and a weather header. The `Code` tab shows the source the site compiles.

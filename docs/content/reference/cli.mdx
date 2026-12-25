@@ -1,6 +1,6 @@
 ---
 title: "CLI Reference (cargo nv)"
-description: "Complete flag-by-flag reference for the nv developer CLI: doctor, inspect, bench, dev, pair, build, run, add, xcframework, codegen, docs, debug, and prerender."
+description: "Complete flag-by-flag reference for the nv developer CLI: doctor, inspect, bench, dev, pair, build, package, release, deploy, run, add, xcframework, codegen, docs, debug, and prerender."
 order: 1
 ---
 
@@ -246,6 +246,150 @@ publisher = "CN=Contoso Ltd, O=Contoso Ltd, C=US"  # must equal the signing cert
 publisher_display_name = "Contoso"                  # default: app name
 min_version = "10.0.17763.0"                        # default
 max_version_tested = "10.0.26100.0"                 # default
+```
+
+## `cargo nv package`
+
+Packages an application into distributable installers, archives, and store bundles for macOS, iOS, Windows, Linux, Android, and Web, and writes a `package-artifacts.json` inventory to the output directory. Release mode is enabled by default; pass `--debug` to opt out.
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `[APP_PATH]` | *(cwd / workspace)* | Optional path to an app directory or `Cargo.toml` |
+| `--package <NAME>` (`-p`) | *(auto)* | Cargo package name of the app to package |
+| `--target <PLATFORM>` (`-t`) | *(host OS)* | Target platform: `macos`, `ios`, `ios-sim`, `windows`, `linux`, `android`, `web` |
+| `--shell <SHELL>` | *(from `nativeview.toml` / OS default)* | Host shell override (`macos`, `skia`, `tui`, `gtk`, `qt`, `windows`, `view`, `compose`) |
+| `--format <FMT,...>` | *(from `[package.<os>].formats` or OS default)* | Repeatable or comma-separated formats (`app`, `dmg`, `pkg`, `tar.zst`, `msix`, `appinstaller`, `zip`, `exe`, `appimage`, `deb`, `rpm`, `apk`, `aab`, `xcarchive`, `ipa`, `sim-zip`, `pwa`, `extension`, `sw-manifest`) |
+| `--universal` | `false` | Assemble a universal macOS binary combining `arm64` and `x86_64` slices via `lipo` |
+| `--abis <ABI,...>` | *(from `[android].abis`)* | Android architectures to bundle (`arm64-v8a`, `x86_64`, `armeabi-v7a`, `x86`) |
+| `--app-clip` | `false` | Package the configured iOS App Clip target |
+| `--companion` | `false` | Package the Native View Companion Shell |
+| `--build-number <NUM>` | *(none)* | Apple build number (`CFBundleVersion`) |
+| `--release` / `--debug` | `--release` | Package in release mode by default, or pass `--debug` for a debug package |
+| `--from-build <DIR>` | *(none)* | Package prebuilt outputs from an existing build directory without recompiling |
+| `--out <DIR>` | `<target_dir>/nv-apps/...` or `dist/<target>` | Output directory for packaged artifacts and `package-artifacts.json` |
+| `--sdk-root <DIR>` | `$NV_SDK_ROOT` / auto | Override the NativeView SDK root |
+| `--team <TEAM_ID>` | *(from env / `nativeview.toml`)* | 10-character Apple Team ID for signing and archiving |
+| `--dry-run` | `false` | Print the packaging plan without invoking compilers or packagers |
+
+```bash title="Package desktop, mobile, and web distributables"
+cargo nv package --target macos --format app,dmg,pkg,tar.zst --out dist/macos
+cargo nv package --target linux --format appimage,deb,tar.zst --out dist/linux
+cargo nv package --target windows --format msix,appinstaller,zip --out dist/windows
+cargo nv package --target android --shell compose --format apk,aab --abis arm64-v8a,x86_64 --out dist/android
+cargo nv package --target web --format sw-manifest,tar.zst --out dist/web
+```
+
+## `cargo nv release`
+
+Manages Ed25519 updater keys, artifact checksums and signatures, binary delta patches, and signed update feeds consumed by `nativeview-updater`.
+
+### `cargo nv release keygen`
+
+Generates an Ed25519 keypair (writing the private key as a `0600` PEM file) and can insert the public key into `nativeview.toml`.
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--out-private <PATH>` | `nv-release-key.pem` | Output path for the PKCS#8 PEM private key |
+| `--out-public <PATH>` | `<private>.pub` | Output path for the base64 public key |
+| `--write-manifest [PATH]` | *(none)* | Update `[updater]` public key config in `nativeview.toml` |
+| `--key-id <ID>` | *(SHA-256 fingerprint)* | Key identifier for multi-key rotation |
+| `--force` | `false` | Overwrite existing key files |
+
+### `cargo nv release sign`
+
+Generates `SHA256SUMS.txt` and detached Ed25519 `.sig` files, or verifies existing checksums and signatures with `--verify`.
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `[FILES...]` | *(none)* | Artifact files or directories to checksum and sign (or verify) |
+| `--dir <DIR>` | *(none)* | Directory containing artifacts to checksum and sign |
+| `--checksums <PATH>` | `<dir>/SHA256SUMS.txt` | Output path for the SHA-256 checksum manifest |
+| `--private-key <KEY>` | `$NV_RELEASE_SIGNING_KEY` | Private key PEM path or environment variable name |
+| `--verify <PUBKEY>` | *(none)* | Verify `SHA256SUMS.txt` and `.sig` files against a base64 public key or `.pub` file |
+| `--force` | `false` | Overwrite an existing checksum file |
+
+### `cargo nv release delta`
+
+Computes or verifies zstd binary delta patches (`.nvdelta`) between two artifact files or two artifact directories.
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--from <FILE>` / `--to <FILE>` / `--out <FILE>` | *(none)* | Generate a single `.nvdelta` patch from one file to another |
+| `--from-dir <DIR>` / `--to-dir <DIR>` / `--out-dir <DIR>` | *(none)* | Batch-generate `.nvdelta` patches across two artifact directories and emit `delta-index.json` |
+| `--level <N>` | `9` | Zstd compression level (`1..=22`) |
+| `--sign` | `false` | Emit detached Ed25519 `.sig` files for each generated patch |
+| `--private-key <KEY>` | `$NV_RELEASE_SIGNING_KEY` | Private key file path or environment variable name |
+| `--verify` | `false` | Re-apply generated patches in memory and verify SHA-256 equality |
+
+### `cargo nv release manifest`
+
+Emits a signed multi-target `latest.json` update manifest and optional platform feeds (`appcast.xml`, `.appinstaller`, `sw-manifest.json`).
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--artifacts <PATH>...` (`--dir`) | *(required)* | Repeatable `package-artifacts.json` files or artifact directories |
+| `--version <VER>` | *(from `package-artifacts.json`)* | Release SemVer version |
+| `--sequence <N>` | `1` | Monotonic anti-downgrade sequence number |
+| `--channel <NAME>` | `stable` | Release channel name |
+| `--base-url <URL>` | *(from `[updater].endpoints`)* | Public HTTPS base URL hosting the release files |
+| `--notes <TEXT_OR_@FILE>` | *(none)* | Release notes text or `@path/to/notes.md` |
+| `--rollout-percent <N>` | `100` | Percentage of installations eligible for staged rollout (`0..=100`) |
+| `--mandatory` | `false` | Mark the update as required |
+| `--expires-hours <N>` | `168` | Manifest validity window in hours |
+| `--key-id <ID>` | *(derived from key)* | Key identifier recorded in the signed envelope |
+| `--private-key <KEY>` | `$NV_RELEASE_SIGNING_KEY` | Private key file path or environment variable name |
+| `--delta-dir <DIR>` | *(none)* | Directory containing `.nvdelta` patches and `delta-index.json` |
+| `--sparkle [PATH]` | *(none)* | Also emit a Sparkle 2 `appcast.xml` feed |
+| `--appinstaller [PATH]` | *(none)* | Also emit a Windows MSIX `.appinstaller` XML descriptor |
+| `--sw-manifest [WEB_DIR]` | *(none)* | Also emit a Web `sw-manifest.json` from a built web directory |
+| `--out-dir <DIR>` | `.` | Destination directory for `latest.json` and sidecars |
+| `--dry-run` | `false` | Validate and preview manifests without writing files |
+
+### `cargo nv release ota`
+
+Emits a signed `ota-manifest.json` for WASM guest and static asset updates, checking payloads against store rules before signing.
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--wasm-meta <PATH>` | *(required)* | Path to `wasm-guest-meta.json` from `cargo nv build -t wasm-guest` |
+| `--wasm <PATH>` | *(from metadata)* | Explicit path to the compiled `.wasm` module |
+| `--assets-manifest <PATH>` | *(none)* | Path to the compiled `assets.nvmanifest` file |
+| `--assets-dir <DIR>` | *(none)* | Directory of static assets to validate before signing |
+| `--version <VER>` | *(required)* | OTA SemVer version |
+| `--sequence <N>` | `1` | Monotonic anti-downgrade sequence number |
+| `--channel <NAME>` | `stable` | Release channel name |
+| `--base-url <URL>` | *(required)* | Public HTTPS base URL where OTA files are hosted |
+| `--min-native-version <VER>` | *(required)* | Minimum native host version required for this OTA release |
+| `--max-native-version <VER>` | *(none)* | Optional maximum native host version supported |
+| `--key-id <ID>` | *(derived from key)* | Key identifier recorded in the signed envelope |
+| `--private-key <KEY>` | `$NV_RELEASE_SIGNING_KEY` | Private key file path or environment variable name |
+| `--out <PATH>` | `ota-manifest.json` | Output file path |
+| `--dry-run` | `false` | Validate inputs and preview output without writing files |
+
+```bash title="Generate keys, binary deltas, signatures, and signed update feeds"
+cargo nv release keygen --out-private keys/updater.pem --write-manifest
+cargo nv release delta --from-dir dist-v1 --to-dir dist-v2 --out-dir deltas --sign --verify
+cargo nv release sign dist-v2 --private-key keys/updater.pem
+cargo nv release manifest --artifacts dist-v2 --delta-dir deltas --version 2.0.0 --sequence 2 --base-url https://releases.example.com/v2.0.0 --sparkle --out-dir dist-v2
+```
+
+## `cargo nv deploy`
+
+Publishes packaged artifacts and release feeds to distribution channels or scaffolds a multi-OS release workflow. Credentials are always read from environment variables configured in `[deploy.*]` or standard CI variables, and every subcommand supports `--dry-run` with secret redaction.
+
+| Subcommand | Purpose & Key Flags |
+| :--- | :--- |
+| `cargo nv deploy github` | Publish a GitHub Release (`--tag`, `--artifacts`, `--repo`, `--draft`, `--prerelease`, `--notes`, `--no-clobber`, `--dry-run`) |
+| `cargo nv deploy s3` | Upload immutable binaries first and mutable feeds last to S3 or Cloudflare R2 (`--artifacts`, `--version`, `--endpoint`, `--bucket`, `--region`, `--prefix`, `--path-style`, `--dry-run`) |
+| `cargo nv deploy apple` | Upload an iOS `.ipa` or macOS `.pkg` to App Store Connect / TestFlight (`--artifact`, `--artifacts`, `--platform`, `--version`, `--build-number`, `--submit`, `--asc-key-path`, `--asc-key-id`, `--asc-issuer-id`, `--dry-run`) |
+| `cargo nv deploy google-play` | Upload an Android `.aab` or `.apk` via Android Publisher API v3 (`--artifact`, `--package-name`, `--track`, `--status`, `--rollout`, `--notes`, `--dry-run`) |
+| `cargo nv deploy microsoft-store` | Upload a Windows `.msix` package to Partner Center (`--artifact`, `--app-id`, `--flight-id`, `--no-commit`, `--dry-run`) |
+| `cargo nv deploy all` | Run all channels declared in `[deploy].channels` in order (`--artifacts`, `--version`, `--tag`, `--channels`, `--dry-run`) |
+| `cargo nv deploy init` | Generate a GitHub Actions workflow at `.github/workflows/release.yml` (`--out`, `--platforms`, `--channels`, `--force`) |
+
+```bash title="Scaffold a release workflow and preview multi-channel deployment"
+cargo nv deploy init --platforms macos,windows,linux,android,ios,web --channels github,s3
+cargo nv deploy all --artifacts dist --version 2.0.0 --dry-run
 ```
 
 ## `cargo nv run`

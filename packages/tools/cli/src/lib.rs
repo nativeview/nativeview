@@ -23,6 +23,9 @@
 //! | `nv dev` | Sub-second Tier-1/Tier-2 hot-reload server (`--skia`, `--web`, `--pair`) |
 //! | `nv pair` | Connect a remote device host over QUIC / WebTransport / WebSocket |
 //! | `nv build` / `nv run` | Build and run native app bundles, WASM bundles, and desktop binaries |
+//! | `nv package` | Package installers, archives, store bundles, and `package-artifacts.json` |
+//! | `nv release` | Manage Ed25519 release keys, checksums/signatures, `NVDELTA1` deltas, and update manifests |
+//! | `nv deploy` | Publish releases to GitHub Releases, S3/R2, App Store Connect, Google Play, and Microsoft Store |
 //! | `nv xcframework` | Package `NvRuntime.xcframework` for Apple SwiftPM / Xcode hosts |
 //! | `nv sdk` | Inspect or install prebuilt NativeView C++/host SDK archives |
 //! | `nv codegen` | Generate 6-language Direct-FFI hybrid bindings (`hybrid`, `import-rn`, `export`) |

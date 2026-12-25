@@ -321,9 +321,11 @@ fn nvdelta_round_trips_achieves_high_compression_and_rejects_wrong_base_and_tamp
 
     let delta = encode_nvdelta(&base, &target, DEFAULT_ZSTD_LEVEL).expect("encode nvdelta");
     let hdr = parse_nvdelta_header(&delta).expect("parse header");
+    assert_eq!(NVDELTA_HEADER_LEN, 96);
     assert_eq!(hdr.version, NVDELTA_VERSION);
     assert!(hdr.window_log >= 20);
-    assert_eq!(hdr.target_size, target.len() as u64);
+    assert_eq!(hdr.base_len, base.len() as u64);
+    assert_eq!(hdr.target_len, target.len() as u64);
     assert!(
         delta.len() < target.len() / 10,
         "expected >90% delta reduction (delta={} bytes, target={} bytes)",
@@ -340,9 +342,9 @@ fn nvdelta_round_trips_achieves_high_compression_and_rejects_wrong_base_and_tamp
     let err = decode_nvdelta(&wrong_base, &delta).expect_err("wrong base rejected");
     assert!(err.contains("base SHA-256 mismatch"), "unexpected error: {err}");
 
-    // Tampered target SHA-256 in header must fail.
+    // Tampered target SHA-256 in header (bytes 64..96 of 96-byte NVDELTA1 header) must fail.
     let mut bad_sha_delta = delta.clone();
-    bad_sha_delta[50] ^= 0xFF;
+    bad_sha_delta[70] ^= 0xFF;
     let err = decode_nvdelta(&base, &bad_sha_delta).expect_err("tampered target sha rejected");
     assert!(err.contains("target SHA-256 mismatch"), "unexpected error: {err}");
 
