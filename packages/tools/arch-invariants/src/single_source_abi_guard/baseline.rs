@@ -14,7 +14,7 @@ pub const RULE_C_ALLOWED_OFFSET_OF: &[(&str, &str)] = &[
     ("packages/core/store/src/node/row.rs", "ChildSpan"),
     ("packages/core/store/src/node/row.rs", "NvNodeRow"),
     // Rust-only cache-line & binary wire header locks enforced by `[INV:sync-layout-locks]`.
-    ("packages/framework/sync/src/doc/mod.rs", "SyncSlotMeta"),
+    ("packages/framework/sync/src/doc/slot.rs", "SyncSlotMeta"),
     ("packages/framework/sync/src/presence/mod.rs", "PresenceSlotMeta"),
     ("packages/framework/sync/src/wire/presence_frame.rs", "PresenceFrameHeader"),
     ("packages/framework/sync/src/wire/presence_frame.rs", "PresenceEntryHeader"),

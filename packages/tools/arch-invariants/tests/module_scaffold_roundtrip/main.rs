@@ -245,7 +245,7 @@ fn scaffolded_modules_pass_every_repository_guard() {
             let rels: Vec<&str> = module_files(&plan).map(|f| f.rel.as_str()).collect();
             let spec = format!("packages/modules/{}/src/spec.rs", plan.name.kebab);
             assert!(rels.contains(&spec.as_str()), "[INV:module-scaffold-roundtrip] spec-only probe missing {spec}");
-            assert!(!rels.iter().any(|r| r.ends_with("/build.rs")), "[INV:module-scaffold-roundtrip] spec-only probe must not emit build.rs: {rels:?}");
+            assert!(rels.iter().any(|r| r.ends_with("/build.rs")), "[INV:module-scaffold-roundtrip] the bindings of a spec come from its build.rs: {rels:?}");
         }
     }
     eprintln!("[INV:module-scaffold-roundtrip] {} guards on all {} shapes: {:.2?}", REPO_GUARDS.len(), probe_plans().len(), start.elapsed());

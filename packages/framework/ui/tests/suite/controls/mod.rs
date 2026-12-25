@@ -17,5 +17,3 @@ mod smart_reply;
 mod text_input_component;
 mod toggle_progress;
 mod widget_primitives;
-mod widget_primitives_alloc;
-mod widget_primitives_lifecycle;

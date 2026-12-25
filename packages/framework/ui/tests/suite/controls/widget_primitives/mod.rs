@@ -2,6 +2,9 @@
 //! passthrough, `PressAction`/`ToggleAction` wiring, inert `EVENT_CLICK` guarding, `nv.toggle`
 //! attachment, and `AdaptiveColor` support in `TypedSurfaceStyle`/`TypedTextStyle`).
 
+mod alloc;
+mod lifecycle;
+
 #[allow(dead_code)]
 use crate::common;
 
