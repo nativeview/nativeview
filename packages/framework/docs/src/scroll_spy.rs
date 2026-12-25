@@ -8,6 +8,7 @@ use nativeview_mdx::TocHeading;
 use nativeview_reactive::{create_effect, on_cleanup, StoredValue, Task};
 
 use crate::hooks::DocsState;
+use crate::primitives::stage::STAGE_ANCHOR;
 use crate::search_helpers::active_heading_for_scroll_iter;
 
 /// Vertical threshold (pt) from the top of `docs-main-scroll` below which a heading activates.
@@ -132,7 +133,9 @@ impl DocsScrollSpyState {
     pub fn reset_for_page(&mut self, toc: &[TocHeading], scroll: PageScroll) {
         self.scroll_y = 0.0;
         self.content_height = 0.0;
-        self.heading_abs_y.clear();
+        // The stage stays mounted across the pages of a module, so a page that puts it at the same
+        // place raises no new layout event for it.
+        self.heading_abs_y.retain(|id, _| id == STAGE_ANCHOR);
         self.heading_content_y.clear();
         self.suppressed_scroll_target_y = None;
         self.pending_anchor_scroll = None;

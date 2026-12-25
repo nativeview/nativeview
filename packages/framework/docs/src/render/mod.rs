@@ -45,10 +45,12 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_tables::{RowPatch, StylePatchExt};
+use nativeview_reactive::untrack;
 use nativeview_ui::{use_theme, Separator, Tooltip, TooltipTriggerContext};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::primitives::module::part;
+use crate::primitives::stage::{page_has_stage, stage_jump_link};
 use crate::primitives::{
     page_module, page_stage, DocsLinkExt, InteractiveStage, PageModule, SplitStageLayout, ZoomNodeExt,
 };
@@ -361,6 +363,7 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
                 )
                 .child(description_view)
                 .child(chips_view)
+                .child(untrack(|| page_has_stage(state)).then(|| stage_jump_link(state)))
                 .child(Separator::new().nv_style(TypedStyle::new().margin_top(12.0))),
         )
         .child(page_toc_enabled.then(DocsTocMobile::new))

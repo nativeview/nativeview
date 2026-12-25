@@ -14,16 +14,21 @@ use nativeview_reactive::try_use_context;
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::PositionMode;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Overflow, TextOverflow};
+use nativeview_tables::tables::{AlignSelf, AriaRole, CursorKind, FlexWrap, Overflow, TextOverflow};
 use nativeview_tables::{RowPatch, StylePatchExt};
-use nativeview_ui::{use_theme, Separator};
+use nativeview_ui::{link_href_modifier, use_theme, Separator};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::primitives::module::part;
 use crate::primitives::{DeviceHandoffQr, ZoomNodeExt};
 use crate::render::live_demo::{island_region, registered_playground};
-use crate::state::{stage_slot_for_state, try_use_stage_context, DocsState, StageSlot};
-use crate::tokens::{card_radius, control, surface, text};
+use crate::render::focusable_mod;
+use crate::shell::icons;
+use crate::hooks::try_use_docs_state;
+use crate::state::{
+    navigate_to_target, stage_slot_for_state, try_use_stage_context, DocsState, StageSlot,
+};
+use crate::tokens::{card_radius, control, icon, quiet_row, surface, text};
 
 /// Marker provided by [`crate::shell::DocsShell`] when the shell itself owns the persistent
 /// cross-route stage outside the per-route `Match`, so `DocsArticle` renders only the reading
@@ -42,6 +47,8 @@ pub const STAGE_WIDTH_COMPACT: f32 = 340.0;
 pub const STAGE_GAP_COMPACT: f32 = 24.0;
 /// Width of the stage column in the wide split layout (`>= 1280px`).
 pub const STAGE_WIDTH: f32 = 400.0;
+/// Anchor of the stage column (`#live-demo`), which [`stage_jump_link`] scrolls to.
+pub(crate) const STAGE_ANCHOR: &str = "live-demo";
 /// Gap between the reading column and the stage column (`>= 1280px`).
 pub const STAGE_GAP: f32 = 36.0;
 
@@ -73,6 +80,7 @@ pub fn page_stage(page: &CompiledPage) -> Option<&str> {
 pub(crate) fn split_stage_frame(main: AnyView, stage: AnyView) -> Node {
     let split = MediaQuery::min_width(STAGE_SPLIT_MIN_PX);
     let wide = MediaQuery::min_width(STAGE_WIDE_MIN_PX);
+    let docs = try_use_docs_state();
     Node::new()
         .test_id("docs-split-stage")
         .style(
@@ -107,6 +115,12 @@ pub(crate) fn split_stage_frame(main: AnyView, stage: AnyView) -> Node {
         .child(
             Node::new()
                 .test_id("docs-split-stage-aside")
+                .debug_id(STAGE_ANCHOR)
+                .on_layout(move |cx| {
+                    if let Some(state) = docs {
+                        state.record_heading_layout(STAGE_ANCHOR, cx.event().y());
+                    }
+                })
                 .aria(AriaProps::new().role(AriaRole::Complementary).label("Live demo"))
                 .style(
                     TypedStyle::new()
@@ -125,6 +139,30 @@ pub(crate) fn split_stage_frame(main: AnyView, stage: AnyView) -> Node {
                 )
                 .child(stage),
         )
+}
+
+/// "Live demo ↓" below the title of a page whose stage follows the text (narrower than
+/// [`STAGE_SPLIT_MIN_PX`]): scrolls to the stage.
+pub(crate) fn stage_jump_link(state: DocsState) -> Node {
+    Node::new()
+        .test_id("docs-stage-jump")
+        .show_on(MediaQuery::max_width(STAGE_SPLIT_MIN_PX - 1))
+        .aria(AriaProps::new().role(AriaRole::Link))
+        .with(focusable_mod())
+        .with(link_href_modifier(format!("#{STAGE_ANCHOR}")))
+        .style(|| {
+            quiet_row(&use_theme())
+                .align_self(AlignSelf::FlexStart)
+                .gap(6.0)
+                .margin_left(-8.0)
+                .padding_xy(8.0, 6.0)
+        })
+        .on_press(move |_| navigate_to_target(state, None, Some(STAGE_ANCHOR.to_owned())))
+        .child(Text("Live demo").style(|| {
+            let theme = use_theme();
+            text(theme.typography.ui.size, 500, theme.text.link)
+        }))
+        .child(icon(icons::CHEVRON_DOWN, 14.0, |t| t.text.link))
 }
 
 /// `main` beside a sticky `stage` from [`STAGE_SPLIT_MIN_PX`]; below it `main` comes first,

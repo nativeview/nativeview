@@ -220,6 +220,19 @@ fn persistent_stage_mounts_once_across_sibling_routes_adapts_reactively_and_unmo
     let aside_id = h.find("docs-split-stage-aside").expect("split stage aside");
     assert_eq!(h.surface.store().children(split), &[main_id, aside_id]);
 
+    // On narrow screens a link below the title scrolls to the stage, on every page of the module.
+    let jump_to_stage = |h: &mut StageHarness, stage_y: f32| {
+        h.handle
+            .write_with(|s| {
+                s.record_main_scroll_layout(56.0, 700.0);
+                s.record_heading_layout("live-demo", stage_y);
+            })
+            .expect("bound state handle");
+        h.press("docs-stage-jump");
+        h.handle.read_with(|s| s.scroll_spy.requested_scroll().0).expect("bound state handle")
+    };
+    assert_eq!(jump_to_stage(&mut h, 2056.0), Some(1976.0));
+
     // Dispatch a StageCommand via the composable StageActionStrip and verify live state + feedback.
     h.press("docs-stage-action-zoom-2x");
     assert_eq!(cam_cmd_fires.load(Ordering::SeqCst), 1);
@@ -237,6 +250,12 @@ fn persistent_stage_mounts_once_across_sibling_routes_adapts_reactively_and_unmo
         "/docs/modules/camera/capture-photo-and-video"
     );
     assert_eq!(h.text_of("probe-camera-chapter"), "capture-photo-and-video");
+    h.press("docs-stage-jump");
+    assert_eq!(
+        h.handle.read_with(|s| s.scroll_spy.requested_scroll().0).expect("bound state handle"),
+        Some(1976.0),
+        "a stage that stayed in place is still found",
+    );
     assert_eq!(h.text_of("probe-camera-zoom"), "2x", "live stage state survives sibling navigation");
 
     // 3. Navigate to sibling route 3: still mount count == 1, route/chapter update live.
