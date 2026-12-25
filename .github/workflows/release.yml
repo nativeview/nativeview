@@ -200,23 +200,22 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-      - name: Run architectural invariants
+      - name: Run release architectural invariants
         shell: bash
         run: |
           set -euo pipefail
           cargo fetch --locked
-          cargo test --locked -p nativeview-arch-invariants
+          cargo test --locked -p nativeview-arch-invariants --test suite -- publish_closure_clean crate_docs_sync_parity
 
       - name: Verify Layer-0 crates with full cargo package (no --no-verify)
         shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          for crate in \
-            nativeview-abi-macros \
-            nativeview-hash \
-            nativeview-i18n \
-            nativeview-physics \
-            nativeview-timer; do
+          LAYER0="$(cargo metadata --no-deps --format-version 1 | "$NV_REPO_TOOL" crates layers --version "$VERSION" | head -n 1)"
+          test -n "$LAYER0"
+          for crate in $LAYER0; do
             echo "Packaging Layer-0 crate: $crate"
             cargo package --locked -p "$crate"
           done

@@ -95,7 +95,7 @@ assert_eq!(form.visible_error("name"), Some("Name is required"));
 All optional widget crates are strictly opt-in behind individual features (e.g. `button`,
 `text-input`, `icons`, `linking`, `shortcuts`, `checkbox`, `toggle`, `select`, `slider`,
 `stepper`, `segmented-control`, `progress`, `date-picker`, `date-text`,
-`time-picker`, `color-picker`, `charts`, `gauge`, `svg`, `image`, `adaptive-paint`,
+`time-picker`, `color-picker`, `charts`, `gauge`, `dial`, `svg`, `image`, `adaptive-paint`,
 `haptics`, `context-menu`) and ergonomic group features. Core theming, layout (`Theme`,
 `ThemeProvider`, `UiProvider`, `Card`, `Stack`, `Row`, `Col`, `Table`, `SplitPane`,
 `FormState`, `Form`) work even with `--no-default-features`.
@@ -107,7 +107,7 @@ All optional widget crates are strictly opt-in behind individual features (e.g. 
 | `web-dom` | Yes | Browser DOM bindings (`wasm-bindgen`, `web-sys`) on `wasm32`; disable for non-browser WASM guests |
 | `forms` | No | Form controls: `checkbox`, `toggle`, `select`, `slider`, `stepper`, `segmented-control`, `progress` |
 | `pickers` | No | Native date, time, live date-text, and color pickers: `date-picker`, `date-text`, `time-picker`, `color-picker` |
-| `data-viz` | No | Data visualization & vector graphics: `charts`, `gauge`, `svg` |
+| `data-viz` | No | Data visualization & vector graphics: `charts`, `gauge`, `dial`, `svg` |
 | `media` | No | Images, adaptive OS paint colors, and declarative haptics: `image`, `adaptive-paint`, `haptics` |
 | `virtual-list` | No | Re-exports `nativeview-virtual-list` (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, `FenwickSizeTree`) and enables virtualized `DataGrid`, `TreeView`, `CodeEditor`, and (with `overlays` + `text-input`) `CommandPalette` |
 | `overlays` | No | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, date pickers, and (with `text-input`) `Combobox` |
@@ -122,7 +122,7 @@ All optional widget crates are strictly opt-in behind individual features (e.g. 
 - [`components`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=components) — Accessible UI components grouped into layout ([`Stack`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=Stack), [`Row`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=Row), [`Col`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=Col),
   [`Card`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=Card), `TabsRoot`, [`SplitPane`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=SplitPane)), inputs (`Button`, `IconButton`, `Input`,
   `Checkbox`, `Switch`, `RadioGroup`, [`Slider`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=Slider), [`RangeSlider`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=RangeSlider), [`Form`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=Form)), primitives
-  (`Icon`, `Image`, `Link`, `Progress`, `Gauge`, `Dial`, `ChartView`), tables ([`Table`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=Table)),
+  (`Icon`, `Image`, `Link`, `Progress`, `Gauge`, `ChartView`), tables ([`Table`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=Table)),
   overlays, feedback, selection, date pickers, and virtual lists.
 - [`form`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=form) — Headless typed [`FormState`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=FormState), [`FieldState`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=FieldState), [`FormController`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=FormController), and binary
   crash-atomic draft persistence ([`FormDraftStore`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=FormDraftStore)).

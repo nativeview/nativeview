@@ -117,7 +117,7 @@ fn structural_workflow_invariants() {
     assert!(t.contains("git push --atomic origin HEAD \"refs/tags/${VERSION}\""));
     assert!(!t.contains("name: npm-stage"));
     assert!(t.contains("cargo fetch --locked"));
-    assert!(t.contains("nativeview-physics"));
+    assert!(t.contains("crates layers --version \"$VERSION\""));
     assert!(t.contains("crates_pace_seconds:"));
     assert!(t.contains("NV_CRATES_PACE_SECONDS: ${{ inputs.crates_pace_seconds || '0' }}"));
     assert!(t.contains("NPM_BOOTSTRAP_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}"));
@@ -186,15 +186,12 @@ fn stage1_preflight_checks_present() {
     for needle in [
         "release check-versions",
         "cargo xtask codegen abi --check",
+        "cargo xtask codegen specs --check",
         "cargo fetch --locked",
+        "crates layers --version \"$VERSION\"",
         "cargo package --locked -p",
         "scripts/publish-npm.sh",
         "scripts/publish-pub.sh",
-        "nativeview-abi-macros",
-        "nativeview-hash",
-        "nativeview-i18n",
-        "nativeview-physics",
-        "nativeview-timer",
     ] {
         assert!(s1.contains(needle), "stage 1 lacks {needle}");
     }
