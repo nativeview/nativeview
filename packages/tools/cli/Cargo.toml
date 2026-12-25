@@ -26,11 +26,13 @@ path = "src/main.rs"
 bytes = { workspace = true }
 clap = { workspace = true }
 crossbeam-channel = { workspace = true }
+flate2 = { workspace = true }
 gethostname = { workspace = true }
 notify = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 socket2 = { workspace = true }
+tar = { workspace = true }
 toml = { workspace = true }
 tokio = { workspace = true }
 tungstenite = { workspace = true }
@@ -52,10 +54,12 @@ nativeview-runtime = { workspace = true }
 nativeview-codegen = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client", "server"] }
 nativeview-mdx = { workspace = true, features = ["highlight-full"] }
+nativeview-animated-icons = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-icons = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-linking = { workspace = true }
+nativeview-lottie = { workspace = true }
 nativeview-shader = { workspace = true }
 nativeview-shader-compiler = { workspace = true }
 nativeview-splash = { workspace = true }

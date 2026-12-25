@@ -9,6 +9,12 @@ pub use nativeview_accessibility_web as accessibility_web;
 /// Adaptive system paint colors and semantic tones across platforms.
 #[cfg(feature = "ui")]
 pub use nativeview_adaptive_paint as adaptive_paint;
+/// Zero-cost animated vector icon packs (`NVAP` v1) and runtime registry built on `nv.res.lottie`.
+#[cfg(feature = "ui")]
+pub use nativeview_animated_icons as animated_icons;
+/// Compile-time `animated_icon!()` and `animated_icon_pack!()` proc-macros.
+#[cfg(feature = "ui")]
+pub use nativeview_animated_icons_macros as animated_icons_macros;
 /// Native button (`nv.button`) and unstyled pressable (`nv.pressable`) module.
 #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web-controls"))]
 pub use nativeview_button as button;

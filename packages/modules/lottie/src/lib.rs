@@ -44,8 +44,8 @@ pub use eval::{
 };
 pub use format::{
     compute_lottie_content_hash, compute_lottie_resource_hash, compute_lottie_slots_resource_hash,
-    validate_lottie_slot_overrides_words, validate_lottie_words, IntoLottieKey, LottieAsset,
-    LottieAssetView, LottieHeader, LottieMarker, LottieSlotDef, LottieSlotOverrides,
+    validate_lottie_slot_overrides_words, validate_lottie_words, BakedLottieWords, IntoLottieKey,
+    LottieAsset, LottieAssetView, LottieHeader, LottieMarker, LottieSlotDef, LottieSlotOverrides,
     LottieSlotOverridesBuilder, LottieSlotOverridesView, LOTTIE_ASSET_KIND, LOTTIE_SLOTS_KIND,
     MAX_LOTTIE_WORDS,
 };

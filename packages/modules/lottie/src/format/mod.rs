@@ -194,10 +194,47 @@ pub fn compute_lottie_resource_hash(words: &[u32]) -> u64 {
     nativeview_hash::xxh64(words_as_le_bytes(words), LOTTIE_ASSET_KIND.0)
 }
 
+/// Typed resource proof emitted by animated-icon proc-macros after host-side validation.
+#[doc(hidden)]
+pub type BakedLottieWords = PrevalidatedWords<'static, LottieAsset>;
+
+#[derive(Debug, Clone)]
+enum LottieWords {
+    Static(&'static [u32]),
+    Shared(Arc<[u32]>),
+}
+
+impl LottieWords {
+    #[inline(always)]
+    const fn as_static(&self) -> Option<&'static [u32]> {
+        match self {
+            Self::Static(s) => Some(s),
+            Self::Shared(_) => None,
+        }
+    }
+
+    #[inline(always)]
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Static(s) => s,
+            Self::Shared(a) => a,
+        }
+    }
+}
+
+impl PartialEq for LottieWords {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for LottieWords {}
+
 /// Immutable, validated, content-hashed compiled Lottie animation (`nv.res.lottie`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LottieAsset {
-    words: Arc<[u32]>,
+    words: LottieWords,
     resource_hash: u64,
 }
 
@@ -221,9 +258,34 @@ impl LottieAsset {
         let arc: Arc<[u32]> = Arc::from(words);
         let resource_hash = compute_lottie_resource_hash(&arc);
         Some(Self {
-            words: arc,
+            words: LottieWords::Shared(arc),
             resource_hash,
         })
+    }
+
+    /// Validates and wraps a `'static` canonical `nv.res.lottie` word slice with **zero heap
+    /// allocations**; returns `None` if invalid.
+    #[must_use]
+    pub fn from_static_words(words: &'static [u32]) -> Option<Self> {
+        if !validate_lottie_words(words) {
+            return None;
+        }
+        let resource_hash = compute_lottie_resource_hash(words);
+        Some(Self {
+            words: LottieWords::Static(words),
+            resource_hash,
+        })
+    }
+
+    /// Wraps compile-time pre-validated `'static` words with **zero runtime validation, hashing,
+    /// or heap allocation**.
+    #[inline]
+    #[must_use]
+    pub const fn from_baked_words(baked: BakedLottieWords) -> Self {
+        Self {
+            words: LottieWords::Static(baked.as_slice()),
+            resource_hash: baked.hash(),
+        }
     }
 
     pub(crate) fn from_built_words(mut words: Vec<u32>) -> Option<Self> {
@@ -239,7 +301,7 @@ impl LottieAsset {
         let arc: Arc<[u32]> = Arc::from(words);
         let resource_hash = compute_lottie_resource_hash(&arc);
         Some(Self {
-            words: arc,
+            words: LottieWords::Shared(arc),
             resource_hash,
         })
     }
@@ -248,14 +310,21 @@ impl LottieAsset {
     #[inline]
     #[must_use]
     pub fn view(&self) -> LottieAssetView<'_> {
-        LottieAssetView(&self.words)
+        LottieAssetView(self.words.as_slice())
     }
 
     /// Raw canonical `u32` words backing this asset.
     #[inline]
     #[must_use]
     pub fn as_words(&self) -> &[u32] {
-        &self.words
+        self.words.as_slice()
+    }
+
+    /// Returns the `'static` backing slice when this asset was built from static words (0-alloc).
+    #[inline]
+    #[must_use]
+    pub const fn as_static_words(&self) -> Option<&'static [u32]> {
+        self.words.as_static()
     }
 
     /// Decoded header metadata (`width`, `height`, `fps`, `in_frame`, `out_frame`, counts).
@@ -306,6 +375,13 @@ impl LottieAsset {
 pub struct LottieAssetView<'a>(pub(crate) &'a [u32]);
 
 impl<'a> LottieAssetView<'a> {
+    /// Constructs a zero-copy view directly from pre-validated flat words.
+    #[inline(always)]
+    #[must_use]
+    pub const fn from_baked(baked: PrevalidatedWords<'a, LottieAsset>) -> Self {
+        Self(baked.as_slice())
+    }
+
     /// Raw validated words backing this view.
     #[inline(always)]
     #[must_use]
@@ -510,11 +586,11 @@ impl FlatResource for LottieAsset {
         // SAFETY: `LottieAsset` is only constructed after `validate_lottie_words(&words)` succeeds,
         // `MAX_LOTTIE_WORDS <= MAX_RESOURCE_WORDS`, `resource_hash` is computed with `Self::KIND.0`,
         // and `LottieAsset` embeds zero child `ResourceId`s.
-        Some(unsafe { PrevalidatedWords::new_unchecked(&self.words, self.resource_hash) })
+        Some(unsafe { PrevalidatedWords::new_unchecked(self.words.as_slice(), self.resource_hash) })
     }
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        out.extend_from_slice(&self.words);
+        out.extend_from_slice(self.words.as_slice());
         true
     }
 

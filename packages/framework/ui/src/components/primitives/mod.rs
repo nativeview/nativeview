@@ -5,6 +5,8 @@
 //! `nv.progress`, `nv.date_text`, `nv.chart`) directly into `NodeStore` and composes caller
 //! [`crate::ModifierList`]s via `.with(with)` with zero extra wrapper nodes.
 
+#[cfg(feature = "animated-icons")]
+pub mod animated_icon;
 pub mod attributed_text;
 pub mod avatar;
 #[cfg(feature = "dial")]
@@ -65,6 +67,15 @@ use nativeview_view::{component, table_value, AriaProps, ModifierList, OptProp, 
 pub use self::attributed_text::{
     AttributedText, DiffSpan, DiffSpanKind, SpanIndicator, TextSpan, TextSpanTone,
 };
+#[cfg(feature = "animated-icons")]
+pub use self::animated_icon::{
+    compile_icon_slots, provide_animated_icon_registry, AnimatedIcon, AnimatedIconDef,
+    AnimatedIconFlags, AnimatedIconPack, AnimatedIconRegistry, AnimatedIconSource,
+    AnimatedIconTrigger, IconRenderingMode, IconStyleVariant, OwnedAnimatedIconPack,
+    ResolvedAnimatedIcon, StaticAnimatedIconPack,
+};
+#[cfg(all(feature = "animated-icons", not(feature = "icons")))]
+pub use self::animated_icon::IconSize;
 #[cfg(feature = "icons")]
 pub use self::icon::{
     icon_modifier, provide_icon_registry, themed_icon, Icon, IconDef, IconFlags, IconPack, IconRegistry,

@@ -354,6 +354,15 @@ pub use components::{DateText, DateTextMode};
 pub use components::{GradientStop, Dial, DialMarker, DialPaint, DialScale, DialShape};
 #[cfg(feature = "gauge")]
 pub use components::{Gauge, GaugeStyle};
+#[cfg(feature = "animated-icons")]
+pub use components::{
+    compile_icon_slots, provide_animated_icon_registry, AnimatedIcon, AnimatedIconDef,
+    AnimatedIconFlags, AnimatedIconPack, AnimatedIconRegistry, AnimatedIconSource,
+    AnimatedIconTrigger, IconRenderingMode, IconStyleVariant, OwnedAnimatedIconPack,
+    ResolvedAnimatedIcon, StaticAnimatedIconPack,
+};
+#[cfg(all(feature = "animated-icons", not(feature = "icons")))]
+pub use components::IconSize;
 #[cfg(feature = "icons")]
 pub use components::{
     icon_modifier, provide_icon_registry, themed_icon, Icon, IconDef, IconFlags, IconPack, IconRegistry,

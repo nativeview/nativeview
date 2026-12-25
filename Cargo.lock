@@ -4162,6 +4162,8 @@ dependencies = [
  "nativeview-accessibility",
  "nativeview-accessibility-web",
  "nativeview-adaptive-paint",
+ "nativeview-animated-icons",
+ "nativeview-animated-icons-macros",
  "nativeview-app",
  "nativeview-backend-headless",
  "nativeview-backend-skia",
@@ -4492,6 +4494,36 @@ dependencies = [
  "nativeview-ai",
  "nativeview-host-services",
  "nativeview-hybrid-web",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-animated-icons"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-layout",
+ "nativeview-lottie",
+ "nativeview-lottie-skia",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-animated-icons-macros"
+version = "0.1.0"
+dependencies = [
+ "nativeview-animated-icons",
+ "nativeview-lottie",
+ "nativeview-store",
+ "nativeview-test-support",
  "nativeview-workspace-hack",
 ]
 
@@ -5216,8 +5248,10 @@ dependencies = [
  "bytes",
  "clap",
  "crossbeam-channel",
+ "flate2",
  "gethostname",
  "nativeview-abi",
+ "nativeview-animated-icons",
  "nativeview-assets",
  "nativeview-backend-headless",
  "nativeview-cargo",
@@ -5230,6 +5264,7 @@ dependencies = [
  "nativeview-icons",
  "nativeview-image",
  "nativeview-linking",
+ "nativeview-lottie",
  "nativeview-mdx",
  "nativeview-reactive",
  "nativeview-resources",
@@ -5257,6 +5292,7 @@ dependencies = [
  "serde_json",
  "socket2",
  "syn 2.0.119",
+ "tar",
  "tempfile",
  "tiny-skia 0.12.0",
  "tokio",
@@ -9409,6 +9445,7 @@ dependencies = [
  "nativeview-accessibility-web",
  "nativeview-adaptive-paint",
  "nativeview-ai",
+ "nativeview-animated-icons",
  "nativeview-app",
  "nativeview-backend-headless",
  "nativeview-backend-skia",
@@ -9439,6 +9476,7 @@ dependencies = [
  "nativeview-interop",
  "nativeview-layout",
  "nativeview-linking",
+ "nativeview-lottie",
  "nativeview-motion",
  "nativeview-physics",
  "nativeview-primitives",

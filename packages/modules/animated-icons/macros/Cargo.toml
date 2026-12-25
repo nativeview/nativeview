@@ -1,0 +1,30 @@
+[package]
+name = "nativeview-animated-icons-macros"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-cost compile-time animated_icon!() and animated_icon_pack!() proc-macros for nativeview-animated-icons"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+publish = false
+keywords = ["nativeview", "animated-icons", "lottie", "macros"]
+categories = ["gui"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+nativeview-animated-icons = { workspace = true, features = ["proc-macro"] }
+
+[dev-dependencies]
+nativeview-animated-icons = { workspace = true }
+nativeview-lottie = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

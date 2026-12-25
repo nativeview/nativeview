@@ -1,0 +1,39 @@
+[package]
+name = "nativeview-animated-icons"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-cost animated vector icon definitions, binary NVAP v1 icon packs, and runtime registry built on nv.res.lottie v2"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+publish = false
+keywords = ["nativeview", "animated-icons", "lottie", "icons", "vector"]
+categories = ["gui"]
+
+[features]
+default = []
+# Token-stream builders (`macro_support`) shared with `nativeview-animated-icons-macros`.
+proc-macro = []
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-lottie = { workspace = true }
+nativeview-resources = { workspace = true }
+nativeview-store = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-backend-skia = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
+nativeview-lottie-skia = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

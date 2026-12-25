@@ -33,6 +33,7 @@ data-viz = ["charts", "gauge", "dial", "svg"]
 media = ["image", "adaptive-paint", "haptics"]
 all-widgets = [
     "core-controls",
+    "animated-icons",
     "forms",
     "pickers",
     "data-viz",
@@ -49,6 +50,11 @@ button = ["dep:nativeview-button", "nativeview-primitives/button"]
 glass = ["dep:nativeview-glass"]
 text-input = ["dep:nativeview-text-input", "nativeview-primitives/text-input"]
 ai = ["dep:nativeview-ai", "text-input"]
+animated-icons = [
+    "dep:nativeview-animated-icons",
+    "dep:nativeview-lottie",
+    "nativeview-lottie/view",
+]
 icons = ["dep:nativeview-icons", "svg"]
 linking = ["dep:nativeview-linking"]
 shortcuts = ["dep:nativeview-shortcuts"]
@@ -96,6 +102,7 @@ nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
 nativeview-adaptive-paint = { workspace = true, features = ["view"], optional = true }
 nativeview-ai = { workspace = true, optional = true }
+nativeview-animated-icons = { workspace = true, optional = true }
 nativeview-app = { workspace = true }
 nativeview-button = { workspace = true, optional = true }
 nativeview-charts = { workspace = true, optional = true }
@@ -112,6 +119,7 @@ nativeview-icons = { workspace = true, optional = true }
 nativeview-image = { workspace = true, optional = true }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-linking = { workspace = true, optional = true }
+nativeview-lottie = { workspace = true, optional = true }
 nativeview-physics = { workspace = true }
 nativeview-primitives = { version = "=0.2.0", path = "../primitives", default-features = false }
 nativeview-progress = { workspace = true, optional = true }
@@ -198,6 +206,10 @@ nativeview-workspace-hack = { workspace = true }
 [[test]]
 name = "suite"
 required-features = ["all-widgets"]
+
+[[test]]
+name = "animated_icon"
+required-features = ["animated-icons"]
 
 [[test]]
 name = "attachment_picker"

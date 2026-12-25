@@ -166,6 +166,15 @@ pub use crate::components::{ChartSelection, ChartView};
 pub use crate::components::{DateText, DateTextMode};
 #[cfg(feature = "gauge")]
 pub use crate::components::{Gauge, GaugeStyle};
+#[cfg(feature = "animated-icons")]
+pub use crate::components::{
+    compile_icon_slots, provide_animated_icon_registry, AnimatedIcon, AnimatedIconDef,
+    AnimatedIconFlags, AnimatedIconPack, AnimatedIconRegistry, AnimatedIconSource,
+    AnimatedIconTrigger, IconRenderingMode, IconStyleVariant, OwnedAnimatedIconPack,
+    ResolvedAnimatedIcon, StaticAnimatedIconPack,
+};
+#[cfg(all(feature = "animated-icons", not(feature = "icons")))]
+pub use crate::components::IconSize;
 #[cfg(feature = "icons")]
 pub use crate::components::{
     icon_modifier, provide_icon_registry, themed_icon, Icon, IconDef, IconFlags, IconPack, IconRegistry,
