@@ -3,6 +3,8 @@
 
 mod cli;
 pub(crate) mod commit;
+#[cfg(test)]
+mod commit_tests;
 mod editor;
 mod serve;
 #[cfg(test)]
@@ -18,13 +20,26 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nativeview_cargo::{canonicalize_preserving_missing, SourceRoots};
 use nativeview_edit::{
-    component, enclosing_component, made_by_position, params, shared_styles, DiskOp, Document,
-    Edit, Input, Patch, Project, StepOp,
+    component, component_has_recipe, enclosing_component, made_by_position, params, shared_styles,
+    DiskOp, Document, Edit, Input, Patch, Project, RollbackOutcome, StepId, StepOp,
 };
 use nativeview_engine::devtools::{SourceAnswer, SourceChange, SourceEdit, SourcePlace};
 
 pub(crate) use cli::{parse_place, print_answer, SourceAction};
-pub(crate) use serve::{Show, ShowReply, Started};
+pub(crate) use serve::{
+    effective_request_timeout_ms, Show, ShowReply, Started,
+};
+
+/// Result of rolling back one or more specific [`StepId`]s in [`Sources`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RollbackReport {
+    /// Rolled back the targeted step(s) on disk; lists restored file paths.
+    Reverted(Vec<PathBuf>),
+    /// Every targeted step had already been undone or dropped; no files changed.
+    AlreadyUndone,
+    /// Newer overlapping edits conflicted with the rollback; newer edits were preserved.
+    Conflicted(Vec<PathBuf>),
+}
 
 /// Shared by the watch loop, which sees every save, and the DevTools requests.
 #[derive(Debug, Clone, Default)]
@@ -188,7 +203,7 @@ impl Sources {
     /// only after every target file commits cleanly.
     pub(crate) fn apply_step(&mut self, ops: Vec<StepOp>) -> Result<Vec<PathBuf>, String> {
         let mut next = self.project.clone();
-        let disk_ops = next.apply_step(ops).map_err(|e| e.to_string())?;
+        let (_, disk_ops) = next.apply_step(ops).map_err(|e| e.to_string())?;
         if disk_ops.is_empty() {
             return Ok(Vec::new());
         }
@@ -203,12 +218,12 @@ impl Sources {
 
     /// Derives a first variant or adds another variant to an existing `recipe!`, applying all
     /// affected files in one atomic [`Project`] step and committing them to disk.
-    /// Returns `(saved_paths, shared_style_places)`.
+    /// Returns `(step_id, saved_paths, shared_style_places)`.
     pub(crate) fn add_variant(
         &mut self,
         edit: &SourceEdit,
         variant_name: &str,
-    ) -> Result<(Vec<PathBuf>, Vec<SourcePlace>), String> {
+    ) -> Result<(StepId, Vec<PathBuf>, Vec<SourcePlace>), String> {
         for place in core::iter::once(&edit.place).chain(&edit.component) {
             if let Ok(path) = self.file_of(place) {
                 self.read(&path)?;
@@ -227,7 +242,7 @@ impl Sources {
             )
             .map_err(|e| e.to_string())?;
         if added.disk_ops.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((added.step_id, Vec::new(), Vec::new()));
         }
         let outcome = self.commit_checked(&added.disk_ops)?;
         for (path, dirs) in outcome.created_dirs {
@@ -248,7 +263,17 @@ impl Sources {
                 value: None,
             })
             .collect();
-        Ok((paths, shared))
+        Ok((added.step_id, paths, shared))
+    }
+
+    fn check_place_fresh(&self, place: &SourcePlace, found: &Found) -> Result<(), String> {
+        if place.code.is_some() {
+            let document = self.project.document(&found.path).expect("validated tracked file");
+            if place.code != text::code_at(document, found.offset) {
+                return Err(format!("the code of {place} changed in the meantime"));
+            }
+        }
+        Ok(())
     }
 
     /// Resolves `(def_path, def_offset, def_file_label, optional_call_site)` for `AddVariant`.
@@ -259,12 +284,15 @@ impl Sources {
     ) -> Result<(PathBuf, usize, String, Option<(PathBuf, usize)>), String> {
         if let Some(comp_place) = &edit.component {
             let def_found = self.find(comp_place)?;
+            self.check_place_fresh(comp_place, &def_found)?;
             let call_site = if edit.place.file != comp_place.file
                 || edit.place.line != comp_place.line
                 || edit.place.col != comp_place.col
                 || edit.place.now != comp_place.now
             {
-                self.find(&edit.place).ok().map(|f| (f.path, f.offset))
+                let use_found = self.find(&edit.place)?;
+                self.check_place_fresh(&edit.place, &use_found)?;
+                Some((use_found.path, use_found.offset))
             } else {
                 None
             };
@@ -274,6 +302,7 @@ impl Sources {
         // CLI / MCP caller supplied only `edit.place`: it may point to a `#[component]` definition,
         // a call site (`Comp(...)` / `Comp::new(...)`), or a place inside a `#[component]` body.
         let found = self.find(&edit.place)?;
+        self.check_place_fresh(&edit.place, &found)?;
         let doc = self.project.document(&found.path).expect("validated tracked file");
         let text = doc.text();
 
@@ -286,24 +315,29 @@ impl Sources {
 
         // 2. On a component call site (`Comp(...)` / `Comp::new(...)`)?
         if let Some(comp_name) = component_name_at_call(text, found.offset) {
-            let mut matches: Vec<(PathBuf, usize)> = self
-                .project
-                .documents()
-                .filter_map(|(p, d)| Some((p.clone(), component(d.text(), &comp_name)?)))
-                .collect();
-            if matches.len() == 1 {
-                let (def_path, def_offset) = matches.remove(0);
-                let label = self.display_file_label(&def_path, &edit.place.file);
-                return Ok((def_path, def_offset, label, Some((found.path, found.offset))));
-            }
-            if matches.len() > 1 {
+            if !is_builtin_view_tag(&comp_name) {
+                let mut matches: Vec<(PathBuf, usize)> = self
+                    .project
+                    .documents()
+                    .filter_map(|(p, d)| Some((p.clone(), component(d.text(), &comp_name)?)))
+                    .collect();
+                if matches.len() == 1 {
+                    let (def_path, def_offset) = matches.remove(0);
+                    let label = self.display_file_label(&def_path, &edit.place.file);
+                    return Ok((def_path, def_offset, label, Some((found.path, found.offset))));
+                }
+                if matches.len() > 1 {
+                    return Err(format!(
+                        "more than one component named `{comp_name}` exists; pass the component definition place"
+                    ));
+                }
                 return Err(format!(
-                    "more than one component named `{comp_name}` exists; pass the component definition place"
+                    "component `{comp_name}` is not defined in this app (external library or aliased component); copy it into the app or target its `#[component]` definition"
                 ));
             }
         }
 
-        // 3. Inside a `#[component]` body?
+        // 3. Inside a `#[component]` body (e.g. a built-in `Node`/`Text` or class literal)?
         if let Some(def_offset) = enclosing_component(text, found.offset) {
             return Ok((found.path, def_offset, edit.place.file.clone(), None));
         }
@@ -333,26 +367,32 @@ impl Sources {
         fallback.to_owned()
     }
 
-    /// Rolls back the most recent unified [`Project`] step on disk and discards it from redo
-    /// (called automatically when a Tier-2 rebuild fails after an automated edit such as
-    /// `AddVariant`).
-    pub(crate) fn rollback_last(&mut self) -> Result<Vec<PathBuf>, String> {
+    /// Rolls back the specified [`StepId`]s on disk (preserving any newer non-overlapping edits
+    /// and never undoing an unrelated earlier step if a step was already undone).
+    pub(crate) fn rollback_steps(&mut self, ids: &[StepId]) -> Result<RollbackReport, String> {
         let mut next = self.project.clone();
-        let Some(disk_ops) = next.rollback_last() else {
-            return Ok(Vec::new());
-        };
-        let outcome = self.commit_checked(&disk_ops)?;
-        for op in &disk_ops {
-            if let DiskOp::Delete { path, .. } = op {
-                self.created_dirs.remove(path);
+        match next.rollback_steps(ids) {
+            RollbackOutcome::Reverted(disk_ops) => {
+                let outcome = self.commit_checked(&disk_ops)?;
+                for op in &disk_ops {
+                    if let DiskOp::Delete { path, .. } = op {
+                        self.created_dirs.remove(path);
+                    }
+                }
+                for (path, dirs) in outcome.created_dirs {
+                    self.created_dirs.insert(path, dirs);
+                }
+                let paths: Vec<PathBuf> =
+                    disk_ops.into_iter().map(|op| op.path().to_path_buf()).collect();
+                self.project = next;
+                Ok(RollbackReport::Reverted(paths))
             }
+            RollbackOutcome::AlreadyUndone => {
+                self.project = next;
+                Ok(RollbackReport::AlreadyUndone)
+            }
+            RollbackOutcome::Conflicted(paths) => Ok(RollbackReport::Conflicted(paths)),
         }
-        for (path, dirs) in outcome.created_dirs {
-            self.created_dirs.insert(path, dirs);
-        }
-        let paths: Vec<PathBuf> = disk_ops.into_iter().map(|op| op.path().to_path_buf()).collect();
-        self.project = next;
-        Ok(paths)
     }
 
     /// Saves `edit`, and returns the changed files (empty when it says what the source says already).
@@ -491,15 +531,16 @@ impl Sources {
         }
     }
 
-    /// Collects shared styles for the first component referenced in `asked` (when it uses a `recipe!`).
+    /// Collects shared styles for the innermost component referenced in `asked` (matching the
+    /// DevTools `Source` pane's component selection), only when that component uses a `recipe!`.
     pub(crate) fn shared_styles_for(&self, asked: &[nativeview_engine::devtools::SourceQuestion]) -> Vec<SourcePlace> {
-        let comp_place = asked.iter().find_map(|q| q.component.as_ref());
+        let comp_place = asked.iter().rev().find_map(|q| q.component.as_ref());
         let Some(comp_place) = comp_place else { return Vec::new() };
         let Ok(found) = self.find(comp_place) else { return Vec::new() };
-        let Some(doc) = self.project.document(&found.path) else { return Vec::new() };
-        if !doc.text().contains("recipe!") {
+        if !component_has_recipe(&self.project, &found.path, found.offset) {
             return Vec::new();
         }
+        let Some(doc) = self.project.document(&found.path) else { return Vec::new() };
         shared_styles(doc.text(), found.offset)
             .into_iter()
             .map(|s| SourcePlace {
@@ -512,6 +553,30 @@ impl Sources {
             })
             .collect()
     }
+}
+
+/// Built-in `view!` primitive/control tags that belong to their enclosing `#[component]` rather
+/// than an external library component.
+fn is_builtin_view_tag(name: &str) -> bool {
+    matches!(
+        name,
+        "Node"
+            | "Text"
+            | "LeafNode"
+            | "ScrollView"
+            | "Image"
+            | "Svg"
+            | "Canvas"
+            | "For"
+            | "Show"
+            | "Match"
+            | "Switch"
+            | "Fragment"
+            | "Slot"
+            | "Dynamic"
+            | "Portal"
+            | "LazyView"
+    )
 }
 
 fn component_name_at_call(text: &str, offset: usize) -> Option<String> {

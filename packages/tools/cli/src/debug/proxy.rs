@@ -63,32 +63,36 @@ pub(crate) fn run_debug_proxy(
     let stdout = io::stdout();
     let mut reader = io::BufReader::new(stdin.lock());
     let mut writer = io::BufWriter::new(stdout.lock());
-    let ctrl_timeout = Duration::from_millis(timeout_ms.saturating_add(1_000));
 
     while let Some(raw_req) =
         read_frame(&mut reader).map_err(|e| format!("proxy stdin read failed: {e}"))?
     {
         let resp = match DevToolsRequest::from_bytes(&raw_req) {
-            Ok(request) => match send_control_request(
-                session,
-                &ControlRequest::Debug {
-                    host_id: host_id.map(str::to_owned),
-                    request,
-                    timeout_ms,
-                },
-                ctrl_timeout,
-            ) {
-                Ok(ctrl) => ctrl.debug_response.unwrap_or_else(|| DevToolsResponse::Error {
-                    code: if ctrl.status == "timeout" { 504 } else { 502 },
-                    message: ctrl
-                        .error
-                        .unwrap_or_else(|| format!("dev daemon returned status `{}`", ctrl.status)),
-                }),
-                Err(err) => DevToolsResponse::Error {
-                    code: 503,
-                    message: err,
-                },
-            },
+            Ok(request) => {
+                let req_timeout_ms =
+                    crate::source::effective_request_timeout_ms(&request, timeout_ms);
+                let ctrl_timeout = Duration::from_millis(req_timeout_ms.saturating_add(1_000));
+                match send_control_request(
+                    session,
+                    &ControlRequest::Debug {
+                        host_id: host_id.map(str::to_owned),
+                        request,
+                        timeout_ms: req_timeout_ms,
+                    },
+                    ctrl_timeout,
+                ) {
+                    Ok(ctrl) => ctrl.debug_response.unwrap_or_else(|| DevToolsResponse::Error {
+                        code: if ctrl.status == "timeout" { 504 } else { 502 },
+                        message: ctrl.error.unwrap_or_else(|| {
+                            format!("dev daemon returned status `{}`", ctrl.status)
+                        }),
+                    }),
+                    Err(err) => DevToolsResponse::Error {
+                        code: 503,
+                        message: err,
+                    },
+                }
+            }
             Err(err) => DevToolsResponse::Error {
                 code: 400,
                 message: format!("invalid NV_DEVTOOLS request: {err}"),

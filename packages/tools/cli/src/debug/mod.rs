@@ -223,14 +223,15 @@ pub(crate) fn cmd_debug(opts: DebugOptions) {
         Err(err) => fail_cli(opts.json, &err, 1),
     };
 
+    let req_timeout_ms = crate::source::effective_request_timeout_ms(&request, opts.timeout_ms);
     let ctrl_resp = match send_control_request(
         &session,
         &ControlRequest::Debug {
             host_id: opts.host.clone(),
             request,
-            timeout_ms: opts.timeout_ms,
+            timeout_ms: req_timeout_ms,
         },
-        Duration::from_millis(opts.timeout_ms.saturating_add(1_000)),
+        Duration::from_millis(req_timeout_ms.saturating_add(1_000)),
     ) {
         Ok(r) => r,
         Err(err) => fail_cli(opts.json, &err, 2),

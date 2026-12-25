@@ -96,3 +96,190 @@ fn page() -> impl View {
     assert_eq!(fs::read_to_string(&card_p).unwrap(), card_src);
     assert_eq!(fs::read_to_string(&page_p).unwrap(), page_src);
 }
+
+#[test]
+fn h2_client_timeout_scales_for_add_variant_and_server_timeout_returns_504_never_success() {
+    use std::time::Duration;
+    use nativeview_engine::devtools::DevToolsRequest;
+
+    let add_req = DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        place: SourcePlace::default(),
+        change: SourceChange::AddVariant { name: "Compact".into() },
+        component: None,
+    }));
+    let read_req = DevToolsRequest::Source(SourceRequest::Read(Vec::new()));
+    assert!(
+        super::effective_request_timeout_ms(&add_req, 5_000)
+            > super::serve::BUILD_VERIFY_WITHIN.as_millis() as u64,
+        "client timeout for AddVariant must exceed server build verification wait"
+    );
+    assert_eq!(super::effective_request_timeout_ms(&read_req, 5_000), 5_000);
+
+    // Server timeout on a verified build MUST return `Error { code: 504 }` (never false success).
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n[workspace]\n").unwrap();
+    let card_src = "#[component]\npub fn Card() -> impl View { view! { Node(class: \"p-4\") } }\n";
+    fs::write(dir.path().join("src/card.rs"), card_src).unwrap();
+    let sources = SharedSources::new(&[dir.path().join("src")]);
+    let card_p = dir.path().join("src/card.rs").canonicalize().unwrap();
+    sources.lock().adopt_build([(&card_p, &card_src.to_owned())]);
+
+    // Channel whose receiver is held alive without ever replying (simulates build exceeding wait).
+    let (triggers, _hold_rx) = unbounded::<WatchTrigger>();
+    let started = sources.start(
+        SourceRequest::Edit(SourceEdit {
+            place: SourcePlace {
+                file: "src/card.rs".into(),
+                line: 0,
+                col: 0,
+                now: Some((2, 8)),
+                ..SourcePlace::default()
+            },
+            change: SourceChange::AddVariant { name: "Compact".into() },
+            component: None,
+        }),
+        &triggers,
+    );
+    match started.finish_within(Duration::from_millis(25)) {
+        DevToolsResponse::Error { code, message } => {
+            assert_eq!(code, 504);
+            assert!(message.contains("timed out"), "{message}");
+        }
+        other => panic!("verified build timeout must return 504 error, got {other:?}"),
+    }
+}
+
+#[test]
+fn h7_refuses_library_or_aliased_component_instead_of_deriving_on_enclosing_page() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n[workspace]\n").unwrap();
+    let page_src = r#"use nativeview_ui::Button;
+use nativeview_view::{component, view, View};
+
+#[component]
+pub fn SettingsPage() -> impl View {
+    view! {
+        Node(class: "p-6") {
+            Button("Save")
+        }
+    }
+}
+"#;
+    fs::write(dir.path().join("src/page.rs"), page_src).unwrap();
+    let sources = SharedSources::new(&[dir.path().join("src")]);
+    let page_p = dir.path().join("src/page.rs").canonicalize().unwrap();
+    sources.lock().adopt_build([(&page_p, &page_src.to_owned())]);
+
+    let (triggers, _) = mock_watch_loop();
+    let edit = SourceEdit {
+        place: SourcePlace {
+            file: "src/page.rs".into(),
+            line: 0,
+            col: 0,
+            now: Some((8, 13)), // `Button("Save")` inside `SettingsPage`
+            ..SourcePlace::default()
+        },
+        change: SourceChange::AddVariant { name: "Compact".into() },
+        component: None,
+    };
+    let resp = sources.serve(SourceRequest::Edit(edit), &triggers);
+    match resp {
+        DevToolsResponse::Error { message, .. } => {
+            assert!(message.contains("Button"), "{message}");
+            assert!(message.contains("not defined in this app"), "{message}");
+        }
+        other => panic!("must refuse external Button instead of deriving on SettingsPage, got {other:?}"),
+    }
+    assert_eq!(fs::read_to_string(&page_p).unwrap(), page_src);
+}
+
+#[test]
+fn m8_and_m10_stale_call_site_errors_propagate_and_shared_styles_target_innermost_recipe_component() {
+    use nativeview_engine::devtools::SourceQuestion;
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n[workspace]\n").unwrap();
+    let src = r#"use nativeview_style::{recipe, TypedStyle};
+use nativeview_view::{component, view, View};
+
+recipe! {
+    struct OtherRecipe {
+        slots: { root },
+        base: { root: "p-1" },
+    }
+}
+
+#[component]
+pub fn PlainComp() -> impl View {
+    let s = TypedStyle::new().gap(4.0);
+    view! { Node(class: "p-4", style: s) }
+}
+
+#[component]
+pub fn OuterWithRecipe() -> impl View {
+    let outer_s = TypedStyle::new().gap(8.0);
+    let look = OtherRecipeProps::default();
+    view! { Node(class: OtherRecipe.root(look), style: outer_s) { PlainComp() } }
+}
+"#;
+    fs::write(dir.path().join("src/ui.rs"), src).unwrap();
+    let sources = SharedSources::new(&[dir.path().join("src")]);
+    let p = dir.path().join("src/ui.rs").canonicalize().unwrap();
+    sources.lock().adopt_build([(&p, &src.to_owned())]);
+
+    // M8: stale `code` on call site must be refused with "changed in the meantime", not silently ignored!
+    let (triggers, _) = mock_watch_loop();
+    let stale_edit = SourceEdit {
+        place: SourcePlace {
+            file: "src/ui.rs".into(),
+            line: 21,
+            col: 67,
+            code: Some("DifferentComp()".into()),
+            ..SourcePlace::default()
+        },
+        change: SourceChange::AddVariant { name: "Compact".into() },
+        component: Some(SourcePlace {
+            file: "src/ui.rs".into(),
+            line: 12,
+            col: 8,
+            ..SourcePlace::default()
+        }),
+    };
+    let resp = sources.serve(SourceRequest::Edit(stale_edit), &triggers);
+    match resp {
+        DevToolsResponse::Error { message, .. } => {
+            assert!(message.contains("changed in the meantime"), "{message}");
+        }
+        other => panic!("stale call site must error, got {other:?}"),
+    }
+
+    // M10: `asked` lists outer (`OuterWithRecipe`, uses `OtherRecipe`) first and innermost
+    // (`PlainComp`, NO recipe — even though `OtherRecipe` exists in the same file!) last.
+    // `shared_styles_for` MUST match the innermost component (last) AND return EMPTY because
+    // `PlainComp` itself does not use a `recipe!`!
+    let asked = vec![
+        SourceQuestion {
+            place: SourcePlace { file: "src/ui.rs".into(), line: 21, col: 13, ..SourcePlace::default() },
+            input: None,
+            component: Some(SourcePlace { file: "src/ui.rs".into(), line: 18, col: 8, ..SourcePlace::default() }),
+        },
+        SourceQuestion {
+            place: SourcePlace { file: "src/ui.rs".into(), line: 14, col: 13, ..SourcePlace::default() },
+            input: None,
+            component: Some(SourcePlace { file: "src/ui.rs".into(), line: 12, col: 8, ..SourcePlace::default() }),
+        },
+    ];
+    assert!(
+        sources.lock().shared_styles_for(&asked).is_empty(),
+        "PlainComp does not use a recipe!, so shared_styles_for must be empty"
+    );
+
+    // When innermost IS `OuterWithRecipe` (which DOES use `OtherRecipe`), `shared_styles_for`
+    // returns both the `TypedStyle::new()` builder and the `style: outer_s` binding!
+    let asked_outer = vec![asked[0].clone()];
+    let outer_shared = sources.lock().shared_styles_for(&asked_outer);
+    assert_eq!(outer_shared.len(), 2, "expected TypedStyle builder + style arg: {outer_shared:?}");
+}

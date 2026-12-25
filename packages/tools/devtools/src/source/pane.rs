@@ -61,6 +61,7 @@ pub(crate) fn source_pane_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
 }
 
 /// Inline form for naming and creating a new variant (Enter creates, Escape cancels).
+/// Locks inputs and displays a building status while the Tier-2 verification is in flight.
 fn variant_form<P: Fn() -> DevToolsPalette + Copy + 'static>(
     state: &DevToolsState,
     pal: P,
@@ -69,7 +70,24 @@ fn variant_form<P: Fn() -> DevToolsPalette + Copy + 'static>(
     Show::new(
         move || open.adding_variant(),
         move || {
-            let (draft_state, gen_state, typed, submitted, escaped, btn_submit, btn_cancel, err_state) = (
+            let (
+                draft_state,
+                gen_state,
+                disabled_state,
+                typed,
+                submitted,
+                escaped,
+                btn_submit,
+                btn_cancel,
+                can_submit,
+                can_cancel,
+                pending_state,
+                err_state,
+            ) = (
+                state.clone(),
+                state.clone(),
+                state.clone(),
+                state.clone(),
                 state.clone(),
                 state.clone(),
                 state.clone(),
@@ -110,6 +128,7 @@ fn variant_form<P: Fn() -> DevToolsPalette + Copy + 'static>(
                                         test_id: "nv-dt-variant-name",
                                         placeholder: "Variant name (e.g. Compact)",
                                         accessibility_label: "New variant name",
+                                        disabled: move || disabled_state.variant_submitting(),
                                         value: move || draft_state.variant_draft(),
                                         value_gen: move || gen_state.variant_gen(),
                                         on_change: move |text: String| typed.set_variant_draft(text),
@@ -121,17 +140,26 @@ fn variant_form<P: Fn() -> DevToolsPalette + Copy + 'static>(
                             pal,
                             "nv-dt-variant-submit",
                             "Create",
-                            || true,
+                            move || !can_submit.variant_submitting(),
                             move || btn_submit.submit_add_variant(None),
                         ))
                         .child(step(
                             pal,
                             "nv-dt-variant-cancel",
                             "Cancel",
-                            || true,
+                            move || !can_cancel.variant_submitting(),
                             move || btn_cancel.cancel_add_variant(),
                         )),
                 )
+                .child(Show::new(
+                    move || pending_state.variant_submitting(),
+                    move || {
+                        Node::new()
+                            .test_id("nv-dt-variant-pending")
+                            .style(move || TypedStyle::new().font_size(10.5).text_color(pal().text_muted))
+                            .child(Text("Building variant..."))
+                    },
+                ))
                 .child(Show::new(
                     move || err_shown.variant_error().is_some(),
                     move || {

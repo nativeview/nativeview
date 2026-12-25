@@ -73,14 +73,16 @@ impl McpBackend for DevDaemonBackend {
         let host_id = host
             .map(str::to_owned)
             .or_else(|| self.default_host.clone());
+        let req_timeout_ms =
+            crate::source::effective_request_timeout_ms(&request, self.timeout_ms);
         let ctrl = send_control_request(
             &session,
             &ControlRequest::Debug {
                 host_id,
                 request,
-                timeout_ms: self.timeout_ms,
+                timeout_ms: req_timeout_ms,
             },
-            Duration::from_millis(self.timeout_ms.saturating_add(1_000)),
+            Duration::from_millis(req_timeout_ms.saturating_add(1_000)),
         )?;
         ctrl.debug_response.ok_or_else(|| {
             ctrl.error

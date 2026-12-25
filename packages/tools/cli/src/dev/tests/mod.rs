@@ -6,3 +6,4 @@ mod review;
 mod live;
 mod tui;
 mod watch_loop;
+mod watch_loop_rollback;

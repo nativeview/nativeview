@@ -37,8 +37,9 @@ pub(crate) struct SourceEditing {
     answers: LocalSignal<u32>,
     /// Styles in the component that remain shared across variants.
     shared: LocalSignal<Vec<SourcePlace>>,
-    /// Inline "New variant" form visibility, draft name, inline error, and input generation.
+    /// Inline "New variant" form visibility, draft name, in-flight lock, inline error, and input generation.
     adding_variant: LocalSignal<bool>,
+    variant_submitting: LocalSignal<bool>,
     variant_draft: LocalSignal<String>,
     variant_error: LocalSignal<Option<String>>,
     variant_gen: LocalSignal<u32>,
@@ -57,6 +58,7 @@ impl SourceEditing {
             answers: LocalSignal::new(0),
             shared: LocalSignal::new(Vec::new()),
             adding_variant: LocalSignal::new(false),
+            variant_submitting: LocalSignal::new(false),
             variant_draft: LocalSignal::new(String::new()),
             variant_error: LocalSignal::new(None),
             variant_gen: LocalSignal::new(0),
@@ -133,6 +135,10 @@ impl DevToolsState {
         self.source.adding_variant.get()
     }
 
+    pub(crate) fn variant_submitting(&self) -> bool {
+        self.source.variant_submitting.get()
+    }
+
     pub(crate) fn variant_draft(&self) -> String {
         self.source.variant_draft.get()
     }
@@ -147,6 +153,9 @@ impl DevToolsState {
 
     /// Opens the inline "New variant" name input.
     pub(crate) fn begin_add_variant(&self) {
+        if untrack(|| self.source.variant_submitting.get()) {
+            return;
+        }
         self.source.variant_draft.set(String::new());
         self.source.variant_error.set(None);
         self.source.variant_gen.set(untrack(|| self.source.variant_gen.get()).wrapping_add(1));
@@ -154,14 +163,20 @@ impl DevToolsState {
     }
 
     pub(crate) fn set_variant_draft(&self, text: String) {
+        if untrack(|| self.source.variant_submitting.get()) {
+            return;
+        }
         self.source.variant_draft.set(text);
         if untrack(|| self.source.variant_error.with(Option::is_some)) {
             self.source.variant_error.set(None);
         }
     }
 
-    /// Cancels and hides the inline "New variant" input.
+    /// Cancels and hides the inline "New variant" input (ignored while a build is in flight).
     pub(crate) fn cancel_add_variant(&self) {
+        if untrack(|| self.source.variant_submitting.get()) {
+            return;
+        }
         self.source.adding_variant.set(false);
         self.source.variant_draft.set(String::new());
         self.source.variant_error.set(None);
@@ -169,6 +184,9 @@ impl DevToolsState {
 
     /// Submits a `SourceChange::AddVariant` request for the selected component.
     pub(crate) fn submit_add_variant(&self, submitted: Option<&str>) {
+        if untrack(|| self.source.variant_submitting.get()) {
+            return;
+        }
         let name = submitted
             .map(str::to_owned)
             .unwrap_or_else(|| untrack(|| self.source.variant_draft.get()));
@@ -195,24 +213,29 @@ impl DevToolsState {
         };
         self.source.draft.set(None);
         self.source.variant_error.set(None);
+        self.source.variant_submitting.set(true);
+        self.status_note.set(Some(format!("Building new variant `{name}`...")));
         let edit = SourceEdit {
             place,
             change: SourceChange::AddVariant { name },
             component: Some(defined),
         };
-        self.ask_source(SourceRequest::Edit(edit), |state, answer| match answer {
-            Ok(answer) => {
-                state.source.adding_variant.set(false);
-                state.source.variant_draft.set(String::new());
-                state.source.variant_error.set(None);
-                state.source.shared.set(answer.shared.clone());
-                state.source_changed(answer);
-            }
-            Err(why) => {
-                state.source.variant_error.set(Some(why.clone()));
-                state.status_error.set(Some(why));
-                state.source_answered();
-                state.connect_source();
+        self.ask_source(SourceRequest::Edit(edit), |state, answer| {
+            state.source.variant_submitting.set(false);
+            match answer {
+                Ok(answer) => {
+                    state.source.adding_variant.set(false);
+                    state.source.variant_draft.set(String::new());
+                    state.source.variant_error.set(None);
+                    state.source_changed(answer);
+                }
+                Err(why) => {
+                    state.status_note.set(None);
+                    state.source.variant_error.set(Some(why.clone()));
+                    state.status_error.set(Some(why));
+                    state.source_answered();
+                    state.connect_source();
+                }
             }
         });
     }
@@ -258,9 +281,7 @@ impl DevToolsState {
     fn source_changed(&self, answer: SourceAnswer) {
         self.steps_changed(&answer);
         self.status_error.set(None);
-        if !answer.shared.is_empty() {
-            self.source.shared.set(answer.shared.clone());
-        }
+        self.source.shared.set(answer.shared.clone());
         self.source.is_building.set(answer.needs_build.is_some());
         let note = format_saved_note(&answer.saved, answer.needs_build.as_deref());
         self.status_note.set(note);
@@ -359,9 +380,7 @@ impl DevToolsState {
             // Another node may be selected by now.
             if untrack(|| state.detail.with(|d| d.as_ref().map(|d| d.node_id))) == Some(node) {
                 state.source.values.set(source_values(&detail));
-                if !answer.shared.is_empty() {
-                    state.source.shared.set(answer.shared);
-                }
+                state.source.shared.set(answer.shared);
                 state.detail.set(Some(detail));
             }
         });

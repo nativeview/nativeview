@@ -137,6 +137,10 @@ pub(crate) struct Live {
     /// Hash of the content of each file when it was last built or shown, whether that worked or not.
     /// `None`: it was gone.
     seen: HashMap<PathBuf, Option<u64>>,
+    /// Hash of each file as of the last **successful** build or Tier-1 live apply. Restored into
+    /// `seen` after an automatic rollback of a failed build so pre-existing valid saves are never
+    /// silently dropped.
+    clean_seen: HashMap<PathBuf, Option<u64>>,
     /// Files that were saved while the app was built. The compiler read them before or after that, so
     /// nobody knows where the build has its places.
     unsure: HashSet<PathBuf>,
@@ -277,6 +281,7 @@ impl Live {
         self.preview = None;
         self.unsure = unsure_paths(&snap);
         self.seen = snap.seen;
+        self.clean_seen = self.seen.clone();
         self.has_failed = false;
         self.last_error = None;
     }
@@ -327,14 +332,22 @@ impl Live {
         self.last_error.as_deref()
     }
 
-    /// Updates cached disk hashes after an automatic rollback restores `paths` on disk so the
-    /// file watcher does not trigger a redundant rebuild for the restored original files.
-    pub(crate) fn mark_rolled_back(&mut self, paths: &[PathBuf]) {
+    /// Restores `seen` after an automatic rollback of a failed variant build.
+    ///
+    /// - When `native_succeeded` is `false` (the native build failed), restores `seen` back to the
+    ///   last successful `clean_seen` snapshot: files that rolled back to the last good state do
+    ///   not trigger a redundant rebuild, while any pre-existing valid save that coalesced into
+    ///   the failed build still differs from `seen` and triggers a follow-up rebuild!
+    /// - When `native_succeeded` is `true` (e.g. web failed while native adopted the variant),
+    ///   leaves `seen` at the adopted native hash so the rolled-back files immediately rebuild
+    ///   native + web back into sync.
+    pub(crate) fn mark_rolled_back(&mut self, paths: &[PathBuf], native_succeeded: bool) {
         for path in paths {
             let key = canonicalize_preserving_missing(path);
-            let hash = std::fs::read(&key).ok().map(|bytes| xxh64(&bytes, 0));
-            self.seen.insert(key.clone(), hash);
             self.saved.remove(&key);
+        }
+        if !native_succeeded {
+            self.seen = self.clean_seen.clone();
         }
         self.has_failed = false;
         self.last_error = None;
@@ -437,7 +450,9 @@ impl Live {
         let edits = read.iter().map(|(key, text)| self.edits_of(key, text)).collect::<Result<Vec<_>, _>>()?;
         let mut changed = Vec::new();
         for ((key, text), edits) in read.into_iter().zip(edits) {
-            self.seen.insert(key.clone(), Some(xxh64(text.as_bytes(), 0)));
+            let h = Some(xxh64(text.as_bytes(), 0));
+            self.seen.insert(key.clone(), h);
+            self.clean_seen.insert(key.clone(), h);
             let log = log_line(&edits);
             let before = match edits.is_empty() {
                 true => self.saved.remove(&key).unwrap_or_default(),

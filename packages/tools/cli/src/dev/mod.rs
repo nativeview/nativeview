@@ -389,13 +389,13 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
 
             let elapsed_ms = t0.elapsed().as_millis() as u64;
             let web_failed = web_err.is_some();
-            if let Some(err) = web_err
+            if let Some(ref err) = web_err
                 && web_topology_for_build.is_enabled()
                 && !desktop_enabled
                 && !pair_enabled
             {
                 coord.record_error(seq, generation, tier, files, elapsed_ms, err.clone(), Vec::new());
-                return BuildOutcome::failed(err);
+                return BuildOutcome::failed(err.clone());
             }
             let native_msg = make_dylib_reload_msg(generation, remap.native_base_gen, &built_dylib, elapsed_ms, &remap.native_remap);
             let web_reload = (!web_failed).then(|| WebDylibReload {
@@ -443,7 +443,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             {
                 coord.mark_pair_send_failed(generation, "pairing session thread exited".to_owned());
             }
-            BuildOutcome::ok(true, if web_failed { None } else { web_hash })
+            BuildOutcome::with_web_error(true, if web_failed { None } else { web_hash }, web_err)
         }
     };
 
