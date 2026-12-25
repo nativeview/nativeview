@@ -4,7 +4,9 @@ use nativeview_module_build::{
 };
 
 fn main() {
-    nativeview_codegen::build::emit_spec_bindings();
+    if !std::path::Path::new("Cargo.toml.orig").exists() {
+        nativeview_codegen::build::emit_spec_bindings();
+    }
     if !native_feature_enabled() {
         return;
     }

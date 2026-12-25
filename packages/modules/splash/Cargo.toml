@@ -9,6 +9,23 @@ readme = "README.md"
 description = "Native OS launch screen hold, geometry metrics, and handoff transitions"
 keywords = ["nativeview", "gui", "ui", "splash", "cross-platform"]
 categories = ["gui"]
+include = [
+    "/Cargo.toml",
+    "/README.md",
+    "/build.rs",
+    "/docs/**",
+    "/src/**",
+    "/tests/**",
+    "/benches/**",
+    "/apple/Sources/NativeViewSplashAppleCore/**",
+    "/windows/*.c",
+    "/windows/*.h",
+    "/windows/include/**",
+    "/linux/*.c",
+    "/linux/*.h",
+    "/linux/include/**",
+    "/cxx/include/**",
+]
 
 [package.metadata.docs.rs]
 features = ["spec", "view"]

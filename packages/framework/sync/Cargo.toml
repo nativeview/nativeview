@@ -9,6 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "sync", "crdt", "quic", "gui"]
 categories = ["network-programming", "gui"]
+include = ["/Cargo.toml", "/README.md", "/build.rs", "/docs/**", "/src/**", "/tests/**", "/benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

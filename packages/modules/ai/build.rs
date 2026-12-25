@@ -1,5 +1,7 @@
 //! Emits Swift, Kotlin/JNI, Dart, C/C++, and TypeScript SDK bindings from `src/spec.rs`.
 
 fn main() {
-    nativeview_codegen::build::emit_spec_bindings();
+    if !std::path::Path::new("Cargo.toml.orig").exists() {
+        nativeview_codegen::build::emit_spec_bindings();
+    }
 }

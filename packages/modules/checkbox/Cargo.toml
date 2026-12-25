@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Tri-state native checkbox primitive (nv.checkbox), policy, and layout hook for Native View Engine."
 keywords = ["nativeview", "gui", "ui", "checkbox", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**", "benches/**"]
+include = ["/Cargo.toml", "/README.md", "/docs/**", "/src/**", "/tests/**", "/benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

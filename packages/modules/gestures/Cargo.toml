@@ -9,6 +9,7 @@ readme = "README.md"
 description = "Composable multi-touch and trackpad gesture recognizers with RNGH-style composition, cross-node relations and custom recognizers."
 keywords = ["nativeview", "gesture", "touch", "ui", "cross-platform"]
 categories = ["gui"]
+include = ["/Cargo.toml", "/README.md", "/build.rs", "/docs/**", "/src/**", "/tests/**", "/benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

@@ -9,6 +9,7 @@ readme = "README.md"
 description = "Type-safe stack, tab, modal, and deep-link router bridged over binary navigation packets."
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
+include = ["/Cargo.toml", "/README.md", "/build.rs", "/docs/**", "/src/**", "/tests/**", "/benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

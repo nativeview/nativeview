@@ -7,7 +7,7 @@ repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 description = "Declarative particle emitter table (nv.particles), zero-alloc deterministic simulation pool, and view modifiers."
-include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**", "benches/**"]
+include = ["/Cargo.toml", "/README.md", "/docs/**", "/src/**", "/tests/**", "/benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

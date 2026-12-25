@@ -6,6 +6,23 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 description = "Zero-permission native photo/video picker, embedded inline picker view, and system camera capture"
+include = [
+    "/Cargo.toml",
+    "/README.md",
+    "/build.rs",
+    "/docs/**",
+    "/src/**",
+    "/tests/**",
+    "/benches/**",
+    "/apple/Sources/NativeViewMediaPickerAppleCore/**",
+    "/windows/*.c",
+    "/windows/*.h",
+    "/windows/include/**",
+    "/linux/*.c",
+    "/linux/*.h",
+    "/linux/include/**",
+    "/cxx/include/**",
+]
 
 [package.metadata.docs.rs]
 rustdoc-args = ["--cfg", "docsrs"]

@@ -214,6 +214,17 @@ pub fn check_spec_bindings_in(crate_dir: &Path) -> Result<EmitSpecReport, Codege
     })
 }
 
+/// Returns `true` when `crate_dir` is an extracted `.crate` tarball (either during
+/// `cargo package` / `cargo publish` verification or inside Cargo's registry cache).
+///
+/// Cargo writes `Cargo.toml.orig` (and `.cargo_vcs_info.json` when packaged from git) into every
+/// `.crate` archive. Build scripts must never modify files inside `CARGO_MANIFEST_DIR` during
+/// packaged builds.
+#[must_use]
+pub fn is_packaged_crate_dir(crate_dir: &Path) -> bool {
+    crate_dir.join("Cargo.toml.orig").is_file() || crate_dir.join(".cargo_vcs_info.json").is_file()
+}
+
 /// Core implementation of per-crate spec binding generation and drift verification.
 pub fn emit_spec_bindings_with(opts: &EmitSpecOptions<'_>) -> Result<EmitSpecReport, CodegenError> {
     let manifest_path = opts.crate_dir.join("Cargo.toml");
@@ -273,6 +284,13 @@ pub fn emit_spec_bindings_with(opts: &EmitSpecOptions<'_>) -> Result<EmitSpecRep
                 report.api_json_paths.push(path);
             }
         }
+    }
+
+    // Packaged `.crate` tarballs (`cargo publish` verification or `~/.cargo/registry/src/...`)
+    // must never have files written into or deleted from `CARGO_MANIFEST_DIR`, even when the
+    // tarball legitimately ships `apple/` or `cxx/` C/ObjC sources for `cc::Build`.
+    if !opts.check && is_packaged_crate_dir(opts.crate_dir) {
+        return Ok(report);
     }
 
     // 2. Plan target leaf writes for each present language leaf in this crate.

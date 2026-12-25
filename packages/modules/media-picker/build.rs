@@ -1,7 +1,9 @@
 //! Compiles the canonical OS-native capability core(s) for `nativeview-media-picker`.
 
 fn main() {
-    nativeview_codegen::build::emit_spec_bindings();
+    if !std::path::Path::new("Cargo.toml.orig").exists() {
+        nativeview_codegen::build::emit_spec_bindings();
+    }
     if !nativeview_module_build::native_feature_enabled() {
         return;
     }

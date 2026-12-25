@@ -7,7 +7,7 @@ repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 description = "Cross-platform home-screen, lock-screen, and Live Activity widgets core: timelines, interactive actions, crash-safe outbox state, and scene publishing"
-include = ["Cargo.toml", "README.md", "build.rs", "docs/**", "src/**", "tests/**", "benches/**"]
+include = ["/Cargo.toml", "/README.md", "/build.rs", "/docs/**", "/src/**", "/tests/**", "/benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

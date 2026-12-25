@@ -2,6 +2,8 @@
 //! shared `libnv_runtime` when building `nativeview-sync` as a loadable per-module `cdylib`.
 
 fn main() {
-    nativeview_codegen::build::emit_spec_bindings();
+    if !std::path::Path::new("Cargo.toml.orig").exists() {
+        nativeview_codegen::build::emit_spec_bindings();
+    }
     nativeview_module_build::configure_rust_module_cdylib("nativeview_sync");
 }

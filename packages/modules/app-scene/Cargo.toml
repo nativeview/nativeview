@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "build.rs", "docs/*.mdx", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewAppSceneAppleCore/**"]
+include = ["/Cargo.toml", "/README.md", "/build.rs", "/docs/*.mdx", "/src/**", "/tests/**", "/benches/**", "/apple/Sources/NativeViewAppSceneAppleCore/**"]
 
 [package.metadata.docs.rs]
 features = ["spec"]

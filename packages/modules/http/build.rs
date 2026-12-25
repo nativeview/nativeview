@@ -3,7 +3,9 @@
 //! (`cargo xtask module build http`), and compiles the WinHTTP transport for the `native` feature.
 
 fn main() {
-    nativeview_codegen::build::emit_spec_bindings();
+    if !std::path::Path::new("Cargo.toml.orig").exists() {
+        nativeview_codegen::build::emit_spec_bindings();
+    }
     nativeview_module_build::configure_rust_module_cdylib("nativeview_http");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
     #[cfg(feature = "native")]

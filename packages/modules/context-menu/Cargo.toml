@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Declarative native context menu primitive (nv.context_menu), flat ContextMenuSpec and ContextMenuDeferred resources, ContextMenuEvent ABI, and shared visual policy for Native View Engine."
 keywords = ["nativeview", "gui", "ui", "context-menu", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "assets/**", "docs/**", "src/**", "tests/**", "benches/**"]
+include = ["/Cargo.toml", "/README.md", "/assets/**", "/docs/**", "/src/**", "/tests/**", "/benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

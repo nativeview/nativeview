@@ -7,7 +7,7 @@ repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 description = "Experimental opt-in compiler from NvSceneView to Apple 0xD1561A71 .chrono-timeline DisplayList Protobuf archives"
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["/Cargo.toml", "/README.md", "/src/**", "/tests/**", "/benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

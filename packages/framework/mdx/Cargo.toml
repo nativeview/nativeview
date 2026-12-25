@@ -9,6 +9,7 @@ readme = "README.md"
 description = "Zero-runtime-JS Markdown/MDX parser, frontmatter validator, and AST renderer for Native View Engine."
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
+include = ["/Cargo.toml", "/README.md", "/build.rs", "/docs/**", "/src/**", "/tests/**", "/benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

@@ -331,3 +331,37 @@ fn stamp_sha256_and_drift_detection_fail_loudly_on_stale_bindings_or_spec_edits(
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn emit_spec_bindings_skips_manifest_writes_in_packaged_tarball() {
+    let root = temp_dir("packaged-tarball");
+    let crate_dir = root.join("demo");
+    let out_dir = root.join("out");
+    write_crate_fixture(&crate_dir, &["apple", "cxx", "dart"], &minimal_spec("demo", "Demo"));
+    fs::write(crate_dir.join("Cargo.toml.orig"), "[package]\nname = \"demo\"\n").unwrap();
+
+    let opts = EmitSpecOptions {
+        crate_dir: &crate_dir,
+        out_dir: Some(&out_dir),
+        target_docs_api_dir: None,
+        source_file_prefix: None,
+        check: false,
+        emit_cargo_directives: false,
+    };
+    let report = emit_spec_bindings_with(&opts).expect("packaged emit must succeed");
+    assert!(report.written_files.is_empty(), "must not write into packaged crate_dir");
+    assert!(
+        !crate_dir.join(SPEC_STAMP_FILE).exists(),
+        "must not create nv_spec.generated.stamp in packaged crate_dir"
+    );
+    assert!(
+        !crate_dir.join("dart/lib/src/demo_hybrid.generated.dart").exists(),
+        "must not write generated leaf files in packaged crate_dir"
+    );
+    assert!(
+        out_dir.join(SPEC_API_OUT_FILE).is_file(),
+        "OUT_DIR nv_spec_api.json is still emitted"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

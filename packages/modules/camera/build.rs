@@ -52,7 +52,9 @@ fn apply_pkg_config(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    nativeview_codegen::build::emit_spec_bindings();
+    if !std::path::Path::new("Cargo.toml.orig").exists() {
+        nativeview_codegen::build::emit_spec_bindings();
+    }
     println!("cargo:rerun-if-changed=src/policy.rs");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
 

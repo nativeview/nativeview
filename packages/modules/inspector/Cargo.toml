@@ -7,7 +7,7 @@ repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 description = "Pure-spec visual layout inspector capability for Native View Engine"
-include = ["Cargo.toml", "README.md", "docs/**", "src/**", "benches/**"]
+include = ["/Cargo.toml", "/README.md", "/docs/**", "/src/**", "/benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

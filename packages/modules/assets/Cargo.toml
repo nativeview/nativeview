@@ -9,6 +9,17 @@ readme = "README.md"
 description = "Standalone NV `asset://<rel>` bundled and remote asset capability module (app bundle / exe-relative AssetSource, binary assets.nvmanifest, Remote/HybridAssetSource, web URL mapping)"
 keywords = ["nativeview", "assets", "resources", "gui", "cross-platform"]
 categories = ["gui"]
+include = [
+    "/Cargo.toml",
+    "/README.md",
+    "/build.rs",
+    "/docs/**",
+    "/src/**",
+    "/tests/**",
+    "/benches/**",
+    "/apple/Sources/NativeViewAssetsAppleCore/**",
+    "/cxx/include/nv/assets/**",
+]
 
 [package.metadata.nativeview]
 spec = "src/spec.rs"

@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Web DOM and SSR table system renderer for `nativeview-web-html` semantic elements."
 keywords = ["nativeview", "wasm", "dom", "web", "gui"]
 categories = ["web-programming", "gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["/Cargo.toml", "/README.md", "/src/**", "/tests/**", "/benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

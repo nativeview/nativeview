@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Compile-time shader! and include_shader! proc-macros with WESL multi-file dependency tracking, pre-compiled 6-target ShaderSource bundles, and reflection-generated typed uniform builders for Native View Engine."
 keywords = ["nativeview", "shader", "wgsl", "wesl", "proc-macro"]
 categories = ["development-tools::procedural-macro-helpers", "graphics", "rendering"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**"]
+include = ["/Cargo.toml", "/README.md", "/src/**", "/tests/**"]
 
 [package.metadata.docs.rs]
 all-features = true

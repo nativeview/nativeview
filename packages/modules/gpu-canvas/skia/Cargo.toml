@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Skia external-texture bridge (GpuSurface, GpuSurfaceFrameHub, GpuSurfaceSkiaSystem) and shared-FontSystem CosmicGlyphRasterizer for nativeview-gpu-canvas."
 keywords = ["nativeview", "skia", "gpu-canvas", "graphics", "gui"]
 categories = ["graphics", "rendering", "gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**"]
+include = ["/Cargo.toml", "/README.md", "/src/**", "/tests/**"]
 
 [package.metadata.docs.rs]
 rustdoc-args = ["--cfg", "docsrs"]

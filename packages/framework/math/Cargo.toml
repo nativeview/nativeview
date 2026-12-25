@@ -9,6 +9,7 @@ readme = "README.md"
 description = "Standalone pure-Rust LaTeX math parser, spoken-text accessibility label generator, TeX box/SVG renderer, and declarative NativeView MathView component."
 keywords = ["nativeview", "latex", "math", "svg", "gui"]
 categories = ["gui", "rendering", "text-processing"]
+include = ["/Cargo.toml", "/README.md", "/build.rs", "/docs/**", "/src/**", "/tests/**", "/benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true
