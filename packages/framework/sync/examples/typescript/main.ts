@@ -28,7 +28,6 @@ class LocalSyncTransport implements NvServiceTransport {
     switch (methodId) {
       case SyncMethods.createRoom: {
         r.readStr();
-        r.readU64();
         this.nextRoom += 1n;
         w.putU64(this.nextRoom);
         return w.toBytes();

@@ -69,7 +69,6 @@ private class LoopbackSyncTransport : NvTransport {
             SyncDirectConstants.METHOD_CREATE_ROOM -> {
                 val r = WireCodec.Reader(request)
                 r.readStr()
-                r.readU64()
                 r.requireEnd()
                 val id = nextRoom++
                 rooms.add(id)

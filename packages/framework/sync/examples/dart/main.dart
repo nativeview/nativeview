@@ -21,7 +21,6 @@ final class _LocalSyncTransport implements NvServiceTransport {
     switch (methodId) {
       case SyncDirectConstants.methodCreateRoom:
         r.readStr();
-        r.readU64();
         w.putU64(++_nextRoom);
         return w.toBytes();
       case SyncDirectConstants.methodDestroyRoom:

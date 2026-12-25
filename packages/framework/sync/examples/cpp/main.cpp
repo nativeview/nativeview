@@ -24,7 +24,6 @@ class LocalSyncTransport final : public nv::host::ServiceTransport {
     switch (method_id) {
       case NV_MOD_SYNC_METHOD_CREATE_ROOM: {
         (void)r.read_str();
-        (void)r.read_u64();
         w.put_u64(++next_room_);
         return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
       }

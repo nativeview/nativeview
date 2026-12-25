@@ -28,7 +28,6 @@ private class LocalSyncTransport : NvTransport {
         return when (methodId) {
             SyncDirectConstants.METHOD_CREATE_ROOM -> {
                 r.readStr()
-                r.readU64()
                 w.putU64(++nextRoom)
                 w.toByteArray()
             }
