@@ -82,7 +82,7 @@ pub use crate::components::{
     use_time_travel, use_tooltip_trigger, use_window_display_cutout, use_window_safe_area_insets,
     use_workbench_state, with_input_states, with_pressable_states, with_subtle_nav_states,
     wrap_text_lines, is_accessory_visible, keyboard_sticky_bottom_offset, AccessoryVisibility,
-    AppShell, AttributedText, Badge, BadgeVariant, Card, CardVariant, Col, Collapsible,
+    AppShell, AttributedText, Avatar, AvatarGroup, Badge, BadgeVariant, Card, CardVariant, Col, Collapsible,
     ComponentWorkbench, ControlAction, DiffSpan, DiffSpanKind, DisplayCutout, DisplayCutoutEdge,
     DisplayCutoutFlags, DisplayCutoutKind, DisplayFeature, DockAction, DockGroupId, DockHandle,
     DockLayout, DockNode, DockPanel, DockPanelRenderer, DockSplitId, DockTreeState, DockZone,

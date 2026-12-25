@@ -248,6 +248,7 @@ pub use overlays::{
     HOVER_CARD_OPEN_DELAY_MS,
 };
 pub use pan::{PanEvent, PanNodeExt, PanPhase};
+pub use primitives::avatar::{initials, Avatar, AvatarGroup};
 pub use primitives::{
     AttributedText, DiffSpan, DiffSpanKind, SpanIndicator, TextSpan, TextSpanTone,
 };

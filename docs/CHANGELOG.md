@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## People as circles
+
+- **`Avatar`** in `nativeview-ui` shows the initials of a name, and a picture over them. The initials stand there from the first frame and stay when the picture does not load. Names in scripts without upper case give one letter.
+- **`AvatarGroup`** shows several people side by side and sums up those there is no room for. A screen reader hears one group with every name.
+
+---
+
 ## A web app that knows it is being printed
 
 - **`Printing`** (`nativeview-interop`) is a trait that is true from `beforeprint` to `afterprint`. The frame for it is there before the browser draws the paper, so a dark app can print with its light theme. Without it, light text was printed on white. Styles alone keep using `print:`.

@@ -6,6 +6,7 @@
 //! [`crate::ModifierList`]s via `.with(with)` with zero extra wrapper nodes.
 
 pub mod attributed_text;
+pub mod avatar;
 #[cfg(feature = "icons")]
 pub mod icon;
 pub mod indicators;

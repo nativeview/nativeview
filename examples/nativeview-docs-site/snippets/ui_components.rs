@@ -4,7 +4,7 @@ use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_ui::components::passage_links::{LinkSide, PassageLinks, use_passage_links};
 use nativeview_ui::prelude::*;
-use nativeview_ui::AutoResizeTextarea;
+use nativeview_ui::{AutoResizeTextarea, Avatar, AvatarGroup};
 use nativeview_view::{AnyView, Node, Text, View, component, view};
 
 // region: mount_surface
@@ -235,6 +235,23 @@ pub fn Translation() -> impl View {
         .child(text_pane(links, LinkSide::End, ["Guten Morgen.", "Wie geht es dir?"]))
 }
 // endregion: passage_links
+
+// region: avatar
+#[component]
+pub fn Author() -> impl View {
+    Node::new()
+        .style(TypedStyle::row().gap(8.0))
+        .child(Avatar::builder().name("Ada Lovelace").decorative(true).build())
+        .child(Text("Ada Lovelace"))
+}
+
+#[component]
+pub fn WhoIsHere() -> impl View {
+    let here = LocalSignal::new(vec!["Ada Lovelace".into(), "Alan Turing".into()]);
+
+    AvatarGroup::builder().names(move || here.get()).max(4).build()
+}
+// endregion: avatar
 
 fn save() {}
 fn cancel() {}

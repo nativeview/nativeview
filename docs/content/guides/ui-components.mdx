@@ -231,6 +231,19 @@ Call `minimize()` on the dock handle to dock programmatically, or pass `dock_pre
 
 </LangOnly>
 
+## Show who somebody is
+
+`Avatar` draws the initials of a name in a circle. Pass `picture` to lay an image over them: the initials stay visible until it has loaded, and when it does not load. `AvatarGroup` shows several people, for example everyone who has a document open, and sums up those there is no room for.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=avatar
+```
+
+Set `decorative` when the name stands next to the avatar. Otherwise a screen reader says it twice.
+
+</LangOnly>
+
 ## Confirm an action with a toast
 
 A toast reports the result of an action without interrupting the user. Add a `ToastProvider` once near the root, then call `use_toast()` wherever you need it.
@@ -253,7 +266,7 @@ Screen readers announce toasts automatically.
 | Forms | [Input](/api/nativeview-ui/struct.Input), [AutoResizeTextarea](/api/nativeview-ui/struct.AutoResizeTextarea), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
 | Navigation | [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |
 | Overlays | [Dialog](/api/nativeview-ui/struct.Dialog), [Sheet](/api/nativeview-ui/struct.Sheet), [SheetDock](/api/nativeview-ui/struct.SheetDock), [Popover](/api/nativeview-ui/struct.Popover), [Tooltip](/api/nativeview-ui/struct.Tooltip), [ToastProvider](/api/nativeview-ui/struct.ToastProvider) |
-| Data | [Table](/api/nativeview-ui/struct.Table), [DataGrid](/api/nativeview-ui/struct.DataGrid), [TreeView](/api/nativeview-ui/struct.TreeView), [VirtualList](/api/nativeview-ui/struct.VirtualList) |
+| Data | [Avatar](/api/nativeview-ui/struct.Avatar), [AvatarGroup](/api/nativeview-ui/struct.AvatarGroup), [Table](/api/nativeview-ui/struct.Table), [DataGrid](/api/nativeview-ui/struct.DataGrid), [TreeView](/api/nativeview-ui/struct.TreeView), [VirtualList](/api/nativeview-ui/struct.VirtualList) |
 
 Each name links to its API reference with the full list of props.
 

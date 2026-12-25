@@ -1,3 +1,4 @@
+mod avatar;
 mod busy_button;
 mod button_pressable;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "web-html"))]
