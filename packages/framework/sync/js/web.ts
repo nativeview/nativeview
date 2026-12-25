@@ -65,10 +65,7 @@ export async function loadSyncWasm(
       invokeSync(methodId: number, request: Uint8Array): Uint8Array {
         switch (methodId) {
           case SyncMethods.createRoom: {
-            const r = new _nv.WireReader(request);
-            const roomName = r.readStr();
-            r.requireEnd();
-            const h = client.createRoom(roomName);
+            const h = client.createRoom(_nv.decodeRawStr(request));
             const w = new _nv.WireWriter();
             w.putU64(h.requireRawValue());
             return w.toBytes();

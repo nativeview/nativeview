@@ -23,7 +23,8 @@ class LocalSyncTransport final : public nv::host::ServiceTransport {
     WireWriter w;
     switch (method_id) {
       case NV_MOD_SYNC_METHOD_CREATE_ROOM: {
-        (void)r.read_str();
+        std::string name;
+        if (!nv::host::decode_raw_str(request, name)) return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_CODEC, "room name"));
         w.put_u64(++next_room_);
         return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
       }

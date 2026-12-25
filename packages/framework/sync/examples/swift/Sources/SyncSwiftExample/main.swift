@@ -15,7 +15,7 @@ private final class LocalSyncTransport: NvServiceTransport, @unchecked Sendable 
         var w = WireWriter()
         switch methodId {
         case SyncDirectConstants.methodCreateRoom:
-            _ = try r.readStr()
+            _ = try nvDecodeRawStr(request)
             let id = state.withLock { s -> UInt64 in s.0 += 1; return s.0 }
             w.putU64(id)
             return w.bytes

@@ -27,7 +27,7 @@ private class LocalSyncTransport : NvTransport {
         val w = WireCodec.Writer()
         return when (methodId) {
             SyncDirectConstants.METHOD_CREATE_ROOM -> {
-                r.readStr()
+                WireCodec.decodeRawStr(request)
                 w.putU64(++nextRoom)
                 w.toByteArray()
             }
