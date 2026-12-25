@@ -22,7 +22,7 @@ public final class OverlayFocusRestore {
     /** Clear node focus: it sat inside a closed overlay (or was removed) with no modal open. */
     public static final int ACTION_BLUR = 3;
 
-    /** Host callbacks for {@link #settleHost} / {@link #completePendingTrap} (shared by Android Views & Compose). */
+    /** Host callbacks for {@link #settleHost} / {@link #completePendingTrap} (shared by Android Views and Compose). */
     public interface FocusHost {
         int focusedNode();
         boolean focusNode(int nodeId);
