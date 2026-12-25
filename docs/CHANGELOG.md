@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A web app that knows it is being printed
+
+- **`Printing`** (`nativeview-interop`) is a trait that is true from `beforeprint` to `afterprint`. The frame for it is there before the browser draws the paper, so a dark app can print with its light theme. Without it, light text was printed on white. Styles alone keep using `print:`.
+
+---
+
 ## Undo says what holds, and decides nothing for others
 
 - **Statements (`CrdtRecord::Say`, `Unsay`, `nativeview_crdt::says`)**: whether a delete, a formatting, or an entry of a list is in effect is said in one place for all slots of a room, in one operation. A statement names the earlier ones it answers. Two people who decide differently without knowing of each other leave it contested, and a contested delete hides nothing. `SyncClient::say`, `SyncDoc::stand`.

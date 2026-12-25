@@ -52,7 +52,7 @@ pub use types::{
     scoped_runtime_platform_os, set_runtime_platform_os, CanHover, ColorScheme, ContainerSize,
     DeviceFormFactor, DeviceTier, DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags,
     DisplayCutoutKind, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
-    KeyboardInsets, Locale, NvDisplayCutoutRect, PlatformOs, PointerKind, ReducedMotion,
+    KeyboardInsets, Locale, NvDisplayCutoutRect, PlatformOs, PointerKind, Printing, ReducedMotion,
     RuntimePlatformOsGuard, SafeAreaEdges, SafeAreaInsets, ScaleFactor, SizeClass, TextScale,
     UiDensity, VerticalSizeClass, ViewportOrientation,
 };

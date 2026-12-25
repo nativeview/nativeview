@@ -110,7 +110,7 @@ pub use traits::{
     DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, DisplayHdrHeadroom,
     DisplayRefreshRate, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
     KeyboardInsets, LINUX_TITLEBAR_HEIGHT_DP, Locale, MACOS_TITLEBAR_HEIGHT_DP,
-    MACOS_TRAFFIC_LIGHTS_WIDTH_DP, NvDisplayCutoutRect, PlatformOs, PointerKind, ReducedMotion,
+    MACOS_TRAFFIC_LIGHTS_WIDTH_DP, NvDisplayCutoutRect, PlatformOs, PointerKind, Printing, ReducedMotion,
     RuntimePlatformOsGuard, ScaleFactor, SizeClass,
     TextScale, TitlebarHitTestInput, TitlebarInsets, TraitEnvironment, TraitKey, TraitOverrides,
     TraitResolver, TraitStore, UiDensity, VerticalSizeClass,

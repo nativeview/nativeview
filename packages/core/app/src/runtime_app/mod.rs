@@ -238,6 +238,13 @@ impl ReactiveRuntimeApp {
             .run_in_runtime(|| traits.set::<nativeview_interop::DeviceTier>(tier))
     }
 
+    /// Updates the ambient [`nativeview_interop::Printing`] trait inside this surface's reactive
+    /// runtime, returning `true` when the value changed.
+    pub fn set_printing(&self, printing: bool) -> bool {
+        let traits = &self.traits;
+        self.surface.run_in_runtime(|| traits.set::<nativeview_interop::Printing>(printing))
+    }
+
     /// Updates the ambient [`HighContrast`] trait inside this surface's reactive runtime,
     /// returning `true` when the value changed.
     pub fn set_high_contrast(&self, high_contrast: bool) -> bool {

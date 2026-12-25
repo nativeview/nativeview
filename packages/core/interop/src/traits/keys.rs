@@ -4,7 +4,7 @@ use super::builtin::{BuiltinTraitSlot, BuiltinTraits, TraitKey};
 use super::types::{
     f32_changed, CanHover, ColorScheme, ContainerSize, DeviceFormFactor, DeviceTier, DisplayCutout,
     HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsets, Locale, PlatformOs,
-    PointerKind, ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity,
+    PointerKind, Printing, ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity,
     VerticalSizeClass, ViewportOrientation,
 };
 
@@ -101,6 +101,16 @@ impl_builtin_trait_key!(HighContrast, bool, HighContrast, high_contrast, false);
 impl_builtin_trait_key!(UiDensity, UiDensity, UiDensity, ui_density, UiDensity::Comfortable);
 impl_builtin_trait_key!(Locale, Locale, Locale, locale, Locale::EN_US);
 impl_builtin_trait_key!(DeviceTier, DeviceTier, DeviceTier, device_tier, DeviceTier::Standard);
+
+// True for a moment on one host: not worth a slot in every environment.
+impl TraitKey for Printing {
+    type Value = bool;
+
+    #[inline]
+    fn default_value() -> bool {
+        false
+    }
+}
 
 impl_builtin_f32_trait_key!(ScaleFactor, ScaleFactor, scale_factor, 1.0);
 

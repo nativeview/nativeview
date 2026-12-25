@@ -345,6 +345,22 @@ pub fn InteractiveRow(checked: LocalSignal<bool>, open: LocalSignal<bool>) -> im
 
 </LangOnly>
 
+## Printing
+
+`print:` (`MediaQuery::print()` in Rust) changes a style on paper. A page that scrolls inside of the window needs it: give the containers from the window down to the scrolling one `print:h-auto`, `print:flex-none` and `print:overflow-visible`, or only the first sheet is printed.
+
+Read the `Printing` trait where the view itself differs. It is true from `beforeprint` to `afterprint`, and its frame is committed before the browser draws the paper:
+
+<LangOnly lang="rust">
+
+```rust title="A dark app that prints with its light theme"
+let theme = move || if dark.get() && !use_trait::<Printing>() { Theme::DARK } else { Theme::LIGHT };
+```
+
+Open the print dialog from a timer, not directly from an event handler. The surface is busy with the event until the handler returns, and cannot draw another frame before the paper.
+
+</LangOnly>
+
 ## Layout Expressions (`calc()`) & CSS Grid `subgrid`
 
 Viewport units (`w-screen`, `h-screen`, `min-h-dvh`, `max-h-lvh`, `min-h-svh`), intrinsic sizing (`w-fit`, `min-w-min`, `max-w-max`), and layout math expressions (`calc()`, `min()`, `max()`, `clamp()`) evaluate natively at layout time alongside CSS Grid dynamic repetition (`auto-fill` / `auto-fit`), `grid-auto-*`, and CSS Grid Level 2 `subgrid` (`grid-cols-subgrid`, `grid-rows-subgrid`).

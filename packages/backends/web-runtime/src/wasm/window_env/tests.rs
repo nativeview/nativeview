@@ -7,6 +7,7 @@ use nativeview_backend_web::WebBackend;
 use nativeview_engine::Viewport;
 use nativeview_interop::traits::{decode_keyboard_insets_payload, decode_pointer_kind_payload, decode_safe_area_insets_payload, use_trait};
 use nativeview_abi::keyboard::{effective_bottom_inset, KeyboardInsetFlags};
+use nativeview_interop::Printing;
 use nativeview_view::{Text, View};
 
 use super::keyboard::{
@@ -58,7 +59,7 @@ fn env_signals_set_algebra() {
     let s = EnvSignals::SAFE_AREA.union(EnvSignals::KEYBOARD);
     assert!(s.contains(EnvSignals::SAFE_AREA) && s.contains(EnvSignals::KEYBOARD));
     assert!(!s.contains(EnvSignals::COLOR_SCHEME));
-    let appearance = EnvSignals::COLOR_SCHEME.union(EnvSignals::POINTER);
+    let appearance = EnvSignals::COLOR_SCHEME.union(EnvSignals::POINTER).union(EnvSignals::PRINT_END);
     assert_eq!(s.union(appearance), EnvSignals::ALL);
     assert_eq!(EnvSignals::ALL.without(s), appearance);
     assert!(EnvSignals::ALL.without(EnvSignals::ALL).is_empty());
@@ -97,6 +98,31 @@ fn encode_emits_only_changed_insets_in_canonical_order() {
     // Hiding the keyboard is a change.
     let recs = records(&encode_env_changes(&next, &base).unwrap());
     assert_eq!(decode_keyboard_insets_payload(&recs[0].1), Some(KeyboardInsets::HIDDEN));
+}
+
+#[test]
+fn printing_lasts_from_its_event_to_the_other() {
+    let (begin, end) = (EnvSignals::PRINT_BEGIN, EnvSignals::PRINT_END);
+    assert!(begin.printing(false) && begin.printing(true));
+    assert!(!end.printing(true) && !end.printing(false));
+    assert!(EnvSignals::KEYBOARD.printing(true), "a keyboard sample in between ends nothing");
+    assert!(!EnvSignals::KEYBOARD.printing(false));
+    assert!(!begin.union(end).printing(false), "both waited: the paper is out");
+    assert!(!EnvSignals::ALL.printing(true), "a surface that resumes is not being printed");
+}
+
+#[test]
+fn a_view_can_differ_on_paper() {
+    let view = || Text(|| if use_trait::<Printing>() { "paper" } else { "screen" });
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, view);
+    let mut session = WebAppSession::new_reactive(SurfaceId::ROOT, app, |_| {}, WebBackend::new(), Viewport::default());
+    session.render_and_submit().expect("frame 1");
+    for (printing, words) in [(true, "paper"), (false, "screen")] {
+        assert!(session.seed_printing(printing));
+        assert!(!session.seed_printing(printing), "said once");
+        session.render_and_submit().expect("a frame");
+        assert!(session.render_html().contains(words), "{}", session.render_html());
+    }
 }
 
 fn readout_session() -> WebAppSession {
@@ -147,6 +173,7 @@ fn keyboard_samples_reach_the_trait_store_through_window_host_events() {
         keyboard: tracker.read(sample(852.0, 852.0, false)).insets,
         color_scheme: Some(ColorScheme::Light),
         pointer_kind: None,
+        printing: false,
     };
     assert!(session.seed_host_events(&encode_env_changes(&last, &boot).unwrap()));
     last = boot;

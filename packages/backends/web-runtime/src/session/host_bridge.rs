@@ -168,6 +168,11 @@ impl WebAppSession {
         self.render_and_submit().map(Some)
     }
 
+    /// Sets [`nativeview_interop::Printing`] without committing a frame.
+    pub fn seed_printing(&mut self, printing: bool) -> bool {
+        self.app.set_printing(printing)
+    }
+
     /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) byte buffer to the app via
     /// `NV_IFACE_HOST = 5`, rendering an incremental frame if the app updated state.
     pub fn dispatch_host_events(

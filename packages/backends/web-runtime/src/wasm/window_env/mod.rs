@@ -1,11 +1,11 @@
 //! The browser window environment a surface reads as traits: safe-area insets
-//! (`env(safe-area-inset-*)`), soft-keyboard insets ([`keyboard`]) and the preferred color scheme
-//! (`prefers-color-scheme`).
+//! (`env(safe-area-inset-*)`), soft-keyboard insets ([`keyboard`]), the preferred color scheme
+//! (`prefers-color-scheme`), the primary pointer, and whether the page is being printed.
 //!
-//! One source samples all three, keeps the last delivered [`WindowEnv`], and hands only what
+//! One source samples them, keeps the last delivered [`WindowEnv`], and hands only what
 //! changed to the session: inset changes as one canonical `SERVICE_WINDOW` host-event batch
 //! (`NV_EVENT_WINDOW_SAFE_AREA_INSETS`, `NV_EVENT_WINDOW_KEYBOARD_INSETS`, the records every other
-//! host sends), the color scheme through the session's color-scheme input. Before Frame 1 the
+//! host sends), the color scheme and printing through the session's own inputs. Before Frame 1 the
 //! values are seeded without a frame; afterwards one frame commits all changes of a sample.
 
 pub mod keyboard;
@@ -74,6 +74,8 @@ pub struct WindowEnv {
     pub color_scheme: Option<ColorScheme>,
     /// Kind of the primary pointer (`(pointer: coarse)`).
     pub pointer_kind: Option<PointerKind>,
+    /// Between `beforeprint` and `afterprint`.
+    pub printing: bool,
 }
 
 impl WindowEnv {
@@ -84,6 +86,7 @@ impl WindowEnv {
         keyboard: KeyboardInsets::HIDDEN,
         color_scheme: None,
         pointer_kind: None,
+        printing: false,
     };
 }
 
@@ -102,8 +105,20 @@ impl EnvSignals {
     pub const COLOR_SCHEME: Self = Self(4);
     /// [`WindowEnv::pointer_kind`].
     pub const POINTER: Self = Self(8);
-    /// Every field.
-    pub const ALL: Self = Self(15);
+    /// [`WindowEnv::printing`] ends. It wins over [`Self::PRINT_BEGIN`]: when both had to wait, the
+    /// paper is out already.
+    pub const PRINT_END: Self = Self(16);
+    /// [`WindowEnv::printing`] begins. Only its event tells, so [`Self::ALL`] does not have it.
+    pub const PRINT_BEGIN: Self = Self(32);
+    /// Every field, sampled outside of printing.
+    pub const ALL: Self = Self(31);
+
+    /// What these signals make of [`WindowEnv::printing`].
+    #[inline]
+    #[must_use]
+    pub const fn printing(self, before: bool) -> bool {
+        !self.contains(Self::PRINT_END) && (before || self.contains(Self::PRINT_BEGIN))
+    }
 
     /// `self ∪ other`.
     #[inline]

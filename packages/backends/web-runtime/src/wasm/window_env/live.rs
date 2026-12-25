@@ -187,6 +187,7 @@ impl EnvState {
         {
             next.pointer_kind = Some(if q.matches() { PointerKind::Coarse } else { PointerKind::Fine });
         }
+        next.printing = signals.printing(next.printing);
         (next, follow_up)
     }
 
@@ -236,6 +237,9 @@ fn deliver(session: &mut WebAppSession, prev: &WindowEnv, next: &WindowEnv) {
         && let Some(scheme) = next.color_scheme
     {
         changed |= session.seed_color_scheme(scheme);
+    }
+    if next.printing != prev.printing {
+        changed |= session.seed_printing(next.printing);
     }
     if changed
         && session.frame_id() != FrameId::ZERO
@@ -368,6 +372,9 @@ impl WindowEnvGuard {
         for &(source, name) in SAFE_AREA_EVENTS {
             route(target_of(source), name, EnvSignals::SAFE_AREA);
         }
+        // The frame is committed inside of `beforeprint`: the browser draws the paper right after it.
+        route(target_of(EnvEventSource::Window), "beforeprint", EnvSignals::PRINT_BEGIN);
+        route(target_of(EnvEventSource::Window), "afterprint", EnvSignals::PRINT_END);
         // Every tier's sources: the app may switch tiers through its keyboard mode.
         for tier in BrowserKeyboardTier::ALL {
             for &(source, name) in event_sources(tier) {

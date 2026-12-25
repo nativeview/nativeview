@@ -382,6 +382,11 @@ pub struct CanHover;
 pub struct HasHardwareKeyboard;
 /// Whether the user prefers reduced motion (`bool`).
 pub struct ReducedMotion;
+/// Whether the page is being drawn for paper (`bool`, web only).
+///
+/// `MediaQuery::print()` changes single styles without a new frame. Read this trait where the view
+/// itself differs, for example to print a dark app with its light theme.
+pub struct Printing;
 /// Whether high-contrast accessibility mode is active (`bool`).
 pub struct HighContrast;
 /// Dynamic typography scale factor (`f32`, default `1.0`, clamped to `[0.5, 3.5]`).
