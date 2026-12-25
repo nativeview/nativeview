@@ -314,23 +314,25 @@ impl Sources {
         }
 
         // 2. On a component call site (`Comp(...)` / `Comp::new(...)`)?
+        // Check app-defined `#[component]` items FIRST so an app component named `Image` or `Slot`
+        // is targeted directly rather than skipped to the enclosing page.
         if let Some(comp_name) = component_name_at_call(text, found.offset) {
+            let mut matches: Vec<(PathBuf, usize)> = self
+                .project
+                .documents()
+                .filter_map(|(p, d)| Some((p.clone(), component(d.text(), &comp_name)?)))
+                .collect();
+            if matches.len() == 1 {
+                let (def_path, def_offset) = matches.remove(0);
+                let label = self.display_file_label(&def_path, &edit.place.file);
+                return Ok((def_path, def_offset, label, Some((found.path, found.offset))));
+            }
+            if matches.len() > 1 {
+                return Err(format!(
+                    "more than one component named `{comp_name}` exists; pass the component definition place"
+                ));
+            }
             if !is_builtin_view_tag(&comp_name) {
-                let mut matches: Vec<(PathBuf, usize)> = self
-                    .project
-                    .documents()
-                    .filter_map(|(p, d)| Some((p.clone(), component(d.text(), &comp_name)?)))
-                    .collect();
-                if matches.len() == 1 {
-                    let (def_path, def_offset) = matches.remove(0);
-                    let label = self.display_file_label(&def_path, &edit.place.file);
-                    return Ok((def_path, def_offset, label, Some((found.path, found.offset))));
-                }
-                if matches.len() > 1 {
-                    return Err(format!(
-                        "more than one component named `{comp_name}` exists; pass the component definition place"
-                    ));
-                }
                 return Err(format!(
                     "component `{comp_name}` is not defined in this app (external library or aliased component); copy it into the app or target its `#[component]` definition"
                 ));
@@ -367,9 +369,26 @@ impl Sources {
         fallback.to_owned()
     }
 
-    /// Rolls back the specified [`StepId`]s on disk (preserving any newer non-overlapping edits
-    /// and never undoing an unrelated earlier step if a step was already undone).
+    /// Rolls back the specified [`StepId`]s on disk (syncing targeted files from disk first so
+    /// non-overlapping editor saves made during the build are preserved while overlapping edits
+    /// report a clean conflict instead of half-reverting).
     pub(crate) fn rollback_steps(&mut self, ids: &[StepId]) -> Result<RollbackReport, String> {
+        let active_ids: Vec<StepId> =
+            ids.iter().copied().filter(|&id| self.project.has_undo_step(id)).collect();
+        let target_paths = self.project.step_paths_for(&active_ids);
+        let mut conflicted_paths: Vec<PathBuf> = Vec::new();
+        for path in &target_paths {
+            self.sync_from_disk(path)?;
+            if active_ids.iter().any(|&id| !self.project.has_undo_step(id))
+                && !conflicted_paths.contains(path)
+            {
+                conflicted_paths.push(path.clone());
+            }
+        }
+        if !conflicted_paths.is_empty() {
+            return Ok(RollbackReport::Conflicted(conflicted_paths));
+        }
+
         let mut next = self.project.clone();
         match next.rollback_steps(ids) {
             RollbackOutcome::Reverted(disk_ops) => {

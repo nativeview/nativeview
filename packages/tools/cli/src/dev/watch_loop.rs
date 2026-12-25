@@ -75,8 +75,13 @@ impl BuildOutcome {
         Self { native_ok: false, web_hash: None, error: Some(error.into()), web_error: None }
     }
 
-    pub(crate) fn is_verified_ok(&self) -> bool {
-        self.native_ok && self.web_error.is_none()
+    /// Returns `true` if this build outcome passed verification for a variant step.
+    ///
+    /// A web-only build failure does not roll back a desktop variant if web was already broken
+    /// before the variant step (`prev_web_failed == true`); standalone web mode reports web errors
+    /// with `native_ok = false`, which always fails verification.
+    pub(crate) fn is_verified_ok(&self, prev_web_failed: bool) -> bool {
+        self.native_ok && (self.web_error.is_none() || prev_web_failed)
     }
 
     pub(crate) fn failure_reason(&self) -> &str {
@@ -117,6 +122,9 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     } = state;
 
     let mut has_built_once = initial_outcome.native_ok;
+    let mut web_was_failing = initial_outcome.web_error.is_some();
+    let mut last_build_outcome = initial_outcome.clone();
+    let mut last_build_prev_web_failed = false;
     let mut live = Live::new(&workspace_root, coord.sources());
     let tier1 = Tier1 {
         ws_hub,
@@ -130,7 +138,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     if initial_outcome.native_ok {
         live.adopt_native_snapshot(1, initial_snapshot);
     } else {
-        live.record_failed(initial_snapshot, initial_outcome.error.clone());
+        live.record_failed(initial_snapshot);
     }
     // Builds what is saved now, attaching independent place-remap tables for native hosts and
     // per-`bundle_hash` web tabs.
@@ -148,7 +156,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
             live.adopt_web_snapshot(hash, &snapshot);
         }
         if !outcome.native_ok {
-            live.record_failed(snapshot, outcome.error.clone());
+            live.record_failed(snapshot);
             return outcome;
         }
         live.adopt_native_snapshot(generation, snapshot);
@@ -352,11 +360,23 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
         if let Some(why) = rebuild_because {
             generation += 1;
             built_generation = generation;
+            let prev_web_failed = web_was_failing;
             let outcome = rebuild(&mut live, &mut has_built_once, generation, &[], &why);
+            web_was_failing = outcome.web_error.is_some();
+            last_build_outcome = outcome.clone();
+            last_build_prev_web_failed = prev_web_failed;
             for reply in show_replies.drain(..) {
                 let _ = reply.send(Ok(Some(why.clone())));
             }
-            if finish_verified_replies(&coord, &mut live, &dev_log, &mut verify_replies, &outcome) {
+            if finish_verified_replies(
+                &coord,
+                &mut live,
+                &dev_log,
+                &mut verify_replies,
+                &outcome,
+                prev_web_failed,
+            ) {
+                web_was_failing = prev_web_failed;
                 follow_up_paths =
                     live.disk_changed_paths(&watch_roots, &web_asset_paths, &excluded_dirs, &[]);
             }
@@ -393,15 +413,21 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                     }
                     dev_log.info(&format!("[tier-2] {first} ({reason}) — rebuilding..."));
                     built_generation = generation;
+                    let prev_web_failed = web_was_failing;
                     let outcome =
                         rebuild(&mut live, &mut has_built_once, generation, &changed_paths, &reason);
+                    web_was_failing = outcome.web_error.is_some();
+                    last_build_outcome = outcome.clone();
+                    last_build_prev_web_failed = prev_web_failed;
                     if finish_verified_replies(
                         &coord,
                         &mut live,
                         &dev_log,
                         &mut verify_replies,
                         &outcome,
+                        prev_web_failed,
                     ) {
+                        web_was_failing = prev_web_failed;
                         follow_up_paths = live.disk_changed_paths(
                             &watch_roots,
                             &web_asset_paths,
@@ -453,13 +479,15 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                 let _ = reply.send(Ok(failed.clone()));
             }
             if !verify_replies.is_empty() {
-                let outcome = if live.has_failed() {
-                    BuildOutcome::failed(live.last_error().unwrap_or("compiler error"))
-                } else {
-                    BuildOutcome::ok(true, None)
-                };
-                if finish_verified_replies(&coord, &mut live, &dev_log, &mut verify_replies, &outcome)
-                {
+                if finish_verified_replies(
+                    &coord,
+                    &mut live,
+                    &dev_log,
+                    &mut verify_replies,
+                    &last_build_outcome,
+                    last_build_prev_web_failed,
+                ) {
+                    web_was_failing = last_build_prev_web_failed;
                     follow_up_paths = live.disk_changed_paths(
                         &watch_roots,
                         &web_asset_paths,
@@ -494,11 +522,17 @@ fn finish_verified_replies(
     dev_log: &DevLogSink,
     verify_replies: &mut Vec<(StepId, String, ShowReply)>,
     outcome: &BuildOutcome,
+    prev_web_failed: bool,
 ) -> bool {
     if verify_replies.is_empty() {
         return false;
     }
-    if outcome.is_verified_ok() {
+    if outcome.is_verified_ok(prev_web_failed) {
+        if outcome.web_error.is_some() && prev_web_failed {
+            dev_log.info(
+                "[tier-2] native build succeeded; ignoring pre-existing web build error for variant verification",
+            );
+        }
         for (_, _, reply) in verify_replies.drain(..) {
             let _ = reply.send(Ok(None));
         }
@@ -506,7 +540,10 @@ fn finish_verified_replies(
     }
     let why = outcome.failure_reason();
     let step_ids: Vec<StepId> = verify_replies.iter().map(|(id, _, _)| *id).collect();
-    match coord.sources().lock().rollback_steps(&step_ids) {
+    // Bind outside `match` so the `SharedSources` MutexGuard is dropped BEFORE
+    // `live.mark_rolled_back` acquires `self.sources.lock()` inside `edits_of`.
+    let rollback = coord.sources().lock().rollback_steps(&step_ids);
+    match rollback {
         Ok(RollbackReport::Reverted(restored)) => {
             live.mark_rolled_back(&restored, outcome.native_ok);
             dev_log.error(&format!(

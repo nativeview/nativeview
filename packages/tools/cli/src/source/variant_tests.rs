@@ -283,3 +283,47 @@ pub fn OuterWithRecipe() -> impl View {
     let outer_shared = sources.lock().shared_styles_for(&asked_outer);
     assert_eq!(outer_shared.len(), 2, "expected TypedStyle builder + style arg: {outer_shared:?}");
 }
+
+#[test]
+fn low_app_component_with_builtin_name_is_targeted_before_builtin_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_dir = dir.path().join("src");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n[workspace]\n").unwrap();
+    let img_path = src_dir.join("image.rs");
+    let page_path = src_dir.join("page.rs");
+    let img_src = "use nativeview_style::StyleSpec;\nuse nativeview_view::{component, view, View};\n\n#[component]\npub fn Image(src: &'static str) -> impl View {\n    view! { Node(class: \"rounded-md\") { Text(src) } }\n}\n";
+    let page_src = "use crate::image::Image;\n\n#[component]\nfn Page() -> impl View {\n    view! { Node(class: \"p-6\") { Image(src: \"hero.png\") } }\n}\n";
+    fs::write(&img_path, img_src).unwrap();
+    fs::write(&page_path, page_src).unwrap();
+
+    let sources = SharedSources::new(std::slice::from_ref(&src_dir));
+    let img_p = img_path.canonicalize().unwrap();
+    let page_p = page_path.canonicalize().unwrap();
+    sources
+        .lock()
+        .adopt_build([(&img_p, &img_src.to_owned()), (&page_p, &page_src.to_owned())]);
+    let (triggers, _saved_rx) = mock_watch_loop();
+
+    let use_col = page_src.lines().nth(4).unwrap().find("Image(").unwrap() as u32 + 1;
+    let resp = sources.serve(
+        SourceRequest::Edit(SourceEdit {
+            place: SourcePlace {
+                file: "src/page.rs".into(),
+                line: 0,
+                col: 0,
+                now: Some((5, use_col)),
+                ..SourcePlace::default()
+            },
+            change: SourceChange::AddVariant { name: "Hero".into() },
+            component: None,
+        }),
+        &triggers,
+    );
+    assert!(matches!(resp, DevToolsResponse::Source(ref a) if !a.saved.is_empty()), "{resp:?}");
+    let updated_img = fs::read_to_string(&img_path).unwrap();
+    let updated_page = fs::read_to_string(&page_path).unwrap();
+    assert!(updated_img.contains("struct ImageRecipe"), "{updated_img}");
+    assert!(updated_page.contains("ImageVariant::Hero"), "{updated_page}");
+    assert!(!updated_page.contains("PageRecipe"), "must not fall through to Page:\n{updated_page}");
+}

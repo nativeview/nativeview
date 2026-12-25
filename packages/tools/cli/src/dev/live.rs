@@ -146,8 +146,6 @@ pub(crate) struct Live {
     unsure: HashSet<PathBuf>,
     /// The last build failed, and nothing was shown since.
     has_failed: bool,
-    /// Compiler error summary from the last failed build, if any.
-    last_error: Option<String>,
 }
 
 impl Live {
@@ -283,7 +281,6 @@ impl Live {
         self.seen = snap.seen;
         self.clean_seen = self.seen.clone();
         self.has_failed = false;
-        self.last_error = None;
     }
 
     /// Records the source snapshot of a published web bundle identified by `bundle_hash`,
@@ -316,10 +313,9 @@ impl Live {
 
     /// A build of `snap` failed. The hosts show what they did, and nothing is built again before a file
     /// changes.
-    pub(crate) fn record_failed(&mut self, snap: WatchSnapshot, error: Option<String>) {
+    pub(crate) fn record_failed(&mut self, snap: WatchSnapshot) {
         self.seen.extend(snap.seen);
         self.has_failed = true;
-        self.last_error = error;
     }
 
     /// Whether what is saved was built without success.
@@ -327,30 +323,39 @@ impl Live {
         self.has_failed
     }
 
-    /// Error message from the most recent failed build, if any.
-    pub(crate) fn last_error(&self) -> Option<&str> {
-        self.last_error.as_deref()
-    }
-
-    /// Restores `seen` after an automatic rollback of a failed variant build.
+    /// Restores `seen` and live Tier-1 `saved` edits after an automatic rollback of a failed
+    /// variant build.
     ///
     /// - When `native_succeeded` is `false` (the native build failed), restores `seen` back to the
-    ///   last successful `clean_seen` snapshot: files that rolled back to the last good state do
-    ///   not trigger a redundant rebuild, while any pre-existing valid save that coalesced into
-    ///   the failed build still differs from `seen` and triggers a follow-up rebuild!
+    ///   last successful `clean_seen` snapshot (so pre-existing unbuilt saves still trigger a
+    ///   follow-up rebuild) AND recomputes live Tier-1 edits against the running build for every
+    ///   restored file so prior Tier-1 edits in the same file (e.g. `p-4` -> `p-6`) are preserved.
     /// - When `native_succeeded` is `true` (e.g. web failed while native adopted the variant),
     ///   leaves `seen` at the adopted native hash so the rolled-back files immediately rebuild
     ///   native + web back into sync.
     pub(crate) fn mark_rolled_back(&mut self, paths: &[PathBuf], native_succeeded: bool) {
-        for path in paths {
-            let key = canonicalize_preserving_missing(path);
-            self.saved.remove(&key);
-        }
         if !native_succeeded {
             self.seen = self.clean_seen.clone();
+            for path in paths {
+                let key = canonicalize_preserving_missing(path);
+                let restored_edits = (key.extension().and_then(|e| e.to_str()) == Some("rs"))
+                    .then(|| std::fs::read_to_string(&key).ok())
+                    .flatten()
+                    .and_then(|text| self.edits_of(&key, &text).ok())
+                    .filter(|edits| !edits.is_empty());
+                if let Some(edits) = restored_edits {
+                    self.saved.insert(key, edits);
+                } else {
+                    self.saved.remove(&key);
+                }
+            }
+        } else {
+            for path in paths {
+                let key = canonicalize_preserving_missing(path);
+                self.saved.remove(&key);
+            }
         }
         self.has_failed = false;
-        self.last_error = None;
     }
 
     /// Number of `.rs` files that the hosts were built from.

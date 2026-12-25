@@ -162,14 +162,14 @@ fn a_file_is_new_until_it_was_looked_at() {
     app.write("page.rs", "fn broken(");
     let snapshot = Live::snapshot(&roots, &[], &[], &[page.clone()]);
     app.write("page.rs", "fn fixed() {}");
-    app.live.record_failed(snapshot, None);
+    app.live.record_failed(snapshot);
     assert!(app.live.has_failed() && app.live.is_new(&page), "saved while the build ran");
     app.write("page.rs", "fn broken(");
     assert!(!app.live.is_new(&page), "it failed already");
     let icon = app.dir.join("icon.svg");
     std::fs::write(&icon, "<svg/>").unwrap();
     assert!(app.live.is_new(&icon));
-    app.live.record_failed(Live::snapshot(&roots, &[], &[], &[icon.clone()]), None);
+    app.live.record_failed(Live::snapshot(&roots, &[], &[], &[icon.clone()]));
     assert!(!app.live.is_new(&icon));
     std::fs::remove_file(&icon).unwrap();
     assert!(app.live.is_new(&icon));
