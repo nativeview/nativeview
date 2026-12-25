@@ -352,21 +352,21 @@ void main() {
     await tester.pumpWidget(_wrapCanvas(c));
     await tester.pump();
 
-    final renderBefore = tester.allRenderObjects.whereType<RenderNvCanvas>().single;
+    final renderBefore = tester.allRenderObjects.whereType<RenderNvCanvas>().toSet().single;
     expect(find.byType(EditableText), findsOneWidget);
 
     // Scroll input completely out of clip rect (0 active overlays): RenderNvCanvas must NOT remount!
     c.publish(_scrollClippedScene(frameId: 2, scrollY: 200));
     await tester.pump();
     expect(find.byType(EditableText), findsNothing);
-    final renderHidden = tester.allRenderObjects.whereType<RenderNvCanvas>().single;
+    final renderHidden = tester.allRenderObjects.whereType<RenderNvCanvas>().toSet().single;
     expect(identical(renderBefore, renderHidden), isTrue);
 
     // Scroll input back into view: same RenderNvCanvas instance!
     c.publish(_scrollClippedScene(frameId: 3, scrollY: 0));
     await tester.pump();
     expect(find.byType(EditableText), findsOneWidget);
-    final renderShown = tester.allRenderObjects.whereType<RenderNvCanvas>().single;
+    final renderShown = tester.allRenderObjects.whereType<RenderNvCanvas>().toSet().single;
     expect(identical(renderBefore, renderShown), isTrue);
 
     // Scene epoch reset with the same nodeId remounts fresh overlay widget state with the new value.

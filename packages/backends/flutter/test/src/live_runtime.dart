@@ -39,6 +39,13 @@ Widget liveHost(NvCanvasController c, {bool autofocus = false}) => Directionalit
       ),
     );
 
+/// Removes the canvas and closes [c] before a test ends: the app may still animate, and Flutter
+/// accepts no pending timer or frame callback after a test.
+Future<void> unmount(WidgetTester tester, NvCanvasController c) async {
+  await tester.pumpWidget(const SizedBox());
+  c.dispose();
+}
+
 Future<void> settle(WidgetTester tester, NvCanvasController c) async {
   for (var i = 0; i < 6; i++) {
     await tester.pump(const Duration(milliseconds: 16));

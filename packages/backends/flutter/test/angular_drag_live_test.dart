@@ -99,7 +99,7 @@ void main() {
 
   testWidgets('Kitchen Sink AngularDrag & RotaryDial works live on Flutter', (tester) async {
     final repaintKey = GlobalKey();
-    tester.view.physicalSize = const Size(1280, 960);
+    tester.view.physicalSize = const Size(1280, 6000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
@@ -111,7 +111,7 @@ void main() {
           child: RepaintBoundary(
             key: repaintKey,
             child: SizedBox.fromSize(
-              size: const Size(1280, 960),
+              size: const Size(1280, 6000),
               child: NvCanvasView(controller: c, autofocus: true),
             ),
           ),

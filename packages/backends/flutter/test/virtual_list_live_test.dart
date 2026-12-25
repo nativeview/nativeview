@@ -283,5 +283,6 @@ void main() {
       greaterThan(beforePrepare.stats.maxRowIndex),
       reason: 'ScrollEvent::Prepare must extend max mounted row index ahead of the viewport',
     );
+    await unmount(tester, c);
   });
 }

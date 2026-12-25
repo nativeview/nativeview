@@ -89,8 +89,7 @@ void main() {
     expect(c.setProps({'section': 'motion'}), isTrue);
     await _frames(tester, 30);
     final authored = _borderShape(c, 'ks-corner-tile');
-    expect(authored, isNot(0), reason: 'the tile has a border shape (round corners of radius 40)');
-    expect(authored >> 24, isNot(255));
+    expect(authored, 0, reason: 'round corners are the scalar radius, no shape');
 
     for (final kind in ['bevel', 'scoop', 'squircle', 'notch', 'round']) {
       await _press(tester, c, 'ks-corner-kind-$kind');
@@ -101,6 +100,7 @@ void main() {
       await _frames(tester, 40);
       final end = _borderShape(c, 'ks-corner-tile');
       expect(end >> 24, isNot(255), reason: 'settled on the authored $kind shape');
+      expect(end == 0, kind == 'round', reason: 'only round corners need no shape');
       await _shot(tester, key, 'flutter-end-$kind');
     }
 
@@ -112,7 +112,6 @@ void main() {
     await _frames(tester, 40);
     expect(_borderShape(c, 'ks-corner-curve-tile'), 0);
     expect(c.lastError, isNull);
-    await tester.pumpWidget(const SizedBox());
-    c.dispose();
+    await unmount(tester, c);
   });
 }

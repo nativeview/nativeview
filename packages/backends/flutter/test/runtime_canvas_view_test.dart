@@ -2,6 +2,7 @@
 // the widget size, painting, semantics, taps, wheel and drag scrolling, and teardown.
 // Libraries: see `src/live_runtime.dart`.
 import 'dart:ffi' as ffi;
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
@@ -12,6 +13,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/live_runtime.dart';
+
+/// The one canvas. Every element above it reports the same render object.
+RenderNvCanvas _canvasOf(WidgetTester tester) => tester.allRenderObjects.whereType<RenderNvCanvas>().toSet().single;
 
 /// Every text of the published scene in slot order.
 String _texts(NvSceneTree t) {
@@ -38,6 +42,14 @@ void main() {
     await tester.pumpWidget(liveHost(c));
     await settle(tester, c);
     expect(c.frameCount, greaterThan(0));
+    // What lies in a scroll container may be wider than the surface.
+    bool scrolls(NvSceneTree t, int index) {
+      for (var i = t.s.indexOf(t.s.parentId(index)); i > 0; i = t.s.indexOf(t.s.parentId(i))) {
+        if (t.isScrollContainer(i)) return true;
+      }
+      return false;
+    }
+
     final (live, right, firstText) = c.withTree((t) {
       var n = 0, maxRight = 0.0;
       String? text;
@@ -47,7 +59,7 @@ void main() {
           continue;
         }
         n++;
-        maxRight = t.rectOf(i).right > maxRight ? t.rectOf(i).right : maxRight;
+        if (!scrolls(t, i)) maxRight = math.max(maxRight, t.rectOf(i).right);
         final row = t.s.rowOf(textTable, i);
         if (text == null && row >= 0 && !t.isDisplayNone(i)) {
           final s = t.s.str(textTable!, row, TextTable.text).trim();
@@ -108,8 +120,9 @@ void main() {
     // The canvas sends only untargeted raw samples: the core resolves the target, `Press`, slop.
     // Press focus stays host-side, so Focus/Blur events are the only non-raw events on `onEvent`.
     expect(seen.map((e) => e.interaction), containsAllInOrder([NvInteractionEvent.pointerDown, NvInteractionEvent.pointerUp]));
-    final nonFocus = seen.where((e) => e.interaction != NvInteractionEvent.focus && e.interaction != NvInteractionEvent.blur);
-    expect(nonFocus.every((e) => e.isRawPointer && e.nodeId == 0), isTrue, reason: 'raw samples only, never a host Press');
+    Iterable<RuntimeEvent> nonFocus() =>
+        seen.where((e) => e.interaction != NvInteractionEvent.focus && e.interaction != NvInteractionEvent.blur);
+    expect(nonFocus().every((e) => e.isRawPointer && e.nodeId == 0), isTrue, reason: 'raw samples only, never a host Press');
     expect(changed, isTrue, reason: 'a tap reaches the app (core Press) and changes the painted text');
     final down = seen.firstWhere((e) => e.interaction == NvInteractionEvent.pointerDown);
     expect(down.pointerType, nvPointerTypeTouch, reason: 'tapAt is a touch contact');
@@ -123,7 +136,7 @@ void main() {
     await tester.sendEventToBinding(cancelled.down(targets.first));
     await tester.sendEventToBinding(cancelled.cancel());
     await settle(tester, c);
-    expect(seen.map((e) => e.interaction), [NvInteractionEvent.pointerDown, NvInteractionEvent.pointerCancel]);
+    expect(nonFocus().map((e) => e.interaction), [NvInteractionEvent.pointerDown, NvInteractionEvent.pointerCancel]);
     expect(c.withTree(_texts), textBeforeCancel, reason: 'a cancelled contact never presses');
     expect(c.frameCount, greaterThan(framesBefore));
     expect(() => c.sendCommand('bad', {'v': Object()}), throwsArgumentError);
@@ -230,7 +243,7 @@ void main() {
     Widget host(NvScenePainter? p) => Directionality(
         textDirection: TextDirection.ltr, child: NvCanvasView(controller: c, painter: p));
     await tester.pumpWidget(host(null));
-    final render = tester.allRenderObjects.whereType<RenderNvCanvas>().single;
+    final render = _canvasOf(tester);
     final owned = render.painter;
     expect(owned.isDisposed, isFalse);
     await tester.pumpWidget(host(custom));
@@ -261,7 +274,7 @@ void main() {
         );
 
     await tester.pumpWidget(host(tablePainters: [pA]));
-    final render = tester.allRenderObjects.whereType<RenderNvCanvas>().single;
+    final render = _canvasOf(tester);
     final owned = render.painter;
     expect(owned.tablePainters, [pA]);
     expect(owned.layerPainters, isEmpty);
@@ -294,7 +307,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: NvPairedSurface(controller: c, tablePainters: [pA], layerPainters: [lA])),
     ));
-    final render = tester.allRenderObjects.whereType<RenderNvCanvas>().single;
+    final render = _canvasOf(tester);
     final owned = render.painter;
     expect(owned.tablePainters, [pA]);
     expect(owned.layerPainters, [lA]);

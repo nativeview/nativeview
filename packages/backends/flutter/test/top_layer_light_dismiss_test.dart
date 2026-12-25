@@ -106,5 +106,6 @@ void main() {
     expect(seen.where((e) => e.interaction == NvInteractionEvent.focus).map((e) => e.nodeId), [target]);
     await press.up();
     await settle(tester, c);
+    await unmount(tester, c);
   });
 }

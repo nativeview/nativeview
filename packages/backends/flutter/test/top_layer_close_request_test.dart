@@ -98,8 +98,8 @@ void main() {
     seen.clear();
     await navigator.currentState!.maybePop(); // what `WidgetsApp.didPopRoute` does for system Back
     await tester.pumpAndSettle();
-    expect(keyDowns(), isEmpty, reason: 'nothing open: the system handles Back');
-    expect(find.byType(NvCanvasView), findsNothing, reason: 'the route popped');
+    expect(sentClose(), isFalse);
+    expect(find.byType(NvCanvasView), findsNothing, reason: 'nothing open and no part of the app wants Back: the route popped');
   });
 
   testWidgets('a primary press focuses its node, which then gets the close keys first', (tester) async {
