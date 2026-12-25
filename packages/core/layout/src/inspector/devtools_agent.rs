@@ -134,7 +134,7 @@ impl StackingStyleSource for DirectStoreStyle {
 mod tests {
     use super::*;
     use crate::{LaidOutScene, TaffyStoreLayout};
-    use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse, WireValue};
+    use nativeview_engine::devtools::{ComponentUse, DevToolsRequest, DevToolsResponse, NodeOrigin, WireValue};
     use nativeview_store::{ChangeSet, Length, Rgba, Transaction};
     use nativeview_tables::tables::{DebugId, FlexDirection, register_core_tables};
 
@@ -191,8 +191,15 @@ mod tests {
             diagnostics_of: &|s, id, rect| compute_node_diagnostics(s, id, rect, vp, None),
             hit_test: &|s, x, y| scene.hit_test_painted(s, x, y),
             heat_of: &|_| NodeHeatInfo::default(),
-            anchor_of: &|_| 0,
-            component_stack_of: &|id| if id == card { vec!["App".into(), "HeroCard".into()] } else { vec![] },
+            origins_of: &|ids, _| {
+                let uses = |name: &str| ComponentUse { name: name.into(), ..ComponentUse::default() };
+                ids.iter()
+                    .map(|&id| NodeOrigin {
+                        components: if id == card { vec![uses("App"), uses("HeroCard")] } else { Vec::new() },
+                        ..NodeOrigin::default()
+                    })
+                    .collect()
+            },
             ..DevToolsContext::noop(vp)
         };
         let mut host = TestStore(&mut store, &mut changes);

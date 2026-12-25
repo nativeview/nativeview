@@ -159,7 +159,7 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
         static SURFACE_API: NvSurfaceApi = NvSurfaceApi {{
             create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None,
         }};
-        static DEV_API: NvDevApi = NvDevApi {{ apply_hot_patch, snapshot_state, restore_state, inspect: None }};
+        static DEV_API: NvDevApi = NvDevApi {{ apply_hot_patch, snapshot_state, restore_state }};
         static HOST_API: NvHostApi = NvHostApi {{ bind_host, dispatch_host_events }};
         static DIRECT_API: NvDirectHostApi = NvDirectHostApi {{
             bind_direct_host, dispatch_direct_completion, dispatch_direct_event,
@@ -589,7 +589,7 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
         unsafe extern "C" fn dispatch_host_events(_: *mut c_void, _: NvBufferSlice) -> u32 {{ 0 }}
 
         static SURFACE_API: NvSurfaceApi = NvSurfaceApi {{ create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None }};
-        static DEV_API: NvDevApi = NvDevApi {{ apply_hot_patch, snapshot_state, restore_state, inspect: None }};
+        static DEV_API: NvDevApi = NvDevApi {{ apply_hot_patch, snapshot_state, restore_state }};
         static HOST_API: NvHostApi = NvHostApi {{ bind_host, dispatch_host_events }};
 
         #[unsafe(no_mangle)]
