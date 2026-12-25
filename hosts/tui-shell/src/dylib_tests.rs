@@ -261,7 +261,7 @@ static SURFACE_API: NvSurfaceApi = NvSurfaceApi {{
     poll_work: Some(poll_work),
     set_wake_callback: Some(set_wake_callback),
 }};
-static DEV_API: NvDevApi = NvDevApi {{ apply_hot_patch, snapshot_state, restore_state, inspect: None }};
+static DEV_API: NvDevApi = NvDevApi {{ apply_hot_patch, snapshot_state, restore_state }};
 static HOST_API: NvHostApi = NvHostApi {{ bind_host, dispatch_host_events }};
 static DIRECT_API: NvDirectHostApi = NvDirectHostApi {{
     bind_direct_host, dispatch_direct_completion, dispatch_direct_event,
