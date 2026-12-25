@@ -84,3 +84,14 @@ slow-timeout = { period = "90s", terminate-after = 3 }
 platform = "cfg(windows)"
 filter = "package(nativeview-skia-shell) & test(/^window::kitchen_sink::/)"
 slow-timeout = { period = "120s", terminate-after = 5 }
+
+[[profile.ci.overrides]]
+# These build and run WebAssembly, the same on every system, and took the macOS runner over half an
+# hour of its 150 minutes. The Linux job runs them.
+platform = "cfg(target_os = \"macos\")"
+default-filter = """
+  not (
+    package(nativeview-guest-wasm) & binary(milestone1_e2e)
+    | package(nativeview-cli) & test(real_build_web_shell_dev_bundle)
+  )
+"""
