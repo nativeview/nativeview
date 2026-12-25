@@ -136,14 +136,14 @@ void test_pointer_hover_links_and_picking() {
   q.move(hover.center());
   QEvent leave(QEvent::Leave);
   QCoreApplication::sendEvent(&q.window, &leave);
-  if (app.count(NV_INTERACTION_EVENT_POINTER_ENTER, kHover) != 2u ||
-      app.count(NV_INTERACTION_EVENT_POINTER_LEAVE, kHover) != 2u) {
-    for (const auto& e : app.events) {
-      std::fprintf(stderr, "event %u of node %u\n", unsigned(e.ev.event), unsigned(e.ev.node));
-    }
-  }
   NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_ENTER, kHover) == 2u);
   NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_LEAVE, kHover) == 2u);
+  // A leave without a known position (Qt says infinity) still ends the hover.
+  q.move(hover.center());
+  const QPointF nowhere(qInf(), qInf());
+  QHoverEvent away(QEvent::HoverLeave, nowhere, nowhere, nowhere);
+  QCoreApplication::sendEvent(&item, &away);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_LEAVE, kHover) == 3u);
 
   // Pressable links dispatch Press to the app.
   q.click(q.center(kLink));
