@@ -48,6 +48,7 @@ what was typed around it.
 ```rust
 use nativeview_sync::{
     MemorySyncHub, RoomConfig, RoomId, SyncClient, SyncKey,
+    SystemSyncRandom,
 };
 
 const TITLE: SyncKey<String> = SyncKey::of("doc.title");
@@ -55,8 +56,8 @@ const TITLE: SyncKey<String> = SyncKey::of("doc.title");
 let room_id = RoomId::of("design-review");
 let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
 
-let alice = hub.add_client(SyncClient::new(room_id));
-let bob = hub.add_client(SyncClient::new(room_id));
+let alice = hub.add_client(SyncClient::new(room_id, &SystemSyncRandom).unwrap());
+let bob = hub.add_client(SyncClient::new(room_id, &SystemSyncRandom).unwrap());
 hub.pump_until_idle(1_000, 8).unwrap();
 
 hub.client_mut(alice)

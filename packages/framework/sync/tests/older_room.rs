@@ -4,7 +4,7 @@
 mod common;
 
 use common::people::person;
-use common::{BODY, Desk, ROOM};
+use common::{BODY, Desk, RANDOM, ROOM};
 use nativeview_sync::text::AnchorBias;
 use nativeview_sync::{
     AllowAllPolicy, CrdtRecord, NetworkFaults, PeerId, PeerPrincipal, People, Room, RoomConfig,
@@ -33,7 +33,7 @@ fn save<P: RoomPolicy>(desk: &mut Desk<P>) -> SavedRoom {
 
 /// Stops the server and starts it again from `saved`. Everybody connects again.
 fn restart<P: RoomPolicy>(desk: &mut Desk<P>, policy: P, saved: &SavedRoom, sids: &[SessionId]) {
-    let room = Room::restore(stored(), policy, &saved.bytes, desk.now).expect("restore");
+    let room = Room::restore(stored(), policy, &saved.bytes, desk.now, &RANDOM).expect("restore");
     *desk.hub.room_mut() = room;
     for &sid in sids {
         desk.client(sid).on_transport_lost();
@@ -302,7 +302,7 @@ fn only_what_is_stored_is_confirmed() {
     settle(&mut desk);
     assert_eq!(desk.client(ann).pending_ack_count(), 1);
 
-    let nobody_keeps_it = Room::new(RoomConfig::new(ROOM));
+    let nobody_keeps_it = Room::new(RoomConfig::new(ROOM), &RANDOM).expect("room");
     assert!(nobody_keeps_it.save().is_err());
 }
 
@@ -329,8 +329,8 @@ fn a_node_that_lags_behind_is_given_time() {
     desk.pump();
     let all = desk.hub.room().doc().delta_since(&Default::default());
     let start = |desk: &mut Desk<AllowAllPolicy>| {
-        let mut room =
-            Room::restore(stored(), AllowAllPolicy, &saved.bytes, desk.now).expect("restore");
+        let mut room = Room::restore(stored(), AllowAllPolicy, &saved.bytes, desk.now, &RANDOM)
+            .expect("restore");
         room.set_has_siblings(true);
         *desk.hub.room_mut() = room;
         desk.client(cat).on_transport_lost();
@@ -396,7 +396,7 @@ fn what_was_made_before_joining_keeps_its_ids() {
     desk.pump();
     desk.hub.disconnect_client(old, 2_000);
 
-    let handle = RoomHandle::local_client(ROOM);
+    let handle = RoomHandle::local_client(ROOM, &RANDOM).expect("client");
     let me = handle.peer_id();
     handle
         .edit_text(KEY, false, |e| e.insert(0, "new words"))
@@ -429,7 +429,12 @@ fn what_was_made_before_joining_keeps_its_ids() {
     let people = desk.hub.room().people();
     assert!(people.is_same_person(me, PeerId::new(1)));
     assert_ne!(me, PeerId::new(1));
-    assert_ne!(handle.peer_id(), RoomHandle::local_client(ROOM).peer_id());
+    assert_ne!(
+        handle.peer_id(),
+        RoomHandle::local_client(ROOM, &RANDOM)
+            .expect("client")
+            .peer_id()
+    );
 }
 
 /// A new connection of a client that kept its state must not close gaps it can still fill.
@@ -468,7 +473,9 @@ fn two_states_cannot_share_an_id() {
 fn a_reload_gets_in_while_the_old_connection_lingers() {
     let mut desk = desk();
     let old = desk.join(1);
-    let new = desk.hub.add_client(SyncClient::new(ROOM));
+    let new = desk
+        .hub
+        .add_client(SyncClient::new(ROOM, &RANDOM).expect("client"));
     desk.pump();
     assert_eq!(desk.client(new).status(), RoomStatus::Connected);
     // The same state over a new connection. The person is unknown, so it has to wait until the
@@ -521,7 +528,8 @@ fn a_room_that_is_loaded_anew_calls_its_people_back() {
     desk.insert(ann, 0, "text");
     desk.pump();
     let saved = save(&mut desk);
-    let mut room = Room::restore(stored(), AllowAllPolicy, &saved.bytes, 1).expect("restore");
+    let mut room =
+        Room::restore(stored(), AllowAllPolicy, &saved.bytes, 1, &RANDOM).expect("restore");
     assert_ne!(room.room_epoch(), desk.hub.room().room_epoch());
     room.ask_to_join(desk.hub.room().joined_sessions());
     *desk.hub.room_mut() = room;
@@ -620,7 +628,8 @@ fn random_crashes_end_in_one_version() {
                 }
                 _ => {
                     let saved = saves[rng.below(saves.len() as u64) as usize].clone();
-                    let room = Room::restore(stored(), AllowAllPolicy, &saved.bytes, desk.now);
+                    let room =
+                        Room::restore(stored(), AllowAllPolicy, &saved.bytes, desk.now, &RANDOM);
                     *desk.hub.room_mut() = room.expect("restore");
                     for &sid in &sids {
                         desk.client(sid).on_transport_lost();

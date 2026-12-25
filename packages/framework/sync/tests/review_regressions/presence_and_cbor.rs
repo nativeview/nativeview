@@ -33,7 +33,11 @@ fn p1_3_atomic_slot_kind_mismatch_and_presence_prevalidation() {
     // In `Room::handle_delta`, SlotKindMismatch converts into per-record SyncReject::InvalidSchema
     // without aborting sibling valid records in the same batch.
     let room_id = RoomId::of("p1_3.room");
-    let mut room = Room::new(RoomConfig::new(room_id).with_max_presence_bytes(8));
+    let mut room = Room::new(
+        RoomConfig::new(room_id).with_max_presence_bytes(8),
+        &ManualSyncRandom::new(1),
+    )
+    .expect("room");
     let s1 = SessionId::new(1).unwrap();
     room.handle_sync_frame(
         s1,
@@ -279,6 +283,7 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
         fn validate_record(
             &self,
             _principal: &PeerPrincipal,
+            _doc: &nativeview_sync::SyncDoc,
             _record: &CrdtRecord,
             _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {
@@ -289,7 +294,12 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
             ))
         }
     }
-    let mut room = Room::with_policy(RoomConfig::new(room_id), LongDetailPolicy);
+    let mut room = Room::with_policy(
+        RoomConfig::new(room_id),
+        LongDetailPolicy,
+        &ManualSyncRandom::new(1),
+    )
+    .expect("room");
     room.handle_sync_frame(
         s1,
         SyncFrame::new(

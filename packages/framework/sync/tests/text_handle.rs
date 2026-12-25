@@ -2,8 +2,8 @@
 
 mod common;
 
-use common::ROOM;
-use nativeview_sync::text::{PassageState, TextOp};
+use common::{RANDOM, ROOM};
+use nativeview_sync::text::PassageState;
 use nativeview_sync::{
     AllowAllPolicy, CrdtRecord, OutboundChannel, PeerId, PeerPrincipal, Room, RoomConfig,
     RoomHandle, RoomPolicy, SessionId, SyncRejectReason, SyncTextKey,
@@ -29,7 +29,7 @@ fn exchange<P: RoomPolicy>(handle: &RoomHandle, room: &mut Room<P>) {
 }
 
 fn joined<P: RoomPolicy>(policy: P) -> (RoomHandle, Room<P>) {
-    let mut room = Room::with_policy(RoomConfig::new(ROOM), policy);
+    let mut room = Room::with_policy(RoomConfig::new(ROOM), policy, &RANDOM).expect("room");
     let handle = RoomHandle::from_client(nativeview_sync::SyncClient::with_peer_id(
         ROOM,
         PeerId::new(1),
@@ -68,17 +68,16 @@ impl RoomPolicy for House {
     fn validate_record(
         &self,
         _: &PeerPrincipal,
+        _doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         match record {
-            CrdtRecord::Text { op, .. }
-                if matches!(op, TextOp::TakeBack { .. })
-                    || op.added_text().any(|text| text.contains('X')) =>
-            {
-                Err((SyncRejectReason::ConflictRejected, "house rule"))
+            CrdtRecord::Text { op, .. } if !op.added_text().any(|text| text.contains('X')) => {
+                Ok(())
             }
-            _ => Ok(()),
+            CrdtRecord::Skipped { .. } => Ok(()),
+            _ => Err((SyncRejectReason::ConflictRejected, "house rule")),
         }
     }
 }

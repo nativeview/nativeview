@@ -4,7 +4,7 @@
 use std::io::{self, BufRead as _, Write as _};
 use std::time::Duration;
 
-use nativeview_sync::{RoomId, RoomStatus};
+use nativeview_sync::{RoomId, RoomStatus, SystemSyncRandom};
 use nativeview_sync_server::{WireSyncTransport, current_epoch_ms};
 use nativeview_sync_view::RoomHandle;
 use nativeview_wire::{NvWireClientConfig, NvWireTransportKind, NvWireUri, ReconnectConfig};
@@ -75,7 +75,8 @@ pub(crate) async fn run_native_peer(args: NativePeerArgs) -> Result<(), String> 
     } else {
         RoomId::of(&args.room_name)
     };
-    let room = RoomHandle::local_client(room_id);
+    let room = RoomHandle::local_client(room_id, &SystemSyncRandom);
+    let room = room.map_err(|err| err.to_string())?;
     let meta = StudioPeerMeta::new("native-quic");
     let _ = room.set_local_meta(&meta);
 

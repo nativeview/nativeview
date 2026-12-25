@@ -56,7 +56,7 @@ use nativeview_view::{ReactiveSurface, Text};
 const TITLE: SyncKey<String> = SyncKey::of("doc.title");
 const LIKES: SyncCounterKey = SyncCounterKey::of("doc.likes");
 
-let room = RoomHandle::local_client(RoomId::of("lobby"));
+let room = RoomHandle::local_client(RoomId::of("lobby"), &SystemSyncRandom).unwrap();
 room.set_lww(TITLE, &"Roadmap".to_owned()).unwrap();
 
 let mut surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(1), move || {

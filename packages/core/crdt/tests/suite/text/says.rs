@@ -1,12 +1,15 @@
-//! Taking operations back: what returns is what was there, whoever did what in between.
+//! Statements about deletes and formatting: what returns is what was there, whoever did what in
+//! between.
 
+use nativeview_crdt::says::{About, Slot};
 use nativeview_crdt::text::{
     AnchorBias, DeleteSteps, IdSpan, PassageState, TextAnchor, TextApply, TextBody, TextError,
-    TextFill, TextOp, TextSeq,
+    TextFill, TextOp,
 };
-use nativeview_crdt::{CrdtValue, OpId, PeerId, VersionVector};
+use nativeview_crdt::{CrdtRecord, CrdtValue, OpId, PeerId, Say, Unsay, VersionVector};
 
-use super::harness::{LINK, Peer, World, for_seeds, ids, seen};
+use super::harness::{LINK, Peer, TEXT, World, for_seeds, record, text_op};
+use super::reference::{ids, seen};
 
 fn pair(text: &str) -> (Peer, Peer) {
     let (mut a, mut b) = (Peer::new(1), Peer::new(2));
@@ -16,7 +19,7 @@ fn pair(text: &str) -> (Peer, Peer) {
     (a, b)
 }
 
-fn send(ops: &[TextOp], to: &mut Peer) {
+fn send(ops: &[CrdtRecord], to: &mut Peer) {
     ops.iter().for_each(|op| to.receive(op));
 }
 
@@ -145,18 +148,12 @@ fn someone_else_restores_a_part_and_the_room_can_see_whose_delete_it_is() {
     assert_eq!(b.text.text_of(&deletions[0].chars), "one two three");
 
     let two = IdSpan::new(OpId::new(PeerId(1), 5), 3);
-    b.restore(&[two], &mut from_b);
+    assert!(b.restore(&[two], &mut from_b));
     match &from_b[0] {
-        TextOp::TakeBack {
-            taken: true,
-            targets,
-            chars,
-            fill,
-            ..
-        } => {
-            assert_eq!(targets, &[from_a[0].op_ids()]);
-            assert_eq!(chars, &[two]);
-            assert!(fill.is_empty());
+        CrdtRecord::Say(say) => {
+            assert!(!say.on && say.answers.is_empty());
+            assert_eq!(say.about[0].ops, [from_a[0].op_ids()]);
+            assert_eq!(say.about[0].chars, [two]);
         }
         other => panic!("{other:?}"),
     }
@@ -166,10 +163,7 @@ fn someone_else_restores_a_part_and_the_room_can_see_whose_delete_it_is() {
     let left = a.text.deletions();
     assert_eq!(a.text.text_of(&left[0].chars), "one  three");
     // Nothing is deleted there any more, so there is nothing to restore.
-    assert_eq!(
-        b.text.restore(&[two], b.next_id(), &mut Vec::new()),
-        Ok(None)
-    );
+    assert!(!b.restore(&[two], &mut from_b));
 
     // Its own undo withdraws what B said, and A's undo is not affected by that.
     b.undo(false, &mut from_b);
@@ -232,21 +226,18 @@ fn text_deleted_before_it_was_sent_stays_private_until_its_author_wants_it_back(
     let mut log = Vec::new();
     a.insert(5, " secret", &mut log);
     a.delete(5..12, &mut log);
-    let sealed = a.text.seal(&log[0]).expect("something to keep back");
+    let sealed = a.text.seal(text_op(&log[0])).expect("something to keep back");
     assert!(!format!("{sealed:?}").contains("secret"), "{sealed:?}");
     a.text.check_invariants();
-    let delta = a.text.full_delta_since(&b.version());
+    let delta = a.delta(&b.version());
     assert!(!format!("{delta:?}").contains("secret"), "{delta:?}");
     send(&delta, &mut b);
     assert_eq!(a.text, b.text);
     // Nobody else can bring it back, and its author's text cannot be made up by others.
     assert!(b.text.deletions().is_empty());
-    let forged = TextOp::TakeBack {
+    let forged = TextOp::Fill {
         op: b.next_id(),
-        taken: true,
-        targets: vec![log[1].op_ids()],
-        chars: vec![log[0].op_ids()],
-        fill: vec![TextFill {
+        parts: vec![TextFill {
             span: log[0].op_ids(),
             text: " forged".into(),
         }],
@@ -258,57 +249,57 @@ fn text_deleted_before_it_was_sent_stays_private_until_its_author_wants_it_back(
 
     a.undo(false, &mut log);
     assert_eq!(a.text.as_str(), "sent. secret");
-    b.receive(&log[2]);
+    // What brings it back, and the words.
+    assert_eq!(log.len(), 4);
+    send(&log[2..], &mut b);
     assert_eq!(b.text.as_str(), "sent. secret");
-    // Whoever catches up later gets it either way.
-    let mut late = TextSeq::new();
-    for op in b.text.delta_since(&VersionVector::new()) {
-        late.apply(&op, &mut Vec::new()).unwrap();
-    }
-    let mut behind = TextSeq::new();
-    let known = |op: &TextOp| op.op_ids().last().seq <= log[1].op_ids().id.seq;
-    for op in delta
-        .iter()
-        .chain(&b.text.delta_since(&VersionVector::new())[1..])
-    {
-        if known(op) || matches!(op, TextOp::TakeBack { .. }) {
-            behind.apply(op, &mut Vec::new()).unwrap();
-        }
-    }
-    assert_eq!(late, a.text);
-    assert_eq!(late.as_str(), "sent. secret");
+    // Whoever catches up later gets it either way: from the start, or knowing it as deleted.
+    let mut late = Peer::new(3);
+    let mut behind = Peer::new(4);
+    send(&delta, &mut behind);
+    send(&b.delta(&VersionVector::new()), &mut late);
+    let for_others = |peer: &Peer, version: &VersionVector| -> Vec<CrdtRecord> {
+        peer.text.delta_since(version).into_iter().map(record).collect()
+    };
+    send(&for_others(&b, &VersionVector::new()), &mut behind);
+    send(&log[2..3], &mut behind);
+    assert_eq!(late.text, a.text);
+    assert_eq!(behind.text, a.text);
 
+    // Undone and redone before it is sent: the words stay here, and come along when they return.
+    a.undo(true, &mut log);
+    let sealed = a.text.seal(text_op(&log[3])).expect("something to keep back");
+    assert!(!format!("{sealed:?}").contains("secret"), "{sealed:?}");
+    a.undo(false, &mut log);
+    assert_eq!(a.text.as_str(), "sent. secret");
+    assert!(format!("{:?}", log.last()).contains("secret"), "{log:?}");
     // Refused by the room: it is private again, here and there.
-    a.text.retract(&log[2], &mut Vec::new());
-    a.text.check_invariants();
+    while log.len() > 2 {
+        a.retract(&log.pop().unwrap());
+    }
     assert_eq!(a.text.as_str(), "sent.");
-    let delta = a.text.full_delta_since(&VersionVector::new());
+    let delta = a.delta(&VersionVector::new());
     assert!(!format!("{delta:?}").contains("secret"), "{delta:?}");
 
     // Starting over from what the others have keeps it, and nothing else.
     a.text.reset();
+    a.says.clear();
     assert_eq!((a.text.as_str(), a.text.run_count()), ("", 0));
-    for op in &delta {
-        a.text.apply(op, &mut Vec::new()).unwrap();
-    }
+    send(&delta, &mut a);
     a.text.check_invariants();
-    let undo = a
-        .text
-        .restore(&[log[0].op_ids()], a.next_id(), &mut Vec::new());
-    assert!(undo.unwrap().is_some());
+    assert!(a.restore(&[log[0].op_ids()], &mut log));
     assert_eq!(a.text.as_str(), "sent. secret");
 
     // What the others got to know in the meantime is taken from them.
     a.text.reset();
-    for op in b.text.delta_since(&VersionVector::new()) {
-        a.text.apply(&op, &mut Vec::new()).unwrap();
-    }
+    a.says.clear();
+    send(&b.delta(&VersionVector::new()), &mut a);
     a.text.check_invariants();
     assert_eq!(a.text, b.text);
 }
 
 #[test]
-fn a_refused_undo_restores_what_its_author_said_before() {
+fn a_refused_undo_restores_what_held_before() {
     let (mut a, _) = pair("abcdef");
     let mut log = Vec::new();
     a.delete(1..5, &mut log);
@@ -317,9 +308,7 @@ fn a_refused_undo_restores_what_its_author_said_before() {
     }
     assert_eq!(a.text.as_str(), "abcdef");
     for expected in ["af", "abcdef", "af"] {
-        let last = log.pop().unwrap();
-        a.text.retract(&last, &mut Vec::new());
-        a.text.check_invariants();
+        a.retract(&log.pop().unwrap());
         assert_eq!(a.text.as_str(), expected);
     }
 }
@@ -331,8 +320,7 @@ fn refusing_a_delete_that_was_undone_changes_nothing() {
     a.delete(0..10, &mut log);
     a.undo(false, &mut log);
     for op in &log {
-        a.text.retract(op, &mut Vec::new());
-        a.text.check_invariants();
+        a.retract(op);
         assert_eq!(a.text.as_str(), "Keep this.");
         assert_eq!(a.text.run_count(), 1);
     }
@@ -344,64 +332,178 @@ fn a_refused_insert_loses_its_text_even_while_it_is_deleted() {
     let mut log = Vec::new();
     a.insert(1, "refused", &mut log);
     a.delete(2..5, &mut log);
-    a.text.retract(&log[0], &mut Vec::new());
-    a.text.check_invariants();
+    a.retract(&log[0]);
     assert_eq!(a.text.text_of(&[log[0].op_ids()]), "");
     a.undo(false, &mut log);
     assert_eq!(a.text.as_str(), "x");
 }
 
-#[test]
-fn impossible_statements_are_refused() {
-    let id = |peer, seq| OpId::new(PeerId(peer), seq);
-    let span = |peer, seq, len| IdSpan::new(id(peer, seq), len);
-    let mut seq = TextSeq::new();
-    seq.insert(0, "abcdef", id(1, 1)).unwrap();
-    let take_back = |targets, chars| TextOp::TakeBack {
-        op: id(2, 5),
-        taken: true,
-        targets,
-        chars,
-        fill: Vec::new(),
-    };
-    let delete = |spans| TextOp::Delete {
-        op: id(2, 1),
-        steps: DeleteSteps::Once,
-        spans,
-    };
-    for op in [
-        delete(vec![span(1, 1, 3), span(1, 3, 1)]),
-        delete(vec![span(1, 1, 3), span(2, 1, 1)]),
-        take_back(vec![span(2, 4, 2)], vec![]),
-        take_back(vec![span(2, 1, 1), span(2, 1, 1)], vec![]),
-        take_back(vec![span(2, 1, 1)], vec![span(1, 0, 1)]),
-    ] {
-        let refused = seq.apply(&op, &mut Vec::new());
-        assert!(matches!(refused, Err(TextError::InvalidOp(_))), "{op:?}");
-    }
-    // A statement about characters the delete does not cover, or about something that is no
-    // delete, has no effect.
-    seq.apply(&delete(vec![span(1, 2, 2)]), &mut Vec::new())
-        .unwrap();
-    let outside = take_back(vec![span(2, 1, 1)], vec![span(1, 1, 1), span(1, 3, 4)]);
-    seq.apply(&outside, &mut Vec::new()).unwrap();
-    assert_eq!(seq.as_str(), "acdef");
-    let about_itself = TextOp::TakeBack {
-        op: id(3, 1),
-        taken: true,
-        targets: vec![span(2, 5, 1)],
-        chars: vec![span(1, 1, 6)],
-        fill: Vec::new(),
-    };
-    assert_eq!(
-        seq.apply(&about_itself, &mut Vec::new()),
-        Ok(TextApply::Applied)
-    );
-    assert_eq!(seq.as_str(), "acdef");
-    seq.check_invariants();
+fn id(peer: u64, seq: u64) -> OpId {
+    OpId::new(PeerId(peer), seq)
 }
 
-/// Statements of three peers about deletes of any shape, limited to any characters, in any order.
+fn span(peer: u64, seq: u64, len: u32) -> IdSpan {
+    IdSpan::new(id(peer, seq), len)
+}
+
+fn say(op: OpId, on: bool, ops: Vec<IdSpan>, chars: Vec<IdSpan>, answers: Vec<IdSpan>) -> Say {
+    let slot = TEXT;
+    Say {
+        op,
+        on,
+        about: vec![About { slot, ops, chars }],
+        answers,
+    }
+}
+
+#[test]
+fn impossible_statements_are_refused() {
+    let off = |ops, chars, answers| say(id(2, 5), false, ops, chars, answers).validate();
+    let ok = || vec![span(2, 1, 1)];
+    assert_eq!(off(ok(), vec![], vec![]), Ok(()));
+    // About itself, about something twice, about nothing, about what is still to come.
+    for (ops, chars, answers) in [
+        (vec![span(2, 4, 2)], vec![], vec![]),
+        (vec![span(2, 6, 1)], vec![], vec![]),
+        (vec![span(2, 1, 1), span(2, 1, 1)], vec![], vec![]),
+        (vec![], vec![], vec![]),
+        (ok(), vec![span(1, 0, 1)], vec![]),
+        (ok(), vec![], vec![span(2, 5, 1)]),
+        (ok(), vec![], vec![span(2, 9, 1)]),
+        (ok(), vec![], vec![span(3, 1, 4), span(3, 2, 1)]),
+    ] {
+        let refused = off(ops, chars, answers);
+        assert!(matches!(refused, Err(TextError::InvalidOp(_))));
+    }
+    let mut twice = say(id(2, 5), false, ok(), vec![], vec![]);
+    twice.about.push(twice.about[0].clone());
+    assert!(twice.validate().is_err());
+    // Nobody takes back what somebody else said, or what was not said yet.
+    let unsay = |say| Unsay {
+        op: id(2, 5),
+        say,
+        taken: true,
+    };
+    assert_eq!(unsay(id(2, 4)).validate(), Ok(()));
+    assert!(unsay(id(3, 4)).validate().is_err());
+    assert!(unsay(id(2, 5)).validate().is_err());
+    assert!(unsay(id(2, 6)).validate().is_err());
+}
+
+#[test]
+fn a_statement_reaches_only_what_it_names() {
+    let mut p = Peer::new(1);
+    p.insert(0, "abcdef", &mut Vec::new());
+    p.receive(&record(TextOp::Delete {
+        op: id(2, 1),
+        steps: DeleteSteps::Once,
+        spans: vec![span(1, 2, 2)],
+    }));
+    // Characters outside the delete stay as they are.
+    let outside = vec![span(1, 1, 1), span(1, 3, 4)];
+    p.receive(&CrdtRecord::Say(say(
+        id(2, 5),
+        false,
+        vec![span(2, 1, 1)],
+        outside,
+        vec![],
+    )));
+    assert_eq!(p.text.as_str(), "acdef");
+    // A statement about a statement has no effect, and neither has one about another slot.
+    let other = Slot {
+        namespace: 0,
+        entity: TEXT.entity + 1,
+    };
+    let mut elsewhere = say(id(3, 2), false, vec![span(2, 1, 1)], vec![], vec![]);
+    elsewhere.about[0].slot = other;
+    let about_it = say(id(3, 1), false, vec![span(2, 5, 1)], vec![], vec![]);
+    for say in [about_it, elsewhere] {
+        p.receive(&CrdtRecord::Say(say));
+        assert_eq!(p.text.as_str(), "acdef");
+    }
+    p.text.check_invariants();
+}
+
+/// B restores what A deleted, undid, and wants to delete again.
+#[test]
+fn a_redo_answers_what_its_author_sees_and_nothing_else() {
+    for is_known in [true, false] {
+        let (mut a, mut b) = pair("Keep. Drop.");
+        let (mut from_a, mut from_b) = (Vec::new(), Vec::new());
+        a.delete(5..11, &mut from_a);
+        b.receive(&from_a[0]);
+        // Neither knows of the other.
+        a.undo(false, &mut from_a);
+        let drop = [IdSpan::new(id(1, 6), 6)];
+        assert!(b.restore(&drop, &mut from_b));
+        if is_known {
+            a.receive(&from_b[0]);
+        }
+        a.undo(true, &mut from_a);
+        assert_eq!(a.text.as_str(), "Keep.");
+        if !is_known {
+            a.receive(&from_b[0]);
+        }
+        send(&from_a[1..], &mut b);
+        let expected = if is_known { "Keep." } else { "Keep. Drop." };
+        assert_eq!(a.text.as_str(), expected);
+        assert_eq!(a.text, b.text);
+        // Taking the redo back leaves what B said.
+        let before = from_a.len();
+        a.undo(false, &mut from_a);
+        send(&from_a[before..], &mut b);
+        assert_eq!(a.text.as_str(), "Keep. Drop.");
+        assert_eq!(a.text, b.text);
+        let standing: Vec<PeerId> = {
+            let effects = a.says.standing(TEXT, from_a[0].op_ids().id);
+            effects.map(|say| say.op.peer).collect()
+        };
+        assert!(standing.contains(&PeerId(2)));
+    }
+}
+
+#[test]
+fn two_who_decide_differently_at_once_leave_the_text_visible_until_a_third_decides() {
+    let (mut a, mut b) = pair("Keep. Drop.");
+    let mut c = Peer::new(3);
+    let mut log = Vec::new();
+    a.delete(5..11, &mut log);
+    b.receive(&log[0]);
+    for op in a.text.full_delta_since(&VersionVector::new()) {
+        c.receive(&record(op));
+    }
+    let delete = log[0].op_ids();
+    let on = CrdtRecord::Say(say(id(1, 20), true, vec![delete], vec![], vec![]));
+    let off = CrdtRecord::Say(say(id(2, 20), false, vec![delete], vec![], vec![]));
+    for p in [&mut a, &mut b, &mut c] {
+        p.receive(&on);
+        assert_eq!(p.text.as_str(), "Keep.");
+        p.receive(&off);
+        assert_eq!(p.text.as_str(), "Keep. Drop.");
+    }
+    let both = vec![span(1, 20, 1), span(2, 20, 1)];
+    let decided = CrdtRecord::Say(say(id(3, 1), true, vec![delete], vec![], both));
+    let back = |taken, op| {
+        let say = id(3, 1);
+        CrdtRecord::Unsay(Unsay { op, say, taken })
+    };
+    for p in [&mut a, &mut b, &mut c] {
+        p.receive(&decided);
+        assert_eq!(p.text.as_str(), "Keep.");
+        // Whoever decided and takes it back restores the disagreement, not a value.
+        p.receive(&back(true, id(3, 2)));
+        assert_eq!(p.text.as_str(), "Keep. Drop.");
+        assert_eq!(p.says.standing(TEXT, delete.id).count(), 2);
+        p.receive(&back(false, id(3, 3)));
+        assert_eq!(p.text.as_str(), "Keep.");
+        // An older one that arrives late changes nothing.
+        p.receive(&back(true, id(3, 2)));
+        assert_eq!(p.text.as_str(), "Keep.");
+    }
+}
+
+/// Statements of three peers about deletes of any shape, limited to any characters, answering any
+/// others, taken back at random, in any order.
 #[test]
 fn random_statements_agree_with_the_rule_applied_character_by_character() {
     for_seeds(300, |seed| {
@@ -411,29 +513,34 @@ fn random_statements_agree_with_the_rule_applied_character_by_character() {
         let World {
             rng, peers, log, ..
         } = &mut world;
-        let deletes: Vec<IdSpan> = log
-            .iter()
-            .filter(|op| matches!(op, TextOp::Delete { .. }))
-            .map(TextOp::op_ids)
-            .collect();
-        let chars: Vec<IdSpan> = log
-            .iter()
-            .filter(|op| {
-                matches!(
-                    op,
-                    TextOp::Insert {
-                        body: TextBody::Text(_),
-                        ..
-                    }
-                )
-            })
-            .map(TextOp::op_ids)
-            .collect();
+        let of_text = |rec: &&CrdtRecord| matches!(rec, CrdtRecord::Text { .. });
+        let spans = |want: fn(&TextOp) -> bool| -> Vec<IdSpan> {
+            let ops = log.iter().filter(of_text).map(text_op);
+            ops.filter(|op| want(op)).map(TextOp::op_ids).collect()
+        };
+        let deletes = spans(|op| matches!(op, TextOp::Delete { .. }));
+        let chars = spans(|op| {
+            let body = match op {
+                TextOp::Insert { body, .. } => body,
+                _ => return false,
+            };
+            matches!(body, TextBody::Text(_))
+        });
         if deletes.is_empty() {
             return;
         }
-        let mut words = Vec::new();
+        let mut words: Vec<CrdtRecord> = Vec::new();
+        let mut said: Vec<OpId> = Vec::new();
         for n in 0..12 {
+            let op = id(70 + rng.below(3) as u64, 1 + n);
+            let own = said.iter().copied().filter(|say| say.peer == op.peer);
+            let own: Vec<OpId> = own.collect();
+            if !own.is_empty() && rng.below(4) == 0 {
+                let say = own[rng.below(own.len())];
+                let taken = rng.below(3) > 0;
+                words.push(CrdtRecord::Unsay(Unsay { op, say, taken }));
+                continue;
+            }
             let mut some = |from: &[IdSpan]| {
                 let mut spans: Vec<IdSpan> = from.to_vec();
                 rng.shuffle(&mut spans);
@@ -446,14 +553,14 @@ fn random_statements_agree_with_the_rule_applied_character_by_character() {
                 }
                 spans
             };
-            let (targets, about) = (some(&deletes), some(&chars));
-            words.push(TextOp::TakeBack {
-                op: OpId::new(PeerId(70 + rng.below(3) as u64), 1 + n),
-                taken: rng.below(3) > 0,
-                targets,
-                chars: about,
-                fill: Vec::new(),
-            });
+            let (ops, mut about) = (some(&deletes), some(&chars));
+            if rng.below(3) == 0 {
+                about.clear();
+            }
+            let answers = said.iter().filter(|_| rng.below(3) == 0);
+            let answers = answers.map(|&op| IdSpan::new(op, 1)).collect();
+            words.push(CrdtRecord::Say(say(op, rng.below(2) == 0, ops, about, answers)));
+            said.push(op);
         }
         for peer in peers.iter_mut() {
             rng.shuffle(&mut words);

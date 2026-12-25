@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use nativeview_crdt::{CrdtRecord, PeerId};
+use nativeview_crdt::PeerId;
 
 use super::{RoomHandle, SyncRoomBackend};
-use crate::doc::{SlotSnapshot, record_state_key};
+use crate::doc::{SlotSnapshot, is_retractable, record_state_key};
 use crate::handles::StateKey;
 use crate::people::{People, Person, PersonId};
 use crate::presence::state::PresentPerson;
@@ -153,7 +153,7 @@ impl RoomHandle {
         }
         let mut slots: BTreeMap<StateKey, Option<SlotSnapshot>> = BTreeMap::new();
         for RefusedRecord { record, .. } in refused {
-            if !matches!(record, CrdtRecord::Text { .. })
+            if !is_retractable(record)
                 && let Some(key) = record_state_key(record)
             {
                 slots
@@ -162,21 +162,20 @@ impl RoomHandle {
             }
         }
         for RefusedRecord { record, .. } in refused {
-            if matches!(record, CrdtRecord::Text { .. }) {
-                self.0
-                    .state
-                    .with(|st| st.text_history.forget(record.op_ids()));
-            }
+            self.0
+                .state
+                .with(|st| st.text_history.forget(record.op_ids()));
         }
         self.update_in_process(|ip| {
             for RefusedRecord { record, reason } in refused {
-                let Some(key) = record_state_key(record) else {
-                    continue;
-                };
-                if let CrdtRecord::Text { op, .. } = record {
-                    ip.doc.retract_text(key, op);
-                }
-                ip.key_rejections.insert(key, *reason);
+                let rejections = &mut ip.key_rejections;
+                ip.doc.each_key(record, |key| {
+                    rejections.insert(key, *reason);
+                });
+            }
+            // Later ones first: they may hang below the earlier ones.
+            for RefusedRecord { record, .. } in refused.iter().rev() {
+                ip.doc.retract(record);
             }
             for RefusedRecord { record, .. } in refused {
                 ip.doc.units.remove(record.op_ids());

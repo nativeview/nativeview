@@ -3,9 +3,10 @@
 use core::ops::Range;
 use std::collections::VecDeque;
 
+use nativeview_crdt::says::{Effects, Slot};
 use nativeview_crdt::text::{
-    AnchorBias, AnchorPosition, IdSpan, MarkKind, TextAnchor, TextApply, TextChange, TextEdit,
-    TextInsert, TextOp, TextSeq, TextUndo,
+    AnchorBias, AnchorPosition, IdSpan, MarkKind, TextAnchor, TextApply, TextChange, TextOp,
+    TextSeq,
 };
 use nativeview_crdt::{CrdtRecord, CrdtValue, OpId, VersionVector};
 
@@ -68,6 +69,16 @@ impl TextSlot {
         }
     }
 
+    pub(super) fn switch(&mut self, ops: &[IdSpan], effects: Effects<'_>, local: bool) {
+        self.seq.switch(ops, effects, &mut self.scratch);
+        self.publish(local);
+    }
+
+    pub(super) fn retract(&mut self, op: &TextOp, effects: Effects<'_>) {
+        self.seq.retract(op, effects, &mut self.scratch);
+        self.publish(false);
+    }
+
     /// Drops the text. Observers are told to read it again.
     pub(super) fn reset(&mut self) {
         self.seq.reset();
@@ -110,15 +121,15 @@ pub enum TextCommand<'a> {
         /// New value.
         value: Option<CrdtValue>,
     },
-    /// Undo or redo an earlier edit.
-    Revert(&'a TextUndo),
-    /// Bring back deleted characters, whoever deleted them. The room decides whether this peer may.
-    Restore(&'a [IdSpan]),
 }
 
 /// Applies a text operation that came from a record.
-pub(super) fn apply_text_op(slot: &mut TextSlot, op: &TextOp) -> Result<bool, SyncError> {
-    let outcome = slot.seq.apply(op, &mut slot.scratch);
+pub(super) fn apply_text_op(
+    slot: &mut TextSlot,
+    op: &TextOp,
+    effects: Effects<'_>,
+) -> Result<bool, SyncError> {
+    let outcome = slot.seq.apply_in(op, effects, &mut slot.scratch);
     slot.publish(false);
     Ok(outcome? != TextApply::Known)
 }
@@ -171,13 +182,13 @@ impl SyncDoc {
         update
     }
 
-    /// Applies a local edit and returns its operation with what reverts it.
+    /// Applies a local edit and returns its operation.
     pub fn edit_text(
         &mut self,
         key: StateKey,
         command: &TextCommand<'_>,
         now_ms: u64,
-    ) -> Result<Option<TextEdit>, SyncError> {
+    ) -> Result<CrdtRecord, SyncError> {
         let slot = self.ensure_slot(key, SyncSlotKind::Text, 0, key.raw(), 0)?;
         let first = OpId::new(self.local_peer, self.next_seq);
         let timestamp = match command {
@@ -191,49 +202,63 @@ impl SyncDoc {
                 actual: self.meta[slot.index()].kind,
             });
         };
-        let edit = match command {
+        let op = match command {
             TextCommand::Insert { at, text: piece } => {
-                let insert: TextInsert = text.seq.insert(*at, piece, first)?;
+                let insert = text.seq.insert(*at, piece, first)?;
                 text.scratch.push(TextChange::Splice {
                     at: *at,
                     removed: 0,
                     inserted: piece.len(),
                 });
-                Some(TextEdit {
-                    undo: insert.undo(),
-                    op: insert.into_op(*piece),
-                })
+                insert.into_op(*piece)
             }
             TextCommand::Delete(range) => {
-                let edit = text.seq.delete(range.clone(), first)?;
+                let op = text.seq.delete(range.clone(), first)?;
                 text.scratch.push(TextChange::Splice {
                     at: range.start,
                     removed: range.len(),
                     inserted: 0,
                 });
-                Some(edit)
+                op
             }
             TextCommand::Mark { range, kind, value } => {
-                let edit = text
+                let op = text
                     .seq
                     .mark(range.clone(), *kind, value.clone(), first, timestamp)?;
                 text.scratch.push(TextChange::Format {
                     start: range.start,
                     end: range.end,
                 });
-                Some(edit)
+                op
             }
-            TextCommand::Revert(undo) => text.seq.revert(undo, first, &mut text.scratch)?,
-            TextCommand::Restore(chars) => text.seq.restore(chars, first, &mut text.scratch)?,
         };
         text.publish(true);
-        if let Some(edit) = &edit {
-            let ids = edit.op.op_ids();
-            self.next_seq += u64::from(ids.len);
-            self.observe_ops(ids);
-            self.finish_slot_op(slot, ids.last());
-        }
-        Ok(edit)
+        Ok(self.finish_text_op(key, slot, op))
+    }
+
+    /// Notes a local operation that is applied already.
+    fn finish_text_op(&mut self, key: StateKey, slot: SyncSlotId, op: TextOp) -> CrdtRecord {
+        let ids = op.op_ids();
+        self.next_seq += u64::from(ids.len);
+        self.observe_ops(ids);
+        self.finish_slot_op(slot, ids.last());
+        text_record(self.slot_name(key), op)
+    }
+
+    /// Deletes the characters of the text `key` among `chars` that exist, also those somebody else
+    /// has deleted ([`TextSeq::delete_chars`]).
+    pub(crate) fn delete_chars(
+        &mut self,
+        key: StateKey,
+        chars: &[IdSpan],
+    ) -> Result<Option<CrdtRecord>, SyncError> {
+        let first = OpId::new(self.local_peer, self.next_seq);
+        let Some((slot, text)) = self.text_slot_mut(key) else {
+            return Ok(None);
+        };
+        let op = text.seq.delete_chars(chars, first, &mut text.scratch)?;
+        text.publish(true);
+        Ok(op.map(|op| self.finish_text_op(key, slot, op)))
     }
 
     /// Inserts own text again under the ids it had, behind the character `after` or at the start.
@@ -261,16 +286,7 @@ impl SyncDoc {
         text.publish(true);
         self.observe_ops(op.op_ids());
         self.finish_slot_op(slot, op.op_ids().last());
-        Ok(text_record(key, op))
-    }
-
-    /// Takes back a local text operation the room refused.
-    pub(crate) fn retract_text(&mut self, key: StateKey, op: &TextOp) {
-        if let Some((slot, text)) = self.text_slot_mut(key) {
-            text.seq.retract(op, &mut text.scratch);
-            text.publish(false);
-            self.mark_slot_dirty(slot);
-        }
+        Ok(text_record(self.slot_name(key), op))
     }
 
     /// The own text record `rec`, which has not been sent yet, as it leaves this client, or `None`
@@ -311,7 +327,8 @@ impl SyncDoc {
             if let Some(text) = self.read_text(key) {
                 text.visible_text(span, &mut ops);
             }
-            out.extend(ops.into_iter().map(|op| text_record(key, op)));
+            let slot = self.slot_name(key);
+            out.extend(ops.into_iter().map(|op| text_record(slot, op)));
         }
         out.dedup();
         out
@@ -329,17 +346,6 @@ impl SyncDoc {
             }
         }
         version
-    }
-
-    /// The room has judged the own text record `rec` and everything up to the number `through`
-    /// ([`TextSeq::settle`]).
-    pub(crate) fn settle_text(&mut self, rec: &CrdtRecord, through: u64) {
-        if let CrdtRecord::Text { op, .. } = rec
-            && let Some(key) = record_state_key(rec)
-            && let Some((_, text)) = self.text_slot_mut(key)
-        {
-            text.seq.settle(op.op_ids().id, through);
-        }
     }
 
     /// Creates a stable position in the text under `key`.
@@ -390,11 +396,11 @@ pub(crate) fn text_part(rec: &CrdtRecord, skip: u32, take: u32) -> CrdtRecord {
     part
 }
 
-/// Wraps the operation of a local edit into the record that is sent.
-pub(crate) fn text_record(key: StateKey, op: TextOp) -> CrdtRecord {
+/// Wraps an operation of the text `slot` into the record that is sent.
+pub(crate) const fn text_record(slot: Slot, op: TextOp) -> CrdtRecord {
     CrdtRecord::Text {
-        namespace: 0,
-        text_id: key.raw(),
+        namespace: slot.namespace,
+        text_id: slot.entity,
         op,
     }
 }

@@ -1,4 +1,4 @@
-//! What a command costs in a document of 300 blocks: every one reads the whole structure.
+//! What reading a document costs, and one keystroke in it: every command reads the whole structure.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -11,18 +11,19 @@ mod native_bench {
     use nativeview_editor::{BlockContent, Edit, Editor, EditorError, Position, Schema};
     use nativeview_sync::{PeerId, RoomId, StateKey, SyncClient};
 
-    const BLOCKS: usize = 300;
+    /// Blocks, and how many of them have a replaced word.
+    const DOCUMENTS: [(usize, usize); 4] = [(300, 0), (300, 100), (2_000, 0), (2_000, 500)];
 
     /// A document where the first `rewrites` blocks have a replaced word, and as many again a
     /// suggested one.
-    fn document(rewrites: usize) -> Result<(SyncClient, Editor), EditorError> {
+    fn document(count: usize, rewrites: usize) -> Result<(SyncClient, Editor), EditorError> {
         let mut client = SyncClient::with_peer_id(RoomId::of("bench"), PeerId::new(1));
         let schema = Schema::new().with("paragraph", BlockContent::Text);
         let mut editor = Editor::new(StateKey::of("bench.doc"), schema);
         let line = "a line of text with some words. ".repeat(6);
-        let mut after = None;
-        for _ in 0..BLOCKS {
-            after = Some(editor.insert_block(&mut client, 0, after, "paragraph", &line)?);
+        let mut last = editor.insert_block(&mut client, 0, None, "paragraph", &line)?;
+        for _ in 1..count {
+            last = editor.insert_block(&mut client, 0, Some(last), "paragraph", &line)?;
         }
         let blocks = editor.structure(client.doc()).blocks;
         for (ix, block) in blocks.iter().enumerate().take(2 * rewrites) {
@@ -38,28 +39,34 @@ mod native_bench {
         Ok((client, editor))
     }
 
-    fn structure(c: &mut Criterion) {
-        for rewrites in [0, 100] {
-            let (client, editor) = document(rewrites).expect("document");
-            c.bench_function(
-                &format!("editor_structure_{BLOCKS}_blocks_{rewrites}_rewrites"),
-                |b| {
-                    b.iter(|| black_box(editor.structure(client.doc())));
-                },
-            );
+    fn reading_and_typing(c: &mut Criterion) {
+        for (count, rewrites) in DOCUMENTS {
+            let (mut client, mut editor) = document(count, rewrites).expect("document");
+            let name = format!("editor_{count}_blocks_{rewrites}_rewrites");
+            c.bench_function(&format!("{name}_read"), |b| {
+                b.iter(|| black_box(editor.structure(client.doc())));
+            });
+            let block = editor.structure(client.doc()).blocks[count / 2].id;
+            c.bench_function(&format!("{name}_type"), |b| {
+                b.iter(|| {
+                    let at = Position::new(block, 5);
+                    let typed = editor.insert_text(&mut client, 0, at, "x", true);
+                    typed.expect("typed")
+                });
+            });
         }
     }
 
-    fn typing(c: &mut Criterion) {
-        let (mut client, mut editor) = document(0).expect("document");
-        let block = editor.structure(client.doc()).blocks[BLOCKS / 2].id;
-        c.bench_function("editor_type_and_undo_one_key", |b| {
+    fn undoing(c: &mut Criterion) {
+        let (mut client, mut editor) = document(300, 0).expect("document");
+        let block = editor.structure(client.doc()).blocks[150].id;
+        let at = Position::new(block, 5);
+        let typed = editor.insert_text(&mut client, 0, at, "x", false);
+        typed.expect("typed");
+        c.bench_function("editor_undo_and_redo_one_key", |b| {
             b.iter(|| {
-                let at = Position::new(block, 5);
-                editor
-                    .insert_text(&mut client, 0, at, "x", false)
-                    .expect("typed");
-                editor.undo(&mut client, 0).expect("undone")
+                editor.undo(&mut client, 0).expect("undone");
+                editor.redo(&mut client, 0).expect("redone")
             });
         });
     }
@@ -67,7 +74,7 @@ mod native_bench {
     criterion_group! {
         name = benches;
         config = Criterion::default().sample_size(20);
-        targets = structure, typing
+        targets = reading_and_typing, undoing
     }
 }
 

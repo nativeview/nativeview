@@ -305,6 +305,7 @@ impl RoomPolicy for Moody {
     fn validate_record(
         &self,
         _: &PeerPrincipal,
+        _doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {

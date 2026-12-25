@@ -11,7 +11,7 @@ use nativeview_crdt::text::{IdSpan, TextBody, TextOp};
 use nativeview_crdt::{CrdtRecord, OpId, SeqRanges, VersionVector};
 
 use super::{RoomStatus, SyncClient};
-use crate::doc::{SlotSnapshot, SyncDoc, record_state_key, text_part};
+use crate::doc::{SlotSnapshot, SyncDoc, is_retractable, record_state_key, text_part};
 use crate::error::SyncError;
 use crate::handles::StateKey;
 use crate::value::SyncValue;
@@ -24,7 +24,7 @@ impl SyncClient {
     pub fn is_key_pending_ack(&self, key: StateKey) -> bool {
         self.unacked_records
             .iter()
-            .any(|rec| record_state_key(rec) == Some(key))
+            .any(|rec| self.doc.touches(rec, key))
     }
 
     /// Returns the most recent server [`SyncRejectReason`] recorded for `key`, cleared by the next
@@ -81,7 +81,7 @@ impl SyncClient {
             .partition(|rec| rec.op_ids().last().seq <= acked_seq);
         self.unacked_records = waiting;
         for rec in &confirmed {
-            self.doc.settle_text(rec, acked_seq);
+            self.doc.settle(rec, acked_seq);
             // Others may still be on their way. If one of them is refused, this one stays.
             self.mirror_to_backup(rec);
         }
@@ -144,7 +144,10 @@ impl SyncClient {
         if records.is_empty() {
             return;
         }
-        let mut keys: Vec<StateKey> = records.iter().filter_map(record_state_key).collect();
+        let mut keys: Vec<StateKey> = Vec::new();
+        for rec in records {
+            self.doc.each_key(rec, |key| keys.push(key));
+        }
         keys.sort_unstable();
         keys.dedup();
         for key in keys {
@@ -237,15 +240,16 @@ impl SyncClient {
         }
         self.doc.units.remove(ids);
         if !open.is_empty() && !is_unsent {
-            return (taken.iter().filter_map(record_state_key).collect(), false);
+            return (self.keys_of(&taken), false);
         }
+        let keys = self.keys_of(&taken);
         // Later ones first: they may hang below the earlier ones.
         for rec in taken.iter().rev() {
-            self.retract_text(rec);
+            self.doc.retract(rec);
         }
         let mut others: Vec<StateKey> = taken
             .iter()
-            .filter(|rec| !matches!(rec, CrdtRecord::Text { .. }))
+            .filter(|rec| !is_retractable(rec))
             .filter_map(record_state_key)
             .collect();
         others.sort_unstable();
@@ -253,11 +257,17 @@ impl SyncClient {
         for &key in &others {
             self.restore_from_backup(key, now_ms);
         }
-        let texts = taken
-            .iter()
-            .filter(|rec| matches!(rec, CrdtRecord::Text { .. }));
-        others.extend(texts.filter_map(record_state_key));
-        (others, open.is_empty())
+        (keys, open.is_empty())
+    }
+
+    fn keys_of(&self, records: &[CrdtRecord]) -> Vec<StateKey> {
+        let mut keys = Vec::new();
+        for rec in records {
+            self.doc.each_key(rec, |key| keys.push(key));
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        keys
     }
 
     /// Drops all document state and asks for it again, for a refusal that can no longer be matched
@@ -268,7 +278,7 @@ impl SyncClient {
         self.optimistic_backups.clear();
         for rec in core::mem::take(&mut self.unacked_records) {
             if let Some(key) = record_state_key(&rec)
-                && !matches!(rec, CrdtRecord::Text { .. })
+                && !is_retractable(&rec)
             {
                 self.snapshot_confirmed_slot_if_needed(key);
             }

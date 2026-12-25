@@ -1,12 +1,38 @@
 //! Random multi-peer editing histories over [`TextSeq`], replayable from one seed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
+use nativeview_crdt::says::{About, Effects, Slot};
 use nativeview_crdt::text::{
-    DeleteSteps, IdSpan, MarkExpand, MarkKind, TextBody, TextChange, TextHistory, TextMarkSpan,
-    TextOp, TextPassage, TextSeq, TextUndo,
+    IdSpan, MarkExpand, MarkKind, TextChange, TextError, TextMarkSpan, TextOp, TextSeq,
 };
-use nativeview_crdt::{CrdtValue, HlcClock, OpId, PeerId, SeqRanges, VersionVector};
+use nativeview_crdt::{
+    CrdtRecord, CrdtValue, History, HlcClock, OpId, PeerId, Say, Says, SeqRanges, Step, UndoTarget,
+    Unsay, VersionVector,
+};
+
+use super::reference::survivors;
+
+/// The one text of these tests.
+pub const TEXT: Slot = Slot {
+    namespace: 0,
+    entity: 7,
+};
+
+pub fn record(op: TextOp) -> CrdtRecord {
+    CrdtRecord::Text {
+        namespace: TEXT.namespace,
+        text_id: TEXT.entity,
+        op,
+    }
+}
+
+pub fn text_op(record: &CrdtRecord) -> &TextOp {
+    match record {
+        CrdtRecord::Text { op, .. } => op,
+        other => unreachable!("not about text: {other:?}"),
+    }
+}
 
 pub const BOLD: MarkKind = MarkKind::new(1, MarkExpand::After);
 pub const LINK: MarkKind = MarkKind::new(2, MarkExpand::None);
@@ -102,7 +128,10 @@ pub struct Peer {
     pub seq: u64,
     pub clock: HlcClock,
     pub text: TextSeq,
-    pub history: TextHistory,
+    pub says: Says,
+    pub history: History,
+    /// Operations of the undo that is going on.
+    pub made: Vec<CrdtRecord>,
     /// Text and formatting after every recorded edit.
     pub states: Vec<(String, Vec<TextMarkSpan>)>,
     pub seen: BTreeMap<PeerId, SeqRanges>,
@@ -117,7 +146,9 @@ impl Peer {
             seq: 1,
             clock: HlcClock::new(PeerId(id)),
             text: TextSeq::new(),
-            history: TextHistory::new(),
+            says: Says::default(),
+            history: History::new(),
+            made: Vec::new(),
             states: vec![(String::new(), Vec::new())],
             seen: BTreeMap::new(),
             missing: Vec::new(),
@@ -146,27 +177,101 @@ impl Peer {
         vv
     }
 
-    pub fn receive(&mut self, op: &TextOp) {
-        if let TextOp::Mark { timestamp, .. } = op {
+    pub fn receive(&mut self, rec: &CrdtRecord) {
+        if let CrdtRecord::Text {
+            op: TextOp::Mark { timestamp, .. },
+            ..
+        } = rec
+        {
             self.clock.receive(0, *timestamp);
         }
         let before = self.text.as_str().to_owned();
-        let mut changes = Vec::new();
-        self.text.apply(op, &mut changes).expect("apply");
+        let changes = self.apply(rec);
         replay_changes(&before, self.text.as_str(), &changes);
-        self.observe(op.op_ids());
+        self.observe(rec.op_ids());
+    }
+
+    /// What a document does with a record.
+    fn apply(&mut self, rec: &CrdtRecord) -> Vec<TextChange> {
+        let mut changes = Vec::new();
+        match rec {
+            CrdtRecord::Text { op, .. } => {
+                let effects = Effects::new(&self.says, TEXT);
+                self.text
+                    .apply_in(op, effects, &mut changes)
+                    .expect("apply");
+            }
+            CrdtRecord::Say(say) => {
+                say.validate().expect("valid");
+                if self.says.insert(say.clone()) {
+                    self.switch(say.op, &mut changes);
+                }
+            }
+            CrdtRecord::Unsay(unsay) => {
+                unsay.validate().expect("valid");
+                if self.says.unsay(*unsay) {
+                    self.switch(unsay.say, &mut changes);
+                }
+            }
+            other => unreachable!("{other:?}"),
+        }
+        changes
+    }
+
+    fn switch(&mut self, say: OpId, changes: &mut Vec<TextChange>) {
+        let about = self.says.get(say).map(|say| say.about.clone());
+        for about in about.iter().flatten() {
+            let effects = Effects::new(&self.says, TEXT);
+            self.text.switch(&about.ops, effects, changes);
+        }
+    }
+
+    /// Takes back an operation of this peer that a room refused.
+    pub fn retract(&mut self, rec: &CrdtRecord) {
+        let mut changes = Vec::new();
+        match rec {
+            CrdtRecord::Text { op, .. } => {
+                let effects = Effects::new(&self.says, TEXT);
+                self.text.retract(op, effects, &mut changes);
+            }
+            CrdtRecord::Say(say) => {
+                self.says.remove(say.op);
+                for about in &say.about {
+                    let effects = Effects::new(&self.says, TEXT);
+                    self.text.switch(&about.ops, effects, &mut changes);
+                }
+            }
+            CrdtRecord::Unsay(unsay) => {
+                self.says.remove_unsay(*unsay);
+                self.switch(unsay.say, &mut changes);
+            }
+            other => unreachable!("{other:?}"),
+        }
+        self.text.check_invariants();
+    }
+
+    /// Everything a peer at `version` is missing.
+    pub fn delta(&self, version: &VersionVector) -> Vec<CrdtRecord> {
+        let text = self.text.full_delta_since(version).into_iter().map(record);
+        let (said, unsaid) = self.says.since(version);
+        let said = said.into_iter().cloned().map(CrdtRecord::Say);
+        text.chain(said)
+            .chain(unsaid.into_iter().map(CrdtRecord::Unsay))
+            .collect()
     }
 
     pub fn look(&self) -> (String, Vec<TextMarkSpan>) {
         (self.text.as_str().to_owned(), self.text.mark_spans())
     }
 
-    fn record(&mut self, undo: TextUndo, ops: IdSpan) {
-        self.history.record([(((), undo), ops)], false);
+    fn record(&mut self, rec: &CrdtRecord) {
+        let mut step = Step::default();
+        step.add(rec);
+        self.history.record(step, false);
         self.states.push(self.look());
     }
 
-    fn committed(&mut self, op: TextOp, log: &mut Vec<TextOp>) {
+    fn committed(&mut self, op: CrdtRecord, log: &mut Vec<CrdtRecord>) {
         let ids = op.op_ids();
         assert_eq!(ids.id, self.next_id(), "operation ids are consecutive");
         self.seq += u64::from(ids.len);
@@ -174,26 +279,23 @@ impl Peer {
         log.push(op);
     }
 
-    pub fn insert(&mut self, at: usize, text: &str, log: &mut Vec<TextOp>) {
+    pub fn insert(&mut self, at: usize, text: &str, log: &mut Vec<CrdtRecord>) {
         let insert = self.text.insert(at, text, self.next_id()).expect("insert");
-        self.record(insert.undo(), insert.span);
-        self.committed(insert.into_op(text), log);
+        let rec = record(insert.into_op(text));
+        self.record(&rec);
+        self.committed(rec, log);
     }
 
-    pub fn delete(&mut self, range: core::ops::Range<usize>, log: &mut Vec<TextOp>) {
+    pub fn delete(&mut self, range: core::ops::Range<usize>, log: &mut Vec<CrdtRecord>) {
         let expected = self.text.as_str()[range.clone()].to_owned();
-        let delete = self.text.delete(range, self.next_id()).expect("delete");
-        let taken_back = match &delete.undo {
-            TextUndo::TakeBack { chars, .. } => Some(self.text.text_of(chars)),
-            TextUndo::Remove(_) => None,
-        };
+        let op = self.text.delete(range, self.next_id()).expect("delete");
         assert_eq!(
-            taken_back,
-            Some(expected),
-            "a delete is undone by taking it back"
+            self.text.text_of(&self.text.deleted_by(op.op_ids())),
+            expected
         );
-        self.record(delete.undo, delete.op.op_ids());
-        self.committed(delete.op, log);
+        let rec = record(op);
+        self.record(&rec);
+        self.committed(rec, log);
     }
 
     pub fn mark(
@@ -201,53 +303,72 @@ impl Peer {
         range: core::ops::Range<usize>,
         kind: MarkKind,
         value: Option<CrdtValue>,
-        log: &mut Vec<TextOp>,
+        log: &mut Vec<CrdtRecord>,
     ) {
         let timestamp = self.clock.tick(0);
         let edit = self
             .text
             .mark(range, kind, value, self.next_id(), timestamp)
             .expect("mark");
-        self.record(edit.undo, edit.op.op_ids());
-        self.committed(edit.op, log);
+        let rec = record(edit);
+        self.record(&rec);
+        self.committed(rec, log);
     }
 
-    pub fn undo(&mut self, redo: bool, log: &mut Vec<TextOp>) -> bool {
-        let mut ops: Vec<TextOp> = Vec::new();
-        let (text, mut next) = (&mut self.text, OpId::new(self.id, self.seq));
-        let revert = |((), undo): &((), TextUndo)| {
-            let before = text.as_str().to_owned();
-            let mut changes = Vec::new();
-            let edit = text.revert(undo, next, &mut changes)?;
-            replay_changes(&before, text.as_str(), &changes);
-            if let Some(edit) = &edit {
-                next = OpId::new(next.peer, next.seq + u64::from(edit.op.op_ids().len));
-                ops.push(edit.op.clone());
-            }
-            Ok::<_, nativeview_crdt::text::TextError>(edit.map(|e| e.entry(())))
-        };
+    pub fn undo(&mut self, redo: bool, log: &mut Vec<CrdtRecord>) -> bool {
+        let mut history = core::mem::take(&mut self.history);
         let acted = if redo {
-            self.history.redo(revert)
+            history.redo(self)
         } else {
-            self.history.undo(revert)
+            history.undo(self)
         }
-        .expect("revert");
-        for op in ops {
-            self.committed(op, log);
-        }
+        .expect("shift");
+        self.history = history;
+        log.append(&mut self.made);
         acted
     }
 
-    /// Brings back characters someone else deleted.
-    pub fn restore(&mut self, chars: &[IdSpan], log: &mut Vec<TextOp>) {
-        let restored = self
-            .text
-            .restore(chars, self.next_id(), &mut Vec::new())
-            .expect("restore");
-        if let Some(edit) = restored {
-            self.record(edit.undo, edit.op.op_ids());
-            self.committed(edit.op, log);
+    fn make(&mut self, rec: CrdtRecord) -> OpId {
+        let before = self.text.as_str().to_owned();
+        let changes = self.apply(&rec);
+        replay_changes(&before, self.text.as_str(), &changes);
+        self.made(rec)
+    }
+
+    fn made(&mut self, rec: CrdtRecord) -> OpId {
+        let ids = rec.op_ids();
+        assert_eq!(ids.id, self.next_id(), "operation ids are consecutive");
+        let mut made = core::mem::take(&mut self.made);
+        self.committed(rec, &mut made);
+        self.made = made;
+        ids.id
+    }
+
+    /// Tells the others the words that are back and that they never got.
+    fn fill(&mut self, ops: &[IdSpan]) {
+        let parts = self.text.unknown_to_others(self.id, ops);
+        if !parts.is_empty() {
+            let op = self.next_id();
+            self.make(record(TextOp::Fill { op, parts }));
         }
+    }
+
+    /// Brings back characters someone else deleted.
+    pub fn restore(&mut self, chars: &[IdSpan], log: &mut Vec<CrdtRecord>) -> bool {
+        let Some((ops, chars)) = self.text.hiding(chars) else {
+            return false;
+        };
+        let about = vec![About {
+            slot: TEXT,
+            ops,
+            chars,
+        }];
+        let answers = self.says.counting(&about, None);
+        self.say(false, about, answers).expect("said");
+        let rec = self.made[0].clone();
+        self.record(&rec);
+        log.append(&mut self.made);
+        true
     }
 
     pub fn boundary(&self, rng: &mut Rng) -> usize {
@@ -264,11 +385,65 @@ impl Peer {
     }
 }
 
+impl UndoTarget for Peer {
+    type Error = TextError;
+
+    fn peer(&self) -> PeerId {
+        self.id
+    }
+
+    fn says(&self) -> &Says {
+        &self.says
+    }
+
+    fn holds(&self, about: &About, on: bool) -> bool {
+        self.text.holds(about, on, Effects::new(&self.says, TEXT))
+    }
+
+    fn delete(&mut self, _: Slot, chars: &[IdSpan]) -> Result<Option<OpId>, TextError> {
+        let before = self.text.as_str().to_owned();
+        let mut changes = Vec::new();
+        let op = self
+            .text
+            .delete_chars(chars, self.next_id(), &mut changes)?;
+        replay_changes(&before, self.text.as_str(), &changes);
+        Ok(op.map(|op| self.made(record(op))))
+    }
+
+    fn say(
+        &mut self,
+        on: bool,
+        about: Vec<About>,
+        answers: Vec<IdSpan>,
+    ) -> Result<OpId, TextError> {
+        let op = self.next_id();
+        let ops: Vec<IdSpan> = about.iter().flat_map(|a| a.ops.clone()).collect();
+        let say = Say {
+            op,
+            on,
+            about,
+            answers,
+        };
+        self.make(CrdtRecord::Say(say));
+        self.fill(&ops);
+        Ok(op)
+    }
+
+    fn unsay(&mut self, say: OpId, taken: bool) -> Result<OpId, TextError> {
+        let op = self.next_id();
+        self.make(CrdtRecord::Unsay(Unsay { op, say, taken }));
+        let about = self.says.get(say).map(|say| say.about.clone());
+        let ops: Vec<IdSpan> = about.into_iter().flatten().flat_map(|a| a.ops).collect();
+        self.fill(&ops);
+        Ok(op)
+    }
+}
+
 /// Several peers, the operations they produced, and what has been delivered to whom.
 pub struct World {
     pub rng: Rng,
     pub peers: Vec<Peer>,
-    pub log: Vec<TextOp>,
+    pub log: Vec<CrdtRecord>,
     pub undo: bool,
 }
 
@@ -382,9 +557,7 @@ impl World {
         if from == to {
             return;
         }
-        let mut delta = self.peers[from]
-            .text
-            .full_delta_since(&self.peers[to].version());
+        let mut delta = self.peers[from].delta(&self.peers[to].version());
         self.rng.shuffle(&mut delta);
         let peer = &mut self.peers[to];
         for op in &delta {
@@ -452,85 +625,4 @@ impl World {
             assert_eq!(chars, survivors, "every surviving character exactly once");
         }
     }
-}
-
-/// The single ids of a span.
-pub fn ids(span: IdSpan) -> impl DoubleEndedIterator<Item = OpId> {
-    (0..u64::from(span.len)).map(move |i| OpId::new(span.id.peer, span.id.seq + i))
-}
-
-/// Evaluates the rule of visibility character by character: a delete counts unless somebody's
-/// latest word on it is that it is taken back.
-pub fn survivors(log: &[TextOp]) -> BTreeMap<OpId, char> {
-    let mut alive = BTreeMap::new();
-    let mut deletes: Vec<(OpId, OpId)> = Vec::new();
-    let mut words: BTreeMap<(OpId, OpId, PeerId), (u64, bool)> = BTreeMap::new();
-    for op in log {
-        match op {
-            TextOp::Insert {
-                body: TextBody::Text(text),
-                ..
-            } => alive.extend(ids(op.op_ids()).zip(text.chars())),
-            TextOp::Delete { spans, steps, .. } => {
-                let ops = ids(op.op_ids());
-                match steps {
-                    DeleteSteps::Once => {
-                        let op = op.op_ids().id;
-                        deletes.extend(spans.iter().flat_map(|s| ids(*s)).map(|c| (op, c)));
-                    }
-                    DeleteSteps::Forward => deletes.extend(ops.zip(ids(spans[0]))),
-                    DeleteSteps::Backward => deletes.extend(ops.zip(ids(spans[0]).rev())),
-                }
-            }
-            TextOp::TakeBack {
-                op,
-                taken,
-                targets,
-                chars,
-                ..
-            } => {
-                for target in targets.iter().flat_map(|s| ids(*s)) {
-                    for char in chars.iter().flat_map(|s| ids(*s)) {
-                        let word = words.entry((target, char, op.peer)).or_default();
-                        *word = (*word).max((op.seq, *taken));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    let taken_back: BTreeSet<(OpId, OpId)> = words
-        .into_iter()
-        .filter(|(_, (_, taken))| *taken)
-        .map(|((delete, char, _), _)| (delete, char))
-        .collect();
-    for delete in deletes {
-        if !taken_back.contains(&delete) {
-            alive.remove(&delete.1);
-        }
-    }
-    alive
-}
-
-/// Everything there is to see between two anchors, character by character: id, text, and the
-/// winning value of every kind of formatting.
-pub fn seen(text: &TextSeq, passage: &TextPassage) -> Vec<(OpId, char, Vec<Option<CrdtValue>>)> {
-    let range = text
-        .resolve_range(&passage.start, &passage.end)
-        .expect("arrived");
-    let chars = text.visible_spans().flat_map(ids);
-    let place = |anchor| text.resolve(anchor).expect("arrived").offset;
-    chars
-        .zip(text.as_str().char_indices())
-        .filter(|(_, (at, _))| range.contains(at))
-        .map(|(id, (at, c))| {
-            let value = |kind: MarkKind| {
-                text.marks()
-                    .filter(|m| m.kind == kind.id && place(&m.start) <= at && at < place(&m.end))
-                    .max_by_key(|m| (m.timestamp, m.op))
-                    .and_then(|m| m.value.clone())
-            };
-            (id, c, [BOLD, LINK, COLOR].map(value).to_vec())
-        })
-        .collect()
 }

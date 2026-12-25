@@ -24,6 +24,7 @@ impl RoomPolicy for Door {
     fn validate_record(
         &self,
         _: &PeerPrincipal,
+        _doc: &nativeview_sync::SyncDoc,
         _: &CrdtRecord,
         _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
@@ -93,6 +94,7 @@ impl RoomPolicy for NoX {
     fn validate_record(
         &self,
         _: &PeerPrincipal,
+        _doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
@@ -142,6 +144,7 @@ impl RoomPolicy for Rule {
     fn validate_record(
         &self,
         principal: &PeerPrincipal,
+        _doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {

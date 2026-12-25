@@ -5,6 +5,7 @@ use std::fmt;
 use nativeview_codec::CodecError;
 
 use super::hlc::{HlcTimestamp, OpId, PeerId};
+use super::says::{Say, Unsay};
 use super::text::{IdSpan, TextOp};
 
 /// Typed decoding/encoding errors for `NvCrdtDelta` binary frames.
@@ -255,6 +256,10 @@ pub enum CrdtRecord {
         /// Anchor element ID (`None` = list head).
         after_id: Option<OpId>,
     },
+    /// Says whether deletes, formatting, and entries of lists are in effect ([`crate::says`]).
+    Say(Say),
+    /// Takes an own [`Self::Say`] back, or lets it count again.
+    Unsay(Unsay),
     /// Operations the sender does not pass on, because they were refused or had no effect. The
     /// receiver counts them as seen, so its version vector has no gap.
     Skipped {
@@ -278,6 +283,8 @@ impl CrdtRecord {
             }
             Self::RgaInsert { id, .. } | Self::RgaRefused { id, .. } => IdSpan::new(*id, 1),
             Self::Text { op, .. } => op.op_ids(),
+            Self::Say(say) => IdSpan::new(say.op, 1),
+            Self::Unsay(unsay) => IdSpan::new(unsay.op, 1),
             Self::Skipped { ids } => *ids,
         }
     }
@@ -288,6 +295,7 @@ impl CrdtRecord {
             Self::LwwSet { value, .. } | Self::RgaInsert { value, .. } => value.heap_bytes(),
             Self::OrSetAddString { key, .. } => key.len(),
             Self::Text { op, .. } => op.heap_bytes(),
+            Self::Say(say) => say.heap_bytes(),
             _ => 0,
         }
     }

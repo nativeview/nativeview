@@ -10,8 +10,8 @@ use common::pump_surface;
 use nativeview_abi::SurfaceId;
 use nativeview_reactive::create_effect;
 use nativeview_sync::{
-    Connection, PeerOwner, PeopleUpdate, PersonRecord, RoomConfig, RoomPolicy, SessionId, SyncBody,
-    SyncFrame, SyncRejectReason,
+    Connection, ManualSyncRandom, PeerOwner, PeopleUpdate, PersonRecord, RoomConfig, RoomPolicy,
+    SessionId, SyncBody, SyncFrame, SyncRejectReason,
 };
 use nativeview_sync_view::prelude::*;
 use nativeview_view::{Node, ReactiveSurface};
@@ -91,7 +91,12 @@ fn an_author_name_and_the_own_role_follow_the_server() {
     assert_eq!(*seen.borrow(), [(None, PeerRole::CrdtPeer)]);
 
     let mut net = Net {
-        room: nativeview_sync::Room::with_policy(RoomConfig::new(ROOM), Lockable { locked: false }),
+        room: nativeview_sync::Room::with_policy(
+            RoomConfig::new(ROOM),
+            Lockable { locked: false },
+            &ManualSyncRandom::new(1),
+        )
+        .expect("room"),
         from: Connection::new(SessionId::new(1).expect("sid"), person("reader", "Rita"), 1),
         reader,
     };

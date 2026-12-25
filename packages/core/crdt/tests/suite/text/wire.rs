@@ -1,19 +1,15 @@
-use nativeview_crdt::text::{IdSpan, TextSeq};
+use nativeview_crdt::says::Effects;
+use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, VersionVector, crdt_xxh64};
 
-use super::harness::{World, for_seeds};
+use super::harness::{Peer, TEXT, World, for_seeds};
 
 fn delta(world: &World) -> NvCrdtDelta {
     let records = world
         .log
         .iter()
         .cloned()
-        .chain(world.peers[0].text.full_delta_since(&VersionVector::new()))
-        .map(|op| CrdtRecord::Text {
-            namespace: 3,
-            text_id: 77,
-            op,
-        })
+        .chain(world.peers[0].delta(&VersionVector::new()))
         .chain([CrdtRecord::Skipped {
             ids: IdSpan::new(OpId::new(PeerId(9), 4), 70_000),
         }])
@@ -21,16 +17,21 @@ fn delta(world: &World) -> NvCrdtDelta {
     NvCrdtDelta::new(PeerId(1), world.peers[0].version(), records)
 }
 
-fn apply_all(text: &mut TextSeq, delta: &NvCrdtDelta) {
+fn apply_all(peer: &mut Peer, delta: &NvCrdtDelta) {
     let mut changes = Vec::new();
     for record in &delta.records {
-        if let CrdtRecord::Text { op, .. } = record {
+        match record {
             // Hostile operations may be refused; they must not panic or corrupt.
-            let _ = text.apply(op, &mut changes);
+            CrdtRecord::Text { op, .. } => {
+                let effects = Effects::new(&peer.says, TEXT);
+                let _ = peer.text.apply_in(op, effects, &mut changes);
+            }
+            CrdtRecord::Say(_) | CrdtRecord::Unsay(_) => peer.receive(record),
+            _ => {}
         }
     }
-    text.check_invariants();
-    text.mark_spans();
+    peer.text.check_invariants();
+    peer.text.mark_spans();
 }
 
 #[test]
@@ -42,9 +43,9 @@ fn every_operation_survives_the_wire() {
         let packet = delta(&world);
         let decoded = NvCrdtDelta::decode(&packet.encode().expect("encode")).expect("decode");
         assert_eq!(decoded, packet);
-        let mut text = TextSeq::new();
-        apply_all(&mut text, &decoded);
-        assert_eq!(text, world.peers[0].text);
+        let mut reader = Peer::new(99);
+        apply_all(&mut reader, &decoded);
+        assert_eq!(reader.text, world.peers[0].text);
     });
 }
 
@@ -90,14 +91,14 @@ fn corrupted_frames_with_a_valid_checksum_never_panic_or_corrupt() {
             bytes.extend(crdt_xxh64(&bytes).to_le_bytes());
             if let Ok(decoded) = NvCrdtDelta::decode(&bytes) {
                 accepted += 1;
-                let mut text = TextSeq::new();
-                apply_all(&mut text, &decoded);
+                let mut reader = Peer::new(99);
+                apply_all(&mut reader, &decoded);
                 // Whatever got in can be passed on.
-                let mut copy = TextSeq::new();
-                for op in text.full_delta_since(&VersionVector::new()) {
-                    copy.apply(&op, &mut Vec::new()).expect("relayed");
+                let mut copy = Peer::new(98);
+                for rec in reader.delta(&VersionVector::new()) {
+                    copy.receive(&rec);
                 }
-                assert_eq!(copy.as_str(), text.as_str());
+                assert_eq!(copy.text.as_str(), reader.text.as_str());
             }
         }
         assert!(accepted > 0, "the fuzzer only produced undecodable frames");

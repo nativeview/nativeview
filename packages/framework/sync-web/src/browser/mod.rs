@@ -7,7 +7,7 @@ mod wasm_controls;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod wasm_impl;
 
-use nativeview_sync::RoomHandle;
+use nativeview_sync::{RoomHandle, SyncError};
 
 use crate::config::{BrowserCapabilities, WebSyncConfig, WebSyncError};
 
@@ -61,6 +61,30 @@ impl nativeview_sync::SyncClock for BrowserSyncClock {
     #[inline]
     fn now_ms(&self) -> u64 {
         self.wall_now_ms()
+    }
+}
+
+/// Random numbers of the browser (`crypto.getRandomValues`), and of the operating system on native
+/// targets, for [`nativeview_sync::SyncClient::new`] and [`RoomHandle::local_client`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BrowserSyncRandom;
+
+impl nativeview_sync::SyncRandom for BrowserSyncRandom {
+    fn next_u64(&self) -> Result<u64, SyncError> {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            let mut bytes = [0u8; 8];
+            getrandom::fill(&mut bytes).map_err(|_| SyncError::NoRandom)?;
+            Ok(u64::from_le_bytes(bytes))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            nativeview_sync::SystemSyncRandom.next_u64()
+        }
+        #[cfg(all(target_arch = "wasm32", not(target_os = "unknown")))]
+        {
+            Err(SyncError::NoRandom)
+        }
     }
 }
 

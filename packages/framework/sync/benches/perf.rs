@@ -7,7 +7,7 @@ mod native_bench {
 
     use criterion::{Criterion, criterion_group};
     use nativeview_sync::{
-        MAX_PRESENCE_FRAME_BYTES, MAX_PRESENCE_PAYLOAD_BYTES, NvCrdtDelta,
+        MAX_PRESENCE_FRAME_BYTES, MAX_PRESENCE_PAYLOAD_BYTES, ManualSyncRandom, NvCrdtDelta,
         PRESENCE_FLAG_HAS_CURSOR, PRESENCE_FLAG_HAS_META, PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerId,
         PeerRole, PresenceEntryHeader, PresenceEntryRef, PresenceFrameHeader, PresenceFrameView,
         PresenceOp, PresenceTable, PresenceTickScratch, Room, RoomConfig, RoomId, SessionId,
@@ -260,7 +260,11 @@ mod native_bench {
         });
 
         let room_id = RoomId::of("bench.room64");
-        let mut room = Room::new(RoomConfig::new(room_id).with_max_peers(64));
+        let mut room = Room::new(
+            RoomConfig::new(room_id).with_max_peers(64),
+            &ManualSyncRandom::new(1),
+        )
+        .expect("room");
         let mut drain_buf = Vec::with_capacity(16);
         for i in 1..=64u32 {
             let sid = SessionId::new(i).expect("sid");

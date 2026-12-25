@@ -13,12 +13,13 @@ mod unit;
 use core::any::TypeId;
 use std::collections::BTreeMap;
 
-use nativeview_crdt::text::TextHistory;
+use nativeview_crdt::History;
 
 use crate::client::RejectedOp;
 use crate::clock::{SyncClock, default_sync_clock};
 use crate::handles::SharedAny;
 use crate::presence::state::{LocalPresenceState, PresenceSnapshotCaches};
+use crate::random::SyncRandom;
 use crate::{
     CrdtRecord, OpId, PeerId, PeerRole, People, Person, PresenceTable, RoomId, RoomStatus, Shared,
     StateKey, SyncClient, SyncDoc, SyncError, SyncRejectReason, SyncSlotId, SyncSlotKind,
@@ -237,7 +238,7 @@ pub(crate) struct RuntimeState {
     pub(crate) local_presence: LocalPresenceState,
     pub(crate) presence_caches: PresenceSnapshotCaches,
     pub(crate) list_caches: Vec<Option<(u32, TypeId, SharedAny)>>,
-    pub(crate) text_history: TextHistory<StateKey>,
+    pub(crate) text_history: History,
     pub(crate) dirty_id_scratch: Vec<SyncSlotId>,
     pub(crate) next_cb_token: u64,
     pub(crate) ui_wake: Option<(u64, UiWakeCb)>,
@@ -263,7 +264,7 @@ impl RuntimeState {
             local_presence: LocalPresenceState::default(),
             presence_caches: PresenceSnapshotCaches::default(),
             list_caches: Vec::new(),
-            text_history: TextHistory::new(),
+            text_history: History::new(),
             dirty_id_scratch: Vec::with_capacity(32),
             next_cb_token: 1,
             ui_wake: None,
@@ -369,8 +370,10 @@ impl RoomHandle {
     }
 
     /// Creates a fresh local-first offline-ready [`SyncClient`] room handle.
-    pub fn local_client(room_id: RoomId) -> Self {
-        Self::from_client(SyncClient::new(room_id))
+    ///
+    /// Fails with [`SyncError::NoRandom`] when `random` does.
+    pub fn local_client(room_id: RoomId, random: &dyn SyncRandom) -> Result<Self, SyncError> {
+        SyncClient::new(room_id, random).map(Self::from_client)
     }
 
     /// Wraps an in-process server/SSR [`SyncDoc`] + [`PresenceTable`] directly (default status

@@ -1,14 +1,12 @@
 //! Replaced passages: which rewrites are in effect, and what stands side by side when several people
 //! changed the same words.
 
-use std::collections::HashMap;
-
 use nativeview_crdt::PeerId;
 use nativeview_crdt::text::IdSpan;
 use nativeview_sync::{StateKey, SyncDoc};
 
 use crate::SEPARATOR;
-use crate::log::{Change, Id, Logged, Order, Stretch, has_words_of_others, text_of_entry};
+use crate::log::{Change, Id, Logged, Stretch, Voices, has_words_of_others, text_of_entry};
 
 /// A passage that somebody replaced by a text of its own.
 #[derive(Debug, Clone)]
@@ -16,10 +14,9 @@ pub(crate) struct Replacement {
     /// The entry. It names the new text.
     pub(crate) id: Id,
     pub(crate) stretches: Vec<Stretch>,
-    /// Entries that put it into effect and have not been withdrawn, with the deletes on the passage
-    /// they know of.
+    /// Entries that put it into effect, with the deletes on the passage they know of.
     pub(crate) voices: Vec<(Id, Vec<IdSpan>)>,
-    /// All of them were withdrawn, but somebody else has typed into the new text. That is a version
+    /// There are none any more, but somebody else has typed into the new text. That is a version
     /// to decide about, not something to lose.
     pub(crate) is_left: bool,
     /// It began as a suggestion.
@@ -59,10 +56,15 @@ pub(crate) fn read(
     doc: &SyncDoc,
     key: StateKey,
     entries: &[Logged],
-    voices: &HashMap<Id, Vec<(Order, &Change)>>,
+    voices: &Voices<'_>,
 ) -> Vec<Replacement> {
     let mut out: Vec<Replacement> = Vec::new();
-    for ((_, id), entry) in entries {
+    for Logged {
+        order: (_, id),
+        entry,
+        ..
+    } in entries
+    {
         let Change::Replace { stretches, .. } = &entry.change else {
             continue;
         };

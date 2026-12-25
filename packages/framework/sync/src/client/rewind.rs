@@ -16,7 +16,7 @@ use nativeview_crdt::{CrdtRecord, IdSet, NvCrdtDelta, OpId, PeerId, VersionVecto
 
 use super::rollback::is_placeholder;
 use super::{RoomStatus, SyncClient};
-use crate::doc::{record_state_key, text_part};
+use crate::doc::{is_retractable, record_state_key, text_part};
 use crate::error::SyncError;
 use crate::handles::StateKey;
 use crate::wire::{SyncBody, SyncFrame};
@@ -63,7 +63,12 @@ impl Kept {
     /// Whether everything `record` refers to is there.
     fn has_references(&self, record: &CrdtRecord) -> bool {
         match record {
-            CrdtRecord::Text { op, .. } => op.references().all(|r| self.has(r.ids())),
+            CrdtRecord::Text { op, .. } => op.references().all(|ids| self.has(ids)),
+            CrdtRecord::Say(say) => {
+                let ops = say.about.iter().flat_map(|about| &about.ops);
+                ops.chain(&say.answers).all(|&ids| self.has(ids))
+            }
+            CrdtRecord::Unsay(unsay) => self.has_id(unsay.say),
             CrdtRecord::RgaInsert { after_id, .. } => after_id.is_none_or(|id| self.has_id(id)),
             CrdtRecord::RgaDelete { target_id, .. } => self.has_id(*target_id),
             CrdtRecord::OrSetRemove { removed_tag, .. } => self.has_id(*removed_tag),
@@ -192,7 +197,7 @@ impl SyncClient {
                 }
             };
             if let Some(key) = record_state_key(&record)
-                && !matches!(record, CrdtRecord::Text { .. })
+                && !is_retractable(&record)
             {
                 self.snapshot_confirmed_slot_if_needed(key);
             }
@@ -215,7 +220,7 @@ impl SyncClient {
         if kept.has_references(&record) {
             return Some(Home::Here(record));
         }
-        let key = record_state_key(&record)?;
+        let key = record_state_key(&record);
         let first = record.op_ids().id;
         // What is there when this operation is applied.
         let is_there = |id: OpId| kept.has_id(id) && (id.peer != first.peer || id.seq < first.seq);
@@ -239,7 +244,7 @@ impl SyncClient {
                     body: TextBody::Text(words),
                     ..
                 } => {
-                    let text = self.doc.read_text(key)?;
+                    let text = self.doc.read_text(key?)?;
                     let at = text.resolve(&TextAnchor::before(first))?.offset;
                     let before = text
                         .authored_ranges()
@@ -253,31 +258,31 @@ impl SyncClient {
                         .filter(|&id| is_there(id))
                         .last();
                     let words = core::mem::take(words);
-                    Some(Home::Behind(key, after, first, words))
+                    Some(Home::Behind(key?, after, first, words))
                 }
                 TextOp::Delete { spans, .. } => left(spans).then_some(Home::Here(record)),
-                TextOp::TakeBack {
-                    targets,
-                    chars,
-                    fill,
-                    ..
-                } => {
-                    let is_about_chars = !chars.is_empty();
-                    let is_left = left(targets) && (left(chars) || !is_about_chars);
-                    let about: IdSet = chars.iter().collect();
-                    fill.retain(|f| about.outside(f.span).is_empty());
-                    is_left.then_some(Home::Here(record))
+                TextOp::Fill { parts, .. } => {
+                    parts.retain(|part| kept.has(part.span));
+                    (!parts.is_empty()).then_some(Home::Here(record))
                 }
                 _ => None,
             },
             CrdtRecord::RgaInsert { after_id, .. } => {
-                let list = self.doc.read_rga(key)?;
+                let list = self.doc.read_rga(key?)?;
                 let at = list.all_ids().iter().position(|&id| id == first)?;
                 let before = list.all_ids()[..at].iter().rev();
                 *after_id = before
                     .copied()
                     .find(|&id| !list.is_deleted(id) && is_there(id));
                 Some(Home::Here(record))
+            }
+            CrdtRecord::Say(say) => {
+                // Limited to characters that are gone, it is about nothing, and not about all.
+                say.about.retain_mut(|about| {
+                    left(&mut about.ops) && (about.chars.is_empty() || left(&mut about.chars))
+                });
+                left(&mut say.answers);
+                (!say.about.is_empty()).then_some(Home::Here(record))
             }
             _ => None,
         }

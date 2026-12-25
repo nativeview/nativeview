@@ -1,7 +1,7 @@
 use nativeview_crdt::text::{TextOp, TextSeq};
-use nativeview_crdt::{OpId, PeerId, VersionVector};
+use nativeview_crdt::{CrdtRecord, OpId, PeerId, VersionVector};
 
-use super::harness::{Peer, World, for_seeds};
+use super::harness::{Peer, World, for_seeds, text_op};
 
 #[test]
 fn random_histories_converge_under_reordering_duplication_and_partial_delivery() {
@@ -20,20 +20,22 @@ fn a_fresh_replica_is_equal_after_one_delta() {
         world.run(40);
         world.deliver_all();
         let source = &world.peers[0].text;
-        let mut fresh = TextSeq::new();
-        for op in source.full_delta_since(&VersionVector::new()) {
-            assert_ne!(
-                fresh.apply(&op, &mut Vec::new()),
-                Ok(nativeview_crdt::text::TextApply::Waiting),
+        let mut reader = Peer::new(99);
+        for rec in world.peers[0].delta(&VersionVector::new()) {
+            reader.receive(&rec);
+            assert_eq!(
+                reader.text.waiting_ops(),
+                0,
                 "a delta lists parents before children"
             );
         }
+        let fresh = &reader.text;
         fresh.check_invariants();
-        assert_eq!(&fresh, source);
+        assert_eq!(fresh, source);
         assert_eq!(fresh.run_count(), source.run_count());
         assert!(
-            source
-                .full_delta_since(&world.peers[0].version())
+            world.peers[0]
+                .delta(&world.peers[0].version())
                 .is_empty()
         );
     });
@@ -46,16 +48,16 @@ fn a_reader_that_never_wrote_sees_every_prefix_consistently() {
         let mut world = World::new(seed);
         world.peers.truncate(1);
         world.run(50);
-        let mut reader = TextSeq::new();
-        for op in &world.log {
-            reader.apply(op, &mut Vec::new()).expect("apply");
-            assert_eq!(reader.waiting_ops(), 0);
+        let mut reader = Peer::new(99);
+        for rec in &world.log {
+            reader.receive(rec);
+            assert_eq!(reader.text.waiting_ops(), 0);
         }
-        assert_eq!(reader, world.peers[0].text);
+        assert_eq!(reader.text, world.peers[0].text);
     });
 }
 
-fn type_at(peer: &mut Peer, mut at: usize, text: &str, backwards: bool) -> Vec<TextOp> {
+fn type_at(peer: &mut Peer, mut at: usize, text: &str, backwards: bool) -> Vec<CrdtRecord> {
     let mut log = Vec::new();
     for c in text.chars() {
         peer.insert(at, c.encode_utf8(&mut [0; 4]), &mut log);
@@ -140,10 +142,11 @@ fn deletes_and_marks_may_arrive_before_their_text() {
 fn slices_and_joined_operations_are_the_same_edit() {
     for_seeds(150, |seed| {
         let mut world = World::new(seed);
+        world.undo = false;
         world.run(40);
         world.deliver_all();
         let mut joined: Vec<TextOp> = Vec::new();
-        for op in &world.log {
+        for op in world.log.iter().map(text_op) {
             if !joined
                 .iter_mut()
                 .rev()

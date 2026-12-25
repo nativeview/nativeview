@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use nativeview_sync::SyncDoc;
 
-use crate::log::{Aspect, Behind, Change, Id, Order, Place, SegmentId};
+use crate::log::{Behind, Change, Effect, Id, Latest, Order, Place, SegmentId};
 use crate::parts::Parts;
 
 /// A place where a block stands or stood. It stays when the block moves away, so what follows it
@@ -37,8 +37,8 @@ impl<'a> Builder<'a> {
     pub(crate) fn new(
         doc: &'a SyncDoc,
         parts: Parts,
-        entries: &[(Order, Change)],
-        latest: &HashMap<Aspect, (Id, Change)>,
+        effects: &[Effect<'_>],
+        latest: &Latest<'_>,
         own: impl Fn(&Order) -> SegmentId,
     ) -> Self {
         let count = parts.all.len();
@@ -52,33 +52,24 @@ impl<'a> Builder<'a> {
             joined: Vec::new(),
             continues: vec![None; count],
         };
-        builder.add_slots(entries, own);
-        builder.join(entries, latest);
+        builder.add_slots(effects, own);
+        builder.join(effects, latest);
         builder
     }
 
-    fn add_slots(&mut self, entries: &[(Order, Change)], own: impl Fn(&Order) -> SegmentId) {
+    fn add_slots(&mut self, effects: &[Effect<'_>], own: impl Fn(&Order) -> SegmentId) {
         let count = self.parts.all.len();
         let mut birth: Vec<Option<usize>> = vec![None; count];
         let mut current: Vec<Option<usize>> = vec![None; count];
-        for (order, change) in entries {
-            let (segment, place, through) = match change {
+        for effect in effects {
+            let order = &effect.order;
+            let (segment, place, through) = match effect.change {
                 Change::New { place, .. } => (own(order), *place, None),
                 Change::Put {
                     segment,
                     place,
                     through,
                 } => (*segment, *place, *through),
-                Change::Return { segment, slot } => {
-                    // An entry that names a slot of something else has no effect.
-                    if let (Some(&segment), Some(&slot)) =
-                        (self.parts.by_id.get(segment), self.slot_by_entry.get(slot))
-                        && self.slots[slot].segment == segment
-                    {
-                        current[segment] = Some(slot);
-                    }
-                    continue;
-                }
                 _ => continue,
             };
             let Some(&segment) = self.parts.by_id.get(&segment) else {
@@ -93,7 +84,9 @@ impl<'a> Builder<'a> {
             });
             self.slot_by_entry.insert(order.1, slot);
             birth[segment].get_or_insert(slot);
-            current[segment] = Some(slot);
+            if effect.is_on {
+                current[segment] = Some(slot);
+            }
         }
         for segment in 0..count {
             let slot = birth[segment].unwrap_or_else(|| {
@@ -110,22 +103,19 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn join(&mut self, entries: &[(Order, Change)], latest: &HashMap<Aspect, (Id, Change)>) {
+    fn join(&mut self, effects: &[Effect<'_>], latest: &Latest<'_>) {
         // Around a replaced passage, everything goes on as if it were one text.
         for (ix, part) in self.parts.all.iter().enumerate() {
-            if part.continues() && !part.dropped && !latest.contains_key(&Aspect::Joined(part.id)) {
+            if part.continues() && !part.dropped && !latest.joined.contains_key(&part.id) {
                 self.continues[ix] = part.before;
                 self.joined.extend(part.before.map(|_| ix));
             }
         }
-        for (order, change) in entries {
-            let Change::Join { segment, onto } = change else {
+        for effect in effects {
+            let Change::Join { segment, onto } = effect.change else {
                 continue;
             };
-            let counts = latest
-                .get(&Aspect::Joined(*segment))
-                .is_some_and(|(id, _)| *id == order.1);
-            if !counts {
+            if latest.joined.get(segment) != Some(&Some(effect.order.1)) {
                 continue;
             }
             let Some(&segment) = self.parts.by_id.get(segment) else {
@@ -328,12 +318,9 @@ impl<'a> Builder<'a> {
     }
 
     /// Which segments are removed once they are empty.
-    pub(crate) fn hidden(&self, latest: &HashMap<Aspect, (Id, Change)>) -> Vec<bool> {
+    pub(crate) fn hidden(&self, latest: &Latest<'_>) -> Vec<bool> {
         let mut out = vec![false; self.parts.all.len()];
-        for (aspect, (_, change)) in latest {
-            let (Aspect::Hidden(id), Change::Hide { through, .. }) = (aspect, change) else {
-                continue;
-            };
+        for (id, through) in &latest.hidden {
             let Some(&segment) = self.parts.by_id.get(id) else {
                 continue;
             };
@@ -345,9 +332,17 @@ impl<'a> Builder<'a> {
                 at = self.parts.all[s].before;
             }
             if at == Some(segment) {
-                for s in between {
-                    out[s] |= !latest.contains_key(&Aspect::Hidden(self.parts.all[s].id));
-                }
+                between.into_iter().for_each(|s| out[s] = true);
+            }
+        }
+        // What only goes on after a replaced passage or a split that was undone goes with it.
+        for &ix in &self.parts.flow {
+            let part = &self.parts.all[ix];
+            if part.continues()
+                && !latest.joined.contains_key(&part.id)
+                && let Some(before) = part.before
+            {
+                out[ix] |= out[before];
             }
         }
         out

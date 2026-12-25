@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use nativeview_crdt::says::Effects;
 use nativeview_crdt::{CrdtRecord, CrdtValue, RgaList, VersionVector};
 
 use super::delta::record_slot_spec;
@@ -37,7 +38,7 @@ impl SlotSnapshot {
         if backup.is_none() {
             let mut meta = SyncSlotMeta::new(key, kind, ns, field_id, room_epoch);
             let mut payload = SyncSlotPayload::empty(kind, wire_entity_id);
-            if apply_record_to_slot_inner(&mut meta, &mut payload, rec).is_ok()
+            if apply_record_to_slot_inner(&mut meta, &mut payload, rec, Effects::default()).is_ok()
                 && (meta.flags & SLOT_FLAG_HAS_VALUE) != 0
             {
                 *backup = Some(Self { meta, payload });
@@ -45,7 +46,12 @@ impl SlotSnapshot {
             return;
         }
         if let Some(snap) = backup.as_mut() {
-            let _ = apply_record_to_slot_inner(&mut snap.meta, &mut snap.payload, rec);
+            let _ = apply_record_to_slot_inner(
+                &mut snap.meta,
+                &mut snap.payload,
+                rec,
+                Effects::default(),
+            );
         }
     }
 }
@@ -225,6 +231,7 @@ impl SyncDoc {
         self.version_vector = VersionVector::new();
         self.out_of_order_seqs.clear();
         self.units.clear();
+        self.says.clear();
     }
 
     /// Atomically validates slot kind compatibility (against existing slots and intra-delta

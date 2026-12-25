@@ -1,7 +1,7 @@
 //! `SyncFrame` binary protocol codec (`NvWireChannel::StateSync`, `NvWireKind::CrdtDelta`).
 //!
 //! Layout (little-endian, strictly bounded, verified with `ByteReader::finish()`):
-//! - offset 0 (1B): `version: u8` (`= 7`)
+//! - offset 0 (1B): `version: u8` (`= 8`)
 //! - offset 1 (1B): `op: SyncOp` (`1..=10`)
 //! - offset 2 (2B): `flags: u16` (`FULL_SNAPSHOT = 1<<0`, `AUTHORITATIVE_OVERRIDE = 1<<1`)
 //! - offset 4 (8B): `room_id: RoomId` (`XXH64`)
@@ -23,7 +23,7 @@ use crate::handles::RoomId;
 use crate::people::PeopleUpdate;
 
 /// Current `SyncFrame` wire protocol version.
-pub const SYNC_FRAME_VERSION: u8 = 7;
+pub const SYNC_FRAME_VERSION: u8 = 8;
 
 /// Fixed 12-byte little-endian `SyncFrame` header length.
 pub const SYNC_FRAME_HEADER_LEN: usize = 12;

@@ -3,7 +3,7 @@
 mod common;
 
 use common::people::{Notebook, Rights, person};
-use common::{BODY, Desk, ROOM};
+use common::{BODY, Desk, RANDOM, ROOM};
 use nativeview_sync::{
     MemorySyncHub, NetworkFaults, OutboundChannel, PeerId, PeerRole, PersonId, PresenceTable, Room,
     RoomConfig, RoomHandle, RoomStatus, RoomStorage, SessionId, StateKey, SyncBody, SyncClient, SyncDoc,
@@ -344,7 +344,7 @@ fn everyone_agrees_on_text_and_people_in_the_end() {
                 _ => {
                     let saved = desk.hub.room().save().expect("save");
                     let policy = Notebook(rights.clone());
-                    let room = Room::restore(config, policy, &saved.bytes, desk.now).expect("restore");
+                    let room = Room::restore(config, policy, &saved.bytes, desk.now, &RANDOM).expect("restore");
                     assert_eq!(
                         room.doc().canonical_digest(),
                         desk.hub.room().doc().canonical_digest()
@@ -422,7 +422,7 @@ fn a_saved_room_keeps_what_was_refused_and_goes_on_counting() {
         .expect("handled");
     let saved = desk.hub.room().save().expect("save");
     let policy = || Notebook(rights.clone());
-    *desk.hub.room_mut() = Room::restore(config, policy(), &saved.bytes, 3_000).expect("restore");
+    *desk.hub.room_mut() = Room::restore(config, policy(), &saved.bytes, 3_000, &RANDOM).expect("restore");
     for sid in [ann, bob] {
         desk.client(sid).on_transport_lost();
         desk.client(sid).on_reconnect();
@@ -439,9 +439,9 @@ fn a_saved_room_keeps_what_was_refused_and_goes_on_counting() {
 
     let saved = saved.bytes;
     let other = RoomConfig::new(nativeview_sync::RoomId::of("other"));
-    assert!(Room::restore(other, policy(), &saved, 1).is_err());
+    assert!(Room::restore(other, policy(), &saved, 1, &RANDOM).is_err());
     for len in 0..saved.len() {
-        assert!(Room::restore(config, policy(), &saved[..len], 1).is_err());
+        assert!(Room::restore(config, policy(), &saved[..len], 1, &RANDOM).is_err());
     }
     // Damaged bytes may be refused or read as something else, but never bring the server down.
     let mut rng = Rng(7);
@@ -449,7 +449,7 @@ fn a_saved_room_keeps_what_was_refused_and_goes_on_counting() {
         let mut damaged = saved.clone();
         let at = rng.below(damaged.len() as u64) as usize;
         damaged[at] ^= 1 << rng.below(8);
-        let _ = Room::restore(config, policy(), &damaged, 1);
+        let _ = Room::restore(config, policy(), &damaged, 1, &RANDOM);
     }
 }
 

@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use nativeview_sync::text::TextOp;
 use nativeview_sync::{
     CrdtRecord, PeerId, PeerPrincipal, PeerRole, People, Person, RoomId, RoomPolicy,
     SyncRejectReason,
@@ -36,7 +35,7 @@ impl Rights {
     }
 }
 
-/// Everyone may write what their rights say, and bring back only what they deleted themselves.
+/// Everyone may write what their rights say, and bring back only their own words they deleted.
 #[derive(Clone)]
 pub struct Notebook(pub Rights);
 
@@ -58,17 +57,12 @@ impl RoomPolicy for Notebook {
     fn validate_record(
         &self,
         principal: &PeerPrincipal,
+        doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         people: &People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
-        if let CrdtRecord::Text {
-            op: TextOp::TakeBack { targets, .. },
-            ..
-        } = record
-            && !targets
-                .iter()
-                .all(|t| people.is_same_person(t.id.peer, principal.peer_id))
-        {
+        let mine = |peer| people.is_same_person(peer, principal.peer_id);
+        if doc.statement(record).is_some() && doc.concerns_others(record, mine) {
             return Err((
                 SyncRejectReason::ConflictRejected,
                 "someone else deleted it",

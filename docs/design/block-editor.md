@@ -104,17 +104,15 @@ Built in `packages/core/crdt/src/text/`.
 - Offsets are UTF-8 bytes on character boundaries, as in `TextSelection`. Grapheme rules belong to the editor.
 - **Any order, any number of times.** An operation waits, within fixed limits, for the characters it refers to.
 - **Changes are ranges.** `apply` reports splices and formatting ranges, never the whole text.
-- **`TakeBack` switches deletes and marks off and on again.** It names the operations and, for deletes, the characters. Everyone has one say per operation, the latest one of each person counts, and an operation somebody has taken back has no effect. There are no undone undos to follow and no cycles, and the result does not depend on the order of arrival.
-- **Undo** (`revert`, `TextHistory`) takes a delete or mark back; undoing an insert deletes it, redoing that takes the delete back. Characters return as what they were: ids, author, place, comments. Two people who undo the same delete get the text once, and what others typed, deleted, or formatted inside it meanwhile stays. `TextHistory<K>` spans any number of texts, so one undo can cover several blocks. One undo is one step, even when nothing visible comes of it. If somebody else has brought the text back in the meantime, redoing the delete deletes it anew.
-- **One history for texts and structure** (`History<E>` in `crdt/src/history.rs`). It knows which operations made each step. A refused edit leaves the history and ends the running step, so typing on does not join an older one. A refused undo did not happen: the step is back where it was, below whatever was done since.
-- **A statement replaces the earlier one** of the same person about the same characters (`settle`), so undoing and redoing a thousand times leaves one. The own replica keeps the earlier one until the room has judged the later.
-- **Statements about operations that have not arrived** are kept by whose operations they are, at most 64 per author.
-- **Bringing back what someone else deleted** (`deletions`, `restore`) is the same operation with foreign targets, so a room policy sees whose delete and which characters it is about.
+- **Whether a delete or a mark is in effect** is said by statements (`crdt/src/says.rs`, § 3.4). The text keeps no votes: it looks them up, and counts for every run the deletes that are in effect. So a statement may arrive before what it is about.
+- **Undo** deletes the characters a step inserted, and says that everything else it did is not in effect. Characters return as what they were: ids, author, place, comments. Two people who undo the same delete get the text once, and what others typed, deleted, or formatted inside it meanwhile stays. From the second time on, undo and redo only take these statements back or let them count again, so a thousand rounds leave one.
+- **One history for texts and lists** (`History` in `crdt/src/history.rs`). One undo is one step and one unit, also when nothing visible comes of it. It knows which operations made each step. A refused edit leaves the history and ends the running step, so typing on does not join an older one. A refused undo did not happen: the step is back where it was, below whatever was done since.
+- **Bringing back what someone else deleted** (`deletions`, `SyncClient::restore_text`) is a statement about their delete, so a room policy sees whose delete and which characters it is about.
 - **Deleted characters travel without their text**, as `Withheld` ids. The room keeps the text and hands it out when the characters become visible again, so whoever joins later learns that something was deleted there, not what. That holds as soon as the room has the delete, also while both still wait for something that got lost. Whoever saw it keeps it. `delta_since` is this form; `full_delta_since` has the text as well and is for storage and for other servers of the same room.
 - **A lost delivery is made up for.** A client whose characters are back but still have no text reports a version from before them, so the next catch-up contains them.
-- **Text its author deleted before anyone saw it** stays with the author. If they want it back, the `TakeBack` carries it (`fill`), for characters the statement is about and the room has no text for. Nobody else can supply it, and the room keeps its own words for characters it knows.
+- **Text its author deleted before anyone saw it** stays with the author. If they want it back, it follows in an operation of its own (`TextOp::Fill`), so a rule sees new text wherever it comes from. Nobody else can supply it, and the room keeps its own words for characters it knows.
 - **Refused operations are retracted, not undone** (`retract`): exact, without a copy of the text up front.
-- `CrdtRecord::Text` carries insert, delete, mark, and take-back operations in the existing `NvCrdtDelta`.
+- `CrdtRecord::Text` carries insert, delete, mark, and fill operations in the existing `NvCrdtDelta`.
 
 **Base of an edit** (for § 2.3): `passage(range)` describes what a passage says: the ids of its visible characters, their formatting, and the characters right next to it. `passage_state(passage)` compares it with now and has three answers: the same, changed, and **changed at the edge**, when the passage says the same but something was typed or deleted directly next to it. "14" with a "0" typed behind it is no longer "14", so a rewrite treats a changed edge like a change. A version vector cannot answer this: it says what has arrived, not what was visible. Text that arrived but still waited, a refused operation, and a delete that was taken back all make the two differ.
 
@@ -131,7 +129,7 @@ Built in `packages/framework/sync` (`doc/text.rs`, `client/text.rs`, `room/text.
 - **A refused list entry leaves its place** (`CrdtRecord::RgaRefused`) if an accepted one stands behind it, as refused text does.
 - **One verdict.** The room judges every operation once, even when it arrives again inside a larger catch-up record. It repeats its refusals whenever the author asks for a catch-up.
 - **Text typed and deleted before it was sent** never leaves the client, online or offline, unless its author undoes the delete later.
-- **Nobody decides about text that does not exist yet.** The room refuses a delete of characters, or a statement about a delete, that it has never seen. Only an author's own operations may overtake each other and wait.
+- **Nobody decides about text that does not exist yet.** The room refuses a delete of characters it has never seen, and a statement about somebody else's operation, or an answer to somebody else's statement, that it does not have. Only an author's own operations may overtake each other.
 - **A peer id belongs to one local state.** It is random. Whoever starts without local state is a new peer, so no id is ever used twice and nothing has to be renumbered. The author of a text is the person behind the peer, not the peer. A join carries the last number the client used; if the room knows a later one, somebody uses a copy of an older state, and the room refuses it. The price is one entry in all version vectors per session that wrote something (measured: 16 bytes in every join and digest, so 32 KB after 2,000 such sessions; a keystroke stays at 126 bytes).
 - **The room confirms what is stored** (`RoomStorage::App`, `Room::confirm_saved`). Everyone else sees an edit at once; only its author waits.
 - **A room that knows less than a client** went on from an older copy. It draws a new epoch each time it is loaded, so clients compare what they know. The client takes over the state of the room and sends its own operations again, under the ids they had. What has lost its place goes to where its left neighbor is now (`client/rewind.rs`). Others may know the old place, so after a restart of the room every client takes over its whole state once. What others wrote is set aside, because the room cannot tell whether they really wrote it. Rejected: merging it into the document on the client alone, which leaves two versions that never meet; sending it as before, which lets everybody write in the name of others.
@@ -164,7 +162,7 @@ Command = pure function (Doc, Selection) -> Transaction
 
 So text never moves. A document has a **log** of structure entries that only grows, and its blocks are a pure function of that log and the texts (`Structure::read`). Everybody with the same entries sees the same blocks, whatever the order of arrival.
 
-- **Split** inserts one separator character. Ids, authors, comments, and undo steps behind it stay valid. Enter at the very end of a block starts a new text instead, so texts stay short. A separator counts even if somebody deletes it: the entry of the split names it, because a deleted character does not tell latecomers what it was.
+- **Split** inserts one separator character. Ids, authors, comments, and undo steps behind it stay valid. Enter at the very end of a block starts a new text instead, so texts stay short. Undoing a split deletes the separator again. The text behind it stays a segment of its own, because entries may name it, and continues what stands before it, unless somebody has moved it since. A separator that a program deletes without undoing the split still separates.
 - **Join** marks the second segment as a continuation of the block before it. It touches no text.
 - **Move** gives a block a new slot. The old slot stays as a gap, so whatever followed the block stays where it was.
 - **Remove** deletes the characters and hides the block, unless text that somebody typed there at the same time is still visible: then the block stays with it.
@@ -174,7 +172,7 @@ So text never moves. A document has a **log** of structure entries that only gro
 | At the same time | Result |
 | :-- | :-- |
 | A joins 1+2, B joins 2+3 | one block 1+2+3 |
-| A joins 2 to 1, B moves 2 behind 3 and joins it there | 2 is in one of them: the one who said more about it later wins |
+| A joins 2 to 1, B moves 2 behind 3 and joins it there | 2 is in one of them, the same for everybody |
 | A splits 2, B joins 2 to 1 | 1 + front of 2, then the rear of 2 |
 | A moves 2, B splits it | both parts move |
 | A removes 2, B splits it | both parts are gone; what B typed stays |
@@ -183,11 +181,13 @@ So text never moves. A document has a **log** of structure entries that only gro
 
 **Between two parts of a joined block** (between "front" and "rear" of "frontrear"), typed text goes to the front part: typing on stays with what it continues. If the block is split there again, it stays in front. Selecting, deleting, and formatting over the seam become one edit per part and are undone as one.
 
-**Undo** of a split says that the rear part continues whatever stands before it; undo of a join parts them; undo of a move returns to the old slot. None of that touches text, so what others typed in the rear part meanwhile stays in place. An entry somebody else has overridden since is left alone, and the step is still used up.
+**Undo** says that the entries of a step are not in effect, whatever they did. The entry before counts again by itself, and one that somebody wrote since still wins. An entry that is not in effect keeps its slot, so what others put behind it stays there, and an inserted block stays while there is text of others in it.
+
+**The order of the log** is the order of its list. Everybody appends behind the last entry they see, so an entry comes after all its author knew, for everybody, and of two about the same thing the later one counts. There is no number an author could choose to be the last word for good.
 
 **Identity.** A block is named by the segment it begins with. Splitting leaves the name with the front part; the rear part has a new one and knows what it was split off (`split_from`). After a join, the name of the rear part leads to the block that has its text (`Structure::block_of`), and names it again when they part. One exception: Enter at the very start of a block inserts an empty one in front, so the name stays with the text.
 
-**Entries come from other people's programs.** `Entry::from_value` reads only what an editor could have written: characters and operations that can exist, at most 16,384 runs of them. How many characters a run claims to have costs nothing. Ranks are dense, because whoever writes an entry has seen one with the rank before it, so everything behind a gap of more than 2^20 is left out by every replica alike. A room policy refuses entries it cannot read.
+**Entries come from other people's programs.** `Entry::from_value` reads only what an editor could have written: characters and operations that can exist, at most 16,384 runs of them. How many characters a run claims to have costs nothing. A room policy refuses entries it cannot read.
 
 **A text nobody has typed in is an empty text.** Whether a replica has a slot for it depends on what it did itself, for example on typing something there that was refused, and no block may depend on that.
 
@@ -214,15 +214,15 @@ Rejected: writing the new text into the same sequence. Both versions then stand 
 
 - **Commands are the only way to change a document**: keyboard, toolbar, assistant, and remote control call the same ones. A transaction reports what it touches, so an app can refuse or review it.
 - **Suggestions** (`Editor::suggest`, `accept`, `decline`) are the same entries, marked as not in effect: rewrite a passage, insert blocks, remove a block, change a kind. Everybody sees them with their author, the state of the passage they are about (`Same`, `EdgeChanged`, `Changed`), and what was decided. Each part of a suggestion is decided on its own. Accepting adds an entry that says so, and a change is in effect while one such entry counts: two people who accept at once get it once, and when one of them undoes that, the other's decision stands. Taking an acceptance back never takes the words of others along: a rewrite they have typed into becomes an open passage, and a block they have written in stays. A rewrite can also be accepted next to the old passage (`Keep::Both`). If somebody has changed the passage since, accepting it opens the passage with both versions.
-- **Everyone has one say per entry**, as with `TakeBack`: withdrawing an acceptance, and taking the withdrawal back, are statements of one person, and the last one counts.
+- **Declining** a suggestion says that its entries are not in effect, and so does undoing it.
 - **Origin** is formatting, not authorship: a program marks what it writes with a kind of its own (`Schema::with_origin`), and `Block::marked` finds the characters that are still its words. What a person types into them is not marked. The mark stays through splitting, joining, moving, undo, and accepting; a copy keeps it; clearing it means somebody has checked the text.
 - **Copy and paste inside a document** (`Fragment`) keep kinds, attributes, origin, and the kinds of formatting the schema names. Comments are not copied: a comment belongs to one place.
 - **Undo** reverts the local user's transactions in place, never someone else's text.
 - Block kinds state what they allow. An unknown kind from a newer peer is kept and shown as locked, never dropped.
 
-### 3.4 Statements (planned)
+### 3.4 Statements
 
-This replaces how § 3.3 replaces passages, decides about suggestions, and undoes. Step 1 of the order at the end is built.
+This replaces how § 3.3 replaces passages and decides about suggestions. Steps 1 and 2 of the order at the end are built: units, statements, undo on top of them, and the order in the log.
 
 **The problem.** A rewrite is two things today: deletes in the old text and an entry in the log. Each has its own rule for who switched it off (`Votes` in the text, voices in the log), and both travel and are judged on their own. Whenever the two disagree, words are lost or a sentence appears that nobody wrote: two people who decide differently at the same time leave two empty versions, a refused entry leaves its deletes behind, and undoing a rewrite below another one puts the old words next to the new ones.
 
@@ -241,16 +241,30 @@ Built, see § 3.2. This belongs in `nativeview-sync`, not in the editor: moving 
 
 #### Saying what is in effect
 
-`CrdtRecord::Say { op, targets, chars, value, answers }`, also in `nativeview-sync`, replaces `TextOp::TakeBack` and five kinds of log entries.
+Built in `crdt/src/says.rs` and `sync/src/doc/says.rs`.
 
-- `targets` are operations, by the key of their slot. Deletes, formatting, and list entries can be switched; `chars` limits it to some characters of a delete, for restoring part of a passage. Inserted characters are not switched: whoever wants them gone names them in a delete (rule 1).
-- `value` is `On`, `Off`, or `Open` (as if nobody had said anything).
-- `answers` names the earlier says about the same target that this one replaces. Those that nobody has answered count. If they agree, that is the state; `Open` counts only when it is alone. If `On` and `Off` stand against each other, the target is **contested**. A contested delete hides nothing.
-- Without any say, an operation is in effect, except in a unit marked as **proposed**.
-- An answered say is dropped once the room has judged the answer, so undoing and redoing a thousand times leaves one.
-- An author's say that is still on its way may be refused. Until then the next one repeats what that one answered.
+`CrdtRecord::Say { op, on, about, answers }` says whether operations are in effect. It is about any number of slots at once, texts and lists.
 
-Undo and redo of anything is then one unit: `Off` or `On` for the deletes, the formatting, and the entries of a step, and a delete of the own characters it had inserted. An undo answers only the own say, so the decision of somebody else stands. A choice answers all it knows.
+- `about` names operations by slot. Deletes, formatting, and list entries can be switched; `chars` limits it to some characters of a delete, for restoring part of a passage. Inserted characters are not switched: whoever wants them gone names them in a delete (rule 1).
+- `answers` names the earlier statements about the same operations that this one replaces. Those that nobody has answered stand. If they agree, that is what holds. If they do not, the operation is **contested** and has no effect: a contested delete hides nothing.
+- Without any statement, an operation is in effect, except in a unit marked as **proposed**.
+- `CrdtRecord::Unsay { op, say, taken }` takes an own statement back, or lets it count again. One that is taken back neither stands nor answers, so exactly what held before holds again, with the names of those who said it. Only the latest one about a statement is kept, once the room has judged it.
+
+**Why there is no third value "as if nobody had said anything".** B chose "30" and C "7 working" at the same time, so the place is contested. A decides for "30" and undoes that. With a value `Open`, A's undo answers A's decision, which has answered B and C: nobody's statement is left but `Open`, and the place shows as if B and C had never chosen. Taking A's statement back brings their disagreement back.
+
+**Undo and redo.** The first undo of a step deletes the characters it had inserted, and says `off` about the rest, answering only own statements: what somebody else decided stands. After that, undo and redo take these statements back or let them count again.
+
+A redo means it. If somebody else has said otherwise in the meantime and its author sees that, the redo says anew that the step is in effect and answers them. What its author does not know yet stands next to it, so a sentence stays visible that somebody restored unseen. Undoing the redo takes that statement back, and what the other one said holds again.
+
+New text never travels in a statement. Text its author had never sent follows in `TextOp::Fill`, so a rule sees all text that is written in one place (`TextOp::added_text`).
+
+**Who may say what.** `RoomPolicy::validate_record` gets the document with every record. `SyncDoc::statement(record)` is what a `Say` or an `Unsay` is about, and `SyncDoc::concerns_others(record, is_same_person)` whether any of it was made by somebody else. The room itself refuses a statement about somebody else's operation that it does not have, and an answer to a statement it does not have. A statement about an own operation that was refused is harmless: there is nothing to switch.
+
+| Way | Why not |
+| :-- | :-- |
+| One latest word per person and operation | two people who decide differently are both right, so nothing tells a decision from the state before it |
+| A clock decides | the one with the fast clock wins, and nobody notices that there were two |
+| `Open` as a third value | see above |
 
 #### Replacing a passage
 
@@ -298,9 +312,7 @@ Replaced characters are deleted characters, so nobody who joins later gets them,
 
 #### Order in the log
 
-An entry is appended behind the last one its author sees, so the order of the list is an order in which every entry comes after all its author knew, on every replica. The later entry about a slot, a kind, or an attribute wins by that order. `Entry::rank` goes, and with it the limit for ranks far ahead: an entry can only point at entries that exist.
-
-Undoing a move, a split, a join, or a kind is `Off` for its entries. The one before counts again by itself, and one that somebody wrote since still wins.
+Built, see § 3.3.
 
 #### At the same time
 
@@ -338,12 +350,17 @@ P1 to P24 are the cases of the review these rules come from.
 | P22 | an entry behind one that was refused | works through its rank | works through a placeholder |
 | P23 | a split is refused, text typed behind it is not | the text is there, the split is not | the same |
 | P24 | A: "two" → "2", B splits inside "two" | {2 \| tw¶o} | the same. Choosing one gives exactly what it showed |
+| | A deletes a sentence and undoes that, B restores it at the same time, A redoes | A knew of B's: deleted. A did not: it stays visible | the same |
+| | and A undoes the redo | the sentence is visible | the same: what B said holds again |
+| | A types a word and undoes that, B restores it, A redoes and undoes again | the word is gone | it stays: A's undo does not decide about what B said |
 | | A comments on "14" or makes it bold, B: "14" → "30" | comment and bold are gone | {**14** \| 30} |
 | | A makes the whole paragraph bold, B: "14" → "30" | "30" is not bold | all bold |
 
 #### What goes
 
-`TextOp::TakeBack` and `Votes`, `fill` moves to `Say`; `Change::Accept`, `Withdraw`, `Decline`, `Reopen`, `Return`, `Show`; `Replace::deletes` and the characters in `Stretch`; `Entry::rank` and `Entry::suggested`; `Replacement`, `voices`, `known`, `drop_replacement`, `deletes_on_passage`, `revive`, `StandsFor`, and the restoring entries of undo; `PassageState::EdgeChanged`; `Passage::block`, which nobody reads. Older documents cannot be read.
+Gone with step 2: `TextOp::TakeBack` and its votes; `Change::Withdraw`, `Decline`, `Reopen`, `Return`, `Show`; `Entry::rank`; the restoring entries of undo.
+
+Still to go: `Change::Accept`; `Replace::deletes` and the characters in `Stretch`; `Entry::suggested`; `Replacement`, `voices`, `known`, `drop_replacement`, `deletes_on_passage`; `PassageState::EdgeChanged`; `Passage::block`, which nobody reads. Older documents cannot be read.
 
 #### What changes for a surface
 
@@ -385,7 +402,7 @@ A keystroke costs a whole read, and seven times the blocks cost twenty times as 
 Each step lands alone, green, with the table above as tests that are red first.
 
 1. (Built, § 3.2.) `Unit` and `validate_unit` in `nativeview-crdt` and `nativeview-sync`, placeholders for refused list entries. The editor sends its transactions as units. This closes P12.
-2. `Say` in both crates, `History` on top of it, `TakeBack` goes. The editor's undo becomes `Say`, `rank` goes.
+2. (Built.) `Say` in both crates, `History` on top of it, `TakeBack` goes. The editor's undo becomes `Say`, `rank` goes.
 3. One `passage_state`, places, conflicts, `Choose`, versions with authors and choices. This closes P1 to P9, P20, P21.
 4. Proposed units, `withdraw`, `Beside`, states for every part. This closes P16 to P18.
 5. `request_text`, the cached structure, and attributes looked up by block.

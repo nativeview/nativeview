@@ -2,7 +2,6 @@
 
 use core::any::TypeId;
 
-use crate::doc::record_state_key;
 use crate::handles::SharedAny;
 use crate::presence::state::{PeerCursor, PeerMeta, PeerPresence};
 use crate::{
@@ -72,8 +71,11 @@ impl RoomHandle {
         self.0.state.with(|st| match &mut st.backend {
             SyncRoomBackend::InProcess(ip) => {
                 let n = ip.host_records.len();
-                for key in ip.host_records.iter().filter_map(record_state_key) {
-                    ip.key_rejections.remove(&key);
+                let rejections = &mut ip.key_rejections;
+                for record in &ip.host_records {
+                    ip.doc.each_key(record, |key| {
+                        rejections.remove(&key);
+                    });
                 }
                 out.append(&mut ip.host_records);
                 n

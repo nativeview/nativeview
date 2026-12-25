@@ -114,6 +114,7 @@ let decoded = NvCrdtDelta::decode(&wire_bytes).unwrap();
 ```rust title="Rust (nativeview-sync)"
 use nativeview_sync::{
     MemorySyncHub, RoomConfig, RoomId, StateKey, SyncClient, SyncKey,
+    SystemSyncRandom,
 };
 
 const TITLE: SyncKey<String> = SyncKey::of("doc.title");
@@ -122,8 +123,8 @@ const VOTES: StateKey = StateKey::of("votes");
 let room_id = RoomId::of("design-review");
 let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
 
-let alice = hub.add_client(SyncClient::new(room_id));
-let bob = hub.add_client(SyncClient::new(room_id));
+let alice = hub.add_client(SyncClient::new(room_id, &SystemSyncRandom).unwrap());
+let bob = hub.add_client(SyncClient::new(room_id, &SystemSyncRandom).unwrap());
 hub.pump_until_idle(1_000, 8).unwrap();
 
 hub.client_mut(alice)

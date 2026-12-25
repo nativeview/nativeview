@@ -230,19 +230,21 @@ pub trait RoomPolicy {
     /// Decides about one record before it reaches the document. Records of a
     /// [`PeerRole::ReadOnly`] peer are refused without asking.
     ///
-    /// For text, ask the operation what it does ([`TextOp::added_text`], [`TextOp::hides_text`],
-    /// [`TextOp::concerns_others`]) instead of matching its variants: text can arrive in more than
-    /// an insert.
+    /// `doc` is the document before it. Ask it what a record does instead of matching kinds of
+    /// records: text can disappear through a delete and through a statement about one
+    /// ([`SyncDoc::hides_text`]), and new text can arrive in more than an insert
+    /// ([`TextOp::added_text`]).
     ///
-    /// Records name other authors by peer, for example whose delete a text operation takes back.
-    /// One person has many peers, so ask `people` who that is ([`People::is_same_person`]).
+    /// Who may switch what others did, by undoing, restoring, choosing, or accepting, is up to this
+    /// rule. A statement names the operations, and their peers are their authors
+    /// ([`SyncDoc::statement`], [`SyncDoc::concerns_others`]). One person has many peers, so ask
+    /// `people` who that is ([`People::is_same_person`]).
     ///
     /// [`TextOp::added_text`]: nativeview_crdt::text::TextOp::added_text
-    /// [`TextOp::hides_text`]: nativeview_crdt::text::TextOp::hides_text
-    /// [`TextOp::concerns_others`]: nativeview_crdt::text::TextOp::concerns_others
     fn validate_record(
         &self,
         _principal: &PeerPrincipal,
+        _doc: &SyncDoc,
         _record: &CrdtRecord,
         _people: &People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
@@ -259,13 +261,13 @@ pub trait RoomPolicy {
     fn validate_unit(
         &self,
         principal: &PeerPrincipal,
-        _doc: &SyncDoc,
+        doc: &SyncDoc,
         records: &[CrdtRecord],
         people: &People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
         records
             .iter()
-            .try_for_each(|record| self.validate_record(principal, record, people))
+            .try_for_each(|record| self.validate_record(principal, doc, record, people))
     }
 
     /// Decides about a record that `principal` offers in the name of someone else, after the server

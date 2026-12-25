@@ -17,10 +17,10 @@ const CHUNK_RUNS: usize = 64;
 pub(super) type RunIx = u32;
 
 /// Peer-major id key: all ids of one peer are adjacent and ascend by sequence number.
-pub(super) type IdKey = (u64, u64);
+pub(crate) type IdKey = (u64, u64);
 
 #[inline]
-pub(super) const fn key(id: OpId) -> IdKey {
+pub(crate) const fn key(id: OpId) -> IdKey {
     (id.peer.0, id.seq)
 }
 

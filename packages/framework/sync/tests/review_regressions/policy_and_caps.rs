@@ -14,6 +14,7 @@ fn p0_1_policy_rejection_frontier_rollback_empty_slot_and_non_compensable_conver
         fn validate_record(
             &self,
             principal: &PeerPrincipal,
+            _doc: &nativeview_sync::SyncDoc,
             record: &CrdtRecord,
             _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {
@@ -191,7 +192,9 @@ fn p0_2_dos_caps_out_of_order_gaps_and_max_slots_fail_closed() {
         RoomConfig::new(room_id)
             .with_max_slots(3)
             .with_max_out_of_order_gaps(4),
-    );
+        &ManualSyncRandom::new(1),
+    )
+    .expect("room");
     let s1 = SessionId::new(1).unwrap();
     let p1 = PeerId::new(10);
 
@@ -300,7 +303,7 @@ fn p1_1_join_blocks_reserved_peers_and_rejoin_evicts_old_bindings() {
     let room_id = RoomId::of("p1_1.join");
     let cfg = RoomConfig::new(room_id);
     let server_peer = cfg.server_peer_id;
-    let mut room = Room::new(cfg);
+    let mut room = Room::new(cfg, &ManualSyncRandom::new(1)).expect("room");
     let s1 = SessionId::new(1).unwrap();
     let s2 = SessionId::new(2).unwrap();
 
@@ -405,7 +408,11 @@ fn p1_1_join_blocks_reserved_peers_and_rejoin_evicts_old_bindings() {
 #[test]
 fn p1_2_outbox_cap_1_preserves_control_frames_and_bounds_unjoined_ring() {
     let room_id = RoomId::of("p1_2.control_lane");
-    let mut room = Room::new(RoomConfig::new(room_id).with_outbox_cap(1));
+    let mut room = Room::new(
+        RoomConfig::new(room_id).with_outbox_cap(1),
+        &ManualSyncRandom::new(1),
+    )
+    .expect("room");
     let s_fast = SessionId::new(1).unwrap();
     let s_slow = SessionId::new(2).unwrap();
     let s_leaving = SessionId::new(3).unwrap();

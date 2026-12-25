@@ -224,7 +224,8 @@ impl StudioSyncController {
 
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         if cfg.has_remote_endpoint() {
-            let room = RoomHandle::local_client(room_id);
+            let room = RoomHandle::local_client(room_id, &nativeview_sync_web::BrowserSyncRandom)
+                .expect("the browser has random numbers");
             let ws_url = cfg.ws_url.clone().unwrap_or_default();
             let mut web_cfg = nativeview_sync_web::WebSyncConfig::new(ws_url)
                 .with_bearer_token(demo_login_token(&cfg.bearer_token, &cfg.peer_name))

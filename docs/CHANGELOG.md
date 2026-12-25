@@ -4,11 +4,32 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Undo says what holds, and decides nothing for others
+
+- **Statements (`CrdtRecord::Say`, `Unsay`, `nativeview_crdt::says`)**: whether a delete, a formatting, or an entry of a list is in effect is said in one place for all slots of a room, in one operation. A statement names the earlier ones it answers. Two people who decide differently without knowing of each other leave it contested, and a contested delete hides nothing. `SyncClient::say`, `SyncDoc::stand`.
+- **`History` belongs to a client** and undoes texts and lists alike: `SyncClient::undo`, `redo`, and `Step::add` for what the user did. One undo is one unit, so a room refuses all of it or nothing.
+- **An undo never decides about what others said.** If you take a word back, somebody restores it, and you undo once more, the word stays. A redo answers what its author sees; what they do not know yet stays visible.
+- **Rules see who a statement is about**: `RoomPolicy::validate_record` also gets the document. `SyncDoc::statement`, `concerns_others`, `hides_text`.
+- **Block editor**: entries count in the order of the log, so nobody can write one that is the last word for good. Undoing a move, a split, a join, or a kind says that its entries are not in effect, and the one before counts again by itself. Attributes are looked up by block; reading a document took time in proportion to the square of its length before.
+- **Changed API**: wire version 8. `TextOp::TakeBack`, `TextUndo`, `TextEdit`, `TextHistory`, `Undoable`, `TextCommand::Revert`, and `Restore` are gone; `edit_text` returns the record, `restore_text` and `delete_text` take characters by id. `TextOp::Fill` carries text its author had kept back. `Entry::rank` and the entries `Return`, `Show`, `Withdraw`, `Decline`, and `Reopen` are gone. Older documents cannot be read.
+
+---
+
+## Random ids come from outside `nativeview-sync`
+
+- **`SyncClient::new`, `RoomHandle::local_client`, `Room::new`, `with_policy`, and `restore` take a source of random numbers** and return an error when it fails: `SystemSyncRandom` on native targets, `BrowserSyncRandom` of `nativeview-sync-web` in browsers (also native), `ManualSyncRandom` with a seed in tests, or your own `SyncRandom`. Who wrote what hangs on these ids, so nothing goes on with a replacement: an app that forgets the source does not compile.
+- `nativeview-sync` and `nativeview-sync-view` no longer depend on `wasm-bindgen` and `js-sys` in browsers.
+- A source that keeps giving numbers no client may have ends in `SyncError::NoRandom` instead of an endless loop.
+
+---
+
 ## Layout: text with padding or a border is as high as its lines
 
 - Text of a known width with padding or a border of its own was measured as if that room were free for the text. Its box came out too low, and the last lines lay outside it. A text 200 wide with a padding of 20 on each side was 216 high instead of 281.
 - The same wrong width reached every `LeafMeasureHook` and the leaf measurers of all hosts. `known_dimensions` (`known_width`, `known_height`) is the content box now, as the Yoga engine already had it and as every module read it. A measurer of your own that subtracted padding and border from it must stop doing so.
 - Boxes that made room for the missing lines with a fixed height or extra padding may look too high now.
+
+---
 
 ## Android: one painter for boxes, one call policy for services
 

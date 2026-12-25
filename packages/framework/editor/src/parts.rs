@@ -8,7 +8,7 @@ use nativeview_crdt::text::{IdSpan, PassageState, TextAnchor, TextPosition, Text
 use nativeview_sync::{StateKey, SyncDoc};
 
 use crate::SEPARATOR;
-use crate::log::{Behind, Change, Edge, Id, Order, SegmentId, Stretch, text_of_entry};
+use crate::log::{Behind, Change, Edge, Effect, Id, SegmentId, Stretch, text_of_entry};
 use crate::replace::{OpenPassage, Replacement, Version, VersionPart, holds, joined, without};
 
 /// What a segment begins with.
@@ -50,6 +50,8 @@ pub(crate) struct Part {
     /// Not shown where it stands: replaced, or a version of an open passage.
     pub(crate) dropped: bool,
     begin: Begin,
+    /// The split that made it was undone.
+    is_undone: bool,
     start: TextAnchor,
     end: TextAnchor,
     /// Replacements that stand and cover it.
@@ -59,7 +61,15 @@ pub(crate) struct Part {
 impl Part {
     /// Continues what stands before it unless an entry says otherwise.
     pub(crate) fn continues(&self) -> bool {
-        self.replaces || self.follows || matches!(self.begin, Begin::Passage(..) | Begin::Behind(_))
+        self.replaces
+            || self.follows
+            || self.is_undone
+            || matches!(self.begin, Begin::Passage(..) | Begin::Behind(_))
+    }
+
+    /// Somebody split the text in front of it.
+    fn is_split(&self) -> bool {
+        self.begin == Begin::Separator && !self.is_undone
     }
 }
 
@@ -70,8 +80,10 @@ pub(crate) struct Parts {
     pub(crate) by_id: HashMap<SegmentId, usize>,
     /// First segment and points of each text.
     texts: HashMap<u64, (usize, Vec<Key>)>,
+    /// Segments whose every place has been taken back.
+    unsplit: HashSet<SegmentId>,
     /// All segments as they are read, replaced ones included.
-    flow: Vec<usize>,
+    pub(crate) flow: Vec<usize>,
     /// Part of `flow` that each replacement brought.
     brought: HashMap<usize, Range<usize>>,
     /// Open passages with the segment they stand behind.
@@ -101,11 +113,11 @@ impl Source<'_> {
 impl Parts {
     pub(crate) fn read(
         source: &Source<'_>,
-        entries: &[(Order, Change)],
+        effects: &[Effect<'_>],
         is_joined: impl Fn(SegmentId) -> bool,
     ) -> Self {
         let mut named: HashMap<u64, Vec<Id>> = HashMap::new();
-        for segment in entries.iter().filter_map(|(_, change)| change.segment()) {
+        for segment in effects.iter().filter_map(|effect| effect.change.segment()) {
             if segment.cut == 0 {
                 named
                     .entry(segment.text)
@@ -113,12 +125,15 @@ impl Parts {
                     .extend(segment.separator);
             }
         }
-        let mut out = Self::default();
+        let mut out = Self {
+            unsplit: unsplit(effects),
+            ..Self::default()
+        };
         let mut roots: Vec<usize> = Vec::new();
-        for (order, change) in entries {
-            if let Change::New { .. } = change {
+        for effect in effects {
+            if let Change::New { .. } = effect.change {
                 roots.push(out.flow.len());
-                out.add_text(source, &named, text_of_entry(source.key, order.1));
+                out.add_text(source, &named, text_of_entry(source.key, effect.order.1));
             }
         }
         // A replacement whose passage is nowhere keeps its text as a block.
@@ -152,6 +167,7 @@ impl Parts {
                 follows: false,
                 dropped: false,
                 begin: point.begin,
+                is_undone: point.bytes.is_empty() && self.unsplit.contains(&point.id),
                 start: point.begins,
                 end: next.map_or(TextAnchor::END, |n| n.ends),
                 covers: Vec::new(),
@@ -215,7 +231,7 @@ impl Parts {
             let mut now_here: Vec<IdSpan> = Vec::new();
             for ix in self.between(own.id, stretch.text, k) {
                 let part = &self.all[ix];
-                if part.begin == Begin::Separator && !is_joined(part.id) {
+                if part.is_split() && !is_joined(part.id) {
                     return PassageState::Changed;
                 }
                 if !part.range.is_empty() {
@@ -382,7 +398,7 @@ impl Parts {
     ) -> bool {
         passage.iter().any(|&ix| {
             let part = &self.all[ix];
-            !part.range.is_empty() || (part.begin == Begin::Separator && !is_joined(part.id))
+            !part.range.is_empty() || (part.is_split() && !is_joined(part.id))
         }) || group.iter().any(|&r| {
             let known: Vec<IdSpan> = deletes_of(source, group);
             let texts = source.replacements[r].stretches.iter();
@@ -413,7 +429,7 @@ impl Parts {
             parts.push(VersionPart {
                 text: self.all[ix].id.text,
                 chars: without(chars, &gone),
-                breaks: self.all[ix].begin == Begin::Separator,
+                breaks: self.all[ix].is_split(),
             });
         };
         let brought = only.and_then(|r| self.brought.get(&r));
@@ -484,6 +500,23 @@ impl Parts {
 fn deletes_of(source: &Source<'_>, group: &[usize]) -> Vec<IdSpan> {
     let voices = group.iter().flat_map(|&r| &source.replacements[r].voices);
     voices.flat_map(|(_, ops)| ops.iter().copied()).collect()
+}
+
+/// Segments that were given a place once and have none now: whoever split them off took it back. A
+/// separator that somebody merely deleted still separates.
+fn unsplit(effects: &[Effect<'_>]) -> HashSet<SegmentId> {
+    let puts = |is_on: bool| {
+        let of = effects.iter().filter(move |effect| effect.is_on == is_on);
+        of.filter_map(|effect| match effect.change {
+            Change::Put { segment, .. } => Some(*segment),
+            _ => None,
+        })
+    };
+    let mut out: HashSet<SegmentId> = puts(false).collect();
+    for segment in puts(true) {
+        out.remove(&segment);
+    }
+    out
 }
 
 /// Where the text is cut, in order. A deleted separator still separates; an entry names it, because

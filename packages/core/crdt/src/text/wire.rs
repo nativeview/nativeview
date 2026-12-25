@@ -3,8 +3,7 @@
 //! `kind(u8)` then
 //! - insert `0`: `id`, `parent` (optional), `side(u8)`, `body kind(u8)`, text or `count(u32)`
 //! - delete `1`: `op`, `steps(u8)`, `count(u32)`, `(id, len: u32)*`
-//! - take back `3`: `op`, `taken(bool)`, targets `count(u32)`, `(id, len: u32)*`, characters likewise,
-//!   `count(u32)`, `(id, len: u32, text)*`
+//! - fill `3`: `op`, `count(u32)`, `(id, len: u32, text)*`
 //! - mark `2`: `op`, `timestamp`, `kind(u16)`, `value` (optional), two anchors `(id, side(u8))`
 
 use nativeview_codec::{ByteReader, ByteWriter, NvDecode, NvEncode};
@@ -19,7 +18,7 @@ use crate::wire::{
 const OP_INSERT: u8 = 0;
 const OP_DELETE: u8 = 1;
 const OP_MARK: u8 = 2;
-const OP_TAKE_BACK: u8 = 3;
+const OP_FILL: u8 = 3;
 
 const BODY_TEXT: u8 = 0;
 const BODY_WITHHELD: u8 = 1;
@@ -33,7 +32,7 @@ fn encode_span(span: IdSpan, w: &mut ByteWriter) -> Result<(), CrdtWireError> {
     Ok(())
 }
 
-fn encode_spans(spans: &[IdSpan], w: &mut ByteWriter) -> Result<(), CrdtWireError> {
+pub(crate) fn encode_spans(spans: &[IdSpan], w: &mut ByteWriter) -> Result<(), CrdtWireError> {
     check_limit("text_spans", spans.len(), MAX_FIELD_BYTES / SPAN_BYTES)?;
     w.write_u32(spans.len() as u32);
     spans.iter().try_for_each(|span| encode_span(*span, w))
@@ -51,7 +50,7 @@ fn span_count(r: &mut ByteReader<'_>) -> Result<usize, CrdtWireError> {
     Ok(count)
 }
 
-fn decode_spans(r: &mut ByteReader<'_>) -> Result<Vec<IdSpan>, CrdtWireError> {
+pub(crate) fn decode_spans(r: &mut ByteReader<'_>) -> Result<Vec<IdSpan>, CrdtWireError> {
     let count = span_count(r)?;
     let mut spans = Vec::with_capacity(count);
     for _ in 0..count {
@@ -112,21 +111,12 @@ pub(crate) fn encode_text_op(op: &TextOp, w: &mut ByteWriter) -> Result<(), Crdt
             start.encode(w)?;
             end.encode(w)?;
         }
-        TextOp::TakeBack {
-            op,
-            taken,
-            targets,
-            chars,
-            fill,
-        } => {
-            w.write_u8(OP_TAKE_BACK);
+        TextOp::Fill { op, parts } => {
+            w.write_u8(OP_FILL);
             op.encode(w)?;
-            w.write_bool(*taken);
-            encode_spans(targets, w)?;
-            encode_spans(chars, w)?;
-            check_limit("text_fill", fill.len(), MAX_FIELD_BYTES / SPAN_BYTES)?;
-            w.write_u32(fill.len() as u32);
-            for TextFill { span, text } in fill {
+            check_limit("text_fill", parts.len(), MAX_FIELD_BYTES / SPAN_BYTES)?;
+            w.write_u32(parts.len() as u32);
+            for TextFill { span, text } in parts {
                 encode_span(*span, w)?;
                 encode_bytes(text.as_bytes(), w)?;
             }
@@ -166,29 +156,26 @@ pub(crate) fn decode_text_op(r: &mut ByteReader<'_>) -> Result<TextOp, CrdtWireE
             start: TextAnchor::decode(r)?,
             end: TextAnchor::decode(r)?,
         },
-        OP_TAKE_BACK => TextOp::TakeBack {
-            op: OpId::decode(r)?,
-            taken: r.read_bool()?,
-            targets: decode_spans(r)?,
-            chars: decode_spans(r)?,
-            fill: {
-                let count = span_count(r)?;
-                let mut fill = Vec::with_capacity(count);
-                for _ in 0..count {
-                    let span = decode_span(r)?;
-                    let text = read_bounded_string(r)?;
-                    fill.push(TextFill { span, text });
-                }
-                fill
-            },
-        },
+        OP_FILL => {
+            let op = OpId::decode(r)?;
+            let count = span_count(r)?;
+            let mut parts = Vec::with_capacity(count);
+            for _ in 0..count {
+                let span = decode_span(r)?;
+                let text = read_bounded_string(r)?;
+                parts.push(TextFill { span, text });
+            }
+            TextOp::Fill { op, parts }
+        }
         _ => return Err(CrdtWireError::InvalidPayload("unknown text operation")),
     };
-    op.validate().map_err(|e| {
-        CrdtWireError::InvalidPayload(match e {
-            TextError::InvalidOp(why) => why,
-            _ => "invalid text operation",
-        })
-    })?;
+    op.validate().map_err(invalid)?;
     Ok(op)
+}
+
+pub(crate) fn invalid(error: TextError) -> CrdtWireError {
+    CrdtWireError::InvalidPayload(match error {
+        TextError::InvalidOp(why) => why,
+        _ => "invalid operation",
+    })
 }

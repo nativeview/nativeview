@@ -1,7 +1,7 @@
-use nativeview_crdt::CrdtValue;
-use nativeview_crdt::text::TextOp;
+use nativeview_crdt::{CrdtRecord, CrdtValue, Step};
 
-use super::harness::{BOLD, COLOR, LINK, Peer, World, for_seeds, survivors};
+use super::harness::{BOLD, COLOR, LINK, Peer, World, for_seeds, record};
+use super::reference::survivors;
 
 #[test]
 fn alone_undo_walks_back_through_every_state_and_redo_forward_again() {
@@ -211,7 +211,7 @@ fn undoing_everything_of_one_person_leaves_what_the_others_did() {
                 peer.receive(op);
             }
         }
-        let others: Vec<TextOp> = world
+        let others: Vec<CrdtRecord> = world
             .log
             .iter()
             .filter(|op| op.op_ids().id.peer.0 != 1)
@@ -227,25 +227,19 @@ fn undoing_everything_of_one_person_leaves_what_the_others_did() {
 
 #[test]
 fn joined_edits_are_undone_together() {
-    use nativeview_crdt::text::{TextHistory, TextSeq};
-    use nativeview_crdt::{OpId, PeerId};
-    let mut text = TextSeq::new();
-    let mut history = TextHistory::<&str>::new();
-    let mut seq = 1;
+    let mut p = Peer::new(1);
+    let mut log = Vec::new();
     for (i, c) in "word".chars().enumerate() {
-        let id = OpId::new(PeerId(1), seq);
-        let insert = text.insert(i, c.encode_utf8(&mut [0; 4]), id).unwrap();
-        history.record([(("body", insert.undo()), insert.span)], i > 0);
-        seq += 1;
+        let mut step = Step::default();
+        let insert = p.text.insert(i, c.encode_utf8(&mut [0; 4]), p.next_id());
+        step.add(&record(insert.unwrap().into_op(c)));
+        p.history.record(step, i > 0);
+        p.seq += 1;
     }
-    let acted = history.undo(|(key, undo)| {
-        assert_eq!(*key, "body");
-        let edit = text.revert(undo, OpId::new(PeerId(1), seq), &mut Vec::new())?;
-        Ok::<_, nativeview_crdt::text::TextError>(edit.map(|e| e.entry(*key)))
-    });
-    assert_eq!(acted, Ok(true));
-    assert!(text.is_empty());
-    assert!(!history.can_undo() && history.can_redo());
+    assert!(p.undo(false, &mut log));
+    assert!(p.text.is_empty());
+    assert_eq!(log.len(), 1);
+    assert!(!p.history.can_undo() && p.history.can_redo());
 }
 
 #[test]
@@ -289,22 +283,21 @@ fn a_held_down_backspace_is_one_undo_operation() {
     let mut p = Peer::new(1);
     let mut log = Vec::new();
     p.insert(0, "typed 🚀e\u{301}", &mut log);
-    let mut history = nativeview_crdt::text::TextHistory::<()>::new();
     for i in 0..5 {
         let text = p.text.as_str();
         let last = text.chars().next_back().map_or(0, char::len_utf8);
-        let edit = p.text.delete(text.len() - last..text.len(), p.next_id());
-        let edit = edit.unwrap();
-        history.record([edit.entry(())], i > 0);
+        let op = p.text.delete(text.len() - last..text.len(), p.next_id());
+        let mut step = Step::default();
+        step.add(&record(op.unwrap()));
+        p.history.record(step, i > 0);
         p.seq += 1;
     }
     assert_eq!(p.text.as_str(), "type");
-    let mut ops = 0;
-    let acted = history.undo(|((), undo)| {
-        ops += 1;
-        let edit = p.text.revert(undo, p.next_id(), &mut Vec::new())?;
-        Ok::<_, nativeview_crdt::text::TextError>(edit.map(|e| e.entry(())))
-    });
-    assert_eq!((acted, ops), (Ok(true), 1));
+    log.clear();
+    assert!(p.undo(false, &mut log));
     assert_eq!(p.text.as_str(), "typed 🚀e\u{301}");
+    match log.as_slice() {
+        [CrdtRecord::Say(say)] => assert_eq!(say.about[0].ops.len(), 1),
+        other => panic!("one statement about one run: {other:?}"),
+    }
 }

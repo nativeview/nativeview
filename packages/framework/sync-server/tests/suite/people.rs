@@ -77,6 +77,7 @@ impl RoomPolicy for Rights {
     fn validate_record(
         &self,
         _principal: &PeerPrincipal,
+        _doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         _people: &People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {

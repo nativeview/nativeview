@@ -4,28 +4,101 @@
 //! back ([`nativeview_crdt::TextSeq::retract`]), so typing costs no copy of the text and nothing
 //! that arrived or was typed in the meantime is replayed.
 
-use nativeview_crdt::CrdtRecord;
-use nativeview_crdt::text::{IdSpan, TextEdit};
+use nativeview_crdt::says::About;
+use nativeview_crdt::text::IdSpan;
+use nativeview_crdt::{CrdtRecord, History};
 
 use super::SyncClient;
-use crate::doc::{TextCommand, record_state_key, text_record};
+use crate::doc::TextCommand;
 use crate::error::SyncError;
 use crate::handles::StateKey;
 
 impl SyncClient {
-    /// Optimistic local edit of the text at `key`. Returns the operation with what reverts it, or
-    /// `None` when a [`TextCommand::Revert`] or [`TextCommand::Restore`] had nothing to do.
+    /// Optimistic local edit of the text at `key`. Returns its operation, for
+    /// [`nativeview_crdt::Step::add`].
     pub fn edit_text(
         &mut self,
         key: StateKey,
         command: &TextCommand<'_>,
         now_ms: u64,
-    ) -> Result<Option<TextEdit>, SyncError> {
-        let edit = self.doc.edit_text(key, command, now_ms)?;
-        if let Some(edit) = &edit {
-            self.queue_local_record(text_record(key, edit.op.clone()));
+    ) -> Result<CrdtRecord, SyncError> {
+        let record = self.doc.edit_text(key, command, now_ms)?;
+        self.queue_local_record(record.clone());
+        Ok(record)
+    }
+
+    /// Deletes characters of the text at `key` by id, also those somebody else has deleted: they stay
+    /// gone when the other one takes that back. Returns the operation, or `None` when the text has
+    /// none of them.
+    pub fn delete_text(
+        &mut self,
+        key: StateKey,
+        chars: &[IdSpan],
+    ) -> Result<Option<CrdtRecord>, SyncError> {
+        let record = self.doc.delete_chars(key, chars)?;
+        if let Some(record) = &record {
+            self.queue_local_record(record.clone());
         }
-        Ok(edit)
+        Ok(record)
+    }
+
+    /// Brings back deleted characters of the text at `key`, whoever deleted them. The room decides
+    /// whether this peer may. Returns the statement, or `None` when none of them is deleted.
+    pub fn restore_text(
+        &mut self,
+        key: StateKey,
+        chars: &[IdSpan],
+        now_ms: u64,
+    ) -> Result<Option<CrdtRecord>, SyncError> {
+        let Some(about) = self.doc.restoring(key, chars) else {
+            return Ok(None);
+        };
+        self.say(false, vec![about], now_ms).map(Some)
+    }
+
+    /// Says that operations are in effect, or that they are not, and answers everything this client
+    /// knows about them ([`nativeview_crdt::says`]). Returns the statement, for
+    /// [`nativeview_crdt::Step::add`].
+    pub fn say(
+        &mut self,
+        on: bool,
+        about: Vec<About>,
+        now_ms: u64,
+    ) -> Result<CrdtRecord, SyncError> {
+        self.unit(now_ms, |client| {
+            let known = client.doc.says.counting(&about, None);
+            let mut made = Vec::new();
+            let said = client.doc.say(on, about, known, &mut made);
+            let record = made.first().cloned();
+            made.into_iter()
+                .for_each(|rec| client.queue_local_record(rec));
+            said?;
+            record.ok_or(SyncError::InvalidValue("a statement about nothing"))
+        })
+    }
+
+    /// Undoes the latest step of `history`. Returns `false` when there is none.
+    ///
+    /// All of it is one unit. When it fails, or the room refuses it, [`Self::take_refused`] names its
+    /// operations, and the step is where it was once the history has forgotten them.
+    pub fn undo(&mut self, history: &mut History, now_ms: u64) -> Result<bool, SyncError> {
+        self.shift(history, now_ms, false)
+    }
+
+    /// Reverts the latest [`Self::undo`]. If somebody else has said otherwise about the step in the
+    /// meantime and this client knows it, this answers them.
+    pub fn redo(&mut self, history: &mut History, now_ms: u64) -> Result<bool, SyncError> {
+        self.shift(history, now_ms, true)
+    }
+
+    fn shift(&mut self, history: &mut History, now_ms: u64, redo: bool) -> Result<bool, SyncError> {
+        self.unit(now_ms, |client| {
+            let mut made = Vec::new();
+            let acted = client.doc.shift(history, redo, &mut made);
+            made.into_iter()
+                .for_each(|rec| client.queue_local_record(rec));
+            acted
+        })
     }
 
     /// Takes the records to send now. What was typed and deleted again before anyone saw it stays
@@ -44,13 +117,6 @@ impl SyncClient {
             out.extend(sealed);
         }
         out
-    }
-
-    /// Takes a refused text record back.
-    pub(super) fn retract_text(&mut self, record: &CrdtRecord) {
-        if let (Some(key), CrdtRecord::Text { op, .. }) = (record_state_key(record), record) {
-            self.doc.retract_text(key, op);
-        }
     }
 
     /// Takes the ids of the operations that were refused since the last call. Whoever keeps an undo

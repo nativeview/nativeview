@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use common::{BODY, Desk, ROOM};
+use common::{BODY, Desk, RANDOM, ROOM};
 use nativeview_sync::{
     AllowAllPolicy, CrdtRecord, CrdtValue, MAX_UNIT_BYTES, NetworkFaults, NvCrdtDelta, OpId,
     PeerId, PeerPrincipal, PeerRole, People, PresenceTable, Room, RoomConfig, RoomHandle,
@@ -52,6 +52,7 @@ impl RoomPolicy for Closed {
     fn validate_record(
         &self,
         _: &PeerPrincipal,
+        _doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         _: &People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
@@ -351,6 +352,7 @@ fn an_entry_behind_a_refused_one_keeps_its_place() {
         fn validate_record(
             &self,
             _: &PeerPrincipal,
+            _doc: &nativeview_sync::SyncDoc,
             record: &CrdtRecord,
             _: &People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {
@@ -435,7 +437,7 @@ fn a_unit_cannot_be_judged_in_two_halves() {
 fn a_hosted_session_writes_units_too() {
     let door = Closed::default();
     let list = |name: &'static str| SyncListKey::<u64>::of(name);
-    let mut room = Room::with_policy(RoomConfig::new(ROOM), door.clone());
+    let mut room = Room::with_policy(RoomConfig::new(ROOM), door.clone(), &RANDOM).expect("room");
     let host = PeerId::new(77);
     let handle = RoomHandle::from_doc(ROOM, SyncDoc::new(host), PresenceTable::new(8, 1_000));
     let person = common::people::person("ann");
@@ -497,6 +499,7 @@ impl RoomPolicy for Moody {
     fn validate_record(
         &self,
         _: &PeerPrincipal,
+        _doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         _: &People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {

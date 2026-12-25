@@ -73,7 +73,7 @@ pub mod driver;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod js_transport;
 
-pub use browser::{detect_browser_capabilities, BrowserSyncClock};
+pub use browser::{detect_browser_capabilities, BrowserSyncClock, BrowserSyncRandom};
 pub use browser::BrowserSyncClient;
 pub use config::{
     ActiveTransportKind, BrowserCapabilities, ReconnectBackoff, WebSyncConfig, WebSyncError,

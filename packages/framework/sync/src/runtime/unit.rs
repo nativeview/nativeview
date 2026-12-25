@@ -7,7 +7,7 @@ use nativeview_crdt::{CrdtRecord, OpId, Unit};
 
 use super::{InProcessRoom, RoomHandle, SyncRoomBackend};
 use crate::StateKey;
-use crate::doc::{SlotSnapshot, record_state_key};
+use crate::doc::SlotSnapshot;
 use crate::error::SyncError;
 
 /// The unit an in-process room is writing.
@@ -45,9 +45,7 @@ impl InProcessRoom {
             return;
         }
         for record in self.host_records.split_off(at).iter().rev() {
-            if let (Some(key), CrdtRecord::Text { op, .. }) = (record_state_key(record), record) {
-                self.doc.retract_text(key, op);
-            }
+            self.doc.retract(record);
         }
         for (key, slot) in before {
             self.doc.restore_slot(key, slot);

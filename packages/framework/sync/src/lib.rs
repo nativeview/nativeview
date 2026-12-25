@@ -32,6 +32,7 @@
 //! ```rust
 //! use nativeview_sync::{
 //!     MemorySyncHub, RoomConfig, RoomId, SyncClient, SyncKey,
+//!     SystemSyncRandom,
 //! };
 //!
 //! const TITLE: SyncKey<String> = SyncKey::of("doc.title");
@@ -39,8 +40,8 @@
 //! let room_id = RoomId::of("design-review");
 //! let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
 //!
-//! let alice = hub.add_client(SyncClient::new(room_id));
-//! let bob = hub.add_client(SyncClient::new(room_id));
+//! let alice = hub.add_client(SyncClient::new(room_id, &SystemSyncRandom).unwrap());
+//! let bob = hub.add_client(SyncClient::new(room_id, &SystemSyncRandom).unwrap());
 //! hub.pump_until_idle(1_000, 8).unwrap();
 //!
 //! hub.client_mut(alice)
@@ -91,12 +92,12 @@ pub mod clock;
 pub mod devtools;
 pub mod direct;
 pub mod doc;
-mod entropy;
 pub mod error;
 pub mod handles;
 pub mod hub;
 pub mod people;
 pub mod presence;
+pub mod random;
 pub mod room;
 pub mod runtime;
 pub mod value;
@@ -127,10 +128,11 @@ pub use handles::{
     SyncKeyScope, SyncListKey, SyncSlotId, SyncTextKey,
 };
 pub use hub::{MemorySyncHub, NetworkFaults};
-pub use nativeview_crdt::text;
 pub use nativeview_crdt::{
-    CrdtRecord, CrdtValue, HlcClock, HlcTimestamp, NvCrdtDelta, OpId, PeerId, Unit, VersionVector,
+    CrdtRecord, CrdtValue, History, HlcClock, HlcTimestamp, NvCrdtDelta, OpId, PeerId, Say, Step,
+    Unit, Unsay, VersionVector,
 };
+pub use nativeview_crdt::{says, text};
 pub use people::{
     Connection, MAX_IDLE_PEERS_PER_PERSON, MAX_PERSON_ID_BYTES, MAX_PERSON_IMAGE_BYTES,
     MAX_PERSON_NAME_BYTES, PeerOwner, People, PeopleUpdate, Person, PersonId, PersonRecord,
@@ -142,6 +144,9 @@ pub use presence::{
     encode_presence_meta_into, seq_is_newer,
 };
 pub use presence_state::{PeerCursor, PeerMeta, PeerPresence, PresentPerson};
+#[cfg(not(target_arch = "wasm32"))]
+pub use random::SystemSyncRandom;
+pub use random::{ManualSyncRandom, SyncRandom};
 pub use room::{
     AllowAllPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP,
     MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX, OutboundChannel,

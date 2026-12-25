@@ -1,12 +1,10 @@
 //! Collaborative text in rooms: merging, refusals, offline edits, late joiners, and undo.
 
-use nativeview_sync::text::{
-    AnchorBias, MarkExpand, MarkKind, TextBody, TextChange, TextHistory, TextOp, TextUndo,
-};
+use nativeview_sync::text::{AnchorBias, MarkExpand, MarkKind, TextBody, TextChange, TextOp};
 use nativeview_sync::{
-    AuthorityMode, CrdtRecord, CrdtValue, MemorySyncHub, NetworkFaults, PeerId, PeerPrincipal,
-    PeerRole, RoomConfig, RoomPolicy, SessionId, StateKey, SyncClient, SyncError, SyncRejectReason,
-    TextCommand, TextUpdate,
+    AuthorityMode, CrdtRecord, CrdtValue, History, MemorySyncHub, NetworkFaults, PeerId,
+    PeerPrincipal, PeerRole, RoomConfig, RoomPolicy, SessionId, StateKey, Step, SyncClient,
+    SyncRejectReason, TextCommand, TextUpdate,
 };
 
 mod common;
@@ -23,6 +21,7 @@ impl RoomPolicy for House {
     fn validate_record(
         &self,
         principal: &PeerPrincipal,
+        doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
@@ -30,6 +29,10 @@ impl RoomPolicy for House {
             return Err((SyncRejectReason::Unauthorized, "read only"));
         }
         let CrdtRecord::Text { op, .. } = record else {
+            // Peer 9 may not decide about what others deleted or formatted.
+            if principal.peer_id == PeerId::new(9) && doc.concerns_others(record, |_| false) {
+                return Err((SyncRejectReason::ConflictRejected, "house rule"));
+            }
             return Ok(());
         };
         let refused = match op {
@@ -40,20 +43,8 @@ impl RoomPolicy for House {
             TextOp::Insert { .. } => false,
             TextOp::Delete { spans, .. } => spans.iter().any(|s| s.id.peer == PeerId::new(9)),
             TextOp::Mark { kind, .. } => *kind == 7,
-            // Text comes in here as well, letting a delete count again is a delete, and only the
-            // peers 1 to 4 may bring back what someone else deleted.
-            TextOp::TakeBack {
-                taken,
-                targets,
-                chars,
-                fill,
-                ..
-            } => {
-                let me = principal.peer_id;
-                fill.iter().any(|f| f.text.contains('#'))
-                    || (!taken && chars.iter().any(|s| s.id.peer == PeerId::new(9)))
-                    || (targets.iter().any(|t| t.id.peer != me) && me == PeerId::new(9))
-            }
+            // Text comes in here as well.
+            TextOp::Fill { parts, .. } => parts.iter().any(|f| f.text.contains('#')),
         };
         if refused {
             Err((SyncRejectReason::ConflictRejected, "house rule"))
@@ -439,10 +430,11 @@ fn changes_are_reported_as_ranges() {
 fn undo_in_a_room_reverts_only_own_edits() {
     let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
-    let mut history: TextHistory = TextHistory::new();
-    let edit = |desk: &mut Desk<House>, history: &mut TextHistory, command: &TextCommand<'_>| {
-        let edit = desk.edit_op(a, command);
-        history.record(edit.map(|e| e.entry(())), false);
+    let mut history = History::new();
+    let edit = |desk: &mut Desk<House>, history: &mut History, command: &TextCommand<'_>| {
+        let mut step = Step::default();
+        step.add(&desk.edit(a, command));
+        history.record(step, false);
         desk.pump();
     };
     edit(
@@ -457,12 +449,8 @@ fn undo_in_a_room_reverts_only_own_edits() {
     desk.pump();
     edit(&mut desk, &mut history, &TextCommand::Delete(0..14));
     assert_eq!(desk.room_text(), "");
-    let undo = |desk: &mut Desk<House>, history: &mut TextHistory| {
-        let acted = history.undo(|((), undo)| {
-            let edit = desk.edit_op(a, &TextCommand::Revert(undo));
-            Ok::<_, SyncError>(edit.map(|e| e.entry(())))
-        });
-        assert_eq!(acted, Ok(true));
+    let undo = |desk: &mut Desk<House>, history: &mut History| {
+        assert!(desk.undo(a, history));
         desk.pump();
     };
     undo(&mut desk, &mut history);
@@ -531,7 +519,7 @@ fn random_room(seed: u64) {
     };
     desk.hub.set_faults(faults);
     let mut offline: Option<SessionId> = None;
-    let mut undos: Vec<(SessionId, TextUndo)> = Vec::new();
+    let mut steps: Vec<(SessionId, History)> = Vec::new();
     for _ in 0..60 {
         let sid = sids[rng.below(sids.len())];
         let text = desk.text(sid);
@@ -547,18 +535,29 @@ fn random_room(seed: u64) {
         let made = match rng.below(13) {
             0..=6 => {
                 let piece = ["a", "word ", "ß", "👩‍👩‍👧", "אב", "#", "x"][rng.below(7)];
-                desk.edit(sid, &TextCommand::Insert { at: x, text: piece })
+                Some(desk.step(sid, &TextCommand::Insert { at: x, text: piece }))
             }
-            7 | 8 if !range.is_empty() => desk.edit(sid, &TextCommand::Delete(range)),
+            7 | 8 if !range.is_empty() => Some(desk.step(sid, &TextCommand::Delete(range))),
             9 if !range.is_empty() => {
                 let kind = [BOLD, MarkKind::new(7, MarkExpand::Both)][rng.below(2)];
                 let value = (rng.below(3) > 0).then_some(CrdtValue::Bool(true));
-                desk.edit(sid, &TextCommand::Mark { range, kind, value })
+                Some(desk.step(sid, &TextCommand::Mark { range, kind, value }))
             }
-            10 if !undos.is_empty() => {
-                let (sid, undo) = undos.swap_remove(rng.below(undos.len()));
-                // What comes back can be undone again, in any order and long after others went on.
-                desk.edit(sid, &TextCommand::Revert(&undo))
+            10 if !steps.is_empty() => {
+                // In any order, and long after others went on.
+                let at = rng.below(steps.len());
+                let sid = steps[at].0;
+                for ids in desk.client(sid).take_refused() {
+                    let own = steps.iter_mut().filter(|(s, _)| *s == sid);
+                    own.for_each(|(_, history)| history.forget(ids));
+                }
+                let history = &mut steps[at].1;
+                if history.can_undo() {
+                    desk.undo(sid, history);
+                } else {
+                    desk.redo(sid, history);
+                }
+                None
             }
             11 => {
                 // The room knows more than a client that joined after the delete.
@@ -568,14 +567,12 @@ fn random_room(seed: u64) {
                 };
                 let deletions = doc.read_text(BODY).map(|t| t.deletions());
                 let deletions = deletions.unwrap_or_default();
-                match deletions.get(rng.below(deletions.len())) {
-                    Some(d) => desk.edit(sid, &TextCommand::Restore(&d.chars)),
-                    None => None,
-                }
+                let deletion = deletions.get(rng.below(deletions.len()));
+                deletion.map(|d| desk.restore(sid, &d.chars))
             }
             _ => None,
         };
-        undos.extend(made.into_iter().map(|undo| (sid, undo)));
+        steps.extend(made.into_iter().map(|history| (sid, history)));
         if rng.below(3) == 0 {
             desk.client(sid).flush_local_deltas();
         }
@@ -621,7 +618,7 @@ fn random_room(seed: u64) {
             sids.iter_mut()
                 .filter(|s| **s == sid)
                 .for_each(|s| *s = new);
-            undos.retain(|(s, _)| *s != sid);
+            steps.retain(|(s, _)| *s != sid);
         }
         desk.assert_bounded(&sids);
     }
