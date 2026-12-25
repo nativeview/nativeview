@@ -341,6 +341,10 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
       clear_gtk_spans(it->second->widget, it->second->multiline, it->second->spans);
       by_widget_.erase(it->second->widget);
       disconnect_signals(*it->second);
+      // GTK 4.14 frees its list of overlays only as they are removed.
+      if (it->second->multiline) {
+        gtk_text_view_remove(GTK_TEXT_VIEW(it->second->widget), it->second->placeholder_label);
+      }
     }
     fields_.erase(it);
   }

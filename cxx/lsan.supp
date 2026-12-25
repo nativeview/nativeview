@@ -3,3 +3,5 @@
 leak:libEGL_mesa
 leak:libgallium
 leak:libfontconfig
+# GTK 4.14 drops the error of a file dialog that was cancelled.
+leak:g_cancellable_set_error_if_cancelled
