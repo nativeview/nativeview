@@ -136,6 +136,7 @@ pub(crate) fn attach_root_listeners(
         let ime = Arc::clone(ime_guard);
         let field_of = field_of.clone();
         ctx.on_root("input", false, move |ev| {
+            rich.browser_edited();
             if let Some(region) = rich.region_at(&ev) {
                 return rich.settle_region(region);
             }

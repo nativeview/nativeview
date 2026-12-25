@@ -375,6 +375,35 @@ fn blocks_the_browser_merges_anyway_are_put_back() {
     }
 }
 
+/// The app has answered, so Chrome finds nothing to delete; it moves the caret all the same.
+#[wasm_bindgen_test]
+async fn the_caret_stands_where_the_app_wants_it_after_a_join() {
+    let mut page = Page::new(&["one", "two"]);
+    page.select((1, 0), (1, 0));
+    assert!(page.input("deleteContentBackward", None));
+    assert_eq!(page.asked(), command(TextCommand::Delete, (0, 3), (1, 0), ""));
+    let (region, first, gone) = (page.region, page.fields[0], page.rows.remove(1));
+    page.fields.remove(1);
+    page.commit(|tx| {
+        tx.edit::<TextInput>(first).value("onetwo");
+        tx.remove(gone);
+        tx.edit::<TextRegion>(region)
+            .anchor_field(first.raw())
+            .anchor_offset(3)
+            .focus_field(first.raw())
+            .focus_offset(3)
+            .selection_gen(1);
+    });
+    let init = web_sys::InputEventInit::new();
+    init.set_bubbles(true);
+    init.set_input_type("deleteContentBackward");
+    page.fire(&web_sys::InputEvent::new_with_event_init_dict("input", &init).expect("event"));
+    page.select((0, 5), (0, 5));
+    settle().await;
+    assert_eq!(selection().focus_offset(), 3);
+    assert_eq!(page.heard(), [], "nothing moved for the app");
+}
+
 #[wasm_bindgen_test]
 fn copy_cut_and_paste_go_over_fields() {
     let mut page = Page::new(&["one", "two", "three"]);

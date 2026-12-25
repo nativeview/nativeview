@@ -24,9 +24,9 @@ struct State {
     host: Option<Element>,
     /// Where the selection belongs.
     selection: Option<(Node, u32, Node, u32)>,
-    /// Whether anything was taken back. The browser then puts the caret where it belongs after its
-    /// own change, as the last thing it does.
-    undone: bool,
+    /// Whether the browser went on although the event was canceled. Then it also puts the caret where
+    /// it belongs after its own change, as the last thing it does.
+    went_on: bool,
     observer: Option<MutationObserver>,
     task_end: Option<js_sys::Function>,
 }
@@ -80,6 +80,14 @@ impl Guard {
         self.undo(&records);
     }
 
+    /// The browser reports an edit. After a canceled event there should be none, so this is its own,
+    /// even if it found nothing left to change.
+    pub(crate) fn browser_edited(&self) {
+        self.take_back();
+        let mut state = self.state();
+        state.went_on |= state.host.is_some();
+    }
+
     /// Everything since the last [`Self::take_back`] was a commit: it stays.
     pub(crate) fn keep(&self) {
         let _ = self.records();
@@ -99,7 +107,7 @@ impl Guard {
     pub(crate) fn disarm(&self) {
         self.take_back();
         let mut state = self.state();
-        if std::mem::take(&mut state.undone) {
+        if std::mem::take(&mut state.went_on) {
             state.select();
         }
         state.host = None;
@@ -119,7 +127,7 @@ impl Guard {
         // Not to be undone in turn.
         let _ = self.records();
         let mut state = self.state();
-        state.undone = true;
+        state.went_on = true;
         state.select();
     }
 }
