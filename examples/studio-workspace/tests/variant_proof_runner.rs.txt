@@ -1,0 +1,200 @@
+use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId};
+use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::inspect::read_node_tables;
+use nativeview_store::{NodeStore, NvTable};
+
+fn dump_store(store: &NodeStore) -> (usize, String) {
+    let mut out = String::new();
+    let mut nodes = 0usize;
+    let mut stack = vec![NodeId::ROOT];
+    while let Some(id) = stack.pop() {
+        let children: Vec<NodeId> = store.children(id).to_vec();
+        let tables = read_node_tables(store, id, true);
+        let _ = writeln!(out, "node #{nodes} children={} tables={}", children.len(), tables.len());
+        for t in tables {
+            let _ = writeln!(out, "  table key={:?} name={} fields={}", t.key, t.name, t.fields.len());
+            for f in t.fields {
+                let _ = writeln!(
+                    out,
+                    "    field {} default={} explicit={} val={:?}",
+                    f.name, f.is_default, f.is_explicit, f.value
+                );
+            }
+        }
+        nodes += 1;
+        for child in children.into_iter().rev() {
+            stack.push(child);
+        }
+    }
+    (nodes, out)
+}
+
+fn new_studio_skia(width: f32, height: f32) -> SkiaBackend {
+    let mut skia = SkiaBackend::new();
+    skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
+    skia.register_table_system(nativeview_canvas_skia::CanvasSkiaSystem::new());
+    skia.register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new());
+    skia.set_viewport(SurfaceId::ROOT, Viewport { width, height, scale_factor: 1.0 });
+    skia
+}
+
+fn new_ks_skia(width: f32, height: f32) -> SkiaBackend {
+    let mut skia = SkiaBackend::new();
+    skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
+    skia.register_table_system(nativeview_canvas_skia::CanvasSkiaSystem::new());
+    skia.register_table_system(nativeview_svg_skia::SvgSkiaSystem);
+    skia.register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new());
+    skia.register_measure_hook(
+        nativeview_image_skia::Image::slot(),
+        Arc::new(nativeview_image_skia::ImageMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_svg_skia::SvgTable::slot(),
+        Arc::new(nativeview_svg_skia::SvgMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_button::Button::slot(),
+        Arc::new(nativeview_button::ButtonMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_toggle::Toggle::slot(),
+        Arc::new(nativeview_toggle::ToggleMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_checkbox::Checkbox::slot(),
+        Arc::new(nativeview_checkbox::CheckboxMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_slider::Slider::slot(),
+        Arc::new(nativeview_slider::SliderMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_progress::Progress::slot(),
+        Arc::new(nativeview_progress::ProgressMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_select::Select::slot(),
+        Arc::new(nativeview_select::SelectMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_date_picker::DatePicker::slot(),
+        Arc::new(nativeview_date_picker::DatePickerMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_segmented_control::SegmentedControl::slot(),
+        Arc::new(nativeview_segmented_control::SegmentedControlMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_color_picker::ColorPicker::slot(),
+        Arc::new(nativeview_color_picker::ColorPickerMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_time_picker::TimePicker::slot(),
+        Arc::new(nativeview_time_picker::TimePickerMeasureHook),
+    );
+    skia.register_measure_hook(
+        nativeview_stepper::Stepper::slot(),
+        Arc::new(nativeview_stepper::StepperMeasureHook),
+    );
+    nativeview_button_skia::register(skia.table_registry_mut());
+    nativeview_toggle_skia::register(skia.table_registry_mut());
+    nativeview_checkbox_skia::register(skia.table_registry_mut());
+    nativeview_slider_skia::register(skia.table_registry_mut());
+    nativeview_progress_skia::register(skia.table_registry_mut());
+    nativeview_select_skia::register(skia.table_registry_mut());
+    nativeview_date_picker_skia::register(skia.table_registry_mut());
+    nativeview_time_picker_skia::register(skia.table_registry_mut());
+    nativeview_stepper_skia::register(skia.table_registry_mut());
+    nativeview_segmented_control_skia::register(skia.table_registry_mut());
+    nativeview_color_picker_skia::register(skia.table_registry_mut());
+    skia.set_viewport(SurfaceId::ROOT, Viewport { width, height, scale_factor: 1.0 });
+    skia
+}
+
+fn write_frame(out_dir: &Path, key: &str, store: &NodeStore, skia: &mut SkiaBackend, w: u32, h: u32) -> usize {
+    let clear = ColorRgba::rgb(24, 24, 27);
+    let clear_px: u32 = (24u32 << 16) | (24u32 << 8) | 27u32;
+    let (nodes, dump) = dump_store(store);
+    fs::write(out_dir.join(format!("{key}.tables.txt")), dump).unwrap();
+
+    let mut buf = PixelBuffer::new(w, h);
+    skia.rasterize(&mut buf, clear);
+    let non_clear = buf.pixels().iter().filter(|&&px| px != clear_px).count();
+    assert!(
+        non_clear > 100,
+        "{key}: rendered frame appears blank ({non_clear} non-clear pixels)"
+    );
+    let mut raw = Vec::with_capacity(buf.pixels().len() * 4);
+    for &px in buf.pixels() {
+        raw.extend_from_slice(&px.to_le_bytes());
+    }
+    fs::write(out_dir.join(format!("{key}.pixels.bin")), raw).unwrap();
+    nodes
+}
+
+macro_rules! run_both_apps {
+    ($studio:ident, $ks:ident, $out_dir:expr) => {{
+        let mut total_nodes = 0usize;
+        let mut total_frames = 0usize;
+        let studio_views = [
+            ("Board", $studio::ActiveView::Board),
+            ("Metrics", $studio::ActiveView::Metrics),
+            ("ChannelEngineering", $studio::ActiveView::ChannelEngineering),
+            ("ChannelDesign", $studio::ActiveView::ChannelDesign),
+            ("Docs", $studio::ActiveView::Docs),
+            ("Workbench", $studio::ActiveView::Workbench),
+            ("Islands", $studio::ActiveView::Islands),
+        ];
+        for (name, view) in studio_views {
+            for (w, h) in [(1280u32, 800u32), (390u32, 844u32)] {
+                let key = format!("studio_{name}_{w}x{h}");
+                let mut st = $studio::WorkspaceState::default();
+                st.set_viewport_size(w as f32, h as f32);
+                st.select_view(view);
+                let mut app = $studio::create_surface_with_store(SurfaceId::ROOT, Arc::new(Mutex::new(st)));
+                let mut skia = new_studio_skia(w as f32, h as f32);
+                for frame in 1..=3 {
+                    app.reconcile(FrameId(frame));
+                    skia.commit(app.surface().store(), app.surface().last_changes()).unwrap();
+                }
+                total_nodes += write_frame($out_dir, &key, app.surface().store(), &mut skia, w, h);
+                total_frames += 1;
+            }
+        }
+        let (ks_w, ks_h) = (1280u32, 800u32);
+        for sec in $ks::GallerySection::ALL {
+            let key = format!("ks_{sec:?}_{ks_w}x{ks_h}");
+            let st = $ks::KitchenSinkState { active_section: sec, ..Default::default() };
+            let mut app = $ks::create_surface_with_store(SurfaceId::ROOT, Arc::new(Mutex::new(st)));
+            let mut skia = new_ks_skia(ks_w as f32, ks_h as f32);
+            for frame in 1..=3 {
+                app.reconcile(FrameId(frame));
+                skia.commit(app.surface().store(), app.surface().last_changes()).unwrap();
+            }
+            total_nodes += write_frame($out_dir, &key, app.surface().store(), &mut skia, ks_w, ks_h);
+            total_frames += 1;
+        }
+        (total_frames, total_nodes)
+    }};
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    assert_eq!(args.len(), 3, "usage: proof-runner <orig|derived> <out_dir>");
+    let mode = args[1].as_str();
+    let out_dir = Path::new(&args[2]);
+    fs::create_dir_all(out_dir).unwrap();
+
+    let (frames, nodes) = match mode {
+        "orig" => run_both_apps!(orig_studio, orig_ks, out_dir),
+        "derived" => run_both_apps!(derived_studio, derived_ks, out_dir),
+        other => panic!("unknown mode `{other}`"),
+    };
+    println!("PROOF_DUMP_OK mode={mode} frames={frames} live_nodes={nodes}");
+}

@@ -161,8 +161,15 @@ pub fn include_css_theme(input: TokenStream) -> TokenStream {
 }
 
 /// Compiles a multi-part component slot recipe (`slots`, `base`, `variants`, `compound_variants`,
-/// `compound_slots`, `default_variants`, and optional `extends`) into typed `<Name>Props`,
-/// `<Name>Slots`, `<Name>Resolved`, and `SlotRecipe` implementations.
+/// `compound_slots`, `default_variants`, and optional `extends` or `for Target`) into typed
+/// `<Name>Props`, `<Name>Slots`, `<Name>Resolved`, per-slot `<Name>.<slot>(props) -> StyleSpec`
+/// methods, and `SlotRecipe` implementations.
+///
+/// Generated `<Name>Props` derives `Copy` so a props binding can be captured by value across
+/// multiple `move` closures; external enums used on a variant axis (`axis: MyEnum { ... }`) must
+/// therefore implement `Copy` (as well as `Debug`, `Clone`, `PartialEq`, `Eq`). Generated axis
+/// enums drop a trailing `Recipe` suffix from the struct name (e.g. `BadgeRecipe` generates
+/// `BadgeTone`).
 ///
 /// # Examples
 ///

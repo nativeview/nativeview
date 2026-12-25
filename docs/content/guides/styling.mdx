@@ -423,7 +423,9 @@ pub fn PricingGrid() -> impl View {
 
 ### Multi-Part Slot Recipes (`recipe!`)
 
-Use `recipe!` to define typed multi-part component skins with `slots`, `base`, `variants`, `default_variants`, `compound_variants`, `compound_slots`, and `extends`.
+Use `recipe!` to define typed multi-part component skins with `slots`, `base`, `variants`, `default_variants`, `compound_variants`, `compound_slots`, `extends`, and `for Target`.
+
+Generated `<Name>Props` structs derive `Copy` so a `look` binding can be captured by value across multiple `move` closures; any external enum used on a variant axis (such as `SwatchTone` below) must implement `Copy`. Generated variant enums drop a trailing `Recipe` suffix from the recipe name (`ButtonRecipe` generates `ButtonVariant`), and each declared slot gets a direct method (`SwatchRecipe.root(look)`) returning a `StyleSpec`.
 
 <LangOnly lang="rust">
 
