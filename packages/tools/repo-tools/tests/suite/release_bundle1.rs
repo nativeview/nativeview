@@ -1,55 +1,16 @@
 //! Homebrew formula, SwiftPM mirror, SDK packaging and installers.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 
 use crate::common::{get, nv_repo, put, repo_root, run_cmd, script, tmp, Run};
 use nativeview_hash::sha256_hex;
+use nativeview_repo_tools::release::swift_mirror::{
+    target_specs, CNV_ABI_HEADERS, CNV_ABI_MODULE_HOST_HEADER, LIBRARY_PRODUCTS,
+};
 use regex::Regex;
-
-const CNV_ABI_HEADERS: [&str; 4] = [
-    "nv_abi.generated.h",
-    "nv_tables.generated.h",
-    "nv_runtime_abi.generated.h",
-    "nv_wire_c11.generated.h",
-];
-
-const WAVE1_SWIFT_PRODUCTS: [&str; 33] = [
-    "CNvAbi",
-    "NativeViewHost",
-    "NativeViewHostAbi",
-    "NativeViewAppleCore",
-    "NativeViewWatchOS",
-    "NativeViewAppSceneApple",
-    "NativeViewAppleImageCore",
-    "NativeViewCameraApple",
-    "NativeViewCameraAppleCore",
-    "NativeViewChartsApple",
-    "NativeViewClipboardApple",
-    "NativeViewDateTextApple",
-    "NativeViewDesktopMenuApple",
-    "NativeViewFilesystemApple",
-    "NativeViewGaugeApple",
-    "NativeViewHapticsApple",
-    "NativeViewImageApple",
-    "NativeViewImageWatchOS",
-    "NativeViewLinkingApple",
-    "NativeViewLinkingTables",
-    "NativeViewMediaFit",
-    "NativeViewProgressApple",
-    "NativeViewSecureStoreApple",
-    "NativeViewSvgApple",
-    "NativeViewSvgAppleCore",
-    "NativeViewSvgWatchOS",
-    "NativeViewSystemEnvApple",
-    "NativeViewTextInputApple",
-    "NativeViewTextInputWatchOS",
-    "NativeViewToggleApple",
-    "NativeViewWidgetsHostApple",
-    "NativeViewWidgetsProviderApple",
-    "NativeViewStandardSwift",
-];
 
 fn has(bin: &str) -> bool {
     Command::new("sh").args(["-c", &format!("command -v {bin}")]).output().is_ok_and(|o| o.status.success())
@@ -129,59 +90,37 @@ fn homebrew_fails_loudly_when_checksum_missing() {
 
 // ---------------------------------------------------------------- swift mirror
 
-/// A post-rename synthetic monorepo with every source tree the SwiftPM mirror stages.
+/// Synthetic monorepo with every source tree and generated header the expanded SwiftPM mirror stages.
 fn mock_swift_repo(root: &Path) {
     for h in CNV_ABI_HEADERS {
         put(root, &format!("packages/core/host-cxx/include/nv/generated/{h}"), "#pragma once\n#define NV_ABI_VERSION 1\n");
     }
-    let mut dirs: Vec<String> = [
-        "packages/core/host-swift/Sources/NativeViewHost",
-        "packages/core/host-swift/Sources/NativeViewHostAbi",
-        "packages/backends/apple/Sources/NativeViewAppleCore/include",
-        "packages/backends/watchos/Sources/NativeViewWatchOS",
-        "packages/modules/svg/apple/Sources/NativeViewSvgAppleCore/include",
-        "packages/modules/svg/apple/Sources/NativeViewSvgApple",
-        "packages/modules/svg/watchos/Sources/NativeViewSvgWatchOS",
-        "packages/modules/widgets/apple/Sources/NativeViewWidgetsHostApple",
-        "packages/modules/widgets/apple/Sources/NativeViewWidgetsProviderApple",
-        "packages/modules/adaptive-paint/apple/Sources/NativeViewAdaptivePaintApple",
-        "packages/modules/linking/apple/Sources/NativeViewLinkingTables",
-        "packages/modules/media-fit/apple/Sources/NativeViewMediaFit",
-        "packages/modules/image/apple/Sources/NativeViewAppleImageCore/include",
-        "packages/modules/image/apple/Sources/NativeViewImageApple",
-        "packages/modules/image/watchos/Sources/NativeViewImageWatchOS",
-        "packages/modules/text-input/apple/Sources/NativeViewTextInputApple",
-        "packages/modules/text-input/watchos/Sources/NativeViewTextInputWatchOS",
-        "packages/packs/standard-swift/Sources/NativeViewStandardSwift",
-    ]
-    .iter()
-    .map(|d| d.to_string())
-    .collect();
-    let hybrid: [(&str, &str, &str, &str, &[&str]); 9] = [
-        ("app-scene", "AppScene", "app_scene", "NV_MOD_APP_SCENE_SERVICE_ID", &["nv_app_scene_surface_policy.generated.h", "policy.h"]),
-        ("camera", "Camera", "camera", "NV_MOD_CAMERA_SERVICE_ID", &["nv_camera_policy.generated.h"]),
-        ("clipboard", "Clipboard", "clipboard", "NV_MOD_CLIPBOARD_SERVICE_ID", &[]),
-        ("desktop-menu", "DesktopMenu", "desktop_menu", "NV_MOD_DESKTOP_MENU_SERVICE_ID", &["nv_desktop_menu_core_abi.generated.h"]),
-        ("filesystem", "Filesystem", "filesystem", "NV_MOD_FILESYSTEM_SERVICE_ID", &[]),
-        ("haptics", "Haptics", "haptics", "NV_MOD_HAPTICS_SERVICE_ID", &[]),
-        ("linking", "Linking", "linking", "NV_MOD_LINKING_SERVICE_ID", &[]),
-        ("secure-store", "SecureStore", "secure_store", "NV_MOD_SECURE_STORE_SERVICE_ID", &[]),
-        ("system-env", "SystemEnv", "system_env", "NV_MOD_SYSTEM_ENV_SERVICE_ID", &[]),
-    ];
-    for (m, p, ..) in &hybrid {
-        dirs.push(format!("packages/modules/{m}/apple/Sources/NativeView{p}AppleCore"));
-        dirs.push(format!("packages/modules/{m}/apple/Sources/NativeView{p}Apple"));
-    }
-    for (m, p) in [("charts", "Charts"), ("date-text", "DateText"), ("gauge", "Gauge"), ("progress", "Progress"), ("toggle", "Toggle")] {
-        dirs.push(format!("packages/modules/{m}/apple/Sources/NativeView{p}Apple"));
-        dirs.push(format!("packages/modules/{m}/watchos/Sources/NativeView{p}WatchOS"));
-    }
-    for d in &dirs {
-        if let Some(parent) = d.strip_suffix("/include") {
-            put(root, &format!("{d}/stub.h"), "#pragma once\n");
-            put(root, &format!("{parent}/stub.m"), "#include \"stub.h\"\n");
+    put(root, &format!("packages/core/host-cxx/include/{CNV_ABI_MODULE_HOST_HEADER}"), "#pragma once\n");
+    for spec in target_specs() {
+        if let Some(c) = &spec.c_headers {
+            for h in c.headers.iter().chain(c.extra_modules.iter().flat_map(|m| m.headers.iter())) {
+                put(root, &format!("{}/{h}", c.include_rel), "#pragma once\n#define NV_STUB 1u\n");
+            }
+            continue;
+        }
+        if !spec.source_entries.is_empty() {
+            for rel in &spec.source_entries {
+                if rel.ends_with(".mm") || rel.ends_with(".h") {
+                    put(root, &format!("{}/{rel}", spec.source_rel), "// stub\n");
+                } else if *rel == "include" {
+                    put(root, &format!("{}/include/stub.h", spec.source_rel), "#pragma once\n");
+                } else {
+                    put(root, &format!("{}/{rel}/stub.mm", spec.source_rel), "// stub\n");
+                }
+            }
+        } else if spec.public_headers_path.is_some() {
+            put(root, &format!("{}/include/stub.h", spec.source_rel), "#pragma once\n");
+            put(root, &format!("{}/stub.m", spec.source_rel), "#include \"stub.h\"\n");
         } else {
-            put(root, &format!("{d}/Stub.swift"), "public enum Stub {}\n");
+            put(root, &format!("{}/Stub.swift", spec.source_rel), "public enum Stub {}\n");
+        }
+        for (from, _, _) in &spec.extra_include_copy {
+            put(root, &format!("{from}/stub.h"), "#pragma once\n");
         }
     }
     put(
@@ -189,24 +128,31 @@ fn mock_swift_repo(root: &Path) {
         "packages/modules/linking/apple/Sources/NativeViewLinkingApple/LinkingHybridSpec.generated.swift",
         "public let nvLinkingServiceId: UInt32 = 0x0013\n",
     );
-    for (m, p, snake, mac, extras) in hybrid {
-        let inc = format!("packages/modules/{m}/cxx/include/nv/{snake}");
-        put(root, &format!("{inc}/{p}HybridAbi.generated.h"), format!("#pragma once\n#define {mac} 0x0010u\n"));
-        put(root, &format!("{inc}/{p}HybridWire.generated.h"), "#pragma once\n");
-        for e in extras {
-            put(root, &format!("{inc}/{e}"), "#pragma once\n");
+    put(root, "LICENSE.md", "MIT License\n");
+}
+
+fn transitive_deps(targets: &[serde_json::Value], start: &str) -> BTreeSet<String> {
+    let by_name: BTreeMap<&str, Vec<&str>> = targets
+        .iter()
+        .filter_map(|t| {
+            let name = t["name"].as_str()?;
+            let deps = t["dependencies"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|d| d["byName"][0].as_str()).collect())
+                .unwrap_or_default();
+            Some((name, deps))
+        })
+        .collect();
+    let mut visited = BTreeSet::new();
+    let mut stack = vec![start];
+    while let Some(cur) = stack.pop() {
+        for &dep in by_name.get(cur).into_iter().flatten() {
+            if visited.insert(dep.to_string()) {
+                stack.push(dep);
+            }
         }
     }
-    put(
-        root,
-        "packages/modules/widgets/cxx/include/nv/widgets/WidgetsHybridAbi.generated.h",
-        "#pragma once\n#define NV_MOD_WIDGETS_HOST_SERVICE_ID 0x001Du\n",
-    );
-    put(root, "packages/modules/widgets/include/nv/widgets/scene.h", "#pragma once\n");
-    for (l1, t) in [("webview", "Webview"), ("video", "Video"), ("canvas", "Canvas"), ("blur", "Blur")] {
-        put(root, &format!("packages/modules/{l1}/apple/Sources/NativeView{t}Apple/L1.swift"), "public enum ExcludedL1 {}\n");
-    }
-    put(root, "LICENSE.md", "MIT License\n");
+    visited
 }
 
 const XCF_URL: &str = "https://github.com/nativeview/nativeview/releases/download/v0.1.0/NvRuntime.xcframework.zip";
@@ -241,15 +187,17 @@ fn swift_mirror_with_explicit_url_and_checksum() {
     let pkg = get(&out, "Package.swift");
     assert!(pkg.starts_with("// swift-tools-version: 6.0\n"));
     assert!(pkg.contains("platforms: [.iOS(.v16), .macOS(.v13)]"));
+    assert!(!pkg.contains(".unsafeFlags("));
     let products: Vec<&str> = Regex::new(r#"\.library\(name:\s*"([^"]+)""#)
         .expect("re")
         .captures_iter(&pkg)
         .filter_map(|c| c.get(1).map(|m| m.as_str()))
         .collect();
-    assert_eq!(products, WAVE1_SWIFT_PRODUCTS);
+    assert_eq!(products, LIBRARY_PRODUCTS);
     assert!(out.join("Sources/CameraHybridAbi/include/nv/camera/nv_camera_policy.generated.h").is_file());
     assert!(out.join("Sources/DesktopMenuHybridAbi/include/nv/desktop_menu/nv_desktop_menu_core_abi.generated.h").is_file());
-    assert!(get(&out, "Sources/CameraHybridAbi/include/module.modulemap").contains("nv/camera/nv_camera_policy.generated.h"));
+    assert!(get(&out, "Sources/CameraHybridAbi/include/module.modulemap").contains("module CameraPolicyAbi"));
+    assert!(get(&out, "Sources/NotificationsHybridAbi/include/module.modulemap").contains("module NotificationsPolicy"));
 
     assert_eq!(pkg.matches(".binaryTarget(").count(), 1);
     assert!(pkg.contains("name: \"NvRuntime\""));
@@ -262,24 +210,23 @@ fn swift_mirror_with_explicit_url_and_checksum() {
         assert!(mm.contains(h));
         assert!(out.join("Sources/CNvAbi/include/nv/generated").join(h).is_file());
     }
+    assert!(mm.contains(CNV_ABI_MODULE_HOST_HEADER));
     let mut maps = Vec::new();
     modulemaps(&out, &mut maps);
     let cnv = Regex::new(r"(?m)^\s*module\s+CNvAbi\b").expect("re");
     assert_eq!(maps.iter().filter(|m| cnv.is_match(m)).count(), 1);
 
-    let names: Vec<String> = Regex::new(r#"name:\s*"([^"]+)""#)
-        .expect("re")
-        .captures_iter(&pkg)
-        .filter_map(|c| c.get(1).map(|m| m.as_str().to_lowercase()))
-        .collect();
-    let sources: Vec<String> = std::fs::read_dir(out.join("Sources"))
-        .expect("Sources")
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().to_lowercase())
-        .collect();
-    for l1 in ["webview", "video", "canvas", "blur"] {
-        assert!(!names.iter().any(|n| n.contains(l1)), "{l1} in Package.swift");
-        assert!(!sources.iter().any(|n| n.contains(l1)), "{l1} in Sources/");
+    for included in [
+        "NativeViewCanvasApple",
+        "NativeViewVideoApple",
+        "NativeViewWebViewApple",
+        "NativeViewGlassApple",
+        "NativeViewLottieApple",
+        "NativeViewI18nDirect",
+        "NativeViewAppleSurface",
+        "NativeViewWidgetsChronoExperimentalApple",
+    ] {
+        assert!(products.contains(&included), "expected {included} in staged products");
     }
     assert!(out.join("Sources/NativeViewLinkingApple/LinkingHybridSpec.generated.swift").is_file());
     assert!(out.join("README.md").is_file());
@@ -292,7 +239,7 @@ fn swift_mirror_with_explicit_url_and_checksum() {
         assert_eq!(dump.code, 0, "{}", dump.stderr);
         let v: serde_json::Value = serde_json::from_str(&dump.stdout).expect("dump json");
         let dumped: Vec<&str> = v["products"].as_array().expect("products").iter().filter_map(|p| p["name"].as_str()).collect();
-        assert_eq!(dumped, WAVE1_SWIFT_PRODUCTS);
+        assert_eq!(dumped, LIBRARY_PRODUCTS);
         let targets = v["targets"].as_array().expect("targets");
         let binaries: Vec<(&str, &str)> = targets
             .iter()
@@ -300,18 +247,42 @@ fn swift_mirror_with_explicit_url_and_checksum() {
             .filter_map(|t| Some((t["name"].as_str()?, t["checksum"].as_str()?)))
             .collect();
         assert_eq!(binaries, [("NvRuntime", checksum.as_str())]);
-        let provider = targets.iter().find(|t| t["name"] == "NativeViewWidgetsProviderApple").expect("provider target");
-        let deps: Vec<&str> = provider["dependencies"]
-            .as_array()
-            .expect("deps")
-            .iter()
-            .filter_map(|d| d["byName"][0].as_str())
-            .collect();
-        assert!(deps.contains(&"NativeViewLinkingTables"));
-        for banned in ["NativeViewLinkingApple", "NativeViewHostAbi", "NvRuntime"] {
-            assert!(!deps.contains(&banned), "provider depends on {banned}");
+        let provider_deps = transitive_deps(targets, "NativeViewWidgetsProviderApple");
+        assert!(provider_deps.contains("NativeViewLinkingTables"));
+        for banned in ["NativeViewLinkingApple", "NativeViewWidgetsHostApple", "NvRuntime"] {
+            assert!(!provider_deps.contains(banned), "provider transitively depends on {banned}");
+        }
+        let ext_deps = transitive_deps(targets, "NativeViewNotificationsExtensionApple");
+        assert!(!ext_deps.contains("NvRuntime"), "notifications extension transitively depends on NvRuntime");
+    }
+}
+
+#[test]
+fn swift_mirror_covers_every_non_example_package_swift_library_in_repo() {
+    let root = repo_root();
+    let lib_re = Regex::new(r#"\.library\([^)]*name:\s*"([^"]+)""#).expect("re");
+    let staged: BTreeSet<&str> = LIBRARY_PRODUCTS.iter().copied().collect();
+    let mut stack = vec![root.join("packages")];
+    let mut discovered = BTreeSet::new();
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("read_dir").flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if matches!(name, "examples" | "example" | "showcase-kit" | "test-support" | "templates" | ".build" | ".swiftpm") {
+                    continue;
+                }
+                stack.push(p);
+            } else if p.file_name().is_some_and(|n| n == "Package.swift") {
+                let txt = std::fs::read_to_string(&p).expect("Package.swift");
+                for cap in lib_re.captures_iter(&txt) {
+                    discovered.insert(cap[1].to_string());
+                }
+            }
         }
     }
+    let missing: Vec<&String> = discovered.iter().filter(|p| !staged.contains(p.as_str())).collect();
+    assert!(missing.is_empty(), "Package.swift library products missing from swift_mirror::LIBRARY_PRODUCTS: {missing:?}");
 }
 
 #[test]
@@ -375,9 +346,19 @@ fn tar_gz_entries(path: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     out
 }
 
-const SDK_SHIPPED_MODULES: [&str; 8] =
-    ["clipboard", "canvas", "video", "webview", "blur", "storage", "web-element", "layout-yoga"];
-const SDK_EXCLUDED_MODULES: [&str; 4] = ["proto-l0", "proto-l1", "deferred-mod", "audio"];
+const SDK_SHIPPED_MODULES: [&str; 10] = [
+    "clipboard",
+    "canvas",
+    "video",
+    "webview",
+    "blur",
+    "storage",
+    "web-element",
+    "layout-yoga",
+    "proto-l0",
+    "proto-l1",
+];
+const SDK_EXCLUDED_MODULES: [&str; 2] = ["deferred-mod", "audio"];
 
 fn sample_progress_json() -> String {
     let mut modules = Vec::new();
@@ -483,13 +464,13 @@ fn package_sdk_skip_codegen_layout_exclusions_and_determinism() {
     for shipped in SDK_SHIPPED_MODULES {
         assert!(
             entries.contains_key(&format!("nativeview-sdk-v0.1.0/packages/modules/{shipped}/shipped.txt")),
-            "L2/L3 module {shipped} must be staged"
+            "non-deferred module {shipped} must be staged"
         );
     }
     for excluded in SDK_EXCLUDED_MODULES {
         assert!(
             !entries.keys().any(|n| n.contains(&format!("packages/modules/{excluded}/"))),
-            "L0/L1/defer module {excluded} must be excluded"
+            "deferred module {excluded} must be excluded"
         );
     }
     let m: serde_json::Value =

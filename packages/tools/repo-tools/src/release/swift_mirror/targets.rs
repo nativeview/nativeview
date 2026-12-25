@@ -1,77 +1,11 @@
-//! The SwiftPM mirror's target graph and its `Package.swift` rendering.
+//! Target graph construction for the unified `nativeview-swift` SwiftPM mirror across all 67
+//! Apple/Swift packages in `packages/{core,backends,framework,modules,packs}`.
 
-use crate::util::{fail, Res};
-
-pub const CNV_ABI_HEADERS: &[&str] = &[
-    "nv_abi.generated.h",
-    "nv_tables.generated.h",
-    "nv_runtime_abi.generated.h",
-    "nv_wire_c11.generated.h",
-];
-
-/// The 33 Wave 1 library products (docs/design/release-pipeline.md §7.2), in product order.
-pub const WAVE1_LIBRARY_PRODUCTS: &[&str] = &[
-    "CNvAbi",
-    "NativeViewHost",
-    "NativeViewHostAbi",
-    "NativeViewAppleCore",
-    "NativeViewWatchOS",
-    "NativeViewAppSceneApple",
-    "NativeViewAppleImageCore",
-    "NativeViewCameraApple",
-    "NativeViewCameraAppleCore",
-    "NativeViewChartsApple",
-    "NativeViewClipboardApple",
-    "NativeViewDateTextApple",
-    "NativeViewDesktopMenuApple",
-    "NativeViewFilesystemApple",
-    "NativeViewGaugeApple",
-    "NativeViewHapticsApple",
-    "NativeViewImageApple",
-    "NativeViewImageWatchOS",
-    "NativeViewLinkingApple",
-    "NativeViewLinkingTables",
-    "NativeViewMediaFit",
-    "NativeViewProgressApple",
-    "NativeViewSecureStoreApple",
-    "NativeViewSvgApple",
-    "NativeViewSvgAppleCore",
-    "NativeViewSvgWatchOS",
-    "NativeViewSystemEnvApple",
-    "NativeViewTextInputApple",
-    "NativeViewTextInputWatchOS",
-    "NativeViewToggleApple",
-    "NativeViewWidgetsHostApple",
-    "NativeViewWidgetsProviderApple",
-    "NativeViewStandardSwift",
-];
-
-/// A linked framework, optionally only on some platforms (`.macOS`, `.iOS`).
-pub type Framework = (&'static str, &'static [&'static str]);
-
-const MAC: &[&str] = &[".macOS"];
-const IOS: &[&str] = &[".iOS"];
-const ALL: &[&str] = &[];
-
-/// A C target compiled from module headers (`include/` + a generated `module.modulemap` + `abi.c`).
-#[derive(Debug, Clone)]
-pub struct CHeaders {
-    pub include_rel: String,
-    pub headers: Vec<String>,
-    pub abi_c: String,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct TargetSpec {
-    pub name: String,
-    pub source_rel: String,
-    pub dependencies: Vec<String>,
-    pub public_headers_path: Option<&'static str>,
-    pub linker_frameworks: Vec<Framework>,
-    pub c_headers: Option<CHeaders>,
-    pub extra_include_copy: Vec<(&'static str, &'static str)>,
-    pub swift_language_mode: Option<&'static str>,
-}
+use super::catalog::{
+    ALL, APPLE_ONLY_LEAVES, DIRECT_MODULES, IOS_TV_VISION, MAC, NON_WATCH, OS_MODULES, QUARTZ_APPKIT_UIKIT,
+    SWIFTUI_LEAF_MODULES,
+};
+use super::spec::{CHeaders, ClangModule, TargetSpec};
 
 fn strings(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
@@ -81,7 +15,14 @@ fn target(name: &str, source_rel: &str, deps: &[&str]) -> TargetSpec {
     TargetSpec { name: name.into(), source_rel: source_rel.into(), dependencies: strings(deps), ..Default::default() }
 }
 
-fn hybrid_abi(name: &str, module_dir: &str, headers: Vec<String>, symbol: &str, service_macro: &str) -> TargetSpec {
+fn hybrid_abi(
+    name: &str,
+    pkg_base: &str,
+    headers: Vec<String>,
+    extra_modules: Vec<ClangModule>,
+    symbol: &str,
+    service_macro: &str,
+) -> TargetSpec {
     let abi_c = format!(
         "/* Compiles the generated {name} C ABI header once inside SwiftPM. */\n\
          #include \"nv/generated/nv_abi.generated.h\"\n#include \"{}\"\n\nuint32_t {symbol}(void) {{ return {service_macro}; }}\n",
@@ -89,140 +30,29 @@ fn hybrid_abi(name: &str, module_dir: &str, headers: Vec<String>, symbol: &str, 
     );
     TargetSpec {
         public_headers_path: Some("include"),
-        c_headers: Some(CHeaders { include_rel: format!("packages/modules/{module_dir}/cxx/include"), headers, abi_c }),
-        ..target(name, &format!("packages/modules/{module_dir}/apple/Sources/{name}"), &["CNvAbi"])
+        c_headers: Some(CHeaders {
+            include_rel: format!("{pkg_base}/cxx/include"),
+            headers,
+            extra_modules,
+            abi_c,
+        }),
+        ..target(name, &format!("{pkg_base}/apple/Sources/{name}"), &["CNvAbi"])
     }
 }
 
-struct OsModule {
-    dir: &'static str,
-    pascal: &'static str,
-    snake: &'static str,
-    service_macro: &'static str,
-    symbol: &'static str,
-    core_deps: &'static [&'static str],
-    frameworks: &'static [Framework],
-    extra_headers: &'static [&'static str],
+fn policy_mod(name: &str, snake: &str, extra: &[&str]) -> ClangModule {
+    let mut headers = vec![format!("nv/{snake}/nv_{snake}_policy.generated.h")];
+    headers.extend(extra.iter().map(|h| format!("nv/{snake}/{h}")));
+    ClangModule { name: name.into(), headers }
 }
 
-const APPKIT_UIKIT: &[Framework] = &[("Foundation", ALL), ("AppKit", MAC), ("UIKit", IOS)];
-
-/// The 9 Direct-FFI OS modules: HybridAbi + AppleCore + Apple Swift wrapper each.
-const OS_MODULES: &[OsModule] = &[
-    OsModule {
-        dir: "app-scene",
-        pascal: "AppScene",
-        snake: "app_scene",
-        service_macro: "NV_MOD_APP_SCENE_SERVICE_ID",
-        symbol: "nv_app_scene_service_id",
-        core_deps: &[],
-        frameworks: &[("Foundation", ALL), ("AppKit", MAC), ("QuartzCore", MAC)],
-        extra_headers: &["nv/app_scene/nv_app_scene_surface_policy.generated.h", "nv/app_scene/policy.h"],
-    },
-    OsModule {
-        dir: "camera",
-        pascal: "Camera",
-        snake: "camera",
-        service_macro: "NV_MOD_CAMERA_SERVICE_ID",
-        symbol: "nv_mod_camera_swift_abi_service_id",
-        core_deps: &["CameraHybridAbi", "CNvAbi"],
-        frameworks: &[
-            ("Foundation", ALL),
-            ("AVFoundation", ALL),
-            ("CoreMedia", ALL),
-            ("CoreVideo", ALL),
-            ("ImageIO", ALL),
-            ("QuartzCore", ALL),
-            ("VideoToolbox", ALL),
-            ("AppKit", MAC),
-            ("UIKit", IOS),
-        ],
-        extra_headers: &["nv/camera/nv_camera_policy.generated.h"],
-    },
-    OsModule {
-        dir: "clipboard",
-        pascal: "Clipboard",
-        snake: "clipboard",
-        service_macro: "NV_MOD_CLIPBOARD_SERVICE_ID",
-        symbol: "nv_mod_clipboard_swift_abi_service_id",
-        core_deps: &[],
-        frameworks: APPKIT_UIKIT,
-        extra_headers: &[],
-    },
-    OsModule {
-        dir: "desktop-menu",
-        pascal: "DesktopMenu",
-        snake: "desktop_menu",
-        service_macro: "NV_MOD_DESKTOP_MENU_SERVICE_ID",
-        symbol: "nv_desktop_menu_service_id",
-        core_deps: &["DesktopMenuHybridAbi", "CNvAbi"],
-        frameworks: &[("Foundation", ALL), ("AppKit", MAC)],
-        extra_headers: &["nv/desktop_menu/nv_desktop_menu_core_abi.generated.h"],
-    },
-    OsModule {
-        dir: "filesystem",
-        pascal: "Filesystem",
-        snake: "filesystem",
-        service_macro: "NV_MOD_FILESYSTEM_SERVICE_ID",
-        symbol: "nv_mod_filesystem_swift_abi_service_id",
-        core_deps: &[],
-        frameworks: &[("Foundation", ALL), ("UniformTypeIdentifiers", ALL), ("AppKit", MAC), ("UIKit", IOS)],
-        extra_headers: &[],
-    },
-    OsModule {
-        dir: "haptics",
-        pascal: "Haptics",
-        snake: "haptics",
-        service_macro: "NV_MOD_HAPTICS_SERVICE_ID",
-        symbol: "nv_mod_haptics_swift_abi_service_id",
-        core_deps: &[],
-        frameworks: APPKIT_UIKIT,
-        extra_headers: &[],
-    },
-    OsModule {
-        dir: "linking",
-        pascal: "Linking",
-        snake: "linking",
-        service_macro: "NV_MOD_LINKING_SERVICE_ID",
-        symbol: "nv_mod_linking_swift_abi_service_id",
-        core_deps: &[],
-        frameworks: APPKIT_UIKIT,
-        extra_headers: &[],
-    },
-    OsModule {
-        dir: "secure-store",
-        pascal: "SecureStore",
-        snake: "secure_store",
-        service_macro: "NV_MOD_SECURE_STORE_SERVICE_ID",
-        symbol: "nv_mod_secure_store_swift_abi_service_id",
-        core_deps: &[],
-        frameworks: &[("Foundation", ALL), ("CoreFoundation", ALL), ("Security", ALL)],
-        extra_headers: &[],
-    },
-    OsModule {
-        dir: "system-env",
-        pascal: "SystemEnv",
-        snake: "system_env",
-        service_macro: "NV_MOD_SYSTEM_ENV_SERVICE_ID",
-        symbol: "nv_mod_system_env_swift_abi_service_id",
-        core_deps: &[],
-        frameworks: APPKIT_UIKIT,
-        extra_headers: &[],
-    },
-];
-
-const SWIFTUI_LEAF_MODULES: &[(&str, &str)] =
-    &[("charts", "Charts"), ("date-text", "DateText"), ("gauge", "Gauge"), ("progress", "Progress"), ("toggle", "Toggle")];
-
-/// Every target of the unified Wave 1 SwiftPM graph except `CNvAbi` and the `NvRuntime` binary.
+/// Builds every staged target in the unified SwiftPM graph (excluding `CNvAbi` and `NvRuntime`).
 pub fn target_specs() -> Vec<TargetSpec> {
     let mut specs = vec![
         target("NativeViewHost", "packages/core/host-swift/Sources/NativeViewHost", &[]),
-        target(
-            "NativeViewHostAbi",
-            "packages/core/host-swift/Sources/NativeViewHostAbi",
-            &["NativeViewHost", "CNvAbi", "NvRuntime"],
-        ),
+        // Runtime-free ABI wrapper target so WidgetKit `.appex` extensions can import
+        // `NativeViewHostAbi` without linking `NvRuntime`.
+        target("NativeViewHostAbi", "packages/core/host-swift/Sources/NativeViewHostAbi", &["NativeViewHost", "CNvAbi"]),
         TargetSpec {
             public_headers_path: Some("include"),
             linker_frameworks: vec![
@@ -230,31 +60,85 @@ pub fn target_specs() -> Vec<TargetSpec> {
                 ("CoreGraphics", ALL),
                 ("CoreText", ALL),
                 ("AppKit", MAC),
-                ("UIKit", IOS),
+                ("UIKit", IOS_TV_VISION),
             ],
             ..target("NativeViewAppleCore", "packages/backends/apple/Sources/NativeViewAppleCore", &["CNvAbi"])
         },
+        TargetSpec {
+            source_entries: vec![
+                "include",
+                "scene",
+                "component",
+                "appkit/LabelField.mm",
+                "appkit/SelectionEditorInternal.h",
+                "appkit/SurfaceView.mm",
+                "appkit/SurfaceView+DragDrop.mm",
+                "appkit/SurfaceViewInternal.h",
+                "uikit/SurfaceView.mm",
+            ],
+            public_headers_path: Some("include"),
+            c_defines: vec![("NV_APPLE_RUNTIME_DLSYM", "1")],
+            c_header_search_paths: vec!["."],
+            cxx_defines: vec![("NV_APPLE_RUNTIME_DLSYM", "1")],
+            cxx_header_search_paths: vec!["."],
+            linker_frameworks: vec![
+                ("Foundation", ALL),
+                ("QuartzCore", ALL),
+                ("CoreGraphics", ALL),
+                ("CoreText", ALL),
+                ("ImageIO", ALL),
+                ("AppKit", MAC),
+                ("UIKit", IOS_TV_VISION),
+            ],
+            ..target("NativeViewAppleSurface", "packages/backends/apple", &["NativeViewAppleCore", "CNvAbi"])
+        },
+        target(
+            "NativeViewApple",
+            "packages/backends/apple/Sources/NativeViewApple",
+            &["NativeViewAppleSurface", "CNvAbi", "NativeViewHost", "NvRuntime"],
+        ),
         TargetSpec {
             swift_language_mode: Some(".v5"),
             ..target(
                 "NativeViewWatchOS",
                 "packages/backends/watchos/Sources/NativeViewWatchOS",
-                &["NativeViewAppleCore", "CNvAbi", "NativeViewHost", "NativeViewHostAbi"],
+                &["NativeViewAppleCore", "CNvAbi", "NativeViewHost", "NativeViewHostAbi", "NvRuntime"],
             )
         },
-        // Runtime-free Linking tables shared by the Linking module and the WidgetKit provider (keeps
-        // the `.appex` free of `NvRuntime` / `NativeViewHostAbi`).
         target("NativeViewLinkingTables", "packages/modules/linking/apple/Sources/NativeViewLinkingTables", &["NativeViewHost"]),
+        target("NativeViewMediaFit", "packages/modules/media-fit/apple/Sources/NativeViewMediaFit", &[]),
     ];
+
+    for (dir, pascal) in APPLE_ONLY_LEAVES {
+        let name = format!("NativeView{pascal}Apple");
+        specs.push(target(&name, &format!("packages/modules/{dir}/apple/Sources/{name}"), &["NativeViewHost"]));
+    }
+
     for m in OS_MODULES {
         let hybrid = format!("{}HybridAbi", m.pascal);
-        let core = format!("NativeView{}AppleCore", m.pascal);
-        let swift = format!("NativeView{}Apple", m.pascal);
-        let mut headers =
-            vec![format!("nv/{}/{}HybridAbi.generated.h", m.snake, m.pascal), format!("nv/{}/{}HybridWire.generated.h", m.snake, m.pascal)];
+        let core = format!("NativeView{}AppleCore", m.swift_pascal);
+        let swift = format!("NativeView{}Apple", m.swift_pascal);
+        let mut headers = vec![format!("nv/{}/{}HybridAbi.generated.h", m.snake, m.pascal)];
+        if m.has_wire {
+            headers.push(format!("nv/{}/{}HybridWire.generated.h", m.snake, m.pascal));
+        }
         headers.extend(strings(m.extra_headers));
-        specs.push(hybrid_abi(&hybrid, m.dir, headers, m.symbol, m.service_macro));
+        let extra_modules = match m.policy_module {
+            Some((pm, extras)) => vec![policy_mod(pm, m.snake, extras)],
+            None => Vec::new(),
+        };
+        specs.push(hybrid_abi(
+            &hybrid,
+            &format!("packages/modules/{}", m.dir),
+            headers,
+            extra_modules,
+            m.symbol,
+            m.service_macro,
+        ));
         specs.push(TargetSpec {
+            public_headers_path: m.core_public_headers.then_some("include"),
+            c_header_search_paths: m.core_header_search.to_vec(),
+            extra_include_copy: m.core_extra_copy.to_vec(),
             linker_frameworks: m.frameworks.to_vec(),
             ..target(&core, &format!("packages/modules/{}/apple/Sources/{core}", m.dir), m.core_deps)
         });
@@ -262,43 +146,116 @@ pub fn target_specs() -> Vec<TargetSpec> {
         if m.dir == "linking" {
             deps.insert(0, "NativeViewLinkingTables".into());
         }
-        specs.push(TargetSpec { dependencies: deps, ..target(&swift, &format!("packages/modules/{}/apple/Sources/{swift}", m.dir), &[]) });
+        specs.push(TargetSpec {
+            dependencies: deps,
+            swift_defines: m.swift_defines.to_vec(),
+            ..target(&swift, &format!("packages/modules/{}/apple/Sources/{swift}", m.dir), &[])
+        });
     }
-    for (dir, pascal) in SWIFTUI_LEAF_MODULES {
+
+    // Notification Service Extension `.appex` product (Foundation + UserNotifications only).
+    specs.push(TargetSpec {
+        linker_frameworks: vec![("Foundation", ALL), ("UserNotifications", ALL)],
+        ..target(
+            "NativeViewNotificationsExtensionApple",
+            "packages/modules/notifications/apple/Sources/NativeViewNotificationsExtensionApple",
+            &[],
+        )
+    });
+
+    for m in DIRECT_MODULES {
+        let mut deps = Vec::new();
+        if m.has_hybrid_abi {
+            let hybrid = format!("{}HybridAbi", m.pascal);
+            let mut headers = vec![format!("nv/{}/{}HybridAbi.generated.h", m.snake, m.pascal)];
+            if m.has_wire {
+                headers.push(format!("nv/{}/{}HybridWire.generated.h", m.snake, m.pascal));
+            }
+            specs.push(hybrid_abi(&hybrid, m.pkg_base, headers, Vec::new(), m.symbol, m.service_macro));
+            deps.push(hybrid);
+        }
+        deps.extend(strings(m.extra_deps));
+        deps.extend(strings(&["CNvAbi", "NativeViewHost", "NativeViewHostAbi"]));
+        specs.push(TargetSpec {
+            dependencies: deps,
+            swift_defines: m.swift_defines.to_vec(),
+            linker_frameworks: m.frameworks.to_vec(),
+            ..target(m.target_name, &format!("{}/apple/Sources/{}", m.pkg_base, m.target_name), &[])
+        });
+    }
+
+    for (dir, pascal, extra_watch_deps) in SWIFTUI_LEAF_MODULES {
         let apple = format!("NativeView{pascal}Apple");
         let watchos = format!("NativeView{pascal}WatchOS");
         specs.push(target(&apple, &format!("packages/modules/{dir}/apple/Sources/{apple}"), &["NativeViewHost"]));
-        specs.push(target(
-            &watchos,
-            &format!("packages/modules/{dir}/watchos/Sources/{watchos}"),
-            &[&apple, "NativeViewWatchOS", "NativeViewHost"],
-        ));
+        let mut wdeps = vec![apple, "NativeViewWatchOS".into(), "NativeViewHost".into()];
+        wdeps.extend(strings(extra_watch_deps));
+        specs.push(TargetSpec {
+            dependencies: wdeps,
+            ..target(&watchos, &format!("packages/modules/{dir}/watchos/Sources/{watchos}"), &[])
+        });
     }
-    specs.extend([
+
+    specs.extend(specialized_targets());
+    specs
+}
+
+fn specialized_targets() -> Vec<TargetSpec> {
+    vec![
+        // Assets AppleCore
+        TargetSpec {
+            public_headers_path: Some("include"),
+            linker_frameworks: vec![("Foundation", ALL), ("CoreGraphics", ALL), ("CoreText", ALL)],
+            ..target("NativeViewAssetsAppleCore", "packages/modules/assets/apple/Sources/NativeViewAssetsAppleCore", &[])
+        },
+        // Canvas
         TargetSpec {
             public_headers_path: Some("include"),
             linker_frameworks: vec![("Foundation", ALL), ("CoreGraphics", ALL)],
-            ..target("NativeViewSvgAppleCore", "packages/modules/svg/apple/Sources/NativeViewSvgAppleCore", &[])
+            ..target("NativeViewCanvasAppleCore", "packages/modules/canvas/apple/Sources/NativeViewCanvasAppleCore", &["CNvAbi"])
         },
-        target("NativeViewSvgApple", "packages/modules/svg/apple/Sources/NativeViewSvgApple", &["NativeViewHost"]),
         target(
-            "NativeViewSvgWatchOS",
-            "packages/modules/svg/watchos/Sources/NativeViewSvgWatchOS",
-            &["NativeViewSvgAppleCore", "NativeViewSvgApple", "NativeViewWatchOS", "NativeViewHost"],
+            "NativeViewCanvasApple",
+            "packages/modules/canvas/apple/Sources/NativeViewCanvasApple",
+            &["NativeViewCanvasAppleCore", "NativeViewHost"],
         ),
         target(
-            "NativeViewAdaptivePaintApple",
-            "packages/modules/adaptive-paint/apple/Sources/NativeViewAdaptivePaintApple",
-            &["NativeViewHost"],
+            "NativeViewCanvasWatchOS",
+            "packages/modules/canvas/watchos/Sources/NativeViewCanvasWatchOS",
+            &["NativeViewCanvasAppleCore", "NativeViewCanvasApple", "NativeViewWatchOS", "NativeViewHost"],
         ),
-        target("NativeViewMediaFit", "packages/modules/media-fit/apple/Sources/NativeViewMediaFit", &[]),
+        // Glass
         TargetSpec {
             public_headers_path: Some("include"),
-            linker_frameworks: vec![("Foundation", ALL), ("CoreGraphics", ALL), ("ImageIO", ALL), ("UIKit", IOS)],
+            c_header_search_paths: vec!["cxx_include"],
+            extra_include_copy: vec![("packages/modules/glass/cxx/include/nv", "cxx_include/nv", false)],
+            linker_frameworks: QUARTZ_APPKIT_UIKIT.to_vec(),
+            ..target("NativeViewGlassAppleCore", "packages/modules/glass/apple/Sources/NativeViewGlassAppleCore", &[])
+        },
+        target(
+            "NativeViewGlassApple",
+            "packages/modules/glass/apple/Sources/NativeViewGlassApple",
+            &["NativeViewGlassAppleCore", "NativeViewHost"],
+        ),
+        target(
+            "NativeViewGlassSwiftUI",
+            "packages/modules/glass/swiftui/Sources/NativeViewGlassSwiftUI",
+            &["NativeViewGlassApple", "NativeViewGlassAppleCore", "NativeViewHost"],
+        ),
+        target(
+            "NativeViewGlassWatchOS",
+            "packages/modules/glass/watchos/Sources/NativeViewGlassWatchOS",
+            &["NativeViewGlassApple", "NativeViewGlassAppleCore", "NativeViewGlassSwiftUI", "NativeViewWatchOS", "NativeViewHost", "CNvAbi"],
+        ),
+        // Image
+        TargetSpec {
+            public_headers_path: Some("include"),
+            c_header_search_paths: vec!["cxx_include"],
             extra_include_copy: vec![
-                ("packages/modules/image/cxx/include/nv", "include/nv"),
-                ("packages/modules/assets/cxx/include/nv", "include/nv"),
+                ("packages/modules/image/cxx/include/nv", "cxx_include/nv", false),
+                ("packages/modules/assets/cxx/include/nv", "cxx_include/nv", false),
             ],
+            linker_frameworks: vec![("Foundation", ALL), ("CoreGraphics", ALL), ("ImageIO", ALL), ("UIKit", IOS_TV_VISION)],
             ..target("NativeViewAppleImageCore", "packages/modules/image/apple/Sources/NativeViewAppleImageCore", &["CNvAbi"])
         },
         target(
@@ -309,18 +266,82 @@ pub fn target_specs() -> Vec<TargetSpec> {
         target(
             "NativeViewImageWatchOS",
             "packages/modules/image/watchos/Sources/NativeViewImageWatchOS",
-            &["NativeViewAppleImageCore", "NativeViewImageApple", "NativeViewMediaFit", "NativeViewWatchOS", "NativeViewHost", "CNvAbi"],
+            &[
+                "NativeViewAppleImageCore", "NativeViewImageApple", "NativeViewMediaFit",
+                "NativeViewWatchOS", "NativeViewHost", "NativeViewHostAbi", "CNvAbi",
+            ],
         ),
-        target("NativeViewTextInputApple", "packages/modules/text-input/apple/Sources/NativeViewTextInputApple", &["NativeViewHost"]),
+        // Lottie (ObjC++ core + SwiftUI + Direct)
+        TargetSpec {
+            public_headers_path: Some("include"),
+            cxx_header_search_paths: vec!["cxx_include"],
+            extra_include_copy: vec![("packages/modules/lottie/cxx/include/nv", "cxx_include/nv", true)],
+            linker_frameworks: vec![
+                ("Foundation", ALL), ("CoreGraphics", ALL), ("QuartzCore", NON_WATCH),
+                ("CoreVideo", MAC), ("AppKit", MAC), ("UIKit", IOS_TV_VISION),
+            ],
+            ..target("NativeViewLottieAppleCore", "packages/modules/lottie/apple/Sources/NativeViewLottieAppleCore", &["CNvAbi"])
+        },
         target(
-            "NativeViewTextInputWatchOS",
-            "packages/modules/text-input/watchos/Sources/NativeViewTextInputWatchOS",
-            &["NativeViewTextInputApple", "NativeViewWatchOS", "NativeViewHost", "CNvAbi"],
+            "NativeViewLottieApple",
+            "packages/modules/lottie/apple/Sources/NativeViewLottieApple",
+            &["NativeViewLottieAppleCore", "NativeViewLottieDirect", "NativeViewHost"],
         ),
+        target(
+            "NativeViewLottieSwiftUI",
+            "packages/modules/lottie/swiftui/Sources/NativeViewLottieSwiftUI",
+            &["NativeViewLottieApple", "NativeViewLottieAppleCore", "NativeViewLottieDirect", "NativeViewWatchOS", "NativeViewHost", "CNvAbi"],
+        ),
+        // Particles
+        TargetSpec {
+            public_headers_path: Some("include"),
+            linker_frameworks: QUARTZ_APPKIT_UIKIT.to_vec(),
+            ..target("NativeViewParticlesAppleCore", "packages/modules/particles/apple/Sources/NativeViewParticlesAppleCore", &[])
+        },
+        target(
+            "NativeViewParticlesApple",
+            "packages/modules/particles/apple/Sources/NativeViewParticlesApple",
+            &["NativeViewParticlesAppleCore", "NativeViewHost"],
+        ),
+        // Shader
+        TargetSpec {
+            linker_frameworks: vec![("Foundation", ALL), ("CoreGraphics", ALL), ("Metal", NON_WATCH)],
+            ..target("NativeViewShaderApple", "packages/modules/shader/apple/Sources/NativeViewShaderApple", &["NativeViewHost", "CNvAbi"])
+        },
+        target(
+            "NativeViewShaderSwiftUI",
+            "packages/modules/shader/swiftui/Sources/NativeViewShaderSwiftUI",
+            &["NativeViewShaderApple", "NativeViewHost"],
+        ),
+        target(
+            "NativeViewShaderWatchOS",
+            "packages/modules/shader/watchos/Sources/NativeViewShaderWatchOS",
+            &["NativeViewShaderApple", "NativeViewWatchOS", "NativeViewHost", "CNvAbi"],
+        ),
+        // SVG (ObjC++ core + SwiftUI + WatchOS)
+        TargetSpec {
+            public_headers_path: Some("include"),
+            cxx_header_search_paths: vec!["cxx_include"],
+            extra_include_copy: vec![("packages/modules/svg/cxx/include/nv", "cxx_include/nv", true)],
+            linker_frameworks: vec![("Foundation", ALL), ("CoreGraphics", ALL), ("CoreImage", NON_WATCH)],
+            ..target("NativeViewSvgAppleCore", "packages/modules/svg/apple/Sources/NativeViewSvgAppleCore", &["CNvAbi"])
+        },
+        target(
+            "NativeViewSvgApple",
+            "packages/modules/svg/apple/Sources/NativeViewSvgApple",
+            &["NativeViewSvgAppleCore", "NativeViewSvgDirect", "NativeViewHost"],
+        ),
+        target(
+            "NativeViewSvgWatchOS",
+            "packages/modules/svg/watchos/Sources/NativeViewSvgWatchOS",
+            &["NativeViewSvgAppleCore", "NativeViewSvgApple", "NativeViewWatchOS", "NativeViewHost"],
+        ),
+        // Widgets + experimental chrono-archive
         hybrid_abi(
             "WidgetsHybridAbi",
-            "widgets",
+            "packages/modules/widgets",
             vec!["nv/widgets/WidgetsHybridAbi.generated.h".into()],
+            Vec::new(),
             "nv_mod_widgets_host_swift_abi_service_id",
             "NV_MOD_WIDGETS_HOST_SERVICE_ID",
         ),
@@ -329,6 +350,7 @@ pub fn target_specs() -> Vec<TargetSpec> {
             c_headers: Some(CHeaders {
                 include_rel: "packages/modules/widgets/include".into(),
                 headers: vec!["nv/widgets/scene.h".into()],
+                extra_modules: Vec::new(),
                 abi_c: "/* Compiles the widgets scene C header once inside SwiftPM. */\n\
                         #include \"nv/generated/nv_abi.generated.h\"\n#include \"nv/generated/nv_runtime_abi.generated.h\"\n\
                         #include \"nv/widgets/scene.h\"\n\nuint32_t nv_widgets_scene_abi_version(void) { return NV_ABI_VERSION; }\n"
@@ -336,145 +358,63 @@ pub fn target_specs() -> Vec<TargetSpec> {
             }),
             ..target("CNvWidgetsScene", "packages/modules/widgets/apple/Sources/CNvWidgetsScene", &["CNvAbi"])
         },
-        target(
-            "NativeViewWidgetsHostApple",
-            "packages/modules/widgets/apple/Sources/NativeViewWidgetsHostApple",
-            &["WidgetsHybridAbi", "CNvAbi", "NativeViewHost", "NativeViewHostAbi"],
-        ),
+        target("NativeViewWidgetsSharedApple", "packages/modules/widgets/apple/Sources/NativeViewWidgetsSharedApple", &["NativeViewHost"]),
+        TargetSpec {
+            swift_defines: vec!["NV_MODULE_AUTOREGISTER"],
+            ..target(
+                "NativeViewWidgetsHostApple",
+                "packages/modules/widgets/apple/Sources/NativeViewWidgetsHostApple",
+                &["NativeViewWidgetsSharedApple", "WidgetsHybridAbi", "CNvAbi", "NativeViewHost", "NativeViewHostAbi", "NvRuntime"],
+            )
+        },
         target(
             "NativeViewWidgetsProviderApple",
             "packages/modules/widgets/apple/Sources/NativeViewWidgetsProviderApple",
             &[
-                "CNvWidgetsScene",
-                "CNvAbi",
-                "NativeViewHost",
-                "NativeViewAdaptivePaintApple",
-                "NativeViewLinkingTables",
-                "NativeViewMediaFit",
-                "NativeViewImageApple",
-                "NativeViewSvgApple",
-                "NativeViewGaugeApple",
-                "NativeViewProgressApple",
-                "NativeViewDateTextApple",
-                "NativeViewToggleApple",
+                "NativeViewWidgetsSharedApple", "CNvWidgetsScene", "CNvAbi", "NativeViewHost", "NativeViewHostAbi",
+                "NativeViewAdaptivePaintApple", "NativeViewGlassApple", "NativeViewLinkingTables", "NativeViewMediaFit",
+                "NativeViewImageApple", "NativeViewSvgApple", "NativeViewGaugeApple", "NativeViewProgressApple",
+                "NativeViewDateTextApple", "NativeViewToggleApple",
             ],
         ),
-        // Standard pack umbrella (L1 webview, video, canvas, blur excluded).
+        TargetSpec {
+            public_headers_path: Some("include"),
+            extra_include_copy: vec![("packages/modules/widgets/chrono-archive/include/nv", "include/nv", false)],
+            modulemap_override: Some(ClangModule {
+                name: "CNvChronoInterceptor".into(),
+                headers: vec!["nv/widgets/chrono_archive/interceptor.h".into()],
+            }),
+            ..target(
+                "CNvChronoInterceptor",
+                "packages/modules/widgets/chrono-archive/apple/Sources/CNvChronoInterceptor",
+                &["CNvAbi"],
+            )
+        },
+        TargetSpec {
+            swift_defines: vec!["NV_WIDGETS_CHRONO_EXPERIMENTAL"],
+            ..target(
+                "NativeViewWidgetsChronoExperimentalApple",
+                "packages/modules/widgets/chrono-archive/apple/Sources/NativeViewWidgetsChronoExperimentalApple",
+                &["CNvChronoInterceptor"],
+            )
+        },
+        // Standard pack umbrella (all 10 OS modules + all 19 WatchOS visual leaves + NvRuntime).
         target(
             "NativeViewStandardSwift",
             "packages/packs/standard-swift/Sources/NativeViewStandardSwift",
             &[
-                "NativeViewWatchOS",
-                "CNvAbi",
-                "NativeViewHost",
-                "NativeViewHostAbi",
-                "NativeViewClipboardApple",
-                "NativeViewFilesystemApple",
-                "NativeViewSecureStoreApple",
-                "NativeViewLinkingApple",
-                "NativeViewSystemEnvApple",
-                "NativeViewHapticsApple",
-                "DesktopMenuHybridAbi",
-                "NativeViewDesktopMenuApple",
-                "CameraHybridAbi",
-                "NativeViewCameraApple",
-                "AppSceneHybridAbi",
-                "NativeViewAppSceneApple",
-                "NativeViewSvgWatchOS",
-                "NativeViewImageWatchOS",
-                "NativeViewToggleWatchOS",
-                "NativeViewGaugeWatchOS",
-                "NativeViewProgressWatchOS",
-                "NativeViewDateTextWatchOS",
-                "NativeViewChartsWatchOS",
-                "NativeViewTextInputWatchOS",
+                "NativeViewWatchOS", "CNvAbi", "NativeViewHost", "NativeViewHostAbi", "NvRuntime",
+                "NativeViewClipboardApple", "NativeViewFilesystemApple", "NativeViewSecureStoreApple",
+                "NativeViewLinkingApple", "NativeViewSystemEnvApple", "NativeViewHapticsApple",
+                "NativeViewNotificationsApple", "DesktopMenuHybridAbi", "NativeViewDesktopMenuApple",
+                "CameraHybridAbi", "NativeViewCameraApple", "AppSceneHybridAbi", "NativeViewAppSceneApple",
+                "NativeViewSvgWatchOS", "NativeViewImageWatchOS", "NativeViewCanvasWatchOS", "NativeViewShaderWatchOS",
+                "NativeViewToggleWatchOS", "NativeViewGaugeWatchOS", "NativeViewProgressWatchOS",
+                "NativeViewCheckboxWatchOS", "NativeViewSliderWatchOS", "NativeViewSelectWatchOS",
+                "NativeViewTimePickerWatchOS", "NativeViewStepperWatchOS", "NativeViewSegmentedControlWatchOS",
+                "NativeViewDateTextWatchOS", "NativeViewChartsWatchOS", "NativeViewTextInputWatchOS",
+                "NativeViewButtonWatchOS", "NativeViewGlassWatchOS", "NativeViewContextMenuWatchOS",
             ],
         ),
-    ]);
-    specs
-}
-
-/// The unified Swift 6.0 manifest: 33 library products, `NvRuntime` binary target, `CNvAbi`, and
-/// every staged target.
-pub fn render_package_swift(url: &str, checksum: &str, specs: &[TargetSpec]) -> Res<String> {
-    let known: Vec<&str> = ["CNvAbi", "NvRuntime"].into_iter().chain(specs.iter().map(|s| s.name.as_str())).collect();
-    let mut l: Vec<String> = [
-        "// swift-tools-version: 6.0",
-        "import PackageDescription",
-        "",
-        "let package = Package(",
-        "    name: \"NativeView\",",
-        "    platforms: [.iOS(.v16), .macOS(.v13)],",
-        "    products: [",
     ]
-    .map(String::from)
-    .to_vec();
-    for product in WAVE1_LIBRARY_PRODUCTS {
-        if !known.contains(product) {
-            return fail(format!("Wave 1 library product '{product}' was not staged"));
-        }
-        l.push(format!("        .library(name: \"{product}\", targets: [\"{product}\"]),"));
-    }
-    l.extend(
-        [
-            "    ],",
-            "    targets: [",
-            "        .binaryTarget(",
-            "            name: \"NvRuntime\",",
-            &format!("            url: \"{url}\","),
-            &format!("            checksum: \"{checksum}\""),
-            "        ),",
-            "        .target(",
-            "            name: \"CNvAbi\",",
-            "            path: \"Sources/CNvAbi\",",
-            "            publicHeadersPath: \"include\"",
-            "        ),",
-        ]
-        .map(String::from),
-    );
-    for s in specs {
-        let missing: Vec<&str> = s.dependencies.iter().map(String::as_str).filter(|d| !known.contains(d)).collect();
-        if !missing.is_empty() {
-            return fail(format!("target '{}' depends on unstaged target(s): {}", s.name, missing.join(", ")));
-        }
-        l.push("        .target(".into());
-        l.push(format!("            name: \"{}\",", s.name));
-        let quoted: Vec<String> = s.dependencies.iter().map(|d| format!("\"{d}\"")).collect();
-        match quoted.len() {
-            0 => {}
-            1..=3 => l.push(format!("            dependencies: [{}],", quoted.join(", "))),
-            _ => {
-                l.push("            dependencies: [".into());
-                l.extend(quoted.iter().map(|d| format!("                {d},")));
-                l.push("            ],".into());
-            }
-        }
-        let fw = !s.linker_frameworks.is_empty();
-        let comma = |more: bool| if more { "," } else { "" };
-        l.push(format!(
-            "            path: \"Sources/{}\"{}",
-            s.name,
-            comma(s.public_headers_path.is_some() || s.swift_language_mode.is_some() || fw)
-        ));
-        if let Some(h) = s.public_headers_path {
-            l.push(format!("            publicHeadersPath: \"{h}\"{}", comma(s.swift_language_mode.is_some() || fw)));
-        }
-        if let Some(mode) = s.swift_language_mode {
-            l.push(format!("            swiftSettings: [.swiftLanguageMode({mode})]{}", comma(fw)));
-        }
-        if fw {
-            l.push("            linkerSettings: [".into());
-            for (name, platforms) in &s.linker_frameworks {
-                if platforms.is_empty() {
-                    l.push(format!("                .linkedFramework(\"{name}\"),"));
-                } else {
-                    l.push(format!("                .linkedFramework(\"{name}\", .when(platforms: [{}])),", platforms.join(", ")));
-                }
-            }
-            l.push("            ]".into());
-        }
-        l.push("        ),".into());
-    }
-    l.extend(["    ],", "    swiftLanguageModes: [.v6]", ")", ""].map(String::from));
-    Ok(l.join("\n"))
 }

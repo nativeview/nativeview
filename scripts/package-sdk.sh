@@ -32,7 +32,7 @@ Required arguments:
   --out <dir>              Output directory for archives and checksum sidecars
 
 Options:
-  --skip-codegen           Skip running `cargo xtask codegen abi` before staging
+  --skip-codegen           Skip running `cargo xtask codegen abi` + `specs` before staging
   --repo-root <dir>        Repository root (default: auto-detected from script path)
   --abi-version <N>        Override runtime ABI version in sdk-manifest.json
                            (default: NV_RUNTIME_ABI_VERSION of packages/core/abi)

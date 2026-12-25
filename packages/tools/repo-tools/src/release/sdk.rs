@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use nativeview_progress_schema::{Level, PROGRESS_JSON_PATH, ProgressDisposition, parse_progress_json};
+use nativeview_progress_schema::{PROGRESS_JSON_PATH, ProgressDisposition, parse_progress_json};
 use regex::Regex;
 use serde_json::{json, Value};
 
@@ -55,13 +55,13 @@ fn copy_rel(repo: &Path, stage: &Path, rel: &str, required: bool) -> Res<()> {
 }
 
 struct ModulePartition {
-    /// Modules explicitly allowed to ship (`level >= L2 && disposition != defer`).
+    /// All non-deferred capability modules tracked in `docs/progress.json` (`disposition != defer`).
     shipped: BTreeSet<String>,
     /// All module ids tracked in `docs/progress.json` (`areas.modules` union `deferred_modules`).
     known: BTreeSet<String>,
 }
 
-/// Derives the explicit SDK module allowlist and known-module set from `docs/progress.json`.
+/// Derives the SDK module allowlist and known-module set from `docs/progress.json`.
 fn module_partition(repo: &Path) -> Res<ModulePartition> {
     let path = repo.join(PROGRESS_JSON_PATH);
     let raw = read(&path).map_err(|_| crate::util::Fail {
@@ -76,7 +76,7 @@ fn module_partition(repo: &Path) -> Res<ModulePartition> {
     let mut known = BTreeSet::new();
     for m in &doc.areas.modules {
         known.insert(m.id.clone());
-        if m.level >= Level::L2 && m.disposition != ProgressDisposition::Defer {
+        if m.disposition != ProgressDisposition::Defer {
             shipped.insert(m.id.clone());
         }
     }
