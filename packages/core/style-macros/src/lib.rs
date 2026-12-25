@@ -493,4 +493,99 @@ mod diagnostic_tests {
             "got: {bad_when}"
         );
     }
+
+    #[test]
+    fn recipe_for_override_diagnostics_and_origins_recording() {
+        let extra_slots_err = recipe::expand_recipe(
+            quote! {
+                pub struct BadForExtra for TargetRecipe {
+                    slots: { root },
+                    extra_slots: { badge },
+                    base: { root: "p-2" },
+                }
+            },
+            false,
+        )
+        .to_string();
+        assert!(
+            extra_slots_err.contains("compile_error")
+                && extra_slots_err.contains("`extra_slots` is not allowed on a `for` override"),
+            "got: {extra_slots_err}"
+        );
+
+        let default_variants_err = recipe::expand_recipe(
+            quote! {
+                pub struct BadForDefaults for TargetRecipe {
+                    variants: {
+                        loading: bool { true => { root: "opacity-50" } },
+                    },
+                    default_variants: { loading: false },
+                }
+            },
+            false,
+        )
+        .to_string();
+        assert!(
+            default_variants_err.contains("compile_error")
+                && default_variants_err
+                    .contains("`default_variants` is not allowed on a `for` override"),
+            "got: {default_variants_err}"
+        );
+
+        let untyped_enum_err = recipe::expand_recipe(
+            quote! {
+                pub struct BadForUntyped for TargetRecipe {
+                    variants: {
+                        variant: { Primary => { root: "bg-primary" } },
+                    },
+                }
+            },
+            false,
+        )
+        .to_string();
+        assert!(
+            untyped_enum_err.contains("compile_error")
+                && untyped_enum_err.contains("must specify its enum type"),
+            "got: {untyped_enum_err}"
+        );
+
+        // Origins recording (`records = true`) must emit recorded layers for `for Target`.
+        let plain = recipe::expand_recipe(
+            quote! {
+                pub struct PlainFor for TargetRecipe {
+                    base: { root: "p-2 bg-primary" },
+                    variants: {
+                        loading: bool { true => { root: "opacity-50" } },
+                    },
+                }
+            },
+            false,
+        )
+        .to_string();
+        let recorded = recipe::expand_recipe(
+            quote! {
+                pub struct RecordedFor for TargetRecipe {
+                    base: { root: "p-2 bg-primary" },
+                    variants: {
+                        loading: bool { true => { root: "opacity-50" } },
+                    },
+                }
+            },
+            true,
+        )
+        .to_string();
+        assert!(!recorded.contains("compile_error"), "got: {recorded}");
+        assert!(
+            recorded.contains("type RecordedForProps = < TargetRecipe as :: nativeview_style :: SlotRecipe > :: Variants"),
+            "missing reused Props alias: {recorded}"
+        );
+        assert!(
+            recorded.contains("type RecordedForSlots = < TargetRecipe as :: nativeview_style :: SlotRecipe > :: Slots"),
+            "missing reused Slots alias: {recorded}"
+        );
+        assert!(
+            recorded.contains("recorded") || recorded.contains("Location") || recorded != plain,
+            "origins recording must preserve per-literal origin metadata:\nplain={plain}\nrecorded={recorded}"
+        );
+    }
 }

@@ -14,8 +14,8 @@ use emit::{
     build_axis_meta, emit_layer_stmts, emit_props_def, emit_resolved_struct, emit_slots_struct,
     AxisMeta, LayerMode,
 };
-use parse::{RecipeDef, SlotClass};
-use spec_emit::emit_standalone_specs_body;
+use parse::{RecipeDef, RecipeMode, SlotClass};
+use spec_emit::{emit_override_for_specs_body, emit_standalone_specs_body};
 
 /// Entrypoint for `recipe! { ... }`. With `records` each class literal keeps its place in the source.
 pub(crate) fn expand_recipe(input: TokenStream, records: bool) -> TokenStream {
@@ -83,11 +83,22 @@ fn emit_recipe(def: &RecipeDef) -> syn::Result<TokenStream> {
         .filter_map(|a| a.generated_enum.as_ref())
         .collect();
 
-    let has_base_props = def.extends.is_some();
+    let has_base_props = matches!(def.mode, RecipeMode::Extends(_));
     let props_def = emit_props_def(def, &props_name, &axes);
 
-    let (slots_def, resolved_def, slot_names_const) = match (&def.extends, &declared_slots) {
-        (Some(base_path), None) => (
+    let (slots_def, resolved_def, slot_names_const) = match (&def.mode, &declared_slots) {
+        (RecipeMode::OverrideFor(target_path), _) => (
+            quote! {
+                /// Per-slot [`StyleSpec`](::nativeview_style::StyleSpec) overrides reused from the target recipe.
+                #vis type #slots_name = <#target_path as ::nativeview_style::SlotRecipe>::Slots;
+            },
+            quote! {
+                /// Resolved per-slot [`TypedStyle`](::nativeview_style::TypedStyle) values reused from the target recipe.
+                #vis type #resolved_name = <#target_path as ::nativeview_style::SlotRecipeResolved>::Resolved;
+            },
+            quote! { <#target_path as ::nativeview_style::SlotRecipe>::SLOT_NAMES },
+        ),
+        (RecipeMode::Extends(base_path), None) => (
             quote! {
                 /// Per-slot [`StyleSpec`](::nativeview_style::StyleSpec) overrides inherited from the base recipe.
                 #vis type #slots_name = <#base_path as ::nativeview_style::SlotRecipe>::Slots;
@@ -104,7 +115,7 @@ fn emit_recipe(def: &RecipeDef) -> syn::Result<TokenStream> {
             let names: Vec<String> = all_slots.iter().map(|i| i.to_string()).collect();
             (s_def, r_def, quote! { &[#(#names),*] })
         }
-        (None, None) => {
+        (RecipeMode::Standalone, None) => {
             return Err(syn::Error::new(
                 name.span(),
                 "internal error: recipe missing slots",
@@ -121,12 +132,19 @@ fn emit_recipe(def: &RecipeDef) -> syn::Result<TokenStream> {
             !axes.is_empty(),
         );
 
-    let (specs_body, resolved_layers) = match (&def.extends, &declared_slots) {
-        (None, Some(all_slots)) => {
+    let (specs_body, resolved_layers) = match (&def.mode, &declared_slots) {
+        (RecipeMode::Standalone, Some(all_slots)) => {
             let specialized =
                 emit_standalone_specs_body(def, &slots_name, all_slots, &axes, &axis_map)?;
             let resolved =
                 emit_layer_stmts(def, &axes, &axis_map, has_base_props, LayerMode::Resolved)?;
+            (specialized, resolved)
+        }
+        (RecipeMode::OverrideFor(_), _) => {
+            let specialized =
+                emit_override_for_specs_body(def, &slots_name, &axes, &axis_map)?;
+            let resolved =
+                emit_layer_stmts(def, &axes, &axis_map, false, LayerMode::Resolved)?;
             (specialized, resolved)
         }
         _ => {
@@ -144,9 +162,10 @@ fn emit_recipe(def: &RecipeDef) -> syn::Result<TokenStream> {
         }
     };
 
-    let merge_slots_impl = match (&def.extends, &declared_slots) {
-        (Some(base_path), None) => quote! {
-            <#base_path as ::nativeview_style::SlotRecipeResolved>::merge_slot_overrides(specs, overrides);
+    let merge_slots_impl = match (&def.mode, &declared_slots) {
+        (RecipeMode::OverrideFor(target_path), _)
+        | (RecipeMode::Extends(target_path), None) => quote! {
+            <#target_path as ::nativeview_style::SlotRecipeResolved>::merge_slot_overrides(specs, overrides);
         },
         (_, Some(all_slots)) => quote! {
             #(
@@ -156,12 +175,13 @@ fn emit_recipe(def: &RecipeDef) -> syn::Result<TokenStream> {
                 }
             )*
         },
-        (None, None) => quote! {},
+        (RecipeMode::Standalone, None) => quote! {},
     };
 
-    let merge_resolved_impl = match (&def.extends, &declared_slots) {
-        (Some(base_path), None) => quote! {
-            <#base_path as ::nativeview_style::SlotRecipeResolved>::merge_resolved_overrides(
+    let merge_resolved_impl = match (&def.mode, &declared_slots) {
+        (RecipeMode::OverrideFor(target_path), _)
+        | (RecipeMode::Extends(target_path), None) => quote! {
+            <#target_path as ::nativeview_style::SlotRecipeResolved>::merge_resolved_overrides(
                 resolved, overrides, theme, env,
             );
         },
@@ -173,7 +193,7 @@ fn emit_recipe(def: &RecipeDef) -> syn::Result<TokenStream> {
                 }
             )*
         },
-        (None, None) => quote! {},
+        (RecipeMode::Standalone, None) => quote! {},
     };
 
     let main_doc = if !attrs.iter().any(|a| a.path().is_ident("doc")) {
@@ -329,8 +349,26 @@ fn emit_init_and_override_stmts(
         quote! { props }
     };
 
-    match (&def.extends, declared_slots) {
-        (Some(base_path), None) => (
+    match (&def.mode, declared_slots) {
+        (RecipeMode::OverrideFor(target_path), _) => (
+            quote! {
+                let mut __nv_out = <#slots_name as ::core::default::Default>::default();
+            },
+            quote! {
+                <#target_path as ::nativeview_style::SlotRecipeResolved>::merge_slot_overrides(
+                    &mut __nv_out, overrides,
+                );
+            },
+            quote! {
+                let mut __nv_out = <#resolved_name as ::core::default::Default>::default();
+            },
+            quote! {
+                <#target_path as ::nativeview_style::SlotRecipeResolved>::merge_resolved_overrides(
+                    &mut __nv_out, overrides, theme, env,
+                );
+            },
+        ),
+        (RecipeMode::Extends(base_path), None) => (
             quote! {
                 let mut __nv_out = <#base_path as ::nativeview_style::SlotRecipe>::resolve_slots(
                     &<#base_path as ::core::default::Default>::default(),
@@ -356,7 +394,7 @@ fn emit_init_and_override_stmts(
                 );
             },
         ),
-        (Some(base_path), Some(all_slots)) => {
+        (RecipeMode::Extends(base_path), Some(all_slots)) => {
             let inherited: Vec<&Ident> = def.slots.as_deref().unwrap_or(&[]).iter().collect();
             let extra: Vec<&Ident> = def.extra_slots.iter().collect();
             (
@@ -400,7 +438,7 @@ fn emit_init_and_override_stmts(
                 },
             )
         }
-        (None, Some(all_slots)) => (
+        (RecipeMode::Standalone, Some(all_slots)) => (
             quote! { let mut __nv_out = <#slots_name as ::core::default::Default>::default(); },
             quote! {
                 #(
@@ -420,6 +458,6 @@ fn emit_init_and_override_stmts(
                 )*
             },
         ),
-        (None, None) => (quote! {}, quote! {}, quote! {}, quote! {}),
+        (RecipeMode::Standalone, None) => (quote! {}, quote! {}, quote! {}, quote! {}),
     }
 }

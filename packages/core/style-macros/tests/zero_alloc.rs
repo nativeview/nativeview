@@ -253,3 +253,54 @@ fn static_tw_and_static_recipe_perform_zero_allocations_after_warmup() {
         recipe_stats.allocs
     );
 }
+
+recipe! {
+    pub struct FlatZeroAllocCard for ZeroAllocCard {
+        base: {
+            root: "flex-col p-2 rounded-none bg-surface",
+            title: "text-xs font-medium text-foreground",
+        },
+        variants: {
+            elevated: bool {
+                true => { root: "bg-popover" },
+            },
+        },
+    }
+}
+
+#[test]
+fn recipe_for_override_performs_zero_allocations() {
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+    let cache = ThemeStyleCache::new();
+    let props = ZeroAllocCardProps { elevated: true };
+    let overrides = ZeroAllocCardSlots::default();
+
+    let (specs, specs_stats) =
+        measure_allocs(|| black_box(FlatZeroAllocCard.resolve_specs(&props, &overrides)));
+    assert_eq!(
+        specs_stats.allocs, 0,
+        "FlatZeroAllocCard.resolve_specs allocated {} times",
+        specs_stats.allocs
+    );
+
+    let (resolved, resolve_stats) =
+        measure_allocs(|| black_box(FlatZeroAllocCard.resolve(&props, &overrides, &theme, &env)));
+    assert_eq!(resolved.root().style().border_radius, 0.0);
+    assert_eq!(resolved.root().layout().gap, 0.0);
+    assert_eq!(
+        resolve_stats.allocs, 0,
+        "FlatZeroAllocCard.resolve allocated {} times",
+        resolve_stats.allocs
+    );
+
+    let warm = specs.root.resolve_cached(&cache, &theme, &env);
+    let (hit, hit_stats) =
+        measure_allocs(|| black_box(specs.root.resolve_cached(&cache, &theme, &env)));
+    assert!(std::sync::Arc::ptr_eq(&warm, &hit));
+    assert_eq!(
+        hit_stats.allocs, 0,
+        "FlatZeroAllocCard cache hit allocated {} times",
+        hit_stats.allocs
+    );
+}

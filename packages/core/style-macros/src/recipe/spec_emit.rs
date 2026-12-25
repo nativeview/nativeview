@@ -82,6 +82,71 @@ pub(crate) fn emit_standalone_specs_body(
     })
 }
 
+/// Emits the body of `resolve_specs` for a `for TargetRecipe` fresh-override recipe: starts from
+/// `TargetSlots::default()` (empty slots) and populates every touched slot via the same per-slot
+/// specialization (zero heap allocations, distinct `ThemeStyleCache` keys, full `origins` spans).
+pub(crate) fn emit_override_for_specs_body(
+    def: &RecipeDef,
+    slots_name: &Ident,
+    axes: &[AxisMeta],
+    axis_map: &BTreeMap<String, usize>,
+) -> syn::Result<TokenStream> {
+    let touched = collect_touched_slots(def);
+    let mut assigns = Vec::with_capacity(touched.len());
+    let mut fallback_slots: Vec<&Ident> = Vec::new();
+
+    for slot in &touched {
+        if let Some(expr) = try_emit_specialized_slot(def, slot, axes, axis_map)? {
+            assigns.push(quote! { __nv_out.#slot = #expr; });
+        } else {
+            fallback_slots.push(slot);
+        }
+    }
+
+    let mut fallback_stmts = Vec::new();
+    if !fallback_slots.is_empty() {
+        let fb_set: BTreeSet<String> = fallback_slots.iter().map(|s| s.to_string()).collect();
+        fallback_stmts.push(emit_slot_fallback_stmts(def, axes, axis_map, &fb_set)?);
+    }
+
+    Ok(quote! {
+        let mut __nv_out = <#slots_name as ::core::default::Default>::default();
+        #(#assigns)*
+        #(#fallback_stmts)*
+    })
+}
+
+fn collect_touched_slots(def: &RecipeDef) -> Vec<Ident> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    let mut push = |slot: &Ident| {
+        if seen.insert(slot.to_string()) {
+            out.push(slot.clone());
+        }
+    };
+    for sc in &def.base {
+        push(&sc.slot);
+    }
+    for vg in &def.variants {
+        for arm in &vg.arms {
+            for sc in &arm.styles {
+                push(&sc.slot);
+            }
+        }
+    }
+    for cv in &def.compound_variants {
+        for sc in &cv.styles {
+            push(&sc.slot);
+        }
+    }
+    for cs in &def.compound_slots {
+        for slot in &cs.slots {
+            push(slot);
+        }
+    }
+    out
+}
+
 fn try_emit_specialized_slot(
     def: &RecipeDef,
     slot: &Ident,

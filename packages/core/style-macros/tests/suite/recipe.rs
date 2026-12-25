@@ -223,3 +223,100 @@ fn recipe_emits_distinct_cacheable_themed_ids_per_variant_combination() {
     assert!(std::sync::Arc::ptr_eq(&packed_prim, &packed_prim_hit));
     assert_eq!(cache.len(), 3);
 }
+
+recipe! {
+    /// Fresh replacement recipe targeting `ButtonRecipe` via `for`: reuses `ButtonRecipe`'s
+    /// `Props`, `Slots`, and `Resolved` types while defining completely fresh styles from scratch
+    /// (dropping `ButtonRecipe`'s `rounded-md`, `gap-2`, and `icon` classes).
+    pub struct FlatButtonRecipe for ButtonRecipe {
+        base: {
+            root: "flex-row items-center justify-center rounded-none",
+            label: "font-medium",
+        },
+        variants: {
+            variant: ButtonRecipeVariant {
+                Primary => { root: "bg-secondary", label: "text-secondary-foreground" },
+                Destructive => { root: "bg-destructive", label: "text-destructive-foreground" },
+                Ghost => { root: "bg-transparent", label: "text-foreground" },
+            },
+            size: ButtonRecipeSize {
+                Sm => { root: "px-2" },
+                Md => { root: "px-5" },
+            },
+            loading: bool {
+                true => { root: "opacity-40" },
+            },
+        },
+        compound_variants: [
+            { when: { variant: Primary, size: Sm }, styles: { root: "px-1.5" } },
+        ],
+        compound_slots: [
+            { slots: [label], when: { variant: Primary }, class: "opacity-80" },
+        ],
+    }
+}
+
+#[test]
+fn recipe_for_override_shares_props_slots_and_replaces_styles_from_scratch() {
+    fn assert_same_slot_recipe<R: SlotRecipe<Variants = ButtonRecipeProps, Slots = ButtonRecipeSlots>>(
+        _: R,
+    ) {
+    }
+    assert_same_slot_recipe(FlatButtonRecipe);
+    assert_eq!(FlatButtonRecipe::SLOT_NAMES, ButtonRecipe::SLOT_NAMES);
+
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+    let cache = ThemeStyleCache::new();
+
+    // Default props come from ButtonRecipeProps (Primary + Md + loading=false).
+    let def_props = FlatButtonRecipeProps::default();
+    let r = FlatButtonRecipe.resolve(&def_props, &FlatButtonRecipeSlots::default(), &theme, &env);
+
+    // Unlike `extends`, `ButtonRecipe`'s `rounded-md` and `gap-2` are completely gone!
+    assert_eq!(r.root().style().border_radius, 0.0);
+    assert_eq!(r.root().layout().gap, 0.0);
+    assert_eq!(r.root().layout().padding.left, 20.0); // px-5
+    assert_eq!(r.root().style().background, theme.color(SemanticColor::Secondary));
+    assert_eq!(r.label().style().text_color, theme.color(SemanticColor::SecondaryForeground));
+    assert!((r.label().style().opacity - 0.8).abs() < 1e-5);
+
+    // Untouched slot (`icon`) stays completely empty (does NOT inherit ButtonRecipe's `shrink-0`).
+    let specs = FlatButtonRecipe.resolve_specs(&def_props, &FlatButtonRecipeSlots::default());
+    assert!(specs.icon.is_empty(), "untouched `icon` slot must stay StyleSpec::Empty");
+
+    // Compound variant + bool variant apply cleanly.
+    let sm_loading = ButtonRecipeProps::default()
+        .size(ButtonRecipeSize::Sm)
+        .loading(true);
+    let r_sm = FlatButtonRecipe.resolve(&sm_loading, &FlatButtonRecipeSlots::default(), &theme, &env);
+    assert_eq!(r_sm.root().layout().padding.left, 6.0); // px-1.5
+    assert!((r_sm.root().style().opacity - 0.4).abs() < 1e-5);
+
+    // Consumer overrides merge last over `for` recipe.
+    let ov = FlatButtonRecipeSlots::default()
+        .root(tw!("rounded-xl"))
+        .icon(tw!("shrink-0"));
+    let r_ov = FlatButtonRecipe.resolve(&def_props, &ov, &theme, &env);
+    assert_eq!(r_ov.root().style().border_radius, 12.0);
+    let specs_ov = FlatButtonRecipe.resolve_specs(&def_props, &ov);
+    assert!(!specs_ov.icon.is_empty());
+
+    // Distinct cacheable StyleSpec::Themed IDs per variant combination.
+    let specs_ghost = FlatButtonRecipe.resolve_specs(
+        &ButtonRecipeProps::default().variant(ButtonRecipeVariant::Ghost),
+        &FlatButtonRecipeSlots::default(),
+    );
+    let id_prim = match specs.root {
+        StyleSpec::Themed { id, .. } => id,
+        other => panic!("expected StyleSpec::Themed for Primary root, got {other:?}"),
+    };
+    let id_ghost = match specs_ghost.root {
+        StyleSpec::Themed { id, .. } => id,
+        other => panic!("expected StyleSpec::Themed for Ghost root, got {other:?}"),
+    };
+    assert_ne!(id_prim, id_ghost);
+    let p1 = specs.root.resolve_cached(&cache, &theme, &env);
+    let p2 = specs_ghost.root.resolve_cached(&cache, &theme, &env);
+    assert!(!std::sync::Arc::ptr_eq(&p1, &p2));
+}

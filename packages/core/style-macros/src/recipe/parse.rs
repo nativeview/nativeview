@@ -4,12 +4,23 @@ use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::{braced, bracketed, Attribute, Ident, LitBool, LitStr, Path, Token, Visibility};
 
+/// Relationship of a `recipe!` definition to an existing recipe.
+pub(crate) enum RecipeMode {
+    /// Standalone recipe declaring its own `slots` and `Props`.
+    Standalone,
+    /// Layered extension (`extends BaseRecipe`) that merges on top of the base recipe's styles.
+    Extends(Path),
+    /// Fresh replacement (`for TargetRecipe`) that reuses the target's `Props`, `Slots`, and
+    /// `Resolved` types while defining completely fresh styles from scratch.
+    OverrideFor(Path),
+}
+
 /// Top-level parsed `recipe! { ... }` definition.
 pub(crate) struct RecipeDef {
     pub(crate) attrs: Vec<Attribute>,
     pub(crate) vis: Visibility,
     pub(crate) name: Ident,
-    pub(crate) extends: Option<Path>,
+    pub(crate) mode: RecipeMode,
     pub(crate) slots: Option<Vec<Ident>>,
     pub(crate) extra_slots: Vec<Ident>,
     pub(crate) base: Vec<SlotClass>,
@@ -88,17 +99,20 @@ impl Parse for RecipeDef {
         let _struct_kw: Token![struct] = input.parse()?;
         let name: Ident = input.parse()?;
 
-        let extends = if input.peek(Ident) {
+        let mode = if input.peek(Token![for]) {
+            let _for_kw: Token![for] = input.parse()?;
+            RecipeMode::OverrideFor(input.parse::<Path>()?)
+        } else if input.peek(Ident) {
             let kw: Ident = input.parse()?;
             if kw != "extends" {
                 return Err(syn::Error::new(
                     kw.span(),
-                    format!("expected `extends` or `{{`, found `{kw}`"),
+                    format!("expected `extends`, `for`, or `{{`, found `{kw}`"),
                 ));
             }
-            Some(input.parse::<Path>()?)
+            RecipeMode::Extends(input.parse::<Path>()?)
         } else {
-            None
+            RecipeMode::Standalone
         };
 
         let body;
@@ -172,18 +186,33 @@ impl Parse for RecipeDef {
             let _ = body.parse::<Token![,]>();
         }
 
-        if extends.is_none() && slots.is_none() {
+        if matches!(mode, RecipeMode::Standalone) && slots.is_none() {
             return Err(syn::Error::new(
                 name.span(),
-                "`recipe!` requires a `slots: { ... }` section unless using `extends BaseRecipe`",
+                "`recipe!` requires a `slots: { ... }` section unless using `extends BaseRecipe` or `for TargetRecipe`",
             ));
+        }
+
+        if matches!(mode, RecipeMode::OverrideFor(_)) {
+            if !extra_slots.is_empty() {
+                return Err(syn::Error::new(
+                    extra_slots[0].span(),
+                    "`extra_slots` is not allowed on a `for` override recipe because it reuses the target recipe's `Slots` type",
+                ));
+            }
+            if !default_variants.is_empty() {
+                return Err(syn::Error::new(
+                    default_variants[0].axis.span(),
+                    "`default_variants` is not allowed on a `for` override recipe because defaults come from the target recipe's `Props` type",
+                ));
+            }
         }
 
         Ok(Self {
             attrs,
             vis,
             name,
-            extends,
+            mode,
             slots,
             extra_slots,
             base,

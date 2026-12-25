@@ -8,7 +8,7 @@ use syn::Ident;
 
 use nativeview_style_lower::compile_tw_lit;
 
-use super::parse::{RecipeDef, VariantAxisTy, VariantCondition, VariantGroup, VariantKey};
+use super::parse::{RecipeDef, RecipeMode, VariantAxisTy, VariantCondition, VariantGroup, VariantKey};
 
 pub(crate) struct AxisMeta {
     pub(crate) name: Ident,
@@ -119,6 +119,16 @@ pub(crate) fn build_axis_meta(def: &RecipeDef, vg: &VariantGroup) -> syn::Result
         });
     }
 
+    if matches!(def.mode, RecipeMode::OverrideFor(_)) {
+        return Err(syn::Error::new(
+            vg.name.span(),
+            format!(
+                "variant axis `{}` in a `for` override recipe must specify its enum type (e.g. `{}: PathToEnum {{ ... }}`) or use `bool` keys",
+                vg.name, vg.name
+            ),
+        ));
+    }
+
     let enum_name = format_ident!("{}{}", def.name, to_pascal_case(&vg.name.to_string()));
     let mut variants = Vec::with_capacity(vg.arms.len());
     let mut seen_variants = BTreeSet::new();
@@ -207,24 +217,35 @@ pub(crate) fn emit_props_def(
     axes: &[AxisMeta],
 ) -> TokenStream {
     let vis = &def.vis;
-    if let Some(ref base_path) = def.extends
-        && axes.is_empty()
-    {
-        let doc = format!(
-            "Variant selection props inherited from base recipe for [`{}`].",
-            def.name
-        );
-        return quote! {
-            #[doc = #doc]
-            #vis type #props_name = <#base_path as ::nativeview_style::SlotRecipe>::Variants;
-        };
+    match &def.mode {
+        RecipeMode::OverrideFor(target_path) => {
+            let doc = format!(
+                "Variant selection props reused from target recipe for [`{}`].",
+                def.name
+            );
+            return quote! {
+                #[doc = #doc]
+                #vis type #props_name = <#target_path as ::nativeview_style::SlotRecipe>::Variants;
+            };
+        }
+        RecipeMode::Extends(base_path) if axes.is_empty() => {
+            let doc = format!(
+                "Variant selection props inherited from base recipe for [`{}`].",
+                def.name
+            );
+            return quote! {
+                #[doc = #doc]
+                #vis type #props_name = <#base_path as ::nativeview_style::SlotRecipe>::Variants;
+            };
+        }
+        _ => {}
     }
 
     let mut fields = Vec::new();
     let mut defaults = Vec::new();
     let mut builders = Vec::new();
 
-    if let Some(ref base_path) = def.extends {
+    if let RecipeMode::Extends(ref base_path) = def.mode {
         fields.push(quote! {
             /// Inherited variant props for the extended base recipe.
             pub base: <#base_path as ::nativeview_style::SlotRecipe>::Variants,
