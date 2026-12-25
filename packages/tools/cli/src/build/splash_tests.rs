@@ -157,10 +157,12 @@ hold = "manual"
     .unwrap();
     let info = ManifestAppInfo::new("splash-compose", "0.1.0", "splash_compose");
     let proj_dir = dir.path().join("compose-proj");
+    // The app lives in a temporary folder; the Android pack comes from this repository.
+    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap();
     let proj = synthesize_compose_project(
         &proj_dir,
         dir.path(),
-        dir.path(),
+        &sdk,
         dir.path(),
         &manifest,
         &info,
@@ -189,7 +191,7 @@ hold = "manual"
 
     // Removing [app.splash] cleans all generated splash resources cleanly.
     let plain = NvManifest::parse_toml("[app]\nid = \"io.github.nativeview.splashcompose\"\n").unwrap();
-    synthesize_compose_project(&proj_dir, dir.path(), dir.path(), dir.path(), &plain, &info, &[])
+    synthesize_compose_project(&proj_dir, dir.path(), &sdk, dir.path(), &plain, &info, &[])
         .expect("re-synthesize without splash");
     assert!(!res.join("values/colors.xml").exists());
     assert!(!res.join("values-night/colors.xml").exists());

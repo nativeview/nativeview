@@ -77,7 +77,7 @@ public interface NvTransport {
     default <T> T invokeSyncDecoded(
             int serviceId, int methodId, byte[] request, BufferDecoder<T> decoder) {
         final byte[] reply = invokeSync(serviceId, methodId, request);
-        return decoder.decode(ByteBuffer.wrap(reply != null ? reply : WireCodec.EMPTY_BYTES));
+        return decoder.decode(WireCodec.view(reply));
     }
 
     /**
@@ -101,12 +101,7 @@ public interface NvTransport {
                 onComplete.onComplete(status, null, null);
                 return;
             }
-            try {
-                final T val = decoder.decode(ByteBuffer.wrap(payload != null ? payload : WireCodec.EMPTY_BYTES));
-                onComplete.onComplete(status, val, null);
-            } catch (Throwable t) {
-                onComplete.onComplete(status, null, t);
-            }
+            NativeTransport.complete(decoder, WireCodec.view(payload), onComplete);
         });
     }
 
@@ -116,6 +111,6 @@ public interface NvTransport {
     /** Subscribes {@code listener} to push events using a borrowed {@link ByteBuffer} view (zero copy on native transports). */
     default EventSubscription subscribeEventsDecoded(int serviceId, BufferEventListener listener) {
         return subscribeEvents(serviceId, (eventId, flags, payload) ->
-                listener.onEvent(eventId, flags, ByteBuffer.wrap(payload != null ? payload : WireCodec.EMPTY_BYTES)));
+                listener.onEvent(eventId, flags, WireCodec.view(payload)));
     }
 }

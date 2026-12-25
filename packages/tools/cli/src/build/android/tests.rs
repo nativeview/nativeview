@@ -335,6 +335,21 @@ fn pack_include_builds_parse_from_pack_settings() {
     assert!(missing.contains("settings.gradle.kts"), "got: {missing}");
 }
 
+/// An included build takes no plugin version from the application that includes it.
+#[test]
+fn every_pack_build_names_its_plugin_versions() {
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    for (rel, _) in standard_android_pack_builds(&sdk).unwrap() {
+        let build = fs::read_to_string(sdk.join(&rel).join("build.gradle.kts")).unwrap();
+        let settings = fs::read_to_string(sdk.join(&rel).join("settings.gradle.kts")).unwrap();
+        for plugin in ["com.android.library", "org.jetbrains.kotlin.android", "org.jetbrains.kotlin.plugin.compose"] {
+            let id = format!("id(\"{plugin}\")");
+            let named = settings.contains(&format!("{id} version")) || build.contains(&format!("{id} version"));
+            assert!(!build.contains(&id) || named, "{rel}/settings.gradle.kts names no version of {plugin}");
+        }
+    }
+}
+
 #[test]
 fn synthesizes_compose_gradle_projects_for_base_and_camera_apps() {
     // The SDK is this checkout: the includes come from the pack's own `settings.gradle.kts`.

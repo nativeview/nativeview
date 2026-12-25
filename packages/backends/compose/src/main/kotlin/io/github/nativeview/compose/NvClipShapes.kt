@@ -2,22 +2,17 @@ package io.github.nativeview.compose
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.GenericShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shader
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -25,36 +20,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.unit.dp
-import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.ClipGeometry
-import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.generated.NvTables
-
-internal fun nvBuildContinuousPath(out: Path, x: Float, y: Float, w: Float, h: Float, r: Float) {
-    ClipGeometry.emitContinuousRRect(x, y, w, h, r, object : ClipGeometry.PathSink {
-        override fun moveTo(px: Float, py: Float) = out.moveTo(px, py)
-        override fun lineTo(px: Float, py: Float) = out.lineTo(px, py)
-        override fun cubicTo(c1x: Float, c1y: Float, c2x: Float, c2y: Float, px: Float, py: Float) =
-            out.cubicTo(c1x, c1y, c2x, c2y, px, py)
-        override fun close() = out.close()
-    })
-}
-
-internal fun nvCornerShapePx(radiusDp: Float, continuous: Boolean, density: Float): Shape = when {
-    radiusDp <= 0f -> RectangleShape
-    !continuous -> RoundedCornerShape(radiusDp.dp)
-    else -> {
-        val rPx = radiusDp * density
-        GenericShape { size, _ -> nvBuildContinuousPath(this, 0f, 0f, size.width, size.height, rPx) }
-    }
-}
-
-/** `Visual::clip_path` (`nv.res.box_shape`) as an even-odd Compose [Shape] at `density`. */
-internal fun nvClipPathShape(shape: NvBoxShape, density: Float): Shape = GenericShape { size, _ ->
-    nvBuildBoxShapePath(this, shape.bytes, 0f, 0f, size.width, size.height, 0f, density)
-}
 
 /** Click handler that gates native taps against active `clip-path` and `border_shape` without consuming outside hits. */
 internal fun Modifier.nvClickable(node: NvNode, visible: Boolean, density: Float, onClick: () -> Unit): Modifier {
@@ -144,39 +112,6 @@ internal fun Modifier.nvFadingEdges(node: NvNode, across: ScrollState, down: Scr
         }
         paint.shader = null
     }
-}
-
-internal fun nvBackgroundColor(fill: BackgroundFill): Color {
-    if (fill.isSolid) return Color(Rgba.toArgb(fill.solidRgba))
-    val a = fill.a.coerceIn(0f, 1f)
-    val inUnit = fill.r in 0f..1f && fill.g in 0f..1f && fill.b in 0f..1f
-    if (inUnit) {
-        when (fill.colorSpace) {
-            BackgroundFill.ColorSpace.SRGB -> return Color(fill.r, fill.g, fill.b, a, ColorSpaces.Srgb)
-            BackgroundFill.ColorSpace.DISPLAY_P3 -> return Color(fill.r, fill.g, fill.b, a, ColorSpaces.DisplayP3)
-            BackgroundFill.ColorSpace.REC2020 -> return Color(fill.r, fill.g, fill.b, a, ColorSpaces.Bt2020)
-            else -> Unit
-        }
-    }
-    val lin = FloatArray(3)
-    fill.toLinearSrgb(lin)
-    val cs = ColorSpaces.LinearExtendedSrgb
-    return Color(
-        lin[0].coerceIn(cs.getMinValue(0), cs.getMaxValue(0)),
-        lin[1].coerceIn(cs.getMinValue(1), cs.getMaxValue(1)),
-        lin[2].coerceIn(cs.getMinValue(2), cs.getMaxValue(2)),
-        a,
-        cs,
-    )
-}
-
-internal fun nvResolveBoxFill(box: NvBox): Color? {
-    val bf = box.backgroundFill
-    if (bf != null) {
-        if (bf.isGradient) return null
-        return if (bf.hasVisibleAlpha()) nvBackgroundColor(bf) else null
-    }
-    return if ((box.background ushr 24) != 0) argb(box.background) else null
 }
 
 internal class NvDecoStrokeCache {
@@ -299,9 +234,16 @@ internal fun Modifier.nvStyledTextDecorations(
                     val runSize = if (run.fontSize.isFinite() && run.fontSize > 0f) run.fontSize else node.textStyle.fontSize
                     val runThick = maxOf(1f, (runSize * scalePx) / 14f)
                     for (line in firstLine..lastLine) {
-                        val x0 = if (line == firstLine) layout.getHorizontalPosition(s, true) else layout.getLineLeft(line)
-                        val x1 = if (line == lastLine) layout.getHorizontalPosition(e, false) else layout.getLineRight(line)
-                        drawLineDeco(layout, line, minOf(x0, x1), maxOf(x0, x1), run.decoration, run.decorationStyle, col, runThick, cache)
+                        // Letter boxes, not cursor positions: at the end of a line of the other
+                        // direction a cursor stands on the paragraph's side, not on the letter's.
+                        val start = maxOf(s, layout.getLineStart(line))
+                        val last = minOf(e, layout.getLineEnd(line, visibleEnd = true)) - 1
+                        if (last < start) continue // A blank line.
+                        val from = layout.getBoundingBox(start)
+                        val to = layout.getBoundingBox(last)
+                        val x0 = minOf(from.left, to.left)
+                        val x1 = maxOf(from.right, to.right)
+                        drawLineDeco(layout, line, x0, x1, run.decoration, run.decorationStyle, col, runThick, cache)
                     }
                 }
             }

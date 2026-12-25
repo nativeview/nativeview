@@ -234,8 +234,10 @@ if(NOT ANDROID)
     add_test(NAME android_zero_cost_jni_test
       COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.android.jni.ZeroCostJniTest
         "${NV_FIXTURES}" $<TARGET_FILE:nv_mock_showcase>)
+    add_test(NAME android_transport_jni_test
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.android.jni.JniTransportTest)
     set_tests_properties(
-      android_scene_jni_test android_events_jni_test android_pair_jni_test android_image_cache_jni_test android_box_shape_jni_test android_zero_cost_jni_test
+      android_transport_jni_test android_scene_jni_test android_events_jni_test android_pair_jni_test android_image_cache_jni_test android_box_shape_jni_test android_zero_cost_jni_test
       PROPERTIES TIMEOUT 60)
 
     # JDK 22+ FFM transport live suite against `libnv_android_shell` / `libnv_runtime`.

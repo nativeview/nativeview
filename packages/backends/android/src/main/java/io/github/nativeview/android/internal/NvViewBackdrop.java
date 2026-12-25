@@ -45,6 +45,7 @@ final class NvViewBackdrop {
     /** Applies the decoded backdrop chain {@code next} ({@code null}: none) and the box radius to {@code view}. */
     static void apply(View view, State st, NvFilterListView next, float density, float radiusPx) {
         if (Build.VERSION.SDK_INT < 31) return;
+        if (next == null && st.applied == null) return; // Most boxes: leaves them undrawn.
         final boolean changed = !Objects.equals(next, st.applied) || st.density != density || st.radiusPx != radiusPx;
         if (!changed) return;
         st.applied = next;

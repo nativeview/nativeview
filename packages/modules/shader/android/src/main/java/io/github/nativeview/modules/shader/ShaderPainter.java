@@ -8,7 +8,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import io.github.nativeview.android.NvAndroidPaintComponent;
-import io.github.nativeview.host.ClipGeometry;
+import io.github.nativeview.android.internal.NvBoxContour;
 
 /**
  * Paints one shader surface into a {@link Canvas}: rounded clip, {@code RuntimeShader} on a hardware
@@ -20,14 +20,6 @@ final class ShaderPainter {
     private final Rect srcRect = new Rect();
     private final RectF dstRect = new RectF();
     private final Path clipPath = new Path();
-    private final ClipGeometry.PathSink clipPathSink = new ClipGeometry.PathSink() {
-        @Override public void moveTo(float px, float py) { clipPath.moveTo(px, py); }
-        @Override public void lineTo(float px, float py) { clipPath.lineTo(px, py); }
-        @Override public void cubicTo(float c1x, float c1y, float c2x, float c2y, float px, float py) {
-            clipPath.cubicTo(c1x, c1y, c2x, c2y, px, py);
-        }
-        @Override public void close() { clipPath.close(); }
-    };
 
     void paint(
             Canvas canvas,
@@ -79,10 +71,10 @@ final class ShaderPainter {
             canvas.clipRect(dstRect);
             return;
         }
-        clipPath.rewind();
         if (continuousCorners) {
-            ClipGeometry.emitContinuousRRect(0f, 0f, dstRect.right, dstRect.bottom, radiusPx, clipPathSink);
+            NvBoxContour.continuousPath(clipPath, 0f, 0f, dstRect.right, dstRect.bottom, radiusPx);
         } else {
+            clipPath.rewind();
             clipPath.addRoundRect(dstRect, radiusPx, radiusPx, Path.Direction.CW);
         }
         canvas.clipPath(clipPath);

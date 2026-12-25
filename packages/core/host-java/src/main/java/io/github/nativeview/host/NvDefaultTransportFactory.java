@@ -3,9 +3,8 @@ package io.github.nativeview.host;
 /**
  * Selects the default {@link NvTransport} implementation for a live runtime handle.
  *
- * <p>Base JDK 11 / Android ART implementation uses {@link JniNvTransport}. On desktop JDK 22+,
- * the Multi-Release JAR override ({@code META-INF/versions/22}) prefers {@code FfmNvTransport}
- * when native FFM symbols are resolvable, falling back cleanly to {@link JniNvTransport}.
+ * <p>{@link TransportBinding} picks {@link JniNvTransport}, or on desktop JDK 22+
+ * {@code FfmNvTransport} when its native symbols are resolvable.
  */
 public final class NvDefaultTransportFactory {
     private static final Object HEADLESS_LOCK = new Object();
@@ -60,7 +59,7 @@ public final class NvDefaultTransportFactory {
 
     /** Creates an {@link AutoCloseable} {@link NvTransport} for an existing {@link RuntimeSurface}. */
     public static NvTransport create(long surfaceHandle, long rawRuntimeHandle) {
-        return new JniNvTransport(surfaceHandle);
+        return TransportBinding.create(surfaceHandle, rawRuntimeHandle);
     }
 
     /**

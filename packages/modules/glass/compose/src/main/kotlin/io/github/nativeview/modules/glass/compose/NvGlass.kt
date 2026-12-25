@@ -15,11 +15,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import io.github.nativeview.host.ClipGeometry
+import io.github.nativeview.android.internal.NvBoxContour
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.modules.glass.GlassProps
 import io.github.nativeview.modules.glass.NvGlassSurfaceView
@@ -35,17 +36,7 @@ internal fun buildGlassClipShape(borderRadiusDp: Float, continuousCorners: Boole
             val rPx = borderRadiusDp * d
             GenericShape { size, _ ->
                 val clamped = GlassProps.clampCornerRadius(rPx, size.width, size.height)
-                ClipGeometry.emitContinuousRRect(
-                    0f, 0f, size.width, size.height, clamped,
-                    object : ClipGeometry.PathSink {
-                        override fun moveTo(px: Float, py: Float) { moveTo(px, py) }
-                        override fun lineTo(px: Float, py: Float) { lineTo(px, py) }
-                        override fun cubicTo(c1x: Float, c1y: Float, c2x: Float, c2y: Float, px: Float, py: Float) {
-                            cubicTo(c1x, c1y, c2x, c2y, px, py)
-                        }
-                        override fun close() { close() }
-                    },
-                )
+                NvBoxContour.continuousPath(asAndroidPath(), 0f, 0f, size.width, size.height, clamped)
             }
         }
     }

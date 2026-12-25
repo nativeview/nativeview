@@ -20,7 +20,7 @@ import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
-import io.github.nativeview.host.ClipGeometry;
+import io.github.nativeview.android.internal.NvBoxContour;
 import io.github.nativeview.host.Rgba;
 
 /**
@@ -335,14 +335,7 @@ public final class NvGlassSurfaceView extends FrameLayout {
         clipRect.set(0f, 0f, w, h);
         if (rPx > 0f) {
             if (props != null && props.continuousCorners) {
-                ClipGeometry.emitContinuousRRect(0f, 0f, w, h, rPx, new ClipGeometry.PathSink() {
-                    @Override public void moveTo(float px, float py) { clipPath.moveTo(px, py); }
-                    @Override public void lineTo(float px, float py) { clipPath.lineTo(px, py); }
-                    @Override public void cubicTo(float c1x, float c1y, float c2x, float c2y, float px, float py) {
-                        clipPath.cubicTo(c1x, c1y, c2x, c2y, px, py);
-                    }
-                    @Override public void close() { clipPath.close(); }
-                });
+                NvBoxContour.continuousPath(clipPath, 0f, 0f, w, h, rPx);
             } else {
                 clipPath.addRoundRect(clipRect, rPx, rPx, Path.Direction.CW);
             }

@@ -133,39 +133,11 @@ public final class ZeroCostJniTest {
             c.eq(published.get(), 9, "publishChannelDirect received 9 bytes");
             c.that(emittedCount.get() >= 6, "EmittedEventReaderConsumer saw all 6 direct replies: " + emittedCount.get());
 
-            // Live JniNvTransport.invokeSyncDirect -> Rust -> Direct.cpp on_host_invoke_direct -> Java!
+            // Live JniNvTransport.invokeSync -> Rust -> Direct.cpp on_host_invoke_direct -> Java!
             try (JniNvTransport tx = new JniNvTransport(sf.handle(), 404L)) {
                 txRef[0] = tx;
                 final byte[] nestedReply = tx.invokeSync(0x0010, 6, new byte[0]);
                 c.eq(new String(nestedReply, StandardCharsets.UTF_8), "pong", "re-entrant HostDirectCallbackBridge works");
-
-                final ByteBuffer reqBuf = ByteBuffer.allocateDirect(64).order(ByteOrder.LITTLE_ENDIAN);
-                final ByteBuffer outBuf = ByteBuffer.allocateDirect(64).order(ByteOrder.LITTLE_ENDIAN);
-                final int[] outLen = new int[1];
-                for (int i = 0; i < 64; i++) reqBuf.put(i, (byte) (i + 1));
-
-                // Warmup
-                for (int i = 0; i < 128; i++) {
-                    final int rc = tx.invokeSyncDirect(0x0010, 1, reqBuf, 64, outBuf, 64, outLen);
-                    if (rc != 0 || outLen[0] != 64) throw new AssertionError("warm invokeSyncDirect failed: " + rc);
-                }
-                final long cppAllocs = NativeAllocCounter.cppAllocs(() -> {
-                    for (int i = 0; i < 200; i++) {
-                        final int rc = tx.invokeSyncDirect(0x0010, 1, reqBuf, 64, outBuf, 64, outLen);
-                        if (rc != 0 || outLen[0] != 64 || outBuf.get(0) != 1 || outBuf.get(63) != 64) {
-                            throw new AssertionError("invokeSyncDirect mismatch");
-                        }
-                    }
-                });
-                c.eq(cppAllocs, 0L, "steady-state HostDirectCallbackBridge.invokeDirect allocates 0 C++ heap blocks");
-                if (NativeAllocCounter.jvmSupported()) {
-                    final long jvmBytes = NativeAllocCounter.jvmBytes(() -> {
-                        for (int i = 0; i < 200; i++) {
-                            tx.invokeSyncDirect(0x0010, 1, reqBuf, 64, outBuf, 64, outLen);
-                        }
-                    });
-                    c.eq(jvmBytes, 0L, "steady-state HostDirectCallbackBridge.invokeDirect allocates 0 JVM bytes");
-                }
             }
             c.eq(sf.setHostCallbackBridge(null), NvRuntimeAbi.STATUS_OK, "clear direct bridge");
         }

@@ -69,16 +69,16 @@ pub const KERNEL_SITES: &[Required] = &[
         tokens: &["NvBoxShape.containsPoint("],
     },
     Required {
-        file: "packages/backends/android/src/main/java/io/github/nativeview/android/internal/NvBoxShapeDrawable.java",
+        file: "packages/backends/android/src/main/java/io/github/nativeview/android/internal/NvBoxContour.java",
         tokens: &["BoxShapeNative.resolveScaled("],
     },
     Required {
-        file: "packages/backends/android/src/main/java/io/github/nativeview/android/internal/NvBoxViews.java",
+        file: "packages/backends/android/src/main/java/io/github/nativeview/android/internal/NvBoxOutline.java",
         tokens: &["BoxShapeNative.containsPointScaled("],
     },
     Required {
-        file: "packages/backends/compose/src/main/kotlin/io/github/nativeview/compose/NvBorderShape.kt",
-        tokens: &["NvBoxShapeDrawable.buildPath("],
+        file: "packages/backends/compose/src/main/kotlin/io/github/nativeview/compose/NvBoxPaint.kt",
+        tokens: &["NvBoxPainter()", "NvBoxOutline.of("],
     },
     Required {
         file: "packages/backends/compose/src/main/kotlin/io/github/nativeview/compose/NvClipShapes.kt",

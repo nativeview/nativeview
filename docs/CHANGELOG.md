@@ -4,6 +4,34 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Android: one painter for boxes, one call policy for services
+
+- **Boxes, outlines, masks, transforms**: Android Views and Jetpack Compose paint a box with the same classes in `packages/backends/android/…/internal`. `NvBoxPainter` paints shadows, fill and borders, `NvOutlinePainter` the focus ring and the outline, `NvMaskPainter` the mask, `NvBlendModes` and `NvTransformMatrix` the rest. They take plain values and a canvas. Three drawables of the Views backend and their copies in Compose are gone. A new test renders the same scenes with both and compares every pixel.
+- What had differed, and what both do now:
+  - A child covers its parent's border, and `overflow` ends at the inside of the border, for each side on its own. Compose drew borders over children; Views used the widest border on every side.
+  - A border covers whole device pixels, at least one. Compose rounded up, Views rounded some borders and not others.
+  - A translucent border lets the background show through on its full width on Views, too.
+  - A picture or another painted component ends at the rounded corners or the shape of its box, also without `overflow`. On Views its border is painted above it in every style.
+  - A resource of a mask or a filter that changes in place repaints on Compose.
+  - A skewed 3D box inside a `perspective` stage uses the stage's perspective on Views. A perspective below 27 dp is no longer cut off on Compose.
+  - `z_index` orders siblings on Views and casts no shadow. The transform of a node, also of one without any, had reset it, so the Kitchen Sink's workbench panel opened behind the page. `translate_z` no longer changes the order, as on Compose. A widget of the system gets its own elevation back when the node loses its `z_index`.
+  - A box with a mask or a backdrop filter keeps it when its focus ring goes, and loses it, its filter and its blend mode with its style (Views).
+  - Below Android 10, Compose blends the six modes the system knows. `data:` and `file:` addresses of masks ignore case on both.
+- **Underlines on Compose**: double, dotted, dashed and wavy lines also show under left-to-right words in a right-to-left paragraph.
+- **Glass on Compose**: `NvGlass` with continuous corners, the default, no longer ends in a stack overflow.
+- **Services on the JVM**: `NativeTransport` holds what the JNI and the FFM transport had both written out: schema checks, call buffers, retries, errors, cancel and close. The two classes only cross into native code.
+  - A callback that throws runs once. It ran a second time with its own exception, and with FFM the exception ended the JVM.
+  - Two transports of one runtime never share an owner tag. Closing the one could cancel the requests of the other.
+  - A request that is accepted while the transport closes is cancelled.
+  - With FFM, a pending call or a subscription outlives the transport object. Native code could call into freed memory when the app had dropped it.
+  - Decoders and event listeners read little-endian on both. JNI gave them big-endian buffers.
+  - A synchronous call allocates nothing beyond its result, also inside another call.
+  - `NativeRuntime.invokeHostService`, `invokeHostServiceAsync` and `setHostEventCallback` take direct buffers. The `byte[]` variants had no caller left.
+- **Android tests offline**: Gradle resolves the Android runtimes of Robolectric (`gradle/robolectric.gradle.kts`), the tests download nothing. Google's mirror of Maven Central is asked first.
+- **`nv build --shell compose`**: `glass` and `particles` name the versions of their Gradle plugins again.
+
+---
+
 ## A formatted field on Skia is as high as its text
 
 - **`rich` fields grow with their text (`RichTextMeasure`)**, as they do in a browser. On Skia they had no height of their own: a block of a `TextRegion` was as high as whatever stood beside it, its lines were cut off, and the next block did not move. Seen in a real window; no test had asked. Plain fields keep the size their style gives them.

@@ -30,6 +30,7 @@ public final class HostTestMain {
         Transform2DTest.run(c);
         WindowEventsTest.run(c);
         ServiceRegistryTest.run(c);
+        NativeTransportTest.run(c);
         System.out.println("host-java: " + c.passed + " checks passed, " + c.failed + " failed");
         if (c.failed != 0) System.exit(1);
     }

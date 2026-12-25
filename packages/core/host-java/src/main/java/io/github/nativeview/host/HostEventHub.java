@@ -2,6 +2,7 @@ package io.github.nativeview.host;
 
 import io.github.nativeview.host.generated.NvAbi;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -11,8 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Package-private event subscription hub shared by {@link JniNvTransport} and
- * {@code FfmNvTransport}.
+ * Package-private event subscription hub of {@link NativeTransport}.
  *
  * <p>Reconciles native callback install/clear transitions strictly outside the monitor so
  * re-entrant unsubscribe during retained-event replay cannot self-deadlock, waits for cross-thread
@@ -21,9 +21,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * dispatch.
  */
 final class HostEventHub {
-    private static final byte[] EMPTY = WireCodec.EMPTY_BYTES;
-    private static final ByteBuffer EMPTY_BUF = ByteBuffer.wrap(EMPTY).asReadOnlyBuffer();
-
     interface HookControl {
         void setInstalled(boolean installed);
     }
@@ -72,10 +69,6 @@ final class HostEventHub {
         this.hookControl = Objects.requireNonNull(hookControl, "hookControl");
     }
 
-    boolean hasSubscribers() {
-        return !subscribers.isEmpty();
-    }
-
     NvTransport.EventSubscription subscribe(int serviceId, NvTransport.EventListener listener) {
         Objects.requireNonNull(listener, "listener");
         return subscribeEntry(new SubEntry(serviceId, listener, null));
@@ -117,7 +110,9 @@ final class HostEventHub {
         for (RetainedEvent ev : toReplay) {
             try {
                 if (entry.bufListener != null) {
-                    entry.bufListener.onEvent(ev.eventId, ev.flags, ByteBuffer.wrap(ev.payload).asReadOnlyBuffer());
+                    entry.bufListener.onEvent(
+                            ev.eventId, ev.flags,
+                            ByteBuffer.wrap(ev.payload).asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN));
                 } else {
                     entry.bytesListener.onEvent(ev.eventId, ev.flags, ev.payload);
                 }
@@ -137,47 +132,16 @@ final class HostEventHub {
         };
     }
 
-    void dispatch(int serviceId, int eventId, int flags, byte[] payload) {
-        final byte[] safePayload = payload != null ? payload : EMPTY;
-        final boolean isRetained = (flags & NvAbi.DIRECT_EVENT_FLAG_RETAINED) != 0;
-        long seq = 0L;
-        if (isRetained) {
-            synchronized (lock) {
-                seq = ++retainedSeq;
-                final long key = (Integer.toUnsignedLong(serviceId) << 32) | Integer.toUnsignedLong(eventId);
-                retainedEvents.put(key, new RetainedEvent(seq, serviceId, eventId, flags, safePayload));
-                for (SubEntry entry : subscribers) {
-                    if (entry.serviceId == serviceId && seq > entry.maxDeliveredSeq) {
-                        entry.maxDeliveredSeq = seq;
-                    }
-                }
-            }
-        }
-        ByteBuffer wrapped = null;
-        for (SubEntry entry : subscribers) {
-            if (entry.serviceId == serviceId) {
-                try {
-                    if (entry.bufListener != null) {
-                        if (wrapped == null) wrapped = ByteBuffer.wrap(safePayload).asReadOnlyBuffer();
-                        entry.bufListener.onEvent(eventId, flags, wrapped.duplicate());
-                    } else {
-                        entry.bytesListener.onEvent(eventId, flags, safePayload);
-                    }
-                } catch (Throwable ignored) {
-                    // One failing listener must not starve sibling subscribers.
-                }
-            }
-        }
-    }
-
-    /** Zero-copy dispatch from a borrowed direct {@link ByteBuffer} view (copies only if retained or a {@code byte[]} listener is attached). */
-    void dispatchBuffer(int serviceId, int eventId, int flags, ByteBuffer payload) {
-        final ByteBuffer view = payload != null ? payload : EMPTY_BUF;
+    /** Zero-copy dispatch from a borrowed {@link ByteBuffer} view (copies only if retained or a {@code byte[]} listener is attached). */
+    void dispatch(int serviceId, int eventId, int flags, ByteBuffer view) {
+        // An event that arrives after the last unsubscribe must not be kept for the next subscriber.
+        if (subscribers.isEmpty()) return;
         final boolean isRetained = (flags & NvAbi.DIRECT_EVENT_FLAG_RETAINED) != 0;
         byte[] lazyCopy = null;
         if (isRetained) {
             lazyCopy = WireCodec.copyRemaining(view);
             synchronized (lock) {
+                if (subscribers.isEmpty()) return; // The last one left since the check above.
                 final long seq = ++retainedSeq;
                 final long key = (Integer.toUnsignedLong(serviceId) << 32) | Integer.toUnsignedLong(eventId);
                 retainedEvents.put(key, new RetainedEvent(seq, serviceId, eventId, flags, lazyCopy));
@@ -192,7 +156,7 @@ final class HostEventHub {
             if (entry.serviceId == serviceId) {
                 try {
                     if (entry.bufListener != null) {
-                        entry.bufListener.onEvent(eventId, flags, view.duplicate());
+                        entry.bufListener.onEvent(eventId, flags, view.duplicate().order(ByteOrder.LITTLE_ENDIAN));
                     } else {
                         if (lazyCopy == null) lazyCopy = WireCodec.copyRemaining(view);
                         entry.bytesListener.onEvent(eventId, flags, lazyCopy);

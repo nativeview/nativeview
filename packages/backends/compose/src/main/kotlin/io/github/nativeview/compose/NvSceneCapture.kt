@@ -193,13 +193,7 @@ object NvSceneCapture {
             // A resource rewritten in place leaves its users' rows clean: rebuild them from the index.
             for (k in 0 until s.dirtyResourceCount()) {
                 val resId = s.dirtyResource(k)
-                if (resId != 0 && (resId == into.rootBox.clipPathResId
-                        || resId == into.rootBox.backgroundFillResId
-                        || resId == into.rootBox.borderShapeResId
-                        || resId == into.rootBox.boxShadowsResId
-                        || resId == into.rootBox.boxBordersResId)) {
-                    rootDirty = true
-                }
+                into.rootBox.forEachResourceId { if (it != 0 && it == resId) rootDirty = true }
                 for (id in into.usersOf(resId).toList()) {
                     val i = s.resolve(id)
                     if (i <= root || s.isInline(i) || !rebuilt.add(id)) continue

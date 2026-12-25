@@ -92,7 +92,6 @@ struct JavaHostEventListener {
     JavaVM* jvm = nullptr;
     jobject global_ref = nullptr;
     jmethodID on_event_method = nullptr;
-    bool is_direct = false;
     ~Target() noexcept;
   };
   std::mutex mu;
