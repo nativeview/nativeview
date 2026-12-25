@@ -62,8 +62,12 @@
             document.body.style.background = query.has("dark") ? "#0f0f11" : "#fff";
             document.getElementById("app").style.cssText = "display:grid;place-items:center;min-height:100vh";
           }
+          const stillParam = query.get("still");
+          const still = stillParam !== null && stillParam !== "" && Number.isFinite(Number(stillParam))
+            ? Number(stillParam)
+            : undefined;
           window.__nvGaugeShowcase = query.has("dials")
-            ? start_dial_gallery("app", query.has("dark"))
+            ? start_dial_gallery("app", query.has("dark"), still)
             : start_gauge_showcase("app");
           status.textContent = "Mounted";
         } catch (err) {

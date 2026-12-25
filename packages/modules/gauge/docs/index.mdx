@@ -369,11 +369,11 @@ For full desktop (`DesktopHostBridge`) and browser (`mount_reactive_app_with`) s
 | :--- | :--- |
 | `size_px`, `thickness_px` | Diameter and width of the scale at the default text size. With larger system text the dial grows. |
 | `shape` | `DialShape::Open` (three quarters of a circle, open at the bottom), `Ring`, or `Arc { start_rad, sweep_rad }`. |
-| `scale` | `DialScale::Band`, `Dots(count)`, or `Ticks(count)`. |
-| `track`, `fill` | `DialPaint::Solid(color)`, `Gradient(stops)` along the whole scale, or `None`. |
+| `scale` | `DialScale::Band`, `Dots(count)`, `Ticks(count)`, or `MajorMinorTicks { count, major_every }`. |
+| `track`, `major_track`, `fill` | `DialPaint::Solid(color)`, `Gradient(stops)` along the whole scale, or `None`. `major_track` paints emphasized ticks on `MajorMinorTicks`. |
 | `origin`, `fill_below` | The value the fill starts at, and its paint while the value is below that. |
 | `marker` | `DialMarker::Dot` puts a dot at the value and cuts a gap around it out of the scale. |
-| `marker_view`, `marker_turns` | A view of your own at the value. With `marker_turns`, a view drawn pointing up points along the scale. |
+| `marker_view`, `marker_turns`, `marker_gap_px` | A view of your own at the value. With `marker_turns`, a view drawn pointing up points along the scale; `marker_gap_px` cuts a circular gap around it out of the scale. |
 | `caption` | A view in the gap at the bottom. |
 | `spring` | How a changed value is approached. `None` shows it at once. |
 
@@ -382,7 +382,7 @@ The fill can start anywhere, for example at yesterday's price:
 ```rust file=../../../../examples/nativeview-docs-site/snippets/ui_components.rs region=dial_origin
 ```
 
-A gradient is drawn opaque on a `Band`. With reduced motion, the fill and the marker are at the new value at once. The scale runs clockwise in right-to-left layouts too. In high-contrast and forced-colors modes, dials with a fill narrow the track into a thin rail (smaller dots or shorter ticks on dotted/ticked scales) and draw in system ink so the value stays readable without relying on hue; server-rendered pages without JavaScript keep the normal shape until hydrated. Screen readers read one meter with `label` and `value_text`; the views you put into the dial are hidden from them, so put no controls there.
+A gradient stroke preserves stop alpha (opaque gradients draw as seamless overlapping round-cap slices; translucent gradients fade smoothly without double-blending). With reduced motion, the fill and the marker are at the new value at once. The scale runs clockwise in right-to-left layouts too. In high-contrast and forced-colors modes, dials with a fill narrow the track into a thin rail (smaller dots or shorter ticks on dotted/ticked scales) and draw in system ink so the value stays readable without relying on hue; server-rendered pages without JavaScript keep the normal shape until hydrated. Screen readers read one meter with `label` and `value_text`; the views you put into the dial are hidden from them, so put no controls there.
 
 Use `Gauge` instead in home screen and lock screen widgets, where the system draws the gauge.
 

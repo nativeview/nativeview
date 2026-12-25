@@ -376,8 +376,11 @@ pub fn run_desktop_window() -> Result<(), DesktopHostError> {
 
 /// Runs [`DialGallery`] in a desktop window.
 pub fn run_dials_window(dark: bool) -> Result<(), DesktopHostError> {
+    let mut opts = default_window_options();
+    opts.width = 440.0;
+    opts.height = 440.0;
     run_reactive_app_with_bridge(
-        default_window_options(),
+        opts,
         Arc::new(GaugeDesktopBridge::new()),
         move || DialGallery::builder().dark(dark).build(),
     )
@@ -390,7 +393,7 @@ pub fn capture_dials(dir: &Path, dark: bool, at_ms: &[u64]) -> Result<(), String
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || DialGallery::builder().dark(dark).build());
     let mut backend = SkiaBackend::new();
     register_systems(&mut backend);
-    let (width, height) = (WINDOW_WIDTH, WINDOW_HEIGHT);
+    let (width, height) = (440u32, 440u32);
     backend.set_viewport(
         SurfaceId::ROOT,
         Viewport { width: width as f32, height: height as f32, scale_factor: SCALE },

@@ -45,10 +45,14 @@ pub fn start_gauge_showcase(container_id: &str) -> Result<WebGaugeShowcaseHandle
     Ok(WebGaugeShowcaseHandle { controller })
 }
 
-/// Mounts the self-playing [`DialGallery`] into `#<container_id>`.
+/// Mounts the self-playing [`DialGallery`] into `#<container_id>` (or resting at `still` when set).
 #[wasm_bindgen]
-pub fn start_dial_gallery(container_id: &str, dark: bool) -> Result<WebGaugeShowcaseHandle, JsValue> {
-    let root = move || DialGallery::builder().dark(dark).build();
+pub fn start_dial_gallery(
+    container_id: &str,
+    dark: bool,
+    still: Option<usize>,
+) -> Result<WebGaugeShowcaseHandle, JsValue> {
+    let root = move || DialGallery::builder().dark(dark).still(still).build();
     let controller = mount_reactive_app_with(root, container_id, register_gauge_web)?;
     Ok(WebGaugeShowcaseHandle { controller })
 }
