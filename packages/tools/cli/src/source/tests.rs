@@ -592,6 +592,48 @@ fn creating_two_files_in_new_directory_and_undoing_removes_both_and_directory() 
     .unwrap_err();
     assert!(err.to_string().contains("fail create a"), "{err}");
     assert!(!card_dir.exists(), "rollback must prune created dir after removing sibling temp files");
+
+    // Row 2: nested creates (`card/a.rs` succeeds, `card/sub/b.rs` fails) must clean `card/sub/`
+    // BEFORE rolling back `card/a.rs` and pruning `card/`.
+    let sub_dir = card_dir.join("sub");
+    let sub_b = sub_dir.join("b.rs");
+    let err2 = super::commit::commit_disk_ops_with(
+        &[
+            nativeview_edit::DiskOp::Create { path: a.clone(), text: "a\n".into() },
+            nativeview_edit::DiskOp::Create { path: sub_b.clone(), text: "b\n".into() },
+        ],
+        &std::collections::HashMap::new(),
+        |from, to| fs::rename(from, to),
+        |from, to| {
+            if to == sub_b.as_path() {
+                Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "fail create sub_b"))
+            } else {
+                fs::hard_link(from, to)
+            }
+        },
+        |path| fs::remove_file(path),
+    )
+    .unwrap_err();
+    assert!(err2.to_string().contains("fail create sub_b"), "{err2}");
+    assert!(!sub_dir.exists() && !card_dir.exists(), "nested rollback must remove both sub/ and card/");
+
+    // Row 3: `z.rs` fails while nested `card/a.rs` and `card/sub/b.rs` remain staged -> strict
+    // reverse cleanup removes `card/sub/` temp + dir before `card/` temp + dir.
+    let z = app.dir.path().join("src/z.rs");
+    let err3 = super::commit::commit_disk_ops_with(
+        &[
+            nativeview_edit::DiskOp::Create { path: z.clone(), text: "z\n".into() },
+            nativeview_edit::DiskOp::Create { path: a.clone(), text: "a\n".into() },
+            nativeview_edit::DiskOp::Create { path: sub_b.clone(), text: "b\n".into() },
+        ],
+        &std::collections::HashMap::new(),
+        |from, to| fs::rename(from, to),
+        |_, _| Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "fail create z")),
+        |path| fs::remove_file(path),
+    )
+    .unwrap_err();
+    assert!(err3.to_string().contains("fail create z"), "{err3}");
+    assert!(!z.exists() && !sub_dir.exists() && !card_dir.exists(), "strict reverse cleanup must leave zero leaked dirs");
 }
 
 #[test]

@@ -398,7 +398,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 return BuildOutcome::ok(false, None);
             }
             let native_msg = make_dylib_reload_msg(generation, remap.native_base_gen, &built_dylib, elapsed_ms, &remap.native_remap);
-            let web_reload = (!web_failed && web_hash.is_some()).then(|| WebDylibReload {
+            let web_reload = (!web_failed).then(|| WebDylibReload {
                 generation,
                 dylib_path: built_dylib.to_string_lossy().into_owned(),
                 build_ms: elapsed_ms,

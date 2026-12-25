@@ -451,13 +451,13 @@ fn abort_phase2(
     trailing_dirs: &[PathBuf],
     primary: CommitError,
 ) -> CommitError {
-    let mut rb = Vec::new();
-    for op in remaining {
-        rb.extend(cleanup_one(&op));
-    }
-    rb.extend(rollback(committed));
-    // Prune failed Create's created dirs AFTER remaining staged temp files in them are removed.
+    // Strict reverse order: clean remaining staged ops deepest-first, then the failing op's own
+    // created dirs, then roll back already-committed ops in reverse order so nested parent dirs
+    // are always empty when pruned.
+    let remaining: Vec<PreparedOp> = remaining.collect();
+    let mut rb = cleanup_prepared(&remaining);
     rb.extend(cleanup_dirs(trailing_dirs));
+    rb.extend(rollback(committed));
     primary.with_rollback(rb)
 }
 
