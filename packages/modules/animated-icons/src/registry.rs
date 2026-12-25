@@ -12,7 +12,8 @@ use nativeview_resources::{
 };
 
 use crate::def::{AnimatedIconDef, ResolvedAnimatedIcon};
-use crate::pack::{OwnedAnimatedIconPack, StaticAnimatedIconPack};
+use crate::pack::OwnedAnimatedIconPack;
+use crate::static_pack::StaticAnimatedIconPack;
 use crate::{icon_key, split_icon_id};
 
 /// Default bundled asset directory searched for lazy `.nvapack` loads
@@ -101,13 +102,16 @@ impl AnimatedIconRegistry {
             .is_some_and(|mut g| g.owned_packs.remove(&key).is_some())
     }
 
-    /// Returns all short icon names stored in the mounted [`OwnedAnimatedIconPack`] for `prefix`.
+    /// Returns all short icon names stored in the mounted static or owned pack for `prefix`.
     #[must_use]
     pub fn list_pack_names(&self, prefix: &str) -> Vec<String> {
         let key = Key64::of(prefix);
         let Ok(g) = self.inner.read() else {
             return Vec::new();
         };
+        if let Some(pack) = g.static_packs.get(&key) {
+            return pack.list_names();
+        }
         let Some(pack) = g.owned_packs.get(&key) else {
             return Vec::new();
         };
@@ -117,14 +121,17 @@ impl AnimatedIconRegistry {
             .collect()
     }
 
-    /// Returns up to `limit` closest short icon names to `query` from the mounted
-    /// [`OwnedAnimatedIconPack`] for `prefix`.
+    /// Returns up to `limit` closest short icon names to `query` from the mounted static or owned
+    /// pack for `prefix`.
     #[must_use]
     pub fn suggest(&self, prefix: &str, query: &str, limit: usize) -> Vec<String> {
         let key = Key64::of(prefix);
         let Ok(g) = self.inner.read() else {
             return Vec::new();
         };
+        if let Some(pack) = g.static_packs.get(&key) {
+            return pack.suggest(query, limit);
+        }
         let Some(pack) = g.owned_packs.get(&key) else {
             return Vec::new();
         };

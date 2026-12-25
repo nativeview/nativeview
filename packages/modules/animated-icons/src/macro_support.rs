@@ -152,6 +152,21 @@ pub fn static_animated_icon_pack_block(
     prefix: &str,
     words: &[u32],
 ) -> TokenStream {
+    let mut call = path(&[
+        "nativeview_animated_icons",
+        "StaticAnimatedIconPack",
+        "from_baked_words_const",
+    ]);
+    let args: TokenStream = [
+        punct('&'),
+        ident("WORDS"),
+        punct(','),
+        TokenTree::Literal(Literal::string(prefix)),
+    ]
+    .into_iter()
+    .collect();
+    call.push(group(Delimiter::Parenthesis, args));
+
     let mut tail = Vec::with_capacity(32);
     tail.push(ident("const"));
     tail.push(ident("PACK"));
@@ -161,20 +176,8 @@ pub fn static_animated_icon_pack_block(
         "StaticAnimatedIconPack",
     ]));
     tail.push(punct('='));
-    tail.extend(path(&[
-        "nativeview_animated_icons",
-        "StaticAnimatedIconPack",
-        "from_static_words_const",
-    ]));
-    let args: TokenStream = [
-        punct('&'),
-        ident("WORDS"),
-        punct(','),
-        TokenTree::Literal(Literal::string(prefix)),
-    ]
-    .into_iter()
-    .collect();
-    tail.push(group(Delimiter::Parenthesis, args));
+    tail.push(ident("unsafe"));
+    tail.push(group(Delimiter::Brace, call.into_iter().collect()));
     tail.push(punct(';'));
     tail.push(ident("PACK"));
 

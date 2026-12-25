@@ -185,9 +185,12 @@ impl LottieConfig {
     #[inline]
     #[must_use]
     pub fn resolve_poster_frame(&self, in_frame: f32, out_frame: f32) -> f32 {
-        let (seg_start, seg_end) = self.resolve_segment(in_frame, out_frame);
-        self.reduced_motion_frame
-            .map_or(seg_start, |f| f.clamp(seg_start, seg_end))
+        let lo = in_frame.min(out_frame);
+        let hi = in_frame.max(out_frame);
+        self.reduced_motion_frame.map_or_else(
+            || self.resolve_segment(in_frame, out_frame).0,
+            |f| f.clamp(lo, hi),
+        )
     }
 }
 

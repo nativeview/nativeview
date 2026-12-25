@@ -401,10 +401,15 @@ fn validate_section_bounds(
 /// `const fn` header, section-bounds, and XXH64 integrity check for
 /// `StaticAnimatedIconPack::from_static_words_const`.
 pub(crate) const fn parse_header_words_const(words: &[u32]) -> Option<AnimatedIconPackHeader> {
-    if words.len() < NVAP_HEADER_WORDS || words.len() > MAX_PACK_BYTES / 4 {
+    if words.len() < NVAP_HEADER_WORDS {
         return None;
     }
-    let byte_len = words.len() * 4;
+    let Some(byte_len) = words.len().checked_mul(4) else {
+        return None;
+    };
+    if byte_len > MAX_PACK_BYTES {
+        return None;
+    }
     if words[0] != NVAP_MAGIC
         || words[1] != NVAP_VERSION
         || (words[2] & !NVAP_ALL_FLAGS) != 0
@@ -434,12 +439,20 @@ pub(crate) const fn parse_header_words_const(words: &[u32]) -> Option<AnimatedIc
     }
     let meta_off = header.meta_offset as usize;
     let meta_len = header.meta_len.as_usize();
-    if meta_off < NVAP_HEADER_BYTES || meta_len > MAX_META_BYTES || meta_off + meta_len > byte_len {
+    let Some(meta_end) = meta_off.checked_add(meta_len) else {
+        return None;
+    };
+    if meta_off < NVAP_HEADER_BYTES || meta_len > MAX_META_BYTES || meta_end > byte_len {
         return None;
     }
     let index_off = header.index_offset as usize;
-    let index_bytes = (header.icon_count as usize) * NVAP_INDEX_ENTRY_BYTES;
-    if index_off < meta_off + meta_len || index_off + index_bytes > byte_len {
+    let Some(index_bytes) = (header.icon_count as usize).checked_mul(NVAP_INDEX_ENTRY_BYTES) else {
+        return None;
+    };
+    let Some(index_end) = index_off.checked_add(index_bytes) else {
+        return None;
+    };
+    if index_off < meta_end || index_end > byte_len {
         return None;
     }
     let names_end = if header.has_names() {
@@ -448,19 +461,27 @@ pub(crate) const fn parse_header_words_const(words: &[u32]) -> Option<AnimatedIc
         }
         let noff = header.names_offset as usize;
         let nlen = header.names_len.as_usize();
-        if noff < index_off + index_bytes || noff + nlen > byte_len {
+        let Some(nend) = noff.checked_add(nlen) else {
+            return None;
+        };
+        if noff < index_end || nend > byte_len {
             return None;
         }
-        noff + nlen
+        nend
     } else {
         if header.names_offset != 0 || header.names_len.get() != 0 {
             return None;
         }
-        index_off + index_bytes
+        index_end
     };
     let blobs_off = header.blobs_offset as usize;
-    let blobs_bytes = (header.blob_word_count as usize) * 4;
-    if blobs_off < names_end || blobs_off + blobs_bytes != byte_len {
+    let Some(blobs_bytes) = (header.blob_word_count as usize).checked_mul(4) else {
+        return None;
+    };
+    let Some(blobs_end) = blobs_off.checked_add(blobs_bytes) else {
+        return None;
+    };
+    if blobs_off < names_end || blobs_end != byte_len {
         return None;
     }
     let mut h = Xxh64Hasher::new(0);

@@ -172,7 +172,7 @@ pub fn run_fetch_animated(
             version,
             tgz,
         )
-    } else if source.starts_with("https://") || source.starts_with("http://") {
+    } else if source.starts_with("https://") {
         let tgz = curl_bytes(source)?;
         let stem = source
             .rsplit('/')
@@ -184,7 +184,7 @@ pub fn run_fetch_animated(
         (prefix, String::new(), String::new(), String::new(), tgz)
     } else {
         return Err(format!(
-            "unsupported animated icon source {source:?}; expected `generative-icons` or an http(s) .tgz URL"
+            "unsupported animated icon source {source:?}; expected `generative-icons` or an https:// .tgz URL"
         ));
     };
 
@@ -483,9 +483,32 @@ fn compile_entries(
     })
 }
 
+fn validate_https_url(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://")
+        || url.len() <= "https://".len()
+        || url
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return Err(format!(
+            "refusing to fetch non-https URL {url:?}: only https:// URLs are allowed"
+        ));
+    }
+    Ok(())
+}
+
 fn curl_bytes(url: &str) -> Result<Vec<u8>, String> {
+    validate_https_url(url)?;
     let output = Command::new("curl")
-        .args(["-fsSL", "--max-time", "120", url])
+        .args([
+            "-fsSL",
+            "--max-time",
+            "120",
+            "--max-filesize",
+            "67108864",
+            "--",
+            url,
+        ])
         .output()
         .map_err(|e| format!("failed to invoke curl for {url}: {e}"))?;
     if !output.status.success() {
@@ -567,4 +590,25 @@ fn sanitize_segment(raw: &str) -> String {
         out.pop();
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{curl_bytes, validate_https_url};
+
+    #[test]
+    fn curl_bytes_rejects_non_https_urls_and_flag_injection() {
+        for bad in [
+            "file:///etc/passwd",
+            "http://example.com/icons.tgz",
+            "-o",
+            "--output=/tmp/x",
+            "https://",
+            "https://example.com/a b.tgz",
+        ] {
+            let err = curl_bytes(bad).unwrap_err();
+            assert!(err.contains("non-https"), "expected rejection for {bad:?}, got {err}");
+        }
+        assert!(validate_https_url("https://registry.npmjs.org/pkg.tgz").is_ok());
+    }
 }

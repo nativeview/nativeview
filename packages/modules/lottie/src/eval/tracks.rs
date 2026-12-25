@@ -8,8 +8,8 @@ use crate::eval::{GradientStop, LottieEvalOptions};
 use crate::format::LottieSectionOffsets;
 use crate::policy::{
     LOTTIE_DASH_WORDS, LOTTIE_GRADIENT_WORDS, LOTTIE_KEYFRAME_WORDS, LOTTIE_LAYER_WORDS,
-    LOTTIE_MAX_PARENT_DEPTH, LOTTIE_NONE_INDEX, LOTTIE_PATH_KF_WORDS, LOTTIE_SLOT_WORDS,
-    LOTTIE_TRACK_WORDS,
+    LOTTIE_MAX_PARENT_DEPTH, LOTTIE_NONE_INDEX, LOTTIE_PATH_KF_WORDS, LOTTIE_SLOT_COLOR,
+    LOTTIE_SLOT_SCALAR, LOTTIE_SLOT_VEC2, LOTTIE_SLOT_VEC4, LOTTIE_SLOT_WORDS, LOTTIE_TRACK_WORDS,
 };
 
 const KEY_COLOR_PRIMARY: Key64 = Key64::of("color.primary");
@@ -66,7 +66,7 @@ pub(crate) fn eval_track_1d(
     if track_id == LOTTIE_NONE_INDEX {
         return default;
     }
-    eval_track(words, off, track_id as usize, frame, opts).0[0]
+    eval_track(words, off, track_id as usize, frame, opts, true).0[0]
 }
 
 #[inline]
@@ -81,7 +81,7 @@ pub(crate) fn eval_track_2d(
     if track_id == LOTTIE_NONE_INDEX {
         return default;
     }
-    let v = eval_track(words, off, track_id as usize, frame, opts).0;
+    let v = eval_track(words, off, track_id as usize, frame, opts, true).0;
     [v[0], v[1]]
 }
 
@@ -101,38 +101,21 @@ pub(crate) fn eval_track_color(
     if track_id == LOTTIE_NONE_INDEX {
         return default;
     }
-    let (v, has_alpha) = eval_track(words, off, track_id as usize, frame, opts);
+    let (v, has_alpha) = eval_track(words, off, track_id as usize, frame, opts, true);
     [v[0], v[1], v[2], if has_alpha { v[3] } else { 1.0 }]
 }
 
 #[inline]
-fn resolve_slot_override(
-    words: &[u32],
-    off: &LottieSectionOffsets,
-    slot_idx: u32,
-    opts: LottieEvalOptions<'_>,
-) -> Option<[f32; 4]> {
-    if slot_idx == LOTTIE_NONE_INDEX {
-        return None;
+fn slot_override_compatible(ov_kind: u32, slot_kind: u32, dims: usize) -> bool {
+    match dims {
+        1 => ov_kind == LOTTIE_SLOT_SCALAR,
+        2 => ov_kind == LOTTIE_SLOT_VEC2,
+        3 | 4 => {
+            matches!(ov_kind, LOTTIE_SLOT_COLOR | LOTTIE_SLOT_VEC4)
+                && matches!(slot_kind, LOTTIE_SLOT_COLOR | LOTTIE_SLOT_VEC4)
+        }
+        _ => false,
     }
-    let sb = off.slots + (slot_idx as usize) * LOTTIE_SLOT_WORDS;
-    let key = Key64(u64::from(words[sb]) | (u64::from(words[sb + 1]) << 32));
-    if let Some(slots) = opts.slots
-        && let Some((_, vals)) = slots.get(key)
-    {
-        return Some(vals);
-    }
-    if key == KEY_COLOR_PRIMARY
-        && let Some(c) = opts.primary_color
-    {
-        return Some([
-            f32::from(c.r) / 255.0,
-            f32::from(c.g) / 255.0,
-            f32::from(c.b) / 255.0,
-            f32::from(c.a) / 255.0,
-        ]);
-    }
-    None
 }
 
 fn eval_track(
@@ -141,14 +124,52 @@ fn eval_track(
     track_idx: usize,
     frame: f32,
     opts: LottieEvalOptions<'_>,
+    allow_slot: bool,
 ) -> ([f32; 4], bool) {
     let tb = off.tracks + track_idx * LOTTIE_TRACK_WORDS;
+    let dims = words[tb] as usize;
     let slot_idx = words[tb + 3];
-    if let Some(ov) = resolve_slot_override(words, off, slot_idx, opts) {
-        return (ov, true);
+    if allow_slot && slot_idx != LOTTIE_NONE_INDEX {
+        let sb = off.slots + (slot_idx as usize) * LOTTIE_SLOT_WORDS;
+        let key = Key64(u64::from(words[sb]) | (u64::from(words[sb + 1]) << 32));
+        let slot_kind = words[sb + 2];
+        let default_track = words[sb + 3];
+
+        // 1. Explicit NVLS slot override (only when kind matches track dimensionality).
+        if let Some(slots) = opts.slots
+            && let Some((ov_kind, vals)) = slots.get(key)
+            && slot_override_compatible(ov_kind, slot_kind, dims)
+        {
+            let has_alpha = matches!(ov_kind, LOTTIE_SLOT_COLOR | LOTTIE_SLOT_VEC4);
+            return (vals, has_alpha);
+        }
+
+        // 2. Convenience `primary_color` override for `"color.primary"`.
+        if key == KEY_COLOR_PRIMARY
+            && dims >= 3
+            && let Some(c) = opts.primary_color
+        {
+            return (
+                [
+                    f32::from(c.r) / 255.0,
+                    f32::from(c.g) / 255.0,
+                    f32::from(c.b) / 255.0,
+                    f32::from(c.a) / 255.0,
+                ],
+                true,
+            );
+        }
+
+        // 3. Slot's `default_track` evaluated with `allow_slot = false`.
+        if default_track != LOTTIE_NONE_INDEX && (default_track as usize) != track_idx {
+            let dt_idx = default_track as usize;
+            let dt_dims = words[off.tracks + dt_idx * LOTTIE_TRACK_WORDS] as usize;
+            if dt_dims >= dims.min(3) {
+                return eval_track(words, off, dt_idx, frame, opts, false);
+            }
+        }
     }
 
-    let dims = words[tb] as usize;
     let first = words[tb + 1] as usize;
     let kf_count = words[tb + 2] as usize;
     let mut out = [0.0f32; 4];

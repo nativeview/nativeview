@@ -16,6 +16,7 @@ mod format;
 pub mod macro_support;
 mod pack;
 mod registry;
+mod static_pack;
 
 pub use builder::{AnimatedIconPackBuildError, AnimatedIconPackBuilder};
 pub use def::{AnimatedIconDef, AnimatedIconFlags, ResolvedAnimatedIcon};
@@ -26,8 +27,9 @@ pub use format::{
     NVAP_INDEX_ENTRY_BYTES, NVAP_INDEX_ENTRY_WORDS, NVAP_MAGIC, NVAP_VERSION,
 };
 pub use nativeview_lottie::BakedLottieWords;
-pub use pack::{AnimatedIconPack, OwnedAnimatedIconPack, StaticAnimatedIconPack};
+pub use pack::{AnimatedIconPack, OwnedAnimatedIconPack};
 pub use registry::{AnimatedIconRegistry, DEFAULT_ANIMATED_ICON_ASSET_DIR};
+pub use static_pack::StaticAnimatedIconPack;
 
 use nativeview_hash::{Key64, Xxh64Hasher};
 use nativeview_lottie::LottieAsset;

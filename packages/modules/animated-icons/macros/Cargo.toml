@@ -7,9 +7,13 @@ description = "Zero-cost compile-time animated_icon!() and animated_icon_pack!()
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-publish = false
 keywords = ["nativeview", "animated-icons", "lottie", "macros"]
 categories = ["gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lib]
 proc-macro = true

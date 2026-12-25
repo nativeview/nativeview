@@ -47,7 +47,15 @@ impl LottieEvalScratch {
             self.child_indices.push(si);
             if kind == LOTTIE_SHAPE_GROUP_START {
                 let child_count = words[sb + 8] as usize;
-                si += 1 + child_count + 1;
+                let Some(next_si) = si
+                    .checked_add(1)
+                    .and_then(|s| s.checked_add(child_count))
+                    .and_then(|s| s.checked_add(1))
+                    .filter(|&next| next <= end_si)
+                else {
+                    break;
+                };
+                si = next_si;
             } else {
                 if kind == LOTTIE_SHAPE_TRIM && !hidden {
                     let s_val = eval_track_1d(words, off, words[sb + 1], frame, 0.0, opts);
@@ -134,6 +142,13 @@ impl LottieEvalScratch {
             match words[sb] {
                 LOTTIE_SHAPE_GROUP_START => {
                     let child_count = words[sb + 8] as usize;
+                    let Some(child_end) = idx
+                        .checked_add(1)
+                        .and_then(|s| s.checked_add(child_count))
+                        .filter(|&e| e < end_si)
+                    else {
+                        continue;
+                    };
                     let anchor = eval_track_2d(words, off, words[sb + 1], frame, [0.0, 0.0], opts);
                     let gpos = eval_track_2d(words, off, words[sb + 2], frame, [0.0, 0.0], opts);
                     let scale =
@@ -149,7 +164,7 @@ impl LottieEvalScratch {
                             words,
                             off,
                             idx + 1,
-                            idx + 1 + child_count,
+                            child_end,
                             frame,
                             child_xf,
                             child_op,
@@ -423,9 +438,23 @@ fn eval_gradient_geometry(
     } else {
         s_local
     };
-    (
-        xf.transform_point(s_local[0], s_local[1]),
-        xf.transform_point(e_local[0], e_local[1]),
-        xf.transform_point(f_local[0], f_local[1]),
-    )
+    let start = xf.transform_point(s_local[0], s_local[1]);
+    let end = xf.transform_point(e_local[0], e_local[1]);
+    let mut focal = xf.transform_point(f_local[0], f_local[1]);
+    if kind == LottieGradientKind::Radial {
+        let radius = (end[0] - start[0]).hypot(end[1] - start[1]);
+        let max_focal = radius * 0.99;
+        let fx = focal[0] - start[0];
+        let fy = focal[1] - start[1];
+        let fdist = fx.hypot(fy);
+        if fdist > max_focal {
+            if fdist > 1e-6 && max_focal > 0.0 {
+                let s = max_focal / fdist;
+                focal = [start[0] + fx * s, start[1] + fy * s];
+            } else {
+                focal = start;
+            }
+        }
+    }
+    (start, end, focal)
 }

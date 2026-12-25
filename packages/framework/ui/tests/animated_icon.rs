@@ -24,7 +24,7 @@ use nativeview_lottie::{
     read_lottie_node_with_slots, LottieAsset, LottieLoopMode, LottiePlaybackState, TickDemand,
 };
 use nativeview_reactive::LocalSignal;
-use nativeview_tables::tables::{Accessibility, AriaRole};
+use nativeview_tables::tables::{Accessibility, AriaRole, Interaction};
 use nativeview_tables::TestIdExt;
 use nativeview_ui::{
     compile_icon_slots, provide_animated_icon_registry, AnimatedIcon, AnimatedIconSource,
@@ -377,4 +377,168 @@ fn animated_icon_handles_aria_rtl_reduced_motion_triggers_and_registry() {
     assert_eq!(hover_after.play_seq, 1);
     assert_eq!(hover_after.start_frame, Some(0.0));
     assert_eq!(hover_after.end_frame, Some(20.0));
+
+    // Non-press/hover triggers must NOT attach Interaction listeners that steal taps from parent buttons.
+    assert!(surface.store().try_row::<Interaction>(dec_id).is_none());
+    assert!(surface.store().try_row::<Interaction>(heart_id).is_none());
+    assert!(surface.store().try_row::<Interaction>(bell_id).is_some());
+    assert!(surface.store().try_row::<Interaction>(hover_id).is_some());
+}
+
+#[test]
+fn auto_mode_multicolor_icon_swap_under_active_and_reduced_motion_deselect() {
+    let color_only_json = r#"{
+      "v": "5.12.0", "fr": 60, "ip": 0, "op": 60, "w": 24, "h": 24,
+      "markers": [
+        { "cm": "rest", "tm": 0, "dr": 0 },
+        { "cm": "select", "tm": 0, "dr": 30 },
+        { "cm": "active", "tm": 30, "dr": 0 },
+        { "cm": "deselect", "tm": 30, "dr": 30 }
+      ],
+      "slots": {
+        "color.primary": { "p": { "a": 0, "k": [0.95, 0.2, 0.35, 1] } },
+        "color.surface": { "p": { "a": 0, "k": [1, 1, 1, 1] } }
+      },
+      "layers": [{
+        "ty": 4, "ind": 1, "ip": 0, "op": 60,
+        "ks": {"a":{"a":0,"k":[0,0]},"p":{"a":0,"k":[12,12]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}},
+        "shapes": [{"ty":"gr","it":[
+          {"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[16,16]}},
+          {"ty":"fl","c":{"sid":"color.primary","a":0,"k":[0,0,0,1]},"o":{"a":0,"k":100},"r":1},
+          {"ty":"tr","a":{"a":0,"k":[0,0]},"p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}
+        ]}]
+      }]
+    }"#;
+    let icon_a = LottieAsset::from_json(STATEFUL_SLOTTED_JSON).expect("icon_a");
+    let icon_b = LottieAsset::from_json(color_only_json).expect("icon_b");
+    let mono_no_style = icon_b.clone();
+    let multi_no_tint = icon_b.clone();
+    let multi_with_tint = icon_b.clone();
+
+    let active_slot: Rc<Cell<Option<LocalSignal<bool>>>> = Rc::default();
+    let swap_slot: Rc<Cell<Option<LocalSignal<bool>>>> = Rc::default();
+    let reduced_slot: Rc<Cell<Option<LocalSignal<bool>>>> = Rc::default();
+    let active_cap = Rc::clone(&active_slot);
+    let swap_cap = Rc::clone(&swap_slot);
+    let reduced_cap = Rc::clone(&reduced_slot);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let active_sig = LocalSignal::new(false);
+        let swap_sig = LocalSignal::new(false);
+        let reduced_sig = LocalSignal::new(false);
+        active_cap.set(Some(active_sig));
+        swap_cap.set(Some(swap_sig));
+        reduced_cap.set(Some(reduced_sig));
+        let a_clone = icon_a.clone();
+        let b_clone = icon_b.clone();
+        TraitValueScope::<ReducedMotion, _>::new(
+            move || reduced_sig.get(),
+            view! {
+                Node {
+                    AnimatedIcon(
+                        test_id: "auto-multi",
+                        icon: AnimatedIconSource::Asset {
+                            asset: multi_no_tint.clone(),
+                            flags: AnimatedIconFlags::MULTICOLOR.union(AnimatedIconFlags::HAS_SLOTS),
+                        },
+                    )
+                    AnimatedIcon(
+                        test_id: "auto-multi-tinted",
+                        icon: AnimatedIconSource::Asset {
+                            asset: multi_with_tint.clone(),
+                            flags: AnimatedIconFlags::MULTICOLOR.union(AnimatedIconFlags::HAS_SLOTS),
+                        },
+                        tint: ColorRgba::rgb(255, 0, 0),
+                    )
+                    AnimatedIcon(
+                        test_id: "mono-color-only",
+                        icon: AnimatedIconSource::Asset {
+                            asset: mono_no_style.clone(),
+                            flags: AnimatedIconFlags::HAS_SLOTS,
+                        },
+                    )
+                    AnimatedIcon(
+                        test_id: "swap-active",
+                        icon: move || {
+                            if swap_sig.get() {
+                                AnimatedIconSource::from(b_clone.clone())
+                            } else {
+                                AnimatedIconSource::from(a_clone.clone())
+                            }
+                        },
+                        trigger: move || AnimatedIconTrigger::Active(active_sig.get()),
+                    )
+                }
+            },
+        )
+    });
+    let mut backend = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut backend).expect("commit 1");
+    let active_sig = active_slot.get().expect("active");
+    let swap_sig = swap_slot.get().expect("swap");
+    let reduced_sig = reduced_slot.get().expect("reduced");
+
+    // 1. Default `Auto` on a MULTICOLOR icon without tint resolves to Multicolor (no primary override, surface bound).
+    let multi_id = surface.store().find_by_test_id("auto-multi").expect("multi");
+    let (m_cfg, _, m_slots) = read_lottie_node_with_slots(surface.store(), multi_id).expect("m");
+    assert!(!m_cfg.inherit_text_color());
+    assert!(m_cfg.tint.is_none());
+    let m_sv = m_slots.expect("multicolor surface slot");
+    assert!(m_sv.get_by_name("color.primary").is_none());
+    assert!(m_sv.get_by_name("color.surface").is_some());
+
+    // 2. Default `Auto` on a MULTICOLOR icon WITH explicit tint resolves to Monochrome (no style slots -> no Arc).
+    let tinted_id = surface.store().find_by_test_id("auto-multi-tinted").expect("tinted");
+    let (t_cfg, _, t_slots) = read_lottie_node_with_slots(surface.store(), tinted_id).expect("t");
+    assert!(!t_cfg.inherit_text_color());
+    assert!(t_cfg.tint.is_some());
+    assert!(t_slots.is_none(), "monochrome default style without style.* slots must not allocate LottieSlotOverrides");
+
+    // 3. Monochrome icon with only `color.primary` (no `style.*` slots) skips LottieSlotOverrides Arc.
+    let mono_id = surface.store().find_by_test_id("mono-color-only").expect("mono");
+    let (mono_cfg, _, mono_slots) = read_lottie_node_with_slots(surface.store(), mono_id).expect("mono");
+    assert!(mono_cfg.inherit_text_color());
+    assert!(mono_slots.is_none());
+
+    // 4. Active(false) -> Active(true) plays select, then swapping `icon` while Active(true) rests at 0 Hz (no mount anim!).
+    let swap_id = surface.store().find_by_test_id("swap-active").expect("swap");
+    surface.in_root_scope(|| active_sig.set(true));
+    surface.commit_to(FrameId(2), &mut backend).expect("commit 2");
+    let (s1, _, _) = read_lottie_node_with_slots(surface.store(), swap_id).expect("s1");
+    assert!(s1.playing);
+
+    surface.in_root_scope(|| swap_sig.set(true));
+    surface.commit_to(FrameId(3), &mut backend).expect("commit 3");
+    let (s2, s2_asset, _) = read_lottie_node_with_slots(surface.store(), swap_id).expect("s2");
+    assert!(!s2.playing, "swapping icon while Active(true) must not fire a spurious mount animation");
+    let s2_step = LottiePlaybackState::new().step(
+        &s2,
+        s2_asset.header().fps,
+        s2_asset.header().in_frame,
+        s2_asset.header().out_frame,
+        s2_asset.content_hash(),
+        0.016,
+    );
+    assert_eq!(s2_step.demand, TickDemand::Idle);
+    assert_eq!(s2_step.frame, 30.0);
+
+    // 5. Reduced-motion `Active(true) -> Active(false)` with deselect [30..60] snaps to rest (0.0), NOT 30.0!
+    surface.in_root_scope(|| {
+        reduced_sig.set(true);
+        active_sig.set(false);
+    });
+    surface.commit_to(FrameId(4), &mut backend).expect("commit 4");
+    let (s3, s3_asset, _) = read_lottie_node_with_slots(surface.store(), swap_id).expect("s3");
+    assert!(s3.reduced_motion());
+    assert_eq!(s3.resolve_poster_frame(s3_asset.header().in_frame, s3_asset.header().out_frame), 0.0);
+    let s3_step = LottiePlaybackState::new().step(
+        &s3,
+        s3_asset.header().fps,
+        s3_asset.header().in_frame,
+        s3_asset.header().out_frame,
+        s3_asset.content_hash(),
+        0.016,
+    );
+    assert_eq!(s3_step.demand, TickDemand::Idle);
+    assert_eq!(s3_step.frame, 0.0);
 }

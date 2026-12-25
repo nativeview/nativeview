@@ -16,6 +16,8 @@ pub(crate) struct MatteScratch {
     content_ctx: CanvasRenderingContext2d,
     mask_canvas: HtmlCanvasElement,
     mask_ctx: CanvasRenderingContext2d,
+    content_had_dash: bool,
+    mask_had_dash: bool,
     w: u32,
     h: u32,
 }
@@ -46,6 +48,8 @@ impl MatteScratch {
             content_ctx,
             mask_canvas,
             mask_ctx,
+            content_had_dash: false,
+            mask_had_dash: false,
             w,
             h,
         })
@@ -57,6 +61,8 @@ impl MatteScratch {
             self.content_canvas.set_height(h);
             self.mask_canvas.set_width(w);
             self.mask_canvas.set_height(h);
+            self.content_had_dash = false;
+            self.mask_had_dash = false;
             self.w = w;
             self.h = h;
         }
@@ -74,6 +80,10 @@ impl MatteScratch {
             );
         }
     }
+}
+
+thread_local! {
+    static EMPTY_DASH_ARRAY: js_sys::Array = js_sys::Array::new();
 }
 
 #[inline]
@@ -99,12 +109,19 @@ fn build_canvas_gradient(
         return None;
     }
     let grad = match kind {
-        LottieGradientKind::Linear => ctx.create_linear_gradient(
-            f64::from(start[0]),
-            f64::from(start[1]),
-            f64::from(end[0]),
-            f64::from(end[1]),
-        ),
+        LottieGradientKind::Linear => {
+            let eff_end = if (end[0] - start[0]).hypot(end[1] - start[1]) <= 1e-4 {
+                [start[0] + 1.0, start[1]]
+            } else {
+                end
+            };
+            ctx.create_linear_gradient(
+                f64::from(start[0]),
+                f64::from(start[1]),
+                f64::from(eff_end[0]),
+                f64::from(eff_end[1]),
+            )
+        }
         LottieGradientKind::Radial => {
             let radius = (end[0] - start[0]).hypot(end[1] - start[1]).max(1e-4);
             ctx.create_radial_gradient(
@@ -124,6 +141,7 @@ fn build_canvas_gradient(
     Some(grad)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_stroke_style(
     ctx: &CanvasRenderingContext2d,
     width: f32,
@@ -132,6 +150,7 @@ fn apply_stroke_style(
     miter_limit: f32,
     dashes: &[f32],
     dash_offset: f32,
+    last_had_dash: &mut bool,
 ) {
     ctx.set_line_width(f64::from(width));
     ctx.set_line_cap(match cap {
@@ -145,12 +164,23 @@ fn apply_stroke_style(
         LottieStrokeJoin::Bevel => "bevel",
     });
     ctx.set_miter_limit(f64::from(miter_limit));
-    let arr = js_sys::Array::new();
-    for &d in dashes {
-        arr.push(&wasm_bindgen::JsValue::from_f64(f64::from(d)));
+    if dashes.is_empty() {
+        if *last_had_dash {
+            EMPTY_DASH_ARRAY.with(|empty| {
+                let _ = ctx.set_line_dash(empty);
+            });
+            ctx.set_line_dash_offset(0.0);
+            *last_had_dash = false;
+        }
+    } else {
+        let arr = js_sys::Array::new();
+        for &d in dashes {
+            arr.push(&wasm_bindgen::JsValue::from_f64(f64::from(d)));
+        }
+        let _ = ctx.set_line_dash(&arr);
+        ctx.set_line_dash_offset(f64::from(dash_offset));
+        *last_had_dash = true;
     }
-    let _ = ctx.set_line_dash(&arr);
-    ctx.set_line_dash_offset(f64::from(dash_offset));
 }
 
 #[derive(Clone, Copy)]
@@ -198,11 +228,15 @@ pub(crate) fn render_scratch_to_canvas(
         inverted: false,
     }; LOTTIE_MAX_MATTE_DEPTH];
     let mut active_len: usize = 0;
+    let mut skip_depth: usize = 0;
+    let mut skip_mask_depth: usize = 0;
+    let mut main_had_dash = false;
 
     for cmd in scratch.commands() {
         match cmd.paint {
             DrawPaint::BeginMatteLayer => {
-                if active_len >= LOTTIE_MAX_MATTE_DEPTH {
+                if skip_depth > 0 || active_len >= LOTTIE_MAX_MATTE_DEPTH {
+                    skip_depth += 1;
                     continue;
                 }
                 let pool_idx = active_len;
@@ -210,6 +244,7 @@ pub(crate) fn render_scratch_to_canvas(
                     if let Some(m) = MatteScratch::create(bw, bh) {
                         matte_pool.push(m);
                     } else {
+                        skip_depth = 1;
                         continue;
                     }
                 }
@@ -223,6 +258,12 @@ pub(crate) fn render_scratch_to_canvas(
                 continue;
             }
             DrawPaint::BeginMatteMask { inverted } => {
+                if skip_depth > 0 {
+                    if skip_mask_depth == 0 {
+                        skip_mask_depth = skip_depth;
+                    }
+                    continue;
+                }
                 if active_len > 0 {
                     let top = &mut active_mattes[active_len - 1];
                     top.in_mask = true;
@@ -231,6 +272,13 @@ pub(crate) fn render_scratch_to_canvas(
                 continue;
             }
             DrawPaint::EndMatteLayer => {
+                if skip_depth > 0 {
+                    if skip_depth == skip_mask_depth {
+                        skip_mask_depth = 0;
+                    }
+                    skip_depth -= 1;
+                    continue;
+                }
                 if active_len > 0 {
                     active_len -= 1;
                     let top = active_mattes[active_len];
@@ -275,15 +323,20 @@ pub(crate) fn render_scratch_to_canvas(
             _ => {}
         }
 
-        let ctx = if active_len > 0 {
+        if skip_mask_depth > 0 {
+            continue;
+        }
+
+        let (ctx, had_dash): (&CanvasRenderingContext2d, &mut bool) = if active_len > 0 {
             let top = active_mattes[active_len - 1];
+            let layer = &mut matte_pool[top.pool_idx];
             if top.in_mask {
-                &matte_pool[top.pool_idx].mask_ctx
+                (&layer.mask_ctx, &mut layer.mask_had_dash)
             } else {
-                &matte_pool[top.pool_idx].content_ctx
+                (&layer.content_ctx, &mut layer.content_had_dash)
             }
         } else {
-            main_ctx
+            (main_ctx, &mut main_had_dash)
         };
 
         ctx.begin_path();
@@ -331,6 +384,7 @@ pub(crate) fn render_scratch_to_canvas(
                     miter_limit,
                     scratch.dashes_for(dash_start, dash_end),
                     dash_offset,
+                    had_dash,
                 );
                 ctx.stroke();
             }
@@ -379,6 +433,7 @@ pub(crate) fn render_scratch_to_canvas(
                         miter_limit,
                         scratch.dashes_for(dash_start, dash_end),
                         dash_offset,
+                        had_dash,
                     );
                     ctx.stroke();
                 }
@@ -387,5 +442,12 @@ pub(crate) fn render_scratch_to_canvas(
             | DrawPaint::BeginMatteMask { .. }
             | DrawPaint::EndMatteLayer => {}
         }
+    }
+
+    if main_had_dash {
+        EMPTY_DASH_ARRAY.with(|empty| {
+            let _ = main_ctx.set_line_dash(empty);
+        });
+        main_ctx.set_line_dash_offset(0.0);
     }
 }

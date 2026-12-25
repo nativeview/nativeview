@@ -15,7 +15,6 @@ use nativeview_lottie::{validate_lottie_words, LottieAsset, LottieSpec};
 use nativeview_lottie_skia::LottieSkiaSystem;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{register_core_tables, Layout};
-use skia_safe::{surfaces, Color, Color4f, EncodedImageFormat, Paint, PaintStyle, Rect};
 
 const ICON_ORDER: &[(&str, bool)] = &[
     // Sheet 1 (1..12): Social (10) + first 2 Nav
@@ -188,6 +187,7 @@ fn blit_buffer(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fill_rect(
     dst: &mut [u8],
     dst_w: usize,
@@ -209,6 +209,7 @@ fn fill_rect(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stroke_rect(
     dst: &mut [u8],
     dst_w: usize,
@@ -270,6 +271,7 @@ fn glyph_3x5(c: char) -> [u8; 5] {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_text(
     dst: &mut [u8],
     dst_w: usize,
@@ -286,7 +288,16 @@ fn draw_text(
         for (ry, row) in g.iter().enumerate() {
             for rx in 0..3 {
                 if (row & (1 << (2 - rx))) != 0 {
-                    fill_rect(dst, dst_w, dst_h, cx + rx * scale, y0 + ry * scale, scale, scale, rgb);
+                    fill_rect(
+                        dst,
+                        dst_w,
+                        dst_h,
+                        cx + rx * scale,
+                        y0 + ry * scale,
+                        scale,
+                        scale,
+                        rgb,
+                    );
                 }
             }
         }
@@ -294,38 +305,71 @@ fn draw_text(
     }
 }
 
-fn save_rgba_png(path: &Path, w: i32, h: i32, rgba: &[u8]) {
-    let mut surface = surfaces::raster_n32_premul((w, h)).expect("skia png surface");
-    let info = skia_safe::ImageInfo::new(
-        (w, h),
-        skia_safe::ColorType::RGBA8888,
-        skia_safe::AlphaType::Opaque,
-        None,
-    );
-    let img = skia_safe::images::raster_from_data(
-        &info,
-        skia_safe::Data::new_copy(rgba),
-        (w as usize) * 4,
-    )
-    .expect("image from rgba");
-    let mut paint = Paint::new(Color4f::from(Color::WHITE), None);
-    paint.set_style(PaintStyle::Fill);
-    surface.canvas().draw_image(&img, (0.0, 0.0), Some(&paint));
-    let _ = Rect::from_wh(w as f32, h as f32);
-    let data = surface
-        .image_snapshot()
-        .encode(None, EncodedImageFormat::PNG, None)
-        .expect("encode png");
-    fs::write(path, data.as_bytes()).expect("write png");
+fn save_rgba_png(path: &Path, w: u32, h: u32, rgba: &[u8]) {
+    let mut raw = Vec::with_capacity((w * 4 + 1) as usize * h as usize);
+    for row in 0..h as usize {
+        raw.push(0);
+        let start = row * (w as usize) * 4;
+        raw.extend_from_slice(&rgba[start..start + (w as usize) * 4]);
+    }
+    let zlib = zlib_store(&raw);
+    let mut out = Vec::with_capacity(zlib.len() + 64);
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    write_png_chunk(&mut out, b"IHDR", &ihdr);
+    write_png_chunk(&mut out, b"IDAT", &zlib);
+    write_png_chunk(&mut out, b"IEND", &[]);
+    fs::write(path, out).expect("write png");
+}
+
+fn zlib_store(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + data.len() / 65535 * 5 + 16);
+    out.extend_from_slice(&[0x78, 0x01]);
+    let mut s1 = 1u32;
+    let mut s2 = 0u32;
+    for &b in data {
+        s1 = (s1 + u32::from(b)) % 65521;
+        s2 = (s2 + s1) % 65521;
+    }
+    let mut chunks = data.chunks(65535).peekable();
+    if chunks.peek().is_none() {
+        out.extend_from_slice(&[1, 0, 0, 0xFF, 0xFF]);
+    }
+    while let Some(chunk) = chunks.next() {
+        let last = u8::from(chunks.peek().is_none());
+        let len = chunk.len() as u16;
+        out.push(last);
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(chunk);
+    }
+    out.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
+    out
+}
+
+fn write_png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], payload: &[u8]) {
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(payload);
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in kind.iter().chain(payload.iter()) {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if (crc & 1) != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    out.extend_from_slice(&(!crc).to_be_bytes());
 }
 
 fn main() {
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(4)
-        .expect("repo root")
-        .to_path_buf();
-    let sig_dir = repo_root.join("packages/modules/animated-icons/catalog/signature");
+    let sig_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("catalog/signature");
     let out_dir = PathBuf::from("/tmp/signature_sheets");
     fs::create_dir_all(&out_dir).expect("create /tmp/signature_sheets");
 
@@ -334,9 +378,20 @@ fn main() {
     let mut assets: Vec<(&str, bool, LottieAsset)> = Vec::with_capacity(48);
     for &(name, stateful) in ICON_ORDER {
         let path = sig_dir.join(format!("{name}.json"));
-        let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        let asset = LottieAsset::from_json(&raw)
-            .unwrap_or_else(|e| panic!("parse {name}.json failed: {e}"));
+        let raw = match fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("read {}: {e}", path.display());
+                std::process::exit(1);
+            }
+        };
+        let asset = match LottieAsset::from_json(&raw) {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("parse {name}.json failed: {e}");
+                std::process::exit(1);
+            }
+        };
         assert!(
             validate_lottie_words(asset.as_words()),
             "{name}: validate_lottie_words failed"
@@ -348,13 +403,22 @@ fn main() {
             hdr.slot_count
         );
         for req_slot in ["color.primary", "color.secondary", "color.accent", "color.surface"] {
-            assert!(asset.slot(req_slot).is_some(), "{name}: missing slot {req_slot}");
+            assert!(
+                asset.slot(req_slot).is_some(),
+                "{name}: missing slot {req_slot}"
+            );
         }
         assert!(asset.marker("rest").is_some(), "{name}: missing rest marker");
-        assert!(asset.marker("action").is_some(), "{name}: missing action marker");
+        assert!(
+            asset.marker("action").is_some(),
+            "{name}: missing action marker"
+        );
         if stateful {
             for m in ["active", "select", "deselect"] {
-                assert!(asset.marker(m).is_some(), "{name}: missing stateful marker {m}");
+                assert!(
+                    asset.marker(m).is_some(),
+                    "{name}: missing stateful marker {m}"
+                );
             }
         }
         assets.push((name, stateful, asset));
@@ -380,40 +444,54 @@ fn main() {
     for sheet_idx in 0..4 {
         let mut rgba = vec![245u8; sheet_w * sheet_h * 4];
         fill_rect(&mut rgba, sheet_w, sheet_h, 0, 0, sheet_w, sheet_h, (241, 245, 249));
-        // Panel backgrounds
         let light_x = label_w;
         let dark_x = label_w + panel_w + 6;
         fill_rect(&mut rgba, sheet_w, sheet_h, light_x, 0, panel_w, sheet_h, (255, 255, 255));
         fill_rect(&mut rgba, sheet_w, sheet_h, dark_x, 0, panel_w, sheet_h, (15, 23, 42));
 
-        // Column headers
-        draw_text(&mut rgba, sheet_w, sheet_h, 10, 10, &format!("SHEET {}", sheet_idx + 1), 2, (30, 41, 59));
+        draw_text(
+            &mut rgba,
+            sheet_w,
+            sheet_h,
+            10,
+            10,
+            &format!("SHEET {}", sheet_idx + 1),
+            2,
+            (30, 41, 59),
+        );
         for (pi, p_lbl) in ["0%", "25%", "50%", "75%", "100%"].iter().enumerate() {
             let cx_l = light_x + 8 + pi * (tile + gap) + 18;
             let cx_d = dark_x + 8 + pi * (tile + gap) + 18;
             draw_text(&mut rgba, sheet_w, sheet_h, cx_l, 10, p_lbl, 2, (71, 85, 105));
             draw_text(&mut rgba, sheet_w, sheet_h, cx_d, 10, p_lbl, 2, (148, 163, 184));
         }
-        draw_text(&mut rgba, sheet_w, sheet_h, light_x + 8 + 5 * (tile + gap) + 2, 10, "24", 2, (71, 85, 105));
-        draw_text(&mut rgba, sheet_w, sheet_h, dark_x + 8 + 5 * (tile + gap) + 2, 10, "24", 2, (148, 163, 184));
+        draw_text(
+            &mut rgba,
+            sheet_w,
+            sheet_h,
+            light_x + 8 + 5 * (tile + gap) + 2,
+            10,
+            "24",
+            2,
+            (71, 85, 105),
+        );
+        draw_text(
+            &mut rgba,
+            sheet_w,
+            sheet_h,
+            dark_x + 8 + 5 * (tile + gap) + 2,
+            10,
+            "24",
+            2,
+            (148, 163, 184),
+        );
 
         for local_row in 0..12 {
             let global_idx = sheet_idx * 12 + local_row;
             let (name, _stateful, ref asset) = assets[global_idx];
             let ry = header_h + local_row * row_h;
 
-            // Row label
-            draw_text(
-                &mut rgba,
-                sheet_w,
-                sheet_h,
-                8,
-                ry + 28,
-                name,
-                2,
-                (15, 23, 42),
-            );
-            // Subtle row divider
+            draw_text(&mut rgba, sheet_w, sheet_h, 8, ry + 28, name, 2, (15, 23, 42));
             fill_rect(&mut rgba, sheet_w, sheet_h, 0, ry + row_h - 1, label_w, 1, (203, 213, 225));
 
             for (pi, &prog) in progresses.iter().enumerate() {
@@ -440,7 +518,6 @@ fn main() {
                 stroke_rect(&mut rgba, sheet_w, sheet_h, tx_d, ty, tile, tile, (30, 41, 59));
             }
 
-            // 24px legibility strip (rest 0% stacked above mid 50%)
             let mini_x_l = light_x + 8 + 5 * (tile + gap) + 4;
             let mini_x_d = dark_x + 8 + 5 * (tile + gap) + 4;
             for (mi, &mprog) in [0.0f32, 0.50f32].iter().enumerate() {
@@ -455,7 +532,7 @@ fn main() {
         }
 
         let out_path = out_dir.join(format!("sheet_0{}.png", sheet_idx + 1));
-        save_rgba_png(&out_path, sheet_w as i32, sheet_h as i32, &rgba);
+        save_rgba_png(&out_path, sheet_w as u32, sheet_h as u32, &rgba);
         println!("Wrote {}", out_path.display());
     }
 

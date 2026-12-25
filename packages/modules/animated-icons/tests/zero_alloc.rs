@@ -301,4 +301,19 @@ fn static_animated_icon_pack_and_def_are_strictly_zero_alloc() {
     assert!(crit_trim.bytes_freed > 0);
     assert!(reg.resolve("signature:heart").is_some());
     assert!(reg.resolve("signature:arrow-right").is_some());
+
+    // Static packs also power `list_pack_names` and `suggest` even after owned packs are evicted!
+    let static_names = reg.list_pack_names("signature");
+    assert_eq!(static_names.len(), 3);
+    assert!(static_names.iter().any(|n| n == "heart"));
+    assert_eq!(reg.suggest("signature", "hert", 2), vec!["heart"]);
+
+    // `from_static_words_const` accepts matching prefix and rejects mismatched prefix.
+    let const_pack = StaticAnimatedIconPack::from_static_words_const(static_words, "signature");
+    assert_eq!(const_pack.prefix(), "signature");
+    assert!(const_pack.get("signature:heart").is_some());
+    let mismatch = std::panic::catch_unwind(|| {
+        let _ = StaticAnimatedIconPack::from_static_words_const(static_words, "wrong");
+    });
+    assert!(mismatch.is_err(), "mismatched prefix must panic in from_static_words_const");
 }

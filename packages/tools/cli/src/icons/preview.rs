@@ -9,13 +9,15 @@ use std::path::Path;
 use clap::ValueEnum;
 use nativeview_abi::ColorRgba;
 use nativeview_animated_icons::AnimatedIconPack;
+use nativeview_lottie::policy::LOTTIE_MAX_MATTE_DEPTH;
 use nativeview_lottie::{
     compute_fit_transform, DrawPaint, LottieAsset, LottieEvalOptions, LottieEvalScratch,
     LottieFillRule, LottieFit, LottieGradientKind, LottieStrokeCap, LottieStrokeJoin, PathCmd,
 };
 use tiny_skia::{
-    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, PathBuilder, Pixmap,
-    Point, RadialGradient, SpreadMode, Stroke, StrokeDash, Transform,
+    BlendMode, Color, FillRule, FilterQuality, GradientStop, LineCap, LineJoin, LinearGradient,
+    Paint, PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient, SpreadMode, Stroke,
+    StrokeDash, Transform,
 };
 
 /// Theme mode for optical review contact sheets.
@@ -167,10 +169,111 @@ fn render_cell(
         LottieFit::Contain,
     );
     let ts = Transform::from_row(fit.a, fit.b, fit.c, fit.d, fit.tx, fit.ty);
+    render_scratch_to_pixmap(&mut pix, scratch, ts);
+    Ok(pix)
+}
+
+struct MatteLayer {
+    content: Pixmap,
+    mask: Pixmap,
+    in_mask: bool,
+    inverted: bool,
+}
+
+fn render_scratch_to_pixmap(root: &mut Pixmap, scratch: &LottieEvalScratch, ts: Transform) {
+    let w = root.width();
+    let h = root.height();
+    let mut mattes: Vec<MatteLayer> = Vec::new();
+    let mut skip_depth: usize = 0;
+    let mut skip_mask_depth: usize = 0;
 
     for cmd in scratch.commands() {
+        match cmd.paint {
+            DrawPaint::BeginMatteLayer => {
+                if skip_depth > 0 || mattes.len() >= LOTTIE_MAX_MATTE_DEPTH {
+                    skip_depth += 1;
+                    continue;
+                }
+                if let (Some(content), Some(mask)) = (Pixmap::new(w, h), Pixmap::new(w, h)) {
+                    mattes.push(MatteLayer {
+                        content,
+                        mask,
+                        in_mask: false,
+                        inverted: false,
+                    });
+                } else {
+                    skip_depth = 1;
+                }
+                continue;
+            }
+            DrawPaint::BeginMatteMask { inverted } => {
+                if skip_depth > 0 {
+                    if skip_mask_depth == 0 {
+                        skip_mask_depth = skip_depth;
+                    }
+                    continue;
+                }
+                if let Some(top) = mattes.last_mut() {
+                    top.in_mask = true;
+                    top.inverted = inverted;
+                }
+                continue;
+            }
+            DrawPaint::EndMatteLayer => {
+                if skip_depth > 0 {
+                    if skip_depth == skip_mask_depth {
+                        skip_mask_depth = 0;
+                    }
+                    skip_depth -= 1;
+                    continue;
+                }
+                if let Some(mut top) = mattes.pop() {
+                    let mask_paint = PixmapPaint {
+                        opacity: 1.0,
+                        blend_mode: if top.inverted {
+                            BlendMode::DestinationOut
+                        } else {
+                            BlendMode::DestinationIn
+                        },
+                        quality: FilterQuality::Nearest,
+                    };
+                    top.content.draw_pixmap(
+                        0,
+                        0,
+                        top.mask.as_ref(),
+                        &mask_paint,
+                        Transform::identity(),
+                        None,
+                    );
+                    let parent: &mut Pixmap = match mattes.last_mut() {
+                        Some(p) if p.in_mask => &mut p.mask,
+                        Some(p) => &mut p.content,
+                        None => root,
+                    };
+                    parent.draw_pixmap(
+                        0,
+                        0,
+                        top.content.as_ref(),
+                        &PixmapPaint::default(),
+                        Transform::identity(),
+                        None,
+                    );
+                }
+                continue;
+            }
+            _ => {}
+        }
+
+        if skip_mask_depth > 0 {
+            continue;
+        }
         let Some(path) = build_path(scratch.path_cmds_for(cmd)) else {
             continue;
+        };
+        let pix: &mut Pixmap = match mattes.last_mut() {
+            Some(top) if top.in_mask => &mut top.mask,
+            Some(top) => &mut top.content,
+            None => root,
         };
         match cmd.paint {
             DrawPaint::Fill { color, rule } => {
@@ -259,7 +362,6 @@ fn render_cell(
             | DrawPaint::EndMatteLayer => {}
         }
     }
-    Ok(pix)
 }
 
 fn build_path(cmds: &[PathCmd]) -> Option<tiny_skia::Path> {
@@ -407,5 +509,51 @@ mod tests {
         let png_bytes = std::fs::read(&png_path).expect("read png");
         assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert!(png_bytes.len() > 256);
+    }
+
+    #[test]
+    fn inverted_alpha_matte_punches_clean_transparent_hole() {
+        let json = r#"{
+          "v": "5.12.0", "fr": 60, "ip": 0, "op": 30, "w": 32, "h": 32,
+          "layers": [
+            {
+              "ty": 4, "ind": 1, "td": 1, "ip": 0, "op": 30,
+              "ks": {"a":{"a":0,"k":[0,0]},"p":{"a":0,"k":[16,16]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}},
+              "shapes": [{"ty":"gr","it":[
+                {"ty":"rc","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[12,12]},"r":{"a":0,"k":0}},
+                {"ty":"fl","c":{"a":0,"k":[1,1,1,1]},"o":{"a":0,"k":100},"r":1},
+                {"ty":"tr","a":{"a":0,"k":[0,0]},"p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}
+              ]}]
+            },
+            {
+              "ty": 4, "ind": 2, "tt": 2, "ip": 0, "op": 30,
+              "ks": {"a":{"a":0,"k":[0,0]},"p":{"a":0,"k":[16,16]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}},
+              "shapes": [{"ty":"gr","it":[
+                {"ty":"rc","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[28,28]},"r":{"a":0,"k":0}},
+                {"ty":"fl","c":{"a":0,"k":[1,0,0,1]},"o":{"a":0,"k":100},"r":1},
+                {"ty":"tr","a":{"a":0,"k":[0,0]},"p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}
+              ]}]
+            }
+          ]
+        }"#;
+        let asset = LottieAsset::from_json(json).expect("matte asset");
+        let mut scratch = LottieEvalScratch::default();
+        scratch.evaluate_frame(asset.view(), 0.0);
+
+        // 1. Direct transparent canvas: inverted matte punches an alpha == 0 hole in center.
+        let mut pix = Pixmap::new(32, 32).expect("pixmap");
+        render_scratch_to_pixmap(&mut pix, &scratch, Transform::identity());
+        let center = pix.pixel(16, 16).expect("center");
+        let border = pix.pixel(6, 16).expect("border");
+        assert_eq!(center.alpha(), 0, "center must be punched transparent");
+        assert_eq!(border.red(), 255);
+        assert_eq!(border.alpha(), 255);
+
+        // 2. Through `render_cell` on light background: center shows clean white background.
+        let cell = render_cell(&asset, 0.0, 32, false, &mut scratch).expect("cell");
+        let cell_center = cell.pixel(16, 16).expect("cell center");
+        let cell_border = cell.pixel(6, 16).expect("cell border");
+        assert_eq!((cell_center.red(), cell_center.green(), cell_center.blue()), (255, 255, 255));
+        assert_eq!((cell_border.red(), cell_border.green(), cell_border.blue()), (255, 0, 0));
     }
 }

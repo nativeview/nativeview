@@ -426,8 +426,15 @@ fn validate_layers(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCo
                 {
                     return false;
                 }
-                if !validate_shape_slice(words, off, first_s, first_s + cnt_s, counts, &check_track)
-                {
+                if !validate_shape_slice(
+                    words,
+                    off,
+                    first_s,
+                    first_s + cnt_s,
+                    0,
+                    counts,
+                    &check_track,
+                ) {
                     return false;
                 }
             }
@@ -448,16 +455,19 @@ fn validate_shape_slice(
     off: &LottieSectionOffsets,
     start: usize,
     end: usize,
+    depth: usize,
     counts: &SectionCounts,
     check_track: &impl Fn(u32, u32) -> bool,
 ) -> bool {
-    let mut depth = 0usize;
-    for si in start..end {
+    if depth > LOTTIE_MAX_GROUP_DEPTH {
+        return false;
+    }
+    let mut si = start;
+    while si < end {
         let sb = off.shapes + si * LOTTIE_SHAPE_WORDS;
         match words[sb] {
             LOTTIE_SHAPE_GROUP_START => {
-                depth += 1;
-                if depth > LOTTIE_MAX_GROUP_DEPTH
+                if depth + 1 > LOTTIE_MAX_GROUP_DEPTH
                     || !check_track(words[sb + 1], 2)
                     || !check_track(words[sb + 2], 2)
                     || !check_track(words[sb + 3], 2)
@@ -466,12 +476,33 @@ fn validate_shape_slice(
                 {
                     return false;
                 }
-            }
-            LOTTIE_SHAPE_GROUP_END => {
-                if depth == 0 {
+                let child_count = words[sb + 8] as usize;
+                let Some(group_end) = si.checked_add(1).and_then(|s| s.checked_add(child_count))
+                else {
+                    return false;
+                };
+                if group_end >= end {
                     return false;
                 }
-                depth -= 1;
+                if words[off.shapes + group_end * LOTTIE_SHAPE_WORDS] != LOTTIE_SHAPE_GROUP_END {
+                    return false;
+                }
+                if !validate_shape_slice(
+                    words,
+                    off,
+                    si + 1,
+                    group_end,
+                    depth + 1,
+                    counts,
+                    check_track,
+                ) {
+                    return false;
+                }
+                si = group_end + 1;
+                continue;
+            }
+            LOTTIE_SHAPE_GROUP_END => {
+                return false;
             }
             LOTTIE_SHAPE_PATH => {
                 let fkf = words[sb + 8] as usize;
@@ -573,8 +604,9 @@ fn validate_shape_slice(
             }
             _ => return false,
         }
+        si += 1;
     }
-    depth == 0
+    true
 }
 
 fn check_comp_dag(

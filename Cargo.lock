@@ -4501,6 +4501,7 @@ dependencies = [
 name = "nativeview-animated-icons"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-codec",

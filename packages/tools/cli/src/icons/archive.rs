@@ -10,6 +10,10 @@ use super::animated::MotionProfile;
 
 const MAX_ZIP_ENTRIES: usize = 128;
 pub(crate) const MAX_ENTRY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+const MAX_TGZ_STREAM_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_TGZ_ENTRIES: usize = 16_384;
+const MAX_TGZ_TOTAL_BYTES: usize = 128 * 1024 * 1024;
 
 pub(crate) fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in std::fs::read_dir(dir)
@@ -27,13 +31,33 @@ pub(crate) fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Res
 }
 
 pub(crate) fn extract_tgz_entries(tgz_bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let gz = GzDecoder::new(tgz_bytes);
+    extract_tgz_entries_with_limits(
+        tgz_bytes,
+        MAX_TGZ_STREAM_BYTES,
+        MAX_TGZ_ENTRIES,
+        MAX_TGZ_TOTAL_BYTES,
+    )
+}
+
+fn extract_tgz_entries_with_limits(
+    tgz_bytes: &[u8],
+    max_stream_bytes: u64,
+    max_entries: usize,
+    max_total_bytes: usize,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let gz = GzDecoder::new(tgz_bytes).take(max_stream_bytes);
     let mut archive = tar::Archive::new(gz);
     let mut raw_entries = Vec::new();
+    let mut seen_entries = 0usize;
+    let mut total_buffered = 0usize;
     let entries = archive
         .entries()
         .map_err(|e| format!("failed to read tar archive: {e}"))?;
     for entry_res in entries {
+        seen_entries += 1;
+        if seen_entries > max_entries {
+            return Err(format!("tar archive entry count exceeds cap {max_entries}"));
+        }
         let mut entry = entry_res.map_err(|e| format!("corrupt tar entry: {e}"))?;
         if !entry.header().entry_type().is_file() {
             continue;
@@ -58,6 +82,12 @@ pub(crate) fn extract_tgz_entries(tgz_bytes: &[u8]) -> Result<Vec<(String, Vec<u
             .read_to_end(&mut buf)
             .map_err(|e| format!("failed reading {path_str}: {e}"))?;
         if buf.len() <= MAX_ENTRY_BYTES {
+            total_buffered = total_buffered
+                .checked_add(buf.len())
+                .filter(|&n| n <= max_total_bytes)
+                .ok_or_else(|| {
+                    format!("tar archive buffered bytes exceed cap {max_total_bytes}")
+                })?;
             raw_entries.push((path_str, buf));
         }
     }
@@ -204,6 +234,7 @@ fn read_zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
 
     let mut cd = RawCursor::new(&bytes[cd_offset..cd_end]);
     let mut out = Vec::with_capacity(total_entries);
+    let mut total_uncomp: usize = 0;
 
     for _ in 0..total_entries {
         if cd.take(4)? != b"PK\x01\x02" {
@@ -239,6 +270,16 @@ fn read_zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         if uncomp_size > MAX_ENTRY_BYTES {
             return Err(format!(
                 "ZIP entry {name:?} size {uncomp_size} exceeds cap {MAX_ENTRY_BYTES}"
+            ));
+        }
+        if comp_size > MAX_ENTRY_BYTES {
+            return Err(format!(
+                "ZIP entry {name:?} compressed size {comp_size} exceeds cap {MAX_ENTRY_BYTES}"
+            ));
+        }
+        if method == 0 && comp_size != uncomp_size {
+            return Err(format!(
+                "stored ZIP entry {name:?} compressed size {comp_size} != uncompressed size {uncomp_size}"
             ));
         }
 
@@ -277,6 +318,12 @@ fn read_zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
                 ));
             }
         };
+        total_uncomp = total_uncomp
+            .checked_add(data.len())
+            .filter(|&n| n <= MAX_ZIP_TOTAL_BYTES)
+            .ok_or_else(|| {
+                format!("ZIP archive total decompressed size exceeds cap {MAX_ZIP_TOTAL_BYTES}")
+            })?;
         out.push((name, data));
     }
     Ok(out)
@@ -439,5 +486,73 @@ mod tests {
         let tgz_pack = AnimatedIconPack::parse(&tgz_report.bytes).expect("parse tgz pack");
         assert_eq!(tgz_pack.prefix(), "generative-icons");
         assert!(tgz_pack.get("generative-icons:star").is_some());
+    }
+
+    #[test]
+    fn zip_rejects_oversized_comp_size_stored_mismatch_and_cumulative_cap() {
+        // 1. Crafted ZIP with oversized `comp_size` > MAX_ENTRY_BYTES even though `uncomp_size` is small.
+        let mut zip = build_test_zip(&[("a/x.json", b"{}", false)]);
+        let cd_pos = zip.windows(4).position(|w| w == b"PK\x01\x02").expect("cd");
+        let oversized = (super::MAX_ENTRY_BYTES as u32) + 1;
+        zip[cd_pos + 20..cd_pos + 24].copy_from_slice(&oversized.to_le_bytes());
+        let err = super::read_zip_entries(&zip).unwrap_err();
+        assert!(err.contains("compressed size"), "unexpected err: {err}");
+
+        // 2. Stored (method 0) entry where comp_size != uncomp_size must be rejected.
+        let mut zip_mismatch = build_test_zip(&[("a/x.json", b"{}", false)]);
+        let cd_pos2 = zip_mismatch
+            .windows(4)
+            .position(|w| w == b"PK\x01\x02")
+            .expect("cd2");
+        zip_mismatch[cd_pos2 + 24..cd_pos2 + 28].copy_from_slice(&4u32.to_le_bytes());
+        let err2 = super::read_zip_entries(&zip_mismatch).unwrap_err();
+        assert!(err2.contains("compressed size"), "unexpected err2: {err2}");
+
+        // 3. Cumulative decompressed bytes cap across entries (5 × 7 MiB = 35 MiB > 32 MiB cap).
+        let big_blob = vec![b' '; 7 * 1024 * 1024];
+        let zip_bomb = build_test_zip(&[
+            ("a/1.json", &big_blob, true),
+            ("a/2.json", &big_blob, true),
+            ("a/3.json", &big_blob, true),
+            ("a/4.json", &big_blob, true),
+            ("a/5.json", &big_blob, true),
+        ]);
+        let err3 = super::read_zip_entries(&zip_bomb).unwrap_err();
+        assert!(err3.contains("total decompressed size"), "unexpected err3: {err3}");
+    }
+
+    #[test]
+    fn tgz_enforces_entry_count_buffered_bytes_and_stream_caps() {
+        let mut tar_gz = GzEncoder::new(Vec::new(), Compression::default());
+        {
+            let mut tar_builder = tar::Builder::new(&mut tar_gz);
+            for i in 0..4 {
+                let payload = SAMPLE_JSON.as_bytes();
+                let mut hdr = tar::Header::new_gnu();
+                hdr.set_size(payload.len() as u64);
+                hdr.set_mode(0o644);
+                hdr.set_cksum();
+                tar_builder
+                    .append_data(&mut hdr, format!("package/icon-{i}.json"), payload)
+                    .expect("append");
+            }
+            tar_builder.finish().expect("finish tar");
+        }
+        let tgz = tar_gz.finish().expect("finish gz");
+
+        // Entry count cap.
+        let err_entries = super::extract_tgz_entries_with_limits(&tgz, 1024 * 1024, 2, 1024 * 1024)
+            .unwrap_err();
+        assert!(err_entries.contains("entry count"), "{err_entries}");
+
+        // Cumulative buffered bytes cap.
+        let err_bytes = super::extract_tgz_entries_with_limits(&tgz, 1024 * 1024, 16, 128)
+            .unwrap_err();
+        assert!(err_bytes.contains("buffered bytes"), "{err_bytes}");
+
+        // Gzip stream cap truncates oversized stream before full decompression.
+        let err_stream = super::extract_tgz_entries_with_limits(&tgz, 512, 16, 1024 * 1024)
+            .unwrap_err();
+        assert!(!err_stream.is_empty());
     }
 }

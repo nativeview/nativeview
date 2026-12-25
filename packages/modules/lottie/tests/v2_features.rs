@@ -3,12 +3,17 @@
 //! keyframed + alpha stops + focal points), alpha/inverted-alpha track mattes, and RTL mirroring.
 
 use nativeview_abi::{ColorRgba, Key64};
-use nativeview_lottie::policy::{LOTTIE_SLOT_COLOR, LOTTIE_SLOT_SCALAR};
+use nativeview_lottie::policy::{
+    LOTTIE_COMP_WORDS, LOTTIE_HEADER_WORDS, LOTTIE_LAYER_WORDS, LOTTIE_SHAPE_GROUP_START,
+    LOTTIE_SLOT_COLOR, LOTTIE_SLOT_SCALAR,
+};
 use nativeview_lottie::{
-    validate_lottie_slot_overrides_words, validate_lottie_words, DrawPaint,
-    GradientStopInput, LottieAsset, LottieBuilder, LottieDashItem, LottieDashKind,
-    LottieEvalOptions, LottieEvalScratch, LottieFillRule, LottieGradientKind, LottieMatteMode,
-    LottieSlotOverrides, LottieSpec, LottieStrokeCap, LottieStrokeJoin, PathCmd, TransformTracks,
+    compute_lottie_content_hash, validate_lottie_slot_overrides_words, validate_lottie_words,
+    DrawPaint, GradientStopInput, LottieAsset, LottieBuilder, LottieConfig, LottieDashItem,
+    LottieDashKind, LottieEvalOptions, LottieEvalScratch, LottieFillRule, LottieFit,
+    LottieGradientKind, LottieLoopMode, LottieMatteMode, LottiePlaybackState, LottieSlotOverrides,
+    LottieSpec, LottieStrokeCap, LottieStrokeJoin, PathCmd, TransformTracks,
+    LOTTIE_REDUCED_MOTION_BIT,
 };
 use nativeview_store::Rgba;
 use nativeview_test_support::measure_allocs;
@@ -415,6 +420,218 @@ fn masks_properties_subtract_lowers_to_inverted_matte() {
     assert_eq!(cmds[0].paint, DrawPaint::BeginMatteLayer);
     assert!(matches!(cmds[1].paint, DrawPaint::Fill { .. }));
     assert_eq!(cmds[2].paint, DrawPaint::BeginMatteMask { inverted: true });
-    assert!(matches!(cmds[3].paint, DrawPaint::Fill { .. }));
+    assert_eq!(cmds[3].paint, DrawPaint::Fill { color: ColorRgba::rgb(255, 255, 255), rule: LottieFillRule::NonZero });
     assert_eq!(cmds[4].paint, DrawPaint::EndMatteLayer);
+}
+
+#[test]
+fn validator_rejects_crafted_group_child_count_overflow() {
+    let mut b = LottieBuilder::new(24.0, 24.0, 60.0, 0.0, 30.0);
+    let p = b.vec2(12.0, 12.0);
+    let sz = b.vec2(10.0, 10.0);
+    let c = b.color(Rgba::rgb(255, 0, 0));
+    let op = b.scalar(100.0);
+    b.add_shape_layer(None, TransformTracks::default(), |sl| {
+        sl.group(TransformTracks::default(), |g| {
+            g.ellipse(p, sz);
+            g.fill(c, op, LottieFillRule::NonZero);
+        });
+    });
+    let asset = b.build();
+    let hdr = asset.header();
+    let shapes_off = LOTTIE_HEADER_WORDS
+        + (hdr.comp_count as usize) * LOTTIE_COMP_WORDS
+        + (hdr.layer_count as usize) * LOTTIE_LAYER_WORDS;
+    assert_eq!(asset.as_words()[shapes_off], LOTTIE_SHAPE_GROUP_START);
+
+    // Crafted child_count = 0xFFFF_FFFE with freshly re-sealed content hash must be rejected!
+    let mut bad = asset.as_words().to_vec();
+    bad[shapes_off + 8] = 0xFFFF_FFFE;
+    let h = compute_lottie_content_hash(&bad);
+    bad[2] = h as u32;
+    bad[3] = (h >> 32) as u32;
+    assert!(!validate_lottie_words(&bad));
+
+    // Wrong child_count pointing to a non-GROUP_END shape must also be rejected!
+    let mut mismatch = asset.as_words().to_vec();
+    mismatch[shapes_off + 8] = 1;
+    let h2 = compute_lottie_content_hash(&mismatch);
+    mismatch[2] = h2 as u32;
+    mismatch[3] = (h2 >> 32) as u32;
+    assert!(!validate_lottie_words(&mismatch));
+}
+
+#[test]
+fn slot_default_track_and_mismatched_nvls_kind_are_handled_safely() {
+    let mut b = LottieBuilder::new(24.0, 24.0, 60.0, 0.0, 30.0);
+    // Slot default is bright green, whereas inline track is pure blue.
+    let color_slot = b.add_color_slot("color.primary", Rgba::rgb(10, 220, 40));
+    let p = b.vec2(12.0, 12.0);
+    let sz = b.vec2(12.0, 12.0);
+    let inline_blue = b.color(Rgba::rgb(0, 0, 255));
+    let bound = b.bind_slot(inline_blue, color_slot);
+    let op = b.scalar(100.0);
+    b.add_shape_layer(None, TransformTracks::default(), |sl| {
+        sl.group(TransformTracks::default(), |g| {
+            g.ellipse(p, sz);
+            g.fill(bound, op, LottieFillRule::NonZero);
+        });
+    });
+    let asset = b.build();
+
+    // 1. With no NVLS override and no primary_color, `slot.default_track` wins over inline track!
+    let mut scratch = LottieEvalScratch::default();
+    scratch.evaluate_frame_with_options(asset.view(), 0.0, LottieEvalOptions::default());
+    let fill_default = scratch
+        .commands()
+        .iter()
+        .find_map(|c| match c.paint {
+            DrawPaint::Fill { color, .. } => Some(color),
+            _ => None,
+        })
+        .expect("default slot fill");
+    assert_eq!(fill_default, ColorRgba::rgba(10, 220, 40, 255));
+
+    // 2. Mismatched SCALAR / VEC2 NVLS override on a color slot is ignored (alpha stays 255, not 0)!
+    let bad_scalar = LottieSlotOverrides::new()
+        .with_scalar("color.primary", 42.0)
+        .build();
+    scratch.evaluate_frame_with_options(
+        asset.view(),
+        0.0,
+        LottieEvalOptions {
+            slots: Some(bad_scalar.view()),
+            primary_color: None,
+            mirror_x: false,
+        },
+    );
+    let fill_after_scalar = scratch
+        .commands()
+        .iter()
+        .find_map(|c| match c.paint {
+            DrawPaint::Fill { color, .. } => Some(color),
+            _ => None,
+        })
+        .expect("fill after mismatched scalar override");
+    assert_eq!(fill_after_scalar, ColorRgba::rgba(10, 220, 40, 255));
+
+    let bad_vec2 = LottieSlotOverrides::new()
+        .with_vec2("color.primary", [0.5, 0.5])
+        .build();
+    scratch.evaluate_frame_with_options(
+        asset.view(),
+        0.0,
+        LottieEvalOptions {
+            slots: Some(bad_vec2.view()),
+            primary_color: Some(ColorRgba::rgba(200, 50, 80, 255)),
+            mirror_x: false,
+        },
+    );
+    let fill_after_vec2 = scratch
+        .commands()
+        .iter()
+        .find_map(|c| match c.paint {
+            DrawPaint::Fill { color, .. } => Some(color),
+            _ => None,
+        })
+        .expect("fill after mismatched vec2 override");
+    assert_eq!(fill_after_vec2, ColorRgba::rgba(200, 50, 80, 255));
+}
+
+#[test]
+fn radial_gradient_focal_clamps_under_non_uniform_scale() {
+    let mut b = LottieBuilder::new(100.0, 100.0, 60.0, 0.0, 30.0);
+    let grad = b.add_static_gradient(&[
+        GradientStopInput::rgb(0.0, 1.0, 0.0, 0.0),
+        GradientStopInput::rgb(1.0, 0.0, 0.0, 1.0),
+    ]);
+    let scale_non_uniform = b.vec2(20.0, 200.0); // 0.2x on X, 2.0x on Y
+    let p = b.vec2(0.0, 0.0);
+    let sz = b.vec2(40.0, 40.0);
+    let s_pt = b.vec2(0.0, 0.0);
+    let e_pt = b.vec2(50.0, 0.0);
+    let op = b.scalar(100.0);
+    let hl_len = b.scalar(95.0);
+    let hl_ang = b.scalar(90.0);
+    b.add_shape_layer(
+        None,
+        TransformTracks {
+            scale: scale_non_uniform,
+            ..TransformTracks::default()
+        },
+        |sl| {
+            sl.group(TransformTracks::default(), |g| {
+                g.ellipse(p, sz);
+                g.gradient_fill(
+                    LottieGradientKind::Radial,
+                    s_pt,
+                    e_pt,
+                    op,
+                    Some(hl_len),
+                    Some(hl_ang),
+                    grad,
+                    LottieFillRule::NonZero,
+                );
+            });
+        },
+    );
+    let asset = b.build();
+    let mut scratch = LottieEvalScratch::default();
+    scratch.evaluate_frame(asset.view(), 0.0);
+    let (start, end, focal) = scratch
+        .commands()
+        .iter()
+        .find_map(|c| match c.paint {
+            DrawPaint::GradientFill {
+                kind: LottieGradientKind::Radial,
+                start,
+                end,
+                focal,
+                ..
+            } => Some((start, end, focal)),
+            _ => None,
+        })
+        .expect("radial gradient");
+    let radius = (end[0] - start[0]).hypot(end[1] - start[1]);
+    let fdist = (focal[0] - start[0]).hypot(focal[1] - start[1]);
+    assert!(
+        fdist <= radius * 0.99 + 1e-4,
+        "focal distance {fdist} must stay within 0.99 * radius ({radius})"
+    );
+}
+
+#[test]
+fn reduced_motion_poster_frame_clamps_to_asset_range_not_segment() {
+    let cfg = LottieConfig::sanitize(
+        true,
+        LottieLoopMode::Once,
+        LottieFit::Contain,
+        LOTTIE_REDUCED_MOTION_BIT,
+        1.0,
+        -1.0,
+        30.0, // deselect segment [30..60]
+        60.0,
+        0.0, // explicit reduced_motion_frame = rest (0.0)
+        1,
+        None,
+    );
+    assert_eq!(cfg.resolve_poster_frame(0.0, 60.0), 0.0);
+    let step = LottiePlaybackState::new().step(&cfg, 60.0, 0.0, 60.0, 123, 0.016);
+    assert_eq!(step.frame, 0.0);
+
+    // When reduced_motion_frame is unset (< 0.0), defaults to seg_start (30.0).
+    let cfg_default = LottieConfig::sanitize(
+        true,
+        LottieLoopMode::Once,
+        LottieFit::Contain,
+        LOTTIE_REDUCED_MOTION_BIT,
+        1.0,
+        -1.0,
+        30.0,
+        60.0,
+        -1.0,
+        1,
+        None,
+    );
+    assert_eq!(cfg_default.resolve_poster_frame(0.0, 60.0), 30.0);
 }

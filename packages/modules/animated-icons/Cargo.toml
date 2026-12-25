@@ -7,9 +7,13 @@ description = "Zero-cost animated vector icon definitions, binary NVAP v1 icon p
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-publish = false
 keywords = ["nativeview", "animated-icons", "lottie", "icons", "vector"]
 categories = ["gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**", "examples/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
@@ -28,12 +32,17 @@ nativeview-store = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-lottie-skia = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
 
 [lints]
 workspace = true

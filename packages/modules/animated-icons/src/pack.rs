@@ -8,12 +8,11 @@ use nativeview_codec::ByteReader;
 use nativeview_hash::Key64;
 use nativeview_lottie::{validate_lottie_words, LottieAsset};
 
-use crate::def::{AnimatedIconFlags, ResolvedAnimatedIcon};
+use crate::def::ResolvedAnimatedIcon;
 use crate::format::{
-    parse_header_bytes, parse_header_words, parse_header_words_const, parse_metadata,
-    read_index_entry_bytes, read_index_entry_words, read_name_at, AnimatedIconIndexEntry,
-    AnimatedIconPackError, AnimatedIconPackHeader, AnimatedIconPackInfo, ByteLen,
-    NVAP_INDEX_ENTRY_BYTES, NVAP_INDEX_ENTRY_WORDS,
+    parse_header_bytes, parse_metadata, read_index_entry_bytes, read_name_at,
+    AnimatedIconIndexEntry, AnimatedIconPackError, AnimatedIconPackHeader, AnimatedIconPackInfo,
+    NVAP_INDEX_ENTRY_BYTES,
 };
 use crate::{icon_key, icon_key_parts};
 
@@ -335,206 +334,7 @@ impl OwnedAnimatedIconPack {
     }
 }
 
-/// Zero-allocation, 4-byte word-aligned static `NVAP` v1 pack (`&'static [u32]`).
-///
-/// Embedded via `nativeview_animated_icons_macros::animated_icon_pack!`: every dynamic lookup
-/// (`get`, `get_key`, `get_name`, `get_words`) returns a `&'static [u32]`-backed [`LottieAsset`]
-/// with **zero heap allocations** and **zero byte copies**.
-#[derive(Debug, Clone, Copy)]
-pub struct StaticAnimatedIconPack {
-    words: &'static [u32],
-    header: AnimatedIconPackHeader,
-    prefix: &'static str,
-}
-
-impl StaticAnimatedIconPack {
-    /// Compile-time `const fn` constructor over a 4-byte-aligned `NVAP` v1 word buffer.
-    ///
-    /// Validates header, section layout, XXH64 seal, sorted index keys, flags, and blob bounds at
-    /// compile time (panics on invalid packs, failing const-eval).
-    #[must_use]
-    pub const fn from_static_words_const(words: &'static [u32], prefix: &'static str) -> Self {
-        let maybe = parse_header_words_const(words);
-        assert!(maybe.is_some(), "invalid static NVAP animated icon pack words");
-        let header = match maybe {
-            Some(h) => h,
-            None => AnimatedIconPackHeader {
-                version: 0,
-                flags: 0,
-                icon_count: 0,
-                meta_offset: 0,
-                meta_len: ByteLen::ZERO,
-                index_offset: 0,
-                names_offset: 0,
-                names_len: ByteLen::ZERO,
-                blobs_offset: 0,
-                blob_word_count: 0,
-                pack_hash: 0,
-            },
-        };
-        let base = header.index_offset as usize / 4;
-        let count = header.icon_count as usize;
-        let mut prev_set = false;
-        let mut prev_key = 0u64;
-        let mut i = 0usize;
-        while i < count {
-            let w_idx = base + i * NVAP_INDEX_ENTRY_WORDS;
-            let key = (words[w_idx] as u64) | ((words[w_idx + 1] as u64) << 32);
-            let word_off = words[w_idx + 2];
-            let word_len = words[w_idx + 3];
-            let flags = AnimatedIconFlags(words[w_idx + 4]);
-            assert!(
-                !prev_set || key > prev_key,
-                "unsorted or duplicate NVAP index key"
-            );
-            assert!(flags.is_valid() && word_len > 0, "invalid NVAP index entry");
-            assert!(
-                word_off as u64 + word_len as u64 <= header.blob_word_count as u64,
-                "NVAP index entry out of blob bounds"
-            );
-            prev_set = true;
-            prev_key = key;
-            i += 1;
-        }
-        Self {
-            words,
-            header,
-            prefix,
-        }
-    }
-
-    /// Strictly validates and wraps a `'static` aligned `NVAP` v1 word buffer, verifying header,
-    /// metadata prefix, sorted keys, bounds, and every `nv.res.lottie` blob.
-    pub fn from_static_words(
-        words: &'static [u32],
-        prefix: &'static str,
-    ) -> Result<Self, AnimatedIconPackError> {
-        let header = parse_header_words(words)?;
-        let meta_start = header.meta_offset as usize / 4;
-        let meta_words = header.meta_len.as_usize().div_ceil(4);
-        let mut meta_buf = Vec::with_capacity(meta_words * 4);
-        for &w in words
-            .get(meta_start..meta_start + meta_words)
-            .ok_or(AnimatedIconPackError::BadSectionLayout("meta word range"))?
-        {
-            meta_buf.extend_from_slice(&w.to_le_bytes());
-        }
-        meta_buf.truncate(header.meta_len.as_usize());
-        let info = parse_metadata(&meta_buf, header.icon_count, header.has_names())?;
-        if info.prefix != prefix {
-            return Err(AnimatedIconPackError::CorruptMetadata(format!(
-                "prefix mismatch: expected {prefix:?}, pack has {:?}",
-                info.prefix
-            )));
-        }
-        let index_word_base = header.index_offset as usize / 4;
-        let blob_word_base = header.blobs_offset as usize / 4;
-        let mut prev_key: Option<u64> = None;
-        let mut validated_blobs: HashSet<(u32, u32)> = HashSet::new();
-        for i in 0..header.icon_count as usize {
-            let entry =
-                read_index_entry_words(words, index_word_base + i * NVAP_INDEX_ENTRY_WORDS)
-                    .ok_or(AnimatedIconPackError::InvalidIndexEntry)?;
-            if let Some(prev) = prev_key
-                && entry.key.0 <= prev
-            {
-                return Err(AnimatedIconPackError::UnsortedOrDuplicateKey);
-            }
-            prev_key = Some(entry.key.0);
-            validate_entry_bounds(entry, header)?;
-            let range = (entry.word_offset, entry.word_len.get());
-            if validated_blobs.insert(range) {
-                let start = blob_word_base + entry.word_offset as usize;
-                let end = start + entry.word_len.as_usize();
-                let slice = words
-                    .get(start..end)
-                    .ok_or(AnimatedIconPackError::InvalidIndexEntry)?;
-                if !validate_lottie_words(slice) {
-                    return Err(AnimatedIconPackError::InvalidLottieBlob);
-                }
-            }
-        }
-        Ok(Self {
-            words,
-            header,
-            prefix,
-        })
-    }
-
-    /// Returns the collection prefix.
-    #[inline]
-    #[must_use]
-    pub const fn prefix(self) -> &'static str {
-        self.prefix
-    }
-
-    /// Returns the number of icons indexed in this static pack.
-    #[inline]
-    #[must_use]
-    pub const fn len(self) -> usize {
-        self.header.icon_count as usize
-    }
-
-    /// Returns `true` if this static pack contains zero icons.
-    #[inline]
-    #[must_use]
-    pub const fn is_empty(self) -> bool {
-        self.header.icon_count == 0
-    }
-
-    /// O(log N) binary search returning `(&'static [u32], AnimatedIconFlags)` with **zero heap
-    /// allocations**.
-    #[inline]
-    #[must_use]
-    pub fn get_words(self, key: Key64) -> Option<(&'static [u32], AnimatedIconFlags)> {
-        let mut lo = 0usize;
-        let mut hi = self.header.icon_count as usize;
-        let base = self.header.index_offset as usize / 4;
-        while lo < hi {
-            let mid = lo + ((hi - lo) >> 1);
-            let entry = read_index_entry_words(self.words, base + mid * NVAP_INDEX_ENTRY_WORDS)?;
-            if entry.key.0 == key.0 {
-                let blob_base =
-                    self.header.blobs_offset as usize / 4 + entry.word_offset as usize;
-                let slice = self
-                    .words
-                    .get(blob_base..blob_base + entry.word_len.as_usize())?;
-                return Some((slice, entry.flags));
-            }
-            if entry.key.0 < key.0 {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        None
-    }
-
-    /// O(log N) lookup returning a zero-allocation `&'static [u32]`-backed [`ResolvedAnimatedIcon`].
-    #[inline]
-    #[must_use]
-    pub fn get_key(self, key: Key64) -> Option<ResolvedAnimatedIcon> {
-        let (slice, flags) = self.get_words(key)?;
-        let asset = LottieAsset::from_static_words(slice)?;
-        Some(ResolvedAnimatedIcon::new(asset, flags))
-    }
-
-    /// Zero-allocation lookup by short name (e.g. `"heart"`).
-    #[inline]
-    #[must_use]
-    pub fn get_name(self, short_name: &str) -> Option<ResolvedAnimatedIcon> {
-        self.get_key(icon_key_parts(self.prefix, short_name))
-    }
-
-    /// Zero-allocation lookup by full `"<prefix>:<name>"` identifier.
-    #[inline]
-    #[must_use]
-    pub fn get(self, full_id: &str) -> Option<ResolvedAnimatedIcon> {
-        self.get_key(icon_key(full_id))
-    }
-}
-
-fn validate_entry_bounds(
+pub(crate) fn validate_entry_bounds(
     entry: AnimatedIconIndexEntry,
     header: AnimatedIconPackHeader,
 ) -> Result<(), AnimatedIconPackError> {
@@ -564,7 +364,7 @@ fn validate_entry(
 }
 
 /// Bounded Levenshtein edit distance returning `None` when distance exceeds `max_dist`.
-fn edit_distance_bounded(a: &[u8], b: &[u8], max_dist: usize) -> Option<usize> {
+pub(crate) fn edit_distance_bounded(a: &[u8], b: &[u8], max_dist: usize) -> Option<usize> {
     if a.len().abs_diff(b.len()) > max_dist {
         return None;
     }
