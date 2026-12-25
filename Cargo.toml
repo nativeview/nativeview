@@ -5,6 +5,7 @@ members = [
     "packages/core/hash",
     "packages/framework/hybrid-web",
     "packages/framework/timer",
+    "packages/framework/tui-app",
     "packages/core/codec",
     "packages/core/crdt",
     "packages/core/abi",
@@ -395,6 +396,7 @@ nativeview-backend-skia = { version = "=0.1.0", path = "packages/backends/skia" 
 nativeview-backend-skia-desktop = { version = "=0.1.0", path = "packages/backends/skia-desktop" }
 nativeview-backend-svg = { version = "=0.1.0", path = "packages/backends/svg" }
 nativeview-backend-tui = { version = "=0.1.0", path = "packages/backends/tui" }
+nativeview-tui-app = { version = "=0.1.0", path = "packages/framework/tui-app" }
 nativeview-backend-web = { version = "=0.1.0", path = "packages/backends/web" }
 nativeview-backend-web-runtime = { version = "=0.1.0", path = "packages/backends/web-runtime" }
 nativeview-accessibility = { version = "=0.1.0", path = "packages/modules/accessibility" }

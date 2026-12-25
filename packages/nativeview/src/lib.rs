@@ -314,7 +314,7 @@ pub mod modules;
 #[cfg(feature = "desktop")]
 pub mod desktop;
 
-/// Terminal TUI helpers registering standard TUI capability systems onto [`backends::tui::TuiBackend`].
+/// Runs apps in a terminal ([`tui::run_reactive_app`]) with all standard controls.
 #[cfg(feature = "tui")]
 pub mod tui;
 

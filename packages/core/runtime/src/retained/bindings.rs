@@ -1,5 +1,5 @@
 //! Shared `NV_IFACE_HOST = 5`, `NV_IFACE_DIRECT_HOST = 6`, and `NvSurfaceApi::set_wake_callback`
-//! binding lifecycle for retained hosts (`skia-desktop`, `tui-shell`).
+//! binding lifecycle for retained hosts (`skia-desktop`, `tui-app`).
 
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -77,7 +77,7 @@ pub fn new_direct_surface_binding(
 }
 
 /// Shared `NV_IFACE_HOST = 5`, `NV_IFACE_DIRECT_HOST = 6`, and C-ABI wake callback lifecycle state
-/// for retained host shells (`skia-desktop`, `tui-shell`).
+/// for retained host shells (`skia-desktop`, `tui-app`).
 ///
 /// # Drop Order Invariant
 /// Callers MUST declare the hosted app/instance **before** [`HostBindingState`] and unbind it

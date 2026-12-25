@@ -1,8 +1,6 @@
-//! TUI host session driving either an in-process [`ReactiveSurface`] or a hot-reloaded
-//! `HotAppInstance` (`--dylib` + `--ws` with `client_kind: "tui"`) over [`TuiBackend`].
+//! The event loop of a terminal: draws the app, routes input, answers signals and hot reload.
 
 use std::io;
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,84 +12,68 @@ use nativeview_backend_tui::terminal::probe::{
     color_scheme_from_bg, run_startup_probe, TerminalCaps,
 };
 use nativeview_backend_tui::terminal::tty::{self, TtyDriver, TtyRead};
-use nativeview_backend_tui::ScreenMode;
 use nativeview_clipboard::Osc52Clipboard;
 use nativeview_engine::{HotPatchMsg, TickDemand};
 use nv_runtime::{PendingReloadAckTracker, RetainedSession};
 
-use crate::app_scene::{register_global_app_scene, TuiAppScene};
-use crate::cli::LaunchTarget;
+use crate::scene::{register_global_app_scene, TuiAppScene};
 use crate::clipboard::{
     register_global_clipboard, Osc52TextExchange, TerminalIo, TtyOsc52Transport,
 };
 use crate::dispatch::handle_terminal_input;
 use crate::host::{register_global_system_env, AppHost, TuiSystemEnv};
+use crate::{TuiAppOptions, TuiAppSource, TuiSystems};
 
 const ESC_TIMEOUT: Duration = Duration::from_millis(35);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(150);
 const OSC11_QUERY_SEQ: &[u8] = b"\x1b]11;?\x1b\\";
 const CELL_PIXEL_REPROBE_SEQ: &[u8] = b"\x1b[16t\x1b[14t";
 
-/// Resolves the initial headless screenshot [`ColorScheme`] from `NV_COLOR_SCHEME` (`dark`|`light`),
-/// defaulting to [`ColorScheme::Dark`].
-fn env_screenshot_color_scheme() -> ColorScheme {
-    std::env::var("NV_COLOR_SCHEME")
-        .ok()
-        .and_then(|v| ColorScheme::parse(&v))
-        .unwrap_or(ColorScheme::Dark)
-}
-
-/// Renders one headless frame of `target` at `cols × rows` and writes the plain-text cell grid
-/// (or a truecolor `.svg` snapshot when `out_path` ends with `.svg`) to `out_path` (or stdout when
-/// `out_path == "-"`).
-pub(crate) fn run_headless_screenshot(
-    target: &LaunchTarget,
+/// Draws one frame of `source` without a terminal, at `cols` by `rows` cells.
+pub(crate) fn snapshot(
+    source: TuiAppSource,
+    options: &TuiAppOptions,
+    systems: TuiSystems,
     cols: u16,
     rows: u16,
-    out_path: &Path,
-    theme: Option<ColorScheme>,
-    props: &[(String, String)],
-    screen_mode: ScreenMode,
-) -> Result<(), String> {
-    let initial_scheme = theme.unwrap_or_else(env_screenshot_color_scheme);
-    let tui_sys_env = Arc::new(TuiSystemEnv::new(initial_scheme));
-    let _sys_env_ops_guard = register_global_system_env(&tui_sys_env);
+) -> Result<TuiSnapshot, String> {
+    let scheme = options.color_scheme.unwrap_or(ColorScheme::Dark);
+    let sys_env = Arc::new(TuiSystemEnv::new(scheme));
+    let _sys_env_ops_guard = register_global_system_env(&sys_env);
     let session = RetainedSession::new(30_000);
     let mut host = AppHost::open(
-        target,
+        source,
+        systems,
         cols,
         rows,
-        initial_scheme,
+        scheme,
         Some(session.services()),
-        props,
+        &options.props,
     )?;
-    host.backend_mut().set_screen_mode(screen_mode);
-    let _ = host.drain_direct_host_events();
+    host.backend_mut().set_screen_mode(options.screen_mode);
+    let _ = host.drain_async_and_direct();
     host.commit_frame(FrameId(1))?;
     host.ensure_painted();
-    let is_svg = out_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-    let output = if is_svg {
-        host.backend().snapshot_svg()
-    } else {
-        host.backend().snapshot_text()
-    };
-    if out_path == Path::new("-") {
-        print!("{output}");
-    } else {
-        std::fs::write(out_path, output)
-            .map_err(|e| format!("failed to write screenshot '{}': {e}", out_path.display()))?;
-    }
-    Ok(())
+    Ok(TuiSnapshot {
+        text: host.backend().snapshot_text(),
+        svg: host.backend().snapshot_svg(),
+    })
 }
 
-struct ImageWakeGuard;
+/// One frame of an app as a terminal shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TuiSnapshot {
+    /// The characters, one line per row.
+    pub text: String,
+    /// The same frame with its colors.
+    pub svg: String,
+}
 
-impl Drop for ImageWakeGuard {
+struct ContentWakeGuard(TuiSystems);
+
+impl Drop for ContentWakeGuard {
     fn drop(&mut self) {
-        nativeview::tui::set_shared_image_wake_sink(None);
+        (self.0.set_wake)(None);
     }
 }
 
@@ -154,14 +136,19 @@ fn handle_suspend_resume(
     Ok(true)
 }
 
-/// Runs the live interactive terminal event loop over a real TTY with RAII restoration.
-pub(crate) fn run_interactive(
-    target: &LaunchTarget,
-    ws_url: Option<String>,
-    theme: Option<ColorScheme>,
-    props: &[(String, String)],
-    screen_mode: ScreenMode,
+/// Runs `source` in the terminal of this process until it quits, and restores the terminal.
+pub(crate) fn run(
+    source: TuiAppSource,
+    options: TuiAppOptions,
+    systems: TuiSystems,
 ) -> Result<(), String> {
+    let TuiAppOptions {
+        title,
+        color_scheme: theme,
+        screen_mode,
+        ws_url,
+        props,
+    } = options;
     let mut tty = TtyDriver::enter_with_mode(screen_mode.is_alt_screen())
         .map_err(|e| format!("failed to enter raw TTY mode: {e}"))?;
     let mut decoder = VtInputDecoder::new();
@@ -202,22 +189,23 @@ pub(crate) fn run_interactive(
         let services = Arc::clone(session.services());
         Arc::new(move || services.request_frame_wake())
     };
-    nativeview::tui::set_shared_image_wake_sink(Some(Arc::clone(&app_wake)));
-    let _image_wake_guard = ImageWakeGuard;
+    (systems.set_wake)(Some(Arc::clone(&app_wake)));
+    let _content_wake_guard = ContentWakeGuard(systems);
     let initial_vp =
         nativeview_backend_tui::CellMetrics::default().viewport_for_cells(size.cols, size.rows);
     let tui_app_scene = Arc::new(TuiAppScene::new(initial_vp, wake_fn));
     let _app_scene_ops_guard = register_global_app_scene(&tui_app_scene);
-    if matches!(target, LaunchTarget::Demo) {
-        let _ = tui_app_scene.set_surface_title(SurfaceId::ROOT.raw(), "Native View TUI");
+    if let Some(title) = &title {
+        let _ = tui_app_scene.set_surface_title(SurfaceId::ROOT.raw(), title);
     }
     let mut host = AppHost::open(
-        target,
+        source,
+        systems,
         size.cols,
         size.rows,
         initial_scheme,
         Some(session.services()),
-        props,
+        &props,
     )?;
     host.backend_mut().configure_from_caps(&caps, size);
     host.backend_mut().set_screen_mode(screen_mode);

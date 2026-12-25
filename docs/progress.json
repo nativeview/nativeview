@@ -568,6 +568,12 @@
         "summary": "Executor-agnostic cancel-on-drop sleep_ms(ms) future shared by nativeview-ui Tooltip delays, nativeview-query backoff, and nativeview-http-web: single lazy Condvar timer thread natively, setTimeout/clearTimeout on wasm32, waking through the runtime WakeBridge on every host."
       },
       {
+        "id": "tui-app",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Terminal app runner (run, snapshot, TuiAppSource, TuiAppOptions, TuiSystems): event loop over nativeview-backend-tui, keyboard/mouse/paste dispatch, OSC 52 clipboard, window title, terminal color scheme, suspend/resume, and hot reload, with PTY tests and Criterion snapshot benches."
+      },
+      {
         "id": "ui",
         "level": "L2",
         "disposition": "keep-and-harden",
@@ -2358,7 +2364,7 @@
         "id": "tui-shell",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "Binary-only terminal host running NvAppModule apps over TuiBackend with raw-mode TTY event loop, mouse/keyboard/resize dispatch, OSC 52 clipboard and OSC 11/DEC mode 2031 theme integration, all 23 standard TUI module leaves registered via nativeview::tui, hot-reload dylib session support, PTY E2E tests, and headless text-grid screenshot mode.",
+        "summary": "Binary-only terminal host running NvAppModule apps through nativeview-tui-app over TuiBackend with raw-mode TTY event loop, mouse/keyboard/resize dispatch, OSC 52 clipboard and OSC 11/DEC mode 2031 theme integration, all 23 standard TUI module leaves registered via nativeview::tui, hot-reload dylib session support, PTY E2E tests, and headless text-grid screenshot mode.",
         "gaps": [
           "Windows ConPTY PTY E2E coverage and live multi-terminal visual verification remain in progress (M6)."
         ]

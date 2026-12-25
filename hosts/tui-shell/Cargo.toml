@@ -18,6 +18,7 @@ nativeview = { path = "../../packages/nativeview", default-features = false, fea
 nativeview-abi = { workspace = true }
 nativeview-app-scene = { workspace = true }
 nativeview-backend-tui = { workspace = true }
+nativeview-tui-app = { workspace = true }
 nativeview-glass-tui = { workspace = true }
 nativeview-lottie-tui = { workspace = true }
 nativeview-particles-tui = { workspace = true }

@@ -1,6 +1,6 @@
 //! Shared retained-host session primitives ([`RetainedSession`], [`RetainedFrameClock`],
 //! [`dispatch_with_close_request`], and [`classify_unconsumed_key`]) reused across
-//! `nativeview-backend-skia-desktop` and `hosts/tui-shell` without coupling either to winit, GPU,
+//! `nativeview-backend-skia-desktop` and `nativeview-tui-app` without coupling either to winit, GPU,
 //! AccessKit, or terminal I/O.
 
 use std::sync::Arc;

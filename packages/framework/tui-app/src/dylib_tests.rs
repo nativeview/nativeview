@@ -18,11 +18,11 @@ use nativeview_tables::tables::{
 use nativeview_test_support::loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
 use nv_runtime::RetainedSession;
 
-use crate::cli::LaunchTarget;
 use crate::clipboard::Osc52TextExchange;
 use crate::dispatch::handle_terminal_input;
 use crate::host::{register_global_system_env, AppHost, TuiSystemEnv};
-use crate::tests::GLOBAL_DIRECT_TEST_LOCK;
+use crate::tests::{GLOBAL_DIRECT_TEST_LOCK, SYSTEMS};
+use crate::TuiAppSource;
 
 struct NullOsc52Transport;
 
@@ -309,7 +309,8 @@ fn hot_dylib_clean_frames_direct_ffi_wake_tick_and_reload_lifecycle() {
     let session = RetainedSession::new(30_000);
 
     let mut host = AppHost::open(
-        &LaunchTarget::Dylib(dylib_v1),
+        TuiAppSource::Dylib(dylib_v1),
+        SYSTEMS,
         80,
         24,
         ColorScheme::Dark,

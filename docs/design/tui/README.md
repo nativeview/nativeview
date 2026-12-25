@@ -9,7 +9,7 @@
 
 ## 1. Goal
 
-Add a terminal render target (`packages/backends/tui` + `hosts/tui-shell`) to `native-view-engine` with long-term parity for every UI, interaction, and rendering capability that makes sense in a terminal, including inline pixel graphics (Kitty Unicode placeholders, iTerm2, Sixel) and sub-cell fallbacks (half/quadrant/sextant blocks, braille).
+Add a terminal render target (`packages/backends/tui` + `packages/framework/tui-app` + `hosts/tui-shell`) to `native-view-engine` with long-term parity for every UI, interaction, and rendering capability that makes sense in a terminal, including inline pixel graphics (Kitty Unicode placeholders, iTerm2, Sixel) and sub-cell fallbacks (half/quadrant/sextant blocks, braille).
 
 The target runs in-process over `NodeStore` (`StoreBackend`) and supports cross-boundary `NV02` / `nv dev` hot reload via `StoreWireReplica`, with zero steady-state per-frame heap allocations (`CountingAlloc`) and full Unix + Windows ConPTY support.
 
@@ -18,7 +18,11 @@ The target runs in-process over `NodeStore` (`StoreBackend`) and supports cross-
 ## 2. Architecture
 
 ```
-hosts/tui-shell (binary only)
+hosts/tui-shell (binary only: arguments, demo, every module leaf)
+  │                         an app binary (nativeview::tui::run_reactive_app)
+  └───────────┬───────────────────────┘
+              ▼
+packages/framework/tui-app (nativeview-tui-app)
   ├─ Own tty driver (rustix termios / windows-sys console) + RAII restore + panic/signal hooks
   ├─ Own sans-I/O VT input decoder on vtparse 0.7 (keys, Kitty kbd, SGR 1006/1016, focus, paste, replies)
   ├─ One-RTT startup capability probe (DA1 sentinel) + TimerVsyncPacer frame loop
@@ -99,7 +103,7 @@ packages/modules/<cap>/tui/ (opt-in leaves)
 
 - **M1 — Boxes and text live**
   - `packages/backends/tui`: cell `ReplaySink` over `LaidOutScene` + `CompositorScene` (filled/snapped/rounded rects, box-drawing borders, rounded corners `╭╮╰╯`, opacity via color blend, clips, outline/focus ring, scrollbar thumb, backdrop, text/paragraph); fixed-size `Copy` cell grid + grapheme arena + zero-alloc `BufferDiff`; cell `TextMeasurer` sharing one line breaker with the painter; ANSI flusher with mode 2026 synchronized output, color depth downgrade, and OSC 8 hyperlinks.
-  - `hosts/tui-shell`: `vtparse 0.7` sans-I/O decoder + `rustix`/`windows-sys` tty driver, one-RTT startup capability probe with DA1 sentinel, RAII terminal guard + panic hook + `SIGINT`/`SIGTERM` restore, resize handling, `TimerVsyncPacer` loop, hardware cursor (`CUP`/`DECSCUSR`) positioned at the focused caret each frame, key/mouse/focus/paste -> `EventBatchBuf`, `Tab` focus traversal, close-request routing via `nativeview_abi::CLOSE_KEY_ESCAPE`, scroll wheel/keys, and `--screenshot` as text.
+  - `packages/framework/tui-app`: `vtparse 0.7` sans-I/O decoder + `rustix`/`windows-sys` tty driver, one-RTT startup capability probe with DA1 sentinel, RAII terminal guard + panic hook + `SIGINT`/`SIGTERM` restore, resize handling, `TimerVsyncPacer` loop, hardware cursor (`CUP`/`DECSCUSR`) positioned at the focused caret each frame, key/mouse/focus/paste -> `EventBatchBuf`, `Tab` focus traversal, close-request routing via `nativeview_abi::CLOSE_KEY_ESCAPE`, scroll wheel/keys, and `--screenshot` as text.
   - Text goldens via `nativeview_test_support::golden::assert_text_golden`. Composed `nativeview-ui` widgets render out of the box.
 - **M2 — Shared seams, first module leaves & `nv dev -t tui`**
   - Extract shared seams (Decisions #7 and #8) and land `TuiTableSystem` with `button`, `checkbox`, and `toggle` leaves (each landed verified, respecting the L3 non-stub rule).
@@ -127,7 +131,7 @@ packages/modules/<cap>/tui/ (opt-in leaves)
 - `[INV:backend-no-capability-names]`: zero module tokens in `packages/backends/tui` file or item names (use `raster_id`, not `image_id`; `uri_id`, not `link_*`).
 - Eviction guards: zero `image`/`link`/`text-input`/`table-semantics` symbols in core or backends.
 - Close-request routing strictly via `nativeview_abi::CLOSE_KEY_ESCAPE` and `LaidOutScene::dispatch_routing_close_request` (`[INV:close-request-single-path]`).
-- Never read `Layout::DISPLAY` directly in `packages/backends/tui` or `hosts/tui-shell` (`[INV:host-effective-display]`).
+- Never read `Layout::DISPLAY` directly in `packages/backends/tui`, `packages/framework/tui-app`, or `hosts/tui-shell` (`[INV:host-effective-display]`).
 - L3 modules cannot list `stub` leaves in `docs/progress.json`: every TUI leaf on an L3 module lands verified or stays out of tree.
 - `[INV:no-duplicate-functions]`, `[INV:max-650-lines]`, `[INV:no-flat-dir-clutter]` (`<= 16` `.rs` files/dir), and `[INV:no-stutter-names]`.
 

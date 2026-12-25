@@ -6,86 +6,25 @@
 //! `Input`, `NativeSegmentedControl`, `NativeSlider`, `NativeProgress`, and `NativeStepper`
 //! TUI module leaves, theme polarity toggle, and scrollable content.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-
-use nativeview_abi::{ColorRgba, ColorScheme, Dimension, SurfaceId};
+use nativeview_abi::{ColorRgba, Dimension};
 use nativeview_i18n::{CalendarDate, CalendarTime};
-use nativeview_reactive::{LocalSignal, Signal};
+use nativeview_reactive::{create_effect, LocalSignal, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Overflow;
 use nativeview_ui::{
     Badge, BadgeVariant, ButtonVariant, Card, CardVariant, CheckboxState, Col, ListOption,
     NativeButton, NativeCheckbox, NativeColorPicker, NativeDatePicker, NativeProgress,
     NativeSegmentedControl, NativeSlider, NativeStepper, NativeSwitch, NativeTimePicker,
-    PlatformLook, Row, Select, Input, Theme, ThemeProvider,
+    PlatformLook, Row, Select, Input, Theme, ThemeProvider, use_system_appearance,
 };
-use nativeview_view::{view, IntoAnyView, ReactiveSurface, ScrollProps};
+use nativeview_view::{view, IntoAnyView, ScrollProps};
 
-/// Live theme handle connecting host-driven dark/light transitions (OSC 11 / DEC mode 2031) into
-/// the in-process demo's reactive [`ThemeProvider`] and `Dark Mode` toggle with zero restart.
-pub(crate) struct DemoThemeHandle {
-    initial_dark: Rc<Cell<bool>>,
-    signal: Rc<RefCell<Option<Signal<bool>>>>,
-}
-
-impl DemoThemeHandle {
-    #[cfg(test)]
-    pub(crate) fn detached() -> Self {
-        Self {
-            initial_dark: Rc::new(Cell::new(true)),
-            signal: Rc::new(RefCell::new(None)),
-        }
-    }
-
-    /// Applies a host-reported [`ColorScheme`] (`Dark` / `Light`) into the live demo surface,
-    /// returning `true` when the polarity changed.
-    pub(crate) fn set_color_scheme(&self, surface: &ReactiveSurface, scheme: ColorScheme) -> bool {
-        let want_dark = scheme.is_dark();
-        let prev = self.initial_dark.replace(want_dark);
-        let sig = *self.signal.borrow();
-        if let Some(dark_sig) = sig {
-            surface.run_in_runtime(|| {
-                if dark_sig.peek() != want_dark {
-                    dark_sig.set(want_dark);
-                    true
-                } else {
-                    false
-                }
-            })
-        } else {
-            prev != want_dark
-        }
-    }
-}
-
-/// Builds the live interactive TUI demo [`ReactiveSurface`] seeded with `initial_scheme`.
-pub(crate) fn build_demo_surface(
-    surface_id: SurfaceId,
-    initial_scheme: ColorScheme,
-) -> (ReactiveSurface, DemoThemeHandle) {
-    let initial_dark = Rc::new(Cell::new(initial_scheme.is_dark()));
-    let signal: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
-    let init_clone = Rc::clone(&initial_dark);
-    let sig_clone = Rc::clone(&signal);
-    let surface = ReactiveSurface::new(surface_id, move || demo_root(init_clone, sig_clone));
-    (
-        surface,
-        DemoThemeHandle {
-            initial_dark,
-            signal,
-        },
-    )
-}
-
-fn demo_root(
-    initial_dark: Rc<Cell<bool>>,
-    signal_slot: Rc<RefCell<Option<Signal<bool>>>>,
-) -> impl nativeview_view::View {
+/// The demo. It follows the terminal's light or dark mode; `Dark Mode` sets it until that changes.
+pub(crate) fn demo_root() -> impl nativeview_view::View {
     let count = Signal::new(0i32);
     let alerts_enabled = Signal::new(false);
-    let dark = Signal::new(initial_dark.get());
-    *signal_slot.borrow_mut() = Some(dark);
+    let dark = Signal::new(true);
+    create_effect(move || dark.set(use_system_appearance().scheme.is_dark()));
     let note = Signal::new(String::new());
     let view_mode = Signal::new("day".to_owned());
     let level = Signal::new(50.0f64);

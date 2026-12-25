@@ -95,7 +95,7 @@ suite_skia_gpu_check() {
 
 suite_tui() {
   cd "$REPO_ROOT"
-  local -a tui_pkgs=(-p nativeview-backend-tui -p nativeview-tui-shell)
+  local -a tui_pkgs=(-p nativeview-backend-tui -p nativeview-tui-app -p nativeview-tui-shell)
   local toml pkg
   for toml in packages/modules/*/tui/Cargo.toml; do
     [ -f "$toml" ] || continue

@@ -126,6 +126,7 @@ pub use nativeview_engine::ext::input::{
 pub use module::{RuntimeModule, INITIAL_PROPS_PROP, SURFACE_KEY_PROP};
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub use pair::replica::PairReplicaClient;
+pub use retained::InProcessApp;
 pub use retained::{
     classify_unconsumed_key, dispatch_with_close_request, new_direct_surface_binding,
     with_mount_prop_entries, CoreHostServices, HostBindingState, RetainedFrameClock,

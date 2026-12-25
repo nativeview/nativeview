@@ -4291,6 +4291,7 @@ dependencies = [
  "nativeview-toggle-skia",
  "nativeview-toggle-tui",
  "nativeview-toggle-web",
+ "nativeview-tui-app",
  "nativeview-tv",
  "nativeview-ui",
  "nativeview-view",
@@ -9254,6 +9255,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-tui-app"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-app",
+ "nativeview-app-scene",
+ "nativeview-backend-tui",
+ "nativeview-clipboard",
+ "nativeview-engine",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-reactive",
+ "nativeview-runtime",
+ "nativeview-store",
+ "nativeview-system-env",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input-tui",
+ "nativeview-ui",
+ "nativeview-view",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-tui-shell"
 version = "0.1.0"
 dependencies = [
@@ -9292,6 +9318,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-time-picker",
+ "nativeview-tui-app",
  "nativeview-ui",
  "nativeview-video-tui",
  "nativeview-view",

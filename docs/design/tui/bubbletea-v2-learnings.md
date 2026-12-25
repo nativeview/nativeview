@@ -51,18 +51,18 @@ This blueprint sequences all of them into 6 small, independently landable slices
    - Define `MAX_TERMINAL_DIM: u16 = 4096` and `MAX_TERMINAL_CELLS: usize = 1 << 20` (1 Mi cells).
    - Add `TerminalSize::is_plausible()` and `TerminalSize::clamp_plausible()`: clamp `cols` and `rows` to `1..=MAX_TERMINAL_DIM`, then enforce `rows = rows.min((MAX_TERMINAL_CELLS / usize::from(cols)).max(1) as u16)` so `cols * rows <= 1 Mi`.
    - Apply at all 4 allocation sites: `TtyDriver::window_size()`, `TuiBackend::with_layout()`, `TuiBackend::resize()`, and `StoreBackend::set_viewport()`.
-2. **Zero-wakeup idle polling + async-signal-safe wake pipe** (`packages/backends/tui/src/terminal/tty/unix.rs`, `hosts/tui-shell/src/session.rs`):
+2. **Zero-wakeup idle polling + async-signal-safe wake pipe** (`packages/backends/tui/src/terminal/tty/unix.rs`, `packages/framework/tui-app/src/session.rs`):
    - Store the raw wake-pipe write fd in `static WAKE_PIPE_TX: AtomicI32 = AtomicI32::new(-1)`.
    - Have all Unix signal handlers (`handle_exit_signal`, `handle_winch_signal`, and later `handle_tstp_signal`) save/restore `errno` and issue a non-blocking 1-byte `libc::write(fd, ...)` when `fd >= 0` so no signal arriving between the loop-top check and `poll(None)` can ever hang.
    - In teardown (`TtyDriver::drop`), call `restore_signal_handlers()` *before* storing `-1` into `WAKE_PIPE_TX` and closing `wake_tx` (prevents fd-reuse writes).
-   - In `hosts/tui-shell/src/session.rs`, pass `-1` (infinite wait) to `tty.read_input(&mut read_buf, poll_ms)` when `!active_render && esc_since.is_none()` (Windows `windows.rs` already maps `< 0` to `INFINITE` with `wake_event`).
-3. **Shutdown query-reply draining** (`packages/backends/tui/src/terminal/tty/`, `terminal/input/mod.rs`, `hosts/tui-shell/src/session.rs`, `clipboard.rs`):
+   - In `packages/framework/tui-app/src/session.rs`, pass `-1` (infinite wait) to `tty.read_input(&mut read_buf, poll_ms)` when `!active_render && esc_since.is_none()` (Windows `windows.rs` already maps `< 0` to `INFINITE` with `wake_event`).
+3. **Shutdown query-reply draining** (`packages/backends/tui/src/terminal/tty/`, `terminal/input/mod.rs`, `packages/framework/tui-app/src/session.rs`, `clipboard.rs`):
    - Add `VtInputDecoder::is_mid_sequence(&self) -> bool` (`in_osc || in_csi || in_string || in_ss3 || expect_st_backslash`).
    - Place query tracking (`last_query_sent: Option<Instant>`, `in_flight_queries: u32`, `note_query()`, `note_query_reply()`) and `drain_queries(&mut self, decoder: &mut VtInputDecoder, max_wait: Duration)` on `TtyDriver` (shared between clean exit and Slice 4's `park()`).
    - Mark queries in flight when `run_startup_probe` times out (`!got_da1`), when `TtyOsc52Transport::query_sequence` times out, and when `session.rs` sends `OSC 11` / `CSI 16t` / `CSI 14t`.
    - Expire stale `in_flight_queries` automatically when `last_query_sent.elapsed() > 150ms` (so unsupported terminals never stall exit).
    - On clean exit: disable mouse/focus/paste first (so pointer motion cannot flood the drain), then drain up to `50ms` (extending by bounded `+25ms`, max `100ms`, if `decoder.is_mid_sequence()`).
-4. **Live cell-pixel re-probe on resize (`CSI 16t` + `CSI 14t`)** (`packages/backends/tui/src/terminal/input/`, `probe.rs`, `table_system/` or `terminal/` helper, `hosts/tui-shell/src/session.rs`, `dispatch.rs`):
+4. **Live cell-pixel re-probe on resize (`CSI 16t` + `CSI 14t`)** (`packages/backends/tui/src/terminal/input/`, `probe.rs`, `table_system/` or `terminal/` helper, `packages/framework/tui-app/src/session.rs`, `dispatch.rs`):
    - Extend `ProbeReply` with `WindowPixels { height: u16, width: u16 }` for `CSI 4 ; height ; width t`.
    - On `SIGWINCH` / resize in `session.rs`, after `resize_and_recommit(sz)`, write `\x1b[16t\x1b[14t` and call `note_query()`.
    - Add `TuiBackend::apply_cell_pixels(cw, ch) -> bool` and `TuiBackend::apply_window_pixels(pw, ph) -> bool` (in a helper submodule to keep `lib.rs <= 650` lines) preserving `CSI 16t` precedence over `CSI 14t` and returning `true` only when metrics or `presenter.cell_pixels()` actually changed.
@@ -116,7 +116,7 @@ This blueprint sequences all of them into 6 small, independently landable slices
      - No-op when `OSC7577_TOKEN` is unset; emits signed `clear=1` when cleared from `Some` to `None`; preserved on exit if still set; re-emitted on unpark.
 2. **`TuiBackend` API** (in `flush/chrome.rs` `impl TuiBackend` to keep `lib.rs <= 650` lines):
    - `chrome(&self)`, `set_window_title(...)`, `set_indicator(...)`, `set_program_status(...)`, `set_program_resume(...)`, `has_pending_chrome(&self) -> bool`.
-   - In `hosts/tui-shell/src/session.rs`: include `host.backend().has_pending_chrome()` in the frame flush condition so idle chrome updates (e.g. `set_surface_title`) flush immediately.
+   - In `packages/framework/tui-app/src/session.rs`: include `host.backend().has_pending_chrome()` in the frame flush condition so idle chrome updates (e.g. `set_surface_title`) flush immediately.
 3. **`TuiAppScene` Direct-FFI provider in `hosts/tui-shell`**:
    - Add `nativeview-app-scene = { workspace = true }` (default `["spec"]` feature only, no native GUI deps).
    - Implement all 14 `AppSceneBackend` methods:
@@ -148,7 +148,7 @@ This blueprint sequences all of them into 6 small, independently landable slices
      - Re-apply raw `termios` (retrying `tcsetattr` on `EINTR` for `fg`/`SIGTTOU`) / re-fetch `GetStdHandle` + `SetConsoleMode(raw_in/raw_out)` on Windows *before* writing escapes.
      - Re-enter active screen mode + mouse/focus/paste/2031 + negotiated `2027` + Kitty keyboard push (if `caps.kitty_keyboard`).
    - **`TuiBackend::invalidate_for_resume()`** (in submodule): sets `CellBuffer` `force_full = true`, resets `AnsiFlusher` cursor & active chrome dirty bits, and invalidates uploaded Kitty raster state so images re-upload cleanly.
-2. **Unix `SIGTSTP`/`SIGCONT` & raw-mode `Ctrl+Z` routing** (`tty/unix.rs`, `hosts/tui-shell/src/dispatch.rs`, `session.rs`):
+2. **Unix `SIGTSTP`/`SIGCONT` & raw-mode `Ctrl+Z` routing** (`tty/unix.rs`, `packages/framework/tui-app/src/dispatch.rs`, `session.rs`):
    - Because `raw.make_raw()` clears `ISIG`, interactive `Ctrl+Z` arrives as `0x1A` / `Key { key: "z", mods: CTRL }`: route `Ctrl+Z` in `dispatch.rs` (alongside `Ctrl+C`) to request suspend (`out.suspend = true`).
    - Also install an async-signal-safe `SIGTSTP` handler (setting `SUSPEND_REQUESTED` + writing to `WAKE_PIPE_TX`) for external `kill -TSTP`.
    - In `session.rs`: on suspend request, call `tty.park(...)`, restore `SIGTSTP` to `SIG_DFL`, `raise(SIGTSTP)`; on return (`SIGCONT`), reinstall `SIGTSTP` handler, call `tty.unpark(...)`, query `window_size()` + emit `CSI 16t`/`14t`, call `backend.invalidate_for_resume()`, force repaint.

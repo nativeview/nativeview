@@ -5,6 +5,7 @@ use nativeview_abi::{
     ColorRgba, ColorScheme, EventBatchBuf, FrameId, InteractionEvent, LocalAsyncTable, NodeId,
     NvModStatus, OwnedBufGuard, SurfaceId, SurfaceToken,
 };
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, MouseKind, ProbeReply, TerminalInput};
 use nativeview_backend_tui::{
     A11yEditOp, CompositorTableSystem, EditCtx, EditHandler, EditImeEvent, EditKeyInput,
@@ -12,32 +13,57 @@ use nativeview_backend_tui::{
 };
 use nativeview_clipboard::osc52::{extract_query_target, target_matches};
 use nativeview_clipboard::{
-    ClipboardBackend, ClipboardService, DirectClipboardClient, Osc52Clipboard, Osc52Passthrough,
+    ClipboardService, DirectClipboardClient, Osc52Clipboard, Osc52Passthrough,
     Osc52Target, Osc52Transport,
 };
 use nativeview_engine::{LayoutRect, TextExchange};
 use nativeview_layout::TextMeasurer;
 use nativeview_store::{NodeStore, NvTable, TableSlot};
 use nativeview_system_env::{
-    decode_system_env_theme_changed, DirectSystemEnvClient, SystemEnvBackend, ThemeSnapshot,
+    decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot,
     EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 use nativeview_tables::tables::Interaction;
 use nativeview_tables::FocusModality;
-use nativeview_ui::Input;
-use nativeview_view::{Node, ReactiveSurface};
+use nativeview_reactive::{spawn, Signal};
+use nativeview_ui::{Button, Input};
+use nativeview_view::{view, Node, ReactiveSurface, Text, View};
 use nv_runtime::direct::{DirectEventHub, DirectSurfaceBinding};
 use nv_runtime::WakeBridge;
 
-use crate::cli::LaunchTarget;
 use crate::clipboard::Osc52TextExchange;
-use crate::demo::DemoThemeHandle;
 use crate::dispatch::{handle_terminal_input, InputOutcome};
 use crate::host::{register_global_system_env, AppHost, TuiSystemEnv};
+use crate::{TuiAppOptions, TuiAppSource, TuiSystems};
 
 /// Serializes tests in this binary that register/emit on process-global `DirectHostRegistry` /
 /// `DirectEventHub` so parallel `cargo test` runs never cross-contaminate retained events.
 pub(crate) static GLOBAL_DIRECT_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// What the tests draw with: text fields, and nothing that loads in the background.
+pub(crate) const SYSTEMS: TuiSystems = TuiSystems {
+    register: |backend| {
+        nativeview_text_input_tui::register_on(backend);
+    },
+    set_wake: |_| {},
+};
+
+/// A button, a text field and a line of text.
+fn controls_view() -> impl View {
+    let presses = Signal::new(0_u32);
+    view! {
+        Node {
+            Button(label: "Press", on_press: move |()| presses.set(presses.get() + 1))
+            Input(placeholder: "Text")
+            Text(move || format!("Presses: {}", presses.get()))
+        }
+    }
+}
+
+pub(crate) fn controls(scheme: ColorScheme) -> AppHost {
+    let source = TuiAppSource::from_view(controls_view);
+    AppHost::open(source, SYSTEMS, 80, 24, scheme, None, &[]).unwrap()
+}
 
 struct DispatchHarness {
     host: AppHost,
@@ -73,9 +99,8 @@ impl DispatchHarness {
         }
     }
 
-    fn demo(scheme: ColorScheme) -> Self {
-        let host = AppHost::open(&LaunchTarget::Demo, 80, 24, scheme, None, &[]).unwrap();
-        Self::from_host(host, scheme)
+    fn controls(scheme: ColorScheme) -> Self {
+        Self::from_host(controls(scheme), scheme)
     }
 
     fn send(
@@ -260,7 +285,7 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
     assert!(target_matches("", "c"));
     assert!(!target_matches("p", "c"));
 
-    let mut h = DispatchHarness::demo(ColorScheme::Dark);
+    let mut h = DispatchHarness::controls(ColorScheme::Dark);
 
     // 1. Ctrl+Shift+C must NOT quit the shell.
     let out_shift_c = h.send_key("C", "KeyC", KeyMods::CTRL.union(KeyMods::SHIFT), KeyPhase::Press, 100);
@@ -373,7 +398,7 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
 
 #[test]
 fn pinned_theme_ignores_mode_2031_and_osc11_overrides() {
-    let mut h = DispatchHarness::demo(ColorScheme::Light);
+    let mut h = DispatchHarness::controls(ColorScheme::Light);
     let initial_bg = h.host.backend().grid().default_bg();
 
     let out_2031 = h.send(
@@ -425,34 +450,30 @@ fn ctrl_z_respects_prevent_default_editable_input_ignored_and_repeat() {
     let mut backend = TuiBackend::new(80, 24);
     backend.set_auto_paint(false);
     let mut h_global = DispatchHarness::from_host(
-        AppHost::InProcess {
-            surface: Box::new(surface),
-            demo_theme: DemoThemeHandle::detached(),
-            backend: Box::new(backend),
-        },
+        AppHost::in_process(ReactiveRuntimeApp::new(surface), backend, None),
         ColorScheme::Dark,
     );
     let out_prevented = h_global.send_key("z", "KeyZ", KeyMods::CTRL, KeyPhase::Press, 100);
     assert_eq!(seen_ctrl_z.get(), 1, "app on_key_down must see Ctrl+Z before suspend");
     assert!(!out_prevented.suspend, "prevent_default() must suppress Ctrl+Z suspend");
 
-    // 2. Real editable `Input` in demo: Repeat never suspends; unprevented ForwardKeydown falls back.
-    let mut h_demo = DispatchHarness::demo(ColorScheme::Dark);
-    h_demo.host.commit_frame(FrameId(1)).expect("commit demo");
+    // 2. Real editable `TextInput` in the controls: Repeat never suspends; unprevented ForwardKeydown falls back.
+    let mut h_controls = DispatchHarness::controls(ColorScheme::Dark);
+    h_controls.host.commit_frame(FrameId(1)).expect("commit controls");
     let editable_id = {
-        let (store, backend) = h_demo.host.store_and_backend();
+        let (store, backend) = h_controls.host.store_and_backend();
         let id = store
             .live_nodes()
             .find(|&id| backend.is_editable_node(store, id))
-            .expect("demo surface must contain an editable Input node");
+            .expect("the controls must contain an editable node");
         backend.set_focus(store, Some(id), FocusModality::Keyboard);
         id
     };
-    assert_eq!(h_demo.host.backend().focused_node(), Some(editable_id));
+    assert_eq!(h_controls.host.backend().focused_node(), Some(editable_id));
 
-    let out_edit_repeat = h_demo.send_key("z", "KeyZ", KeyMods::CTRL, KeyPhase::Repeat, 200);
+    let out_edit_repeat = h_controls.send_key("z", "KeyZ", KeyMods::CTRL, KeyPhase::Repeat, 200);
     assert!(!out_edit_repeat.suspend, "Ctrl+Z Repeat inside editable input must not suspend");
-    let out_edit_press = h_demo.send_key("z", "KeyZ", KeyMods::CTRL, KeyPhase::Press, 210);
+    let out_edit_press = h_controls.send_key("z", "KeyZ", KeyMods::CTRL, KeyPhase::Press, 210);
     assert_eq!(
         out_edit_press.suspend,
         cfg!(unix),
@@ -505,7 +526,7 @@ fn ctrl_z_respects_prevent_default_editable_input_ignored_and_repeat() {
         .store()
         .live_nodes()
         .find(|&id| edit_surface.store().has::<Interaction>(id))
-        .expect("Input surface must contain a focusable Interaction node");
+        .expect("TextInput surface must contain a focusable Interaction node");
     let mut edit_backend = TuiBackend::new(80, 24);
     edit_backend.set_auto_paint(false);
     edit_backend.register_table_system(IgnoredEditSystem(focus_id, Interaction::slot()));
@@ -518,11 +539,7 @@ fn ctrl_z_respects_prevent_default_editable_input_ignored_and_repeat() {
     assert_eq!(edit_backend.focused_node(), Some(focus_id));
     assert!(edit_backend.is_editable_node(edit_surface.store(), focus_id));
     let mut h_ignored = DispatchHarness::from_host(
-        AppHost::InProcess {
-            surface: Box::new(edit_surface),
-            demo_theme: DemoThemeHandle::detached(),
-            backend: Box::new(edit_backend),
-        },
+        AppHost::in_process(ReactiveRuntimeApp::new(edit_surface), edit_backend, None),
         ColorScheme::Dark,
     );
     let out_ignored_z = h_ignored.send_key("z", "KeyZ", KeyMods::CTRL, KeyPhase::Press, 300);
@@ -534,8 +551,8 @@ fn ctrl_z_respects_prevent_default_editable_input_ignored_and_repeat() {
 
 #[test]
 fn double_click_on_a_control_that_is_not_editable_counts_two_clicks() {
-    let mut h = DispatchHarness::demo(ColorScheme::Dark);
-    h.host.commit_frame(FrameId(1)).expect("commit demo");
+    let mut h = DispatchHarness::controls(ColorScheme::Dark);
+    h.host.commit_frame(FrameId(1)).expect("commit controls");
     let (col, row) = {
         let (store, backend) = h.host.store_and_backend();
         (0..24u16)
@@ -545,7 +562,7 @@ fn double_click_on_a_control_that_is_not_editable_counts_two_clicks() {
                     store.has::<Interaction>(id) && !backend.is_editable_node(store, id)
                 })
             })
-            .expect("the demo has a control that is not editable")
+            .expect("the controls have a control that is not editable")
     };
     for (clicks, now_us) in [(1, 100_000), (2, 200_000)] {
         for (kind, delay_us) in [(MouseKind::Down, 0), (MouseKind::Up, 10_000)] {
@@ -553,4 +570,74 @@ fn double_click_on_a_control_that_is_not_editable_counts_two_clicks() {
         }
         assert_eq!(h.host.backend().scene().interaction_tracker().click_count(), clicks);
     }
+}
+
+#[test]
+fn an_app_of_this_binary_gets_async_wakes_the_color_scheme_and_a_picture() {
+    use nativeview_interop::traits::use_trait;
+
+    let _global_lock = GLOBAL_DIRECT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (tx, rx) = std::sync::mpsc::channel::<std::task::Waker>();
+    let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let task_ready = Arc::clone(&ready);
+    let root = move || {
+        let loaded = Signal::new("waiting".to_owned());
+        spawn(async move {
+            std::future::poll_fn(|cx| {
+                if task_ready.load(std::sync::atomic::Ordering::Acquire) {
+                    return std::task::Poll::Ready(());
+                }
+                let _ = tx.send(cx.waker().clone());
+                std::task::Poll::Pending
+            })
+            .await;
+            loaded.set("arrived".to_owned());
+        });
+        Text(move || format!("{} {:?}", loaded.get(), use_trait::<ColorScheme>()))
+    };
+    let session = nv_runtime::RetainedSession::new(30_000);
+    let mut host = AppHost::open(
+        TuiAppSource::from_view(root),
+        SYSTEMS,
+        40,
+        4,
+        ColorScheme::Dark,
+        Some(session.services()),
+        &[],
+    )
+    .unwrap();
+    let shown = |host: &mut AppHost, frame: u64| {
+        host.commit_frame(FrameId(frame)).unwrap();
+        host.ensure_painted();
+        host.backend().snapshot_text()
+    };
+    let _ = host.drain_async_and_direct();
+    assert!(shown(&mut host, 1).contains("waiting Dark"));
+
+    // The frame started a task: it asks for a round of the loop, which polls it.
+    assert!(session.services().take_pending_app_wake());
+    let _ = host.drain_async_and_direct();
+    let waker = rx.try_recv().expect("the round polled the task");
+
+    // The task wakes the loop from another thread, and its result is on the next frame.
+    let _ = session.services().take_pending_app_wake();
+    ready.store(true, std::sync::atomic::Ordering::Release);
+    std::thread::spawn(move || waker.wake()).join().unwrap();
+    assert!(session.services().take_pending_app_wake());
+    assert!(host.drain_async_and_direct());
+    assert!(shown(&mut host, 2).contains("arrived Dark"));
+
+    let env = TuiSystemEnv::new(ColorScheme::Dark);
+    assert!(host.apply_color_scheme(ColorScheme::Light, &env));
+    assert!(shown(&mut host, 3).contains("arrived Light"));
+
+    let options = TuiAppOptions {
+        color_scheme: Some(ColorScheme::Light),
+        ..TuiAppOptions::default()
+    };
+    let source = TuiAppSource::from_view(|| Text(|| format!("{:?}", use_trait::<ColorScheme>())));
+    let frame = crate::snapshot(source, &options, SYSTEMS, 10, 2).unwrap();
+    assert!(frame.text.contains("Light") && frame.svg.contains("<svg"));
 }

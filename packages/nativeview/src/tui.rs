@@ -1,9 +1,10 @@
-//! Terminal (`TuiBackend`) helpers registering all standard TUI capability leaves, cell-sized
-//! measure hooks, and motion compositor frame hooks.
+//! Runs apps in a terminal, and registers all standard TUI capability leaves, cell-sized measure
+//! hooks, and motion compositor frame hooks on a [`TuiBackend`].
 
 use std::sync::Arc;
 
 use nativeview_backend_tui::TuiBackend;
+use nativeview_tui_app::{TuiAppSource, TuiSystems};
 use nativeview_canvas::DirectCanvasRegistry;
 use nativeview_charts_tui::ChartsTuiCache;
 use nativeview_gauge_tui::GaugeTuiCache;
@@ -11,11 +12,72 @@ use nativeview_gpu_canvas::GpuSurfaceFrameHub;
 use nativeview_image::ImageCache;
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_svg_tui::SvgTuiCache;
+use nativeview_view::View;
+
+pub use nativeview_backend_tui::ScreenMode;
+pub use nativeview_tui_app::{TuiAppOptions, TuiSnapshot};
 
 /// Installs or clears the process-wide wake sink triggered when an async `ImageTuiSystem`
 /// background fetch/decode finishes.
 pub fn set_shared_image_wake_sink(sink: Option<Arc<dyn Fn() + Send + Sync>>) {
     nativeview_image_tui::set_shared_wake_sink(sink);
+}
+
+/// All standard controls, for [`nativeview_tui_app`].
+pub const STANDARD_SYSTEMS: TuiSystems = TuiSystems {
+    register: register_standard_tui_systems,
+    set_wake: set_shared_image_wake_sink,
+};
+
+/// Runs an app in the terminal of this process until it quits, and restores the terminal.
+///
+/// `Ctrl+C` quits unless the app or a text field uses it. The app follows the light or dark mode
+/// of the terminal unless `options` pin one.
+///
+/// # Errors
+///
+/// When the process has no terminal or a frame does not commit.
+///
+/// # Examples
+///
+/// ```no_run
+/// use nativeview::tui::{run_reactive_app, TuiAppOptions};
+/// use nativeview::view::Text;
+///
+/// run_reactive_app(TuiAppOptions::default(), || Text("Hello, terminal"))?;
+/// # Ok::<(), String>(())
+/// ```
+pub fn run_reactive_app<V: View + 'static>(
+    options: TuiAppOptions,
+    root: impl FnOnce() -> V + 'static,
+) -> Result<(), String> {
+    nativeview_tui_app::run(TuiAppSource::from_view(root), options, STANDARD_SYSTEMS)
+}
+
+/// Draws one frame of an app as a terminal of `cols` by `rows` cells shows it, without one.
+///
+/// # Errors
+///
+/// When the frame does not commit.
+///
+/// # Examples
+///
+/// ```
+/// use nativeview::tui::{render_reactive_snapshot, TuiAppOptions};
+/// use nativeview::view::Text;
+///
+/// let frame = render_reactive_snapshot(&TuiAppOptions::default(), 20, 3, || Text("Hello"))?;
+/// assert!(frame.text.contains("Hello"));
+/// # Ok::<(), String>(())
+/// ```
+pub fn render_reactive_snapshot<V: View + 'static>(
+    options: &TuiAppOptions,
+    cols: u16,
+    rows: u16,
+    root: impl FnOnce() -> V + 'static,
+) -> Result<TuiSnapshot, String> {
+    let source = TuiAppSource::from_view(root);
+    nativeview_tui_app::snapshot(source, options, STANDARD_SYSTEMS, cols, rows)
 }
 
 /// Composable configuration builder for registering standard NativeView TUI module leaves with

@@ -1,0 +1,46 @@
+[package]
+name = "nativeview-tui-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Runs Native View Engine apps in a terminal: event loop, input, clipboard, hot reload."
+keywords = ["nativeview", "tui", "terminal", "gui"]
+categories = ["command-line-interface", "gui"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-app = { workspace = true }
+nativeview-app-scene = { workspace = true }
+nativeview-backend-tui = { workspace = true }
+nativeview-clipboard = { workspace = true }
+nativeview-engine = { workspace = true, features = ["dynamic-loader"] }
+nativeview-runtime = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-system-env = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-view = { workspace = true }
+
+[dev-dependencies]
+nativeview-interop = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-text-input-tui = { workspace = true }
+nativeview-ui = { version = "=0.1.0", path = "../ui", default-features = false, features = ["core-controls", "forms"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "perf"
+harness = false
+
+[lints]
+workspace = true

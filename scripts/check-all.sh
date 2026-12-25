@@ -357,7 +357,7 @@ fi
 # 1a3. TUI backend, shell, module leaves, umbrella feature & Host::Tui conformance
 if unselected tui; then :
 elif command -v cargo >/dev/null 2>&1; then
-  run_suite "TUI backend, leaves & Host::Tui conformance" suite_tui "clippy + tests (backend-tui, tui-shell, modules/*/tui, nativeview --features tui)"
+  run_suite "TUI backend, leaves & Host::Tui conformance" suite_tui "clippy + tests (backend-tui, tui-app, tui-shell, modules/*/tui, nativeview --features tui)"
 else
   skip_suite "TUI backend, leaves & Host::Tui conformance" "cargo not found"
 fi

@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Terminal Apps From One Binary
+
+- **`nativeview::tui::run_reactive_app`** runs an app in the terminal of its own process, as `desktop` apps already ran in a window. Before, only `nativeview-tui-shell` had the event loop, and an app had to be a library it loads. `render_reactive_snapshot` draws one frame without a terminal, as text and SVG.
+- **`packages/framework/tui-app`** holds that event loop: input, clipboard, window title, light and dark mode, suspend and resume, hot reload. `hosts/tui-shell` is a thin binary over it and holds no library code anymore.
+- **In-process apps have their host services in the terminal**: async tasks wake the frame loop, and clipboard, window title, and light or dark mode reach the app. The demo of the shell was the only such app and had none of them; it now follows the terminal's appearance like any app.
+- **`nv_runtime::InProcessApp`** keeps an app and its host bindings together for the desktop and the terminal host, which each needed the same order of teardown.
+
+---
+
 ## Bars that step back while somebody reads
 
 - **`ScrollAway`** (`nativeview-ui`) lays bars over something that scrolls. They slide out at the top while a person reads on and come back when they turn, reach the top, or focus something in a bar. The bars take no room from the content, so the text does not move under the finger. A bar can also stay at the edge, and a media query says where all of this applies.

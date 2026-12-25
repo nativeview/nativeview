@@ -1,5 +1,5 @@
 //! Shared managed hot-dylib app lifecycle ([`ManagedHotApp`]) reused across retained hosts
-//! (`skia-desktop`, `tui-shell`).
+//! (`skia-desktop`, `tui-app`).
 //!
 //! Owns a live [`HotAppInstance`] together with its mount props, preserved serialized state
 //! snapshots, [`HostBindingState`] (`NV_IFACE_HOST = 5`, `NV_IFACE_DIRECT_HOST = 6`, and

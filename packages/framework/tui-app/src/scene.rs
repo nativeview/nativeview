@@ -1,4 +1,4 @@
-//! Single-surface terminal [`AppSceneBackend`] Direct-FFI provider for `nativeview-tui-shell`.
+//! Single-surface terminal [`AppSceneBackend`] Direct-FFI provider for terminal apps.
 //!
 //! Routes `set_surface_title(ROOT, ...)` to [`TerminalChrome`](nativeview_backend_tui::TerminalChrome)
 //! (`OSC 0`), routes `request_app_quit()` and `close_surface(ROOT, _)` to clean loop shutdown,
@@ -198,8 +198,7 @@ mod tests {
     use nv_runtime::WakeBridge;
 
     use super::{register_global_app_scene, TuiAppScene};
-    use crate::cli::LaunchTarget;
-    use crate::host::AppHost;
+    use crate::tests::controls;
 
     #[test]
     fn tui_app_scene_handles_title_quit_capabilities_displays_and_unsupported() {
@@ -263,8 +262,7 @@ mod tests {
         assert_eq!(queued, "Terminal App");
         assert!(scene.take_pending_title().is_none());
 
-        let mut host =
-            AppHost::open(&LaunchTarget::Demo, 80, 24, ColorScheme::Dark, None, &[]).unwrap();
+        let mut host = controls(ColorScheme::Dark);
         assert!(host.backend_mut().set_window_title(Some(queued)));
         assert!(host.backend().has_pending_chrome());
         let mut ansi = Vec::new();
