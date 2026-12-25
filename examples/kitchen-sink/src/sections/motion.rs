@@ -23,6 +23,7 @@ use nativeview_view::{
 use crate::i18n_copy::copy;
 use crate::sections::angular_drag_card::AngularDragCard;
 use crate::sections::animation_card::AnimationCard;
+use crate::sections::dial_card::DialCard;
 use crate::sections::effects::{
     CornerShapeCard, FiltersCard, GlassCard, LottieCard, ParticlesCard, Transform3DCard,
 };
@@ -419,6 +420,9 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                     }
                 }
             }
+
+            // Dials gliding to a changed value
+            DialCard(handle: handle)
 
             // Presence, shared elements, keyframes, MotionValues & Timeline
             AnimationCard(handle: handle)

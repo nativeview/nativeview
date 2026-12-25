@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Dials
+
+- **`Dial` (`packages/framework/ui/`, `feature = "dial"`)** shows a value on a circular scale. Shape, scale (band, dots, ticks), track and fill colors (also gradients), the value the fill starts at, the marker, the middle, and a caption in the gap at the bottom are separate props, so an air quality dial, a battery ring, a share price, and a flight route are the same component. A new value glides in, also when the last one has not arrived yet. `Gauge` stays for widgets that the system draws.
+- **`use_animated_signal` (`packages/modules/motion/`)** is a number that animates as a signal, for content that has to be drawn anew each frame. It runs on the surface's frame clock, and asks for no frame at rest.
+- **`CircularArc` (`packages/modules/svg/`)** draws parts of a circle: strokes, dots, ticks, and colors that run along the arc in a few shapes without seams. `RotaryDial` uses it in place of its own arc code.
+- **Reduced motion on the web** reaches views: `use_trait::<ReducedMotion>()` was always `false` there, so everything that asks for it kept moving. It follows the browser setting now, also when it changes while the page is open.
+- The gauge showcase plays eight dials with `--dials`, and on the web with `?dials`.
+
+---
+
 ## A Change in the Source Shows on Screen at Once
 
 - **Classes without a build**: saving a class string (`class: ".."`, `tw!`, `recipe!`) or a builder call behind `TypedStyle::new()` changes the running app in place, in every use, in views that open later, and in both themes. Before, `nv dev` knew only builder chains on elements written directly in `view!`, and rebuilt for every class.

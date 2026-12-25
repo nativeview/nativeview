@@ -21,28 +21,37 @@ web = [
     "dep:nativeview-backend-web",
     "dep:nativeview-backend-web-runtime",
     "dep:nativeview-gauge-web",
+    "dep:nativeview-motion-web",
+    "dep:nativeview-svg-web",
     "dep:wasm-bindgen",
 ]
 
 [dependencies]
 nativeview-abi = { path = "../../../core/abi" }
 nativeview-gauge = { path = ".." }
+nativeview-motion = { path = "../../motion", features = ["compositor", "view"] }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-store = { path = "../../../core/store" }
+nativeview-svg = { path = "../../svg" }
 nativeview-style = { path = "../../../core/style" }
 nativeview-tables = { path = "../../../core/tables" }
-nativeview-ui = { path = "../../../framework/ui" }
+nativeview-ui = { path = "../../../framework/ui", features = ["dial"] }
 nativeview-view = { path = "../../../core/view", features = ["macros"] }
 
 nativeview-backend-web = { path = "../../../backends/web", optional = true }
 nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optional = true }
 nativeview-gauge-web = { path = "../web", optional = true }
+nativeview-motion-web = { path = "../../motion/web", optional = true }
+nativeview-svg-web = { path = "../../svg/web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nativeview-backend-skia = { path = "../../../backends/skia" }
 nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
+nativeview-engine = { path = "../../../core/engine" }
 nativeview-gauge-skia = { path = "../skia" }
+nativeview-layout = { path = "../../../core/layout" }
+nativeview-svg-skia = { path = "../../svg/skia" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3.80"

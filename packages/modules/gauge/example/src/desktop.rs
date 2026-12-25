@@ -2,21 +2,27 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
-use nativeview_backend_skia::SkiaBackend;
+use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
 use nativeview_backend_skia_desktop::{
     CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
     HeadlessRgbaFrame, ShellSkiaBackend, crop_rect_rgba,
     render_reactive_headless_screenshot_with_bridge, render_surface_rgba,
-    run_reactive_app_with_bridge,
+    run_reactive_app_with_bridge, write_pixel_buffer_png,
 };
 pub use nativeview_backend_skia_desktop::{has_non_uniform_pixels, press_test_id};
+use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_gauge::{Gauge, GaugeStyle};
 use nativeview_gauge_skia::GaugeSkiaSystem;
+use nativeview_layout::StoreLayoutEngine;
+use nativeview_motion::MotionDriver;
+use nativeview_svg_skia::SvgSkiaSystem;
 use nativeview_tables::TestIdExt;
 use nativeview_view::ReactiveSurface;
 
+use crate::dials::DialGallery;
 use crate::app::{CIRCULAR_SIZE, LINEAR_HEIGHT, ShowcaseApp};
 use crate::state::{GaugeStep, GaugeTint};
 
@@ -54,8 +60,15 @@ impl DesktopHostBridge for GaugeDesktopBridge {
     }
 
     fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
-        backend.register_table_system(GaugeSkiaSystem);
+        register_systems(backend);
     }
+}
+
+fn register_systems<L: StoreLayoutEngine>(backend: &mut SkiaBackend<L>) {
+    backend.register_table_system(GaugeSkiaSystem);
+    backend.register_table_system(SvgSkiaSystem);
+    // Rolls the digits of `TransitionText`.
+    backend.register_frame_hook(MotionDriver::new());
 }
 
 /// Summary produced by [`run_headless_smoke`].
@@ -359,4 +372,54 @@ pub fn run_desktop_window() -> Result<(), DesktopHostError> {
         Arc::new(GaugeDesktopBridge::new()),
         ShowcaseApp::new,
     )
+}
+
+/// Runs [`DialGallery`] in a desktop window.
+pub fn run_dials_window(dark: bool) -> Result<(), DesktopHostError> {
+    run_reactive_app_with_bridge(
+        default_window_options(),
+        Arc::new(GaugeDesktopBridge::new()),
+        move || DialGallery::builder().dark(dark).build(),
+    )
+}
+
+/// Plays [`DialGallery`] in real time at 60 Hz and writes one PNG at every time in `at_ms`
+/// (milliseconds, ascending) as `<dir>/dials-<ms>.png`, at twice the logical size.
+pub fn capture_dials(dir: &Path, dark: bool, at_ms: &[u64]) -> Result<(), String> {
+    const SCALE: f32 = 2.0;
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || DialGallery::builder().dark(dark).build());
+    let mut backend = SkiaBackend::new();
+    register_systems(&mut backend);
+    let (width, height) = (WINDOW_WIDTH, WINDOW_HEIGHT);
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: width as f32, height: height as f32, scale_factor: SCALE },
+    );
+    let (px_w, px_h) = ((width as f32 * SCALE) as u32, (height as f32 * SCALE) as u32);
+    let mut cpu = CpuSkiaSurface::new(px_w, px_h).map_err(|e| e.to_string())?;
+    let start = Instant::now();
+    let mut last = start;
+    let mut frame = FrameId(1);
+    for &ms in at_ms {
+        loop {
+            let now = Instant::now();
+            let elapsed = now.duration_since(start).as_millis() as u64;
+            surface.tick(elapsed);
+            surface.commit_to(frame, &mut backend).map_err(|e| e.to_string())?;
+            backend.advance_animations(surface.store(), now.duration_since(last).as_secs_f32());
+            (last, frame) = (now, frame.next());
+            if elapsed >= ms {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        let clear = if dark { ColorRgba::rgb(15, 15, 17) } else { ColorRgba::WHITE };
+        let (scene, registry) = backend.scene_paint_parts();
+        cpu.render_scene_cached_with_plugins(scene, SCALE, clear, Some((surface.store(), registry)))
+            .map_err(|e| e.to_string())?;
+        let mut pixels = PixelBuffer::new_transparent_rgba(px_w, px_h);
+        cpu.copy_to_pixel_buffer(&mut pixels).map_err(|e| e.to_string())?;
+        write_pixel_buffer_png(&pixels, &dir.join(format!("dials-{ms:05}.png"))).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }

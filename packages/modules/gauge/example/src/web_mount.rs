@@ -4,12 +4,17 @@
 use nativeview_backend_web::WebTableRegistry;
 use nativeview_backend_web_runtime::{mount_reactive_app_with, WebSurfaceController};
 use nativeview_gauge_web::GaugeWebSystem;
+use nativeview_motion_web::MotionWebSystem;
+use nativeview_svg_web::SvgWebSystem;
 use wasm_bindgen::prelude::*;
 
 use crate::app::ShowcaseApp;
+use crate::dials::DialGallery;
 
 fn register_gauge_web(reg: &mut WebTableRegistry) {
     reg.register(GaugeWebSystem);
+    reg.register(SvgWebSystem);
+    reg.register(MotionWebSystem::new());
 }
 
 /// Live handle returned to `web/index.html` keeping the mounted browser showcase alive.
@@ -37,5 +42,13 @@ impl WebGaugeShowcaseHandle {
 pub fn start_gauge_showcase(container_id: &str) -> Result<WebGaugeShowcaseHandle, JsValue> {
     let controller =
         mount_reactive_app_with(ShowcaseApp::new, container_id, register_gauge_web)?;
+    Ok(WebGaugeShowcaseHandle { controller })
+}
+
+/// Mounts the self-playing [`DialGallery`] into `#<container_id>`.
+#[wasm_bindgen]
+pub fn start_dial_gallery(container_id: &str, dark: bool) -> Result<WebGaugeShowcaseHandle, JsValue> {
+    let root = move || DialGallery::builder().dark(dark).build();
+    let controller = mount_reactive_app_with(root, container_id, register_gauge_web)?;
     Ok(WebGaugeShowcaseHandle { controller })
 }

@@ -607,6 +607,22 @@ fn playground_box_shapes_switches_shapes_and_toggles_badge() {
 }
 
 #[test]
+fn playground_dial_follows_its_value() {
+    use nativeview_tables::tables::Accessibility;
+    let mut h = InteractiveHarness::mount("/docs/modules/gauge");
+    let read = |h: &InteractiveHarness| {
+        ["fill", "scale", "origin", "dots"].map(|dial| {
+            let node = h.find(&format!("pg-mod-dial-{dial}"));
+            h.surface.store().try_row::<Accessibility>(node).and_then(|a| a.value_now())
+        })
+    };
+    assert_eq!(read(&h), [Some(72.0); 4]);
+    h.press("pg-mod-dial-high");
+    assert_eq!(read(&h), [Some(94.0); 4]);
+    assert!(h.text_of("pg-mod-dial-readout").contains("94"));
+}
+
+#[test]
 fn playground_5_crdt_simulator_diverges_offline_and_converges_via_crdt_delta() {
     let mut h = InteractiveHarness::mount("/docs/guides/local-first-crdt");
 

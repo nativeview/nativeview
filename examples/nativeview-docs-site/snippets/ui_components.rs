@@ -1,11 +1,12 @@
 //! Compiled source for the code blocks on `docs/content/guides/ui-components.mdx`.
 
+use nativeview_motion::content::{ContentTransition, TransitionText};
 use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_ui::components::passage_links::{LinkSide, PassageLinks, use_passage_links};
 use nativeview_ui::prelude::*;
-use nativeview_ui::{AutoResizeTextarea, Avatar, AvatarGroup, ScrollAway};
+use nativeview_ui::{AutoResizeTextarea, Avatar, AvatarGroup, Dial, DialMarker, DialPaint, ScrollAway};
 use nativeview_view::{AnyView, Node, ScrollProps, Text, View, component, view};
 
 // region: mount_surface
@@ -279,3 +280,39 @@ pub fn Article() -> impl View {
 fn save() {}
 fn cancel() {}
 fn delete() {}
+
+// region: dial
+#[component]
+pub fn BatteryDial(percent: Signal<f32>) -> impl View {
+    view! {
+        Dial(
+            value: percent,
+            max: 100.0,
+            size_px: 96.0,
+            label: "Battery",
+            value_text: move || format!("{:.0} percent", percent.get()),
+            caption: AnyView::new(Text("%")),
+        ) {
+            {TransitionText::new(move || format!("{:.0}", percent.get()), ContentTransition::numeric())}
+        }
+    }
+}
+// endregion: dial
+
+// region: dial_origin
+#[component]
+pub fn PriceDial(price: Signal<f32>, close: f32) -> impl View {
+    view! {
+        Dial(
+            value: price,
+            min: close * 0.9,
+            max: close * 1.1,
+            origin: Some(close),
+            fill: move || Some(DialPaint::Solid(use_theme().status.success.solid)),
+            fill_below: move || Some(DialPaint::Solid(use_theme().status.danger.solid)),
+            marker: DialMarker::Dot,
+            label: "Share price",
+        )
+    }
+}
+// endregion: dial_origin

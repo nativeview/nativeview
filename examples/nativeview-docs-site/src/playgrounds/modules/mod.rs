@@ -29,7 +29,8 @@ use controls::select::{
     ModuleSegmentedControlDemo, ModuleSelectDemo, ModuleTextInputDemo,
 };
 use indicators::{
-    MODULE_GAUGE_SOURCE, MODULE_PROGRESS_SOURCE, ModuleGaugeDemo, ModuleProgressDemo,
+    MODULE_DIAL_SOURCE, MODULE_GAUGE_SOURCE, MODULE_PROGRESS_SOURCE, ModuleDialDemo, ModuleGaugeDemo,
+    ModuleProgressDemo,
 };
 use visuals::{
     MODULE_CANVAS_SOURCE, MODULE_CHARTS_SOURCE, MODULE_SVG_SOURCE,
@@ -119,6 +120,7 @@ const PG_VIS_CHARTS: u8 = 2;
 const PG_VIS_SVG: u8 = 3;
 const PG_VIS_GAUGE: u8 = 4;
 const PG_VIS_PROGRESS: u8 = 5;
+const PG_VIS_DIAL: u8 = 6;
 
 define_split_view!(
     pub(crate) pg_visuals_split,
@@ -130,6 +132,7 @@ define_split_view!(
         PG_VIS_SVG => AnyView::new(ModuleSvgDemo::new()),
         PG_VIS_GAUGE => AnyView::new(ModuleGaugeDemo::new()),
         PG_VIS_PROGRESS => AnyView::new(ModuleProgressDemo::new()),
+        PG_VIS_DIAL => AnyView::new(ModuleDialDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -327,6 +330,15 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
         )
         .with_default_height(240),
         || pg_visuals_split(PG_VIS_GAUGE),
+    );
+
+    reg.register_split(
+        PlaygroundMeta::new("dial", "Dial", MODULE_DIAL_SOURCE)
+            .with_description(
+                "Move one value and see it on a filled arc, a colored scale, a scale that fills from its middle, and a ring of dots.",
+            )
+            .with_default_height(300),
+        || pg_visuals_split(PG_VIS_DIAL),
     );
 
     reg.register_split(

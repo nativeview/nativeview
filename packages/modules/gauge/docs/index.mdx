@@ -354,6 +354,40 @@ For full desktop (`DesktopHostBridge`) and browser (`mount_reactive_app_with`) s
 
 </LangOnly>
 
+<LangOnly lang="rust">
+
+## Dials
+
+`Dial` in `nativeview-ui` (`feature = "dial"`) shows a value on a circular scale and lets you choose every part of it: how much of the circle it covers, what the scale is made of, its colors, what marks the value, and what sits in the middle. It is drawn as `nv.svg` pictures, so it needs the SVG renderer of your host. Digits that roll, as in the example, are a `TransitionText` and need the host's [motion setup](/modules/motion/testing-and-platforms) too.
+
+<LiveDemo id="dial" hydrate="visible" height={300} />
+
+```rust file=../../../../examples/nativeview-docs-site/snippets/ui_components.rs region=dial
+```
+
+| Prop | What it does |
+| :--- | :--- |
+| `size_px`, `thickness_px` | Diameter and width of the scale at the default text size. With larger system text the dial grows. |
+| `shape` | `DialShape::Open` (three quarters of a circle, open at the bottom), `Ring`, or `Arc { start_rad, sweep_rad }`. |
+| `scale` | `DialScale::Band`, `Dots(count)`, or `Ticks(count)`. |
+| `track`, `fill` | `DialPaint::Solid(color)`, `Gradient(stops)` along the whole scale, or `None`. |
+| `origin`, `fill_below` | The value the fill starts at, and its paint while the value is below that. |
+| `marker` | `DialMarker::Dot` puts a dot at the value and cuts a gap around it out of the scale. |
+| `marker_view`, `marker_turns` | A view of your own at the value. With `marker_turns`, a view drawn pointing up points along the scale. |
+| `caption` | A view in the gap at the bottom. |
+| `spring` | How a changed value is approached. `None` shows it at once. |
+
+The fill can start anywhere, for example at yesterday's price:
+
+```rust file=../../../../examples/nativeview-docs-site/snippets/ui_components.rs region=dial_origin
+```
+
+A gradient is drawn opaque on a `Band`. With reduced motion, the fill and the marker are at the new value at once. The scale runs clockwise in right-to-left layouts too. Screen readers read one meter with `label` and `value_text`; the views you put into the dial are hidden from them, so put no controls there.
+
+Use `Gauge` instead in home screen and lock screen widgets, where the system draws the gauge.
+
+</LangOnly>
+
 ## Supported Platforms
 
 | Platform | Package / Entry Point | Underlying Renderer | Notes |
