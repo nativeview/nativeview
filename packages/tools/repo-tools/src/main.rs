@@ -262,6 +262,13 @@ enum Pub {
         #[arg(long)]
         repo_root: Option<PathBuf>,
     },
+    /// Stage self-contained Darwin AppleCore sources + ABI/policy headers for MODULE into DIR.
+    StageDarwinVendor {
+        module: String,
+        dir: PathBuf,
+        #[arg(long)]
+        repo_root: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -358,6 +365,9 @@ fn run(cmd: Cmd) -> Res<()> {
             Pub::HasVersion { version } => check(pubdev::has_version(&stdin()?, &version)),
             Pub::StageCameraVendor { dir, repo_root } => {
                 pubdev::stage_camera_vendor(&resolve_repo_root(repo_root.as_deref())?, &dir)
+            }
+            Pub::StageDarwinVendor { module, dir, repo_root } => {
+                pubdev::stage_darwin_vendor(&resolve_repo_root(repo_root.as_deref())?, &module, &dir)
             }
         },
         Cmd::Crates(c) => match c {

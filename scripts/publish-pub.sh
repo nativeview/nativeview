@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate .pubignore hygiene and idempotently publish the 64 Wave 1 nativeview_*
+# Validate .pubignore hygiene and idempotently publish all 100 publishable nativeview_*
 # Dart/Flutter packages to pub.dev in strict 5-layer topological order via OIDC.
 # Uses `flutter pub publish` for Flutter SDK packages (`sdk: flutter`) and `dart pub publish`
 # for pure-Dart packages.
@@ -196,75 +196,128 @@ publish_layer() {
 }
 
 CAMERA_VENDOR_DIR="${REPO_ROOT}/packages/modules/camera/flutter/darwin/nv_camera_vendor"
+NOTIFICATIONS_VENDOR_DIR="${REPO_ROOT}/packages/modules/notifications/flutter/darwin/nv_notifications_vendor"
+SHARE_VENDOR_DIR="${REPO_ROOT}/packages/modules/share/flutter/darwin/nv_share_vendor"
+WEB_AUTH_VENDOR_DIR="${REPO_ROOT}/packages/modules/web-auth/flutter/darwin/nv_web_auth_vendor"
+
 cleanup_staged_vendor() {
-  rm -rf "$CAMERA_VENDOR_DIR"
+  rm -rf \
+    "$CAMERA_VENDOR_DIR" \
+    "$NOTIFICATIONS_VENDOR_DIR" \
+    "$SHARE_VENDOR_DIR" \
+    "$WEB_AUTH_VENDOR_DIR"
 }
 trap cleanup_staged_vendor EXIT
 
-stage_camera_flutter_darwin() {
-  echo "Staging self-contained Darwin camera sources & ABI headers into ${CAMERA_VENDOR_DIR}..."
-  rm -rf "$CAMERA_VENDOR_DIR"
-  repo_tool pub stage-camera-vendor --repo-root "$REPO_ROOT" "$CAMERA_VENDOR_DIR"
+stage_darwin_vendors() {
+  local spec mod vendor_dir
+  for spec in \
+    "camera:${CAMERA_VENDOR_DIR}" \
+    "notifications:${NOTIFICATIONS_VENDOR_DIR}" \
+    "share:${SHARE_VENDOR_DIR}" \
+    "web-auth:${WEB_AUTH_VENDOR_DIR}"; do
+    IFS=':' read -r mod vendor_dir <<< "$spec"
+    echo "Staging self-contained Darwin ${mod} sources & ABI headers into ${vendor_dir}..."
+    rm -rf "$vendor_dir"
+    repo_tool pub stage-darwin-vendor --repo-root "$REPO_ROOT" "$mod" "$vendor_dir"
+  done
 }
+
+if [ -z "${NV_REPO_TOOL:-}" ]; then
+  nv_cargo build --locked --quiet --manifest-path "$NV_REPO_TOOL_MANIFEST" -p nativeview-repo-tools
+  _nv_repo_bin="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/debug/nv-repo"
+  if [ -x "$_nv_repo_bin" ]; then
+    NV_REPO_TOOL="$_nv_repo_bin"
+    export NV_REPO_TOOL
+  fi
+fi
 
 if [ "$SKIP_CODEGEN" != "true" ]; then
   echo "Materializing generated Dart bindings via cargo xtask codegen abi + specs..."
   (cd "$REPO_ROOT" && cargo xtask codegen abi && cargo xtask codegen specs)
 fi
 
-stage_camera_flutter_darwin
+stage_darwin_vendors
 
-echo "Starting Wave 1 pub.dev pipeline (64 packages across 5 layers, version=${VERSION}, dry_run=${DRY_RUN})"
+echo "Starting pub.dev pipeline (100 packages across 5 layers, version=${VERSION}, dry_run=${DRY_RUN})"
 
-# Layer 0 (2 pure-Dart packages with zero internal dependencies)
+# Layer 0 (2 packages with zero internal nativeview_* dependencies)
 publish_layer 0 \
   "nativeview_host:packages/core/host-dart" \
-  "nativeview_media_fit_dart:packages/modules/media-fit/dart"
+  "nativeview_media_picker_flutter:packages/modules/media-picker/flutter"
 
-# Layer 1 (33 packages: Flutter backend + 32 pure-Dart modules)
+# Layer 1 (60 packages: Flutter backend + 59 pure-Dart framework & module packages)
 publish_layer 1 \
   "nativeview_flutter:packages/backends/flutter" \
-  "nativeview_glass_dart:packages/modules/glass/dart" \
+  "nativeview_i18n_dart:packages/framework/i18n/dart" \
+  "nativeview_math_dart:packages/framework/math/dart" \
+  "nativeview_mdx_dart:packages/framework/mdx/dart" \
+  "nativeview_query_dart:packages/framework/query/dart" \
+  "nativeview_router_dart:packages/framework/router/dart" \
+  "nativeview_sync_dart:packages/framework/sync/dart" \
+  "nativeview_vault_dart:packages/framework/vault/dart" \
+  "nativeview_adaptive_paint_dart:packages/modules/adaptive-paint/dart" \
+  "nativeview_ai_dart:packages/modules/ai/dart" \
+  "nativeview_app_scene_dart:packages/modules/app-scene/dart" \
+  "nativeview_assets_dart:packages/modules/assets/dart" \
   "nativeview_button_dart:packages/modules/button/dart" \
-  "nativeview_camera_dart:packages/modules/camera/dart" \
   "nativeview_canvas_dart:packages/modules/canvas/dart" \
   "nativeview_charts_dart:packages/modules/charts/dart" \
   "nativeview_checkbox_dart:packages/modules/checkbox/dart" \
   "nativeview_clipboard_dart:packages/modules/clipboard/dart" \
   "nativeview_color_picker_dart:packages/modules/color-picker/dart" \
+  "nativeview_context_menu_dart:packages/modules/context-menu/dart" \
   "nativeview_date_picker_dart:packages/modules/date-picker/dart" \
   "nativeview_date_text_dart:packages/modules/date-text/dart" \
+  "nativeview_desktop_menu_dart:packages/modules/desktop-menu/dart" \
+  "nativeview_document_extract_dart:packages/modules/document-extract/dart" \
   "nativeview_filesystem_dart:packages/modules/filesystem/dart" \
   "nativeview_gauge_dart:packages/modules/gauge/dart" \
+  "nativeview_gestures_dart:packages/modules/gestures/dart" \
+  "nativeview_glass_dart:packages/modules/glass/dart" \
+  "nativeview_gpu_canvas_dart:packages/modules/gpu-canvas/dart" \
+  "nativeview_graph_layout_dart:packages/modules/graph-layout/dart" \
   "nativeview_haptics_dart:packages/modules/haptics/dart" \
-  "nativeview_image_dart:packages/modules/image/dart" \
+  "nativeview_http_dart:packages/modules/http/dart" \
+  "nativeview_icons_dart:packages/modules/icons/dart" \
   "nativeview_linking_dart:packages/modules/linking/dart" \
+  "nativeview_lottie_dart:packages/modules/lottie/dart" \
+  "nativeview_media_fit_dart:packages/modules/media-fit/dart" \
+  "nativeview_media_picker_dart:packages/modules/media-picker/dart" \
+  "nativeview_motion_dart:packages/modules/motion/dart" \
   "nativeview_native_component_dart:packages/modules/native-component/dart" \
   "nativeview_notifications_dart:packages/modules/notifications/dart" \
+  "nativeview_particles_dart:packages/modules/particles/dart" \
   "nativeview_progress_dart:packages/modules/progress/dart" \
   "nativeview_secure_store_dart:packages/modules/secure-store/dart" \
   "nativeview_segmented_control_dart:packages/modules/segmented-control/dart" \
   "nativeview_select_dart:packages/modules/select/dart" \
   "nativeview_shader_dart:packages/modules/shader/dart" \
   "nativeview_share_dart:packages/modules/share/dart" \
+  "nativeview_shortcuts_dart:packages/modules/shortcuts/dart" \
   "nativeview_slider_dart:packages/modules/slider/dart" \
   "nativeview_splash_dart:packages/modules/splash/dart" \
   "nativeview_stepper_dart:packages/modules/stepper/dart" \
+  "nativeview_storage_dart:packages/modules/storage/dart" \
   "nativeview_svg_dart:packages/modules/svg/dart" \
   "nativeview_system_env_dart:packages/modules/system-env/dart" \
   "nativeview_text_input_dart:packages/modules/text-input/dart" \
   "nativeview_time_picker_dart:packages/modules/time-picker/dart" \
   "nativeview_toggle_dart:packages/modules/toggle/dart" \
-  "nativeview_video_dart:packages/modules/video/dart" \
-  "nativeview_webview_dart:packages/modules/webview/dart"
+  "nativeview_tv_dart:packages/modules/tv/dart" \
+  "nativeview_web_auth_dart:packages/modules/web-auth/dart" \
+  "nativeview_webview_dart:packages/modules/webview/dart" \
+  "nativeview_widgets_dart:packages/modules/widgets/dart"
 
-# Layer 2 (1 shared Flutter test-support package depended on by Flutter module dev_dependencies)
+# Layer 2 (4 packages: Flutter test-support + pure-Dart media modules depending on media-fit)
 publish_layer 2 \
-  "nativeview_flutter_test_support:packages/tools/test-support/flutter"
+  "nativeview_flutter_test_support:packages/tools/test-support/flutter" \
+  "nativeview_camera_dart:packages/modules/camera/dart" \
+  "nativeview_image_dart:packages/modules/image/dart" \
+  "nativeview_video_dart:packages/modules/video/dart"
 
-# Layer 3 (25 Flutter module leaves)
+# Layer 3 (33 Flutter module leaves)
 publish_layer 3 \
-  "nativeview_glass_flutter:packages/modules/glass/flutter" \
   "nativeview_button_flutter:packages/modules/button/flutter" \
   "nativeview_camera_flutter:packages/modules/camera/flutter" \
   "nativeview_canvas_flutter:packages/modules/canvas/flutter" \
@@ -272,23 +325,31 @@ publish_layer 3 \
   "nativeview_checkbox_flutter:packages/modules/checkbox/flutter" \
   "nativeview_clipboard_flutter:packages/modules/clipboard/flutter" \
   "nativeview_color_picker_flutter:packages/modules/color-picker/flutter" \
+  "nativeview_context_menu_flutter:packages/modules/context-menu/flutter" \
   "nativeview_date_picker_flutter:packages/modules/date-picker/flutter" \
   "nativeview_date_text_flutter:packages/modules/date-text/flutter" \
   "nativeview_gauge_flutter:packages/modules/gauge/flutter" \
+  "nativeview_glass_flutter:packages/modules/glass/flutter" \
   "nativeview_image_flutter:packages/modules/image/flutter" \
+  "nativeview_lottie_flutter:packages/modules/lottie/flutter" \
   "nativeview_native_component_flutter:packages/modules/native-component/flutter" \
+  "nativeview_notifications_flutter:packages/modules/notifications/flutter" \
+  "nativeview_particles_flutter:packages/modules/particles/flutter" \
   "nativeview_progress_flutter:packages/modules/progress/flutter" \
   "nativeview_segmented_control_flutter:packages/modules/segmented-control/flutter" \
   "nativeview_select_flutter:packages/modules/select/flutter" \
   "nativeview_shader_flutter:packages/modules/shader/flutter" \
+  "nativeview_share_flutter:packages/modules/share/flutter" \
   "nativeview_slider_flutter:packages/modules/slider/flutter" \
   "nativeview_splash_flutter:packages/modules/splash/flutter" \
   "nativeview_stepper_flutter:packages/modules/stepper/flutter" \
   "nativeview_svg_flutter:packages/modules/svg/flutter" \
+  "nativeview_system_env_flutter:packages/modules/system-env/flutter" \
   "nativeview_text_input_flutter:packages/modules/text-input/flutter" \
   "nativeview_time_picker_flutter:packages/modules/time-picker/flutter" \
   "nativeview_toggle_flutter:packages/modules/toggle/flutter" \
   "nativeview_video_flutter:packages/modules/video/flutter" \
+  "nativeview_web_auth_flutter:packages/modules/web-auth/flutter" \
   "nativeview_webview_flutter:packages/modules/webview/flutter"
 
 # Layer 4 (1 Flutter umbrella pack)
