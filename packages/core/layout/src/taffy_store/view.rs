@@ -230,7 +230,7 @@ impl<'s> LayoutView<'s> {
         let ctx = LeafMeasureContext {
             store: self.store,
             node: id,
-            known_dimensions: known.into(),
+            known_dimensions: known_content_size(known, available).into(),
             available_space: crate::Size::new(available.width.into(), available.height.into()),
             text_measurer: self.measurer,
             resolved_text,
@@ -332,7 +332,7 @@ impl<'s> LayoutView<'s> {
         // height also bounds the line length, so text wraps inside the ratio box.
         let clamp_non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
         let ratio = self.aspect_ratio_content_size(n, known, parent_width);
-        let max_width = known
+        let max_width = known_content_size(known, available)
             .width
             .map(clamp_non_neg)
             .or(ratio.map(|r| r.width))
@@ -617,4 +617,17 @@ impl LayoutGridContainer for LayoutView<'_> {
     type GridItemStyle<'a> = StyleView<'a> where Self: 'a;
     #[inline] fn get_grid_container_style(&self, n: taffy::NodeId) -> Self::GridContainerStyle<'_> { self.style(n) }
     #[inline] fn get_grid_child_style(&self, n: taffy::NodeId) -> Self::GridItemStyle<'_> { self.style(n) }
+}
+
+/// The content-box part of `known`, which Taffy hands over as border-box sizes. On a known axis
+/// `available` is that size without padding and border (`compute_leaf_layout`).
+fn known_content_size(known: Size<Option<f32>>, available: Size<AvailableSpace>) -> Size<Option<f32>> {
+    let axis = |known: Option<f32>, available: AvailableSpace| match (known, available) {
+        (Some(_), AvailableSpace::Definite(content)) => Some(content.max(0.0)),
+        _ => known,
+    };
+    Size {
+        width: axis(known.width, available.width),
+        height: axis(known.height, available.height),
+    }
 }
