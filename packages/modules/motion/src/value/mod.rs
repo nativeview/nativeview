@@ -77,7 +77,11 @@ pub use player::{clamp_state, ActiveAnimation, ResolvedSpan};
 pub(crate) use modifiers::sanitize_bounds;
 
 #[cfg(feature = "view")]
+mod animated_signal;
+#[cfg(feature = "view")]
 mod hooks;
+#[cfg(feature = "view")]
+pub use animated_signal::use_animated_signal;
 #[cfg(feature = "view")]
 pub use hooks::{
     provide_motion_values, use_derived_color, use_derived_scalar, use_motion_value,

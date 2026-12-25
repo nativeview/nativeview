@@ -5,6 +5,7 @@ nativeview_test_support::install_counting_allocator!();
 mod common;
 
 mod anchor_glide;
+mod animated_signal;
 mod app_hooks;
 mod c_abi_declarative_runtime;
 mod choreography;
