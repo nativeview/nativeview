@@ -1,0 +1,272 @@
+---
+title: "Getting started"
+description: "Add the updater package, check and download releases with progress events, confirm startup health, configure nativeview.toml, and plug in custom update servers."
+type: how-to
+order: 1
+---
+
+# Get started with updater
+
+Add the updater to your project, check for releases with progress reporting, confirm startup health for crash rollback, and configure release feeds in `nativeview.toml`.
+
+## Add the package
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+# Default features enable `ota` (signed WebAssembly + asset slots) and `native` (desktop deltas and swapper):
+nativeview-updater = "0.2"
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/updater"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewUpdaterDirect", package: "updater"),
+            .product(name: "NativeViewUpdaterApple", package: "updater"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/updater/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-updater-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_updater: ^0.2.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/updater)
+target_link_libraries(my_app PRIVATE nv_updater_cxx)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/updater": "^0.2.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Check, download, and apply
+
+Call `markHealthy` early during startup, then check for updates, download the candidate, and apply it with `ApplyMode`. Unforced checks respect a 60-second cooldown (`MIN_CHECK_INTERVAL_MS`); set `force` to bypass it when the user clicks "Check for Updates".
+
+<LangTabs>
+
+```rust file=../tests/guide.rs region=quickstart
+```
+
+```swift file=../examples/swift/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+Choose the apply mode that fits the update kind and user flow:
+
+| Apply mode | Behavior |
+| :--- | :--- |
+| `OnNextRestart` | Stages the verified release so it activates cleanly the next time the app launches. |
+| `Immediate` | Applies the staged release and restarts or reloads right away. |
+| `HotSwap` | Snapshots running state, swaps the WebAssembly module and static assets in place, and restores state without restarting. |
+| `StoreSheet` | Opens the platform store update UI on iOS, macOS App Store, Google Play, or Microsoft Store. |
+
+## Track progress and events
+
+Subscribe to progress, lifecycle state, and rollback events before starting a download. Progress snapshots are throttled to at most once every 100 ms or 64 KiB downloaded so UI updates stay smooth without flooding the event queue. Call `cancelDownload` (or `cancel_download`) at any time to stop an active transfer.
+
+<LangTabs>
+
+```rust file=../tests/guide.rs region=events
+```
+
+```swift file=../examples/swift/main.swift region=events
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=events
+```
+
+```dart file=../examples/dart/main.dart region=events
+```
+
+```cpp file=../examples/cpp/main.cpp region=events
+```
+
+```typescript file=../examples/typescript/main.ts region=events
+```
+
+</LangTabs>
+
+## Confirm startup health
+
+When an OTA or desktop update boots, the new slot starts in a pending state. Call `markHealthy` once your app reaches a usable screen.
+
+If the app crashes twice before confirming health, the next launch automatically reverts to the prior known-good slot (or embedded bundle), emits a rollback event, and records the failing release ID in a 16-entry blacklist. You can also trigger an explicit rollback if your own startup checks fail.
+
+<LangOnly lang="rust">
+
+```rust file=../tests/guide.rs region=rollback-health
+```
+
+</LangOnly>
+
+## Configure app releases
+
+Declare update feeds, Ed25519 public keys, and OTA policies in `nativeview.toml`. Never place private signing keys in the file; set `private_key_env` to the environment variable read by `nv release sign`.
+
+```toml title="nativeview.toml"
+[updater]
+enabled = true
+channel = "stable"
+delta = true
+endpoints = ["https://updates.example.com/{{channel}}/latest.json"]
+private_key_env = "NV_RELEASE_SIGNING_KEY"
+
+# Rotate signing keys smoothly by keeping both the current and next public keys:
+[updater.pubkeys]
+key-2026 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+key-2027 = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+
+# Optional native ecosystem feed exports:
+sparkle = true
+sparkle_feed_url = "https://updates.example.com/appcast.xml"
+appinstaller = true
+
+[updater.ota]
+enabled = true
+endpoints = ["https://updates.example.com/ota/{{channel}}/{{target}}/manifest.json"]
+max_boot_attempts = 2
+include_assets = true
+hot_swap = true
+
+[android.updater]
+distribution = "play"
+```
+
+## Android store policy
+
+The `[android.updater]` section defaults to Google Play compliance and separates sideloading into an opt-in module:
+
+| `distribution` | Android module | Behavior |
+| :--- | :--- | :--- |
+| `"play"` (default) | `packages/modules/updater/android` | Uses `PlayUpdaterHost` with Google Play In-App Updates (`FLEXIBLE` and `IMMEDIATE`). Build checks reject `REQUEST_INSTALL_PACKAGES`. |
+| `"direct"` (opt-in) | `packages/modules/updater/android-direct` | Uses `DirectApkInstaller` with `PackageInstaller.Session`, `FileProvider`, and `canRequestPackageInstalls` for non-Play builds. |
+
+## Plug in custom providers
+
+The router evaluates providers in registration order and picks the highest eligible candidate that is not blacklisted. Combine the built-in feed adapters below or implement `UpdateProvider` and `UpdateApplier` for Velopack, Sparkle 2, or custom servers:
+
+| Built-in provider | Feed format |
+| :--- | :--- |
+| `NvManifestProvider` | NativeView Ed25519-signed `latest.json` and OTA manifests with rollout bucketing. |
+| `SparkleAppcastProvider` | Sparkle 2 `appcast.xml` feeds with EdDSA enclosures and delta items. |
+| `TauriJsonProvider` | Tauri `latest.json` feeds for migrating existing release infrastructure. |
+
+<LangOnly lang="rust">
+
+```rust file=../tests/guide.rs region=custom-spi
+```
+
+</LangOnly>
+
+On macOS, you can also attach a native Sparkle 2 bridge in Swift by conforming to `NvSparkleAdapter` and calling `AppleUpdaterHost.shared.registerSparkleBridge(adapter)`.
+
+## Platform setup
+
+<Tabs default="iOS & macOS">
+  <Tab label="iOS & macOS">
+Configure your App Store ID and register the Apple bridge during app launch:
+
+```swift
+import NativeViewUpdaterApple
+
+AppleUpdaterHost.shared.configure(appStoreId: "123456789")
+AppleUpdaterHost.shared.registerPlatformBridge()
+```
+
+On iOS, executable downloads are rejected by policy; native updates open the `SKStoreProductViewController` sheet while signed WebAssembly and asset OTA updates stage into A/B slots.
+  </Tab>
+  <Tab label="Android">
+Attach your launch `Activity` to `PlayUpdaterHost` and register the bridge so native store update requests and download progress flow through the shared updater client:
+
+```kotlin
+import io.github.nativeview.updater.PlayUpdaterHost
+
+val updaterHost = PlayUpdaterHost(applicationContext)
+updaterHost.attachActivity(this)
+updaterHost.registerBridge()
+```
+
+Keep `packages/modules/updater/android-direct` out of Play Store builds.
+  </Tab>
+  <Tab label="Web">
+Pass `webOptions` when constructing `UpdaterManager` to coordinate Service Worker updates and live static asset refreshes:
+
+```typescript
+import { UpdaterManager } from '@nativeview/updater';
+
+const updater = new UpdaterManager(undefined, {
+  manifestUrl: '/sw-manifest.json',
+});
+```
+
+When only static assets change in `sw-manifest.json`, `WebUpdaterHost` refreshes them in place without reloading the page. When the WebAssembly or Service Worker hash changes, applying the update posts `NV_SKIP_WAITING` and reloads once on `controllerchange`. On Flutter Web, use `WebServiceWorkerUpdater` from `package:nativeview_updater/nativeview_updater.dart`.
+  </Tab>
+  <Tab label="Windows & Linux">
+The desktop host shells call `nv::updater::resolve_boot_slot` during startup and verify Windows Authenticode signatures (`WinVerifyTrust`) before swapping standalone executables. Microsoft Store installs delegate to `StoreContext`, MSIX sideloads use `PackageManager`, and Flatpak, Snap, WinGet, and Scoop installs report updates as externally managed.
+  </Tab>
+</Tabs>
+
+## Handle errors
+
+| Status | Cause |
+| :--- | :--- |
+| `InvalidArg` | Malformed manifest, invalid channel or version string, or payload larger than policy limits. |
+| `PermissionDenied` | Invalid Ed25519 signature, expired manifest, version downgrade, store compliance violation, or blacklisted release. |
+| `NotFound` | Unknown update ID or update was not downloaded before calling apply. |
+| `Cancelled` | Active download was stopped through `cancelDownload`. |
+| `Unsupported` | Operation is not allowed for the detected install origin, or no applier is registered for the update kind. |
+| `IoError` | Network failure, SHA-256 mismatch, delta patch error, or filesystem failure. |
+| `InternalError` | Unexpected state transition or slot persistence failure. |
+
+<LangOnly lang="rust">
+
+## Choose Cargo features
+
+| Feature | Default | What it enables |
+| :--- | :---: | :--- |
+| `ota` | Yes | Signed WebAssembly and asset manifests, store-compliance scanning, A/B crash-rollback slots, live hot-swap, and C boot hooks. |
+| `native` | Yes | Install-origin detection, `.nvdelta` zstd binary patching, and detached desktop bundle swapping. |
+| `direct-apk` | No | Opt-in Android direct APK sideloading capability. Never enable for Google Play builds. |
+| `cdylib` | No | Dynamic library and WebAssembly module exports. |
+| `devtools` | No | Optional updater inspection hooks. |
+
+</LangOnly>

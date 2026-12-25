@@ -1,0 +1,88 @@
+---
+title: "Updater"
+description: "Check for updates, download with progress events, apply native or OTA releases, and recover from startup crashes across desktop, mobile, and web."
+type: explanation
+order: 0
+---
+
+# Updater
+
+`nativeview-updater` checks for newer releases, downloads full packages or binary deltas with throttled progress events, verifies Ed25519 signatures, and applies updates through each platform's native mechanism or signed WebAssembly and asset OTA slots. The same client workflow runs across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+<LangTabs>
+
+```rust file=../tests/guide.rs region=quickstart
+```
+
+```swift file=../examples/swift/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+[Getting started](/modules/updater/getting-started) walks through adding the package, subscribing to progress and rollback events, configuring `nativeview.toml`, and plugging in custom update servers.
+
+## What you can do
+
+<Cards cols={2}>
+  <Card
+    title="Getting started"
+    href="/modules/updater/getting-started"
+    description="Add the package, track download progress, confirm startup health, configure nativeview.toml, and connect custom providers."
+  />
+</Cards>
+
+## Delivery modes
+
+The updater detects how your app was installed and routes each candidate to the delivery path allowed for that installation origin.
+
+| Update kind | What it delivers | How it applies |
+| :--- | :--- | :--- |
+| `Ota` | Signed WebAssembly module and static asset bundle | Stages into inactive A/B slot, verifies store compliance, and activates on restart or live hot-swap. |
+| `NativeFull` | Full platform installer or app bundle archive | Verifies SHA-256 and OS signature, then runs a detached bundle swap on desktop. |
+| `NativeDelta` | Compressed `.nvdelta` zstd binary patch | Reconstructs the target release locally and falls back to the full package if patching fails. |
+| `StoreNative` | Store-managed native update | Opens the App Store sheet, Google Play In-App Updates flow, or Microsoft Store update request. |
+| `WebServiceWorker` | Browser Service Worker and asset manifest | Posts `NV_SKIP_WAITING` on code changes or refreshes static assets live without reloading the tab. |
+| `ExternalManaged` | Package-manager release | Reports availability when installed through Homebrew, Flatpak, Snap, WinGet, Scoop, or a system package manager. |
+
+## Platform support
+
+Every platform uses the distribution path expected by its operating system and store rules.
+
+| Platform | Native updates | OTA and web updates | Origin detection |
+| :--- | :--- | :--- | :--- |
+| **macOS** | Detached app bundle swap, Mac App Store, or optional Sparkle 2 adapter | Signed WebAssembly + asset A/B slots | Standalone, Mac App Store, Homebrew, Gatekeeper App Translocation |
+| **iOS** | App Store and StoreKit sheet only (no executable download) | Signed WebAssembly + asset A/B slots | iOS App Store, TestFlight, Enterprise |
+| **Android** | Google Play In-App Updates by default; opt-in direct APK module for non-Play builds | Signed WebAssembly + asset A/B slots | Google Play (`getInstallSourceInfo`) or standalone |
+| **Windows** | Detached swap with Authenticode verification, Microsoft Store, or MSIX `.appinstaller` | Signed WebAssembly + asset A/B slots | Standalone, Microsoft Store, MSIX sideload, WinGet, Scoop |
+| **Linux** | Detached binary or AppImage swap; reports external updates for sandboxed packages | Signed WebAssembly + asset A/B slots | Standalone, AppImage, Flatpak, Snap, system package manager |
+| **Web** | Browser Service Worker update with single-reload activation | Live static asset refresh via `sw-manifest.json` ETag polling | Web PWA |
+
+## Crash recovery and verification
+
+Every manifest is verified with Ed25519 against one or more trusted public keys before any download starts. Releases must carry a newer semantic version and a strictly increasing sequence number, and expired manifests are rejected automatically.
+
+OTA updates stage into an alternating A/B slot directory alongside the embedded bundle. After your app finishes launching, call `markHealthy` (or `mark_healthy` in Rust and C++) to promote the pending slot. If a newly staged slot crashes twice before confirming health, the boot hook automatically rolls back to the previous healthy slot and adds the failing release to a 16-entry blacklist so it will not be reinstalled.
+
+## Extensible update pipeline
+
+The updater separates discovery, download staging, and installation into three pluggable interfaces:
+
+| Interface | Responsibility |
+| :--- | :--- |
+| `UpdateProvider` | Queries a feed or server, verifies signatures, and returns an eligible update candidate. |
+| `PayloadStager` | Downloads full packages or `.nvdelta` patches, verifies digests, and reports throttled progress. |
+| `UpdateApplier` | Runs preflight checks, installs the staged update, confirms health, and reconciles boot state. |
+
+Built-in providers read NativeView signed manifests, Sparkle 2 `appcast.xml` feeds, and Tauri `latest.json` feeds. You can implement custom providers or appliers to integrate Velopack, Sparkle 2 UI sheets, TUF repositories, or private enterprise servers without changing your app's update UI.

@@ -44,6 +44,7 @@ shortcuts = { title = "Shortcuts" }
 desktop-menu = { title = "Desktop Menu" }
 splash = { title = "Splash Screen" }
 system-env = { title = "System Environment" }
+updater = { title = "Updater" }
 web-auth = { title = "Web Auth" }
 widgets = { title = "Widgets" }
 
