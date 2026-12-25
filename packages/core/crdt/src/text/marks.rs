@@ -95,7 +95,7 @@ pub struct TextMarkSpan {
 }
 
 impl TextSeq {
-    /// All mark operations that nobody has taken back, by author and sequence number.
+    /// All mark operations in effect, by author and sequence number.
     pub fn marks(&self) -> impl Iterator<Item = &TextMark> {
         self.marks.values().filter(|m| m.active).map(|m| &m.mark)
     }

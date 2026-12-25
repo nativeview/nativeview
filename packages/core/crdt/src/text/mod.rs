@@ -21,8 +21,8 @@
 //!   typing extends a run in place and allocates nothing.
 //! - Deleting hides characters, it does not remove them: their ids, their text, and everything
 //!   anchored to them stay. A character is visible while no effective delete covers it, and a
-//!   delete is effective until somebody takes it back ([`TextOp::TakeBack`]). Undo therefore never
-//!   inserts anything a second time.
+//!   delete is effective unless somebody has said that it is not ([`crate::says`]). Undo therefore
+//!   never inserts anything a second time.
 //! - Offsets are UTF-8 bytes on `char` boundaries. Grapheme clusters are the editor's concern.
 //!
 //! Operations may arrive in any order and more than once. One that refers to something that is
@@ -55,15 +55,14 @@ mod anchor;
 mod apply;
 mod delta;
 mod hidden;
-mod history;
 mod local;
 mod marks;
 mod op;
-mod order;
+pub(crate) mod order;
 mod passage;
 mod retract;
-mod take_back;
-mod votes;
+mod seal;
+mod switch;
 mod waiting;
 pub(crate) mod wire;
 
@@ -75,27 +74,23 @@ pub use anchor::{
     AnchorBias, AnchorPosition, AnchorSide, TextAnchor, TextOccurrence, TextPosition,
 };
 pub use apply::TextApply;
-pub use history::{TextEdit, TextHistory, TextUndo};
 pub use marks::{MarkExpand, MarkKind, TextMark, TextMarkSpan};
 pub use op::{
-    DeleteSteps, IdSpan, TextBody, TextChange, TextFill, TextInsert, TextOp, TextReference,
-    TextSide,
+    DeleteSteps, IdSpan, TextBody, TextChange, TextFill, TextInsert, TextOp, TextSide,
 };
+pub(crate) use op::{push_span, validate_spans};
 pub use passage::{PassageState, TextPassage};
-pub use take_back::TextDeletion;
+pub use switch::TextDeletion;
 
 use crate::hlc::OpId;
 use crate::ranges::SeqRanges;
 use hidden::HiddenText;
 use order::{IdKey, RunBody, RunIx, RunStore};
-use take_back::{DeleteEntry, MarkEntry, TakeBack};
+use switch::{DeleteEntry, MarkEntry};
 use waiting::Waiting;
 
 /// Maximum operations that wait for something they refer to.
 pub const MAX_WAITING_OPS: usize = 4_096;
-/// Maximum statements of one peer about operations that have not arrived. An honest peer has none
-/// open unless its own frames overtook each other.
-pub const MAX_EARLY_STATEMENTS: usize = 64;
 /// Maximum bytes held by waiting operations: text, values, and id lists (8 MiB).
 pub const MAX_WAITING_BYTES: usize = 8 * 1024 * 1024;
 
@@ -151,11 +146,8 @@ pub struct TextSeq {
     /// Every delete operation, by its first id.
     deletes: BTreeMap<IdKey, DeleteEntry>,
     marks: BTreeMap<IdKey, MarkEntry>,
-    /// Every operation that takes deletes and marks back or lets them count again.
-    taken_back: BTreeMap<IdKey, TakeBack>,
-    /// Statements about operations that have not arrived: by the peer whose operations they are and
-    /// the statement, what is missing.
-    early: BTreeMap<(u64, IdKey), Vec<IdSpan>>,
+    /// Every operation that supplied text later, with the characters.
+    fills: BTreeMap<IdKey, Vec<IdSpan>>,
     /// Text of characters that are not visible.
     hidden: HiddenText,
     /// Characters the last operation made visible again.

@@ -122,7 +122,8 @@ fn a_restart_between_joining_and_writing_changes_nothing() {
     let saved = desk.hub.room().save().expect("save");
     let client = desk.hub.disconnect_client(ann, 2_000).expect("client");
 
-    *desk.hub.room_mut() = Room::restore(config, Notebook(rights), &saved.bytes, 2_100, &RANDOM).expect("restore");
+    *desk.hub.room_mut() =
+        Room::restore(config, Notebook(rights), &saved.bytes, 2_100, &RANDOM).expect("restore");
     let mal = desk.join_person(&person("mal"), 1);
     assert_eq!(reason(&mut desk, mal), SyncRejectReason::PeerIdTaken);
     let mut client = client;
@@ -262,7 +263,7 @@ fn a_person_can_undo_in_one_tab_what_they_deleted_in_another() {
     desk.edit(first, &TextCommand::Delete(3..7));
     desk.pump();
     let gone = desk.room_seq().deletions()[0].chars.clone();
-    desk.edit(bob, &TextCommand::Restore(&gone));
+    desk.restore(bob, &gone);
     desk.pump();
     assert_eq!(
         (desk.text(bob), desk.room_text()),
@@ -270,7 +271,7 @@ fn a_person_can_undo_in_one_tab_what_they_deleted_in_another() {
     );
     let refused = desk.client(bob).rejections()[0].reason;
     assert_eq!(refused, SyncRejectReason::ConflictRejected);
-    desk.edit(second, &TextCommand::Restore(&gone));
+    desk.restore(second, &gone);
     desk.pump();
     for sid in [first, second, bob] {
         assert_eq!(desk.text(sid), "one two");
@@ -284,13 +285,13 @@ impl RoomPolicy for OwnWorkOnly {
     fn validate_record(
         &self,
         principal: &PeerPrincipal,
+        doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         people: &People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
-        let CrdtRecord::Text { op, .. } = record else {
-            return Ok(());
-        };
-        if op.concerns_others(|peer| people.is_same_person(peer, principal.peer_id)) {
+        if doc.concerns_others(record, |peer| {
+            people.is_same_person(peer, principal.peer_id)
+        }) {
             return Err((SyncRejectReason::Unauthorized, "not yours"));
         }
         Ok(())

@@ -135,6 +135,11 @@ impl SeqRanges {
 pub struct IdSet(BTreeMap<u64, SeqRanges>);
 
 impl IdSet {
+    /// Returns `true` when it has no ids.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Adds ids.
     pub fn insert(&mut self, span: IdSpan) {
         let end = span.id.seq + u64::from(span.len);

@@ -16,55 +16,38 @@ impl TextSeq {
                 let ids = op.op_ids();
                 self.withhold(ids).then(|| self.full_inserts(ids))
             }
-            TextOp::TakeBack {
-                op: id,
-                taken,
-                targets,
-                chars,
-                fill,
-            } => {
+            TextOp::Fill { op: id, parts } => {
                 let mut hidden = false;
-                for part in fill {
+                for part in parts {
                     hidden |= self.withhold(part.span);
                 }
                 if !hidden {
                     return None;
                 }
                 let mut left = Vec::new();
-                for part in fill {
+                for part in parts {
                     self.for_each_piece(part.span, |piece| {
                         if piece.state.body == RunBody::Text {
                             push_span(&mut left, piece.span);
                         }
                     });
                 }
-                if let Some(entry) = self.taken_back.get_mut(&key(*id)) {
-                    entry.filled.clone_from(&left);
-                }
-                let fill = left.into_iter().map(|span| TextFill {
-                    text: self.text_of(&[span]),
-                    span,
-                });
-                Some(vec![TextOp::TakeBack {
-                    op: *id,
-                    taken: *taken,
-                    targets: targets.clone(),
-                    chars: chars.clone(),
-                    fill: fill.collect(),
-                }])
+                self.fills.insert(key(*id), left.clone());
+                let parts = self.texts_of(&left);
+                Some(vec![TextOp::Fill { op: *id, parts }])
             }
             _ => None,
         }
     }
 
-    /// Removes text from a [`TextOp::TakeBack`] for characters whose text is known here already: a
+    /// Removes text from a [`TextOp::Fill`] for characters whose text is known here already: a
     /// room takes no one's word for what it knows itself.
     #[doc(hidden)]
     pub fn drop_known_fill(&self, op: &mut TextOp) {
-        let TextOp::TakeBack { fill, .. } = op else {
+        let TextOp::Fill { parts, .. } = op else {
             return;
         };
-        for TextFill { span, text } in core::mem::take(fill) {
+        for TextFill { span, text } in core::mem::take(parts) {
             let mut known = IdSet::default();
             self.for_each_piece(span, |piece| {
                 if piece.state.body != RunBody::Withheld {
@@ -73,12 +56,21 @@ impl TextSeq {
             });
             for open in known.outside(span) {
                 let skip = (open.id.seq - span.id.seq) as usize;
-                fill.push(TextFill {
+                parts.push(TextFill {
                     span: open,
                     text: text.chars().skip(skip).take(open.len as usize).collect(),
                 });
             }
         }
+    }
+
+    /// The text of each of `spans` that has one.
+    pub(in crate::text) fn texts_of(&self, spans: &[IdSpan]) -> Vec<TextFill> {
+        let texts = spans.iter().map(|&span| TextFill {
+            text: self.text_of(&[span]),
+            span,
+        });
+        texts.filter(|f| f.text.chars().count() == f.span.len as usize).collect()
     }
 
     /// Marks the deleted characters in `span` as not known to anyone else. Returns whether there

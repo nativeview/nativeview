@@ -201,6 +201,8 @@ impl<P: RoomPolicy> Room<P> {
             | CrdtRecord::RgaDelete { .. }
             // Text needs none: the author takes the operation back on its own.
             | CrdtRecord::Text { .. }
+            | CrdtRecord::Say(_)
+            | CrdtRecord::Unsay(_)
             | CrdtRecord::RgaRefused { .. }
             | CrdtRecord::Skipped { .. } => None,
         }

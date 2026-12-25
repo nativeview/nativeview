@@ -3,7 +3,7 @@
 //! The structure is a function of the set of entries ([`crate::Structure`]). Replicas that have the
 //! same entries have the same blocks, whatever the order of arrival.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use minicbor::{Decode, Encode};
 use nativeview_crdt::text::IdSpan;
@@ -184,36 +184,26 @@ pub enum Change {
         #[n(2)]
         through: Option<Behind>,
     },
-    /// A segment returns to a slot it had: undo of a move.
-    #[n(2)]
-    Return {
-        /// The segment.
-        #[n(0)]
-        segment: SegmentId,
-        /// The slot.
-        #[n(1)]
-        slot: Id,
-    },
     /// A segment continues another block.
-    #[n(3)]
+    #[n(2)]
     Join {
         /// The segment.
         #[n(0)]
         segment: SegmentId,
         /// Last character of that block, or `None` for whatever stands before the segment in its
-        /// own text: undo of a split.
+        /// own text.
         #[n(1)]
         onto: Option<Behind>,
     },
     /// A segment starts a block.
-    #[n(4)]
+    #[n(3)]
     Part {
         /// The segment.
         #[n(0)]
         segment: SegmentId,
     },
     /// A segment is gone as soon as it has no visible text.
-    #[n(5)]
+    #[n(4)]
     Hide {
         /// The segment.
         #[n(0)]
@@ -222,15 +212,8 @@ pub enum Change {
         #[n(1)]
         through: Behind,
     },
-    /// A hidden segment is back.
-    #[n(6)]
-    Show {
-        /// The segment.
-        #[n(0)]
-        segment: SegmentId,
-    },
     /// The block that begins with a segment gets another kind.
-    #[n(7)]
+    #[n(5)]
     Kind {
         /// The segment.
         #[n(0)]
@@ -240,7 +223,7 @@ pub enum Change {
         kind: String,
     },
     /// An attribute of the block that begins with a segment.
-    #[n(8)]
+    #[n(6)]
     Attribute {
         /// The segment.
         #[n(0)]
@@ -254,7 +237,7 @@ pub enum Change {
     },
     /// A passage is replaced by a text of its own, which the entry's id names. If somebody changed
     /// or replaced the passage without knowing this, all versions stand side by side.
-    #[n(9)]
+    #[n(7)]
     Replace {
         /// The passage, in the order it is read.
         #[n(0)]
@@ -263,10 +246,9 @@ pub enum Change {
         #[n(1)]
         deletes: Vec<Ids>,
     },
-    /// Puts a suggested entry into effect, or a withdrawn [`Self::Replace`] again. It is in effect
-    /// while one entry that says so has not been withdrawn, so two people who do the same get it
-    /// once.
-    #[n(10)]
+    /// Puts a suggested entry into effect, or a [`Self::Replace`] that somebody decided against. It is
+    /// in effect while one entry that says so is, so two people who do the same get it once.
+    #[n(8)]
     Accept {
         /// The entry.
         #[n(0)]
@@ -277,31 +259,6 @@ pub enum Change {
         /// The passage stays, and the new text follows it.
         #[n(2)]
         beside: bool,
-    },
-    /// Withdraws entries that put something into effect, or lets them count again. Everyone has one
-    /// say per entry, the last one counts, and an entry that somebody withdraws has no effect.
-    #[n(11)]
-    Withdraw {
-        /// [`Self::Replace`] and [`Self::Accept`] entries.
-        #[n(0)]
-        voices: Vec<Id>,
-        /// `false` takes back what this author said before.
-        #[n(1)]
-        withdrawn: bool,
-    },
-    /// A suggested entry is declined.
-    #[n(12)]
-    Decline {
-        /// The entry.
-        #[n(0)]
-        entry: Id,
-    },
-    /// A declined entry waits for a decision again.
-    #[n(13)]
-    Reopen {
-        /// The entry.
-        #[n(0)]
-        entry: Id,
     },
 }
 
@@ -314,17 +271,6 @@ pub struct Suggested {
     /// Which part of the suggestion it belongs to. A part is decided as a whole.
     #[n(1)]
     pub part: u32,
-}
-
-/// What a later entry about the same thing replaces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Aspect {
-    Slot(SegmentId),
-    Joined(SegmentId),
-    Hidden(SegmentId),
-    Kind(SegmentId),
-    Attribute(SegmentId, u16),
-    Declined(Id),
 }
 
 impl Change {
@@ -346,60 +292,37 @@ impl Change {
     /// The segment it is about, unless it creates one.
     pub(crate) fn segment(&self) -> Option<SegmentId> {
         match self {
-            Self::New { .. }
-            | Self::Replace { .. }
-            | Self::Accept { .. }
-            | Self::Withdraw { .. }
-            | Self::Decline { .. }
-            | Self::Reopen { .. } => None,
+            Self::New { .. } | Self::Replace { .. } | Self::Accept { .. } => None,
             Self::Put { segment, .. }
-            | Self::Return { segment, .. }
             | Self::Join { segment, .. }
             | Self::Part { segment }
             | Self::Hide { segment, .. }
-            | Self::Show { segment }
             | Self::Kind { segment, .. }
             | Self::Attribute { segment, .. } => Some(*segment),
         }
-    }
-
-    /// What this entry decides about a block. `own` is the segment a [`Self::New`] creates.
-    pub(crate) fn aspect(&self, own: SegmentId) -> Option<Aspect> {
-        Some(match self {
-            Self::Replace { .. } | Self::Accept { .. } | Self::Withdraw { .. } => return None,
-            Self::Decline { entry } | Self::Reopen { entry } => Aspect::Declined(*entry),
-            Self::New { .. } => Aspect::Hidden(own),
-            Self::Put { segment, .. } | Self::Return { segment, .. } => Aspect::Slot(*segment),
-            Self::Join { segment, .. } | Self::Part { segment } => Aspect::Joined(*segment),
-            Self::Hide { segment, .. } | Self::Show { segment } => Aspect::Hidden(*segment),
-            Self::Kind { segment, .. } => Aspect::Kind(*segment),
-            Self::Attribute { segment, name, .. } => Aspect::Attribute(*segment, *name),
-        })
     }
 }
 
 /// One entry of the log as it is stored in a [`nativeview_sync`] list.
 ///
+/// Its author puts it behind the last one they see, so the order of the list is an order in which
+/// every entry comes after all its author knew, for everybody. Where two are about the same thing,
+/// the later one counts. An entry counts while it is in effect ([`nativeview_sync::says`]): undoing
+/// something says that its entries are not.
+///
 /// A room policy gets it with [`Self::from_value`] from a `CrdtRecord::RgaInsert`.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct Entry {
-    /// Higher than every rank its author had seen, so later entries win over earlier ones.
-    #[n(0)]
-    pub rank: u64,
     /// What it says.
-    #[n(1)]
+    #[n(0)]
     pub change: Change,
     /// Set when it is only suggested.
-    #[n(2)]
+    #[n(1)]
     pub suggested: Option<Suggested>,
 }
 
 /// Runs of characters and operations one entry may name.
 pub(crate) const MAX_SPANS: usize = 16_384;
-/// How far an entry can be ahead of all others. Whoever writes one has seen another with the rank
-/// before it, or a few that were refused since.
-const MAX_AHEAD: u64 = 1 << 20;
-
 impl Entry {
     /// Reads an entry. `None` for one this version does not know, and for one that no editor writes:
     /// a room policy should refuse both.
@@ -409,7 +332,8 @@ impl Entry {
     }
 }
 
-/// Order of entries: by rank, then by id. The later one of an aspect counts.
+/// Order of entries: the place in the log and the entry. Of two about the same thing, the later one
+/// counts.
 pub(crate) type Order = (u64, Id);
 
 /// Text of the block that the entry `id` of the document `doc` created.
@@ -424,89 +348,155 @@ pub(crate) fn has_words_of_others(doc: &SyncDoc, key: StateKey, id: Id) -> bool 
 }
 
 /// An entry with its place in the log.
-pub(crate) type Logged = (Order, Entry);
+pub(crate) struct Logged {
+    pub(crate) order: Order,
+    pub(crate) entry: Entry,
+    /// Nobody has said that it is not in effect, or they have changed their mind.
+    pub(crate) is_on: bool,
+}
 
 /// Entries of the document `key` in their order, and how many are unreadable.
 pub(crate) fn read(doc: &SyncDoc, key: StateKey) -> (Vec<Logged>, usize) {
     let mut unknown = 0;
     let mut out = Vec::new();
-    for node in doc.read_rga(key).into_iter().flat_map(|l| l.iter_visible()) {
+    let log = doc.read_rga(key).into_iter().flat_map(|l| l.iter_visible());
+    for (at, node) in (1..).zip(log) {
         match Entry::from_value(&node.value) {
-            Some(entry) => out.push(((entry.rank, node.id.into()), entry)),
+            Some(entry) => out.push(Logged {
+                order: (at, node.id.into()),
+                entry,
+                is_on: doc.stand(key, node.id).is_on(),
+            }),
             None => unknown += 1,
         }
     }
-    out.sort_unstable_by_key(|(order, _)| *order);
-    // An entry from far ahead would be the last word about everything for good.
-    let mut last = 0;
-    let near = out.iter().take_while(|((rank, _), _)| {
-        let is_near = *rank - last <= MAX_AHEAD;
-        last = *rank;
-        is_near
-    });
-    let near = near.count();
-    unknown += out.len() - near;
-    out.truncate(near);
     (out, unknown)
 }
 
-/// The entries that put `entry` into effect and have not been withdrawn, by suggestion or
-/// replacement.
-pub(crate) fn voices(entries: &[Logged]) -> HashMap<Id, Vec<(Order, &Change)>> {
-    let mut said: HashSet<(Id, u64)> = HashSet::new();
-    for ((_, id), entry) in entries {
-        if let Change::Withdraw { voices, withdrawn } = &entry.change {
-            for voice in voices {
-                if *withdrawn {
-                    said.insert((*voice, id.peer));
-                } else {
-                    said.remove(&(*voice, id.peer));
-                }
-            }
-        }
-    }
-    let withdrawn: HashSet<Id> = said.into_iter().map(|(voice, _)| voice).collect();
-    let mut out: HashMap<Id, Vec<(Order, &Change)>> = HashMap::new();
-    for (order, entry) in entries {
+/// The entries that put another one into effect, by suggestion or replacement.
+pub(crate) type Voices<'a> = HashMap<Id, Vec<(Order, &'a Change)>>;
+
+pub(crate) fn voices(entries: &[Logged]) -> Voices<'_> {
+    let mut out = Voices::new();
+    for Logged { order, entry, .. } in entries.iter().filter(|logged| logged.is_on) {
         let about = match &entry.change {
             Change::Accept { entry, .. } => *entry,
             Change::Replace { .. } if entry.suggested.is_none() => order.1,
             _ => continue,
         };
-        if !withdrawn.contains(&order.1) {
-            out.entry(about).or_default().push((*order, &entry.change));
-        }
+        out.entry(about).or_default().push((*order, &entry.change));
     }
     out
 }
 
-/// What is in effect: every entry nobody only suggested, and accepted ones as of the moment they
-/// were accepted. A suggested block that is not accepted any more stays while others have written in
-/// it.
-pub(crate) fn in_effect(
+/// What an entry does to the document. One that is not in effect does nothing but keep its slot:
+/// whatever was put behind it stays there.
+pub(crate) struct Effect<'a> {
+    pub(crate) order: Order,
+    pub(crate) change: &'a Change,
+    pub(crate) is_on: bool,
+}
+
+/// Every entry nobody only suggested, and accepted ones as of the moment they were accepted. A
+/// suggested block that is not accepted any more stays while others have written in it.
+pub(crate) fn effects<'a>(
     doc: &SyncDoc,
     key: StateKey,
-    entries: &[Logged],
-    voices: &HashMap<Id, Vec<(Order, &Change)>>,
-) -> Vec<(Order, Change)> {
-    let mut out: Vec<(Order, Change)> = entries
-        .iter()
-        .filter_map(|((rank, id), entry)| {
-            let rank = match entry.suggested {
-                None => *rank,
-                Some(_) => match voices.get(id).and_then(|voices| voices.first()) {
-                    Some((accepted, _)) => accepted.0,
-                    None if matches!(entry.change, Change::New { .. })
-                        && has_words_of_others(doc, key, *id) =>
-                    {
-                        *rank
-                    }
-                    None => return None,
-                },
-            };
-            Some(((rank, *id), entry.change.clone()))
-        })
-        .collect();
-    out.sort_by_key(|(order, _)| *order);
+    entries: &'a [Logged],
+    voices: &Voices<'_>,
+) -> Vec<Effect<'a>> {
+    let mut out: Vec<Effect<'a>> = Vec::with_capacity(entries.len());
+    for logged in entries {
+        let (at, id) = logged.order;
+        let change = &logged.entry.change;
+        let (at, is_on) = match logged.entry.suggested {
+            None => (at, logged.is_on),
+            Some(_) => match voices.get(&id).and_then(|voices| voices.first()) {
+                Some((accepted, _)) => (accepted.0, true),
+                None if matches!(change, Change::New { .. })
+                    && has_words_of_others(doc, key, id) =>
+                {
+                    (at, true)
+                }
+                None => continue,
+            },
+        };
+        out.push(Effect {
+            order: (at, id),
+            change,
+            is_on,
+        });
+    }
+    out.sort_by_key(|effect| effect.order);
     out
+}
+
+/// The last word about every block.
+#[derive(Default)]
+pub(crate) struct Latest<'a> {
+    /// The entry that makes a segment continue another block, or `None` for one that was parted.
+    pub(crate) joined: HashMap<SegmentId, Option<Id>>,
+    /// Removed segments with the end of what was removed.
+    pub(crate) hidden: HashMap<SegmentId, Behind>,
+    pub(crate) kinds: HashMap<SegmentId, &'a str>,
+    pub(crate) attributes: HashMap<SegmentId, BTreeMap<u16, &'a str>>,
+    /// Kind each text began with.
+    pub(crate) first_kinds: HashMap<u64, &'a str>,
+}
+
+impl<'a> Latest<'a> {
+    pub(crate) fn read(key: StateKey, effects: &[Effect<'a>]) -> Self {
+        let mut out = Self::default();
+        for effect in effects {
+            if let Change::New { kind, .. } = effect.change {
+                let own = SegmentId::start(text_of_entry(key, effect.order.1));
+                out.first_kinds.insert(own.text, kind);
+                if !effect.is_on {
+                    // Gone, unless there is text in it.
+                    let through = Behind {
+                        segment: own,
+                        char: None,
+                    };
+                    out.hidden.insert(own, through);
+                }
+            }
+            if !effect.is_on {
+                continue;
+            }
+            match effect.change {
+                Change::Join { segment, .. } => {
+                    out.joined.insert(*segment, Some(effect.order.1));
+                }
+                Change::Part { segment } => {
+                    out.joined.insert(*segment, None);
+                }
+                Change::Hide { segment, through } => {
+                    out.hidden.insert(*segment, *through);
+                }
+                Change::Kind { segment, kind } => {
+                    out.kinds.insert(*segment, kind);
+                }
+                Change::Attribute {
+                    segment,
+                    name,
+                    value,
+                } => {
+                    let own = out.attributes.entry(*segment).or_default();
+                    match value {
+                        Some(value) => own.insert(*name, value),
+                        None => own.remove(name),
+                    };
+                }
+                Change::New { .. }
+                | Change::Put { .. }
+                | Change::Replace { .. }
+                | Change::Accept { .. } => {}
+            }
+        }
+        out
+    }
+
+    pub(crate) fn is_joined(&self, segment: SegmentId) -> bool {
+        matches!(self.joined.get(&segment), Some(Some(_)))
+    }
 }

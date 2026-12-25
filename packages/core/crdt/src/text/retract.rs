@@ -7,6 +7,7 @@
 use super::order::{RunBody, RunState, key};
 use super::{IdSpan, TextChange, TextOp, TextSeq};
 use crate::hlc::{OpId, PeerId};
+use crate::says::Effects;
 
 impl TextSeq {
     /// Removes the effect of `op`, an operation of this replica that was refused.
@@ -14,9 +15,14 @@ impl TextSeq {
     /// Refused characters disappear completely unless a later operation refers to them: then their
     /// ids stay as an invisible placeholder, which is also what the room keeps
     /// ([`super::TextBody::Refused`]).
-    pub fn retract(&mut self, op: &TextOp, changes: &mut Vec<TextChange>) {
+    pub fn retract(
+        &mut self,
+        op: &TextOp,
+        effects: Effects<'_>,
+        changes: &mut Vec<TextChange>,
+    ) {
         self.returned.clear();
-        self.forget_waiting(op.op_ids(), changes);
+        self.forget_waiting(op.op_ids(), effects, changes);
         match op {
             TextOp::Insert { .. } => {
                 self.for_each_known(op.op_ids(), |seq, known| {
@@ -39,9 +45,8 @@ impl TextSeq {
                     self.count_edges(start, end, false);
                     self.push_format(&start, &end, changes);
                 }
-                self.expect_again(IdSpan::new(*op, 1));
             }
-            TextOp::TakeBack { op, .. } => self.retract_take_back(*op, changes),
+            TextOp::Fill { op, .. } => self.retract_fill(*op, changes),
         }
         self.drop_unused_placeholders();
     }

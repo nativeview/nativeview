@@ -3,7 +3,8 @@
 use nativeview_crdt::OpId;
 use nativeview_crdt::text::{AnchorBias, PassageState, TextAnchor, TextPassage, TextSeq};
 
-use super::harness::{BOLD, Peer, World, for_seeds, seen};
+use super::harness::{BOLD, Peer, World, for_seeds};
+use super::reference::seen;
 
 fn pair(text: &str) -> (Peer, Peer) {
     let (mut a, mut b) = (Peer::new(1), Peer::new(2));
@@ -124,7 +125,7 @@ fn a_refused_operation_is_a_change() {
     a.insert(0, "is due", &mut log);
     a.insert(3, "not ", &mut log);
     let base = whole(&a);
-    a.text.retract(&log[1], &mut Vec::new());
+    a.retract(&log[1]);
     assert_eq!(a.text.as_str(), "is due");
     assert_eq!(a.text.passage_state(&base), PassageState::Changed);
 }

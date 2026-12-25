@@ -4,13 +4,14 @@ use core::ops::Range;
 
 use super::op::IdSpan;
 use super::order::{RunBody, RunIx, RunState, key};
-use super::take_back::DeleteEntry;
+use super::switch::DeleteEntry;
 use super::{
-    DeleteSteps, MarkExpand, MarkKind, TextAnchor, TextApply, TextChange, TextEdit, TextError,
-    TextInsert, TextMark, TextOp, TextSeq, TextSide, TextUndo, id_add,
+    DeleteSteps, MarkExpand, MarkKind, TextAnchor, TextApply, TextChange, TextError, TextInsert,
+    TextMark, TextOp, TextSeq, TextSide, id_add,
 };
 use crate::hlc::{HlcTimestamp, OpId};
 use crate::records::CrdtValue;
+use crate::says::Effects;
 
 /// Known part of a span: ids, state, and place in the visible text.
 pub(super) struct Piece {
@@ -114,7 +115,7 @@ impl TextSeq {
     }
 
     /// Deletes the bytes in `range` with operation id `op`.
-    pub fn delete(&mut self, range: Range<usize>, op: OpId) -> Result<TextEdit, TextError> {
+    pub fn delete(&mut self, range: Range<usize>, op: OpId) -> Result<TextOp, TextError> {
         self.check_range(&range)?;
         self.delete_spans(self.spans_in(range), op, &mut Vec::new())
     }
@@ -125,24 +126,17 @@ impl TextSeq {
         spans: Vec<IdSpan>,
         op: OpId,
         changes: &mut Vec<TextChange>,
-    ) -> Result<TextEdit, TextError> {
+    ) -> Result<TextOp, TextError> {
         IdSpan::new(op, 1).validate()?;
         self.typed_end = None;
         let entry = DeleteEntry::new(DeleteSteps::Once, spans.clone());
-        if self.apply_delete(op, &entry, changes) == TextApply::Known {
+        if self.apply_delete(op, &entry, Effects::default(), changes) == TextApply::Known {
             return Err(TextError::InvalidOp("id of a local delete is in use"));
         }
-        Ok(TextEdit {
-            undo: TextUndo::TakeBack {
-                targets: vec![IdSpan::new(op, 1)],
-                chars: spans.clone(),
-                taken: true,
-            },
-            op: TextOp::Delete {
-                op,
-                steps: DeleteSteps::Once,
-                spans,
-            },
+        Ok(TextOp::Delete {
+            op,
+            steps: DeleteSteps::Once,
+            spans,
         })
     }
 
@@ -188,35 +182,31 @@ impl TextSeq {
         value: Option<CrdtValue>,
         op: OpId,
         timestamp: HlcTimestamp,
-    ) -> Result<TextEdit, TextError> {
+    ) -> Result<TextOp, TextError> {
         self.check_range(&range)?;
         IdSpan::new(op, 1).validate()?;
         if self.marks.contains_key(&key(op)) {
             return Err(TextError::InvalidOp("id of a local mark is in use"));
         }
         let (start, end) = self.mark_anchors(range, kind.expand);
-        self.add_mark(TextMark {
-            op,
-            timestamp,
-            kind: kind.id,
-            value: value.clone(),
-            start,
-            end,
-        });
-        Ok(TextEdit {
-            undo: TextUndo::TakeBack {
-                targets: vec![IdSpan::new(op, 1)],
-                chars: Vec::new(),
-                taken: true,
-            },
-            op: TextOp::Mark {
+        self.add_mark(
+            TextMark {
                 op,
                 timestamp,
                 kind: kind.id,
-                value,
+                value: value.clone(),
                 start,
                 end,
             },
+            true,
+        );
+        Ok(TextOp::Mark {
+            op,
+            timestamp,
+            kind: kind.id,
+            value,
+            start,
+            end,
         })
     }
 

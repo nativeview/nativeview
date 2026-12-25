@@ -3,10 +3,9 @@
 use nativeview_codec::NvCodec;
 
 use super::anchor::{AnchorBias, TextAnchor};
-use super::take_back::DeleteEntry;
+use super::switch::DeleteEntry;
 use super::{TextError, id_add};
 use crate::hlc::{HlcTimestamp, OpId, PeerId};
-use crate::ranges::IdSet;
 use crate::records::CrdtValue;
 
 /// Side on which a run hangs below its Fugue parent character.
@@ -66,7 +65,7 @@ pub enum TextBody {
     /// Text; every `char` takes one id.
     Text(String),
     /// Characters their author deleted again before anyone else saw them. Only the ids travel; the
-    /// text follows in a [`TextOp::TakeBack`] if the author wants it back.
+    /// text follows in a [`TextOp::Fill`] if the author wants it back.
     Withheld(u32),
     /// Characters whose insert was refused. Their ids are kept because accepted operations refer
     /// to them.
@@ -135,23 +134,13 @@ pub enum TextOp {
         /// End of the range.
         end: TextAnchor,
     },
-    /// Takes earlier deletes and marks back, or lets them count again. Undo, redo, and bringing
-    /// back what someone else deleted are all this operation.
-    ///
-    /// Everyone has one say per operation, the latest one counts, and an operation that somebody
-    /// has taken back has no effect. Characters therefore return as what they were: same ids, same
-    /// author, same place, with every anchor and mark on them.
-    TakeBack {
+    /// Text of own characters that were sent as [`TextBody::Withheld`], because their author wants
+    /// them back after all.
+    Fill {
         /// Operation id.
         op: OpId,
-        /// `true` takes the targets back, `false` withdraws an earlier statement of this author.
-        taken: bool,
-        /// Ids of delete and mark operations.
-        targets: Vec<IdSpan>,
-        /// Characters this is about, for deletes. What a target deleted besides stays deleted.
-        chars: Vec<IdSpan>,
-        /// Text of returning characters that were sent as [`TextBody::Withheld`].
-        fill: Vec<TextFill>,
+        /// The text. Empty when it is deleted again: then there is nothing to tell.
+        parts: Vec<TextFill>,
     },
 }
 
@@ -164,25 +153,6 @@ pub struct TextFill {
     pub text: String,
 }
 
-/// What one id in an operation refers to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextReference {
-    /// Characters.
-    Chars(IdSpan),
-    /// Delete or mark operations.
-    Ops(IdSpan),
-}
-
-impl TextReference {
-    /// The ids.
-    #[inline]
-    pub const fn ids(self) -> IdSpan {
-        match self {
-            Self::Chars(span) | Self::Ops(span) => span,
-        }
-    }
-}
-
 impl TextOp {
     /// Ids this operation takes from its author's sequence.
     pub fn op_ids(&self) -> IdSpan {
@@ -192,7 +162,7 @@ impl TextOp {
                 (DeleteSteps::Once, _) | (_, []) => IdSpan::new(*op, 1),
                 (_, [span, ..]) => IdSpan::new(*op, span.len),
             },
-            Self::Mark { op, .. } | Self::TakeBack { op, .. } => IdSpan::new(*op, 1),
+            Self::Mark { op, .. } | Self::Fill { op, .. } => IdSpan::new(*op, 1),
         }
     }
 
@@ -206,12 +176,7 @@ impl TextOp {
             },
             Self::Delete { spans: chars, .. } => spans(chars),
             Self::Mark { value, .. } => value.as_ref().map_or(0, CrdtValue::heap_bytes),
-            Self::TakeBack {
-                targets,
-                chars,
-                fill,
-                ..
-            } => spans(targets) + spans(chars) + fill.iter().map(|f| f.text.len()).sum::<usize>(),
+            Self::Fill { parts, .. } => parts.iter().map(|f| f.text.len()).sum(),
         }
     }
 
@@ -256,7 +221,7 @@ impl TextOp {
                     spans: entry.spans,
                 }
             }
-            Self::Mark { .. } | Self::TakeBack { .. } => self.clone(),
+            Self::Mark { .. } | Self::Fill { .. } => self.clone(),
         }
     }
 
@@ -324,72 +289,59 @@ impl TextOp {
 
     /// Text this operation brings into the document, whatever form it takes. A rule about what
     /// may be written asks for this instead of looking at inserts: text of characters that were
-    /// sent without it arrives in a [`Self::TakeBack`].
+    /// sent without it arrives in a [`Self::Fill`].
     pub fn added_text(&self) -> impl Iterator<Item = &str> {
         let (insert, fill): (Option<&str>, &[TextFill]) = match self {
             Self::Insert {
                 body: TextBody::Text(text),
                 ..
             } => (Some(text), &[]),
-            Self::TakeBack { fill, .. } => (None, fill),
+            Self::Fill { parts, .. } => (None, parts),
             _ => (None, &[]),
         };
         let texts = insert.into_iter().chain(fill.iter().map(|f| &*f.text));
         texts.filter(|text| !text.is_empty())
     }
 
-    /// Whether this operation can make text disappear.
+    /// Whether this operation can make text disappear. So can a statement about one
+    /// ([`crate::Say`]).
     pub fn hides_text(&self) -> bool {
-        matches!(
-            self,
-            Self::Delete { .. } | Self::TakeBack { taken: false, .. }
-        )
+        matches!(self, Self::Delete { .. })
     }
 
-    /// Whether this operation changes something other people made: their characters, or what they
-    /// deleted or formatted. Formatting always may, because a range names only its ends.
+    /// Whether this operation changes something other people wrote. Formatting always may, because a
+    /// range names only its ends.
     ///
     /// `is_same_person` tells whether another peer is the author as well, on a second device or in
     /// an earlier session. Without it, their own text would count as somebody else's there.
     pub fn concerns_others(&self, is_same_person: impl Fn(PeerId) -> bool) -> bool {
         let author = self.op_ids().id.peer;
         let is_other = |span: &IdSpan| span.id.peer != author && !is_same_person(span.id.peer);
-        let other = |spans: &[IdSpan]| spans.iter().any(is_other);
         match self {
-            Self::Insert { .. } => false,
-            Self::Delete { spans, .. } => other(spans),
+            Self::Insert { .. } | Self::Fill { .. } => false,
+            Self::Delete { spans, .. } => spans.iter().any(is_other),
             Self::Mark { .. } => true,
-            Self::TakeBack { targets, chars, .. } => other(targets) || other(chars),
         }
     }
 
-    /// Every id this operation refers to but does not create. It waits for the characters among
-    /// them; a statement about a delete that has not arrived counts once it does.
-    pub fn references(&self) -> impl Iterator<Item = TextReference> + '_ {
+    /// Every character this operation refers to but does not create. It waits for those that are
+    /// missing.
+    pub fn references(&self) -> impl Iterator<Item = IdSpan> + '_ {
         let mut single: [Option<OpId>; 2] = [None, None];
-        let (mut chars, mut ops): (&[IdSpan], &[IdSpan]) = (&[], &[]);
-        let mut fill: &[TextFill] = &[];
+        let (mut spans, mut fill): (&[IdSpan], &[TextFill]) = (&[], &[]);
         match self {
             Self::Insert { parent, .. } => single[0] = *parent,
-            Self::Delete { spans, .. } => chars = spans,
+            Self::Delete { spans: chars, .. } => spans = chars,
             Self::Mark { start, end, .. } => {
                 single = [start, end].map(|a| (!a.is_edge()).then_some(a.id));
             }
-            Self::TakeBack {
-                targets,
-                fill: texts,
-                ..
-            } => {
-                ops = targets;
-                fill = texts;
-            }
+            Self::Fill { parts, .. } => fill = parts,
         }
         let single = single.into_iter().flatten();
         single
-            .map(|id| TextReference::Chars(IdSpan::new(id, 1)))
-            .chain(ops.iter().map(|&span| TextReference::Ops(span)))
-            .chain(chars.iter().map(|&span| TextReference::Chars(span)))
-            .chain(fill.iter().map(|f| TextReference::Chars(f.span)))
+            .map(|id| IdSpan::new(id, 1))
+            .chain(spans.iter().copied())
+            .chain(fill.iter().map(|f| f.span))
     }
 
     /// Checks everything that does not depend on the state of a replica.
@@ -429,42 +381,28 @@ impl TextOp {
                 }
                 Ok(())
             }
-            Self::TakeBack {
-                op,
-                taken,
-                targets,
-                chars,
-                fill,
-            } => {
+            Self::Fill { op, parts } => {
                 let ids = IdSpan::new(*op, 1);
                 ids.validate()?;
-                validate_spans(ids, targets)?;
-                if targets.is_empty() {
-                    return Err(TextError::InvalidOp("a statement about nothing"));
+                let spans: Vec<IdSpan> = parts.iter().map(|part| part.span).collect();
+                validate_spans(ids, &spans)?;
+                // Nobody may put words into someone else's mouth.
+                let is_own = |part: &TextFill| {
+                    part.span.id.peer == op.peer
+                        && part.text.chars().count() == part.span.len as usize
+                };
+                if parts.iter().all(is_own) {
+                    Ok(())
+                } else {
+                    Err(TextError::InvalidOp("returning text is not the author's"))
                 }
-                validate_spans(ids, chars)?;
-                for TextFill { span, text } in fill {
-                    span.validate()?;
-                    // Nobody may put words into someone else's mouth.
-                    if !taken
-                        || span.id.peer != op.peer
-                        || text.chars().count() != span.len as usize
-                    {
-                        return Err(TextError::InvalidOp("returning text is not the author's"));
-                    }
-                    // Text comes along only for what the statement is about.
-                    if !chars.iter().collect::<IdSet>().outside(*span).is_empty() {
-                        return Err(TextError::InvalidOp("text for characters it is not about"));
-                    }
-                }
-                Ok(())
             }
         }
     }
 }
 
 /// Checks a list of ids: each one once, and none that the operation creates itself.
-fn validate_spans(own: IdSpan, spans: &[IdSpan]) -> Result<(), TextError> {
+pub(crate) fn validate_spans(own: IdSpan, spans: &[IdSpan]) -> Result<(), TextError> {
     spans.iter().try_for_each(IdSpan::validate)?;
     let mut sorted: Vec<&IdSpan> = spans.iter().chain([&own]).collect();
     sorted.sort_unstable_by_key(|s| (s.id.peer.0, s.id.seq));
@@ -477,7 +415,7 @@ fn validate_spans(own: IdSpan, spans: &[IdSpan]) -> Result<(), TextError> {
 }
 
 /// Adds `span` to a list, joining it with the last entry when both are neighbours.
-pub(super) fn push_span(spans: &mut Vec<IdSpan>, span: IdSpan) {
+pub(crate) fn push_span(spans: &mut Vec<IdSpan>, span: IdSpan) {
     if let Some(last) = spans.last_mut()
         && last.id.peer == span.id.peer
         && let Some(len) = last.len.checked_add(span.len)

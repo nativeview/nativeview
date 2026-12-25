@@ -9,6 +9,7 @@ fn r3_p0_1_server_validated_compensating_ops_advance_server_vv_and_doc_mut() {
         fn validate_record(
             &self,
             principal: &PeerPrincipal,
+            _doc: &nativeview_sync::SyncDoc,
             _record: &CrdtRecord,
             _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {

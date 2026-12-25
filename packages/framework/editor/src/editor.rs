@@ -12,7 +12,7 @@ use crate::steps::{
     join, new_block, place_behind, remove, settled, slot_of, split, write_text,
 };
 use crate::structure::Structure;
-use crate::transaction::{StandsFor, Transaction, Undo};
+use crate::transaction::Transaction;
 
 /// A place in a block: a byte offset in its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -39,8 +39,7 @@ impl Position {
 pub struct Editor {
     key: StateKey,
     schema: Schema,
-    history: History<Undo>,
-    stands_for: StandsFor,
+    history: History,
 }
 
 impl Editor {
@@ -50,7 +49,6 @@ impl Editor {
             key,
             schema,
             history: History::new(),
-            stands_for: StandsFor::default(),
         }
     }
 
@@ -373,18 +371,13 @@ impl Editor {
         redo: bool,
     ) -> Result<bool, EditorError> {
         self.forget_refused(client);
-        let (key, history, stands_for) = (self.key, &mut self.history, &mut self.stands_for);
-        let acted = client.unit(now_ms, |client| {
-            let mut tx = Transaction::new(client, key, now_ms);
-            let revert = |undo: &Undo| tx.revert(undo, stands_for);
-            if redo {
-                history.redo(revert)
-            } else {
-                history.undo(revert)
-            }
-        });
+        let acted = if redo {
+            client.redo(&mut self.history, now_ms)
+        } else {
+            client.undo(&mut self.history, now_ms)
+        };
         if acted.is_err() {
-            // What it had reverted is back.
+            // What it had taken back counts again.
             self.forget_refused(client);
         }
         Ok(acted?)

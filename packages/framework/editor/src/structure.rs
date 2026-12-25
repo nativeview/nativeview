@@ -5,14 +5,14 @@
 //! circle, gives way, and what cannot be reached from the start of the document comes at its end.
 
 use core::ops::Range;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use nativeview_crdt::text::{PassageState, TextMarkSpan};
 use nativeview_crdt::{CrdtValue, TextSeq};
 use nativeview_sync::{StateKey, SyncDoc};
 
 use crate::build::Builder;
-use crate::log::{self, Aspect, Change, Id, Logged, Order, SegmentId};
+use crate::log::{self, Change, Id, Latest, Logged, Order, SegmentId, Voices};
 use crate::parts::{Part, Parts, Source};
 use crate::replace::{self, OpenPassage, Replacement};
 use crate::suggest::{SuggestedEdit, SuggestedPart, Suggestion, SuggestionStatus};
@@ -182,16 +182,11 @@ pub struct Structure {
     pub suggestions: Vec<Suggestion>,
     /// Entries a newer version wrote and this one cannot read. They stay in the document.
     pub unknown_entries: usize,
-    pub(crate) next_rank: u64,
-    pub(crate) latest: HashMap<Aspect, (Id, Change)>,
     /// Where each segment stands: an entry of the log.
     pub(crate) slots: HashMap<SegmentId, Id>,
     pub(crate) replacements: Vec<Replacement>,
-    /// Replacements and suggested entries in effect.
-    voiced: HashSet<Id>,
     /// Segments of replaced passages, with the replacements that cover them.
     covered: Vec<(Segment, Vec<Id>)>,
-    first_kinds: HashMap<u64, String>,
     /// Block of every segment that is in one.
     homes: HashMap<SegmentId, usize>,
 }
@@ -201,25 +196,9 @@ impl Structure {
     pub fn read(doc: &SyncDoc, key: StateKey) -> Self {
         let (logged, unknown_entries) = log::read(doc, key);
         let voices = log::voices(&logged);
-        let entries = log::in_effect(doc, key, &logged, &voices);
+        let effects = log::effects(doc, key, &logged, &voices);
         let own = |order: &Order| SegmentId::start(log::text_of_entry(key, order.1));
-        let mut latest: HashMap<Aspect, (Id, Change)> = HashMap::new();
-        let mut first_kinds = HashMap::new();
-        for (order, change) in &entries {
-            if let Change::New { kind, .. } = change {
-                first_kinds.insert(own(order).text, kind.clone());
-            }
-            if let Some(aspect) = change.aspect(own(order)) {
-                latest.insert(aspect, (order.1, change.clone()));
-            }
-        }
-        for ((_, id), entry) in &logged {
-            if entry.suggested.is_some() {
-                // Nobody has decided yet.
-                let waits = Change::Reopen { entry: *id };
-                latest.entry(Aspect::Declined(*id)).or_insert((*id, waits));
-            }
-        }
+        let latest = Latest::read(key, &effects);
         let replacements = replace::read(doc, key, &logged, &voices);
         let source = Source {
             doc,
@@ -227,30 +206,22 @@ impl Structure {
             replacements: &replacements,
             empty: TextSeq::new(),
         };
-        let is_joined = |id| {
-            let last = latest.get(&Aspect::Joined(id));
-            matches!(last, Some((_, Change::Join { .. })))
-        };
-        let parts = Parts::read(&source, &entries, is_joined);
-        let builder = Builder::new(doc, parts, &entries, &latest, own);
+        let parts = Parts::read(&source, &effects, |id| latest.is_joined(id));
+        let builder = Builder::new(doc, parts, &effects, &latest, own);
         let order = builder.walk();
         let gone = builder.hidden(&latest);
         let mut out = Self {
             unknown_entries,
-            next_rank: logged.last().map_or(1, |((rank, _), _)| rank + 1),
             slots: builder.standing(),
-            latest,
-            first_kinds,
-            voiced: voices.keys().copied().collect(),
             ..Self::default()
         };
         out.replacements.clone_from(&replacements);
-        out.fill(&builder, &order, &gone);
-        out.read_suggestions(&source, &builder.parts, &logged, &voices);
+        out.fill(&builder, &latest, &order, &gone);
+        out.read_suggestions(&source, &builder.parts, &latest, &logged, &voices);
         out
     }
 
-    fn fill(&mut self, builder: &Builder<'_>, order: &[usize], gone: &[bool]) {
+    fn fill(&mut self, builder: &Builder<'_>, latest: &Latest<'_>, order: &[usize], gone: &[bool]) {
         let parts = &builder.parts.all;
         let children = builder.children();
         for &head in order {
@@ -273,22 +244,13 @@ impl Structure {
                 self.homes.insert(parts[s].id, self.blocks.len());
             }
             let id = parts[head].id;
-            let attributes =
-                self.latest
-                    .iter()
-                    .filter_map(|(aspect, (_, change))| match (aspect, change) {
-                        (
-                            Aspect::Attribute(of, name),
-                            Change::Attribute {
-                                value: Some(value), ..
-                            },
-                        ) if *of == id => Some((*name, value.clone())),
-                        _ => None,
-                    });
+            let attributes = latest.attributes.get(&id).into_iter().flatten();
             self.blocks.push(Block {
                 id,
-                kind: self.kind_of(parts, head),
-                attributes: attributes.collect(),
+                kind: kind_of(latest, parts, head).to_owned(),
+                attributes: attributes
+                    .map(|(&name, &value)| (name, value.to_owned()))
+                    .collect(),
                 segments: segments.iter().map(|&s| segment(&parts[s])).collect(),
                 split_from: parts[head].before.map(|b| parts[b].id),
                 open,
@@ -312,21 +274,22 @@ impl Structure {
         own.map(|(segment, _)| segment.clone()).collect()
     }
 
-    /// Whether the entry `id`, a replacement or a suggestion, is in effect.
-    pub(crate) fn is_in_effect(&self, id: Id) -> bool {
-        self.voiced.contains(&id)
-    }
-
     fn read_suggestions(
         &mut self,
         source: &Source<'_>,
         parts: &Parts,
+        latest: &Latest<'_>,
         logged: &[Logged],
-        voices: &HashMap<Id, Vec<(Order, &Change)>>,
+        voices: &Voices<'_>,
     ) {
         let mut at: HashMap<Id, usize> = HashMap::new();
         let mut at_part: HashMap<Id, u32> = HashMap::new();
-        for ((_, id), entry) in logged {
+        for Logged {
+            order: (_, id),
+            entry,
+            is_on,
+        } in logged
+        {
             let Some(suggested) = entry.suggested else {
                 continue;
             };
@@ -365,10 +328,7 @@ impl Structure {
                 },
                 Change::Replace { .. } => {
                     let own = source.replacements.iter().position(|r| r.id == *id);
-                    let is_joined = |id| {
-                        let last = self.latest.get(&Aspect::Joined(id));
-                        matches!(last, Some((_, Change::Join { .. })))
-                    };
+                    let is_joined = |id| latest.is_joined(id);
                     passage =
                         own.map_or(PassageState::Changed, |r| parts.state(source, r, is_joined));
                     let place = own.and_then(|r| parts.place_of(source, r));
@@ -381,13 +341,12 @@ impl Structure {
                 _ => continue,
             };
             at_part.insert(first, suggested.part);
-            let declined = self.latest.get(&Aspect::Declined(*id));
             let status = if voices.contains_key(id) {
                 SuggestionStatus::Accepted
-            } else if matches!(declined, Some((_, Change::Decline { .. }))) {
-                SuggestionStatus::Declined
-            } else {
+            } else if *is_on {
                 SuggestionStatus::Open
+            } else {
+                SuggestionStatus::Declined
             };
             self.suggestions[ix].parts.push(SuggestedPart {
                 edit,
@@ -396,25 +355,6 @@ impl Structure {
                 entries: vec![*id],
             });
         }
-    }
-
-    /// Kind of the block that begins with `head`. One that was split off and got none has the kind
-    /// of the text before it.
-    fn kind_of(&self, parts: &[Part], mut head: usize) -> String {
-        loop {
-            let id = parts[head].id;
-            if let Some((_, Change::Kind { kind, .. })) = self.latest.get(&Aspect::Kind(id)) {
-                return kind.clone();
-            }
-            match parts[head].before {
-                Some(before) => head = before,
-                None => return self.first_kind(id),
-            }
-        }
-    }
-
-    fn first_kind(&self, id: SegmentId) -> String {
-        self.first_kinds.get(&id.text).cloned().unwrap_or_default()
     }
 
     /// Index of the block that has the segment `id`, wherever that is now.
@@ -432,5 +372,26 @@ fn segment(part: &Part) -> Segment {
         range: part.range.clone(),
         replaces: part.replaces,
         next: part.next,
+    }
+}
+
+/// Kind of the block that begins with `head`. One that was split off and got none has the kind of the
+/// text before it.
+fn kind_of<'a>(latest: &Latest<'a>, parts: &[Part], mut head: usize) -> &'a str {
+    loop {
+        let id = parts[head].id;
+        if let Some(kind) = latest.kinds.get(&id) {
+            return kind;
+        }
+        match parts[head].before {
+            Some(before) => head = before,
+            None => {
+                return latest
+                    .first_kinds
+                    .get(&id.text)
+                    .copied()
+                    .unwrap_or_default();
+            }
+        }
     }
 }

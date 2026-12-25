@@ -486,6 +486,7 @@ fn server_validated_mode_emits_reject_and_monotone_compensating_crdt_convergence
         fn validate_record(
             &self,
             principal: &PeerPrincipal,
+            _doc: &nativeview_sync::SyncDoc,
             record: &CrdtRecord,
             _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {

@@ -277,12 +277,9 @@ pub(crate) fn part_at(
             at,
             text: SEPARATOR_STR,
         };
-        let edit = tx
-            .client
-            .edit_text(front.id.text_key(), &insert, tx.now_ms)?;
-        let separator = edit.map(|e| e.op.op_ids().id.into());
+        let separator = tx.text(front.id.text_key(), &insert)?;
         let rear = SegmentId {
-            separator,
+            separator: Some(separator.id.into()),
             ..SegmentId::start(front.id.text)
         };
         tx.push(Change::Put {
@@ -290,13 +287,6 @@ pub(crate) fn part_at(
             place: Some(place),
             through: None,
         })?;
-        // The separator stays for good. Undoing the split makes the rear part continue what stands
-        // before it.
-        let restore = Change::Join {
-            segment: rear,
-            onto: None,
-        };
-        tx.push_undone_by(Change::Part { segment: rear }, restore)?;
         rear
     };
     tx.refresh();

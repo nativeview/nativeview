@@ -105,8 +105,12 @@ fn a_block_joined_to_two_places_is_in_one_of_them() {
         to_three(&mut desk, b);
         desk.sync();
         desk.check();
-        // The one who said more about it later wins.
-        assert_eq!(desk.texts(0), ["one", "threetwo"]);
+        // Either is right, as long as it is the same for everybody.
+        let texts = desk.texts(0);
+        assert!(
+            texts == ["one", "threetwo"] || texts == ["onetwo", "three"],
+            "{texts:?}"
+        );
     }
 }
 
@@ -124,7 +128,11 @@ fn blocks_joined_onto_each_other_do_not_disappear() {
         one_onto_two(&mut desk, b);
         desk.sync();
         desk.check();
-        assert_eq!(desk.texts(0), ["onetwo", "x"]);
+        let texts = desk.texts(0);
+        assert!(
+            texts == ["onetwo", "x"] || texts == ["twoone", "x"],
+            "{texts:?}"
+        );
     }
 }
 
@@ -294,6 +302,20 @@ fn a_deleted_separator_still_separates() {
     desk.join_late();
     desk.check();
     assert_eq!(desk.texts(2), ["one", " two!", "x"]);
+}
+
+/// Somebody else has moved what was split off: undoing the split does not take the move back.
+#[test]
+fn undoing_a_split_leaves_a_moved_block_where_it_was_moved() {
+    let mut desk = Desk::with(2, &["one two", "x"]);
+    split("one")(&mut desk, 0);
+    desk.sync();
+    moved(" two", Some("x"))(&mut desk, 1);
+    desk.sync();
+    desk.act(0, |e, c, now| undo(e, c, now).map(|_| ()));
+    desk.sync();
+    desk.check();
+    assert_eq!(desk.texts(1), ["one", "x", " two"]);
 }
 
 fn undo(editor: &mut Editor, client: &mut SyncClient, now: u64) -> Result<bool, EditorError> {

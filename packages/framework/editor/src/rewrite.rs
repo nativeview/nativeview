@@ -5,9 +5,12 @@
 //! text of its own, and the passage it replaces is named by its characters. If anybody changed
 //! those in the meantime, the versions stand side by side until a person decides.
 
+use std::collections::BTreeMap;
+
 use nativeview_crdt::TextSeq;
-use nativeview_crdt::text::{AnchorBias, IdSpan, TextUndo};
-use nativeview_sync::{StateKey, SyncClient, SyncDoc, SyncError, TextCommand};
+use nativeview_crdt::says::About;
+use nativeview_crdt::text::{AnchorBias, IdSpan};
+use nativeview_sync::{StateKey, SyncClient, SyncDoc, SyncError};
 
 use crate::editor::{Editor, Position};
 use crate::error::EditorError;
@@ -63,13 +66,13 @@ impl Editor {
         self.run(client, now_ms, false, |_, tx| {
             let mut deletes = Vec::new();
             for stretch in &passage.stretches {
-                deletes.extend(delete(tx, stretch.text, stretch.chars())?);
+                deletes.extend(tx.delete(stretch.text, &stretch.chars())?);
             }
             let change = Change::Replace {
                 stretches: passage.stretches.clone(),
                 deletes,
             };
-            let entry = tx.replace(change, None)?;
+            let entry = tx.push(change)?;
             let key = StateKey(text_of_entry(tx.key, entry));
             text.write(tx, key, 0)?;
             Ok(entry)
@@ -117,7 +120,7 @@ impl Editor {
                 inside.push((segment.id, chars));
             }
             for (segment, chars) in inside {
-                delete(tx, segment.text, chars)?;
+                tx.delete(segment.text, &chars)?;
                 if segment.cut == 0 {
                     tx.push(Change::Join {
                         segment,
@@ -125,8 +128,12 @@ impl Editor {
                     })?;
                 }
             }
-            let known = tx.deletes_on_passage(chosen.id);
-            tx.accept(chosen.id, known, false)?;
+            let deletes = tx.deletes_on_passage(chosen.id);
+            tx.push(Change::Accept {
+                entry: chosen.id,
+                deletes,
+                beside: false,
+            })?;
             Ok(())
         })
     }
@@ -171,63 +178,45 @@ fn describe(doc: &SyncDoc, block: &Block, from: usize, to: usize) -> Result<Pass
     })
 }
 
-/// Withdraws a replacement: its text goes, and the passage returns with everything that others did
-/// to it.
+/// Decides against a replacement: its text goes, and the passage returns with everything that others
+/// did to it.
 fn drop_replacement(tx: &mut Transaction<'_>, other: &Replacement) -> Result<(), EditorError> {
-    if other.in_effect() {
-        let voices = other.voices.iter().map(|(id, _)| *id).collect();
-        tx.withdraw(other.id, voices)?;
+    let mut entries: Vec<Id> = other.voices.iter().map(|(id, _)| *id).collect();
+    if !entries.contains(&other.id) {
+        entries.push(other.id);
     }
-    let ops: Vec<IdSpan> = other
-        .voices
-        .iter()
-        .flat_map(|(_, ops)| ops.iter().copied())
-        .collect();
+    let ops = other.voices.iter().flat_map(|(_, ops)| ops);
+    let ops: Vec<IdSpan> = ops.copied().collect();
+    let mut texts: BTreeMap<u64, (Vec<IdSpan>, Vec<IdSpan>)> = BTreeMap::new();
     for stretch in &other.stretches {
         let Some(text) = tx.client.doc().read_text(StateKey(stretch.text)) else {
             continue;
         };
         let chars = stretch.chars();
-        let mut targets: Vec<IdSpan> = Vec::new();
+        let (deletes, of) = texts.entry(stretch.text).or_default();
         for deletion in text.deletes_on(&chars) {
             let own = without(&[deletion.ops], &ops).is_empty();
-            if own && !targets.contains(&deletion.ops) {
-                targets.push(deletion.ops);
+            if own && !deletes.contains(&deletion.ops) {
+                deletes.push(deletion.ops);
             }
         }
-        if !targets.is_empty() {
-            let undo = TextUndo::TakeBack {
-                targets,
-                chars,
-                taken: true,
-            };
-            tx.text(StateKey(stretch.text), &TextCommand::Revert(&undo))?;
-        }
+        of.extend(chars);
     }
-    if other.is_suggested {
-        tx.push(Change::Decline { entry: other.id })?;
-        return Ok(());
+    texts.retain(|_, (deletes, _)| !deletes.is_empty());
+    let about = texts.into_iter().map(|(text, (ops, chars))| About {
+        slot: tx.client.doc().slot_name(StateKey(text)),
+        ops,
+        chars,
+    });
+    let about = about.collect();
+    tx.turn_off_with(&entries, about)?;
+    if !other.is_suggested {
+        let text = text_of_entry(tx.key, other.id);
+        let chars = tx.client.doc().read_text(StateKey(text));
+        let chars: Vec<IdSpan> = chars.map_or_else(Vec::new, |t| t.visible_spans().collect());
+        tx.delete(text, &chars)?;
     }
-    let text = text_of_entry(tx.key, other.id);
-    let chars = tx.client.doc().read_text(StateKey(text));
-    let chars = chars.map_or_else(Vec::new, |t| t.visible_spans().collect());
-    delete(tx, text, chars)?;
     Ok(())
-}
-
-/// Deletes characters by id, also those somebody else has deleted. Returns the operation.
-pub(crate) fn delete(
-    tx: &mut Transaction<'_>,
-    text: u64,
-    chars: Vec<IdSpan>,
-) -> Result<Option<Ids>, EditorError> {
-    if chars.is_empty() {
-        return Ok(None);
-    }
-    let made = tx.step.len();
-    let undo = TextUndo::Remove(chars);
-    tx.text(StateKey(text), &TextCommand::Revert(&undo))?;
-    Ok(tx.step.get(made).map(|(_, ops)| (*ops).into()))
 }
 
 /// The bytes `from..to` of a segment, with their edges.

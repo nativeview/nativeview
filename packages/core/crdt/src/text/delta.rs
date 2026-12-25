@@ -4,8 +4,8 @@
 //! places of deleted characters, not what they said. Their text follows when they become visible
 //! again. Only a store and another server of the same room get everything.
 
-use super::op::{IdSpan, TextBody, TextFill};
-use super::order::{Run, RunBody, RunIx, key};
+use super::op::{IdSpan, TextBody, push_span};
+use super::order::{Run, RunBody, RunIx};
 use super::{TextOp, TextSeq, TextSide, id_add};
 use crate::hlc::{OpId, PeerId, VersionVector};
 use crate::ranges::IdSet;
@@ -24,8 +24,8 @@ impl TextSeq {
     /// Operations not covered by `since`, parents before children, for another participant.
     ///
     /// Runs travel as one operation however many keystrokes produced them. Deleted characters
-    /// travel without their text. Characters `since` covers that are visible again come with their
-    /// text, because the receiver may have got them without. Refused characters are always listed:
+    /// travel without their text. If one that `since` covers is visible again because of what somebody
+    /// said, its text has to follow ([`Self::visible_text`]). Refused characters are always listed:
     /// a version vector counts them as seen whether or not their place is known.
     ///
     /// What this produces cannot replace the replica: use [`Self::full_delta_since`] to store it.
@@ -67,39 +67,17 @@ impl TextSeq {
                 end: mark.end,
             });
         }
-        let mut returned = IdSet::default();
-        for (&(peer, seq), entry) in &self.taken_back {
+        for (&(peer, seq), filled) in &self.fills {
             let op = OpId::new(PeerId(peer), seq);
             if since.contains(op) {
                 continue;
             }
-            let mut fill = Vec::new();
-            if deleted == Deleted::WithText {
-                let filled = entry.filled.iter().map(|&span| TextFill {
-                    text: self.text_of(&[span]),
-                    span,
-                });
-                // Characters that were refused since then have no text left.
-                fill.extend(filled.filter(|f| f.text.chars().count() == f.span.len as usize));
-            } else {
-                for &span in &entry.chars {
-                    let known = since.get(span.id.peer);
-                    if span.id.seq <= known {
-                        let len = (known - span.id.seq + 1).min(u64::from(span.len)) as u32;
-                        returned.insert(IdSpan::new(span.id, len));
-                    }
-                }
-            }
-            out.push(TextOp::TakeBack {
-                op,
-                taken: entry.taken,
-                targets: entry.targets.clone(),
-                chars: entry.chars.clone(),
-                fill,
-            });
-        }
-        for span in returned.iter() {
-            self.visible_text(span, &mut out);
+            // Characters that were refused since then have no text left.
+            let parts = match deleted {
+                Deleted::WithText => self.texts_of(filled),
+                Deleted::Withheld => self.texts_of(&self.visible_among(filled)),
+            };
+            out.push(TextOp::Fill { op, parts });
         }
         let gone = match deleted {
             Deleted::WithText => IdSet::default(),
@@ -118,8 +96,7 @@ impl TextSeq {
     }
 
     /// The applied operation `op` as other participants get it now, or `None` when it travels as
-    /// it is: characters that are deleted in the meantime lose their text, and text that a
-    /// [`TextOp::TakeBack`] brings along follows separately ([`Self::returned`]).
+    /// it is: characters that are deleted in the meantime lose their text.
     #[doc(hidden)]
     pub fn outgoing(&self, op: &TextOp) -> Option<Vec<TextOp>> {
         match op {
@@ -143,20 +120,13 @@ impl TextSeq {
                 self.push_span(ids, Deleted::Withheld, &mut out);
                 Some(out)
             }
-            TextOp::TakeBack {
-                op: id,
-                taken,
-                targets,
-                chars,
-                fill,
-            } if !fill.is_empty() && self.taken_back.contains_key(&key(*id)) => {
-                Some(vec![TextOp::TakeBack {
-                    op: *id,
-                    taken: *taken,
-                    targets: targets.clone(),
-                    chars: chars.clone(),
-                    fill: Vec::new(),
-                }])
+            TextOp::Fill { op, parts } => {
+                let filled: Vec<IdSpan> = parts.iter().map(|part| part.span).collect();
+                let visible = self.visible_among(&filled);
+                (visible != filled).then(|| {
+                    let parts = self.texts_of(&visible);
+                    vec![TextOp::Fill { op: *op, parts }]
+                })
             }
             _ => None,
         }
@@ -171,7 +141,7 @@ impl TextSeq {
         deletes.flatten().collect()
     }
 
-    /// Characters the last [`Self::apply`] made visible again. Someone who has them without their
+    /// Characters the last [`Self::apply`] or [`Self::switch`] made visible again. Someone who has them without their
     /// text needs it now ([`Self::visible_text`]).
     #[doc(hidden)]
     #[inline]
@@ -192,15 +162,21 @@ impl TextSeq {
     /// Appends inserts of the characters in `span` that are visible, with their text.
     #[doc(hidden)]
     pub fn visible_text(&self, span: IdSpan, out: &mut Vec<TextOp>) {
-        let mut visible = Vec::new();
-        self.for_each_piece(span, |piece| {
-            if piece.state.visible() {
-                visible.push(piece.span);
-            }
-        });
-        for span in visible {
+        for span in self.visible_among(&[span]) {
             self.push_span(span, Deleted::Withheld, out);
         }
+    }
+
+    fn visible_among(&self, spans: &[IdSpan]) -> Vec<IdSpan> {
+        let mut visible = Vec::new();
+        for span in spans {
+            self.for_each_piece(*span, |piece| {
+                if piece.state.visible() {
+                    push_span(&mut visible, piece.span);
+                }
+            });
+        }
+        visible
     }
 
     /// Inserts of the known characters in `span` with all their text.

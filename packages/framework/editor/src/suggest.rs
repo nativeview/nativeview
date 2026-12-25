@@ -11,7 +11,7 @@ use nativeview_sync::{StateKey, SyncClient, SyncDoc};
 use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::log::{Behind, Change, Id, Place, SegmentId, Suggested, text_of_entry};
-use crate::rewrite::{Passage, delete, whole};
+use crate::rewrite::{Passage, whole};
 use crate::rich::RichText;
 use crate::schema::Schema;
 use crate::steps::{end_of, find, insert_raw, place_behind};
@@ -191,9 +191,7 @@ impl Editor {
         self.run(client, now_ms, false, |_, tx| {
             for part in chosen(tx, suggestion, parts)? {
                 if part.status == SuggestionStatus::Open {
-                    for entry in part.entries {
-                        tx.push(Change::Decline { entry })?;
-                    }
+                    tx.turn_off(&part.entries)?;
                 }
             }
             Ok(())
@@ -325,9 +323,9 @@ fn write(
 
 /// Undoing a suggestion declines it and leaves its text alone: somebody may have accepted it by then.
 fn write_text(tx: &mut Transaction<'_>, key: StateKey, text: &RichText) -> Result<(), EditorError> {
-    let made = tx.step.len();
+    let step = tx.step.clone();
     text.write(tx, key, 0)?;
-    tx.step.truncate(made);
+    tx.step = step;
     Ok(())
 }
 
@@ -353,14 +351,13 @@ fn accept(tx: &mut Transaction<'_>, entry: Id, beside: bool) -> Result<(), Edito
         }
     } else {
         for stretch in &stretches {
-            deletes.extend(delete(tx, stretch.text, stretch.chars())?);
+            deletes.extend(tx.delete(stretch.text, &stretch.chars())?);
         }
     }
-    let change = Change::Accept {
+    tx.push(Change::Accept {
         entry,
         deletes,
         beside,
-    };
-    tx.replace(change, Some(entry))?;
+    })?;
     Ok(())
 }

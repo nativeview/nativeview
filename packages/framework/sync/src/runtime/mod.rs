@@ -13,7 +13,7 @@ mod unit;
 use core::any::TypeId;
 use std::collections::BTreeMap;
 
-use nativeview_crdt::text::TextHistory;
+use nativeview_crdt::History;
 
 use crate::client::RejectedOp;
 use crate::clock::{SyncClock, default_sync_clock};
@@ -238,7 +238,7 @@ pub(crate) struct RuntimeState {
     pub(crate) local_presence: LocalPresenceState,
     pub(crate) presence_caches: PresenceSnapshotCaches,
     pub(crate) list_caches: Vec<Option<(u32, TypeId, SharedAny)>>,
-    pub(crate) text_history: TextHistory<StateKey>,
+    pub(crate) text_history: History,
     pub(crate) dirty_id_scratch: Vec<SyncSlotId>,
     pub(crate) next_cb_token: u64,
     pub(crate) ui_wake: Option<(u64, UiWakeCb)>,
@@ -264,7 +264,7 @@ impl RuntimeState {
             local_presence: LocalPresenceState::default(),
             presence_caches: PresenceSnapshotCaches::default(),
             list_caches: Vec::new(),
-            text_history: TextHistory::new(),
+            text_history: History::new(),
             dirty_id_scratch: Vec::with_capacity(32),
             next_cb_token: 1,
             ui_wake: None,

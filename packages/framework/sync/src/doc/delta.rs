@@ -3,7 +3,7 @@
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use nativeview_crdt::text::{IdSpan, TextOp, TextSeq};
+use nativeview_crdt::text::{IdSpan, TextSeq};
 use nativeview_crdt::{CrdtRecord, CrdtValue, NvCrdtDelta, OpId, PeerId, VersionVector};
 use nativeview_hash::Xxh64Hasher;
 
@@ -12,7 +12,8 @@ use crate::error::SyncError;
 use crate::handles::{StateKey, SyncSlotId};
 
 /// Slot a record belongs to: `(state_key, slot_kind, namespace, wire_entity_id, field_id)`.
-/// `None` for [`CrdtRecord::Skipped`], which touches no slot.
+/// `None` for a statement, which can be about several ([`SyncDoc::each_key`]), and for
+/// [`CrdtRecord::Skipped`], which touches none.
 #[inline]
 pub(crate) fn record_slot_spec(
     rec: &CrdtRecord,
@@ -59,7 +60,7 @@ pub(crate) fn record_slot_spec(
         CrdtRecord::Text {
             namespace, text_id, ..
         } => scoped(SyncSlotKind::Text, *namespace, *text_id, 0),
-        CrdtRecord::Skipped { .. } => None,
+        CrdtRecord::Say(_) | CrdtRecord::Unsay(_) | CrdtRecord::Skipped { .. } => None,
     }
 }
 
@@ -74,20 +75,21 @@ impl SyncDoc {
     /// by `remote_vv`, for a participant: deleted text comes without what it said
     /// ([`TextSeq::delta_since`]). To store a document, use [`Self::full_delta_since`].
     pub fn delta_since(&self, remote_vv: &VersionVector) -> NvCrdtDelta {
-        self.delta_with(remote_vv, TextSeq::delta_since)
+        self.delta_with(remote_vv, true)
     }
 
     /// [`Self::delta_since`] with the text of deleted characters, so that they can be brought back:
     /// for a store or another server of the same room, never for participants.
     pub fn full_delta_since(&self, remote_vv: &VersionVector) -> NvCrdtDelta {
-        self.delta_with(remote_vv, TextSeq::full_delta_since)
+        self.delta_with(remote_vv, false)
     }
 
-    fn delta_with(
-        &self,
-        remote_vv: &VersionVector,
-        text_delta: impl Fn(&TextSeq, &VersionVector) -> Vec<TextOp>,
-    ) -> NvCrdtDelta {
+    fn delta_with(&self, remote_vv: &VersionVector, for_participant: bool) -> NvCrdtDelta {
+        let text_delta = if for_participant {
+            TextSeq::delta_since
+        } else {
+            TextSeq::full_delta_since
+        };
         let mut records = Vec::new();
         for (idx, meta) in self.meta.iter().enumerate() {
             let payload = &self.payloads[idx];
@@ -201,6 +203,7 @@ impl SyncDoc {
                 }
             }
         }
+        self.says_since(remote_vv, for_participant, &mut records);
         NvCrdtDelta::new(self.local_peer, self.version_vector.clone(), records)
             .with_units(self.units.since(remote_vv))
     }
@@ -275,6 +278,9 @@ impl SyncDoc {
                         h.update_u64(node.id.peer.as_u64());
                         h.update_u64(node.id.seq);
                         hash_crdt_value(&mut h, &node.value);
+                        if !self.stand(key, node.id).is_on() {
+                            h.update(&[0xFF]);
+                        }
                     }
                 }
                 SyncSlotData::OrSet { u64_set, str_set } => {

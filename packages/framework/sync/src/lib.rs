@@ -128,10 +128,11 @@ pub use handles::{
     SyncKeyScope, SyncListKey, SyncSlotId, SyncTextKey,
 };
 pub use hub::{MemorySyncHub, NetworkFaults};
-pub use nativeview_crdt::text;
 pub use nativeview_crdt::{
-    CrdtRecord, CrdtValue, HlcClock, HlcTimestamp, NvCrdtDelta, OpId, PeerId, Unit, VersionVector,
+    CrdtRecord, CrdtValue, History, HlcClock, HlcTimestamp, NvCrdtDelta, OpId, PeerId, Say, Step,
+    Unit, Unsay, VersionVector,
 };
+pub use nativeview_crdt::{says, text};
 pub use people::{
     Connection, MAX_IDLE_PEERS_PER_PERSON, MAX_PERSON_ID_BYTES, MAX_PERSON_IMAGE_BYTES,
     MAX_PERSON_NAME_BYTES, PeerOwner, People, PeopleUpdate, Person, PersonId, PersonRecord,

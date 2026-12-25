@@ -1,7 +1,8 @@
-use nativeview_crdt::CrdtValue;
-use nativeview_crdt::text::{TextMarkSpan, TextOp};
+use nativeview_crdt::says::Effects;
+use nativeview_crdt::text::TextMarkSpan;
+use nativeview_crdt::{CrdtRecord, CrdtValue};
 
-use super::harness::{BOLD, COLOR, LINK, Peer, World, for_seeds};
+use super::harness::{BOLD, COLOR, LINK, Peer, TEXT, World, for_seeds};
 
 fn on() -> Option<CrdtValue> {
     Some(CrdtValue::Bool(true))
@@ -16,7 +17,7 @@ fn spans(peer: &Peer) -> Vec<(&str, u16)> {
         .collect()
 }
 
-fn with_text(text: &str) -> (Peer, Vec<TextOp>) {
+fn with_text(text: &str) -> (Peer, Vec<CrdtRecord>) {
     let mut peer = Peer::new(1);
     let mut log = Vec::new();
     peer.insert(0, text, &mut log);
@@ -196,7 +197,8 @@ fn typing_on_and_starting_again_end_up_at_the_same_place() {
             // A copy made from the operations has typed nothing itself.
             let mut fresh = nativeview_crdt::TextSeq::new();
             for op in again.full_delta_since(&nativeview_crdt::VersionVector::new()) {
-                fresh.apply(&op, &mut Vec::new()).unwrap();
+                let effects = Effects::new(&peer.says, TEXT);
+                fresh.apply_in(&op, effects, &mut Vec::new()).unwrap();
             }
             fresh.insert(offset, piece, id).unwrap();
             again = fresh;

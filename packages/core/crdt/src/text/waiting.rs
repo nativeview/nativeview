@@ -1,13 +1,14 @@
 //! Operations that arrived before something they refer to.
 
-use super::op::{IdSpan, TextReference, push_span};
+use super::op::IdSpan;
 use super::order::key;
 use super::{
-    MAX_EARLY_STATEMENTS, MAX_WAITING_BYTES, MAX_WAITING_OPS, TextApply, TextChange, TextError,
+    MAX_WAITING_BYTES, MAX_WAITING_OPS, TextApply, TextChange, TextError,
     TextOp, TextSeq, id_add,
 };
-use crate::hlc::{OpId, PeerId};
+use crate::hlc::OpId;
 use crate::ranges::IdSet;
+use crate::says::Effects;
 
 /// How far the references of an operation are known: index of the reference and sequence number in
 /// it. What arrived stays, so each search goes on where the last one stopped.
@@ -21,54 +22,49 @@ pub(super) struct Waiting {
 }
 
 impl TextSeq {
-    /// End of the known stretch that `id` lies in, or `None` when `id` has not arrived.
-    fn known_until(&self, reference: TextReference, id: OpId) -> Option<u64> {
-        if let TextReference::Chars(_) = reference {
-            let (ix, _) = self.store.find(id)?;
-            return Some(self.store.run(ix).last_id().seq + 1);
-        }
-        if self.marks.contains_key(&key(id)) || self.taken_back.contains_key(&key(id)) {
-            return Some(id.seq + 1);
-        }
-        let (&(peer, seq), entry) = self.deletes.range(..=key(id)).next_back()?;
-        let end = seq + u64::from(entry.ops());
-        (peer == id.peer.0 && id.seq < end).then_some(end)
+    /// End of the known stretch that the character `id` lies in, or `None` when it has not arrived.
+    fn known_until(&self, id: OpId) -> Option<u64> {
+        let (ix, _) = self.store.find(id)?;
+        Some(self.store.run(ix).last_id().seq + 1)
     }
 
-    /// The parts of a reference that have arrived.
-    pub(super) fn known_parts(&self, reference: TextReference) -> Vec<IdSpan> {
-        let ids = reference.ids();
+    /// The characters of `ids` that have arrived.
+    fn known_chars(&self, ids: IdSpan) -> IdSet {
         let end = ids.id.seq + u64::from(ids.len);
-        if let TextReference::Ops(_) = reference {
-            // One walk over the log: a statement can be about any number of operations.
-            let mut known: IdSet = self
-                .deletes_in(ids)
-                .map(|(first, skip, take, entry)| {
-                    IdSpan::new(id_add(first, skip), take.min(entry.ops() - skip))
-                })
-                .collect();
-            let single = key(ids.id)..(ids.id.peer.0, end);
-            let marks = self.marks.range(single.clone()).map(|(&at, _)| at);
-            let statements = self.taken_back.range(single).map(|(&at, _)| at);
-            for (peer, seq) in marks.chain(statements) {
-                known.insert(IdSpan::new(OpId::new(PeerId(peer), seq), 1));
-            }
-            return known.within(ids).collect();
-        }
-        let mut out = Vec::new();
+        let mut out = IdSet::default();
         let mut at = ids.id.seq;
         while at < end {
             let id = OpId::new(ids.id.peer, at);
-            if let Some(next) = self.known_until(reference, id) {
-                push_span(&mut out, IdSpan::new(id, (next.min(end) - at) as u32));
+            if let Some(next) = self.known_until(id) {
+                out.insert(IdSpan::new(id, (next.min(end) - at) as u32));
                 at = next;
-            } else if let Some(next) = self.next_known(reference, id) {
+            } else if let Some(next) = self.store.next_known(id) {
                 at = next;
             } else {
                 break;
             }
         }
         out
+    }
+
+    /// The deletes and formatting among `ops` that have not arrived.
+    #[doc(hidden)]
+    pub fn missing_ops(&self, ops: IdSpan) -> Vec<IdSpan> {
+        let mut known: IdSet = self
+            .deletes_in(ops)
+            .map(|(first, skip, take, entry)| {
+                IdSpan::new(id_add(first, skip), take.min(entry.ops() - skip))
+            })
+            .collect();
+        for mark in self.marks.range(key(ops.id)..=key(ops.last())) {
+            known.insert(IdSpan::new(mark.1.mark.op, 1));
+        }
+        for op in self.waiting() {
+            if !matches!(op, TextOp::Insert { .. }) {
+                known.insert(op.op_ids());
+            }
+        }
+        known.outside(ops)
     }
 
     /// First character `op` refers to that has not arrived, looking from `progress` on.
@@ -78,10 +74,7 @@ impl TextSeq {
         progress: Progress,
     ) -> Option<(OpId, Progress)> {
         let Progress(first, from) = progress;
-        for (ix, reference) in op.references().enumerate().skip(first) {
-            let TextReference::Chars(ids) = reference else {
-                continue;
-            };
+        for (ix, ids) in op.references().enumerate().skip(first) {
             let end = ids.id.seq + u64::from(ids.len);
             let mut at = ids.id.seq;
             if ix == first {
@@ -89,7 +82,7 @@ impl TextSeq {
             }
             while at < end {
                 let id = OpId::new(ids.id.peer, at);
-                match self.known_until(reference, id) {
+                match self.known_until(id) {
                     Some(next) => at = next,
                     None => return Some((id, Progress(ix, at))),
                 }
@@ -131,16 +124,19 @@ impl TextSeq {
     #[doc(hidden)]
     pub fn awaited(&self, span: IdSpan) -> Vec<IdSpan> {
         let mut out = IdSet::default();
-        for reference in self.waiting().flat_map(TextOp::references) {
-            if let TextReference::Chars(ids) = reference {
-                out.insert(ids);
-            }
+        for ids in self.waiting().flat_map(TextOp::references) {
+            out.insert(ids);
         }
         out.within(span).collect()
     }
 
     /// Applies everything that waited for one of `arrived`, and whatever that unblocks.
-    pub(super) fn wake(&mut self, arrived: IdSpan, changes: &mut Vec<TextChange>) {
+    pub(super) fn wake(
+        &mut self,
+        arrived: IdSpan,
+        effects: Effects<'_>,
+        changes: &mut Vec<TextChange>,
+    ) {
         if self.waiting.is_empty() {
             return;
         }
@@ -148,7 +144,7 @@ impl TextSeq {
         while let Some(Waiting { op, progress }) = ready.pop() {
             // The operation was validated when it arrived, and re-queueing it for the next thing
             // it needs uses the room it just freed, so this cannot fail.
-            if let Ok(TextApply::Applied) = self.apply_one(&op, progress, changes) {
+            if let Ok(TextApply::Applied) = self.apply_one(&op, progress, effects, changes) {
                 ready.append(&mut self.take_waiting(op.op_ids()));
             }
         }
@@ -166,7 +162,12 @@ impl TextSeq {
     }
 
     /// Drops the operations `ids` from those that wait.
-    pub(super) fn forget_waiting(&mut self, ids: IdSpan, changes: &mut Vec<TextChange>) {
+    pub(super) fn forget_waiting(
+        &mut self,
+        ids: IdSpan,
+        effects: Effects<'_>,
+        changes: &mut Vec<TextChange>,
+    ) {
         if self.waiting.is_empty() {
             return;
         }
@@ -195,97 +196,49 @@ impl TextSeq {
         self.waiting_bytes = self.waiting().map(TextOp::heap_bytes).sum();
         // The remaining parts may need less than the whole did.
         for op in rest {
-            if let Ok(TextApply::Applied) = self.apply_one(&op, Progress::default(), changes) {
-                self.wake(op.op_ids(), changes);
+            let applied = self.apply_one(&op, Progress::default(), effects, changes);
+            if let Ok(TextApply::Applied) = applied {
+                self.wake(op.op_ids(), effects, changes);
             }
         }
     }
 
-    /// What `op` refers to that is neither here nor part of an operation that waits itself.
+    /// The characters `op` refers to that are neither here nor part of an operation that waits
+    /// itself.
     #[doc(hidden)]
-    pub fn missing_references(&self, op: &TextOp) -> Vec<TextReference> {
-        let mut incoming: Option<[IdSet; 2]> = None;
-        let mut out = Vec::new();
-        for reference in op.references() {
-            let known: IdSet = self.known_parts(reference).iter().collect();
-            for gap in known.outside(reference.ids()) {
-                let [chars, ops] = incoming.get_or_insert_with(|| self.incoming());
-                match reference {
-                    TextReference::Chars(_) => {
-                        out.extend(chars.outside(gap).into_iter().map(TextReference::Chars));
-                    }
-                    TextReference::Ops(_) => {
-                        out.extend(ops.outside(gap).into_iter().map(TextReference::Ops));
-                    }
-                }
-            }
-        }
-        out
+    pub fn missing_references(&self, op: &TextOp) -> Vec<IdSpan> {
+        let inserts = self.waiting().filter(|op| matches!(op, TextOp::Insert { .. }));
+        let incoming: IdSet = inserts.map(TextOp::op_ids).collect();
+        let missing = |ids| self.known_chars(ids).outside(ids);
+        let missing = op.references().flat_map(missing);
+        missing.flat_map(|gap| incoming.outside(gap)).collect()
     }
 
     /// Whether all of `ops`, applied in this order, would be taken. An operation can be refused for
     /// what it says, or because too much waits already.
     #[doc(hidden)]
     pub fn check(&self, ops: &[&TextOp]) -> Result<(), TextError> {
-        let mut arrived = [IdSet::default(), IdSet::default()];
-        let (mut waiting, mut bytes, mut early) = (0, 0, 0);
+        let mut arrived = IdSet::default();
+        let (mut waiting, mut bytes) = (0, 0);
         for op in ops {
             op.validate()?;
-            let (mut waits, mut is_early) = (false, false);
-            for reference in op.references() {
-                let known: IdSet = self.known_parts(reference).iter().collect();
-                let kind = usize::from(matches!(reference, TextReference::Ops(_)));
-                let missing = known.outside(reference.ids());
-                if missing
-                    .iter()
-                    .any(|&gap| !arrived[kind].outside(gap).is_empty())
-                {
-                    match reference {
-                        TextReference::Chars(_) => waits = true,
-                        TextReference::Ops(_) => is_early = true,
-                    }
-                }
-            }
+            let waits = op.references().any(|ids| {
+                let missing = self.known_chars(ids).outside(ids);
+                missing.iter().any(|&gap| !arrived.outside(gap).is_empty())
+            });
             if waits {
                 waiting += 1;
                 bytes += op.heap_bytes();
-            } else {
-                early += usize::from(is_early);
-                arrived[usize::from(!matches!(op, TextOp::Insert { .. }))].insert(op.op_ids());
+            } else if let TextOp::Insert { .. } = op {
+                arrived.insert(op.op_ids());
             }
         }
-        let author = ops.first().map(|op| op.op_ids().id.peer.0);
-        let open = || self.early.keys().filter(|(_, (by, _))| Some(*by) == author);
-        if (waiting > 0
+        if waiting > 0
             && (self.waiting_ops + waiting > MAX_WAITING_OPS
-                || self.waiting_bytes + bytes > MAX_WAITING_BYTES))
-            || (early > 0 && open().count() + early > MAX_EARLY_STATEMENTS)
+                || self.waiting_bytes + bytes > MAX_WAITING_BYTES)
         {
             return Err(TextError::TooManyWaiting);
         }
         Ok(())
-    }
-
-    /// Characters and other operations that wait.
-    fn incoming(&self) -> [IdSet; 2] {
-        let mut out = [IdSet::default(), IdSet::default()];
-        for op in self.waiting() {
-            let kind = usize::from(!matches!(op, TextOp::Insert { .. }));
-            out[kind].insert(op.op_ids());
-        }
-        out
-    }
-
-    fn next_known(&self, reference: TextReference, id: OpId) -> Option<u64> {
-        if let TextReference::Chars(_) = reference {
-            return self.store.next_known(id);
-        }
-        let range = key(id)..(id.peer.0, u64::MAX);
-        let first = [
-            self.deletes.range(range.clone()).next().map(|(k, _)| k.1),
-            self.marks.range(range.clone()).next().map(|(k, _)| k.1),
-            self.taken_back.range(range).next().map(|(k, _)| k.1),
-        ];
-        first.into_iter().flatten().min()
     }
 }

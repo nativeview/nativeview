@@ -52,6 +52,7 @@ impl RoomPolicy for Closed {
     fn validate_record(
         &self,
         _: &PeerPrincipal,
+        _doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         _: &People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
@@ -351,6 +352,7 @@ fn an_entry_behind_a_refused_one_keeps_its_place() {
         fn validate_record(
             &self,
             _: &PeerPrincipal,
+            _doc: &nativeview_sync::SyncDoc,
             record: &CrdtRecord,
             _: &People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {
@@ -497,6 +499,7 @@ impl RoomPolicy for Moody {
     fn validate_record(
         &self,
         _: &PeerPrincipal,
+        _doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         _: &People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {

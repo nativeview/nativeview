@@ -3,10 +3,11 @@
 mod common;
 
 use common::{BODY, Desk, RANDOM, ROOM};
-use nativeview_sync::text::{IdSpan, TextBody, TextFill, TextOp, TextSide, TextUndo};
+use nativeview_sync::text::{IdSpan, TextBody, TextFill, TextOp, TextSide};
 use nativeview_sync::{
-    AllowAllPolicy, CrdtRecord, OpId, OutboundChannel, PeerId, PeerPrincipal, Room, RoomConfig,
-    RoomPolicy, SessionId, SyncClient, SyncFrame, SyncRejectReason, TextCommand, VersionVector,
+    AllowAllPolicy, CrdtRecord, History, OpId, OutboundChannel, PeerId, PeerPrincipal, Room,
+    RoomConfig, RoomPolicy, SessionId, Step, SyncClient, SyncFrame, SyncRejectReason, TextCommand,
+    VersionVector,
 };
 
 fn desk() -> Desk<AllowAllPolicy> {
@@ -41,24 +42,24 @@ fn words<P: RoomPolicy>(desk: &Desk<P>, sid: SessionId, chars: IdSpan) -> String
         .map_or_else(String::new, |t| t.text_of(&[chars]))
 }
 
-fn deleted(text: &str) -> (Desk<AllowAllPolicy>, SessionId, TextUndo, IdSpan) {
+fn deleted(text: &str) -> (Desk<AllowAllPolicy>, SessionId, History, IdSpan) {
     let mut desk = desk();
     let a = desk.join(1);
     desk.insert(a, 0, text);
     desk.pump();
-    let undo = desk.edit(a, &TextCommand::Delete(0..text.len()));
+    let history = desk.step(a, &TextCommand::Delete(0..text.len()));
     desk.pump();
     let chars = span(1, 1, text.chars().count() as u32);
-    (desk, a, undo.expect("undo"), chars)
+    (desk, a, history, chars)
 }
 
 #[test]
 fn whoever_joins_later_learns_that_text_was_deleted_but_not_what_it_said() {
-    let (mut desk, a, undo, chars) = deleted("our limit is 5 millión");
+    let (mut desk, a, mut history, chars) = deleted("our limit is 5 millión");
     let late = desk.join(7);
     assert_eq!(words(&desk, late, chars), "");
     assert_eq!(desk.room_seq().text_of(&[chars]), "our limit is 5 millión");
-    desk.edit(a, &TextCommand::Revert(&undo));
+    desk.undo(a, &mut history);
     desk.pump();
     assert_eq!(desk.text(late), "our limit is 5 millión");
     assert_eq!(desk.text(a), desk.room_text());
@@ -68,7 +69,7 @@ fn whoever_joins_later_learns_that_text_was_deleted_but_not_what_it_said() {
 fn someone_who_never_saw_the_text_can_bring_it_back() {
     let (mut desk, a, _, chars) = deleted("gone");
     let late = desk.join(7);
-    desk.edit(late, &TextCommand::Restore(&[span(1, 2, 2)]));
+    desk.restore(late, &[span(1, 2, 2)]);
     assert_eq!(desk.text(late), "", "only the room knows it");
     desk.pump();
     for text in [desk.text(late), desk.text(a), desk.room_text()] {
@@ -79,11 +80,11 @@ fn someone_who_never_saw_the_text_can_bring_it_back() {
 
 #[test]
 fn text_that_returned_while_someone_was_offline_reaches_them() {
-    let (mut desk, a, undo, _) = deleted("back again");
+    let (mut desk, a, mut history, _) = deleted("back again");
     let late = desk.join(7);
     desk.hub.partition(late);
     desk.client(late).on_transport_lost();
-    desk.edit(a, &TextCommand::Revert(&undo));
+    desk.undo(a, &mut history);
     desk.insert(a, 4, ",");
     desk.pump();
     desk.hub.heal(late);
@@ -99,15 +100,15 @@ fn text_returns_with_the_last_of_several_deletes() {
     let (a, b) = (desk.join(1), desk.join(2));
     desk.insert(a, 0, "twice");
     desk.pump();
-    let first = desk.edit(a, &TextCommand::Delete(0..5)).expect("undo");
-    let second = desk.edit(b, &TextCommand::Delete(1..4)).expect("undo");
+    let mut first = desk.step(a, &TextCommand::Delete(0..5));
+    let mut second = desk.step(b, &TextCommand::Delete(1..4));
     desk.pump();
     let late = desk.join(7);
-    desk.edit(a, &TextCommand::Revert(&first));
+    desk.undo(a, &mut first);
     desk.pump();
     assert_eq!(desk.text(late), "te");
     assert_eq!(words(&desk, late, span(1, 1, 5)), "te");
-    desk.edit(b, &TextCommand::Revert(&second));
+    desk.undo(b, &mut second);
     desk.pump();
     assert_eq!(desk.text(late), "twice");
 }
@@ -117,18 +118,19 @@ fn text_typed_and_deleted_before_it_was_sent_never_leaves() {
     let mut desk = desk();
     let (a, b) = (desk.join(1), desk.join(2));
     desk.insert(a, 0, "keep secret this");
-    let undo = desk.edit(a, &TextCommand::Delete(5..12)).expect("undo");
+    let mut history = desk.step(a, &TextCommand::Delete(5..12));
     assert!(!sends(&mut desk, a, "secret"));
     assert_eq!(desk.text(b), "keep this");
     assert_eq!(desk.room_seq().text_of(&[span(1, 6, 7)]), "");
 
     // Brought back and deleted again before that was sent: still nobody's business.
-    let undo = desk.edit(a, &TextCommand::Revert(&undo)).expect("undo");
+    desk.undo(a, &mut history);
     assert_eq!(desk.text(a), "keep secret this");
-    let undo = desk.edit(a, &TextCommand::Revert(&undo)).expect("undo");
+    desk.redo(a, &mut history);
+    assert_eq!(desk.text(a), "keep this");
     assert!(!sends(&mut desk, a, "secret"));
 
-    desk.edit(a, &TextCommand::Revert(&undo));
+    desk.undo(a, &mut history);
     assert!(sends(&mut desk, a, "secret"));
     for text in [desk.text(a), desk.text(b), desk.room_text()] {
         assert_eq!(text, "keep secret this");
@@ -161,15 +163,16 @@ impl RoomPolicy for NoWriting {
     fn validate_record(
         &self,
         principal: &PeerPrincipal,
+        doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
-        let CrdtRecord::Text { op, .. } = record else {
-            return Ok(());
-        };
         let is_mine = |peer| people.is_same_person(peer, principal.peer_id);
-        let writes =
-            op.added_text().next().is_some() || op.hides_text() || op.concerns_others(is_mine);
+        let adds = match record {
+            CrdtRecord::Text { op, .. } => op.added_text().next().is_some(),
+            _ => false,
+        };
+        let writes = adds || doc.hides_text(record) || doc.concerns_others(record, is_mine);
         if principal.peer_id == PeerId::new(3) && writes {
             return Err((SyncRejectReason::Unauthorized, "read only"));
         }
@@ -186,13 +189,10 @@ fn withheld(peer: u64, seq: u64, len: u32, parent: OpId) -> TextOp {
     }
 }
 
-fn filling(peer: u64, seq: u64, targets: Vec<IdSpan>, chars: IdSpan, text: &str) -> TextOp {
-    TextOp::TakeBack {
+fn filling(peer: u64, seq: u64, chars: IdSpan, text: &str) -> TextOp {
+    TextOp::Fill {
         op: OpId::new(PeerId::new(peer), seq),
-        taken: true,
-        targets,
-        chars: vec![chars],
-        fill: vec![TextFill {
+        parts: vec![TextFill {
             span: chars,
             text: text.into(),
         }],
@@ -208,28 +208,21 @@ fn a_rule_against_writing_sees_text_that_follows_its_characters() {
     let end = OpId::new(PeerId::new(1), 8);
     desk.send_raw(reader, BODY, withheld(3, 1, 5, end)).unwrap();
     let own = span(3, 1, 5);
-    // A statement about nothing cannot carry it, and one about an operation shows it to the rule.
-    assert!(filling(3, 6, vec![], own, " void").validate().is_err());
-    let shown = filling(3, 7, vec![span(3, 5, 1)], own, " void");
-    desk.send_raw(reader, BODY, shown).unwrap();
+    desk.send_raw(reader, BODY, filling(3, 6, own, " void"))
+        .unwrap();
     desk.pump();
+    assert_eq!(desk.client(reader).rejections().len(), 1);
     assert_eq!(desk.text(a), "contract");
     assert_eq!(desk.room_text(), "contract");
 }
 
 #[test]
-fn text_comes_along_only_for_characters_the_statement_is_about() {
-    let op = TextOp::TakeBack {
-        op: OpId::new(PeerId::new(3), 9),
-        taken: true,
-        targets: vec![span(3, 8, 1)],
-        chars: vec![span(3, 1, 4)],
-        fill: vec![TextFill {
-            span: span(3, 1, 5),
-            text: "words".into(),
-        }],
-    };
-    assert!(op.validate().is_err());
+fn nobody_gives_characters_of_others_their_text() {
+    let words = |chars, text| filling(3, 9, chars, text).validate().is_ok();
+    assert!(words(span(3, 1, 5), "words"));
+    assert!(!words(span(1, 1, 5), "words"), "somebody else's");
+    assert!(!words(span(3, 1, 4), "words"), "more than there are");
+    assert!(!words(span(3, 9, 5), "words"), "not typed yet");
 }
 
 /// Characters keep the words the room has for them, whatever their author claims later.
@@ -237,8 +230,10 @@ fn text_comes_along_only_for_characters_the_statement_is_about() {
 fn the_room_takes_no_other_words_for_characters_it_knows() {
     let (mut desk, a, _, chars) = deleted("I agree");
     let late = desk.join(7);
-    let forged = filling(1, 9, vec![span(1, 8, 1)], chars, "I doubt");
+    let forged = filling(1, 9, chars, "I doubt");
     desk.send_raw(a, BODY, forged).unwrap();
+    desk.pump();
+    desk.restore(late, &[chars]);
     desk.pump();
     assert_eq!(desk.room_text(), "I agree");
     assert_eq!(desk.text(late), "I agree");
@@ -246,7 +241,7 @@ fn the_room_takes_no_other_words_for_characters_it_knows() {
 
 #[test]
 fn a_stored_room_can_still_bring_deleted_text_back() {
-    let (desk, _, undo, chars) = deleted("stored");
+    let (desk, _, _, chars) = deleted("stored");
     let doc = desk.hub.room().doc();
     let everything = VersionVector::new();
     let public = doc.delta_since(&everything).encode().unwrap();
@@ -258,13 +253,12 @@ fn a_stored_room_can_still_bring_deleted_text_back() {
     restored.apply_delta(&stored, 1).unwrap();
     assert_eq!(again.room_seq().text_of(&[chars]), "stored");
     let b = again.join(2);
-    again.edit(b, &TextCommand::Restore(&[chars]));
+    again.restore(b, &[chars]);
     again.pump();
     assert_eq!(
         (again.text(b), again.room_text()),
         ("stored".into(), "stored".into())
     );
-    drop(undo);
 }
 
 /// One room on two servers: `Room::apply_remote_sync_frame` is what a broker calls.
@@ -319,15 +313,17 @@ fn a_second_server_knows_deleted_text_and_keeps_it_to_itself() {
     };
     a.edit_text(BODY, &typed, 2).unwrap();
     exchange(&mut a, &mut b, &mut far, 2);
-    let wipe = a.edit_text(BODY, &TextCommand::Delete(0..15), 3).unwrap();
+    let mut step = Step::default();
+    step.add(&a.edit_text(BODY, &TextCommand::Delete(0..15), 3).unwrap());
+    let mut history = History::new();
+    history.record(step, false);
     exchange(&mut a, &mut b, &mut far, 3);
     let stored = far.doc().full_delta_since(&everything).encode().unwrap();
     assert!(holds(&stored, "between servers"));
 
     b.connect();
     assert!(!exchange(&mut a, &mut b, &mut far, 4));
-    let undo = TextCommand::Revert(&wipe.as_ref().unwrap().undo);
-    a.edit_text(BODY, &undo, 5).unwrap();
+    assert!(a.undo(&mut history, 5).unwrap());
     assert!(exchange(&mut a, &mut b, &mut far, 5));
     let read = |c: &SyncClient| c.doc().read_text(BODY).unwrap().as_str().to_owned();
     assert_eq!((read(&a), read(&b)), (read(&b), "between servers".into()));

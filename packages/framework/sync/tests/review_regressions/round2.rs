@@ -325,6 +325,7 @@ fn r2_p0_2_server_validated_reject_rga_orset_wrong_slot_and_full_room() {
         fn validate_record(
             &self,
             principal: &PeerPrincipal,
+            _doc: &nativeview_sync::SyncDoc,
             record: &CrdtRecord,
             _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {

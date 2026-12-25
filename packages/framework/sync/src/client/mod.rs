@@ -14,7 +14,7 @@ use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, SeqRanges, Unit, VersionVector};
 pub use unit::MAX_UNIT_BYTES;
 
-use crate::doc::{SlotSnapshot, SyncDoc, record_state_key};
+use crate::doc::{SlotSnapshot, SyncDoc};
 use crate::error::SyncError;
 use crate::handles::{RoomId, SeededKeyBuildHasher, StateKey};
 use crate::people::People;
@@ -596,8 +596,11 @@ impl SyncClient {
     /// Queues a local record for the room. Text that continues the last unsent record joins it, so
     /// a paragraph typed offline is one record instead of one per keystroke.
     pub(crate) fn queue_local_record(&mut self, rec: CrdtRecord) {
-        if let Some(key) = record_state_key(&rec) {
-            self.key_rejections.remove(&key);
+        if !self.key_rejections.is_empty() {
+            let rejections = &mut self.key_rejections;
+            self.doc.each_key(&rec, |key| {
+                rejections.remove(&key);
+            });
         }
         let online = self.status == RoomStatus::Connected || self.status == RoomStatus::Syncing;
         // Everything not sent yet is still open for more: the queue while online, all of it offline.

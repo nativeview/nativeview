@@ -2,10 +2,11 @@
 
 use super::op::{IdSpan, push_span, push_splice};
 use super::order::{Run, RunBody, RunIx, RunState, key};
-use super::take_back::{DeleteEntry, TakeBack};
+use super::switch::DeleteEntry;
 use super::waiting::Progress;
 use super::{TextBody, TextChange, TextError, TextMark, TextOp, TextSeq, TextSide, id_add};
 use crate::hlc::OpId;
+use crate::says::Effects;
 
 /// Outcome of [`TextSeq::apply`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,11 +29,22 @@ impl TextSeq {
         op: &TextOp,
         changes: &mut Vec<TextChange>,
     ) -> Result<TextApply, TextError> {
+        self.apply_in(op, Effects::default(), changes)
+    }
+
+    /// [`Self::apply`] in a document where people have said something about the deletes and the
+    /// formatting of this text.
+    pub fn apply_in(
+        &mut self,
+        op: &TextOp,
+        effects: Effects<'_>,
+        changes: &mut Vec<TextChange>,
+    ) -> Result<TextApply, TextError> {
         op.validate()?;
         self.returned.clear();
-        let outcome = self.apply_one(op, Progress::default(), changes)?;
+        let outcome = self.apply_one(op, Progress::default(), effects, changes)?;
         if outcome == TextApply::Applied {
-            self.wake(op.op_ids(), changes);
+            self.wake(op.op_ids(), effects, changes);
         }
         Ok(outcome)
     }
@@ -42,11 +54,12 @@ impl TextSeq {
         &mut self,
         op: &TextOp,
         progress: Progress,
+        effects: Effects<'_>,
         changes: &mut Vec<TextChange>,
     ) -> Result<TextApply, TextError> {
         let known = match op {
             TextOp::Mark { op, .. } => self.marks.contains_key(&key(*op)),
-            TextOp::TakeBack { op, .. } => self.taken_back.contains_key(&key(*op)),
+            TextOp::Fill { op, .. } => self.fills.contains_key(&key(*op)),
             _ => false,
         };
         if known {
@@ -64,7 +77,7 @@ impl TextSeq {
             } => self.apply_insert(*id, *parent, *side, body, changes),
             TextOp::Delete { op, steps, spans } => {
                 let entry = DeleteEntry::new(*steps, spans.clone());
-                Ok(self.apply_delete(*op, &entry, changes))
+                Ok(self.apply_delete(*op, &entry, effects, changes))
             }
             TextOp::Mark {
                 op,
@@ -74,36 +87,29 @@ impl TextSeq {
                 start,
                 end,
             } => {
-                self.add_mark(TextMark {
-                    op: *op,
-                    timestamp: *timestamp,
-                    kind: *kind,
-                    value: value.clone(),
-                    start: *start,
-                    end: *end,
-                });
-                self.push_format(start, end, changes);
-                self.apply_early_statements(IdSpan::new(*op, 1), changes);
+                let is_on = effects.is_on(*op);
+                self.add_mark(
+                    TextMark {
+                        op: *op,
+                        timestamp: *timestamp,
+                        kind: *kind,
+                        value: value.clone(),
+                        start: *start,
+                        end: *end,
+                    },
+                    is_on,
+                );
+                if is_on {
+                    self.push_format(start, end, changes);
+                }
                 Ok(TextApply::Applied)
             }
-            TextOp::TakeBack {
-                op,
-                taken,
-                targets,
-                chars,
-                fill,
-            } => {
-                let early = self.missing_targets(op.peer, targets)?;
-                for part in fill {
+            TextOp::Fill { op, parts } => {
+                for part in parts {
                     self.fill(part.span, &part.text, changes);
                 }
-                let entry = TakeBack {
-                    taken: *taken,
-                    targets: targets.clone(),
-                    chars: chars.clone(),
-                    filled: fill.iter().map(|f| f.span).collect(),
-                };
-                self.apply_take_back(*op, entry, early, changes);
+                let filled = parts.iter().map(|part| part.span).collect();
+                self.fills.insert(key(*op), filled);
                 Ok(TextApply::Applied)
             }
         }
@@ -237,21 +243,26 @@ impl TextSeq {
         &mut self,
         op: OpId,
         entry: &DeleteEntry,
+        effects: Effects<'_>,
         changes: &mut Vec<TextChange>,
     ) -> TextApply {
-        let fresh = self.log_delete(op, entry);
+        let fresh = self.log_delete(op, entry, effects);
         if fresh.is_empty() {
             return TextApply::Known;
         }
-        for span in fresh.iter().flat_map(|entry| &entry.spans) {
-            self.cover(*span, true, changes);
+        for span in fresh.iter().flat_map(DeleteEntry::effective) {
+            self.cover(span, true, changes);
         }
-        self.apply_early_statements(IdSpan::new(op, entry.ops()), changes);
         TextApply::Applied
     }
 
     /// Records a delete. Returns the parts that were not in the log.
-    fn log_delete(&mut self, op: OpId, entry: &DeleteEntry) -> Vec<DeleteEntry> {
+    fn log_delete(
+        &mut self,
+        op: OpId,
+        entry: &DeleteEntry,
+        effects: Effects<'_>,
+    ) -> Vec<DeleteEntry> {
         let ops = entry.ops();
         let mut fresh = Vec::new();
         let mut off = 0u32;
@@ -275,7 +286,8 @@ impl TextSeq {
             {
                 n = u64::from(n).min(seq - cur.seq) as u32;
             }
-            let piece = entry.slice(off, n);
+            let mut piece = entry.slice(off, n);
+            piece.off = piece.off_in(cur, 0, n, effects);
             let appended = prev.is_some_and(|(seq, n)| {
                 seq + u64::from(n) == cur.seq
                     && self

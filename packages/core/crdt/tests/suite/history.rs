@@ -1,35 +1,87 @@
 //! Undo stacks when a room refuses edits, undos, and redos, in every order.
 
+use nativeview_crdt::says::{About, Slot};
 use nativeview_crdt::text::IdSpan;
-use nativeview_crdt::{History, OpId, PeerId, Undoable};
+use nativeview_crdt::{
+    CrdtRecord, CrdtValue, History, OpId, PeerId, Say, Says, Step, UndoTarget, Unsay,
+};
+
+const ME: PeerId = PeerId(1);
+const PANEL: Slot = Slot {
+    namespace: 0,
+    entity: 1,
+};
 
 fn ids(seq: u64, len: u32) -> IdSpan {
-    IdSpan::new(OpId::new(PeerId(1), seq), len)
+    IdSpan::new(OpId::new(ME, seq), len)
 }
 
-/// Switches one lamp to a state. A step is right to undo exactly if the lamps are as it left them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Lamp {
-    lamp: usize,
-    on: bool,
-}
-
-impl Undoable for Lamp {
-    fn try_append(&mut self, _: &Self) -> bool {
-        false
-    }
-    fn forget(&mut self, _: IdSpan) -> bool {
-        true
-    }
-}
-
-/// Each step switches one lamp of its own on. The room may refuse every operation.
+/// A list where each entry is a lamp that shines while the entry is in effect. Each step switches
+/// new lamps on. The room may refuse every step, undo, and redo.
 #[derive(Clone, Default)]
 struct Panel {
-    history: History<Lamp>,
-    /// Operations about each lamp that were not refused: `(id, state)`.
-    ops: Vec<Vec<(u64, bool)>>,
+    history: History,
+    says: Says,
+    /// Entries by lamp, `None` when refused.
+    lamps: Vec<Option<OpId>>,
+    /// Operations that stand or fall together, with the statements in them.
+    units: Vec<(IdSpan, Vec<CrdtRecord>)>,
     next: u64,
+    /// Fails when it is used up.
+    left: Option<u32>,
+}
+
+impl UndoTarget for Panel {
+    type Error = &'static str;
+
+    fn peer(&self) -> PeerId {
+        ME
+    }
+
+    fn says(&self) -> &Says {
+        &self.says
+    }
+
+    fn holds(&self, about: &About, on: bool) -> bool {
+        let stands = |ops: &IdSpan| {
+            (0..u64::from(ops.len)).all(|n| {
+                let op = OpId::new(ops.id.peer, ops.id.seq + n);
+                self.says.stand(PANEL, op).is_on() == on
+            })
+        };
+        about.ops.iter().all(stands)
+    }
+
+    fn delete(&mut self, _: Slot, _: &[IdSpan]) -> Result<Option<OpId>, Self::Error> {
+        unreachable!("there is no text")
+    }
+
+    fn say(
+        &mut self,
+        on: bool,
+        about: Vec<About>,
+        answers: Vec<IdSpan>,
+    ) -> Result<OpId, Self::Error> {
+        let op = self.op()?;
+        let say = Say {
+            op,
+            on,
+            about,
+            answers,
+        };
+        say.validate().expect("valid");
+        self.says.insert(say.clone());
+        self.note(CrdtRecord::Say(say));
+        Ok(op)
+    }
+
+    fn unsay(&mut self, say: OpId, taken: bool) -> Result<OpId, Self::Error> {
+        let op = self.op()?;
+        let unsay = Unsay { op, say, taken };
+        self.says.unsay(unsay);
+        self.note(CrdtRecord::Unsay(unsay));
+        Ok(op)
+    }
 }
 
 impl Panel {
@@ -41,63 +93,102 @@ impl Panel {
     }
 
     fn is_on(&self, lamp: usize) -> bool {
-        self.ops[lamp].last().is_some_and(|&(_, on)| on)
+        self.lamps[lamp].is_some_and(|entry| self.says.stand(PANEL, entry).is_on())
     }
 
-    fn switch(&mut self, lamp: usize, on: bool) -> IdSpan {
-        let id = self.next;
+    fn op(&mut self) -> Result<OpId, &'static str> {
+        if let Some(left) = &mut self.left {
+            *left = left.checked_sub(1).ok_or("full")?;
+        }
         self.next += 1;
-        self.ops[lamp].push((id, on));
-        ids(id, 1)
+        Ok(OpId::new(ME, self.next - 1))
+    }
+
+    fn note(&mut self, record: CrdtRecord) {
+        let (ids, records) = self.units.last_mut().expect("a unit");
+        ids.len += 1;
+        records.push(record);
+    }
+
+    /// Runs `act` as one unit. If it fails, nothing of it stays.
+    fn unit(&mut self, act: impl FnOnce(&mut Self) -> Result<bool, &'static str>) -> bool {
+        self.units.push((ids(self.next, 0), Vec::new()));
+        let done = act(self);
+        if done.is_err() && self.units.last().is_some_and(|(ids, _)| ids.len > 0) {
+            self.refuse(self.next - 1);
+        }
+        if self.units.last().is_some_and(|(ids, _)| ids.len == 0) {
+            self.units.pop();
+        }
+        done == Ok(true)
     }
 
     fn edit(&mut self, lamps: usize, join: bool) {
-        let mut parts = Vec::new();
-        for _ in 0..lamps {
-            self.ops.push(Vec::new());
-            let lamp = self.ops.len() - 1;
-            let made = self.switch(lamp, true);
-            parts.push((Lamp { lamp, on: false }, made));
-        }
-        self.history.record(parts, join);
+        self.unit(|panel| {
+            let mut step = Step::default();
+            for _ in 0..lamps {
+                let id = panel.op()?;
+                let record = CrdtRecord::RgaInsert {
+                    namespace: PANEL.namespace,
+                    list_id: PANEL.entity,
+                    id,
+                    after_id: None,
+                    value: CrdtValue::Unit,
+                };
+                step.add(&record);
+                panel.note(record);
+                panel.lamps.push(Some(id));
+            }
+            panel.history.record(step, join);
+            Ok(true)
+        });
     }
 
     fn shift(&mut self, redo: bool) -> bool {
-        let mut history = core::mem::take(&mut self.history);
-        let revert = |undo: &Lamp| {
-            let made = self.switch(undo.lamp, undo.on);
-            let back = Lamp {
-                on: !undo.on,
-                ..*undo
+        self.unit(|panel| {
+            let mut history = core::mem::take(&mut panel.history);
+            let acted = if redo {
+                history.redo(panel)
+            } else {
+                history.undo(panel)
             };
-            Ok::<_, ()>([(back, made)])
-        };
-        let acted = if redo {
-            history.redo(revert)
-        } else {
-            history.undo(revert)
-        };
-        self.history = history;
-        acted == Ok(true)
+            panel.history = history;
+            acted
+        })
     }
 
+    /// Refuses the unit the operation `id` is in.
     fn refuse(&mut self, id: u64) {
-        for ops in &mut self.ops {
-            ops.retain(|&(op, _)| op != id);
+        let is_it = |(ids, _): &(IdSpan, _)| ids.contains(OpId::new(ME, id));
+        let Some(at) = self.units.iter().position(is_it) else {
+            return;
+        };
+        let (refused, records) = self.units.remove(at);
+        for record in records {
+            match record {
+                CrdtRecord::Say(say) => {
+                    self.says.remove(say.op);
+                }
+                CrdtRecord::Unsay(unsay) => self.says.remove_unsay(unsay),
+                _ => {}
+            }
         }
-        self.history.forget(ids(id, 1));
+        for lamp in &mut self.lamps {
+            *lamp = lamp.filter(|entry| !refused.contains(*entry));
+        }
+        self.history.forget(refused);
     }
 
     /// Every lamp that is on can be undone, once, and the undo switches it off.
     fn check(&self) {
         let mut rest = self.clone();
+        let look = |p: &Self| -> Vec<bool> { (0..p.lamps.len()).map(|l| p.is_on(l)).collect() };
         while rest.history.can_undo() {
-            let before: Vec<bool> = (0..rest.ops.len()).map(|l| rest.is_on(l)).collect();
+            let before = look(&rest);
             assert!(rest.shift(false));
-            let after: Vec<bool> = (0..rest.ops.len()).map(|l| rest.is_on(l)).collect();
-            assert_ne!(before, after, "an undo without effect");
+            assert_ne!(before, look(&rest), "an undo without effect");
         }
-        assert!((0..rest.ops.len()).all(|l| !rest.is_on(l)));
+        assert!(look(&rest).iter().all(|on| !on));
     }
 }
 
@@ -129,27 +220,13 @@ fn a_refused_undo_can_be_tried_again() {
     let mut p = Panel::new();
     p.edit(1, false);
     p.edit(2, false);
-    p.shift(false); // 4, 5
-    p.refuse(5);
+    p.shift(false); // 4
     p.refuse(4);
     assert!(p.is_on(1) && p.is_on(2));
     assert!(!p.history.can_redo());
     p.check();
     assert!(p.shift(false));
     assert_eq!([0, 1, 2].map(|l| p.is_on(l)), [true, false, false]);
-}
-
-#[test]
-fn parts_of_a_refused_undo_come_back_in_their_order() {
-    let mut p = Panel::new();
-    p.edit(3, false);
-    p.shift(false); // 4, 5, 6
-    for id in [4, 5, 6] {
-        p.refuse(id);
-    }
-    p.shift(false);
-    let last = [0, 1, 2].map(|lamp| p.ops[lamp].last().map(|&(id, _)| id));
-    assert_eq!(last, [Some(9), Some(8), Some(7)]);
 }
 
 #[test]
@@ -209,7 +286,9 @@ fn whatever_is_refused_what_is_in_effect_can_be_undone_once() {
                 _ => continue,
             }
             let mut open = open.to_vec();
-            open.extend(first..next.next);
+            if next.next > first {
+                open.push(first);
+            }
             // The room has answered the oldest ones by then.
             let old = open.len().saturating_sub(3);
             walk(&next, moves - 1, &open[old..]);
@@ -220,49 +299,45 @@ fn whatever_is_refused_what_is_in_effect_can_be_undone_once() {
 
 #[test]
 fn a_step_of_several_edits_loses_only_what_was_refused() {
-    use nativeview_crdt::text::{TextError, TextHistory, TextUndo};
-    let mut history = TextHistory::<&str>::new();
-    history.record(
-        [(("a", TextUndo::Remove(vec![ids(1, 4)])), ids(1, 4))],
-        false,
-    );
-    history.record(
-        [(("a", TextUndo::Remove(vec![ids(5, 1)])), ids(5, 1))],
-        true,
-    );
-    history.forget(ids(1, 2));
-    let mut undone = Vec::new();
-    let acted = history.undo(|(_, undo)| {
-        undone.push(undo.clone());
-        Ok::<_, TextError>(None)
-    });
-    assert_eq!(acted, Ok(true));
-    assert_eq!(undone, [TextUndo::Remove(vec![ids(3, 3)])]);
-    assert!(!history.can_undo() && !history.can_redo());
+    let mut p = Panel::new();
+    p.edit(1, false);
+    p.edit(2, true);
+    p.edit(1, true);
+    p.refuse(2);
+    p.check();
+    assert!(p.shift(false));
+    assert!(!p.is_on(0) && !p.is_on(3));
+    assert!(!p.history.can_undo() && p.history.can_redo());
 }
 
-/// A failed undo leaves what it did not get to.
+/// A failed undo or redo did not happen.
 #[test]
 fn an_error_loses_nothing() {
     let mut p = Panel::new();
     p.edit(3, false);
-    let mut left = 1;
-    let mut history = p.history.clone();
-    let acted = history.undo(|undo| {
-        if left == 0 {
-            return Err("full");
-        }
-        left -= 1;
-        let made = p.switch(undo.lamp, undo.on);
-        let back = Lamp {
-            on: !undo.on,
-            ..*undo
-        };
-        Ok([(back, made)])
-    });
-    assert_eq!(acted, Err("full"));
-    p.history = history;
+    for redo in [false, true] {
+        let before = [0, 1, 2].map(|l| p.is_on(l));
+        p.left = Some(0);
+        assert!(!p.shift(redo));
+        p.left = None;
+        assert_eq!([0, 1, 2].map(|l| p.is_on(l)), before);
+        assert!(p.shift(redo));
+        assert_ne!([0, 1, 2].map(|l| p.is_on(l)), before);
+    }
     p.check();
-    assert!(p.shift(false));
-    assert!((0..3).all(|l| !p.is_on(l)));
+}
+
+/// What everybody has to keep does not grow with every undo and redo.
+#[test]
+fn undoing_and_redoing_a_thousand_times_leaves_one_statement() {
+    let mut p = Panel::new();
+    p.edit(1, false);
+    for round in 0..1_000 {
+        assert!(p.shift(round % 2 == 1));
+        p.says.settle(OpId::new(ME, 2), u64::MAX);
+    }
+    assert!(p.is_on(0));
+    let (said, unsaid) = p.says.since(&nativeview_crdt::VersionVector::new());
+    assert_eq!((said.len(), unsaid.len()), (1, 1));
+    p.check();
 }

@@ -2,8 +2,8 @@
 //! refused.
 
 use bytes::Bytes;
-use nativeview_crdt::text::{IdSpan, TextOp, TextReference, TextSeq};
-use nativeview_crdt::{CrdtRecord, IdSet, NvCrdtDelta, PeerId, VersionVector};
+use nativeview_crdt::text::{IdSpan, TextOp, TextSeq};
+use nativeview_crdt::{CrdtRecord, IdSet, NvCrdtDelta, PeerId, Say, VersionVector};
 
 use super::handlers::Refused;
 use super::refusals::placeholder;
@@ -84,7 +84,7 @@ impl<P: RoomPolicy> Room<P> {
     }
 
     /// What `rec` refers to that the document does not have.
-    fn missing_in(&self, rec: &CrdtRecord) -> Vec<TextReference> {
+    fn missing_in(&self, rec: &CrdtRecord) -> Vec<IdSpan> {
         match (record_state_key(rec), rec) {
             (Some(key), CrdtRecord::Text { op, .. }) => match self.doc.read_text(key) {
                 Some(text) => text.missing_references(op),
@@ -103,7 +103,7 @@ impl<P: RoomPolicy> Room<P> {
             ) => {
                 let list = self.doc.read_rga(key);
                 let is_known = list.is_some_and(|list| list.get(*after).is_some());
-                let missing = (!is_known).then(|| TextReference::Chars(IdSpan::new(*after, 1)));
+                let missing = (!is_known).then(|| IdSpan::new(*after, 1));
                 missing.into_iter().collect()
             }
             _ => Vec::new(),
@@ -162,17 +162,19 @@ impl<P: RoomPolicy> Room<P> {
         rec: &CrdtRecord,
         there: &IdSet,
     ) -> Result<Option<&CrdtRecord>, Refused> {
+        if let CrdtRecord::Say(say) = rec {
+            return self.check_say(say, there).map(|()| None);
+        }
         let Some(key) = record_state_key(rec) else {
             return Ok(None);
         };
-        // Deleting characters that do not exist yet, or taking back a delete that has not been made,
-        // would decide about something another person is going to do. The author's own can be
-        // missing because a frame got lost.
+        // Deleting characters that do not exist yet would decide about something another person is
+        // going to do. The author's own can be missing because a frame got lost.
         let own = rec.op_ids();
         let decides = matches!(
             rec,
             CrdtRecord::Text {
-                op: TextOp::Delete { .. } | TextOp::TakeBack { .. },
+                op: TextOp::Delete { .. },
                 ..
             }
         );
@@ -180,22 +182,12 @@ impl<P: RoomPolicy> Room<P> {
             |ids: IdSpan| decides && (ids.id.peer != own.id.peer || ids.last().seq >= own.id.seq);
         let is_text = matches!(rec, CrdtRecord::Text { .. });
         let missing = self.missing_in(rec).into_iter();
-        for reference in missing.flat_map(|reference| {
-            let parts = there.outside(reference.ids()).into_iter();
-            parts.map(move |ids| (reference, ids))
-        }) {
-            let (kind, ids) = reference;
-            let gone = match kind {
-                TextReference::Chars(_) => {
-                    if let Some(placeholder) = self.refusals.placeholder_in(key, ids) {
-                        return Ok(Some(placeholder));
-                    }
-                    // An entry behind one the room has forgotten comes at the end of the list.
-                    is_text && self.is_judged(ids)
-                }
-                // A statement about an own delete that was refused has no effect and harms nobody.
-                TextReference::Ops(_) => false,
-            };
+        for ids in missing.flat_map(|ids| there.outside(ids)) {
+            if let Some(placeholder) = self.refusals.placeholder_in(key, ids) {
+                return Ok(Some(placeholder));
+            }
+            // An entry behind one the room has forgotten comes at the end of the list.
+            let gone = is_text && self.is_judged(ids);
             if gone || early(ids) {
                 return Err((
                     SyncRejectReason::ConflictRejected,
@@ -205,6 +197,30 @@ impl<P: RoomPolicy> Room<P> {
             }
         }
         Ok(None)
+    }
+
+    /// Refuses a statement about something the room does not have, or that answers one: it would
+    /// decide about what another person is going to do or say. An own operation can be missing,
+    /// because it was refused. Then there is nothing to switch, and that harms nobody.
+    fn check_say(&self, say: &Say, there: &IdSet) -> Result<(), Refused> {
+        let author = say.op.peer;
+        let lacks = say.about.iter().any(|about| {
+            let mut ops = about.ops.iter();
+            ops.any(|&ops| {
+                self.doc
+                    .lacks(author, about.slot, ops, |ids| there.outside(ids))
+            })
+        });
+        let foreign = say.answers.iter().filter(|ids| ids.id.peer != author);
+        let is_early = foreign.clone().any(|&ids| !self.doc.says().has_all(ids));
+        if lacks || is_early {
+            return Err((
+                SyncRejectReason::ConflictRejected,
+                "a statement about something the room does not have",
+                false,
+            ));
+        }
+        Ok(())
     }
 
     /// Remembers where a refused record stood. Operations that arrived earlier and wait for it get

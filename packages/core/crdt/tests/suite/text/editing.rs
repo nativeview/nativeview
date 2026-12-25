@@ -2,9 +2,9 @@ use nativeview_crdt::text::{
     AnchorBias, IdSpan, TextAnchor, TextApply, TextBody, TextChange, TextError, TextOp, TextSeq,
     TextSide,
 };
-use nativeview_crdt::{OpId, PeerId};
+use nativeview_crdt::{CrdtRecord, OpId, PeerId};
 
-use super::harness::{Peer, World, for_seeds};
+use super::harness::{Peer, World, for_seeds, text_op};
 
 fn id(peer: u64, seq: u64) -> OpId {
     OpId::new(PeerId(peer), seq)
@@ -226,9 +226,9 @@ fn changes_describe_the_edit_as_ranges() {
     a.delete(0..4, &mut log);
     let mut b = TextSeq::new();
     let mut changes = Vec::new();
-    b.apply(&log[0], &mut changes).unwrap();
+    b.apply(text_op(&log[0]), &mut changes).unwrap();
     changes.clear();
-    b.apply(&log[1], &mut changes).unwrap();
+    b.apply(text_op(&log[1]), &mut changes).unwrap();
     let splice = |at, removed, inserted| TextChange::Splice {
         at,
         removed,
@@ -237,7 +237,7 @@ fn changes_describe_the_edit_as_ranges() {
     assert_eq!(changes, [splice(3, 0, 4)]);
     changes.clear();
     // "one" and " " come from two inserts and are still one range.
-    b.apply(&log[2], &mut changes).unwrap();
+    b.apply(text_op(&log[2]), &mut changes).unwrap();
     assert_eq!(changes, [splice(0, 4, 0)]);
     assert_eq!(b.as_str(), "and two three");
 }
@@ -415,9 +415,13 @@ fn occurrences_are_visible_and_positions_include_deleted_characters() {
         let ever: usize = world
             .log
             .iter()
-            .map(|op| match op {
-                TextOp::Insert {
-                    body: TextBody::Text(t),
+            .map(|rec| match rec {
+                CrdtRecord::Text {
+                    op:
+                        TextOp::Insert {
+                            body: TextBody::Text(t),
+                            ..
+                        },
                     ..
                 } => t
                     .chars()

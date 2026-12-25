@@ -1,5 +1,6 @@
 //! Local CRDT mutation builders and idempotent remote record/delta application for [`SyncDoc`].
 
+use nativeview_crdt::says::{Effects, Slot};
 use nativeview_crdt::text::TextOp;
 use nativeview_crdt::{CrdtRecord, CrdtValue, HlcTimestamp, LwwRegister, OpId};
 
@@ -26,6 +27,7 @@ pub(crate) fn apply_record_to_slot_inner(
     meta: &mut SyncSlotMeta,
     payload: &mut SyncSlotPayload,
     record: &CrdtRecord,
+    effects: Effects<'_>,
 ) -> Result<bool, SyncError> {
     let key = meta.state_key;
     match record {
@@ -207,7 +209,7 @@ pub(crate) fn apply_record_to_slot_inner(
                     actual: meta.kind,
                 });
             };
-            let changed = apply_text_op(text, op)?;
+            let changed = apply_text_op(text, op, effects)?;
             if changed {
                 stamp_slot_op(meta, op.op_ids().last());
             }
@@ -223,7 +225,7 @@ pub(crate) fn apply_record_to_slot_inner(
             };
             Ok(list.insert_refused(*after_id, *id, CrdtValue::Unit))
         }
-        CrdtRecord::Skipped { .. } => Ok(false),
+        CrdtRecord::Say(_) | CrdtRecord::Unsay(_) | CrdtRecord::Skipped { .. } => Ok(false),
     }
 }
 
@@ -506,7 +508,7 @@ impl SyncDoc {
         now_ms: u64,
     ) -> Result<bool, SyncError> {
         let Some((key, kind, ns, wire_entity_id, field_id)) = record_slot_spec(record) else {
-            return Ok(false);
+            return self.apply_say(record);
         };
         self.validate_slot_access(key, kind)?;
         if let Some(timestamp) = record_timestamp(record)
@@ -516,15 +518,18 @@ impl SyncDoc {
         }
         let slot = self.ensure_slot(key, kind, ns, wire_entity_id, field_id)?;
         let idx = slot.index();
-        let changed =
-            apply_record_to_slot_inner(&mut self.meta[idx], &mut self.payloads[idx], record)?;
+        let name = Slot {
+            namespace: ns,
+            entity: wire_entity_id,
+        };
+        let changed = apply_record_to_slot_inner(
+            &mut self.meta[idx],
+            &mut self.payloads[idx],
+            record,
+            Effects::new(&self.says, name),
+        )?;
         if changed {
             if let SyncSlotData::Text(text) = &mut self.payloads[idx].data {
-                // The own statements wait for the verdict of the room.
-                let author = record.op_ids().id;
-                if author.peer != self.local_peer {
-                    text.seq.settle(author, u64::MAX);
-                }
                 let returned = text.seq.returned().iter();
                 self.returned_text.extend(returned.map(|&span| (key, span)));
             }

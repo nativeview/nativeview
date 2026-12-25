@@ -4,13 +4,13 @@ use core::any::TypeId;
 use core::ops::Range;
 
 use nativeview_crdt::text::{
-    AnchorBias, AnchorPosition, IdSpan, MarkKind, PassageState, TextAnchor, TextDeletion, TextEdit,
-    TextHistory, TextMarkSpan, TextPassage, TextUndo,
+    AnchorBias, AnchorPosition, IdSpan, MarkKind, PassageState, TextAnchor, TextDeletion,
+    TextMarkSpan, TextPassage,
 };
-use nativeview_crdt::{CrdtValue, OpId, TextSeq};
+use nativeview_crdt::{CrdtRecord, CrdtValue, History, OpId, Step, TextSeq};
 
 use super::{RoomHandle, RuntimeState, SyncRoomBackend};
-use crate::doc::{SyncedTextChange, TextCommand, TextRevision, TextUpdate, text_record};
+use crate::doc::{SyncedTextChange, TextCommand, TextRevision, TextUpdate};
 use crate::handles::SharedAny;
 use crate::presence::SyncedSelection;
 use crate::{Shared, StateKey, SyncError, SyncSlotId, SyncTextKey};
@@ -21,17 +21,54 @@ impl SyncRoomBackend {
         key: StateKey,
         command: &TextCommand<'_>,
         now_ms: u64,
-    ) -> Result<Option<TextEdit>, SyncError> {
+    ) -> Result<CrdtRecord, SyncError> {
         match self {
             Self::Client(c) => c.edit_text(key, command, now_ms),
             Self::InProcess(ip) => {
-                let edit = ip.doc.edit_text(key, command, now_ms)?;
-                let record = edit.as_ref().map(|e| text_record(key, e.op.clone()));
-                if let Some(record) = &record {
-                    ip.doc.settle_text(record, u64::MAX);
+                let record = ip.doc.edit_text(key, command, now_ms)?;
+                ip.host_records.push(record.clone());
+                Ok(record)
+            }
+        }
+    }
+
+    fn restore_text(
+        &mut self,
+        key: StateKey,
+        chars: &[IdSpan],
+        now_ms: u64,
+    ) -> Result<Option<CrdtRecord>, SyncError> {
+        match self {
+            Self::Client(c) => c.restore_text(key, chars, now_ms),
+            Self::InProcess(ip) => {
+                let Some(about) = ip.doc.restoring(key, chars) else {
+                    return Ok(None);
+                };
+                let about = vec![about];
+                let known = ip.doc.says().counting(&about, None);
+                let first = ip.host_records.len();
+                ip.doc.say(false, about, known, &mut ip.host_records)?;
+                Ok(ip.host_records.get(first).cloned())
+            }
+        }
+    }
+
+    fn shift(
+        &mut self,
+        history: &mut History,
+        redo: bool,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        match self {
+            Self::Client(c) if redo => c.redo(history, now_ms),
+            Self::Client(c) => c.undo(history, now_ms),
+            Self::InProcess(ip) => {
+                let first = ip.host_records.len();
+                let acted = ip.doc.shift(history, redo, &mut ip.host_records);
+                for record in &ip.host_records[first..] {
+                    ip.doc.settle(record, u64::MAX);
                 }
-                ip.host_records.extend(record);
-                Ok(edit)
+                acted
             }
         }
     }
@@ -41,7 +78,7 @@ impl SyncRoomBackend {
 /// together.
 pub struct TextEditor<'a> {
     backend: &'a mut SyncRoomBackend,
-    history: &'a mut TextHistory<StateKey>,
+    history: &'a mut History,
     key: StateKey,
     now_ms: u64,
     join: bool,
@@ -90,14 +127,25 @@ impl TextEditor<'_> {
     /// Brings back deleted characters, whoever deleted them ([`RoomHandle::text_deletions`]). They
     /// return with their formatting, comments, and author. The room may refuse it.
     pub fn restore(&mut self, chars: &[IdSpan]) -> Result<(), SyncError> {
-        self.apply(&TextCommand::Restore(chars))
+        let said = self
+            .backend
+            .restore_text(self.key, chars, self.now_ms)?;
+        if let Some(record) = said {
+            self.record(&record);
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, record: &CrdtRecord) {
+        let mut step = Step::default();
+        step.add(record);
+        self.history.record(step, self.join);
+        self.join = true;
     }
 
     fn apply(&mut self, command: &TextCommand<'_>) -> Result<(), SyncError> {
-        if let Some(edit) = self.backend.edit_text(self.key, command, self.now_ms)? {
-            self.history.record([edit.entry(self.key)], self.join);
-            self.join = true;
-        }
+        let record = self.backend.edit_text(self.key, command, self.now_ms)?;
+        self.record(&record);
         Ok(())
     }
 }
@@ -130,9 +178,6 @@ impl RuntimeState {
         out
     }
 }
-
-/// What reverts one edit, and the operations that made it.
-type Entry = ((StateKey, TextUndo), IdSpan);
 
 impl RoomHandle {
     /// Runs `edit` as one step of the undo history. With `join`, the step continues the previous
@@ -168,21 +213,15 @@ impl RoomHandle {
     /// One call is one step, also when others have already changed the same text so that nothing
     /// visible comes of it.
     pub fn undo_text(&self) -> Result<bool, SyncError> {
-        self.shift_history(|history, revert| history.undo(revert))
+        self.shift_history(false)
     }
 
     /// Reverts the last [`Self::undo_text`].
     pub fn redo_text(&self) -> Result<bool, SyncError> {
-        self.shift_history(|history, revert| history.redo(revert))
+        self.shift_history(true)
     }
 
-    fn shift_history(
-        &self,
-        shift: impl FnOnce(
-            &mut TextHistory<StateKey>,
-            &mut dyn FnMut(&(StateKey, TextUndo)) -> Result<Option<Entry>, SyncError>,
-        ) -> Result<bool, SyncError>,
-    ) -> Result<bool, SyncError> {
+    fn shift_history(&self, redo: bool) -> Result<bool, SyncError> {
         self.commit(|st| {
             let now_ms = st.clock.now_ms();
             let unit = st.begin_text_unit();
@@ -191,10 +230,7 @@ impl RoomHandle {
                 text_history,
                 ..
             } = st;
-            let out = shift(text_history, &mut |(key, undo)| {
-                let edit = backend.edit_text(*key, &TextCommand::Revert(undo), now_ms)?;
-                Ok(edit.map(|edit| edit.entry(*key)))
-            });
+            let out = backend.shift(text_history, redo, now_ms);
             st.finish_text_unit(unit, now_ms, out)
         })
     }

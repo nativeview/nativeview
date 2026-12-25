@@ -283,6 +283,7 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
         fn validate_record(
             &self,
             _principal: &PeerPrincipal,
+            _doc: &nativeview_sync::SyncDoc,
             _record: &CrdtRecord,
             _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {

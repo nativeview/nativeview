@@ -1,17 +1,13 @@
-//! Undo, redo, and restoring: operations that switch deletes and marks off and on again.
-
-mod early;
-mod seal;
+//! Deletes and formatting that count or do not, as people have said ([`crate::says`]).
 
 use crate::hlc::{OpId, PeerId};
-use crate::ranges::{IdSet, SeqRanges};
+use crate::ranges::IdSet;
+use crate::says::{About, Effects};
 use crate::text::anchor::AnchorSide;
-use crate::text::op::{IdSpan, TextFill};
+use crate::text::op::{IdSpan, TextFill, push_span};
 use crate::text::order::{IdKey, RunBody, RunState, key};
-use crate::text::votes::Votes;
 use crate::text::{
-    DeleteSteps, TextAnchor, TextChange, TextEdit, TextError, TextMark, TextOp, TextSeq, TextUndo,
-    id_add,
+    DeleteSteps, TextAnchor, TextChange, TextError, TextMark, TextOp, TextSeq, id_add,
 };
 
 /// Log entry for the deletes of one peer: consecutive single-character deletes share an entry.
@@ -19,9 +15,9 @@ use crate::text::{
 pub(in crate::text) struct DeleteEntry {
     pub(in crate::text) steps: DeleteSteps,
     pub(in crate::text) spans: Vec<IdSpan>,
-    /// Who has taken it back, by deleted character: within one entry, a character belongs to one
+    /// Characters for which it has no effect. Within one entry, a character belongs to one
     /// operation.
-    pub(in crate::text) votes: Votes,
+    pub(in crate::text) off: IdSet,
 }
 
 impl DeleteEntry {
@@ -29,7 +25,7 @@ impl DeleteEntry {
         Self {
             steps,
             spans,
-            votes: Votes::default(),
+            off: IdSet::default(),
         }
     }
 
@@ -60,7 +56,7 @@ impl DeleteEntry {
         let spans = self.chars_of(skip, take);
         Self {
             steps: self.steps,
-            votes: self.votes.part(&spans),
+            off: spans.iter().flat_map(|&s| self.off.within(s)).collect(),
             spans,
         }
     }
@@ -90,31 +86,19 @@ impl DeleteEntry {
             return false;
         }
         a.len += b.len;
-        self.votes.append(&next.votes);
+        next.off.iter().for_each(|span| self.off.insert(span));
         true
     }
 }
 
-/// Log entry of a [`TextOp::TakeBack`].
-#[derive(Debug, Clone)]
-pub(in crate::text) struct TakeBack {
-    pub(in crate::text) taken: bool,
-    pub(in crate::text) targets: Vec<IdSpan>,
-    pub(in crate::text) chars: Vec<IdSpan>,
-    /// Characters it supplied the text of.
-    pub(in crate::text) filled: Vec<IdSpan>,
-}
-
-/// A stored mark and who has taken it back.
+/// A stored mark, and whether it is in effect.
 #[derive(Debug, Clone)]
 pub(in crate::text) struct MarkEntry {
     pub(in crate::text) mark: TextMark,
-    pub(in crate::text) votes: Votes,
-    /// Nobody has taken it back.
     pub(in crate::text) active: bool,
 }
 
-/// Characters someone deleted that would return if the delete were taken back.
+/// Characters someone deleted that would return if the delete were not in effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextDeletion {
     /// The delete operations. Their peer is who deleted.
@@ -123,34 +107,33 @@ pub struct TextDeletion {
     pub chars: Vec<IdSpan>,
 }
 
-fn minus(a: &SeqRanges, b: &SeqRanges) -> SeqRanges {
-    let mut out = a.clone();
-    for (from, to) in b.iter() {
-        out.remove(from, to);
-    }
-    out
-}
-
-fn spans_of(like: IdSpan, ranges: &SeqRanges) -> impl Iterator<Item = IdSpan> + '_ {
-    let span = move |(from, to): (u64, u64)| {
-        IdSpan::new(OpId::new(like.id.peer, from), (to - from) as u32)
-    };
-    ranges.iter().map(span)
-}
-
 impl DeleteEntry {
     /// Characters whose delete is in effect.
     pub(in crate::text) fn effective(&self) -> Vec<IdSpan> {
-        if self.votes.is_empty() {
+        if self.off.is_empty() {
             return self.spans.clone();
         }
-        let part = |&span: &IdSpan| {
-            let mut left = SeqRanges::new();
-            left.insert(span.id.seq, span.id.seq + u64::from(span.len));
-            let left = minus(&left, &self.votes.taken(span));
-            spans_of(span, &left).collect::<Vec<_>>()
-        };
-        self.spans.iter().flat_map(part).collect()
+        let on = self.spans.iter().flat_map(|&span| self.off.outside(span));
+        on.collect()
+    }
+
+    /// The characters for which its operations `skip..skip + take` have no effect. The entry begins
+    /// with the operation `first`.
+    pub(in crate::text) fn off_in(
+        &self,
+        first: OpId,
+        skip: u32,
+        take: u32,
+        effects: Effects<'_>,
+    ) -> IdSet {
+        let mut off = IdSet::default();
+        let ops = IdSpan::new(id_add(first, skip), take.min(self.ops() - skip));
+        effects.each_part(ops, |part, off_of| {
+            let at = (part.id.seq - first.seq) as u32;
+            let chars = self.chars_of(at, part.len).into_iter();
+            chars.flat_map(off_of).for_each(|span| off.insert(span));
+        });
+        off
     }
 
     /// Operations of this entry, which begins with `first`, that deleted `chars`: a part of one of
@@ -168,41 +151,6 @@ impl DeleteEntry {
 }
 
 impl TextSeq {
-    pub(in crate::text) fn apply_take_back(
-        &mut self,
-        op: OpId,
-        entry: TakeBack,
-        early: Vec<IdSpan>,
-        changes: &mut Vec<TextChange>,
-    ) {
-        for span in early {
-            let about = (span.id.peer.0, key(op));
-            self.early.entry(about).or_default().push(span);
-        }
-        let says = Some((op.seq, entry.taken));
-        self.change_votes(op.peer, says, &entry.targets, &entry.chars, changes);
-        self.taken_back.insert(key(op), entry);
-    }
-
-    /// Whether `targets` are deletes of `peer` and someone else has taken one of them back for some
-    /// of `chars`.
-    pub(in crate::text) fn is_kept_by_others(
-        &self,
-        peer: PeerId,
-        targets: &[IdSpan],
-        chars: &[IdSpan],
-    ) -> bool {
-        let scope: IdSet = chars.iter().collect();
-        let own = targets.iter().all(|target| target.id.peer == peer);
-        own && targets.iter().any(|target| {
-            self.deletes_in(*target).any(|(_, skip, take, entry)| {
-                let deleted = entry.chars_of(skip, take);
-                let mut parts = deleted.iter().flat_map(|part| scope.within(*part));
-                parts.any(|part| !entry.votes.taken_without(Some(peer), part).is_empty())
-            })
-        })
-    }
-
     /// The log entries with deletes among `ops`: first operation of the entry, how many of its
     /// operations to skip, how many to take at most, and the entry.
     pub(in crate::text) fn deletes_in(
@@ -231,43 +179,38 @@ impl TextSeq {
             .map_or(start, |((_, seq), _)| *seq)
     }
 
-    /// Counts what `by` says about `targets`, limited to `chars` for deletes, and updates everything
-    /// whose effect starts or ends with that. `says` is the number of the statement and whether it
-    /// takes the targets back; `None` makes `by` say nothing about them.
-    fn change_votes(
+    /// Looks up again whether the deletes and the formatting among `ops` are in effect, after
+    /// somebody has said something about them.
+    #[doc(hidden)]
+    pub fn switch(
         &mut self,
-        by: PeerId,
-        says: Option<(u64, bool)>,
-        targets: &[IdSpan],
-        chars: &[IdSpan],
+        ops: &[IdSpan],
+        effects: Effects<'_>,
         changes: &mut Vec<TextChange>,
     ) {
-        let scope: IdSet = chars.iter().collect();
+        self.returned.clear();
         let mut cover: Vec<(IdSpan, bool)> = Vec::new();
         let mut switched: Vec<IdKey> = Vec::new();
-        for target in targets {
-            let (peer, start) = key(target.id);
-            let end = start + u64::from(target.len);
-            let first = self.first_delete(*target);
+        for ops in ops {
+            let (peer, start) = key(ops.id);
+            let end = start + u64::from(ops.len);
+            let first = self.first_delete(*ops);
             for (&(_, seq), entry) in self.deletes.range_mut((peer, first)..(peer, end)) {
                 let skip = start.saturating_sub(seq) as u32;
                 let take = u32::try_from(end - seq.max(start)).unwrap_or(u32::MAX);
-                let deleted = entry.chars_of(skip, take);
-                for part in deleted.iter().flat_map(|&part| scope.within(part)) {
-                    if entry.votes.repeats(by, part, says) {
-                        continue;
-                    }
-                    let before = entry.votes.taken(part);
-                    entry.votes.set(by, part, says);
-                    let after = entry.votes.taken(part);
-                    cover.extend(spans_of(part, &minus(&after, &before)).map(|s| (s, false)));
-                    cover.extend(spans_of(part, &minus(&before, &after)).map(|s| (s, true)));
+                let now = entry.off_in(OpId::new(ops.id.peer, seq), skip, take, effects);
+                for chars in entry.chars_of(skip, take) {
+                    let was: Vec<IdSpan> = entry.off.within(chars).collect();
+                    let back = was.iter().flat_map(|&span| now.outside(span));
+                    cover.extend(back.map(|span| (span, true)));
+                    let gone = now.within(chars).flat_map(|span| entry.off.outside(span));
+                    cover.extend(gone.map(|span| (span, false)));
+                    entry.off.remove(chars);
                 }
+                now.iter().for_each(|span| entry.off.insert(span));
             }
-            for (&at, entry) in self.marks.range_mut((peer, start)..(peer, end)) {
-                let id = IdSpan::new(entry.mark.op, 1);
-                entry.votes.set(by, id, says);
-                if entry.active != entry.votes.taken(id).is_empty() {
+            for (&at, entry) in self.marks.range((peer, start)..(peer, end)) {
+                if entry.active != effects.is_on(entry.mark.op) {
                     switched.push(at);
                 }
             }
@@ -286,14 +229,45 @@ impl TextSeq {
         }
     }
 
-    pub(in crate::text) fn add_mark(&mut self, mark: TextMark) {
-        self.count_edges(mark.start, mark.end, true);
-        let entry = MarkEntry {
-            votes: Votes::default(),
-            active: true,
-            mark,
-        };
-        self.marks.insert(key(entry.mark.op), entry);
+    /// Characters that the deletes among `ops` name, whether or not those are in effect.
+    #[doc(hidden)]
+    pub fn deleted_by(&self, ops: IdSpan) -> Vec<IdSpan> {
+        let entries = self.deletes_in(ops);
+        entries.flat_map(|(_, skip, take, entry)| entry.chars_of(skip, take)).collect()
+    }
+
+    /// Whether everything in `about` is exactly as somebody wants it who says `on`, and nobody
+    /// disagrees.
+    #[doc(hidden)]
+    pub fn holds(&self, about: &About, on: bool, effects: Effects<'_>) -> bool {
+        effects.holds(about, on, |ops| self.deleted_by(ops))
+    }
+
+    /// Text of characters by `author` that nobody else knows, although no delete hides them any
+    /// more, now that something was said about the deletes `ops`.
+    #[doc(hidden)]
+    pub fn unknown_to_others(&self, author: PeerId, ops: &[IdSpan]) -> Vec<TextFill> {
+        let mut out = Vec::new();
+        let chars: IdSet = ops.iter().flat_map(|&ops| self.deleted_by(ops)).collect();
+        for span in chars.iter().filter(|span| span.id.peer == author) {
+            self.for_each_piece(span, |piece| {
+                if piece.state.body == RunBody::Withheld && piece.state.covers == 0 {
+                    let known = self.hidden.parts(piece.span);
+                    out.extend(known.map(|(span, text)| TextFill {
+                        span,
+                        text: text.to_owned(),
+                    }));
+                }
+            });
+        }
+        out
+    }
+
+    pub(in crate::text) fn add_mark(&mut self, mark: TextMark, active: bool) {
+        if active {
+            self.count_edges(mark.start, mark.end, true);
+        }
+        self.marks.insert(key(mark.op), MarkEntry { mark, active });
     }
 
     /// Counts the edges of an effective mark that stick to a character from behind.
@@ -329,48 +303,6 @@ impl TextSeq {
                 end: range.end,
             });
         }
-    }
-
-    /// Makes the local statement `op` about earlier operations. `None` when none of them is known.
-    pub(in crate::text) fn take_back(
-        &mut self,
-        targets: Vec<IdSpan>,
-        chars: Vec<IdSpan>,
-        taken: bool,
-        op: OpId,
-        changes: &mut Vec<TextChange>,
-    ) -> Result<Option<TextEdit>, TextError> {
-        if targets.is_empty() {
-            return Ok(None);
-        }
-        let mut fill: Vec<TextFill> = Vec::new();
-        if taken {
-            for span in chars.iter().filter(|s| s.id.peer == op.peer) {
-                self.for_each_piece(*span, |piece| {
-                    if piece.state.body == RunBody::Withheld {
-                        let known = self.hidden.parts(piece.span);
-                        fill.extend(known.map(|(span, text)| TextFill {
-                            span,
-                            text: text.to_owned(),
-                        }));
-                    }
-                });
-            }
-        }
-        let undo = TextUndo::TakeBack {
-            targets: targets.clone(),
-            chars: chars.clone(),
-            taken: !taken,
-        };
-        let op = TextOp::TakeBack {
-            op,
-            taken,
-            targets,
-            chars,
-            fill,
-        };
-        self.apply(&op, changes)?;
-        Ok(Some(TextEdit { op, undo }))
     }
 
     /// Everything that is deleted right now, by delete operation.
@@ -436,36 +368,43 @@ impl TextSeq {
         out
     }
 
-    /// Brings deleted characters back, whoever deleted them. For undoing one's own delete, use
-    /// [`Self::revert`].
-    ///
-    /// The operation names the deletes it switches off, so the room can decide whether its author
-    /// may do that ([`TextOp::TakeBack`]). `None` when none of `chars` is deleted.
-    pub fn restore(
-        &mut self,
-        chars: &[IdSpan],
-        op: OpId,
-        changes: &mut Vec<TextChange>,
-    ) -> Result<Option<TextEdit>, TextError> {
-        IdSpan::new(op, 1).validate()?;
+    /// The deletes in effect on `chars`, whoever made them, and which of the characters they hide:
+    /// what somebody who brings them back has to speak about. `None` when nothing is deleted.
+    pub fn hiding(&self, chars: &[IdSpan]) -> Option<(Vec<IdSpan>, Vec<IdSpan>)> {
         let scope: IdSet = chars.iter().collect();
-        let (mut ops, mut returning) = (IdSet::default(), IdSet::default());
+        let (mut ops, mut hidden) = (IdSet::default(), IdSet::default());
         for (&(peer, seq), entry) in &self.deletes {
             let first = OpId::new(PeerId(peer), seq);
             for span in entry.effective() {
                 for part in scope.within(span) {
                     ops.insert(entry.ops_on(first, part));
-                    returning.insert(part);
+                    hidden.insert(part);
                 }
             }
         }
-        self.take_back(
-            ops.iter().collect(),
-            returning.iter().collect(),
-            true,
-            op,
-            changes,
-        )
+        (!ops.is_empty()).then(|| (ops.iter().collect(), hidden.iter().collect()))
+    }
+
+    /// Deletes the characters among `spans` that exist, also those someone else has deleted: if
+    /// that returns, they stay deleted. `None` when there are none.
+    pub fn delete_chars(
+        &mut self,
+        spans: &[IdSpan],
+        op: OpId,
+        changes: &mut Vec<TextChange>,
+    ) -> Result<Option<TextOp>, TextError> {
+        let mut known = Vec::new();
+        for span in spans {
+            self.for_each_piece(*span, |piece| {
+                if piece.state.body != RunBody::Refused {
+                    push_span(&mut known, piece.span);
+                }
+            });
+        }
+        if known.is_empty() {
+            return Ok(None);
+        }
+        self.delete_spans(known, op, changes).map(Some)
     }
 
     /// Forgets everything, to receive it again. Withheld text stays: nobody else has it.
@@ -482,26 +421,9 @@ impl TextSeq {
         *self = fresh;
     }
 
-    /// Removes the statement `op`, which was refused.
-    pub(in crate::text) fn retract_take_back(&mut self, op: OpId, changes: &mut Vec<TextChange>) {
-        let Some(entry) = self.taken_back.remove(&key(op)) else {
-            return;
-        };
-        self.early.retain(|(_, statement), _| *statement != key(op));
-        self.change_votes(op.peer, None, &entry.targets, &entry.chars, changes);
-        // What this author said before counts again.
-        let mine = (op.peer.0, 0)..=(op.peer.0, u64::MAX);
-        let earlier: Vec<(IdKey, TakeBack)> = self
-            .taken_back
-            .range(mine)
-            .filter(|(_, e)| e.targets.iter().any(|t| overlaps(t, &entry.targets)))
-            .map(|(&at, e)| (at, e.clone()))
-            .collect();
-        for ((_, seq), e) in earlier {
-            let says = Some((seq, e.taken));
-            self.change_votes(op.peer, says, &e.targets, &e.chars, changes);
-        }
-        for span in entry.filled {
+    /// Takes back the refused [`TextOp::Fill`] with the id `op`.
+    pub(in crate::text) fn retract_fill(&mut self, op: OpId, changes: &mut Vec<TextChange>) {
+        for span in self.fills.remove(&key(op)).unwrap_or_default() {
             self.update_state(span, changes, |s| match s.body {
                 RunBody::Text => RunState {
                     body: RunBody::Withheld,
@@ -512,8 +434,7 @@ impl TextSeq {
         }
     }
 
-    /// Takes the refused delete operations `ops` out of the log. What their author said about them
-    /// later has no effect any more.
+    /// Takes the refused delete operations `ops` out of the log.
     pub(in crate::text) fn retract_delete(&mut self, ops: IdSpan, changes: &mut Vec<TextChange>) {
         let peer = ops.id.peer;
         let end = ops.id.seq + u64::from(ops.len);
@@ -538,12 +459,5 @@ impl TextSeq {
         for span in freed {
             self.cover(span, false, changes);
         }
-        self.expect_again(ops);
     }
-}
-
-fn overlaps(a: &IdSpan, spans: &[IdSpan]) -> bool {
-    spans
-        .iter()
-        .any(|b| a.id.peer == b.id.peer && a.id.seq <= b.last().seq && b.id.seq <= a.last().seq)
 }

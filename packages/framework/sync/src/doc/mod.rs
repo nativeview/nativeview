@@ -5,6 +5,7 @@
 mod delta;
 mod gaps;
 mod ops;
+mod says;
 mod slot;
 mod snapshot;
 mod text;
@@ -15,11 +16,12 @@ use std::collections::{BTreeMap, HashMap};
 use nativeview_codec::{canonical_f32_bits, canonical_f64_bits};
 use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{
-    CrdtValue, HlcClock, OpId, OrSet, PeerId, RgaList, SeqRanges, VersionVector,
+    CrdtValue, HlcClock, OpId, OrSet, PeerId, RgaList, Says, SeqRanges, VersionVector,
 };
 
 pub(crate) use delta::record_state_key;
 pub(crate) use ops::record_timestamp;
+pub(crate) use says::is_retractable;
 pub use slot::{
     SLOT_FLAG_HAS_VALUE, SLOT_FLAG_IN_DIRTY_QUEUE, SLOT_FLAG_SCOPED_KEY, SyncSlotData,
     SyncSlotKind, SyncSlotMeta, SyncSlotPayload,
@@ -66,6 +68,8 @@ pub struct SyncDoc {
     pub(crate) returned_text: Vec<(StateKey, IdSpan)>,
     /// Which operations belong together.
     pub(crate) units: Units,
+    /// Who says that which operations are in effect.
+    pub(crate) says: Says,
 }
 
 impl SyncDoc {
@@ -101,6 +105,7 @@ impl SyncDoc {
             dirty_bitset: Vec::new(),
             returned_text: Vec::new(),
             units: Units::default(),
+            says: Says::default(),
         }
     }
 

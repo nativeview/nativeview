@@ -34,6 +34,7 @@ impl RoomPolicy for RejectBannedTitlePolicy {
     fn validate_record(
         &self,
         principal: &PeerPrincipal,
+        _doc: &nativeview_sync::SyncDoc,
         record: &CrdtRecord,
         _people: &nativeview_sync::People,
     ) -> Result<(), (SyncRejectReason, &'static str)> {

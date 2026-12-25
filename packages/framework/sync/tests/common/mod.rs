@@ -3,11 +3,12 @@
 
 pub mod people;
 
-use nativeview_sync::text::{TextEdit, TextOp, TextSeq, TextUndo};
+use nativeview_sync::says::{About, Slot};
+use nativeview_sync::text::{IdSpan, TextOp, TextSeq};
 use nativeview_sync::{
-    CrdtRecord, ManualSyncRandom, MemorySyncHub, NvCrdtDelta, PeerId, PeerRole, Person, RoomConfig,
-    RoomId, RoomPolicy, SessionId, StateKey, SyncBody, SyncClient, SyncError, SyncFrame,
-    TextCommand, VersionVector,
+    CrdtRecord, History, ManualSyncRandom, MemorySyncHub, NvCrdtDelta, OpId, PeerId, PeerRole,
+    Person, RoomConfig, RoomId, RoomPolicy, Say, SessionId, StateKey, Step, SyncBody, SyncClient,
+    SyncError, SyncFrame, TextCommand, VersionVector,
 };
 
 pub const ROOM: RoomId = RoomId::of("text");
@@ -60,15 +61,37 @@ impl<P: RoomPolicy> Desk<P> {
         self.hub.client_mut(sid).expect("client")
     }
 
-    pub fn edit(&mut self, sid: SessionId, command: &TextCommand<'_>) -> Option<TextUndo> {
-        self.edit_op(sid, command).map(|e| e.undo)
-    }
-
-    pub fn edit_op(&mut self, sid: SessionId, command: &TextCommand<'_>) -> Option<TextEdit> {
+    pub fn edit(&mut self, sid: SessionId, command: &TextCommand<'_>) -> CrdtRecord {
         self.now += 1;
         let now = self.now;
         let edit = self.client(sid).edit_text(BODY, command, now);
         edit.expect("edit")
+    }
+
+    /// Makes an edit that is a history by itself.
+    pub fn step(&mut self, sid: SessionId, command: &TextCommand<'_>) -> History {
+        let record = self.edit(sid, command);
+        history_of([record])
+    }
+
+    /// Brings deleted characters back, as far as they are deleted.
+    pub fn restore(&mut self, sid: SessionId, chars: &[IdSpan]) -> History {
+        self.now += 1;
+        let now = self.now;
+        let said = self.client(sid).restore_text(BODY, chars, now);
+        history_of(said.expect("restore"))
+    }
+
+    pub fn undo(&mut self, sid: SessionId, history: &mut History) -> bool {
+        self.now += 1;
+        let now = self.now;
+        self.client(sid).undo(history, now).expect("undo")
+    }
+
+    pub fn redo(&mut self, sid: SessionId, history: &mut History) -> bool {
+        self.now += 1;
+        let now = self.now;
+        self.client(sid).redo(history, now).expect("redo")
     }
 
     pub fn insert(&mut self, sid: SessionId, at: usize, text: &str) {
@@ -94,13 +117,22 @@ impl<P: RoomPolicy> Desk<P> {
         text: StateKey,
         op: TextOp,
     ) -> Result<(), SyncError> {
-        let sender = op.op_ids().id.peer;
         let record = CrdtRecord::Text {
             namespace: 0,
             text_id: text.raw(),
             op,
         };
-        let delta = NvCrdtDelta::new(sender, VersionVector::new(), vec![record]);
+        self.send_records(sid, vec![record])
+    }
+
+    /// Sends records the way a modified client could.
+    pub fn send_records(
+        &mut self,
+        sid: SessionId,
+        records: Vec<CrdtRecord>,
+    ) -> Result<(), SyncError> {
+        let sender = records[0].op_ids().id.peer;
+        let delta = NvCrdtDelta::new(sender, VersionVector::new(), records);
         let body = SyncBody::SyncDelta {
             room_epoch: self.hub.room().room_epoch(),
             delta,
@@ -113,4 +145,27 @@ impl<P: RoomPolicy> Desk<P> {
     pub fn room_seq(&self) -> &TextSeq {
         self.hub.room().doc().read_text(BODY).expect("text")
     }
+}
+
+/// A history with these operations as its only step.
+fn history_of(records: impl IntoIterator<Item = CrdtRecord>) -> History {
+    let mut step = Step::default();
+    records.into_iter().for_each(|record| step.add(&record));
+    let mut history = History::new();
+    history.record(step, false);
+    history
+}
+
+/// The statement `op` about operations of the shared text.
+pub fn say(op: OpId, on: bool, ops: Vec<IdSpan>, chars: Vec<IdSpan>) -> CrdtRecord {
+    let slot = Slot {
+        namespace: 0,
+        entity: BODY.raw(),
+    };
+    CrdtRecord::Say(Say {
+        op,
+        on,
+        about: vec![About { slot, ops, chars }],
+        answers: Vec::new(),
+    })
 }

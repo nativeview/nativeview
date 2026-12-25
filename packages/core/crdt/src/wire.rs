@@ -11,12 +11,13 @@ use nativeview_hash::xxh64;
 use super::hlc::{HlcTimestamp, OpId, PeerId, VersionVector};
 pub use super::records::{CrdtRecord, CrdtValue, CrdtWireError, Unit};
 use super::text::IdSpan;
-use super::text::wire::{decode_text_op, encode_text_op};
+use super::says::{About, Say, Slot, Unsay};
+use super::text::wire::{decode_spans, decode_text_op, encode_spans, encode_text_op, invalid};
 
 /// 8-byte self-documenting ASCII magic identifying `NvCrdtDelta` binary frames.
 pub const NV_CRDT_DELTA_MAGIC: [u8; 8] = *b"NV_CRDT\0";
 /// Current `NvCrdtDelta` wire format version.
-pub const NV_CRDT_DELTA_VERSION: u16 = 3;
+pub const NV_CRDT_DELTA_VERSION: u16 = 4;
 /// Domain-separated `XXH64` seed for `NvCrdtDelta` integrity checksums.
 pub const NV_CRDT_XXH64_SEED: u64 = 0x4E56_455F_4352_4454; // "NV_CRDT"
 /// Minimum valid frame size: magic(8) + ver(2) + sender(8) + vv_len(4) + unit_count(4) +
@@ -42,6 +43,11 @@ const TAG_ORSET_ADD_STR: u8 = 8;
 const TAG_TEXT: u8 = 9;
 const TAG_SKIPPED: u8 = 10;
 const TAG_RGA_REFUSED: u8 = 11;
+const TAG_SAY: u8 = 12;
+const TAG_UNSAY: u8 = 13;
+
+/// Least bytes of one slot in a statement.
+const ABOUT_BYTES: usize = 10 + 4 + 4;
 
 const VAL_UNIT: u8 = 0;
 const VAL_BOOL: u8 = 1;
@@ -431,8 +437,66 @@ fn encode_record(rec: &CrdtRecord, w: &mut ByteWriter) -> Result<(), CrdtWireErr
             id.encode(w)?;
             after_id.encode(w)?;
         }
+        CrdtRecord::Say(say) => {
+            w.write_u8(TAG_SAY);
+            say.op.encode(w)?;
+            w.write_bool(say.on);
+            encode_spans(&say.answers, w)?;
+            check_limit("slots", say.about.len(), MAX_FIELD_BYTES / ABOUT_BYTES)?;
+            w.write_u32(say.about.len() as u32);
+            for about in &say.about {
+                w.write_u16(about.slot.namespace);
+                w.write_u64(about.slot.entity);
+                encode_spans(&about.ops, w)?;
+                encode_spans(&about.chars, w)?;
+            }
+        }
+        CrdtRecord::Unsay(unsay) => {
+            w.write_u8(TAG_UNSAY);
+            unsay.op.encode(w)?;
+            unsay.say.encode(w)?;
+            w.write_bool(unsay.taken);
+        }
     }
     Ok(())
+}
+
+fn decode_say(r: &mut ByteReader<'_>) -> Result<Say, CrdtWireError> {
+    let op = OpId::decode(r)?;
+    let on = r.read_bool()?;
+    let answers = decode_spans(r)?;
+    let count = r.read_u32()? as usize;
+    check_limit("slots", count, MAX_FIELD_BYTES / ABOUT_BYTES)?;
+    r.ensure_remaining(count * ABOUT_BYTES)?;
+    let mut about = Vec::with_capacity(count);
+    for _ in 0..count {
+        about.push(About {
+            slot: Slot {
+                namespace: r.read_u16()?,
+                entity: r.read_u64()?,
+            },
+            ops: decode_spans(r)?,
+            chars: decode_spans(r)?,
+        });
+    }
+    let say = Say {
+        op,
+        on,
+        about,
+        answers,
+    };
+    say.validate().map_err(invalid)?;
+    Ok(say)
+}
+
+fn decode_unsay(r: &mut ByteReader<'_>) -> Result<Unsay, CrdtWireError> {
+    let unsay = Unsay {
+        op: OpId::decode(r)?,
+        say: OpId::decode(r)?,
+        taken: r.read_bool()?,
+    };
+    unsay.validate().map_err(invalid)?;
+    Ok(unsay)
 }
 
 fn decode_anchor(r: &mut ByteReader<'_>) -> Result<Option<OpId>, CrdtWireError> {
@@ -515,6 +579,8 @@ fn decode_record(r: &mut ByteReader<'_>) -> Result<CrdtRecord, CrdtWireError> {
             id: OpId::decode(r)?,
             after_id: decode_anchor(r)?,
         }),
+        TAG_SAY => Ok(CrdtRecord::Say(decode_say(r)?)),
+        TAG_UNSAY => Ok(CrdtRecord::Unsay(decode_unsay(r)?)),
         other => Err(CrdtWireError::UnknownOpTag(other)),
     }
 }

@@ -14,6 +14,7 @@ fn p0_1_policy_rejection_frontier_rollback_empty_slot_and_non_compensable_conver
         fn validate_record(
             &self,
             principal: &PeerPrincipal,
+            _doc: &nativeview_sync::SyncDoc,
             record: &CrdtRecord,
             _people: &nativeview_sync::People,
         ) -> Result<(), (SyncRejectReason, &'static str)> {
