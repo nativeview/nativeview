@@ -257,6 +257,8 @@ pub use primitives::{
 pub use primitives::{ChartSelection, ChartView};
 #[cfg(feature = "date-text")]
 pub use primitives::{DateText, DateTextMode};
+#[cfg(feature = "dial")]
+pub use primitives::{GradientStop, Dial, DialMarker, DialPaint, DialScale, DialShape};
 #[cfg(feature = "gauge")]
 pub use primitives::{Gauge, GaugeStyle};
 #[cfg(feature = "icons")]

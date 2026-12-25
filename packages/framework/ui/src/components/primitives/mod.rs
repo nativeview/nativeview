@@ -1,5 +1,5 @@
 //! Themed cross-platform media, linking, data & live-time display primitives: `Image`, `Link`,
-//! `Gauge`, `Progress`, `DateText`, and `ChartView`.
+//! `Gauge`, `Dial`, `Progress`, `DateText`, and `ChartView`.
 //!
 //! Each component writes its standalone capability table (`nv.image`, `nv.link`, `nv.gauge`,
 //! `nv.progress`, `nv.date_text`, `nv.chart`) directly into `NodeStore` and composes caller
@@ -7,6 +7,8 @@
 
 pub mod attributed_text;
 pub mod avatar;
+#[cfg(feature = "dial")]
+pub mod dial;
 #[cfg(feature = "icons")]
 pub mod icon;
 pub mod indicators;
@@ -70,6 +72,8 @@ pub use self::icon::{
 };
 #[cfg(feature = "date-text")]
 pub use self::indicators::{DateText, DateTextMode};
+#[cfg(feature = "dial")]
+pub use self::dial::{GradientStop, Dial, DialMarker, DialPaint, DialScale, DialShape};
 #[cfg(feature = "gauge")]
 pub use self::indicators::{Gauge, GaugeStyle};
 #[cfg(feature = "progress")]

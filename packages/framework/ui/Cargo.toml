@@ -29,7 +29,7 @@ forms = [
     "progress",
 ]
 pickers = ["date-picker", "date-text", "time-picker", "color-picker"]
-data-viz = ["charts", "gauge", "svg"]
+data-viz = ["charts", "gauge", "dial", "svg"]
 media = ["image", "adaptive-paint", "haptics"]
 all-widgets = [
     "core-controls",
@@ -65,6 +65,7 @@ time-picker = ["dep:nativeview-time-picker"]
 color-picker = ["dep:nativeview-color-picker"]
 charts = ["dep:nativeview-charts"]
 gauge = ["dep:nativeview-gauge"]
+dial = ["gauge", "motion", "svg"]
 svg = ["dep:nativeview-svg"]
 image = ["dep:nativeview-image"]
 adaptive-paint = ["dep:nativeview-adaptive-paint"]
@@ -77,7 +78,7 @@ overlays = [
     "context-menu",
     "button",
 ]
-motion = ["dep:nativeview-motion"]
+motion = ["dep:nativeview-motion", "nativeview-motion/view"]
 web-html = ["dep:nativeview-web-html", "nativeview-primitives/web-html"]
 spatial-focus = ["dep:nativeview-tv"]
 # Browser DOM bindings (`wasm-bindgen` / `web-sys`) on `wasm32`. Disable for non-browser

@@ -1,0 +1,228 @@
+//! [`Dial`]: a value on a circular scale, composed from a track, a fill, a marker, and whatever
+//! the caller puts into the middle.
+
+mod paint;
+#[cfg(test)]
+mod tests;
+
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_gauge::Gauge;
+use nativeview_motion::value::{use_animated_signal, with_spring, with_timing};
+use nativeview_motion::{EasingCurve, SpringSpec};
+use nativeview_reactive::{untrack, Memo};
+use nativeview_style::TypedStyle;
+use nativeview_svg::{SvgPicture, SvgValue};
+use nativeview_tables::tables::AriaRole;
+use nativeview_tables::transform::Transform2D;
+use nativeview_view::{
+    component, table_value, AnyView, AriaProps, LeafNode, ModifierList, Node, OptProp, OptTextProp, Prop, View,
+};
+
+pub use nativeview_svg::GradientStop;
+pub use paint::{DialPaint, DialScale, DialShape};
+
+use crate::theme::use_theme;
+use paint::{DialDot, DialGeometry};
+
+/// What marks a dial's value on its scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DialMarker {
+    /// Nothing; the end of the fill shows the value.
+    #[default]
+    None,
+    /// A dot in the color of the scale at the value, in a gap cut out of the scale.
+    Dot,
+}
+
+/// Square layer over the whole dial that takes no input.
+fn layer() -> TypedStyle {
+    TypedStyle::new()
+        .position_absolute()
+        .inset_left_px(0.0)
+        .inset_top_px(0.0)
+        .inset_right_px(0.0)
+        .inset_bottom_px(0.0)
+        .pointer_events_none()
+}
+
+/// A read-only value on a circular scale.
+///
+/// The scale runs from `min` to `max` along `shape`. `fill` covers it from `origin` (`min` when
+/// unset) to the value; `fill_below` replaces it while the value is below `origin`. `children`
+/// sit in the middle and `caption` in the gap at the bottom. `marker_view` rides the scale at the
+/// value; with `marker_turns`, a view drawn pointing up points along the scale.
+///
+/// `size_px` and `thickness_px` hold at the default text size; with larger system text the dial grows,
+/// so that what is in the middle keeps fitting.
+///
+/// A changed value moves the fill and the marker with `spring`; reduced motion moves them at
+/// once. The scale always runs clockwise, also in right-to-left layouts.
+///
+/// Assistive technology reads one meter with `label` and `value_text`; everything inside of it
+/// is decoration, so put no controls there.
+#[component]
+#[allow(clippy::too_many_arguments)]
+pub fn Dial(
+    value: Prop<f32>,
+    #[prop(default = 0.0)] min: Prop<f32>,
+    #[prop(default = 1.0)] max: Prop<f32>,
+    #[prop(default)] origin: OptProp<f32>,
+    #[prop(default = 64.0)] size_px: Prop<f32>,
+    #[prop(default)] thickness_px: OptProp<f32>,
+    #[prop(default)] shape: Prop<DialShape>,
+    #[prop(default)] scale: Prop<DialScale>,
+    #[prop(default)] track: OptProp<DialPaint>,
+    #[prop(default)] fill: OptProp<DialPaint>,
+    #[prop(default)] fill_below: OptProp<DialPaint>,
+    #[prop(default)] marker: Prop<DialMarker>,
+    #[prop(optional, strip_option)] marker_view: Option<AnyView>,
+    #[prop(default = false)] marker_turns: Prop<bool>,
+    #[prop(optional, strip_option)] caption: Option<AnyView>,
+    /// How a changed value is approached; `None` shows it at once (it already moves on its own).
+    #[prop(default = Some(SpringSpec::gentle()))] spring: Option<SpringSpec>,
+    #[prop(default)] label: OptTextProp,
+    #[prop(default)] value_text: OptTextProp,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    #[prop(optional, strip_option)] children: Option<AnyView>,
+) -> impl View {
+    let (value, min, max, origin) = (value.into_copy(), min.into_copy(), max.into_copy(), origin.into_copy());
+    let (size_px, thickness_px) = (size_px.into_copy(), thickness_px.into_copy());
+    let (shape, scale) = (shape.into_copy(), scale.into_copy());
+    let (track, fill, fill_below) = (track.into_copy(), fill.into_copy(), fill_below.into_copy());
+    let (marker, marker_turns) = (marker.into_copy(), marker_turns.into_copy());
+    let nv_style = nv_style.into_copy();
+
+    let geometry = Memo::new(move || {
+        // Grows with the text in its middle (Dynamic Type).
+        let theme = use_theme();
+        let scaled = |px: f32| theme.scaled_control_px(if px.is_finite() { px.max(0.0) } else { 0.0 });
+        let size = scaled(size_px.get());
+        let thickness = thickness_px.get().map_or(size * 0.1, scaled);
+        DialGeometry { size, thickness: thickness.clamp(0.0, size * 0.5), shape: shape.get(), scale: scale.get() }
+    });
+    // Range as assistive technology may read it: finite, in order, with the value inside.
+    let range = Memo::new(move || {
+        let (min, max) = (min.get(), max.get());
+        if !(min.is_finite() && max.is_finite() && min < max) {
+            return (0.0, 1.0, 0.0);
+        }
+        let value = value.get();
+        (min, max, if value.is_finite() { value.clamp(min, max) } else { min })
+    });
+    let approach = move |to: f32| match spring {
+        Some(spec) => with_spring(to, spec),
+        None => with_timing(to, 0, EasingCurve::Linear),
+    };
+    let glide = move |target: Memo<f32>| {
+        let shown = use_animated_signal(untrack(|| target.get()), move || approach(target.get()));
+        // A bouncy spring overshoots; the scale has no room past its ends.
+        move || shown.get().clamp(0.0, 1.0)
+    };
+    let at = glide(Memo::new(move || {
+        let (min, max, value) = range.get();
+        Gauge::normalize(value, min, max)
+    }));
+    let origin_at = glide(Memo::new(move || {
+        let (min, max, _) = range.get();
+        origin.get().map_or(0.0, |o| Gauge::normalize(o, min, max))
+    }));
+
+    let track_paint = Memo::new(move || track.get().unwrap_or_else(|| use_theme().border.default.into()));
+    let track_shapes = Memo::new(move || track_paint.with(|p| geometry.get().track(p)));
+    let fill_paint = Memo::new(move || {
+        let below = if at() < origin_at() { fill_below.get() } else { None };
+        below.or_else(|| fill.get()).unwrap_or_else(|| use_theme().status.accent.solid.into())
+    });
+    let gap = move || (marker.get() == DialMarker::Dot).then(|| DialDot { at: at(), color: None });
+    let picture_leaf = move |slot: &'static str, picture: Box<dyn Fn() -> SvgPicture>| {
+        LeafNode::new()
+            .data_slot(slot)
+            .aria(AriaProps::new().hidden(true))
+            .with(table_value::<SvgValue, _>(Prop::Derived(Box::new(move || SvgValue {
+                picture: Some(picture()),
+                ..SvgValue::default()
+            }))))
+            .style(move || layer())
+    };
+    let track_layer = picture_leaf("dial-track", Box::new(move || geometry.get().picture(track_shapes.get(), gap())));
+    let value_layer = picture_leaf(
+        "dial-value",
+        Box::new(move || {
+            let geometry = geometry.get();
+            let value = at();
+            fill_paint.with(|fill| {
+                let dot = gap().map(|gap| DialDot {
+                    color: Some(match fill {
+                        DialPaint::None => track_paint.with(|track| track.color_at(value)),
+                        fill => fill.color_at(value),
+                    }),
+                    ..gap
+                });
+                geometry.picture(geometry.fill(fill, origin_at(), value), dot)
+            })
+        }),
+    );
+    let rider = marker_view.map(|view| {
+        Node::new()
+            .data_slot("dial-marker")
+            .aria(AriaProps::new().hidden(true))
+            .style(move || {
+                let geometry = geometry.get();
+                let arc = geometry.arc();
+                let (value, half) = (at(), geometry.size * 0.5);
+                let (x, y) = arc.point_at(value, 0.0);
+                let heading = if arc.sweep_rad < 0.0 { 180.0 } else { 0.0 };
+                let turn = if marker_turns.get() { arc.angle_at(value).to_degrees() + 180.0 + heading } else { 0.0 };
+                layer()
+                    .flex_col()
+                    .align_items(FlexAlign::Center)
+                    .justify_content(FlexJustify::Center)
+                    .transform(Transform2D::translate(x - half, y - half).with_rotate(turn))
+            })
+            .child(view)
+    });
+    let bottom = caption.map(|view| {
+        Node::new()
+            .data_slot("dial-caption")
+            .aria(AriaProps::new().hidden(true))
+            .style(move || {
+                layer().flex_col().align_items(FlexAlign::Center).justify_content(FlexJustify::FlexEnd)
+            })
+            .child(view)
+    });
+    let middle = children.map(|view| {
+        Node::new()
+            .data_slot("dial-center")
+            .aria(AriaProps::new().hidden(true))
+            .style(move || {
+                layer().flex_col().align_items(FlexAlign::Center).justify_content(FlexJustify::Center)
+            })
+            .child(view)
+    });
+
+    Node::new()
+        .test_id(test_id)
+        .data_slot("dial")
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Meter)
+                .label(label)
+                .value_text(value_text)
+                .value_min(move || Some(range.get().0))
+                .value_max(move || Some(range.get().1))
+                .value_now(move || Some(range.get().2)),
+        )
+        .style(move || {
+            let size = geometry.get().size;
+            TypedStyle::new()
+                .position_relative()
+                .width_px(size)
+                .min_height_px(size)
+                .flex_shrink(0.0)
+                .merge_opt(nv_style.get().as_ref())
+        })
+        .with(with)
+        .child((track_layer, value_layer, middle, bottom, rider))
+}

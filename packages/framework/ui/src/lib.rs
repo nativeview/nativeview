@@ -91,7 +91,7 @@
 //! All optional widget crates are strictly opt-in behind individual features (e.g. `button`,
 //! `text-input`, `icons`, `linking`, `shortcuts`, `checkbox`, `toggle`, `select`, `slider`,
 //! `stepper`, `segmented-control`, `progress`, `date-picker`, `date-text`,
-//! `time-picker`, `color-picker`, `charts`, `gauge`, `svg`, `image`, `adaptive-paint`,
+//! `time-picker`, `color-picker`, `charts`, `gauge`, `dial`, `svg`, `image`, `adaptive-paint`,
 //! `haptics`, `context-menu`) and ergonomic group features. Core theming, layout (`Theme`,
 //! `ThemeProvider`, `UiProvider`, `Card`, `Stack`, `Row`, `Col`, `Table`, `SplitPane`,
 //! `FormState`, `Form`) work even with `--no-default-features`.
@@ -103,7 +103,7 @@
 //! | `web-dom` | Yes | Browser DOM bindings (`wasm-bindgen`, `web-sys`) on `wasm32`; disable for non-browser WASM guests |
 //! | `forms` | No | Form controls: `checkbox`, `toggle`, `select`, `slider`, `stepper`, `segmented-control`, `progress` |
 //! | `pickers` | No | Native date, time, live date-text, and color pickers: `date-picker`, `date-text`, `time-picker`, `color-picker` |
-//! | `data-viz` | No | Data visualization & vector graphics: `charts`, `gauge`, `svg` |
+//! | `data-viz` | No | Data visualization & vector graphics: `charts`, `gauge`, `dial`, `svg` |
 //! | `media` | No | Images, adaptive OS paint colors, and declarative haptics: `image`, `adaptive-paint`, `haptics` |
 //! | `virtual-list` | No | Re-exports `nativeview-virtual-list` (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, `FenwickSizeTree`) and enables virtualized `DataGrid`, `TreeView`, `CodeEditor`, and (with `overlays` + `text-input`) `CommandPalette` |
 //! | `overlays` | No | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, date pickers, and (with `text-input`) `Combobox` |
@@ -350,6 +350,8 @@ pub use components::{SegmentedControl, Stepper, TimePicker};
 pub use components::{ChartSelection, ChartView};
 #[cfg(feature = "date-text")]
 pub use components::{DateText, DateTextMode};
+#[cfg(feature = "dial")]
+pub use components::{GradientStop, Dial, DialMarker, DialPaint, DialScale, DialShape};
 #[cfg(feature = "gauge")]
 pub use components::{Gauge, GaugeStyle};
 #[cfg(feature = "icons")]
