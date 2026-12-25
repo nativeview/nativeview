@@ -240,13 +240,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                             last_action.set("Loading state ON — press Finish Loading to reset".to_owned());
                         },
                     ) {
-                        Text(move || {
-                            if loading_btn.get() {
-                                copy("Loading...", pseudo())
-                            } else {
-                                copy("Start Loading", pseudo())
-                            }
-                        })
+                        Text(move || copy("Start Loading", pseudo()))
                     }
                     Button(
                         test_id: "ks-loading-reset",

@@ -50,10 +50,18 @@ pub const BUTTON_STATES_RULE_KEY: &str = "nv-button-states";
 /// fill, so it reads on light and dark fills alike and follows a tint. Lives in `@layer nv-base`,
 /// so user `TypedStyle` state rules override it. Matches the attribute, not the tag: a button with
 /// a non-button role (e.g. `link`) renders another element and keeps the same feedback.
+///
+/// While busy, only the fill of the label's glyphs turns transparent and a ring spins over it: the
+/// label keeps its box and stays the accessible name, so nothing moves. `color` is untouched and
+/// colors the ring. Forced colors ignore the glyph fill, so the label just stays there.
 pub const BUTTON_STATES_CSS: &str = "@layer nv-base{[data-nv-button-variant]{transition:box-shadow 120ms ease;}\
 [data-nv-button-variant]:hover:not(:disabled):not([aria-disabled=\"true\"]){box-shadow:inset 0 0 0 100vmax color-mix(in srgb,currentColor 10%,transparent);}\
 [data-nv-button-variant]:active:not(:disabled):not([aria-disabled=\"true\"]){box-shadow:inset 0 0 0 100vmax color-mix(in srgb,currentColor 18%,transparent);}\
-@media (prefers-reduced-motion:reduce){[data-nv-button-variant]{transition:none;}}}";
+@media not (forced-colors:active){[data-nv-button-variant][aria-busy=\"true\"]{position:relative;-webkit-text-fill-color:transparent;}\
+[data-nv-button-variant][aria-busy=\"true\"]::after{content:\"\";position:absolute;inset:0;margin:auto;box-sizing:border-box;width:1em;height:1em;\
+border:2px solid currentColor;border-inline-end-color:transparent;border-radius:50%;animation:nv-button-busy 1s linear infinite;}}\
+@media (prefers-reduced-motion:reduce){[data-nv-button-variant]{transition:none;}[data-nv-button-variant][aria-busy=\"true\"]::after{animation:none;}}}\
+@keyframes nv-button-busy{to{transform:rotate(1turn);}}";
 
 const BTN_LABEL_MASK: u32 = 1u32 << Button::LABEL.word();
 const BTN_VARIANT_MASK: u32 = 1u32 << Button::VARIANT.word();

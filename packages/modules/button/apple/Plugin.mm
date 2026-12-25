@@ -129,12 +129,6 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
     float text_w = 0.0f;
     float text_h = font_size * 1.2f;
     if (!label.empty()) nv::host::leaf_measure_text(input, label, font_size, font_weight, max_text_w, text_w, text_h);
-    if (nv::host::leaf_row_bits(input, NV_TABLE_BUTTON_LOADING) != 0u) {
-      float lw = 0.0f, lh = 0.0f;
-      nv::host::leaf_measure_text(input, "...", font_size, font_weight, max_text_w, lw, lh);
-      text_w = std::max(text_w, lw);
-      text_h = std::max(text_h, lh);
-    }
     out_w = nv::host::leaf_has_known(input.known_width) ? nv::host::leaf_clamp_non_neg(input.known_width)
                                                         : std::max(text_w + extra_px, min_cw);
     out_h = nv::host::leaf_has_known(input.known_height) ? nv::host::leaf_clamp_non_neg(input.known_height)

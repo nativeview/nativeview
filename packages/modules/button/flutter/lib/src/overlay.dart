@@ -138,11 +138,6 @@ final class NvButtonFlutterOverlay extends NvTableOverlay<NvButtonOverlaySnapsho
       textW = s.width;
       textH = s.height;
     }
-    if (input.rowBits(ButtonTable.loading) != 0) {
-      final s = textMeasurer('...', fontSize: fontSize, fontWeight: fontWeight, maxWidth: maxTextW);
-      textW = math.max(textW, s.width);
-      textH = math.max(textH, s.height);
-    }
     final outW = NvLeafMeasureInput.hasKnown(input.knownWidth)
         ? NvLeafMeasureInput.clampNonNeg(input.knownWidth)
         : math.max(textW + extraPx, minCw);

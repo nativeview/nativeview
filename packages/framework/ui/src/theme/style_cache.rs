@@ -59,14 +59,6 @@ define_const_packed!(
         .color_scheme(ColorSchemeHint::Dark)
 );
 define_const_packed!(
-    DISPLAY_NONE,
-    ConstStyleBuilder::new().display(Display::None)
-);
-define_const_packed!(
-    DISPLAY_CONTENTS,
-    ConstStyleBuilder::new().display(Display::Contents)
-);
-define_const_packed!(
     CURSOR_POINTER,
     ConstStyleBuilder::new().cursor(CursorKind::Pointer)
 );
@@ -78,18 +70,6 @@ pub(crate) const fn color_scheme_contents_spec(scheme: ColorScheme) -> StyleSpec
         ColorScheme::Light => StyleSpec::ConstPacked(&CONTENTS_LIGHT),
         ColorScheme::Dark => StyleSpec::ConstPacked(&CONTENTS_DARK),
     }
-}
-
-/// Zero-alloc `.rodata` `display: none` [`StyleSpec`].
-#[inline]
-pub(crate) const fn display_none_spec() -> StyleSpec {
-    StyleSpec::ConstPacked(&DISPLAY_NONE)
-}
-
-/// Zero-alloc `.rodata` `display: contents` [`StyleSpec`].
-#[inline]
-pub(crate) const fn display_contents_spec() -> StyleSpec {
-    StyleSpec::ConstPacked(&DISPLAY_CONTENTS)
 }
 
 /// Zero-alloc `.rodata` `cursor: pointer` [`StyleSpec`].

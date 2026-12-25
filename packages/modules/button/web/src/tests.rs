@@ -56,6 +56,9 @@ fn button_web_emits_attrs_tint_hash_label_handles_hidden_and_dynamic_children() 
     assert!(ssr.html.contains("--nv-button-tint:#dc2626;"), "{}", ssr.html);
     assert!(ssr.html.contains("data-nv-html-hash="), "SSR_INNER must stamp hash: {}", ssr.html);
     assert!(ssr.html.contains(">Save &lt;draft&gt;</button>"), "{}", ssr.html);
+    // Busy is paint only: the label keeps its box and stays in the DOM as the accessible name.
+    assert!(ssr.style_css.contains("-webkit-text-fill-color:transparent"), "{}", ssr.style_css);
+    assert!(ssr.style_css.contains("[aria-busy=\"true\"]::after{content:\"\";position:absolute;"), "{}", ssr.style_css);
     // Safari UA reset present in `@layer nv-base`.
     assert!(ssr.style_css.contains("appearance:none;margin:0;"), "{}", ssr.style_css);
 

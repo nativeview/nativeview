@@ -142,7 +142,7 @@ export {};
 - **Two focused tables** — `Button` (`nv.button`) for native buttons and `Pressable` (`nv.pressable`) for unstyled interactive containers.
 - **Single-source design tokens** — `nativeview_button::policy` (`BUTTON_POLICY`) defines default heights, padding, font sizes, corner radius, border width, and variant RGBA colors shared across Rust, C++, Swift, Java/Kotlin, and Dart hosts.
 - **Non-destructive style overrides** — explicit `Visual`, `Typography`, `Layout`, and `TypedStyle` rules override default button styling cleanly on every backend (including `@layer nv-base` on Web).
-- **Accessible `loading` state** — blocks press dispatch and reports busy state (`aria-busy="true"` / `aria-disabled="true"` on Web) without ejecting keyboard focus or shifting layout width.
+- **Accessible `loading` state** — blocks press dispatch and reports busy state (`aria-busy="true"` / `aria-disabled="true"` on Web) without ejecting keyboard focus. A busy indicator takes the place of the label inside the same box, so the button keeps its size and nothing next to it moves.
 - **Opt-in intrinsic layout hook** — enable the `layout` feature to register `ButtonMeasureHook` on `LaidOutScene` for intrinsic label measurement.
 
 ## Supported Platforms

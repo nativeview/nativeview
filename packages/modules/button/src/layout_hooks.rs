@@ -17,8 +17,8 @@ fn clamp_non_neg(v: f32) -> f32 {
 
 /// Zero-allocation intrinsic [`LeafMeasureHook`] for standalone [`Button`] (`nv.button`) nodes.
 ///
-/// Measures the button's `label` (preserving at least the label width while `loading` so toggling
-/// loading never shifts layout) using the layout engine's [`nativeview_layout::TextMeasurer`],
+/// Measures the button's `label` (never the busy indicator, which paints inside of the label's box,
+/// so toggling `loading` never shifts layout) using the layout engine's [`nativeview_layout::TextMeasurer`],
 /// applying [`crate::policy::BUTTON_POLICY`] defaults whenever the node does not set explicit
 /// `Typography` / `Layout` padding overrides. Defers (`None`) when the node owns visual children
 /// (ignoring `Display::None` children).
@@ -86,18 +86,12 @@ impl LeafMeasureHook for ButtonMeasureHook {
         style.font_weight = font_weight;
 
         let label = row.label();
-        let (mut text_w, mut text_h) = if label.is_empty() {
+        let (text_w, text_h) = if label.is_empty() {
             (0.0, font_size * 1.2)
         } else {
             let (w, h) = ctx.text_measurer.measure(label, &style, max_text_w);
             (clamp_non_neg(w), clamp_non_neg(h))
         };
-        if row.loading() {
-            // Preserve at least the label's size while loading so toggling `loading` never shifts layout.
-            let (lw, lh) = ctx.text_measurer.measure("...", &style, max_text_w);
-            text_w = text_w.max(clamp_non_neg(lw));
-            text_h = text_h.max(clamp_non_neg(lh));
-        }
 
         let intrinsic_w = (text_w + extra_px).max(min_content_w);
         let intrinsic_h = (text_h + extra_py).max(min_content_h);
@@ -207,20 +201,19 @@ mod tests {
             "hidden child must not collapse button: {r_hidden:?}"
         );
 
-        // Toggling `loading = true` must NOT shrink the button's width (zero layout shift).
-        let md_width_before = r_md.width;
-        {
-            let mut tx = store.tx();
-            tx.edit::<Button>(md).loading(true);
-            tx.commit_into(&mut changes);
+        // Toggling `loading` never changes the size, not even with a label narrower than the busy
+        // indicator or without one.
+        for label in ["Save", "i", ""] {
+            let rects = [false, true, false].map(|loading| {
+                let mut tx = store.tx();
+                tx.edit::<Button>(md).label(label).loading(loading);
+                tx.commit_into(&mut changes);
+                scene.commit_frame(&store, &changes);
+                scene.layout_of(md).expect("md rect")
+            });
+            assert_eq!(rects[0], rects[1], "busy {label:?}");
+            assert_eq!(rects[0], rects[2], "idle again {label:?}");
         }
-        let outcome = scene.commit_frame(&store, &changes);
-        assert!(outcome.layout_ran, "loading change must mark layout dirty");
-        let r_md_loading = scene.layout_of(md).expect("loading md rect");
-        assert!(
-            r_md_loading.width >= md_width_before - 0.01,
-            "loading must preserve label width: before={md_width_before} after={r_md_loading:?}"
-        );
 
         // Constrained parent width wraps/clamps measurement via AvailableSpace::Definite.
         let narrow = {

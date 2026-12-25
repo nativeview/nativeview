@@ -12,7 +12,7 @@ recipe! {
     pub struct ButtonRecipe {
         slots: { root, label, icon, spinner },
         base: {
-            root: "flex flex-row items-center justify-center gap-1 min-w-0 rounded-md border cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed",
+            root: "relative flex flex-row items-center justify-center min-w-0 rounded-md border cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed",
             label: "font-semibold text-center shrink min-w-0",
             icon: "shrink-0",
             spinner: "shrink-0 font-semibold text-center",

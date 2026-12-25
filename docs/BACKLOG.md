@@ -18,6 +18,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
 
 ## P1 — Live Bugs & Regressions
 
+- [ ] **Two Yoga parity tests of the kitchen sink are red on `main`** (seen 24.12.2026 at `f4b0a40843`): `parity_examples_kitchen_sink_nodestore_and_live_swap` (a node is 394.5 px wide in Taffy and 933 px in Yoga) and `parity_kitchen_sink_forms_overlays_layout_and_vertical_slider` (a 2x1 px node at y 0 in Taffy and 2105 in Yoga).
+- [ ] **Busy Win32 button is not seen live yet** (24.12.2026, compile-checked with MinGW-w64, `samuel-pc` was not reachable): `packages/modules/button/windows/Control.cpp` keeps the window text of a loading button and paints an ellipsis in `on_custom_draw`. On Windows, toggle `loading` and check the ellipsis, the repaint, and the UIA name.
 - [ ] **Skia shell `kitchen_sink_skia_angular_drag_bounded_rubber_band_and_inertial_spinner` red on `main`** (seen 24.12.2026 at `c9f7ffd240`): the spinner has no velocity after the release and does not coast.
 - [ ] **Skia context-menu preview and accessories**: `context-menu/skia` flattens the `Preview` and `MenuAccessory` subtrees to text lines and estimated cells (`paint_extras.rs`, `overlay.rs`, `layout::estimate_node_size`) instead of laying out and painting the live scene subtree. Give `PaintLayer` a way to paint a laid-out subtree at a position, then delete the estimates. The popup should also lift the preview for touch only, like the web.
 - [ ] **Touch type sizes of the Skia context menu**: rows opened by a finger are 44 px high, labels and icons keep the desktop size (the web uses 16 px / 20 px).
