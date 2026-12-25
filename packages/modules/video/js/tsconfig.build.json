@@ -1,0 +1,23 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "dist",
+    "noEmit": false,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rewriteRelativeImportExtensions": true,
+    "allowImportingTsExtensions": false
+  },
+  "include": [
+    "index.ts",
+    "web.ts",
+    "component.ts",
+    "react.ts",
+    "../web/ts/video_hybrid.generated.ts",
+    "../web/js/host.js",
+    "../web/js/media.js",
+    "../web/js/nv_video_policy.generated.js"
+  ]
+}

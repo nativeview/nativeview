@@ -1,0 +1,26 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "dist",
+    "noEmit": false,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rewriteRelativeImportExtensions": true,
+    "allowImportingTsExtensions": false
+  },
+  "include": [
+    "index.ts",
+    "web.ts",
+    "../web/ts/notifications_hybrid.generated.ts",
+    "../web/js/browser.js",
+    "../web/js/host.js",
+    "../web/js/push.js",
+    "../web/js/scheduler.js",
+    "../web/js/service-worker.js",
+    "../web/js/sw_bridge.js",
+    "../web/js/validate.js",
+    "../web/js/nv_notifications_policy.generated.js"
+  ]
+}

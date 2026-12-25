@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "dist",
+    "noEmit": false,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rewriteRelativeImportExtensions": true,
+    "allowImportingTsExtensions": false
+  },
+  "include": [
+    "index.ts",
+    "web.ts",
+    "../web/ts/media_picker_hybrid.generated.ts",
+    "../web/js/host.js",
+    "../web/js/nv_media_picker_policy.generated.js"
+  ]
+}

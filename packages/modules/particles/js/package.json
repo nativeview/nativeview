@@ -1,25 +1,52 @@
 {
   "name": "@nativeview/particles",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0",
   "description": "Standalone NativeView Particles package: zero-alloc TypedArray ParticlePool, Canvas2D ParticlesPlayer, Light-DOM <nv-particles> custom element, and typed React wrapper.",
   "license": "MIT OR Apache-2.0",
-  "type": "module",
-  "main": "./index.ts",
-  "types": "./index.ts",
-  "exports": {
-    ".": "./index.ts",
-    "./pool": "./pool.ts",
-    "./renderer": "./renderer.ts",
-    "./element": "./element.ts",
-    "./react": "./react.ts"
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview.git",
+    "directory": "packages/modules/particles/js"
   },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "./dist/js/index.js",
+  "types": "./dist/js/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/js/index.d.ts",
+      "import": "./dist/js/index.js"
+    },
+    "./pool": {
+      "types": "./dist/js/pool.d.ts",
+      "import": "./dist/js/pool.js"
+    },
+    "./renderer": {
+      "types": "./dist/js/renderer.d.ts",
+      "import": "./dist/js/renderer.js"
+    },
+    "./element": {
+      "types": "./dist/js/element.d.ts",
+      "import": "./dist/js/element.js"
+    },
+    "./react": {
+      "types": "./dist/js/react.d.ts",
+      "import": "./dist/js/react.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
   "dependencies": {
-    "@nativeview/host": "0.1.0-rc.1"
+    "@nativeview/host": "0.1.0"
   },
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "test": "node --import ../../../core/host-ts/test/resolve_source.mjs --test test/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   }

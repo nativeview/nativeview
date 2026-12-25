@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "description": "NativeView Gauge TypeScript bindings: generated nv.gauge table mirror, branch-safe fraction normalization, Light-DOM <nv-gauge> custom element, and zero-dep typed React NvGauge wrapper.",
   "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview.git",
+    "directory": "packages/modules/gauge/js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "./dist/js/index.js",
   "types": "./dist/js/index.d.ts",
@@ -25,6 +33,9 @@
       "import": "./dist/js/react.js"
     }
   },
+  "files": [
+    "dist"
+  ],
   "dependencies": {
     "@nativeview/host": "0.1.0"
   },

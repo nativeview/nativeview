@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "dist",
+    "noEmit": false,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rewriteRelativeImportExtensions": true,
+    "allowImportingTsExtensions": false
+  },
+  "include": [
+    "index.ts",
+    "web.ts",
+    "../web/ts/web_auth_hybrid.generated.ts",
+    "../web/js/host.js",
+    "../web/js/nv_web_auth_policy.generated.js"
+  ]
+}

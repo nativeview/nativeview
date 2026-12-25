@@ -3,13 +3,48 @@
   "version": "0.1.0",
   "description": "NativeView WebView browser provider and typed client backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview.git",
+    "directory": "packages/modules/webview/js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": [
+    "./dist/js/web.js",
+    "./dist/js/index.js",
     "./web.ts",
     "./index.ts"
   ],
-  "main": "./index.ts",
-  "types": "./index.ts",
+  "main": "./dist/js/index.js",
+  "types": "./dist/js/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/js/index.d.ts",
+      "import": "./dist/js/index.js"
+    },
+    "./web": {
+      "types": "./dist/js/web.d.ts",
+      "import": "./dist/js/web.js"
+    },
+    "./host": {
+      "types": "./dist/web/js/host.d.ts",
+      "import": "./dist/web/js/host.js"
+    },
+    "./component": {
+      "types": "./dist/js/component.d.ts",
+      "import": "./dist/js/component.js"
+    },
+    "./react": {
+      "types": "./dist/js/react.d.ts",
+      "import": "./dist/js/react.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
   "dependencies": {
     "@nativeview/host": "0.1.0"
   },
@@ -17,6 +52,7 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   }
 }

@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "dist",
+    "noEmit": false,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rewriteRelativeImportExtensions": true,
+    "allowImportingTsExtensions": false
+  },
+  "include": [
+    "index.ts",
+    "pool.ts",
+    "renderer.ts",
+    "element.ts",
+    "react.ts",
+    "../ts/nv_particles_policy.generated.ts",
+    "../ts/nv_particles_tables.generated.ts"
+  ]
+}

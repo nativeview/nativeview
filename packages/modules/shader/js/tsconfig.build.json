@@ -1,13 +1,23 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "dist",
     "noEmit": false,
     "declaration": true,
-    "outDir": "./dist",
-    "rootDir": "..",
-    "rewriteRelativeImportExtensions": true
+    "declarationMap": true,
+    "sourceMap": true,
+    "rewriteRelativeImportExtensions": true,
+    "allowImportingTsExtensions": false
   },
-  "exclude": [
-    "test/**"
+  "include": [
+    "index.ts",
+    "web.ts",
+    "uniforms.ts",
+    "presets.ts",
+    "element.ts",
+    "react.ts",
+    "../ts/nv_shader_policy.generated.ts",
+    "../ts/nv_shader_tables.generated.ts"
   ]
 }

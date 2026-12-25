@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "description": "NativeView DateText TypeScript bindings: generated nv.date_text table mirror, deterministic UTC/countdown/timer formatters, Light-DOM <nv-date-text> custom element, and zero-dep typed React NvDateText wrapper.",
   "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview.git",
+    "directory": "packages/modules/date-text/js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "./dist/js/index.js",
   "types": "./dist/js/index.d.ts",
@@ -25,6 +33,9 @@
       "import": "./dist/js/react.js"
     }
   },
+  "files": [
+    "dist"
+  ],
   "dependencies": {
     "@nativeview/host": "0.1.0"
   },

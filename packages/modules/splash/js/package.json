@@ -1,16 +1,51 @@
 {
   "name": "@nativeview/splash",
   "version": "0.1.0",
+  "description": "NativeView Splash browser provider and typed client backed by @nativeview/host.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview.git",
+    "directory": "packages/modules/splash/js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": [
+    "./dist/js/web.js",
+    "./dist/js/index.js",
     "./web.ts",
     "./index.ts"
   ],
+  "main": "./dist/js/index.js",
+  "types": "./dist/js/index.d.ts",
   "exports": {
-    ".": "./index.ts",
-    "./web": "./web.ts"
+    ".": {
+      "types": "./dist/js/index.d.ts",
+      "import": "./dist/js/index.js"
+    },
+    "./web": {
+      "types": "./dist/js/web.d.ts",
+      "import": "./dist/js/web.js"
+    },
+    "./host": {
+      "types": "./dist/web/js/host.d.ts",
+      "import": "./dist/web/js/host.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@nativeview/host": "0.1.0"
+  },
+  "engines": {
+    "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test test/*.test.ts"
+    "build": "tsc -p tsconfig.build.json",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   }
 }

@@ -1,0 +1,24 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "dist",
+    "noEmit": false,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rewriteRelativeImportExtensions": true,
+    "allowImportingTsExtensions": false
+  },
+  "include": [
+    "index.ts",
+    "web.ts",
+    "component.ts",
+    "react.ts",
+    "../web/ts/webview_hybrid.generated.ts",
+    "../web/js/host.js",
+    "../web/js/frame.js",
+    "../web/js/policy.js",
+    "../web/js/nv_webview_policy.generated.js"
+  ]
+}

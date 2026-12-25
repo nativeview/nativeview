@@ -1,18 +1,41 @@
 {
   "name": "@nativeview/widgets",
   "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "main": "./index.ts",
-  "exports": {
-    ".": "./index.ts",
-    "./web": "./web.ts"
+  "description": "NativeView Widgets and Live Activities Direct-FFI TypeScript client and provider bindings backed by @nativeview/host.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview.git",
+    "directory": "packages/modules/widgets/js"
   },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "./dist/js/index.js",
+  "types": "./dist/js/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/js/index.d.ts",
+      "import": "./dist/js/index.js"
+    },
+    "./web": {
+      "types": "./dist/js/web.d.ts",
+      "import": "./dist/js/web.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
   "dependencies": {
-    "@nativeview/host": "file:../../../core/host-ts"
+    "@nativeview/host": "0.1.0"
+  },
+  "engines": {
+    "node": ">=22.18"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.ts"
+    "build": "tsc -p tsconfig.build.json",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   }
 }

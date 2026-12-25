@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "description": "NativeView Notifications browser/WASM Direct-FFI TypeScript client and provider bindings backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview.git",
+    "directory": "packages/modules/notifications/js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": [
     "./dist/js/web.js",
@@ -18,8 +26,15 @@
     "./web": {
       "types": "./dist/js/web.d.ts",
       "import": "./dist/js/web.js"
+    },
+    "./host": {
+      "types": "./dist/web/js/host.d.ts",
+      "import": "./dist/web/js/host.js"
     }
   },
+  "files": [
+    "dist"
+  ],
   "dependencies": {
     "@nativeview/host": "0.1.0"
   },
@@ -27,6 +42,7 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   }
 }
