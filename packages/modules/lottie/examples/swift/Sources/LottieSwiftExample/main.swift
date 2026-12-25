@@ -9,7 +9,7 @@ import SwiftUI
 private func makeMinimalCompiledLottieBytes() -> [UInt8] {
     let words: [UInt32] = [
         0x4E56_4C54, // NVLT magic
-        1,           // version
+        2,           // version
         0x1234_5678, // hash_lo
         0x9ABC_DEF0, // hash_hi
         Float(120.0).bitPattern,
@@ -17,7 +17,7 @@ private func makeMinimalCompiledLottieBytes() -> [UInt8] {
         Float(60.0).bitPattern,
         Float(0.0).bitPattern,
         Float(60.0).bitPattern,
-        0, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0,
         0, 0,
     ]
     var bytes: [UInt8] = []
@@ -51,12 +51,12 @@ private final class LocalLottieTransport: NvServiceTransport, @unchecked Sendabl
                 layerCount: 0,
                 shapeCount: 0,
                 compCount: 1,
-                wordCount: 18
+                wordCount: 22
             )
             try info.encodeWire(into: &w)
             return w.bytes
         case LottieDirectConstants.methodValidateAsset:
-            return [request.count >= 64 ? 1 : 0]
+            return [request.count >= 80 ? 1 : 0]
         default:
             throw DirectError.status(ModStatus.unsupported.rawValue)
         }

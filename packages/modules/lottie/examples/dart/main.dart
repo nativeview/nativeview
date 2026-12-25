@@ -23,8 +23,8 @@ Uint8List _sampleAssetBytes() {
   words[6] = _f32Bits(60.0);
   words[7] = _f32Bits(0.0);
   words[8] = _f32Bits(60.0);
-  words[9] = 1;
-  words[15] = 1;
+  words[9] = 1; // layer_count
+  words[14] = 1; // comp_count
   final cb = NvLottieFormatPolicy.lottieHeaderWords;
   words[cb] = 0;
   words[cb + 1] = 1;
@@ -33,15 +33,14 @@ Uint8List _sampleAssetBytes() {
   words[lb + 1] = NvLottieFormatPolicy.lottieNoneIndex;
   words[lb + 2] = _f32Bits(0.0);
   words[lb + 3] = _f32Bits(60.0);
-  words[lb + 5] = NvLottieFormatPolicy.lottieNoneIndex;
-  words[lb + 6] = NvLottieFormatPolicy.lottieNoneIndex;
-  words[lb + 7] = NvLottieFormatPolicy.lottieNoneIndex;
-  words[lb + 8] = NvLottieFormatPolicy.lottieNoneIndex;
-  words[lb + 9] = NvLottieFormatPolicy.lottieNoneIndex;
+  for (var k = 5; k <= 9; k++) {
+    words[lb + k] = NvLottieFormatPolicy.lottieNoneIndex;
+  }
   words[lb + 11] = 0xFF22C55E;
   words[lb + 12] = _f32Bits(120.0);
   words[lb + 13] = _f32Bits(120.0);
   words[lb + 14] = _f32Bits(1.0);
+  words[lb + 17] = NvLottieFormatPolicy.lottieNoneIndex;
   final bd = ByteData(total * 4);
   for (var i = 0; i < total; i++) {
     bd.setUint32(i * 4, words[i], Endian.little);

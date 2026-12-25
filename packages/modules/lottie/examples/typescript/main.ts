@@ -26,9 +26,9 @@ function buildMinimalCompiledAsset(): Uint8Array {
     f32ToBits(0.13), f32ToBits(0.77), f32ToBits(0.37), // color
   ];
   const tracks = [
-    2, 0, 0, 0, // pos
-    2, 2, 0, 0, // size
-    3, 4, 0, 0, // color
+    2, 0, 0, NONE, // pos
+    2, 2, 0, NONE, // size
+    3, 4, 0, NONE, // color
   ];
   const shapes = [
     NvLottieFormatPolicy.lottieShapeGroupStart, NONE, NONE, NONE, NONE, NONE, NONE, NONE, 2, 0, 0, 0,
@@ -39,7 +39,7 @@ function buildMinimalCompiledAsset(): Uint8Array {
   const layers = [
     NvLottieFormatPolicy.lottieLayerShape, NONE, f32ToBits(0.0), f32ToBits(60.0), f32ToBits(0.0),
     NONE, NONE, NONE, NONE, NONE,
-    0, 4, 0, 0, f32ToBits(1.0), 0, 0, 0,
+    0, 4, 0, 0, f32ToBits(1.0), 0, 0, NONE,
   ];
   const words = new Uint32Array([
     NvLottieFormatPolicy.lottieAssetMagic,
@@ -51,7 +51,7 @@ function buildMinimalCompiledAsset(): Uint8Array {
     f32ToBits(60.0),
     f32ToBits(0.0),
     f32ToBits(60.0),
-    1, 4, 3, 0, 0, floats.length, 1,
+    1, 4, 3, 0, 0, 1, 0, 0, 0, 0, floats.length,
     0, 1,
     ...layers,
     ...shapes,
@@ -145,10 +145,11 @@ function main(): void {
 
   const playback = new LottiePlayback();
   const evaluator = new LottieEvaluator();
+  const posterFrame = header.outFrame;
   const config = sanitizeLottieConfig({
     playing: true,
     loopMode: NvLottieLoopMode.ONCE,
-    reducedMotionFrame: 60,
+    reducedMotionFrame: posterFrame,
   });
 
   playback.step(config, header, 1.0 / 60.0);

@@ -12,10 +12,10 @@ import java.nio.ByteOrder
 
 private class LocalLottieTransport : NvTransport {
     private val sampleAsset: ByteArray = run {
-        val totalWords = 16 + 2 + 15
+        val totalWords = 20 + 2 + 18
         val buf = ByteBuffer.allocate(totalWords * 4).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(0, 0x4C54544E) // LOTTIE_ASSET_MAGIC
-        buf.putInt(4, 1) // LOTTIE_ASSET_VERSION
+        buf.putInt(0, 0x4E564C54) // NVLT magic
+        buf.putInt(4, 2) // NVLT v2
         buf.putInt(8, 0x12345678) // hash_lo
         buf.putInt(12, 0) // hash_hi
         buf.putFloat(16, 120f) // width
@@ -24,7 +24,20 @@ private class LocalLottieTransport : NvTransport {
         buf.putFloat(28, 0f) // in_frame
         buf.putFloat(32, 60f) // out_frame
         buf.putInt(36, 1) // layer_count
-        buf.putInt(60, 1) // comp_count
+        buf.putInt(56, 1) // comp_count
+        buf.putInt(80, 0) // comp 0 layer_start
+        buf.putInt(84, 1) // comp 0 layer_count
+        val lb = 22 * 4
+        buf.putInt(lb, 1) // SOLID
+        buf.putInt(lb + 4, -1) // parent = NONE
+        buf.putFloat(lb + 8, 0f)
+        buf.putFloat(lb + 12, 60f)
+        for (k in 5..9) buf.putInt(lb + k * 4, -1)
+        buf.putInt(lb + 44, 0xFF22C55E.toInt())
+        buf.putFloat(lb + 48, 120f)
+        buf.putFloat(lb + 52, 120f)
+        buf.putFloat(lb + 56, 1f)
+        buf.putInt(lb + 68, -1) // matte_source = NONE
         buf.array()
     }
 
@@ -61,7 +74,7 @@ private class LocalLottieTransport : NvTransport {
                 w.toByteArray()
             }
             LottieDirectConstants.METHOD_VALIDATE_ASSET -> {
-                w.putBool(request.size >= 64)
+                w.putBool(request.size >= 80)
                 w.toByteArray()
             }
             else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")

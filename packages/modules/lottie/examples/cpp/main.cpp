@@ -20,7 +20,7 @@ uint32_t f32_bits(float f) noexcept {
 std::vector<uint8_t> make_sample_flat_asset() {
   std::vector<uint32_t> words;
   words.reserve(NV_LOTTIE_HEADER_WORDS + NV_LOTTIE_COMP_WORDS + NV_LOTTIE_LAYER_WORDS);
-  // Header (16 words): 128x128 @ 60 fps, frames [0, 60]
+  // Header (20 words): 128x128 @ 60 fps, frames [0, 60]
   words.push_back(NV_LOTTIE_ASSET_MAGIC);
   words.push_back(NV_LOTTIE_ASSET_VERSION);
   words.push_back(0x12345678u);
@@ -35,12 +35,16 @@ std::vector<uint8_t> make_sample_flat_asset() {
   words.push_back(0u);  // track_count
   words.push_back(0u);  // keyframe_count
   words.push_back(0u);  // path_kf_count
-  words.push_back(0u);  // float_count
   words.push_back(1u);  // comp_count
+  words.push_back(0u);  // marker_count
+  words.push_back(0u);  // slot_count
+  words.push_back(0u);  // gradient_count
+  words.push_back(0u);  // dash_count
+  words.push_back(0u);  // float_count
   // Comp 0 (2 words)
   words.push_back(0u);
   words.push_back(1u);
-  // Layer 0 (16 words): solid layer
+  // Layer 0 (18 words): solid layer
   words.push_back(NV_LOTTIE_LAYER_SOLID);
   words.push_back(NV_LOTTIE_NONE_INDEX);
   words.push_back(f32_bits(0.0f));
@@ -58,7 +62,7 @@ std::vector<uint8_t> make_sample_flat_asset() {
   words.push_back(f32_bits(1.0f));
   words.push_back(0u);
   words.push_back(0u);
-  words.push_back(0u);
+  words.push_back(NV_LOTTIE_NONE_INDEX);
 
   std::vector<uint8_t> bytes(words.size() * 4u);
   std::memcpy(bytes.data(), words.data(), bytes.size());
