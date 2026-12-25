@@ -1,9 +1,11 @@
 //! What reading a document allocates: nothing for looking at blocks, and for finding them an amount
-//! that grows with their number and not faster.
+//! that grows with their number and not faster. The same holds for pasting.
 
 use std::hint::black_box;
 
-use nativeview_editor::{BlockContent, Editor, EditorError, Schema};
+use nativeview_editor::{
+    BlockContent, Editor, EditorError, Fragment, FragmentBlock, Position, Schema,
+};
 use nativeview_sync::{PeerId, RoomId, StateKey, SyncClient};
 use nativeview_test_support::count_allocs;
 
@@ -47,4 +49,28 @@ fn reading_a_document_allocates_in_proportion_to_its_blocks() {
         some > 0 && more < some * 5,
         "{some} for 50 blocks, {more} for 200"
     );
+}
+
+/// It once read the document three times for every block: 2,000 paragraphs took minutes.
+#[test]
+fn pasting_allocates_in_proportion_to_the_pasted_blocks() {
+    let count = |blocks| {
+        let (mut client, mut editor) = document(1).expect("document");
+        let first = editor.structure(client.doc()).blocks[0].id;
+        let block = FragmentBlock {
+            kind: "paragraph".to_owned(),
+            text: "some words".into(),
+            ..FragmentBlock::default()
+        };
+        let fragment = Fragment {
+            blocks: vec![block; blocks],
+        };
+        let at = Position::new(first, 4);
+        let (end, allocs) = count_allocs(|| editor.paste(&mut client, 0, at, &fragment));
+        end.expect("pasted");
+        assert_eq!(editor.structure(client.doc()).blocks.len(), blocks);
+        allocs
+    };
+    let (some, more) = (count(50), count(200));
+    assert!(more < some * 5, "{some} for 50 blocks, {more} for 200");
 }

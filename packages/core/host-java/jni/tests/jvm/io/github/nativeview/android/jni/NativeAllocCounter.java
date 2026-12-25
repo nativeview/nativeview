@@ -22,7 +22,17 @@ public final class NativeAllocCounter {
         return jvmBytes(() -> sink = new byte[1 << 20]) >= (1 << 20);
     }
 
+    /**
+     * The JVM bytes {@code body} allocates every time: the least of up to three rounds, because the
+     * JVM itself now and then allocates a few hundred bytes once on the measured thread.
+     */
     public static long jvmBytes(Runnable body) {
+        long least = Long.MAX_VALUE;
+        for (int round = 0; round < 3 && least != 0L; round++) least = Math.min(least, measuredBytes(body));
+        return least;
+    }
+
+    private static long measuredBytes(Runnable body) {
         final long id = Thread.currentThread().getId();
         final long p0 = BEAN.getThreadAllocatedBytes(id);
         final long p1 = BEAN.getThreadAllocatedBytes(id);

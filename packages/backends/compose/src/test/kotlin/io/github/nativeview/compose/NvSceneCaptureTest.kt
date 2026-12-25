@@ -1,7 +1,6 @@
 package io.github.nativeview.compose
 
 import androidx.compose.runtime.Immutable
-import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.font.FontListFontFamily
 import androidx.compose.ui.unit.Density
@@ -14,6 +13,7 @@ import io.github.nativeview.host.OptEncoding
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.TableReader
+import io.github.nativeview.host.generated.NvMaskImageView
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -484,16 +484,6 @@ class NvSceneCaptureTest {
         assertEquals(fv, inheritedNode.textStyle.fontVariations)
         assertNull(resetNode.textStyle.fontVariations)
 
-        // Color conversion preserves Display P3, BT.2020, sRGB, and converts LinearDisplayP3 to LinearExtendedSrgb.
-        val p3Color = nvResolveBoxFill(boxNode.box)!!
-        assertEquals(ColorSpaces.DisplayP3, p3Color.colorSpace)
-        assertEquals(1f, p3Color.red, 1e-4f)
-        val bt2020 = nvBackgroundColor(BackgroundFill.wideSolid(BackgroundFill.ColorSpace.REC2020, 0f, 1f, 0f, 0.75f))
-        assertEquals(ColorSpaces.Bt2020, bt2020.colorSpace)
-        assertEquals(0.75f, bt2020.alpha, 1e-3f)
-        val hdrP3 = nvBackgroundColor(BackgroundFill.wideSolid(BackgroundFill.ColorSpace.LINEAR_DISPLAY_P3, 1.5f, 0.2f, 0.1f, 1f))
-        assertEquals(ColorSpaces.LinearExtendedSrgb, hdrP3.colorSpace)
-
         // FontVariation.Settings is attached to Compose TextStyle's FontFamily.
         val composeStyle = inheritedNode.textStyle.toCompose(Density(1f))
         assertTrue(composeStyle.fontFamily is FontListFontFamily)
@@ -512,7 +502,24 @@ class NvSceneCaptureTest {
         bg = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.REC2020, 0.2f, 0.9f, 0.3f, 0.5f)
         capture(frame(3, dirtyRes = 32), lookup, state)
         assertEquals(bg, state.at(0x1000002).box.backgroundFill)
-        assertEquals(ColorSpaces.Bt2020, nvResolveBoxFill(state.at(0x1000002).box)!!.colorSpace)
+    }
+
+    @Test
+    fun rewritingAMaskOrFilterInPlaceRebuildsItsCleanUsersAndTheRoot() {
+        var centre = 0.25f
+        val lookup = NvResourceLookup { id -> if (id == 41) NvResource(NvMaskImageView.KIND, radialMask(cx = centre)) else null }
+        fun frame(id: Long, dirty: Boolean) = TestScene(frameId = id).node(2, 1, 0f, 0f, 40f, 40f).also {
+            val vis = it.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            it.set(vis, 1, NvTables.Visual.MASK_IMAGE, 41).set(vis, 2, NvTables.Visual.MASK_IMAGE, 41)
+            if (dirty) { it.dirty = IntArray(0); it.dirtyResources.add(41) }
+        }
+        val state = NvSceneState()
+        capture(frame(1, dirty = false), lookup, state)
+        assertEquals(0.25f, state.at(0x1000002).box.maskImage!!.cx)
+        centre = 0.75f
+        capture(frame(2, dirty = true), lookup, state)
+        assertEquals(0.75f, state.at(0x1000002).box.maskImage!!.cx, "node")
+        assertEquals(0.75f, state.rootBox.maskImage!!.cx, "root")
     }
 
     @Test

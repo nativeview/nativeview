@@ -2,7 +2,6 @@ package io.github.nativeview.compose
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -60,7 +59,7 @@ class NvFontVariationsAndWideColorComposeTest {
         val textNode = controller.scene[s.id(3)]
         assertNotNull(boxNode)
         assertNotNull(textNode)
-        assertEquals(ColorSpaces.DisplayP3, nvResolveBoxFill(boxNode!!.box)!!.colorSpace)
+        assertEquals(p3, boxNode!!.box.backgroundFill)
         assertEquals(fv, textNode!!.textStyle.fontVariations)
     }
 

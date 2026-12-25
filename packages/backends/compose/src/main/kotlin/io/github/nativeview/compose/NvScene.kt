@@ -65,7 +65,18 @@ data class NvBox(
     val opacity: Float = 1f,
     val zIndex: Int = 0,
     val visible: Boolean = true,
-)
+) {
+    /** Every resource this box was captured from (`0`: unset): rewriting one rebuilds the node. */
+    internal inline fun forEachResourceId(use: (Int) -> Unit) {
+        use(clipPathResId)
+        use(backgroundFillResId)
+        use(borderShapeResId)
+        use(boxShadowsResId)
+        use(boxBordersResId)
+        use(filterResId)
+        use(maskImageResId)
+    }
+}
 
 /** Inherited `nv.typography` text style (resolved by [SceneSemantics.TextStyle]). */
 data class NvTextStyle(
@@ -372,11 +383,7 @@ class NvSceneState {
         val set = HashSet<Int>(6)
         n.component?.resourceId?.takeIf { it != 0 }?.let { set.add(it) }
         n.component?.secondaryResourceId?.takeIf { it != 0 }?.let { set.add(it) }
-        if (n.box.clipPathResId != 0) set.add(n.box.clipPathResId)
-        if (n.box.backgroundFillResId != 0) set.add(n.box.backgroundFillResId)
-        if (n.box.borderShapeResId != 0) set.add(n.box.borderShapeResId)
-        if (n.box.boxShadowsResId != 0) set.add(n.box.boxShadowsResId)
-        if (n.box.boxBordersResId != 0) set.add(n.box.boxBordersResId)
+        n.box.forEachResourceId { if (it != 0) set.add(it) }
         if (n.textStyle.fontFamilyResId != 0) set.add(n.textStyle.fontFamilyResId)
         if (n.textStyle.fontVariationsResId != 0) set.add(n.textStyle.fontVariationsResId)
         if (n.textStyle.fontFeaturesResId != 0) set.add(n.textStyle.fontFeaturesResId)

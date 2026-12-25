@@ -1,10 +1,16 @@
 pluginManagement {
+    plugins {
+        id("com.android.library") version "8.8.2"
+        id("org.jetbrains.kotlin.android") version "2.1.10"
+        id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
+    }
     repositories {
         google()
         mavenCentral()
         gradlePluginPortal()
     }
 }
+
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
@@ -12,6 +18,10 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
+
 rootProject.name = "nativeview-glass-android"
-includeBuild("../../../core/host-java")
-includeBuild("../../../backends/android")
+
+if (gradle.parent == null) {
+    includeBuild("../../../core/host-java")
+    includeBuild("../../../backends/android")
+}

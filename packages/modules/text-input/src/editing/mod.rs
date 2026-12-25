@@ -9,6 +9,7 @@ pub mod field;
 pub mod geometry;
 mod handler;
 mod key;
+mod measure;
 pub mod ops;
 mod region;
 
@@ -27,6 +28,7 @@ use field::FieldText;
 use geometry::raw_text_input_value;
 use ops::{effective_value, effective_value_str};
 
+pub use measure::RichTextMeasure;
 pub use region::TextRegionEditor;
 
 pub use ops::{

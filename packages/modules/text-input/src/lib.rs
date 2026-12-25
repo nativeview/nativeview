@@ -174,7 +174,7 @@ pub enum TextInputEvent {
 )]
 pub struct TextInput {
     /// Current text value displayed in the input field.
-    #[effect(paint, semantics)]
+    #[effect(measure, paint, semantics)]
     pub value: Str,
     /// Placeholder hint shown when [`Self::value`] is empty.
     #[effect(paint, semantics)]
@@ -220,7 +220,7 @@ pub struct TextInput {
     pub value_gen: u32,
     /// Optional styled attributed-string spans (`nv.res.text_input_spans`), suppressed on
     /// password fields ([`is_password_input`]).
-    #[effect(paint)]
+    #[effect(measure, paint)]
     pub spans: Res<TextInputSpans>,
     /// Programmatic selection anchor (UTF-8 byte offset), applied when [`Self::selection_gen`]
     /// advances to a non-zero value.

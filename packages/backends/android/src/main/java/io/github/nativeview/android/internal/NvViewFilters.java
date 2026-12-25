@@ -45,9 +45,9 @@ final class NvViewFilters {
                 || (st.backdrop != null && st.backdrop.lastRes != 0 && s.isResourceDirty(st.backdrop.lastRes));
     }
 
-    /** The filter list in `Visual` column {@code col} ({@code null}: no stages), decoded only when it changed. */
+    /** The filter list in `Visual` column {@code col} ({@code null}: no row or no stages), decoded only when it changed. */
     static NvFilterListView read(State st, TableReader v, int row, FieldSpec col, SceneReader s, FrameHost surface) {
-        final int res = v.u32(row, col);
+        final int res = row < 0 ? 0 : v.u32(row, col);
         NvFilterListView next = st.applied;
         if (res == 0) {
             next = null;
@@ -71,7 +71,7 @@ final class NvViewFilters {
             NvViewBackdrop.apply(view, ((NvBoxViews.BoxFrameLayout) view).backdrop, next, density, radiusPx);
         }
         final NvFilterListView next = read(st, v, row, NvTables.Visual.FILTER, s, surface);
-        if (Objects.equals(next, st.applied) && st.density == density) return;
+        if (Objects.equals(next, st.applied) && (next == null || st.density == density)) return;
         st.applied = next;
         st.density = density;
         if (Build.VERSION.SDK_INT >= 31) {

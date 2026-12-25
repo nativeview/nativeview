@@ -163,6 +163,11 @@ public final class Transform2D {
 
     /** Writes column-major 4x4 projective surface matrix into {@code out[0..16]}. */
     public float[] matrix3D(float x, float y, float width, float height, float[] out) {
+        return matrix3D(x, y, width, height, perspective, out);
+    }
+
+    /** {@link #matrix3D} seen from {@code eyeDp}: {@link #effectivePerspective} where a stage gives the perspective. */
+    public float[] matrix3D(float x, float y, float width, float height, float eyeDp, float[] out) {
         mat4Identity(out);
         if (!hasTransformOps()) return out;
         final float w = Float.isFinite(width) ? Math.max(width, 0f) : 0f;
@@ -171,7 +176,7 @@ public final class Transform2D {
         final float[] tmp = new float[16];
         final float[] rhs = new float[16];
         mat4Translate(out, ox, oy, 0f);
-        if (hasPerspective()) { mat4Perspective(rhs, perspective); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16); }
+        if (eyeDp > EPS) { mat4Perspective(rhs, eyeDp); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16); }
         if (Math.abs(translateX) > EPS || Math.abs(translateY) > EPS || Math.abs(translateZ) > EPS) {
             mat4Translate(rhs, translateX, translateY, translateZ); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16);
         }

@@ -185,15 +185,15 @@ class NvRendererTextStyleTest : RendererTestBase() {
         }
         apply(s1)
         val box = view(s1, 8)
-        val bg = box.background as NvBoxViews.ContinuousBoxDrawable
-        assertTrue("WideSolid uses wide-color fill", bg.hasWideColor())
+        val bg = (box.background as NvBoxDrawable).painter().fill()
+        assertTrue("WideSolid uses wide-color fill", bg.wideColor() != 0L)
         assertEquals(
             AndroidColorSpace.get(AndroidColorSpace.Named.DISPLAY_P3),
-            AndroidColor.colorSpace(bg.fillColorLong),
+            AndroidColor.colorSpace(bg.wideColor()),
         )
-        assertEquals(1f, AndroidColor.red(bg.fillColorLong), 1e-3f)
-        assertEquals(0f, AndroidColor.green(bg.fillColorLong), 1e-3f)
-        assertEquals(p3Red.toSrgbArgb(), bg.fillColorArgb)
+        assertEquals(1f, AndroidColor.red(bg.wideColor()), 1e-3f)
+        assertEquals(0f, AndroidColor.green(bg.wideColor()), 1e-3f)
+        assertEquals(p3Red.toSrgbArgb(), bg.argb())
 
         // Rewrite resource 20 in place to LinearDisplayP3 (converted to LinearExtendedSrgb).
         val linP3 = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.LINEAR_DISPLAY_P3, 1.5f, 0.25f, 0.1f, 0.8f)
@@ -208,9 +208,9 @@ class NvRendererTextStyleTest : RendererTestBase() {
         apply(s2)
         assertEquals(
             AndroidColorSpace.get(AndroidColorSpace.Named.LINEAR_EXTENDED_SRGB),
-            AndroidColor.colorSpace(bg.fillColorLong),
+            AndroidColor.colorSpace(bg.wideColor()),
         )
-        assertEquals(0.8f, AndroidColor.alpha(bg.fillColorLong), 1e-2f)
+        assertEquals(0.8f, AndroidColor.alpha(bg.wideColor()), 1e-2f)
     }
 
     @Test
@@ -230,15 +230,15 @@ class NvRendererTextStyleTest : RendererTestBase() {
         }
         apply(s1)
         val box = view(s1, 8)
-        val bg = box.background as NvBoxViews.ContinuousBoxDrawable
-        assertEquals(grad, bg.backgroundFill)
+        val bg = box.background as NvBoxDrawable
+        assertEquals(grad, bg.painter().fill().fill())
         val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bmp)
         bg.setBounds(0, 0, 64, 64)
         bg.draw(canvas)
         assertTrue("center pixel must be non-transparent", (bmp.getPixel(32, 32) ushr 24) > 0)
 
-        // Updating gradient resource in place refreshes ContinuousBoxDrawable's BackgroundFill.
+        // Updating gradient resource in place refreshes the drawable's BackgroundFill.
         val grad2 = BackgroundFill.linear(
             180f,
             floatArrayOf(0f, 1f),
@@ -253,7 +253,7 @@ class NvRendererTextStyleTest : RendererTestBase() {
             it.dirtyResources.add(22)
         }
         apply(s2)
-        assertEquals(grad2, bg.backgroundFill)
+        assertEquals(grad2, bg.painter().fill().fill())
     }
 
     @Test

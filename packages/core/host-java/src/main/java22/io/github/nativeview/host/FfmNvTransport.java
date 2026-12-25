@@ -1,6 +1,5 @@
 package io.github.nativeview.host;
 
-import io.github.nativeview.host.generated.NvAbi;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -14,11 +13,9 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -31,25 +28,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * handlers that invoke JVM upcalls remain safe while retaining HotSpot C2's 2.8x-3.7x speedup
  * over JNI {@code byte[]} marshaling. Keep {@link JniNvTransport} for Android (ART) and JVM 11-21.
  */
-public final class FfmNvTransport implements NvTransport, AutoCloseable {
-    private static final int SCRATCH_CAP = 4096;
-    private static final int MAX_BUFFER_RETRIES = 3;
-    private static final byte[] EMPTY = WireCodec.EMPTY_BYTES;
-    private static final ByteBuffer EMPTY_BUF = ByteBuffer.wrap(EMPTY).asReadOnlyBuffer();
-    private static final CancelHandle NOOP_CANCEL = () -> {};
-    private static final AtomicLong NEXT_OWNER_TAG = new AtomicLong(1L);
-
-    @FunctionalInterface
-    private interface BufferCompletion {
-        void onComplete(int status, ByteBuffer payload);
-    }
-
+public final class FfmNvTransport extends NativeTransport {
     private static final Linker LINKER = Linker.nativeLinker();
     private static final ValueLayout SIZE_T = (ValueLayout) LINKER.canonicalLayouts().get("size_t");
     private static final boolean IS_64_BIT = ValueLayout.ADDRESS.byteSize() == 8L;
     private static final long SLICE_LEN_OFFSET = ValueLayout.ADDRESS.byteSize();
 
     private static final long OWNED_RELEASE_OFFSET = ValueLayout.ADDRESS.byteSize() * 2L;
+    private static final long OWNED_RELEASE_CTX_OFFSET = ValueLayout.ADDRESS.byteSize() * 3L;
 
     private static final StructLayout NV_BUFFER_SLICE = MemoryLayout.structLayout(
             ValueLayout.ADDRESS.withName("ptr"),
@@ -92,10 +78,6 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
             ValueLayout.ADDRESS  // ctx
     );
 
-    private static final FunctionDescriptor DESC_RELEASE_BUF = FunctionDescriptor.ofVoid(
-            NV_OWNED_BUF // buf
-    );
-
     private static final FunctionDescriptor DESC_ON_COMPLETE = FunctionDescriptor.ofVoid(
             ValueLayout.ADDRESS,   // ctx
             ValueLayout.JAVA_LONG, // request_id
@@ -111,35 +93,89 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
             NV_OWNED_BUF          // payload
     );
 
-    private static final MethodHandle ON_COMPLETE_TARGET;
-    private static final MethodHandle ON_EVENT_TARGET;
+    /** What native code calls back. The stubs live as long as the process, so no late callback finds them freed. */
+    private static final MemorySegment ON_COMPLETE = upcallStub(
+            "onNativeComplete", DESC_ON_COMPLETE,
+            MethodType.methodType(void.class, MemorySegment.class, long.class, int.class, MemorySegment.class));
+    private static final MemorySegment ON_EVENT = upcallStub(
+            "onNativeEvent", DESC_ON_EVENT,
+            MethodType.methodType(void.class, MemorySegment.class, int.class, int.class, int.class, MemorySegment.class));
+    /** Calls {@code NvOwnedBuf::release} with its {@code release_ctx}. */
+    private static final MethodHandle RELEASE = releaseHandle();
 
-    static {
+    // Native code holds only numbers. These maps keep the Java side of each call and subscription
+    // alive while it is due, also when the app has dropped the transport.
+    private static final AtomicLong NEXT_CONTEXT = new AtomicLong(1L);
+    private static final ConcurrentHashMap<Long, NativeRuntime.HostInvokeCompletion> PENDING = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Long, FfmNvTransport> LISTENING = new ConcurrentHashMap<>();
+
+    @SuppressWarnings("restricted")
+    private static MemorySegment upcallStub(String method, FunctionDescriptor descriptor, MethodType type) {
         try {
-            final MethodHandles.Lookup lookup = MethodHandles.lookup();
-            ON_COMPLETE_TARGET = lookup.findVirtual(
-                    FfmNvTransport.class,
-                    "onNativeComplete",
-                    MethodType.methodType(
-                            void.class, MemorySegment.class, long.class, int.class, MemorySegment.class));
-            ON_EVENT_TARGET = lookup.findVirtual(
-                    FfmNvTransport.class,
-                    "onNativeEvent",
-                    MethodType.methodType(
-                            void.class, MemorySegment.class, int.class, int.class, int.class, MemorySegment.class));
+            final MethodHandle target = MethodHandles.lookup().findStatic(FfmNvTransport.class, method, type);
+            return LINKER.upcallStub(target, descriptor, Arena.global());
         } catch (ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);
         }
     }
 
-    private static final class ThreadScratch {
-        final Arena arena = Arena.ofAuto();
-        final MemorySegment reqSlice = arena.allocate(NV_BUFFER_SLICE);
-        final MemorySegment reqBuf = arena.allocate(SCRATCH_CAP);
-        final MemorySegment outBuf = arena.allocate(SCRATCH_CAP);
-        final MemorySegment outLen = arena.allocate(SIZE_T);
-        final MemorySegment outReqId = arena.allocate(ValueLayout.JAVA_LONG);
-        boolean inUse = false;
+    @SuppressWarnings("restricted")
+    private static MethodHandle releaseHandle() {
+        return LINKER.downcallHandle(FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    }
+
+    private static final class FfmFrame extends Frame {
+        private final Arena arena = Arena.ofAuto();
+        private final MemorySegment requestSlice = arena.allocate(NV_BUFFER_SLICE);
+        private final MemorySegment requestScratch = arena.allocate(SCRATCH_BYTES);
+        private final MemorySegment replyScratch = arena.allocate(SCRATCH_BYTES);
+        private final MemorySegment replyLength = arena.allocate(SIZE_T);
+        private final MemorySegment requestId = arena.allocate(ValueLayout.JAVA_LONG);
+        private final ByteBuffer replyScratchView = replyScratch.asByteBuffer();
+        private MemorySegment reply = replyScratch;
+        private ByteBuffer replyView = replyScratchView;
+        /** Owns the parts of the current call that exceed the scratch buffers. */
+        private Arena large;
+
+        private Arena large() {
+            if (large == null) large = Arena.ofConfined();
+            return large;
+        }
+
+        @Override
+        void putRequest(byte[] bytes) {
+            final MemorySegment data;
+            if (bytes.length == 0) {
+                data = MemorySegment.NULL;
+            } else if (bytes.length <= SCRATCH_BYTES) {
+                MemorySegment.copy(bytes, 0, requestScratch, ValueLayout.JAVA_BYTE, 0L, bytes.length);
+                data = requestScratch;
+            } else {
+                data = large().allocateFrom(ValueLayout.JAVA_BYTE, bytes);
+            }
+            requestSlice.set(ValueLayout.ADDRESS, 0L, data);
+            setSizeT(requestSlice, SLICE_LEN_OFFSET, bytes.length);
+        }
+
+        @Override
+        void reserveReply(int bytes) {
+            reply = large().allocate(bytes);
+            replyView = reply.asByteBuffer();
+        }
+
+        @Override int replyCapacity() { return replyView.capacity(); }
+        @Override long replyLength() { return getSizeT(replyLength, 0L); }
+        @Override ByteBuffer reply(int length) { return replyView.clear().limit(length).order(ByteOrder.LITTLE_ENDIAN); }
+        @Override long requestId() { return requestId.get(ValueLayout.JAVA_LONG, 0L); }
+
+        @Override
+        void recycle() {
+            if (large == null) return;
+            reply = replyScratch;
+            replyView = replyScratchView;
+            large.close();
+            large = null;
+        }
     }
 
     /** Resolved FFM downcall handles for one loaded {@code libnv_runtime} / {@code libnv_android_shell}. */
@@ -147,7 +183,6 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
         final MethodHandle invokeHostService;
         final MethodHandle cancelHostRequest;
         final MethodHandle setHostEventCallback;
-        final MethodHandle releaseBuf;
 
         @SuppressWarnings("restricted")
         private RuntimeBindings(SymbolLookup lookup) {
@@ -158,8 +193,6 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
                     requireSymbol(lookup, "nv_runtime_cancel_host_request"), DESC_CANCEL);
             this.setHostEventCallback = LINKER.downcallHandle(
                     requireSymbol(lookup, "nv_runtime_set_host_event_callback"), DESC_SET_EVENT_CB);
-            this.releaseBuf = LINKER.downcallHandle(
-                    requireSymbol(lookup, "nv_runtime_release_buf"), DESC_RELEASE_BUF);
         }
 
         /** Binds symbols from libraries already loaded via {@link System#load}/{@link System#loadLibrary}. */
@@ -187,451 +220,153 @@ public final class FfmNvTransport implements NvTransport, AutoCloseable {
 
     private final RuntimeBindings bindings;
     private final MemorySegment rawRuntimeHandle;
-    private final long ownerTag;
-    private final ThreadLocal<ThreadScratch> tls = ThreadLocal.withInitial(ThreadScratch::new);
-    private final ConcurrentHashMap<Long, BufferCompletion> pending = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<Integer, Long> verifiedSchemas = new ConcurrentHashMap<>();
-    private final AtomicLong nextCtxId = new AtomicLong(1L);
-    private final HostEventHub eventHub;
-    private final AtomicBoolean closed = new AtomicBoolean(false);
-    // Auto-managed upcall arena prevents teardown crashes if a background completion races close().
-    private final Arena upcallArena = Arena.ofAuto();
-    private final MemorySegment completeStub;
-    private final MemorySegment eventStub;
+    private final long eventContext = NEXT_CONTEXT.getAndIncrement();
 
     /** Creates a transport targeting an already-loaded {@code libnv_runtime} / {@code libnv_android_shell}. */
     public FfmNvTransport(long rawRuntimeHandle) {
-        this(RuntimeBindings.fromLoaderLookup(), rawRuntimeHandle, allocOwnerTag());
+        this(RuntimeBindings.fromLoaderLookup(), rawRuntimeHandle, nextOwnerTag());
     }
 
     /** Creates a transport with explicit {@link RuntimeBindings} and a monotonic {@code ownerTag}. */
     public FfmNvTransport(RuntimeBindings bindings, long rawRuntimeHandle) {
-        this(bindings, rawRuntimeHandle, allocOwnerTag());
+        this(bindings, rawRuntimeHandle, nextOwnerTag());
     }
 
     /** Creates a transport with explicit {@link RuntimeBindings}, raw {@code NvRuntimeHandle}, and {@code ownerTag}. */
-    @SuppressWarnings("restricted")
     public FfmNvTransport(RuntimeBindings bindings, long rawRuntimeHandle, long ownerTag) {
+        super(ownerTag);
         this.bindings = Objects.requireNonNull(bindings, "bindings");
         if (rawRuntimeHandle == 0L) {
             throw new IllegalArgumentException("rawRuntimeHandle must be non-zero");
         }
         this.rawRuntimeHandle = MemorySegment.ofAddress(rawRuntimeHandle);
-        this.ownerTag = ownerTag;
-        this.completeStub = LINKER.upcallStub(ON_COMPLETE_TARGET.bindTo(this), DESC_ON_COMPLETE, upcallArena);
-        this.eventStub = LINKER.upcallStub(ON_EVENT_TARGET.bindTo(this), DESC_ON_EVENT, upcallArena);
-        this.eventHub = new HostEventHub(installed ->
-                callSetEventCallback(installed ? eventStub : MemorySegment.NULL, MemorySegment.NULL));
-    }
-
-    private static long allocOwnerTag() {
-        long tag = NEXT_OWNER_TAG.getAndIncrement();
-        return tag == 0L ? NEXT_OWNER_TAG.getAndIncrement() : tag;
-    }
-
-    public long ownerTag() {
-        return ownerTag;
     }
 
     @Override
-    public void verifySchema(int serviceId, long schemaHash, String serviceName) {
-        if (closed.get()) return;
-        final Long cached = verifiedSchemas.get(serviceId);
-        if (cached != null && cached.longValue() == schemaHash) return;
-        final byte[] nameBytes = serviceName != null ? serviceName.getBytes(StandardCharsets.UTF_8) : EMPTY;
-        final byte[] req = new byte[8 + nameBytes.length];
-        for (int i = 0; i < 8; i++) {
-            req[i] = (byte) ((schemaHash >>> (i * 8)) & 0xFFL);
-        }
-        System.arraycopy(nameBytes, 0, req, 8, nameBytes.length);
-        final ThreadScratch sc = tls.get();
-        if (!sc.inUse && req.length <= SCRATCH_CAP) {
-            sc.inUse = true;
-            try {
-                writeSlice(sc.reqSlice, sc.reqBuf, req);
-                final int rc = callInvoke(
-                        serviceId, NvAbi.HOST_METHOD_VERIFY_SCHEMA, sc.reqSlice, sc.outBuf, SCRATCH_CAP, sc.outLen,
-                        MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL);
-                finishVerifySchema(serviceId, schemaHash, rc, sc.outBuf, sc.outLen);
-            } finally {
-                sc.inUse = false;
-            }
-            return;
-        }
-        try (Arena tmp = Arena.ofConfined()) {
-            final MemorySegment slice = allocRequestSlice(tmp, req);
-            final MemorySegment outBuf = tmp.allocate(SCRATCH_CAP);
-            final MemorySegment outLen = tmp.allocate(SIZE_T);
-            final int rc = callInvoke(
-                    serviceId, NvAbi.HOST_METHOD_VERIFY_SCHEMA, slice, outBuf, SCRATCH_CAP, outLen,
-                    MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL);
-            finishVerifySchema(serviceId, schemaHash, rc, outBuf, outLen);
-        }
-    }
-
-    private void finishVerifySchema(
-            int serviceId, long schemaHash, int rc, MemorySegment outBuf, MemorySegment outLen) {
-        if (rc == HybridRuntime.HostStatus.SCHEMA_MISMATCH.code) {
-            final long len = getSizeT(outLen);
-            final String msg = len > 0L && len <= Integer.MAX_VALUE
-                    ? WireCodec.decodeRawStr(segmentAsByteBuffer(outBuf, len))
-                    : "service schema mismatch: status=" + rc;
-            throw new DirectException(WireCodec.ModStatus.SCHEMA_MISMATCH.code, msg);
-        }
-        if (rc == HybridRuntime.HostStatus.OK.code) {
-            verifiedSchemas.put(serviceId, schemaHash);
-        }
+    Frame newFrame() {
+        return new FfmFrame();
     }
 
     @Override
-    public byte[] invokeSync(int serviceId, int methodId, byte[] request) {
-        return invokeSyncDecoded(serviceId, methodId, request, WireCodec::copyRemaining);
+    int invoke(int serviceId, int methodId, Frame frame) {
+        return callInvoke(
+                serviceId, methodId, (FfmFrame) frame, MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL);
     }
 
     @Override
-    public <T> T invokeSyncDecoded(
-            int serviceId, int methodId, byte[] request, BufferDecoder<T> decoder) {
-        Objects.requireNonNull(decoder, "decoder");
-        if (closed.get()) {
-            throw new DirectException(WireCodec.ModStatus.CANCELLED.code, "transport closed");
-        }
-        final ThreadScratch sc = tls.get();
-        final byte[] req = request == null ? EMPTY : request;
-        if (!sc.inUse && req.length <= SCRATCH_CAP) {
-            sc.inUse = true;
-            try {
-                writeSlice(sc.reqSlice, sc.reqBuf, req);
-                return invokeSyncWithSlice(serviceId, methodId, sc.reqSlice, sc.outBuf, sc.outLen, decoder);
-            } finally {
-                sc.inUse = false;
-            }
-        }
-        final boolean reentrant = sc.inUse;
-        if (!reentrant) sc.inUse = true;
-        try (Arena tmp = Arena.ofConfined()) {
-            final MemorySegment slice = allocRequestSlice(tmp, req);
-            final MemorySegment outBuf = reentrant ? tmp.allocate(SCRATCH_CAP) : sc.outBuf;
-            final MemorySegment outLen = reentrant ? tmp.allocate(SIZE_T) : sc.outLen;
-            return invokeSyncWithSlice(serviceId, methodId, slice, outBuf, outLen, decoder);
+    int invokeAsync(int serviceId, int methodId, Frame frame, NativeRuntime.HostInvokeCompletion onComplete) {
+        final FfmFrame f = (FfmFrame) frame;
+        f.requestId.set(ValueLayout.JAVA_LONG, 0L, 0L);
+        final long context = NEXT_CONTEXT.getAndIncrement();
+        PENDING.put(context, onComplete);
+        int status = HybridRuntime.HostStatus.INTERNAL_ERROR.code;
+        try {
+            status = callInvoke(serviceId, methodId, f, f.requestId, ON_COMPLETE, MemorySegment.ofAddress(context));
         } finally {
-            if (!reentrant) sc.inUse = false;
-        }
-    }
-
-    private <T> T invokeSyncWithSlice(
-            int serviceId,
-            int methodId,
-            MemorySegment reqSlice,
-            MemorySegment outBuf,
-            MemorySegment outLen,
-            BufferDecoder<T> decoder) {
-        final int rc = callInvoke(
-                serviceId, methodId, reqSlice, outBuf, SCRATCH_CAP, outLen,
-                MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL);
-        if (rc == HybridRuntime.HostStatus.OK.code) {
-            return decoder.decode(segmentAsByteBuffer(outBuf, getSizeT(outLen)));
-        }
-        if (rc == HybridRuntime.HostStatus.BUFFER_TOO_SMALL.code) {
-            return retryBufferTooSmallDecoded(serviceId, methodId, reqSlice, outLen, decoder);
-        }
-        if (rc == HybridRuntime.HostStatus.SCHEMA_MISMATCH.code) {
-            final long len = getSizeT(outLen);
-            final String msg = len > 0L && len <= Integer.MAX_VALUE
-                    ? WireCodec.decodeRawStr(segmentAsByteBuffer(outBuf, len))
-                    : "invoke_host_service failed: status=" + rc;
-            throw new DirectException(WireCodec.ModStatus.SCHEMA_MISMATCH.code, msg);
-        }
-        throw new DirectException(mapHostError(rc), "invoke_host_service failed: status=" + rc);
-    }
-
-    private <T> T retryBufferTooSmallDecoded(
-            int serviceId,
-            int methodId,
-            MemorySegment reqSlice,
-            MemorySegment outLen,
-            BufferDecoder<T> decoder) {
-        int rc = HybridRuntime.HostStatus.BUFFER_TOO_SMALL.code;
-        for (int attempt = 0; attempt < MAX_BUFFER_RETRIES; attempt++) {
-            final long need = getSizeT(outLen);
-            if (need <= 0L || need > Integer.MAX_VALUE) {
-                throw new DirectException(
-                        WireCodec.ModStatus.INTERNAL_ERROR.code, "invalid reply size: " + need);
-            }
-            try (Arena tmp = Arena.ofConfined()) {
-                final MemorySegment bigOut = tmp.allocate(need);
-                rc = callInvoke(
-                        serviceId, methodId, reqSlice, bigOut, need, outLen,
-                        MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL);
-                if (rc == HybridRuntime.HostStatus.OK.code) {
-                    return decoder.decode(segmentAsByteBuffer(bigOut, getSizeT(outLen)));
-                }
-                if (rc != HybridRuntime.HostStatus.BUFFER_TOO_SMALL.code) {
-                    throw new DirectException(mapHostError(rc), "invoke_host_service retry failed: status=" + rc);
-                }
+            if (status != HybridRuntime.HostStatus.PENDING.code && PENDING.remove(context) == null) {
+                status = HybridRuntime.HostStatus.PENDING.code; // Completed early: nothing is left to report.
             }
         }
-        throw new DirectException(
-                WireCodec.ModStatus.INTERNAL_ERROR.code, "invoke_host_service exceeded buffer resize retries");
+        return status;
     }
 
-    @Override
-    public CancelHandle invokeAsync(int serviceId, int methodId, byte[] request, Completion onComplete) {
-        Objects.requireNonNull(onComplete, "onComplete");
-        return invokeAsyncDecoded(serviceId, methodId, request, WireCodec::copyRemaining, (status, val, err) -> {
-            if (err != null) {
-                onComplete.onComplete(WireCodec.ModStatus.CODEC.code, EMPTY);
+    // An exception that leaves an upcall ends the JVM, so both upcalls report it like JNI does.
+
+    @SuppressWarnings("unused") // Invoked via FFM upcall stub.
+    private static void onNativeComplete(MemorySegment ctx, long reqId, int status, MemorySegment payload) {
+        try {
+            final NativeRuntime.HostInvokeCompletion onComplete = PENDING.remove(ctx.address());
+            if (onComplete == null) return;
+            final long length = getSizeT(payload, SLICE_LEN_OFFSET);
+            if (length > Integer.MAX_VALUE) {
+                onComplete.onComplete(reqId, HybridRuntime.HostStatus.INTERNAL_ERROR.code, null);
             } else {
-                onComplete.onComplete(status, val != null ? val : EMPTY);
+                onComplete.onComplete(reqId, status, borrow(payload, length));
             }
-        });
-    }
-
-    @Override
-    public <T> CancelHandle invokeAsyncDecoded(
-            int serviceId,
-            int methodId,
-            byte[] request,
-            BufferDecoder<T> decoder,
-            DecodedCompletion<T> onComplete) {
-        Objects.requireNonNull(decoder, "decoder");
-        Objects.requireNonNull(onComplete, "onComplete");
-        if (closed.get()) {
-            onComplete.onComplete(HybridRuntime.HostStatus.CANCELLED.code, null, null);
-            return NOOP_CANCEL;
-        }
-        long ctxId = nextCtxId.getAndIncrement();
-        if (ctxId == 0L) ctxId = nextCtxId.getAndIncrement();
-        final BufferCompletion cb = (status, payloadBuf) -> {
-            if (status == HybridRuntime.HostStatus.OK.code) {
-                try {
-                    final T decoded = decoder.decode(payloadBuf != null ? payloadBuf : EMPTY_BUF);
-                    onComplete.onComplete(HybridRuntime.HostStatus.OK.code, decoded, null);
-                } catch (Throwable t) {
-                    onComplete.onComplete(HybridRuntime.HostStatus.OK.code, null, t);
-                }
-            } else {
-                onComplete.onComplete(status, null, null);
-            }
-        };
-        pending.put(ctxId, cb);
-
-        final ThreadScratch sc = tls.get();
-        final byte[] req = request == null ? EMPTY : request;
-        final MemorySegment ctxSeg = MemorySegment.ofAddress(ctxId);
-        if (!sc.inUse && req.length <= SCRATCH_CAP) {
-            sc.inUse = true;
-            try {
-                writeSlice(sc.reqSlice, sc.reqBuf, req);
-                return invokeAsyncWithSlice(
-                        serviceId, methodId, ctxId, ctxSeg, sc.reqSlice, sc.outBuf, sc.outLen, sc.outReqId,
-                        decoder, onComplete);
-            } finally {
-                sc.inUse = false;
-            }
-        }
-        final boolean reentrant = sc.inUse;
-        if (!reentrant) sc.inUse = true;
-        try (Arena tmp = Arena.ofConfined()) {
-            final MemorySegment slice = allocRequestSlice(tmp, req);
-            final MemorySegment outBuf = reentrant ? tmp.allocate(SCRATCH_CAP) : sc.outBuf;
-            final MemorySegment outLen = reentrant ? tmp.allocate(SIZE_T) : sc.outLen;
-            final MemorySegment outReqId = reentrant ? tmp.allocate(ValueLayout.JAVA_LONG) : sc.outReqId;
-            return invokeAsyncWithSlice(
-                    serviceId, methodId, ctxId, ctxSeg, slice, outBuf, outLen, outReqId,
-                    decoder, onComplete);
+        } catch (Throwable t) {
+            t.printStackTrace();
         } finally {
-            if (!reentrant) sc.inUse = false;
-        }
-    }
-
-    private <T> CancelHandle invokeAsyncWithSlice(
-            int serviceId,
-            int methodId,
-            long ctxId,
-            MemorySegment ctxSeg,
-            MemorySegment reqSlice,
-            MemorySegment outBuf,
-            MemorySegment outLen,
-            MemorySegment outReqId,
-            BufferDecoder<T> decoder,
-            DecodedCompletion<T> onComplete) {
-        final int rc = callInvoke(
-                serviceId, methodId, reqSlice, outBuf, SCRATCH_CAP, outLen,
-                outReqId, completeStub, ctxSeg);
-        if (rc == HybridRuntime.HostStatus.PENDING.code) {
-            final long reqId = outReqId.get(ValueLayout.JAVA_LONG, 0L);
-            return () -> {
-                if (reqId != 0L && !closed.get()) {
-                    callCancel(reqId);
-                }
-            };
-        }
-        final BufferCompletion taken = pending.remove(ctxId);
-        if (taken == null) {
-            // Already completed or cancelled via onNativeComplete during invoke.
-            return NOOP_CANCEL;
-        }
-        if (rc == HybridRuntime.HostStatus.OK.code) {
-            taken.onComplete(HybridRuntime.HostStatus.OK.code, segmentAsByteBuffer(outBuf, getSizeT(outLen)));
-        } else if (rc == HybridRuntime.HostStatus.BUFFER_TOO_SMALL.code) {
-            try {
-                final T decoded = retryBufferTooSmallDecoded(serviceId, methodId, reqSlice, outLen, decoder);
-                onComplete.onComplete(HybridRuntime.HostStatus.OK.code, decoded, null);
-            } catch (DirectException e) {
-                onComplete.onComplete(e.statusCode(), null, null);
-            } catch (Throwable t) {
-                onComplete.onComplete(HybridRuntime.HostStatus.OK.code, null, t);
-            }
-        } else {
-            taken.onComplete(mapHostError(rc), EMPTY_BUF);
-        }
-        return NOOP_CANCEL;
-    }
-
-    @Override
-    public EventSubscription subscribeEvents(int serviceId, EventListener listener) {
-        return eventHub.subscribe(serviceId, listener);
-    }
-
-    @Override
-    public EventSubscription subscribeEventsDecoded(int serviceId, BufferEventListener listener) {
-        return eventHub.subscribeBuffer(serviceId, listener);
-    }
-
-    @Override
-    public void close() {
-        if (!closed.compareAndSet(false, true)) {
-            return;
-        }
-        eventHub.close();
-        if (ownerTag != 0L) {
-            callCancel(0L);
+            releaseOwnedBuf(payload);
         }
     }
 
     @SuppressWarnings("unused") // Invoked via FFM upcall stub.
-    private void onNativeComplete(MemorySegment ctx, long reqId, int status, MemorySegment payloadBuf) {
+    private static void onNativeEvent(MemorySegment ctx, int serviceId, int eventId, int flags, MemorySegment payload) {
         try {
-            final BufferCompletion cb = pending.remove(ctx.address());
-            if (cb == null) return;
-            final long len = getSizeT(payloadBuf, SLICE_LEN_OFFSET);
-            if (len > Integer.MAX_VALUE) {
-                cb.onComplete(WireCodec.ModStatus.INTERNAL_ERROR.code, EMPTY_BUF);
-                return;
-            }
-            final int mapped = status == HybridRuntime.HostStatus.OK.code ? status : mapHostError(status);
-            cb.onComplete(mapped, sliceAsByteBuffer(payloadBuf, len));
+            final FfmNvTransport receiver = LISTENING.get(ctx.address());
+            final long length = getSizeT(payload, SLICE_LEN_OFFSET);
+            if (receiver != null && length <= Integer.MAX_VALUE) receiver.dispatchEvent(serviceId, eventId, flags, borrow(payload, length));
+        } catch (Throwable t) {
+            t.printStackTrace();
         } finally {
-            releaseOwnedBuf(payloadBuf);
+            releaseOwnedBuf(payload);
         }
     }
 
-    @SuppressWarnings("unused") // Invoked via FFM upcall stub.
-    private void onNativeEvent(
-            MemorySegment ctx, int serviceId, int eventId, int flags, MemorySegment payloadBuf) {
+    private static void releaseOwnedBuf(MemorySegment ownedBuf) {
+        final MemorySegment release = ownedBuf.get(ValueLayout.ADDRESS, OWNED_RELEASE_OFFSET);
+        if (release.address() == 0L) return;
         try {
-            if (!eventHub.hasSubscribers()) return;
-            final long len = getSizeT(payloadBuf, SLICE_LEN_OFFSET);
-            if (len > Integer.MAX_VALUE) return;
-            eventHub.dispatchBuffer(serviceId, eventId, flags, sliceAsByteBuffer(payloadBuf, len));
-        } finally {
-            releaseOwnedBuf(payloadBuf);
+            RELEASE.invokeExact(release, ownedBuf.get(ValueLayout.ADDRESS, OWNED_RELEASE_CTX_OFFSET));
+        } catch (Throwable t) {
+            t.printStackTrace();
         }
     }
 
-    private void releaseOwnedBuf(MemorySegment ownedBuf) {
-        final MemorySegment rel = ownedBuf.get(ValueLayout.ADDRESS, OWNED_RELEASE_OFFSET);
-        if (rel.address() == 0L) return;
-        try {
-            bindings.releaseBuf.invokeExact(ownedBuf);
-        } catch (Throwable ignored) {
-        }
-    }
-
+    // `invokeExact` needs the static types of `DESC_INVOKE`: keep `(int)` and the segment types as they are.
     private int callInvoke(
-            int serviceId, int methodId, MemorySegment reqSlice, MemorySegment outBuf, long outCap,
-            MemorySegment outLen, MemorySegment outReqId, MemorySegment onComplete, MemorySegment ctx) {
+            int serviceId, int methodId, FfmFrame f, MemorySegment outReqId, MemorySegment onComplete, MemorySegment ctx) {
         try {
             if (IS_64_BIT) {
                 return (int) bindings.invokeHostService.invokeExact(
-                        rawRuntimeHandle, ownerTag, serviceId, methodId, reqSlice,
-                        outBuf, outCap, outLen, outReqId, onComplete, ctx);
+                        rawRuntimeHandle, ownerTag(), serviceId, methodId, f.requestSlice,
+                        f.reply, f.reply.byteSize(), f.replyLength, outReqId, onComplete, ctx);
             }
             return (int) bindings.invokeHostService.invokeExact(
-                    rawRuntimeHandle, ownerTag, serviceId, methodId, reqSlice,
-                    outBuf, (int) outCap, outLen, outReqId, onComplete, ctx);
+                    rawRuntimeHandle, ownerTag(), serviceId, methodId, f.requestSlice,
+                    f.reply, (int) f.reply.byteSize(), f.replyLength, outReqId, onComplete, ctx);
         } catch (Throwable t) {
             throw new IllegalStateException("FFM invoke_host_service failed", t);
         }
     }
 
-    private void callCancel(long requestId) {
+    @Override
+    void cancel(long requestId) {
         try {
-            final int ignored = (int) bindings.cancelHostRequest.invokeExact(rawRuntimeHandle, ownerTag, requestId);
+            final int ignored = (int) bindings.cancelHostRequest.invokeExact(rawRuntimeHandle, ownerTag(), requestId);
             if (ignored < 0) return;
         } catch (Throwable t) {
             throw new IllegalStateException("FFM cancel_host_request failed", t);
         }
     }
 
-    private void callSetEventCallback(MemorySegment cb, MemorySegment ctx) {
+    @Override
+    void setEventCallback(boolean installed) {
+        final MemorySegment callback = installed ? ON_EVENT : MemorySegment.NULL;
+        final MemorySegment context = MemorySegment.ofAddress(installed ? eventContext : 0L);
+        if (installed) LISTENING.put(eventContext, this);
         try {
-            final int ignored = (int) bindings.setHostEventCallback.invokeExact(rawRuntimeHandle, cb, ctx);
+            final int ignored = (int) bindings.setHostEventCallback.invokeExact(rawRuntimeHandle, callback, context);
             if (ignored < 0) return;
         } catch (Throwable t) {
             throw new IllegalStateException("FFM set_host_event_callback failed", t);
+        } finally {
+            if (!installed) LISTENING.remove(eventContext);
         }
     }
 
-    private static void writeSlice(MemorySegment slice, MemorySegment scratchBuf, byte[] bytes) {
-        if (bytes.length == 0) {
-            slice.set(ValueLayout.ADDRESS, 0L, MemorySegment.NULL);
-            setSizeT(slice, SLICE_LEN_OFFSET, 0L);
-        } else {
-            MemorySegment.copy(bytes, 0, scratchBuf, ValueLayout.JAVA_BYTE, 0, bytes.length);
-            slice.set(ValueLayout.ADDRESS, 0L, scratchBuf);
-            setSizeT(slice, SLICE_LEN_OFFSET, bytes.length);
-        }
-    }
-
-    private static MemorySegment allocRequestSlice(Arena arena, byte[] bytes) {
-        final MemorySegment slice = arena.allocate(NV_BUFFER_SLICE);
-        if (bytes.length == 0) {
-            slice.set(ValueLayout.ADDRESS, 0L, MemorySegment.NULL);
-            setSizeT(slice, SLICE_LEN_OFFSET, 0L);
-        } else {
-            final MemorySegment buf = arena.allocate(bytes.length);
-            MemorySegment.copy(bytes, 0, buf, ValueLayout.JAVA_BYTE, 0, bytes.length);
-            slice.set(ValueLayout.ADDRESS, 0L, buf);
-            setSizeT(slice, SLICE_LEN_OFFSET, bytes.length);
-        }
-        return slice;
-    }
-
-    private static ByteBuffer segmentAsByteBuffer(MemorySegment buf, long len) {
-        if (len <= 0L) return EMPTY_BUF;
-        if (len > Integer.MAX_VALUE) {
-            throw new DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "reply exceeds 2 GiB");
-        }
-        return buf.asSlice(0L, len).asByteBuffer().order(ByteOrder.LITTLE_ENDIAN);
-    }
-
+    /** A borrowed view of an {@code NvOwnedBuf}'s bytes, {@code null} when it is empty. */
     @SuppressWarnings("restricted")
-    private static ByteBuffer sliceAsByteBuffer(MemorySegment slice, long len) {
-        if (len <= 0L) return EMPTY_BUF;
-        final MemorySegment ptr = slice.get(ValueLayout.ADDRESS, 0L);
-        return ptr.address() == 0L ? EMPTY_BUF : ptr.reinterpret(len).asByteBuffer().order(ByteOrder.LITTLE_ENDIAN);
+    private static ByteBuffer borrow(MemorySegment ownedBuf, long length) {
+        final MemorySegment data = ownedBuf.get(ValueLayout.ADDRESS, 0L);
+        return length <= 0L || data.address() == 0L ? null : data.reinterpret(length).asByteBuffer();
     }
 
-    private static long getSizeT(MemorySegment seg) { return getSizeT(seg, 0L); }
     private static long getSizeT(MemorySegment seg, long offset) {
         return IS_64_BIT ? seg.get(ValueLayout.JAVA_LONG, offset) : Integer.toUnsignedLong(seg.get(ValueLayout.JAVA_INT, offset));
     }
-    private static void setSizeT(MemorySegment seg, long offset, long val) {
-        if (IS_64_BIT) seg.set(ValueLayout.JAVA_LONG, offset, val); else seg.set(ValueLayout.JAVA_INT, offset, (int) val);
-    }
-    private static int mapHostError(int hostStatus) {
-        return (hostStatus == HybridRuntime.HostStatus.BUFFER_TOO_SMALL.code || hostStatus >= 0)
-                ? WireCodec.ModStatus.INTERNAL_ERROR.code : hostStatus;
+
+    private static void setSizeT(MemorySegment seg, long offset, long value) {
+        if (IS_64_BIT) seg.set(ValueLayout.JAVA_LONG, offset, value); else seg.set(ValueLayout.JAVA_INT, offset, (int) value);
     }
 }

@@ -135,7 +135,7 @@ pub const CALL_SITES: &[Required] = &[
     Required { file: "packages/backends/android/src/main/java/io/github/nativeview/android/NvSceneRenderer.java", tokens: &["preparePaintBatches("] },
     Required { file: "packages/backends/android/src/main/java/io/github/nativeview/android/NvComponentSync.java", tokens: &["NvAndroidPaintComponent", "NvAndroidPaintView"] },
     Required { file: "hosts/android-shell/android-app/src/io/github/nativeview/android/NvMainActivity.java", tokens: &["NvAndroidViewSurface", "new NvSvgAndroidComponent()"] },
-    Required { file: "packages/backends/compose/src/main/kotlin/io/github/nativeview/compose/NvSurface.kt", tokens: &["NvComposePaintComponent", "nvPaintBox("] },
+    Required { file: "packages/backends/compose/src/main/kotlin/io/github/nativeview/compose/NvSurface.kt", tokens: &["NvComposePaintComponent", "NvComponentPaint("] },
     Required { file: "packages/modules/svg/compose/src/main/kotlin/io/github/nativeview/modules/svg/compose/NvSvgComposeComponent.kt", tokens: &["NvSvgTables.Svg.KEY", "NvSvgPainter()"] },
     Required { file: "packages/packs/standard-android/src/main/kotlin/io/github/nativeview/compose/NvStandardAndroidComponents.kt", tokens: &["NvSvgComposeComponent()", "NvSvgAndroidComponent()"] },
     Required {

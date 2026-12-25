@@ -768,9 +768,9 @@ class NvSceneRendererTest : RendererTestBase() {
             override fun scheduleDrawable(who: android.graphics.drawable.Drawable, what: Runnable, `when`: Long) {}
             override fun unscheduleDrawable(who: android.graphics.drawable.Drawable, what: Runnable) {}
         }
-        state.background.callback = bgCb
+        v.background!!.callback = bgCb
         state.outline.callback = outCb
-        // Opacity-only change updates View.alpha without invalidating GradientDrawable or OutlineDrawable.
+        // Opacity-only change updates View.alpha without invalidating the box or outline drawable.
         s1.set(vis1, 2, NvTables.Visual.OPACITY, 0.5f)
         val r2 = s1.reader(); tables.bind(r2)
         NvViewStyle.applyBox(v, state, tables, r2, 2, 1f, false)

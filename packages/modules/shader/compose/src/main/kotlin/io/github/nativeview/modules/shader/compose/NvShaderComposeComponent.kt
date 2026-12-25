@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -25,7 +26,7 @@ import io.github.nativeview.compose.NvComposePaintComponent
 import io.github.nativeview.compose.NvComposePaintLayer
 import io.github.nativeview.compose.NvImmutableBytes
 import io.github.nativeview.compose.NvResourceLookup
-import io.github.nativeview.host.ClipGeometry
+import io.github.nativeview.android.internal.NvBoxContour
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.TableReader
@@ -147,13 +148,6 @@ class NvShaderComposeComponent(
         private var cachedSource: ShaderSource.View? = null
         private var cachedUniforms: ShaderUniforms.View? = null
         private val clipPath = Path()
-        private val clipSink = object : ClipGeometry.PathSink {
-            override fun moveTo(px: Float, py: Float) = clipPath.moveTo(px, py)
-            override fun lineTo(px: Float, py: Float) = clipPath.lineTo(px, py)
-            override fun cubicTo(c1x: Float, c1y: Float, c2x: Float, c2y: Float, px: Float, py: Float) =
-                clipPath.cubicTo(c1x, c1y, c2x, c2y, px, py)
-            override fun close() = clipPath.close()
-        }
         private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val srcRect = AndroidRect()
         private val dstRectF = AndroidRectF()
@@ -293,10 +287,10 @@ class NvShaderComposeComponent(
 
             if (clip) {
                 if (radiusPx > 0f) {
-                    clipPath.rewind()
                     if (snap.continuousCorners) {
-                        ClipGeometry.emitContinuousRRect(0f, 0f, w, h, radiusPx, clipSink)
+                        NvBoxContour.continuousPath(clipPath.asAndroidPath(), 0f, 0f, w, h, radiusPx)
                     } else {
+                        clipPath.rewind()
                         clipPath.addRoundRect(
                             RoundRect(
                                 rect = Rect(0f, 0f, w, h),

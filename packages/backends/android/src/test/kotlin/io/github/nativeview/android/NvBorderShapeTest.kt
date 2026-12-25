@@ -5,9 +5,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
 import android.view.MotionEvent
-import io.github.nativeview.android.internal.NvBoxShapeDrawable
+import io.github.nativeview.android.internal.NvBoxDrawable
+import io.github.nativeview.android.internal.NvBoxOutline
+import io.github.nativeview.android.internal.NvBoxPainter
 import io.github.nativeview.android.internal.NvBoxViews
 import io.github.nativeview.host.BackgroundFill
+import io.github.nativeview.host.BoxBorders
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.generated.NvBoxShadowsView
 import io.github.nativeview.host.generated.NvTables
@@ -18,45 +21,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 
-/** Robolectric suite for `Visual::border_shape` in Android Views (`NvViewStyle`, `NvBoxShapeDrawable`, `BoxFrameLayout`). */
+/** Robolectric suite for `Visual::border_shape` in Android Views (`NvViewStyle`, `NvBoxDrawable`, `BoxFrameLayout`). */
 class NvBorderShapeTest : RendererTestBase() {
-    private val sampleShapeBytes = byteArrayOf(3, 0, 0, 0) // non-None tag
-
-    /** Concave L-shape test backend: top-left `[0..30, 0..30]` is cut out of `(w, h)`. */
-    private val concaveCutoutBackend = object : BoxShapeNative.Backend {
-        override fun resolveBoxShape(
-            shapeBytes: ByteArray, x: Float, y: Float, w: Float, h: Float, insetPx: Float,
-            outVerbs: ByteArray?, outCoords: FloatArray?, outCounts: IntArray,
-        ): Int {
-            val l = x + insetPx; val t = y + insetPx
-            val r = x + w - insetPx; val b = y + h - insetPx
-            val cutX = x + 30f + insetPx; val cutY = y + 30f + insetPx
-            if (r <= l || b <= t) return BoxShapeNative.STATUS_INVALID
-            outCounts[0] = 7; outCounts[1] = 12
-            if (outVerbs == null || outVerbs.size < 7 || outCoords == null || outCoords.size < 12) {
-                return BoxShapeNative.STATUS_TRUNCATED
-            }
-            val pts = floatArrayOf(
-                cutX, t,
-                r, t,
-                r, b,
-                l, b,
-                l, cutY,
-                cutX, cutY,
-            )
-            outVerbs[0] = BoxShapeNative.VERB_MOVE_TO
-            for (i in 1..5) outVerbs[i] = BoxShapeNative.VERB_LINE_TO
-            outVerbs[6] = BoxShapeNative.VERB_CLOSE
-            System.arraycopy(pts, 0, outCoords, 0, 12)
-            return BoxShapeNative.STATUS_OK
-        }
-
-        override fun boxShapeContainsPoint(shapeBytes: ByteArray, px: Float, py: Float, w: Float, h: Float): Boolean {
-            if (px < 0f || py < 0f || px > w || py > h) return false
-            return !(px < 30f && py < 30f)
-        }
-    }
-
     @After
     fun clearBackend() {
         BoxShapeNative.setTestBackend(null)
@@ -64,7 +30,7 @@ class NvBorderShapeTest : RendererTestBase() {
 
     @Test
     fun borderShapeAttachesConcaveSafeDrawableSkipsHardwareOutlineAndHitTestsCutout() {
-        BoxShapeNative.setTestBackend(concaveCutoutBackend)
+        BoxShapeNative.setTestBackend(ConcaveShape)
         val s = TestScene(frameId = 1, epoch = 1)
             .node(2, 1, 10f, 10f, 100f, 80f)
             .node(3, 2, 10f, 10f, 100f, 80f)
@@ -84,7 +50,7 @@ class NvBorderShapeTest : RendererTestBase() {
         val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
         s.setEvents(inter, 2, NvTables.Interaction.EVENTS_WORD, 1)
 
-        host.resources[40] = ByteBuffer.wrap(sampleShapeBytes)
+        host.resources[40] = ByteBuffer.wrap(ConcaveShape.BYTES)
         host.resourceKinds[40] = BoxShapeNative.RESOURCE_KIND
         host.resources[41] = ByteBuffer.wrap(
             NvBoxShadowsView.encode(NvBoxShadowsView.BoxShadow(0f, 4f, 6f, 0f, 0x000000AA, false)),
@@ -93,11 +59,11 @@ class NvBorderShapeTest : RendererTestBase() {
         apply(s)
 
         val box = view(s, 2) as NvBoxViews.BoxFrameLayout
-        assertTrue("background is NvBoxShapeDrawable", box.background is NvBoxShapeDrawable)
+        assertTrue("background is NvBoxDrawable", box.background is NvBoxDrawable)
         assertFalse("clipToOutline disabled for concave border_shape", box.clipToOutline)
 
         // Critical Android concave shadow fix: getOutline MUST return empty (never setPath).
-        val bg = box.background as NvBoxShapeDrawable
+        val bg = box.background as NvBoxDrawable
         bg.setBounds(0, 0, 100, 80)
         val outline = Outline()
         bg.getOutline(outline)
@@ -132,14 +98,16 @@ class NvBorderShapeTest : RendererTestBase() {
         apply(s2)
         val bmp2 = Bitmap.createBitmap(140, 120, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bmp2))
-        assertTrue("gradient border_shape keeps NvBoxShapeDrawable", view(s2, 2).background is NvBoxShapeDrawable)
+        assertTrue("gradient border_shape keeps NvBoxDrawable", view(s2, 2).background is NvBoxDrawable)
     }
 
     @Test
     fun paintViewRoutesCutoutTouchesToChildrenButNotToItself() {
-        BoxShapeNative.setTestBackend(concaveCutoutBackend)
+        BoxShapeNative.setTestBackend(ConcaveShape)
         val pv = NvAndroidPaintView(context)
-        pv.setBoxBorderShape(sampleShapeBytes, 1f)
+        pv.setBox(NvBoxPainter().apply {
+            update(NvBoxOutline.of(ConcaveShape.BYTES, 0f, false, 1f, null), null, 0, BoxBorders.Resolved(), null)
+        })
         pv.setOnClickListener {} // clickable: its own onTouchEvent consumes every down it gets
         val childDowns = ArrayList<Pair<Float, Float>>()
         val child = android.view.View(context)
@@ -174,7 +142,7 @@ class NvBorderShapeTest : RendererTestBase() {
 
     @Test
     fun collapsedBorderShapeHidesClippedChildren() {
-        BoxShapeNative.setTestBackend(concaveCutoutBackend)
+        BoxShapeNative.setTestBackend(ConcaveShape)
         val s = TestScene(frameId = 1, epoch = 1)
             .node(2, 1, 0f, 0f, 100f, 60f)
             .node(3, 2, 0f, 0f, 100f, 60f)
@@ -186,7 +154,7 @@ class NvBorderShapeTest : RendererTestBase() {
             .set(vis, 2, NvTables.Visual.OVERFLOW_X, NvTables.Values.Overflow.CLIP)
             .set(vis, 2, NvTables.Visual.OVERFLOW_Y, NvTables.Values.Overflow.CLIP)
             .set(vis, 3, NvTables.Visual.BACKGROUND, 0xFF00FFFF.toInt()) // packed ABGR: yellow
-        host.resources[40] = ByteBuffer.wrap(sampleShapeBytes)
+        host.resources[40] = ByteBuffer.wrap(ConcaveShape.BYTES)
         host.resourceKinds[40] = BoxShapeNative.RESOURCE_KIND
         apply(s)
         layout(root, 120, 80)

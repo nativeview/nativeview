@@ -1,6 +1,7 @@
 package io.github.nativeview.host;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -110,6 +111,11 @@ public final class WireCodec {
     /** Strict UTF-8 of {@code s} ({@link #utf8BytesStrict}) for generated {@code String} overloads. */
     public static byte[] rawBytes(CharSequence s) {
         return utf8BytesStrict(s);
+    }
+
+    /** A little-endian view of {@code bytes} ({@code null}: empty), as native transports hand out. */
+    static ByteBuffer view(byte[] bytes) {
+        return ByteBuffer.wrap(bytes == null ? EMPTY_BYTES : bytes).order(ByteOrder.LITTLE_ENDIAN);
     }
 
     /** Copies all remaining bytes of {@code buf} into a detached {@code byte[]} without mutating position. */

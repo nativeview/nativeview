@@ -132,27 +132,15 @@ public final class NativeRuntime {
         }
     }
 
-    /** Asynchronous completion callback for {@link #invokeHostServiceAsync}. */
+    /** Late result of {@link #invokeHostServiceAsync}; {@code payload} is borrowed, {@code null} when empty. */
     @FunctionalInterface
     public interface HostInvokeCompletion {
-        void onComplete(long requestId, int hostStatus, byte[] payload);
-    }
-
-    /** Zero-copy direct-buffer asynchronous completion callback (borrowed {@code ByteBuffer} valid during callback). */
-    @FunctionalInterface
-    public interface HostInvokeDirectCompletion {
         void onComplete(long requestId, int hostStatus, ByteBuffer payload);
     }
 
-    /** Observer callback for {@link #setHostEventCallback}. */
+    /** Observer of {@link #setHostEventCallback}; {@code payload} is borrowed, {@code null} when empty. */
     @FunctionalInterface
     public interface HostEventListener {
-        void onEvent(int serviceId, int eventId, int flags, byte[] payload);
-    }
-
-    /** Zero-copy direct-buffer observer callback (borrowed {@code ByteBuffer} valid during callback). */
-    @FunctionalInterface
-    public interface HostDirectEventListener {
         void onEvent(int serviceId, int eventId, int flags, ByteBuffer payload);
     }
 
@@ -479,18 +467,11 @@ public final class NativeRuntime {
     public static native long directSurfaceTokenPacked(long handle);
 
     /**
-     * Synchronously invokes a host/runtime service from the host side through
-     * {@code NvRuntimeApi::invoke_host_service}. Returns an {@link HybridRuntime.HostStatus} code;
-     * on {@code OK}, {@code outReply[0]} receives the reply bytes.
+     * Invokes a host/runtime service through {@code NvRuntimeApi::invoke_host_service} with direct
+     * buffers. Writes the actual (or, for {@code BUFFER_TOO_SMALL}, the required) reply size into
+     * {@code outLen[0]} and returns the {@link HybridRuntime.HostStatus} code.
      */
     public static native int invokeHostService(
-            long handle, long ownerTag, int serviceId, int methodId, byte[] request, byte[][] outReply);
-
-    /**
-     * Zero-copy direct-buffer variant of {@link #invokeHostService}. Writes required/actual byte
-     * count into {@code outLen[0]} and returns the raw {@code NvHostStatus}.
-     */
-    public static native int invokeHostServiceDirect(
             long handle,
             long ownerTag,
             int serviceId,
@@ -502,26 +483,10 @@ public final class NativeRuntime {
             int[] outLen);
 
     /**
-     * Invokes a host/runtime service asynchronously; on {@code PENDING}, writes the live request
-     * ID into {@code outRequestId[0]} and invokes {@code completion} once on completion or cancel.
+     * Like {@link #invokeHostService}; on {@code PENDING}, writes the request id into
+     * {@code outRequestId[0]} and calls {@code completion} once, on completion or cancel.
      */
     public static native int invokeHostServiceAsync(
-            long handle,
-            long ownerTag,
-            int serviceId,
-            int methodId,
-            byte[] request,
-            byte[][] outReply,
-            long[] outRequestId,
-            HostInvokeCompletion completion);
-
-    /**
-     * Zero-copy direct-buffer asynchronous invocation path. On {@code OK}, writes byte count into
-     * {@code outLen[0]} and reply bytes into {@code outBuf}; on {@code PENDING}, writes request ID
-     * into {@code outRequestId[0]} and invokes {@code completion} once with a borrowed direct
-     * {@code ByteBuffer} view over Rust's owned reply buffer.
-     */
-    public static native int invokeHostServiceAsyncDirect(
             long handle,
             long ownerTag,
             int serviceId,
@@ -532,7 +497,7 @@ public final class NativeRuntime {
             int outCap,
             int[] outLen,
             long[] outRequestId,
-            HostInvokeDirectCompletion completion);
+            HostInvokeCompletion completion);
 
     /**
      * Cancels a single host-side request ({@code requestId != 0}, matching {@code ownerTag}) or
@@ -540,10 +505,6 @@ public final class NativeRuntime {
      */
     public static native int cancelHostRequest(long handle, long ownerTag, long requestId);
 
-    /** Installs ({@code null} clears and drains) a host-side event observer callback. */
+    /** Installs ({@code null} clears and drains) the host event observer. */
     public static native int setHostEventCallback(long handle, HostEventListener listener);
-
-    /** Installs ({@code null} clears and drains) a zero-copy direct-buffer host event observer. */
-    public static native int setHostDirectEventCallback(long handle, HostDirectEventListener listener);
-
 }

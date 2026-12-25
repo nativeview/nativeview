@@ -2,12 +2,22 @@ package io.github.nativeview.compose
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.nativeview.android.ConcaveShape
 import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxShapeNative
+import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvBoxShadowsView
 import io.github.nativeview.host.generated.NvTables
 import org.junit.After
@@ -33,33 +43,6 @@ class NvBorderShapeComposeTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val shapeBytes = byteArrayOf(3, 0, 0, 0)
-
-    private val concaveBackend = object : BoxShapeNative.Backend {
-        override fun resolveBoxShape(
-            shapeBytes: ByteArray, x: Float, y: Float, w: Float, h: Float, insetPx: Float,
-            outVerbs: ByteArray?, outCoords: FloatArray?, outCounts: IntArray,
-        ): Int {
-            val l = x + insetPx; val t = y + insetPx
-            val r = x + w - insetPx; val b = y + h - insetPx
-            val cutX = x + 30f + insetPx; val cutY = y + 30f + insetPx
-            if (r <= l || b <= t) return BoxShapeNative.STATUS_INVALID
-            outCounts[0] = 7; outCounts[1] = 12
-            if (outVerbs == null || outVerbs.size < 7 || outCoords == null || outCoords.size < 12) {
-                return BoxShapeNative.STATUS_TRUNCATED
-            }
-            val pts = floatArrayOf(cutX, t, r, t, r, b, l, b, l, cutY, cutX, cutY)
-            outVerbs[0] = BoxShapeNative.VERB_MOVE_TO
-            for (i in 1..5) outVerbs[i] = BoxShapeNative.VERB_LINE_TO
-            outVerbs[6] = BoxShapeNative.VERB_CLOSE
-            System.arraycopy(pts, 0, outCoords, 0, 12)
-            return BoxShapeNative.STATUS_OK
-        }
-
-        override fun boxShapeContainsPoint(shapeBytes: ByteArray, px: Float, py: Float, w: Float, h: Float): Boolean =
-            px in 0f..w && py in 0f..h && !(px < 30f && py < 30f)
-    }
-
     @After
     fun clearBackend() {
         BoxShapeNative.setTestBackend(null)
@@ -67,7 +50,7 @@ class NvBorderShapeComposeTest {
 
     @Test
     fun capturesBorderShapeAndBoxShadowsAndRendersInNvSurface() {
-        BoxShapeNative.setTestBackend(concaveBackend)
+        BoxShapeNative.setTestBackend(ConcaveShape)
         val shadows = NvBoxShadowsView.encode(
             NvBoxShadowsView.BoxShadow(0f, 6f, 8f, 0f, 0x00000080, false),
             NvBoxShadowsView.BoxShadow(0f, 1f, 3f, 0f, 0x00000040, true),
@@ -90,7 +73,7 @@ class NvBorderShapeComposeTest {
             .set(vis, 3, NvTables.Visual.BACKGROUND, 0xFFFF00FF.toInt())
 
         val host = FakeRuntimeHost(s)
-        host.resources[201] = NvResource(BoxShapeNative.RESOURCE_KIND, ByteBuffer.wrap(shapeBytes))
+        host.resources[201] = NvResource(BoxShapeNative.RESOURCE_KIND, ByteBuffer.wrap(ConcaveShape.BYTES))
         host.resources[202] = NvResource(BackgroundFill.KIND, ByteBuffer.wrap(grad.encode()))
         host.resources[203] = NvResource(NvBoxShadowsView.KIND, ByteBuffer.wrap(shadows))
 
@@ -102,15 +85,14 @@ class NvBorderShapeComposeTest {
         val node = controller.scene[s.id(2)]
         assertNotNull(node)
         assertNotNull(node!!.box.borderShape)
-        assertArrayEquals(shapeBytes, node.box.borderShape!!.bytes)
+        assertArrayEquals(ConcaveShape.BYTES, node.box.borderShape!!.bytes)
         assertEquals(201, node.box.borderShapeResId)
         assertNotNull(node.box.boxShadows)
         assertEquals(2, node.box.boxShadows!!.shadowCount)
 
-        // Path helper builds a valid non-empty Compose Path scaled by density.
-        val path = Path()
-        assertTrue(nvBuildBoxShapePath(path, shapeBytes, 0f, 0f, 280f, 180f, 0f, 2f))
-        val bounds = path.getBounds()
+        // The clip shape resolves the same outline, scaled by density.
+        val clip = NvContourShape(node.box.outline(2f)).createOutline(Size(280f, 180f), LayoutDirection.Ltr, Density(2f))
+        val bounds = (clip as Outline.Generic).path.getBounds()
         assertEquals(280f, bounds.width, 0.5f)
         assertEquals(180f, bounds.height, 0.5f)
 
@@ -125,13 +107,13 @@ class NvBorderShapeComposeTest {
         assertNull("BoxShape::None must capture as null", ctrlNone.scene[sNone.id(2)]!!.box.borderShape)
 
         // Concave cutout hit-test via BoxShapeNative.containsPointScaled.
-        assertFalse(BoxShapeNative.containsPointScaled(shapeBytes, 20f, 20f, 280f, 180f, 2f))
-        assertTrue(BoxShapeNative.containsPointScaled(shapeBytes, 140f, 100f, 280f, 180f, 2f))
+        assertFalse(BoxShapeNative.containsPointScaled(ConcaveShape.BYTES, 20f, 20f, 280f, 180f, 2f))
+        assertTrue(BoxShapeNative.containsPointScaled(ConcaveShape.BYTES, 140f, 100f, 280f, 180f, 2f))
     }
 
     @Test
     fun collapsedBorderShapeHidesClippedChildren() {
-        BoxShapeNative.setTestBackend(concaveBackend)
+        BoxShapeNative.setTestBackend(ConcaveShape)
         val s = TestScene()
             .node(2, 1, 0f, 0f, 100f, 60f)
             .node(3, 2, 0f, 0f, 100f, 60f)
@@ -145,7 +127,7 @@ class NvBorderShapeComposeTest {
             .set(vis, 3, NvTables.Visual.BACKGROUND, 0xFF00FFFF.toInt()) // packed ABGR: yellow
             .set(vis, 3, NvTables.Visual.OPACITY, 1f)
         val host = FakeRuntimeHost(s)
-        host.resources[201] = NvResource(BoxShapeNative.RESOURCE_KIND, ByteBuffer.wrap(shapeBytes))
+        host.resources[201] = NvResource(BoxShapeNative.RESOURCE_KIND, ByteBuffer.wrap(ConcaveShape.BYTES))
         val controller = NvSurfaceController(host)
         controller.start(NvSource.App("/libnv_app.so"))
         var hostView: android.view.View? = null
@@ -168,5 +150,37 @@ class NvBorderShapeComposeTest {
         }
         assertTrue("the translucent border itself paints", green > 0)
         assertEquals("collapsed inner path draws no clipped child", 0, yellow)
+    }
+
+    /** Like on Views and the web, the border of a clipping button is part of the button. */
+    @Test
+    fun pressesCountOnTheBordersOfAClippingBox() {
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 60f, 60f)
+            .node(3, 1, 80f, 0f, 60f, 60f)
+        val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        for ((index, width) in listOf(2 to 12f, 3 to 30f)) { // The second one is all border.
+            s.set(vis, index, NvTables.Visual.OPACITY, 1f)
+                .set(vis, index, NvTables.Visual.BORDER_WIDTH, width)
+                .set(vis, index, NvTables.Visual.BORDER_COLOR, 0xFF0000FF.toInt())
+                .set(vis, index, NvTables.Visual.OVERFLOW_X, NvTables.Values.Overflow.HIDDEN)
+                .set(vis, index, NvTables.Visual.OVERFLOW_Y, NvTables.Values.Overflow.HIDDEN)
+            s.setEvents(inter, index, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        }
+        val host = FakeRuntimeHost(s)
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        compose.setContent { NvSurface(controller, Modifier.size(200.dp, 140.dp).testTag("surface")) }
+        fun pressedAt(x: Float, y: Float): Int? {
+            host.rings.clear()
+            compose.onNodeWithTag("surface").performTouchInput { click(Offset(x * density, y * density)) }
+            compose.waitForIdle()
+            return host.rings.firstOrNull { it.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS) }?.node(0)
+        }
+        assertEquals("inside", s.id(2), pressedAt(30f, 30f))
+        assertEquals("on the border", s.id(2), pressedAt(4f, 30f))
+        assertEquals("on borders that meet", s.id(3), pressedAt(110f, 30f))
+        assertNull("beside the box", pressedAt(70f, 30f))
     }
 }

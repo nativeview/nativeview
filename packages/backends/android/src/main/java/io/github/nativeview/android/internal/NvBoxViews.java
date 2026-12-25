@@ -5,17 +5,8 @@ import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorFilter;
-import android.graphics.Outline;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.PixelFormat;
-import android.graphics.Rect;
-import android.graphics.RectF;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.os.Build;
 import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
@@ -24,12 +15,8 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 
-import io.github.nativeview.host.BackgroundFill;
-import io.github.nativeview.host.BoxShapeNative;
-import io.github.nativeview.host.ClipGeometry;
 
 import java.lang.ref.WeakReference;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -52,13 +39,11 @@ public final class NvBoxViews {
     public interface PointerEventsTarget { void setPointerEventsNone(boolean none); boolean isPointerEventsNone(); }
     /** {@code shapeBytes}: active {@code Visual::clip_path} {@code nv.res.box_shape} bytes, or {@code null}. */
     public interface ClipShapeTarget { void setClipShape(byte[] shapeBytes, float density); }
-    /** {@code insetPx}: border width that insets the inner (padding-box) child clip. */
-    public interface BorderShapeTarget { void setBorderShape(byte[] shapeBytes, float density, float insetPx); }
+    /** {@code box}: the view's box, {@code null} without one; {@code clips}: children end at its padding box. */
+    public interface BoxClipTarget { void setBoxClip(NvBoxPainter box, boolean clips); }
     public interface MaskImageTarget { void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask); }
-    public interface BorderStrokeTarget {
-        void setBoxBorder(int borderArgb, float borderWidthPx, float borderRadiusPx, boolean continuous);
-        default void setBoxBorderShape(byte[] shapeBytes, float density) {}
-    }
+    /** A view that paints its box's borders itself, above its component's paint. */
+    public interface BoxBorderTarget { void setBox(NvBoxPainter box); }
 
     /** Callbacks for user touch scroll drag gestures (used for keyboard dismiss modes). */
     public interface DragCallbacks {
@@ -97,41 +82,28 @@ public final class NvBoxViews {
 
     /** {@code Visual::clip_path} ({@code nv.res.box_shape}) paint clip and hit-test of one view. */
     public static final class ClipShapeHelper {
-        private byte[] bytes;
-        private float density = 1f;
-        private Path path;
-        private boolean valid, ok;
-        private float lastOx, lastOy, lastW, lastH;
+        private final NvBoxContour contour = new NvBoxContour();
+        private NvBoxOutline shape;
 
-        public boolean isActive() { return bytes != null; }
+        public boolean isActive() { return shape != null; }
 
-        public void set(View view, byte[] next, float nextDensity) {
-            final float d = Float.isFinite(nextDensity) && nextDensity > 0f ? nextDensity : 1f;
-            if (Arrays.equals(bytes, next) && Float.floatToRawIntBits(density) == Float.floatToRawIntBits(d)) return;
-            bytes = next;
-            density = d;
-            valid = false;
+        public void set(View view, byte[] bytes, float density) {
+            final NvBoxOutline next = bytes == null ? null : NvBoxOutline.of(bytes, 0f, false, density, shape);
+            if (next == shape) return;
+            shape = next;
             if (next != null) view.setWillNotDraw(false);
             view.invalidate();
         }
 
         public boolean containsTouch(View view, MotionEvent ev) {
-            if (bytes == null || ev.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
-            return BoxShapeNative.containsPointScaled(bytes, ev.getX(), ev.getY(), view.getWidth(), view.getHeight(), density);
+            return shape == null || ev.getActionMasked() != MotionEvent.ACTION_DOWN
+                    || shape.contains(ev.getX(), ev.getY(), view.getWidth(), view.getHeight());
         }
 
         public void draw(View view, Canvas c, float ox, float oy, Consumer<Canvas> drawSuper) {
-            if (bytes == null) { drawSuper.accept(c); return; }
-            final float w = view.getWidth(), h = view.getHeight();
-            if (!valid || path == null || lastOx != ox || lastOy != oy || lastW != w || lastH != h) {
-                if (path == null) path = new Path();
-                ok = NvBoxShapeDrawable.buildPath(path, bytes, ox, oy, w, h, 0f, density);
-                lastOx = ox; lastOy = oy; lastW = w; lastH = h; valid = true;
-            }
-            if (!ok) return;  // a collapsed clip-path clips everything
-            final int s = c.save();
-            c.clipPath(path);
-            try { drawSuper.accept(c); } finally { c.restoreToCount(s); }
+            if (shape == null) { drawSuper.accept(c); return; }
+            if (!contour.resolve(shape, 0f, 0f, view.getWidth(), view.getHeight(), 0f)) return;  // clips everything
+            drawClipped(contour, c, ox, oy, drawSuper);
         }
     }
 
@@ -224,55 +196,53 @@ public final class NvBoxViews {
     public static void clearPressRipple(View view, NvViewStyle.ViewState st) {
         if (st.hasRipple && st.ripple != null && view.getForeground() == st.ripple) view.setForeground(null);
         st.hasRipple = false;
+        skipDrawWhenBare(view, st);
+    }
+
+    /** Skips {@link View#draw} of a box that has nothing of its own to draw. */
+    static void skipDrawWhenBare(View view, NvViewStyle.ViewState st) {
         if (view instanceof BoxFrameLayout && st.outline == null
                 && st.clipPathBytes == null && st.blendMask.mask == null
+                && ((BoxFrameLayout) view).backdrop.applied == null
                 && view.getBackground() == null && view.getForeground() == null) {
             view.setWillNotDraw(true);
         }
     }
 
-    static void drawViewportClipped(View v, Canvas c, Consumer<Canvas> drawSuper) {
+    /** Clips to {@code contour} moved by {@code (ox, oy)}: it stays resolved while its view scrolls. */
+    private static void drawClipped(NvBoxContour contour, Canvas c, float ox, float oy, Consumer<Canvas> drawSuper) {
         final int s = c.save();
-        c.clipRect(v.getScrollX(), v.getScrollY(), v.getScrollX() + v.getWidth(), v.getScrollY() + v.getHeight());
+        c.translate(ox, oy);
+        contour.clip(c);
+        c.translate(-ox, -oy);
         try { drawSuper.accept(c); } finally { c.restoreToCount(s); }
     }
 
-    public static void buildRRectPath(Path out, RectF scratch, float x, float y, float w, float h, float r, boolean continuous) {
-        out.rewind();
-        if (continuous && r > 0f) {
-            ClipGeometry.emitContinuousRRect(x, y, w, h, r, new ClipGeometry.PathSink() {
-                @Override public void moveTo(float px, float py) { out.moveTo(px, py); }
-                @Override public void lineTo(float px, float py) { out.lineTo(px, py); }
-                @Override public void cubicTo(float c1x, float c1y, float c2x, float c2y, float px, float py) { out.cubicTo(c1x, c1y, c2x, c2y, px, py); }
-                @Override public void close() { out.close(); }
-            });
-        } else if (r > 0f) {
-            scratch.set(x, y, x + w, y + h);
-            out.addRoundRect(scratch, r, r, Path.Direction.CW);
-        } else {
-            scratch.set(x, y, x + w, y + h);
-            out.addRect(scratch, Path.Direction.CW);
+    /** Draws children clipped to the padding box of {@code box}, or to the viewport without one. */
+    static void drawBoxClipped(View v, Canvas c, NvBoxPainter box, NvBoxContour contour, Consumer<Canvas> drawSuper) {
+        final float x = v.getScrollX(), y = v.getScrollY(), w = v.getWidth(), h = v.getHeight();
+        if (box != null) {
+            // Without a padding box, borders cover the box and children draw nothing.
+            if (box.resolvePaddingBox(contour, 0f, 0f, w, h)) drawClipped(contour, c, x, y, drawSuper);
+            return;
         }
+        final int s = c.save();
+        c.clipRect(x, y, x + w, y + h);
+        try { drawSuper.accept(c); } finally { c.restoreToCount(s); }
     }
 
-    public static class BoxFrameLayout extends FrameLayout implements PointerEventsTarget, ClipShapeTarget, BorderShapeTarget, MaskImageTarget {
+    public static class BoxFrameLayout extends FrameLayout implements PointerEventsTarget, ClipShapeTarget, BoxClipTarget, MaskImageTarget {
         private final Consumer<Canvas> superDraw = super::draw;
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private final ClipShapeHelper clipHelper = new ClipShapeHelper();
         private final Consumer<Canvas> drawClipped = c -> clipHelper.draw(this, c, 0f, 0f, superDraw);
         private final NvViewBlendMask.MaskHelper maskHelper = new NvViewBlendMask.MaskHelper();
         final NvViewBackdrop.State backdrop = new NvViewBackdrop.State();
-        private Path clipPath;
-        private RectF clipRect;
+        private final NvBoxContour paddingBox = new NvBoxContour();
+        private NvBoxPainter box;
         private boolean clipOverflow;
-        private boolean continuousCorners;
         private boolean pointerEventsNone;
         private boolean backfaceCulled;
-        private final NvBorderShapeClip shapeClip = new NvBorderShapeClip();
-        private float clipRadiusPx;
-        private float clipBorderPx;
-        private boolean clipPathValid;
-        private float cachedSx, cachedSy, cachedW, cachedH, cachedRadius, cachedBorder;
         private View touchTarget;
         private boolean touchSelf;
         private OnTouchListener selfTouchListener;
@@ -283,33 +253,16 @@ public final class NvBoxViews {
             setClipChildren(false);
         }
 
-        void setClipOverflow(boolean clip) { setClipOverflow(clip, 0f, 0f, false); }
-
-        void setClipOverflow(boolean clip, float radiusPx, float borderPx) { setClipOverflow(clip, radiusPx, borderPx, false); }
-
-        void setClipOverflow(boolean clip, float radiusPx, float borderPx, boolean continuous) {
-            final float r = clip && radiusPx > 0f ? radiusPx : 0f;
-            final float b = clip && borderPx > 0f ? borderPx : 0f;
-            if (clipOverflow != clip || clipRadiusPx != r || clipBorderPx != b || continuousCorners != continuous) {
-                clipOverflow = clip;
-                clipRadiusPx = r;
-                clipBorderPx = b;
-                continuousCorners = continuous;
-                clipPathValid = false;
-                invalidate();
-            }
+        @Override
+        public void setBoxClip(NvBoxPainter box, boolean clips) {
+            if (this.box == box && clipOverflow == clips) return;
+            this.box = box;
+            clipOverflow = clips;
+            invalidate();
         }
 
         @Override
         public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
-
-        /** The child clip insets by {@link #setClipOverflow}'s border, so {@code insetPx} is unused here. */
-        @Override
-        public void setBorderShape(byte[] shapeBytes, float density, float insetPx) {
-            if (shapeClip.set(shapeBytes, density)) invalidate();
-        }
-
-        public byte[] borderShapeBytes() { return shapeClip.bytes(); }
 
         public boolean clipsOverflow() { return clipOverflow || clipHelper.isActive(); }
 
@@ -335,9 +288,7 @@ public final class NvBoxViews {
                 final float x = ev.getX();
                 final float y = ev.getY();
                 final boolean inBounds = x >= 0f && y >= 0f && x < getWidth() && y < getHeight();
-                final byte[] shape = shapeClip.bytes();
-                final boolean inSelf = inBounds && (shape == null || BoxShapeNative.containsPointScaled(
-                        shape, x, y, getWidth(), getHeight(), shapeClip.density()));
+                final boolean inSelf = inBounds && (box == null || box.outline().contains(x, y, getWidth(), getHeight()));
                 if (clipOverflow && !inSelf) return false;
                 if (!clipHelper.containsTouch(this, ev)) return false;
                 if (dispatchDownToChildren(ev, x, y)) return true;
@@ -465,41 +416,7 @@ public final class NvBoxViews {
                 super.dispatchDraw(c);
                 return;
             }
-            final float sx = getScrollX();
-            final float sy = getScrollY();
-            final float w = getWidth();
-            final float h = getHeight();
-            if (shapeClip.bytes() != null) {
-                shapeClip.dispatchDraw(this, c, clipBorderPx, superDispatch);
-                return;
-            }
-            final float inset = Math.min(clipBorderPx, Math.min(w, h) * 0.5f);
-            final float left = sx + inset;
-            final float top = sy + inset;
-            final float right = sx + w - inset;
-            final float bottom = sy + h - inset;
-            final float innerR = Math.max(0f, Math.min(clipRadiusPx - inset, Math.min(right - left, bottom - top) * 0.5f));
-            if (innerR <= 0f) {
-                final int s = c.save();
-                c.clipRect(left, top, right, bottom);
-                try { super.dispatchDraw(c); } finally { c.restoreToCount(s); }
-                return;
-            }
-            if (!clipPathValid || clipPath == null
-                    || cachedSx != sx || cachedSy != sy || cachedW != w || cachedH != h
-                    || cachedRadius != clipRadiusPx || cachedBorder != clipBorderPx) {
-                if (clipPath == null) {
-                    clipPath = new Path();
-                    clipRect = new RectF();
-                }
-                buildRRectPath(clipPath, clipRect, left, top, right - left, bottom - top, innerR, continuousCorners);
-                cachedSx = sx; cachedSy = sy; cachedW = w; cachedH = h;
-                cachedRadius = clipRadiusPx; cachedBorder = clipBorderPx;
-                clipPathValid = true;
-            }
-            final int s = c.save();
-            c.clipPath(clipPath);
-            try { super.dispatchDraw(c); } finally { c.restoreToCount(s); }
+            drawBoxClipped(this, c, box, paddingBox, superDispatch);
         }
     }
 
@@ -529,76 +446,11 @@ public final class NvBoxViews {
             return new ViewGroup[] { outer, outer, outer };
         }
         final BoxFrameLayout clipBox = prealloc.acquireBox(context);
-        clipBox.setClipOverflow(true);
+        clipBox.setBoxClip(null, true);
         clipBox.addView(content, wrap);
         return new ViewGroup[] { clipBox, null, null };
     }
 
     static ScrollView newScrollView(Context context) { return new NvBoxScrollViews.NvScrollView(context); }
     static HorizontalScrollView newHorizontalScrollView(Context context) { return new NvBoxScrollViews.NvHorizontalScrollView(context); }
-
-    /** Fill + stroke drawable for G2 continuous corners, wide-gamut {@code WideSolid}, and gradient backgrounds. */
-    public static final class ContinuousBoxDrawable extends Drawable {
-        private final NvBackgroundFillPainter fillPainter = new NvBackgroundFillPainter();
-        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path fillPath = new Path(), strokePath = new Path();
-        private final RectF scratch = new RectF();
-        private int borderArgb;
-        private boolean continuous;
-        private float borderPx, radiusPx, builtW = -1f, builtH = -1f;
-        private int builtLeft = Integer.MIN_VALUE, builtTop = Integer.MIN_VALUE;
-
-        ContinuousBoxDrawable() { strokePaint.setStyle(Paint.Style.STROKE); }
-
-        public boolean hasWideColor() { return fillPainter.hasWideColor(); }
-        public long getFillColorLong() { return fillPainter.getFillColorLong(); }
-        public int getFillColorArgb() { return fillPainter.getFillColorArgb(); }
-        public BackgroundFill getBackgroundFill() { return fillPainter.getBackgroundFill(); }
-
-        void update(BackgroundFill fill, int bg, long wideColor, boolean wide, int border, float bw, float r, boolean cont) {
-            if (fillPainter.equalsState(fill, bg, wideColor, wide)
-                    && borderArgb == border && borderPx == bw && radiusPx == r && continuous == cont) return;
-            fillPainter.update(fill, bg, wideColor, wide);
-            borderArgb = border; borderPx = bw; radiusPx = r; continuous = cont;
-            strokePaint.setColor(border); strokePaint.setStrokeWidth(bw);
-            builtW = -1f; invalidateSelf();
-        }
-
-        private void ensurePaths(Rect b, float w, float h) {
-            if (builtW == w && builtH == h && builtLeft == b.left && builtTop == b.top) return;
-            buildRRectPath(fillPath, scratch, b.left, b.top, w, h, radiusPx, continuous);
-            if (borderPx > 0f && (borderArgb >>> 24) != 0) {
-                final float ins = borderPx * 0.5f;
-                buildRRectPath(strokePath, scratch, b.left + ins, b.top + ins,
-                        Math.max(0f, w - borderPx), Math.max(0f, h - borderPx), Math.max(0f, radiusPx - ins), continuous);
-            }
-            builtW = w; builtH = h; builtLeft = b.left; builtTop = b.top;
-        }
-
-        @Override public void getOutline(Outline outline) {
-            final Rect b = getBounds();
-            final float w = b.width(), h = b.height();
-            if (!(w > 0f) || !(h > 0f)) { outline.setEmpty(); return; }
-            if (continuous && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                ensurePaths(b, w, h);
-                outline.setPath(fillPath);
-            } else {
-                final float r = Math.min(Math.max(0f, radiusPx), Math.min(w, h) * 0.5f);
-                outline.setRoundRect(b, r);
-            }
-        }
-
-        @Override public void draw(Canvas canvas) {
-            final Rect b = getBounds();
-            final float w = b.width(), h = b.height();
-            if (!(w > 0f) || !(h > 0f)) return;
-            ensurePaths(b, w, h);
-            fillPainter.paint(canvas, fillPath, b, w, h);
-            if (borderPx > 0f && (borderArgb >>> 24) != 0) canvas.drawPath(strokePath, strokePaint);
-        }
-        @Override public void setAlpha(int alpha) { fillPainter.setAlpha(alpha); strokePaint.setAlpha(alpha); }
-        @Override public void setColorFilter(ColorFilter cf) { fillPainter.setColorFilter(cf); strokePaint.setColorFilter(cf); }
-        @SuppressWarnings("deprecation")
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-    }
 }

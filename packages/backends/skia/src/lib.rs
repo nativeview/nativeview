@@ -291,6 +291,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// Registers a [`SkiaTableSystem`] capability plugin and synchronizes its hit-test hook.
     #[inline]
     pub fn register_table_system<S: SkiaTableSystem>(&mut self, system: S) -> &mut Self {
+        if let Some(hook) = system.measure_hook() {
+            self.register_measure_hook(system.slot(), hook);
+        }
         self.table_registry.register(system);
         self.sync_table_hit_test_hooks();
         self.base_plugin_epoch = next_plugin_epoch();

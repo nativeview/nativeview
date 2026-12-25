@@ -6,10 +6,10 @@ use nativeview_sync::{SyncClient, SyncDoc};
 
 use crate::editor::{Editor, Position};
 use crate::error::EditorError;
-use crate::log::{Change, SegmentId};
+use crate::log::{Change, Place, SegmentId};
 use crate::rich::RichText;
 use crate::schema::BlockContent;
-use crate::steps::{checked, editable, find, new_block, place_behind, settled, split};
+use crate::steps::{add_block, checked, editable, end_of, find, place_behind, settled, split};
 use crate::structure::Block;
 use crate::transaction::Transaction;
 
@@ -127,15 +127,12 @@ impl Editor {
                 }
             }
             tx.refresh();
-            let mut after = front.block;
-            for block in middle {
-                let place = place_behind(tx, after)?;
-                after = new_block(tx, Some(place), &block.kind, "")?;
-                tx.refresh();
-                if !block.text.as_str().is_empty() {
-                    write_at(tx, Position::new(after, 0), &block.text)?;
+            if !middle.is_empty() {
+                // Nobody can have changed the new blocks yet, so the document is read only once.
+                let mut place = place_behind(tx, front.block)?;
+                for block in middle {
+                    place = add(tx, place, block)?;
                 }
-                dress(tx, after, block)?;
                 tx.refresh();
             }
             let Some(last) = last else {
@@ -164,6 +161,21 @@ fn write_at(
     let key = block.segments[segment].id.text_key();
     text.write(tx, key, offset)?;
     Ok(Position::new(at.block, at.offset + text.as_str().len()))
+}
+
+/// Adds a copied block at `place` and returns the place behind it.
+fn add(tx: &mut Transaction<'_>, place: Place, from: &FragmentBlock) -> Result<Place, EditorError> {
+    let (slot, id) = add_block(tx, Some(place), &from.kind)?;
+    from.text.write(tx, id.text_key(), 0)?;
+    for (&name, value) in &from.attributes {
+        tx.push(Change::Attribute {
+            segment: id,
+            name,
+            value: Some(value.clone()),
+        })?;
+    }
+    let behind = end_of(tx.client.doc(), id, &(0..from.text.as_str().len()));
+    Ok(Place { slot, behind })
 }
 
 /// Gives a block the kind and the attributes of a copied one.

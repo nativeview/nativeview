@@ -15,7 +15,7 @@ import io.github.nativeview.host.generated.NvBoxShadowsView;
 
 /**
  * Canvas painter for {@code Visual::border_shape} outer drop shadows and inset shadows, shared by
- * the Android View drawable ({@link NvBoxShapeDrawable}) and the Compose backend.
+ * {@link NvBoxPainter} for Android Views and Compose.
  *
  * <p>Concave-safe (never hardware elevation): each shadow is the resolved shape blurred with a
  * {@link BlurMaskFilter} and clipped to the area outside (outer) or inside (inset) the box. Per
@@ -76,7 +76,7 @@ public final class NvShapeShadowPainter {
             final float sigma = sigma(shadows.shadowBlurRadius(i), density);
             if (!resolved[i]) {
                 resolved[i] = true;
-                hasHole[i] = NvBoxShapeDrawable.buildPath(shadowPaths[i], shapeBytes,
+                hasHole[i] = NvBoxContour.shapePath(shadowPaths[i], shapeBytes,
                         left + shadows.shadowOffsetX(i) * density, top + shadows.shadowOffsetY(i) * density, w, h, -shadows.shadowSpreadRadius(i) * density, density);
                 if (hasHole[i]) {
                     shadowPaths[i].computeBounds(bounds, true);
@@ -112,7 +112,7 @@ public final class NvShapeShadowPainter {
             if (!resolved[i]) {
                 resolved[i] = true;
                 final Path hole = shadowPaths[i];
-                hasHole[i] = NvBoxShapeDrawable.buildPath(hole, shapeBytes, left + shadows.shadowOffsetX(i) * density,
+                hasHole[i] = NvBoxContour.shapePath(hole, shapeBytes, left + shadows.shadowOffsetX(i) * density,
                         top + shadows.shadowOffsetY(i) * density, w, h, borderPx + shadows.shadowSpreadRadius(i) * density, density);
                 if (hasHole[i]) {
                     // Inset shadow = blurred "everything except the inset/offset hole".

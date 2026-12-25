@@ -36,6 +36,12 @@ impl RichText {
         &self.text
     }
 
+    /// Its formatting: byte ranges of [`Self::as_str`], in no order. They may cross.
+    pub fn marks(&self) -> impl Iterator<Item = (Range<usize>, MarkKind, &CrdtValue)> {
+        let marks = self.marks.iter();
+        marks.map(|(range, kind, value)| (range.clone(), *kind, value))
+    }
+
     /// Formats a byte range of [`Self::as_str`]. It is cut to the text and to whole characters.
     #[must_use]
     pub fn with_mark(mut self, range: Range<usize>, kind: MarkKind, value: CrdtValue) -> Self {
