@@ -3,8 +3,14 @@ name = "nativeview-http-browser"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Browser fetch() leaf implementing nativeview-http HttpAsyncBackend with zero web-sys dependency"
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { version = "=0.1.0", path = "../../../core/abi", default-features = false }

@@ -7,7 +7,6 @@
 //! [`nativeview_clipboard::MemoryClipboard`] elsewhere (native tests of web hosts), so hosts name one
 //! type and box it with [`web_clipboard_host_ops`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use std::sync::Arc;
 

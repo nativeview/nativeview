@@ -1,15 +1,29 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-app-scene-web`
 
-Browser (`wasm32`) and SSR/headless leaf for `nativeview-app-scene` (`SLOT_APP_SCENE = 9`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-app-scene-web.svg)](https://crates.io/crates/nativeview-app-scene-web)
+[![docs.rs](https://docs.rs/nativeview-app-scene-web/badge.svg)](https://docs.rs/nativeview-app-scene-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Layers
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **`WebAppScene`** (Rust, every target): the surface state machine (`WindowManager`, singletons, close veto, toggle debounce, flyout placement, `800×600` extension popup clamping) behind the shared `validate_*` contract. It drives a browser realization implementing the spec's own `spec::AppSceneBackend`.
-- **Browser realization** (`wasm32`): the generated `export_app_scene_web_host!` binding (ADR-018) over the `// @ts-check` host [`js/host.js`](js/host.js), installed once per wasm instance when the first `WebAppScene` is built. The host names the surfaces it realizes and reports browser-side closes (`beforeunload`, PiP `pagehide` / rejected `requestWindow`, popover light dismiss) through `surfaceLifecycle`, which `WebAppScene::browser_event_sink` routes to the owning scene.
-- **`HeadlessBrowser`** (SSR, native tests, `WebAppScene::headless`): all-`false` capabilities, `Unsupported`, zero panics.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-app-scene-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/app-scene/web)
 
-## Capability Detection (in `js/host.js`)
+Browser (`wasm32`) and SSR/headless leaf for `nativeview-app-scene`
+(`NV_MOD_APP_SCENE_SERVICE_ID = 0x001A`, `SLOT_APP_SCENE = 9`).
 
-- **Browser Extension (`chrome.action` / `browser.action` / popup context)**: anchored flyouts, status-item anchor and badge (`action.setBadgeText`); a status-item flyout is the popup document itself, resized to its clamped bounds.
-- **Document Picture-in-Picture**: `supports_pip` only when `window.documentPictureInPicture.requestWindow` exists; `Unsupported` otherwise.
-- **Standard Web / PWA**: no accessory presence, no status-item anchor, `window.open` windows (`PermissionDenied` when the popup blocker refuses), DOM `[popover]` flyouts, `navigator.setAppBadge` / `clearAppBadge` (numeric when the label is an integer up to `Number.MAX_SAFE_INTEGER`), and `list_displays` from `visualViewport`, else the available screen area.
+[`WebAppScene`](https://docs.rs/nativeview-app-scene-web/latest/nativeview_app_scene_web/?search=WebAppScene) runs the platform-neutral surface state machine (`WindowManager`, singletons,
+toggle debounce, flyout placement, extension popup clamping, shared `validate_*` contract) in
+Rust and realizes surfaces through a browser host implementing the spec's own
+`spec::AppSceneBackend`: on `wasm32` the generated `export_app_scene_web_host!` binding
+(ADR-018) over `js/host.js` (`window.open`, Document PiP, DOM `[popover]`, extension popup
+document, badges, `window.screen`), elsewhere [`HeadlessBrowser`](https://docs.rs/nativeview-app-scene-web/latest/nativeview_app_scene_web/?search=HeadlessBrowser) (all-`false`, `Unsupported`).
+
+The browser host names the surfaces it realizes (`openSurface` returns the id) and reports
+browser-side closes through its `surfaceLifecycle` event into [`WebAppScene::browser_event_sink`](https://docs.rs/nativeview-app-scene-web/latest/nativeview_app_scene_web/?search=WebAppScene%3A%3Abrowser_event_sink),
+which routes them back to the owning scene.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

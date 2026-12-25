@@ -1,12 +1,24 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-filesystem-web`
 
-Browser leaf of `nativeview-filesystem` bridging `FilesystemSpec` onto browser storage and picker APIs.
+[![crates.io](https://img.shields.io/crates/v/nativeview-filesystem-web.svg)](https://crates.io/crates/nativeview-filesystem-web)
+[![docs.rs](https://docs.rs/nativeview-filesystem-web/badge.svg)](https://docs.rs/nativeview-filesystem-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Behavior
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **Capabilities (`capabilities`)**: Feature-detects OPFS (`navigator.storage.getDirectory`), File System Access pickers (`showOpenFilePicker`, `showDirectoryPicker`, `showSaveFilePicker`), DOM `<input type="file">` fallback, and IndexedDB persistence.
-- **Standard paths (`standard_path`)**: Resolves `Data`, `Cache`, `Config`, and `Temp` to `opfs://data`, `opfs://cache`, `opfs://config`, and `opfs://temp`. `Documents` and `Downloads` return `Err(NvModStatus::Unsupported)`.
-- **Pickers (`pick_files`, `save_file`)**: Uses the File System Access API on Chromium browsers (`nv-file://` URIs) and falls back to hidden `<input type="file">` / deferred `<a download>` (`nv-download://` URIs) on Firefox, Safari, and cross-origin frames. A dismissed open dialog is an empty list.
-- **URI file I/O (`read_file`, `write_file`, `delete_file`)**: Reads, writes, and deletes `opfs://`, `nv-file://`, and `nv-download://` URIs. A URI that names a directory is `NvModStatus::IoError`; empty URIs, NUL bytes, and `..` path-traversal segments are `NvModStatus::InvalidArg`.
-- **Grants (`persist_grant`, `resolve_grant`, `check_grant`, `request_grant`, `release_grant`)**: OPFS URIs are implicitly granted. File System Access handles persist across reloads in IndexedDB (`nv-grant://` tokens) and query/request permission via `queryPermission` / `requestPermission`.
-- **Non-`wasm32` targets**: `WebFilesystem` aliases `nativeview_filesystem::MemoryFilesystem` so cross-platform hosts compile against one type.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-filesystem-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/filesystem/web)
+
+Browser leaf of `nativeview-filesystem`: generated `export_filesystem_web_host!` binding
+(ADR-018) over `js/host.js` (+ `js/opfs.js`, `js/grants.js`, `js/pickers.js`), which bridges OPFS
+(`navigator.storage.getDirectory()`), File System Access API pickers with DOM `<input>` and
+`<a download>` fallbacks, URI-based file I/O, and IndexedDB handle persistence.
+
+[`WebFilesystem`](https://docs.rs/nativeview-filesystem-web/latest/nativeview_filesystem_web/?search=WebFilesystem) is `WebFilesystemHost` on `wasm32` and aliases
+[`nativeview_filesystem::MemoryFilesystem`](https://docs.rs/nativeview-filesystem/latest/nativeview_filesystem/?search=MemoryFilesystem) elsewhere so cross-platform hosts name one type and
+box it with [`web_filesystem_host_ops`](https://docs.rs/nativeview-filesystem-web/latest/nativeview_filesystem_web/?search=web_filesystem_host_ops).
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

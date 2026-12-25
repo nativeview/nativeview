@@ -2,12 +2,13 @@
 
 # `nativeview-desktop-menu`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-desktop-menu.svg)](https://crates.io/crates/nativeview-desktop-menu)
+[![docs.rs](https://docs.rs/nativeview-desktop-menu/badge.svg)](https://docs.rs/nativeview-desktop-menu)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/desktop-menu) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/desktop-menu)
+[Docs](https://nativeview.org/docs/modules/desktop-menu) · [API Reference](https://docs.rs/nativeview-desktop-menu) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/desktop-menu)
 
 Native desktop menu bars, per-window menus, non-blocking context menus, system tray / status
 bar icons, and zero-allocation keyboard shortcut parsing and matching for Native View Engine.
@@ -23,7 +24,7 @@ Zero GTK3, `muda`, `tray-icon`, or `libappindicator` dependencies.
 | Linux (Rust `native` feature) | GIO D-Bus `StatusNotifierItem` + `com.canonical.dbusmenu` (system tray and tray menu) |
 | Linux GTK4 / Qt 6 hosts | `GMenu` / `GtkPopoverMenu` / SNI (GTK4) and `QMenuBar` / `QMenu` / `QSystemTrayIcon` (Qt 6) |
 | Web | `nativeview-desktop-menu-web` (validates inputs and reports all capabilities as unsupported) |
-| Tests & SSR | `MemoryDesktopMenu` |
+| Tests & SSR | [`MemoryDesktopMenu`](https://docs.rs/nativeview-desktop-menu/latest/nativeview_desktop_menu/?search=MemoryDesktopMenu) |
 
 ## Quickstart
 

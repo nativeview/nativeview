@@ -77,8 +77,10 @@ assert_eq!(decoded, delta);
 - [`orset`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=orset) — add-wins [`OrSet`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=OrSet) and [`OrSetDelta`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=OrSetDelta) supporting concurrent add and remove.
 - [`rga`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=rga) — causal ordered sequence [`RgaList`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=RgaList) with O(1) warm visible-ID slice reads,
   [`RgaDelta`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=RgaDelta), and [`RgaBatch`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=RgaBatch).
-- [`text`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=text) — [`TextSeq`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=TextSeq), text that merges by character, with formatting marks, stable
-  anchors, and undo of one's own edits.
+- [`text`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=text) — [`TextSeq`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=TextSeq), text that merges by character, with formatting marks and stable
+  anchors.
+- [`says`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=says) & [`history`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=history) — [`Says`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=Says), who says that which operations are in effect, and undo of
+  one's own edits on top of it ([`History`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=History)).
 - [`records`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=records) & [`wire`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=wire) — bounded, `XXH64`-verified binary [`NvCrdtDelta`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=NvCrdtDelta) frames carrying
   typed [`CrdtRecord`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=CrdtRecord) and [`CrdtValue`](https://docs.rs/nativeview-crdt/latest/nativeview_crdt/?search=CrdtValue) payloads.
 

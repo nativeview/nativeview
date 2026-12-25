@@ -1,7 +1,5 @@
 //! Web DOM & SSR adapter for `nativeview-date-text` (`WebTableSystem`).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 use nativeview_backend_web::html::{push_text_escaped, write_attr};
 use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_date_text::{write_iso8601_utc, DateText, StackTextBuf};

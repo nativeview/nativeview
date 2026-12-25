@@ -3,8 +3,29 @@ name = "nativeview-filesystem"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Standalone opt-in NV file picker & standard OS paths capability module"
-publish = false
+include = [
+    "/Cargo.toml",
+    "/README.md",
+    "/build.rs",
+    "/docs/**",
+    "/src/**",
+    "/tests/**",
+    "/benches/**",
+    "/apple/Sources/NativeViewFilesystemAppleCore/**",
+    "/windows/*.c",
+    "/windows/*.h",
+    "/linux/*.c",
+    "/linux/include/**",
+    "/cxx/include/nv/filesystem/helpers_c.h",
+]
+
+[package.metadata.docs.rs]
+features = ["spec"]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["spec"]
@@ -53,7 +74,7 @@ name = "bench"
 harness = false
 
 [dev-dependencies]
-nativeview-filesystem = { workspace = true, features = ["native"] }
+nativeview-filesystem = { path = ".", features = ["native"] }
 nativeview-test-support = { workspace = true, features = ["text"] }
 
 [lints]

@@ -3,7 +3,7 @@ use std::error::Error;
 use std::path::PathBuf;
 
 fn require_generated_headers() -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
-    let host_cxx_inc = PathBuf::from("../../core/host-cxx/include");
+    let host_cxx_inc = nativeview_module_build::core_include_dir().to_path_buf();
     let camera_cxx_inc = PathBuf::from("cxx/include");
     let required = [
         host_cxx_inc.join("nv/host/api.h"),

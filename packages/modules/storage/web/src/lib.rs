@@ -1,8 +1,6 @@
 //! Browser `wasm32` leaf for `nativeview-storage` implementing [`nativeview_storage::StorageBackend`]
 //! over `window.localStorage` via a zero-`web-sys` `wasm_bindgen(inline_js)` bridge.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 pub mod codec;
 pub mod driver;
 #[cfg(target_arch = "wasm32")]

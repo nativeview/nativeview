@@ -1,26 +1,18 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-storage-web`
 
-Browser `wasm32` leaf for `nativeview-storage` (`packages/modules/storage/web`) implementing [`nativeview_storage::StorageBackend`] over `window.localStorage` via a minimal `wasm_bindgen(inline_js)` bridge with **zero `web-sys` dependency**.
+[![crates.io](https://img.shields.io/crates/v/nativeview-storage-web.svg)](https://crates.io/crates/nativeview-storage-web)
+[![docs.rs](https://docs.rs/nativeview-storage-web/badge.svg)](https://docs.rs/nativeview-storage-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `BrowserStorage`: `LocalStorageBackend<BrowserLocalStorageDriver>` on `wasm32`, `LocalStorageBackend<MemoryKeyValueDriver>` on native hosts.
-- `LocalStorageBackend<D: KeyValueDriver>`: namespace-scoped, hex-keyed (lexicographically order- and prefix-preserving), base64-framed KV backend with atomic batch rollback on `QuotaExceededError`.
-- `MemoryKeyValueDriver`: deterministic host-testable driver with optional byte quota and availability fault injection.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-storage-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/storage/web)
 
-```rust
-use nativeview_storage::StorageBackend;
-use nativeview_storage_web::BrowserStorage;
+Browser `wasm32` leaf for `nativeview-storage` implementing [`nativeview_storage::StorageBackend`](https://docs.rs/nativeview-storage/latest/nativeview_storage/?search=StorageBackend)
+over `window.localStorage` via a zero-`web-sys` `wasm_bindgen(inline_js)` bridge.
 
-let storage = BrowserStorage::new();
-storage.open("app").unwrap();
-storage.put("app", b"theme", b"dark").unwrap();
-assert_eq!(storage.get("app", b"theme").unwrap().as_deref(), Some(b"dark".as_slice()));
-```
+## License
 
-## Verification
-
-```bash
-cargo test -p nativeview-storage-web
-cargo check -p nativeview-storage-web --target wasm32-unknown-unknown
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

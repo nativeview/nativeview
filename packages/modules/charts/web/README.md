@@ -1,7 +1,21 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-charts-web`
 
-Web DOM & SSR adapter (`WebTableSystem`) for `nativeview-charts` (`nv.chart`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-charts-web.svg)](https://crates.io/crates/nativeview-charts-web)
+[![docs.rs](https://docs.rs/nativeview-charts-web/badge.svg)](https://docs.rs/nativeview-charts-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-- `owns_children() -> true` so hydration and live commits preserve plugin-rendered SVG cleanly (`data-nv-html-hash` zero-clobber hydration).
-- `resolve_style` emits deduplicated `--nv-chart-*` CSS custom properties and nested hover/focus crosshair/tile rules via `StyleSheetCache` (zero inline `<style>`, strict CSP nonce compliant, 4-polarity SSR diffable).
-- `write_ssr_inner` and `commit_node` emit semantic `<svg role="img">` via `nativeview_charts::write_web_svg_inner`.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
+
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-charts-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/charts/web)
+
+Web DOM & SSR adapter for `nativeview-charts` (`WebTableSystem`).
+
+Emits CSP-safe semantic `<svg>` referencing `--nv-chart-*` CSS custom properties
+contributed through `StyleSheetCache` (zero inline `<style>` tags, 4-polarity SSR diffable),
+with discrete zero-JS hover/focus crosshair bands and keyboard-focusable treemap/heatmap tiles.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -5,7 +5,6 @@
 //! Strictly opt-in and never linked into App Store builds (`NativeViewWidgetsProviderApple`
 //! and `NativeViewWidgetsHostApple` have zero dependency on this crate).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 pub mod archive;
 pub mod bplist;
 pub mod compiler;

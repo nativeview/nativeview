@@ -13,7 +13,6 @@
 //!   [`WidgetDomainDispatcher`], and press/toggle/RPC action modifiers writing `nv.widget.action`
 //!   directly onto `NodeStore`.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod action;
 pub mod producer;

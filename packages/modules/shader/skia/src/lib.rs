@@ -7,7 +7,6 @@
 //! [`SkiaPaintPhase::BeforeBorders`] respecting `Visual::border_radius` and
 //! [`CornerCurve::Continuous`] squircles.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 mod cache;

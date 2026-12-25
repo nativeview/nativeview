@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewShareAppleCore/**", "windows/core.c", "windows/core.h", "linux/core.c", "linux/include/**", "cxx/include/nv/share/validation.h"]
+include = ["Cargo.toml", "README.md", "build.rs", "docs/**", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewShareAppleCore/**", "windows/core.c", "windows/core.h", "linux/core.c", "linux/include/**", "cxx/include/nv/share/validation.h"]
 
 [package.metadata.docs.rs]
 features = ["spec"]

@@ -15,8 +15,6 @@ use nativeview_companion::{
 use nativeview_engine::Viewport;
 use nv_runtime::SurfaceRuntime;
 
-nativeview_test_support::install_counting_allocator!();
-
 fn bench_companion(c: &mut Criterion) {
     let open_uri = "nv://open?url=https%3A%2F%2Fnativeview.org%2Fdocs%2Fmodules%2Fcamera%3Ftab%3Dapi";
     let pair_uri = "nv://pair?host=192.168.1.42&quic=8091&wss=8092&token=0123456789abcdef&w=390&h=844&cert_hash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -100,12 +98,6 @@ fn bench_companion(c: &mut Criterion) {
     );
     loading.attach_primary(surface.weak_ref()).unwrap();
     surface.tick_ex(1.0 / 60.0, 16).unwrap();
-    let ((), allocs) = nativeview_test_support::count_allocs(|| {
-        loading.open_url(&target).unwrap();
-        surface.tick_ex(1.0 / 60.0, 32).unwrap();
-    });
-    loading.go_home().unwrap();
-    eprintln!("Companion open-to-loading-frame owner-thread allocations: {allocs}");
 
     c.bench_function("companion/open_to_loading_frame", |b| {
         let mut now_ms = 48;

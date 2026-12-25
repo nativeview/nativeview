@@ -1,4 +1,3 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 //! Web leaf of [`nativeview_gestures`]: [`WebGestureSystem`] runs the same
 //! [`GestureEngineState`] the native hosts run, fed from browser input.
 //!

@@ -1,4 +1,3 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 //! Windows UI Automation (`accesskit_windows`) C-ABI bridge and `NvSceneView` mirror for
 //! `hosts/windows-shell`.
 

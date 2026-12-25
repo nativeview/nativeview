@@ -3,8 +3,14 @@ name = "nativeview-gestures-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Web leaf of `nativeview-gestures`: a `WebTableSystem` that syncs CSS `touch-action` from `nv.gesture` rows and feeds DOM pointer, ctrl+wheel and Safari `gesture*` input into the shared `GestureEngineState`."
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

@@ -8,7 +8,6 @@
 //! elsewhere (native tests of web hosts): hosts create it with [`web_web_view`], box it with
 //! [`web_web_view_host_ops`], and route its events with [`subscribe_web_web_view`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod system;
 

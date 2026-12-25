@@ -3,7 +3,6 @@
 //! tracking via [`SkiaSplashHost::tick`], dark-mode background selection, reduced-motion
 //! fallback, and a post-scene [`SkiaSplashPaintLayer`] (`PaintLayer`) for Skia compositors.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 mod paint;

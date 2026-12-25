@@ -2,12 +2,13 @@
 
 # `nativeview-document-extract`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-document-extract.svg)](https://crates.io/crates/nativeview-document-extract)
+[![docs.rs](https://docs.rs/nativeview-document-extract/badge.svg)](https://docs.rs/nativeview-document-extract)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/document-extract) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/document-extract)
+[Docs](https://nativeview.org/docs/modules/document-extract) · [API Reference](https://docs.rs/nativeview-document-extract) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/document-extract)
 
 Cross-platform document text extraction (PDF, DOCX, HTML, RTF, Markdown, plain text) and
 pluggable OCR with bounded decompression and output limits.
@@ -34,8 +35,8 @@ fn main() -> Result<(), ExtractError> {
 - **Feature `native` (macOS 10.15+ / iOS 13.0+)**: adds `NativeDocumentOcr` backed by Apple
   `PDFKit` and `Vision` (`VNRecognizeTextRequest`) for scanned PDFs and raster images. Leave
   disabled on `wasm32` and hot-reloadable app dylibs.
-- **Custom & headless OCR**: implement `DocumentOcrBackend` or use `MemoryOcrBackend` and
-  `NoopOcrBackend` with `extract_bytes_with_ocr`.
+- **Custom & headless OCR**: implement [`DocumentOcrBackend`](https://docs.rs/nativeview-document-extract/latest/nativeview_document_extract/?search=DocumentOcrBackend) or use [`MemoryOcrBackend`](https://docs.rs/nativeview-document-extract/latest/nativeview_document_extract/?search=MemoryOcrBackend) and
+  [`NoopOcrBackend`](https://docs.rs/nativeview-document-extract/latest/nativeview_document_extract/?search=NoopOcrBackend) with [`extract_bytes_with_ocr`](https://docs.rs/nativeview-document-extract/latest/nativeview_document_extract/?search=extract_bytes_with_ocr).
 
 See the guides in `docs/` (`index.mdx`, `getting-started.mdx`, `pipelines-and-limits.mdx`,
 `testing-and-platforms.mdx`) for format pipelines, safety limits, and UI recipes.

@@ -1,29 +1,18 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-camera-skia`
 
-Thin Skia (`nativeview-backend-skia`) leaf adapter connecting `nativeview-camera`'s `CameraPreviewTable` to the
-generic external-texture seam (`SkiaTableSystem::external_texture` + `ExternalFrameSource`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-camera-skia.svg)](https://crates.io/crates/nativeview-camera-skia)
+[![docs.rs](https://docs.rs/nativeview-camera-skia/badge.svg)](https://docs.rs/nativeview-camera-skia)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `camera_session_texture_id(session_id)` maps a non-zero camera session ID to a namespaced
-  `ExternalTextureId`.
-- `CameraFrameHub` wraps `nativeview_resources::external_frame::ExternalFrameHub` and implements
-  `ExternalFrameSource` for live camera preview frame handoff.
-- `CameraSkiaSystem` implements `SkiaTableSystem` for `CameraPreviewTable::slot()`, translating
-  `session_id`, `fit`, `mirror`, and `orientation_lock` into an `ExternalTextureBinding` without
-  recording into `PluginPictureCache`.
-- `register_camera_skia(&mut SkiaTableRegistry, Arc<CameraFrameHub>)` wires both the table system
-  and frame source in one call.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-camera-skia) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/camera/skia)
 
-## Example
+Thin Skia leaf adapter connecting [`CameraPreviewTable`](https://docs.rs/nativeview-camera-skia/latest/nativeview_camera_skia/?search=CameraPreviewTable) to `nativeview-backend-skia`'s generic
+external-texture seam (`SkiaTableSystem::external_texture` + `ExternalFrameSource`).
 
-```rust
-use std::sync::Arc;
-use nativeview_backend_skia::SkiaTableRegistry;
-use nativeview_camera_skia::{camera_session_texture_id, register_camera_skia, CameraFrameHub};
+## License
 
-let hub = Arc::new(CameraFrameHub::new());
-let mut registry = SkiaTableRegistry::new();
-let _handle = register_camera_skia(&mut registry, Arc::clone(&hub));
-assert!(camera_session_texture_id(1).is_valid());
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

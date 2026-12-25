@@ -3,8 +3,15 @@ name = "nativeview-particles"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Declarative particle emitter table (nv.particles), zero-alloc deterministic simulation pool, and view modifiers."
-publish = false
+include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []

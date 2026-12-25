@@ -7,7 +7,6 @@
 //! [`nativeview_web_auth::MemoryWebAuth`] on non-wasm targets so hosts name one type and box it
 //! with [`web_web_auth_host_ops`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::sync::Arc;

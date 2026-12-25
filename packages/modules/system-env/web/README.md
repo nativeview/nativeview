@@ -1,27 +1,26 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-system-env-web`
 
-Browser leaf of `nativeview-system-env`: the generated `export_system_env_web_host!` binding
-(ADR-018 in `docs/architecture.md`) over `js/host.js`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-system-env-web.svg)](https://crates.io/crates/nativeview-system-env-web)
+[![docs.rs](https://docs.rs/nativeview-system-env-web/badge.svg)](https://docs.rs/nativeview-system-env-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `WebSystemEnvHost` (`wasm32`) — implements the generated `SystemEnvBackend` and the in-process
-  `nativeview_system_env::SystemEnvBackend` (`ServiceSlots`); `WebSystemEnvHost::subscribe(sink)`
-  delivers the retained `theme_changed` / `locale_changed` events to a Direct-FFI sink until the
-  returned subscription drops (every live subscription gets each event).
-- `observe(callback)` (`wasm32`) — the same events as typed `SystemEnvEvent` callbacks.
-- `WebSystemEnv` — `WebSystemEnvHost` on `wasm32`, the shared `MemorySystemEnv` elsewhere (native
-  tests of web hosts); `web_system_env_host_ops` boxes it into `NvModSystemEnvHostOps`.
-- `js/host.js` — `// @ts-check` `SystemEnvProvider`: `matchMedia` color scheme / contrast /
-  forced colors / reduced motion / reduced transparency, `devicePixelRatio` (re-armed
-  `(resolution: <dpr>dppx)` query plus a `resize` fallback), a hidden font-size probe watched by a
-  `ResizeObserver` (browser text zoom, Safari `-apple-system-body`), `navigator.language` +
-  `Intl` (text direction from `Intl.Locale` text info), `languagechange`; `dispose()` removes all
-  of it.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-system-env-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/system-env/web)
 
-## Verification
+Browser leaf of `nativeview-system-env` (`NV_MOD_SYSTEM_ENV_SERVICE_ID`): the generated
+`export_system_env_web_host!` binding (ADR-018) over `js/host.js`, which reads `matchMedia`,
+`devicePixelRatio`, a font-size probe, `navigator.language` and `Intl`, and watches them for
+the retained `theme_changed` / `locale_changed` events.
 
-```bash
-cargo test -p nativeview-system-env-web
-cargo test -p nativeview-codegen --test web_host_js_typecheck --test web_host_js_behavior --test hybrid_web_host_glue
-```
+[`WebSystemEnv`](https://docs.rs/nativeview-system-env-web/latest/nativeview_system_env_web/?search=WebSystemEnv) is `WebSystemEnvHost` on `wasm32` and the shared in-memory
+[`nativeview_system_env::MemorySystemEnv`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=MemorySystemEnv) elsewhere (native tests of web hosts), so hosts name
+one type and box it with [`web_system_env_host_ops`](https://docs.rs/nativeview-system-env-web/latest/nativeview_system_env_web/?search=web_system_env_host_ops). Event receivers subscribe with
+`WebSystemEnvHost::subscribe(sink)` (Direct-FFI sinks) or [`observe`](https://docs.rs/nativeview-system-env-web/latest/nativeview_system_env_web/?search=observe) (typed callbacks); every
+live subscription gets each event of the one JS host.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

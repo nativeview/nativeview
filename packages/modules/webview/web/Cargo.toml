@@ -3,8 +3,14 @@ name = "nativeview-webview-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Browser wasm32 Direct-FFI provider (WebWebView) and SSR-bootstrap WebTableSystem (WebViewWebSystem) for nativeview-webview"
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

@@ -3,13 +3,17 @@ name = "nativeview-companion"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
 description = "Native View Companion Shell: canonical URI router, CompanionController, Launcher UI, host-isolated Dev Sheet, and nv_companion_* C ABI."
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "companion", "wasm", "launcher", "gui"]
 categories = ["gui", "wasm"]
+include = ["/Cargo.toml", "/README.md", "/src/**", "/tests/**", "/benches/**", "/include/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -41,19 +45,19 @@ nativeview-test-support = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(all(target_vendor = "apple", any(target_os = "ios", target_os = "tvos", target_os = "visionos")))'.dependencies]
-nativeview-guest-wasm = { path = "../guest-wasm", default-features = false, features = ["engine-jsc"] }
+nativeview-guest-wasm = { workspace = true, features = ["engine-jsc"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nativeview-guest-wasm = { path = "../guest-wasm", default-features = false, features = ["engine-wasmtime", "engine-jsc"] }
+nativeview-guest-wasm = { workspace = true, features = ["engine-wasmtime", "engine-jsc"] }
 
 [target.'cfg(target_os = "watchos")'.dependencies]
-nativeview-guest-wasm = { path = "../guest-wasm", default-features = false, features = ["engine-wasmi"] }
+nativeview-guest-wasm = { workspace = true, features = ["engine-wasmi"] }
 
 [target.'cfg(all(not(target_vendor = "apple"), target_pointer_width = "64"))'.dependencies]
-nativeview-guest-wasm = { path = "../guest-wasm", default-features = false, features = ["engine-wasmtime", "engine-wasmi"] }
+nativeview-guest-wasm = { workspace = true, features = ["engine-wasmtime", "engine-wasmi"] }
 
 [target.'cfg(all(not(target_vendor = "apple"), not(target_pointer_width = "64")))'.dependencies]
-nativeview-guest-wasm = { path = "../guest-wasm", default-features = false, features = ["engine-wasmi"] }
+nativeview-guest-wasm = { workspace = true, features = ["engine-wasmi"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

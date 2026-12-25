@@ -3,8 +3,15 @@ name = "nativeview-storage"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Standalone pure-Rust crash-safe WAL binary KV store library"
-publish = false
+include = ["Cargo.toml", "README.md", "build.rs", "docs/**", "src/**", "tests/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []

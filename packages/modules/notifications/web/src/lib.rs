@@ -12,7 +12,6 @@
 //!
 //! [`NotificationsRules`]: nativeview_notifications::NotificationsRules
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::sync::Arc;

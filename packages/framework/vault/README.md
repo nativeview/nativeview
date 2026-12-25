@@ -2,15 +2,16 @@
 
 # `nativeview-vault`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-vault.svg)](https://crates.io/crates/nativeview-vault)
+[![docs.rs](https://docs.rs/nativeview-vault/badge.svg)](https://docs.rs/nativeview-vault)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/vault) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/vault)
+[Docs](https://nativeview.org/docs/modules/vault) · [API Reference](https://docs.rs/nativeview-vault) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/vault)
 
 Cross-platform AEAD encrypted vault, OS keychain master-key storage (via
-`nativeview_secure_store::SecureStoreBackend`), Argon2id portable transfer bundles, and
+[`nativeview_secure_store::SecureStoreBackend`](https://docs.rs/nativeview-secure-store/latest/nativeview_secure_store/?search=SecureStoreBackend)), Argon2id portable transfer bundles, and
 checksummed recovery keys.
 
 ## License

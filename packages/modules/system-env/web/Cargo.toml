@@ -3,8 +3,14 @@ name = "nativeview-system-env-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Browser SystemEnv provider (NV_MOD_SYSTEM_ENV_SERVICE_ID): generated web host binding over a matchMedia / devicePixelRatio / Intl JS host with live theme and locale events"
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

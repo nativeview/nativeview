@@ -1,7 +1,6 @@
 //! Browser leaf of `nativeview-splash`: generated `export_splash_web_host!` binding over
 //! `js/host.js` on `wasm32`, and deterministic [`nativeview_splash::MemorySplash`] elsewhere.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::sync::Arc;

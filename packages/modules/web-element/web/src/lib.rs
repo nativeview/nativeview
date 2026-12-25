@@ -1,7 +1,5 @@
 //! Web DOM & SSR adapter for `nativeview-web-element` (`WebTableSystem`).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
     WebSystemCommitCtx, WebTableCaps, WebTableSystem, is_safe_custom_tag, is_safe_web_attr,

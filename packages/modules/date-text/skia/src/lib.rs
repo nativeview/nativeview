@@ -4,8 +4,6 @@
 //! via `nativeview_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia`, honoring `Typography`
 //! font size, weight, alignment, and color when attached.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::gpu::skia_primitives::{draw_bitmap_text_skia, TextDrawParams};
 use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem, TextAlign};

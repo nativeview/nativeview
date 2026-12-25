@@ -1,12 +1,22 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-widgets-chrono-archive`
 
-Experimental opt-in compiler from `NvSceneView` to Apple `.chrono-timeline` `DisplayList` Protobuf archives.
+[![crates.io](https://img.shields.io/crates/v/nativeview-widgets-chrono-archive.svg)](https://crates.io/crates/nativeview-widgets-chrono-archive)
+[![docs.rs](https://docs.rs/nativeview-widgets-chrono-archive/badge.svg)](https://docs.rs/nativeview-widgets-chrono-archive)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Strictly opt-in and never linked into App Store widget extension builds (`NativeViewWidgetsProviderApple` and `NativeViewWidgetsHostApple` have zero dependency on this crate).
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-Enable features as needed when compiling timelines offline or on-device outside `.appex` targets.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-widgets-chrono-archive) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/widgets/chrono-archive)
 
-## Scope
+Experimental opt-in compiler from `native-view-engine` (`NvSceneView`) to Apple
+`0xD1561A71` `.chrono-timeline` `DisplayList` Protobuf archives for SpringBoard's
+`_ArchivedViewHost`.
 
-- Depends on `nativeview-abi` and `nativeview-store`.
-- Kept separate from `packages/modules/widgets` so extension binaries stay minimal.
+Strictly opt-in and never linked into App Store builds (`NativeViewWidgetsProviderApple`
+and `NativeViewWidgetsHostApple` have zero dependency on this crate).
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

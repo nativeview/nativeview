@@ -1,20 +1,22 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-gpu-canvas-web`
 
-Web DOM and SSR leaf adapter (`WebTableSystem`) for `nv.gpu_surface` (`nativeview-gpu-canvas`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-gpu-canvas-web.svg)](https://crates.io/crates/nativeview-gpu-canvas-web)
+[![docs.rs](https://docs.rs/nativeview-gpu-canvas-web/badge.svg)](https://docs.rs/nativeview-gpu-canvas-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exports `GpuSurfaceWebSystem::{new, with_hub, hub}` implementing `WebTableSystem` for `GpuSurface`.
-- Renders `<canvas>` elements with `object-fit:contain;` (`ImageFit::Contain`) and `data-nv-gpu-surface` attributes for deterministic SSR hydration.
-- Uploads CPU RGBA8/BGRA8 frames from `GpuSurfaceFrameHub` into HTML5 `<canvas>` 2D contexts via `putImageData` during connected DOM sync on `wasm32`.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-gpu-canvas-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/gpu-canvas/web)
 
-## Invariants
+Web DOM and SSR [`WebTableSystem`](https://docs.rs/nativeview-gpu-canvas-web/latest/nativeview_gpu_canvas_web/?search=WebTableSystem) leaf adapter for `nv.gpu_surface` ([`GpuSurfaceWebSystem`](https://docs.rs/nativeview-gpu-canvas-web/latest/nativeview_gpu_canvas_web/?search=GpuSurfaceWebSystem)).
 
-- Leaf backend adapter only; `nativeview-backend-web` has no compile-time dependency on `nativeview-gpu-canvas`.
-- Validates frame dimensions, stride, and byte bounds against integer overflow before normalizing pixel rows.
+Binds [`GpuSurface`](https://docs.rs/nativeview-gpu-canvas-web/latest/nativeview_gpu_canvas_web/?search=GpuSurface) nodes to HTML5 `<canvas>` elements with `object-fit:contain;`
+(`ImageFit::Contain`), emitting deterministic SSR attributes and uploading the latest
+CPU-mappable RGBA8/BGRA8 frame from [`GpuSurfaceFrameHub`](https://docs.rs/nativeview-gpu-canvas-web/latest/nativeview_gpu_canvas_web/?search=GpuSurfaceFrameHub) via Canvas 2D `putImageData` on
+`wasm32`.
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-gpu-canvas-web
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -3,8 +3,14 @@ name = "nativeview-layout-yoga"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Real React Native Yoga C++20 LayoutEngine implementation for native-view-engine"
-publish = false
+include = ["/Cargo.toml", "/README.md", "/build.rs", "/rev.txt", "/docs/**", "/c_api/**", "/cxx/include/nv/layout_yoga/**", "/src/**", "/tests/**", "/benches/**"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["native"]

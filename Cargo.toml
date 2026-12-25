@@ -331,7 +331,7 @@ nativeview-progress-schema = { path = "packages/tools/progress-schema" }
 nativeview-test-support = { path = "packages/tools/test-support" }
 nativeview-web-pack = { version = "=0.1.0", path = "packages/tools/web-pack", default-features = false }
 nativeview-web-probes = { path = "packages/tools/web-probes" }
-nativeview-devtools = { path = "packages/tools/devtools" }
+nativeview-devtools = { version = "=0.1.0", path = "packages/tools/devtools" }
 nativeview-edit = { version = "=0.1.0", path = "packages/tools/edit" }
 nativeview-export-fonts = { path = "packages/tools/export-fonts" }
 nativeview-scaffold = { path = "packages/tools/scaffold" }
@@ -388,13 +388,13 @@ nativeview-router = { version = "=0.1.0", path = "packages/framework/router" }
 nativeview-sync = { version = "=0.1.0", path = "packages/framework/sync" }
 nativeview-editor = { version = "=0.1.0", path = "packages/framework/editor" }
 nativeview-sync-view = { version = "=0.1.0", path = "packages/framework/sync-view" }
-nativeview-vault = { path = "packages/framework/vault" }
+nativeview-vault = { version = "=0.1.0", path = "packages/framework/vault" }
 nativeview-i18n = { version = "=0.1.0", path = "packages/framework/i18n" }
 nativeview-math = { version = "=0.1.0", path = "packages/framework/math" }
 nativeview-mdx = { version = "=0.1.0", path = "packages/framework/mdx" }
 nativeview-markdown = { version = "=0.1.0", path = "packages/framework/markdown" }
-nativeview-guest-wasm = { path = "packages/framework/guest-wasm", default-features = false }
-nativeview-companion = { path = "packages/framework/companion" }
+nativeview-guest-wasm = { version = "=0.1.0", path = "packages/framework/guest-wasm", default-features = false }
+nativeview-companion = { version = "=0.1.0", path = "packages/framework/companion" }
 nativeview-backend-headless = { version = "=0.1.0", path = "packages/backends/headless" }
 nativeview-backend-skia = { version = "=0.1.0", path = "packages/backends/skia" }
 nativeview-backend-skia-desktop = { version = "=0.1.0", path = "packages/backends/skia-desktop" }
@@ -405,35 +405,35 @@ nativeview-backend-web = { version = "=0.1.0", path = "packages/backends/web" }
 nativeview-backend-web-runtime = { version = "=0.1.0", path = "packages/backends/web-runtime" }
 nativeview-accessibility = { version = "=0.1.0", path = "packages/modules/accessibility" }
 nativeview-accessibility-web = { version = "=0.1.0", path = "packages/modules/accessibility/web" }
-nativeview-accessibility-windows = { path = "packages/modules/accessibility/windows" }
+nativeview-accessibility-windows = { version = "=0.1.0", path = "packages/modules/accessibility/windows" }
 nativeview-adaptive-paint = { version = "=0.1.0", path = "packages/modules/adaptive-paint" }
 nativeview-ai = { version = "=0.1.0", path = "packages/modules/ai" }
 nativeview-app-scene = { version = "=0.1.0", path = "packages/modules/app-scene" }
-nativeview-app-scene-web = { path = "packages/modules/app-scene/web" }
+nativeview-app-scene-web = { version = "=0.1.0", path = "packages/modules/app-scene/web" }
 nativeview-assets = { version = "=0.1.0", path = "packages/modules/assets" }
 nativeview-button = { version = "=0.1.0", path = "packages/modules/button" }
 nativeview-button-skia = { version = "=0.1.0", path = "packages/modules/button/skia" }
 nativeview-button-tui = { version = "=0.1.0", path = "packages/modules/button/tui" }
 nativeview-button-web = { version = "=0.1.0", path = "packages/modules/button/web" }
-nativeview-camera = { path = "packages/modules/camera" }
-nativeview-camera-skia = { path = "packages/modules/camera/skia" }
-nativeview-camera-tui = { path = "packages/modules/camera/tui" }
-nativeview-camera-web = { path = "packages/modules/camera/web" }
+nativeview-camera = { version = "=0.1.0", path = "packages/modules/camera" }
+nativeview-camera-skia = { version = "=0.1.0", path = "packages/modules/camera/skia" }
+nativeview-camera-tui = { version = "=0.1.0", path = "packages/modules/camera/tui" }
+nativeview-camera-web = { version = "=0.1.0", path = "packages/modules/camera/web" }
 nativeview-canvas = { version = "=0.1.0", path = "packages/modules/canvas" }
 nativeview-canvas-skia = { version = "=0.1.0", path = "packages/modules/canvas/skia" }
 nativeview-canvas-svg = { version = "=0.1.0", path = "packages/modules/canvas/svg" }
 nativeview-canvas-tui = { version = "=0.1.0", path = "packages/modules/canvas/tui" }
-nativeview-canvas-web = { path = "packages/modules/canvas/web" }
+nativeview-canvas-web = { version = "=0.1.0", path = "packages/modules/canvas/web" }
 nativeview-charts = { version = "=0.1.0", path = "packages/modules/charts" }
-nativeview-charts-skia = { path = "packages/modules/charts/skia" }
+nativeview-charts-skia = { version = "=0.1.0", path = "packages/modules/charts/skia" }
 nativeview-charts-tui = { version = "=0.1.0", path = "packages/modules/charts/tui" }
-nativeview-charts-web = { path = "packages/modules/charts/web" }
+nativeview-charts-web = { version = "=0.1.0", path = "packages/modules/charts/web" }
 nativeview-checkbox = { version = "=0.1.0", path = "packages/modules/checkbox" }
 nativeview-checkbox-skia = { version = "=0.1.0", path = "packages/modules/checkbox/skia" }
 nativeview-checkbox-tui = { version = "=0.1.0", path = "packages/modules/checkbox/tui" }
 nativeview-checkbox-web = { version = "=0.1.0", path = "packages/modules/checkbox/web" }
 nativeview-clipboard = { version = "=0.1.0", path = "packages/modules/clipboard" }
-nativeview-clipboard-web = { path = "packages/modules/clipboard/web" }
+nativeview-clipboard-web = { version = "=0.1.0", path = "packages/modules/clipboard/web" }
 nativeview-color-picker = { version = "=0.1.0", path = "packages/modules/color-picker" }
 nativeview-color-picker-skia = { version = "=0.1.0", path = "packages/modules/color-picker/skia" }
 nativeview-color-picker-tui = { version = "=0.1.0", path = "packages/modules/color-picker/tui" }
@@ -447,41 +447,41 @@ nativeview-date-picker-tui = { version = "=0.1.0", path = "packages/modules/date
 nativeview-date-picker-web = { version = "=0.1.0", path = "packages/modules/date-picker/web" }
 nativeview-date-text = { version = "=0.1.0", path = "packages/modules/date-text" }
 nativeview-date-text-tui = { version = "=0.1.0", path = "packages/modules/date-text/tui" }
-nativeview-date-text-web = { path = "packages/modules/date-text/web" }
-nativeview-desktop-menu = { path = "packages/modules/desktop-menu" }
-nativeview-desktop-menu-web = { path = "packages/modules/desktop-menu/web" }
-nativeview-document-extract = { path = "packages/modules/document-extract" }
-nativeview-filesystem = { path = "packages/modules/filesystem" }
-nativeview-filesystem-web = { path = "packages/modules/filesystem/web" }
+nativeview-date-text-web = { version = "=0.1.0", path = "packages/modules/date-text/web" }
+nativeview-desktop-menu = { version = "=0.1.0", path = "packages/modules/desktop-menu" }
+nativeview-desktop-menu-web = { version = "=0.1.0", path = "packages/modules/desktop-menu/web" }
+nativeview-document-extract = { version = "=0.1.0", path = "packages/modules/document-extract" }
+nativeview-filesystem = { version = "=0.1.0", path = "packages/modules/filesystem" }
+nativeview-filesystem-web = { version = "=0.1.0", path = "packages/modules/filesystem/web" }
 nativeview-gauge = { version = "=0.1.0", path = "packages/modules/gauge" }
-nativeview-gauge-skia = { path = "packages/modules/gauge/skia" }
+nativeview-gauge-skia = { version = "=0.1.0", path = "packages/modules/gauge/skia" }
 nativeview-gauge-tui = { version = "=0.1.0", path = "packages/modules/gauge/tui" }
-nativeview-gauge-web = { path = "packages/modules/gauge/web" }
+nativeview-gauge-web = { version = "=0.1.0", path = "packages/modules/gauge/web" }
 nativeview-gestures = { version = "=0.1.0", path = "packages/modules/gestures" }
-nativeview-gestures-web = { path = "packages/modules/gestures/web" }
+nativeview-gestures-web = { version = "=0.1.0", path = "packages/modules/gestures/web" }
 nativeview-glass = { version = "=0.1.0", path = "packages/modules/glass" }
-nativeview-glass-skia = { path = "packages/modules/glass/skia" }
-nativeview-glass-tui = { path = "packages/modules/glass/tui" }
-nativeview-glass-web = { path = "packages/modules/glass/web" }
+nativeview-glass-skia = { version = "=0.1.0", path = "packages/modules/glass/skia" }
+nativeview-glass-tui = { version = "=0.1.0", path = "packages/modules/glass/tui" }
+nativeview-glass-web = { version = "=0.1.0", path = "packages/modules/glass/web" }
 nativeview-gpu-canvas = { version = "=0.1.0", path = "packages/modules/gpu-canvas" }
 nativeview-gpu-canvas-skia = { version = "=0.1.0", path = "packages/modules/gpu-canvas/skia" }
 nativeview-gpu-canvas-tui = { version = "=0.1.0", path = "packages/modules/gpu-canvas/tui" }
 nativeview-gpu-canvas-wgpu = { version = "=0.1.0", path = "packages/modules/gpu-canvas/wgpu" }
 nativeview-graph-layout = { version = "=0.1.0", path = "packages/modules/graph-layout" }
 nativeview-haptics = { version = "=0.1.0", path = "packages/modules/haptics" }
-nativeview-haptics-web = { path = "packages/modules/haptics/web" }
+nativeview-haptics-web = { version = "=0.1.0", path = "packages/modules/haptics/web" }
 nativeview-http = { version = "=0.1.0", path = "packages/modules/http" }
 nativeview-icons = { version = "=0.1.0", path = "packages/modules/icons" }
 nativeview-image = { version = "=0.1.0", path = "packages/modules/image" }
 nativeview-image-skia = { version = "=0.1.0", path = "packages/modules/image/skia" }
 nativeview-image-tui = { version = "=0.1.0", path = "packages/modules/image/tui" }
 nativeview-image-web = { version = "=0.1.0", path = "packages/modules/image/web" }
-nativeview-inspector = { path = "packages/modules/inspector" }
-nativeview-inspector-skia = { path = "packages/modules/inspector/skia" }
-nativeview-inspector-web = { path = "packages/modules/inspector/web" }
+nativeview-inspector = { version = "=0.1.0", path = "packages/modules/inspector" }
+nativeview-inspector-skia = { version = "=0.1.0", path = "packages/modules/inspector/skia" }
+nativeview-inspector-web = { version = "=0.1.0", path = "packages/modules/inspector/web" }
 nativeview-island = { version = "=0.1.0", path = "packages/modules/island" }
-nativeview-island-web = { path = "packages/modules/island/web" }
-nativeview-layout-yoga = { path = "packages/modules/layout-yoga" }
+nativeview-island-web = { version = "=0.1.0", path = "packages/modules/island/web" }
+nativeview-layout-yoga = { version = "=0.1.0", path = "packages/modules/layout-yoga" }
 nativeview-linking = { version = "=0.1.0", path = "packages/modules/linking" }
 nativeview-linking-web = { version = "=0.1.0", path = "packages/modules/linking/web" }
 nativeview-media-fit = { version = "=0.1.0", path = "packages/modules/media-fit" }
@@ -493,20 +493,20 @@ nativeview-native-component-web = { version = "=0.1.0", path = "packages/modules
 nativeview-notifications = { version = "=0.1.0", path = "packages/modules/notifications" }
 nativeview-paint-effects = { version = "=0.1.0", path = "packages/modules/paint-effects" }
 nativeview-paint-effects-web = { version = "=0.1.0", path = "packages/modules/paint-effects/web" }
-nativeview-lottie = { path = "packages/modules/lottie" }
-nativeview-lottie-skia = { path = "packages/modules/lottie/skia" }
-nativeview-lottie-tui = { path = "packages/modules/lottie/tui" }
-nativeview-lottie-web = { path = "packages/modules/lottie/web" }
-nativeview-particles = { path = "packages/modules/particles" }
-nativeview-particles-skia = { path = "packages/modules/particles/skia" }
-nativeview-particles-tui = { path = "packages/modules/particles/tui" }
-nativeview-particles-web = { path = "packages/modules/particles/web" }
+nativeview-lottie = { version = "=0.1.0", path = "packages/modules/lottie" }
+nativeview-lottie-skia = { version = "=0.1.0", path = "packages/modules/lottie/skia" }
+nativeview-lottie-tui = { version = "=0.1.0", path = "packages/modules/lottie/tui" }
+nativeview-lottie-web = { version = "=0.1.0", path = "packages/modules/lottie/web" }
+nativeview-particles = { version = "=0.1.0", path = "packages/modules/particles" }
+nativeview-particles-skia = { version = "=0.1.0", path = "packages/modules/particles/skia" }
+nativeview-particles-tui = { version = "=0.1.0", path = "packages/modules/particles/tui" }
+nativeview-particles-web = { version = "=0.1.0", path = "packages/modules/particles/web" }
 nativeview-progress = { version = "=0.1.0", path = "packages/modules/progress" }
 nativeview-progress-skia = { version = "=0.1.0", path = "packages/modules/progress/skia" }
 nativeview-progress-tui = { version = "=0.1.0", path = "packages/modules/progress/tui" }
 nativeview-progress-web = { version = "=0.1.0", path = "packages/modules/progress/web" }
 nativeview-scroll-physics = { version = "=0.1.0", path = "packages/modules/scroll-physics" }
-nativeview-secure-store = { path = "packages/modules/secure-store" }
+nativeview-secure-store = { version = "=0.1.0", path = "packages/modules/secure-store" }
 nativeview-segmented-control = { version = "=0.1.0", path = "packages/modules/segmented-control" }
 nativeview-segmented-control-skia = { version = "=0.1.0", path = "packages/modules/segmented-control/skia" }
 nativeview-segmented-control-tui = { version = "=0.1.0", path = "packages/modules/segmented-control/tui" }
@@ -517,26 +517,26 @@ nativeview-select-tui = { version = "=0.1.0", path = "packages/modules/select/tu
 nativeview-select-web = { version = "=0.1.0", path = "packages/modules/select/web" }
 nativeview-shader = { version = "=0.1.0", path = "packages/modules/shader" }
 nativeview-shader-compiler = { version = "=0.1.0", path = "packages/modules/shader/compiler" }
-nativeview-shader-skia = { path = "packages/modules/shader/skia" }
+nativeview-shader-skia = { version = "=0.1.0", path = "packages/modules/shader/skia" }
 nativeview-shader-tui = { version = "=0.1.0", path = "packages/modules/shader/tui" }
-nativeview-shader-web = { path = "packages/modules/shader/web" }
+nativeview-shader-web = { version = "=0.1.0", path = "packages/modules/shader/web" }
 nativeview-share = { version = "=0.1.0", path = "packages/modules/share" }
-nativeview-share-web = { path = "packages/modules/share/web" }
+nativeview-share-web = { version = "=0.1.0", path = "packages/modules/share/web" }
 nativeview-shortcuts = { version = "=0.1.0", path = "packages/modules/shortcuts" }
-nativeview-shortcuts-web = { path = "packages/modules/shortcuts/web" }
+nativeview-shortcuts-web = { version = "=0.1.0", path = "packages/modules/shortcuts/web" }
 nativeview-slider = { version = "=0.1.0", path = "packages/modules/slider" }
 nativeview-slider-skia = { version = "=0.1.0", path = "packages/modules/slider/skia" }
 nativeview-slider-tui = { version = "=0.1.0", path = "packages/modules/slider/tui" }
 nativeview-slider-web = { version = "=0.1.0", path = "packages/modules/slider/web" }
 nativeview-splash = { version = "=0.1.0", path = "packages/modules/splash" }
-nativeview-splash-skia = { path = "packages/modules/splash/skia" }
-nativeview-splash-web = { path = "packages/modules/splash/web" }
+nativeview-splash-skia = { version = "=0.1.0", path = "packages/modules/splash/skia" }
+nativeview-splash-web = { version = "=0.1.0", path = "packages/modules/splash/web" }
 nativeview-stepper = { version = "=0.1.0", path = "packages/modules/stepper" }
 nativeview-stepper-skia = { version = "=0.1.0", path = "packages/modules/stepper/skia" }
 nativeview-stepper-tui = { version = "=0.1.0", path = "packages/modules/stepper/tui" }
 nativeview-stepper-web = { version = "=0.1.0", path = "packages/modules/stepper/web" }
-nativeview-storage = { path = "packages/modules/storage" }
-nativeview-storage-web = { path = "packages/modules/storage/web" }
+nativeview-storage = { version = "=0.1.0", path = "packages/modules/storage" }
+nativeview-storage-web = { version = "=0.1.0", path = "packages/modules/storage/web" }
 nativeview-svg = { version = "=0.1.0", path = "packages/modules/svg" }
 nativeview-svg-export = { version = "=0.1.0", path = "packages/modules/svg/svg" }
 nativeview-svg-macros = { version = "=0.1.0", path = "packages/modules/svg/macros" }
@@ -544,7 +544,7 @@ nativeview-svg-skia = { version = "=0.1.0", path = "packages/modules/svg/skia" }
 nativeview-svg-tui = { version = "=0.1.0", path = "packages/modules/svg/tui" }
 nativeview-svg-web = { version = "=0.1.0", path = "packages/modules/svg/web" }
 nativeview-system-env = { version = "=0.1.0", path = "packages/modules/system-env" }
-nativeview-system-env-web = { path = "packages/modules/system-env/web" }
+nativeview-system-env-web = { version = "=0.1.0", path = "packages/modules/system-env/web" }
 nativeview-text-input = { version = "=0.1.0", path = "packages/modules/text-input" }
 nativeview-text-input-skia = { version = "=0.1.0", path = "packages/modules/text-input/skia" }
 nativeview-text-input-tui = { version = "=0.1.0", path = "packages/modules/text-input/tui" }
@@ -558,20 +558,20 @@ nativeview-toggle-skia = { version = "=0.1.0", path = "packages/modules/toggle/s
 nativeview-toggle-tui = { version = "=0.1.0", path = "packages/modules/toggle/tui" }
 nativeview-toggle-web = { version = "=0.1.0", path = "packages/modules/toggle/web" }
 nativeview-tv = { version = "=0.1.0", path = "packages/modules/tv" }
-nativeview-tv-web = { path = "packages/modules/tv/web" }
-nativeview-video = { path = "packages/modules/video" }
-nativeview-video-tui = { path = "packages/modules/video/tui" }
-nativeview-video-web = { path = "packages/modules/video/web" }
+nativeview-tv-web = { version = "=0.1.0", path = "packages/modules/tv/web" }
+nativeview-video = { version = "=0.1.0", path = "packages/modules/video" }
+nativeview-video-tui = { version = "=0.1.0", path = "packages/modules/video/tui" }
+nativeview-video-web = { version = "=0.1.0", path = "packages/modules/video/web" }
 nativeview-web-auth = { version = "=0.1.0", path = "packages/modules/web-auth" }
-nativeview-web-auth-web = { path = "packages/modules/web-auth/web" }
-nativeview-web-element = { path = "packages/modules/web-element" }
-nativeview-web-element-web = { path = "packages/modules/web-element/web" }
+nativeview-web-auth-web = { version = "=0.1.0", path = "packages/modules/web-auth/web" }
+nativeview-web-element = { version = "=0.1.0", path = "packages/modules/web-element" }
+nativeview-web-element-web = { version = "=0.1.0", path = "packages/modules/web-element/web" }
 nativeview-web-html = { version = "=0.1.0", path = "packages/modules/web-html" }
 nativeview-web-html-web = { version = "=0.1.0", path = "packages/modules/web-html/web" }
-nativeview-webview = { path = "packages/modules/webview" }
-nativeview-webview-web = { path = "packages/modules/webview/web" }
-nativeview-widgets = { path = "packages/modules/widgets" }
-nativeview-widgets-macros = { path = "packages/modules/widgets/macros" }
+nativeview-webview = { version = "=0.1.0", path = "packages/modules/webview" }
+nativeview-webview-web = { version = "=0.1.0", path = "packages/modules/webview/web" }
+nativeview-widgets = { version = "=0.1.0", path = "packages/modules/widgets" }
+nativeview-widgets-macros = { version = "=0.1.0", path = "packages/modules/widgets/macros" }
 nativeview-example-kitchen-sink-app = { path = "examples/kitchen-sink", default-features = false }
 nativeview-studio-workspace-app = { path = "examples/studio-workspace", default-features = false }
 nativeview-example-issues-api = { path = "examples/fullstack-issues/api" }

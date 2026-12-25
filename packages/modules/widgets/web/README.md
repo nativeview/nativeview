@@ -1,19 +1,20 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-widgets-web`
 
-Web DOM & SSR Studio preview leaf for `packages/modules/widgets` (`docs/design/archive/widgets.md` §1.2, §3.2):
+[![crates.io](https://img.shields.io/crates/v/nativeview-widgets-web.svg)](https://crates.io/crates/nativeview-widgets-web)
+[![docs.rs](https://docs.rs/nativeview-widgets-web/badge.svg)](https://docs.rs/nativeview-widgets-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-- **`WidgetWebSystem`** (`WebTableSystem` for `nv.widget.style` and `nv.widget.action`):
-  - Synchronizes `data-nv-widget-accentable`, `data-nv-widget-privacy-sensitive`, `data-nv-widget-container-shape`, `data-nv-widget-image-accent`, and `data-nv-widget-action-id` (formatted on the stack with zero heap allocations), plus toggle/route hints with 100% SSR and live DOM commit/clear/detach parity.
-  - Call `WidgetWebSystem::register(&mut web_backend)` to register both table slots in one call.
-- **`WidgetPreviewSurface` & `WidgetPreviewConfig`**:
-  - Renders live multi-family Studio widget previews (`SystemSmall` through `AccessoryInline` and Live Activity families) across `Light`, `Dark`, and `Tinted` appearances with an interactive privacy-redaction toggle — compiling cleanly on both native and `wasm32-unknown-unknown` with zero native OS dependencies.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-## Verification
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-widgets-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/widgets/web)
 
-```bash
-cargo test -p nativeview-widgets-web
-cargo clippy -p nativeview-widgets-web --all-targets -- -D warnings
-cargo check --target wasm32-unknown-unknown -p nativeview-widgets-web
-cargo clippy --target wasm32-unknown-unknown -p nativeview-widgets-web -- -D warnings
-cargo bench -p nativeview-widgets-web -- --quick
-```
+Web DOM & SSR Studio preview leaf for `packages/modules/widgets`.
+
+Compiles identically on native targets and `wasm32-unknown-unknown` with zero native OS
+dependencies.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

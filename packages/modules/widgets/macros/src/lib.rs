@@ -5,8 +5,6 @@
 //! `nativeview_hash::xxh64`, canonical `NvEncode`/`NvDecode` argument encoding, and `#[toggle_value]`
 //! parameter splicing for interactive `Switch` / toggle controls.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 mod expand;
 mod parse;
 

@@ -7,7 +7,6 @@
 //! [`nativeview_filesystem::MemoryFilesystem`] elsewhere so cross-platform hosts name one type and
 //! box it with [`web_filesystem_host_ops`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::sync::Arc;

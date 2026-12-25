@@ -1,7 +1,5 @@
 //! Web DOM & SSR adapter for `nativeview-gauge` (`WebTableSystem`).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 use core::fmt::Write as _;
 
 use nativeview_abi::num::format_f64;

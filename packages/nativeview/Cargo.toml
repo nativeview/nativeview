@@ -11,7 +11,7 @@ keywords = ["gui", "ui", "cross-platform", "reactive", "native"]
 categories = ["gui", "web-programming", "rendering"]
 
 [package.metadata.docs.rs]
-features = ["fullstack", "headless", "markdown", "markdown-math", "docs", "tv", "rpc-wire", "rpc-web", "rpc-wasip2", "sync-web", "sync-server", "codegen"]
+features = ["fullstack", "headless", "editor", "markdown", "markdown-math", "docs", "tv", "rpc-wire", "rpc-web", "rpc-wasip2", "sync-web", "sync-server", "codegen"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [[example]]
@@ -414,6 +414,10 @@ fullstack = [
     "sync",
 ]
 
+editor = [
+    "dep:nativeview-editor",
+]
+
 markdown = [
     "ui",
     "dep:nativeview-markdown",
@@ -453,6 +457,7 @@ full = [
     "desktop",
     "gpu-canvas-skia",
     "tui",
+    "editor",
     "markdown",
     "markdown-math",
     "docs",
@@ -502,6 +507,7 @@ nativeview-backend-web-runtime = { workspace = true, optional = true }
 
 # Framework
 nativeview-docs = { version = "=0.1.0", path = "../framework/docs", default-features = false, features = ["compile", "highlight-core"], optional = true }
+nativeview-editor = { workspace = true, optional = true }
 nativeview-http-hyper = { workspace = true, optional = true }
 nativeview-http-wasip2 = { workspace = true, optional = true }
 nativeview-http-web = { version = "=0.1.0", path = "../framework/http-web", default-features = false, optional = true }

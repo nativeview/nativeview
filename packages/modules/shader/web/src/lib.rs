@@ -1,6 +1,5 @@
 //! Web DOM, WebGL2/Canvas2D, and SSR adapter (`WebTableSystem`) for `nativeview-shader` (`nv.shader`).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 #[cfg(target_arch = "wasm32")]

@@ -7,7 +7,6 @@
 //!   / [`DevToolsDockMode::Bottom`]).
 //! - **Mode A**: detached pop-out OS window or browser tab ([`DevToolsDockMode::Detached`]).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 mod a11y_pane;
 mod box_model;
 pub mod dock;

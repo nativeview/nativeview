@@ -3,8 +3,15 @@ name = "nativeview-inspector"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Pure-spec visual layout inspector capability for Native View Engine"
-publish = false
+include = ["Cargo.toml", "README.md", "docs/**", "src/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-layout = { workspace = true }

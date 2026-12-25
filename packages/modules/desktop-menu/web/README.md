@@ -1,9 +1,22 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-desktop-menu-web`
 
-Pure-WASM browser leaf for `nativeview-desktop-menu`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-desktop-menu-web.svg)](https://crates.io/crates/nativeview-desktop-menu-web)
+[![docs.rs](https://docs.rs/nativeview-desktop-menu-web/badge.svg)](https://docs.rs/nativeview-desktop-menu-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Behavior
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `WebDesktopMenu::capabilities()` honestly returns `DesktopMenuCapabilities { has_app_menu_bar: false, has_window_menu_bar: false, has_native_context_menu: false, has_system_tray: false }` with zero heap allocations so `nativeview-ui` renders portable in-window menus on browsers.
-- Mutating calls still run strict ingress DAG & RGBA validation (`InvalidArg` on malformed input) and return `ServiceError::Unsupported` on valid input.
-- Re-exports `Accelerator`, `AcceleratorKey`, `AcceleratorPlatform`, `Modifiers`, `MenuBuilder`, and `MenuTree` for zero-alloc browser shortcut matching.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-desktop-menu-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/desktop-menu/web)
+
+Pure-WASM browser leaf for `nativeview-desktop-menu` (`NV_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`).
+
+Browsers have no OS menu bar, native OS context menu hook, or system tray icon API, so
+[`WebDesktopMenu::capabilities`](https://docs.rs/nativeview-desktop-menu-web/latest/nativeview_desktop_menu_web/?search=WebDesktopMenu%3A%3Acapabilities) honestly returns all-`false` (`0` heap allocations) so apps
+gracefully render portable `nativeview-ui` in-window menus while reusing zero-alloc shortcut matching
+via [`Accelerator`](https://docs.rs/nativeview-desktop-menu-web/latest/nativeview_desktop_menu_web/?search=Accelerator).
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

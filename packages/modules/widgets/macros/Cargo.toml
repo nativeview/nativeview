@@ -3,8 +3,14 @@ name = "nativeview-widgets-macros"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Procedural macros (#[widget_action], #[widget_rpc]) for NV cross-platform widgets"
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lib]
 proc-macro = true

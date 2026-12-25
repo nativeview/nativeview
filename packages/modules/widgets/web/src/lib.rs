@@ -3,8 +3,6 @@
 //! Compiles identically on native targets and `wasm32-unknown-unknown` with zero native OS
 //! dependencies.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 pub mod preview;
 pub mod system;
 

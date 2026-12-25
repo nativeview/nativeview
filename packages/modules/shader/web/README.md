@@ -1,15 +1,17 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-shader-web`
+
+[![crates.io](https://img.shields.io/crates/v/nativeview-shader-web.svg)](https://crates.io/crates/nativeview-shader-web)
+[![docs.rs](https://docs.rs/nativeview-shader-web/badge.svg)](https://docs.rs/nativeview-shader-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
+
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
+
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-shader-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/shader/web)
 
 Web DOM, WebGL2/Canvas2D, and SSR adapter (`WebTableSystem`) for `nativeview-shader` (`nv.shader`).
 
-Emits `<canvas data-nv-shader="..." data-nv-shader-preset="...">` markup plus deterministic CSS gradient fallbacks for zero-JS SSR. On `wasm32`, mounts a WebGL2 fragment shader using the single-sourced GLSL ES 3.00 lowering (or custom `ShaderSource::glsl_es300`) with an automatic Canvas2D CPU-reference fallback when WebGL2 is unavailable.
+## License
 
-## Usage
-
-```rust
-use nativeview_backend_web::WebBackend;
-use nativeview_shader_web::ShaderWebSystem;
-
-let mut backend = WebBackend::new();
-backend.register_table_system(ShaderWebSystem::new());
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -3,7 +3,14 @@ name = "nativeview-gpu-canvas-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Web DOM and SSR leaf adapter (WebTableSystem) for nativeview-gpu-canvas (nv.gpu_surface)."
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-backend-web = { workspace = true }

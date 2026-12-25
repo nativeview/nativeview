@@ -2,12 +2,13 @@
 
 # `nativeview-storage`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-storage.svg)](https://crates.io/crates/nativeview-storage)
+[![docs.rs](https://docs.rs/nativeview-storage/badge.svg)](https://docs.rs/nativeview-storage)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/storage) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/storage)
+[Docs](https://nativeview.org/docs/modules/storage) · [API Reference](https://docs.rs/nativeview-storage) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/storage)
 
 Embedded crash-safe binary key-value store for persistent application state, offline caches,
 and structured local records. Each namespace uses an append-only write-ahead log (WAL) with
@@ -27,15 +28,15 @@ fn main() -> Result<(), StorageError> {
 }
 ```
 
-For multi-namespace persistence on disk, use `NativeStorage::with_root_dir` via
-`StorageBackend`; for headless tests, use `MemoryStorage`.
+For multi-namespace persistence on disk, use [`NativeStorage::with_root_dir`](https://docs.rs/nativeview-storage/latest/nativeview_storage/?search=NativeStorage%3A%3Awith_root_dir) via
+[`StorageBackend`](https://docs.rs/nativeview-storage/latest/nativeview_storage/?search=StorageBackend); for headless tests, use [`MemoryStorage`](https://docs.rs/nativeview-storage/latest/nativeview_storage/?search=MemoryStorage).
 
 ## Platforms
 
-- **iOS, macOS, Android, Windows, Linux:** `NativeStorage` / `KvStore` (`.nv-wal` on disk)
+- **iOS, macOS, Android, Windows, Linux:** [`NativeStorage`](https://docs.rs/nativeview-storage/latest/nativeview_storage/?search=NativeStorage) / [`KvStore`](https://docs.rs/nativeview-storage/latest/nativeview_storage/?search=KvStore) (`.nv-wal` on disk)
 - **Web (WASM):** `nativeview-storage-web` (`BrowserStorage` over `window.localStorage`)
 - **Apple / Android / C++20 / Dart & Flutter:** Native and Direct-FFI host bindings in `packages/modules/storage/`
-- **Tests:** `MemoryStorage` / `KvStore::in_memory`
+- **Tests:** [`MemoryStorage`](https://docs.rs/nativeview-storage/latest/nativeview_storage/?search=MemoryStorage) / [`KvStore::in_memory`](https://docs.rs/nativeview-storage/latest/nativeview_storage/?search=KvStore%3A%3Ain_memory)
 
 ## Guides
 

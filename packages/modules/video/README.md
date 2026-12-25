@@ -2,21 +2,22 @@
 
 # `nativeview-video`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-video.svg)](https://crates.io/crates/nativeview-video)
+[![docs.rs](https://docs.rs/nativeview-video/badge.svg)](https://docs.rs/nativeview-video)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/video) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/video)
+[Docs](https://nativeview.org/docs/modules/video) · [API Reference](https://docs.rs/nativeview-video) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/video)
 
 Cross-platform video playback for Native View Engine.
 
-`nativeview-video` splits playback into a synchronous control plane (`DirectVideoClient`,
-`VideoBackend`, `MemoryVideo`) for session lifecycle, seeking, audio/rate controls, and
-push events (`VideoEvent`), and a slim presentation table (`VideoPlayer`) that binds a live
-`session_id` to a layout node with aspect fit (`VideoResizeMode`), texture sampling
-(`ImageSampling`), poster, and SSR bootstrap fields. Single-source media URI and parameter
-validation live in `policy`.
+`nativeview-video` splits playback into a synchronous control plane ([`DirectVideoClient`](https://docs.rs/nativeview-video/latest/nativeview_video/?search=DirectVideoClient),
+[`VideoBackend`](https://docs.rs/nativeview-video/latest/nativeview_video/?search=VideoBackend), [`MemoryVideo`](https://docs.rs/nativeview-video/latest/nativeview_video/?search=MemoryVideo)) for session lifecycle, seeking, audio/rate controls, and
+push events ([`VideoEvent`](https://docs.rs/nativeview-video/latest/nativeview_video/?search=VideoEvent)), and a slim presentation table ([`VideoPlayer`](https://docs.rs/nativeview-video/latest/nativeview_video/?search=VideoPlayer)) that binds a live
+`session_id` to a layout node with aspect fit ([`VideoResizeMode`](https://docs.rs/nativeview-video/latest/nativeview_video/?search=VideoResizeMode)), texture sampling
+([`ImageSampling`](https://docs.rs/nativeview-video/latest/nativeview_video/?search=ImageSampling)), poster, and SSR bootstrap fields. Single-source media URI and parameter
+validation live in [`policy`](https://docs.rs/nativeview-video/latest/nativeview_video/?search=policy).
 
 ## Quickstart
 
@@ -62,7 +63,7 @@ fn main() -> Result<(), NvModStatus> {
 | **Linux (GTK4 / Qt 6)** | GStreamer 1.0 (`playbin3`/`playbin`) or Qt Multimedia (`QMediaPlayer`) |
 | **Web (WASM)** | `nativeview-video-web` (`HTMLVideoElement`, allows `blob:` URIs) |
 | **Skia / Flutter** | `nativeview-video-skia` (`VideoFrameHub`) and `nativeview_video_flutter` |
-| **Tests** | `MemoryVideo` |
+| **Tests** | [`MemoryVideo`](https://docs.rs/nativeview-video/latest/nativeview_video/?search=MemoryVideo) |
 
 Full task-oriented guides live in `packages/modules/video/docs/`.
 

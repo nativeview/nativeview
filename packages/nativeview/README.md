@@ -104,6 +104,7 @@ assert!(tree.contains("NativeView Headless"));
 | `query` | Flat-SoA reactive query cache, optimistic layers, and `NV0Q` hydration | [`query`](https://docs.rs/nativeview-query), [`query_view`](https://docs.rs/nativeview-query-view) |
 | `sync` / `sync-web` / `sync-server` | Sans-I/O CRDT [`SyncDoc`](https://docs.rs/nativeview-sync) rooms and zero-alloc presence | [`sync`](https://docs.rs/nativeview-sync), [`sync_view`](https://docs.rs/nativeview-sync-view), [`sync_web`](https://docs.rs/nativeview-sync-web), [`sync_server`](https://docs.rs/nativeview-sync-server) |
 | `fullstack` | Convenience preset: `ui` + `router` + `rpc` + `query` + `ssr` + `sync` | All fullstack modules |
+| `editor` | Headless collaborative CRDT block editor model, commands, and undo/redo | [`editor`](https://docs.rs/nativeview-editor) |
 | `markdown` / `markdown-math` | Standalone Markdown/MDX views, streaming renderer, native editor, optional LaTeX math | [`markdown`](https://docs.rs/nativeview-markdown), [`mdx`](https://docs.rs/nativeview-mdx), [`math`](https://docs.rs/nativeview-math) (`markdown-math`) |
 | `docs` | Documentation site shell & MDX/syntax highlighting | [`docs`](https://docs.rs/nativeview-docs), [`markdown`](https://docs.rs/nativeview-markdown), [`mdx`](https://docs.rs/nativeview-mdx) |
 | `tv` | 2D geometric spatial D-Pad / Gamepad focus engine | [`modules::tv`](https://docs.rs/nativeview-tv) |

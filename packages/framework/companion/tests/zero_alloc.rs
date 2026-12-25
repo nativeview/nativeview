@@ -97,3 +97,34 @@ fn steady_state_idle_launcher_and_dev_sheet_ticks_are_zero_alloc() {
     );
     drop(Arc::clone(&controller));
 }
+
+#[test]
+fn open_to_loading_frame_owner_thread_completes_without_blocking() {
+    let origin = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stalled origin");
+    let target = format!("http://{}/docs", origin.local_addr().expect("local addr"));
+    let loading = CompanionController::new(nativeview_companion::CompanionConfig {
+        allow_local_dev: true,
+        ..nativeview_companion::CompanionConfig::default()
+    });
+    let mut surface = SurfaceRuntime::new(
+        SurfaceId::new(3, 0),
+        Viewport {
+            width: 480.0,
+            height: 840.0,
+            scale_factor: 2.0,
+        },
+    );
+    loading
+        .attach_primary(surface.weak_ref())
+        .expect("attach primary");
+    surface.tick_ex(1.0 / 60.0, 16).expect("warmup tick");
+    let ((), stats) = measure_allocs(|| {
+        loading.open_url(&target).expect("open_url");
+        surface.tick_ex(1.0 / 60.0, 32).expect("loading tick");
+    });
+    loading.go_home().expect("go_home");
+    assert!(
+        stats.allocs < 2048,
+        "open-to-loading-frame should stay bounded on the owner thread (got {stats:?})"
+    );
+}

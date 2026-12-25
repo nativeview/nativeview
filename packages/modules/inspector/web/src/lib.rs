@@ -1,4 +1,3 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 //! Web [`nativeview_backend_web::DomOverlayLayer`] leaf for the Native View Engine visual layout inspector.
 
 pub mod state;

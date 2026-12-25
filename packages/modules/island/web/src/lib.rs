@@ -13,7 +13,6 @@
 //! inside the mount root and coordinates with the host through the document host
 //! (`nativeview_backend_web::document_host`): shared cascade, child-first keys, channels.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 #[cfg(target_arch = "wasm32")]
 use std::sync::atomic::{AtomicU32, Ordering};

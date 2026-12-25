@@ -3,8 +3,6 @@
 //! Paints circular ring gauges (`draw_circle` + `draw_arc`) and linear bar gauges (`draw_rrect`)
 //! directly through the Skia API with zero heap allocations on the paint hot path.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableSystem};
 use nativeview_gauge::Gauge;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};

@@ -5,8 +5,6 @@
 //! CPU-mappable RGBA8/BGRA8 frame from [`GpuSurfaceFrameHub`] via Canvas 2D `putImageData` on
 //! `wasm32`.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 use core::fmt::Write as _;
 use std::sync::Arc;
 

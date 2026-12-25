@@ -2,15 +2,16 @@
 
 # `nativeview-particles`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-particles.svg)](https://crates.io/crates/nativeview-particles)
+[![docs.rs](https://docs.rs/nativeview-particles/badge.svg)](https://docs.rs/nativeview-particles)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/particles) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/particles)
+[Docs](https://nativeview.org/docs/modules/particles) · [API Reference](https://docs.rs/nativeview-particles) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/particles)
 
 Declarative particle emitter table (`nv.particles`), zero-allocation deterministic simulation
-pool (`ParticlePool`), and ergonomic `view!` presets for Native View Engine.
+pool ([`ParticlePool`](https://docs.rs/nativeview-particles/latest/nativeview_particles/?search=ParticlePool)), and ergonomic `view!` presets for Native View Engine.
 
 `nv.particles` maps to platform-native `CAEmitterLayer` + `CAEmitterCell` on Apple (iOS UIKit,
 macOS AppKit, SwiftUI) and a deterministic zero-alloc fixed-capacity particle engine across

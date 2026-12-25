@@ -3,8 +3,23 @@ name = "nativeview-document-extract"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Cross-platform document text extraction (PDF, DOCX, HTML, RTF, plain text) and OS-native OCR capability module"
-publish = false
+include = [
+    "/Cargo.toml",
+    "/README.md",
+    "/build.rs",
+    "/docs/**",
+    "/src/**",
+    "/tests/**",
+    "/benches/**",
+    "/apple/Sources/NativeViewDocumentExtractAppleCore/**",
+]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []

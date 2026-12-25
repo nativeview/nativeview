@@ -3,8 +3,14 @@ name = "nativeview-desktop-menu-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Pure-WASM browser leaf for nativeview-desktop-menu honestly advertising all-false OS menu/tray capabilities and re-exporting zero-alloc accelerator matching for Web fallback menus"
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

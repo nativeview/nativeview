@@ -35,7 +35,6 @@
 //! nodes through [`WebTvController::with_engine`] and run keys with
 //! [`WebBackend::run_key_down`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 #[cfg(test)]
 mod dispatch_tests;

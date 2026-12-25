@@ -1,21 +1,17 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-gauge-web`
 
-Thin Web (`nativeview-backend-web`) leaf adapter rendering `nativeview-gauge` `Gauge` nodes across SSR and
-live `wasm32` DOM.
+[![crates.io](https://img.shields.io/crates/v/nativeview-gauge-web.svg)](https://crates.io/crates/nativeview-gauge-web)
+[![docs.rs](https://docs.rs/nativeview-gauge-web/badge.svg)](https://docs.rs/nativeview-gauge-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exports `GaugeWebSystem` implementing `WebTableSystem` for `Gauge` (`nv.gauge`).
-- Linear styles emit native `<meter min max value>` elements; circular styles emit an accessible
-  `<div role="meter" aria-valuemin aria-valuemax aria-valuenow aria-label>` with an inline SVG ring.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-gauge-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/gauge/web)
 
-## Invariants
+Web DOM & SSR adapter for `nativeview-gauge` (`WebTableSystem`).
 
-- Leaf backend adapter only; `nativeview-backend-web` has zero dependency on `nativeview-gauge`.
-- Escapes all user-supplied label and value text before emitting SSR or live inner HTML.
+## License
 
-## Verification
-
-```bash
-cargo test -p nativeview-gauge-web
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

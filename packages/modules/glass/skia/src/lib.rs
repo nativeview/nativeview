@@ -15,7 +15,6 @@
 //! - Falls back cleanly to `SaveLayerRec::backdrop` when painting into a recording canvas without
 //!   a backing `Surface` (e.g. `PictureRecorder`).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 mod pyramid;

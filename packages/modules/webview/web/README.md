@@ -1,19 +1,25 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-webview-web`
 
-Thin Web (`nativeview-backend-web`) leaf adapter providing the generated `export_web_view_web_host!` binding (`WebWebView`, ADR-018) over `js/host.js` + `nv_webview_policy.generated.js` and the zero-state SSR-bootstrap `WebViewWebSystem` (`nv.web_view`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-webview-web.svg)](https://crates.io/crates/nativeview-webview-web)
+[![docs.rs](https://docs.rs/nativeview-webview-web/badge.svg)](https://docs.rs/nativeview-webview-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exports `WebWebView` (`WebWebViewHost` on `wasm32`, `MemoryWebView` elsewhere), `web_web_view`, `web_web_view_host_ops`, `WebWebViewEvents`, `subscribe_web_web_view`, and `WebViewWebSystem`.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-webview-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/webview/web)
 
-## Invariants
+Browser leaf of `nativeview-webview` (`NV_MOD_WEB_VIEW_SERVICE_ID = 0x001B`, `nv.web_view`):
+- Generated `export_web_view_web_host!` binding (ADR-018) over `js/host.js` + single-sourced
+  `nv_webview_policy.generated.js`, whose sandboxed `HTMLIFrameElement` controller implements
+  `WebViewProvider`.
+- Zero-state [`WebViewWebSystem`](https://docs.rs/nativeview-webview-web/latest/nativeview_webview_web/?search=WebViewWebSystem) DOM / SSR presentation adapter of `WebView`.
 
-- Leaf backend adapter only; `nativeview-backend-web` has zero dependency on `nativeview-webview`.
-- `commit_node` never writes `iframe.src` directly; SSR hydration adopts matching `src` without reload; `window` `"message"` listener attaches lazily and filters by `ev.source === iframe.contentWindow`.
-- Rejects `javascript:` / `data:` / control-character URLs via single-sourced `WEBVIEW_POLICY` (`nv_webview_policy.generated.js`).
+[`WebWebView`](https://docs.rs/nativeview-webview-web/latest/nativeview_webview_web/?search=WebWebView) is `WebWebViewHost` on `wasm32` and [`nativeview_webview::MemoryWebView`](https://docs.rs/nativeview-webview/latest/nativeview_webview/?search=MemoryWebView)
+elsewhere (native tests of web hosts): hosts create it with [`web_web_view`](https://docs.rs/nativeview-webview-web/latest/nativeview_webview_web/?search=web_web_view), box it with
+[`web_web_view_host_ops`](https://docs.rs/nativeview-webview-web/latest/nativeview_webview_web/?search=web_web_view_host_ops), and route its events with [`subscribe_web_web_view`](https://docs.rs/nativeview-webview-web/latest/nativeview_webview_web/?search=subscribe_web_web_view).
 
-## Verification
+## License
 
-```bash
-cargo test --locked -p nativeview-webview-web
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -96,9 +96,10 @@ fn main() {
         return;
     }
 
+    let core_inc = nativeview_module_build::core_include_dir();
     if let Err(missing) = nativeview_module_build::require_headers([
-        "cxx/include/nv/layout_yoga/nv_shim_abi.generated.h",
-        "../../core/host-cxx/include/nv/generated/nv_abi.generated.h",
+        PathBuf::from("cxx/include/nv/layout_yoga/nv_shim_abi.generated.h"),
+        core_inc.join("nv/generated/nv_abi.generated.h"),
     ]) {
         println!(
             "cargo::error=nativeview-layout-yoga: {missing} (or set `NV_DISABLE_YOGA=1` to build without RN Yoga)"
@@ -112,7 +113,7 @@ fn main() {
         .std("c++20")
         .include(&yoga_root)
         .include("cxx/include")
-        .include("../../core/host-cxx/include")
+        .include(core_inc)
         .file("c_api/shim.cpp")
         .files(&cpp_files)
         .warnings(false);

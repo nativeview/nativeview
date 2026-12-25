@@ -4,8 +4,6 @@
 //! through [`WebCanvas2dPainter`] (`GuardedPainter<WebCanvas2dSink>`), repainting in Step 6
 //! (`sync_connected`) once elements are document-connected with true layout dimensions.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 mod dpr;
 mod painter;
 

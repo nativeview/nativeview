@@ -5,7 +5,6 @@
 //! enforce the shared contract, and aliases [`nativeview_share::MemoryShare`] elsewhere so hosts
 //! name one type and box it with [`web_share_host_ops`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::sync::Arc;

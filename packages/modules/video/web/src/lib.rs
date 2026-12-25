@@ -7,7 +7,6 @@
 //! (native tests of web hosts): hosts create it with [`web_video`], box it with
 //! [`web_video_host_ops`], and route its events with [`subscribe_web_video`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod system;
 

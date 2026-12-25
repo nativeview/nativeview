@@ -3,8 +3,14 @@ name = "nativeview-particles-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Web DOM & Canvas2D WebTableSystem adapter for nativeview-particles (nv.particles) with 0 Hz idle rAF and pointer-events pass-through."
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-backend-web = { workspace = true }

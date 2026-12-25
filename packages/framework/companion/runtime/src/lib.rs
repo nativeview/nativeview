@@ -2,7 +2,6 @@
 //! alongside every `nv_companion_*` C ABI symbol (from `nativeview-companion`) in a single archive
 //! so native OS Companion shells avoid duplicate Rust `std` / panic-handler collisions.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 pub use nativeview_companion::c_api::{

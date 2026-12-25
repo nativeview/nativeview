@@ -3,8 +3,14 @@ name = "nativeview-lottie-tui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "TUI TuiTableSystem adapter for nativeview-lottie (nv.lottie) rendering vector strokes/fills as terminal cells with 0 Hz idle."
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

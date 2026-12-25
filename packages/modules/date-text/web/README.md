@@ -1,21 +1,17 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-date-text-web`
 
-Thin Web (`nativeview-backend-web`) leaf adapter rendering `nativeview-date-text` `DateText` nodes as semantic
-HTML `<time datetime="...">` elements across SSR and live `wasm32` DOM.
+[![crates.io](https://img.shields.io/crates/v/nativeview-date-text-web.svg)](https://crates.io/crates/nativeview-date-text-web)
+[![docs.rs](https://docs.rs/nativeview-date-text-web/badge.svg)](https://docs.rs/nativeview-date-text-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exports `DateTextWebSystem` implementing `WebTableSystem` for `DateText` (`nv.date_text`).
-- Formats text via `DateTextRef::format_at` and emits valid ISO-8601 UTC `datetime` attributes.
-- Supports `DateTextWebSystem::with_fixed_now(epoch_s)` for deterministic SSR and tests.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-date-text-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/date-text/web)
 
-## Invariants
+Web DOM & SSR adapter for `nativeview-date-text` (`WebTableSystem`).
 
-- Leaf backend adapter only; `nativeview-backend-web` has zero dependency on `nativeview-date-text`.
-- Escapes fallback text cleanly before emitting SSR or live inner HTML.
+## License
 
-## Verification
-
-```bash
-cargo test -p nativeview-date-text-web
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

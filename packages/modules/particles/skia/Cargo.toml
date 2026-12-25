@@ -3,8 +3,14 @@ name = "nativeview-particles-skia"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Skia SkiaTableSystem adapter for nativeview-particles (nv.particles) with zero-alloc simulation and 0 Hz idle."
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-backend-skia = { workspace = true }

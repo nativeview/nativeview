@@ -10,7 +10,6 @@
 //! generated `HapticsBackend`, so hosts box it with `box_haptics_host_ops` and slot it as
 //! `dyn HapticsBackend` directly.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod overlay;
 

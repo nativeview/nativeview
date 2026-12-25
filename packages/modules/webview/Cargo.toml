@@ -3,8 +3,15 @@ name = "nativeview-webview"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Cross-platform embedded WebView module for Native View Engine: native WKWebView, Android WebView, WebView2, WebKitGTK, Qt WebEngine, sandboxed Web iframe, URL safety policy, and MemoryWebView test backend"
-publish = false
+include = ["Cargo.toml", "README.md", "build.rs", "docs/**", "src/**", "tests/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []

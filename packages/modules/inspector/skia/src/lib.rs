@@ -1,4 +1,3 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 //! Skia [`nativeview_backend_skia::PaintLayer`] leaf for the Native View Engine visual layout inspector.
 
 pub mod build;

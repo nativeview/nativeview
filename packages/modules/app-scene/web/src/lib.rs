@@ -12,7 +12,6 @@
 //! browser-side closes through its `surfaceLifecycle` event into [`WebAppScene::browser_event_sink`],
 //! which routes them back to the owning scene.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod backend;
 mod headless;

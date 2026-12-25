@@ -3,11 +3,14 @@ name = "nativeview-companion-runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
 description = "Unified staticlib leaf re-exporting nv_runtime_get_interface and nv_companion_* C ABI symbols in a single Rust archive."
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lib]
 name = "nv_companion_runtime"

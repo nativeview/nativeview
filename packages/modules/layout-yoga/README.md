@@ -2,21 +2,22 @@
 
 # `nativeview-layout-yoga`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-layout-yoga.svg)](https://crates.io/crates/nativeview-layout-yoga)
+[![docs.rs](https://docs.rs/nativeview-layout-yoga/badge.svg)](https://docs.rs/nativeview-layout-yoga)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/layout-yoga) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/layout-yoga)
+[Docs](https://nativeview.org/docs/modules/layout-yoga) · [API Reference](https://docs.rs/nativeview-layout-yoga) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/layout-yoga)
 
 Opt-in React Native Yoga C++20 [`nativeview_layout::StoreLayoutEngine`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=StoreLayoutEngine) for `native-view-engine`.
 
 When built with Yoga C++20 sources (from `RN_REACT_COMMON_DIR`, `RN_COMMON_DIR`, or the cache
 populated by `scripts/fetch-yoga.sh`), `build.rs` compiles `facebook/yoga` and links
-`YogaLayoutEngine` directly to `NodeStore` word tables with `TextMeasurer` and
+[`YogaLayoutEngine`](https://docs.rs/nativeview-layout-yoga/latest/nativeview_layout_yoga/?search=YogaLayoutEngine) directly to `NodeStore` word tables with `TextMeasurer` and
 `LeafMeasureHook` callbacks. Without Yoga sources, or on `wasm32` / `NV_DISABLE_YOGA=1`, the
-crate still compiles cleanly with `YogaLayoutEngine::is_available()` returning `false` and
-`YogaLayoutEngine::new()` returning `YogaUnavailableError`.
+crate still compiles cleanly with [`YogaLayoutEngine::is_available()`](https://docs.rs/nativeview-layout-yoga/latest/nativeview_layout_yoga/?search=YogaLayoutEngine%3A%3Ais_available) returning `false` and
+[`YogaLayoutEngine::new()`](https://docs.rs/nativeview-layout-yoga/latest/nativeview_layout_yoga/?search=YogaLayoutEngine%3A%3Anew) returning [`YogaUnavailableError`](https://docs.rs/nativeview-layout-yoga/latest/nativeview_layout_yoga/?search=YogaUnavailableError).
 
 **Rust-only crate:** `nativeview-layout-yoga` is an internal `StoreLayoutEngine` adapter that
 runs inside the Rust runtime before scene publication and does not ship Swift, Kotlin, Dart,

@@ -16,6 +16,12 @@ use crate::error::CodegenError;
 
 /// Where the core C runtime lives in a checkout.
 const HOST_ROOT: &str = "packages/core/host-cxx";
+/// Shared pure-C11 module headers outside `packages/core/host-cxx` that module OS cores include
+/// via `<nv/...>` (`(checkout_rel_path, runtime_rel_path)`).
+const EXTRA_CHECKOUT_HEADERS: &[(&str, &str)] = &[(
+    "cxx/include/nv/os_modules/win_display_layout.h",
+    "include/nv/os_modules/win_display_layout.h",
+)];
 /// The subtrees of [`HOST_ROOT`] the closure may contain: `<nv/...>` resolves below `include`.
 pub const CORE_C_RUNTIME_DIRS: &[&str] = &["include", "apple"];
 /// Files a module or backend OS core uses directly, relative to [`HOST_ROOT`].
@@ -73,6 +79,20 @@ fn collect(generated: &[GeneratedFile], checkout: &Path) -> Result<Vec<Generated
         }
         files.push(GeneratedFile {
             relative_path: rel,
+            content,
+        });
+    }
+    let checkout_canon = checkout
+        .canonicalize()
+        .map_err(|e| format!("core C runtime: {}: {e}", checkout.display()))?;
+    for &(checkout_rel, runtime_rel) in EXTRA_CHECKOUT_HEADERS {
+        if !seen.insert(runtime_rel.to_owned()) {
+            continue;
+        }
+        let content = read_inside(&checkout_canon, checkout_rel)
+            .map_err(|e| format!("core C runtime: {checkout_rel}: {e}"))?;
+        files.push(GeneratedFile {
+            relative_path: runtime_rel.to_owned(),
             content,
         });
     }
@@ -201,6 +221,7 @@ mod tests {
             "include/nv/generated/nv_wire_c11.generated.h",
             "include/nv/host/api.h",
             "include/nv/host/platform/apple_foundation.h",
+            "include/nv/os_modules/win_display_layout.h",
         ] {
             assert!(paths.contains(&path), "{path} is missing from {paths:?}");
         }

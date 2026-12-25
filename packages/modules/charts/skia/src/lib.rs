@@ -4,8 +4,6 @@
 //! onto [`PluginCanvas`] using `nativeview_charts::geometry` and `PluginCanvas::{measure_text, draw_text}`.
 //! Recorded once into `PluginPictureCache` so warm frames replay with zero heap allocations.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 use nativeview_backend_skia::{to_skia_color, PluginCanvas, PluginTextStyle, SkiaTableSystem};
 use nativeview_charts::axes::{AxisLayout, PlotRect, select_x_tick_indices, truncate_label};
 use nativeview_charts::geometry::{

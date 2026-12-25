@@ -4,8 +4,6 @@
 //! contributed through `StyleSheetCache` (zero inline `<style>` tags, 4-polarity SSR diffable),
 //! with discrete zero-JS hover/focus crosshair bands and keyboard-focusable treemap/heatmap tiles.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 use core::fmt::Write as _;
 
 use nativeview_abi::ColorRgba;

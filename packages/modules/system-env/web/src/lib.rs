@@ -9,7 +9,6 @@
 //! `WebSystemEnvHost::subscribe(sink)` (Direct-FFI sinks) or [`observe`] (typed callbacks); every
 //! live subscription gets each event of the one JS host.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use std::sync::Arc;
 

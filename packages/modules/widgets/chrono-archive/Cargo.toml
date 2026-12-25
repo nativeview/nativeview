@@ -3,8 +3,15 @@ name = "nativeview-widgets-chrono-archive"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Experimental opt-in compiler from NvSceneView to Apple 0xD1561A71 .chrono-timeline DisplayList Protobuf archives"
-publish = false
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []

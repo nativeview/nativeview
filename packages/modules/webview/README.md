@@ -2,12 +2,13 @@
 
 # `nativeview-webview`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-webview.svg)](https://crates.io/crates/nativeview-webview)
+[![docs.rs](https://docs.rs/nativeview-webview/badge.svg)](https://docs.rs/nativeview-webview)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/webview) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/webview)
+[Docs](https://nativeview.org/docs/modules/webview) · [API Reference](https://docs.rs/nativeview-webview) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/webview)
 
 Cross-platform embedded WebView module for **Native View Engine**.
 
@@ -55,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **Linux**: GTK4 (`WebKitGTK 6.0`) and Qt 6 (`Qt WebEngineWidgets` + `QWebChannel`)
 - **Web (WASM)**: Sandboxed `<iframe>` (`nativeview-webview-web`, `post_message` + `load_html` supported; `evaluate_script` and history queries disabled by sandbox)
 - **Dart & Flutter**: `nativeview_webview_dart` and `nativeview_webview_flutter`
-- **Headless / Tests**: `MemoryWebView` deterministic pure-Rust backend
+- **Headless / Tests**: [`MemoryWebView`](https://docs.rs/nativeview-webview/latest/nativeview_webview/?search=MemoryWebView) deterministic pure-Rust backend
 
 ## Documentation & Example
 

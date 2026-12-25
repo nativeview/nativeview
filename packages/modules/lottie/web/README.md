@@ -1,10 +1,22 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-lottie-web`
 
-Web DOM and Canvas2D `WebTableSystem` leaf for `nativeview-lottie` (`nv.lottie`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-lottie-web.svg)](https://crates.io/crates/nativeview-lottie-web)
+[![docs.rs](https://docs.rs/nativeview-lottie-web/badge.svg)](https://docs.rs/nativeview-lottie-web)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Drives DPR-scaled `<canvas>` decoration elements for live Lottie playback on `wasm32`, pauses `requestAnimationFrame` at 0 Hz when idle or scrubbed, and emits data attributes during SSR.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-## Integration
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-lottie-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/lottie/web)
 
-- Register `LottieWebSystem::new()` on `WebBackend` via `register_table_system`.
-- Honors browser `prefers-reduced-motion` media queries and poster frames.
+Web DOM & Canvas2D [`WebTableSystem`](https://docs.rs/nativeview-lottie-web/latest/nativeview_lottie_web/?search=WebTableSystem) adapter for `nativeview-lottie` (`nv.lottie`).
+
+Attaches a DPR-scaled `<canvas data-nv-decoration>` driven by `requestAnimationFrame` **only**
+while at least one Lottie node is actively playing (**0 Hz at rest** when paused, scrubbed,
+completed, or under `prefers-reduced-motion`), and dispatches [`LottieEvent::Complete`](https://docs.rs/nativeview-lottie-web/latest/nativeview_lottie_web/?search=LottieEvent%3A%3AComplete) back
+into the Web runtime's event queue.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

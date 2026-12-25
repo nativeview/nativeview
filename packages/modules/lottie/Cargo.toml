@@ -3,8 +3,15 @@ name = "nativeview-lottie"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Declarative Lottie vector animation table (nv.lottie), Lottie JSON parser, flat FlatResource asset, zero-alloc frame evaluator, and view modifiers."
-publish = false
+include = ["Cargo.toml", "README.md", "build.rs", "docs/**", "src/**", "tests/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []

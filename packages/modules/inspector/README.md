@@ -2,19 +2,20 @@
 
 # `nativeview-inspector`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-inspector.svg)](https://crates.io/crates/nativeview-inspector)
+[![docs.rs](https://docs.rs/nativeview-inspector/badge.svg)](https://docs.rs/nativeview-inspector)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/inspector) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/inspector)
+[Docs](https://nativeview.org/docs/modules/inspector) · [API Reference](https://docs.rs/nativeview-inspector) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/inspector)
 
 Visual layout inspector data model for Native View Engine (`nativeview-inspector`).
 
-Re-exports the platform-agnostic overlay bitflags (`InspectorFlags`), box-model snapshots
-(`InspectorNodeSnapshot`, `CompactEdges`), layout anomaly diagnostics
-(`LayoutWarningFlags`), and per-node recomposition heat tracker (`InspectorHeatTracker`,
-`NodeHeat`) shared by the Skia (`nativeview-inspector-skia`) and Web
+Re-exports the platform-agnostic overlay bitflags ([`InspectorFlags`](https://docs.rs/nativeview-inspector/latest/nativeview_inspector/?search=InspectorFlags)), box-model snapshots
+([`InspectorNodeSnapshot`](https://docs.rs/nativeview-inspector/latest/nativeview_inspector/?search=InspectorNodeSnapshot), [`CompactEdges`](https://docs.rs/nativeview-inspector/latest/nativeview_inspector/?search=CompactEdges)), layout anomaly diagnostics
+([`LayoutWarningFlags`](https://docs.rs/nativeview-inspector/latest/nativeview_inspector/?search=LayoutWarningFlags)), and per-node recomposition heat tracker ([`InspectorHeatTracker`](https://docs.rs/nativeview-inspector/latest/nativeview_inspector/?search=InspectorHeatTracker),
+[`NodeHeat`](https://docs.rs/nativeview-inspector/latest/nativeview_inspector/?search=NodeHeat)) shared by the Skia (`nativeview-inspector-skia`) and Web
 (`nativeview-inspector-web`) overlay leaves.
 
 **Rust-only crate:** `nativeview-inspector` exposes internal `nativeview-layout` diagnostic

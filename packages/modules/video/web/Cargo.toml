@@ -3,7 +3,14 @@ name = "nativeview-video-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Browser wasm32 Direct-FFI video playback backend (WebVideo) and SSR/DOM adapter (VideoWebSystem) for nativeview-video."
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

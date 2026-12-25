@@ -4197,6 +4197,7 @@ dependencies = [
  "nativeview-date-text",
  "nativeview-date-text-tui",
  "nativeview-docs",
+ "nativeview-editor",
  "nativeview-engine",
  "nativeview-gauge",
  "nativeview-gauge-tui",

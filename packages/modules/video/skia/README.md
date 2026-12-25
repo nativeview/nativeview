@@ -1,28 +1,18 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-video-skia`
 
-Thin Skia (`nativeview-backend-skia`) leaf adapter connecting `nativeview-video`'s `VideoPlayer` table to the
-generic external-texture seam (`SkiaTableSystem::external_texture` + `ExternalFrameSource`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-video-skia.svg)](https://crates.io/crates/nativeview-video-skia)
+[![docs.rs](https://docs.rs/nativeview-video-skia/badge.svg)](https://docs.rs/nativeview-video-skia)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `video_session_texture_id(session_id)` maps a non-zero `session_id` to a namespaced
-  `ExternalTextureId` (`VIDEO_TEXTURE_ID_TAG | session_id`, `0` -> `NONE`).
-- `VideoFrameHub` wraps `nativeview_resources::external_frame::ExternalFrameHub` and implements
-  `ExternalFrameSource`.
-- `VideoSkiaSystem` implements `SkiaTableSystem` for `VideoPlayer::slot()`, reading
-  `row.session_id()` and `row.fit()` lock-free in O(1) with zero heap allocations.
-- `register_video_skia(&mut SkiaTableRegistry, Arc<VideoFrameHub>)` wires both the table system
-  and frame source in one call.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-video-skia) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/video/skia)
 
-## Example
+Thin Skia leaf adapter connecting [`VideoPlayer`](https://docs.rs/nativeview-video-skia/latest/nativeview_video_skia/?search=VideoPlayer) to `nativeview-backend-skia`'s generic
+external-texture seam (`SkiaTableSystem::external_texture` + `ExternalFrameSource`).
 
-```rust
-use std::sync::Arc;
-use nativeview_backend_skia::SkiaTableRegistry;
-use nativeview_video_skia::{register_video_skia, video_session_texture_id, VideoFrameHub};
+## License
 
-let hub = Arc::new(VideoFrameHub::new());
-let mut registry = SkiaTableRegistry::new();
-let _handle = register_video_skia(&mut registry, Arc::clone(&hub));
-assert!(video_session_texture_id(1).is_valid());
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

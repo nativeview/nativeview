@@ -41,9 +41,16 @@ fn collect(checkout: &Path, out: &Path) -> Result<(), Box<dyn Error>> {
         }
     }
     for file in core_c_runtime_files(checkout)? {
-        let source = checkout.join("packages/core/host-cxx").join(&file.relative_path);
         // Generated headers come from `nativeview-codegen`; a copy in the checkout is not read.
         if !file.relative_path.contains(".generated.") {
+            let host_source = checkout
+                .join("packages/core/host-cxx")
+                .join(&file.relative_path);
+            let source = if host_source.is_file() {
+                host_source
+            } else {
+                checkout.join("cxx").join(&file.relative_path)
+            };
             println!("cargo:rerun-if-changed={}", source.display());
         }
         let path = out.join(&file.relative_path);

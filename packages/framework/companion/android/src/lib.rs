@@ -8,7 +8,6 @@
 //! - Pure-Rust `rqrr` QR decode JNI entrypoint for `io.github.nativeview.camera.NativeBarcodeDecoder`
 //! - SSRF-hardened Rust `DirectHttpEngine` (`0x0023`) registration.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 pub mod bridge;

@@ -3,8 +3,14 @@ name = "nativeview-widgets-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Web DOM & SSR Studio preview adapter for nativeview-widgets (WidgetWebSystem, WidgetPreviewSurface, WidgetPreviewConfig)"
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-backend-web = { workspace = true, features = ["ssr"] }

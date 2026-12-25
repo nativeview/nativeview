@@ -3,7 +3,14 @@ name = "nativeview-shader-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Web DOM, WebGL2/Canvas2D, and SSR adapter (WebTableSystem) for nativeview-shader (nv.shader)."
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-backend-web = { workspace = true }

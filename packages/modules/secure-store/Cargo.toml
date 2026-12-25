@@ -3,8 +3,28 @@ name = "nativeview-secure-store"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Standalone opt-in NV secure credential store capability module"
-publish = false
+include = [
+    "/Cargo.toml",
+    "/README.md",
+    "/build.rs",
+    "/docs/**",
+    "/src/**",
+    "/tests/**",
+    "/benches/**",
+    "/apple/Sources/NativeViewSecureStoreAppleCore/**",
+    "/windows/core.c",
+    "/windows/core.h",
+    "/linux/core.c",
+    "/linux/include/**",
+]
+
+[package.metadata.docs.rs]
+features = ["spec"]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["spec"]
@@ -47,7 +67,7 @@ name = "bench"
 harness = false
 
 [dev-dependencies]
-nativeview-secure-store = { workspace = true, features = ["native"] }
+nativeview-secure-store = { path = ".", features = ["native"] }
 nativeview-store = { workspace = true }
 nativeview-test-support = { workspace = true, features = ["text"] }
 

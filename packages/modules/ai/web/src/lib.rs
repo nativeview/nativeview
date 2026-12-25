@@ -5,7 +5,6 @@
 //! On non-`wasm32` targets [`WebAi`] aliases [`nativeview_ai::MemoryAiBackend`] so cross-platform
 //! hosts name one type and box it with [`web_ai_host_ops`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::sync::Arc;

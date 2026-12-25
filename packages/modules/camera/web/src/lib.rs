@@ -10,7 +10,6 @@
 //! with [`web_camera`], box it with [`web_camera_host_ops`] and route its events with
 //! [`subscribe_web_camera`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod preview;
 

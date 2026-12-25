@@ -3,8 +3,13 @@ name = "nativeview-devtools"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Interactive Elements & Styles DevTools UI (docked Mode B default + detached Mode A pop-out) driven over the binary NV_DEVTOOLS protocol."
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lib]
 crate-type = ["rlib"]

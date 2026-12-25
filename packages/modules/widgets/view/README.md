@@ -1,18 +1,30 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-widgets-view`
 
-Lean `nativeview-view` / `nativeview-reactive` integration leaf for `packages/modules/widgets`:
+[![crates.io](https://img.shields.io/crates/v/nativeview-widgets-view.svg)](https://crates.io/crates/nativeview-widgets-view)
+[![docs.rs](https://docs.rs/nativeview-widgets-view/badge.svg)](https://docs.rs/nativeview-widgets-view)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-- **Lean default DAG (`widgets-appex-lean-dag`)**: depends on `nativeview-view` (`default-features = false`), `nativeview-reactive`, `nativeview-engine` (`default-features = false`), and `nativeview-widgets` — pulling **zero** `skia-safe`, `taffy`, `subsecond`, `memmap2`, `libloading`, `tokio`, `hyper`, `anyhow`, or `nativeview-ui` (critical for the iOS 30 MB `.appex` Jetsam cap).
-- **`ViewWidgetProducer` & `ViewWidgetBatchSession`**: implements `nativeview_widgets::WidgetProducer` (`Send + Sync`) and thread-confined `WidgetBatchSession` (`!Send`), holding one `ReactiveSurface` + root `LocalSignal<WidgetEntryState>` + `NodeStore`. Entry 0 mounts the root view once; entries `1..N` mutate `WidgetEntryState` in-place via `LocalSignal::with_mut` and call `surface.reconcile(frame_id)` for zero-VDOM, zero-allocation steady-state slab reuse.
-- **Zero-Tokio `WidgetLocalWorker` & `OwnedWidgetFrame`**: optional `Send + Sync` persistent 1-thread `std::sync::mpsc` worker with an LRU session cache, configurable idle TTL eviction, panic isolation, and heap-pinned `OwnedWidgetFrame` snapshots safe to send across threads.
-- **`Modifier` & `&mut Transaction` Adapters**:
-  - `widget_style()` fluent builder implementing `nativeview_view::Modifier` directly (`Node::new().with(widget_style().accentable().container_relative_shape())`) plus reactive `widget_style_modifier(...)`.
-  - `WidgetActionCallExt` for `#[widget_action]` and `#[widget_rpc]` handles (`.into_modifier()`, `.write_to(tx, node)`, `.into_action_row()`), plus `WidgetDomainDispatcher` and app-mode `widget_press_action_with` / `widget_press_action_for_domain` modifiers.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-## Verification
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-widgets-view) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/widgets/view)
 
-```bash
-cargo test -p nativeview-widgets-view
-cargo clippy -p nativeview-widgets-view --all-targets -- -D warnings
-cargo bench -p nativeview-widgets-view -- --quick
-```
+Lean `nativeview-view` integration leaf for `packages/modules/widgets`.
+
+Exposes:
+- [`producer`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=producer): [`ViewWidgetProducer`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=ViewWidgetProducer), [`ViewWidgetProducerBuilder`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=ViewWidgetProducerBuilder),
+  [`ViewWidgetBatchSession`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=ViewWidgetBatchSession), [`WidgetEntryState`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=WidgetEntryState), and [`use_widget_entry`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=use_widget_entry) /
+  [`try_use_widget_entry`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=try_use_widget_entry).
+- [`frame`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=frame): heap-pinned, `Send + Sync` [`OwnedWidgetFrame`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=OwnedWidgetFrame) snapshots of `NvSceneView`.
+- [`worker`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=worker) (non-wasm): optional zero-Tokio single-thread [`WidgetLocalWorker`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=WidgetLocalWorker) with LRU
+  session cache and configurable idle TTL eviction.
+- [`widget_style`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=widget_style): [`widget_style()`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=widget_style) / [`WidgetStyleBuilder`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=WidgetStyleBuilder) / [`widget_style_modifier`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=widget_style_modifier)
+  writing `nv.widget.style` directly via `nativeview_view::Modifier` or `&mut Transaction`.
+- [`action`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=action): [`WidgetActionCallExt`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=WidgetActionCallExt), [`WidgetActionModifier`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=WidgetActionModifier), [`widget_action_effect`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=widget_action_effect),
+  [`WidgetDomainDispatcher`](https://docs.rs/nativeview-widgets-view/latest/nativeview_widgets_view/?search=WidgetDomainDispatcher), and press/toggle/RPC action modifiers writing `nv.widget.action`
+  directly onto `NodeStore`.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

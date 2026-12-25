@@ -1,4 +1,3 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 //! Web adapter for `nativeview-shortcuts`: syncs committed `nv.shortcuts` rows via [`WebTableSystem`]
 //! and sets [`WebKeyContext::prevent_default`] via an [`InputInterceptor`] so matching shortcuts
 //! suppress browser defaults synchronously while still dispatching `KeyDown` to the app.

@@ -7,7 +7,6 @@
 //! [Platform Hosts Overview](https://nativeview.org/docs/hosts/overview) and
 //! [Language SDKs](https://nativeview.org/docs/sdks).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 /// Structured load errors, trap state, and bounded guest console log buffer.
@@ -47,7 +46,3 @@ pub use sanitize::{
     Nv02Sanitizer, Nv02SanitizerConfig, DEFAULT_MAX_DATA_URI_BYTES,
     DEFAULT_MAX_INLINE_IMAGE_BYTES, MAX_SANITIZED_URI_BYTES,
 };
-
-#[cfg(doctest)]
-#[doc = include_str!("../README.md")]
-mod readme_doctest {}

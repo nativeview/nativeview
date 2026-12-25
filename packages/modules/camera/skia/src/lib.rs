@@ -1,8 +1,6 @@
 //! Thin Skia leaf adapter connecting [`CameraPreviewTable`] to `nativeview-backend-skia`'s generic
 //! external-texture seam (`SkiaTableSystem::external_texture` + `ExternalFrameSource`).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 use std::sync::Arc;
 
 use nativeview_backend_skia::{

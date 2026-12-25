@@ -2,18 +2,19 @@
 
 # `nativeview-widgets`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-widgets.svg)](https://crates.io/crates/nativeview-widgets)
+[![docs.rs](https://docs.rs/nativeview-widgets/badge.svg)](https://docs.rs/nativeview-widgets)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/widgets) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/widgets)
+[Docs](https://nativeview.org/docs/modules/widgets) · [API Reference](https://docs.rs/nativeview-widgets) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/widgets)
 
 Cross-platform home-screen widgets, lock-screen accessories, and Live Activities core for
-Native View Engine. Define a `WidgetDomain` and interactive `#[widget_action]` /
+Native View Engine. Define a [`WidgetDomain`](https://docs.rs/nativeview-widgets/latest/nativeview_widgets/?search=WidgetDomain) and interactive `#[widget_action]` /
 `#[widget_rpc]` handlers once in Rust, share state lock-free between your main app and
-widget extensions through `WidgetOutboxStore`, and publish budget-checked widget scenes via
-`WidgetProducer` and `WidgetScenePublisher`.
+widget extensions through [`WidgetOutboxStore`](https://docs.rs/nativeview-widgets/latest/nativeview_widgets/?search=WidgetOutboxStore), and publish budget-checked widget scenes via
+[`WidgetProducer`](https://docs.rs/nativeview-widgets/latest/nativeview_widgets/?search=WidgetProducer) and [`WidgetScenePublisher`](https://docs.rs/nativeview-widgets/latest/nativeview_widgets/?search=WidgetScenePublisher).
 
 ## Quickstart
 

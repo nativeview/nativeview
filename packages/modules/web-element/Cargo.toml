@@ -3,8 +3,15 @@ name = "nativeview-web-element"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Custom HTML and Web Component tag and attribute table (WebElement, WebElementAttrs) for Native View Engine."
-publish = false
+include = ["Cargo.toml", "README.md", "docs/**", "src/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

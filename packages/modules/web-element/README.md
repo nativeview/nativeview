@@ -2,12 +2,13 @@
 
 # `nativeview-web-element`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-web-element.svg)](https://crates.io/crates/nativeview-web-element)
+[![docs.rs](https://docs.rs/nativeview-web-element/badge.svg)](https://docs.rs/nativeview-web-element)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/web-element) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/web-element)
+[Docs](https://nativeview.org/docs/modules/web-element) · [API Reference](https://docs.rs/nativeview-web-element) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/web-element)
 
 Custom HTML and Web Component tag interop (`WebElement`, `WebElementAttrs`) for Native View Engine.
 

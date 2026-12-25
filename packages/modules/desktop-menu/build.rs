@@ -31,7 +31,6 @@ fn main() -> Result<(), MissingHeader> {
         extra_includes: &[
             Path::new("apple/Sources/NativeViewDesktopMenuAppleCore"),
             Path::new("cxx/include"),
-            Path::new("../../core/host-cxx/include"),
         ],
         defines: &[("NV_DESKTOP_MENU_APPLE_RUST_BUILD", "1")],
         lib_name: "nv_desktop_menu_apple_core",
@@ -51,11 +50,7 @@ fn main() -> Result<(), MissingHeader> {
             "windows/tray_anchor.c",
             "windows/tray.c",
         ],
-        extra_includes: &[
-            Path::new("cxx/include"),
-            Path::new("../../core/host-cxx/include"),
-            Path::new("../../../cxx/include"),
-        ],
+        extra_includes: &[Path::new("cxx/include")],
         defines: &[("NV_DESKTOP_MENU_WIN_RUST_BUILD", "1")],
         lib_name: "nv_desktop_menu_win_core",
         link_libs: &["user32", "gdi32", "shell32", "kernel32"],
@@ -67,11 +62,7 @@ fn main() -> Result<(), MissingHeader> {
         header: "linux/include/nv/desktop_menu/linux/sni_core.h",
         include_dir: "linux/include",
         extra_files: &["linux/sni_dbusmenu.c", "linux/sni_tray.c"],
-        extra_includes: &[
-            Path::new("linux"),
-            Path::new("cxx/include"),
-            Path::new("../../core/host-cxx/include"),
-        ],
+        extra_includes: &[Path::new("linux"), Path::new("cxx/include")],
         defines: &[
             ("NV_DESKTOP_MENU_LINUX_HAS_GIO", "1"),
             ("NV_DESKTOP_MENU_LINUX_RUST_BUILD", "1"),

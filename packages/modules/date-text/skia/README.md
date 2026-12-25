@@ -1,22 +1,21 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-date-text-skia`
 
-Thin Skia (`nativeview-backend-skia`) leaf adapter painting `nativeview-date-text` `DateText` nodes directly
-onto Skia canvases with zero hot-path heap allocations.
+[![crates.io](https://img.shields.io/crates/v/nativeview-date-text-skia.svg)](https://crates.io/crates/nativeview-date-text-skia)
+[![docs.rs](https://docs.rs/nativeview-date-text-skia/badge.svg)](https://docs.rs/nativeview-date-text-skia)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exports `DateTextSkiaSystem` implementing `SkiaTableSystem` for `DateText` (`nv.date_text`).
-- Formats timers, countdowns, dates, and fallback strings into a stack buffer via
-  `DateTextRef::format_into_writer` and paints crisp glyphs via `draw_bitmap_text_skia`.
-- Respects node `Typography` (`font_size`, `font_weight`, `text_align`, `color`) when attached.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-date-text-skia) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/date-text/skia)
 
-## Invariants
+Skia adapter for `nativeview-date-text` (`SkiaTableSystem`).
 
-- Leaf backend adapter only; `nativeview-backend-skia` has zero dependency on `nativeview-date-text`.
-- Zero heap allocations on the `paint` hot path (verified with `nativeview_test_support::CountingAlloc`).
+Formats [`DateText`](https://docs.rs/nativeview-date-text-skia/latest/nativeview_date_text_skia/?search=DateText) rows into a fixed stack buffer (zero heap allocations) and paints glyphs
+via `nativeview_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia`, honoring `Typography`
+font size, weight, alignment, and color when attached.
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-date-text-skia
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

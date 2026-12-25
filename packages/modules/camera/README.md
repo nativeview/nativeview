@@ -2,12 +2,13 @@
 
 # `nativeview-camera`
 
-[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![crates.io](https://img.shields.io/crates/v/nativeview-camera.svg)](https://crates.io/crates/nativeview-camera)
+[![docs.rs](https://docs.rs/nativeview-camera/badge.svg)](https://docs.rs/nativeview-camera)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Module Docs](https://nativeview.org/docs/modules/camera) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/camera)
+[Docs](https://nativeview.org/docs/modules/camera) · [API Reference](https://docs.rs/nativeview-camera) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/camera)
 
 Cross-platform camera capture for **Native View Engine**: live preview, still photos,
 preview snapshots, pausable video recording, optical and manual 3A controls, OS video
@@ -21,8 +22,8 @@ effects, frame processing, and hardware-free testing.
 
 ## Quick Start
 
-Run a complete camera flow with `MemoryCameraBackend`, a virtual camera for tests. In an
-app, connect to the real camera with `DirectCameraClient::new`, or inside a view with
+Run a complete camera flow with [`MemoryCameraBackend`](https://docs.rs/nativeview-camera/latest/nativeview_camera/?search=MemoryCameraBackend), a virtual camera for tests. In an
+app, connect to the real camera with [`DirectCameraClient::new`](https://docs.rs/nativeview-camera/latest/nativeview_camera/?search=DirectCameraClient%3A%3Anew), or inside a view with
 `use_direct_host().client::<DirectCameraClient>()` so sessions close with the window; both
 offer the same methods.
 
@@ -75,12 +76,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   recording with pause/resume, V4L2 controls).
 - **Web**: `MediaDevices.getUserMedia`, `ImageCapture`, and `MediaRecorder` in
   secure contexts (`https://` / `localhost`).
-- **Headless / Tests**: `MemoryCameraBackend` with virtual back/front devices and formats.
+- **Headless / Tests**: [`MemoryCameraBackend`](https://docs.rs/nativeview-camera/latest/nativeview_camera/?search=MemoryCameraBackend) with virtual back/front devices and formats.
 
 ## Features
 
-- `spec` *(default)*: Client API, `CameraPreviewTable`, format negotiation, orientation
-  math, lifecycle helpers, `FrameLease`, and `MemoryCameraBackend`. Links no OS camera
+- `spec` *(default)*: Client API, [`CameraPreviewTable`](https://docs.rs/nativeview-camera/latest/nativeview_camera/?search=CameraPreviewTable), format negotiation, orientation
+  math, lifecycle helpers, [`FrameLease`](https://docs.rs/nativeview-camera/latest/nativeview_camera/?search=FrameLease), and [`MemoryCameraBackend`](https://docs.rs/nativeview-camera/latest/nativeview_camera/?search=MemoryCameraBackend). Links no OS camera
   frameworks.
 - `native` *(opt-in)*: Compiles and links the platform OS camera core (`AppleCameraCore`,
   `WinCameraCore`, or `LinuxCameraCore`). Enable only in host binaries or hardware tests.

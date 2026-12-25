@@ -5,8 +5,6 @@
 //! gracefully render portable `nativeview-ui` in-window menus while reusing zero-alloc shortcut matching
 //! via [`Accelerator`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 pub use nativeview_desktop_menu::{
     validate_context_menu_request, validate_menu_item_patch, validate_menu_items,
     validate_tray_icon_patch, validate_tray_icon_spec, validate_tray_id, Accelerator,

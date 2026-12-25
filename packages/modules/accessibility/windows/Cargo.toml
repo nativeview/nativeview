@@ -3,8 +3,14 @@ name = "nativeview-accessibility-windows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Windows UI Automation (AccessKit) C-ABI bridge and NvSceneView mirror for hosts/windows-shell"
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lib]
 crate-type = ["rlib", "cdylib"]
