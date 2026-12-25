@@ -144,6 +144,14 @@ pub mod ffi {
         pub delta_url: Option<String>,
         /// Optional lowercase hex SHA-256 digest of the `.nvdelta` patch file.
         pub delta_sha256_hex: Option<String>,
+        /// Optional provider signature for the primary download payload (e.g. Sparkle Ed25519 or Tauri Minisign).
+        pub signature: Option<String>,
+        /// Optional provider signature for the delta payload (e.g. Sparkle `<sparkle:deltas>` Ed25519).
+        pub delta_signature: Option<String>,
+        /// Optional OTA static asset bundle download URL preserved from `OtaManifest`.
+        pub assets_url: Option<String>,
+        /// Optional expected lowercase hex SHA-256 digest of the OTA static asset bundle.
+        pub assets_sha256_hex: Option<String>,
         /// Identifier of the `UpdateProvider` that discovered this candidate.
         pub provider_id: String,
     }

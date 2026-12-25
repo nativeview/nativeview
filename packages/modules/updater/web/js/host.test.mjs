@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createUpdaterWebHost, NV_SKIP_WAITING_MESSAGE } from './host.js';
+import crypto from 'node:crypto';
+import { createUpdaterWebHost, MAX_OTA_ASSET_BYTES, NV_SKIP_WAITING_MESSAGE } from './host.js';
+
+function sha256Hex(bytes) {
+  return crypto.createHash('sha256').update(bytes).digest('hex');
+}
 
 class FakeEventTarget {
   constructor() {
@@ -135,17 +140,23 @@ test('polls sw-manifest.json with ETag (304 no-op, asset-only live refresh, code
   assert.equal(second.changed, false);
   assert.equal(requests[1].headers['If-None-Match'], '"etag-1"');
 
-  // 3. Asset-only change refreshes NVAM0001 live without reloading the page.
+  // 3. Asset-only change refreshes NVAM0001 live without reloading the page (SHA-256 verified).
   const nvamPayload = new Uint8Array([0x4e, 0x56, 0x41, 0x4d, 0x30, 0x30, 0x30, 0x31]);
+  const nvamHash = sha256Hex(nvamPayload);
   responsePlan.push(
     makeResp(
       200,
       {
+        schema_version: 1,
         version: '1.0.1',
+        revision: 'rev-1',
+        cache_name: 'nv-cache-v1',
+        strategy: 'stale-while-revalidate',
         wasm_hash: 'aaa',
         sw_hash: 'sw1',
-        assets_hash: 'asset2',
+        assets_hash: nvamHash,
         assets_manifest_url: '/assets-v2.nvmanifest',
+        precache: ['/index.html', '/app.wasm'],
       },
       '"etag-2"',
     ),
@@ -165,7 +176,7 @@ test('polls sw-manifest.json with ETag (304 no-op, asset-only live refresh, code
         version: '1.1.0',
         wasm_hash: 'bbb',
         sw_hash: 'sw2',
-        assets_hash: 'asset2',
+        assets_hash: nvamHash,
         assets_manifest_url: '/assets-v2.nvmanifest',
       },
       '"etag-3"',
@@ -176,6 +187,118 @@ test('polls sw-manifest.json with ETag (304 no-op, asset-only live refresh, code
   assert.equal(fourth.assetOnly, false);
 
   host.dispose();
+});
+
+test('unified sw-manifest.json falls back to revision when wasm_hash is absent', async () => {
+  const { swContainer } = makeFakeSwEnv();
+  const responses = [
+    {
+      status: 200,
+      ok: true,
+      headers: { get: () => '"r1"' },
+      json: async () => ({
+        schema_version: 1,
+        version: '1.0.0',
+        revision: 'rev-aaa',
+        cache_name: 'nv-app-1',
+        strategy: 'network-first',
+        sw_hash: 'sw1',
+        precache: ['/app.wasm'],
+      }),
+    },
+    {
+      status: 200,
+      ok: true,
+      headers: { get: () => '"r2"' },
+      json: async () => ({
+        schema_version: 1,
+        version: '1.0.0',
+        revision: 'rev-bbb',
+        cache_name: 'nv-app-2',
+        strategy: 'network-first',
+        sw_hash: 'sw1',
+        precache: ['/app.wasm'],
+      }),
+    },
+  ];
+  const host = createUpdaterWebHost({
+    navigatorObj: { serviceWorker: swContainer },
+    fetchFn: async () => responses.shift(),
+    onReload: () => {},
+  });
+  const first = await host.pollManifest();
+  assert.equal(first.changed, false);
+  const second = await host.pollManifest();
+  assert.equal(second.changed, true);
+  assert.equal(second.assetOnly, false);
+  host.dispose();
+});
+
+test('enforces asset URL validation, size bound, SHA-256 integrity, and idempotent attach/dispose', async () => {
+  const { swContainer, registration } = makeFakeSwEnv();
+  const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+  let appliedCount = 0;
+
+  assert.equal(MAX_OTA_ASSET_BYTES, 64 * 1024 * 1024);
+
+  // Idempotent attach does not register duplicate updatefound listeners; dispose removes them.
+  const waitingEvents = [];
+  const host = createUpdaterWebHost({
+    baseOrigin: 'https://app.example.com',
+    maxAssetBytes: 4,
+    navigatorObj: { serviceWorker: swContainer },
+    fetchFn: async () => ({
+      status: 200,
+      ok: true,
+      headers: { get: () => null },
+      arrayBuffer: async () => payload.buffer,
+    }),
+    setWebAssetManifest: async () => { appliedCount += 1; },
+    onStateChange: (ev) => waitingEvents.push(ev),
+  });
+  assert.equal(await host.attach(), true);
+  assert.equal(await host.attach(), true);
+  assert.equal(registration._listeners.get('updatefound')?.length, 1);
+
+  // Rejects disallowed non-https cross-origin / javascript: URLs.
+  await assert.rejects(
+    () => host._refreshAssetsLive({ version: '1.0.1', assets_manifest_url: 'http://evil.example/a.bin' }),
+    /disallowed asset manifest URL/,
+  );
+  await assert.rejects(
+    () => host._refreshAssetsLive({ version: '1.0.1', assets_manifest_url: 'javascript:alert(1)' }),
+    /disallowed asset manifest URL/,
+  );
+
+  // Rejects oversized payload (> maxAssetBytes).
+  await assert.rejects(
+    () => host._refreshAssetsLive({ version: '1.0.1', assets_manifest_url: '/assets.bin' }),
+    /exceeds max/,
+  );
+
+  // Rejects SHA-256 mismatch before invoking setWebAssetManifest.
+  host.maxAssetBytes = 1024;
+  await assert.rejects(
+    () => host._refreshAssetsLive({
+      version: '1.0.1',
+      assets_manifest_url: 'https://cdn.example.com/assets.bin',
+      assets_hash: '0'.repeat(64),
+    }),
+    /SHA-256 mismatch/,
+  );
+  assert.equal(appliedCount, 0);
+
+  // Accepts valid https URL with matching SHA-256.
+  await host._refreshAssetsLive({
+    version: '1.0.1',
+    assets_manifest_url: 'https://cdn.example.com/assets.bin',
+    assets_hash: sha256Hex(payload),
+  });
+  assert.equal(appliedCount, 1);
+
+  host.dispose();
+  assert.equal(registration._listeners.get('updatefound')?.length, 0);
+  assert.equal(swContainer._listeners.get('controllerchange')?.length, 0);
 });
 
 test('detects pre-existing waiting worker on attach and handles missing waiting worker / HTTP errors', async () => {

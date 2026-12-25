@@ -13,7 +13,18 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "CNvUpdaterPolicy",
+            path: "apple/Sources/CNvUpdaterPolicy",
+            publicHeadersPath: "include",
+            cSettings: [
+                .headerSearchPath("../../../cxx/include"),
+            ]
+        ),
+        .target(
             name: "NativeViewUpdaterApple",
+            dependencies: [
+                "CNvUpdaterPolicy",
+            ],
             path: "apple/Sources/NativeViewUpdaterApple",
             linkerSettings: [
                 .linkedFramework("Foundation"),
@@ -39,6 +50,7 @@ let package = Package(
         .testTarget(
             name: "NativeViewUpdaterAppleTests",
             dependencies: [
+                "CNvUpdaterPolicy",
                 "NativeViewUpdaterApple",
             ],
             path: "apple/Tests/NativeViewUpdaterAppleTests"

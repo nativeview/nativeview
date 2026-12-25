@@ -3,6 +3,8 @@
 //! Ensures OTA bundles contain strictly interpreted WebAssembly (`\0asm`) and static assets —
 //! never native executable code, shared libraries, DEX bytecode, or path-traversal filenames.
 
+use std::path::{Component, Path};
+
 use crate::error::UpdaterError;
 use crate::policy::{MAX_OTA_ASSET_BYTES, MAX_WASM_BYTES};
 
@@ -31,10 +33,28 @@ pub fn validate_ota_rel_path(rel_path: &str) -> Result<(), UpdaterError> {
             "NUL byte in OTA asset path".into(),
         ));
     }
-    if rel_path.starts_with('/') || rel_path.starts_with('\\') || rel_path.contains('\\') {
+    if rel_path.starts_with('/')
+        || rel_path.starts_with('\\')
+        || rel_path.contains('\\')
+        || rel_path.contains(':')
+    {
         return Err(UpdaterError::ComplianceViolation(format!(
             "non-relative OTA asset path `{rel_path}`"
         )));
+    }
+    let mut component_count = 0usize;
+    for comp in Path::new(rel_path).components() {
+        if !matches!(comp, Component::Normal(_)) {
+            return Err(UpdaterError::ComplianceViolation(format!(
+                "non-normal path component in OTA asset path `{rel_path}`"
+            )));
+        }
+        component_count += 1;
+    }
+    if component_count == 0 {
+        return Err(UpdaterError::ComplianceViolation(
+            "empty OTA asset path".into(),
+        ));
     }
 
     for segment in rel_path.split('/') {

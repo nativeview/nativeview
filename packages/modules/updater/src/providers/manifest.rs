@@ -12,7 +12,7 @@ use nativeview_codec::json::{JsonLimits, JsonScanner, JsonValueKind};
 
 use crate::crypto::{
     NATIVE_MANIFEST_DOMAIN, OTA_MANIFEST_DOMAIN, TrustedPublicKey, in_rollout,
-    verify_ed25519_domain,
+    validate_update_url, verify_ed25519_domain,
 };
 use crate::error::UpdaterError;
 #[cfg(feature = "ota")]
@@ -252,6 +252,10 @@ impl NvManifestProvider {
             download_url: platform.url,
             delta_url,
             delta_sha256_hex,
+            signature: None,
+            delta_signature: None,
+            assets_url: None,
+            assets_sha256_hex: None,
             provider_id: self.id.clone(),
         }))
     }
@@ -305,6 +309,10 @@ impl NvManifestProvider {
                     download_url: store_url,
                     delta_url: None,
                     delta_sha256_hex: None,
+                    signature: None,
+                    delta_signature: None,
+                    assets_url: None,
+                    assets_sha256_hex: None,
                     provider_id: self.id.clone(),
                 }));
             }
@@ -325,6 +333,10 @@ impl NvManifestProvider {
             download_url: ota.wasm_url,
             delta_url: None,
             delta_sha256_hex: None,
+            signature: None,
+            delta_signature: None,
+            assets_url: ota.assets_url,
+            assets_sha256_hex: ota.assets_sha256,
             provider_id: self.id.clone(),
         }))
     }
@@ -494,10 +506,13 @@ fn parse_platform_entry(
         }
     }
 
+    let url =
+        url.ok_or_else(|| UpdaterError::InvalidArg("platform entry missing `url`".into()))?;
+    validate_update_url("platform.url", &url)?;
+
     Ok(NativePlatformEntry {
         target,
-        url: url
-            .ok_or_else(|| UpdaterError::InvalidArg("platform entry missing `url`".into()))?,
+        url,
         sha256: sha256
             .ok_or_else(|| UpdaterError::InvalidArg("platform entry missing `sha256`".into()))?,
         size_bytes,
@@ -523,9 +538,12 @@ fn parse_delta_entry(
         }
     }
 
+    let url = url.ok_or_else(|| UpdaterError::InvalidArg("delta entry missing `url`".into()))?;
+    validate_update_url("delta.url", &url)?;
+
     Ok(NativeDeltaEntry {
         from_version,
-        url: url.ok_or_else(|| UpdaterError::InvalidArg("delta entry missing `url`".into()))?,
+        url,
         sha256: sha256
             .ok_or_else(|| UpdaterError::InvalidArg("delta entry missing `sha256`".into()))?,
         size_bytes,

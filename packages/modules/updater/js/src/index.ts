@@ -38,7 +38,7 @@ export interface UpdaterSubscriptions {
 export class UpdaterManager {
   readonly client: UpdaterClient;
   readonly webHost: WebUpdaterHost | null;
-  private readonly controllers: AbortController[] = [];
+  private readonly controllers = new Set<AbortController>();
 
   constructor(client: UpdaterClient = new UpdaterClient(), webOptions?: WebUpdaterOptions) {
     this.client = client;
@@ -48,7 +48,7 @@ export class UpdaterManager {
   /** Subscribes to updater progress, state transitions, and rollback notifications. */
   subscribe(handlers: UpdaterSubscriptions): () => void {
     const ctrl = new AbortController();
-    this.controllers.push(ctrl);
+    this.controllers.add(ctrl);
     const pump = <T>(iter: AsyncIterable<T>, fn: (item: T) => void): void => {
       void (async () => {
         try {
@@ -70,7 +70,10 @@ export class UpdaterManager {
     if (handlers.onRolledBack) {
       pump(this.client.slotRolledBack(ctrl.signal), (ev) => handlers.onRolledBack?.(ev.slot, ev.reason));
     }
-    return () => ctrl.abort();
+    return () => {
+      this.controllers.delete(ctrl);
+      ctrl.abort();
+    };
   }
 
   currentState(): UpdateStateEvent {
@@ -112,7 +115,8 @@ export class UpdaterManager {
   }
 
   dispose(): void {
-    while (this.controllers.length > 0) this.controllers.pop()?.abort();
+    for (const ctrl of this.controllers) ctrl.abort();
+    this.controllers.clear();
     this.webHost?.dispose();
     this.client.dispose();
   }

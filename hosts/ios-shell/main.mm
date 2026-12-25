@@ -204,9 +204,6 @@ bool NvShouldUseCompanionForLaunch(void) {
 }
 
 - (void)_bootFrame0IfAvailableForDylibPath:(nullable NSString *)dylibPath {
-#ifdef NV_HAS_UPDATER
-  (void)nv::updater::boot_resolve_from_env(dylibPath.UTF8String ?: "");
-#endif
   _frame0 = nv::apple::Frame0Cache(nv::apple::default_frame0_path(NSBundle.mainBundle.bundleIdentifier), dylibPath, nil);
   const CGFloat scale = self.initialDisplayScale > 0.0 ? self.initialDisplayScale : [self.componentView nvCurrentDisplayScale];
   NSString *textSize = self.initialContentSizeCategory ?: self.traitCollection.preferredContentSizeCategory;
@@ -492,6 +489,9 @@ bool NvShouldUseCompanionForLaunch(void) {
 
 extern "C" int nv_ios_shell_main(int argc, char *argv[]) {
   @autoreleasepool {
+#ifdef NV_HAS_UPDATER
+    (void)nv::updater::boot_resolve_from_env(NvResolveAppDylibPath().UTF8String ?: "");
+#endif
     nv::apple::prewarm_text_stack_async();
     return UIApplicationMain(argc, argv, nil, NSStringFromClass([NvIosAppDelegate class]));
   }

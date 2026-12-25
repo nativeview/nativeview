@@ -1,0 +1,347 @@
+//! OS-native bundle signature verification (`codesign` Team ID / designated requirement pinning on
+//! macOS, fail-closed Authenticode PE verification across `.exe`/`.dll` files on Windows).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::error::UpdaterError;
+use crate::native::swap::SwapTargetKind;
+
+/// Injectable verification & quarantine hook so live tests and unit tests can verify code
+/// signing without requiring Apple Developer certificates in CI.
+pub trait SwapVerifier: Send + Sync {
+    /// Verifies code signature / integrity of `staged_path` before touching the live install.
+    fn verify_bundle(&self, staged_path: &Path, kind: SwapTargetKind) -> Result<(), UpdaterError>;
+
+    /// Strips OS quarantine attributes (e.g. `com.apple.quarantine` on macOS).
+    fn strip_quarantine(
+        &self,
+        staged_path: &Path,
+        kind: SwapTargetKind,
+    ) -> Result<(), UpdaterError>;
+}
+
+/// No-op verifier for deterministic tempdir tests where unsigned mock bundles are swapped.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopSwapVerifier;
+
+impl SwapVerifier for NoopSwapVerifier {
+    fn verify_bundle(&self, staged_path: &Path, _kind: SwapTargetKind) -> Result<(), UpdaterError> {
+        if !staged_path.exists() {
+            return Err(UpdaterError::NotFound(format!(
+                "staged swap path `{}` does not exist",
+                staged_path.display()
+            )));
+        }
+        Ok(())
+    }
+
+    fn strip_quarantine(
+        &self,
+        _staged_path: &Path,
+        _kind: SwapTargetKind,
+    ) -> Result<(), UpdaterError> {
+        Ok(())
+    }
+}
+
+/// Production OS verifier invoking `codesign --verify --deep --strict` + Team ID / designated
+/// requirement pinning and `xattr -dr com.apple.quarantine` on macOS, or fail-closed
+/// [`UpdatePlatformBridge`](crate::native::swap::UpdatePlatformBridge) Authenticode verification
+/// across every PE binary on Windows.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct OsSwapVerifier;
+
+/// Extracts `TeamIdentifier=<ID>` from `codesign -dvv` stderr output, returning `None` for
+/// ad-hoc / unsigned bundles (`TeamIdentifier=not set`).
+#[must_use]
+pub fn parse_codesign_team_id(stderr: &str) -> Option<String> {
+    for line in stderr.lines() {
+        let trimmed = line.trim();
+        if let Some(val) = trimmed.strip_prefix("TeamIdentifier=") {
+            let id = val.trim();
+            if !id.is_empty() && !id.eq_ignore_ascii_case("not set") {
+                return Some(id.to_owned());
+            }
+            return None;
+        }
+    }
+    None
+}
+
+/// Extracts the `designated => <requirement>` expression from `codesign -d -r -` stdout output.
+#[must_use]
+pub fn parse_codesign_designated_requirement(stdout: &str) -> Option<String> {
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if let Some((_, req)) = trimmed.split_once("designated =>") {
+            let expr = req.trim();
+            if !expr.is_empty() {
+                return Some(expr.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Configurable macOS `codesign` verifier supporting explicit reference bundles and opt-in
+/// ad-hoc verification for unsigned/ad-hoc test environments without weakening production pinning.
+#[derive(Debug, Clone)]
+pub struct MacOsPinnedVerifier {
+    reference_bundle: Option<PathBuf>,
+    allow_adhoc_without_team_id: bool,
+}
+
+impl MacOsPinnedVerifier {
+    /// Creates a production verifier pinned against `reference_bundle` (or the running bundle).
+    #[must_use]
+    pub fn pinned_to(reference_bundle: Option<PathBuf>) -> Self {
+        Self {
+            reference_bundle,
+            allow_adhoc_without_team_id: false,
+        }
+    }
+
+    /// Creates a verifier explicitly allowing ad-hoc bundles when the reference bundle has no
+    /// Apple Team ID (intended strictly for local/CI tests).
+    #[must_use]
+    pub fn allow_adhoc_for_testing(reference_bundle: Option<PathBuf>) -> Self {
+        Self {
+            reference_bundle,
+            allow_adhoc_without_team_id: true,
+        }
+    }
+}
+
+impl SwapVerifier for MacOsPinnedVerifier {
+    fn verify_bundle(&self, staged_path: &Path, kind: SwapTargetKind) -> Result<(), UpdaterError> {
+        if kind == SwapTargetKind::MacOsAppBundle {
+            let reference = self
+                .reference_bundle
+                .clone()
+                .or_else(current_macos_bundle_path);
+            return verify_macos_bundle_pinned(
+                staged_path,
+                reference.as_deref(),
+                self.allow_adhoc_without_team_id,
+            );
+        }
+        OsSwapVerifier.verify_bundle(staged_path, kind)
+    }
+
+    fn strip_quarantine(
+        &self,
+        staged_path: &Path,
+        kind: SwapTargetKind,
+    ) -> Result<(), UpdaterError> {
+        OsSwapVerifier.strip_quarantine(staged_path, kind)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn current_macos_bundle_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let mut cur = exe.parent();
+    while let Some(dir) = cur {
+        if dir
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+        {
+            return Some(dir.to_path_buf());
+        }
+        cur = dir.parent();
+    }
+    Some(exe)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn current_macos_bundle_path() -> Option<PathBuf> {
+    None
+}
+
+/// Verifies a staged macOS `.app` bundle with `codesign --verify --deep --strict` and pins its
+/// Team ID / designated requirement to `current_bundle`.
+pub fn verify_macos_bundle_pinned(
+    staged_path: &Path,
+    current_bundle: Option<&Path>,
+    allow_adhoc_without_team_id: bool,
+) -> Result<(), UpdaterError> {
+    if !staged_path.exists() {
+        return Err(UpdaterError::NotFound(format!(
+            "staged path `{}` does not exist",
+            staged_path.display()
+        )));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let verify_out = std::process::Command::new("codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(staged_path)
+            .output()?;
+        if !verify_out.status.success() {
+            let stderr = String::from_utf8_lossy(&verify_out.stderr);
+            return Err(UpdaterError::InvalidSignature(format!(
+                "codesign verification failed: {}",
+                stderr.trim()
+            )));
+        }
+
+        let staged_info = std::process::Command::new("codesign")
+            .args(["-dvv"])
+            .arg(staged_path)
+            .output()?;
+        let staged_team = parse_codesign_team_id(&String::from_utf8_lossy(&staged_info.stderr));
+
+        let current_team = match current_bundle {
+            Some(cur) if cur.exists() => {
+                let cur_info = std::process::Command::new("codesign")
+                    .args(["-dvv"])
+                    .arg(cur)
+                    .output()?;
+                parse_codesign_team_id(&String::from_utf8_lossy(&cur_info.stderr))
+            }
+            _ => None,
+        };
+
+        if let Some(expected_team) = current_team {
+            if staged_team.as_deref() != Some(expected_team.as_str()) {
+                return Err(UpdaterError::InvalidSignature(format!(
+                    "codesign TeamIdentifier mismatch: expected `{expected_team}`, got `{}`",
+                    staged_team.as_deref().unwrap_or("not set")
+                )));
+            }
+            if let Some(cur) = current_bundle {
+                let req_out = std::process::Command::new("codesign")
+                    .args(["-d", "-r", "-"])
+                    .arg(cur)
+                    .output()?;
+                if req_out.status.success()
+                    && let Some(req) = parse_codesign_designated_requirement(
+                        &String::from_utf8_lossy(&req_out.stdout),
+                    )
+                    && !req.contains("cdhash")
+                {
+                    let req_arg = format!("={req}");
+                    let check_req = std::process::Command::new("codesign")
+                        .args(["--verify", "--deep", "--strict", "-R", &req_arg])
+                        .arg(staged_path)
+                        .output()?;
+                    if !check_req.status.success() {
+                        let stderr = String::from_utf8_lossy(&check_req.stderr);
+                        return Err(UpdaterError::InvalidSignature(format!(
+                            "codesign designated requirement check failed: {}",
+                            stderr.trim()
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        } else if allow_adhoc_without_team_id {
+            Ok(())
+        } else {
+            Err(UpdaterError::InvalidSignature(
+                "codesign TeamIdentifier missing on current bundle; refusing unpinned ad-hoc update"
+                    .into(),
+            ))
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (current_bundle, allow_adhoc_without_team_id);
+        Err(UpdaterError::Unsupported(
+            "macOS codesign verification requires macOS".into(),
+        ))
+    }
+}
+
+fn collect_windows_pe_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), UpdaterError> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_windows_pe_files(&path, out)?;
+        } else if path.is_file()
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("dll"))
+        {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+impl SwapVerifier for OsSwapVerifier {
+    fn verify_bundle(&self, staged_path: &Path, kind: SwapTargetKind) -> Result<(), UpdaterError> {
+        if !staged_path.exists() {
+            return Err(UpdaterError::NotFound(format!(
+                "staged path `{}` does not exist",
+                staged_path.display()
+            )));
+        }
+        match kind {
+            SwapTargetKind::MacOsAppBundle => {
+                verify_macos_bundle_pinned(staged_path, current_macos_bundle_path().as_deref(), false)
+            }
+            SwapTargetKind::LinuxAppImageOrBinary => {
+                if !staged_path.is_file() {
+                    return Err(UpdaterError::InvalidArg(format!(
+                        "Linux staged artifact `{}` must be a regular file",
+                        staged_path.display()
+                    )));
+                }
+                Ok(())
+            }
+            SwapTargetKind::WindowsStagedDir => {
+                let targets = if staged_path.is_dir() {
+                    let mut pes = Vec::new();
+                    collect_windows_pe_files(staged_path, &mut pes)?;
+                    pes.sort();
+                    if pes.is_empty() {
+                        return Err(UpdaterError::InvalidSignature(format!(
+                            "Windows staged directory `{}` contains no .exe or .dll binaries to verify",
+                            staged_path.display()
+                        )));
+                    }
+                    pes
+                } else {
+                    vec![staged_path.to_path_buf()]
+                };
+
+                for pe in targets {
+                    match crate::native::bridge::platform_bridge_verify_os_signature(&pe)? {
+                        Some(()) => {}
+                        None => {
+                            return Err(UpdaterError::InvalidSignature(format!(
+                                "no OS signature verifier bridge registered for `{}`",
+                                pe.display()
+                            )));
+                        }
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn strip_quarantine(
+        &self,
+        staged_path: &Path,
+        kind: SwapTargetKind,
+    ) -> Result<(), UpdaterError> {
+        if kind != SwapTargetKind::MacOsAppBundle {
+            return Ok(());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("xattr")
+                .args(["-dr", "com.apple.quarantine"])
+                .arg(staged_path)
+                .status();
+        }
+        let _ = staged_path;
+        Ok(())
+    }
+}

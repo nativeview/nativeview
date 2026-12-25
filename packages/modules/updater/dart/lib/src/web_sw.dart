@@ -28,9 +28,21 @@ abstract final class WebServiceWorkerUpdater {
     final reg = (await container.callMethod<JSPromise<JSAny?>>('getRegistration'.toJS).toDart) as JSObject?;
     final waiting = reg?['waiting'] as JSObject?;
     if (waiting == null) return false;
+    var reloaded = false;
+    final onControllerChange = ((JSAny? _) {
+      if (reloaded) return;
+      reloaded = true;
+      _windowReload();
+    }).toJS;
+    final opts = JSObject()..['once'] = true.toJS;
+    container.callMethod<JSAny?>(
+      'addEventListener'.toJS,
+      'controllerchange'.toJS,
+      onControllerChange,
+      opts,
+    );
     final msg = JSObject()..['type'] = 'NV_SKIP_WAITING'.toJS;
     waiting.callMethod<JSAny?>('postMessage'.toJS, msg);
-    _windowReload();
     return true;
   }
 }

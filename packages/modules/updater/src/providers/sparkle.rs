@@ -6,6 +6,9 @@
 
 use std::sync::Arc;
 
+use nativeview_codec::base64;
+
+use crate::crypto::{TrustedPublicKey, validate_update_url, verify_ed25519_raw};
 use crate::error::UpdaterError;
 use crate::policy::MAX_MANIFEST_BYTES;
 use crate::semver::SemVer;
@@ -275,11 +278,15 @@ fn unescape_xml(s: &str) -> String {
 pub struct SparkleAppcastProvider {
     id: String,
     appcast_url: String,
+    trusted_keys: Vec<TrustedPublicKey>,
     fetcher: Arc<dyn FeedFetcher>,
 }
 
 impl SparkleAppcastProvider {
     /// Constructs a [`SparkleAppcastProvider`] for `appcast_url`.
+    ///
+    /// Without trusted Ed25519 keys ([`Self::with_trusted_keys`]), `capabilities().supports_signatures`
+    /// reports `false`.
     #[must_use]
     pub fn new(
         id: impl Into<String>,
@@ -289,8 +296,47 @@ impl SparkleAppcastProvider {
         Self {
             id: id.into(),
             appcast_url: appcast_url.into(),
+            trusted_keys: Vec::new(),
             fetcher,
         }
+    }
+
+    /// Configures trusted Sparkle 2 Ed25519 public keys, enabling strict `sparkle:edSignature`
+    /// enforcement on enclosures and payload verification via [`Self::verify_downloaded_payload`].
+    #[must_use]
+    pub fn with_trusted_keys(mut self, keys: Vec<TrustedPublicKey>) -> Self {
+        self.trusted_keys = keys;
+        self
+    }
+
+    /// Returns the configured trusted Ed25519 public keys.
+    #[must_use]
+    pub fn trusted_keys(&self) -> &[TrustedPublicKey] {
+        &self.trusted_keys
+    }
+
+    /// Verifies downloaded Sparkle payload bytes against the carried `sparkle:edSignature` and
+    /// configured trusted Ed25519 public key(s).
+    pub fn verify_downloaded_payload(
+        &self,
+        info: &UpdateInfo,
+        payload: &[u8],
+        is_delta: bool,
+    ) -> Result<(), UpdaterError> {
+        if self.trusted_keys.is_empty() {
+            return Err(UpdaterError::InvalidSignature(
+                "no trusted Ed25519 public keys configured on SparkleAppcastProvider".into(),
+            ));
+        }
+        let sig = if is_delta {
+            info.delta_signature.as_deref()
+        } else {
+            info.signature.as_deref()
+        }
+        .ok_or_else(|| {
+            UpdaterError::InvalidSignature("sparkle update missing `edSignature`".into())
+        })?;
+        verify_ed25519_raw(&self.trusted_keys, payload, sig)
     }
 
     /// Evaluates raw `appcast.xml` bytes against `ctx`, picking the highest eligible `<item>`.
@@ -334,11 +380,33 @@ impl SparkleAppcastProvider {
             return Ok(None);
         };
 
+        validate_update_url("enclosure.url", &item.enclosure.url)?;
+        if !self.trusted_keys.is_empty() {
+            let sig = item.enclosure.ed_signature.as_deref().ok_or_else(|| {
+                UpdaterError::InvalidSignature(
+                    "sparkle enclosure missing required `sparkle:edSignature`".into(),
+                )
+            })?;
+            validate_ed25519_sig_format(sig)?;
+        }
+
         let matching_delta = item.deltas.iter().find(|d| {
             d.delta_from
                 .as_deref()
                 .is_some_and(|from| from == ctx.current_version)
         });
+        if let Some(delta) = matching_delta {
+            validate_update_url("delta.url", &delta.url)?;
+            if !self.trusted_keys.is_empty() {
+                let dsig = delta.ed_signature.as_deref().ok_or_else(|| {
+                    UpdaterError::InvalidSignature(
+                        "sparkle delta enclosure missing required `sparkle:edSignature`".into(),
+                    )
+                })?;
+                validate_ed25519_sig_format(dsig)?;
+            }
+        }
+
         let kind = if matching_delta.is_some() {
             UpdateKind::NativeDelta
         } else {
@@ -362,6 +430,10 @@ impl SparkleAppcastProvider {
             download_url: item.enclosure.url,
             delta_url: matching_delta.map(|d| d.url.clone()),
             delta_sha256_hex: None,
+            signature: item.enclosure.ed_signature,
+            delta_signature: matching_delta.and_then(|d| d.ed_signature.clone()),
+            assets_url: None,
+            assets_sha256_hex: None,
             provider_id: self.id.clone(),
         }))
     }
@@ -380,7 +452,7 @@ impl UpdateProvider for SparkleAppcastProvider {
         ProviderCapabilities {
             supports_deltas: true,
             supports_rollout: false,
-            supports_signatures: true,
+            supports_signatures: !self.trusted_keys.is_empty(),
             supports_ota: false,
         }
     }
@@ -391,6 +463,19 @@ impl UpdateProvider for SparkleAppcastProvider {
             .fetch_bytes(&self.appcast_url, MAX_MANIFEST_BYTES as usize)?;
         self.evaluate_appcast_bytes(&raw, ctx)
     }
+}
+
+fn validate_ed25519_sig_format(sig_b64: &str) -> Result<(), UpdaterError> {
+    let decoded = base64::decode(sig_b64.trim()).map_err(|e| {
+        UpdaterError::InvalidSignature(format!("invalid base64 sparkle:edSignature: {e}"))
+    })?;
+    if decoded.len() != 64 {
+        return Err(UpdaterError::InvalidSignature(format!(
+            "sparkle:edSignature must decode to 64 bytes, got {}",
+            decoded.len()
+        )));
+    }
+    Ok(())
 }
 
 fn sparkle_os_from_target(target: &str) -> Option<&'static str> {

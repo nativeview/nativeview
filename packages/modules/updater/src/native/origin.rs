@@ -108,6 +108,11 @@ impl OriginProbe for SystemOriginProbe {
     fn msix_package_full_name(&self) -> Option<String> {
         windows_msix_package_full_name()
     }
+
+    #[cfg(target_os = "windows")]
+    fn is_microsoft_store_msix(&self) -> bool {
+        windows_is_microsoft_store_msix(self.exe_path().as_deref())
+    }
 }
 
 /// Detects the [`InstallOrigin`] of the currently running process.
@@ -154,13 +159,17 @@ fn detect_macos_origin(probe: &dyn OriginProbe) -> InstallOrigin {
             return InstallOrigin::Homebrew;
         }
     }
-    if probe
-        .env_var("HOMEBREW_PREFIX")
-        .is_some_and(|prefix| {
-            exe.as_ref()
-                .is_some_and(|p| p.to_string_lossy().starts_with(&prefix))
-        })
-    {
+    if probe.env_var("HOMEBREW_PREFIX").is_some_and(|prefix| {
+        let trimmed = prefix.trim_end_matches('/');
+        !trimmed.is_empty()
+            && exe.as_ref().is_some_and(|p| {
+                let s = p.to_string_lossy();
+                s == trimmed
+                    || (s.len() > trimmed.len()
+                        && s.starts_with(trimmed)
+                        && s.as_bytes()[trimmed.len()] == b'/')
+            })
+    }) {
         return InstallOrigin::Homebrew;
     }
     InstallOrigin::Standalone
@@ -184,6 +193,16 @@ fn find_macos_bundle_contents(exe_path: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Returns `true` when `path` resides under a Windows `WindowsApps` package directory.
+#[must_use]
+pub fn is_windows_apps_path(path: &Path) -> bool {
+    let normalized = path
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    normalized.contains("\\windowsapps\\")
+}
+
 fn detect_windows_origin(probe: &dyn OriginProbe) -> InstallOrigin {
     if probe.msix_package_full_name().is_some() {
         return if probe.is_microsoft_store_msix() {
@@ -202,7 +221,7 @@ fn detect_windows_origin(probe: &dyn OriginProbe) -> InstallOrigin {
         {
             return InstallOrigin::WinGet;
         }
-        if normalized.contains("\\windowsapps\\") {
+        if is_windows_apps_path(&exe_path) {
             return InstallOrigin::MicrosoftStore;
         }
     }
@@ -259,4 +278,32 @@ fn windows_msix_package_full_name() -> Option<String> {
     }
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16(&buf[..end]).ok()
+}
+
+#[cfg(target_os = "windows")]
+fn windows_is_microsoft_store_msix(exe_path: Option<&Path>) -> bool {
+    type GetStagedPackageOriginFn = unsafe extern "system" fn(*const u16, *mut i32) -> i32;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut core::ffi::c_void;
+        fn GetProcAddress(module: *mut core::ffi::c_void, proc_name: *const u8) -> *const core::ffi::c_void;
+    }
+    const PACKAGE_ORIGIN_STORE: i32 = 2;
+    if let Some(full_name) = windows_msix_package_full_name() {
+        let kb: Vec<u16> = "kernelbase.dll\0".encode_utf16().collect();
+        // SAFETY: Null-terminated UTF-16 module name and ASCII export name.
+        let hmod = unsafe { GetModuleHandleW(kb.as_ptr()) };
+        if !hmod.is_null() {
+            let sym = unsafe { GetProcAddress(hmod, b"GetStagedPackageOrigin\0".as_ptr()) };
+            if !sym.is_null() {
+                let func: GetStagedPackageOriginFn = unsafe { core::mem::transmute(sym) };
+                let wide_pkg: Vec<u16> = full_name.encode_utf16().chain(core::iter::once(0)).collect();
+                let mut origin: i32 = 0;
+                if unsafe { func(wide_pkg.as_ptr(), &mut origin) } == 0 {
+                    return origin == PACKAGE_ORIGIN_STORE;
+                }
+            }
+        }
+    }
+    exe_path.is_some_and(is_windows_apps_path)
 }

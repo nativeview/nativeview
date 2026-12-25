@@ -565,10 +565,12 @@ int main(int argc, const char *argv[]) {
         break;
     }
 
-    nv::apple::prewarm_text_stack_async();
-
     NSString *initialTitle = nil;
     nv::macos::apply_main_bundle_defaults(opts, &initialTitle);
+#ifdef NV_HAS_UPDATER
+    (void)nv::updater::boot_resolve_from_env(opts.dylib_path);
+#endif
+    nv::apple::prewarm_text_stack_async();
     if (opts.screenshot_path.empty() && nv_macos_maybe_auto_install_from_dmg()) {
       return 0;
     }
@@ -608,9 +610,6 @@ int main(int argc, const char *argv[]) {
                                                               : NV_MACOS_FAST_LAUNCH_THEME_SYSTEM),
         .process_start_ns = processStartNs,
     };
-#ifdef NV_HAS_UPDATER
-    (void)nv::updater::boot_resolve_from_env(opts.dylib_path);
-#endif
     nv::apple::Frame0Cache frame0(opts.pair_uri.empty() ? toNSString(opts.frame0_path) : nil, toNSString(opts.dylib_path), launchProps);
     if (const auto key = frame0.enabled() ? frame0.key(nv::macos::first_window_look(CGSizeMake(opts.width, opts.height), nv_macos_fast_launch_primary_scale(), nv_macos_fast_launch_resolve_dark(fastCfg.theme))) : std::nullopt) {
       fastCfg.frame0_path = reinterpret_cast<const uint8_t*>(opts.frame0_path.c_str()); fastCfg.app_build_id = key->app_build_id; fastCfg.env_hash = key->env_hash;

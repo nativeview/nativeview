@@ -41,9 +41,19 @@ fn progress_epoch() -> &'static Instant {
     EPOCH.get_or_init(Instant::now)
 }
 
-fn platform_progress_throttle() -> &'static Mutex<ProgressThrottle> {
-    static THROTTLE: OnceLock<Mutex<ProgressThrottle>> = OnceLock::new();
-    THROTTLE.get_or_init(|| Mutex::new(ProgressThrottle::new(0)))
+struct PlatformProgressState {
+    last_update_id: String,
+    throttle: ProgressThrottle,
+}
+
+fn platform_progress_throttle() -> &'static Mutex<PlatformProgressState> {
+    static THROTTLE: OnceLock<Mutex<PlatformProgressState>> = OnceLock::new();
+    THROTTLE.get_or_init(|| {
+        Mutex::new(PlatformProgressState {
+            last_update_id: String::new(),
+            throttle: ProgressThrottle::new(0),
+        })
+    })
 }
 
 /// Registers an OS-native [`UpdatePlatformBridge`] vtable for store updates and OS signature checks.
@@ -73,8 +83,8 @@ pub fn has_platform_bridge() -> bool {
 
 /// Queries the registered platform bridge for a store update (`Ok(true)` = available).
 pub fn platform_bridge_check_store_update() -> Result<bool, UpdaterError> {
-    let bridge = *PLATFORM_BRIDGE.read().unwrap_or_else(|e| e.into_inner());
-    let Some(b) = bridge else {
+    let guard = PLATFORM_BRIDGE.read().unwrap_or_else(|e| e.into_inner());
+    let Some(b) = *guard else {
         return Err(UpdaterError::Unsupported("no platform bridge registered".into()));
     };
     let Some(f) = b.check_store_update else {
@@ -82,8 +92,10 @@ pub fn platform_bridge_check_store_update() -> Result<bool, UpdaterError> {
             "platform bridge does not implement check_store_update".into(),
         ));
     };
-    // SAFETY: Caller registered a valid C callback and matching `ctx`.
+    // SAFETY: Caller registered a valid C callback and matching `ctx`; `guard` stays held so
+    // `unregister_platform_bridge()` waits until this synchronous FFI call completes.
     let rc = unsafe { f(b.ctx) };
+    drop(guard);
     if rc < 0 {
         Err(UpdaterError::Io(format!("platform store check failed ({rc})")))
     } else {
@@ -93,8 +105,8 @@ pub fn platform_bridge_check_store_update() -> Result<bool, UpdaterError> {
 
 /// Presents the native platform store update sheet via the registered bridge.
 pub fn platform_bridge_present_store_sheet() -> Result<(), UpdaterError> {
-    let bridge = *PLATFORM_BRIDGE.read().unwrap_or_else(|e| e.into_inner());
-    let Some(b) = bridge else {
+    let guard = PLATFORM_BRIDGE.read().unwrap_or_else(|e| e.into_inner());
+    let Some(b) = *guard else {
         return Err(UpdaterError::Unsupported("no platform bridge registered".into()));
     };
     let Some(f) = b.present_store_sheet else {
@@ -102,8 +114,10 @@ pub fn platform_bridge_present_store_sheet() -> Result<(), UpdaterError> {
             "platform bridge does not implement present_store_sheet".into(),
         ));
     };
-    // SAFETY: Caller registered a valid C callback and matching `ctx`.
+    // SAFETY: Caller registered a valid C callback and matching `ctx`; `guard` stays held so
+    // `unregister_platform_bridge()` waits until this synchronous FFI call completes.
     let rc = unsafe { f(b.ctx) };
+    drop(guard);
     if rc == 0 {
         Ok(())
     } else {
@@ -115,8 +129,8 @@ pub fn platform_bridge_present_store_sheet() -> Result<(), UpdaterError> {
 ///
 /// Returns `Ok(None)` when no platform verifier is registered.
 pub fn platform_bridge_verify_os_signature(path: &Path) -> Result<Option<()>, UpdaterError> {
-    let bridge = *PLATFORM_BRIDGE.read().unwrap_or_else(|e| e.into_inner());
-    let Some(b) = bridge else {
+    let guard = PLATFORM_BRIDGE.read().unwrap_or_else(|e| e.into_inner());
+    let Some(b) = *guard else {
         return Ok(None);
     };
     let Some(f) = b.verify_os_signature else {
@@ -124,8 +138,10 @@ pub fn platform_bridge_verify_os_signature(path: &Path) -> Result<Option<()>, Up
     };
     let path_utf8 = path.to_string_lossy();
     let bytes = path_utf8.as_bytes();
-    // SAFETY: Valid UTF-8 slice for the duration of the synchronous FFI call.
+    // SAFETY: Valid UTF-8 slice for the duration of the synchronous FFI call; `guard` stays held
+    // so `unregister_platform_bridge()` drains all in-flight calls before returning.
     let rc = unsafe { f(b.ctx, bytes.as_ptr(), bytes.len()) };
+    drop(guard);
     if rc == 0 {
         Ok(Some(()))
     } else {
@@ -294,10 +310,17 @@ pub unsafe extern "C" fn nv_updater_report_platform_progress(
     let total = (has_total != 0).then_some(total_bytes);
     let force = total.is_some_and(|t| t > 0 && bytes_downloaded >= t);
     let emit = {
-        let mut throttle = platform_progress_throttle()
+        let mut state = platform_progress_throttle()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        throttle.should_emit_at(now_ms, bytes_downloaded, force)
+        if state.last_update_id != update_id
+            || bytes_downloaded < state.throttle.last_emit_bytes()
+        {
+            state.last_update_id.clear();
+            state.last_update_id.push_str(update_id);
+            state.throttle.reset(0);
+        }
+        state.throttle.should_emit_at(now_ms, bytes_downloaded, force)
     };
     if emit {
         let _ = push_updater_update_progress(UpdateProgress {

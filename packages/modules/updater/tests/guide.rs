@@ -235,6 +235,10 @@ fn sample_update_info(bytes: &[u8]) -> UpdateInfo {
         download_url: "https://updates.example.com/releases/2.1.0.tar.zst".into(),
         delta_url: None,
         delta_sha256_hex: None,
+        signature: None,
+        delta_signature: None,
+        assets_url: None,
+        assets_sha256_hex: None,
         provider_id: "custom-server".into(),
     }
 }

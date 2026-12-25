@@ -50,6 +50,20 @@ impl ProgressThrottle {
         }
     }
 
+    /// Returns the last emitted cumulative byte offset.
+    #[must_use]
+    #[inline]
+    pub const fn last_emit_bytes(&self) -> u64 {
+        self.last_emit_bytes
+    }
+
+    /// Resets the throttle state for a new or restarted download.
+    #[inline]
+    pub fn reset(&mut self, initial_bytes: u64) {
+        self.last_emit_ms = None;
+        self.last_emit_bytes = initial_bytes;
+    }
+
     /// Evaluates whether a progress update at `(now_ms, current_bytes)` should be emitted.
     ///
     /// Performs pure integer comparisons with zero heap allocations.
@@ -433,9 +447,8 @@ impl DirectUpdaterEngine {
                     if let Some(slot) = outcome.active_slot {
                         st.active_slot = slot;
                     }
-                    st.error_message = outcome.message;
                 }
-                self.set_phase(outcome.phase, None);
+                self.set_phase(outcome.phase, outcome.message);
                 Ok(self.current_state_snapshot())
             }
             Err(err) => {
@@ -515,6 +528,18 @@ impl DirectUpdaterEngine {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(msg) = error_message {
                 st.error_message = Some(msg);
+            } else if matches!(
+                phase,
+                UpdatePhase::Idle
+                    | UpdatePhase::Checking
+                    | UpdatePhase::Available
+                    | UpdatePhase::Downloading
+                    | UpdatePhase::Verifying
+                    | UpdatePhase::ReadyToApply
+                    | UpdatePhase::Applying
+                    | UpdatePhase::UpToDate
+            ) {
+                st.error_message = None;
             }
             UpdateStateEvent {
                 phase,

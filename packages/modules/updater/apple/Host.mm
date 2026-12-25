@@ -38,6 +38,7 @@ uint8_t detect_origin() noexcept {
 
 int32_t present_store_sheet(std::string_view app_store_id) noexcept {
   if (app_store_id.empty()) return -1;
+  for (unsigned char c : app_store_id) if (c < '0' || c > '9') return -1;
   @autoreleasepool {
     NSString* id = [[NSString alloc] initWithBytes:app_store_id.data() length:app_store_id.size() encoding:NSUTF8StringEncoding];
 #if TARGET_OS_IOS

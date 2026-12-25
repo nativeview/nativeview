@@ -5,7 +5,7 @@
 
 use core::slice;
 
-use nativeview_abi::NvModStatus;
+use nativeview_abi::{NvHostStatus, NvModStatus};
 
 use crate::ota::slots::OtaSlotManager;
 
@@ -54,6 +54,53 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_slot(
     let Ok(mut mgr) = OtaSlotManager::open(app_data_dir, native_version, native_fingerprint) else {
         return NvModStatus::IoError as i32;
     };
+
+    // Dry-run capacity check BEFORE mutating `boot_attempts` or persisting state so C callers
+    // probing required buffer lengths never burn boot attempts.
+    let (preview_slot, preview_wasm, preview_assets, preview_rb) = mgr.preview_boot_slot();
+    let preview_wasm_str = preview_wasm
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let preview_assets_str = preview_assets
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    let mut preview_flags = 0u32;
+    if preview_slot.is_some() {
+        preview_flags |= NV_UPDATER_BOOT_FLAG_OTA_SLOT;
+    }
+    if preview_rb {
+        preview_flags |= NV_UPDATER_BOOT_FLAG_ROLLED_BACK;
+    }
+    if !out_flags.is_null() {
+        // SAFETY: Non-null caller output pointer for a single `u32`.
+        unsafe {
+            *out_flags = preview_flags;
+        }
+    }
+    if !out_wasm_path_len.is_null() {
+        // SAFETY: Non-null caller output length pointer.
+        unsafe {
+            *out_wasm_path_len = preview_wasm_str.len();
+        }
+    }
+    if !out_assets_dir_len.is_null() {
+        // SAFETY: Non-null caller output length pointer.
+        unsafe {
+            *out_assets_dir_len = preview_assets_str.len();
+        }
+    }
+
+    let wasm_fits = preview_wasm_str.is_empty()
+        || (!out_wasm_path_buf.is_null() && out_wasm_path_cap >= preview_wasm_str.len());
+    let assets_fits = preview_assets_str.is_empty()
+        || (!out_assets_dir_buf.is_null() && out_assets_dir_cap >= preview_assets_str.len());
+    if !wasm_fits || !assets_fits {
+        return NvHostStatus::BufferTooSmall as i32;
+    }
+
     let Ok(resolved) = mgr.resolve_boot_slot() else {
         return NvModStatus::IoError as i32;
     };
@@ -94,7 +141,7 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_slot(
     }
     .is_err()
     {
-        return NvModStatus::InvalidArg as i32;
+        return NvHostStatus::BufferTooSmall as i32;
     }
     // SAFETY: Caller provided output buffer and length pointer per C-ABI contract.
     if unsafe {
@@ -107,7 +154,7 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_slot(
     }
     .is_err()
     {
-        return NvModStatus::InvalidArg as i32;
+        return NvHostStatus::BufferTooSmall as i32;
     }
 
     NvModStatus::Ok as i32
@@ -195,7 +242,7 @@ pub unsafe extern "C" fn nv_updater_active_ota_release_tag(
 
     // SAFETY: Caller provided output buffer and length pointer per C-ABI contract.
     if unsafe { write_out_bytes(tag.as_bytes(), out_buf, out_cap, out_len) }.is_err() {
-        return NvModStatus::InvalidArg as i32;
+        return NvHostStatus::BufferTooSmall as i32;
     }
     NvModStatus::Ok as i32
 }

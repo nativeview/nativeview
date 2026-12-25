@@ -4,10 +4,12 @@
 
 use std::sync::Arc;
 
+use nativeview_codec::base64;
 use nativeview_codec::json::push_string;
 use nativeview_updater::crypto::{
     NATIVE_MANIFEST_DOMAIN, OTA_MANIFEST_DOMAIN, TrustedPublicKey, in_rollout, rollout_bucket,
-    sha256_hex_bytes, sign_ed25519_domain_from_seed,
+    sha256_hex_bytes, sign_ed25519_domain_from_seed, sign_ed25519_raw_from_seed,
+    validate_update_url,
 };
 use nativeview_updater::error::UpdaterError;
 use nativeview_updater::providers::{
@@ -15,6 +17,7 @@ use nativeview_updater::providers::{
 };
 use nativeview_updater::{
     CheckContext, FeedFetcher, HostAbiInfo, InstallOrigin, UpdateCheckOptions, UpdateKind,
+    UpdateProvider,
 };
 
 struct StaticFetcher(Vec<u8>);
@@ -174,6 +177,39 @@ fn nv_manifest_ed25519_rotation_expiry_downgrade_and_abi_fallback() {
         .unwrap();
     assert_eq!(fallback.kind, UpdateKind::StoreNative);
     assert_eq!(fallback.download_url, "https://apps.apple.com/app/id123456");
+
+    // 8. P1-1: Compatible OTA manifest preserves `assets_url` and `assets_sha256_hex`.
+    let assets_sha = sha256_hex_bytes(b"NVAM0001-bundle");
+    let ota_ok_payload = format!(
+        r#"{{"version":"1.5.0","sequence":15,"expires_at":1800000000,"channel":"stable","nv_abi_version":1,"guest_abi_version":1,"table_schema_hash":"0x12345678","min_native_version":"1.0.0","required_modules":["http"],"wasm_url":"https://cdn.example.invalid/app.wasm","wasm_sha256":"{sha}","wasm_size_bytes":2048,"assets_url":"https://cdn.example.invalid/assets.nvmanifest","assets_sha256":"{assets_sha}","assets_size_bytes":1024}}"#
+    );
+    let (ota_ok_env, ota_ok_key) =
+        sign_envelope(&seed_v1, "ota-k1", OTA_MANIFEST_DOMAIN, &ota_ok_payload);
+    let ota_ok_provider = NvManifestProvider::new(
+        "nv-ota-ok",
+        NvManifestMode::Ota,
+        "https://updates.example.invalid/ota.json",
+        vec![ota_ok_key],
+        Arc::new(StaticFetcher(ota_ok_env.clone())),
+    );
+    let ota_info = ota_ok_provider
+        .evaluate_manifest_bytes(&ota_ok_env, &ctx)
+        .unwrap()
+        .unwrap();
+    assert_eq!(ota_info.kind, UpdateKind::Ota);
+    assert_eq!(
+        ota_info.assets_url.as_deref(),
+        Some("https://cdn.example.invalid/assets.nvmanifest")
+    );
+    assert_eq!(ota_info.assets_sha256_hex.as_deref(), Some(assets_sha.as_str()));
+
+    // 9. P1-2: `table_schema_hash` fails closed when host_abi.table_schema_hash == 0.
+    let mut zero_hash_ctx = default_ctx();
+    zero_hash_ctx.abi_info.table_schema_hash = 0;
+    assert!(matches!(
+        ota_ok_provider.evaluate_manifest_bytes(&ota_ok_env, &zero_hash_ctx),
+        Err(UpdaterError::AbiIncompatible(_))
+    ));
 }
 
 #[test]
@@ -272,4 +308,128 @@ fn tauri_and_sparkle_feed_providers_parse_cleanly() {
         s_info.release_notes.as_deref(),
         Some("Major release & improvements")
     );
+    // Without trusted keys configured, providers honestly report supports_signatures == false.
+    assert!(!tauri.capabilities().supports_signatures);
+    assert!(!sparkle.capabilities().supports_signatures);
+    assert_eq!(s_info.signature.as_deref(), Some("sig200=="));
+    assert_eq!(s_info.delta_signature.as_deref(), Some("sigDelta=="));
+}
+
+#[test]
+fn sparkle_and_tauri_signature_enforcement_and_url_scheme_validation() {
+    let seed = [42u8; 32];
+    let payload_bytes = b"verified-release-archive-bytes";
+    let delta_bytes = b"verified-delta-patch-bytes";
+    let (sig_b64, pub_bytes) = sign_ed25519_raw_from_seed(&seed, payload_bytes).unwrap();
+    let (delta_sig_b64, _) = sign_ed25519_raw_from_seed(&seed, delta_bytes).unwrap();
+    let trusted = vec![TrustedPublicKey {
+        key_id: "release-key".into(),
+        public_key: pub_bytes,
+    }];
+    let ctx = default_ctx();
+
+    // 1. Sparkle with trusted keys: supports_signatures == true, verifies payload & delta, rejects unsigned/tampered.
+    let signed_sparkle_xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item>
+  <sparkle:version>200</sparkle:version><sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
+  <enclosure url="https://cdn.example.invalid/app.zip" length="30" sparkle:os="macos" sparkle:edSignature="{sig_b64}" />
+  <sparkle:deltas><enclosure url="https://cdn.example.invalid/delta.bin" length="26" sparkle:deltaFrom="1.0.0" sparkle:edSignature="{delta_sig_b64}" /></sparkle:deltas>
+</item></channel></rss>"#
+    );
+    let sparkle = SparkleAppcastProvider::new(
+        "sparkle",
+        "https://updates.example.invalid/appcast.xml",
+        Arc::new(StaticFetcher(signed_sparkle_xml.as_bytes().to_vec())),
+    )
+    .with_trusted_keys(trusted.clone());
+    assert!(sparkle.capabilities().supports_signatures);
+
+    let s_info = sparkle
+        .evaluate_appcast_bytes(signed_sparkle_xml.as_bytes(), &ctx)
+        .unwrap()
+        .unwrap();
+    assert_eq!(s_info.signature.as_deref(), Some(sig_b64.as_str()));
+    assert_eq!(s_info.delta_signature.as_deref(), Some(delta_sig_b64.as_str()));
+    sparkle
+        .verify_downloaded_payload(&s_info, payload_bytes, false)
+        .unwrap();
+    sparkle
+        .verify_downloaded_payload(&s_info, delta_bytes, true)
+        .unwrap();
+    assert!(matches!(
+        sparkle.verify_downloaded_payload(&s_info, b"tampered", false),
+        Err(UpdaterError::InvalidSignature(_))
+    ));
+
+    let unsigned_sparkle_xml = br#"<rss><channel><item>
+      <sparkle:version>200</sparkle:version><sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
+      <enclosure url="https://cdn.example.invalid/app.zip" length="30" sparkle:os="macos" />
+    </item></channel></rss>"#;
+    assert!(matches!(
+        sparkle.evaluate_appcast_bytes(unsigned_sparkle_xml, &ctx),
+        Err(UpdaterError::InvalidSignature(_))
+    ));
+
+    // 2. Tauri with trusted keys: supports Minisign `Ed` signature envelope and rejects tampered/unsigned.
+    let raw_sig = base64::decode(&sig_b64).unwrap();
+    let mut packet = Vec::with_capacity(74);
+    packet.extend_from_slice(b"Ed");
+    packet.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+    packet.extend_from_slice(&raw_sig);
+    let mut line2 = String::new();
+    base64::encode_into(&packet, &mut line2);
+    let minisign_text = format!("untrusted comment: release\n{line2}\n");
+    let mut minisign_b64 = String::new();
+    base64::encode_into(minisign_text.as_bytes(), &mut minisign_b64);
+
+    let tauri_signed = format!(
+        r#"{{"version":"1.5.0","platforms":{{"darwin-aarch64":{{"url":"https://cdn.example.invalid/app.tar.gz","signature":"{minisign_b64}"}}}}}}"#
+    );
+    let tauri = TauriJsonProvider::new(
+        "tauri",
+        "https://updates.example.invalid/latest.json",
+        Arc::new(StaticFetcher(tauri_signed.as_bytes().to_vec())),
+    )
+    .with_trusted_keys(trusted);
+    assert!(tauri.capabilities().supports_signatures);
+
+    let t_info = tauri
+        .evaluate_manifest_bytes(tauri_signed.as_bytes(), &ctx)
+        .unwrap()
+        .unwrap();
+    tauri
+        .verify_downloaded_payload(&t_info, payload_bytes)
+        .unwrap();
+    assert!(matches!(
+        tauri.verify_downloaded_payload(&t_info, b"tampered"),
+        Err(UpdaterError::InvalidSignature(_))
+    ));
+
+    let tauri_unsigned = br#"{"version":"1.5.0","platforms":{"darwin-aarch64":{"url":"https://cdn.example.invalid/app.tar.gz","signature":""}}}"#;
+    assert!(matches!(
+        tauri.evaluate_manifest_bytes(tauri_unsigned, &ctx),
+        Err(UpdaterError::InvalidSignature(_))
+    ));
+
+    // 3. P1-19 URL scheme validation: allows https and loopback http, rejects file/javascript/remote http/userinfo.
+    assert!(validate_update_url("url", "https://cdn.example.com/a.wasm").is_ok());
+    assert!(validate_update_url("url", "http://127.0.0.1:8080/a.wasm").is_ok());
+    assert!(validate_update_url("url", "http://localhost:3000/a.wasm").is_ok());
+    assert!(validate_update_url("url", "http://[::1]:9000/a.wasm").is_ok());
+    for bad in [
+        "http://cdn.example.com/a.wasm",
+        "http://localhost.evil.com/a.wasm",
+        "http://localhost@evil.com/a.wasm",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "data:application/octet-stream;base64,AA==",
+        "https://",
+        "",
+    ] {
+        assert!(
+            validate_update_url("url", bad).is_err(),
+            "expected disallowed URL `{bad}` to be rejected"
+        );
+    }
 }

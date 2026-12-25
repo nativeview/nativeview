@@ -1,10 +1,11 @@
-//! Desktop native self-update engine (`bridge`, `origin`, `delta`, `swap`).
+//! Desktop native self-update engine (`bridge`, `origin`, `delta`, `swap`, `verify`).
 
 pub mod bridge;
 #[cfg(feature = "native")]
 pub mod delta;
 pub mod origin;
 pub mod swap;
+pub mod verify;
 
 pub use bridge::{
     PlatformBridgeApplier, has_platform_bridge, nv_updater_check_store_update,
@@ -21,8 +22,10 @@ pub use delta::{
 };
 pub use origin::{
     HostOsKind, OriginProbe, SystemOriginProbe, detect_current_origin, detect_install_origin,
+    is_windows_apps_path,
 };
 pub use swap::{
-    DesktopSwapper, NoopSwapVerifier, OsSwapVerifier, PendingSwapRecord, SwapPlan,
-    SwapReconcileResult, SwapTargetKind, SwapVerifier, UpdatePlatformBridge,
+    DesktopSwapper, MacOsPinnedVerifier, NoopSwapVerifier, OsSwapVerifier, PendingSwapRecord,
+    SwapPlan, SwapReconcileResult, SwapTargetKind, SwapVerifier, UpdatePlatformBridge,
+    parse_codesign_designated_requirement, parse_codesign_team_id, verify_macos_bundle_pinned,
 };

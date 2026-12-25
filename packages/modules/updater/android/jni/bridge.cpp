@@ -3,17 +3,20 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 
 namespace {
 
+std::mutex g_reg_mu;
 std::atomic<JavaVM*> g_vm{nullptr};
 std::atomic<jclass> g_bridge_cls{nullptr};
-jmethodID g_check_mid = nullptr;
-jmethodID g_present_mid = nullptr;
+std::atomic<jmethodID> g_check_mid{nullptr};
+std::atomic<jmethodID> g_present_mid{nullptr};
 
-int32_t call_kotlin_int(jmethodID mid) noexcept {
+int32_t call_kotlin_int(const std::atomic<jmethodID>& mid_slot) noexcept {
   JavaVM* vm = g_vm.load(std::memory_order_acquire);
   jclass cls = g_bridge_cls.load(std::memory_order_acquire);
+  jmethodID mid = mid_slot.load(std::memory_order_acquire);
   if (vm == nullptr || cls == nullptr || mid == nullptr) return -1;
   JNIEnv* env = nullptr;
   bool attached = false;
@@ -34,14 +37,19 @@ int32_t jni_present_store_sheet(void* /*ctx*/) { return call_kotlin_int(g_presen
 
 extern "C" JNIEXPORT jint JNICALL
 Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeRegisterBridge(JNIEnv* env, jobject /*thiz*/) {
+  std::lock_guard<std::mutex> lk(g_reg_mu);
   JavaVM* vm = nullptr;
   if (env->GetJavaVM(&vm) != JNI_OK) return -1;
   jclass local = env->FindClass("io/github/nativeview/updater/UpdaterNativeBridge");
   if (local == nullptr) return -1;
   auto global = static_cast<jclass>(env->NewGlobalRef(local));
   env->DeleteLocalRef(local);
-  g_check_mid = env->GetStaticMethodID(global, "onNativeCheckStoreUpdate", "()I");
-  g_present_mid = env->GetStaticMethodID(global, "onNativePresentStoreSheet", "()I");
+  // Drain any in-flight Rust callbacks before replacing the global class reference.
+  if (g_bridge_cls.load(std::memory_order_acquire) != nullptr) {
+    (void)nv_updater_unregister_platform_bridge();
+  }
+  g_check_mid.store(env->GetStaticMethodID(global, "onNativeCheckStoreUpdate", "()I"), std::memory_order_release);
+  g_present_mid.store(env->GetStaticMethodID(global, "onNativePresentStoreSheet", "()I"), std::memory_order_release);
   g_vm.store(vm, std::memory_order_release);
   if (jclass old = g_bridge_cls.exchange(global, std::memory_order_acq_rel); old != nullptr) {
     env->DeleteGlobalRef(old);
@@ -54,10 +62,15 @@ Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeRegisterBridge(JNIEn
 
 extern "C" JNIEXPORT jint JNICALL
 Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeUnregisterBridge(JNIEnv* env, jobject /*thiz*/) {
+  std::lock_guard<std::mutex> lk(g_reg_mu);
+  // Unregister FIRST so Rust's RwLock write guard drains all in-flight calls while `g_bridge_cls` is valid.
+  const int32_t rc = nv_updater_unregister_platform_bridge();
+  g_check_mid.store(nullptr, std::memory_order_release);
+  g_present_mid.store(nullptr, std::memory_order_release);
   if (jclass old = g_bridge_cls.exchange(nullptr, std::memory_order_acq_rel); old != nullptr) {
     env->DeleteGlobalRef(old);
   }
-  return nv_updater_unregister_platform_bridge();
+  return rc;
 }
 
 extern "C" JNIEXPORT jint JNICALL

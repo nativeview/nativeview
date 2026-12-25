@@ -10,6 +10,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::C,
             path: "packages/modules/updater/cxx/include/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::JavaScript,
+            path: "packages/modules/updater/web/js/",
+        },
     ];
     /// Maximum update or OTA manifest size in bytes (`256 KiB`).
     pub const MAX_MANIFEST_BYTES: u32 = 256 * 1024;

@@ -10,7 +10,7 @@
 use std::fs;
 use std::sync::Arc;
 
-use nativeview_abi::NvModStatus;
+use nativeview_abi::{NvHostStatus, NvModStatus};
 use nativeview_resources::AssetSourceChain;
 use nativeview_updater::crypto::sha256_hex_bytes;
 use nativeview_updater::error::UpdaterError;
@@ -186,6 +186,9 @@ fn store_compliance_rejects_native_extensions_magic_bytes_and_traversal() {
     assert!(validate_ota_rel_path("libnative.so.1.2").is_err());
     assert!(validate_ota_rel_path("../escape.txt").is_err());
     assert!(validate_ota_rel_path("/abs/path.png").is_err());
+    assert!(validate_ota_rel_path("C:drive_rel.png").is_err());
+    assert!(validate_ota_rel_path("C:/abs_drive.png").is_err());
+    assert!(validate_ota_rel_path("icon.png:evil.exe").is_err());
     assert!(validate_ota_rel_path("assets/icons/logo.png").is_ok());
 
     // Native executable magic bytes disguised with safe `.png` / `.bin` extension.
@@ -332,6 +335,35 @@ fn c_boot_api_resolves_slot_and_marks_healthy() {
     let mut assets_len = 0usize;
     let mut flags = 0u32;
 
+    // P0-11: Buffer-size probe (cap=0) must return BufferTooSmall + required lengths WITHOUT
+    // incrementing `boot_attempts`!
+    let probe_rc = unsafe {
+        nv_updater_boot_resolve_slot(
+            app_dir.as_ptr(),
+            app_dir.len(),
+            ver.as_ptr(),
+            ver.len(),
+            fp.as_ptr(),
+            fp.len(),
+            core::ptr::null_mut(),
+            0,
+            &mut wasm_len,
+            core::ptr::null_mut(),
+            0,
+            &mut assets_len,
+            &mut flags,
+        )
+    };
+    assert_eq!(probe_rc, NvHostStatus::BufferTooSmall as i32);
+    assert!(wasm_len > 0);
+    assert!(assets_len > 0);
+    let after_probe = OtaSlotManager::open(&app_dir, ver, fp).unwrap();
+    assert_eq!(
+        after_probe.state().boot_attempts,
+        0,
+        "buffer probe must not increment boot_attempts"
+    );
+
     // SAFETY: All pointers reference valid stack/string buffers with matching lengths.
     let rc = unsafe {
         nv_updater_boot_resolve_slot(
@@ -353,6 +385,8 @@ fn c_boot_api_resolves_slot_and_marks_healthy() {
     assert_eq!(rc, NvModStatus::Ok as i32);
     assert_ne!(flags & NV_UPDATER_BOOT_FLAG_OTA_SLOT, 0);
     assert_eq!(flags & NV_UPDATER_BOOT_FLAG_ROLLED_BACK, 0);
+    let after_commit = OtaSlotManager::open(&app_dir, ver, fp).unwrap();
+    assert_eq!(after_commit.state().boot_attempts, 1);
     let wasm_path = std::str::from_utf8(&wasm_buf[..wasm_len]).unwrap();
     assert!(wasm_path.ends_with("app.wasm"), "got {wasm_path}");
     let assets_path = std::str::from_utf8(&assets_buf[..assets_len]).unwrap();
@@ -375,4 +409,72 @@ fn c_boot_api_resolves_slot_and_marks_healthy() {
     assert_eq!(after.state().active_slot, Some(SlotId::A));
     assert_eq!(after.state().pending_slot, None);
     assert_eq!(after.state().boot_attempts, 0);
+}
+
+#[test]
+fn slot_integrity_verifies_staged_asset_sha256_and_rollback_skips_blacklisted_fallback() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut mgr = OtaSlotManager::open(tmp.path(), "1.0.0", "fp-assets").unwrap();
+
+    // P1-1: Stage slot A with assets.nvmanifest + expected assets_sha256.
+    let wasm1 = valid_wasm(21);
+    let sha1 = sha256_hex_bytes(&wasm1);
+    let asset_manifest = b"NVAM0001-payload";
+    let asset_sha = sha256_hex_bytes(asset_manifest);
+
+    // Wrong assets_sha256 is rejected at stage time.
+    assert!(matches!(
+        mgr.stage_and_activate_with_assets_digest(
+            "ota-1.1.0-1",
+            "1.1.0",
+            1,
+            &wasm1,
+            &sha1,
+            &[("assets.nvmanifest", asset_manifest)],
+            Some(&"0".repeat(64)),
+        ),
+        Err(UpdaterError::HashMismatch { .. })
+    ));
+
+    mgr.stage_and_activate_with_assets_digest(
+        "ota-1.1.0-1",
+        "1.1.0",
+        1,
+        &wasm1,
+        &sha1,
+        &[("assets.nvmanifest", asset_manifest), ("copy/hello.txt", b"hi")],
+        Some(&asset_sha),
+    )
+    .unwrap();
+    assert!(mgr.verify_slot_integrity(SlotId::A).is_ok());
+
+    // Tampering with a staged asset file on disk fails verify_slot_integrity.
+    let tampered_asset = mgr.slot_assets_dir(SlotId::A).join("copy/hello.txt");
+    fs::write(&tampered_asset, b"tampered").unwrap();
+    assert!(matches!(
+        mgr.verify_slot_integrity(SlotId::A),
+        Err(UpdaterError::HashMismatch { .. })
+    ));
+    // Restore valid asset, promote A, then stage & promote B.
+    fs::write(&tampered_asset, b"hi").unwrap();
+    assert!(mgr.resolve_boot_slot().unwrap().slot == Some(SlotId::A));
+    mgr.mark_healthy().unwrap();
+
+    let wasm2 = valid_wasm(22);
+    let sha2 = sha256_hex_bytes(&wasm2);
+    mgr.stage_and_activate("ota-1.2.0-2", "1.2.0", 2, &wasm2, &sha2, &[])
+        .unwrap();
+    assert!(mgr.resolve_boot_slot().unwrap().slot == Some(SlotId::B));
+    mgr.mark_healthy().unwrap();
+
+    // P1-3: Roll back from B -> A (blacklists B), then roll back from A -> must NOT return to
+    // blacklisted B, must fall back to embedded (`None`)!
+    let info1 = mgr.rollback(Some("bad-b")).unwrap();
+    assert_eq!(info1.slot_name, "a");
+    assert!(mgr.state().is_blacklisted("ota-1.2.0-2"));
+
+    let info2 = mgr.rollback(Some("bad-a")).unwrap();
+    assert_eq!(info2.slot_name, "embedded");
+    assert_eq!(mgr.state().active_slot, None);
+    assert!(mgr.state().is_blacklisted("ota-1.1.0-1"));
 }

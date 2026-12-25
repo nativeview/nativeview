@@ -6,7 +6,9 @@
 use nativeview_codec::json::{JsonLimits, JsonScanner, JsonValueKind};
 use nativeview_hash::is_sha256_hex;
 
-use crate::crypto::{OTA_MANIFEST_DOMAIN, TrustedPublicKey, verify_ed25519_domain};
+use crate::crypto::{
+    OTA_MANIFEST_DOMAIN, TrustedPublicKey, validate_update_url, verify_ed25519_domain,
+};
 use crate::error::UpdaterError;
 use crate::policy::{MAX_MANIFEST_BYTES, MAX_OTA_ASSET_BYTES, MAX_WASM_BYTES};
 use crate::providers::manifest::parse_signed_envelope;
@@ -81,7 +83,6 @@ impl OtaManifest {
             )));
         }
         if let Some(expected_hash) = self.table_schema_hash
-            && host_abi.table_schema_hash != 0
             && expected_hash != host_abi.table_schema_hash
         {
             return Err(UpdaterError::AbiIncompatible(format!(
@@ -284,6 +285,16 @@ pub fn parse_and_verify_ota_payload(
         None => None,
     };
 
+    let wasm_url = wasm_url
+        .ok_or_else(|| UpdaterError::InvalidArg("ota manifest missing `wasm_url`".into()))?;
+    validate_update_url("wasm_url", &wasm_url)?;
+    if let Some(ref url) = assets_url {
+        validate_update_url("assets_url", url)?;
+    }
+    if let Some(ref url) = fallback_store_url {
+        validate_update_url("fallback_store_url", url)?;
+    }
+
     Ok(OtaManifest {
         version: version
             .ok_or_else(|| UpdaterError::InvalidArg("ota manifest missing `version`".into()))?,
@@ -307,8 +318,7 @@ pub fn parse_and_verify_ota_payload(
         })?,
         max_native_version,
         required_modules,
-        wasm_url: wasm_url
-            .ok_or_else(|| UpdaterError::InvalidArg("ota manifest missing `wasm_url`".into()))?,
+        wasm_url,
         wasm_sha256,
         wasm_size_bytes,
         assets_url,

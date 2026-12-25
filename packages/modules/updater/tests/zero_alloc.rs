@@ -1,7 +1,10 @@
 //! Positive-controlled zero-allocation steady-state guards for `nativeview-updater`.
 //!
-//! Proves that throttled progress updates, idle cooldown checks, phase queries, and idle
-//! `cancel_download` Direct-FFI wire dispatches allocate zero heap bytes.
+//! Invariant scope: throttled progress checks, idle cooldown checks, phase queries, and idle
+//! `cancel_download` Direct-FFI wire dispatches allocate zero heap bytes in steady state.
+//! Emitted `update_progress` events (rate-limited to `<= 10 Hz` / `PROGRESS_MIN_INTERVAL_MS = 100ms`
+//! or `>= 64 KiB` deltas) intentionally allocate once per emitted event to own `update_id: String`
+//! across the async event queue boundary.
 
 use std::sync::Arc;
 

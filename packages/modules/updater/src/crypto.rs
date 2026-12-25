@@ -231,6 +231,103 @@ pub fn in_rollout(install_id: &str, release_key: &str, rollout_percent: u8) -> b
     rollout_bucket(install_id, release_key) < rollout_percent
 }
 
+/// Verifies a raw base64-encoded 64-byte Ed25519 signature over `payload` (empty domain prefix,
+/// used by Sparkle 2 and Tauri raw Ed25519 payload signatures).
+pub fn verify_ed25519_raw(
+    keys: &[TrustedPublicKey],
+    payload: &[u8],
+    signature_b64: &str,
+) -> Result<(), UpdaterError> {
+    verify_ed25519_domain(keys, None, b"", payload, signature_b64)
+}
+
+/// Signs raw `payload` bytes (empty domain prefix) with a 32-byte Ed25519 seed and returns
+/// `(signature_b64, public_key)`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sign_ed25519_raw_from_seed(
+    seed: &[u8; 32],
+    payload: &[u8],
+) -> Result<(String, [u8; 32]), UpdaterError> {
+    sign_ed25519_domain_from_seed(seed, b"", payload)
+}
+
+/// Validates an update download, WASM, asset, or store fallback URL.
+///
+/// Enforces `https://` for all remote URLs, permitting `http://` strictly for loopback hosts
+/// (`127.0.0.1`, `localhost`, `[::1]`) used in local integration tests. Rejects `file://`,
+/// `javascript:`, `data:`, non-loopback `http://`, userinfo `@` bypasses, and control characters.
+pub fn validate_update_url(field: &str, raw: &str) -> Result<(), UpdaterError> {
+    if raw.is_empty()
+        || raw.bytes().any(|b| b <= 0x20 || b == 0x7f)
+    {
+        return Err(UpdaterError::InvalidArg(format!(
+            "invalid URL in `{field}`: `{raw}`"
+        )));
+    }
+    let Some((scheme, rest)) = raw.split_once("://") else {
+        return Err(UpdaterError::InvalidArg(format!(
+            "disallowed URL scheme in `{field}`: `{raw}`"
+        )));
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() || authority.contains('@') {
+        return Err(UpdaterError::InvalidArg(format!(
+            "invalid URL authority in `{field}`: `{raw}`"
+        )));
+    }
+
+    if scheme.eq_ignore_ascii_case("https") {
+        let host = extract_authority_host(authority).ok_or_else(|| {
+            UpdaterError::InvalidArg(format!("invalid host in `{field}`: `{raw}`"))
+        })?;
+        if host.is_empty() {
+            return Err(UpdaterError::InvalidArg(format!(
+                "empty host in `{field}`: `{raw}`"
+            )));
+        }
+        return Ok(());
+    }
+
+    if scheme.eq_ignore_ascii_case("http") {
+        let host = extract_authority_host(authority).ok_or_else(|| {
+            UpdaterError::InvalidArg(format!("invalid loopback host in `{field}`: `{raw}`"))
+        })?;
+        if host == "127.0.0.1"
+            || host.eq_ignore_ascii_case("localhost")
+            || host == "[::1]"
+        {
+            return Ok(());
+        }
+    }
+
+    Err(UpdaterError::InvalidArg(format!(
+        "disallowed URL scheme or non-loopback http in `{field}`: `{raw}`"
+    )))
+}
+
+fn extract_authority_host(authority: &str) -> Option<&str> {
+    if authority.starts_with('[') {
+        let close = authority.find(']')?;
+        let host = &authority[..=close];
+        let tail = &authority[close + 1..];
+        if tail.is_empty() {
+            Some(host)
+        } else {
+            let port = tail.strip_prefix(':')?;
+            (!port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())).then_some(host)
+        }
+    } else if let Some((host, port)) = authority.rsplit_once(':') {
+        if host.is_empty() || host.contains(':') || port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+            None
+        } else {
+            Some(host)
+        }
+    } else {
+        Some(authority)
+    }
+}
+
 /// Computes a stable short hex identifier for an arbitrary string using `xxh64`.
 #[must_use]
 pub fn stable_id_hex(input: &str) -> String {

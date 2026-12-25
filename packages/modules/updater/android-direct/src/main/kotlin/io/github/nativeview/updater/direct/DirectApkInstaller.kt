@@ -1,6 +1,7 @@
 package io.github.nativeview.updater.direct
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -45,12 +46,13 @@ object DirectApkInstaller {
 
     /**
      * Streams a signature-verified [apkFile] into a [PackageInstaller.Session], `fsync`s it, and
-     * commits the session delivering status broadcasts to [statusIntent].
+     * commits the session delivering status broadcasts via an explicit [BroadcastReceiver] intent
+     * (required for `PendingIntent.FLAG_MUTABLE` on Android 14+ / API 34+).
      */
     fun installApkSession(
         context: Context,
         apkFile: File,
-        statusIntent: Intent = Intent(ACTION_INSTALL_RESULT).setPackage(context.packageName),
+        receiverClass: Class<out BroadcastReceiver>,
         requestCode: Int = 0x4E57,
     ): Int {
         require(apkFile.isFile) { "APK file does not exist: ${apkFile.path}" }
@@ -71,6 +73,7 @@ object DirectApkInstaller {
                 FileInputStream(apkFile).use { input -> input.copyTo(out, bufferSize = 65_536) }
                 session.fsync(out)
             }
+            val statusIntent = Intent(context, receiverClass).setAction(ACTION_INSTALL_RESULT)
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
             val pending = PendingIntent.getBroadcast(context, requestCode, statusIntent, flags)

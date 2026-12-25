@@ -5,8 +5,10 @@
 
 use std::sync::Arc;
 
+use nativeview_codec::base64;
 use nativeview_codec::json::{JsonLimits, JsonScanner, JsonValueKind};
 
+use crate::crypto::{TrustedPublicKey, validate_update_url, verify_ed25519_raw};
 use crate::error::UpdaterError;
 use crate::policy::MAX_MANIFEST_BYTES;
 use crate::semver::SemVer;
@@ -117,11 +119,15 @@ pub fn parse_tauri_manifest(raw: &[u8]) -> Result<TauriManifest, UpdaterError> {
 pub struct TauriJsonProvider {
     id: String,
     endpoint_url: String,
+    trusted_keys: Vec<TrustedPublicKey>,
     fetcher: Arc<dyn FeedFetcher>,
 }
 
 impl TauriJsonProvider {
     /// Creates a new [`TauriJsonProvider`] targeting `endpoint_url`.
+    ///
+    /// Without trusted Ed25519 keys ([`Self::with_trusted_keys`]), `capabilities().supports_signatures`
+    /// reports `false`.
     #[must_use]
     pub fn new(
         id: impl Into<String>,
@@ -131,8 +137,42 @@ impl TauriJsonProvider {
         Self {
             id: id.into(),
             endpoint_url: endpoint_url.into(),
+            trusted_keys: Vec::new(),
             fetcher,
         }
+    }
+
+    /// Configures trusted Ed25519 public keys, enabling strict signature enforcement on Tauri
+    /// platform entries and payload verification via [`Self::verify_downloaded_payload`].
+    #[must_use]
+    pub fn with_trusted_keys(mut self, keys: Vec<TrustedPublicKey>) -> Self {
+        self.trusted_keys = keys;
+        self
+    }
+
+    /// Returns the configured trusted Ed25519 public keys.
+    #[must_use]
+    pub fn trusted_keys(&self) -> &[TrustedPublicKey] {
+        &self.trusted_keys
+    }
+
+    /// Verifies downloaded payload bytes against the carried Tauri signature (`Ed25519` raw base64
+    /// or Minisign `Ed` signature envelope) using the configured trusted public key(s).
+    pub fn verify_downloaded_payload(
+        &self,
+        info: &UpdateInfo,
+        payload: &[u8],
+    ) -> Result<(), UpdaterError> {
+        if self.trusted_keys.is_empty() {
+            return Err(UpdaterError::InvalidSignature(
+                "no trusted Ed25519 public keys configured on TauriJsonProvider".into(),
+            ));
+        }
+        let raw_sig = info.signature.as_deref().ok_or_else(|| {
+            UpdaterError::InvalidSignature("tauri update missing `signature`".into())
+        })?;
+        let ed_sig_b64 = extract_tauri_ed25519_sig_b64(raw_sig)?;
+        verify_ed25519_raw(&self.trusted_keys, payload, &ed_sig_b64)
     }
 
     /// Parses and evaluates raw Tauri `latest.json` bytes against `ctx`.
@@ -158,6 +198,18 @@ impl TauriJsonProvider {
             return Ok(None);
         };
 
+        validate_update_url("platform.url", &platform.url)?;
+        let sig_opt = (!platform.signature.trim().is_empty())
+            .then(|| platform.signature.trim().to_owned());
+        if !self.trusted_keys.is_empty() {
+            let sig = sig_opt.as_deref().ok_or_else(|| {
+                UpdaterError::InvalidSignature(
+                    "tauri platform entry missing required `signature`".into(),
+                )
+            })?;
+            let _ = extract_tauri_ed25519_sig_b64(sig)?;
+        }
+
         let published_at_unix_s = manifest
             .pub_date
             .as_deref()
@@ -177,6 +229,10 @@ impl TauriJsonProvider {
             download_url: platform.url,
             delta_url: None,
             delta_sha256_hex: None,
+            signature: sig_opt,
+            delta_signature: None,
+            assets_url: None,
+            assets_sha256_hex: None,
             provider_id: self.id.clone(),
         }))
     }
@@ -195,7 +251,7 @@ impl UpdateProvider for TauriJsonProvider {
         ProviderCapabilities {
             supports_deltas: false,
             supports_rollout: false,
-            supports_signatures: true,
+            supports_signatures: !self.trusted_keys.is_empty(),
             supports_ota: false,
         }
     }
@@ -206,6 +262,38 @@ impl UpdateProvider for TauriJsonProvider {
             .fetch_bytes(&self.endpoint_url, MAX_MANIFEST_BYTES as usize)?;
         self.evaluate_manifest_bytes(&raw, ctx)
     }
+}
+
+/// Extracts a normalized base64 64-byte raw Ed25519 signature from either:
+/// 1. Direct base64-encoded 64-byte Ed25519 signature, or
+/// 2. Base64-encoded Minisign signature text (`untrusted comment: ...\n<base64(Ed || keyid[8] || sig[64])>`).
+fn extract_tauri_ed25519_sig_b64(raw_sig: &str) -> Result<String, UpdaterError> {
+    let trimmed = raw_sig.trim();
+    let decoded = base64::decode(trimmed).map_err(|e| {
+        UpdaterError::InvalidSignature(format!("invalid base64 tauri signature: {e}"))
+    })?;
+    if decoded.len() == 64 {
+        return Ok(trimmed.to_owned());
+    }
+    if let Ok(text) = core::str::from_utf8(&decoded) {
+        let mut lines = text.lines();
+        let first = lines.next().unwrap_or("");
+        let second = lines.next().unwrap_or("").trim();
+        if first.starts_with("untrusted comment:") && !second.is_empty() {
+            let sig_packet = base64::decode(second).map_err(|e| {
+                UpdaterError::InvalidSignature(format!("invalid minisign signature packet: {e}"))
+            })?;
+            // Standard Minisign pure Ed25519 packet: 2-byte alg ("Ed") + 8-byte keyid + 64-byte sig.
+            if sig_packet.len() == 74 && &sig_packet[0..2] == b"Ed" {
+                let mut b64 = String::new();
+                base64::encode_into(&sig_packet[10..74], &mut b64);
+                return Ok(b64);
+            }
+        }
+    }
+    Err(UpdaterError::InvalidSignature(
+        "tauri signature must be a 64-byte base64 Ed25519 or Minisign `Ed` signature".into(),
+    ))
 }
 
 fn tauri_target_aliases(nve_target: &str) -> &'static [&'static str] {

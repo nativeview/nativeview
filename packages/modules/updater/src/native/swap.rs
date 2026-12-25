@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use nativeview_codec::json::{JsonLimits, JsonScanner, push_string};
 
 use crate::error::UpdaterError;
-use crate::policy::MAX_STATE_FILE_BYTES;
+use crate::policy::{DEFAULT_HEALTH_WATCHDOG_MS, MAX_STATE_FILE_BYTES};
 
 const PENDING_FILENAME: &str = "pending.json";
 const HEALTHY_MARKER_FILENAME: &str = "healthy.marker";
@@ -119,118 +119,10 @@ pub enum SwapReconcileResult {
     },
 }
 
-/// Injectable verification & quarantine hook so live tests and unit tests can verify code
-/// signing without requiring Apple Developer certificates in CI.
-pub trait SwapVerifier: Send + Sync {
-    /// Verifies code signature / integrity of `staged_path` before touching the live install.
-    fn verify_bundle(&self, staged_path: &Path, kind: SwapTargetKind) -> Result<(), UpdaterError>;
-
-    /// Strips OS quarantine attributes (e.g. `com.apple.quarantine` on macOS).
-    fn strip_quarantine(
-        &self,
-        staged_path: &Path,
-        kind: SwapTargetKind,
-    ) -> Result<(), UpdaterError>;
-}
-
-/// No-op verifier for deterministic tempdir tests where unsigned mock bundles are swapped.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoopSwapVerifier;
-
-impl SwapVerifier for NoopSwapVerifier {
-    fn verify_bundle(&self, staged_path: &Path, _kind: SwapTargetKind) -> Result<(), UpdaterError> {
-        if !staged_path.exists() {
-            return Err(UpdaterError::NotFound(format!(
-                "staged swap path `{}` does not exist",
-                staged_path.display()
-            )));
-        }
-        Ok(())
-    }
-
-    fn strip_quarantine(
-        &self,
-        _staged_path: &Path,
-        _kind: SwapTargetKind,
-    ) -> Result<(), UpdaterError> {
-        Ok(())
-    }
-}
-
-/// Production OS verifier invoking `codesign --verify --deep --strict` and `xattr -dr
-/// com.apple.quarantine` on macOS, or an optional [`UpdatePlatformBridge`] callback on Windows.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct OsSwapVerifier;
-
-impl SwapVerifier for OsSwapVerifier {
-    fn verify_bundle(&self, staged_path: &Path, kind: SwapTargetKind) -> Result<(), UpdaterError> {
-        if !staged_path.exists() {
-            return Err(UpdaterError::NotFound(format!(
-                "staged path `{}` does not exist",
-                staged_path.display()
-            )));
-        }
-        match kind {
-            SwapTargetKind::MacOsAppBundle => {
-                #[cfg(target_os = "macos")]
-                {
-                    let output = std::process::Command::new("codesign")
-                        .args(["--verify", "--deep", "--strict"])
-                        .arg(staged_path)
-                        .output()?;
-                    if !output.status.success() {
-                        let stderr = String::from_utf8_lossy(&output.stderr);
-                        return Err(UpdaterError::InvalidSignature(format!(
-                            "codesign verification failed: {}",
-                            stderr.trim()
-                        )));
-                    }
-                    Ok(())
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    Err(UpdaterError::Unsupported(
-                        "macOS codesign verification requires macOS".into(),
-                    ))
-                }
-            }
-            SwapTargetKind::LinuxAppImageOrBinary => {
-                if !staged_path.is_file() {
-                    return Err(UpdaterError::InvalidArg(format!(
-                        "Linux staged artifact `{}` must be a regular file",
-                        staged_path.display()
-                    )));
-                }
-                Ok(())
-            }
-            SwapTargetKind::WindowsStagedDir => {
-                if let Some(()) = crate::native::bridge::platform_bridge_verify_os_signature(staged_path)? {
-                    return Ok(());
-                }
-                Ok(())
-            }
-        }
-    }
-
-    fn strip_quarantine(
-        &self,
-        staged_path: &Path,
-        kind: SwapTargetKind,
-    ) -> Result<(), UpdaterError> {
-        if kind != SwapTargetKind::MacOsAppBundle {
-            return Ok(());
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let _ = std::process::Command::new("xattr")
-                .args(["-dr", "com.apple.quarantine"])
-                .arg(staged_path)
-                .status();
-        }
-        let _ = staged_path;
-        Ok(())
-    }
-}
+pub use crate::native::verify::{
+    MacOsPinnedVerifier, NoopSwapVerifier, OsSwapVerifier, SwapVerifier,
+    parse_codesign_designated_requirement, parse_codesign_team_id, verify_macos_bundle_pinned,
+};
 
 /// Atomic desktop bundle swapper with `pending.json` / `healthy.marker` crash rollback.
 pub struct DesktopSwapper {
@@ -379,32 +271,71 @@ impl DesktopSwapper {
     }
 
     /// Builds a detached Windows PowerShell PID-wait swapper script that waits for `wait_pid`
-    /// to exit, swaps `target_path` <-> `backup_path` / `staged_path`, relaunches `relaunch_exe`,
-    /// and rolls back automatically if `healthy.marker` is not created.
-    #[must_use]
+    /// to exit, swaps `target_path` <-> `backup_path` / `staged_path` using `-LiteralPath`,
+    /// relaunches `relaunch_exe`, and automatically restores the backup and relaunches the
+    /// previous version if the new process exits immediately or fails to create `healthy.marker`
+    /// before `DEFAULT_HEALTH_WATCHDOG_MS`.
     pub fn build_windows_detached_swap_script(
         &self,
         plan: &SwapPlan,
         wait_pid: u32,
         relaunch_exe: &Path,
-    ) -> String {
-        let target = ps_quote(&plan.target_path.to_string_lossy());
-        let staged = ps_quote(&plan.staged_path.to_string_lossy());
-        let backup = ps_quote(&plan.backup_path.to_string_lossy());
-        let relaunch = ps_quote(&relaunch_exe.to_string_lossy());
-        format!(
+    ) -> Result<String, UpdaterError> {
+        let target = ps_quote(&plan.target_path.to_string_lossy())?;
+        let staged = ps_quote(&plan.staged_path.to_string_lossy())?;
+        let backup = ps_quote(&plan.backup_path.to_string_lossy())?;
+        let relaunch = ps_quote(&relaunch_exe.to_string_lossy())?;
+        let marker = ps_quote(&self.healthy_marker_path().to_string_lossy())?;
+        let pending = ps_quote(&self.pending_path().to_string_lossy())?;
+        let watchdog_ms = DEFAULT_HEALTH_WATCHDOG_MS;
+        Ok(format!(
             "$ErrorActionPreference = 'Stop'; \
              Wait-Process -Id {wait_pid} -ErrorAction SilentlyContinue; \
-             if (Test-Path {backup}) {{ Remove-Item -Recurse -Force {backup} }}; \
-             Move-Item -Force {target} {backup}; \
-             try {{ Move-Item -Force {staged} {target} }} catch {{ Move-Item -Force {backup} {target}; throw }}; \
+             if (Test-Path -LiteralPath {marker}) {{ Remove-Item -LiteralPath {marker} -Force }}; \
+             if (Test-Path -LiteralPath {backup}) {{ Remove-Item -LiteralPath {backup} -Recurse -Force }}; \
+             Move-Item -LiteralPath {target} -Destination {backup} -Force; \
+             try {{ Move-Item -LiteralPath {staged} -Destination {target} -Force }} catch {{ Move-Item -LiteralPath {backup} -Destination {target} -Force; throw }}; \
+             $proc = Start-Process -FilePath {relaunch} -PassThru; \
+             $deadline = [DateTime]::UtcNow.AddMilliseconds({watchdog_ms}); \
+             $healthy = $false; \
+             while ([DateTime]::UtcNow -lt $deadline) {{ \
+               if (Test-Path -LiteralPath {marker}) {{ $healthy = $true; break }}; \
+               if ($proc.HasExited) {{ break }}; \
+               Start-Sleep -Milliseconds 100 \
+             }}; \
+             if ($healthy -or (Test-Path -LiteralPath {marker})) {{ \
+               if (Test-Path -LiteralPath {backup}) {{ Remove-Item -LiteralPath {backup} -Recurse -Force }}; \
+               if (Test-Path -LiteralPath {pending}) {{ Remove-Item -LiteralPath {pending} -Force }}; \
+               exit 0 \
+             }}; \
+             if (-not $proc.HasExited) {{ Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Wait-Process -Id $proc.Id -ErrorAction SilentlyContinue }}; \
+             if (Test-Path -LiteralPath {target}) {{ Remove-Item -LiteralPath {target} -Recurse -Force }}; \
+             Move-Item -LiteralPath {backup} -Destination {target} -Force; \
+             if (Test-Path -LiteralPath {pending}) {{ Remove-Item -LiteralPath {pending} -Force }}; \
              Start-Process -FilePath {relaunch}"
-        )
+        ))
     }
 }
 
-fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+fn ps_quote(s: &str) -> Result<String, UpdaterError> {
+    if s.is_empty() || s.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err(UpdaterError::InvalidArg(
+            "PowerShell swap path cannot be empty or contain control/NUL/CR/LF characters".into(),
+        ));
+    }
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for ch in s.chars() {
+        match ch {
+            '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => {
+                out.push(ch);
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out.push('\'');
+    Ok(out)
 }
 
 fn remove_path_if_exists(path: &Path) -> Result<(), UpdaterError> {

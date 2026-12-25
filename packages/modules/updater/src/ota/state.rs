@@ -63,6 +63,11 @@ pub struct SlotMetadata {
     pub sequence: u64,
     /// Verified lowercase hex SHA-256 of `app.wasm`.
     pub wasm_sha256: String,
+    /// Optional expected lowercase hex SHA-256 of the staged asset manifest (`assets.nvmanifest` or
+    /// the sole staged asset bundle file) preserved from `OtaManifest::assets_sha256`.
+    pub assets_sha256: Option<String>,
+    /// Verified `(relative_path, sha256_hex)` pairs for every staged file under `assets/`.
+    pub asset_digests: Vec<(String, String)>,
 }
 
 /// Persistent A/B slot state written atomically to `state.json` (with `state.json.bak`).
@@ -266,6 +271,22 @@ fn push_opt_meta(out: &mut String, meta: Option<&SlotMetadata>) {
     let _ = write!(out, ",\"sequence\":{}", m.sequence);
     out.push_str(",\"wasm_sha256\":");
     push_string(out, &m.wasm_sha256);
+    if let Some(ref assets_sha) = m.assets_sha256 {
+        out.push_str(",\"assets_sha256\":");
+        push_string(out, assets_sha);
+    }
+    if !m.asset_digests.is_empty() {
+        out.push_str(",\"asset_digests\":{");
+        for (idx, (rel, sha)) in m.asset_digests.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            push_string(out, rel);
+            out.push(':');
+            push_string(out, sha);
+        }
+        out.push('}');
+    }
     out.push('}');
 }
 
@@ -366,12 +387,32 @@ fn parse_opt_meta(s: &mut JsonScanner<'_>) -> Result<Option<SlotMetadata>, Updat
     let mut version = None;
     let mut sequence = None;
     let mut wasm_sha256 = None;
+    let mut assets_sha256 = None;
+    let mut asset_digests = Vec::new();
     while let Some(key) = s.next_key()? {
         match &*key {
             "update_id" => update_id = Some(s.parse_str()?.into_owned()),
             "version" => version = Some(s.parse_str()?.into_owned()),
             "sequence" => sequence = Some(s.parse_u64()?),
             "wasm_sha256" => wasm_sha256 = Some(s.parse_str()?.into_owned()),
+            "assets_sha256" => {
+                if s.peek_kind()? == JsonValueKind::Null {
+                    s.parse_null()?;
+                } else {
+                    assets_sha256 = Some(s.parse_str()?.into_owned());
+                }
+            }
+            "asset_digests" => {
+                if s.peek_kind()? == JsonValueKind::Null {
+                    s.parse_null()?;
+                } else {
+                    s.begin_object()?;
+                    while let Some(rel) = s.next_key()? {
+                        let sha = s.parse_str()?.into_owned();
+                        asset_digests.push((rel.into_owned(), sha));
+                    }
+                }
+            }
             _ => s.skip_value()?,
         }
     }
@@ -384,5 +425,7 @@ fn parse_opt_meta(s: &mut JsonScanner<'_>) -> Result<Option<SlotMetadata>, Updat
             .ok_or_else(|| UpdaterError::InvalidArg("slot meta missing `sequence`".into()))?,
         wasm_sha256: wasm_sha256
             .ok_or_else(|| UpdaterError::InvalidArg("slot meta missing `wasm_sha256`".into()))?,
+        assets_sha256,
+        asset_digests,
     }))
 }

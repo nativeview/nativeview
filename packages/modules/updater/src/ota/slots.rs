@@ -8,9 +8,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::crypto::verify_sha256_bytes;
+use crate::crypto::{sha256_hex_bytes, verify_sha256_bytes};
 use crate::error::UpdaterError;
-use crate::ota::compliance::{validate_ota_asset, validate_ota_wasm};
+use crate::ota::compliance::{validate_ota_asset, validate_ota_rel_path, validate_ota_wasm};
 use crate::ota::state::{
     load_state_with_backup, persist_state_atomic, write_file_synced,
 };
@@ -156,6 +156,31 @@ impl OtaSlotManager {
         expected_wasm_sha256: &str,
         assets: &[(&str, &[u8])],
     ) -> Result<SlotId, UpdaterError> {
+        self.stage_and_activate_with_assets_digest(
+            update_id,
+            version,
+            sequence,
+            wasm_bytes,
+            expected_wasm_sha256,
+            assets,
+            None,
+        )
+    }
+
+    /// Like [`Self::stage_and_activate`], additionally enforcing `expected_assets_sha256` against
+    /// the staged asset manifest (`assets.nvmanifest` when present, or the single staged asset
+    /// file) and persisting per-file asset digests for boot-time integrity checks.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stage_and_activate_with_assets_digest(
+        &mut self,
+        update_id: &str,
+        version: &str,
+        sequence: u64,
+        wasm_bytes: &[u8],
+        expected_wasm_sha256: &str,
+        assets: &[(&str, &[u8])],
+        expected_assets_sha256: Option<&str>,
+    ) -> Result<SlotId, UpdaterError> {
         if self.state.is_blacklisted(update_id) {
             return Err(UpdaterError::Blacklisted(update_id.to_owned()));
         }
@@ -173,9 +198,30 @@ impl OtaSlotManager {
 
         validate_ota_wasm(wasm_bytes)?;
         verify_sha256_bytes(wasm_bytes, expected_wasm_sha256)?;
+        let mut asset_digests = Vec::with_capacity(assets.len());
         for &(rel_path, content) in assets {
             validate_ota_asset(rel_path, content)?;
+            asset_digests.push((rel_path.to_owned(), sha256_hex_bytes(content)));
         }
+        asset_digests.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let normalized_assets_sha = match expected_assets_sha256 {
+            Some(expected) => {
+                let manifest_entry = assets
+                    .iter()
+                    .find(|&&(p, _)| p == "assets.nvmanifest")
+                    .or_else(|| (assets.len() == 1).then(|| &assets[0]))
+                    .ok_or_else(|| {
+                        UpdaterError::InvalidArg(
+                            "expected_assets_sha256 requires `assets.nvmanifest` or a single asset payload"
+                                .into(),
+                        )
+                    })?;
+                verify_sha256_bytes(manifest_entry.1, expected)?;
+                Some(expected.trim().to_ascii_lowercase())
+            }
+            None => None,
+        };
 
         let target = self.next_inactive_slot();
         let stage_dir = self
@@ -208,6 +254,8 @@ impl OtaSlotManager {
             version: version.to_owned(),
             sequence,
             wasm_sha256: expected_wasm_sha256.trim().to_ascii_lowercase(),
+            assets_sha256: normalized_assets_sha,
+            asset_digests,
         };
         self.state.set_slot_meta(target, Some(meta));
         self.state.pending_slot = Some(target);
@@ -215,6 +263,41 @@ impl OtaSlotManager {
         persist_state_atomic(&self.root, &self.state)?;
 
         Ok(target)
+    }
+
+    /// Read-only dry-run of [`Self::resolve_boot_slot`] that determines the paths and rollback
+    /// status without mutating `boot_attempts` or persisting `state.json`.
+    #[must_use]
+    pub fn preview_boot_slot(&self) -> (Option<SlotId>, Option<PathBuf>, Option<PathBuf>, bool) {
+        let mut will_roll_back = false;
+        if let Some(pending) = self.state.pending_slot {
+            if self.state.boot_attempts >= MAX_BOOT_ATTEMPTS
+                || self.verify_slot_integrity(pending).is_err()
+            {
+                will_roll_back = true;
+            } else {
+                let assets_dir = self.slot_assets_dir(pending);
+                return (
+                    Some(pending),
+                    Some(self.slot_wasm_path(pending)),
+                    assets_dir.exists().then_some(assets_dir),
+                    false,
+                );
+            }
+        }
+        if let Some(active) = self.state.active_slot {
+            if self.verify_slot_integrity(active).is_ok() {
+                let assets_dir = self.slot_assets_dir(active);
+                return (
+                    Some(active),
+                    Some(self.slot_wasm_path(active)),
+                    assets_dir.exists().then_some(assets_dir),
+                    will_roll_back,
+                );
+            }
+            will_roll_back = true;
+        }
+        (None, None, None, will_roll_back)
     }
 
     /// Resolves which slot the host should boot, incrementing `boot_attempts` *before* returning
@@ -334,7 +417,11 @@ impl OtaSlotManager {
                 self.state.record_blacklist(&id);
             }
             let fallback = active.other();
-            if self.verify_slot_integrity(fallback).is_ok() {
+            let fallback_allowed = self
+                .state
+                .slot_meta(fallback)
+                .is_some_and(|m| !self.state.is_blacklisted(&m.update_id));
+            if fallback_allowed && self.verify_slot_integrity(fallback).is_ok() {
                 self.state.active_slot = Some(fallback);
             } else {
                 self.state.active_slot = None;
@@ -361,6 +448,30 @@ impl OtaSlotManager {
         let wasm_bytes = fs::read(dir.join(WASM_FILENAME))?;
         validate_ota_wasm(&wasm_bytes)?;
         verify_sha256_bytes(&wasm_bytes, &meta.wasm_sha256)?;
+
+        let assets_root = dir.join(ASSETS_SUBDIR);
+        for (rel_path, expected_sha) in &meta.asset_digests {
+            validate_ota_rel_path(rel_path)?;
+            let bytes = fs::read(assets_root.join(rel_path))?;
+            validate_ota_asset(rel_path, &bytes)?;
+            verify_sha256_bytes(&bytes, expected_sha)?;
+        }
+        if let Some(ref expected_manifest_sha) = meta.assets_sha256 {
+            let manifest_rel = meta
+                .asset_digests
+                .iter()
+                .find(|(p, _)| p == "assets.nvmanifest")
+                .or_else(|| (meta.asset_digests.len() == 1).then(|| &meta.asset_digests[0]))
+                .map(|(p, _)| p.as_str())
+                .ok_or_else(|| {
+                    UpdaterError::StateError(format!(
+                        "slot `{}` missing asset manifest matching assets_sha256",
+                        slot.as_str()
+                    ))
+                })?;
+            let bytes = fs::read(assets_root.join(manifest_rel))?;
+            verify_sha256_bytes(&bytes, expected_manifest_sha)?;
+        }
         Ok(())
     }
 }

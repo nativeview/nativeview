@@ -47,10 +47,13 @@ pub mod spi;
 
 pub use crypto::{
     NATIVE_MANIFEST_DOMAIN, OTA_MANIFEST_DOMAIN, TrustedPublicKey, in_rollout, rollout_bucket,
-    sha256_hex_bytes, stable_id_hex, verify_ed25519_domain, verify_sha256_bytes,
+    sha256_hex_bytes, stable_id_hex, validate_update_url, verify_ed25519_domain,
+    verify_ed25519_raw, verify_sha256_bytes,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use crypto::{sha256_hex_file, sign_ed25519_domain_from_seed, verify_sha256_file};
+pub use crypto::{
+    sha256_hex_file, sign_ed25519_domain_from_seed, sign_ed25519_raw_from_seed, verify_sha256_file,
+};
 pub use direct::{DirectUpdaterEngine, ProgressThrottle};
 pub use error::{UpdaterError, updater_error_to_status};
 #[cfg(not(target_arch = "wasm32"))]

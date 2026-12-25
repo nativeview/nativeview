@@ -1,0 +1,4 @@
+module CNvUpdaterPolicy [system] {
+  header "nv/updater/policy.h"
+  export *
+}
