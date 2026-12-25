@@ -13,13 +13,14 @@
 //! Hover/focus state rules and responsive patches keep their base colors until hydration.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use nativeview_abi::hash::HashMap;
 use nativeview_store::{NodeId, NodeStore};
 
 use crate::css::CssClassNaming;
 use crate::css::tokens::format_token_palette_rules;
-use crate::stylesheet::resolve_store_node_style_with_naming;
+use crate::stylesheet::{SnapshotMemo, resolve_store_node_style_with_naming};
 use crate::table_system::WebTableRegistry;
 
 /// One override rule: a selector matching SSR-rendered nodes (`.n1a2b3c4d` content class, or
@@ -314,28 +315,45 @@ fn finalize_overrides(
     out
 }
 
-/// Pre-resolved base-appearance node styles for diffing one `base` [`NodeStore`] against multiple
-/// variant appearances without recomputing `base`'s style rules on every variant.
+struct BaseNode {
+    id: NodeId,
+    children: usize,
+    style: Rc<BaseStyle>,
+}
+
+struct BaseStyle {
+    classes: Vec<String>,
+    declarations: String,
+}
+
+/// Pre-resolved base-appearance node styles for diffing one [`NodeStore`] against multiple
+/// variant appearances without recomputing the base style rules on every variant. It does not
+/// borrow the base store, so the same surface can switch its appearance and be diffed again.
+/// A switch may mount parts of the page anew, under new ids, so nodes are matched by their place
+/// in the tree.
 pub struct SsrBaseStyleSnapshot<'a> {
-    base: &'a NodeStore,
     systems: &'a WebTableRegistry,
     naming: CssClassNaming,
-    nodes: Vec<(NodeId, Vec<String>, String)>,
+    nodes: Vec<BaseNode>,
     palettes: Vec<(String, String)>,
 }
 
 impl<'a> SsrBaseStyleSnapshot<'a> {
     /// Resolves and caches every node's base classes and declarations in DFS traversal order.
-    pub fn new(base: &'a NodeStore, systems: &'a WebTableRegistry, naming: CssClassNaming) -> Self {
+    pub fn new(base: &NodeStore, systems: &'a WebTableRegistry, naming: CssClassNaming) -> Self {
         let mut nodes = Vec::new();
+        let mut styles = SnapshotMemo::new();
         let mut stack = vec![NodeId::ROOT];
         while let Some(id) = stack.pop() {
-            stack.extend_from_slice(base.children(id));
-            let (classes, base_decls) = node_style_rules(base, id, systems, naming);
-            nodes.push((id, classes, base_decls));
+            let children = base.children(id);
+            stack.extend_from_slice(children);
+            let style = styles.resolve(base, id, systems, || {
+                let (classes, declarations) = node_style_rules(base, id, systems, naming);
+                BaseStyle { classes, declarations }
+            });
+            nodes.push(BaseNode { id, children: children.len(), style });
         }
         Self {
-            base,
             systems,
             naming,
             nodes,
@@ -343,7 +361,7 @@ impl<'a> SsrBaseStyleSnapshot<'a> {
         }
     }
 
-    /// Computes override rules that restyle `base` into `variant` using the cached base rules.
+    /// Computes override rules that restyle the base into `variant` using the cached base rules.
     pub fn overrides_for(
         &self,
         variant: &NodeStore,
@@ -354,18 +372,36 @@ impl<'a> SsrBaseStyleSnapshot<'a> {
         let mut var_scratch = Vec::new();
         let mut seen_scratch = Vec::new();
 
-        for (id, classes, base_decls) in &self.nodes {
-            if !variant.is_live(*id) || self.base.children(*id) != variant.children(*id) {
+        let mut styles = SnapshotMemo::new();
+        // Differences by the addresses of the two styles, which the entry keeps alive.
+        let mut diffs: HashMap<(*const BaseStyle, *const String), (Rc<String>, String)> =
+            HashMap::default();
+        // Walks `variant` in the order `new` walked the base.
+        let mut stack = vec![NodeId::ROOT];
+        for BaseNode { id, children, style } in &self.nodes {
+            let variant_id = stack.pop().ok_or(SsrVariantMismatch { node: *id })?;
+            let variant_children = variant.children(variant_id);
+            if variant_children.len() != *children {
                 return Err(SsrVariantMismatch { node: *id });
             }
-            let variant_decls = node_style_decls(variant, *id, self.systems, self.naming);
-            let diff = override_declarations_with_scratch(
-                base_decls,
-                &variant_decls,
-                &mut base_scratch,
-                &mut var_scratch,
-                &mut seen_scratch,
-            );
+            stack.extend_from_slice(variant_children);
+            let variant_style = styles.resolve(variant, variant_id, self.systems, || {
+                node_style_decls(variant, variant_id, self.systems, self.naming)
+            });
+            let (_, diff) = diffs
+                .entry((Rc::as_ptr(style), Rc::as_ptr(&variant_style)))
+                .or_insert_with(|| {
+                    let diff = override_declarations_with_scratch(
+                        &style.declarations,
+                        &variant_style,
+                        &mut base_scratch,
+                        &mut var_scratch,
+                        &mut seen_scratch,
+                    );
+                    (variant_style, diff)
+                });
+            let diff = diff.clone();
+            let classes = &style.classes;
             if !classes.is_empty() {
                 if let Some(bucket) = by_classes.get_mut(classes) {
                     bucket.push((*id, diff));
@@ -401,36 +437,7 @@ pub fn ssr_style_overrides_with_naming(
     systems: &WebTableRegistry,
     naming: CssClassNaming,
 ) -> Result<Vec<SsrStyleOverride>, SsrVariantMismatch> {
-    let mut by_classes: BTreeMap<Vec<String>, Vec<(NodeId, String)>> = BTreeMap::new();
-    let mut by_node: Vec<(NodeId, String)> = Vec::new();
-    let mut base_scratch = Vec::new();
-    let mut var_scratch = Vec::new();
-    let mut seen_scratch = Vec::new();
-    let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        if !variant.is_live(id) || base.children(id) != variant.children(id) {
-            return Err(SsrVariantMismatch { node: id });
-        }
-        stack.extend_from_slice(base.children(id));
-        let (classes, base_decls) = node_style_rules(base, id, systems, naming);
-        let variant_decls = node_style_decls(variant, id, systems, naming);
-        let diff = override_declarations_with_scratch(
-            &base_decls,
-            &variant_decls,
-            &mut base_scratch,
-            &mut var_scratch,
-            &mut seen_scratch,
-        );
-        if !classes.is_empty() {
-            by_classes.entry(classes).or_default().push((id, diff));
-        } else if !diff.is_empty() {
-            by_node.push((id, diff));
-        }
-    }
-
-    let mut out = finalize_overrides(by_classes, by_node);
-    palette_overrides(&format_token_palette_rules(base, None), variant, &mut out);
-    Ok(out)
+    SsrBaseStyleSnapshot::new(base, systems, naming).overrides_for(variant)
 }
 
 /// Writes `rules` as CSS with every selector prefixed by `scope` (e.g. `html[data-theme-mode="light"]`),
@@ -513,6 +520,39 @@ mod snapshot_tests {
             let cached = snap.overrides_for(variant);
             assert_eq!(cached, direct);
         }
+    }
+
+    /// Mounting a part of the page anew gives it new ids; the rules still name the base's.
+    #[test]
+    fn a_remounted_subtree_is_matched_by_place_and_another_shape_is_a_mismatch() {
+        let systems = WebTableRegistry::new();
+        let (dark, ink, light, paper) = (
+            Rgba::rgb(10, 10, 12),
+            Rgba::rgb(240, 240, 240),
+            Rgba::rgb(255, 255, 255),
+            Rgba::rgb(20, 20, 22),
+        );
+        let base = build_store(dark, ink, ink);
+        let fresh = build_store(light, paper, Rgba::rgb(80, 80, 90));
+        let snap = SsrBaseStyleSnapshot::new(&base, &systems, CssClassNaming::default());
+
+        let mut switched = build_store(dark, ink, ink);
+        let mut changes = ChangeSet::default();
+        let mut tx = switched.tx();
+        tx.edit::<Visual>(NodeId::ROOT).background(light);
+        let (c1, c2) = (tx.create(), tx.create());
+        tx.set_children(NodeId::ROOT, &[c1, c2]);
+        tx.edit::<Typography>(c1).color(paper);
+        tx.edit::<Typography>(c2).color(Rgba::rgb(80, 80, 90));
+        tx.commit_into(&mut changes);
+        assert_ne!(switched.children(NodeId::ROOT), base.children(NodeId::ROOT));
+        let rules = snap.overrides_for(&switched).expect("same shape");
+        assert_eq!(Ok(&rules), snap.overrides_for(&fresh).as_ref());
+
+        let mut tx = switched.tx();
+        tx.set_children(NodeId::ROOT, &[c1]);
+        tx.commit_into(&mut changes);
+        assert_eq!(snap.overrides_for(&switched), Err(SsrVariantMismatch { node: NodeId::ROOT }));
     }
 
     fn palette_store(bg: ColorRgba, border: ColorRgba) -> NodeStore {

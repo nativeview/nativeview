@@ -48,7 +48,7 @@ Cross FFI boundaries via flat binary scenes only.
 <MetricCard label="Frame Budget" value={16} featured />
 "#;
 
-    fn build_bench_index() -> (SearchIndex, Vec<u8>) {
+    fn build_bench_index() -> (std::sync::Arc<SearchIndex>, Vec<u8>) {
         let mut src = SiteSource::new();
         for i in 0..80 {
             src.insert(

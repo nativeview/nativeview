@@ -685,7 +685,7 @@ fn search_index_roundtrip_ranking_trigrams_speed_and_fuzzing() {
     );
 
     let decoded = SearchIndex::decode(&encoded).expect("valid search index decode");
-    assert_eq!(decoded, site.search_index);
+    assert_eq!(decoded, *site.search_index);
 
     // Ranking accuracy: title (4.0) > heading (2.5) > code (2.0) > body (1.0).
     let t0 = Instant::now();

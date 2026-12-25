@@ -894,7 +894,7 @@ fn docs_host_preserves_binary_fetched_search_index_across_remounts_and_marks_ext
         .encode()
         .expect("encode search.nv-idx");
     let mut slim_site = (*full_site).clone();
-    slim_site.search_index = nativeview_mdx::SearchIndex::default();
+    slim_site.search_index = Arc::default();
     let slim_site = Arc::new(slim_site);
 
     let host = DocsHost::headless(true);

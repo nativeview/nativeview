@@ -324,7 +324,7 @@ fn static_ssr_ships_overrides_for_every_appearance() {
             assert!(ssr.head.contains(&format!("{scope}:root{{--nv-")), "{route}: token palette for {scope}");
         }
         // Overrides carry only changed properties: a fraction of the page's own SSR CSS.
-        let output = ssr.output();
+        let output = &ssr.output;
         assert!(ssr.head.len() < 2 * output.style_css.len(), "{route}: head {} B vs SSR CSS {} B", ssr.head.len(), output.style_css.len());
     }
     // The boot script emits exactly the tokens the overrides are scoped on.

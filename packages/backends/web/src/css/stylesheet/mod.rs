@@ -8,6 +8,8 @@ mod resolve;
 mod wasm;
 
 pub use memo::AppliedStyle;
+#[cfg(feature = "ssr")]
+pub(crate) use memo::SnapshotMemo;
 pub(crate) use resolve::resolve_store_node_style_scoped_with_active;
 pub use resolve::{
     resolve_store_node_style, resolve_store_node_style_scoped, resolve_store_node_style_with_naming,

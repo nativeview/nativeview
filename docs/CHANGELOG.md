@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Docs Pages Render in Half the Work
+
+- **Static docs pages** mount once and follow the theme for light, dark, and high contrast, as they do in a browser. Before, every page was mounted four times. The HTML and CSS are the same.
+- **`SsrBaseStyleSnapshot`** resolves each distinct style of a page once instead of once per element, and matches a page whose parts were mounted anew by their place in the tree.
+- **`CompiledSite::search_index`** is an `Arc`, so a mount no longer copies the search index of the whole site.
+- **The docs workflow** builds the example apps, the Companion guests, the site WASM, and the API index beside the site generator. A run took 37 minutes before.
+
+---
+
 ## Unified UI Silos (`nativeview-ui`, `nativeview-primitives`, `nv add`)
 
 - **`nativeview_ui::parts`** publishes shared component building blocks, feature-encapsulating native leaf helpers (`checkbox_native_or_drawn`, `slider_native_or_drawn`), ambient trait re-exports (`use_trait`, `SizeClass`, `ReducedMotion`), and canonical reactive contexts (`TabsContext`, `CardSlotsContext`, `TableContext`, `FormSubmitContext`, `TooltipTriggerContext`, `ShortcutContext`, `AiProviderContext`) so components copied from `nativeview-ui` share the exact same `TypeId` and interoperate with library components.

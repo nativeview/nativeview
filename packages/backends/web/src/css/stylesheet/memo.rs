@@ -3,6 +3,8 @@
 
 use std::rc::Rc;
 
+#[cfg(feature = "ssr")]
+use nativeview_abi::hash::HashMap;
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{
     NodeId, NodeStore, NvTable, SemanticColorBindings, TableSet, words_as_le_bytes,
@@ -122,6 +124,43 @@ impl Key {
             fits = fits && self.push_str(system.class_tokens(store, id));
         });
         fits
+    }
+}
+
+/// What the nodes of one store snapshot resolve to, computed once per distinct style.
+///
+/// Use a new one for every store and after every commit (see the module docs).
+#[cfg(feature = "ssr")]
+pub(crate) struct SnapshotMemo<T> {
+    scratch: Key,
+    entries: HashMap<Key, Rc<T>>,
+}
+
+#[cfg(feature = "ssr")]
+impl<T> SnapshotMemo<T> {
+    pub(crate) fn new() -> Self {
+        Self { scratch: Key::default(), entries: HashMap::default() }
+    }
+
+    /// `resolve` of `id`, or of an earlier node with the same style.
+    pub(crate) fn resolve(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        systems: &WebTableRegistry,
+        resolve: impl FnOnce() -> T,
+    ) -> Rc<T> {
+        let active = systems.active_mask(store, id);
+        let layered = store.has::<Responsive>(id);
+        if id == NodeId::ROOT || !self.scratch.prepare(store, id, systems, active, layered) {
+            return Rc::new(resolve());
+        }
+        if let Some(hit) = self.entries.get(&self.scratch) {
+            return Rc::clone(hit);
+        }
+        let resolved = Rc::new(resolve());
+        self.entries.insert(self.scratch.clone(), Rc::clone(&resolved));
+        resolved
     }
 }
 

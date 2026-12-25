@@ -72,7 +72,6 @@
 
 #[cfg(feature = "compile")]
 use std::fmt;
-#[cfg(feature = "compile")]
 use std::sync::Arc;
 
 #[cfg(feature = "compile")]
@@ -434,7 +433,7 @@ impl CompiledSite {
             pages,
             nav,
             prev_next,
-            search_index,
+            search_index: Arc::new(search_index),
             #[cfg(feature = "compile")]
             lazy_pages: std::collections::BTreeMap::new(),
             remote_pages: std::collections::BTreeMap::new(),
@@ -502,7 +501,7 @@ impl CompiledSite {
             pages,
             nav,
             prev_next,
-            search_index,
+            search_index: Arc::new(search_index),
             lazy_pages,
             remote_pages: std::collections::BTreeMap::new(),
         }
@@ -543,7 +542,7 @@ impl CompiledSite {
             pages,
             nav,
             prev_next,
-            search_index,
+            search_index: Arc::new(search_index),
             lazy_pages,
             remote_pages: std::collections::BTreeMap::new(),
         }

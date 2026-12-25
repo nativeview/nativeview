@@ -151,7 +151,7 @@ impl DocsAppState {
         let snapshot = host_services.system_env().and_then(|env| env.theme_snapshot().ok());
         let text_scale = snapshot.as_ref().map_or(1.0, |snap| snap.font_scale());
         let reduced_motion = snapshot.as_ref().is_some_and(|snap| snap.reduced_motion);
-        let search_index = Arc::new(site.search_index.clone());
+        let search_index = Arc::clone(&site.search_index);
         let search_scratch = Arc::new(Mutex::new(SearchQueryScratch::for_index(&search_index)));
         let is_known_route = custom_pages.contains(initial_route.as_str())
             || config

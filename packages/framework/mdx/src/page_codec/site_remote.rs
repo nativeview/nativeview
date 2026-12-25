@@ -113,7 +113,7 @@ impl CompiledSite {
             pages,
             nav: manifest.nav,
             prev_next: manifest.prev_next,
-            search_index,
+            search_index: Arc::new(search_index),
             #[cfg(feature = "compile")]
             lazy_pages: BTreeMap::new(),
             remote_pages,

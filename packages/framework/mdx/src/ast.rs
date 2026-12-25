@@ -1,6 +1,7 @@
 //! Core AST, frontmatter, and compiled-site types for `nativeview-mdx`.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use crate::highlight::HighlightedCode;
 use crate::nav::{NavTree, PrevNext};
@@ -573,8 +574,8 @@ pub struct CompiledSite {
     pub nav: NavTree,
     /// Previous/next pagination map keyed by route.
     pub prev_next: BTreeMap<String, PrevNext>,
-    /// Built full-text search index.
-    pub search_index: SearchIndex,
+    /// Built full-text search index, shared by every mount of the site.
+    pub search_index: Arc<SearchIndex>,
     #[cfg(feature = "compile")]
     pub(crate) lazy_pages: BTreeMap<String, crate::LazyCompiledPage>,
     pub(crate) remote_pages: BTreeMap<String, crate::RemotePageSlot>,

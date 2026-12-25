@@ -47,18 +47,13 @@ const VARIANTS: [Appearance; 3] = [
     Appearance { scheme: ColorScheme::Light, contrast: ContrastLevel::High },
 ];
 
-/// A committed docs page ready for `WebBackend::render_ssr*`, plus the `<head>` markup that makes
-/// it appearance-correct before hydration.
+/// A statically rendered docs page, plus the `<head>` markup that makes it appearance-correct
+/// before hydration.
 pub struct DocsSsr {
-    pub surface: ReactiveSurface,
-    pub backend: WebBackend,
+    pub output: SsrOutput,
     pub head: String,
-}
-
-impl DocsSsr {
-    pub fn output(&self) -> SsrOutput {
-        self.backend.render_ssr(self.surface.store())
-    }
+    /// Split chunks mounted on Frame 0, sorted.
+    pub chunks: Vec<&'static str>,
 }
 
 /// Constructs a docs [`WebBackend`] with all docs web table systems registered (reusable across
@@ -94,9 +89,12 @@ fn render_store(
     surface
 }
 
+fn os_theme(appearance: Appearance) -> ThemeSnapshot {
+    ThemeSnapshot { color_scheme: Some(appearance.scheme), contrast: appearance.contrast, ..ThemeSnapshot::default() }
+}
+
 fn os_host(appearance: Appearance, api_index: Option<&Arc<ApiIndex>>) -> DocsHost {
-    let snapshot = ThemeSnapshot { color_scheme: Some(appearance.scheme), contrast: appearance.contrast, ..ThemeSnapshot::default() };
-    let mut host = DocsHost::new(snapshot, ThemeMode::System, true);
+    let mut host = DocsHost::new(os_theme(appearance), ThemeMode::System, true);
     if let Some(api) = api_index {
         host = host.with_api_index(Arc::clone(api));
     }
@@ -152,36 +150,23 @@ pub fn render_docs_ssr_with_chunks(
     base_path: &str,
     viewport: DocsViewport,
 ) -> Result<(SsrOutput, String, Vec<&'static str>), String> {
-    let (surface, head) = render_docs_surface_and_head(
-        backend,
-        site,
-        api_index,
-        route,
-        base_path,
-        viewport,
-    )?;
-    let chunks: Vec<&'static str> = surface.mounted_split_chunks().iter().copied().collect();
-    let output = backend.render_ssr(surface.store());
-    Ok((output, head, chunks))
+    let page = render_page(backend, site, api_index, route, base_path, viewport)?;
+    Ok((page.output, page.head, page.chunks))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_docs_surface_and_head(
+fn render_page(
     backend: &WebBackend,
     site: &Arc<CompiledSite>,
     api_index: Option<&Arc<ApiIndex>>,
     route: &str,
     base_path: &str,
     viewport: DocsViewport,
-) -> Result<(ReactiveSurface, String), String> {
-    let surface = render_store(
-        backend,
-        &os_host(BASE, api_index),
-        site,
-        route,
-        base_path,
-        viewport,
-    );
+) -> Result<DocsSsr, String> {
+    let host = os_host(BASE, api_index);
+    let mut surface = render_store(backend, &host, site, route, base_path, viewport);
+    let chunks = surface.mounted_split_chunks().iter().copied().collect();
+    let output = backend.render_ssr(surface.store());
     let base_snapshot = SsrBaseStyleSnapshot::new(
         surface.store(),
         backend.table_registry(),
@@ -190,17 +175,12 @@ fn render_docs_surface_and_head(
     let mut nodes = String::new();
     let mut chrome = String::new();
     write_chrome(&mut chrome, "html", BASE);
-    for appearance in VARIANTS {
-        let variant = render_store(
-            backend,
-            &os_host(appearance, api_index),
-            site,
-            route,
-            base_path,
-            viewport,
-        );
+    for (appearance, frame) in VARIANTS.into_iter().zip(2..) {
+        // The mounted page follows the OS appearance, as it does in the browser.
+        host.publish_theme(os_theme(appearance));
+        let _ = surface.reconcile_frame(FrameId(frame));
         let rules = base_snapshot
-            .overrides_for(variant.store())
+            .overrides_for(surface.store())
             .map_err(|e| format!("docs SSR '{route}': {e}"))?;
         let scope = format!("html[data-nv-appearance=\"{}\"]", appearance_token(appearance));
         write_scoped_overrides(&rules, &scope, &mut nodes);
@@ -214,7 +194,7 @@ fn render_docs_surface_and_head(
         "{metas}{THEME_MODE_BOOT_SCRIPT}<style data-nv-docs-chrome-theme>{chrome}</style><style {APPEARANCE_STYLE_ATTR}>{nodes}</style>",
         metas = theme_color_metas(),
     );
-    Ok((surface, head))
+    Ok(DocsSsr { output, head, chunks })
 }
 
 /// Renders `route` of `site` with optional cached [`ApiIndex`] and island Frame-0 SSR renderer.
@@ -227,9 +207,7 @@ pub fn render_docs_ssr_with_api(
     island_frame0: Option<nativeview_island_web::IslandFrame0>,
 ) -> Result<DocsSsr, String> {
     let backend = new_docs_web_backend(island_frame0);
-    let (surface, head) =
-        render_docs_surface_and_head(&backend, site, api_index, route, base_path, viewport)?;
-    Ok(DocsSsr { surface, backend, head })
+    render_page(&backend, site, api_index, route, base_path, viewport)
 }
 
 /// Renders the base appearance of an embedded route (tests and tooling).
@@ -323,50 +301,58 @@ mod tests {
     fn reconcile_only_ssr_matches_full_web_backend_commit_byte_for_byte() {
         let site = embedded_compiled_site();
         let viewport = DocsViewport::desktop_default();
-        let route = "/docs/getting-started/installation";
-
-        // Reference path: full `WebBackend::commit_to` on base and every appearance variant.
-        let mut ref_base = os_host(BASE, None).mount_eager(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
-        let mut ref_backend = new_docs_web_backend(None);
-        {
-            let _enter = ref_base.runtime().enter();
-            provide_root_host_traits(PlatformOs::Web, &ref_backend.host_environment_batch());
-        }
-        ref_base.commit_to(FrameId(1), &mut ref_backend).expect("ref base commit");
-        let ref_out = ref_backend.render_ssr(ref_base.store());
-
-        let mut ref_nodes = String::new();
-        for appearance in VARIANTS {
-            let mut var_surface = os_host(appearance, None).mount_eager(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
-            let mut var_backend = new_docs_web_backend(None);
+        for route in [
+            "/docs/getting-started/installation",
+            "/",
+            "/progress",
+            "/examples",
+            "/docs/guides/ui-components",
+            "/docs/modules/button",
+            "/docs/api",
+        ] {
+            // Reference path: full `WebBackend::commit_to` on base and every appearance variant.
+            let mut ref_base = os_host(BASE, None).mount_eager(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
+            let mut ref_backend = new_docs_web_backend(None);
             {
-                let _enter = var_surface.runtime().enter();
-                provide_root_host_traits(PlatformOs::Web, &var_backend.host_environment_batch());
+                let _enter = ref_base.runtime().enter();
+                provide_root_host_traits(PlatformOs::Web, &ref_backend.host_environment_batch());
             }
-            var_surface.commit_to(FrameId(1), &mut var_backend).expect("ref variant commit");
-            let rules = ssr_style_overrides_with_naming(
-                ref_base.store(),
-                var_surface.store(),
-                ref_backend.table_registry(),
-                ref_backend.css_class_naming(),
-            )
-            .expect("ref overrides");
-            let scope = format!("html[data-nv-appearance=\"{}\"]", appearance_token(appearance));
-            write_scoped_overrides(&rules, &scope, &mut ref_nodes);
+            ref_base.commit_to(FrameId(1), &mut ref_backend).expect("ref base commit");
+            let ref_out = ref_backend.render_ssr(ref_base.store());
+
+            let mut ref_nodes = String::new();
+            for appearance in VARIANTS {
+                let mut var_surface = os_host(appearance, None).mount_eager(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
+                let mut var_backend = new_docs_web_backend(None);
+                {
+                    let _enter = var_surface.runtime().enter();
+                    provide_root_host_traits(PlatformOs::Web, &var_backend.host_environment_batch());
+                }
+                var_surface.commit_to(FrameId(1), &mut var_backend).expect("ref variant commit");
+                let rules = ssr_style_overrides_with_naming(
+                    ref_base.store(),
+                    var_surface.store(),
+                    ref_backend.table_registry(),
+                    ref_backend.css_class_naming(),
+                )
+                .expect("ref overrides");
+                let scope = format!("html[data-nv-appearance=\"{}\"]", appearance_token(appearance));
+                write_scoped_overrides(&rules, &scope, &mut ref_nodes);
+            }
+
+            // Fast path: `reconcile_frame`-only stores + cached `SsrBaseStyleSnapshot` + reused backend.
+            let shared_backend = new_docs_web_backend(None);
+            let (fast_out, fast_head) =
+                render_docs_ssr_with_backend(&shared_backend, &site, None, route, "", viewport)
+                    .expect("fast SSR");
+
+            assert_eq!(fast_out, ref_out, "{route}: SSR HTML/CSS output must be byte-identical");
+            let expected_tag = format!("<style {APPEARANCE_STYLE_ATTR}>{ref_nodes}</style>");
+            assert!(
+                fast_head.ends_with(&expected_tag),
+                "{route}: appearance override CSS must be byte-identical"
+            );
         }
-
-        // Fast path: `reconcile_frame`-only stores + cached `SsrBaseStyleSnapshot` + reused backend.
-        let shared_backend = new_docs_web_backend(None);
-        let (fast_out, fast_head) =
-            render_docs_ssr_with_backend(&shared_backend, &site, None, route, "", viewport)
-                .expect("fast SSR");
-
-        assert_eq!(fast_out, ref_out, "SSR HTML/CSS output must be byte-identical");
-        let expected_tag = format!("<style {APPEARANCE_STYLE_ATTR}>{ref_nodes}</style>");
-        assert!(
-            fast_head.ends_with(&expected_tag),
-            "appearance override CSS must be byte-identical"
-        );
     }
 
     #[test]
