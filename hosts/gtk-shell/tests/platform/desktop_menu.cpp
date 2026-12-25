@@ -200,9 +200,10 @@ void nv_test_gtk_desktop_menu() {
   NV_CHECK(menu_host.item_checked(13u));
 
   (void)gtk_host.pump();
-  for (const CapturedEvent& ev : app->events) {
-    g_message("desktop menu event %u of service %u, %zu bytes", ev.event_id, ev.service_id, ev.payload.size());
-  }
+  // Whether the desktop has a tray is told at any time, and is not what is tested here.
+  std::erase_if(app->events, [](const CapturedEvent& ev) {
+    return ev.event_id == NV_MOD_DESKTOP_MENU_EVENT_TRAY_AVAILABILITY_CHANGED;
+  });
   NV_CHECK(app->events.size() == 3u);
   NV_CHECK(app->events[0].service_id == NV_MOD_DESKTOP_MENU_SERVICE_ID);
   NV_CHECK(app->events[0].event_id == NV_MOD_DESKTOP_MENU_EVENT_MENU_ACTION);

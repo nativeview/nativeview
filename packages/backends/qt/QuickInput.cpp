@@ -21,7 +21,6 @@
 #include <nv/host/top_layer_scene.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <utility>
 
 namespace nv::qt {
@@ -534,12 +533,10 @@ void NvQtQuickItem::hoverMoveEvent(QHoverEvent* event) {
 }
 
 void NvQtQuickItem::hoverLeaveEvent(QHoverEvent* event) {
-  // Qt reports an infinite position while no cursor was seen yet, and the core rejects those events.
-  const QPointF at = event->position();
-  const QPointF pos = std::isfinite(at.x()) && std::isfinite(at.y()) ? at : QPointF();
-  (void)impl_->pointer(NV_INTERACTION_EVENT_POINTER_LEAVE, pos, kMouseId, NV_POINTER_TYPE_MOUSE, 0u, 0u,
+  // Without a position: Qt reports an infinite one until it has seen a cursor, and the core rejects that.
+  (void)impl_->pointer(NV_INTERACTION_EVENT_POINTER_LEAVE, QPointF(), kMouseId, NV_POINTER_TYPE_MOUSE, 0u, 0u,
                        qt_timestamp_us(event));
-  impl_->update_cursor(pos, false);
+  impl_->update_cursor(QPointF(), false);
 }
 
 void NvQtQuickItem::touchEvent(QTouchEvent* event) {

@@ -90,11 +90,11 @@ void test_qt_widget_button_behavior() {
   flush(host);
   NV_CHECK(btn->isEnabled());
 
-  // Loading disables button and displays loading ellipsis.
+  // Loading disables button and shows an ellipsis instead of the label.
   w.set(kBtn, NV_TABLE_BUTTON_DESC, NV_TABLE_BUTTON_LOADING, 1u);
   flush(host);
   NV_CHECK(!btn->isEnabled());
-  NV_CHECK(btn->text() == QStringLiteral("Cancel..."));
+  NV_CHECK(btn->text() == QStringLiteral("\u2026"));
   w.set(kBtn, NV_TABLE_BUTTON_DESC, NV_TABLE_BUTTON_LOADING, 0u);
   flush(host);
 
