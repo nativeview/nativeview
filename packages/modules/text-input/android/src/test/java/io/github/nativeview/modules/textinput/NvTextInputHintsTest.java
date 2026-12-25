@@ -21,8 +21,9 @@ import org.junit.jupiter.api.Test;
 final class NvTextInputHintsTest {
     @Test
     void generatedTablesEventsAndValuesMatchAbi() {
-        assertEquals(1, NvTextInputTables.all().length);
+        assertEquals(2, NvTextInputTables.all().length);
         assertEquals("nv.text_input", NvTextInputTables.all()[0].name);
+        assertEquals("nv.text_region", NvTextInputTables.all()[1].name);
         assertEquals(21, NvTextInputTables.TextInput.WORDS);
         assertFalse(NvTextInputTables.TextInput.DENSE);
         assertEquals(0, NvTextInputTables.TextInput.EVENTS_WORD);

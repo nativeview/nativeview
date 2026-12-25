@@ -34,8 +34,7 @@ void runTextInputSuite(TextInputCheck c) {
   c.eq(TextInputTable.words, 21, 'TextInputTable.words');
   c.eq(TextInputTable.dense, false, 'TextInputTable.dense');
   c.eq(TextInputTable.eventsWord, 0, 'TextInputTable.eventsWord');
-  c.eq(NvTextInputTables.all.length, 1, 'NvTextInputTables.all.length');
-  c.eq(NvTextInputTables.all.single.name, 'nv.text_input', 'NvTextInputTables.all.single.name');
+  c.eq(NvTextInputTables.all.map((t) => t.name).join(' '), 'nv.text_input nv.text_region', 'NvTextInputTables.all');
 
   c.eq(TextInputTable.eventChange, 0, 'eventChange');
   c.eq(TextInputTable.eventSubmit, 1, 'eventSubmit');
