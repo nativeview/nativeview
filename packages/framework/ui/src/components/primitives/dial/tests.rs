@@ -54,7 +54,7 @@ fn a_fill_without_length_draws_nothing_and_runs_both_ways() {
 #[test]
 fn the_gap_is_cut_out_of_the_scale_and_the_dot_lies_in_it() {
     let g = geometry(DialShape::Open, DialScale::Band);
-    let dot = DialDot { at: 0.5, paint: Some(RED.into()) };
+    let dot = DialGap { at: 0.5, radius: 8.5, dot_paint: Some(RED.into()) };
     let picture = g.picture(g.track(&GRAY.into()), Some(dot));
     let items = picture.items();
     let [SvgItem::Clip { path, children, .. }, SvgItem::Shape(shape)] = &items[..] else { panic!("{items:?}") };
@@ -95,7 +95,7 @@ fn degenerate_sizes_draw_nothing_and_invalid_angles_fall_back() {
         let g = DialGeometry { size, thickness, shape: DialShape::Ring, scale: DialScale::Band };
         assert!(g.track(&RED.into()).is_empty(), "{size} {thickness}");
         assert!(g.fill(&RED.into(), 0.0, 1.0).is_empty());
-        assert_eq!(g.picture(Vec::new(), Some(DialDot { at: 0.5, paint: Some(RED.into()) })).shape_count(), 0);
+        assert_eq!(g.picture(Vec::new(), Some(DialGap { at: 0.5, radius: 8.5, dot_paint: Some(RED.into()) })).shape_count(), 0);
     }
     let odd = geometry(DialShape::Arc { start_rad: f32::NAN, sweep_rad: 1.0 }, DialScale::Band);
     assert_eq!(odd.arc(), geometry(DialShape::Open, DialScale::Band).arc());
@@ -433,4 +433,53 @@ fn high_contrast_encodes_value_by_shape_and_renders_slot_free_web_svg() {
     let track_d_w = dots.store().resource::<SvgPicture>(dots.store().try_row::<Svg>(dots.store().children(dial_d)[0]).unwrap().picture()).unwrap().shapes().next().unwrap().stroke_width();
     let fill_d_w = dots.store().resource::<SvgPicture>(dots.store().try_row::<Svg>(dots.store().children(dial_d)[1]).unwrap().picture()).unwrap().shapes().next().unwrap().stroke_width();
     assert!(track_d_w < fill_d_w * 0.5, "rail dots ({track_d_w}) must be clearly smaller than fill dots ({fill_d_w})");
+}
+
+#[test]
+fn major_minor_ticks_and_marker_view_gap_work_in_normal_and_high_contrast() {
+    use nativeview_interop::traits::HighContrast;
+    use crate::theme::{Theme, ThemeProvider};
+
+    let g = geometry(DialShape::Ring, DialScale::MajorMinorTicks { count: 12, major_every: 3 });
+    let shapes = g.track_with_role(&GRAY.into(), Some(&RED.into()), DialLayerRole::Normal);
+    assert_eq!(shapes.len(), 2, "minor ticks + major ticks");
+    assert_eq!(shapes[0].path.len(), 16, "8 minor ticks (2 cmds each)");
+    assert_eq!(shapes[1].path.len(), 8, "4 major ticks (2 cmds each)");
+    assert!(shapes[1].stroke_width > shapes[0].stroke_width, "major ticks are heavier");
+    assert_eq!(shapes[1].effective_colors(None).1, Some(RED));
+
+    // marker_gap_px cuts an even-odd clip around a custom marker_view without drawing a dot.
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        TraitValueScope::<HighContrast, _>::new(
+            true,
+            ThemeProvider::builder()
+                .theme(Theme::LIGHT)
+                .children(AnyView::new(
+                    Dial::builder()
+                        .value(0.25)
+                        .size_px(100.0)
+                        .thickness_px(Some(8.0))
+                        .shape(DialShape::Ring)
+                        .scale(DialScale::MajorMinorTicks { count: 24, major_every: 6 })
+                        .fill(DialPaint::None)
+                        .marker_view(AnyView::new(Text("^")))
+                        .marker_gap_px(Some(9.0))
+                        .test_id("dial")
+                        .build(),
+                ))
+                .build(),
+        )
+    });
+    let _ = surface.reconcile(FrameId(1));
+    let dial = surface.store().get_by_test_id("dial").unwrap();
+    let track = surface.store().children(dial)[0];
+    let fill = surface.store().children(dial)[1];
+    let track_pic = surface.store().resource::<SvgPicture>(surface.store().try_row::<Svg>(track).unwrap().picture()).unwrap();
+    let fill_pic = surface.store().resource::<SvgPicture>(surface.store().try_row::<Svg>(fill).unwrap().picture()).unwrap();
+    assert!(
+        track_pic.ops().any(|op| matches!(op, nativeview_svg::SvgStreamOp::PushClip { .. })),
+        "marker_gap_px cuts a clip",
+    );
+    assert_eq!(track_pic.shapes().count(), 2, "minor + major ticks inside clip");
+    assert_eq!(fill_pic.shapes().count(), 0, "no fill and no marker dot added for marker_view");
 }

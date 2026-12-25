@@ -24,7 +24,7 @@ pub use nativeview_svg::GradientStop;
 pub use paint::{DialPaint, DialScale, DialShape};
 
 use crate::theme::use_theme;
-use paint::{DialDot, DialGeometry, DialLayerRole};
+use paint::{DialGap, DialGeometry, DialLayerRole, GAP_RADIUS};
 
 /// What marks a dial's value on its scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -74,11 +74,13 @@ pub fn Dial(
     #[prop(default)] shape: Prop<DialShape>,
     #[prop(default)] scale: Prop<DialScale>,
     #[prop(default)] track: OptProp<DialPaint>,
+    #[prop(default)] major_track: OptProp<DialPaint>,
     #[prop(default)] fill: OptProp<DialPaint>,
     #[prop(default)] fill_below: OptProp<DialPaint>,
     #[prop(default)] marker: Prop<DialMarker>,
     #[prop(optional, strip_option)] marker_view: Option<AnyView>,
     #[prop(default = false)] marker_turns: Prop<bool>,
+    #[prop(default)] marker_gap_px: OptProp<f32>,
     #[prop(optional, strip_option)] caption: Option<AnyView>,
     /// How a changed value is approached; `None` shows it at once (it already moves on its own).
     #[prop(default = Some(SpringSpec::gentle()))] spring: Option<SpringSpec>,
@@ -92,8 +94,17 @@ pub fn Dial(
     let (value, min, max, origin) = (value.into_copy(), min.into_copy(), max.into_copy(), origin.into_copy());
     let (size_px, thickness_px) = (size_px.into_copy(), thickness_px.into_copy());
     let (shape, scale) = (shape.into_copy(), scale.into_copy());
-    let (track, fill, fill_below) = (track.into_copy(), fill.into_copy(), fill_below.into_copy());
-    let (marker, marker_turns) = (marker.into_copy(), marker_turns.into_copy());
+    let (track, major_track, fill, fill_below) = (
+        track.into_copy(),
+        major_track.into_copy(),
+        fill.into_copy(),
+        fill_below.into_copy(),
+    );
+    let (marker, marker_turns, marker_gap_px) = (
+        marker.into_copy(),
+        marker_turns.into_copy(),
+        marker_gap_px.into_copy(),
+    );
     let nv_style = nv_style.into_copy();
 
     let geometry = Memo::new(move || {
@@ -133,6 +144,7 @@ pub fn Dial(
 
     let high_contrast = Memo::new(move || use_theme().is_high_contrast() || use_trait::<HighContrast>());
     let track_paint = Memo::new(move || track.get().unwrap_or_else(|| use_theme().border.default.into()));
+    let major_track_paint = Memo::new(move || major_track.get().unwrap_or_else(|| use_theme().text.primary.into()));
     let fill_paint = Memo::new(move || {
         let below = if at() < origin_at() { fill_below.get() } else { None };
         below.or_else(|| fill.get()).unwrap_or_else(|| use_theme().status.accent.solid.into())
@@ -144,9 +156,18 @@ pub fn Dial(
         } else {
             DialLayerRole::Normal
         };
-        track_paint.with(|p| geometry.get().track_with_role(p, role))
+        track_paint.with(|p| major_track_paint.with(|mp| geometry.get().track_with_role(p, Some(mp), role)))
     });
-    let gap = move || (marker.get() == DialMarker::Dot).then(|| DialDot { at: at(), paint: None });
+    let gap = move || {
+        let geom = geometry.get();
+        let radius = match marker_gap_px.get() {
+            Some(px) if px.is_finite() && px > 0.0 => use_theme().scaled_control_px(px),
+            Some(_) => 0.0,
+            None if marker.get() == DialMarker::Dot => geom.thickness * GAP_RADIUS,
+            None => 0.0,
+        };
+        (radius > 0.0).then(|| DialGap { at: at(), radius, dot_paint: None })
+    };
     let picture_leaf = move |slot: &'static str, build: Box<dyn Fn() -> (SvgPicture, Option<Rgba>)>| {
         LeafNode::new()
             .data_slot(slot)
@@ -185,13 +206,16 @@ pub fn Dial(
             let hc = high_contrast.get();
             let role = if hc { DialLayerRole::HighContrastSolid } else { DialLayerRole::Normal };
             fill_paint.with(|fill| {
-                let dot = gap().map(|gap| DialDot {
-                    paint: Some(if hc {
-                        Paint::CURRENT_COLOR
-                    } else {
-                        match fill {
-                            DialPaint::None => track_paint.with(|track| track.color_at(value)).into(),
-                            fill => fill.color_at(value).into(),
+                let show_dot = marker.get() == DialMarker::Dot;
+                let dot = gap().map(|gap| DialGap {
+                    dot_paint: show_dot.then(|| {
+                        if hc {
+                            Paint::CURRENT_COLOR
+                        } else {
+                            match fill {
+                                DialPaint::None => track_paint.with(|track| track.color_at(value)).into(),
+                                fill => fill.color_at(value).into(),
+                            }
                         }
                     }),
                     ..gap
