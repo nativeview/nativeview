@@ -1,6 +1,6 @@
 {
   "name": "@nativeview/query",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "NativeView Query (impl = rust) TypeScript bindings: QueryClient (.fromWasm and .fromTransport) with cache invalidation, NV0Q v2 hydration, async fetch/action, and push events.",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -28,7 +28,7 @@
     "dist"
   ],
   "dependencies": {
-    "@nativeview/host": "0.1.0"
+    "@nativeview/host": "0.2.0"
   },
   "engines": {
     "node": ">=22.18"

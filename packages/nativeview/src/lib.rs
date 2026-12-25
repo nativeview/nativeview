@@ -10,7 +10,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! nativeview = { version = "=0.1.0", features = ["desktop"] }
+//! nativeview = { version = "=0.2.0", features = ["desktop"] }
 //! # Or pick a preset: "headless", "tui", "web", "ssr", "fullstack", "sync", "tv", "docs", "codegen"
 //! ```
 //!

@@ -90,7 +90,7 @@ Add the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate to yo
 
 ```toml
 [dependencies]
-nativeview = { version = "=0.1.0", features = ["desktop"] } # or "tui", "web", "ssr", "fullstack", "headless"
+nativeview = { version = "=0.2.0", features = ["desktop"] } # or "tui", "web", "ssr", "fullstack", "headless"
 ```
 
 To build directly against `main` before a crates.io release is cut, point Cargo at this repository (`nativeview = { git = "https://github.com/nativeview/nativeview", features = ["desktop"] }`).

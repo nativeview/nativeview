@@ -30,9 +30,9 @@ devtools = ["dep:nativeview-engine", "dep:nativeview-interop", "dep:nativeview-v
 nativeview-abi = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
-nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, features = ["devtools"], optional = true }
-nativeview-interop = { version = "=0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"], optional = true }
-nativeview-view = { version = "=0.1.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
+nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false, features = ["devtools"], optional = true }
+nativeview-interop = { version = "=0.2.0", path = "../../core/interop", default-features = false, features = ["reactive"], optional = true }
+nativeview-view = { version = "=0.2.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
 
 [build-dependencies]
 nativeview-codegen = { workspace = true }

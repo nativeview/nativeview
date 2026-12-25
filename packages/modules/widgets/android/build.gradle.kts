@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "io.github.nativeview"
-version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.2.0")
 description = "NativeView Android AppWidgets & RemoteViews module (bundles libnv_widgets_jni.so)."
 
 val nvRepoRoot = projectDir.resolve("../../../..").canonicalFile

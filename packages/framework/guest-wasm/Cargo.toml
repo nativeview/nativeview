@@ -35,7 +35,7 @@ nativeview-clipboard = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-desktop-menu = { workspace = true }
 nativeview-document-extract = { workspace = true }
-nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false }
+nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false }
 nativeview-filesystem = { workspace = true }
 nativeview-gestures = { workspace = true }
 nativeview-gpu-canvas = { workspace = true }
@@ -55,7 +55,7 @@ nativeview-notifications = { workspace = true }
 nativeview-query = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-router = { workspace = true }
-nativeview-runtime = { version = "=0.1.0", path = "../../core/runtime", default-features = false }
+nativeview-runtime = { version = "=0.2.0", path = "../../core/runtime", default-features = false }
 nativeview-secure-store = { workspace = true }
 nativeview-share = { workspace = true }
 nativeview-shortcuts = { workspace = true }

@@ -2,7 +2,7 @@ name: nativeview_share_flutter
 description: >-
   NativeView Flutter share plugin bridging directly to NativeViewShareAppleCore (iOS/macOS),
   NativeShareHost (Android), and nativeview_share_dart.
-version: 0.1.0
+version: 0.2.0
 repository: https://github.com/nativeview/nativeview
 homepage: https://nativeview.github.io/nativeview
 issue_tracker: https://github.com/nativeview/nativeview/issues
@@ -15,9 +15,9 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
-  nativeview_flutter: ^0.1.0
-  nativeview_host: ^0.1.0
-  nativeview_share_dart: ^0.1.0
+  nativeview_flutter: ^0.2.0
+  nativeview_host: ^0.2.0
+  nativeview_share_dart: ^0.2.0
 
 dev_dependencies:
   flutter_test:

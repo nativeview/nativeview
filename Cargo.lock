@@ -4155,7 +4155,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "minicbor",
  "nativeview-abi",
@@ -4307,7 +4307,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-abi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi-macros",
@@ -4322,7 +4322,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-abi-codegen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-abi",
  "nativeview-accessibility-windows",
@@ -4387,14 +4387,14 @@ dependencies = [
 
 [[package]]
 name = "nativeview-abi-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-workspace-hack",
 ]
 
 [[package]]
 name = "nativeview-accessibility"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "criterion",
@@ -4411,7 +4411,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-accessibility-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4426,7 +4426,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-accessibility-windows"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -4445,7 +4445,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-adaptive-paint"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4460,7 +4460,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-ai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "executorch",
@@ -4473,7 +4473,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-ai-genai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "genai",
@@ -4485,7 +4485,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-ai-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4497,7 +4497,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4515,7 +4515,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-app-scene"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4532,7 +4532,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-app-scene-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4546,7 +4546,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-arch-invariants"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "guppy",
  "nativeview-abi",
@@ -4580,7 +4580,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-assets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4604,7 +4604,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-backend-headless"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4618,7 +4618,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-backend-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ash",
  "base64 0.23.1",
@@ -4655,7 +4655,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-backend-skia-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "criterion",
@@ -4690,7 +4690,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-backend-svg"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4714,7 +4714,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-backend-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "criterion",
@@ -4741,7 +4741,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-backend-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -4766,7 +4766,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-backend-web-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -4795,7 +4795,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-bench"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -4842,7 +4842,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-bench-schema"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-workspace-hack",
  "serde",
@@ -4851,7 +4851,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-button"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4866,7 +4866,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-button-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4882,7 +4882,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-button-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4899,7 +4899,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-button-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4914,7 +4914,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-camera"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "criterion",
@@ -4939,7 +4939,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-camera-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4956,7 +4956,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-camera-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4975,7 +4975,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-camera-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -4992,7 +4992,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-canvas"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5005,7 +5005,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-canvas-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5022,7 +5022,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-canvas-svg"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5039,7 +5039,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-canvas-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5057,7 +5057,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-canvas-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5074,7 +5074,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-cargo"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-workspace-hack",
  "serde_json",
@@ -5082,7 +5082,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-charts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5097,7 +5097,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-charts-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5115,7 +5115,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-charts-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5133,7 +5133,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-charts-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5149,7 +5149,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-checkbox"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5164,7 +5164,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-checkbox-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-backend-skia",
@@ -5178,7 +5178,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-checkbox-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5195,7 +5195,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-checkbox-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5211,7 +5211,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "clap",
@@ -5267,7 +5267,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-clipboard"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "criterion",
@@ -5291,7 +5291,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-clipboard-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5303,7 +5303,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-codec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi-macros",
@@ -5313,7 +5313,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-codegen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "askama",
  "criterion",
@@ -5333,7 +5333,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-color-picker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5348,7 +5348,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-color-picker-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5364,7 +5364,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-color-picker-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5381,7 +5381,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-color-picker-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5397,7 +5397,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-companion"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5431,7 +5431,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-companion-android"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5446,7 +5446,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-companion-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5459,7 +5459,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-compositor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "criterion",
@@ -5477,7 +5477,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-context-menu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5493,7 +5493,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-context-menu-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5512,7 +5512,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-context-menu-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5528,7 +5528,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-context-menu-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -5547,7 +5547,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-crdt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-codec",
@@ -5558,7 +5558,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-date-picker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5573,7 +5573,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-date-picker-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5589,7 +5589,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-date-picker-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5606,7 +5606,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-date-picker-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5622,7 +5622,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-date-text"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-engine",
@@ -5633,7 +5633,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-date-text-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5649,7 +5649,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-date-text-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5666,7 +5666,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-date-text-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -5679,7 +5679,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-desktop-menu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5700,7 +5700,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-desktop-menu-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5711,7 +5711,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-devtools"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-abi",
  "nativeview-app",
@@ -5738,7 +5738,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-docs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -5777,7 +5777,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-docs-site"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "js-sys",
@@ -5889,7 +5889,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-docs-site-cdylib"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-docs-site",
  "nativeview-engine",
@@ -5898,7 +5898,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-document-extract"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "flate2",
@@ -5915,7 +5915,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-edit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-hash",
  "nativeview-style-live",
@@ -5926,7 +5926,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-editor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "minicbor",
@@ -5939,7 +5939,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-embed-card"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "nativeview-abi",
@@ -5963,7 +5963,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "libc",
@@ -5983,7 +5983,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-example-issues-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "minicbor",
  "nativeview-rpc",
@@ -5992,7 +5992,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-example-issues-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -6021,7 +6021,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-example-issues-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -6057,7 +6057,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-example-issues-wasip2"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "http",
  "minicbor",
@@ -6070,7 +6070,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-example-kitchen-sink"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-engine",
  "nativeview-example-kitchen-sink-app",
@@ -6079,7 +6079,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-example-kitchen-sink-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-abi",
  "nativeview-accessibility-web",
@@ -6177,7 +6177,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-export-fonts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cosmic-text",
  "nativeview-text",
@@ -6186,7 +6186,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-filesystem"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "libc",
@@ -6209,7 +6209,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-filesystem-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6221,7 +6221,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-gauge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-store",
@@ -6230,7 +6230,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-gauge-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6246,7 +6246,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-gauge-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6264,7 +6264,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-gauge-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6278,7 +6278,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-gestures"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6303,7 +6303,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-gestures-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -6321,7 +6321,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-glass"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6334,7 +6334,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-glass-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6351,7 +6351,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-glass-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6368,7 +6368,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-glass-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -6383,7 +6383,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-golden"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-cargo",
@@ -6395,7 +6395,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-gpu-canvas"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "cosmic-text",
@@ -6420,7 +6420,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-gpu-canvas-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cosmic-text",
  "criterion",
@@ -6436,7 +6436,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-gpu-canvas-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6458,7 +6458,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-gpu-canvas-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-backend-web",
@@ -6475,7 +6475,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-gpu-canvas-wgpu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ash",
  "bytemuck",
@@ -6499,7 +6499,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-graph-layout"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6514,7 +6514,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-guest-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "brotli-decompressor",
@@ -6581,7 +6581,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-haptics"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6606,7 +6606,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-haptics-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -6624,7 +6624,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-hash"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-test-support",
@@ -6634,7 +6634,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-host-conformance"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-abi",
  "nativeview-canvas",
@@ -6654,7 +6654,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-host-fixtures"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-abi",
  "nativeview-canvas",
@@ -6674,7 +6674,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-host-services"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6686,7 +6686,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-http"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "brotli-decompressor",
  "bytes",
@@ -6723,7 +6723,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-http-browser"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -6737,7 +6737,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-http-hyper"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "bytes",
@@ -6761,7 +6761,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-http-wasip2"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "http",
@@ -6775,7 +6775,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-http-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -6792,7 +6792,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-hybrid-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-abi",
  "nativeview-hybrid-spec",
@@ -6803,7 +6803,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-hybrid-spec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-hash",
@@ -6815,7 +6815,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-hybrid-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -6827,7 +6827,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-i18n"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6849,7 +6849,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-icons"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6868,7 +6868,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-icons-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-icons",
  "nativeview-store",
@@ -6879,7 +6879,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-image"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "criterion",
@@ -6902,7 +6902,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-image-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "flate2",
@@ -6920,7 +6920,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-image-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6937,7 +6937,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-image-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -6956,7 +6956,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-import-rn-tests"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6971,7 +6971,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-inspector"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-layout",
@@ -6980,7 +6980,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-inspector-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -6998,7 +6998,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-inspector-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -7016,7 +7016,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-interop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7028,7 +7028,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-island"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7038,7 +7038,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-island-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-backend-web",
@@ -7051,14 +7051,14 @@ dependencies = [
 
 [[package]]
 name = "nativeview-js-host"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-workspace-hack",
 ]
 
 [[package]]
 name = "nativeview-layout"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7073,7 +7073,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-layout-yoga"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "criterion",
@@ -7091,7 +7091,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-linking"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7110,7 +7110,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-linking-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7127,7 +7127,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-lottie"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7148,7 +7148,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-lottie-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7166,7 +7166,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-lottie-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7182,7 +7182,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-lottie-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -7197,7 +7197,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-macos-dmg-installer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-test-support",
@@ -7208,7 +7208,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-markdown"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7238,7 +7238,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-math"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7257,7 +7257,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-mdx"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "limn-hl",
@@ -7281,7 +7281,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-media-fit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7297,7 +7297,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-media-picker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7317,7 +7317,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-media-picker-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-backend-skia",
@@ -7330,7 +7330,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-media-picker-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7344,7 +7344,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-module-build"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "criterion",
@@ -7355,7 +7355,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-motion"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7385,7 +7385,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-motion-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -7406,7 +7406,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-native-component"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7420,7 +7420,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-native-component-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7434,7 +7434,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-native-component-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -7449,7 +7449,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-notifications"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7468,7 +7468,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-notifications-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7480,7 +7480,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-paint-effects"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7492,7 +7492,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-paint-effects-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7507,7 +7507,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-particles"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7523,7 +7523,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-particles-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7541,7 +7541,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-particles-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7557,7 +7557,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-particles-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -7572,7 +7572,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-physics"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi-macros",
@@ -7582,7 +7582,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-primitives"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7610,7 +7610,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-progress"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7625,7 +7625,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-progress-schema"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-codec",
  "nativeview-workspace-hack",
@@ -7635,7 +7635,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-progress-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-backend-skia",
@@ -7649,7 +7649,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-progress-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7666,7 +7666,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-progress-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -7681,7 +7681,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-query"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -7706,7 +7706,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-query-view"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -7732,7 +7732,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-reactive"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7745,7 +7745,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-repo-tools"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "flate2",
@@ -7765,7 +7765,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-resources"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "libc",
@@ -7777,7 +7777,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-router"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -7811,7 +7811,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-rpc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -7833,7 +7833,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-rpc-wire"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -7855,7 +7855,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -7877,7 +7877,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-runtime-cdylib"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-runtime",
  "nativeview-workspace-hack",
@@ -7885,7 +7885,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-rustc-codegen-js"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "nativeview-hash",
@@ -7899,7 +7899,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-scaffold"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-progress-schema",
  "nativeview-workspace-hack",
@@ -7907,7 +7907,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-scroll-physics"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7925,7 +7925,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-secure-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7946,7 +7946,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-segmented-control"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7961,7 +7961,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-segmented-control-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7977,7 +7977,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-segmented-control-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -7994,7 +7994,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-segmented-control-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8010,7 +8010,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-select"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8025,7 +8025,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-select-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8041,7 +8041,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-select-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8058,7 +8058,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-select-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8074,7 +8074,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -8087,7 +8087,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-shader"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8104,7 +8104,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-shader-compiler"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "naga",
@@ -8122,7 +8122,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-shader-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-abi",
  "nativeview-backend-skia",
@@ -8141,7 +8141,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-shader-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8159,7 +8159,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-shader-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8177,7 +8177,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-shader-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -8196,7 +8196,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-share"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8215,7 +8215,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-share-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8227,7 +8227,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-shortcuts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8248,7 +8248,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-shortcuts-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8263,7 +8263,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-skia-shell"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -8352,7 +8352,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-slider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8367,7 +8367,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-slider-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-backend-skia",
@@ -8381,7 +8381,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-slider-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8398,7 +8398,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-slider-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8414,7 +8414,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-splash"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8438,7 +8438,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-splash-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8452,7 +8452,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-splash-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8466,7 +8466,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-ssr"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -8504,7 +8504,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-stepper"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8519,7 +8519,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-stepper-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8535,7 +8535,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-stepper-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8552,7 +8552,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-stepper-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8568,7 +8568,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8589,7 +8589,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-storage-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "criterion",
@@ -8601,7 +8601,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8616,7 +8616,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-structurizer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "expect-test",
  "nativeview-workspace-hack",
@@ -8624,7 +8624,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-studio-sync-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "http",
@@ -8649,7 +8649,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-studio-workspace"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-engine",
  "nativeview-studio-workspace-app",
@@ -8658,7 +8658,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-studio-workspace-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "minicbor",
@@ -8718,7 +8718,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-style"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8735,7 +8735,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-style-live"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-codec",
@@ -8752,7 +8752,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-style-lower"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-style-syntax",
@@ -8765,7 +8765,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-style-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-abi",
  "nativeview-store",
@@ -8784,7 +8784,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-style-syntax"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8796,7 +8796,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-svg"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8818,7 +8818,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-svg-export"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8835,7 +8835,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-svg-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-store",
  "nativeview-svg",
@@ -8848,7 +8848,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-svg-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8865,7 +8865,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-svg-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -8883,7 +8883,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-svg-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-backend-web",
@@ -8895,7 +8895,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-sync"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -8921,7 +8921,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-sync-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -8957,7 +8957,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-sync-view"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "minicbor",
@@ -8977,7 +8977,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-sync-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -8994,7 +8994,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-system-env"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9015,7 +9015,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-system-env-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9028,7 +9028,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-tables"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9041,7 +9041,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-test-support"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-abi",
  "nativeview-cargo",
@@ -9053,7 +9053,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-text"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cosmic-text",
  "criterion",
@@ -9073,7 +9073,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-text-input"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9088,7 +9088,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-text-input-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cosmic-text",
  "criterion",
@@ -9108,7 +9108,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-text-input-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9126,7 +9126,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-text-input-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -9149,7 +9149,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-time-picker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9164,7 +9164,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-time-picker-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9180,7 +9180,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-time-picker-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9197,7 +9197,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-time-picker-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9213,7 +9213,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-timer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -9225,7 +9225,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-toggle"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9240,7 +9240,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-toggle-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-backend-skia",
@@ -9254,7 +9254,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-toggle-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9271,7 +9271,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-toggle-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9287,7 +9287,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-tui-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9312,7 +9312,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-tui-shell"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "libc",
@@ -9360,7 +9360,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-tv"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9382,7 +9382,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-tv-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
@@ -9399,7 +9399,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "criterion",
@@ -9486,7 +9486,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-vault"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -9509,7 +9509,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-video"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9530,7 +9530,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-video-skia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9547,7 +9547,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-video-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9566,7 +9566,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-video-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9583,7 +9583,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-view"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9606,7 +9606,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-view-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-abi",
  "nativeview-engine",
@@ -9627,7 +9627,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-view-syntax"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-test-support",
@@ -9636,7 +9636,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-virtual-list"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9659,7 +9659,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-web-auth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9678,7 +9678,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-web-auth-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9690,7 +9690,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-web-delivery"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9704,7 +9704,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-web-dom-bench"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "nativeview-backend-web",
@@ -9726,7 +9726,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-web-element"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9737,7 +9737,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-web-element-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-backend-web",
@@ -9748,7 +9748,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-web-html"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9763,7 +9763,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-web-html-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9780,7 +9780,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-web-pack"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "brotli",
@@ -9804,7 +9804,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-web-probes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "nativeview-abi",
@@ -9853,7 +9853,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-web-shell"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "nativeview-abi",
@@ -9947,7 +9947,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-webview"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9965,7 +9965,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-webview-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -9982,7 +9982,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-widgets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "minicbor",
@@ -10009,7 +10009,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-widgets-chrono-archive"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -10042,7 +10042,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-widgets-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nativeview-hash",
  "nativeview-workspace-hack",
@@ -10053,7 +10053,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-widgets-view"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "minicbor",
@@ -10075,7 +10075,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-widgets-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-backend-web",
@@ -10089,7 +10089,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-wire"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -10117,7 +10117,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-wire-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
@@ -10265,7 +10265,7 @@ dependencies = [
 
 [[package]]
 name = "nativeview-xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "clap",

@@ -1,6 +1,6 @@
 {
   "name": "@nativeview/particles",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Standalone NativeView Particles package: zero-alloc TypedArray ParticlePool, Canvas2D ParticlesPlayer, Light-DOM <nv-particles> custom element, and typed React wrapper.",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -40,7 +40,7 @@
     "dist"
   ],
   "dependencies": {
-    "@nativeview/host": "0.1.0"
+    "@nativeview/host": "0.2.0"
   },
   "engines": {
     "node": ">=22.18"

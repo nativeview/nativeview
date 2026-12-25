@@ -31,13 +31,13 @@ web-dom = ["dep:wasm-bindgen"]
 devtools = ["dep:nativeview-engine", "dep:nativeview-view", "dep:nativeview-reactive"]
 
 [dependencies]
-nativeview-abi = { version = "=0.1.0", path = "../../core/abi", default-features = false }
+nativeview-abi = { version = "=0.2.0", path = "../../core/abi", default-features = false }
 nativeview-abi-macros = { workspace = true }
 nativeview-codec = { workspace = true }
-nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, features = ["devtools"], optional = true }
+nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false, features = ["devtools"], optional = true }
 nativeview-hybrid-macros = { workspace = true }
-nativeview-reactive = { version = "=0.1.0", path = "../../core/reactive", default-features = false, features = ["devtools"], optional = true }
-nativeview-view = { version = "=0.1.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
+nativeview-reactive = { version = "=0.2.0", path = "../../core/reactive", default-features = false, features = ["devtools"], optional = true }
+nativeview-view = { version = "=0.2.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
 
 [build-dependencies]
 nativeview-codegen = { workspace = true }

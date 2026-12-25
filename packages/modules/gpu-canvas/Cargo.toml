@@ -36,7 +36,7 @@ devtools = [
 bytemuck = { workspace = true }
 cosmic-text = { workspace = true, optional = true }
 nativeview-abi = { workspace = true }
-nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, optional = true }
+nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-graph-layout = { workspace = true, optional = true }
 nativeview-hash = { workspace = true }
 nativeview-host-services = { workspace = true }

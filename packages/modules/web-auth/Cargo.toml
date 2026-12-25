@@ -51,7 +51,7 @@ devtools = [
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, optional = true }
+nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }

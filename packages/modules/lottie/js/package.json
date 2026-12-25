@@ -1,6 +1,6 @@
 {
   "name": "@nativeview/lottie",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "NativeView Lottie TypeScript bindings: LottieClient (.fromWasm and .fromTransport), zero-alloc Canvas2D player over flat nv.res.lottie words, <nv-lottie> custom element, and typed React wrapper.",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -41,7 +41,7 @@
     "dist"
   ],
   "dependencies": {
-    "@nativeview/host": "0.1.0"
+    "@nativeview/host": "0.2.0"
   },
   "engines": {
     "node": ">=22.18"

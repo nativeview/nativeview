@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "io.github.nativeview"
-version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.2.0")
 
 // The generated `io.github.nativeview.hybrid.MediaPickerProvider` (`nv codegen abi`) needs the static Java
 // host runtime (`io.github.nativeview.host`).

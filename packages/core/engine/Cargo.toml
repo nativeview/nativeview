@@ -27,7 +27,7 @@ physics = ["dep:nativeview-physics"]
 devtools = ["nativeview-store/devtools", "serde"]
 
 [dependencies]
-nativeview-abi = { version = "=0.1.0", path = "../abi", default-features = false, features = ["wire"] }
+nativeview-abi = { version = "=0.2.0", path = "../abi", default-features = false, features = ["wire"] }
 nativeview-codec = { workspace = true }
 nativeview-physics = { workspace = true, optional = true }
 nativeview-tables = { workspace = true }

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Derive numeric CMake project version from `sdk-manifest.json` when packed in an SDK archive.
-set(_nv_project_version "0.1.0")
+set(_nv_project_version "0.2.0")
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sdk-manifest.json")
   file(READ "${CMAKE_CURRENT_SOURCE_DIR}/sdk-manifest.json" _nv_sdk_manifest_json)
   string(JSON _nv_manifest_ver ERROR_VARIABLE _nv_manifest_ver_err GET "${_nv_sdk_manifest_json}" version)

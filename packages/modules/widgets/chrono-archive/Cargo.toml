@@ -47,11 +47,11 @@ nativeview-toggle = { workspace = true }
 nativeview-widgets = { workspace = true }
 
 nativeview-app = { workspace = true, optional = true }
-nativeview-engine = { version = "=0.1.0", path = "../../../core/engine", default-features = false, optional = true }
-nativeview-layout = { version = "=0.1.0", path = "../../../core/layout", features = ["taffy"], optional = true }
+nativeview-engine = { version = "=0.2.0", path = "../../../core/engine", default-features = false, optional = true }
+nativeview-layout = { version = "=0.2.0", path = "../../../core/layout", features = ["taffy"], optional = true }
 nativeview-reactive = { workspace = true, optional = true }
-nativeview-runtime = { version = "=0.1.0", path = "../../../core/runtime", default-features = false, optional = true }
-nativeview-view = { version = "=0.1.0", path = "../../../core/view", default-features = false, optional = true }
+nativeview-runtime = { version = "=0.2.0", path = "../../../core/runtime", default-features = false, optional = true }
+nativeview-view = { version = "=0.2.0", path = "../../../core/view", default-features = false, optional = true }
 
 [dev-dependencies]
 nativeview-style = { workspace = true }

@@ -1,6 +1,6 @@
 {
   "name": "@nativeview/shader",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "NativeView Shader TypeScript/Web package: preset evaluator, uniform map, <nv-shader> Light-DOM custom element (WebGL2 + Canvas2D fallback), and zero-dependency typed React wrapper.",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -41,7 +41,7 @@
     "dist"
   ],
   "dependencies": {
-    "@nativeview/host": "0.1.0"
+    "@nativeview/host": "0.2.0"
   },
   "engines": {
     "node": ">=22.18"

@@ -30,10 +30,10 @@ nativeview-abi = { workspace = true }
 nativeview-button = { workspace = true, optional = true }
 nativeview-checkbox = { workspace = true, optional = true }
 nativeview-context-menu = { workspace = true, optional = true }
-nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false }
+nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false }
 nativeview-gestures = { workspace = true, features = ["view"] }
 nativeview-haptics = { workspace = true, features = ["view"], optional = true }
-nativeview-interop = { version = "=0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
+nativeview-interop = { version = "=0.2.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-physics = { workspace = true }
 nativeview-reactive = { workspace = true }
@@ -41,7 +41,7 @@ nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true, optional = true }
-nativeview-timer = { version = "=0.1.0", path = "../timer", default-features = false, optional = true }
+nativeview-timer = { version = "=0.2.0", path = "../timer", default-features = false, optional = true }
 nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
 

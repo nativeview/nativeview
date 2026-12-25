@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'nativeview_web_auth_flutter'
-  s.version          = '0.1.0'
+  s.version          = '0.2.0'
   s.summary          = 'Darwin (iOS & macOS) Flutter web-auth plugin delegating directly to NativeViewWebAuthAppleCore.'
   s.homepage         = 'https://nativeview.github.io/nativeview'
   s.license          = { :type => 'MIT', :file => '../LICENSE' }

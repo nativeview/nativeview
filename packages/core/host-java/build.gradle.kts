@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "io.github.nativeview"
-version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.2.0")
 description = "Zero-dependency NativeView JVM/Android host runtime (SceneReader, WireCodec, XXH64)."
 
 tasks.withType<JavaCompile>().configureEach {

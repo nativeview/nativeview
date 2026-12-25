@@ -18,7 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 serde = ["dep:serde", "nativeview-abi/serde"]
 
 [dependencies]
-nativeview-abi = { version = "=0.1.0", path = "../abi", default-features = false }
+nativeview-abi = { version = "=0.2.0", path = "../abi", default-features = false }
 nativeview-codec = { workspace = true }
 nativeview-store = { workspace = true }
 serde = { workspace = true, optional = true }

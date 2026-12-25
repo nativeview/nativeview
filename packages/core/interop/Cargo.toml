@@ -27,7 +27,7 @@ reactive = ["dep:nativeview-reactive", "traits"]
 serde = ["dep:serde", "nativeview-abi/serde"]
 
 [dependencies]
-nativeview-abi = { version = "=0.1.0", path = "../abi", default-features = false }
+nativeview-abi = { version = "=0.2.0", path = "../abi", default-features = false }
 nativeview-reactive = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 

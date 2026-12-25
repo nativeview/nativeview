@@ -38,13 +38,13 @@ compositor = ["dep:nativeview-compositor", "style"]
 devtools = ["nativeview-engine/devtools", "nativeview-compositor?/devtools"]
 
 [dependencies]
-nativeview-abi = { version = "=0.1.0", path = "../../core/abi", default-features = false }
+nativeview-abi = { version = "=0.2.0", path = "../../core/abi", default-features = false }
 nativeview-codec = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
-nativeview-compositor = { version = "=0.1.0", path = "../../core/compositor", optional = true }
-nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false }
+nativeview-compositor = { version = "=0.2.0", path = "../../core/compositor", optional = true }
+nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false }
 nativeview-gestures = { workspace = true, optional = true }
-nativeview-interop = { version = "=0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"], optional = true }
+nativeview-interop = { version = "=0.2.0", path = "../../core/interop", default-features = false, features = ["reactive"], optional = true }
 nativeview-physics = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
@@ -78,8 +78,8 @@ nativeview-gestures = { workspace = true, features = ["layout", "view"] }
 nativeview-reactive = { workspace = true }
 nativeview-style = { workspace = true, features = ["physics"] }
 nativeview-view = { workspace = true, features = ["macros"] }
-nativeview-layout = { version = "=0.1.0", path = "../../core/layout", features = ["taffy"] }
-nativeview-runtime = { version = "=0.1.0", path = "../../core/runtime", default-features = false }
+nativeview-layout = { version = "=0.2.0", path = "../../core/layout", features = ["taffy"] }
+nativeview-runtime = { version = "=0.2.0", path = "../../core/runtime", default-features = false }
 nativeview-test-support = { workspace = true }
 
 [lints]

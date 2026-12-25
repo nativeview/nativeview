@@ -24,7 +24,7 @@ wasm-guest = []
 
 [dependencies]
 nativeview-example-kitchen-sink-app = { workspace = true }
-nativeview-engine = { version = "=0.1.0", path = "../../../packages/core/engine", default-features = false }
+nativeview-engine = { version = "=0.2.0", path = "../../../packages/core/engine", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-workspace-hack = { workspace = true }

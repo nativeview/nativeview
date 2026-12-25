@@ -25,7 +25,7 @@ devtools = ["nativeview-store/devtools", "nativeview-engine/devtools"]
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-engine = { version = "=0.1.0", path = "../engine", default-features = false, features = ["editing", "physics"] }
+nativeview-engine = { version = "=0.2.0", path = "../engine", default-features = false, features = ["editing", "physics"] }
 nativeview-store = { workspace = true }
 taffy = { workspace = true, optional = true }
 

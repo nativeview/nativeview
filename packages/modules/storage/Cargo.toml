@@ -29,9 +29,9 @@ devtools = [
 ]
 
 [dependencies]
-nativeview-abi = { version = "=0.1.0", path = "../../core/abi", default-features = false }
+nativeview-abi = { version = "=0.2.0", path = "../../core/abi", default-features = false }
 nativeview-codec = { workspace = true }
-nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, optional = true }
+nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-hash = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
