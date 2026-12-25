@@ -1,0 +1,1331 @@
+{
+  "pack": "signature",
+  "version": "1.0.0",
+  "license": "MIT",
+  "count": 48,
+  "icons": [
+    {
+      "name": "chat-bubble",
+      "file": "chat-bubble.json",
+      "category": "social",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "repost",
+      "file": "repost.json",
+      "category": "social",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "heart",
+      "file": "heart.json",
+      "category": "social",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "analytics",
+      "file": "analytics.json",
+      "category": "social",
+      "mirror_rtl": true,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "bookmark",
+      "file": "bookmark.json",
+      "category": "social",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "send",
+      "file": "send.json",
+      "category": "social",
+      "mirror_rtl": true,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "thumbs-up",
+      "file": "thumbs-up.json",
+      "category": "social",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "flame",
+      "file": "flame.json",
+      "category": "social",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "sparkles",
+      "file": "sparkles.json",
+      "category": "social",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "share",
+      "file": "share.json",
+      "category": "social",
+      "mirror_rtl": true,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "home",
+      "file": "home.json",
+      "category": "navigation",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "chats",
+      "file": "chats.json",
+      "category": "navigation",
+      "mirror_rtl": true,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "search",
+      "file": "search.json",
+      "category": "navigation",
+      "mirror_rtl": true,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "bell",
+      "file": "bell.json",
+      "category": "navigation",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "explore",
+      "file": "explore.json",
+      "category": "navigation",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "folder",
+      "file": "folder.json",
+      "category": "navigation",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "profile",
+      "file": "profile.json",
+      "category": "navigation",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "settings",
+      "file": "settings.json",
+      "category": "navigation",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "inbox",
+      "file": "inbox.json",
+      "category": "navigation",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "calendar",
+      "file": "calendar.json",
+      "category": "navigation",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "bolt",
+      "file": "bolt.json",
+      "category": "navigation",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "apps",
+      "file": "apps.json",
+      "category": "navigation",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "check-circle",
+      "file": "check-circle.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "alert-circle",
+      "file": "alert-circle.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "lock",
+      "file": "lock.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "mic-off",
+      "file": "mic-off.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "bell-off",
+      "file": "bell-off.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "eye-off",
+      "file": "eye-off.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "wifi-off",
+      "file": "wifi-off.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "volume",
+      "file": "volume.json",
+      "category": "controls",
+      "mirror_rtl": true,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "play-pause",
+      "file": "play-pause.json",
+      "category": "controls",
+      "mirror_rtl": true,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "sun-moon",
+      "file": "sun-moon.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "copy",
+      "file": "copy.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "download",
+      "file": "download.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "upload",
+      "file": "upload.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "trash",
+      "file": "trash.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "pin",
+      "file": "pin.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "sliders",
+      "file": "sliders.json",
+      "category": "controls",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": true,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action",
+        "active",
+        "select",
+        "deselect"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "refresh",
+      "file": "refresh.json",
+      "category": "productivity",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "link",
+      "file": "link.json",
+      "category": "productivity",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "shield-check",
+      "file": "shield-check.json",
+      "category": "productivity",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "clock",
+      "file": "clock.json",
+      "category": "productivity",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "tag",
+      "file": "tag.json",
+      "category": "productivity",
+      "mirror_rtl": true,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "mail",
+      "file": "mail.json",
+      "category": "productivity",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "camera",
+      "file": "camera.json",
+      "category": "productivity",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "music",
+      "file": "music.json",
+      "category": "productivity",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "palette",
+      "file": "palette.json",
+      "category": "productivity",
+      "mirror_rtl": false,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "terminal",
+      "file": "terminal.json",
+      "category": "productivity",
+      "mirror_rtl": true,
+      "multicolor": true,
+      "stateful": false,
+      "has_slots": true,
+      "markers": [
+        "rest",
+        "action"
+      ],
+      "slots": [
+        "color.accent",
+        "color.primary",
+        "color.secondary",
+        "color.surface"
+      ],
+      "fps": 60,
+      "frames": 60,
+      "size": [
+        32,
+        32
+      ],
+      "license": "MIT"
+    }
+  ]
+}
