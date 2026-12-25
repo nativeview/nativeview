@@ -214,7 +214,7 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                         }
                         {Show::new(
                             move || !is_mobile.get(),
-                            || view! { DocsFileActions() },
+                            DocsFileActions,
                         )}
                     }
                 }

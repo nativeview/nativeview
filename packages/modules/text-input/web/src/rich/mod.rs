@@ -84,12 +84,11 @@ pub(crate) fn rich_attrs(
         // Without it, a browser takes every editable element for one of several lines.
         (
             "aria-multiline",
-            Some(if effective_multiline(ti) {
+            (!in_region).then_some(if effective_multiline(ti) {
                 "true"
             } else {
                 "false"
-            })
-            .filter(|_| !in_region),
+            }),
         ),
         ("aria-readonly", yes(ti.read_only())),
         ("aria-required", yes(ti.required())),

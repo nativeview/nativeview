@@ -428,7 +428,7 @@ impl RichField {
         let selection = selection.clamp(&self.shown);
         if !self.has_focus() {
             // A region is asked for its own selection.
-            self.wanted = Some(selection).filter(|_| !self.in_region);
+            self.wanted = (!self.in_region).then_some(selection);
             return;
         }
         if self.selection() == Some(selection) {

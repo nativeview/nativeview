@@ -93,6 +93,8 @@ impl Style {
         self
     }
 
+    // The macro has to read bounds from both places.
+    #[allow(clippy::multiple_bound_locations)]
     pub fn generic<T: Into<u32> + Clone, const N: usize>(mut self, values: [T; N]) -> Self
     where
         T: Copy,

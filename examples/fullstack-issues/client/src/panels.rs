@@ -21,7 +21,7 @@ use crate::{state_badge, with_alpha};
 #[component]
 pub(crate) fn WorkspaceStatsSection() -> impl View {
     QuerySuspense::new(
-        || view! { WorkspaceStatsContent() },
+        WorkspaceStatsContent,
         move || {
             view! {
                 Node(

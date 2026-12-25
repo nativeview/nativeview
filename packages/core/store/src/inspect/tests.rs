@@ -312,11 +312,9 @@ fn a_theme_color_is_shown_and_overridden_in_the_theme_that_is_active() {
         table.fields.iter().find(|f| f.name == name).map(|f| f.value.clone())
     };
 
-    let mut tx = store.tx();
-    tx.edit::<Themed>(node).border_color(Rgba::rgb(7, 7, 7));
+    store.tx().edit::<Themed>(node).border_color(Rgba::rgb(7, 7, 7));
     // Before there is a theme, the row has the default and the color shows as such.
-    tx.set_semantic_colors(node, bindings);
-    drop(tx);
+    store.tx().set_semantic_colors(node, bindings);
     assert_eq!(shown(&store, "background"), None);
     let palette = store.tx().set_root_token_palette(theme(10));
     for rgb in [10, 90] {
