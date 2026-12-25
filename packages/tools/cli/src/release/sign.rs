@@ -1,0 +1,481 @@
+//! `nv release sign` — deterministic `SHA256SUMS.txt` generation, Ed25519 `.sig` artifact
+//! signing, and `--verify <PUBKEY>` verification.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
+use nativeview_hash::is_sha256_hex;
+
+use crate::net::{EnvLookup, SecretValue};
+
+use super::crypto::{
+    decode_ed25519_private_key_text, parse_ed25519_public_key_input, sha256_file_hex,
+    sign_ed25519_base64, verify_ed25519,
+};
+
+/// Canonical checksum inventory filename emitted by `nv release sign`.
+pub const SHA256SUMS_FILENAME: &str = "SHA256SUMS.txt";
+
+/// Source for an Ed25519 private signing key (never printed in logs or errors).
+#[derive(Clone)]
+pub enum PrivateKeySource {
+    /// Already-resolved secret material (PEM text or base64-encoded PKCS#8 PEM/DER).
+    Secret(SecretValue),
+    /// Path to a PKCS#8 PEM or DER key file on disk.
+    File(PathBuf),
+    /// Environment variable name holding PKCS#8 PEM text or base64-encoded DER/PEM.
+    EnvVar(String),
+}
+
+impl std::fmt::Debug for PrivateKeySource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Secret(s) => write!(f, "PrivateKeySource::Secret({s:?})"),
+            Self::File(p) => write!(f, "PrivateKeySource::File({})", p.display()),
+            Self::EnvVar(v) => write!(f, "PrivateKeySource::EnvVar({v})"),
+        }
+    }
+}
+
+/// Resolves a [`PrivateKeySource`] into validated PKCS#8 DER bytes wrapped in a redacted buffer.
+pub fn resolve_private_key_der(
+    source: &PrivateKeySource,
+    env: &dyn EnvLookup,
+) -> Result<Vec<u8>, String> {
+    match source {
+        PrivateKeySource::Secret(secret) => {
+            decode_ed25519_private_key_text(secret.expose_secret()).map_err(|e| {
+                format!("invalid Ed25519 private key from {}: {e}", secret.redacted_placeholder())
+            })
+        }
+        PrivateKeySource::File(path) => {
+            let bytes = fs::read(path)
+                .map_err(|e| format!("failed to read private key '{}': {e}", path.display()))?;
+            if let Ok(text) = std::str::from_utf8(&bytes) {
+                decode_ed25519_private_key_text(text)
+                    .map_err(|e| format!("invalid Ed25519 private key '{}': {e}", path.display()))
+            } else {
+                // Validate raw binary PKCS#8 DER.
+                super::crypto::derive_ed25519_public_key(&bytes)
+                    .map_err(|e| format!("invalid Ed25519 private key '{}': {e}", path.display()))?;
+                Ok(bytes)
+            }
+        }
+        PrivateKeySource::EnvVar(var_name) => {
+            let val = env.get_var(var_name).ok_or_else(|| {
+                format!("Ed25519 signing key environment variable `{var_name}` is unset or empty")
+            })?;
+            let secret = SecretValue::new(var_name.clone(), val);
+            decode_ed25519_private_key_text(secret.expose_secret()).map_err(|e| {
+                format!("invalid Ed25519 private key from {}: {e}", secret.redacted_placeholder())
+            })
+        }
+    }
+}
+
+/// Options for [`run_sign`].
+#[derive(Debug, Clone)]
+pub struct SignOptions {
+    /// Files and/or directories containing artifacts to checksum and sign.
+    pub inputs: Vec<PathBuf>,
+    /// Destination path for `SHA256SUMS.txt` (defaults to `<first_input_dir>/SHA256SUMS.txt`).
+    pub sums_out: Option<PathBuf>,
+    /// Ed25519 private key source for emitting `.sig` files (and `SHA256SUMS.txt.sig`).
+    pub private_key: Option<PrivateKeySource>,
+    /// Preview checksums and signatures without writing files to disk.
+    pub dry_run: bool,
+}
+
+/// One checksummed and (optionally) signed release artifact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedArtifactEntry {
+    /// Artifact filename written into `SHA256SUMS.txt`.
+    pub filename: String,
+    /// Full path to the artifact file on disk.
+    pub path: PathBuf,
+    /// Lowercase 64-char SHA-256 hex digest.
+    pub sha256: String,
+    /// Exact artifact byte size.
+    pub size_bytes: u64,
+    /// Path to the detached `<artifact>.sig` file when signed.
+    pub signature_path: Option<PathBuf>,
+    /// Standard base64-encoded 64-byte Ed25519 signature over the raw artifact bytes.
+    pub signature_base64: Option<String>,
+}
+
+/// Structured summary returned by [`run_sign`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignReport {
+    /// Path to the emitted `SHA256SUMS.txt` file.
+    pub sums_path: PathBuf,
+    /// Path to `SHA256SUMS.txt.sig` when signed.
+    pub sums_signature_path: Option<PathBuf>,
+    /// Exact UTF-8 contents of `SHA256SUMS.txt`.
+    pub sums_content: String,
+    /// Deterministically sorted list of signed/checksummed artifacts.
+    pub artifacts: Vec<SignedArtifactEntry>,
+    /// Whether `dry_run` suppressed all filesystem writes.
+    pub dry_run: bool,
+}
+
+/// Options for [`run_verify`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyOptions {
+    /// Directory containing `SHA256SUMS.txt` and artifacts, or direct path to `SHA256SUMS.txt`.
+    pub target: PathBuf,
+    /// Ed25519 public key (raw base64 32-byte key or path to `.pub` file).
+    pub public_key: String,
+    /// Require `SHA256SUMS.txt.sig` to be present and valid (default `true`).
+    pub require_sums_signature: bool,
+}
+
+/// One verified artifact reported by [`run_verify`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedArtifactEntry {
+    /// Artifact filename from `SHA256SUMS.txt`.
+    pub filename: String,
+    /// Resolved path on disk.
+    pub path: PathBuf,
+    /// Verified lowercase SHA-256 hex digest.
+    pub sha256: String,
+    /// Verified byte size.
+    pub size_bytes: u64,
+}
+
+/// Structured summary returned by [`run_verify`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyReport {
+    /// Path to the verified `SHA256SUMS.txt`.
+    pub sums_path: PathBuf,
+    /// Whether `SHA256SUMS.txt.sig` was verified.
+    pub sums_signature_verified: bool,
+    /// Verified artifacts in `SHA256SUMS.txt` order.
+    pub artifacts: Vec<VerifiedArtifactEntry>,
+}
+
+/// Appends `.sig` to `path` without replacing its existing extension (`foo.dmg` -> `foo.dmg.sig`).
+#[must_use]
+pub fn sig_path_for(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".sig");
+    PathBuf::from(os)
+}
+
+/// Signs a single artifact file on disk with PKCS#8 DER bytes, returning standard base64 of the
+/// 64-byte Ed25519 signature over the raw file bytes (Sparkle 2 compatible).
+pub fn sign_artifact_file_base64(private_key_der: &[u8], path: &Path) -> Result<String, String> {
+    let bytes = fs::read(path)
+        .map_err(|e| format!("failed to read artifact '{}' for signing: {e}", path.display()))?;
+    sign_ed25519_base64(private_key_der, &bytes)
+        .map_err(|e| format!("failed to sign '{}': {e}", path.display()))
+}
+
+/// Verifies a `.sig` file (base64 64-byte Ed25519 signature) against `artifact_path` using
+/// `public_key_base64`.
+pub fn verify_artifact_sig_file(
+    public_key_base64: &str,
+    artifact_path: &Path,
+    sig_path: &Path,
+) -> Result<(), String> {
+    if !sig_path.is_file() {
+        return Err(format!(
+            "missing detached signature file '{}' for '{}'",
+            sig_path.display(),
+            artifact_path.display()
+        ));
+    }
+    let sig_text = fs::read_to_string(sig_path)
+        .map_err(|e| format!("failed to read signature '{}': {e}", sig_path.display()))?;
+    let sig_b64 = sig_text.trim();
+    let sig_bytes = STANDARD.decode(sig_b64).map_err(|e| {
+        format!("invalid base64 Ed25519 signature in '{}': {e}", sig_path.display())
+    })?;
+    let artifact_bytes = fs::read(artifact_path)
+        .map_err(|e| format!("failed to read artifact '{}': {e}", artifact_path.display()))?;
+    verify_ed25519(public_key_base64, &artifact_bytes, &sig_bytes).map_err(|e| {
+        format!(
+            "Ed25519 signature verification failed for '{}' ('{}'): {e}",
+            artifact_path.display(),
+            sig_path.display()
+        )
+    })
+}
+
+/// Collects regular artifact files from arbitrary file/directory inputs, sorted deterministically
+/// by filename and rejecting duplicate basenames.
+pub fn collect_signable_artifacts(inputs: &[PathBuf]) -> Result<Vec<(String, PathBuf)>, String> {
+    if inputs.is_empty() {
+        return Err("no artifact paths or directories provided".to_owned());
+    }
+    let mut by_name: BTreeMap<String, PathBuf> = BTreeMap::new();
+
+    for input in inputs {
+        if input.is_dir() {
+            let mut entries: Vec<PathBuf> = fs::read_dir(input)
+                .map_err(|e| format!("failed to read directory '{}': {e}", input.display()))?
+                .map(|entry| {
+                    entry
+                        .map(|e| e.path())
+                        .map_err(|e| format!("failed reading entry in '{}': {e}", input.display()))
+                })
+                .collect::<Result<_, _>>()?;
+            entries.sort();
+            for path in entries {
+                if !path.is_file() {
+                    continue;
+                }
+                let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+                    return Err(format!("non-UTF-8 artifact filename '{}'", path.display()));
+                };
+                if should_skip_dir_entry(&name) {
+                    continue;
+                }
+                insert_unique_artifact(&mut by_name, &name, path)?;
+            }
+        } else if input.is_file() {
+            let Some(name) = input.file_name().and_then(|n| n.to_str()) else {
+                return Err(format!("non-UTF-8 artifact filename '{}'", input.display()));
+            };
+            insert_unique_artifact(&mut by_name, name, input.clone())?;
+        } else {
+            return Err(format!("artifact path does not exist: '{}'", input.display()));
+        }
+    }
+
+    if by_name.is_empty() {
+        return Err("no signable artifact files found in the provided paths".to_owned());
+    }
+    Ok(by_name.into_iter().collect())
+}
+
+fn should_skip_dir_entry(name: &str) -> bool {
+    name.starts_with('.')
+        || name == SHA256SUMS_FILENAME
+        || name.ends_with(".sig")
+        || name.ends_with(".tmp")
+        || name.ends_with(".nvtmp")
+}
+
+fn insert_unique_artifact(
+    map: &mut BTreeMap<String, PathBuf>,
+    name: &str,
+    path: PathBuf,
+) -> Result<(), String> {
+    if let Some(existing) = map.get(name) {
+        return Err(format!(
+            "duplicate artifact filename '{name}' from '{}' and '{}'",
+            existing.display(),
+            path.display()
+        ));
+    }
+    map.insert(name.to_owned(), path);
+    Ok(())
+}
+
+/// Computes deterministic `SHA256SUMS.txt` and Ed25519 `.sig` files for all supplied artifacts.
+pub fn run_sign(opts: &SignOptions, env: &dyn EnvLookup) -> Result<SignReport, String> {
+    let collected = collect_signable_artifacts(&opts.inputs)?;
+    let key_der = match &opts.private_key {
+        Some(src) => Some(resolve_private_key_der(src, env)?),
+        None => None,
+    };
+
+    let sums_path = match &opts.sums_out {
+        Some(p) => p.clone(),
+        None => {
+            let first = &opts.inputs[0];
+            if first.is_dir() {
+                first.join(SHA256SUMS_FILENAME)
+            } else {
+                first
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(SHA256SUMS_FILENAME)
+            }
+        }
+    };
+
+    let mut sums_content = String::new();
+    let mut artifacts = Vec::with_capacity(collected.len());
+
+    for (filename, path) in collected {
+        let (sha256, size_bytes) = sha256_file_hex(&path).map_err(|e| e.to_string())?;
+        sums_content.push_str(&format!("{sha256}  {filename}\n"));
+
+        let (signature_path, signature_base64) = if let Some(ref der) = key_der {
+            let sig_b64 = sign_artifact_file_base64(der, &path)?;
+            let sig_p = sig_path_for(&path);
+            if !opts.dry_run {
+                fs::write(&sig_p, format!("{sig_b64}\n"))
+                    .map_err(|e| format!("failed to write '{}': {e}", sig_p.display()))?;
+            }
+            (Some(sig_p), Some(sig_b64))
+        } else {
+            (None, None)
+        };
+
+        artifacts.push(SignedArtifactEntry {
+            filename,
+            path,
+            sha256,
+            size_bytes,
+            signature_path,
+            signature_base64,
+        });
+    }
+
+    let sums_signature_path = if let Some(ref der) = key_der {
+        let sums_sig_b64 = sign_ed25519_base64(der, sums_content.as_bytes())
+            .map_err(|e| format!("failed to sign {SHA256SUMS_FILENAME}: {e}"))?;
+        let sums_sig_path = sig_path_for(&sums_path);
+        if !opts.dry_run {
+            ensure_parent_dir(&sums_path)?;
+            fs::write(&sums_path, sums_content.as_bytes())
+                .map_err(|e| format!("failed to write '{}': {e}", sums_path.display()))?;
+            fs::write(&sums_sig_path, format!("{sums_sig_b64}\n"))
+                .map_err(|e| format!("failed to write '{}': {e}", sums_sig_path.display()))?;
+        }
+        Some(sums_sig_path)
+    } else {
+        if !opts.dry_run {
+            ensure_parent_dir(&sums_path)?;
+            fs::write(&sums_path, sums_content.as_bytes())
+                .map_err(|e| format!("failed to write '{}': {e}", sums_path.display()))?;
+        }
+        None
+    };
+
+    Ok(SignReport {
+        sums_path,
+        sums_signature_path,
+        sums_content,
+        artifacts,
+        dry_run: opts.dry_run,
+    })
+}
+
+/// Parses a `SHA256SUMS.txt` document into `(sha256_hex, filename)` pairs, validating format,
+/// uniqueness, and path-traversal safety.
+pub fn parse_sha256sums(content: &str) -> Result<Vec<(String, String)>, String> {
+    let mut entries = Vec::new();
+    let mut seen = BTreeSet::new();
+
+    for (idx, raw_line) in content.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = raw_line.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some((hash_raw, name)) = line.split_once("  ") else {
+            return Err(format!(
+                "{SHA256SUMS_FILENAME}:{line_no}: expected '<64-hex-sha256>  <filename>'"
+            ));
+        };
+        let hash = hash_raw.to_ascii_lowercase();
+        if !is_sha256_hex(&hash) {
+            return Err(format!(
+                "{SHA256SUMS_FILENAME}:{line_no}: invalid SHA-256 hex digest '{hash_raw}'"
+            ));
+        }
+        if name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.contains('/')
+            || name.contains('\\')
+            || name.contains('\0')
+        {
+            return Err(format!(
+                "{SHA256SUMS_FILENAME}:{line_no}: unsafe or invalid filename '{name}'"
+            ));
+        }
+        if !seen.insert(name.to_owned()) {
+            return Err(format!(
+                "{SHA256SUMS_FILENAME}:{line_no}: duplicate filename '{name}'"
+            ));
+        }
+        entries.push((hash, name.to_owned()));
+    }
+
+    if entries.is_empty() {
+        return Err(format!("{SHA256SUMS_FILENAME} contains no entries"));
+    }
+    Ok(entries)
+}
+
+/// Verifies `SHA256SUMS.txt`, its detached Ed25519 `.sig` (when required or present), and every
+/// referenced artifact's SHA-256 digest and `.sig` file against `opts.public_key`.
+pub fn run_verify(opts: &VerifyOptions) -> Result<VerifyReport, String> {
+    let pubkey_b64 = parse_ed25519_public_key_input(&opts.public_key).map_err(|e| e.to_string())?;
+    let (sums_path, base_dir) = if opts.target.is_dir() {
+        (opts.target.join(SHA256SUMS_FILENAME), opts.target.clone())
+    } else {
+        let dir = opts
+            .target
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        (opts.target.clone(), dir)
+    };
+
+    if !sums_path.is_file() {
+        return Err(format!("checksum file not found: '{}'", sums_path.display()));
+    }
+    let sums_sig_path = sig_path_for(&sums_path);
+    let sums_signature_verified = if sums_sig_path.is_file() || opts.require_sums_signature {
+        verify_artifact_sig_file(&pubkey_b64, &sums_path, &sums_sig_path)?;
+        true
+    } else {
+        false
+    };
+
+    let content = fs::read_to_string(&sums_path)
+        .map_err(|e| format!("failed to read '{}': {e}", sums_path.display()))?;
+    let parsed = parse_sha256sums(&content)?;
+
+    let mut verified = Vec::with_capacity(parsed.len());
+    for (expected_hash, filename) in parsed {
+        let artifact_path = base_dir.join(&filename);
+        if !artifact_path.is_file() {
+            return Err(format!(
+                "missing artifact '{filename}' listed in '{}' (expected at '{}')",
+                sums_path.display(),
+                artifact_path.display()
+            ));
+        }
+        let (actual_hash, size_bytes) =
+            sha256_file_hex(&artifact_path).map_err(|e| e.to_string())?;
+        if actual_hash != expected_hash {
+            return Err(format!(
+                "SHA-256 mismatch for '{filename}': expected {expected_hash}, got {actual_hash}"
+            ));
+        }
+        let sig_path = sig_path_for(&artifact_path);
+        verify_artifact_sig_file(&pubkey_b64, &artifact_path, &sig_path)?;
+
+        verified.push(VerifiedArtifactEntry {
+            filename,
+            path: artifact_path,
+            sha256: actual_hash,
+            size_bytes,
+        });
+    }
+
+    Ok(VerifyReport {
+        sums_path,
+        sums_signature_verified,
+        artifacts: verified,
+    })
+}
+
+fn ensure_parent_dir(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
+    }
+    Ok(())
+}

@@ -26,6 +26,16 @@ use serde_json::json;
 
 pub use super::sigv4::{format_amz_date, sign_aws_sigv4, AwsSigV4Headers, AwsSigV4Params};
 
+/// Domain separation prefix for NVE native release manifests (`latest.json`).
+///
+/// Must match `nativeview_updater::crypto::NATIVE_MANIFEST_DOMAIN` byte-for-byte.
+pub const NATIVE_MANIFEST_DOMAIN: &[u8] = b"nativeview-release-manifest-v1\0";
+
+/// Domain separation prefix for NVE signed WASM + asset OTA manifests (`ota-manifest.json`).
+///
+/// Must match `nativeview_updater::crypto::OTA_MANIFEST_DOMAIN` byte-for-byte.
+pub const OTA_MANIFEST_DOMAIN: &[u8] = b"nativeview-ota-manifest-v1\0";
+
 /// Errors returned by release cryptographic operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CryptoError {
@@ -179,6 +189,88 @@ fn load_ed25519_keypair(private_key_pem_or_der: &[u8]) -> Result<Ed25519KeyPair,
                     .to_owned(),
             )
         })
+}
+
+/// Derives `(public_key_bytes, public_key_base64, key_id)` from an Ed25519 PKCS#8 PEM or DER
+/// private key.
+pub fn derive_ed25519_public_key(
+    private_key_pem_or_der: &[u8],
+) -> Result<([u8; 32], String, String), CryptoError> {
+    let key_pair = load_ed25519_keypair(private_key_pem_or_der)?;
+    let pub_slice = key_pair.public_key().as_ref();
+    let public_key_bytes: [u8; 32] = pub_slice.try_into().map_err(|_| {
+        CryptoError::InvalidKey(format!(
+            "unexpected Ed25519 public key length: {} bytes",
+            pub_slice.len()
+        ))
+    })?;
+    let public_key_base64 = STANDARD.encode(public_key_bytes);
+    let key_id = sha256_hex(&public_key_bytes)[..16].to_owned();
+    Ok((public_key_bytes, public_key_base64, key_id))
+}
+
+/// Parses an Ed25519 PKCS#8 private key supplied as PEM text, base64-encoded PEM, or
+/// base64-encoded PKCS#8 DER (common in CI secrets), returning validated PKCS#8 DER bytes.
+pub fn decode_ed25519_private_key_text(raw: &str) -> Result<Vec<u8>, CryptoError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CryptoError::InvalidKey("Ed25519 private key input is empty".to_owned()));
+    }
+    let der = if trimmed.contains("-----BEGIN ") {
+        decode_pem_block(trimmed, &["PRIVATE KEY"])?.1
+    } else {
+        let compact: String = trimmed.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        let decoded = STANDARD.decode(&compact).map_err(|e| {
+            CryptoError::InvalidKey(format!(
+                "invalid Ed25519 private key (expected PKCS#8 PEM or base64 DER): {e}"
+            ))
+        })?;
+        if let Ok(inner_text) = std::str::from_utf8(&decoded)
+            && inner_text.contains("-----BEGIN ")
+        {
+            decode_pem_block(inner_text, &["PRIVATE KEY"])?.1
+        } else {
+            decoded
+        }
+    };
+    let _ = load_ed25519_keypair(&der)?;
+    Ok(der)
+}
+
+/// Parses an Ed25519 public key supplied either as raw base64 (32 bytes) or as a path to a `.pub`
+/// file containing optional `#` comments and the base64 key, returning normalized base64.
+pub fn parse_ed25519_public_key_input(raw_or_path: &str) -> Result<String, CryptoError> {
+    let trimmed = raw_or_path.trim();
+    if trimmed.is_empty() {
+        return Err(CryptoError::InvalidKey("Ed25519 public key input is empty".to_owned()));
+    }
+    let content = if Path::new(trimmed).is_file() {
+        std::fs::read_to_string(trimmed).map_err(|e| {
+            CryptoError::Io(format!("failed to read public key file '{trimmed}': {e}"))
+        })?
+    } else {
+        trimmed.to_owned()
+    };
+    let candidate = content
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .ok_or_else(|| CryptoError::InvalidKey("public key file contains no key data".to_owned()))?;
+    if candidate.contains("PRIVATE KEY") {
+        return Err(CryptoError::InvalidKey(
+            "refusing private key where an Ed25519 public key was expected".to_owned(),
+        ));
+    }
+    let decoded = STANDARD
+        .decode(candidate)
+        .map_err(|e| CryptoError::InvalidKey(format!("invalid base64 Ed25519 public key: {e}")))?;
+    if decoded.len() != 32 {
+        return Err(CryptoError::InvalidKey(format!(
+            "Ed25519 public key must decode to 32 raw bytes (got {})",
+            decoded.len()
+        )));
+    }
+    Ok(candidate.to_owned())
 }
 
 /// Signs `message` with an Ed25519 PKCS#8 private key (PEM or DER), returning a 64-byte signature.
