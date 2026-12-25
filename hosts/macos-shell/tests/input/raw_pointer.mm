@@ -198,7 +198,7 @@ int main() {
     // Asking takes the flag back too, so the tick is measured by a block queued behind it.
     __block BOOL ticked = NO;
     dispatch_async(dispatch_get_main_queue(), ^{ ticked = YES; });
-    CHECK(macos_test::run_loop_until([&] { return ticked; }));
+    CHECK(macos_test::run_loop_until(^bool { return ticked; }));
     CHECK(![host _consumeRawPointerRelease]);
 
     // 5. Raw primary click on pressable kButton emits exactly one Press and prevents duplicate recognizer press.
