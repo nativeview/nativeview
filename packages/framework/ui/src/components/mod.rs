@@ -241,7 +241,10 @@ pub use safe_area::{
     use_window_safe_area_insets, AppShell, DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags,
     DisplayCutoutKind, NvDisplayCutoutRect, SafeArea, SafeAreaEdges, SafeAreaInsets,
 };
-pub use layout::{Card, CardVariant, Col, Row, ScaledRow, Separator, Spacer, Stack, ZStack};
+pub use layout::{
+    Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, CardVariant, Col, Row,
+    ScaledRow, Separator, Spacer, Stack, ZStack,
+};
 pub use listbox::{first_enabled_index, last_enabled_index, step_enabled_index, ListOption};
 #[cfg(feature = "overlays")]
 pub use overlays::{

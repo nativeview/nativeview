@@ -10,7 +10,7 @@ use nativeview_tables::tables::{Overflow, OverflowWrap, TextAlign};
 use nativeview_view::ModifierList;
 
 #[cfg(feature = "overlays")]
-use crate::components::html_tables::OverlaySpec;
+use crate::parts::OverlaySpec;
 use crate::components::interactive::with_pressable_states;
 use crate::components::roles::selected_text;
 #[cfg(feature = "overlays")]
@@ -154,7 +154,7 @@ pub fn listbox_option_text_style(
 /// Builds the anchored `OverlayLayer::Popover` + `popover="auto"` listbox modifier.
 #[cfg(feature = "overlays")]
 pub fn listbox_popover_mod(anchor_id: String, open: impl Fn() -> bool + 'static) -> ModifierList {
-    crate::components::html_tables::html_popover_mod(move || {
+    crate::parts::html_popover_mod(move || {
         let is_open = open();
         (
             is_open,

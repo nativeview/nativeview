@@ -19,7 +19,7 @@ use nativeview_view::{
     View, component, table_value,
 };
 
-use crate::components::control_chrome::use_is_rtl;
+use crate::parts::use_is_rtl;
 use crate::components::inputs::form_view::use_form_value;
 use crate::components::interactive::InteractionProps;
 use crate::components::tooltip::{
@@ -134,7 +134,7 @@ pub fn NativeStepper(
                 }
             }
         });
-        let form_mods = crate::components::html_tables::html_invoker_mod(
+        let form_mods = crate::parts::html_invoker_mod(
             OptTextProp::default(),
             OptTextProp::Static(Some(Cow::Owned(field_name))),
             OptTextProp::default(),

@@ -92,7 +92,7 @@ pub fn NativeCheckbox(
                 let _ = invoke.try_call(restored);
             }
         });
-        let form_mods = crate::components::html_tables::html_invoker_mod(
+        let form_mods = crate::parts::html_invoker_mod(
             OptTextProp::default(),
             OptTextProp::Static(Some(Cow::Owned(field_name))),
             OptTextProp::Derived(Box::new(move || value_copy.get())),

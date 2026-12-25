@@ -3,6 +3,9 @@
 //! and optional haptics across all hosts — with zero visual opinions.
 
 #[cfg(feature = "button")]
+use std::rc::Rc;
+
+#[cfg(feature = "button")]
 use nativeview_abi::InteractionEvent;
 #[cfg(feature = "button")]
 use nativeview_button::{ButtonRole, PressableValue};
@@ -18,11 +21,24 @@ use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interactio
 #[cfg(feature = "button")]
 use nativeview_view::{
     component, table_effect, table_value, AnyModifier, AnyView, AriaProps, ModifierList, Node,
-    OptProp, OptTextProp, Prop, View,
+    OptProp, OptTextProp, Prop, TypedEventModifier, View,
 };
 
+#[cfg(feature = "button")]
+#[inline]
+fn needs_web_key_handler(role: AriaRole, mode: PressActivationKeys) -> bool {
+    match mode {
+        PressActivationKeys::None => false,
+        PressActivationKeys::SpaceOnly => true,
+        PressActivationKeys::EnterAndSpace => {
+            !matches!(role, AriaRole::Button | AriaRole::Switch)
+        }
+    }
+}
+
 #[cfg(all(feature = "button", feature = "haptics"))]
-type PressHapticProp = PressHaptic;
+/// Press haptic prop type (`PressHaptic` when `haptics` is enabled, or [`DisabledPressHaptic`]).
+pub type PressHapticProp = PressHaptic;
 
 /// Uninhabited placeholder for a `haptic` prop built without the `haptics` feature ([`Pressable`]
 /// here, and controls of crates that depend on this one without enabling `haptics` themselves).
@@ -31,8 +47,9 @@ type PressHapticProp = PressHaptic;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisabledPressHaptic {}
 
+/// Press haptic prop type (`PressHaptic` when `haptics` is enabled, or [`DisabledPressHaptic`]).
 #[cfg(all(feature = "button", not(feature = "haptics")))]
-type PressHapticProp = DisabledPressHaptic;
+pub type PressHapticProp = DisabledPressHaptic;
 
 /// Keyboard activation keys handled directly by `Pressable`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -91,16 +108,18 @@ pub fn Pressable(
     #[prop(default = false)] disabled: Prop<bool>,
     #[prop(default = false)] loading: Prop<bool>,
     #[prop(default = true)] focusable: Prop<bool>,
+    #[prop(default = false)] keep_focus_on_press: Prop<bool>,
     #[prop(default)] tab_index: OptProp<i16>,
     #[prop(default)] role: OptProp<AriaRole>,
     #[prop(default)] button_role: OptProp<ButtonRole>,
-    #[prop(default)] activation_keys: PressActivationKeys,
+    #[prop(default = PressActivationKeys::EnterAndSpace)] activation_keys: Prop<PressActivationKeys>,
     #[prop(optional, strip_option, into)] on_press: Option<Callback<()>>,
     #[prop(default)] haptic: OptProp<PressHapticProp>,
     #[prop(default)] id: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] data_slot: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
+    #[prop(default)] accessibility_hint: OptTextProp,
     #[prop(default)] aria_expanded: OptProp<AriaTriState>,
     #[prop(default)] aria_pressed: OptProp<AriaTriState>,
     #[prop(default)] aria_checked: OptProp<AriaTriState>,
@@ -117,9 +136,11 @@ pub fn Pressable(
     let disabled = disabled.into_copy();
     let loading = loading.into_copy();
     let focusable = focusable.into_copy();
+    let keep_focus_on_press = keep_focus_on_press.into_copy();
     let tab_index = tab_index.into_copy();
     let role = role.into_copy();
     let button_role = button_role.into_copy();
+    let activation_keys = activation_keys.into_copy();
     #[cfg(feature = "haptics")]
     let haptic = haptic.into_copy();
     #[cfg(not(feature = "haptics"))]
@@ -136,19 +157,26 @@ pub fn Pressable(
     mods.push(table_value::<PressableValue, _>(pressable_row));
 
     let inter_prop = Prop::Derived(Box::new(move || {
-        let is_dis = disabled.get();
-        let is_foc = focusable.get() && !is_dis;
-        (is_dis, is_foc, tab_index.get())
+        (disabled.get(), focusable.get(), tab_index.get())
     }));
     mods.push(AnyModifier::new(table_effect(
         inter_prop,
         move |tx, node, (is_dis, is_foc, ti)| {
-            let inter = tx.edit::<Interaction>(node).focusable(*is_foc).disabled(*is_dis);
-            if let Some(ti) = *ti {
-                inter.tab_index(Some(ti));
-            }
+            tx.edit::<Interaction>(node)
+                .focusable(*is_foc)
+                .disabled(*is_dis)
+                .tab_index(*ti);
         },
     )));
+
+    if keep_focus_on_press.is_reactive() || untrack(|| keep_focus_on_press.get()) {
+        mods.push(AnyModifier::new(table_effect(
+            Prop::Derived(Box::new(move || keep_focus_on_press.get())),
+            |tx, node, &keep| {
+                tx.edit::<Interaction>(node).keep_focus_on_press(keep);
+            },
+        )));
+    }
 
     // Built-in haptic before the caller's `with:` so a caller effect on `nv.haptic` overrides it.
     #[cfg(feature = "haptics")]
@@ -161,6 +189,7 @@ pub fn Pressable(
     let aria = AriaProps::new()
         .role(move || Some(role.get().unwrap_or(AriaRole::Button)))
         .label(accessibility_label)
+        .hint(accessibility_hint)
         .expanded(aria_expanded)
         .pressed(aria_pressed)
         .checked(aria_checked)
@@ -185,21 +214,73 @@ pub fn Pressable(
     }
 
     if let Some(cb) = on_press {
-        node = node.on_press(move |_| {
-            if !untrack(|| blocked.get()) {
-                let _ = cb.try_call(());
-            }
-        });
-        if activation_keys != PressActivationKeys::None {
-            node = node.on_key(InteractionEvent::KeyDown, move |cx| {
-                if !untrack(|| blocked.get())
-                    && matches_activation_keys(cx.event(), activation_keys)
-                {
-                    cx.stop_propagation();
-                    let _ = cb.try_call(());
+        let press_active = Prop::Derived(Box::new(move || !blocked.get()));
+        node = node.when(press_active, move || {
+            let press_mod = TypedEventModifier::<Interaction> {
+                event: InteractionEvent::Press,
+                listener: Rc::new(move |_| {
+                    if !untrack(|| blocked.get()) {
+                        let _ = cb.try_call(());
+                    }
+                }),
+            };
+            let mut list = ModifierList::new();
+            list.push(press_mod);
+            if nativeview_style::PlatformKind::runtime().is_web() {
+                let needs_key_fallback = role.is_reactive()
+                    || activation_keys.is_reactive()
+                    || needs_web_key_handler(
+                        untrack(|| role.get().unwrap_or(AriaRole::Button)),
+                        untrack(|| activation_keys.get()),
+                    );
+                if needs_key_fallback {
+                    list.push(TypedEventModifier::<Interaction> {
+                        event: InteractionEvent::KeyDown,
+                        listener: Rc::new(move |cx| {
+                            let cur_role = untrack(|| role.get().unwrap_or(AriaRole::Button));
+                            let mode = untrack(|| activation_keys.get());
+                            if !needs_web_key_handler(cur_role, mode) || untrack(|| blocked.get()) {
+                                return;
+                            }
+                            let ev = cx.event();
+                            if matches_activation_keys(ev, mode) {
+                                cx.stop_propagation();
+                                let _ = cb.try_call(());
+                            } else if mode == PressActivationKeys::SpaceOnly
+                                && matches!(cur_role, AriaRole::Button | AriaRole::Switch)
+                                && !ev.is_composing()
+                                && !ev.meta()
+                                && !ev.ctrl()
+                                && !ev.alt()
+                                && ev.key() == "Enter"
+                            {
+                                cx.stop_propagation();
+                            }
+                        }),
+                    });
                 }
-            });
-        }
+            } else {
+                let needs_key = activation_keys.is_reactive()
+                    || untrack(|| activation_keys.get()) != PressActivationKeys::None;
+                if needs_key {
+                    list.push(TypedEventModifier::<Interaction> {
+                        event: InteractionEvent::KeyDown,
+                        listener: Rc::new(move |cx| {
+                            if !untrack(|| blocked.get())
+                                && matches_activation_keys(
+                                    cx.event(),
+                                    untrack(|| activation_keys.get()),
+                                )
+                            {
+                                cx.stop_propagation();
+                                let _ = cb.try_call(());
+                            }
+                        }),
+                    });
+                }
+            }
+            list
+        });
     }
 
     node.child(children)

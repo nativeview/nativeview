@@ -11,7 +11,7 @@ use nativeview_primitives::sheet::{
     SheetPresenterContext, SheetSnapOutcome, SheetState,
 };
 use nativeview_reactive::{untrack, Callback, CopyProp, LocalSignal, Memo, StoredValue};
-use nativeview_store::Rgba;
+use crate::parts::Rgba;
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::shape::{CornerKind, CornerSpec};
 use nativeview_tables::tables::{
@@ -20,15 +20,15 @@ use nativeview_tables::tables::{
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{table_effect, AriaProps, ModifierList, Node, OptTextProp, Prop, Show, Text, View};
 
-use crate::components::control_chrome::use_is_rtl;
-use crate::components::html_tables::{html_dialog_mod, OverlaySpec};
+use crate::parts::use_is_rtl;
+use crate::parts::{html_dialog_mod, OverlaySpec};
 use crate::components::interactive::{custom_event_f64, InteractionProps};
 use crate::components::layout::keyboard::avoiding::{
     effective_bottom_inset, use_keyboard_insets, KeyboardInsets,
 };
 use crate::components::layout::safe_area::SafeAreaEdges;
 use crate::components::layout::Separator;
-use crate::components::overlays::sheet::dock_morph::{apply_morph_style, ResolvedSheetMorph};
+use super::dock_morph::{apply_morph_style, ResolvedSheetMorph};
 use crate::components::overlays::TrapCleanupState;
 use crate::components::pan::{pan_modifier, PanNodeExt, PanPhase};
 use crate::focus::{notify_focus_scope, FocusTrap, FocusTrapAction};

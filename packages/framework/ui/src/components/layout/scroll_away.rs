@@ -92,6 +92,7 @@ impl Default for ScrollAway {
 }
 
 impl ScrollAway {
+    /// Creates a new [`ScrollAway`] controller whose bars hide on downward scroll.
     #[must_use]
     pub fn new() -> Self {
         Self { way: LocalSignal::new(Way::default()), away: LocalSignal::new(false), bars: LocalSignal::new(Vec::new()), over: MediaQuery::min_width(0) }

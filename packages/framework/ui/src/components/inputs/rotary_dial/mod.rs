@@ -26,7 +26,7 @@ use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, View,
 };
 
-use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
+use crate::parts::{field_base_id, field_root, FieldText};
 use crate::components::slider_state::SliderRange;
 use crate::theme::use_theme;
 

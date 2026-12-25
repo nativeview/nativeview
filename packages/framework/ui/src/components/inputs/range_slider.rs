@@ -15,7 +15,7 @@ use nativeview_view::{
     View,
 };
 
-use crate::components::control_chrome::{
+use crate::parts::{
     slider_fill_style, slider_rail_style, slider_thumb_style, slider_track_style, use_is_rtl,
     SliderMetrics,
 };

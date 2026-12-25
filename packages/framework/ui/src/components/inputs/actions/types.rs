@@ -9,14 +9,11 @@ pub use nativeview_button::{ButtonRole, ButtonSize, ButtonValue, ButtonVariant, 
 pub use nativeview_primitives::{is_activation_key, PressActivationKeys};
 #[cfg(feature = "checkbox")]
 pub use nativeview_primitives::is_space_key;
+
+/// Press haptic prop type re-exported directly from `nativeview-primitives` so `nativeview-ui`
+/// and `nativeview-primitives` always share the exact same type under Cargo feature unification.
 #[cfg(feature = "button")]
-pub use nativeview_primitives::matches_activation_keys;
-
-#[cfg(all(feature = "button", feature = "haptics"))]
-pub(crate) type PressHapticProp = nativeview_haptics::PressHaptic;
-
-#[cfg(all(feature = "button", not(feature = "haptics")))]
-pub(crate) type PressHapticProp = nativeview_primitives::pressable::DisabledPressHaptic;
+pub use nativeview_primitives::pressable::PressHapticProp;
 
 /// Declarative action bound to an interactive control (`Pressable`, `NativeButton`, `Button`,
 /// `IconButton`, `Checkbox`, `Switch`), pairing a node [`ModifierFn`] with an optional in-process

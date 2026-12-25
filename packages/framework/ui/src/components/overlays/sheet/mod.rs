@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{use_trait, HostToolkit, ReducedMotion};
-use nativeview_physics::SpringSpec;
+use crate::theme::SpringSpec;
 pub use nativeview_primitives::sheet::{
     use_sheet_presenter, DragHandoff, PresenterEffectConfig, PresenterTransform, SheetCloseKind,
     SheetConfig, SheetDetent, SheetDockRect, SheetEdge, SheetHost, SheetLifecycleState,
@@ -47,7 +47,7 @@ use self::parts::{
 };
 use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::components::layout::safe_area::SafeAreaEdges;
-use crate::components::overlays::close::use_modal_close_latch_with;
+use crate::parts::use_modal_close_latch_with;
 use crate::recipes::{
     merge_slot_and_class, try_use_recipe_theme, SheetRecipe, SheetRecipeProps, SheetSlots,
 };
@@ -492,10 +492,7 @@ pub fn Sheet(
         let scontent = slot_content.clone();
         root_mods.push(sheet_destination_mod(dock, edge_copy, mode_copy));
         root_mods.push(body_pan);
-        #[cfg(feature = "glass")]
-        root_mods.push(nativeview_glass::glass_modifier(move || {
-            is_glass().then(|| nativeview_glass::GlassSpec::regular().continuous_corners(true))
-        }));
+        root_mods.push(crate::parts::glass_continuous_mod(is_glass));
 
         let content_node = build_sheet_content_node(
             sc_id,

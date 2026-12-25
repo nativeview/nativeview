@@ -35,7 +35,11 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         (BadgeVariant::Hairline, false),
         (BadgeVariant::Accent, true),
     ] {
-        let slots = rt.resolve_badge(&BadgeRecipeProps { variant, subtle });
+        let slots = rt.resolve_badge(&BadgeRecipeProps {
+            variant,
+            subtle,
+            ..BadgeRecipeProps::default()
+        });
         let root = resolve(&slots.root, &tv);
         assert_eq!(root.style().border_width, 0.0, "terminal badge border_width");
         assert_eq!(root.style().border_radius, 0.0, "terminal badge border_radius");

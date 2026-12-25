@@ -16,7 +16,7 @@ use nativeview_view::{
 };
 
 use crate::components::date_picker_grid::CalendarMonthGrid;
-use crate::components::html_tables::OverlaySpec;
+use crate::parts::OverlaySpec;
 use crate::components::interactive::{with_pressable_states, InteractionProps};
 use crate::components::overlays::{anchored_position_data, apply_anchored_viewport_bounds};
 use crate::components::roles::{calendar_day_colors, ControlColors};
@@ -180,7 +180,7 @@ pub(crate) fn render_calendar_dialog(
             let on_select = cb.on_select;
             let on_hover_date = cb.on_hover_date;
 
-            let cell_data_mod = crate::components::html_tables::html_data_attrs_mod(move || {
+            let cell_data_mod = crate::parts::html_data_attrs_mod(move || {
                 let c = grid.with(|g| g.cells[flat_idx]);
                 vec![
                     ("date".to_owned(), iso_date(c.date)),
@@ -357,7 +357,7 @@ pub(crate) fn render_calendar_dialog(
     }
 
     let pos_for_mod = pos_fn.clone();
-    let cal_mod = crate::components::html_tables::html_popover_mod(move || {
+    let cal_mod = crate::parts::html_popover_mod(move || {
         let (pos_opts, computed) = pos_for_mod();
         let cal_data = anchored_position_data(pos_opts.placement, computed);
         (
@@ -571,7 +571,7 @@ pub(crate) fn dp_pos(
 
 /// A date picker's visible label (see [`FieldText::label_view`]).
 pub(crate) fn dp_label_view(
-    field: &crate::components::inputs::field_text::FieldText,
+    field: &crate::parts::FieldText,
     disabled_copy: nativeview_reactive::CopyProp<bool>,
     slot_label: nativeview_style::StyleSpec,
 ) -> impl View + use<> {

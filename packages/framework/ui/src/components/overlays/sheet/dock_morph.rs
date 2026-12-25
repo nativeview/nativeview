@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use nativeview_abi::Dimension;
 use nativeview_interop::traits::{use_trait, ContainerSize, HostToolkit, ReducedMotion};
-use nativeview_physics::SpringSpec;
+use crate::theme::SpringSpec;
 use nativeview_primitives::sheet::{
     SheetDetent, SheetDockRect, SheetEdge, SheetMorphFrame, SheetPresenterContext, SheetSide,
     SheetSnapOutcome, SheetState, SheetToken,
@@ -226,10 +226,10 @@ pub(super) fn spawn_sheet_anim_loop(
         return;
     }
     let task = nativeview_reactive::spawn(async move {
-        let mut last_ms = nativeview_timer::now_ms();
+        let mut last_ms = crate::parts::now_ms();
         loop {
-            nativeview_timer::sleep_ms(16).await;
-            let now = nativeview_timer::now_ms();
+            crate::parts::sleep_ms(16).await;
+            let now = crate::parts::now_ms();
             let dt_s = ((now - last_ms) / 1000.0).clamp(0.001, 0.1) as f32;
             last_ms = now;
             let mut more = false;
@@ -326,7 +326,7 @@ pub(super) fn watch_sheet_config_sync(
     open_copy: CopyProp<bool>,
     detents_copy: CopyProp<Vec<SheetDetent>>,
     dock: Option<SheetDockHandle>,
-    panel_rect: nativeview_reactive::ReadSignal<Option<nativeview_layout::LayoutRect>>,
+    panel_rect: nativeview_reactive::ReadSignal<Option<crate::parts::LayoutRect>>,
     settled_open_rect: LocalSignal<Option<KeyedSettledRect>>,
     state: LocalSignal<SheetState>,
     use_native_docked: impl Fn() -> bool + Copy + 'static,

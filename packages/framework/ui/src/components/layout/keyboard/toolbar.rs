@@ -45,7 +45,7 @@ pub fn KeyboardToolbar(
     let accessibility_label = accessibility_label.into_copy();
     let nv_style = nv_style.into_copy();
 
-    let data_mod = crate::components::html_tables::html_data_attrs_mod(|| {
+    let data_mod = crate::parts::html_data_attrs_mod(|| {
         vec![("role".to_owned(), "toolbar".to_owned())]
     });
 

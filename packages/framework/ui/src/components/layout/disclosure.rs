@@ -155,12 +155,12 @@ pub fn Disclosure(
             None => AccordionRecipe.resolve_slots(&props),
         }
     };
-    let details_mod = crate::components::html_tables::html_details_mod(
+    let details_mod = crate::parts::html_details_mod(
         Prop::Derived(Box::new(move || open_ctrl.get())),
         group_name,
     );
-    let summary_mod = crate::components::html_tables::html_summary_mod();
-    let content_data_mod = crate::components::html_tables::html_data_attrs_mod(move || {
+    let summary_mod = crate::parts::html_summary_mod();
+    let content_data_mod = crate::parts::html_data_attrs_mod(move || {
         let expanded = if open_ctrl.get() { "true" } else { "false" };
         vec![("nv-open".to_owned(), expanded.to_owned())]
     });

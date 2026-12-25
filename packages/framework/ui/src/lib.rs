@@ -150,6 +150,7 @@ pub use form::controller as form_controller;
 pub use form::draft as form_draft;
 #[cfg(feature = "overlays")]
 pub mod positioning;
+pub mod parts;
 pub mod presentation;
 pub use nativeview_primitives as primitives;
 pub mod provider;
@@ -166,6 +167,8 @@ pub mod spatial_focus {
     };
 }
 pub mod surface;
+#[cfg(feature = "source-catalog")]
+pub mod source;
 #[cfg(feature = "text-input")]
 pub mod text_editing;
 pub mod theme;
@@ -276,7 +279,8 @@ pub use components::{
     use_tooltip_trigger, use_window_display_cutout, use_window_safe_area_insets,
     use_workbench_state, initials, with_input_states, with_pressable_states, with_subtle_nav_states,
     wrap_text_lines, is_accessory_visible, keyboard_sticky_bottom_offset, AccessoryVisibility,
-    AppShell, AttributedText, Avatar, AvatarGroup, Badge, BadgeVariant, Card, CardVariant, Col, Collapsible,
+    AppShell, AttributedText, Avatar, AvatarGroup, Badge, BadgeVariant, Card, CardContent,
+    CardDescription, CardFooter, CardHeader, CardTitle, CardVariant, Col, Collapsible,
     ComponentWorkbench, ControlAction, DiffSpan, DiffSpanKind, DisplayCutout, DisplayCutoutEdge,
     DisplayCutoutFlags, DisplayCutoutKind, DisplayFeature, DockAction,
     DockGroupId, DockHandle, DockLayout, DockNode, DockPanel, DockPanelRenderer, DockSplitId,
@@ -453,6 +457,8 @@ pub use recipes::{
 #[cfg(feature = "button")]
 pub use recipes::{
     ButtonRecipe, ButtonRecipeProps, ButtonRecipeResolved, ButtonRecipeSlots, ButtonSlots,
+    IconButtonRecipe, IconButtonRecipeProps, IconButtonRecipeResolved, IconButtonRecipeSlots,
+    IconButtonSlots,
 };
 pub use recipes::{
     try_use_recipe_theme, use_recipe_theme, AccordionRecipe, AccordionRecipeProps,

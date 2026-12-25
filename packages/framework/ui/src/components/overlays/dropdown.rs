@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, LocalSignal, ReadSignal};
-use nativeview_store::ValidatedEvent;
+use crate::parts::ValidatedEvent;
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction, OverlayLayer};
 use nativeview_view::{
@@ -16,10 +16,10 @@ use nativeview_view::{
 };
 
 use crate::components::actions::{PressActivationKeys, Pressable};
-use crate::components::html_tables::OverlaySpec;
+use crate::parts::OverlaySpec;
 use crate::components::interactive::{use_instance_id, InteractionProps};
-use crate::components::overlays::close::{use_close_latch_with, CloseLatch};
-use crate::components::overlays::dropdown_sub::render_dropdown_sub_items;
+use crate::parts::{use_close_latch_with, CloseLatch};
+use crate::parts::render_dropdown_sub_items;
 use crate::components::overlays::{
     anchored_position_data, apply_anchored_viewport_bounds, resolve_anchored_position,
 };
@@ -31,57 +31,7 @@ use crate::recipes::{
 };
 use crate::theme::{use_theme, Layer};
 
-/// Item entry rendered inside [`DropdownMenu`] (and [`crate::ContextMenu`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MenuItem {
-    /// Stable identifier passed to `on_select` when activated.
-    pub id: String,
-    /// Visible menu item text label.
-    pub label: String,
-    /// When `true`, keyboard and pointer activation skip this item.
-    pub disabled: bool,
-    /// When `true`, renders the label using the danger/error text color.
-    pub destructive: bool,
-    /// Optional nested submenu items (empty for leaf actions).
-    pub children: Vec<MenuItem>,
-}
-
-impl MenuItem {
-    /// Creates an enabled, non-destructive leaf menu item.
-    pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            disabled: false,
-            destructive: false,
-            children: Vec::new(),
-        }
-    }
-
-    /// Sets whether this menu item is disabled.
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    /// Sets whether this menu item represents a destructive action.
-    pub fn destructive(mut self, destructive: bool) -> Self {
-        self.destructive = destructive;
-        self
-    }
-
-    /// Attaches nested submenu items, turning this entry into a cascading submenu trigger.
-    pub fn children(mut self, children: impl Into<Vec<MenuItem>>) -> Self {
-        self.children = children.into();
-        self
-    }
-
-    /// Returns `true` when this entry hosts a nested submenu.
-    #[inline]
-    pub fn is_submenu(&self) -> bool {
-        !self.children.is_empty()
-    }
-}
+pub use crate::parts::MenuItem;
 
 fn dispatch_menu_key(
     cx: &mut EventCx<'_, ValidatedEvent<'_>>,
@@ -104,7 +54,7 @@ fn dispatch_menu_key(
                 if let Some(handler) = on_select {
                     let _ = handler.try_call(id);
                 }
-                let _ = latch.close(on_open_change);
+                let _ = latch.close_callback(on_open_change);
             }
         }
         key @ ("ArrowUp" | "ArrowDown" | "Home" | "End") if latch.is_open() => {
@@ -166,6 +116,7 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
             active,
             destructive,
             disabled,
+            ..DropdownMenuRecipeProps::default()
         };
         let s = match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_dropdown_menu(&props)),
@@ -204,7 +155,7 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                 (opts, computed)
             };
 
-            let menu_mod = crate::components::html_tables::html_popover_mod(move || {
+            let menu_mod = crate::parts::html_popover_mod(move || {
                 let is_open = open_copy.get();
                 let (opts, computed) = compute_pos();
                 let data = anchored_position_data(opts.placement, computed);
@@ -346,7 +297,7 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                                     if let Some(handler) = on_select {
                                         let _ = handler.try_call(item_id.clone());
                                     }
-                                    let _ = latch.close(on_open_change);
+                                    let _ = latch.close_callback(on_open_change);
                                 }
                             })
                             .with(key_mods)
@@ -384,7 +335,7 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                     )
                 })
                 .on_custom("close", move |_| {
-                    let _ = latch.close(on_open_change);
+                    let _ = latch.close_callback(on_open_change);
                 })
                 .on_key(InteractionEvent::KeyDown, move |cx| {
                     dispatch_menu_key(cx, roving, latch, on_select, on_open_change);
@@ -566,7 +517,7 @@ pub fn DropdownMenu(
         .class(Prop::Derived(Box::new(move || {
             resolve_dd().trigger.merge(slot_trigger.clone())
         })))
-        .on_press(move |()| latch.toggle(on_open_change))
+        .on_press(move |()| latch.toggle_callback(on_open_change))
         .with(trigger_key_mods)
         .children(trigger_label_view)
         .build();

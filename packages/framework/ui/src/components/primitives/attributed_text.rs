@@ -328,7 +328,7 @@ pub fn DiffSpan(
     let is_pressable = on_press.is_some();
     let is_interactive = is_pressable || on_hover.is_some();
 
-    let data_mod = crate::components::html_tables::html_data_attrs_mod(move || {
+    let data_mod = crate::parts::html_data_attrs_mod(move || {
         let tag = match kind.get() {
             DiffSpanKind::Unchanged => "unchanged",
             DiffSpanKind::Inserted => "inserted",

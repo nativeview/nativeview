@@ -3,7 +3,7 @@
 //! and Light/Dark polarity).
 
 use nativeview_abi::{Dimension, EdgeInsets};
-use nativeview_store::Rgba;
+use crate::parts::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::shape::{CornerKind, CornerSpec};
 use nativeview_tables::tables::BoxShadow;
@@ -248,7 +248,7 @@ pub(super) fn build_dock_drag_pan(
                         {
                             native_triggered.set(true);
                             suppress_press_until_ms
-                                .set(nativeview_timer::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
+                                .set(crate::parts::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
                             native_pull_px.set(0.0);
                             if let Some(cb) = on_press {
                                 let _ = cb.try_call(());
@@ -300,7 +300,7 @@ pub(super) fn build_dock_drag_pan(
                     dock.set_dragging_up(false);
                     if is_end {
                         suppress_press_until_ms
-                            .set(nativeview_timer::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
+                            .set(crate::parts::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
                     } else {
                         suppress_press_until_ms.set(f64::NEG_INFINITY);
                     }
@@ -314,14 +314,14 @@ pub(super) fn build_dock_drag_pan(
                 } else if native_triggered.get() {
                     if is_end {
                         suppress_press_until_ms
-                            .set(nativeview_timer::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
+                            .set(crate::parts::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
                     } else {
                         suppress_press_until_ms.set(f64::NEG_INFINITY);
                     }
                 } else if pan.max_abs_dx.max(pan.max_abs_dy) >= DEFAULT_AXIS_LOCK_SLOP_PX {
                     if is_end {
                         suppress_press_until_ms
-                            .set(nativeview_timer::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
+                            .set(crate::parts::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
                         if inward >= NATIVE_DRAG_UP_HANDOFF_PX * 2.0 && inward >= cross * 0.85 {
                             if let Some(cb) = on_press {
                                 let _ = cb.try_call(());

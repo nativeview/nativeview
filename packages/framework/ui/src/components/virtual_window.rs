@@ -7,23 +7,31 @@ use nativeview_virtual_list::{
     ViewportGeometry, VirtualLayout,
 };
 
+/// Computed visible row slice and vertical spacer extents for a uniform-height virtualized list.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct UniformWindow {
+pub struct UniformWindow {
+    /// Inclusive first visible row index.
     pub start: usize,
+    /// Exclusive last visible row index.
     pub end: usize,
+    /// Leading spacer height in logical pixels.
     pub top_spacer_px: f32,
+    /// Trailing spacer height in logical pixels.
     pub bottom_spacer_px: f32,
 }
 
+/// Reactive uniform-row virtual window handle shared by [`crate::TreeView`] and
+/// [`crate::CodeEditor`].
 #[derive(Clone, Copy)]
-pub(crate) struct UniformVirtualWindow {
+pub struct UniformVirtualWindow {
     sizes: StoredValue<SizeModel>,
     last_row_h: StoredValue<u32>,
     scratch: StoredValue<Vec<PlacedItem>>,
 }
 
 impl UniformVirtualWindow {
-    pub(crate) fn new(init_len: usize, init_row_h: u32) -> Self {
+    /// Creates a new virtual window sized for `init_len` rows of height `init_row_h` px.
+    pub fn new(init_len: usize, init_row_h: u32) -> Self {
         Self {
             sizes: StoredValue::new(SizeModel::new(init_len, Px16::from_px_u32(init_row_h.max(1)))),
             last_row_h: StoredValue::new(init_row_h.max(1)),
@@ -31,7 +39,8 @@ impl UniformVirtualWindow {
         }
     }
 
-    pub(crate) fn sync(self, len: usize, row_h: u32) {
+    /// Synchronizes the backing [`SizeModel`] with `len` rows of height `row_h` px.
+    pub fn sync(self, len: usize, row_h: u32) {
         let rh = row_h.max(1);
         let prev = self.last_row_h.get();
         self.sizes.with_mut(|s| {
@@ -49,12 +58,14 @@ impl UniformVirtualWindow {
         });
     }
 
+    /// Returns the total scrollable content height in logical pixels.
     #[inline]
-    pub(crate) fn total_height(self) -> f64 {
+    pub fn total_height(self) -> f64 {
         self.sizes.with(|s| LinearLayout::default().total_extent(s).to_f64())
     }
 
-    pub(crate) fn compute(
+    /// Computes the visible `[start, end)` window and spacer heights for the current scroll state.
+    pub fn compute(
         self,
         len: usize,
         row_h: u32,
@@ -87,7 +98,8 @@ impl UniformVirtualWindow {
         })
     }
 
-    pub(crate) fn scroll_to_index(
+    /// Computes the target scroll offset needed to bring `index` into view using `align`.
+    pub fn scroll_to_index(
         self,
         len: usize,
         row_h: u32,
@@ -112,19 +124,22 @@ impl UniformVirtualWindow {
     }
 }
 
+/// Returns the next non-zero monotonic sequence token (`0` wraps to `1`).
 #[inline]
-pub(crate) fn next_nonzero_seq(seq: u32) -> u32 {
+pub fn next_nonzero_seq(seq: u32) -> u32 {
     let next = seq.wrapping_add(1);
     if next == 0 { 1 } else { next }
 }
 
+/// Clamps non-finite or negative viewport extents to `0.0`.
 #[inline]
-pub(crate) fn sanitize_extent(v: f64) -> f64 {
+pub fn sanitize_extent(v: f64) -> f64 {
     if v.is_finite() { v.max(0.0) } else { 0.0 }
 }
 
+/// Clamps scroll offset `y` into `[0.0, max(0.0, total - vp)]`.
 #[inline]
-pub(crate) fn clamp_scroll(y: f64, total: f64, vp: f64) -> f64 {
+pub fn clamp_scroll(y: f64, total: f64, vp: f64) -> f64 {
     if !y.is_finite() || y <= 0.0 {
         return 0.0;
     }

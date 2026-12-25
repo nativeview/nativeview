@@ -135,6 +135,7 @@ pub fn ContextMenu(
             active,
             destructive,
             disabled,
+            ..ContextMenuRecipeProps::default()
         };
         match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_context_menu(&props)),

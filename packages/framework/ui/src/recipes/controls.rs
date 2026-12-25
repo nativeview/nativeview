@@ -83,12 +83,155 @@ recipe! {
                     root: "opacity-50 cursor-not-allowed",
                 },
             },
+            skin: crate::Skin {
+                Shadcn => {},
+                Editorial => {},
+                Soft => {},
+            },
+            terminal: bool {
+                false => {},
+                true => {},
+            },
         },
+        compound_variants: [
+            {
+                when: { skin: Shadcn, terminal: false },
+                styles: {
+                    root: "rounded-md shadow-xs",
+                },
+            },
+            {
+                when: { skin: Editorial, terminal: false },
+                styles: {
+                    root: "rounded-xs",
+                    label: "tracking-wide",
+                },
+            },
+            {
+                when: { skin: Soft, terminal: false },
+                styles: {
+                    root: "rounded-full",
+                },
+            },
+        ],
         default_variants: {
             variant: Primary,
             size: Md,
             loading: false,
             disabled: false,
+            skin: Precision,
+            terminal: false,
+        },
+    }
+}
+
+#[cfg(feature = "button")]
+recipe! {
+    /// Multi-part slot recipe for [`crate::IconButton`].
+    pub struct IconButtonRecipe {
+        slots: { root, icon, spinner },
+        base: {
+            root: "relative flex flex-row items-center justify-center shrink-0 p-1 rounded-md border cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed",
+            icon: "font-semibold text-center shrink-0",
+            spinner: "shrink-0 font-semibold text-center",
+        },
+        variants: {
+            variant: crate::ButtonVariant {
+                Primary => {
+                    root: "bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80",
+                    icon: "text-primary-foreground",
+                    spinner: "text-primary-foreground",
+                },
+                Destructive => {
+                    root: "bg-destructive border-destructive hc:border-2 hover:bg-destructive/90 active:bg-destructive/80",
+                    icon: "text-destructive-foreground",
+                    spinner: "text-destructive-foreground",
+                },
+                Secondary => {
+                    root: "bg-secondary border-border hover:bg-accent active:bg-accent/80",
+                    icon: "text-secondary-foreground",
+                    spinner: "text-secondary-foreground",
+                },
+                Outline => {
+                    root: "bg-surface border-border hc:border-2 hover:bg-accent active:bg-accent/80",
+                    icon: "text-foreground",
+                    spinner: "text-foreground",
+                },
+                Ghost => {
+                    root: "bg-transparent border-transparent hover:bg-accent active:bg-accent/80",
+                    icon: "text-foreground",
+                    spinner: "text-foreground",
+                },
+                Glass => {
+                    root: "bg-transparent border-transparent rounded-full hover:bg-accent/35 active:bg-accent/55",
+                    icon: "text-foreground",
+                    spinner: "text-foreground",
+                },
+            },
+            size: crate::ButtonSize {
+                Sm => {
+                    root: "min-w-7 min-h-7",
+                    icon: "text-sm",
+                    spinner: "text-sm",
+                },
+                Md => {
+                    root: "min-w-9 min-h-9",
+                    icon: "text-base",
+                    spinner: "text-base",
+                },
+                Lg => {
+                    root: "min-w-11 min-h-11",
+                    icon: "text-lg",
+                    spinner: "text-lg",
+                },
+            },
+            loading: bool {
+                true => {
+                    root: "opacity-50 cursor-default",
+                },
+            },
+            disabled: bool {
+                true => {
+                    root: "opacity-50 cursor-not-allowed",
+                },
+            },
+            skin: crate::Skin {
+                Shadcn => {},
+                Editorial => {},
+                Soft => {},
+            },
+            terminal: bool {
+                false => {},
+                true => {},
+            },
+        },
+        compound_variants: [
+            {
+                when: { skin: Shadcn, terminal: false },
+                styles: {
+                    root: "rounded-md shadow-xs",
+                },
+            },
+            {
+                when: { skin: Editorial, terminal: false },
+                styles: {
+                    root: "rounded-xs",
+                },
+            },
+            {
+                when: { skin: Soft, terminal: false },
+                styles: {
+                    root: "rounded-full",
+                },
+            },
+        ],
+        default_variants: {
+            variant: Ghost,
+            size: Md,
+            loading: false,
+            disabled: false,
+            skin: Precision,
+            terminal: false,
         },
     }
 }
@@ -134,6 +277,14 @@ recipe! {
                     label: "font-medium tracking-[0.8px]",
                 },
             },
+            skin: crate::Skin {
+                Editorial => {},
+            },
+            terminal: bool {
+                true => {
+                    root: "py-0 border-0 rounded-none px-1",
+                },
+            },
         },
         compound_variants: [
             {
@@ -164,21 +315,33 @@ recipe! {
                     label: "text-destructive-text",
                 },
             },
+            {
+                when: { skin: Editorial, terminal: false },
+                styles: {
+                    root: "rounded-xs",
+                },
+            },
         ],
         default_variants: {
             variant: Neutral,
             subtle: false,
+            skin: Precision,
+            terminal: false,
         },
     }
 }
 
 recipe! {
-    /// Multi-part slot recipe for [`crate::Card`].
+    /// Multi-part slot recipe for [`crate::Card`] and its compound subcomponents
+    /// ([`crate::CardHeader`], [`crate::CardTitle`], [`crate::CardDescription`],
+    /// [`crate::CardContent`], [`crate::CardFooter`]).
     pub struct CardRecipe {
-        slots: { root, header, content, footer },
+        slots: { root, header, title, description, content, footer },
         base: {
             root: "flex flex-col max-w-full min-w-0 break-words p-4 gap-2 rounded-lg",
             header: "flex flex-col gap-1 min-w-0",
+            title: "text-lg font-semibold leading-none text-card-foreground",
+            description: "text-sm text-muted-foreground",
             content: "flex flex-col gap-2 min-w-0",
             footer: "flex flex-row items-center gap-2 min-w-0 pt-2",
         },
@@ -194,9 +357,40 @@ recipe! {
                     root: "bg-subtle text-subtle-foreground border-0 hc:border border-transparent hc:border-border shadow-none",
                 },
             },
+            skin: crate::Skin {
+                Shadcn => {},
+                Editorial => {},
+                Soft => {},
+            },
+            terminal: bool {
+                false => {},
+                true => {},
+            },
         },
+        compound_variants: [
+            {
+                when: { skin: Shadcn, terminal: false },
+                styles: {
+                    root: "rounded-lg shadow-xs",
+                },
+            },
+            {
+                when: { skin: Editorial, terminal: false },
+                styles: {
+                    root: "rounded-sm",
+                },
+            },
+            {
+                when: { skin: Soft, terminal: false },
+                styles: {
+                    root: "rounded-2xl p-5",
+                },
+            },
+        ],
         default_variants: {
             variant: Elevated,
+            skin: Precision,
+            terminal: false,
         },
     }
 }
@@ -234,12 +428,37 @@ recipe! {
                     field: "min-h-22",
                 },
             },
+            skin: crate::Skin {
+                Soft => {},
+            },
+            terminal: bool {
+                true => {
+                    root: "gap-0",
+                    field: "min-h-0 py-0 px-2 border hc:border rounded-none leading-none focus:ring-1 focus:ring-inset focus:ring-offset-0 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0",
+                },
+            },
         },
+        compound_variants: [
+            {
+                when: { terminal: true, multiline: true },
+                styles: {
+                    field: "min-h-12",
+                },
+            },
+            {
+                when: { skin: Soft, terminal: false },
+                styles: {
+                    field: "rounded-xl",
+                },
+            },
+        ],
         default_variants: {
             invalid: false,
             disabled: false,
             read_only: false,
             multiline: false,
+            skin: Precision,
+            terminal: false,
         },
     }
 }
@@ -388,6 +607,9 @@ recipe! {
 /// Concise alias for [`ButtonRecipeSlots`] used on [`crate::Button`] `slots:`.
 #[cfg(feature = "button")]
 pub type ButtonSlots = ButtonRecipeSlots;
+/// Concise alias for [`IconButtonRecipeSlots`] used on [`crate::IconButton`] `slots:`.
+#[cfg(feature = "button")]
+pub type IconButtonSlots = IconButtonRecipeSlots;
 /// Concise alias for [`BadgeRecipeSlots`] used on [`crate::Badge`] `slots:`.
 pub type BadgeSlots = BadgeRecipeSlots;
 /// Concise alias for [`CardRecipeSlots`] used on [`crate::Card`] `slots:`.

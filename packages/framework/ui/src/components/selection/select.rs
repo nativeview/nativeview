@@ -19,9 +19,9 @@ use crate::components::native_select::NativeSelect;
 use crate::presentation::PresentationPolicy;
 
 use crate::components::form_view::use_choice_form_value;
-#[cfg(feature = "text-input")]
-use crate::components::form_view::HiddenInput;
-use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
+#[cfg(feature = "select")]
+use crate::parts::select_leaf_presentation;
+use crate::parts::{field_base_id, field_root, hidden_input_view, FieldText};
 use crate::components::interactive::InteractionProps;
 use crate::components::listbox::{listbox_popover_mod, ListOption};
 use crate::components::select_state::{enabled_index_of, SelectAction, SelectState};
@@ -271,7 +271,7 @@ pub fn Select(
                     options_copy.with(|opts| {
                         let selected = enabled_index_of(opts, cur.as_deref());
                         state.with_mut(|s| {
-                            s.handle_key(opts, selected, key, alt, nativeview_timer::now_ms() as u64)
+                            s.handle_key(opts, selected, key, alt, crate::parts::now_ms() as u64)
                         })
                     })
                 });
@@ -481,24 +481,19 @@ pub fn Select(
             },
         );
 
-        #[cfg(feature = "text-input")]
         let hidden_field = name.map(|field| {
             Show::new(
                 move || value_copy.get().is_some(),
                 move || {
-                    HiddenInput::builder()
-                        .name(field.clone())
-                        .value(TextProp::Derived(Box::new(move || {
+                    hidden_input_view(
+                        field.clone(),
+                        TextProp::Derived(Box::new(move || {
                             value_copy.get().unwrap_or(Cow::Borrowed(""))
-                        })))
-                        .build()
+                        })),
+                    )
                 },
             )
         });
-        #[cfg(not(feature = "text-input"))]
-        let hidden_field = {
-            let _ = name;
-        };
 
         AnyView::new(chrome(
             &field,
@@ -509,11 +504,7 @@ pub fn Select(
     };
 
     #[cfg(feature = "select")]
-    return AnyView::new(crate::presentation::leaf_presentation::<nativeview_select::Select, _, _>(
-        presentation,
-        native,
-        drawn,
-    ));
+    return select_leaf_presentation(presentation, native, drawn);
     #[cfg(not(feature = "select"))]
     {
         let _ = presentation;

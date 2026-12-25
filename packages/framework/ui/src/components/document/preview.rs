@@ -17,7 +17,7 @@ use super::types::{
     finite_non_neg, finite_pos, PagePrimitive, PageTextAlign, PaginatedDocument, PaginatedPage,
     PdfFont,
 };
-use crate::components::control_chrome::compact_toolbar_button;
+use crate::parts::compact_toolbar_button;
 use crate::components::interactive::InteractionProps;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;

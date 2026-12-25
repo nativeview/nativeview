@@ -99,7 +99,7 @@ pub fn NativeButton(
 
     // Resolve `button_type` solely into `Button::role` so `HtmlFormControl` never writes a
     // conflicting `type="..."` attribute.
-    let invoker_mods = crate::components::html_tables::html_invoker_mod(
+    let invoker_mods = crate::parts::html_invoker_mod(
         OptTextProp::default(),
         name,
         value,

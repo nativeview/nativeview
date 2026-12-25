@@ -106,7 +106,7 @@ pub fn Collapsible(
         },
     );
 
-    let data_mod = crate::components::html_tables::html_data_attrs_mod(move || {
+    let data_mod = crate::parts::html_data_attrs_mod(move || {
         vec![(
             "state".to_owned(),
             if open_ctrl.get() { "open" } else { "closed" }.to_owned(),

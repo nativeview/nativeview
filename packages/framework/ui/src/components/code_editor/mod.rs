@@ -48,7 +48,7 @@ use nativeview_virtual_list::ScrollAlign;
 #[cfg(feature = "virtual-list")]
 use crate::components::interactive::{use_instance_id, InteractionProps};
 #[cfg(feature = "virtual-list")]
-use crate::components::virtual_window::{
+use crate::parts::{
     clamp_scroll, next_nonzero_seq, sanitize_extent, UniformVirtualWindow,
 };
 #[cfg(feature = "virtual-list")]

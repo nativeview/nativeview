@@ -93,7 +93,7 @@ pub fn SplitPane(
     let divider_id = format!("{base_id}-divider");
     let secondary_id = format!("{base_id}-secondary");
 
-    let collapsed_data_mod = crate::components::html_tables::html_data_attrs_mod(move || {
+    let collapsed_data_mod = crate::parts::html_data_attrs_mod(move || {
         let collapsed = state.with(|s| s.is_collapsed());
         vec![(
             "collapsed".to_owned(),

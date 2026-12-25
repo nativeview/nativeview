@@ -23,7 +23,7 @@ use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::{cached_theme_style, ui_preset_key, use_theme, Theme};
 
 /// Effective RTL: an explicit `direction` prop wins over the ambient [`Locale`].
-pub(crate) fn use_is_rtl(direction: Option<LayoutDirection>) -> bool {
+pub fn use_is_rtl(direction: Option<LayoutDirection>) -> bool {
     let ambient = use_trait::<Locale>().is_rtl();
     match direction {
         Some(LayoutDirection::Rtl) => true,
@@ -34,14 +34,18 @@ pub(crate) fn use_is_rtl(direction: Option<LayoutDirection>) -> bool {
 
 /// Dynamic-Type-scaled slider geometry.
 #[derive(Clone, Copy)]
-pub(crate) struct SliderMetrics {
+pub struct SliderMetrics {
+    /// Interactive track hit height/width in logical pixels.
     pub hit: f32,
+    /// Visual rail thickness in logical pixels.
     pub rail: f32,
+    /// Visual thumb diameter in logical pixels.
     pub thumb: f32,
 }
 
 impl SliderMetrics {
-    pub(crate) fn new(theme: &Theme) -> Self {
+    /// Computes Dynamic-Type-scaled slider metrics from `theme`.
+    pub fn new(theme: &Theme) -> Self {
         Self {
             hit: theme.scaled_control_px(32.0),
             rail: theme.scaled_control_px(6.0).max(4.0),
@@ -51,7 +55,7 @@ impl SliderMetrics {
 }
 
 /// Pointer-capturing track (the capture owner `TARGET_LOCAL_NORM` is relative to).
-pub(crate) fn slider_track_style(
+pub fn slider_track_style(
     theme: &Theme,
     m: SliderMetrics,
     vertical: bool,
@@ -86,7 +90,8 @@ pub(crate) fn slider_track_style(
     apply_tooltip_disabled_pointer_events(style, disabled, tip)
 }
 
-pub(crate) fn slider_rail_style(theme: &Theme, m: SliderMetrics, vertical: bool) -> TypedStyle {
+/// Visual rail style shared by [`crate::Slider`] and [`crate::RangeSlider`].
+pub fn slider_rail_style(theme: &Theme, m: SliderMetrics, vertical: bool) -> TypedStyle {
     let (track_c, _, _) = slider_colors(theme);
     let base = if vertical {
         TypedStyle::new()
@@ -110,7 +115,7 @@ pub(crate) fn slider_rail_style(theme: &Theme, m: SliderMetrics, vertical: bool)
 }
 
 /// Filled span `[start_pct, start_pct + len_pct]` along the (RTL-mirrored / bottom-up) axis.
-pub(crate) fn slider_fill_style(
+pub fn slider_fill_style(
     theme: &Theme,
     start_pct: f32,
     len_pct: f32,
@@ -137,7 +142,7 @@ pub(crate) fn slider_fill_style(
 }
 
 /// Thumb centred on `pct` along the axis, with hover / active / focus-visible states.
-pub(crate) fn slider_thumb_style(
+pub fn slider_thumb_style(
     theme: &Theme,
     m: SliderMetrics,
     pct: f32,
@@ -179,7 +184,7 @@ pub(crate) fn slider_thumb_style(
 /// Shared accessible compact toolbar button with optional reactive disabled state, reactive
 /// label / `aria-label`, and cross-platform `Enter`/`Space` keyboard activation, used by
 /// `TimeTravelInspector`, `PrintPreview`, and `WindowTitlebar`.
-pub(crate) fn compact_toolbar_button<I, M, A, E>(
+pub fn compact_toolbar_button<I, M, A, E>(
     id: impl IntoOptTextProp<I>,
     label: impl IntoTextProp<M>,
     aria_label: impl IntoTextProp<A>,
@@ -259,7 +264,7 @@ pub(crate) fn compact_toolbar_button<I, M, A, E>(
 
 /// Shared accessible compact toggle chip (`aria-pressed`) with cross-platform `Enter`/`Space`
 /// keyboard activation, used by `ComponentWorkbench`.
-pub(crate) fn compact_toggle_chip<M>(
+pub fn compact_toggle_chip<M>(
     id: Option<String>,
     label: impl IntoTextProp<M>,
     pressed: impl Fn() -> bool + 'static,

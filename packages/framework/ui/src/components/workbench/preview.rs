@@ -13,7 +13,7 @@ use nativeview_view::{
     TraitScope, View,
 };
 
-use crate::components::control_chrome::compact_toggle_chip;
+use crate::parts::compact_toggle_chip;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::{use_theme, Skin, ThemeConfig, ThemeMode, ThemeProvider};
 

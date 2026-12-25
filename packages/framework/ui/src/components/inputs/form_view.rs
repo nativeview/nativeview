@@ -67,9 +67,11 @@ pub struct FormSubmitPayload {
     pub persist_key: Option<String>,
 }
 
+/// Reactive context shared by [`Form`], [`FormField`], and [`FormSubmitButton`].
 #[derive(Clone, Copy)]
-pub(super) struct FormSubmitContext {
-    pub(super) controller: LocalSignal<LocalSignal<FormController>>,
+pub struct FormSubmitContext {
+    /// Signal holding the enclosing form's active [`FormController`].
+    pub controller: LocalSignal<LocalSignal<FormController>>,
     #[cfg_attr(not(any(feature = "button", feature = "text-input", feature = "web-html")), allow(dead_code))]
     on_submit: StoredValue<Option<Callback<FormSubmitPayload>>>,
     #[cfg_attr(not(any(feature = "button", feature = "text-input", feature = "web-html")), allow(dead_code))]
@@ -166,7 +168,7 @@ pub fn Form(
     let novalidate_copy = novalidate.into_copy();
     let nv_style_copy = nv_style.into_copy();
 
-    let form_mod = crate::components::html_tables::html_form_mod(move || {
+    let form_mod = crate::parts::html_form_mod(move || {
         let active = ctrl_sig.get();
         let (dirty, restored) = active.with(|c| (c.is_dirty(), c.has_restored_draft()));
         (
@@ -334,15 +336,15 @@ pub fn FormField(
 }
 
 #[cfg(any(feature = "button", feature = "overlays"))]
-pub(crate) use super::form_bindings::use_choice_form_value;
-pub(crate) use super::form_bindings::{use_form_value, use_form_value_pair};
+pub use super::form_bindings::use_choice_form_value;
+pub use super::form_bindings::{use_form_value, use_form_value_pair};
 
 /// Native checkable form field (checkbox, switch): submits `value` (default `"on"`, like HTML)
 /// while checked and is omitted from the submission while unchecked; a restored draft re-applies
 /// the checked state through `on_change` (or `action_invoke` when `on_change` is unset).
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 #[component]
-pub(crate) fn CheckedFormField(
+pub fn CheckedFormField(
     #[prop(into)] name: String,
     checked: Prop<bool>,
     #[prop(default)] value: OptTextProp,
@@ -389,9 +391,9 @@ pub(crate) fn CheckedFormField(
 /// that every host prunes from layout, paint, focus and the accessibility tree.
 #[cfg(feature = "text-input")]
 #[component]
-pub(crate) fn HiddenInput(#[prop(into)] name: String, value: TextProp) -> impl View {
+pub fn HiddenInput(#[prop(into)] name: String, value: TextProp) -> impl View {
     NativeTextInput::builder()
-        .with(crate::components::html_tables::html_form_control_name_mod(
+        .with(crate::parts::html_form_control_name_mod(
             OptTextProp::Static(Some(Cow::Owned(name))),
         ))
         .input_kind(InputKind::Hidden)

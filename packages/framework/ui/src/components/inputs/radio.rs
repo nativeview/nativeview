@@ -17,11 +17,8 @@ use nativeview_view::{
 };
 
 use crate::components::actions::{PressActivationKeys, Pressable};
-use crate::components::control_chrome::use_is_rtl;
 use crate::components::form_view::use_choice_form_value;
-#[cfg(feature = "text-input")]
-use crate::components::form_view::HiddenInput;
-use crate::components::inputs::field_text::{field_base_id, FieldText};
+use crate::parts::{field_base_id, hidden_input_view, use_is_rtl, FieldText};
 use crate::components::interactive::InteractionProps;
 use crate::components::listbox::{
     first_enabled_index, last_enabled_index, step_enabled_index, ListOption,
@@ -166,24 +163,19 @@ pub fn RadioGroup(
         None,
     );
 
-    #[cfg(feature = "text-input")]
     let hidden_field = name.map(|field_name| {
         Show::new(
             move || value_copy.get().is_some(),
             move || {
-                HiddenInput::builder()
-                    .name(field_name.clone())
-                    .value(TextProp::Derived(Box::new(move || {
+                hidden_input_view(
+                    field_name.clone(),
+                    TextProp::Derived(Box::new(move || {
                         value_copy.get().unwrap_or(Cow::Borrowed(""))
-                    })))
-                    .build()
+                    })),
+                )
             },
         )
     });
-    #[cfg(not(feature = "text-input"))]
-    let hidden_field = {
-        let _ = name;
-    };
 
     let base_id_items = base_id.clone();
     let items_list = For::new(

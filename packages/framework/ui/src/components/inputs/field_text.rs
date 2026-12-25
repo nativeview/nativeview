@@ -20,18 +20,18 @@ use crate::components::interactive::use_instance_id;
 use crate::components::tooltip::{merge_aria_describedby, TooltipTriggerContext};
 
 /// Reactive optional text of a control prop (`OptTextProp::into_copy`).
-pub(crate) type OptText = CopyProp<Option<Cow<'static, str>>>;
+pub type OptText = CopyProp<Option<Cow<'static, str>>>;
 
-/// Base element id of a control: its non-empty `id`, else its `test_id`, else a scope-unique
-/// `{prefix}-s<scope>` id.
-pub(crate) fn field_base_id(prefix: &str, id: OptText, test_id: OptText) -> String {
+/// Base element id of a control: its non-empty `id`, else its `test_id`, else a unique
+/// `{prefix}-<n>` id.
+pub fn field_base_id(prefix: &str, id: OptText, test_id: OptText) -> String {
     let (id, test_id) = untrack(|| (id.get(), test_id.get()));
     use_instance_id(prefix, id.as_deref().filter(|s| !s.is_empty()).or(test_id.as_deref()))
 }
 
 /// The root node a field lays its label, control and messages out in (`data-slot` `slot`), styled
 /// by the control's `root` recipe slot (`class`) and its `nv_style` prop.
-pub(crate) fn field_root(
+pub fn field_root(
     slot: &'static str,
     class: impl Fn() -> StyleSpec + 'static,
     nv_style: CopyProp<Option<TypedStyle>>,
@@ -44,7 +44,7 @@ pub(crate) fn field_root(
 
 /// Ids and reactive text of one control's visible label, helper and error.
 #[derive(Clone)]
-pub(crate) struct FieldText {
+pub struct FieldText {
     label: OptText,
     accessibility_label: OptText,
     helper: Option<OptText>,
@@ -58,7 +58,7 @@ pub(crate) struct FieldText {
 impl FieldText {
     /// Text of the control whose element ids derive from `base_id` (`{base_id}-label`, `-helper`,
     /// `-error`). `accessibility_label`, when non-empty, overrides the visible label as the name.
-    pub(crate) fn new(base_id: &str, label: OptText, accessibility_label: OptText) -> Self {
+    pub fn new(base_id: &str, label: OptText, accessibility_label: OptText) -> Self {
         Self {
             label,
             accessibility_label,
@@ -72,26 +72,26 @@ impl FieldText {
     }
 
     /// Adds helper and error text below the control.
-    pub(crate) fn with_messages(mut self, helper: OptText, error: OptText) -> Self {
+    pub fn with_messages(mut self, helper: OptText, error: OptText) -> Self {
         self.helper = Some(helper);
         self.error = Some(error);
         self
     }
 
     /// The control's base element id (see [`field_base_id`]).
-    pub(crate) fn base_id(&self) -> &str {
+    pub fn base_id(&self) -> &str {
         &self.base_id
     }
 
     /// Id of the visible label element (an `aria-labelledby` target).
     #[cfg_attr(not(feature = "overlays"), allow(dead_code))]
-    pub(crate) fn label_id(&self) -> &str {
+    pub fn label_id(&self) -> &str {
         &self.label_id
     }
 
     /// The control's accessible name: the explicit accessibility label when non-empty, otherwise
     /// the visible label.
-    pub(crate) fn name(&self) -> OptTextProp {
+    pub fn name(&self) -> OptTextProp {
         let (label, a11y) = (self.label, self.accessibility_label);
         OptTextProp::Derived(Box::new(move || {
             a11y.get().filter(|s| !s.is_empty()).or_else(|| label.get())
@@ -100,7 +100,7 @@ impl FieldText {
 
     /// `aria-labelledby` of the control: the visible label while one is shown and no explicit
     /// accessibility label replaces it.
-    pub(crate) fn labelled_by(&self) -> OptTextProp {
+    pub fn labelled_by(&self) -> OptTextProp {
         let (label, a11y, id) = (self.label, self.accessibility_label, self.label_id.clone());
         OptTextProp::Derived(Box::new(move || {
             if a11y.get().is_some_and(|s| !s.is_empty()) {
@@ -112,7 +112,7 @@ impl FieldText {
 
     /// `aria-describedby` of the control: `own` ids, then the error while shown (else the
     /// helper), then the active tooltip bubble of an enclosing `Tooltip` (`tip`).
-    pub(crate) fn described_by(
+    pub fn described_by(
         &self,
         own: Option<OptText>,
         tip: Option<TooltipTriggerContext>,
@@ -145,13 +145,13 @@ impl FieldText {
         )),
         allow(dead_code)
     )]
-    pub(crate) fn labelled_by_aria(&self) -> AriaProps {
+    pub fn labelled_by_aria(&self) -> AriaProps {
         AriaProps::new().labelled_by(self.labelled_by())
     }
 
     /// The visible label (`data-slot` `slot`, styled by `class`) while the label is set. `press`
     /// makes it activate the control, like an HTML `<label>`.
-    pub(crate) fn label_view<C>(
+    pub fn label_view<C>(
         &self,
         slot: &'static str,
         class: C,
@@ -175,7 +175,7 @@ impl FieldText {
     }
 
     /// The error (an assertive alert) while set, otherwise the helper while set.
-    pub(crate) fn message_view<E, H>(
+    pub fn message_view<E, H>(
         &self,
         slots: [&'static str; 2],
         error_class: E,

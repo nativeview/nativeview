@@ -246,9 +246,11 @@ fn cached_theme_presets_and_skin_recipes_allocate_zero_in_steady_state() {
     let badge_props = BadgeRecipeProps {
         variant: BadgeVariant::Accent,
         subtle: false,
+        ..BadgeRecipeProps::default()
     };
     let card_props = CardRecipeProps {
         variant: CardVariant::Outlined,
+        ..CardRecipeProps::default()
     };
     let input_props = InputRecipeProps::default();
 

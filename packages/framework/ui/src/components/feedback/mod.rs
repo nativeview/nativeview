@@ -7,3 +7,4 @@ pub mod island_toast;
 #[cfg(feature = "overlays")]
 pub mod toast;
 pub mod tooltip;
+pub mod tooltip_trigger;

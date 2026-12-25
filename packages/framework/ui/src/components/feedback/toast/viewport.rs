@@ -14,7 +14,7 @@ use crate::recipes::{
 };
 use crate::theme::{use_theme, Layer};
 
-use super::{use_toast, ToastItem};
+use crate::components::toast::{use_toast, ToastItem};
 
 /// Renders active toasts from the nearest [`super::ToastProvider`] over
 /// [`nativeview_primitives::toast::Viewport`] with live-region semantics and pause-on-hover.

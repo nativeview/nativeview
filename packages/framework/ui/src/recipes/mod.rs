@@ -17,6 +17,8 @@ use nativeview_view::{component, AnyView, Prop, View};
 #[cfg(feature = "button")]
 pub use controls::{
     ButtonRecipe, ButtonRecipeProps, ButtonRecipeResolved, ButtonRecipeSlots, ButtonSlots,
+    IconButtonRecipe, IconButtonRecipeProps, IconButtonRecipeResolved, IconButtonRecipeSlots,
+    IconButtonSlots,
 };
 pub use controls::{
     BadgeRecipe, BadgeRecipeProps, BadgeRecipeResolved, BadgeRecipeSlots, BadgeSlots,
@@ -116,6 +118,8 @@ pub fn try_use_recipe_theme() -> Option<LocalSignal<RecipeTheme>> {
     try_use_context::<LocalSignal<RecipeTheme>>()
 }
 
+#[cfg(all(test, feature = "button", feature = "text-input"))]
+mod skin_tests;
 #[cfg(all(test, feature = "button", feature = "text-input"))]
 mod tests;
 

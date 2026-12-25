@@ -15,7 +15,7 @@ use crate::form_draft::FormController;
 /// Mirrors a controlled control's serialized `value` prop into the enclosing [`super::form_view::Form`]'s
 /// [`FormController`] with the prop as the single source of truth
 /// (`[INV:controls-form-draft-safe]`).
-pub(crate) fn use_form_value<M>(
+pub fn use_form_value<M>(
     name: Option<String>,
     value: impl IntoTextProp<M>,
     optional: bool,
@@ -80,7 +80,7 @@ pub(crate) fn use_form_value<M>(
 /// Coordinated two-field variant of [`use_form_value`] (used by [`crate::RangeSlider`]):
 /// claims restored drafts for both optional field names in one step and delivers the combined
 /// `(Option<String>, Option<String>)` pair once (both on mount and on controller swap).
-pub(crate) fn use_form_value_pair(
+pub fn use_form_value_pair(
     first_name: Option<String>,
     first_value: CopyProp<Cow<'static, str>>,
     second_name: Option<String>,
@@ -198,7 +198,7 @@ fn apply_restored_draft<T: 'static>(draft: T, on_draft: impl FnOnce(T) + 'static
 /// while nothing is selected, and a restored draft is applied only when it names an enabled
 /// option.
 #[cfg(any(feature = "button", feature = "overlays"))]
-pub(crate) fn use_choice_form_value(
+pub fn use_choice_form_value(
     name: Option<String>,
     value: CopyProp<Option<Cow<'static, str>>>,
     options: CopyProp<Vec<crate::components::listbox::ListOption>>,

@@ -11,9 +11,13 @@ pub mod attributed_text;
 pub mod avatar;
 #[cfg(feature = "dial")]
 pub mod dial;
+#[cfg(feature = "gauge")]
+pub mod gauge;
 #[cfg(feature = "icons")]
 pub mod icon;
 pub mod indicators;
+#[cfg(feature = "progress")]
+pub mod progress;
 
 #[cfg(any(feature = "image", feature = "charts"))]
 use std::borrow::Cow;
@@ -54,7 +58,7 @@ use nativeview_style::TypedStyle;
 #[cfg(any(feature = "linking", feature = "image", feature = "charts"))]
 use nativeview_tables::tables::AriaRole;
 #[cfg(feature = "linking")]
-use crate::theme::style_cache::cursor_pointer_spec;
+use crate::parts::cursor_pointer_spec;
 #[cfg(feature = "linking")]
 use nativeview_view::{table_fn, AnyModifier, AnyView, Node, TextProp};
 #[cfg(feature = "image")]

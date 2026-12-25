@@ -15,7 +15,7 @@ use nativeview_view::{
 
 use super::handle::TimeTravelHandle;
 use super::timeline::TimeTravelFrame;
-use crate::components::control_chrome::compact_toolbar_button;
+use crate::parts::compact_toolbar_button;
 use crate::components::interactive::{with_subtle_nav_states, InteractionProps};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;

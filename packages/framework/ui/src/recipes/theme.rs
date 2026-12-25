@@ -13,7 +13,9 @@ use nativeview_style::SlotRecipe;
 
 use super::base_resolve;
 #[cfg(feature = "button")]
-use super::controls::{ButtonRecipeProps, ButtonRecipeSlots};
+use super::controls::{
+    ButtonRecipeProps, ButtonRecipeSlots, IconButtonRecipeProps, IconButtonRecipeSlots,
+};
 use super::controls::{
     BadgeRecipeProps, BadgeRecipeSlots, CardRecipeProps, CardRecipeSlots, CheckboxRecipe,
     CheckboxRecipeProps, CheckboxRecipeSlots, DialogRecipe, DialogRecipeProps, DialogRecipeSlots,
@@ -248,6 +250,18 @@ impl RecipeTheme {
         }
     }
 
+    /// Returns the active [`Skin`] of this recipe theme.
+    #[inline]
+    pub const fn skin(&self) -> Skin {
+        self.skin
+    }
+
+    /// Returns `true` when this recipe theme is tuned for [`PlatformLook::Terminal`].
+    #[inline]
+    pub const fn is_terminal(&self) -> bool {
+        self.terminal
+    }
+
     fn overrides_mut(&mut self) -> &mut RecipeOverrides {
         let arc = self
             .overrides
@@ -266,6 +280,16 @@ define_recipe_theme_slots! {
         ButtonRecipeProps,
         ButtonRecipeSlots,
         "[`crate::Button`]"
+    ),
+    #[cfg(feature = "button")]
+    icon_button => (
+        with_icon_button_recipe,
+        extend_icon_button,
+        resolve_icon_button,
+        base_resolve::icon_button,
+        IconButtonRecipeProps,
+        IconButtonRecipeSlots,
+        "[`crate::IconButton`]"
     ),
     badge => (
         with_badge_recipe,

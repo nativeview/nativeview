@@ -20,7 +20,7 @@ use crate::components::date_picker_state::{
     DateConstraints, DateRange, DateRangeAction, DateRangePickerState, DateSegmentOrder,
     DisabledDatePredicate,
 };
-use crate::components::inputs::field_text::FieldText;
+use crate::parts::FieldText;
 use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::positioning::{PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{merge_slot_and_class, DatePickerSlots};

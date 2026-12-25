@@ -28,8 +28,9 @@ impl From<SmartReplySuggestion> for SuggestionItem {
     }
 }
 
+/// Reactive context provided by [`AiProviderScope`] to descendant AI-assisted controls.
 #[derive(Clone)]
-struct AiProviderContext(Arc<dyn AiProvider>);
+pub struct AiProviderContext(pub Arc<dyn AiProvider>);
 
 /// Provides a pluggable [`AiProvider`] to all descendant components (such as [`ReplySuggestions`],
 /// [`crate::Input`], and [`use_reply_suggestions`]).

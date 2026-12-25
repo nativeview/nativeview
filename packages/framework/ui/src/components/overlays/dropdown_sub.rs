@@ -6,12 +6,13 @@ use nativeview_reactive::Callback;
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_view::{AnyView, ChildrenFn, Node, Prop, Text};
 
-use crate::components::overlays::close::CloseLatch;
+use crate::parts::CloseLatch;
 use crate::components::overlays::dropdown::MenuItem;
 use crate::theme::Layer;
 
+/// Renders nested cascading submenu items for [`crate::DropdownMenu`].
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn render_dropdown_sub_items<F>(
+pub fn render_dropdown_sub_items<F>(
     items: &[MenuItem],
     base_id: &str,
     content_slot: &StyleSpec,
@@ -105,7 +106,7 @@ where
                             if let Some(handler) = on_select {
                                 let _ = handler.try_call(item_id.clone());
                             }
-                            let _ = latch.close(on_open_change);
+                            let _ = latch.close_callback(on_open_change);
                         }
                     })
                     .children(AnyView::new(label_view))

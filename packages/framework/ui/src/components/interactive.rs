@@ -4,12 +4,13 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_codec::ByteReader;
-use nativeview_reactive::current_scope_id;
 use nativeview_store::{NodeId, Transaction, ValidatedEvent};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{CursorKind, Interaction, PointerCaptureMode};
 use nativeview_view::{table_effect, IntoOptProp, IntoProp, Modifier, MountCx, OptProp, Prop};
+
+pub use nativeview_primitives::use_instance_id;
 
 use crate::components::roles::error_indicator;
 use crate::theme::{composite, Theme};
@@ -111,7 +112,7 @@ pub fn with_input_states(
 /// `tab_index`, `autofocus`, `keep_focus_on_press`, `captures_text_keys`, `roving_focus_group`,
 /// `capture_mode`) statically or reactively with zero per-component boilerplate.
 #[derive(Default)]
-pub(crate) struct InteractionProps {
+pub struct InteractionProps {
     disabled: Option<Prop<bool>>,
     focusable: Option<Prop<bool>>,
     tab_index: Option<OptProp<i16>>,
@@ -123,60 +124,64 @@ pub(crate) struct InteractionProps {
 }
 
 impl InteractionProps {
+    /// Creates an empty [`InteractionProps`] modifier builder.
     #[inline]
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
+    /// Sets `Interaction::disabled`.
     #[inline]
-    pub(crate) fn disabled<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+    pub fn disabled<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.disabled = Some(v.into_prop());
         self
     }
 
+    /// Sets `Interaction::focusable`.
     #[inline]
-    pub(crate) fn focusable<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+    pub fn focusable<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.focusable = Some(v.into_prop());
         self
     }
 
+    /// Sets `Interaction::tab_index`.
     #[inline]
-    pub(crate) fn tab_index<M>(mut self, v: impl IntoOptProp<i16, M>) -> Self {
+    pub fn tab_index<M>(mut self, v: impl IntoOptProp<i16, M>) -> Self {
         self.tab_index = Some(v.into_opt_prop());
         self
     }
 
+    /// Sets `Interaction::autofocus`.
     #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn autofocus<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+    pub fn autofocus<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.autofocus = Some(v.into_prop());
         self
     }
 
+    /// Sets `Interaction::keep_focus_on_press`.
     #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn keep_focus_on_press<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+    pub fn keep_focus_on_press<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.keep_focus_on_press = Some(v.into_prop());
         self
     }
 
+    /// Sets `Interaction::captures_text_keys`.
     #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn captures_text_keys<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+    pub fn captures_text_keys<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.captures_text_keys = Some(v.into_prop());
         self
     }
 
+    /// Sets `Interaction::roving_focus_group`.
     #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn roving_focus_group<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+    pub fn roving_focus_group<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.roving_focus_group = Some(v.into_prop());
         self
     }
 
+    /// Sets `Interaction::capture_mode`.
     #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn capture_mode<M>(mut self, v: impl IntoProp<PointerCaptureMode, M>) -> Self {
+    pub fn capture_mode<M>(mut self, v: impl IntoProp<PointerCaptureMode, M>) -> Self {
         self.capture_mode = Some(v.into_prop());
         self
     }
@@ -252,22 +257,10 @@ impl Modifier for InteractionProps {
 
 /// Decodes an 8-byte little-endian finite `f64` from a custom event payload (e.g. `setnumericvalue`).
 #[inline]
-pub(crate) fn custom_event_f64(ev: &ValidatedEvent<'_>) -> Option<f64> {
+pub fn custom_event_f64(ev: &ValidatedEvent<'_>) -> Option<f64> {
     let mut r = ByteReader::new(ev.custom_data());
     let value = r.read_f64_raw().ok()?;
     r.finish().ok()?;
     value.is_finite().then_some(value)
-}
-
-/// Returns `explicit` when provided and non-empty, or a deterministic per-component-instance ID
-/// scoped by the active reactive `ScopeId` (`"{prefix}-s{id}"`) so multiple unnamed instances
-/// never collide on DOM `id`, `anchor-name`, or ARIA IDREFs across SSR and client hydration.
-#[inline]
-pub(crate) fn use_instance_id(prefix: &str, explicit: Option<&str>) -> String {
-    let scope_idx = current_scope_id().index();
-    match explicit {
-        Some(id) if !id.is_empty() => id.to_owned(),
-        _ => format!("{prefix}-s{scope_idx}"),
-    }
 }
 

@@ -9,13 +9,14 @@ use std::rc::Rc;
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::InteractionEvent;
-use nativeview_engine::is_subtree_disabled;
 use nativeview_reactive::{
     create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback, LocalSignal,
 };
-use nativeview_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_engine::semantics::{resolve_effective_visibility_hidden, StaticSemanticOracle};
+use crate::parts::{
+    is_subtree_disabled, resolve_effective_visibility_hidden, NodeId, NodeStore,
+    StaticSemanticOracle, MAX_TREE_DEPTH,
+};
 use nativeview_tables::tables::{
     Accessibility, AriaOrientation, AriaRole, AriaTriState, Display, Interaction, Layout,
     Visibility, Visual,
@@ -45,8 +46,12 @@ pub enum TabListVariant {
     Glass,
 }
 
+/// Reactive context provided by [`TabsRoot`] to [`TabList`], [`TabTrigger`], and [`TabPanel`].
+///
+/// Published via `nativeview_ui::parts::TabsContext` so a copied `TabTrigger` or `TabPanel` still
+/// resolves an enclosing library [`TabsRoot`] by the exact same `TypeId`.
 #[derive(Clone)]
-struct TabsContext {
+pub struct TabsContext {
     active: ControlledSignal<String>,
     /// Live mounted [`TabTrigger`] nodes mapped to their tab `value`. Order and disabled state are
     /// derived strictly from the live [`NodeStore`] subtree at key-navigation time, so keyed
@@ -294,10 +299,7 @@ pub fn TabList(
     }));
 
     let mut mods = ModifierList::new();
-    #[cfg(feature = "glass")]
-    mods.push(nativeview_glass::glass_modifier(move || {
-        is_glass().then(|| nativeview_glass::GlassSpec::regular().continuous_corners(true))
-    }));
+    mods.push(crate::parts::glass_continuous_mod(is_glass));
     mods.extend_list(with);
 
     Node::new()

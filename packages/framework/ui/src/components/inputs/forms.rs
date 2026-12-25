@@ -1,27 +1,18 @@
 //! Accessible form controls: `Input`, `Checkbox`, and `Switch`.
 
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
-use std::rc::Rc;
-#[cfg(feature = "toggle")]
-use std::borrow::Cow;
-
 #[cfg(feature = "toggle")]
 use nativeview_abi::ColorRgba;
-#[cfg(all(feature = "toggle", feature = "haptics"))]
-use nativeview_haptics::PressHaptic;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
-use nativeview_reactive::{untrack, Callback, CopyProp};
+use nativeview_reactive::{untrack, Callback};
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_tables::tables::{AriaRole, AriaTriState};
-#[cfg(feature = "toggle")]
-use nativeview_view::table_value;
 #[cfg(feature = "checkbox")]
-use nativeview_view::Text;
+use nativeview_view::{ModifierList, Text};
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_view::{
-    component, AnyView, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop, View,
+    component, AnyView, ModifierFn, Node, OptProp, OptTextProp, Prop, View,
 };
 
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
@@ -36,8 +27,12 @@ use crate::components::native_switch::NativeSwitch;
 use crate::components::actions::PressHapticProp;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use crate::components::form_view::CheckedFormField;
+#[cfg(feature = "checkbox")]
+use crate::parts::checkbox_leaf_presentation;
+#[cfg(feature = "toggle")]
+use crate::parts::{switch_haptic_prop, switch_leaf_presentation, switch_toggle_table_mod};
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
-use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
+use crate::parts::{field_base_id, field_root, toggle_on_label_press, FieldText};
 #[cfg(feature = "text-input")]
 pub use crate::components::inputs::input::Input;
 #[cfg(feature = "checkbox")]
@@ -48,7 +43,7 @@ use crate::recipes::{SwitchRecipe, SwitchRecipeProps, SwitchSlots};
 use crate::recipes::{merge_slot_and_class, try_use_recipe_theme};
 
 #[cfg(feature = "checkbox")]
-pub use nativeview_checkbox::CheckboxState;
+pub use crate::parts::CheckboxState;
 
 /// Accessible tri-state checkbox (`CheckboxState`, `aria-checked="true"|"false"|"mixed"`,
 /// `Space`-only toggle, draft-safe `FormHiddenField`, and `TooltipTriggerContext` integration)
@@ -252,11 +247,7 @@ pub fn Checkbox(
         AnyView::new(pressable.build())
     };
 
-    AnyView::new(crate::presentation::leaf_presentation::<nativeview_checkbox::Checkbox, _, _>(
-        presentation,
-        native,
-        drawn,
-    ))
+    checkbox_leaf_presentation(presentation, native, drawn)
 }
 
 /// Accessible toggle switch (`accessibilityRole="switch"`, `aria-checked`, `Space`/`Enter` toggle)
@@ -287,10 +278,7 @@ pub fn Switch(
     let checked = checked.into_copy();
     let disabled = disabled.into_copy();
     let label_copy = label.into_copy();
-    #[cfg(feature = "haptics")]
     let haptic_copy = haptic.into_copy();
-    #[cfg(not(feature = "haptics"))]
-    let _ = haptic;
     let tint = tint.into_copy();
     let id = id.into_copy();
     let aria_describedby = aria_describedby.into_copy();
@@ -375,14 +363,7 @@ pub fn Switch(
         } = slots;
         let field = FieldText::new(&field_base_id("nv-switch", id, test_id), label_copy, a11y_copy);
 
-        let mut mods = ModifierList::new();
-        let toggle_row = Prop::Derived(Box::new(move || nativeview_toggle::ToggleValue {
-            checked: checked.get(),
-            disabled: disabled.get(),
-            label: label_copy.get().map(Cow::into_owned).unwrap_or_default(),
-            tint: tint.get().map(nativeview_store::Rgba::from),
-        }));
-        mods.push(table_value::<nativeview_toggle::ToggleValue, _>(toggle_row));
+        let mut mods = switch_toggle_table_mod(checked, disabled, label_copy, tint);
 
         let action_invoke = if let Some(act) = action {
             let (act_mod, invoke) = act.into_parts();
@@ -459,21 +440,8 @@ pub fn Switch(
             .with(mods)
             .children((track_view, label_view, hidden_field));
 
+        pressable = pressable.haptic(switch_haptic_prop(haptic_copy, checked, has_toggle_handler));
         if has_toggle_handler {
-            #[cfg(feature = "haptics")]
-            {
-                // C1 declarative toggle haptics (`ToggleOn` / `ToggleOff` by next state) unless the caller
-                // passes an explicit `haptic` prop (which stays sticky across toggles).
-                pressable = pressable.haptic(OptProp::Derived(Box::new(move || {
-                    haptic_copy.get().or_else(|| {
-                        Some(if checked.get() {
-                            PressHaptic::ToggleOff
-                        } else {
-                            PressHaptic::ToggleOn
-                        })
-                    })
-                })));
-            }
             pressable = pressable.on_press(move |()| {
                 if untrack(|| disabled.get()) {
                     return;
@@ -486,42 +454,10 @@ pub fn Switch(
                     let _ = act.try_call(next);
                 }
             });
-        } else {
-            #[cfg(feature = "haptics")]
-            if haptic_copy.is_reactive() || haptic_copy.get().is_some() {
-                pressable = pressable.haptic(OptProp::Derived(Box::new(move || haptic_copy.get())));
-            }
         }
 
         AnyView::new(pressable.build())
     };
 
-    AnyView::new(crate::presentation::leaf_presentation::<nativeview_toggle::Toggle, _, _>(
-        presentation,
-        native,
-        drawn,
-    ))
-}
-
-/// The callback a checkable control's visible label fires on press: toggles it to `next()`
-/// through `on_change` and `action`, like pressing the control itself.
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
-fn toggle_on_label_press(
-    disabled: CopyProp<bool>,
-    next: impl Fn() -> bool + 'static,
-    on_change: Option<Callback<bool>>,
-    action: Option<ToggleAction>,
-) -> Rc<dyn Fn()> {
-    Rc::new(move || {
-        if untrack(|| disabled.get()) {
-            return;
-        }
-        let next = next();
-        if let Some(handler) = on_change {
-            let _ = handler.try_call(next);
-        }
-        if let Some(act) = &action {
-            act.call(next);
-        }
-    })
+    switch_leaf_presentation(presentation, native, drawn)
 }

@@ -26,14 +26,12 @@ use crate::components::inputs::slider_fluid::{
 };
 use crate::presentation::PresentationPolicy;
 
-use crate::components::control_chrome::{
+use crate::parts::{
     slider_fill_style, slider_rail_style, slider_thumb_style, slider_track_style,
     use_is_rtl, SliderMetrics,
 };
 use crate::components::form_view::use_form_value;
-#[cfg(feature = "text-input")]
-use crate::components::form_view::HiddenInput;
-use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
+use crate::parts::{field_base_id, field_root, hidden_input_view, FieldText};
 use crate::components::interactive::{custom_event_f64, InteractionProps};
 use crate::components::layout::ScaledRow;
 use crate::components::pan::{PanNodeExt, PanPhase};
@@ -112,6 +110,7 @@ pub fn Slider(
     let snap_to_ticks_copy = snap_to_ticks.into_copy();
     let stretch_sig = LocalSignal::new(0.0f32);
     let dragging_sig = LocalSignal::new(false);
+    #[cfg(feature = "slider")]
     let has_flanking = leading.is_some() || trailing.is_some();
 
     let reset_fluid_interaction = move || {
@@ -292,19 +291,14 @@ pub fn Slider(
 
         let merged_desc = field.described_by(Some(aria_desc_copy), tip_ctx);
 
-        #[cfg(feature = "text-input")]
         let hidden_field = name.map(|field| {
-            HiddenInput::builder()
-                .name(field)
-                .value(TextProp::Derived(Box::new(move || {
+            hidden_input_view(
+                field,
+                TextProp::Derived(Box::new(move || {
                     Cow::Owned(range.get().format(current.get()))
-                })))
-                .build()
+                })),
+            )
         });
-        #[cfg(not(feature = "text-input"))]
-        let hidden_field = {
-            let _ = name;
-        };
 
         let track = Node::new()
                     .debug_id(track_id)

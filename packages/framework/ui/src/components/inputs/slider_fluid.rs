@@ -8,7 +8,7 @@ use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::{AlignItems, FlexDirection, Overflow};
 use nativeview_view::{AnyView, For, Node, Prop, Show};
 
-use crate::components::control_chrome::use_is_rtl;
+use crate::parts::use_is_rtl;
 use crate::components::slider_state::SliderRange;
 use crate::focus::Orientation;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
@@ -169,6 +169,8 @@ pub(crate) fn slider_ticks_layer(
     orientation: CopyProp<Orientation>,
     direction: CopyProp<Option<LayoutDirection>>,
 ) -> impl nativeview_view::View {
+    #[cfg(not(feature = "slider"))]
+    let _ = neutral;
     #[cfg(feature = "slider")]
     let (max_ticks, tick_d) = (
         nativeview_slider::policy::slider_max_rendered_ticks(),

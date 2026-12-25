@@ -44,15 +44,17 @@ impl ShortcutManager {
     }
 }
 
+/// Reactive context provided by [`ShortcutProvider`] to descendant scopes and hints.
 #[derive(Clone)]
-struct ShortcutContext {
+pub struct ShortcutContext {
     manager: Rc<RefCell<ShortcutManager>>,
     revision: Signal<u64>,
     platform: PlatformKeyStyle,
 }
 
+/// Active shortcut scope token provided by [`ShortcutProvider`] and [`ShortcutScope`].
 #[derive(Clone, Copy)]
-struct ActiveShortcutScope(ShortcutScopeId);
+pub struct ActiveShortcutScope(ShortcutScopeId);
 
 #[inline]
 fn bump_revision(revision: Signal<u64>) {
@@ -337,14 +339,14 @@ const MODAL_BARRIER_PRIORITY: i16 = 100;
 /// ([INV:close-request-single-path]).
 #[cfg(feature = "overlays")]
 #[derive(Clone, Copy)]
-pub(crate) struct ModalShortcutBarrier {
+pub struct ModalShortcutBarrier {
     scope: StoredValue<Option<RegisteredScope>>,
     rearm_epoch: Signal<u64>,
 }
 
 /// Mounts the calling modal's [`ModalShortcutBarrier`], active while `open`.
 #[cfg(feature = "overlays")]
-pub(crate) fn use_modal_shortcut_barrier(open: CopyProp<bool>) -> ModalShortcutBarrier {
+pub fn use_modal_shortcut_barrier(open: CopyProp<bool>) -> ModalShortcutBarrier {
     let rearm_epoch = Signal::new(0u64);
     let scope = use_registered_scope(
         CopyProp::from_static(MODAL_BARRIER_PRIORITY),
@@ -364,7 +366,7 @@ impl ModalShortcutBarrier {
     /// the next render (later in the same host batch, or in a host dispatch not rendered yet)
     /// reaches lower scopes. On the next reconcile, `rearm_epoch` re-applies `open`: a vetoed
     /// close re-arms the barrier automatically.
-    pub(crate) fn release(self) {
+    pub fn release(self) {
         let _ = self.scope.try_with(|opt| {
             if let Some(s) = opt.as_ref()
                 && s.ctx.manager.borrow_mut().registry.set_scope_active(s.id, false)

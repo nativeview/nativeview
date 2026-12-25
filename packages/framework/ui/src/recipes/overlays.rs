@@ -71,7 +71,43 @@ recipe! {
                     option: "opacity-45 cursor-not-allowed",
                 },
             },
+            skin: crate::Skin {
+                Soft => {},
+            },
+            terminal: bool {
+                true => {
+                    root: "gap-0",
+                    trigger: "min-h-0 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle leading-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0 focus-visible:bg-accent",
+                    value: "leading-none",
+                    option_label: "leading-none",
+                    popover: "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none",
+                    option: "min-h-0 py-0 px-2 border-0 rounded-none leading-none",
+                },
+            },
         },
+        compound_variants: [
+            {
+                when: { terminal: true, open: true },
+                styles: {
+                    trigger: "bg-accent",
+                },
+            },
+            {
+                when: { terminal: true, highlighted: true },
+                styles: {
+                    option: "bg-accent border-0",
+                    option_label: "text-accent-foreground",
+                    indicator: "text-accent-foreground",
+                },
+            },
+            {
+                when: { skin: Soft, terminal: false },
+                styles: {
+                    trigger: "rounded-xl",
+                    popover: "rounded-xl",
+                },
+            },
+        ],
         default_variants: {
             open: false,
             invalid: false,
@@ -80,6 +116,8 @@ recipe! {
             highlighted: false,
             selected: false,
             option_disabled: false,
+            skin: Precision,
+            terminal: false,
         },
     }
 }
@@ -124,12 +162,33 @@ recipe! {
                     option: "opacity-45 cursor-not-allowed",
                 },
             },
+            skin: crate::Skin {},
+            terminal: bool {
+                true => {
+                    root: "gap-0",
+                    input: "min-h-0 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle leading-none focus:ring-1 focus:ring-inset focus:ring-offset-0 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0",
+                    popover: "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none",
+                    option: "min-h-0 py-0 px-2 border-0 rounded-none leading-none",
+                    empty: "py-0 px-2",
+                },
+            },
         },
+        compound_variants: [
+            {
+                when: { terminal: true, highlighted: true },
+                styles: {
+                    option: "bg-accent border-0",
+                    option_label: "text-accent-foreground",
+                },
+            },
+        ],
         default_variants: {
             disabled: false,
             highlighted: false,
             selected: false,
             option_disabled: false,
+            skin: Precision,
+            terminal: false,
         },
     }
 }
@@ -287,9 +346,26 @@ recipe! {
                     trigger: "border-ring",
                 },
             },
+            skin: crate::Skin {
+                Soft => {},
+            },
+            terminal: bool {
+                false => {},
+                true => {},
+            },
         },
+        compound_variants: [
+            {
+                when: { skin: Soft, terminal: false },
+                styles: {
+                    content: "rounded-xl",
+                },
+            },
+        ],
         default_variants: {
             open: false,
+            skin: Precision,
+            terminal: false,
         },
     }
 }
@@ -328,12 +404,43 @@ recipe! {
                     item: "opacity-45 cursor-not-allowed",
                 },
             },
+            skin: crate::Skin {},
+            terminal: bool {
+                true => {
+                    root: "gap-0",
+                    trigger: "min-h-0 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle leading-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0 focus-visible:bg-accent",
+                    content: "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none",
+                    item: "min-h-0 py-0 px-2 border-0 rounded-none leading-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0 focus-visible:bg-accent",
+                },
+            },
         },
+        compound_variants: [
+            {
+                when: { terminal: true, open: true },
+                styles: {
+                    trigger: "bg-accent",
+                },
+            },
+            {
+                when: { terminal: true, active: true },
+                styles: {
+                    item: "bg-accent border-0",
+                },
+            },
+            {
+                when: { terminal: true, active: true, destructive: false },
+                styles: {
+                    item_label: "text-accent-foreground",
+                },
+            },
+        ],
         default_variants: {
             open: false,
             active: false,
             destructive: false,
             disabled: false,
+            skin: Precision,
+            terminal: false,
         },
     }
 }
@@ -366,11 +473,34 @@ recipe! {
                     item: "opacity-45 cursor-not-allowed",
                 },
             },
+            skin: crate::Skin {},
+            terminal: bool {
+                true => {
+                    content: "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none",
+                    item: "min-h-0 py-0 px-2 border-0 rounded-none leading-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0 focus-visible:bg-accent",
+                },
+            },
         },
+        compound_variants: [
+            {
+                when: { terminal: true, active: true },
+                styles: {
+                    item: "bg-accent border-0",
+                },
+            },
+            {
+                when: { terminal: true, active: true, destructive: false },
+                styles: {
+                    item_label: "text-accent-foreground",
+                },
+            },
+        ],
         default_variants: {
             active: false,
             destructive: false,
             disabled: false,
+            skin: Precision,
+            terminal: false,
         },
     }
 }

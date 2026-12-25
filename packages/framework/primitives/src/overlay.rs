@@ -63,10 +63,30 @@ impl CloseLatch {
             return false;
         }
         self.close_pending.set(true);
+        let next = self.reconcile_tick.peek().wrapping_add(1);
+        let _ = self.reconcile_tick.try_set(next);
         on_close();
-        self.reconcile_tick
-            .set(untrack(|| self.reconcile_tick.get()).wrapping_add(1));
         true
+    }
+
+    /// Reports `on_open_change(false)` at most once per open period; returns `true` if this call
+    /// closed the overlay.
+    pub fn close_callback(self, on_open_change: Option<Callback<bool>>) -> bool {
+        self.close(move || {
+            if let Some(handler) = on_open_change {
+                let _ = handler.try_call(false);
+            }
+        })
+    }
+
+    /// Trigger toggle: closes through the latch when open, or requests opening via
+    /// `on_open_change(true)` when closed.
+    pub fn toggle_callback(self, on_open_change: Option<Callback<bool>>) {
+        if self.is_open() {
+            let _ = self.close_callback(on_open_change);
+        } else if let Some(handler) = on_open_change {
+            let _ = handler.try_call(true);
+        }
     }
 
     /// Drives the controlled `open` state: opening sets it (when closed); closing goes through

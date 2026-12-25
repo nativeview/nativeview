@@ -74,7 +74,7 @@ pub(crate) const fn color_scheme_contents_spec(scheme: ColorScheme) -> StyleSpec
 
 /// Zero-alloc `.rodata` `cursor: pointer` [`StyleSpec`].
 #[inline]
-pub(crate) const fn cursor_pointer_spec() -> StyleSpec {
+pub const fn cursor_pointer_spec() -> StyleSpec {
     StyleSpec::ConstPacked(&CURSOR_POINTER)
 }
 

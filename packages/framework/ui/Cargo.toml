@@ -96,6 +96,9 @@ web-dom = [
     "nativeview-primitives/web-dom",
     "nativeview-timer/web-dom",
 ]
+# Embeds `nativeview-ui` component and recipe source strings via `include_str!` for `nv add`
+# and Studio copy-from-library tooling (disabled by default so apps pay zero binary size).
+source-catalog = []
 
 [dependencies]
 nativeview-abi = { workspace = true }

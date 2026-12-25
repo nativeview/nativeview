@@ -14,7 +14,7 @@ use nativeview_view::{
 };
 
 use crate::components::actions::is_activation_key;
-use crate::components::html_tables::OverlaySpec;
+use crate::parts::OverlaySpec;
 use crate::components::interactive::{InteractionProps, use_instance_id};
 use crate::components::overlays::{
     anchored_position_data, apply_anchored_viewport_bounds, resolve_anchored_position,
@@ -147,7 +147,7 @@ pub fn HoverCard(
                 (opts, computed)
             };
 
-            let card_mod = crate::components::html_tables::html_popover_mod(move || {
+            let card_mod = crate::parts::html_popover_mod(move || {
                 let open_now = is_open();
                 let (opts, computed) = compute_pos();
                 let data = anchored_position_data(opts.placement, computed);

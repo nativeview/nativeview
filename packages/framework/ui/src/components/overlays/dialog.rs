@@ -16,10 +16,10 @@ use nativeview_view::{
     Show, Text, View,
 };
 
-use super::{register_trap_cleanup, TrapCleanupState};
-use crate::components::html_tables::OverlaySpec;
+use crate::parts::{register_trap_cleanup, TrapCleanupState};
+use crate::parts::OverlaySpec;
 use crate::components::interactive::{use_instance_id, InteractionProps};
-use crate::components::overlays::close::use_modal_close_latch_with;
+use crate::parts::use_modal_close_latch_with;
 use crate::focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusTrap, FocusTrapAction,
     FocusableEntry,
@@ -192,7 +192,7 @@ pub fn Dialog(
         let sd = slot_description.clone();
         let sc = slot_close.clone();
 
-        let dialog_mod = crate::components::html_tables::html_dialog_mod(move || {
+        let dialog_mod = crate::parts::html_dialog_mod(move || {
             let theme = use_theme();
             let is_open = open_copy.get();
             let return_focus = prev_focus_copy
@@ -246,7 +246,7 @@ pub fn Dialog(
             move || {
                 let cbtn = cbtn_id.clone();
                 let sc = sc.clone();
-                let cinv = crate::components::html_tables::html_invoker_mod(
+                let cinv = crate::parts::html_invoker_mod(
                     OptTextProp::Static(Some(Cow::Borrowed("button"))),
                     OptTextProp::default(),
                     OptTextProp::default(),
@@ -334,7 +334,7 @@ pub fn Dialog(
             move || trigger_copy.get().is_some(),
             move || {
                 let tid = trigger_id.clone();
-                let tinv = crate::components::html_tables::html_invoker_mod(
+                let tinv = crate::parts::html_invoker_mod(
                     OptTextProp::Static(Some(Cow::Borrowed("button"))),
                     OptTextProp::default(),
                     OptTextProp::default(),

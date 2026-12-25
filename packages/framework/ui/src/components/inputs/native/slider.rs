@@ -26,7 +26,7 @@ use nativeview_view::{
     TypedEventModifier, View, component, table_value,
 };
 
-use crate::components::control_chrome::use_is_rtl;
+use crate::parts::use_is_rtl;
 use crate::components::inputs::form_view::use_form_value;
 use crate::components::inputs::slider_fluid::{apply_fluid_stretch_transform, step_by_ticks};
 use crate::components::interactive::{InteractionProps, custom_event_f64};
@@ -159,7 +159,7 @@ pub fn NativeSlider(
                 }
             }
         });
-        let form_mods = crate::components::html_tables::html_invoker_mod(
+        let form_mods = crate::parts::html_invoker_mod(
             OptTextProp::default(),
             OptTextProp::Static(Some(Cow::Owned(field_name))),
             OptTextProp::default(),

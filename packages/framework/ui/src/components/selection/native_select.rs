@@ -115,7 +115,7 @@ pub fn NativeSelect(
                 let _ = handler.try_call(v);
             }
         });
-        let form_mods = crate::components::html_tables::html_invoker_mod(
+        let form_mods = crate::parts::html_invoker_mod(
             OptTextProp::default(),
             OptTextProp::Static(Some(Cow::Owned(field_name))),
             OptTextProp::default(),

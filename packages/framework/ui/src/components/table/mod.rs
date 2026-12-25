@@ -35,30 +35,41 @@ use styles::{
     push_table_semantics_mod, push_tag_mod, table_wrapper_style, TableSemanticsSpec, TableTag,
 };
 
+/// Shared reactive layout context provided by [`Table`] to its section, row, and cell descendants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) struct TableContext {
+pub struct TableContext {
+    /// Compact row/cell padding mode.
     pub dense: bool,
+    /// Alternating body row striping.
     pub striped: bool,
+    /// Sticky header positioning mode.
     pub sticky_header: bool,
 }
 
+/// Active table section provided by [`TableHead`], [`TableBody`], and [`TableFoot`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum TableSectionKind {
+pub enum TableSectionKind {
+    /// Table header section (`<thead>`).
     Head,
+    /// Table body section (`<tbody>`).
     #[default]
     Body,
+    /// Table footer section (`<tfoot>`).
     Foot,
 }
 
-pub(super) fn use_table_context() -> TableContext {
+/// Reads the enclosing [`Table`]'s reactive [`TableContext`].
+pub fn use_table_context() -> TableContext {
     try_use_context::<LocalSignal<TableContext>>().map_or_default(LocalSignal::get)
 }
 
-pub(super) fn use_table_slots() -> TableSlots {
+/// Reads the enclosing [`Table`]'s slot overrides.
+pub fn use_table_slots() -> TableSlots {
     try_use_context::<TableSlots>().unwrap_or_default()
 }
 
-pub(super) fn resolve_table_recipe(props: &TableRecipeProps) -> TableSlots {
+/// Resolves [`TableRecipe`] through the active [`crate::RecipeTheme`] if mounted.
+pub fn resolve_table_recipe(props: &TableRecipeProps) -> TableSlots {
     match try_use_recipe_theme() {
         Some(sig) => sig.with(|rt| rt.resolve_table(props)),
         None => TableRecipe.resolve_slots(props),

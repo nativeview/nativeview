@@ -21,7 +21,7 @@ use nativeview_view::{
     TraitValueScope, View,
 };
 
-use crate::components::control_chrome::{compact_toolbar_button, use_is_rtl};
+use crate::parts::{compact_toolbar_button, use_is_rtl};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 

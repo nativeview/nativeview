@@ -22,7 +22,7 @@ use nativeview_reactive::{create_effect, on_cleanup, untrack, Callback, LocalSig
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::shape::{CornerKind, CornerSpec};
 use nativeview_tables::tables::{
-    AriaRole, HeroTransitionMode, Overlay, PointerEvents, SharedTransition, SharedTransitionRole,
+    AriaRole, HeroTransitionMode, PointerEvents, SharedTransition, SharedTransitionRole,
     Transform, Visibility,
 };
 use nativeview_tables::LayoutDirection;
@@ -32,7 +32,6 @@ use nativeview_view::{
 };
 
 use super::dock_metrics::{build_dock_drag_pan, SheetDockMetrics};
-use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::InteractionProps;
 use crate::components::pan::PanPhase;
 use crate::recipes::{
@@ -362,26 +361,7 @@ pub fn SheetDock(
     let floating_mod = table_effect(
         Prop::Derived(Box::new(move || floating_copy.get())),
         |tx, node, &is_floating| {
-            if is_floating {
-                let spec = OverlaySpec::manual_popover(true);
-                #[cfg(feature = "web-html")]
-                {
-                    tx.edit::<nativeview_web_html::HtmlSemantics>(node)
-                        .popover(Some(spec.html_popover_mode()))
-                        .data_nv_open(true);
-                }
-                spec.apply(tx, node);
-            } else {
-                #[cfg(feature = "web-html")]
-                if tx.store().has::<nativeview_web_html::HtmlSemantics>(node) {
-                    tx.edit::<nativeview_web_html::HtmlSemantics>(node)
-                        .popover(None)
-                        .data_nv_open(false);
-                }
-                if tx.store().has::<Overlay>(node) {
-                    tx.detach::<Overlay>(node);
-                }
-            }
+            crate::parts::apply_floating_dock_overlay(tx, node, is_floating);
         },
     );
 
@@ -527,7 +507,7 @@ pub fn SheetDock(
         node = node
             .with(InteractionProps::new().focusable(true).tab_index(0i16))
             .on_press(move |cx| {
-                if nativeview_timer::now_ms() < suppress_press_until_ms.get() {
+                if crate::parts::now_ms() < suppress_press_until_ms.get() {
                     suppress_press_until_ms.set(f64::NEG_INFINITY);
                     cx.stop_propagation();
                     return;

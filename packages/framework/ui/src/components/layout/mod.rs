@@ -1,6 +1,8 @@
 //! Layout primitives: [`Stack`], [`Row`], [`ScaledRow`], [`Col`], [`ZStack`], [`Spacer`],
-//! [`Separator`], and [`Card`].
+//! [`Separator`], and [`Card`] (with [`CardHeader`], [`CardTitle`], [`CardDescription`],
+//! [`CardContent`], and [`CardFooter`]).
 
+pub mod card;
 pub mod collapsible;
 #[cfg(feature = "motion")]
 pub mod disclosure;
@@ -9,38 +11,30 @@ pub mod foldable;
 pub mod keyboard;
 pub mod navbar;
 pub mod safe_area;
+pub mod scroll_away;
+pub mod separator;
 pub mod split_pane;
 pub mod split_pane_state;
 #[cfg(feature = "button")]
 pub mod tabs;
-pub mod scroll_away;
 pub mod titlebar;
+pub mod toolbar;
 
 use nativeview_abi::{FlexAlign, FlexDirection, FlexJustify};
-use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_style::TypedStyle;
 use nativeview_tables::{ContainerQuery, RowPatch, StylePatchExt};
-use nativeview_tables::tables::{AriaRole, FlexWrap};
+use nativeview_tables::tables::FlexWrap;
 use nativeview_view::{
-    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, View,
+    component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, View,
 };
 
+pub use card::{
+    Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, CardVariant,
+};
 use crate::focus::Orientation;
-use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, CardRecipe, CardRecipeProps, CardSlots,
-};
 use crate::theme::use_theme;
-
-/// Visual elevation and border style for [`Card`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CardVariant {
-    /// Raised surface with border and subtle light-mode drop shadow.
-    #[default]
-    Elevated,
-    /// Base surface framed with a crisp 1px border and no shadow.
-    Outlined,
-    /// Soft tinted surface without drop shadow.
-    Subtle,
-}
+pub use separator::Separator;
+pub use toolbar::{Toolbar, ToolbarGroup, ToolbarVariant};
 
 /// Flex stack container supporting horizontal or vertical layout with theme-aware spacing.
 #[component]
@@ -316,138 +310,4 @@ pub fn Spacer(
             }
             sb.merge_opt(nv_style.get().as_ref())
         })
-}
-
-/// Accessible divider rule (`accessibilityRole="separator"`).
-#[component]
-pub fn Separator(
-    #[prop(default)] orientation: Prop<Orientation>,
-    #[prop(default)] margin: OptProp<f32>,
-    #[prop(default)] class: Prop<StyleSpec>,
-    #[prop(default)] slots: crate::recipes::SeparatorSlots,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    #[prop(default)] with: ModifierList,
-    #[prop(default)] test_id: OptTextProp,
-) -> impl View {
-    let orientation = orientation.into_copy();
-    let margin = margin.into_copy();
-    let class_copy = class.into_copy();
-    let nv_style = nv_style.into_copy();
-    let recipe_theme = try_use_recipe_theme();
-    let crate::recipes::SeparatorSlots { root: slot_root } = slots;
-
-    let mut node = Node::new()
-        .test_id(test_id)
-        .data_slot("separator")
-        .with(with)
-        .aria(AriaProps::new().role(AriaRole::Separator))
-        .class(move || {
-            let props = crate::recipes::SeparatorRecipeProps {
-                vertical: orientation.get() == Orientation::Vertical,
-            };
-            let resolved = match recipe_theme {
-                Some(sig) => sig.with(|rt| rt.resolve_separator(&props)),
-                None => crate::recipes::SeparatorRecipe.resolve_slots(&props),
-            };
-            merge_slot_and_class(resolved.root, slot_root.clone(), class_copy.get())
-        });
-    if margin.is_reactive() || nv_style.is_reactive() || margin.get().is_some() || nv_style.get().is_some() {
-        node = node.style(move || {
-            let mut sb = TypedStyle::new();
-            if let Some(m) = margin.get() {
-                sb = sb.margin(m);
-            }
-            sb.merge_opt(nv_style.get().as_ref())
-        });
-    }
-    node
-}
-
-/// Elevated, outlined, or subtle surface card container with explicit full-property styling.
-///
-/// # Examples
-///
-/// ```
-/// use nativeview_ui::{Card, CardVariant};
-/// use nativeview_view::{view, IntoAnyView};
-///
-/// let _card = view! {
-///     Card(variant: CardVariant::Outlined) {
-///         "Account settings"
-///     }
-/// };
-/// ```
-#[component]
-pub fn Card(
-    #[prop(default)] variant: Prop<CardVariant>,
-    #[prop(default)] padding: OptProp<f32>,
-    #[prop(default)] gap: OptProp<f32>,
-    #[prop(default)] class: Prop<StyleSpec>,
-    #[prop(default)] slots: CardSlots,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    #[prop(default)] with: ModifierList,
-    #[prop(default)] test_id: OptTextProp,
-    children: AnyView,
-) -> impl View {
-    let variant = variant.into_copy();
-    let padding = padding.into_copy();
-    let gap = gap.into_copy();
-    let class = class.into_copy();
-    let nv_style = nv_style.into_copy();
-    let recipe_theme = try_use_recipe_theme();
-    let slot_root = slots.root;
-
-    let root_class = Prop::Derived(Box::new(move || {
-        let props = CardRecipeProps {
-            variant: variant.get(),
-        };
-        let resolved = match recipe_theme {
-            Some(sig) => sig.with(|rt| rt.resolve_card(&props)),
-            None => CardRecipe.resolve_slots(&props),
-        };
-        merge_slot_and_class(resolved.root, slot_root.clone(), class.get())
-    }));
-
-    let mut node = Node::new()
-        .test_id(test_id)
-        .data_slot("card-root")
-        .with(with)
-        .class(root_class)
-        .with(nativeview_view::table_effect(
-            move || {
-                if let Some(s) = nv_style.get() {
-                    if (s.style_mask().bits() & nativeview_style::S_COLOR_SCHEME) != 0 {
-                        return s.style().color_scheme;
-                    }
-                }
-                if nativeview_view::use_theme_values().is_dark {
-                    nativeview_tables::tables::ColorSchemeHint::Dark
-                } else {
-                    nativeview_tables::tables::ColorSchemeHint::Light
-                }
-            },
-            |tx, id, hint| {
-                tx.edit::<nativeview_tables::tables::Visual>(id)
-                    .color_scheme(*hint);
-            },
-        ));
-    if padding.is_reactive()
-        || gap.is_reactive()
-        || nv_style.is_reactive()
-        || padding.get().is_some()
-        || gap.get().is_some()
-        || nv_style.get().is_some()
-    {
-        node = node.style(move || {
-            let mut style = TypedStyle::new();
-            if let Some(p) = padding.get() {
-                style = style.padding(p);
-            }
-            if let Some(g) = gap.get() {
-                style = style.gap(g);
-            }
-            style.merge_opt(nv_style.get().as_ref())
-        });
-    }
-    node.child(children)
 }

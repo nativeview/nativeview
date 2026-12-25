@@ -8,15 +8,13 @@ use nativeview_view::{
     component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, TextProp, View,
 };
 
-#[cfg(feature = "ai")]
-use crate::ai::ReplySuggestions;
 use crate::components::inputs::suggestions::{
     SuggestionDisplayMode, SuggestionItem, SuggestionRenderContext,
 };
 use crate::components::inputs::text::{
     AutofillHint, ConversationContext, InputMode, NativeTextInput, TextInputSpans, TextSelection,
 };
-use crate::components::inputs::field_text::{field_base_id, FieldText};
+use crate::parts::{field_base_id, input_ai_suggestions_view, FieldText};
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, use_tooltip_trigger,
     TooltipTriggerContext,
@@ -95,6 +93,7 @@ pub fn Input(
             disabled: disabled_copy.get(),
             read_only: read_only_copy.get(),
             multiline: multiline_copy.get(),
+            ..InputRecipeProps::default()
         };
         match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_input(&props)),
@@ -113,7 +112,7 @@ pub fn Input(
             let resolved = resolve_slots();
             resolved.field.merge(slot_field.clone())
         })))
-        .with(crate::components::html_tables::html_form_control_name_mod(
+        .with(crate::parts::html_form_control_name_mod(
             name,
         ))
         .input_type(input_type)
@@ -203,37 +202,17 @@ pub fn Input(
         .with(with)
         .class(root_class)
         .style_opt(nv_style)
-        .child(label_view);
-
-    #[cfg(feature = "ai")]
-    let root = {
-        let gated_ctx = OptProp::Derived(Box::new(move || {
-            if secure_copy.get() || disabled_copy.get() || read_only_copy.get() {
-                None
-            } else {
-                conversation_context_copy.get()
-            }
-        }));
-        let mut bar = ReplySuggestions::builder()
-            .context(gated_ctx)
-            .display_mode(suggestion_display_mode);
-        if let Some(cb) = on_suggestion_select {
-            bar = bar.on_select(cb);
-        } else if let Some(change_cb) = on_change {
-            bar = bar.on_select(move |item: SuggestionItem| {
-                if !untrack(|| disabled_copy.get()) && !untrack(|| read_only_copy.get()) {
-                    let _ = change_cb.try_call(item.value);
-                }
-            });
-        }
-        if let Some(renderer) = render_suggestion {
-            bar = bar.render_item(renderer);
-        }
-        root.child(bar.build())
-    };
-
-    #[cfg(not(feature = "ai"))]
-    let _ = (suggestion_display_mode, on_suggestion_select, render_suggestion);
+        .child(label_view)
+        .child(input_ai_suggestions_view(
+            conversation_context_copy,
+            secure_copy,
+            disabled_copy,
+            read_only_copy,
+            suggestion_display_mode,
+            on_suggestion_select,
+            on_change,
+            render_suggestion,
+        ));
 
     root.child(ti.build()).child(err_view)
 }

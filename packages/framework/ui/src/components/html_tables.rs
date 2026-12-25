@@ -31,15 +31,24 @@ use crate::positioning::PositionOptions;
 /// both Web CSS Anchor Positioning / Top-Layer and Skia `LaidOutScene::overlays` stay in sync.
 #[cfg(feature = "overlays")]
 #[derive(Clone, PartialEq)]
-pub(crate) struct OverlaySpec {
+pub struct OverlaySpec {
+    /// Stacking layer of the overlay.
     pub layer: OverlayLayer,
+    /// Anchor element ID for anchored overlays.
     pub anchor_id: String,
+    /// Explicit return-focus element ID restored on unmount.
     pub return_focus_id: String,
+    /// Preferred anchored placement relative to `anchor_id`.
     pub placement: OverlayPlacement,
+    /// Offset in logical pixels between anchor and overlay.
     pub offset_px: f32,
+    /// Minimum clearance from viewport edges in logical pixels.
     pub viewport_padding_px: f32,
+    /// Overlay behavior flags (`OPEN`, `LIGHT_DISMISS`, `CLOSE_ON_ESCAPE`, etc.).
     pub options: OverlayFlags,
+    /// Presentation surface (`Inline` top-layer vs `Native` OS chrome).
     pub presentation: OverlayPresentation,
+    /// Backdrop scrim color painted behind modal overlays.
     pub backdrop_color: Rgba,
 }
 
@@ -47,7 +56,7 @@ pub(crate) struct OverlaySpec {
 impl OverlaySpec {
     /// Modal dialog / sheet painting the theme `scrim` behind it. `close_on_escape: false` keeps
     /// the modal the owner of close requests without closing (`closedby="none"` semantics).
-    pub(crate) fn modal(
+    pub fn modal(
         open: bool,
         close_on_backdrop: bool,
         close_on_escape: bool,
@@ -71,20 +80,20 @@ impl OverlaySpec {
     }
 
     /// Sets the surface presentation mode (`Inline` top-layer vs `Native` OS popover/sheet).
-    pub(crate) fn with_presentation(mut self, presentation: OverlayPresentation) -> Self {
+    pub fn with_presentation(mut self, presentation: OverlayPresentation) -> Self {
         self.presentation = presentation;
         self
     }
 
     /// Sets the explicit return-focus target (`Overlay::return_focus_id`) honored by shared
     /// runtime focus-unmount recovery (`[INV:focus-unmount-recovery]`) across every host.
-    pub(crate) fn with_return_focus_id(mut self, target: Option<String>) -> Self {
+    pub fn with_return_focus_id(mut self, target: Option<String>) -> Self {
         self.return_focus_id = target.unwrap_or_default();
         self
     }
 
     /// Manual (`popover="manual"`) top-layer region: no light dismiss, never a close-request target.
-    pub(crate) fn manual_popover(open: bool) -> Self {
+    pub fn manual_popover(open: bool) -> Self {
         let mut options = OverlayFlags::MANUAL;
         if open {
             options |= OverlayFlags::OPEN;
@@ -104,7 +113,7 @@ impl OverlaySpec {
 
     /// Anchored popover / menu / listbox / tooltip; closes on an unconsumed close request by
     /// default (HTML `popover="auto"` / `"hint"` semantics, see [`Self::with_close_on_escape`]).
-    pub(crate) fn anchored(
+    pub fn anchored(
         layer: OverlayLayer,
         anchor_id: String,
         open: bool,
@@ -140,14 +149,14 @@ impl OverlaySpec {
     }
 
     /// Whether an unconsumed close request (`Escape` / `GoBack`) closes this overlay.
-    pub(crate) fn with_close_on_escape(mut self, close_on_escape: bool) -> Self {
+    pub fn with_close_on_escape(mut self, close_on_escape: bool) -> Self {
         self.options.set(OverlayFlags::CLOSE_ON_ESCAPE, close_on_escape);
         self
     }
 
     /// Whether an outside press closes this overlay (`OverlayFlags::LIGHT_DISMISS`); the
     /// `Popover` / `Menu` layers imply it, a `Hint` (hover card) opts in.
-    pub(crate) fn with_light_dismiss(mut self, light_dismiss: bool) -> Self {
+    pub fn with_light_dismiss(mut self, light_dismiss: bool) -> Self {
         self.options.set(OverlayFlags::LIGHT_DISMISS, light_dismiss);
         self
     }
@@ -155,7 +164,7 @@ impl OverlaySpec {
     /// The HTML `popover` mode these flags mean, so the browser's native top layer can never
     /// disagree with the runtime ([INV:close-request-single-path]).
     #[cfg(feature = "web-html")]
-    pub(crate) fn html_popover_mode(&self) -> PopoverMode {
+    pub fn html_popover_mode(&self) -> PopoverMode {
         let light_dismiss = self.options.light_dismiss_on(self.layer);
         match (self.options.closes_on_escape(), self.layer) {
             (true, OverlayLayer::Hint) => PopoverMode::Hint,
@@ -167,7 +176,7 @@ impl OverlaySpec {
     /// The HTML `<dialog closedby>` these flags mean (the only producer, so the browser's native
     /// dialog can never disagree with the runtime).
     #[cfg(feature = "web-html")]
-    pub(crate) fn html_closed_by(&self) -> ClosedBy {
+    pub fn html_closed_by(&self) -> ClosedBy {
         match (
             self.options.closes_on_escape(),
             self.options.light_dismiss_on(self.layer),
@@ -178,7 +187,8 @@ impl OverlaySpec {
         }
     }
 
-    pub(crate) fn apply(&self, tx: &mut nativeview_store::Transaction<'_>, node: nativeview_store::NodeId) {
+    /// Writes this overlay specification into the node's `Overlay` core table row.
+    pub fn apply(&self, tx: &mut nativeview_store::Transaction<'_>, node: nativeview_store::NodeId) {
         tx.edit::<Overlay>(node)
             .layer(self.layer)
             .anchor_id(&self.anchor_id)
@@ -192,9 +202,10 @@ impl OverlaySpec {
     }
 }
 
+/// Builds HTML5 invoker command, popover target, and form-control modifiers for buttons.
 #[cfg(feature = "web-html")]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn html_invoker_mod(
+pub fn html_invoker_mod(
     button_type: OptTextProp,
     name: OptTextProp,
     value: OptTextProp,
@@ -302,10 +313,11 @@ pub(crate) fn html_invoker_mod(
     mods
 }
 
+/// No-op invoker modifier when `web-html` is disabled.
 #[cfg(not(feature = "web-html"))]
 #[inline]
 #[allow(clippy::too_many_arguments, dead_code)]
-pub(crate) fn html_invoker_mod(
+pub fn html_invoker_mod(
     _button_type: OptTextProp,
     _name: OptTextProp,
     _value: OptTextProp,
@@ -317,8 +329,9 @@ pub(crate) fn html_invoker_mod(
     ModifierList::new()
 }
 
+/// Builds HTML5 `<details>` semantic modifier.
 #[cfg(all(feature = "motion", feature = "web-html"))]
-pub(crate) fn html_details_mod(open: Prop<bool>, group_name: OptTextProp) -> ModifierList {
+pub fn html_details_mod(open: Prop<bool>, group_name: OptTextProp) -> ModifierList {
     let mut mods = ModifierList::new();
     let open = open.into_copy();
     let group_name = group_name.into_copy();
@@ -340,31 +353,35 @@ pub(crate) fn html_details_mod(open: Prop<bool>, group_name: OptTextProp) -> Mod
     mods
 }
 
+/// No-op `<details>` modifier when `web-html` is disabled.
 #[cfg(all(feature = "motion", not(feature = "web-html")))]
 #[inline]
-pub(crate) fn html_details_mod(
+pub fn html_details_mod(
     _open: nativeview_view::Prop<bool>,
     _group_name: OptTextProp,
 ) -> ModifierList {
     ModifierList::new()
 }
 
+/// Builds HTML5 `<summary>` semantic modifier.
 #[cfg(all(feature = "motion", feature = "web-html"))]
-pub(crate) fn html_summary_mod() -> ModifierList {
+pub fn html_summary_mod() -> ModifierList {
     ModifierList::new().with(nativeview_view::table_fn(|tx, node| {
         tx.edit::<HtmlSemantics>(node)
             .element(Some(SemanticElement::Summary));
     }))
 }
 
+/// No-op `<summary>` modifier when `web-html` is disabled.
 #[cfg(all(feature = "motion", not(feature = "web-html")))]
 #[inline]
-pub(crate) fn html_summary_mod() -> ModifierList {
+pub fn html_summary_mod() -> ModifierList {
     ModifierList::new()
 }
 
+/// Builds HTML5 `<dialog>` and `Overlay` table modifiers.
 #[cfg(feature = "overlays")]
-pub(crate) fn html_dialog_mod(
+pub fn html_dialog_mod(
     spec: impl Fn() -> (bool, OverlaySpec, Vec<(String, String)>) + 'static,
 ) -> ModifierList {
     ModifierList::new().with(table_effect(
@@ -396,8 +413,9 @@ pub(crate) fn html_dialog_mod(
     ))
 }
 
+/// Builds HTML5 `<form>` semantic and draft-state `data-*` modifiers.
 #[cfg(feature = "web-html")]
-pub(crate) fn html_form_mod(
+pub fn html_form_mod(
     spec: impl Fn() -> (String, Option<String>, Option<String>, bool, bool, bool) + 'static,
 ) -> ModifierList {
     ModifierList::new().with(table_effect(
@@ -431,16 +449,18 @@ pub(crate) fn html_form_mod(
     ))
 }
 
+/// No-op `<form>` modifier when `web-html` is disabled.
 #[cfg(not(feature = "web-html"))]
 #[inline]
-pub(crate) fn html_form_mod(
+pub fn html_form_mod(
     _spec: impl Fn() -> (String, Option<String>, Option<String>, bool, bool, bool) + 'static,
 ) -> ModifierList {
     ModifierList::new()
 }
 
+/// Builds an HTML5 form-control `name` attribute modifier.
 #[cfg(feature = "web-html")]
-pub(crate) fn html_form_control_name_mod(name: OptTextProp) -> ModifierList {
+pub fn html_form_control_name_mod(name: OptTextProp) -> ModifierList {
     if !name.is_reactive() && name.get().is_none() {
         return ModifierList::new();
     }
@@ -459,15 +479,17 @@ pub(crate) fn html_form_control_name_mod(name: OptTextProp) -> ModifierList {
     }))
 }
 
+/// No-op form-control `name` modifier when `web-html` is disabled.
 #[cfg(not(feature = "web-html"))]
 #[inline]
 #[allow(dead_code)]
-pub(crate) fn html_form_control_name_mod(_name: OptTextProp) -> ModifierList {
+pub fn html_form_control_name_mod(_name: OptTextProp) -> ModifierList {
     ModifierList::new()
 }
 
+/// Builds reactive HTML5 `data-*` attribute modifiers.
 #[cfg(feature = "web-html")]
-pub(crate) fn html_data_attrs_mod(
+pub fn html_data_attrs_mod(
     pairs: impl Fn() -> Vec<(String, String)> + 'static,
 ) -> ModifierList {
     ModifierList::new().with(table_effect(
@@ -485,9 +507,10 @@ pub(crate) fn html_data_attrs_mod(
     ))
 }
 
+/// No-op `data-*` attribute modifier when `web-html` is disabled.
 #[cfg(not(feature = "web-html"))]
 #[inline]
-pub(crate) fn html_data_attrs_mod(
+pub fn html_data_attrs_mod(
     _pairs: impl Fn() -> Vec<(String, String)> + 'static,
 ) -> ModifierList {
     ModifierList::new()
@@ -496,7 +519,7 @@ pub(crate) fn html_data_attrs_mod(
 /// `[popover]` overlay modifier: the popover mode derives from `overlay`'s flags
 /// ([`OverlaySpec::html_popover_mode`]), never from a separate prop.
 #[cfg(feature = "overlays")]
-pub(crate) fn html_popover_mod(
+pub fn html_popover_mod(
     spec: impl Fn() -> (bool, OverlaySpec, Vec<(String, String)>) + 'static,
 ) -> ModifierList {
     ModifierList::new().with(table_effect(
