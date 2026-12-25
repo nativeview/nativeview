@@ -72,7 +72,7 @@ public struct SystemWidgetCenterBridge: NvWidgetCenterBridge {
 
     public func currentConfigurations() throws -> [ActiveWidgetInfo] {
         #if canImport(WidgetKit)
-        guard #available(visionOS 26.0, *) else {
+        guard #available(iOS 17, macOS 14, watchOS 10, visionOS 26.0, *) else {
             throw DirectError.status(ModStatus.unsupported.rawValue)
         }
         let sem = DispatchSemaphore(value: 0)

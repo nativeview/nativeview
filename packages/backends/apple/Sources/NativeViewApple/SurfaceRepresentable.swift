@@ -84,6 +84,7 @@ public struct NvAppleSurfaceRepresentable {
         self.onConfigure = onConfigure
     }
 
+    @MainActor
     public final class Coordinator {
         var attachedSource: NvAppleSurfaceSource?
         var attachedSurfaceId: UInt32 = 0
@@ -109,8 +110,10 @@ public struct NvAppleSurfaceRepresentable {
         }
     }
 
+    @MainActor
     public func makeCoordinator() -> Coordinator { Coordinator() }
 
+    @MainActor
     private static func measure(view: NvAppleSurfaceView, proposal: ProposedViewSize) -> CGSize? {
         let maxW = proposal.width.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 0
         let maxH = proposal.height.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 0
