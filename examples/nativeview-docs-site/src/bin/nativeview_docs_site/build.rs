@@ -51,6 +51,8 @@ pub(crate) struct BuildOptions {
     pub skip_wasm: bool,
     /// Fail when `wasm-opt` is missing instead of publishing a larger bundle.
     pub strict_tools: bool,
+    /// The module `cargo docs-wasm` built, instead of compiling it here.
+    pub wasm: Option<PathBuf>,
     pub web_engine: DocsWebEngine,
     pub web_shell_dist: Option<PathBuf>,
     pub with_examples: bool,

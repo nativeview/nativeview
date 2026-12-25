@@ -99,42 +99,13 @@ pub(crate) fn build_wasm_hydration_bundle(
         return Ok(manifest);
     }
 
-    println!("==> Compiling nativeview-docs-site (wasm32-unknown-unknown, wasm-release)...");
-    let out = Command::new("cargo")
-        .current_dir(repo_root)
-        .env("CARGO_TARGET_DIR", target_dir)
-        .args([
-            "rustc",
-            "--locked",
-            "-p",
-            "nativeview-docs-site",
-            "--lib",
-            "--crate-type",
-            "cdylib",
-            "--no-default-features",
-            "--features",
-            docs_wasm_features_csv(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--profile",
-            "wasm-release",
-            "--message-format=json-render-diagnostics",
-            "--",
-            "-C",
-            "link-arg=--emit-relocs",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|e| format!("failed to invoke cargo for wasm32 build: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("cargo wasm32 build failed with status {}", out.status));
-    }
-
-    let wasm_input = parse_cdylib_artifact(&out.stdout, ArtifactOwner::Name(BUNDLE_STEM), ".wasm")?;
+    let wasm_input = match &opts.wasm {
+        Some(built) => built.clone(),
+        None => compile_docs_wasm(repo_root, target_dir)?,
+    };
     if !wasm_input.is_file() {
         return Err(format!(
-            "expected compiled WASM artifact at {}",
+            "no compiled WASM module at {}",
             wasm_input.display()
         ));
     }
@@ -183,6 +154,23 @@ pub(crate) fn build_wasm_hydration_bundle(
         write_docs_manifest_and_clean(out_dir, &manifest)?;
     }
     Ok(manifest)
+}
+
+/// Runs the `docs-wasm` alias of `.cargo/config.toml` and returns the module cargo built.
+fn compile_docs_wasm(repo_root: &Path, target_dir: &Path) -> Result<PathBuf, String> {
+    println!("==> Compiling nativeview-docs-site (wasm32-unknown-unknown, wasm-release)...");
+    let out = Command::new("cargo")
+        .current_dir(repo_root)
+        .env("CARGO_TARGET_DIR", target_dir)
+        .arg("docs-wasm")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("failed to invoke cargo for wasm32 build: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("cargo wasm32 build failed with status {}", out.status));
+    }
+    parse_cdylib_artifact(&out.stdout, ArtifactOwner::Name(BUNDLE_STEM), ".wasm")
 }
 
 fn build_docs_js_fallback(
@@ -588,5 +576,10 @@ export default async function init(p) {{
             cfg!(feature = "devtools"),
             "browser bundle devtools feature must match host SSR binary to prevent hydration mismatches"
         );
+        // The alias that compiles the bundle, here and in the docs workflow.
+        let config = include_str!("../../../../../.cargo/config.toml");
+        let alias = config.split_once("docs-wasm = [").expect("docs-wasm alias").1;
+        let alias = alias.split_once("]\n").map_or(alias, |(alias, _)| alias);
+        assert!(alias.contains(&format!("\"--features\", \"{}\"", docs_wasm_features_csv())), "{alias}");
     }
 }

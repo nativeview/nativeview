@@ -95,8 +95,52 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Runs beside the two jobs above: it compiles for longer than the example apps take, and fetches
-  # what they built right before the step that needs it.
+  build-site-wasm:
+    name: Build site WASM
+    if: ${{ !inputs.verified_site_run_id }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-docs-build
+        with:
+          cache-key: docs-site-wasm
+
+      - name: Compile the browser half of the site
+        run: cargo docs-wasm > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-wasm
+          path: target/wasm32-unknown-unknown/wasm-release/nativeview_docs_site.wasm
+          if-no-files-found: error
+          retention-days: 1
+
+  build-api-index:
+    name: Build API index
+    if: ${{ !inputs.verified_site_run_id }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-docs-build
+        with:
+          cache-key: docs-api-index
+
+      - name: Generate Rust API reference index (api.nv-api)
+        env:
+          NV_SKIP_CODEGEN: "1"
+        run: cargo run --locked -p nativeview-cli -- docs api --out dist/api.nv-api
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api-index
+          path: dist/api.nv-api
+          if-no-files-found: error
+          retention-days: 1
+
+  # Runs beside the jobs above: it compiles the generator meanwhile, and fetches what they built
+  # right before the step that needs it.
   build-site:
     name: Build Static Landing, Docs & Site
     if: ${{ !inputs.verified_site_run_id }}
@@ -111,11 +155,6 @@ jobs:
       - name: Verify NV ABI bindings
         run: cargo run --locked -p nativeview-abi-codegen -- --check --quiet
 
-      - name: Generate Rust API reference index (api.nv-api)
-        env:
-          NV_SKIP_CODEGEN: "1"
-        run: cargo run --locked -p nativeview-cli -- docs api
-
       - name: Compile the site generator
         env:
           NV_SKIP_CODEGEN: "1"
@@ -129,6 +168,20 @@ jobs:
           name: web-shell-pkg
           path: hosts/web-shell/pkg
 
+      - name: Fetch site WASM
+        uses: ./.github/actions/await-artifact
+        with:
+          job: Build site WASM
+          name: site-wasm
+          path: dist/site-inputs
+
+      - name: Fetch API index
+        uses: ./.github/actions/await-artifact
+        with:
+          job: Build API index
+          name: api-index
+          path: dist/site-inputs
+
       - name: Build static SSR Landing, Docs & Examples site
         env:
           NV_SKIP_CODEGEN: "1"
@@ -139,6 +192,8 @@ jobs:
             --base-path "" \
             --site-url https://nativeview.org \
             --web-shell-dist hosts/web-shell \
+            --api-index dist/site-inputs/api.nv-api \
+            --wasm dist/site-inputs/nativeview_docs_site.wasm \
             --strict-tools
 
       - name: Verify packed split routes in Chrome

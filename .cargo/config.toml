@@ -16,3 +16,11 @@ rustflags = ["-C", "split-debuginfo=unpacked"]
 nv = "run --package nativeview-cli --"
 xtask = "run --package nativeview-xtask --"
 repo = "run --quiet --package nativeview-repo-tools --"
+# The browser half of the docs site, as `nativeview-docs-site build` and the docs workflow compile it.
+docs-wasm = [
+    "rustc", "--locked", "--package", "nativeview-docs-site", "--lib", "--crate-type", "cdylib",
+    "--no-default-features", "--features", "web,devtools",
+    "--target", "wasm32-unknown-unknown", "--profile", "wasm-release",
+    "--message-format", "json-render-diagnostics",
+    "--", "-C", "link-arg=--emit-relocs",
+]

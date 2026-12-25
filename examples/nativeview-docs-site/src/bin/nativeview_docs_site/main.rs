@@ -115,6 +115,7 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
                 site_url: nativeview_docs_site::site::SITE_URL.to_owned(),
                 skip_wasm: false,
                 strict_tools: false,
+                wasm: None,
                 web_engine: wasm_bundle::DocsWebEngine::Wasm,
                 web_shell_dist: None,
                 with_examples: false,
@@ -142,6 +143,10 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
                     }
                     Some("--skip-wasm") => opts.skip_wasm = true,
                     Some("--strict-tools") => opts.strict_tools = true,
+                    Some("--wasm") => {
+                        i += 1;
+                        opts.wasm = Some(PathBuf::from(require_os_arg(args, i, "--wasm")?));
+                    }
                     Some("--web-engine") => {
                         i += 1;
                         let raw = require_utf8_arg(args, i, "--web-engine")?;
