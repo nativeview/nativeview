@@ -12,4 +12,5 @@ mod desktop_text_maturity;
 mod multiline;
 mod paint;
 mod paint_invalidation;
+mod region;
 mod spans;

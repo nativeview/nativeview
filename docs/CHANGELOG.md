@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Several text fields as one text on Skia
+
+- **`TextRegion` on Skia desktop** (`TextRegionEditor` in `packages/modules/text-input/src/editing/region/`): selection by mouse and keys over several fields, arrows that keep their horizontal place, and the same commands to the app as on the web. An editor is written once.
+- **Edit handlers may edit more than one node**: `EditCtx::rect_of` tells where the others are, `EditHandler::take_repaint` which of them look different, and `caret_node` where the caret is.
+- **Every system can bring others along** on Skia too (`SkiaTableSystem::register_companions`).
+- **A selection the app asks for during a composition** no longer moves the caret, on both.
+
+---
+
 ## Everything on Screen Leads to Its Place in the Source
 
 - **Origins (`origins` feature of `nativeview-view`, `-style`, `-store`, `-app`)**: development builds record where each element, style value, modifier, and component input was written, as the compiler's own file, line, and column. The place is the code that ran, so a branch that was not taken is not in the way. In both example apps each of the 66,589 values that differ from their default leads to its place, checked by a test. `cargo nv dev` turns the feature on by itself; without it nothing is recorded.

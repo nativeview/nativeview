@@ -140,6 +140,7 @@ impl SkiaTableRegistry {
 
     /// Registers a [`SkiaTableSystem`] plugin for its [`SkiaTableSystem::slot`] and refreshes dispatch bitmasks.
     pub fn register<S: SkiaTableSystem>(&mut self, system: S) -> &mut Self {
+        system.register_companions(self);
         let tv = system.may_be_time_varying();
         let ext = system.is_external_texture_system();
         let direct = system.paints_directly();

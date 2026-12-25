@@ -10,6 +10,7 @@ pub mod geometry;
 mod handler;
 mod key;
 pub mod ops;
+mod region;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -25,6 +26,8 @@ use crate::TextInput;
 use field::FieldText;
 use geometry::raw_text_input_value;
 use ops::{effective_value, effective_value_str};
+
+pub use region::TextRegionEditor;
 
 pub use ops::{
     classify_edit_key, delete_backward, delete_forward, is_printable_text, CaretStep, DeleteStep,
@@ -50,6 +53,18 @@ pub(crate) struct TextInputEditState {
     pub(crate) dragging_node: Option<NodeId>,
     /// Viewport x that moving up and down keeps to across shorter lines.
     pub(crate) goal_x: Option<f32>,
+    pub(crate) region: region::RegionState,
+}
+
+/// How a field takes part in the editing: what it shows of it.
+#[derive(Debug, Clone, Default)]
+pub struct FieldFocus {
+    /// Caret, selection, and text being composed, when [`TextFocusState::focused_node`] is the field.
+    pub state: TextFocusState,
+    /// Whether the caret is in it.
+    pub caret: bool,
+    /// Whether it is the focused control itself, not a region around it.
+    pub ring: bool,
 }
 
 impl TextInputEditState {
@@ -141,10 +156,29 @@ impl TextInputEditController {
         f(&st.focus)
     }
 
+    /// What `node` shows of the editing: in a region, a part of the selection may be in it without
+    /// the caret.
+    pub fn field_focus(&self, node: NodeId) -> FieldFocus {
+        let st = self.lock_state();
+        let caret = st.focus.focused_node == Some(node);
+        let ring = caret && st.region.node.is_none();
+        let Some(range) = st.region.selected_in(node) else {
+            return FieldFocus { state: st.focus.clone(), caret, ring };
+        };
+        let mut state = if caret { st.focus.clone() } else { TextFocusState::default() };
+        state.focused_node = Some(node);
+        (state.selection_anchor, state.caret_byte_index) = if caret && state.caret_byte_index == range.start {
+            (range.end, range.start)
+        } else {
+            (range.start, range.end)
+        };
+        FieldFocus { state, caret, ring }
+    }
+
     /// Returns a non-zero paint cache invalidation key when `node` is focused, else `0`.
     pub fn focus_paint_key(&self, node: NodeId) -> u64 {
         let st = self.lock_state();
-        if st.focus.focused_node == Some(node) {
+        if st.focus.focused_node == Some(node) || st.region.selected_in(node).is_some() {
             st.focus_gen.max(1)
         } else {
             0
@@ -154,6 +188,12 @@ impl TextInputEditController {
     /// Effective text value of `node` (including uncommitted uncontrolled edits while focused).
     pub fn value(&self, store: &NodeStore, node: NodeId) -> Option<String> {
         effective_value(&self.lock_state(), store, node)
+    }
+
+    /// The selection in the region with the focus.
+    pub fn region_selection(&self) -> Option<crate::RegionSelection> {
+        let st = self.lock_state();
+        st.region.node.and_then(|_| region::selection(&st))
     }
 
     /// Lays out the text of `node` as it stands on the screen: caret, selection boxes, hits.

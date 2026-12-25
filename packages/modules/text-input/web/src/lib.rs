@@ -39,12 +39,12 @@ use nativeview_backend_web::{
 use nativeview_store::{NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Interaction, paint_watched_slots};
 use nativeview_text_input::{
-    effective_multiline, is_password_input, InputKind, InputMode, TextInput, TextInputEvent,
+    effective_multiline, is_password_input, is_rich, region_of, InputKind, InputMode, TextInput, TextInputEvent,
     TextInputEventBufExt, TextInputRef, TextSelection,
 };
 
 pub use region::TextRegionWebSystem;
-pub use rich::{RICH_STYLE_KEY, RICH_STYLE_RULES, is_rich, write_rich_html};
+pub use rich::{RICH_STYLE_KEY, RICH_STYLE_RULES, write_rich_html};
 pub use sync::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
     web_composition_update, CompositionEndReplay, ImeCompositionGuard, InputSyncTracker,
@@ -165,14 +165,14 @@ fn sync_control_attrs(
     ctx: &mut WebSystemCommitCtx<'_>,
     node: NodeId,
     ti: TextInputRef<'_>,
-    is_rich: bool,
+    rich: bool,
 ) {
     let im = match ti.input_mode() {
         InputMode::Text => "",
         mode => mode.whatwg_token(),
     };
     sync_attr(ctx, node, "inputmode", im);
-    if is_rich {
+    if rich {
         for name in [
             "type", "pattern", "placeholder", "autocomplete", "minlength", "maxlength", "required", "readonly",
         ] {
@@ -253,7 +253,7 @@ impl WebTableSystem for TextInputWebSystem {
     #[inline]
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
         let ti = store.try_row::<TextInput>(node)?;
-        Some(if rich::is_rich(ti) {
+        Some(if is_rich(ti) {
             "div"
         } else if effective_multiline(ti) {
             "textarea"
@@ -272,8 +272,8 @@ impl WebTableSystem for TextInputWebSystem {
         let Some(ti) = store.try_row::<TextInput>(node) else {
             return;
         };
-        if rich::is_rich(ti) {
-            let in_region = region::region_of(store, node).is_some();
+        if is_rich(ti) {
+            let in_region = region_of(store, node).is_some();
             for (name, value) in rich::rich_attrs(ti, in_region) {
                 if let Some(value) = value {
                     write_attr(name, value, out);
@@ -364,7 +364,7 @@ impl WebTableSystem for TextInputWebSystem {
         let Some(ti) = store.try_row::<TextInput>(node) else {
             return false;
         };
-        if rich::is_rich(ti) {
+        if is_rich(ti) {
             write_rich_html(ti.value(), &rich::spans_of(store, ti), out);
             return true;
         }
@@ -485,9 +485,9 @@ impl WebTableSystem for TextInputWebSystem {
             return;
         };
         self.lock_mounted().insert(node);
-        let is_rich = rich::is_rich(ti);
-        let in_region = is_rich && region::region_of(store, node).is_some();
-        if is_rich {
+        let rich = is_rich(ti);
+        let in_region = rich && region_of(store, node).is_some();
+        if rich {
             for (name, value) in rich::rich_attrs(ti, in_region) {
                 sync_attr(ctx, node, name, value.unwrap_or(""));
             }
@@ -506,7 +506,7 @@ impl WebTableSystem for TextInputWebSystem {
         }
         // Attributes first: changing `type` re-sanitizes `.value` and can reset the DOM
         // selection, so value and selection are written onto the final control type.
-        sync_control_attrs(ctx, node, ti, is_rich);
+        sync_control_attrs(ctx, node, ti, rich);
 
         let val = ti.value();
         let value_gen = ti.value_gen();
@@ -514,7 +514,7 @@ impl WebTableSystem for TextInputWebSystem {
         let composing = self.ime.is_composing_node(node) && rich::owns_text(self, node);
         let retagged = ctx.is_retagged();
         #[cfg(target_arch = "wasm32")]
-        let fresh = is_rich && ctx.live_element.is_some_and(|el| self.mount_rich(store, node, ti, el));
+        let fresh = rich && ctx.live_element.is_some_and(|el| self.mount_rich(store, node, ti, el));
         #[cfg(target_arch = "wasm32")]
         let live_shown = match rich::events::lock(&self.rich_fields).get(node) {
             Some(field) if !fresh => Some(field.shown().to_owned()),
@@ -532,7 +532,7 @@ impl WebTableSystem for TextInputWebSystem {
             retagged,
         );
         #[cfg(target_arch = "wasm32")]
-        let value_written = if is_rich {
+        let value_written = if rich {
             self.show_rich(store, node, ti, write_value || fresh, composing)
         } else {
             write_value && ctx.live_element.is_some_and(|el| write_dom_control_value(el, val))
@@ -574,7 +574,7 @@ impl WebTableSystem for TextInputWebSystem {
         }
         let val = ti.value();
         self.lock_sync_tracker().on_backend_value_sync(node, val);
-        let value_written = if rich::is_rich(ti) {
+        let value_written = if is_rich(ti) {
             self.mount_rich(store, node, ti, el);
             self.show_rich(store, node, ti, true, false)
         } else {

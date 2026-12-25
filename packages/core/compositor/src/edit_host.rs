@@ -41,6 +41,18 @@ pub trait EditHostBackend {
     fn invalidate_edit_node_paint(&mut self, store: &NodeStore, node: NodeId);
 }
 
+/// Repaints what a control changed besides itself.
+fn repaint_others<B: EditHostBackend + ?Sized>(host: &mut B, store: &NodeStore) {
+    let mut others = Vec::new();
+    host.edit_table_registry()
+        .for_each_edit_handler(|h| h.take_repaint(&mut |node| others.push(node)));
+    for node in others {
+        if store.is_live(node) {
+            host.invalidate_edit_node_paint(store, node);
+        }
+    }
+}
+
 /// Focused-control [`EditHandler`] host shared across retained compositor backends.
 pub trait RetainedEditHost: EditHostBackend {
     /// Returns `true` when `node_id` is live and owned by a registered [`EditHandler`].
@@ -112,7 +124,7 @@ pub trait RetainedEditHost: EditHostBackend {
     fn ime_cursor_rect(&self, store: &NodeStore) -> Option<LayoutRect> {
         let id = self.edit_focused_node()?;
         let handler = self.edit_table_registry().edit_handler_for(store, id)?;
-        let visual_rect = self.edit_visual_rect_of(store, id)?;
+        let visual_rect = self.edit_visual_rect_of(store, handler.caret_node(id)?)?;
         handler.ime_cursor_rect(
             store,
             id,
@@ -142,12 +154,14 @@ pub trait RetainedEditHost: EditHostBackend {
                 timestamp,
                 scale_factor: self.edit_scale_factor(),
                 events,
+                rect_of: &|node| self.edit_visual_rect_of(store, node),
             };
             self.edit_table_registry()
                 .dispatch_edit_ime(&mut ctx, id, event)
         };
         if out.visual_changed {
             self.invalidate_edit_node_paint(store, id);
+            repaint_others(self, store);
         }
         out
     }
@@ -172,6 +186,7 @@ pub trait RetainedEditHost: EditHostBackend {
                 timestamp,
                 scale_factor: self.edit_scale_factor(),
                 events,
+                rect_of: &|node| self.edit_visual_rect_of(store, node),
             };
             self.edit_table_registry().dispatch_edit_key(
                 &mut ctx,
@@ -183,6 +198,7 @@ pub trait RetainedEditHost: EditHostBackend {
         };
         if dirty {
             self.invalidate_edit_node_paint(store, id);
+            repaint_others(self, store);
         }
         Some(out)
     }
@@ -249,11 +265,13 @@ pub trait RetainedEditHost: EditHostBackend {
                 timestamp,
                 scale_factor: self.edit_scale_factor(),
                 events,
+                rect_of: &|node| self.edit_visual_rect_of(store, node),
             };
             handler.handle_pointer_down(&mut ctx, id, x, y, visual_rect, click_count)
         };
         if changed {
             self.invalidate_edit_node_paint(store, id);
+            repaint_others(self, store);
         }
         changed
     }
@@ -279,12 +297,14 @@ pub trait RetainedEditHost: EditHostBackend {
                 timestamp,
                 scale_factor: self.edit_scale_factor(),
                 events,
+                rect_of: &|node| self.edit_visual_rect_of(store, node),
             };
             self.edit_table_registry()
                 .find_edit_handler(|h| h.handle_pointer_move(&mut ctx, focused, x, y, visual_rect))
         };
         if let Some(id) = changed_id {
             self.invalidate_edit_node_paint(store, id);
+            repaint_others(self, store);
         }
         changed_id
     }
@@ -321,12 +341,14 @@ pub trait RetainedEditHost: EditHostBackend {
                 timestamp,
                 scale_factor: self.edit_scale_factor(),
                 events,
+                rect_of: &|node| self.edit_visual_rect_of(store, node),
             };
             self.edit_table_registry()
                 .dispatch_a11y_edit(&mut ctx, node, op)?
         };
         if out.visual_changed {
             self.invalidate_edit_node_paint(store, node);
+            repaint_others(self, store);
         }
         Some(out)
     }

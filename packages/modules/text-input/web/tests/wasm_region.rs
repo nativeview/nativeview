@@ -424,15 +424,22 @@ fn a_composition_over_several_fields_starts_in_the_first() {
     let (node, at) = page.place((0, 1));
     let text: web_sys::Text = node.unchecked_into();
     text.insert_data(at, "に").expect("insert");
+    selection().collapse_with_offset(Some(&text), at + 1).expect("caret");
     page.compose("compositionupdate", "に");
     let (first, gone) = (page.fields[0], page.rows.split_off(1));
+    let region = page.region;
     page.commit(|tx| {
         tx.edit::<TextInput>(first).value("oree");
+        tx.edit::<TextRegion>(region)
+            .anchor_field(first.raw())
+            .focus_field(first.raw())
+            .selection_gen(1);
         for row in gone {
             tx.remove(row);
         }
     });
     assert_eq!(page.shown(), ["oにne"]);
+    assert_eq!(selection().focus_offset(), at + 1, "the caret is the user's");
     page.compose("compositionend", "に");
     let shown = page.shown();
     assert_eq!(shown.len(), 1);

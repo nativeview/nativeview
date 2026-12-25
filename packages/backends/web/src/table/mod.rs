@@ -23,6 +23,7 @@ use nativeview_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, TableSlot};
 
 mod trait_impl;
 pub use trait_impl::register_lazy_web_systems;
+mod caps;
 pub mod css_lock;
 mod ctx;
 mod decoration;
@@ -58,7 +59,8 @@ pub(crate) use ssr::effective_tab_index;
 pub(crate) use ssr::write_plugin_and_core_ssr_attrs;
 pub use overlay::{DomOverlayCommitCtx, DomOverlayLayer};
 pub(crate) use overlay::OverlaySlot;
-pub use registry::{WebTableCaps, WebTableRegistry, WebTableSystem, DECORATION_ATTR};
+pub use caps::WebTableCaps;
+pub use registry::{WebTableRegistry, WebTableSystem, DECORATION_ATTR};
 pub use crate::sanitize::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};
 
 /// Per-node retained DOM/mirror state maintained by [`WebStoreRenderer`].

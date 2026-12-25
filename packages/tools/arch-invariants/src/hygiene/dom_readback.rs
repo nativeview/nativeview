@@ -83,6 +83,7 @@ pub const ALLOWED_READS: &[(&str, &str, &str)] = &[
     ("packages/modules/island/web/src/loader.rs", "", "the island loader bootstraps islands from server markup"),
     ("packages/modules/native-component/web/src/wasm.rs", "component_event", "event bridge: identifies the dispatching element"),
     ("packages/modules/charts/web/src/lib.rs", "", "selection events resolve and restyle the tiles of the chart's own inner SVG markup"),
+    ("packages/modules/text-input/web/src/rich/", "", "a `contenteditable` field: input methods, spell checkers and translators write into it (ADR-019)"),
     ("packages/modules/image/web/src/emulation.rs", "px", "computed border and padding widths are browser-owned layout"),
 ];
 
@@ -96,6 +97,7 @@ pub const ALLOWED_CORE_WRITES: &[(&str, &str)] = &[
     ("packages/modules/segmented-control/web/src/dom.rs", "patches aria-checked, tabindex and disabled on the segment buttons of its own inner HTML (`patch_inner_html`), not node elements"),
     ("packages/modules/stepper/web/src/dom.rs", "patches tabindex and disabled on the two buttons of its own inner HTML (`patch_inner_html`), not node elements"),
     ("packages/modules/haptics/web/src/overlay.rs", "configures aria-hidden, tabindex, and inline style on its own detached <label><input switch> decoration elements"),
+    ("packages/modules/text-input/web/src/rich/dom.rs", "the runs of formatted text the field creates itself"),
 ];
 
 /// Attribute names the core sync owns on every element it mounts.

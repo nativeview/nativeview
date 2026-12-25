@@ -101,7 +101,7 @@ pub use conversation::{
 pub use hints::{AutofillHint, InputKind, InputMode};
 pub use region::{
     RegionCommand, RegionSelection, TextCommand, TextPlace, TextRegion, TextRegionEvent,
-    TextRegionEventBufExt, TextRegionRef, TextRegionValue,
+    TextRegionEventBufExt, TextRegionRef, TextRegionValue, region_fields, region_of,
 };
 pub use selection::{
     decode_selection_payload, encode_selection_payload, utf16_offset_to_utf8_byte,
@@ -406,6 +406,16 @@ pub fn text_input_selection(ev: &ValidatedEvent<'_>) -> Option<TextSelection> {
         }
         _ => None,
     }
+}
+
+/// Whether a field may show formatted text: it is [`TextInput::rich`], and no password, number,
+/// address, or field with an [`TextInput::autofill`] hint.
+#[inline]
+pub fn is_rich(row: TextInputRef<'_>) -> bool {
+    row.rich()
+        && !is_password_input(row)
+        && matches!(row.input_kind(), InputKind::Text | InputKind::Search)
+        && row.autofill().is_none()
 }
 
 /// The single password rule: a [`TextInput`] is a password field when it is `secure` **or** has

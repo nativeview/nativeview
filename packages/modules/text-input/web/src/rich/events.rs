@@ -369,7 +369,7 @@ pub(crate) fn attach(ctx: &mut WebRootEventsCtx<'_>, rich: &Rich) {
         false,
         on(|rich, ev| {
             if rich.region_at(ev).is_some() {
-                rich.fields().select_wanted();
+                rich.fields().select_wanted(false);
             } else if let Some((node, _)) = rich.field_at(ev)
                 && let Some(field) = rich.fields().get_mut(node)
             {
