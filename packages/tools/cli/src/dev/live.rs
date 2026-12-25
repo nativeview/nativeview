@@ -181,8 +181,8 @@ impl Live {
     }
 
     /// Computes `(base_generation, encoded PlaceRemap)` mapping `next` back to the native build
-    /// currently running on hosts. Files saved while the running build was in flight are marked
-    /// `fallback_unmapped: true` so hydration tries the remapped key first and falls back on miss.
+    /// currently running on hosts. Files saved while the running build was in flight (`unsure`)
+    /// are marked `ambiguous: true` so callsite-keyed signals reset cleanly instead of swapping.
     pub(crate) fn compute_place_remap(&self, next: &WatchSnapshot) -> (u64, Vec<u8>) {
         if self.native_base_gen == 0 {
             return (0, Vec::new());
@@ -190,6 +190,14 @@ impl Live {
         let sources = self.sources.lock();
         let mut files = Vec::new();
         for (path, new_text) in &next.rs_files {
+            if self.unsure.contains(path) {
+                files.push(FilePlaceRemap {
+                    file: self.compiled_name(path),
+                    hunks: Vec::new(),
+                    ambiguous: true,
+                });
+                continue;
+            }
             let Some(old_text) = sources.built(path) else {
                 continue;
             };
@@ -204,7 +212,7 @@ impl Live {
                 files.push(FilePlaceRemap {
                     file: self.compiled_name(path),
                     hunks,
-                    fallback_unmapped: self.unsure.contains(path),
+                    ambiguous: false,
                 });
             }
         }
@@ -220,6 +228,14 @@ impl Live {
         };
         let mut files = Vec::new();
         for (path, new_text) in &next.rs_files {
+            if base.unsure.contains(path) {
+                files.push(FilePlaceRemap {
+                    file: self.compiled_name(path),
+                    hunks: Vec::new(),
+                    ambiguous: true,
+                });
+                continue;
+            }
             let Some(old_text) = base.files.get(path) else {
                 continue;
             };
@@ -232,7 +248,7 @@ impl Live {
                 files.push(FilePlaceRemap {
                     file: self.compiled_name(path),
                     hunks,
-                    fallback_unmapped: base.unsure.contains(path),
+                    ambiguous: false,
                 });
             }
         }
@@ -240,6 +256,7 @@ impl Live {
     }
 
     /// Both native and web hosts run the initial build made from `snap` (generation 1).
+    #[cfg(test)]
     pub(crate) fn adopt_snapshot(&mut self, snap: WatchSnapshot) {
         self.adopt_web_snapshot(1, &snap);
         self.adopt_native_snapshot(1, snap);

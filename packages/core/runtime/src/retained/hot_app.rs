@@ -421,13 +421,15 @@ impl ManagedHotApp {
     }
 
     /// Transactionally reloads from `new_dylib_path` for `surface_id`, preserving state snapshots,
-    /// mount props, host/direct/wake bindings, and [`SharedTickHooks`].
-    /// Transactionally reloads the app from `new_dylib_path`, ensuring the loaded generation is at
-    /// least `min_generation` (and strictly greater than the previous generation).
+    /// mount props, host/direct/wake bindings, and [`SharedTickHooks`], and ensuring the loaded
+    /// generation is at least `min_generation` (and strictly greater than the previous generation).
     ///
     /// Optional encoded `PlaceRemap` bytes are attached onto the captured `NVSS` state snapshot
     /// **only** when `base_generation != 0 && self.generation == base_generation`, preventing
-    /// wrong-base remaps from corrupting surviving signals.
+    /// wrong-base remaps from corrupting surviving signals. Late-connecting hosts that boot an
+    /// already-advanced build start at generation `1` and fail safe on their first reload (skipping
+    /// remap rather than risking wrong-base corruption), syncing `self.generation` for all
+    /// subsequent reloads.
     pub fn reload(
         &mut self,
         new_dylib_path: &Path,

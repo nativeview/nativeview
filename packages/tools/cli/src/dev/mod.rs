@@ -508,7 +508,8 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     };
 
     let initial_snapshot = live::Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, &[]);
-    let initial_ok = build_once(1, &[], "initial", None, &BuildRemap::default()).native_ok;
+    let initial_outcome = build_once(1, &[], "initial", None, &BuildRemap::default());
+    let initial_ok = initial_outcome.native_ok;
     if initial_ok {
         start_pair_server();
     }
@@ -529,19 +530,12 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let web_lock = Arc::clone(&web_lock);
         let dev_log = Arc::clone(&dev_log);
         move || match web::rebuild_dev_web(
-            &web_topology_for_sync,
-            &app_for_sync,
-            sdk_for_sync.as_ref(),
-            &manifest_for_sync,
-            &web_toolchain_slot,
-            &web_lock,
-            &dev_log,
+            &web_topology_for_sync, &app_for_sync, sdk_for_sync.as_ref(), &manifest_for_sync,
+            &web_toolchain_slot, &web_lock, &dev_log,
         ) {
-            Ok(Some(hash)) => dev_log.info(&format!("[tier-1] synced standalone web PWA ({hash})")),
-            Ok(None) => {}
-            Err(err) => dev_log.error(&format!(
-                "[dev] standalone web PWA sync failed after Tier-1 patch: {err}"
-            )),
+            Ok(Some(hash)) => { dev_log.info(&format!("[tier-1] synced standalone web PWA ({hash})")); true }
+            Ok(None) => false,
+            Err(err) => { dev_log.error(&format!("[dev] standalone web PWA sync failed after Tier-1 patch: {err}")); false }
         }
     };
 
@@ -552,7 +546,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         excluded_dirs,
         force_tier2_for_web,
         sync_standalone_web_on_tier1,
-        initial_ok,
+        initial_outcome,
         initial_snapshot,
         ws_hub,
         pair_tx_slot: Arc::clone(&pair_tx_slot),

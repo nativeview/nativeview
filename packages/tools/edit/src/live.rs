@@ -275,8 +275,8 @@ fn edit(
 }
 
 fn at(source: &Source<'_>, offset: usize, code: Code) -> LiveEdit {
-    let place = source.lex.line_col(offset);
-    LiveEdit { line: place.line, column: place.col, code }
+    let (line, column) = crate::change::display_position(source.src(), offset);
+    LiveEdit { line, column, code }
 }
 
 /// The text of the string `literal`.

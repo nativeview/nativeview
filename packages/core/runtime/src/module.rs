@@ -218,8 +218,9 @@ impl RuntimeModule {
     ///    and **zero** Gen `N` surfaces are mutated.
     /// 6. Atomically commits Gen `N+1` across all locked surfaces, drops write locks, destroys all
     ///    Gen `N` handles outside locks, flushes wakes, and finally drops Gen `N`'s `NvAppModule`.
-    /// Transactionally reloads this module from `new_path`, attaching optional encoded
-    /// `PlaceRemap` bytes onto each captured `NVSS` state snapshot before restoring into Gen N+1.
+    ///
+    /// Optional encoded `PlaceRemap` bytes are attached onto each captured `NVSS` state snapshot
+    /// before restoring into Gen `N+1`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn reload(
         &self,

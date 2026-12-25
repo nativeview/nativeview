@@ -9,7 +9,7 @@ mod serve;
 mod tests;
 mod text;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -69,7 +69,7 @@ impl Sources {
             }
             self.project.built_from(path.clone(), build, text);
         }
-        let retained: Vec<PathBuf> = self
+        let retained: HashSet<PathBuf> = self
             .project
             .documents()
             .filter(|(_, doc)| doc.text_of(build).is_some())
@@ -77,7 +77,7 @@ impl Sources {
             .collect();
         // Retain files present in the build snapshot OR still present on disk (e.g. a `Created`
         // file written while the build was running must keep its undo history).
-        self.project.retain_files(|path| retained.iter().any(|keep| keep == path) || path.exists());
+        self.project.retain_files(|path| retained.contains(path) || path.exists());
     }
 
     /// Somebody saved `text` in the file `path`.
@@ -285,20 +285,28 @@ impl Sources {
         }
     }
 
-    /// Opens `place` in the editor of the developer.
+    /// Opens `place` in the editor of the developer, converting rustc display-width columns to
+    /// 1-based Unicode character columns expected by external editors (`code`, `zed`, etc.).
     pub(crate) fn open(&self, place: &SourcePlace) -> Result<(), String> {
         let path = self
             .roots
             .find(&place.file)
             .ok_or_else(|| format!("{} is not in the source of this app", place.file))?;
-        let (line, col) = self.now(place).unwrap_or((place.line, place.col));
+        let (line, col) = self.editor_position(place, &path).unwrap_or((place.line, place.col));
         editor::open(&path, line, col)
     }
 
-    /// Line and column where `place` is now.
-    fn now(&self, place: &SourcePlace) -> Option<(u32, u32)> {
-        let found = self.find(place).ok()?;
-        Some(self.project.document(&found.path)?.position(found.offset))
+    /// 1-based `(line, character column)` where `place` stands now for external editors.
+    pub(crate) fn editor_position(&self, place: &SourcePlace, path: &Path) -> Option<(u32, u32)> {
+        if let Ok(found) = self.find(place)
+            && let Some(doc) = self.project.document(&found.path)
+        {
+            return Some(doc.char_position(found.offset));
+        }
+        let text = std::fs::read_to_string(path).ok()?;
+        let doc = Document::new(text);
+        let off = doc.offset(place.line, place.col)?;
+        Some(doc.char_position(off))
     }
 
     /// What a client is told after a request.

@@ -14,11 +14,11 @@ use super::ScopeTree;
 ///
 /// Counts `0, 1, 2, …` independently for each distinct `(file, line, col)` callsite within a
 /// scope so inserting, deleting, or reordering another `Signal::new` in the same scope never
-/// shifts surviving signals' keys. Stores up to 16 distinct callsites inline with zero heap
+/// shifts surviving signals' keys. Stores up to 4 distinct callsites inline with zero heap
 /// allocation, spilling to `Vec` only beyond that.
 #[derive(Default)]
 pub(crate) struct CallsiteOrdinals {
-    inline: [(u64, u32); 16],
+    inline: [(u64, u32); 4],
     inline_len: u8,
     overflow: Vec<(u64, u32)>,
 }

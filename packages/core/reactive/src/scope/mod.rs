@@ -609,7 +609,7 @@ pub fn dispose_scope_with_payload(scope: ScopeId, payload: &mut dyn Any) {
 }
 
 /// Captures all live, non-volatile [`crate::StateSlab`] slots owned by `scope` and its alive
-/// descendant scopes into an `NVSS` v1 binary snapshot.
+/// descendant scopes into an `NVSS` v2 binary snapshot.
 ///
 /// The snapshot preserves the subtree root's deterministic `path_hash` so remounting the subtree
 /// later via [`with_scope_snapshot`] restores every call-site-keyed [`crate::Signal`] and

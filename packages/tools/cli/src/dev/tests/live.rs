@@ -380,7 +380,7 @@ impl Daemon {
             excluded_dirs: vec![app.dir.join("target")],
             force_tier2_for_web: false,
             sync_standalone_web_on_tier1: false,
-            initial_ok: true,
+            initial_outcome: BuildOutcome::ok(true, true),
             initial_snapshot: Live::snapshot(&[src], &[], &[], &[]),
             ws_hub: Arc::clone(&hub),
             pair_tx_slot: Arc::new(Mutex::new(None)),
@@ -394,7 +394,7 @@ impl Daemon {
             let ok = built.send(why.unwrap_or_default().to_owned()).is_ok();
             BuildOutcome::ok(ok, ok)
         };
-        let watch_loop = std::thread::spawn(move || run_watch_loop(state, build, || {}, || {}));
+        let watch_loop = std::thread::spawn(move || run_watch_loop(state, build, || {}, || false));
         Self { app, coord, hub, triggers, builds, watch_loop: Some(watch_loop) }
     }
 

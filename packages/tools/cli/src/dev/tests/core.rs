@@ -524,7 +524,7 @@ fn tier2_place_remap_tracks_line_and_column_shifts_between_builds() {
 }
 
 #[test]
-fn native_and_web_build_bases_stay_independent_and_unsure_sets_fallback_unmapped() {
+fn native_and_web_build_bases_stay_independent_and_unsure_sets_ambiguous() {
     use nativeview_abi::{PlaceRemap, RemappedPlace};
     use nativeview_codec::NvDecode as _;
 
@@ -573,20 +573,17 @@ fn native_and_web_build_bases_stay_independent_and_unsure_sets_fallback_unmapped
     assert_eq!(nat_remap3.map_to_old("app/src/page.rs", 11, 13), RemappedPlace::Moved(7, 13));
     assert_eq!(web_remap3.map_to_old("app/src/page.rs", 11, 13), RemappedPlace::Moved(2, 13));
 
-    // Unsure file (modified right at/after snapshot timestamp) sets fallback_unmapped = true.
+    // Unsure file (modified right at/after snapshot timestamp) sets ambiguous = true even when
+    // the file text matches the snapshot (because the running build's compiled text is unknown).
     let mut snap_unsure = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
     snap_unsure.taken = Some(std::time::SystemTime::UNIX_EPOCH);
     live.adopt_native_snapshot(3, snap_unsure);
-    let v4 = format!("// g4\n{v3}");
-    std::fs::write(src.join("page.rs"), &v4).unwrap();
-    let snap4 = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
-    let (nat_b4, nat_raw4) = live.compute_place_remap(&snap4);
+    let snap_same = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
+    let (nat_b4, nat_raw4) = live.compute_place_remap(&snap_same);
     assert_eq!(nat_b4, 3);
     let nat_remap4 = PlaceRemap::decode_exact(&nat_raw4).unwrap();
-    assert!(
-        nat_remap4.files[0].fallback_unmapped,
-        "unsure file must set fallback_unmapped=true"
-    );
+    assert!(nat_remap4.files[0].ambiguous, "unsure file must set ambiguous=true");
+    assert_eq!(nat_remap4.map_to_old("app/src/page.rs", 11, 13), RemappedPlace::Replaced);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

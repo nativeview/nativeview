@@ -602,6 +602,21 @@ pub(crate) fn callsite_fingerprint(file: &str, line: u32, col: u32) -> u64 {
     xxh64(&buf, 0)
 }
 
+/// Derives a deterministic 64-bit slot key from an already-computed [`callsite_fingerprint`],
+/// `scope_path_hash`, and per-callsite `ordinal` (`xxh64`) without re-hashing the file path.
+#[inline]
+pub(crate) fn slot_key_from_fingerprint(
+    cs_hash: u64,
+    scope_path_hash: u64,
+    ordinal: u32,
+) -> u64 {
+    let mut buf = [0u8; 20];
+    buf[0..8].copy_from_slice(&cs_hash.to_le_bytes());
+    buf[8..16].copy_from_slice(&scope_path_hash.to_le_bytes());
+    buf[16..20].copy_from_slice(&ordinal.to_le_bytes());
+    xxh64(&buf, 0)
+}
+
 /// Computes a deterministic 64-bit slot key from a call site + per-callsite ordinal (`xxh64`).
 #[inline]
 pub fn callsite_slot_key(
@@ -611,12 +626,5 @@ pub fn callsite_slot_key(
     scope_path_hash: u64,
     ordinal: u32,
 ) -> u64 {
-    let file_hash = xxh64(file.as_bytes(), 0);
-    let mut buf = [0u8; 28];
-    buf[0..8].copy_from_slice(&file_hash.to_le_bytes());
-    buf[8..12].copy_from_slice(&line.to_le_bytes());
-    buf[12..16].copy_from_slice(&col.to_le_bytes());
-    buf[16..24].copy_from_slice(&scope_path_hash.to_le_bytes());
-    buf[24..28].copy_from_slice(&ordinal.to_le_bytes());
-    xxh64(&buf, 0)
+    slot_key_from_fingerprint(callsite_fingerprint(file, line, col), scope_path_hash, ordinal)
 }

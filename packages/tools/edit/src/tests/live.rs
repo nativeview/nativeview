@@ -424,3 +424,64 @@ fn edits_of_calls_add_up_to_the_new_source() {
         assert_eq!(shown(&["gap(3.0)"], built.find(" c ").unwrap()), expected(&second), "{now}");
     }
 }
+
+#[test]
+fn live_edits_columns_match_rustc_location_for_tabs_cjk_and_emoji() {
+    struct StyleProbe;
+    impl StyleProbe {
+        fn new() -> Self {
+            Self
+        }
+        #[track_caller]
+        fn gap(self, _: f32) -> &'static core::panic::Location<'static> {
+            core::panic::Location::caller()
+        }
+    }
+
+    // "StyleProbe" and "TypedStyle" are both 10 ASCII chars, so replacing StyleProbe -> TypedStyle
+    // preserves every exact line and column reported by rustc's `Location::caller()`.
+    #[rustfmt::skip]
+    let locs = [
+	    StyleProbe::new().gap(1.0),
+        /*中文*/ StyleProbe::new().gap(1.0),
+        /*😀*/ StyleProbe::new().gap(1.0),
+        /* 合計 + éé + é */ StyleProbe::new().gap(1.0),
+    ];
+
+    let src = include_str!("live.rs");
+    let first = locs[0].line() as usize;
+    let last = locs[locs.len() - 1].line() as usize;
+    let lines: Vec<String> = src
+        .lines()
+        .enumerate()
+        .map(|(idx, line)| {
+            let n = idx + 1;
+            if n == 1 {
+                "fn probe() {".to_owned()
+            } else if n == first - 1 {
+                "let _ = [".to_owned()
+            } else if (first..=last).contains(&n) {
+                line.replace("StyleProbe", "TypedStyle")
+            } else if n == last + 1 {
+                "];".to_owned()
+            } else if n == last + 2 {
+                "}".to_owned()
+            } else {
+                String::new()
+            }
+        })
+        .collect();
+    let built = lines.join("\n");
+    let now = built.replace(".gap(1.0)", ".gap(9.0)");
+    let got = edits(&built, &now);
+    let places: Vec<(u32, u32)> = got.iter().map(|e| (e.line, e.column)).collect();
+    for loc in locs {
+        assert!(
+            places.contains(&(loc.line(), loc.column())),
+            "expected live_edits to emit rustc Location {}:{}, got {:?}",
+            loc.line(),
+            loc.column(),
+            places
+        );
+    }
+}

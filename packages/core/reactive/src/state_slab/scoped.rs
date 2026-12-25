@@ -1,5 +1,5 @@
 //! Scoped subtree dehydration (`dump_scope_subtree`) and scoped rehydration
-//! (`with_scope_snapshot`) built directly on `StateSlab` and `NVSS` v1 snapshots.
+//! (`with_scope_snapshot`) built directly on `StateSlab` and `NVSS` v2 snapshots.
 
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ use crate::runtime::{in_scope, RuntimeInner};
 use super::snapshot::{ParsedSnapshot, SnapshotError, SLOT_HEADER_BYTES, SNAPSHOT_HEADER_BYTES};
 use super::{SlotHeader, StateSlab, SLOT_STORAGE_BYTES, SLOT_VOLATILE};
 
-/// Non-live metadata header flag used to carry subtree root metadata inside an `NVSS` v1 snapshot
+/// Non-live metadata header flag used to carry subtree root metadata inside an `NVSS` v2 snapshot
 /// without affecting `by_key` lookups, slot counts, or snapshot diffs.
 pub(crate) const SLOT_SCOPE_META: u32 = STATE_SLOT_SCOPE_META;
 
@@ -102,7 +102,7 @@ impl StateSlab {
         drained
     }
 
-    /// Encodes all live, non-volatile slots in `slot_ids` into an `NVSS` v1 snapshot, embedding
+    /// Encodes all live, non-volatile slots in `slot_ids` into an `NVSS` v2 snapshot, embedding
     /// `root_path_hash` in a non-live `SLOT_SCOPE_META` record so remounting under a different
     /// parent child ordinal preserves deterministic call-site keys.
     pub(crate) fn dump_slots_for_scope(

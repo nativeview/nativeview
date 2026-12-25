@@ -555,3 +555,50 @@ fn concurrent_save_before_apply_step_and_transient_read_error_preserve_safety() 
         "transient read error must not drop undo history"
     );
 }
+
+#[test]
+fn creating_two_files_in_new_directory_and_undoing_removes_both_and_directory() {
+    let app = App::new();
+    let card_dir = app.dir.path().join("src/card");
+    let a = card_dir.join("a.rs");
+    let b = card_dir.join("b.rs");
+
+    app.sources
+        .lock()
+        .apply_step(vec![
+            StepOp::Created { path: a.clone(), text: "pub fn a() {}\n".into() },
+            StepOp::Created { path: b.clone(), text: "pub fn b() {}\n".into() },
+        ])
+        .unwrap();
+    assert!(a.exists() && b.exists() && card_dir.exists());
+
+    // Undoing the single step deletes both files and prunes `card/` after all deletes finish.
+    app.sources.lock().step_back(false).unwrap();
+    assert!(!a.exists() && !b.exists());
+    assert!(!card_dir.exists(), "newly created directory must be removed when both files are undone");
+}
+
+#[test]
+fn editor_position_converts_rustc_display_column_to_character_column() {
+    let app = App::new();
+    let wide = "\t/*中文*/ fn target() {}\n";
+    let wide_path = app.dir.path().join("src/wide.rs");
+    fs::write(&wide_path, wide).unwrap();
+    app.sources.lock().adopt_build([(&wide_path, &wide.to_owned())]);
+
+    let target_off = wide.find("fn target").unwrap();
+    // Prefix is `\t/*中文*/ ` -> 8 chars (char col 9), display width 4 + 2 + 4 + 3 = 13 (display col 14).
+    let display_pos = nativeview_edit::Document::new(wide).position(target_off);
+    assert_eq!(display_pos, (1, 14));
+
+    let place = SourcePlace {
+        file: "src/wide.rs".into(),
+        line: display_pos.0,
+        col: display_pos.1,
+        code: None,
+        value: None,
+        now: None,
+    };
+    let editor_pos = app.sources.lock().editor_position(&place, &wide_path).unwrap();
+    assert_eq!(editor_pos, (1, 9), "external editors expect 1-based Unicode character columns");
+}

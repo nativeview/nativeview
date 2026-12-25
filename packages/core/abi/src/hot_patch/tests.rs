@@ -231,7 +231,7 @@ fn place_remap_roundtrips_maps_lines_cols_and_handles_windows_slashes() {
                     old_end_col: 12,
                 },
             ],
-            fallback_unmapped: false,
+            ambiguous: false,
         }],
     };
     let bytes = remap.encode_to_vec().unwrap();

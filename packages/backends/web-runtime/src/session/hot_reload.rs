@@ -324,7 +324,7 @@ mod tests {
                     old_end_line: 1,
                     old_end_col: 1,
                 }],
-                fallback_unmapped: false,
+                ambiguous: false,
             }],
         }
         .encode_to_vec()

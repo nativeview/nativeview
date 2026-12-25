@@ -201,6 +201,8 @@ where
         Some(explicit) => explicit,
         None => session_val.app_slug().map(str::to_owned),
     };
+    // Fail-safe generation gate: a fresh tab or F5 refresh starts at generation 1 and skips
+    // remap if the next DylibReload has a higher base_generation, then syncs on reload.
     #[cfg(feature = "dev")]
     let (restored_from_dev_reload, active_dev_gen) = if let Some(ref url) = ws_url
         && let Ok(Some(storage)) = window.session_storage()

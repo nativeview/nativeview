@@ -406,7 +406,7 @@ fn reactive_runtime_app_preserves_signal_state_across_line_shifted_tier2_swap() 
                 old_end_line: g1_line,
                 old_end_col: 1,
             }],
-            fallback_unmapped: false,
+            ambiguous: false,
         }],
     };
     let remapped_snap =

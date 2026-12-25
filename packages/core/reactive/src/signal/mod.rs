@@ -51,7 +51,7 @@ use crate::runtime::{
     try_with_owned_runtime, try_with_pinned_owned_runtime, with_pinned_runtime,
 };
 use crate::state_slab::{
-    callsite_fingerprint, callsite_slot_key, slot_key, Callsite, FlatState, FlatStateOwned,
+    callsite_fingerprint, slot_key, slot_key_from_fingerprint, Callsite, FlatState, FlatStateOwned,
     SlotAllocSpec, StateSlab, SLOT_PERSIST, SLOT_VOLATILE,
 };
 
@@ -271,14 +271,8 @@ impl<T: FlatState> Signal<T> {
             let (key, callsite) = match explicit_key {
                 Some(k) => (k, None),
                 None => (
-                    callsite_slot_key(loc.file(), loc.line(), loc.column(), path_hash, ord),
-                    Some(Callsite {
-                        file: loc.file(),
-                        line: loc.line(),
-                        col: loc.column(),
-                        path_hash,
-                        ord,
-                    }),
+                    slot_key_from_fingerprint(cs_hash.expect("computed for non-explicit signal"), path_hash, ord),
+                    Some(Callsite { file: loc.file(), line: loc.line(), col: loc.column(), path_hash, ord }),
                 ),
             };
             let id = rt.state_slab.borrow_mut().alloc_slot(

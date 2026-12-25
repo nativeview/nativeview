@@ -440,14 +440,14 @@ pub(crate) fn join_touching(mut changes: Vec<Change>) -> Vec<Change> {
 }
 
 /// Column display width of `ch` matching `rustc` `core::panic::Location::column()`:
-/// tabs advance by 4 columns, wide Unicode characters by 2, zero-width characters by 0,
-/// and standard ASCII/Latin characters by 1.
+/// tabs advance by 4 columns, wide Unicode characters by 2, combining/format characters with
+/// explicit width 0 by 0, and ASCII/Latin/control characters (`width() == None`) by 1.
 #[inline]
 pub(crate) fn rustc_char_width(ch: char) -> u32 {
     if ch == '\t' {
         4
     } else {
-        ch.width().unwrap_or(0) as u32
+        ch.width().unwrap_or(1) as u32
     }
 }
 
@@ -459,6 +459,16 @@ pub(crate) fn display_col_of(prefix: &str) -> u32 {
         col += rustc_char_width(ch);
     }
     col
+}
+
+/// 1-based `(line, rustc display-width column)` of byte `offset` inside `text` (ignoring a
+/// leading UTF-8 BOM, matching `core::panic::Location`).
+#[inline]
+pub(crate) fn display_position(text: &str, offset: usize) -> (u32, u32) {
+    let before = text[..offset].trim_start_matches('\u{feff}');
+    let line = before.matches('\n').count() + 1;
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    (line as u32, display_col_of(&before[line_start..]))
 }
 
 /// Byte offset inside a single line `line_text` (no trailing `\n`, leading BOM stripped) for a

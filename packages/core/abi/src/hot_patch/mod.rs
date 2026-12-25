@@ -167,7 +167,7 @@ nativeview_codec::define_wire_protocol! {
 }
 
 impl HotPatchMsg {
-    /// Decodes a compact binary v3 hot-patch frame.
+    /// Decodes a compact binary v4 hot-patch frame.
     #[inline]
     pub fn from_bytes(raw: &[u8]) -> Result<Self, HotPatchDecodeError> {
         Self::decode_raw(raw).map_err(HotPatchDecodeError::from)

@@ -102,7 +102,7 @@ fn a_place_belongs_to_its_build() {
     assert_eq!(line(2, 2), Some("a(1"));
     assert_eq!(line(3, 1), None, "an unknown build");
     assert_eq!((line(1, 0), line(1, 9)), (None, None));
-    // The column counts characters, and one behind the end is the end.
+    // The column uses rustc display width, and one behind the end is the end.
     let mut wide = Document::new("\u{feff}é(\"ü\", x)");
     wide.built(1);
     assert_eq!(wide.find(1, 1, 1), Some(3));

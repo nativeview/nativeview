@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::change::{display_col_of, display_col_offset, Patch};
+use crate::change::{display_col_offset, display_position, Patch};
 use crate::edit::{patch, Edit, EditError};
 
 /// A source file that is edited by tools and by a text editor, while places of older builds still
@@ -97,11 +97,17 @@ impl Document {
 
     /// Line and column of `offset` in the text of now, both from 1 (rustc display width).
     pub fn position(&self, offset: usize) -> (u32, u32) {
+        display_position(&self.text, offset)
+    }
+
+    /// Line and 1-based Unicode character column of `offset` in the text of now (for launching
+    /// external editors such as VS Code or Zed whose `--goto file:line:col` counts characters).
+    pub fn char_position(&self, offset: usize) -> (u32, u32) {
         let before = self.text[..offset].trim_start_matches('\u{feff}');
         let line = before.matches('\n').count() + 1;
         let line_start = before.rfind('\n').map_or(0, |i| i + 1);
-        let column = display_col_of(&before[line_start..]);
-        (line as u32, column)
+        let col = before[line_start..].chars().count() + 1;
+        (line as u32, col as u32)
     }
 
     /// Computes the [`Patch`] that `edit` would make at `offset` without mutating this document.

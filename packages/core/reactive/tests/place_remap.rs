@@ -165,7 +165,7 @@ fn line_and_column_shifted_signals_preserve_state_across_rebuilds_without_collis
                     old_end_col: 1,
                 },
             ],
-            fallback_unmapped: false,
+            ambiguous: false,
         }],
     };
     let _ = (old_counter_col, new_counter_col, old_del_col, new_rep_col);
@@ -228,7 +228,7 @@ fn line_and_column_shifted_signals_preserve_state_across_rebuilds_without_collis
                 old_end_line: new_counter_line,
                 old_end_col: 1,
             }],
-            fallback_unmapped: false,
+            ambiguous: false,
         }],
     };
     let snap2_with_remap =
@@ -269,7 +269,7 @@ fn three_way_hot_reload_merge_also_respects_place_remap() {
                 old_end_line: old_line,
                 old_end_col: 1,
             }],
-            fallback_unmapped: false,
+            ambiguous: false,
         }],
     };
     let archived_remapped =
@@ -384,54 +384,106 @@ fn inserting_deleting_or_reordering_signals_in_same_scope_preserves_surviving_si
 }
 
 #[test]
-fn unsure_file_fallback_unmapped_preserves_state_when_build_already_has_new_lines() {
+fn ambiguous_unsure_file_resets_callsite_signals_instead_of_swapping_values() {
+    #[inline(never)]
+    fn slot_a() -> (Signal<i32>, u32) {
+        (Signal::new(1i32), line!())
+    }
+    #[inline(never)]
+    fn slot_b() -> (Signal<i32>, u32) {
+        (Signal::new(2i32), line!())
+    }
+    #[inline(never)]
+    fn slot_c() -> (Signal<i32>, u32) {
+        (Signal::new(3i32), line!())
+    }
+
     let this_file = file!().replace('\\', "/");
-    // Simulate a build that ALREADY compiled the shifted (Gen 2) lines because the file was saved
-    // mid-build (`unsure`): its snapshot contains the Gen 2 line key, while the remap maps Gen 2 -> Gen 1.
-    let rt_already_new = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
-    let (snap_new_lines, new_line) = rt_already_new.run(|| {
-        let (c, l, _) = gen2_counter_shifted_lines();
-        c.set(321);
-        (rt_already_new.dump_all_state(), l)
+    // Simulate a running build whose snapshot contains (slot_a=10, slot_b=20) plus an explicit
+    // persisted signal, and a new build where a fresh signal occupies slot_a's line while the old
+    // signals shifted down into slot_b and slot_c. Marking the file `ambiguous: true` (unsure
+    // mid-build save) MUST reset all callsite-keyed signals in that file to defaults rather than
+    // swapping values (e.g. giving both fresh and a the value 10), while explicit `.persisted`
+    // signals still preserve!
+    let rt1 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    let snap = rt1.run(|| {
+        let (a, _) = slot_a();
+        let (b, _) = slot_b();
+        let persisted = Signal::persisted("ambiguous_persisted", 0i32);
+        a.set(10);
+        b.set(20);
+        persisted.set(777);
+        rt1.dump_all_state()
     });
-    let old_line = ReactiveRuntime::new().run(|| gen1_counter().1);
 
-    let make_remap = |fallback_unmapped: bool| {
-        PlaceRemap {
-            files: vec![FilePlaceRemap {
-                file: this_file.clone(),
-                hunks: vec![PlaceHunk {
-                    new_start_line: old_line,
-                    new_start_col: 1,
-                    new_end_line: new_line,
-                    new_end_col: 1,
-                    old_start_line: old_line,
-                    old_start_col: 1,
-                    old_end_line: old_line,
-                    old_end_col: 1,
-                }],
-                fallback_unmapped,
-            }],
-        }
-        .encode_to_vec()
-        .unwrap()
+    let remap = PlaceRemap {
+        files: vec![FilePlaceRemap {
+            file: this_file,
+            hunks: Vec::new(),
+            ambiguous: true,
+        }],
     };
+    let snap_ambiguous =
+        attach_place_remap(&snap, &remap.encode_to_vec().unwrap()).expect("attach ambiguous remap");
 
-    // With fallback_unmapped = true (unsure file), miss on old_key falls back to new_key -> 321!
-    let snap_unsure = attach_place_remap(&snap_new_lines, &make_remap(true)).unwrap();
-    let rt_ok = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
-    rt_ok.load_state_snapshot(&snap_unsure).unwrap();
-    rt_ok.run(|| {
-        let (c, _, _) = gen2_counter_shifted_lines();
-        assert_eq!(c.get(), 321, "unsure file must fall back to unmapped key on remapped miss");
+    let rt2 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt2.load_state_snapshot(&snap_ambiguous).unwrap();
+    rt2.run(|| {
+        let (fresh, _) = slot_a();
+        let (a_moved, _) = slot_b();
+        let (b_moved, _) = slot_c();
+        let persisted = Signal::persisted("ambiguous_persisted", 0i32);
+        assert_eq!(fresh.get(), 1, "ambiguous file must reset callsite signal cleanly");
+        assert_eq!(a_moved.get(), 2, "ambiguous file must never swap values between signals");
+        assert_eq!(b_moved.get(), 3, "ambiguous file must never swap values between signals");
+        assert_eq!(persisted.get(), 777, "explicitly keyed signal survives ambiguous file");
+    });
+}
+
+#[test]
+fn callsite_ordinals_spill_past_inline_capacity_and_preserve_all_signals() {
+    #[inline(never)]
+    fn s0() -> Signal<i32> { Signal::new(0) }
+    #[inline(never)]
+    fn s1() -> Signal<i32> { Signal::new(0) }
+    #[inline(never)]
+    fn s2() -> Signal<i32> { Signal::new(0) }
+    #[inline(never)]
+    fn s3() -> Signal<i32> { Signal::new(0) }
+    #[inline(never)]
+    fn s4() -> Signal<i32> { Signal::new(0) }
+    #[inline(never)]
+    fn s5() -> Signal<i32> { Signal::new(0) }
+    #[inline(never)]
+    fn s6() -> Signal<i32> { Signal::new(0) }
+    #[inline(never)]
+    fn s7() -> Signal<i32> { Signal::new(0) }
+
+    // 8 distinct callsites in one scope (> 4 inline capacity) plus repeated calls on both
+    // inline (s0) and overflow (s6) callsites!
+    let rt1 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    let snap = rt1.run(|| {
+        let sigs = [s0(), s0(), s1(), s2(), s3(), s4(), s5(), s6(), s6(), s7()];
+        for (i, s) in sigs.iter().enumerate() {
+            s.set(100 + i as i32);
+        }
+        rt1.dump_all_state()
     });
 
-    // With fallback_unmapped = false, miss on old_key initializes to default (0).
-    let snap_strict = attach_place_remap(&snap_new_lines, &make_remap(false)).unwrap();
-    let rt_strict = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
-    rt_strict.load_state_snapshot(&snap_strict).unwrap();
-    rt_strict.run(|| {
-        let (c, _, _) = gen2_counter_shifted_lines();
-        assert_eq!(c.get(), 0);
+    // Reorder across inline & overflow boundary on restore: every single signal restores cleanly!
+    let rt2 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt2.load_state_snapshot(&snap).unwrap();
+    rt2.run(|| {
+        let v7 = s7().get();
+        let v6a = s6().get();
+        let v6b = s6().get();
+        let v5 = s5().get();
+        let v4 = s4().get();
+        let v3 = s3().get();
+        let v2 = s2().get();
+        let v1 = s1().get();
+        let v0a = s0().get();
+        let v0b = s0().get();
+        assert_eq!([v0a, v0b, v1, v2, v3, v4, v5, v6a, v6b, v7], [100, 101, 102, 103, 104, 105, 106, 107, 108, 109]);
     });
 }

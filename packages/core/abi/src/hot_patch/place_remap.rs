@@ -10,7 +10,7 @@ use nativeview_hash::xxh64;
 /// Magic bytes prefixing every `StateSlab` snapshot (`"NVSS"`).
 pub const STATE_SNAPSHOT_MAGIC: [u8; 4] = *b"NVSS";
 /// `StateSlab` snapshot format version.
-pub const STATE_SNAPSHOT_VERSION: u32 = 1;
+pub const STATE_SNAPSHOT_VERSION: u32 = 2;
 /// Fixed snapshot file header length in bytes (`magic + version + slot_count + words_len + bytes_len + checksum`).
 pub const STATE_SNAPSHOT_HEADER_BYTES: usize = 28;
 /// Encoded size of one `SlotHeader` record in bytes.
@@ -23,10 +23,10 @@ pub const STATE_SLOT_PERSIST: u32 = 1 << 1;
 pub const STATE_SLOT_VOLATILE: u32 = 1 << 2;
 /// Slot flag: payload lives in `bytes` pool instead of `words` pool.
 pub const STATE_SLOT_STORAGE_BYTES: u32 = 1 << 3;
-/// Non-live metadata header flag used for scope/place-remap metadata records inside `NVSS` v1.
+/// Non-live metadata header flag used for scope/place-remap metadata records inside `NVSS` v2.
 pub const STATE_SLOT_SCOPE_META: u32 = 1 << 4;
 
-/// Deterministic `type_tag` for the non-live `NVSS` v1 metadata header carrying an encoded
+/// Deterministic `type_tag` for the non-live `NVSS` v2 metadata header carrying an encoded
 /// [`PlaceRemap`] inside a hot-reload state snapshot.
 pub const PLACE_REMAP_META_TAG: u64 = xxh64(b"nv.state.place_remap", 0);
 
@@ -39,19 +39,19 @@ const SLOT_REMAP_META_FLAGS: u32 = STATE_SLOT_SCOPE_META | STATE_SLOT_STORAGE_BY
 pub struct PlaceHunk {
     /// 1-based start line in the new build.
     pub new_start_line: u32,
-    /// 1-based start column (character index) in the new build.
+    /// 1-based start column (rustc display width) in the new build.
     pub new_start_col: u32,
     /// 1-based end line in the new build.
     pub new_end_line: u32,
-    /// 1-based end column (character index) in the new build.
+    /// 1-based end column (rustc display width) in the new build.
     pub new_end_col: u32,
     /// 1-based start line in the old build.
     pub old_start_line: u32,
-    /// 1-based start column (character index) in the old build.
+    /// 1-based start column (rustc display width) in the old build.
     pub old_start_col: u32,
     /// 1-based end line in the old build.
     pub old_end_line: u32,
-    /// 1-based end column (character index) in the old build.
+    /// 1-based end column (rustc display width) in the old build.
     pub old_end_col: u32,
 }
 
@@ -92,17 +92,17 @@ pub struct FilePlaceRemap {
     pub file: String,
     /// Edit hunks sorted ascending by `(new_start_line, new_start_col)`.
     pub hunks: Vec<PlaceHunk>,
-    /// When `true`, the file was modified while the base build was running (so the running build
-    /// may already contain the newer lines). Hydration tries the mapped key first and falls back
-    /// to the unmapped new-build key on miss instead of dropping state.
-    pub fallback_unmapped: bool,
+    /// When `true`, the file was modified while the base build was running so the compiled text
+    /// of the running build is unknown. Callsite-keyed signals in this file reset cleanly to their
+    /// defaults (`RemappedPlace::Replaced`) rather than risking swapping values across signals.
+    pub ambiguous: bool,
 }
 
 impl NvEncode for FilePlaceRemap {
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         self.file.encode(w)?;
         self.hunks.encode(w)?;
-        self.fallback_unmapped.encode(w)
+        self.ambiguous.encode(w)
     }
 }
 
@@ -112,8 +112,8 @@ impl NvDecode for FilePlaceRemap {
     fn decode(r: &mut ByteReader<'_>) -> Result<Self, CodecError> {
         let file = String::decode(r)?;
         let hunks = Vec::<PlaceHunk>::decode(r)?;
-        let fallback_unmapped = bool::decode(r)?;
-        Ok(Self { file, hunks, fallback_unmapped })
+        let ambiguous = bool::decode(r)?;
+        Ok(Self { file, hunks, ambiguous })
     }
 }
 
@@ -160,53 +160,44 @@ impl PlaceRemap {
 
     /// Maps a new-build `(file, new_line, new_col)` back to the old build's coordinates.
     pub fn map_to_old(&self, file: &str, new_line: u32, new_col: u32) -> RemappedPlace {
-        self.map_to_old_with_fallback(file, new_line, new_col).0
-    }
-
-    /// Maps a new-build `(file, new_line, new_col)` back to the old build's coordinates and also
-    /// reports whether the file allows falling back to the unmapped key on miss (`fallback_unmapped`).
-    pub fn map_to_old_with_fallback(
-        &self,
-        file: &str,
-        new_line: u32,
-        new_col: u32,
-    ) -> (RemappedPlace, bool) {
         let Some(entry) = self.files.iter().find(|f| is_same_file(&f.file, file)) else {
-            return (RemappedPlace::Unchanged, false);
+            return RemappedPlace::Unchanged;
         };
+        if entry.ambiguous {
+            return RemappedPlace::Replaced;
+        }
         if entry.hunks.is_empty() {
-            return (RemappedPlace::Unchanged, entry.fallback_unmapped);
+            return RemappedPlace::Unchanged;
         }
         let pos = (new_line, new_col);
         let idx = entry
             .hunks
             .partition_point(|h| (h.new_start_line, h.new_start_col) <= pos);
         if idx == 0 {
-            return (RemappedPlace::Unchanged, entry.fallback_unmapped);
+            return RemappedPlace::Unchanged;
         }
         let h = &entry.hunks[idx - 1];
         if pos < (h.new_end_line, h.new_end_col) {
-            return (RemappedPlace::Replaced, entry.fallback_unmapped);
+            return RemappedPlace::Replaced;
         }
         let (old_line, old_col) = if new_line == h.new_end_line {
             (h.old_end_line, h.old_end_col.saturating_add(new_col - h.new_end_col))
         } else {
             (h.old_end_line.saturating_add(new_line - h.new_end_line), new_col)
         };
-        let place = if (old_line, old_col) == pos {
+        if (old_line, old_col) == pos {
             RemappedPlace::Unchanged
         } else {
             RemappedPlace::Moved(old_line, old_col)
-        };
-        (place, entry.fallback_unmapped)
+        }
     }
 }
 
-/// Attaches encoded [`PlaceRemap`] bytes as a non-live metadata record inside an `NVSS` v1
+/// Attaches encoded [`PlaceRemap`] bytes as a non-live metadata record inside an `NVSS` v2
 /// `StateSlab` snapshot, recomputing the snapshot header and `XXH64` checksum.
 ///
 /// Returns `None` if `snapshot` or `place_remap` is empty, or if `snapshot` is not a valid `NVSS`
-/// v1 buffer (allowing callers to fall back to `snapshot` untouched for custom non-`NVSS` apps).
+/// v2 buffer (allowing callers to fall back to `snapshot` untouched for custom non-`NVSS` apps).
 pub fn attach_place_remap(snapshot: &[u8], place_remap: &[u8]) -> Option<Vec<u8>> {
     if snapshot.len() < STATE_SNAPSHOT_HEADER_BYTES || place_remap.is_empty() {
         return None;

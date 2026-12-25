@@ -24,12 +24,19 @@ use shown::{Answer, Shown};
 
 const PEER_OUTBOUND_CAP: usize = 64;
 
+enum HeldFrame {
+    /// Delivered only when the peer turns out to be a native host (`is_web == false`).
+    NativeOnly(Vec<u8>),
+    /// Split broadcast carrying distinct payloads for native vs web peers.
+    Split { native: Vec<u8>, web: Vec<u8> },
+}
+
 struct PeerSlot {
     tx: Sender<Vec<u8>>,
     /// `None` until the host says what it is.
     is_web: Option<bool>,
-    /// What only native hosts are to get, until it is known whether this is one.
-    held: Vec<Vec<u8>>,
+    /// Frames held until `ClientHello` reveals whether this peer is native or web.
+    held: Vec<HeldFrame>,
 }
 
 /// Everything the hosts have in common. What is sent to all of them and what a new one is told happens
@@ -54,8 +61,16 @@ impl Hosts {
     fn welcome(&mut self, peer_id: u64, is_web: bool) {
         let Some(peer) = self.peers.get_mut(&peer_id) else { return };
         peer.is_web = Some(is_web);
-        for bytes in core::mem::take(&mut peer.held).into_iter().filter(|_| !is_web) {
-            let _ = peer.tx.try_send(bytes);
+        for frame in core::mem::take(&mut peer.held) {
+            match frame {
+                HeldFrame::NativeOnly(bytes) if !is_web => {
+                    let _ = peer.tx.try_send(bytes);
+                }
+                HeldFrame::NativeOnly(_) => {}
+                HeldFrame::Split { native, web } => {
+                    let _ = peer.tx.try_send(if is_web { web } else { native });
+                }
+            }
         }
         if let Some(edits) = self.shown.for_new_host(is_web)
             && let Ok(bytes) = edits.to_bytes()
@@ -64,16 +79,28 @@ impl Hosts {
         }
     }
 
-    /// Sends `bytes` to web peers only (`is_web == Some(true)`).
-    fn send_web_only(&mut self, bytes: &[u8]) -> usize {
+    /// Sends `native_bytes` to native peers, `web_bytes` to web peers, and buffers both for peers
+    /// that have not yet identified themselves via `ClientHello`.
+    fn send_split(&mut self, native_bytes: &[u8], web_bytes: &[u8]) -> usize {
         let mut delivered = 0;
-        self.peers.retain(|_, peer| {
-            if peer.is_web != Some(true) {
-                return true;
+        self.peers.retain(|_, peer| match peer.is_web {
+            Some(false) => {
+                let sent = peer.tx.try_send(native_bytes.to_vec()).is_ok();
+                delivered += usize::from(sent);
+                sent
             }
-            let sent = peer.tx.try_send(bytes.to_vec()).is_ok();
-            delivered += usize::from(sent);
-            sent
+            Some(true) => {
+                let sent = peer.tx.try_send(web_bytes.to_vec()).is_ok();
+                delivered += usize::from(sent);
+                sent
+            }
+            None => {
+                peer.held.push(HeldFrame::Split {
+                    native: native_bytes.to_vec(),
+                    web: web_bytes.to_vec(),
+                });
+                true
+            }
         });
         delivered
     }
@@ -85,7 +112,7 @@ impl Hosts {
         self.peers.retain(|_, peer| {
             if skip_web && peer.is_web != Some(false) {
                 if peer.is_web.is_none() {
-                    peer.held.push(bytes.to_vec());
+                    peer.held.push(HeldFrame::NativeOnly(bytes.to_vec()));
                 }
                 return true;
             }
@@ -246,9 +273,7 @@ impl DevWsHub {
                 };
                 let mut hosts = self.hosts.lock();
                 hosts.shown.note(native_msg, false);
-                let n = hosts.send(&native_bytes, true);
-                let w = hosts.send_web_only(&web_bytes);
-                n + w
+                hosts.send_split(&native_bytes, &web_bytes)
             }
         }
     }
@@ -437,4 +462,36 @@ fn run_ws_peer(
 fn cleanup_peer(peer_id: u64, hosts: &SharedHosts, event_tx: &Sender<WsHubEvent>) {
     hosts.lock().peers.remove(&peer_id);
     let _ = event_tx.send(WsHubEvent::Disconnected { peer_id });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broadcast_split_routes_and_buffers_late_hello_native_and_web_peers() {
+        let mut hosts = Hosts::default();
+        let (nat_tx, nat_rx) = bounded(8);
+        let (web_tx, web_rx) = bounded(8);
+        let (late_nat_tx, late_nat_rx) = bounded(8);
+        let (late_web_tx, late_web_rx) = bounded(8);
+
+        hosts.peers.insert(1, PeerSlot { tx: nat_tx, is_web: Some(false), held: Vec::new() });
+        hosts.peers.insert(2, PeerSlot { tx: web_tx, is_web: Some(true), held: Vec::new() });
+        hosts.peers.insert(3, PeerSlot { tx: late_nat_tx, is_web: None, held: Vec::new() });
+        hosts.peers.insert(4, PeerSlot { tx: late_web_tx, is_web: None, held: Vec::new() });
+
+        let delivered = hosts.send_split(b"native-v2", b"web-v1");
+        assert_eq!(delivered, 2);
+        assert_eq!(nat_rx.try_recv().unwrap(), b"native-v2");
+        assert_eq!(web_rx.try_recv().unwrap(), b"web-v1");
+        assert!(late_nat_rx.try_recv().is_err());
+        assert!(late_web_rx.try_recv().is_err());
+
+        // Late ClientHello identifies peers 3 (native) and 4 (web) -> each gets its exact half!
+        hosts.welcome(3, false);
+        hosts.welcome(4, true);
+        assert_eq!(late_nat_rx.try_recv().unwrap(), b"native-v2");
+        assert_eq!(late_web_rx.try_recv().unwrap(), b"web-v1");
+    }
 }

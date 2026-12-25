@@ -5,7 +5,7 @@
 //! file on POSIX), and a mid-batch failure triggers best-effort reverse rollback of already-applied
 //! operations. Multi-file batches are not crash-atomic across power loss between renames.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{ErrorKind, Write};
@@ -99,7 +99,7 @@ enum PreparedOp {
 enum CommittedOp {
     Overwritten { path: PathBuf, backup: Vec<u8>, perms: Permissions },
     Created { path: PathBuf, created_dirs: Vec<PathBuf> },
-    Deleted { path: PathBuf, backup: Vec<u8>, perms: Permissions, pruned_dirs: Vec<PathBuf> },
+    Deleted { path: PathBuf, backup: Vec<u8>, perms: Permissions },
 }
 
 /// Core commit implementation with injectable `rename` / `create_link` / `remove` hooks for
@@ -219,6 +219,7 @@ where
 
     // Phase 2: commit every create/rename/delete; roll back in reverse order on any error.
     let mut committed: Vec<CommittedOp> = Vec::with_capacity(prepared.len());
+    let mut all_prune_dirs: Vec<PathBuf> = Vec::new();
     let mut outcome = CommitOutcome::default();
     let mut iter = prepared.into_iter();
     while let Some(op) = iter.next() {
@@ -234,65 +235,55 @@ where
                     }
                     Err(err) => {
                         let _ = fs::remove_file(&tmp_path);
-                        let mut rb = cleanup_dirs(&created_dirs);
-                        for remaining in iter {
-                            rb.extend(cleanup_one(&remaining));
-                        }
-                        rb.extend(rollback(committed));
                         let primary = if err.kind() == ErrorKind::AlreadyExists {
                             CommitError::FileExists(path)
                         } else {
                             CommitError::Io(format!("cannot create {}: {err}", path.display()))
                         };
-                        return Err(primary.with_rollback(rb));
+                        return Err(abort_phase2(cleanup_dirs(&created_dirs), iter, committed, primary));
                     }
                 }
             }
             PreparedOp::Replace { path, tmp_path, backup, perms } => {
+                if let Err(primary) = recheck_unchanged(&path, &backup) {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(abort_phase2(Vec::new(), iter, committed, primary));
+                }
                 match rename_fn(&tmp_path, &path) {
                     Ok(()) => {
                         committed.push(CommittedOp::Overwritten { path, backup, perms });
                     }
                     Err(err) => {
                         let _ = fs::remove_file(&tmp_path);
-                        let mut rb = Vec::new();
-                        for remaining in iter {
-                            rb.extend(cleanup_one(&remaining));
-                        }
-                        rb.extend(rollback(committed));
-                        return Err(CommitError::Io(format!(
-                            "cannot commit {}: {err}",
-                            path.display()
-                        ))
-                        .with_rollback(rb));
+                        let primary = CommitError::Io(format!("cannot commit {}: {err}", path.display()));
+                        return Err(abort_phase2(Vec::new(), iter, committed, primary));
                     }
                 }
             }
-            PreparedOp::Delete { path, backup, perms, prune_dirs } => match remove_fn(&path) {
-                Ok(()) => {
-                    let mut pruned = Vec::new();
-                    for dir in &prune_dirs {
-                        if fs::remove_dir(dir).is_ok() {
-                            pruned.push(dir.clone());
-                        } else {
-                            break;
-                        }
-                    }
-                    committed.push(CommittedOp::Deleted { path, backup, perms, pruned_dirs: pruned });
+            PreparedOp::Delete { path, backup, perms, prune_dirs } => {
+                if let Err(primary) = recheck_unchanged(&path, &backup) {
+                    return Err(abort_phase2(Vec::new(), iter, committed, primary));
                 }
-                Err(err) => {
-                    let mut rb = Vec::new();
-                    for remaining in iter {
-                        rb.extend(cleanup_one(&remaining));
+                match remove_fn(&path) {
+                    Ok(()) => {
+                        all_prune_dirs.extend(prune_dirs);
+                        committed.push(CommittedOp::Deleted { path, backup, perms });
                     }
-                    rb.extend(rollback(committed));
-                    return Err(CommitError::Io(format!(
-                        "cannot delete {}: {err}",
-                        path.display()
-                    ))
-                    .with_rollback(rb));
+                    Err(err) => {
+                        let primary = CommitError::Io(format!("cannot delete {}: {err}", path.display()));
+                        return Err(abort_phase2(Vec::new(), iter, committed, primary));
+                    }
                 }
-            },
+            }
+        }
+    }
+    // Prune empty created directories only after ALL deletes in the batch have completed,
+    // sorted deepest-first so multi-file directory creation undoes cleanly.
+    if !all_prune_dirs.is_empty() {
+        let mut unique: Vec<PathBuf> = all_prune_dirs.into_iter().collect::<HashSet<_>>().into_iter().collect();
+        unique.sort_by(|a, b| b.components().count().cmp(&a.components().count()).then_with(|| b.cmp(a)));
+        for dir in unique {
+            let _ = fs::remove_dir(&dir);
         }
     }
     Ok(outcome)
@@ -317,18 +308,32 @@ fn verify_expected_bytes(path: &Path, expected: &str) -> Result<Vec<u8>, CommitE
     Ok(bytes)
 }
 
+fn recheck_unchanged(path: &Path, expected: &[u8]) -> Result<(), CommitError> {
+    let bytes = fs::read(path)
+        .map_err(|err| CommitError::Io(format!("cannot read {}: {err}", path.display())))?;
+    if bytes != expected {
+        return Err(CommitError::ConcurrentModification(path.to_path_buf()));
+    }
+    Ok(())
+}
+
 /// Atomically links staged `tmp_path` to `target` without clobbering any existing file.
-/// Falls back to `O_CREAT | O_EXCL` copy only on filesystems that do not support hard links.
+/// Falls back to `O_CREAT | O_EXCL` copy when hard links are rejected by the filesystem (e.g.
+/// `Unsupported` or `EPERM` on FAT/FUSE), removing any partial target if the fallback write fails.
 fn create_link_no_clobber(tmp_path: &Path, target: &Path) -> std::io::Result<()> {
     match fs::hard_link(tmp_path, target) {
         Ok(()) => Ok(()),
-        Err(err) if err.kind() == ErrorKind::Unsupported => {
+        Err(err) if matches!(err.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound) => Err(err),
+        Err(_) => {
             let bytes = fs::read(tmp_path)?;
             let mut file = OpenOptions::new().write(true).create_new(true).open(target)?;
-            file.write_all(&bytes)?;
-            file.sync_all()
+            if let Err(write_err) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+                drop(file);
+                let _ = fs::remove_file(target);
+                return Err(write_err);
+            }
+            Ok(())
         }
-        Err(err) => Err(err),
     }
 }
 
@@ -443,19 +448,25 @@ fn cleanup_prepared(prepared: &[PreparedOp]) -> Vec<String> {
     errs
 }
 
+fn abort_phase2(
+    mut rb: Vec<String>,
+    remaining: impl Iterator<Item = PreparedOp>,
+    committed: Vec<CommittedOp>,
+    primary: CommitError,
+) -> CommitError {
+    for op in remaining {
+        rb.extend(cleanup_one(&op));
+    }
+    rb.extend(rollback(committed));
+    primary.with_rollback(rb)
+}
+
 fn rollback(committed: Vec<CommittedOp>) -> Vec<String> {
     let mut errs = Vec::new();
     for op in committed.into_iter().rev() {
         match op {
-            CommittedOp::Overwritten { path, backup, perms } => {
-                restore_file(&path, &backup, &perms, &mut errs);
-            }
-            CommittedOp::Deleted { path, backup, perms, pruned_dirs } => {
-                for dir in pruned_dirs.into_iter().rev() {
-                    if let Err(err) = fs::create_dir_all(&dir) {
-                        errs.push(format!("recreate dir {}: {err}", dir.display()));
-                    }
-                }
+            CommittedOp::Overwritten { path, backup, perms }
+            | CommittedOp::Deleted { path, backup, perms } => {
                 restore_file(&path, &backup, &perms, &mut errs);
             }
             CommittedOp::Created { path, created_dirs } => {

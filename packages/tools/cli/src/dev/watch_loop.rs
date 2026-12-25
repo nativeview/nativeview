@@ -25,7 +25,7 @@ pub(crate) struct WatchLoopState {
     pub excluded_dirs: Vec<PathBuf>,
     pub force_tier2_for_web: bool,
     pub sync_standalone_web_on_tier1: bool,
-    pub initial_ok: bool,
+    pub initial_outcome: BuildOutcome,
     pub initial_snapshot: WatchSnapshot,
     pub ws_hub: Arc<DevWsHub>,
     pub pair_tx_slot: Arc<Mutex<Option<Sender<PairControlMsg>>>>,
@@ -68,7 +68,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
 ) where
     FBuild: Fn(u64, &[PathBuf], &str, Option<&str>, &BuildRemap) -> BuildOutcome,
     FPair: Fn(),
-    FWebSync: Fn(),
+    FWebSync: Fn() -> bool,
 {
     let WatchLoopState {
         workspace_root,
@@ -77,7 +77,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
         excluded_dirs,
         force_tier2_for_web,
         sync_standalone_web_on_tier1,
-        initial_ok,
+        initial_outcome,
         initial_snapshot,
         ws_hub,
         pair_tx_slot,
@@ -87,7 +87,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
         dev_log,
     } = state;
 
-    let mut has_built_once = initial_ok;
+    let mut has_built_once = initial_outcome.native_ok;
     let mut live = Live::new(&workspace_root, coord.sources());
     let tier1 = Tier1 {
         ws_hub,
@@ -95,8 +95,11 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
         coord: Arc::clone(&coord),
         dev_log: Arc::clone(&dev_log),
     };
-    if has_built_once {
-        live.adopt_snapshot(initial_snapshot);
+    if initial_outcome.web_ok {
+        live.adopt_web_snapshot(1, &initial_snapshot);
+    }
+    if initial_outcome.native_ok {
+        live.adopt_native_snapshot(1, initial_snapshot);
     } else {
         live.record_failed(initial_snapshot);
     }
@@ -142,6 +145,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
 
     let mut generation = 1u64;
     let mut built_generation = generation;
+    let mut pending_trigger: Option<WatchTrigger> = None;
     dev_log.info(&format!(
         "Watching {} root(s) ({} cached .rs file(s) for Tier-1 hot-patch; Ctrl-C to stop)...",
         watch_roots.len(),
@@ -215,45 +219,61 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
             }
         };
 
-        select! {
-            recv(notify_rx) -> ev => {
-                if let Ok(Ok(event)) = ev {
-                    collect_relevant_paths(&event, &watch_roots, &excluded_dirs, &mut changed_paths);
-                    if changed_paths.is_empty() {
-                        continue;
-                    }
-                    std::thread::sleep(Duration::from_millis(40));
-                    drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, &mut changed_paths);
-                    // Drain any `Show::Saved` (or other trigger) sent during the 40ms debounce
-                    // window so `show_replies` receives this save's exact `needs_build` outcome.
-                    while let Ok(trig) = trigger_rx.try_recv() {
-                        apply_trigger(
-                            Ok(trig),
-                            &mut live,
-                            &mut generation,
-                            &mut changed_paths,
-                            &mut force_scan_epoch,
-                            &mut rebuild_because,
-                            &mut show_replies,
-                            &mut shutdown,
-                        );
-                        if shutdown {
-                            break;
+        if let Some(trig) = pending_trigger.take() {
+            apply_trigger(
+                Ok(trig),
+                &mut live,
+                &mut generation,
+                &mut changed_paths,
+                &mut force_scan_epoch,
+                &mut rebuild_because,
+                &mut show_replies,
+                &mut shutdown,
+            );
+        } else {
+            select! {
+                recv(notify_rx) -> ev => {
+                    if let Ok(Ok(event)) = ev {
+                        collect_relevant_paths(&event, &watch_roots, &excluded_dirs, &mut changed_paths);
+                        if changed_paths.is_empty() {
+                            continue;
+                        }
+                        std::thread::sleep(Duration::from_millis(40));
+                        drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, &mut changed_paths);
+                        // Drain ONLY leading `Show::Saved` triggers that arrived during the 40ms
+                        // debounce window so `show_replies` gets this save's exact `needs_build`
+                        // outcome, while preserving any subsequent non-`Saved` trigger (`Preview`,
+                        // `ForceScan`, `ForceRebuild`, etc.) in order for the next iteration.
+                        while let Ok(trig) = trigger_rx.try_recv() {
+                            match trig {
+                                WatchTrigger::Show(Show::Saved { paths, reply }) => {
+                                    for path in paths {
+                                        if !changed_paths.contains(&path) {
+                                            changed_paths.push(path);
+                                        }
+                                    }
+                                    show_replies.push(reply);
+                                }
+                                other => {
+                                    pending_trigger = Some(other);
+                                    break;
+                                }
+                            }
                         }
                     }
                 }
-            }
-            recv(trigger_rx) -> trig => {
-                apply_trigger(
-                    trig,
-                    &mut live,
-                    &mut generation,
-                    &mut changed_paths,
-                    &mut force_scan_epoch,
-                    &mut rebuild_because,
-                    &mut show_replies,
-                    &mut shutdown,
-                );
+                recv(trigger_rx) -> trig => {
+                    apply_trigger(
+                        trig,
+                        &mut live,
+                        &mut generation,
+                        &mut changed_paths,
+                        &mut force_scan_epoch,
+                        &mut rebuild_because,
+                        &mut show_replies,
+                        &mut shutdown,
+                    );
+                }
             }
         }
         if shutdown {
@@ -266,6 +286,9 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
             rebuild(&mut live, &mut has_built_once, generation, &[], &why);
             for reply in show_replies.drain(..) {
                 let _ = reply.send(Some(why.clone()));
+            }
+            if let Some(epoch) = force_scan_epoch {
+                coord.mark_scan_completed(epoch);
             }
             continue;
         }
@@ -311,7 +334,15 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                 Ok((message, changed)) => {
                     tier1.save(&message, generation, &changed, since);
                     if sync_standalone_web_on_tier1 {
-                        sync_standalone_web();
+                        let web_snap = Live::snapshot(
+                            &watch_roots,
+                            &web_asset_paths,
+                            &excluded_dirs,
+                            &changed_paths,
+                        );
+                        if sync_standalone_web() {
+                            live.adopt_web_snapshot(generation, &web_snap);
+                        }
                     }
                 }
             }
