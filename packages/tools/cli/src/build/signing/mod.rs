@@ -19,7 +19,6 @@ mod tests;
 
 use std::collections::BTreeMap;
 use std::env;
-use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -27,6 +26,10 @@ use std::process::{Command, Stdio};
 
 use clap::Args;
 use nativeview_cli::manifest::{NvManifest, SigningModeConfig};
+
+#[cfg(test)]
+pub(crate) use crate::net::MapEnv;
+pub(crate) use crate::net::{EnvLookup, OsEnv, SecretValue};
 
 /// Shared CLI code-signing flags flattened into `nv build` and `nv run`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Args)]
@@ -61,73 +64,6 @@ pub(crate) struct SigningCliArgs {
     /// Linux GPG key ID or fingerprint for detached signing (env: `NV_SIGN_LINUX_GPG_KEY`).
     #[arg(long, value_name = "KEY_ID")]
     pub gpg_key: Option<String>,
-}
-
-/// Opaque secret container that redacts itself in `Debug` and `Display`.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct SecretValue {
-    source_env: String,
-    value: String,
-}
-
-impl SecretValue {
-    pub(crate) fn new(source_env: impl Into<String>, value: impl Into<String>) -> Self {
-        Self { source_env: source_env.into(), value: value.into() }
-    }
-
-    pub(crate) fn redacted_placeholder(&self) -> String {
-        format!("<redacted:{}>", self.source_env)
-    }
-
-    pub(crate) fn expose_secret(&self) -> &str {
-        &self.value
-    }
-}
-
-impl fmt::Debug for SecretValue {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "SecretValue(<redacted:{}>)", self.source_env)
-    }
-}
-
-impl fmt::Display for SecretValue {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "<redacted:{}>", self.source_env)
-    }
-}
-
-/// Environment lookup abstraction for deterministic, race-free signing resolution & tests.
-pub(crate) trait EnvLookup {
-    fn get_var(&self, key: &str) -> Option<String>;
-}
-
-/// Live OS environment lookup.
-#[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct OsEnv;
-
-impl EnvLookup for OsEnv {
-    fn get_var(&self, key: &str) -> Option<String> {
-        env::var(key).ok().filter(|v| !v.trim().is_empty())
-    }
-}
-
-/// In-memory environment map used in pure unit tests.
-#[cfg(test)]
-#[derive(Debug, Default, Clone)]
-pub(crate) struct MapEnv(pub(crate) BTreeMap<String, String>);
-
-#[cfg(test)]
-impl MapEnv {
-    pub(crate) fn from_pairs(pairs: &[(&str, &str)]) -> Self {
-        Self(pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect())
-    }
-}
-
-#[cfg(test)]
-impl EnvLookup for MapEnv {
-    fn get_var(&self, key: &str) -> Option<String> {
-        self.0.get(key).filter(|v| !v.trim().is_empty()).cloned()
-    }
 }
 
 /// A signing or verification subprocess invocation with redacted display representation.

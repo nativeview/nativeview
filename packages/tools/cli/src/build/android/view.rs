@@ -226,8 +226,11 @@ pub(crate) fn build_android_view_apk(
     let _guard = TempDirGuard(Some(work_dir.clone()));
 
     let info = app.manifest_app_info();
+    let manifest_xml = manifest
+        .emit_android_manifest_xml_for(&info, AndroidShell::View)
+        .map_err(|e| e.to_string())?;
     let manifest_path = work_dir.join("AndroidManifest.xml");
-    fs::write(&manifest_path, manifest.emit_android_manifest_xml_for(&info, AndroidShell::View))
+    fs::write(&manifest_path, manifest_xml)
         .map_err(|e| format!("failed to write '{}': {e}", manifest_path.display()))?;
 
     let sdk = sdk_root.path();

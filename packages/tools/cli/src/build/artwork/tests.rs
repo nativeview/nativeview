@@ -327,7 +327,7 @@ fn view_and_compose_share_launcher_resources_and_prune_removed_icons() {
     let res = project.join("src/main/res");
     assert!(!res.join("values/styles.xml").exists());
     for xml in [
-        app.emit_android_manifest_xml_for(&info, AndroidShell::View),
+        app.emit_android_manifest_xml_for(&info, AndroidShell::View).expect("android manifest"),
         fs::read_to_string(&proj.manifest_xml).unwrap(),
     ] {
         let doc = roxmltree::Document::parse(&xml).unwrap();

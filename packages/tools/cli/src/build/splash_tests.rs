@@ -591,8 +591,13 @@ dark_image = "assets/dark.png"
             .unwrap_or_else(|e| panic!("sync_android_resources ({label}) failed: {e}"));
 
         let manifest_path = case_dir.join("AndroidManifest.xml");
-        fs::write(&manifest_path, manifest.emit_android_manifest_xml_for(&info, AndroidShell::View))
-            .unwrap();
+        fs::write(
+            &manifest_path,
+            manifest
+                .emit_android_manifest_xml_for(&info, AndroidShell::View)
+                .expect("android manifest"),
+        )
+        .unwrap();
 
         let compiled_zip = case_dir.join("compiled_res.zip");
         let compile_out = Command::new(&bt.aapt2)

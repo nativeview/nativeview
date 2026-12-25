@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use super::permissions::CAPABILITIES;
-use super::{
+use super::CAPABILITIES;
+use super::super::{
     ManifestAppInfo, ManifestError, ModulePermission, NvManifest, PermissionPlatforms as P,
     WindowsArch, WindowsCapability,
 };
@@ -51,7 +51,7 @@ fn plist(xml: &str) -> BTreeMap<String, String> {
 
 /// `(<uses-permission> name -> maxSdkVersion, <uses-feature> name -> required)`.
 fn android(manifest: &NvManifest) -> (BTreeMap<String, Option<String>>, BTreeMap<String, String>) {
-    let xml = manifest.emit_android_manifest_xml(&info());
+    let xml = manifest.emit_android_manifest_xml(&info()).expect("valid AndroidManifest.xml");
     let doc = roxmltree::Document::parse(&xml).expect("well-formed AndroidManifest.xml");
     let attr = |n: &roxmltree::Node, a: &str| n.attribute((ANDROID_NS, a)).map(str::to_owned);
     let mut perms = BTreeMap::new();
@@ -181,8 +181,8 @@ fn unified_permissions_lower_into_windows_appxmanifest() {
     assert_eq!(app.attribute("Id"), Some("NativeviewWindowsShell"));
     assert_eq!(app.attribute("EntryPoint"), Some("Windows.FullTrustApplication"));
     let family = doc.descendants().find(|n| n.has_tag_name("TargetDeviceFamily")).expect("family");
-    assert_eq!(family.attribute("MinVersion"), Some(super::DEFAULT_WINDOWS_MIN_VERSION));
-    for (logo, _) in super::WINDOWS_LOGOS {
+    assert_eq!(family.attribute("MinVersion"), Some(super::super::DEFAULT_WINDOWS_MIN_VERSION));
+    for (logo, _) in super::super::WINDOWS_LOGOS {
         assert!(xml.contains(logo), "manifest references {logo}");
     }
 }

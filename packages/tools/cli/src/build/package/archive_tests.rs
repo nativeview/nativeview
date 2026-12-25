@@ -1,0 +1,249 @@
+use std::fs;
+
+use super::super::{
+    PackageArtifact, PackageFormat, PackageManifest, PACKAGE_ARTIFACTS_FILENAME,
+    PACKAGE_MANIFEST_SCHEMA_VERSION,
+};
+use super::*;
+
+#[test]
+fn package_manifest_round_trips_all_formats() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut manifest = PackageManifest::new("Acme Studio", "com.acme.studio", "1.4.0", "stable");
+    for fmt in [
+        PackageFormat::App,
+        PackageFormat::Dmg,
+        PackageFormat::Pkg,
+        PackageFormat::TarZst,
+        PackageFormat::Msix,
+        PackageFormat::AppInstaller,
+        PackageFormat::Zip,
+        PackageFormat::ExeInstaller,
+        PackageFormat::AppImage,
+        PackageFormat::Deb,
+        PackageFormat::Rpm,
+        PackageFormat::Apk,
+        PackageFormat::Aab,
+        PackageFormat::Xcarchive,
+        PackageFormat::Ipa,
+        PackageFormat::SimZip,
+        PackageFormat::Pwa,
+        PackageFormat::Extension,
+        PackageFormat::SwManifest,
+    ] {
+        assert_eq!(PackageFormat::parse(fmt.as_str()).expect("parse"), fmt);
+        manifest.artifacts.push(PackageArtifact {
+            format: fmt,
+            target: "macos".to_owned(),
+            arch: "aarch64".to_owned(),
+            path: dir.path().join(format!("acme{}", fmt.extension())),
+            filename: format!("acme{}", fmt.extension()),
+            sha256: "a".repeat(64),
+            size_bytes: 1234,
+            signed: true,
+            signature_path: None,
+            content_type: Some("application/octet-stream".to_owned()),
+        });
+    }
+
+    let manifest_path = dir.path().join(PACKAGE_ARTIFACTS_FILENAME);
+    manifest.write_file(&manifest_path).expect("write manifest");
+    let loaded = PackageManifest::read_file(&manifest_path).expect("read manifest");
+    assert_eq!(loaded.schema_version, PACKAGE_MANIFEST_SCHEMA_VERSION);
+    assert_eq!(loaded, manifest);
+}
+
+#[test]
+fn tar_zst_is_byte_deterministic_and_round_trips() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src = dir.path().join("stage");
+    fs::create_dir_all(src.join("bin")).expect("mkdir bin");
+    fs::write(src.join("README.txt"), b"hello nativeview").expect("write readme");
+    fs::write(src.join("bin/app"), b"#!/bin/sh\necho hi\n").expect("write bin");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(src.join("bin/app"), fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+    }
+
+    let out1 = dir.path().join("a.tar.zst");
+    let out2 = dir.path().join("b.tar.zst");
+    write_tar_zst(&src, &out1, DEFAULT_ZSTD_LEVEL).expect("write out1");
+    write_tar_zst(&src, &out2, DEFAULT_ZSTD_LEVEL).expect("write out2");
+    assert_eq!(
+        fs::read(&out1).expect("read out1"),
+        fs::read(&out2).expect("read out2"),
+        ".tar.zst output must be byte-for-byte deterministic"
+    );
+
+    let entries = read_tar_zst_entries(&out1).expect("read tar.zst");
+    let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, vec!["README.txt", "bin", "bin/app"]);
+    assert_eq!(entries[0].kind, ArchiveEntryKind::File(b"hello nativeview".to_vec()));
+    #[cfg(unix)]
+    assert_eq!(entries[2].mode, 0o755);
+
+    // Reject path traversal entries on write.
+    let bad = vec![ArchiveEntry {
+        path: "../escape.txt".to_owned(),
+        mode: 0o644,
+        kind: ArchiveEntryKind::File(b"nope".to_vec()),
+    }];
+    assert!(write_tar_zst_entries(&bad, &dir.path().join("bad.tar.zst"), 1).is_err());
+}
+
+#[test]
+fn pure_rust_zip_is_deterministic_preserves_unix_modes_and_detects_crc_tamper() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inputs = vec![
+        ZipEntryInput {
+            path: "bin/nv".to_owned(),
+            data: b"binary-content-repeated-repeated-repeated".to_vec(),
+            unix_mode: 0o100_755,
+            compression: ZipCompression::Deflate,
+        },
+        ZipEntryInput {
+            path: "README.md".to_owned(),
+            data: b"# NativeView\n".to_vec(),
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Store,
+        },
+    ];
+
+    let z1 = dir.path().join("one.zip");
+    let z2 = dir.path().join("two.zip");
+    write_zip_entries(&inputs, &z1).expect("write z1");
+    // Reverse input order: output must still be byte-identical because writer sorts by path!
+    let reversed = vec![inputs[1].clone(), inputs[0].clone()];
+    write_zip_entries(&reversed, &z2).expect("write z2");
+    assert_eq!(fs::read(&z1).expect("r1"), fs::read(&z2).expect("r2"));
+
+    let entries = read_zip_entries(&z1).expect("read zip");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].path, "README.md");
+    assert_eq!(entries[0].unix_mode, 0o100_644);
+    assert_eq!(entries[0].compression, ZipCompression::Store);
+    assert_eq!(entries[0].data, b"# NativeView\n");
+    assert_eq!(entries[1].path, "bin/nv");
+    assert_eq!(entries[1].unix_mode, 0o100_755);
+    assert_eq!(entries[1].compression, ZipCompression::Deflate);
+    assert_eq!(entries[1].data, b"binary-content-repeated-repeated-repeated");
+
+    // Corrupt a payload byte in the stored entry -> CRC-32 check must fail.
+    let mut tampered = fs::read(&z1).expect("read bytes");
+    let needle = b"# NativeView\n";
+    let pos = tampered.windows(needle.len()).position(|w| w == needle).expect("find stored bytes");
+    tampered[pos] ^= 0x01;
+    let bad_zip = dir.path().join("bad.zip");
+    fs::write(&bad_zip, &tampered).expect("write tampered");
+    assert!(read_zip_entries(&bad_zip).is_err());
+}
+
+#[test]
+fn pure_rust_unix_ar_handles_odd_even_padding_for_deb_layout() {
+    let deb_bin = b"2.0\n"; // 4 bytes (even)
+    let control = b"ctrl-odd!"; // 9 bytes (odd -> needs 1 pad byte)
+    let data = b"data-tar-zst-payload"; // 20 bytes (even)
+
+    let entries = [
+        ArEntry { name: "debian-binary", mode: 0o100_644, data: deb_bin },
+        ArEntry { name: "control.tar.gz", mode: 0o100_644, data: control },
+        ArEntry { name: "data.tar.zst", mode: 0o100_644, data },
+    ];
+    let archive_bytes = write_unix_ar_to_vec(&entries).expect("write ar");
+    assert!(archive_bytes.starts_with(b"!<arch>\n"));
+
+    let parsed = read_unix_ar(&archive_bytes).expect("read ar");
+    assert_eq!(parsed.len(), 3);
+    assert_eq!(parsed[0], ("debian-binary".to_owned(), 0o100_644, deb_bin.to_vec()));
+    assert_eq!(parsed[1], ("control.tar.gz".to_owned(), 0o100_644, control.to_vec()));
+    assert_eq!(parsed[2], ("data.tar.zst".to_owned(), 0o100_644, data.to_vec()));
+
+    // Invalid names (> 16 bytes or containing '/') must be rejected.
+    assert!(write_unix_ar_to_vec(&[ArEntry {
+        name: "way-too-long-entry-name.tar",
+        mode: 0o100_644,
+        data: b"x",
+    }])
+    .is_err());
+    assert!(write_unix_ar_to_vec(&[ArEntry {
+        name: "bad/name",
+        mode: 0o100_644,
+        data: b"x",
+    }])
+    .is_err());
+}
+
+#[test]
+fn nvdelta_round_trips_achieves_high_compression_and_rejects_wrong_base_and_tamper() {
+    // Construct a 512 KiB pseudo-binary with a few scattered edits + an insertion.
+    let mut base = vec![0u8; 512 * 1024];
+    for (i, b) in base.iter_mut().enumerate() {
+        let x = (i as u32).wrapping_mul(2654435761);
+        *b = ((x >> 24) ^ (x >> 11) ^ (i as u32)) as u8;
+    }
+    let mut target = base.clone();
+    // Scattered edits + mid-binary insertion.
+    for slot in &mut target[4096..4200] {
+        *slot ^= 0x5A;
+    }
+    target.splice(200_000..200_000, [0xDE, 0xAD, 0xBE, 0xEF].repeat(256));
+    for slot in &mut target[450_000..450_064] {
+        *slot = slot.wrapping_add(7);
+    }
+
+    let delta = encode_nvdelta(&base, &target, DEFAULT_ZSTD_LEVEL).expect("encode nvdelta");
+    let hdr = parse_nvdelta_header(&delta).expect("parse header");
+    assert_eq!(hdr.version, NVDELTA_VERSION);
+    assert!(hdr.window_log >= 20);
+    assert_eq!(hdr.target_size, target.len() as u64);
+    assert!(
+        delta.len() < target.len() / 10,
+        "expected >90% delta reduction (delta={} bytes, target={} bytes)",
+        delta.len(),
+        target.len()
+    );
+
+    let reconstructed = decode_nvdelta(&base, &delta).expect("decode nvdelta");
+    assert_eq!(reconstructed, target);
+
+    // Wrong base must fail immediately on base SHA-256 check.
+    let mut wrong_base = base.clone();
+    wrong_base[0] ^= 0x01;
+    let err = decode_nvdelta(&wrong_base, &delta).expect_err("wrong base rejected");
+    assert!(err.contains("base SHA-256 mismatch"), "unexpected error: {err}");
+
+    // Tampered target SHA-256 in header must fail.
+    let mut bad_sha_delta = delta.clone();
+    bad_sha_delta[50] ^= 0xFF;
+    let err = decode_nvdelta(&base, &bad_sha_delta).expect_err("tampered target sha rejected");
+    assert!(err.contains("target SHA-256 mismatch"), "unexpected error: {err}");
+
+    // Tampered zstd payload bytes must fail.
+    let mut bad_payload = delta.clone();
+    let last = bad_payload.len() - 1;
+    bad_payload[last] ^= 0xFF;
+    assert!(decode_nvdelta(&base, &bad_payload).is_err());
+
+    // Tampered magic must fail.
+    let mut bad_magic = delta.clone();
+    bad_magic[0] = b'X';
+    assert!(decode_nvdelta(&base, &bad_magic).is_err());
+
+    // Empty target edge case round-trips cleanly.
+    let empty_delta = encode_nvdelta(b"old-bytes", b"", DEFAULT_ZSTD_LEVEL).expect("empty target");
+    assert_eq!(decode_nvdelta(b"old-bytes", &empty_delta).expect("decode empty"), b"");
+
+    // File-based round-trip.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let base_f = dir.path().join("v1.bin");
+    let target_f = dir.path().join("v2.bin");
+    let patch_f = dir.path().join("v1-to-v2.nvdelta");
+    let out_f = dir.path().join("v2-rebuilt.bin");
+    fs::write(&base_f, &base).expect("write base");
+    fs::write(&target_f, &target).expect("write target");
+    encode_nvdelta_file(&base_f, &target_f, &patch_f, DEFAULT_ZSTD_LEVEL).expect("encode file");
+    decode_nvdelta_file(&base_f, &patch_f, &out_f).expect("decode file");
+    assert_eq!(fs::read(&out_f).expect("read rebuilt"), target);
+}

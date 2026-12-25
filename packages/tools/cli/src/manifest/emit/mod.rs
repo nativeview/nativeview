@@ -198,14 +198,25 @@ impl NvManifest {
     }
 
     /// Emits a complete Android `AndroidManifest.xml` (Compose / AGP form).
-    #[must_use]
-    pub fn emit_android_manifest_xml(&self, info: &ManifestAppInfo) -> String {
+    ///
+    /// Fails if `[android.updater].distribution = "play"` (default) and
+    /// `REQUEST_INSTALL_PACKAGES` is declared.
+    pub fn emit_android_manifest_xml(
+        &self,
+        info: &ManifestAppInfo,
+    ) -> Result<String, ManifestError> {
         android::emit_android_manifest_xml(self, info, AndroidShell::Compose)
     }
 
     /// Emits a complete Android `AndroidManifest.xml` tailored for `view` (`aapt2`) or `compose` (AGP).
-    #[must_use]
-    pub fn emit_android_manifest_xml_for(&self, info: &ManifestAppInfo, shell: AndroidShell) -> String {
+    ///
+    /// Fails if `[android.updater].distribution = "play"` (default) and
+    /// `REQUEST_INSTALL_PACKAGES` is declared.
+    pub fn emit_android_manifest_xml_for(
+        &self,
+        info: &ManifestAppInfo,
+        shell: AndroidShell,
+    ) -> Result<String, ManifestError> {
         android::emit_android_manifest_xml(self, info, shell)
     }
 

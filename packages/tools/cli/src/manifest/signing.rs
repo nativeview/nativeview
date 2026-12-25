@@ -6,6 +6,7 @@
 
 use serde::Deserialize;
 
+use super::validate::{validate_env_var_name, validate_http_url};
 use super::{validate_apple_team_id, validate_non_empty_label, ManifestError};
 
 /// Top-level code-signing policy declared in `[signing].mode`.
@@ -444,40 +445,6 @@ struct RawLinuxSigningSection {
     armor: Option<bool>,
     digest_algorithm: Option<String>,
     hook_command: Option<String>,
-}
-
-fn validate_env_var_name(field: &'static str, raw: &str) -> Result<String, ManifestError> {
-    let trimmed = validate_non_empty_label(field, raw)?;
-    let mut bytes = trimmed.bytes();
-    let Some(first) = bytes.next() else {
-        return Err(ManifestError::InvalidField { field, reason: "must not be empty".to_owned() });
-    };
-    if !(first.is_ascii_alphabetic() || first == b'_')
-        || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    {
-        return Err(ManifestError::InvalidField {
-            field,
-            reason: format!(
-                "must be an environment variable name matching [A-Za-z_][A-Za-z0-9_]* (never put secret values directly in nativeview.toml); got '{trimmed}'"
-            ),
-        });
-    }
-    Ok(trimmed)
-}
-
-fn validate_http_url(field: &'static str, raw: &str) -> Result<String, ManifestError> {
-    let trimmed = validate_non_empty_label(field, raw)?;
-    if (!trimmed.starts_with("https://") && !trimmed.starts_with("http://"))
-        || trimmed.chars().any(char::is_whitespace)
-    {
-        return Err(ManifestError::InvalidField {
-            field,
-            reason: format!(
-                "invalid URL '{trimmed}' (expected http:// or https:// without whitespace)"
-            ),
-        });
-    }
-    Ok(trimmed)
 }
 
 fn validate_hex_thumbprint(field: &'static str, raw: &str) -> Result<String, ManifestError> {

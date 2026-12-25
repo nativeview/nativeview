@@ -23,6 +23,7 @@ name = "nv"
 path = "src/main.rs"
 
 [dependencies]
+base64 = { workspace = true }
 bytes = { workspace = true }
 clap = { workspace = true }
 crossbeam-channel = { workspace = true }
@@ -30,6 +31,8 @@ flate2 = { workspace = true }
 gethostname = { workspace = true }
 notify = { workspace = true }
 proc-macro2 = { workspace = true }
+ring = { workspace = true }
+semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 socket2 = { workspace = true }
@@ -38,6 +41,7 @@ tar = { workspace = true }
 toml = { workspace = true }
 tokio = { workspace = true }
 tungstenite = { workspace = true }
+zstd = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-assets = { workspace = true }
 nativeview-blocks = { workspace = true, default-features = false, features = ["source-catalog"] }

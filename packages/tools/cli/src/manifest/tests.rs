@@ -140,7 +140,7 @@ assets = ["popup.js"]
     assert!(ent_plist.contains("<string>group.io.github.nativeview</string>"));
     assert!(NvManifest::default().emit_apple_entitlements_plist().is_none());
 
-    let android = manifest.emit_android_manifest_xml(&info);
+    let android = manifest.emit_android_manifest_xml(&info).expect("android manifest");
     assert!(android.contains("android.permission.INTERNET"));
     assert!(android.contains("android.permission.CAMERA"));
     assert!(android.contains("android:extractNativeLibs=\"true\""));
@@ -152,7 +152,7 @@ assets = ["popup.js"]
     assert!(android.contains("android:name=\".MainActivity\""));
     assert!(!android.contains("package=\""));
 
-    let android_view = manifest.emit_android_manifest_xml_for(&info, AndroidShell::View);
+    let android_view = manifest.emit_android_manifest_xml_for(&info, AndroidShell::View).expect("android view manifest");
     assert!(android_view.contains("package=\"io.github.nativeview.demo\""));
     assert!(android_view.contains("android:minSdkVersion=\"24\""));
     assert!(android_view.contains("android:targetSdkVersion=\"35\""));
@@ -606,7 +606,7 @@ categories = ["Development", "Utility"]
     assert_eq!(manifest.linux.url_schemes, vec!["nv"]);
     assert_eq!(manifest.android.resolved_abis(), vec!["arm64-v8a", "x86_64"]);
 
-    let android_xml = manifest.emit_android_manifest_xml(&info);
+    let android_xml = manifest.emit_android_manifest_xml(&info).expect("android manifest");
     assert!(android_xml.contains("android:launchMode=\"singleTask\""));
     assert!(android_xml.contains("<data android:scheme=\"nv\" />"));
     assert!(android_xml.contains("<intent-filter android:autoVerify=\"true\">"));

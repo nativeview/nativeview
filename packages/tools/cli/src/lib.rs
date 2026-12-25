@@ -59,9 +59,13 @@ pub mod cargo_env;
 pub mod codegen;
 /// Declarative `nativeview.toml` schema parser and platform manifest emitters.
 pub mod manifest;
+/// Shared redacted secret values, environment lookups, and streaming HTTP transport.
+pub mod net;
 /// Remote `nv pair` host-capability forwarding bridge.
 #[path = "pair/host/mod.rs"]
 pub mod pair_host;
+/// Pure-Rust release engineering crypto primitives (Ed25519, ES256/RS256 JWT, AWS SigV4, SHA-256).
+pub mod release;
 /// Portable WGSL/WESL fragment shader validator and multi-target compiler (`nv shader`).
 pub mod shader;
 /// CSS theme importer and WCAG contrast auditor (`nv theme import`).

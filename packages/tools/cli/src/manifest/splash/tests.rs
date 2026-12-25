@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 
 fn sample_info() -> ManifestAppInfo {
     ManifestAppInfo::new("nv-splash-demo", "1.2.3", "nv_splash_demo")
@@ -148,7 +148,7 @@ fn emits_deterministic_ios_macos_android_and_web_manifests_with_splash() {
     assert!(!plain_ios.contains("NvSplashBackground"));
     let plain_macos = plain.emit_macos_info_plist(&info, None);
     assert!(!plain_macos.contains("NvSplashBackground"));
-    let plain_android = plain.emit_android_manifest_xml(&info);
+    let plain_android = plain.emit_android_manifest_xml(&info).expect("plain android manifest");
     assert!(plain_android.contains("android:theme=\"@android:style/Theme.Material.NoActionBar\""));
     assert!(!plain_android.contains("nv.splash.hold"));
 
@@ -194,7 +194,7 @@ hold = "manual"
 
     // AndroidManifest.xml (Compose + View)
     for shell in [AndroidShell::Compose, AndroidShell::View] {
-        let xml = manifest.emit_android_manifest_xml_for(&info, shell);
+        let xml = manifest.emit_android_manifest_xml_for(&info, shell).expect("android manifest");
         assert!(xml.contains("android:theme=\"@style/Theme.NvSplash\""));
         assert!(!xml.contains("@android:style/Theme.Material.NoActionBar"));
         assert!(xml.contains("android:name=\"nv.splash.hold\""));
@@ -221,7 +221,7 @@ hold = "manual"
     assert!(!ios_color.contains("UIImageName"));
     assert!(!ios_color.contains("<key>NvSplashImage</key>"));
     assert!(!ios_color.contains("NvSplashDarkBackground"));
-    let android_color = color_only.emit_android_manifest_xml(&info);
+    let android_color = color_only.emit_android_manifest_xml(&info).expect("color android manifest");
     assert!(!android_color.contains("nv.splash.dark_background"));
     assert!(android_color.contains("android:value=\"first-frame\""));
 }

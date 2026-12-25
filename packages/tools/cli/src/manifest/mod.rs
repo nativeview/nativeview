@@ -9,10 +9,12 @@ pub const ANDROID_LAUNCHER_ICON: &str = "nv_launcher";
 
 mod assets;
 mod build;
+mod deploy;
 mod docs;
 mod emit;
 mod export;
 mod linux;
+mod package;
 mod parse;
 mod permissions;
 pub use permissions::{ModulePermission, PermissionPlatforms};
@@ -20,20 +22,33 @@ mod signing;
 mod splash;
 mod types;
 mod ui;
+mod updater;
 mod validate;
 mod web;
 mod windows;
 #[cfg(test)]
-mod permissions_tests;
-#[cfg(test)]
-mod splash_tests;
+mod release_tests;
 #[cfg(test)]
 mod tests;
 
 pub use assets::{AssetDeliveryMode, AssetsOverride, AssetsSection};
 pub use build::{BuildSection, LinkMode, SizeProfileMode, WireMode};
+pub use deploy::{
+    AppleDeploySection, DeployChannel, DeploySection, GithubDeploySection,
+    GooglePlayDeploySection, MicrosoftStoreDeploySection, S3DeploySection,
+    DEFAULT_GITHUB_TAG_PREFIX, DEFAULT_GOOGLE_PLAY_TRACK,
+};
 pub use docs::DocsSection;
 pub use export::{ExportSection, DEFAULT_EXPORT_SPEC_PATH};
+pub use package::{
+    AndroidPackageSection, IosExportMethod, IosPackageSection, LinuxPackageSection,
+    MacosPackageSection, PackageSection, WebPackageSection, WebSwStrategy,
+    WindowsInstallerScope, WindowsInstallerTool, WindowsPackageSection,
+};
+pub use updater::{
+    AndroidUpdaterDistribution, AndroidUpdaterSection, UpdaterOtaSection, UpdaterSection,
+    DEFAULT_OTA_MAX_BOOT_ATTEMPTS, DEFAULT_UPDATER_CHANNEL,
+};
 pub use signing::{
     AndroidArtifactFormat, AndroidSigningSection, AppleNotarizeSection, AppleSigningSection,
     LinuxSignTool, LinuxSigningSection, SigningModeConfig, SigningSection, WindowsSignTool,

@@ -6,10 +6,28 @@ use nativeview_codegen::xml_escape;
 use serde_json::json;
 
 use crate::manifest::{
-    sanitize_android_package_id, AndroidShell, ManifestAppInfo, NvManifest, ANDROID_DEFAULT_THEME,
-    ANDROID_META_BACKGROUND, ANDROID_META_DARK_BACKGROUND, ANDROID_META_HOLD,
-    ANDROID_META_IMAGE_WIDTH, ANDROID_SPLASH_THEME,
+    sanitize_android_package_id, AndroidShell, AndroidUpdaterDistribution, ManifestAppInfo,
+    ManifestError, NvManifest, ANDROID_DEFAULT_THEME, ANDROID_META_BACKGROUND,
+    ANDROID_META_DARK_BACKGROUND, ANDROID_META_HOLD, ANDROID_META_IMAGE_WIDTH,
+    ANDROID_SPLASH_THEME,
 };
+
+const REQUEST_INSTALL_PACKAGES_PERMISSION: &str = "android.permission.REQUEST_INSTALL_PACKAGES";
+
+pub(super) fn validate_android_play_compliance(manifest: &NvManifest) -> Result<(), ManifestError> {
+    if manifest.android.updater.distribution == AndroidUpdaterDistribution::Play
+        && manifest.android.permissions.iter().any(|p| {
+            p.name.eq_ignore_ascii_case(REQUEST_INSTALL_PACKAGES_PERMISSION)
+                || p.name.eq_ignore_ascii_case("REQUEST_INSTALL_PACKAGES")
+        })
+    {
+        return Err(ManifestError::InvalidField {
+            field: "android.permissions",
+            reason: "android.permission.REQUEST_INSTALL_PACKAGES is forbidden when [android.updater].distribution = \"play\" (Google Play policy rejects sideloading apps); remove the permission or set [android.updater] distribution = \"direct\" for non-Play builds".to_owned(),
+        });
+    }
+    Ok(())
+}
 
 pub(super) fn emit_android_asset_links(
     manifest: &NvManifest,
@@ -39,7 +57,8 @@ pub(super) fn emit_android_manifest_xml(
     manifest: &NvManifest,
     info: &ManifestAppInfo,
     shell: AndroidShell,
-) -> String {
+) -> Result<String, ManifestError> {
+    validate_android_play_compliance(manifest)?;
     let app_label = xml_escape(&manifest.resolved_name(info));
     let resizeable = manifest.app.multi_scene || manifest.app.pip;
     // INTERNET is always requested: dev builds stream UI from the host over the network.
@@ -231,5 +250,5 @@ pub(super) fn emit_android_manifest_xml(
          \x20   </application>\n\
          </manifest>\n",
     );
-    out
+    Ok(out)
 }

@@ -519,3 +519,6 @@ pub fn inject_web_splash_html(html: &str, splash: &SplashSection) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

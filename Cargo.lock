@@ -5266,6 +5266,7 @@ dependencies = [
 name = "nativeview-cli"
 version = "0.2.0"
 dependencies = [
+ "base64 0.23.1",
  "bytes",
  "clap",
  "crossbeam-channel",
@@ -5311,7 +5312,9 @@ dependencies = [
  "nativeview-workspace-hack",
  "notify",
  "proc-macro2",
+ "ring",
  "roxmltree 0.20.0",
+ "semver",
  "serde",
  "serde_json",
  "socket2",
@@ -5323,6 +5326,7 @@ dependencies = [
  "toml",
  "tungstenite",
  "usvg",
+ "zstd",
 ]
 
 [[package]]

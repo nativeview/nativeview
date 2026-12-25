@@ -8,6 +8,7 @@ pub(crate) mod companion;
 pub(crate) mod export_pkg;
 pub(crate) mod host_cache;
 pub(crate) mod options;
+pub(crate) mod package;
 pub(crate) mod pipeline;
 pub(crate) mod plan_format;
 pub(crate) mod probe;

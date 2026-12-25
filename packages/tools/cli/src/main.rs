@@ -34,7 +34,9 @@ mod source;
 mod static_http;
 mod web_shell;
 
-pub(crate) use nativeview_cli::{add, cargo_env, codegen, manifest, shader, theme};
+pub(crate) use nativeview_cli::{add, cargo_env, codegen, manifest, net, shader, theme};
+#[allow(unused_imports)]
+pub(crate) use nativeview_cli::release;
 
 use clap::{Parser, Subcommand};
 

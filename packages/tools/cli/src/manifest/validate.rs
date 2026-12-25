@@ -18,6 +18,43 @@ pub(crate) fn validate_non_empty_label(field: &'static str, value: &str) -> Resu
     Ok(trimmed.to_owned())
 }
 
+/// Validates an environment variable name (`[A-Za-z_][A-Za-z0-9_]*`) so raw secrets or private
+/// endpoints can never be written directly into `nativeview.toml`.
+pub(crate) fn validate_env_var_name(field: &'static str, raw: &str) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, raw)?;
+    let mut bytes = trimmed.bytes();
+    let Some(first) = bytes.next() else {
+        return Err(ManifestError::InvalidField { field, reason: "must not be empty".to_owned() });
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_')
+        || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "must be an environment variable name matching [A-Za-z_][A-Za-z0-9_]* (never put secret values directly in nativeview.toml); got '{trimmed}'"
+            ),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Validates an `http://` or `https://` URL without embedded whitespace.
+pub(crate) fn validate_http_url(field: &'static str, raw: &str) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, raw)?;
+    if (!trimmed.starts_with("https://") && !trimmed.starts_with("http://"))
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid URL '{trimmed}' (expected http:// or https:// without whitespace)"
+            ),
+        });
+    }
+    Ok(trimmed)
+}
+
 pub(crate) fn validate_single_filename(field: &'static str, value: &str) -> Result<String, ManifestError> {
     let trimmed = validate_non_empty_label(field, value)?;
     let safe_chars = trimmed

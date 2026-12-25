@@ -398,3 +398,6 @@ impl LoweredPermissions {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

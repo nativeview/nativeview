@@ -78,7 +78,9 @@ fn companion_manifest_loads_and_emits_all_5_os_deep_links_and_permissions() {
 
     // 3. Android AndroidManifest.xml: nv:// scheme + autoVerify="true" https://nativeview.org App Link
     //    + CAMERA, RECORD_AUDIO, POST_NOTIFICATIONS permissions.
-    let android_xml = manifest.emit_android_manifest_xml_for(&info, AndroidShell::Compose);
+    let android_xml = manifest
+        .emit_android_manifest_xml_for(&info, AndroidShell::Compose)
+        .expect("companion android manifest");
     assert!(android_xml.contains("android:scheme=\"nv\""));
     assert!(android_xml.contains("android:autoVerify=\"true\""));
     assert!(android_xml.contains("android:scheme=\"https\" android:host=\"nativeview.org\""));

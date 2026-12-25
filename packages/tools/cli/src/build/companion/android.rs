@@ -65,21 +65,23 @@ pub(crate) fn ndk_sysroot_lib_dir_for_triple(triple: &str) -> &str {
 pub(crate) fn render_companion_android_manifest(
     manifest: &NvManifest,
     info: &ManifestAppInfo,
-) -> String {
-    let base = manifest.emit_android_manifest_xml_for(info, AndroidShell::Compose);
+) -> Result<String, String> {
+    let base = manifest
+        .emit_android_manifest_xml_for(info, AndroidShell::Compose)
+        .map_err(|e| e.to_string())?;
     let with_tools_ns = base.replacen(
         "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">",
         "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n    xmlns:tools=\"http://schemas.android.com/tools\">",
         1,
     );
-    with_tools_ns.replacen(
+    Ok(with_tools_ns.replacen(
         "    </application>",
         "        <activity\n\
          \x20           android:name=\"io.github.nativeview.companion.NvCompanionActivity\"\n\
          \x20           tools:node=\"remove\" />\n\
          \x20   </application>",
         1,
-    )
+    ))
 }
 
 /// Renders `settings.gradle.kts` for the Android Companion Compose application, including
@@ -166,10 +168,8 @@ pub(crate) fn synthesize_companion_compose_project(
         &local_properties,
         &format!("sdk.dir={}\n", escape_properties_path(android_sdk_root)),
     )?;
-    write_if_changed(
-        &manifest_xml,
-        &render_companion_android_manifest(manifest, info),
-    )?;
+    let rendered_manifest = render_companion_android_manifest(manifest, info)?;
+    write_if_changed(&manifest_xml, &rendered_manifest)?;
     sync_android_resources(manifest_dir, &manifest.app, &project_dir.join("src/main/res"))?;
     write_if_changed(&main_activity_kt, &render_companion_compose_main_activity(&android_id, release))?;
     fs::create_dir_all(&jni_arm64_dir)

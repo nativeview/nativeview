@@ -6,8 +6,8 @@ use std::fmt;
 use serde::Deserialize;
 
 use super::{
-    AssetsOverride, AssetsSection, BuildSection, DocsSection, ExportSection, SigningSection,
-    UiSection, WebSection,
+    AndroidUpdaterSection, AssetsOverride, AssetsSection, BuildSection, DeploySection, DocsSection,
+    ExportSection, PackageSection, SigningSection, UiSection, UpdaterSection, WebSection,
 };
 
 /// Cargo package metadata passed to platform manifest emitters.
@@ -350,6 +350,8 @@ pub struct AndroidSection {
     pub permissions: Vec<AndroidPermission>,
     /// `<uses-feature>` entries from `[permissions]`, sorted by name.
     pub features: Vec<AndroidFeature>,
+    /// `[android.updater]` distribution policy (`play` default vs `direct`).
+    pub updater: AndroidUpdaterSection,
 }
 
 impl Default for AndroidSection {
@@ -363,6 +365,7 @@ impl Default for AndroidSection {
             sha256_cert_fingerprints: Vec::new(),
             permissions: Vec::new(),
             features: Vec::new(),
+            updater: AndroidUpdaterSection::default(),
         }
     }
 }
@@ -423,6 +426,12 @@ pub struct NvManifest {
     pub docs: Option<DocsSection>,
     /// `[signing]` cross-platform code signing configuration.
     pub signing: SigningSection,
+    /// `[package]` universal packaging configuration across all target platforms.
+    pub package: PackageSection,
+    /// `[updater]` self-update, Sparkle/AppInstaller feed, and WASM/asset OTA configuration.
+    pub updater: UpdaterSection,
+    /// `[deploy]` multi-channel release deployment configuration (`*_env` credentials only).
+    pub deploy: DeploySection,
     /// Optional `[ui]` and `[ui.registries]` configuration for `nv add`.
     pub ui: Option<UiSection>,
 }

@@ -33,6 +33,12 @@ struct RawNvManifest {
     #[serde(default)]
     signing: Option<signing::RawSigningSection>,
     #[serde(default)]
+    package: Option<package::RawPackageSection>,
+    #[serde(default)]
+    updater: Option<updater::RawUpdaterSection>,
+    #[serde(default)]
+    deploy: Option<deploy::RawDeploySection>,
+    #[serde(default)]
     ui: Option<ui::RawUiSection>,
 }
 
@@ -147,6 +153,8 @@ struct RawAndroidSection {
     sha256_cert_fingerprints: Vec<String>,
     #[serde(default)]
     permissions: Vec<String>,
+    #[serde(default)]
+    updater: updater::RawAndroidUpdaterSection,
 }
 
 impl NvManifest {
@@ -528,6 +536,7 @@ impl NvManifest {
                 sha256_cert_fingerprints.push(clean);
             }
         }
+        let android_updater = updater::parse_android_updater_section(raw.android.updater)?;
         let android = AndroidSection {
             min_sdk,
             target_sdk,
@@ -537,6 +546,7 @@ impl NvManifest {
             sha256_cert_fingerprints,
             permissions,
             features: lowered.android_feature_list(),
+            updater: android_updater,
         };
         let windows_section =
             windows::parse_windows_section(raw.windows, lowered.windows_capabilities, &app_url_schemes)?;
@@ -547,6 +557,9 @@ impl NvManifest {
         let export_section = export::parse_export_section(raw.export)?;
         let docs_section = docs::parse_docs_section(raw.docs)?;
         let signing_section = signing::parse_signing_section(raw.signing)?;
+        let package_section = package::parse_package_section(raw.package)?;
+        let updater_section = updater::parse_updater_section(raw.updater)?;
+        let deploy_section = deploy::parse_deploy_section(raw.deploy)?;
         let ui_section = ui::parse_ui_section(raw.ui)?;
 
         Ok(Self {
@@ -574,6 +587,9 @@ impl NvManifest {
             export: export_section,
             docs: docs_section,
             signing: signing_section,
+            package: package_section,
+            updater: updater_section,
+            deploy: deploy_section,
             ui: ui_section,
         })
     }

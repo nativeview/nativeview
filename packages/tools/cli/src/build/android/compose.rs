@@ -461,10 +461,10 @@ pub(crate) fn synthesize_compose_project(
         &local_properties,
         &format!("sdk.dir={}\n", escape_properties_path(android_sdk_root)),
     )?;
-    write_if_changed(
-        &manifest_xml,
-        &manifest.emit_android_manifest_xml_for(info, AndroidShell::Compose),
-    )?;
+    let emitted_manifest_xml = manifest
+        .emit_android_manifest_xml_for(info, AndroidShell::Compose)
+        .map_err(|e| e.to_string())?;
+    write_if_changed(&manifest_xml, &emitted_manifest_xml)?;
     sync_android_resources(manifest_dir, &manifest.app, &project_dir.join("src/main/res"))?;
     remove_stale_kotlin_files(&kotlin_root, &main_activity_kt)?;
     write_if_changed(&main_activity_kt, &render_compose_main_activity(&android_id, has_camera))?;
