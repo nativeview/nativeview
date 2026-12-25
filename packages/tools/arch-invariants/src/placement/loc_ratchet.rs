@@ -35,7 +35,7 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/tui", 13_877),
     ("packages/backends/watchos", 5_958),
     ("packages/backends/web", 27_864),
-    ("packages/backends/web-runtime", 6_629),
+    ("packages/backends/web-runtime", 6_668),
     ("packages/backends/windows", 6_772),
 ];
 

@@ -68,6 +68,7 @@ pub struct WebAppSession {
     frame_clock: FrameClock,
     tick_wake_bridge: Arc<WakeBridge>,
     tick_hooks: FrameTickRegistry,
+    reduced_motion: bool,
     /// When the app's own frame-clock work ([`WebSessionApp::tick`]) is due, on the tick clock.
     app_deadline: FrameDeadline,
     hook_changes: ChangeSet,
@@ -124,6 +125,7 @@ impl WebAppSession {
             frame_clock: FrameClock::new(),
             tick_wake_bridge,
             tick_hooks,
+            reduced_motion: false,
             app_deadline: FrameDeadline::default(),
             hook_changes: ChangeSet::default(),
             pacer: RafVsyncPacer::new(),
@@ -446,16 +448,54 @@ impl WebAppSession {
     pub fn add_tick_hook_with_priority(
         &mut self,
         priority: TickPriority,
-        hook: Box<dyn FrameTickHook>,
+        mut hook: Box<dyn FrameTickHook>,
     ) -> (TickHookId, SlotWaker) {
         let now_ms = self.current_tick_now_ms();
+        let extra = if self.reduced_motion {
+            hook.set_reduced_motion(true).normalize()
+        } else {
+            TickDemand::Idle
+        };
         let (id, slot, demand) = self.tick_hooks.push_with_priority_at(priority, hook, now_ms);
+        if !extra.is_idle() {
+            self.tick_hooks.merge_slot_demand(slot, extra);
+        }
         let merged = self.next_demand(now_ms);
         self.pacer.apply_demand(merged);
-        if demand != TickDemand::Idle {
+        if !demand.merge(extra).is_idle() {
             self.tick_wake_bridge.trigger();
         }
         (id, self.tick_hooks.slot_waker(slot))
+    }
+
+    /// Forwards `NV_EVENT_WINDOW_REDUCED_MOTION` records in `batch` to live [`FrameTickHook`]s
+    /// and updates the pacer, matching native `SurfaceRuntime`.
+    pub(crate) fn sync_tick_hook_env(&mut self, batch: &[u8]) {
+        let Ok(records) = nativeview_abi::NvHostEventBatchRef::parse(batch) else {
+            return;
+        };
+        let mut next = None;
+        for rec in records.iter() {
+            if rec.kind == nativeview_abi::NvHostEventKind::Push
+                && rec.service_id == nativeview_abi::HostServiceId(nativeview_abi::SERVICE_WINDOW)
+                && rec.method_or_event_or_channel == nativeview_abi::NV_EVENT_WINDOW_REDUCED_MOTION
+                && let Some(reduced) =
+                    nativeview_interop::traits::decode_reduced_motion_payload(rec.payload)
+            {
+                next = Some(reduced);
+            }
+        }
+        let Some(reduced) = next.filter(|&r| r != self.reduced_motion) else {
+            return;
+        };
+        self.reduced_motion = reduced;
+        let now_ms = self.current_tick_now_ms();
+        self.tick_hooks.set_reduced_motion(reduced, now_ms);
+        let merged = self.next_demand(now_ms);
+        self.pacer.apply_demand(merged);
+        if !merged.is_idle() {
+            self.tick_wake_bridge.trigger();
+        }
     }
 
     /// Removes a previously registered [`FrameTickHook`] by `id` and re-applies remaining demand.

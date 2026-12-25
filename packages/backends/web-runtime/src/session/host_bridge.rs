@@ -129,6 +129,7 @@ impl WebAppSession {
     /// committing a frame, allowing pre-boot host traits (such as safe-area insets) to be seeded
     /// before Frame 1 renders.
     pub fn seed_host_events(&mut self, batch: &[u8]) -> bool {
+        self.sync_tick_hook_env(batch);
         self.app.dispatch_host_events(batch)
     }
 
@@ -179,6 +180,7 @@ impl WebAppSession {
         &mut self,
         batch: &[u8],
     ) -> Result<Option<FrameTiming>, BackendError> {
+        self.sync_tick_hook_env(batch);
         if !self.app.dispatch_host_events(batch) {
             return Ok(None);
         }
