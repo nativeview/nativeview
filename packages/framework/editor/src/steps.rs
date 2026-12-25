@@ -119,13 +119,22 @@ pub(crate) fn new_block(
     kind: &str,
     text: &str,
 ) -> Result<SegmentId, EditorError> {
-    let entry = tx.push(Change::New {
+    let (_, id) = add_block(tx, place, kind)?;
+    insert_raw(tx, id.text_key(), 0, text)?;
+    Ok(id)
+}
+
+/// Adds an empty block and returns its slot as well.
+pub(crate) fn add_block(
+    tx: &mut Transaction<'_>,
+    place: Option<Place>,
+    kind: &str,
+) -> Result<(Id, SegmentId), EditorError> {
+    let slot = tx.push(Change::New {
         place,
         kind: kind.to_owned(),
     })?;
-    let id = SegmentId::start(text_of_entry(tx.key, entry));
-    insert_raw(tx, id.text_key(), 0, text)?;
-    Ok(id)
+    Ok((slot, SegmentId::start(text_of_entry(tx.key, slot))))
 }
 
 /// A separator that comes with pasted text would split the block.
