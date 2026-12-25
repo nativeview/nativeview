@@ -13,8 +13,8 @@ use nativeview_devtools::{
 };
 use nativeview_engine::devtools::{
     ComponentUse, DevToolsRequest, DevToolsResponse, NodeDetailInfo, SourceAnswer, SourceChange,
-    SourcePlace, SourceRequest, SourceValue, TreeNodeInfo, TreeSnapshot, WireFieldSnapshot,
-    WireTableSnapshot, WireValue,
+    SourceEdit, SourcePlace, SourceRequest, SourceValue, TreeNodeInfo, TreeSnapshot,
+    WireFieldSnapshot, WireTableSnapshot, WireValue,
 };
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::text::{test_id_text, TextScope};
@@ -112,6 +112,29 @@ fn card_tree() -> TreeSnapshot {
     }
 }
 
+fn draw(app: &mut ReactiveRuntimeApp, t: &mut u64) {
+    *t += 1;
+    let _ = app.surface_mut().reconcile_frame(FrameId(*t));
+}
+
+fn send(
+    app: &mut ReactiveRuntimeApp,
+    surface: SurfaceId,
+    t: &mut u64,
+    id: &str,
+    push: &dyn Fn(&mut EventBatchBuf, SurfaceId, nativeview_abi::NodeId, TimestampUs),
+) {
+    let node = app
+        .surface()
+        .store()
+        .find_by_test_id(id)
+        .unwrap_or_else(|| panic!("missing `{id}`"));
+    let mut batch = EventBatchBuf::new();
+    push(&mut batch, surface, node, TimestampUs(*t));
+    app.surface_mut().dispatch_events(batch.as_validated());
+    draw(app, t);
+}
+
 #[test]
 fn m9_and_m10_variant_form_locks_while_in_flight_and_clears_stale_shared_on_undo() {
     let pending_reply: Rc<RefCell<Option<SourceReply>>> = Rc::new(RefCell::new(None));
@@ -163,35 +186,16 @@ fn m9_and_m10_variant_form_locks_while_in_flight_and_clears_stale_shared_on_undo
     let (mut app, _state): (ReactiveRuntimeApp, DevToolsState) =
         build_devtools_app(surface, transport, DevToolsDockMode::Right, callbacks);
     let mut time = 1u64;
-    let draw = |app: &mut ReactiveRuntimeApp, t: &mut u64| {
-        *t += 1;
-        let _ = app.surface_mut().reconcile_frame(FrameId(*t));
-    };
     draw(&mut app, &mut time);
-
-    let send = |app: &mut ReactiveRuntimeApp,
-                t: &mut u64,
-                id: &str,
-                push: &dyn Fn(&mut EventBatchBuf, SurfaceId, nativeview_abi::NodeId, TimestampUs)| {
-        let node = app
-            .surface()
-            .store()
-            .find_by_test_id(id)
-            .unwrap_or_else(|| panic!("missing `{id}`"));
-        let mut batch = EventBatchBuf::new();
-        push(&mut batch, surface, node, TimestampUs(*t));
-        app.surface_mut().dispatch_events(batch.as_validated());
-        draw(app, t);
-    };
 
     // Initially shared section is visible.
     assert!(app.surface().store().find_by_test_id("nv-dt-source-shared").is_some());
 
     // Open New variant form and submit "Dense".
-    send(&mut app, &mut time, "nv-dt-source-new-variant", &|b, s, n, ts| {
+    send(&mut app, surface, &mut time, "nv-dt-source-new-variant", &|b, s, n, ts| {
         b.push_press(s, n, ts, 1.0, 1.0);
     });
-    send(&mut app, &mut time, "nv-dt-variant-name", &|b, s, n, ts| {
+    send(&mut app, surface, &mut time, "nv-dt-variant-name", &|b, s, n, ts| {
         b.push_submit(s, n, ts, "Dense");
     });
 
@@ -206,7 +210,7 @@ fn m9_and_m10_variant_form_locks_while_in_flight_and_clears_stale_shared_on_undo
     assert!(app.surface().store().find_by_test_id("nv-dt-variant-submit").is_none());
     assert!(app.surface().store().find_by_test_id("nv-dt-variant-cancel").is_none());
 
-    send(&mut app, &mut time, "nv-dt-variant-name", &|b, s, n, ts| {
+    send(&mut app, surface, &mut time, "nv-dt-variant-name", &|b, s, n, ts| {
         b.push_submit(s, n, ts, "Dense");
     });
     assert_eq!(
@@ -230,11 +234,130 @@ fn m9_and_m10_variant_form_locks_while_in_flight_and_clears_stale_shared_on_undo
     assert!(app.surface().store().find_by_test_id("nv-dt-source-shared").is_some());
 
     // M10: Undo returns empty `shared` -> stale "Shared by all variants" section MUST clear!
-    send(&mut app, &mut time, "nv-dt-source-undo", &|b, s, n, ts| {
+    send(&mut app, surface, &mut time, "nv-dt-source-undo", &|b, s, n, ts| {
         b.push_press(s, n, ts, 1.0, 1.0);
     });
     assert!(
         app.surface().store().find_by_test_id("nv-dt-source-shared").is_none(),
         "stale shared section must clear when Undo returns empty shared list"
     );
+}
+
+#[test]
+fn h3_async_source_callback_keeps_detached_ui_nonblocking_during_variant_build() {
+    use std::sync::{mpsc, Arc};
+    use std::task::{Wake, Waker};
+    use std::time::{Duration, Instant};
+
+    use nativeview_devtools::async_source_callback;
+
+    struct FlagWaker(std::sync::atomic::AtomicBool);
+    impl Wake for FlagWaker {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let source_fn = async_source_callback(move |req: SourceRequest| match req {
+        SourceRequest::Read(asked) => DevToolsResponse::Source(SourceAnswer {
+            places: asked.into_iter().map(|q| q.place).collect(),
+            ..SourceAnswer::default()
+        }),
+        SourceRequest::Edit(SourceEdit {
+            change: SourceChange::AddVariant { .. },
+            ..
+        }) => {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            DevToolsResponse::Source(SourceAnswer {
+                saved: vec!["app/src/card.rs".into()],
+                can_undo: true,
+                ..SourceAnswer::default()
+            })
+        }
+        _ => DevToolsResponse::Source(SourceAnswer::default()),
+    });
+
+    let transport = Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| match req {
+        DevToolsRequest::GetTree { .. } => DevToolsResponse::Tree(card_tree()),
+        DevToolsRequest::GetNodeDetail { .. } => DevToolsResponse::NodeDetail(card_detail()),
+        DevToolsRequest::Source(_) => DevToolsResponse::Error {
+            code: 500,
+            message: "blocking transport must not be called when async_source_callback is set"
+                .into(),
+        },
+        _ => DevToolsResponse::Ack { ok: true, message: String::new() },
+    })));
+
+    let callbacks = DevToolsCallbacks {
+        source: Some(source_fn),
+        ..DevToolsCallbacks::default()
+    };
+    let surface = SurfaceId::ROOT;
+    let (mut app, state) =
+        build_devtools_app(surface, transport, DevToolsDockMode::Detached, callbacks);
+    let flag = Arc::new(FlagWaker(std::sync::atomic::AtomicBool::new(false)));
+    let waker = Waker::from(Arc::clone(&flag));
+    let mut time = 10u64;
+
+    // Pump initial async `connect_source()` reply so the Source pane shows "New variant".
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        app.poll_work(&waker);
+        draw(&mut app, &mut time);
+        if app.surface().store().find_by_test_id("nv-dt-source-new-variant").is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(app.surface().store().find_by_test_id("nv-dt-source-new-variant").is_some());
+
+    // Open form and submit "Dense": MUST return immediately while background worker blocks!
+    send(&mut app, surface, &mut time, "nv-dt-source-new-variant", &|b, s, n, ts| {
+        b.push_press(s, n, ts, 1.0, 1.0);
+    });
+    let t0 = Instant::now();
+    send(&mut app, surface, &mut time, "nv-dt-variant-name", &|b, s, n, ts| {
+        b.push_submit(s, n, ts, "Dense");
+    });
+    assert!(
+        t0.elapsed() < Duration::from_millis(500),
+        "UI submit blocked instead of dispatching asynchronously"
+    );
+
+    started_rx.recv_timeout(Duration::from_secs(3)).expect("worker received AddVariant");
+    // Drain reactive work until `poll_work(&waker)` returns `false` (matching `DesktopWindowHost`'s
+    // pump loop), guaranteeing `ReplyFuture` is polled AND `waker` is armed on `SurfaceWakeInner`.
+    while app.poll_work(&waker) {
+        draw(&mut app, &mut time);
+    }
+    assert!(app.surface().store().find_by_test_id("nv-dt-variant-pending").is_some());
+    assert_eq!(
+        test_id_text(app.surface().store(), "nv-dt-variant-pending", TextScope::All),
+        "Building variant..."
+    );
+
+    // Release the background worker and confirm the armed waker genuinely fires cross-thread,
+    // after which polling + reconciling clears the pending form cleanly.
+    flag.0.store(false, std::sync::atomic::Ordering::Release);
+    release_tx.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !flag.0.load(std::sync::atomic::Ordering::Acquire) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        flag.0.load(std::sync::atomic::Ordering::Acquire),
+        "background worker completion must fire the armed surface waker"
+    );
+    app.poll_work(&waker);
+    draw(&mut app, &mut time);
+    while app.poll_work(&waker) {
+        draw(&mut app, &mut time);
+    }
+    assert!(app.surface().store().find_by_test_id("nv-dt-variant-form").is_none());
+    assert!(app.surface().store().find_by_test_id("nv-dt-variant-pending").is_none());
+    assert!(app.surface().store().find_by_test_id("nv-dt-source-new-variant").is_some());
+    let _ = state;
 }

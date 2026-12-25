@@ -291,11 +291,30 @@ pub fn run_detached_devtools_window(
     width: f32,
     height: f32,
 ) -> Result<(), DesktopHostError> {
+    run_detached_devtools_window_with_callbacks(
+        transport,
+        title,
+        width,
+        height,
+        DevToolsCallbacks::default(),
+    )
+}
+
+/// Launches a standalone Mode A detached native OS window hosting [`crate::devtools_view`] with
+/// explicit host callbacks (such as an async background [`crate::SourceFn`] so long Tier-2 builds
+/// never block the UI thread).
+pub fn run_detached_devtools_window_with_callbacks(
+    transport: SharedTransport,
+    title: impl Into<String>,
+    width: f32,
+    height: f32,
+    callbacks: DevToolsCallbacks,
+) -> Result<(), DesktopHostError> {
     let (dt_app, _state) = build_devtools_app(
         SurfaceId::ROOT,
         transport,
         DevToolsDockMode::Detached,
-        DevToolsCallbacks::default(),
+        callbacks,
     );
     let options = DesktopPreviewOptions {
         title: title.into(),

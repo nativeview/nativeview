@@ -38,9 +38,13 @@ pub use dock::{
 };
 pub use nativeview_view::devtools::{kit, PluginSurfaceView, PluginUiContext, ViewDevToolsPlugin};
 pub use palette::DevToolsPalette;
+#[cfg(not(target_arch = "wasm32"))]
+pub use source::async_source::async_source_callback;
 pub use source::edit::{SourceFn, SourceReply};
 #[cfg(feature = "skia")]
-pub use skia_dock::{run_detached_devtools_window, DockedSkiaSession};
+pub use skia_dock::{
+    run_detached_devtools_window, run_detached_devtools_window_with_callbacks, DockedSkiaSession,
+};
 pub use state::{
     DevToolsCallbacks, DevToolsState, DevToolsTab, FieldEditDraft, FnTransport, SharedTransport,
     OVERLAY_BOX_MODEL, OVERLAY_PAINT_FLASHES, OVERLAY_PICKER, OVERLAY_STACKING, OVERLAY_WARNINGS,

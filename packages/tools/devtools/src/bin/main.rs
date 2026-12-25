@@ -9,11 +9,17 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::rc::Rc;
 
-use nativeview_devtools::{run_detached_devtools_window, SharedTransport};
-use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse, DevToolsTransport};
+use nativeview_devtools::{
+    async_source_callback, run_detached_devtools_window_with_callbacks, DevToolsCallbacks,
+    SharedTransport,
+};
+use nativeview_engine::devtools::{
+    DevToolsRequest, DevToolsResponse, DevToolsTransport, SourceRequest,
+};
 
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
+#[derive(Clone)]
 struct CliArgs {
     nv_bin: String,
     host: Option<String>,
@@ -186,7 +192,43 @@ fn main() {
         }
     };
     let transport: SharedTransport = Rc::new(RefCell::new(transport_impl));
-    if let Err(err) = run_detached_devtools_window(transport, cfg.title, cfg.width, cfg.height) {
+    // Run `SourceRequest` RPCs (including 120s Tier-2 `AddVariant` builds) on a dedicated
+    // background worker + proxy process so the detached DevTools UI thread never freezes and
+    // `"Building variant..."` paints immediately.
+    let bg_cfg = cfg.clone();
+    let mut bg_proxy: Option<StdioProxyTransport> = None;
+    let source_cb = async_source_callback(move |req: SourceRequest| {
+        if bg_proxy.is_none() {
+            match StdioProxyTransport::spawn(&bg_cfg) {
+                Ok(p) => bg_proxy = Some(p),
+                Err(err) => {
+                    return DevToolsResponse::Error {
+                        code: 503,
+                        message: format!("failed to spawn source proxy: {err}"),
+                    };
+                }
+            }
+        }
+        let resp = bg_proxy
+            .as_mut()
+            .expect("source proxy initialized")
+            .send(&DevToolsRequest::Source(req));
+        if matches!(resp, DevToolsResponse::Error { code: 503, .. }) {
+            bg_proxy = None;
+        }
+        resp
+    });
+    let callbacks = DevToolsCallbacks {
+        source: Some(source_cb),
+        ..DevToolsCallbacks::default()
+    };
+    if let Err(err) = run_detached_devtools_window_with_callbacks(
+        transport,
+        cfg.title,
+        cfg.width,
+        cfg.height,
+        callbacks,
+    ) {
         eprintln!("error: DevTools window failed: {err}");
         std::process::exit(1);
     }
