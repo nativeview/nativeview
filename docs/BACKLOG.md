@@ -228,6 +228,10 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
   - **Text-overflow**: CSS lacks custom multi-line clamp strings (Web uses ellipsis); live-verify GTK, Qt, and Flutter `test/truncation_live_test.dart` (blocked on local Flutter 3.50.1 framework compile).
   - **List markers**: expose list set position/size to native view a11y APIs (UIKit/AppKit, Android Views/Compose, GTK, Qt, Win32, SwiftUI, Flutter); respect `@media`/state-hidden items in native counting; fix nested Web list template override; align outside markers to first-line baseline; keep outside-marker items on the `flex1d` fast path.
 
+- [ ] **`QueryClient` cannot drop every cached entry**: when the signed-in person changes, an app must forget all answers of the previous one, also inactive slots, before anything renders. `invalidate_all` marks entries stale but keeps their data, so a remounted view shows the previous person's answer until the refetch lands; today the only safe way is reloading the page. Add `QueryClient::clear()` (drop every slot and its data, cancel in-flight fetches, reject their late commits) with a test that no snapshot after `clear` carries data from before.
+- [ ] **A query cannot wait for its arguments**: `use_query_with` fetches at once, so a query whose arguments come from another query's answer (an id from a list) either fetches with a placeholder argument or needs a hand-made child scope created in an effect. Add an `enabled` flag (or `Option<Args>`) to `QueryOptions` / `use_query_with` that keeps the slot idle until it is given, and rebinds without a fetch while disabled.
+- [ ] **One Chrome harness for browser tests**: `examples/fullstack-issues/e2e/harness.mjs`, `examples/nativeview-docs-site/e2e/suites/harness.mjs`, `examples/studio-workspace/e2e/sync/cdp.mjs` and `hosts/web-shell/e2e/cdp.mjs` each carry their own way to find Chrome, start it and speak CDP. Keep one, shared by all four.
+
 ---
 
 ## P1 — OS Capabilities, Hosts, Packaging & Hardware QA
