@@ -181,7 +181,7 @@ fn pub_tool_selection_and_64_wave1_packages() {
     assert_ne!(nv_repo(&["pub", "tool", s(d.path())], None).code, 0, "missing pubspec.yaml must fail");
 
     let text = get(&repo_root(), "scripts/publish-pub.sh");
-    assert!(text.contains("64 packages across 5 layers"));
+    assert!(text.contains("100 packages across 5 layers"));
     for p in [
         "nativeview_media_fit_dart",
         "nativeview_flutter_test_support",
