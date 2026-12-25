@@ -380,7 +380,7 @@ impl Daemon {
             excluded_dirs: vec![app.dir.join("target")],
             force_tier2_for_web: false,
             sync_standalone_web_on_tier1: false,
-            initial_outcome: BuildOutcome::ok(true, true),
+            initial_outcome: BuildOutcome::ok(true, None),
             initial_snapshot: Live::snapshot(&[src], &[], &[], &[]),
             ws_hub: Arc::clone(&hub),
             pair_tx_slot: Arc::new(Mutex::new(None)),
@@ -392,9 +392,9 @@ impl Daemon {
         let (built, builds) = unbounded();
         let build = move |_: u64, _: &[PathBuf], _: &str, why: Option<&str>, _: &BuildRemap| {
             let ok = built.send(why.unwrap_or_default().to_owned()).is_ok();
-            BuildOutcome::ok(ok, ok)
+            BuildOutcome::ok(ok, None)
         };
-        let watch_loop = std::thread::spawn(move || run_watch_loop(state, build, || {}, || false));
+        let watch_loop = std::thread::spawn(move || run_watch_loop(state, build, || {}, || None));
         Self { app, coord, hub, triggers, builds, watch_loop: Some(watch_loop) }
     }
 
@@ -627,7 +627,10 @@ fn a_change_of_a_tool_counts_once() {
     send(&mut host, &ack);
     std::thread::sleep(Duration::from_millis(100));
     std::fs::write(daemon.app.path("page.rs"), format!("{}\n", daemon.text())).unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while cycle().tier != "noop" && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+    }
     assert_eq!(cycle().tier, "noop");
 }
 

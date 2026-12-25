@@ -5,7 +5,7 @@
 //! between. Undoing a change is then a save like any other, and what somebody only tries out takes the
 //! place of the saved file until it ends. Nothing else is remembered.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -107,11 +107,15 @@ fn visit_asset_files(path: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(
 /// The edits of one file, by the lines of the build.
 type Edits = Vec<Edit>;
 
-/// Last successful web build's source snapshot and generation, tracked independently from the
-/// native build so a failed web build never advances web's place-remap base.
-#[derive(Debug, Default)]
+/// Maximum number of published web bundle snapshots retained for per-`bundle_hash` remapping.
+const MAX_WEB_BASES: usize = 8;
+
+/// One published web bundle's source snapshot, keyed by its `bundle_hash` so `nv dev` can compute
+/// an exact `PlaceRemap` for every connected browser tab regardless of whether it kept an older
+/// bundle open across Tier-1 syncs or refreshed into a newer bundle.
+#[derive(Debug, Clone)]
 struct WebBuildBase {
-    generation: u64,
+    bundle_hash: String,
     files: HashMap<PathBuf, String>,
     unsure: HashSet<PathBuf>,
 }
@@ -124,8 +128,8 @@ pub(crate) struct Live {
     sources: SharedSources,
     /// Generation of the native build currently running on native hosts (`0` before first build).
     native_base_gen: u64,
-    /// Independent base for web hosts (only advances when a web build succeeds).
-    web_base: Option<WebBuildBase>,
+    /// Bounded LRU of published web build snapshots keyed by `bundle_hash` (up to `MAX_WEB_BASES`).
+    web_bases: VecDeque<WebBuildBase>,
     /// The edits of each saved file that differs from the build.
     saved: BTreeMap<PathBuf, Edits>,
     /// A file as somebody tries it out.
@@ -219,46 +223,47 @@ impl Live {
         (self.native_base_gen, encode_remap_files(files))
     }
 
-    /// Computes `(base_generation, encoded PlaceRemap)` mapping `next` back to the last successful
-    /// **web** build, tracked independently from the native build so a failed web build never
-    /// advances web's remap base.
-    pub(crate) fn compute_web_place_remap(&self, next: &WatchSnapshot) -> (u64, Vec<u8>) {
-        let Some(ref base) = self.web_base else {
-            return (0, Vec::new());
-        };
-        let mut files = Vec::new();
-        for (path, new_text) in &next.rs_files {
-            if base.unsure.contains(path) {
-                files.push(FilePlaceRemap {
-                    file: self.compiled_name(path),
-                    hunks: Vec::new(),
-                    ambiguous: true,
-                });
-                continue;
+    /// Computes encoded `PlaceRemap` bytes per known published web `bundle_hash` mapping `next`
+    /// back to each retained web build snapshot. When broadcasting a Tier-2 `DylibReload`, each
+    /// web tab receives the remap matching its own `ClientHello.bundle_hash` (or fails safe with
+    /// an empty remap when its hash is unknown).
+    pub(crate) fn compute_web_place_remaps(&self, next: &WatchSnapshot) -> HashMap<String, Vec<u8>> {
+        let mut out = HashMap::with_capacity(self.web_bases.len());
+        for base in &self.web_bases {
+            let mut files = Vec::new();
+            for (path, new_text) in &next.rs_files {
+                if base.unsure.contains(path) {
+                    files.push(FilePlaceRemap {
+                        file: self.compiled_name(path),
+                        hunks: Vec::new(),
+                        ambiguous: true,
+                    });
+                    continue;
+                }
+                let Some(old_text) = base.files.get(path) else {
+                    continue;
+                };
+                if old_text == new_text {
+                    continue;
+                }
+                let patch = Patch::between(old_text, new_text);
+                let hunks = hunks_of(&patch, old_text);
+                if !hunks.is_empty() {
+                    files.push(FilePlaceRemap {
+                        file: self.compiled_name(path),
+                        hunks,
+                        ambiguous: false,
+                    });
+                }
             }
-            let Some(old_text) = base.files.get(path) else {
-                continue;
-            };
-            if old_text == new_text {
-                continue;
-            }
-            let patch = Patch::between(old_text, new_text);
-            let hunks = hunks_of(&patch, old_text);
-            if !hunks.is_empty() {
-                files.push(FilePlaceRemap {
-                    file: self.compiled_name(path),
-                    hunks,
-                    ambiguous: false,
-                });
-            }
+            out.insert(base.bundle_hash.clone(), encode_remap_files(files));
         }
-        (base.generation, encode_remap_files(files))
+        out
     }
 
-    /// Both native and web hosts run the initial build made from `snap` (generation 1).
+    /// Native host runs the initial build made from `snap` (generation 1).
     #[cfg(test)]
     pub(crate) fn adopt_snapshot(&mut self, snap: WatchSnapshot) {
-        self.adopt_web_snapshot(1, &snap);
         self.adopt_native_snapshot(1, snap);
     }
 
@@ -273,13 +278,22 @@ impl Live {
         self.has_failed = false;
     }
 
-    /// Web hosts run a build of `generation` made from `snap`.
-    pub(crate) fn adopt_web_snapshot(&mut self, generation: u64, snap: &WatchSnapshot) {
-        self.web_base = Some(WebBuildBase {
-            generation,
+    /// Records the source snapshot of a published web bundle identified by `bundle_hash`,
+    /// retaining up to `MAX_WEB_BASES` recent bundles so both open tabs (older hash) and
+    /// freshly refreshed tabs (newer hash) map cleanly on the next Tier-2 rebuild.
+    pub(crate) fn adopt_web_snapshot(&mut self, bundle_hash: &str, snap: &WatchSnapshot) {
+        if bundle_hash.is_empty() {
+            return;
+        }
+        self.web_bases.retain(|b| b.bundle_hash != bundle_hash);
+        self.web_bases.push_back(WebBuildBase {
+            bundle_hash: bundle_hash.to_owned(),
             files: snap.rs_files.clone(),
             unsure: unsure_paths(snap),
         });
+        while self.web_bases.len() > MAX_WEB_BASES {
+            self.web_bases.pop_front();
+        }
     }
 
     /// `path` as `core::panic::Location` names it in the app: relative to the workspace, or in full

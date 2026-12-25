@@ -46,6 +46,24 @@ impl StagedStandaloneWeb {
         &self.hash
     }
 
+    /// Injects `window.__nvBundleHash = "<hash>"` into the staged standalone entry HTML so
+    /// `nv dev` browser clients report the exact published bundle hash in `ClientHello`
+    /// (matching `hosts/web-shell/index.html`). Idempotent if already present.
+    pub(crate) fn inject_dev_bundle_hash(&self, web_index: &str) -> Result<(), String> {
+        let Some(ref pwa_dir) = self.pwa_stage else {
+            return Ok(());
+        };
+        let html_path = pwa_dir.join(web_index);
+        if !html_path.is_file() {
+            return Ok(());
+        }
+        let raw = fs::read_to_string(&html_path)
+            .map_err(|e| format!("failed to read '{}': {e}", html_path.display()))?;
+        let updated = inject_bundle_hash_script(&raw, &self.hash);
+        fs::write(&html_path, updated)
+            .map_err(|e| format!("failed to write '{}': {e}", html_path.display()))
+    }
+
     #[cfg(test)]
     pub(crate) fn from_existing_stage(
         pwa_stage: PathBuf,
@@ -607,6 +625,23 @@ pub(crate) fn serve_web_bundle(
     let redirect = crate::static_http::custom_index_redirect(index);
     crate::static_http::serve(listener, pwa_dir, Arc::new(RwLock::new(())), redirect);
     Ok(())
+}
+
+fn inject_bundle_hash_script(html: &str, hash: &str) -> String {
+    let cleaned = if let Some(start) = html.find("<script data-nv-bundle-hash>")
+        && let Some(end_rel) = html[start..].find("</script>")
+    {
+        format!("{}{}", &html[..start], &html[start + end_rel + "</script>".len()..])
+    } else {
+        html.to_owned()
+    };
+    let tag = format!("<script data-nv-bundle-hash>window.__nvBundleHash=\"{hash}\";</script>");
+    let lower = cleaned.to_ascii_lowercase();
+    if let Some(pos) = lower.find("</head>").or_else(|| lower.find("</body>")) {
+        format!("{}{tag}{}", &cleaned[..pos], &cleaned[pos..])
+    } else {
+        format!("{tag}{cleaned}")
+    }
 }
 
 #[cfg(test)]

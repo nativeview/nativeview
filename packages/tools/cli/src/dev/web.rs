@@ -315,7 +315,7 @@ pub(crate) fn rebuild_dev_web(
             web_shell::publish_staged_bundle(staged, web_out_dir)?;
             Ok(Some(hash))
         }
-        DevWebTopology::StandaloneApp { out_dir, .. } => {
+        DevWebTopology::StandaloneApp { out_dir, web_index, .. } => {
             let toolchain = get_or_prepare_toolchain(web_toolchain_slot, || {
                 web_bundle::prepare_web_app_toolchain_logged(app, sdk_root, Some(&sink))
             })?;
@@ -329,6 +329,7 @@ pub(crate) fn rebuild_dev_web(
                 &toolchain,
                 Some(&sink),
             )?;
+            staged.inject_dev_bundle_hash(web_index)?;
             let hash = staged.hash().to_owned();
             let _serving_paused = web_lock.write();
             web_bundle::publish_staged_web_app(staged, out_dir)?;

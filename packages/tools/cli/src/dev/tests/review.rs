@@ -120,12 +120,18 @@ fn standalone_web_atomic_publish_swaps_and_unpublished_drop_preserves_live_pwa()
     // Publishing atomically swaps v2 into `pwa/` and removes staging/backup dirs.
     let v2_stage = out_dir.join(".pwa.staging-v2");
     fs::create_dir_all(&v2_stage).unwrap();
-    fs::write(v2_stage.join("index.html"), "<h1>v2</h1>").unwrap();
+    fs::write(v2_stage.join("index.html"), "<html><head></head><body><h1>v2</h1></body></html>").unwrap();
     let staged = StagedStandaloneWeb::from_existing_stage(v2_stage.clone(), None).unwrap();
+    let expected_hash = staged.hash().to_owned();
+    staged.inject_dev_bundle_hash("index.html").unwrap();
+    staged.inject_dev_bundle_hash("index.html").unwrap();
     let built = publish_staged_web_app(staged, &out_dir).unwrap();
     assert_eq!(built.pwa_dir, live_pwa);
     assert!(!v2_stage.exists());
-    assert_eq!(fs::read_to_string(live_pwa.join("index.html")).unwrap(), "<h1>v2</h1>");
+    let published = fs::read_to_string(live_pwa.join("index.html")).unwrap();
+    assert!(published.contains("<h1>v2</h1>"), "{published}");
+    let script = format!("<script data-nv-bundle-hash>window.__nvBundleHash=\"{expected_hash}\";</script>");
+    assert_eq!(published.matches(&script).count(), 1, "expected idempotent bundle hash script: {published}");
 
     let _ = fs::remove_dir_all(&tmp);
 }

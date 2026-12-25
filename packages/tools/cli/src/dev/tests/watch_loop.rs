@@ -1,6 +1,7 @@
 //! Regression tests for `run_watch_loop` trigger ordering, `ForceScan` completion, and
 //! independent native/web build base tracking (failed initial web build + Tier-1 web sync).
 
+use std::collections::HashMap;
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -20,7 +21,7 @@ use super::super::session::DevSessionFiles;
 use super::super::settle::WaitForMode;
 use super::super::tty::DevLogSink;
 use super::super::watch_loop::{run_watch_loop, BuildOutcome, BuildRemap, WatchLoopState};
-use super::super::ws::DevWsHub;
+use super::super::ws::{DevWsHub, WebDylibReload};
 use crate::source::Show;
 
 const PAGE: &str = "fn page() -> impl View {\n    view! { Node(class: \"p-4\") }\n}\n";
@@ -59,6 +60,31 @@ fn connect_native(hub: &DevWsHub) -> WebSocket<MaybeTlsStream<TcpStream>> {
     ws
 }
 
+fn connect_web(hub: &DevWsHub, bundle_hash: &str, reloaded_generation: u64) -> WebSocket<MaybeTlsStream<TcpStream>> {
+    let url = format!("ws://{}", hub.local_addr());
+    let (mut ws, _) = tungstenite::connect(&url).unwrap();
+    let hello = HotPatchMsg::ClientHello {
+        client_kind: "web".into(),
+        bundle_hash: bundle_hash.into(),
+        reloaded_generation,
+    };
+    ws.send(Message::Binary(hello.to_bytes().unwrap().into())).unwrap();
+    // Drain initial DevStatus greeting.
+    let _ = ws.read().unwrap();
+    ws
+}
+
+fn next_dylib_reload(ws: &mut WebSocket<MaybeTlsStream<TcpStream>>) -> (u64, u64, Vec<u8>) {
+    loop {
+        if let Message::Binary(bytes) = ws.read().unwrap()
+            && let Ok(HotPatchMsg::DylibReload { generation, base_generation, place_remap, .. }) =
+                HotPatchMsg::from_bytes(&bytes)
+        {
+            return (generation, base_generation, place_remap);
+        }
+    }
+}
+
 fn next_source_edits(ws: &mut WebSocket<MaybeTlsStream<TcpStream>>) -> (u64, Vec<Edit>) {
     loop {
         if let Message::Binary(bytes) = ws.read().unwrap()
@@ -87,7 +113,7 @@ fn force_scan_and_force_rebuild_in_same_window_both_complete() {
         excluded_dirs: vec![dir.join("target")],
         force_tier2_for_web: false,
         sync_standalone_web_on_tier1: false,
-        initial_outcome: BuildOutcome::ok(true, true),
+        initial_outcome: BuildOutcome::ok(true, None),
         initial_snapshot: Live::snapshot(std::slice::from_ref(&src), &[], &[], &[]),
         ws_hub: Arc::clone(&hub),
         pair_tx_slot: Arc::new(Mutex::new(None)),
@@ -105,10 +131,10 @@ fn force_scan_and_force_rebuild_in_same_window_both_complete() {
                 let seq = coord_b.begin_cycle(generation, tier, files, why);
                 coord_b.record_built(seq, generation, tier, files, 1, None, None, 0, false);
                 let _ = built_tx.send((generation, why.unwrap_or_default().to_owned()));
-                BuildOutcome::ok(true, true)
+                BuildOutcome::ok(true, None)
             },
             || {},
-            || false,
+            || None,
         );
     });
 
@@ -159,7 +185,7 @@ fn saved_followed_by_preview_in_same_window_preserves_order() {
         excluded_dirs: vec![dir.join("target")],
         force_tier2_for_web: false,
         sync_standalone_web_on_tier1: false,
-        initial_outcome: BuildOutcome::ok(true, true),
+        initial_outcome: BuildOutcome::ok(true, None),
         initial_snapshot: Live::snapshot(std::slice::from_ref(&src), &[], &[], &[]),
         ws_hub: Arc::clone(&hub),
         pair_tx_slot: Arc::new(Mutex::new(None)),
@@ -169,7 +195,7 @@ fn saved_followed_by_preview_in_same_window_preserves_order() {
         dev_log: DevLogSink::console(),
     };
     let handle = std::thread::spawn(move || {
-        run_watch_loop(state, |_, _, _, _, _| BuildOutcome::ok(true, true), || {}, || false);
+        run_watch_loop(state, |_, _, _, _, _| BuildOutcome::ok(true, None), || {}, || None);
     });
     let mut host = connect_native(&hub);
 
@@ -227,7 +253,7 @@ fn failed_initial_web_build_and_tier1_web_sync_track_web_base_independently() {
         force_tier2_for_web: false,
         sync_standalone_web_on_tier1: true,
         // Initial native succeeded, initial web FAILED.
-        initial_outcome: BuildOutcome::ok(true, false),
+        initial_outcome: BuildOutcome::ok(true, None),
         initial_snapshot: Live::snapshot(std::slice::from_ref(&src), &[], &[], &[]),
         ws_hub: Arc::clone(&hub),
         pair_tx_slot: Arc::new(Mutex::new(None)),
@@ -236,7 +262,7 @@ fn failed_initial_web_build_and_tier1_web_sync_track_web_base_independently() {
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
     };
-    let (build_tx, build_rx) = unbounded::<(u64, u64, Vec<u8>, u64, Vec<u8>)>();
+    let (build_tx, build_rx) = unbounded::<(u64, u64, Vec<u8>, HashMap<String, Vec<u8>>)>();
     let (web_sync_tx, web_sync_rx) = unbounded::<()>();
     let handle = std::thread::spawn(move || {
         run_watch_loop(
@@ -246,16 +272,15 @@ fn failed_initial_web_build_and_tier1_web_sync_track_web_base_independently() {
                     generation,
                     remap.native_base_gen,
                     remap.native_remap.clone(),
-                    remap.web_base_gen,
-                    remap.web_remap.clone(),
+                    remap.web_remaps.clone(),
                 ));
                 // Keep web failing on this Tier-2 check until Tier-1 sync runs.
-                BuildOutcome::ok(true, false)
+                BuildOutcome::ok(true, None)
             },
             || {},
             move || {
                 let _ = web_sync_tx.send(());
-                true
+                Some("sync-hash-v2".to_owned())
             },
         );
     });
@@ -269,19 +294,18 @@ fn failed_initial_web_build_and_tier1_web_sync_track_web_base_independently() {
         .unwrap();
     assert!(reply_rx2.recv_timeout(Duration::from_secs(3)).unwrap().is_some());
 
-    let (gen_t2, nat_base, nat_raw, web_base, web_raw) =
+    let (gen_t2, nat_base, nat_raw, web_remaps) =
         build_rx.recv_timeout(Duration::from_secs(3)).unwrap();
     assert_eq!(nat_base, 1, "native base is gen 1");
     assert!(!nat_raw.is_empty());
-    assert_eq!(web_base, 0, "failed initial web build must leave web base unset");
-    assert!(web_raw.is_empty());
+    assert!(web_remaps.is_empty(), "failed initial web build must leave web bases empty");
 
     // Barrier: wait until `adopt_native_snapshot` has finished before saving Step 2.
     let (bar_tx, bar_rx) = bounded(1);
     triggers.send(WatchTrigger::Show(Show::EndPreview { reply: bar_tx })).unwrap();
     bar_rx.recv_timeout(Duration::from_secs(3)).unwrap();
 
-    // Step 2: Tier-1 edit triggers `sync_standalone_web` (returns true) -> adopts web base!
+    // Step 2: Tier-1 edit triggers `sync_standalone_web` -> adopts `"sync-hash-v2"`!
     let v3_t1 = v2_t2.replace("p-4", "p-8");
     std::fs::write(src.join("page.rs"), &v3_t1).unwrap();
     let (reply_tx3, reply_rx3) = bounded(1);
@@ -296,7 +320,7 @@ fn failed_initial_web_build_and_tier1_web_sync_track_web_base_independently() {
     triggers.send(WatchTrigger::Show(Show::EndPreview { reply: bar_tx2 })).unwrap();
     bar_rx2.recv_timeout(Duration::from_secs(3)).unwrap();
 
-    // Step 3: Next Tier-2 rebuild (+2 more lines) MUST see web_base > gen_t2 and a +2 web remap!
+    // Step 3: Next Tier-2 rebuild (+2 more lines) MUST include a +2 remap for `"sync-hash-v2"`!
     let v4_t2 = format!("fn more() {{}}\n// x\n{v3_t1}");
     std::fs::write(src.join("page.rs"), &v4_t2).unwrap();
     let (reply_tx4, reply_rx4) = bounded(1);
@@ -305,12 +329,128 @@ fn failed_initial_web_build_and_tier1_web_sync_track_web_base_independently() {
         .unwrap();
     assert!(reply_rx4.recv_timeout(Duration::from_secs(3)).unwrap().is_some());
 
-    let (_, nat_base2, _, web_base2, web_raw2) =
-        build_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (_, nat_base2, _, web_remaps2) = build_rx.recv_timeout(Duration::from_secs(3)).unwrap();
     assert_eq!(nat_base2, gen_t2);
-    assert!(web_base2 > gen_t2, "web base must advance to the Tier-1 sync generation");
-    let web_remap = PlaceRemap::decode_exact(&web_raw2).unwrap();
+    let web_remap = PlaceRemap::decode_exact(web_remaps2.get("sync-hash-v2").unwrap()).unwrap();
     assert_eq!(web_remap.map_to_old("app/src/page.rs", 7, 1), RemappedPlace::Moved(5, 1));
+
+    let _ = triggers.send(WatchTrigger::Shutdown);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// End-to-end test for per-`bundle_hash` web remapping:
+/// Both an OPEN tab (kept `hash-v1` across Tier-1 sync) and a REFRESHED tab (booted `hash-v2` at
+/// gen 1 after Tier-1 sync) receive and accept the exact right remap on a line-shifting Tier-2
+/// rebuild, while an unknown-hash tab fails safe (`base_generation == 0`, empty remap).
+#[test]
+fn open_and_refreshed_web_tabs_both_receive_and_accept_exact_remap_across_tier1_sync_and_tier2_rebuild() {
+    let (dir, src) = setup_workspace("open-refreshed-tabs");
+    let files = Arc::new(DevSessionFiles::create(&dir.join("target"), &dir, "app").unwrap());
+    let (triggers, trigger_rx) = unbounded();
+    let coord = DevCoordinator::new("app".into(), vec![src.clone()], files, triggers.clone());
+    let (ev_tx, ev_rx) = unbounded();
+    let hub = Arc::new(DevWsHub::bind("127.0.0.1:0", ev_tx).unwrap());
+    let pump = Arc::clone(&coord);
+    std::thread::spawn(move || ev_rx.iter().for_each(|e| pump.on_ws_event(e)));
+    let state = WatchLoopState {
+        workspace_root: dir.clone(),
+        watch_roots: vec![src.clone()],
+        web_asset_paths: Vec::new(),
+        excluded_dirs: vec![dir.join("target")],
+        force_tier2_for_web: false,
+        sync_standalone_web_on_tier1: true,
+        initial_outcome: BuildOutcome::ok(true, Some("hash-v1".to_owned())),
+        initial_snapshot: Live::snapshot(std::slice::from_ref(&src), &[], &[], &[]),
+        ws_hub: Arc::clone(&hub),
+        pair_tx_slot: Arc::new(Mutex::new(None)),
+        coord: Arc::clone(&coord),
+        trigger_rx,
+        skia_ready_tx: bounded(1).0,
+        dev_log: DevLogSink::console(),
+    };
+    let hub_build = Arc::clone(&hub);
+    let (web_sync_tx, web_sync_rx) = unbounded::<()>();
+    let handle = std::thread::spawn(move || {
+        run_watch_loop(
+            state,
+            move |generation, _, _, _, remap: &BuildRemap| {
+                let native_msg = HotPatchMsg::DylibReload {
+                    generation,
+                    base_generation: remap.native_base_gen,
+                    dylib_path: "app.dylib".into(),
+                    build_ms: 5,
+                    place_remap: remap.native_remap.clone(),
+                };
+                hub_build.broadcast_dylib_reload(
+                    &native_msg,
+                    Some(WebDylibReload {
+                        generation,
+                        dylib_path: "app.dylib".into(),
+                        build_ms: 5,
+                        remaps_by_hash: remap.web_remaps.clone(),
+                    }),
+                );
+                BuildOutcome::ok(true, Some("hash-v3".to_owned()))
+            },
+            || {},
+            move || {
+                let _ = web_sync_tx.send(());
+                Some("hash-v2".to_owned())
+            },
+        );
+    });
+
+    // 1. Open tab A boots initial bundle `hash-v1` (running_gen = 1).
+    let mut open_tab = connect_web(&hub, "hash-v1", 0);
+
+    // 2. Tier-1 multiline class edit shifts line 3 (`}`) -> line 5; standalone sync publishes `hash-v2`.
+    //    Open tab A gets `SourceEdits` (does NOT reload WASM -> stays on `hash-v1`, gen 1).
+    let v2_t1 = PAGE.replace("p-4", "p-4\n\np-8");
+    std::fs::write(src.join("page.rs"), &v2_t1).unwrap();
+    let (r1_tx, r1_rx) = bounded(1);
+    triggers
+        .send(WatchTrigger::Show(Show::Saved { paths: vec![src.join("page.rs")], reply: r1_tx }))
+        .unwrap();
+    assert_eq!(r1_rx.recv_timeout(Duration::from_secs(3)).unwrap(), None);
+    let _ = next_source_edits(&mut open_tab);
+    web_sync_rx.recv_timeout(Duration::from_secs(3)).expect("Tier-1 web sync published hash-v2");
+    let (bar_tx, bar_rx) = bounded(1);
+    triggers.send(WatchTrigger::Show(Show::EndPreview { reply: bar_tx })).unwrap();
+    bar_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+
+    // 3. Refreshed tab B boots `hash-v2` at gen 1; unknown tab C reports an unrecognized hash.
+    let mut refreshed_tab = connect_web(&hub, "hash-v2", 0);
+    let mut unknown_tab = connect_web(&hub, "unknown-old-hash", 0);
+    // Allow peer reader threads to process `ClientHello` before broadcasting Tier-2.
+    std::thread::sleep(Duration::from_millis(50));
+
+    // 4. Tier-2 edit prepends 3 lines -> line 3 of `hash-v1` (line 5 of `hash-v2`) is now line 8!
+    let v3_t2 = format!("fn added() {{}}\n// b\n// c\n{v2_t1}");
+    std::fs::write(src.join("page.rs"), &v3_t2).unwrap();
+    let (r2_tx, r2_rx) = bounded(1);
+    triggers
+        .send(WatchTrigger::Show(Show::Saved { paths: vec![src.join("page.rs")], reply: r2_tx }))
+        .unwrap();
+    assert!(r2_rx.recv_timeout(Duration::from_secs(3)).unwrap().is_some());
+
+    // Open tab A (running_gen=1, hash-v1) accepts base_generation=1 and maps line 8 -> line 3!
+    let (gen_a, base_a, raw_a) = next_dylib_reload(&mut open_tab);
+    assert_eq!(base_a, 1, "open tab must receive matching base_generation=1");
+    let remap_a = PlaceRemap::decode_exact(&raw_a).unwrap();
+    assert_eq!(remap_a.map_to_old("app/src/page.rs", 8, 1), RemappedPlace::Moved(3, 1));
+
+    // Refreshed tab B (running_gen=1, hash-v2) accepts base_generation=1 and maps line 8 -> line 5!
+    let (gen_b, base_b, raw_b) = next_dylib_reload(&mut refreshed_tab);
+    assert_eq!(gen_b, gen_a);
+    assert_eq!(base_b, 1, "refreshed tab must receive matching base_generation=1");
+    let remap_b = PlaceRemap::decode_exact(&raw_b).unwrap();
+    assert_eq!(remap_b.map_to_old("app/src/page.rs", 8, 1), RemappedPlace::Moved(5, 1));
+
+    // Unknown tab C fails safe with base_generation=0 and empty remap!
+    let (gen_c, base_c, raw_c) = next_dylib_reload(&mut unknown_tab);
+    assert_eq!(gen_c, gen_a);
+    assert_eq!((base_c, raw_c), (0, Vec::new()));
 
     let _ = triggers.send(WatchTrigger::Shutdown);
     let _ = handle.join();

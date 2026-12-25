@@ -544,32 +544,33 @@ fn native_and_web_build_bases_stay_independent_and_unsure_sets_ambiguous() {
     let src = dir.join("app/src");
     let roots = [src.clone()];
 
-    // Gen 1 succeeds for both native and web.
+    // Gen 1 succeeds for both native and web (`hash-v1`).
     let snap1 = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
     let sources = crate::source::SharedSources::new(&roots);
     let mut live = super::super::live::Live::new(&dir, sources);
-    live.adopt_snapshot(snap1);
+    live.adopt_web_snapshot("hash-v1", &snap1);
+    live.adopt_native_snapshot(1, snap1);
 
-    // Gen 2: insert 5 lines. Native build succeeds; web build FAILS (web base stays at Gen 1!).
+    // Gen 2: insert 5 lines. Native build succeeds; web build FAILS (web keeps `hash-v1`!).
     let v2 = format!("{}{v1}", "// g2\n".repeat(5));
     std::fs::write(src.join("page.rs"), &v2).unwrap();
     let snap2 = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
     let (nat_b2, _) = live.compute_place_remap(&snap2);
-    let (web_b2, _) = live.compute_web_place_remap(&snap2);
-    assert_eq!((nat_b2, web_b2), (1, 1));
+    let web_remaps2 = live.compute_web_place_remaps(&snap2);
+    assert_eq!(nat_b2, 1);
+    assert!(web_remaps2.contains_key("hash-v1"));
     live.adopt_native_snapshot(2, snap2);
 
     // Gen 3: insert 4 more lines (+9 total since Gen 1, +4 since Gen 2).
-    // Native remap MUST have base_gen=2 (+4 shift); web remap MUST have base_gen=1 (+9 shift)!
+    // Native remap MUST have base_gen=2 (+4 shift); web `hash-v1` remap MUST have +9 shift!
     let v3 = format!("{}{v2}", "// g3\n".repeat(4));
     std::fs::write(src.join("page.rs"), &v3).unwrap();
     let snap3 = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
     let (nat_b3, nat_raw3) = live.compute_place_remap(&snap3);
-    let (web_b3, web_raw3) = live.compute_web_place_remap(&snap3);
+    let web_remaps3 = live.compute_web_place_remaps(&snap3);
     assert_eq!(nat_b3, 2, "native base advanced to gen 2");
-    assert_eq!(web_b3, 1, "web base stayed on gen 1 after web build failed");
     let nat_remap3 = PlaceRemap::decode_exact(&nat_raw3).unwrap();
-    let web_remap3 = PlaceRemap::decode_exact(&web_raw3).unwrap();
+    let web_remap3 = PlaceRemap::decode_exact(web_remaps3.get("hash-v1").unwrap()).unwrap();
     assert_eq!(nat_remap3.map_to_old("app/src/page.rs", 11, 13), RemappedPlace::Moved(7, 13));
     assert_eq!(web_remap3.map_to_old("app/src/page.rs", 11, 13), RemappedPlace::Moved(2, 13));
 

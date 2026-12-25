@@ -446,7 +446,7 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
         force_tier2_for_web: false,
         sync_standalone_web_on_tier1: false,
         // Simulate initial build FAILED (so no screenshot exists yet).
-        initial_outcome: BuildOutcome::ok(false, false),
+        initial_outcome: BuildOutcome::ok(false, None),
         initial_snapshot,
         ws_hub,
         pair_tx_slot: Arc::new(Mutex::new(None)),
@@ -468,10 +468,10 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
                 build_count_c.fetch_add(1, Ordering::SeqCst);
                 let built_dylib = dir_c.join(format!("libdemo-gen{generation}.dylib"));
                 refresh_hook(&built_dylib);
-                BuildOutcome::ok(true, false)
+                BuildOutcome::ok(true, None)
             },
             || {},
-            || false,
+            || None,
         );
     });
 

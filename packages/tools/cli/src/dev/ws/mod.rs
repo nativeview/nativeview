@@ -24,17 +24,54 @@ use shown::{Answer, Shown};
 
 const PEER_OUTBOUND_CAP: usize = 64;
 
+/// Per-`bundle_hash` Tier-2 reload template used by [`DevWsHub::broadcast_dylib_reload`] to send
+/// each web tab the exact [`PlaceRemap`](nativeview_abi::PlaceRemap) matching the WASM bundle it
+/// actually booted (`ClientHello.bundle_hash`) paired with that tab's running generation.
+#[derive(Debug, Clone)]
+pub(crate) struct WebDylibReload {
+    pub generation: u64,
+    pub dylib_path: String,
+    pub build_ms: u64,
+    pub remaps_by_hash: HashMap<String, Vec<u8>>,
+}
+
+impl WebDylibReload {
+    fn encode_for_peer(&self, bundle_hash: &str, running_gen: u64) -> Option<Vec<u8>> {
+        let (base_generation, place_remap) = if !bundle_hash.is_empty()
+            && let Some(remap) = self.remaps_by_hash.get(bundle_hash)
+        {
+            (running_gen.max(1), remap.clone())
+        } else {
+            // Unknown/absent bundle hash -> fail safe (base_generation=0, empty remap).
+            (0, Vec::new())
+        };
+        HotPatchMsg::DylibReload {
+            generation: self.generation,
+            base_generation,
+            dylib_path: self.dylib_path.clone(),
+            build_ms: self.build_ms,
+            place_remap,
+        }
+        .to_bytes()
+        .ok()
+    }
+}
+
 enum HeldFrame {
     /// Delivered only when the peer turns out to be a native host (`is_web == false`).
     NativeOnly(Vec<u8>),
-    /// Split broadcast carrying distinct payloads for native vs web peers.
-    Split { native: Vec<u8>, web: Vec<u8> },
+    /// Split Tier-2 reload carrying the pre-encoded native payload and per-`bundle_hash` web remaps.
+    DylibReloadSplit { native: Vec<u8>, web: WebDylibReload },
 }
 
 struct PeerSlot {
     tx: Sender<Vec<u8>>,
     /// `None` until the host says what it is.
     is_web: Option<bool>,
+    /// Content hash of the bundle running on this peer (from `ClientHello`).
+    bundle_hash: String,
+    /// Running build generation of this peer (`reloaded_generation.max(1)` from `ClientHello`).
+    running_gen: u64,
     /// Frames held until `ClientHello` reveals whether this peer is native or web.
     held: Vec<HeldFrame>,
 }
@@ -57,18 +94,25 @@ impl SharedHosts {
 }
 
 impl Hosts {
-    /// Tells a host that says what it is what the others show.
-    fn welcome(&mut self, peer_id: u64, is_web: bool) {
+    /// Tells a host that says what it is what the others show, and delivers any frames held
+    /// while awaiting `ClientHello` using its reported `bundle_hash` and `reloaded_generation`.
+    fn welcome(&mut self, peer_id: u64, is_web: bool, bundle_hash: &str, reloaded_generation: u64) {
         let Some(peer) = self.peers.get_mut(&peer_id) else { return };
         peer.is_web = Some(is_web);
+        peer.bundle_hash = bundle_hash.to_owned();
+        peer.running_gen = reloaded_generation.max(1);
         for frame in core::mem::take(&mut peer.held) {
             match frame {
                 HeldFrame::NativeOnly(bytes) if !is_web => {
                     let _ = peer.tx.try_send(bytes);
                 }
                 HeldFrame::NativeOnly(_) => {}
-                HeldFrame::Split { native, web } => {
-                    let _ = peer.tx.try_send(if is_web { web } else { native });
+                HeldFrame::DylibReloadSplit { native, web } => {
+                    if !is_web {
+                        let _ = peer.tx.try_send(native);
+                    } else if let Some(bytes) = web.encode_for_peer(&peer.bundle_hash, peer.running_gen) {
+                        let _ = peer.tx.try_send(bytes);
+                    }
                 }
             }
         }
@@ -79,9 +123,9 @@ impl Hosts {
         }
     }
 
-    /// Sends `native_bytes` to native peers, `web_bytes` to web peers, and buffers both for peers
-    /// that have not yet identified themselves via `ClientHello`.
-    fn send_split(&mut self, native_bytes: &[u8], web_bytes: &[u8]) -> usize {
+    /// Sends `native_bytes` to native peers, per-`bundle_hash` `DylibReload` to web peers, and
+    /// buffers both for peers that have not yet identified themselves via `ClientHello`.
+    fn send_dylib_reload_split(&mut self, native_bytes: &[u8], web: WebDylibReload) -> usize {
         let mut delivered = 0;
         self.peers.retain(|_, peer| match peer.is_web {
             Some(false) => {
@@ -90,14 +134,17 @@ impl Hosts {
                 sent
             }
             Some(true) => {
-                let sent = peer.tx.try_send(web_bytes.to_vec()).is_ok();
+                let Some(bytes) = web.encode_for_peer(&peer.bundle_hash, peer.running_gen) else {
+                    return true;
+                };
+                let sent = peer.tx.try_send(bytes).is_ok();
                 delivered += usize::from(sent);
                 sent
             }
             None => {
-                peer.held.push(HeldFrame::Split {
+                peer.held.push(HeldFrame::DylibReloadSplit {
                     native: native_bytes.to_vec(),
-                    web: web_bytes.to_vec(),
+                    web: web.clone(),
                 });
                 true
             }
@@ -255,25 +302,21 @@ impl DevWsHub {
             .ok()
     }
 
-    /// Broadcasts `native_msg` to native peers and (when `web_msg` is `Some`) `web_msg` to web
-    /// peers, allowing independent `base_generation` / `place_remap` payloads when native and web
-    /// build bases have diverged after a failed web build.
-    pub(crate) fn broadcast_split(
+    /// Broadcasts `native_msg` to native peers and (when `web_reload` is `Some`) a tailored
+    /// `DylibReload` to each web peer using the `PlaceRemap` matching that peer's `bundle_hash`
+    /// and running generation (failing safe with `base_generation = 0` when unknown).
+    pub(crate) fn broadcast_dylib_reload(
         &self,
         native_msg: &HotPatchMsg,
-        web_msg: Option<&HotPatchMsg>,
+        web_reload: Option<WebDylibReload>,
     ) -> usize {
-        match web_msg {
+        match web_reload {
             None => self.broadcast_filtered(native_msg, true),
-            Some(wm) if wm == native_msg => self.broadcast_filtered(native_msg, false),
-            Some(wm) => {
+            Some(web) => {
                 let Some(native_bytes) = self.encode(native_msg) else { return 0 };
-                let Some(web_bytes) = self.encode(wm) else {
-                    return self.broadcast_filtered(native_msg, true);
-                };
                 let mut hosts = self.hosts.lock();
                 hosts.shown.note(native_msg, false);
-                hosts.send_split(&native_bytes, &web_bytes)
+                hosts.send_dylib_reload_split(&native_bytes, web)
             }
         }
     }
@@ -366,7 +409,16 @@ fn run_ws_peer(
         .set_read_timeout(Some(Duration::from_millis(5)));
 
     let (out_tx, out_rx) = bounded::<Vec<u8>>(PEER_OUTBOUND_CAP);
-    hosts.lock().peers.insert(peer_id, PeerSlot { tx: out_tx, is_web: None, held: Vec::new() });
+    hosts.lock().peers.insert(
+        peer_id,
+        PeerSlot {
+            tx: out_tx,
+            is_web: None,
+            bundle_hash: String::new(),
+            running_gen: 1,
+            held: Vec::new(),
+        },
+    );
     let _ = event_tx.send(WsHubEvent::Connected { peer_id });
 
     // Send initial connection banner to preserve existing client HUD UX.
@@ -404,7 +456,12 @@ fn run_ws_peer(
                             bundle_hash,
                             reloaded_generation,
                         } => {
-                            hosts.lock().welcome(peer_id, client_kind == "web");
+                            hosts.lock().welcome(
+                                peer_id,
+                                client_kind == "web",
+                                &bundle_hash,
+                                reloaded_generation,
+                            );
                             let _ = event_tx.send(WsHubEvent::Hello {
                                 peer_id,
                                 client_kind,
@@ -469,29 +526,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn broadcast_split_routes_and_buffers_late_hello_native_and_web_peers() {
+    fn broadcast_dylib_reload_routes_per_bundle_hash_and_buffers_late_hello() {
         let mut hosts = Hosts::default();
         let (nat_tx, nat_rx) = bounded(8);
-        let (web_tx, web_rx) = bounded(8);
+        let (open_tab_tx, open_tab_rx) = bounded(8);
+        let (refreshed_tab_tx, refreshed_tab_rx) = bounded(8);
+        let (unknown_tab_tx, unknown_tab_rx) = bounded(8);
         let (late_nat_tx, late_nat_rx) = bounded(8);
         let (late_web_tx, late_web_rx) = bounded(8);
 
-        hosts.peers.insert(1, PeerSlot { tx: nat_tx, is_web: Some(false), held: Vec::new() });
-        hosts.peers.insert(2, PeerSlot { tx: web_tx, is_web: Some(true), held: Vec::new() });
-        hosts.peers.insert(3, PeerSlot { tx: late_nat_tx, is_web: None, held: Vec::new() });
-        hosts.peers.insert(4, PeerSlot { tx: late_web_tx, is_web: None, held: Vec::new() });
+        hosts.peers.insert(1, PeerSlot { tx: nat_tx, is_web: Some(false), bundle_hash: String::new(), running_gen: 2, held: Vec::new() });
+        hosts.peers.insert(2, PeerSlot { tx: open_tab_tx, is_web: Some(true), bundle_hash: "hash-v1".into(), running_gen: 1, held: Vec::new() });
+        hosts.peers.insert(3, PeerSlot { tx: refreshed_tab_tx, is_web: Some(true), bundle_hash: "hash-v2".into(), running_gen: 1, held: Vec::new() });
+        hosts.peers.insert(4, PeerSlot { tx: unknown_tab_tx, is_web: Some(true), bundle_hash: "ancient".into(), running_gen: 1, held: Vec::new() });
+        hosts.peers.insert(5, PeerSlot { tx: late_nat_tx, is_web: None, bundle_hash: String::new(), running_gen: 1, held: Vec::new() });
+        hosts.peers.insert(6, PeerSlot { tx: late_web_tx, is_web: None, bundle_hash: String::new(), running_gen: 1, held: Vec::new() });
 
-        let delivered = hosts.send_split(b"native-v2", b"web-v1");
-        assert_eq!(delivered, 2);
-        assert_eq!(nat_rx.try_recv().unwrap(), b"native-v2");
-        assert_eq!(web_rx.try_recv().unwrap(), b"web-v1");
-        assert!(late_nat_rx.try_recv().is_err());
-        assert!(late_web_rx.try_recv().is_err());
+        let mut remaps_by_hash = HashMap::new();
+        remaps_by_hash.insert("hash-v1".to_owned(), vec![1, 1]);
+        remaps_by_hash.insert("hash-v2".to_owned(), vec![2, 2]);
+        let web = WebDylibReload { generation: 3, dylib_path: "app.dylib".into(), build_ms: 12, remaps_by_hash };
+        let native_bytes = HotPatchMsg::DylibReload {
+            generation: 3,
+            base_generation: 2,
+            dylib_path: "app.dylib".into(),
+            build_ms: 12,
+            place_remap: vec![9, 9],
+        }
+        .to_bytes()
+        .unwrap();
 
-        // Late ClientHello identifies peers 3 (native) and 4 (web) -> each gets its exact half!
-        hosts.welcome(3, false);
-        hosts.welcome(4, true);
-        assert_eq!(late_nat_rx.try_recv().unwrap(), b"native-v2");
-        assert_eq!(late_web_rx.try_recv().unwrap(), b"web-v1");
+        let delivered = hosts.send_dylib_reload_split(&native_bytes, web);
+        assert_eq!(delivered, 4);
+
+        let decode = |rx: &crossbeam_channel::Receiver<Vec<u8>>| {
+            let HotPatchMsg::DylibReload { generation, base_generation, place_remap, .. } =
+                HotPatchMsg::from_bytes(&rx.try_recv().unwrap()).unwrap()
+            else {
+                panic!("expected DylibReload");
+            };
+            (generation, base_generation, place_remap)
+        };
+        assert_eq!(decode(&nat_rx), (3, 2, vec![9, 9]));
+        assert_eq!(decode(&open_tab_rx), (3, 1, vec![1, 1]));
+        assert_eq!(decode(&refreshed_tab_rx), (3, 1, vec![2, 2]));
+        assert_eq!(decode(&unknown_tab_rx), (3, 0, Vec::new()));
+
+        // Late ClientHello identifies native peer 5 and web peer 6 (reloaded into hash-v2 at gen 2).
+        hosts.welcome(5, false, "", 0);
+        hosts.welcome(6, true, "hash-v2", 2);
+        assert_eq!(decode(&late_nat_rx), (3, 2, vec![9, 9]));
+        assert_eq!(decode(&late_web_rx), (3, 2, vec![2, 2]));
     }
 }

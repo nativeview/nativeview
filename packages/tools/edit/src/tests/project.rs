@@ -436,11 +436,13 @@ fn rustc_location_column_matches_display_width_for_tabs_cjk_accents_and_combinin
     let h = hunks[0];
     assert_eq!(old_here.1 - h.old_end.1, new_here.1 - h.new_end.1);
 
-    // Control chars with `UnicodeWidthChar::width == None` count as width 1 (matching rustc
-    // `unwrap_or(1)`), while zero-width combining/format chars (`Some(0)`) count as 0.
+    // Control chars (`width == None`) and Unicode bidi control chars (`U+202E`, `U+2066`, etc.)
+    // count as width 1 in rustc, while `U+200B` and combining marks (`U+0301`) count as 0.
     assert_eq!(crate::change::rustc_char_width('\x07'), 1);
     assert_eq!(crate::change::rustc_char_width('\x1b'), 1);
-    assert_eq!(crate::change::rustc_char_width('\u{202e}'), 0);
+    assert_eq!(crate::change::rustc_char_width('\u{202e}'), 1);
+    assert_eq!(crate::change::rustc_char_width('\u{2066}'), 1);
+    assert_eq!(crate::change::rustc_char_width('\u{200b}'), 0);
     assert_eq!(crate::change::rustc_char_width('\u{0301}'), 0);
     assert_eq!(crate::change::rustc_char_width('\t'), 4);
     assert_eq!(crate::change::rustc_char_width('中'), 2);

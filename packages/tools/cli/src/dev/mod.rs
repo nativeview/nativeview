@@ -50,7 +50,7 @@ use watch::{
 pub(crate) use watch::{
     dylib_path_for_package_in, make_dylib_reload_msg, resolve_watch_roots, ws_bind_addr,
 };
-use ws::{DevWsHub, WsHubEvent};
+use ws::{DevWsHub, WebDylibReload, WsHubEvent};
 #[cfg(test)]
 use std::process::Command as ProcessCommand;
 #[cfg(test)]
@@ -361,7 +361,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                         "[gen {generation}] build failed after {elapsed_ms}ms: {err_msg}"
                     ));
                     coord.record_error(seq, generation, tier, files, elapsed_ms, err_msg, diags);
-                    return BuildOutcome::ok(false, false);
+                    return BuildOutcome::ok(false, None);
                 }
             };
 
@@ -395,10 +395,15 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 && !pair_enabled
             {
                 coord.record_error(seq, generation, tier, files, elapsed_ms, err, Vec::new());
-                return BuildOutcome::ok(false, false);
+                return BuildOutcome::ok(false, None);
             }
             let native_msg = make_dylib_reload_msg(generation, remap.native_base_gen, &built_dylib, elapsed_ms, &remap.native_remap);
-            let web_msg = (!web_failed).then(|| make_dylib_reload_msg(generation, remap.web_base_gen, &built_dylib, elapsed_ms, &remap.web_remap));
+            let web_reload = (!web_failed && web_hash.is_some()).then(|| WebDylibReload {
+                generation,
+                dylib_path: built_dylib.to_string_lossy().into_owned(),
+                build_ms: elapsed_ms,
+                remaps_by_hash: remap.web_remaps.clone(),
+            });
             if let Some(ref refresh_snapshot) = headless_tui_snapshot {
                 refresh_snapshot(&built_dylib);
             }
@@ -425,7 +430,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 if web_hash.is_some() { " + web-wasm" } else { "" },
                 built_dylib.display()
             ));
-            let _ = ws_hub.broadcast_split(&native_msg, web_msg.as_ref());
+            let _ = ws_hub.broadcast_dylib_reload(&native_msg, web_reload);
             if let Some(tx) = pair_tx
                 && tx
                     .send(PairControlMsg::DylibReload {
@@ -438,7 +443,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             {
                 coord.mark_pair_send_failed(generation, "pairing session thread exited".to_owned());
             }
-            BuildOutcome::ok(true, web_topology_for_build.is_enabled() && !web_failed)
+            BuildOutcome::ok(true, if web_failed { None } else { web_hash })
         }
     };
 
@@ -533,9 +538,9 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             &web_topology_for_sync, &app_for_sync, sdk_for_sync.as_ref(), &manifest_for_sync,
             &web_toolchain_slot, &web_lock, &dev_log,
         ) {
-            Ok(Some(hash)) => { dev_log.info(&format!("[tier-1] synced standalone web PWA ({hash})")); true }
-            Ok(None) => false,
-            Err(err) => { dev_log.error(&format!("[dev] standalone web PWA sync failed after Tier-1 patch: {err}")); false }
+            Ok(Some(hash)) => { dev_log.info(&format!("[tier-1] synced standalone web PWA ({hash})")); Some(hash) }
+            Ok(None) => None,
+            Err(err) => { dev_log.error(&format!("[dev] standalone web PWA sync failed after Tier-1 patch: {err}")); None }
         }
     };
 

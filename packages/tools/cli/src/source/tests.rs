@@ -576,6 +576,22 @@ fn creating_two_files_in_new_directory_and_undoing_removes_both_and_directory() 
     app.sources.lock().step_back(false).unwrap();
     assert!(!a.exists() && !b.exists());
     assert!(!card_dir.exists(), "newly created directory must be removed when both files are undone");
+
+    // Failing on the first Create while a second staged temp file is still inside `card/` must
+    // remove the remaining temp file BEFORE pruning `card/`, leaving zero leftover dirs.
+    let err = super::commit::commit_disk_ops_with(
+        &[
+            nativeview_edit::DiskOp::Create { path: a.clone(), text: "a\n".into() },
+            nativeview_edit::DiskOp::Create { path: b.clone(), text: "b\n".into() },
+        ],
+        &std::collections::HashMap::new(),
+        |from, to| fs::rename(from, to),
+        |_, _| Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "fail create a")),
+        |path| fs::remove_file(path),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("fail create a"), "{err}");
+    assert!(!card_dir.exists(), "rollback must prune created dir after removing sibling temp files");
 }
 
 #[test]

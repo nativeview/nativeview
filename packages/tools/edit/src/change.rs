@@ -440,14 +440,14 @@ pub(crate) fn join_touching(mut changes: Vec<Change>) -> Vec<Change> {
 }
 
 /// Column display width of `ch` matching `rustc` `core::panic::Location::column()`:
-/// tabs advance by 4 columns, wide Unicode characters by 2, combining/format characters with
-/// explicit width 0 by 0, and ASCII/Latin/control characters (`width() == None`) by 1.
+/// tabs advance by 4 columns, Unicode bidi control characters and control chars (`width() == None`)
+/// by 1, wide Unicode characters by 2, and combining/zero-width format chars (`U+200B`, `U+0301`) by 0.
 #[inline]
 pub(crate) fn rustc_char_width(ch: char) -> u32 {
-    if ch == '\t' {
-        4
-    } else {
-        ch.width().unwrap_or(1) as u32
+    match ch {
+        '\t' => 4,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => 1,
+        _ => ch.width().unwrap_or(1) as u32,
     }
 }
 

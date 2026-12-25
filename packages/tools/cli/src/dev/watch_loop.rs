@@ -1,5 +1,6 @@
 //! File-watcher event loop and Tier-1/Tier-2 classification dispatch for `nv dev`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -35,26 +36,26 @@ pub(crate) struct WatchLoopState {
     pub dev_log: Arc<DevLogSink>,
 }
 
-/// Per-target `(base_generation, encoded PlaceRemap)` computed for one Tier-2 rebuild so native
-/// and web hosts each remap against their own last successful build.
+/// Per-target place remaps computed for one Tier-2 rebuild: native hosts remap from
+/// `native_base_gen`, while each web tab remaps from the snapshot matching its `bundle_hash`.
 #[derive(Debug, Default)]
 pub(crate) struct BuildRemap {
     pub native_base_gen: u64,
     pub native_remap: Vec<u8>,
-    pub web_base_gen: u64,
-    pub web_remap: Vec<u8>,
+    pub web_remaps: HashMap<String, Vec<u8>>,
 }
 
 /// Per-target result of one Tier-2 rebuild cycle.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct BuildOutcome {
     pub native_ok: bool,
-    pub web_ok: bool,
+    /// Content hash of the newly published web bundle when the web build succeeded.
+    pub web_hash: Option<String>,
 }
 
 impl BuildOutcome {
-    pub(crate) const fn ok(native_ok: bool, web_ok: bool) -> Self {
-        Self { native_ok, web_ok }
+    pub(crate) fn ok(native_ok: bool, web_hash: Option<String>) -> Self {
+        Self { native_ok, web_hash }
     }
 }
 
@@ -68,7 +69,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
 ) where
     FBuild: Fn(u64, &[PathBuf], &str, Option<&str>, &BuildRemap) -> BuildOutcome,
     FPair: Fn(),
-    FWebSync: Fn() -> bool,
+    FWebSync: Fn() -> Option<String>,
 {
     let WatchLoopState {
         workspace_root,
@@ -95,28 +96,28 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
         coord: Arc::clone(&coord),
         dev_log: Arc::clone(&dev_log),
     };
-    if initial_outcome.web_ok {
-        live.adopt_web_snapshot(1, &initial_snapshot);
+    if let Some(ref hash) = initial_outcome.web_hash {
+        live.adopt_web_snapshot(hash, &initial_snapshot);
     }
     if initial_outcome.native_ok {
         live.adopt_native_snapshot(1, initial_snapshot);
     } else {
         live.record_failed(initial_snapshot);
     }
-    // Builds what is saved now, attaching independent place-remap tables for native and web hosts
-    // from each target's own last successful build.
+    // Builds what is saved now, attaching independent place-remap tables for native hosts and
+    // per-`bundle_hash` web tabs.
     let rebuild = |live: &mut Live, has_built_once: &mut bool, generation: u64, paths: &[PathBuf], why: &str| {
         let snapshot = Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, paths);
         let remap = if *has_built_once {
             let (native_base_gen, native_remap) = live.compute_place_remap(&snapshot);
-            let (web_base_gen, web_remap) = live.compute_web_place_remap(&snapshot);
-            BuildRemap { native_base_gen, native_remap, web_base_gen, web_remap }
+            let web_remaps = live.compute_web_place_remaps(&snapshot);
+            BuildRemap { native_base_gen, native_remap, web_remaps }
         } else {
             BuildRemap::default()
         };
         let outcome = build_once(generation, paths, "tier2", Some(why), &remap);
-        if outcome.web_ok {
-            live.adopt_web_snapshot(generation, &snapshot);
+        if let Some(ref hash) = outcome.web_hash {
+            live.adopt_web_snapshot(hash, &snapshot);
         }
         if !outcome.native_ok {
             live.record_failed(snapshot);
@@ -340,8 +341,8 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                             &excluded_dirs,
                             &changed_paths,
                         );
-                        if sync_standalone_web() {
-                            live.adopt_web_snapshot(generation, &web_snap);
+                        if let Some(hash) = sync_standalone_web() {
+                            live.adopt_web_snapshot(&hash, &web_snap);
                         }
                     }
                 }

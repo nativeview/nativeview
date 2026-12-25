@@ -31,10 +31,7 @@ pub(crate) enum CommitError {
 
 impl CommitError {
     fn with_rollback(self, rollback_errors: Vec<String>) -> Self {
-        if rollback_errors.is_empty() {
-            return self;
-        }
-        Self::Io(format!("{self}; rollback failures: {}", rollback_errors.join("; ")))
+        if rollback_errors.is_empty() { self } else { Self::Io(format!("{self}; rollback failures: {}", rollback_errors.join("; "))) }
     }
 }
 
@@ -240,14 +237,14 @@ where
                         } else {
                             CommitError::Io(format!("cannot create {}: {err}", path.display()))
                         };
-                        return Err(abort_phase2(cleanup_dirs(&created_dirs), iter, committed, primary));
+                        return Err(abort_phase2(iter, committed, &created_dirs, primary));
                     }
                 }
             }
             PreparedOp::Replace { path, tmp_path, backup, perms } => {
                 if let Err(primary) = recheck_unchanged(&path, &backup) {
                     let _ = fs::remove_file(&tmp_path);
-                    return Err(abort_phase2(Vec::new(), iter, committed, primary));
+                    return Err(abort_phase2(iter, committed, &[], primary));
                 }
                 match rename_fn(&tmp_path, &path) {
                     Ok(()) => {
@@ -256,13 +253,13 @@ where
                     Err(err) => {
                         let _ = fs::remove_file(&tmp_path);
                         let primary = CommitError::Io(format!("cannot commit {}: {err}", path.display()));
-                        return Err(abort_phase2(Vec::new(), iter, committed, primary));
+                        return Err(abort_phase2(iter, committed, &[], primary));
                     }
                 }
             }
             PreparedOp::Delete { path, backup, perms, prune_dirs } => {
                 if let Err(primary) = recheck_unchanged(&path, &backup) {
-                    return Err(abort_phase2(Vec::new(), iter, committed, primary));
+                    return Err(abort_phase2(iter, committed, &[], primary));
                 }
                 match remove_fn(&path) {
                     Ok(()) => {
@@ -271,7 +268,7 @@ where
                     }
                     Err(err) => {
                         let primary = CommitError::Io(format!("cannot delete {}: {err}", path.display()));
-                        return Err(abort_phase2(Vec::new(), iter, committed, primary));
+                        return Err(abort_phase2(iter, committed, &[], primary));
                     }
                 }
             }
@@ -449,15 +446,18 @@ fn cleanup_prepared(prepared: &[PreparedOp]) -> Vec<String> {
 }
 
 fn abort_phase2(
-    mut rb: Vec<String>,
     remaining: impl Iterator<Item = PreparedOp>,
     committed: Vec<CommittedOp>,
+    trailing_dirs: &[PathBuf],
     primary: CommitError,
 ) -> CommitError {
+    let mut rb = Vec::new();
     for op in remaining {
         rb.extend(cleanup_one(&op));
     }
     rb.extend(rollback(committed));
+    // Prune failed Create's created dirs AFTER remaining staged temp files in them are removed.
+    rb.extend(cleanup_dirs(trailing_dirs));
     primary.with_rollback(rb)
 }
 
