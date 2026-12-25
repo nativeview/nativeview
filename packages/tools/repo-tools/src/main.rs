@@ -41,7 +41,8 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// wasm post-processing.
+    /// Web bundle glue and packing.
+    #[cfg(feature = "web-pack")]
     #[command(subcommand)]
     Wasm(Wasm),
     /// Live `wasmtime serve` E2E of a WASI P2 component.
@@ -76,13 +77,11 @@ enum SeedMode {
     XtaskFresh,
 }
 
+#[cfg(feature = "web-pack")]
 #[derive(Subcommand)]
 enum Wasm {
-    /// Order a module's functions by size (a `wasm-tools print`/`parse` round trip).
-    SortFuncs { input: PathBuf, output: PathBuf },
     /// Generate `--target web` JS glue for a compiled `wasm32` cdylib (`<stem>.js` +
     /// `<stem>_bg.wasm`) in process, with the default WASM URL the packer rewrites.
-    #[cfg(feature = "web-pack")]
     Bindgen {
         /// The `wasm32-unknown-unknown` cdylib cargo built.
         input: PathBuf,
@@ -95,7 +94,6 @@ enum Wasm {
     },
     /// Pack a `wasm-bindgen --target web` bundle via `nativeview-web-pack` (oxc flatten/minify,
     /// wasm-opt, xxh64 content hashing, `.br`/`.gz`/`.dcb`, step cache, and manifests).
-    #[cfg(feature = "web-pack")]
     Pack {
         /// Primary `wasm-bindgen` entry JS file (e.g. `nativeview_web_shell.js`).
         #[arg(long)]
@@ -118,7 +116,7 @@ enum Wasm {
         /// Fail with non-zero exit status if `brotli_budget` is exceeded.
         #[arg(long)]
         strict_budget: bool,
-        /// Fail if `wasm-tools` or `wasm-opt` are missing on PATH.
+        /// Fail if `wasm-opt` is missing on PATH.
         #[arg(long)]
         strict_tools: bool,
         /// Optional `xxh64` step build cache directory (e.g. `target/nv-web-cache`).
@@ -387,7 +385,6 @@ fn run(cmd: Cmd) -> Res<()> {
             }
         },
         Cmd::Seed { mode, force } => run_seed(mode, force),
-        Cmd::Wasm(Wasm::SortFuncs { input, output }) => dev::wasm_sort::sort_funcs(&input, &output),
         #[cfg(feature = "web-pack")]
         Cmd::Wasm(Wasm::Bindgen { input, out_dir, remove_producers_section }) => {
             nativeview_web_pack::bindgen::bindgen_web(

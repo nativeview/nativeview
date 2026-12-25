@@ -6,7 +6,7 @@ It stays light (no engine, codegen or Skia dependencies) so release jobs and `sc
 - `release` — version parity (`check-versions`), version bumps (`bump`), Homebrew formula, SwiftPM mirror and SDK staging.
 - `npm` / `pub` / `crates` — registry helpers that `scripts/publish-*.sh` call through `scripts/lib/repo-tool.sh`.
 - `seed save|restore|sync` — seed a worktree's cargo target dir from a saved build (`scripts/worktree-setup.sh`).
-- `wasm sort-funcs` — sort a wasm module's functions by size (`hosts/web-shell/build.sh`).
+- `wasm bindgen` / `wasm pack` (`web-pack` feature) — JS glue, optimization and packing of a wasm bundle (`hosts/web-shell/build.sh`).
 - `wasip2-e2e` — `wasmtime serve` HTTP checks of the WASI P2 component (`check-all.sh --only wasip2`).
 - `affected <files>` — the workspace packages a change affects: owners, reverse dependencies and cross-package readers (`scripts/test-affected.sh`).
 - `lock-fd` — non-blocking `flock(2)` on an inherited descriptor (`check-all.sh` build-root lock).

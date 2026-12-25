@@ -543,56 +543,75 @@ import keep from "./notpkg/app.js";
     );
 }
 
+/// Uses bulk-memory (`memory.fill`), sign-ext (`i32.extend8_s`), nontrapping-float-to-int
+/// (`i32.trunc_sat_f32_s`), mutable-globals and reference-types (`ref.null func`) without a
+/// `target_features` custom section.
+fn baseline_feature_module() -> Vec<u8> {
+    use wasm_encoder::{
+        CodeSection, ConstExpr, ExportKind, ExportSection, Function, FunctionSection,
+        GlobalSection, GlobalType, HeapType, Instruction as I, MemorySection, MemoryType, Module,
+        TypeSection, ValType,
+    };
+    let mut types = TypeSection::new();
+    types.ty().function([ValType::F32], [ValType::I32]);
+    let mut funcs = FunctionSection::new();
+    funcs.function(0);
+    let mut memories = MemorySection::new();
+    memories.memory(MemoryType {
+        minimum: 1,
+        maximum: None,
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    let mut globals = GlobalSection::new();
+    globals.global(
+        GlobalType { val_type: ValType::I32, mutable: true, shared: false },
+        &ConstExpr::i32_const(1),
+    );
+    let mut exports = ExportSection::new();
+    exports.export("g", ExportKind::Global, 0).export("f", ExportKind::Func, 0);
+    let mut body = Function::new([]);
+    for op in [
+        I::I32Const(0),
+        I::I32Const(0),
+        I::I32Const(16),
+        I::MemoryFill(0),
+        I::RefNull(HeapType::FUNC),
+        I::Drop,
+        I::LocalGet(0),
+        I::I32TruncSatF32S,
+        I::I32Extend8S,
+        I::End,
+    ] {
+        body.instruction(&op);
+    }
+    let mut code = CodeSection::new();
+    code.function(&body);
+    let mut module = Module::new();
+    module
+        .section(&types)
+        .section(&funcs)
+        .section(&memories)
+        .section(&globals)
+        .section(&exports)
+        .section(&code);
+    module.finish()
+}
+
 #[test]
 fn wasm_opt_handles_stripped_binary_with_rust_baseline_features() {
-    let has_tools = Command::new("wasm-tools")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-        && Command::new("wasm-opt")
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success());
-    if !has_tools {
+    let has_wasm_opt =
+        Command::new("wasm-opt").arg("--version").output().is_ok_and(|o| o.status.success());
+    if !has_wasm_opt {
         return;
     }
 
     let tmp = tempfile::tempdir().expect("tempdir");
-    let wat_path = tmp.path().join("features.wat");
     let raw_wasm = tmp.path().join("features.wasm");
     let opt_wasm = tmp.path().join("features.opt.wasm");
 
-    // Uses bulk-memory (`memory.fill`), sign-ext (`i32.extend8_s`), nontrapping-float-to-int
-    // (`i32.trunc_sat_f32_s`), mutable-globals, and reference-types (`ref.null func`) with NO
-    // `target_features` custom section.
-    fs::write(
-        &wat_path,
-        r#"(module
-  (memory 1)
-  (global $g (export "g") (mut i32) (i32.const 1))
-  (func $f (export "f") (param f32) (result i32)
-    i32.const 0
-    i32.const 0
-    i32.const 16
-    memory.fill
-    ref.null func
-    drop
-    local.get 0
-    i32.trunc_sat_f32_s
-    i32.extend8_s
-  )
-)"#,
-    )
-    .expect("write wat");
-
-    let status = Command::new("wasm-tools")
-        .args(["parse"])
-        .arg(&wat_path)
-        .arg("-o")
-        .arg(&raw_wasm)
-        .status()
-        .expect("wasm-tools parse");
-    assert!(status.success());
+    fs::write(&raw_wasm, baseline_feature_module()).expect("write wasm");
 
     let report = optimize_wasm(
         &raw_wasm,

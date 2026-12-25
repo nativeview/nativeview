@@ -492,55 +492,48 @@ fn standalone_html_rewriting_updates_pkg_specifiers_and_is_idempotent() {
     assert_eq!(popup_rewritten, format!("import init from '{entry_url}';\ninit();\n"));
 }
 
+/// An exported function of several instructions, a small exported one and an unused one.
+fn three_functions() -> Vec<u8> {
+    use wasm_encoder::{
+        CodeSection, ExportKind, ExportSection, Function, FunctionSection, Instruction as I,
+        Module, TypeSection, ValType,
+    };
+    let mut types = TypeSection::new();
+    types.ty().function([ValType::I32], [ValType::I32]);
+    types.ty().function([], [ValType::I32]);
+    let mut funcs = FunctionSection::new();
+    funcs.function(0).function(1).function(1);
+    let mut exports = ExportSection::new();
+    exports.export("big", ExportKind::Func, 0).export("tiny", ExportKind::Func, 1);
+    let mut code = CodeSection::new();
+    for body in [
+        &[I::LocalGet(0), I::I32Const(1), I::I32Add, I::I32Const(2), I::I32Mul, I::End][..],
+        &[I::I32Const(7), I::End],
+        &[I::I32Const(99), I::End],
+    ] {
+        let mut function = Function::new([]);
+        for op in body {
+            function.instruction(op);
+        }
+        code.function(&function);
+    }
+    let mut module = Module::new();
+    module.section(&types).section(&funcs).section(&exports).section(&code);
+    module.finish()
+}
+
 #[test]
-fn wasm_opt_pipeline_runs_with_real_tools_when_installed() {
-    let has_tools = Command::new("wasm-tools")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-        && Command::new("wasm-opt")
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success());
-    if !has_tools {
+fn wasm_opt_pipeline_runs_when_installed() {
+    let has_wasm_opt =
+        Command::new("wasm-opt").arg("--version").output().is_ok_and(|o| o.status.success());
+    if !has_wasm_opt {
         return;
     }
 
     let tmp = tempfile::tempdir().expect("tempdir");
-    let wat_path = tmp.path().join("sample.wat");
     let raw_wasm = tmp.path().join("sample.wasm");
     let opt_wasm = tmp.path().join("sample.opt.wasm");
-    fs::write(
-        &wat_path,
-        r#"(module
-  (func $big (export "big") (param i32) (result i32)
-    (local i32)
-    local.get 0
-    i32.const 1
-    i32.add
-    local.set 1
-    local.get 1
-    i32.const 2
-    i32.add
-  )
-  (func $tiny (export "tiny") (result i32)
-    i32.const 7
-  )
-  (func $dead (result i32)
-    i32.const 99
-  )
-)"#,
-    )
-    .expect("write wat");
-
-    let parse_status = Command::new("wasm-tools")
-        .args(["parse"])
-        .arg(&wat_path)
-        .arg("-o")
-        .arg(&raw_wasm)
-        .status()
-        .expect("wasm-tools parse");
-    assert!(parse_status.success());
+    fs::write(&raw_wasm, three_functions()).expect("write wasm");
 
     let report = optimize_wasm(
         &raw_wasm,

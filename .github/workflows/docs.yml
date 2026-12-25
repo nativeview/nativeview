@@ -42,38 +42,16 @@ jobs:
         with:
           prefix-key: docs-examples-nightly
 
-      - name: Cache wasm-tools binary
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/wasm-tools
-          key: wasm-tools-${{ runner.os }}-v1
-
       - name: Install WASM build tools
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends \
             binaryen \
             brotli
-          if [ ! -x "$HOME/.cargo/bin/wasm-tools" ]; then
-            cargo install --locked wasm-tools
-          fi
 
-      - name: Setup Node.js (terser JS glue minification)
+      - name: Setup Node.js (web-shell apps.json queries)
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-
-      - name: Cache terser CLI
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm-terser
-          key: terser-5-${{ runner.os }}-v1
-
-      - name: Ensure terser CLI is installed
-        run: |
-          if [ ! -x "$HOME/.npm-terser/bin/terser" ]; then
-            npm install -g --prefix "$HOME/.npm-terser" terser@5
-          fi
-          echo "$HOME/.npm-terser/bin" >> "$GITHUB_PATH"
 
       - name: Generate NV ABI & policy bindings
         run: cargo run --locked -p nativeview-abi-codegen -- --quiet
@@ -163,7 +141,8 @@ jobs:
             --out dist/docs \
             --base-path "" \
             --site-url https://nativeview.org \
-            --web-shell-dist hosts/web-shell
+            --web-shell-dist hosts/web-shell \
+            --strict-tools
 
       - name: Verify packed split routes in Chrome
         run: node examples/nativeview-docs-site/e2e/split_routes.mjs dist/docs

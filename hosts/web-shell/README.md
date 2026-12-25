@@ -16,7 +16,7 @@ Mounts any `native-view-engine` reactive app directly into browser DOM via `nati
 
 - The toolchain `rust-toolchain.toml` pins (a nightly with `rust-src`, installed by rustup on first use)
 - Node.js (used by `build.sh` to query `apps.json` and by `e2e/run.mjs`)
-- Release builds additionally need binaryen `wasm-opt` and `wasm-tools`. JS snippet flattening/minification
+- Release builds additionally need binaryen `wasm-opt`. Function size sorting, JS snippet flattening/minification
   (`oxc`), per-file `xxh64` content hashing, and `.br`/`.gz` precompression are handled in pure Rust
   by `nativeview-web-pack` (no `npx`/terser or CLI `brotli` required). The release pipeline and its
   measured savings are documented in `docs/research/wasm-size/toolchain.md`; `pkg/<bundle>/dist/`

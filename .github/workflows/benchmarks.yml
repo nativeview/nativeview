@@ -134,13 +134,6 @@ jobs:
         if: steps.check_recorded.outputs.skip != 'true'
         uses: Swatinem/rust-cache@v2
 
-      - name: Cache wasm-tools binary
-        if: steps.check_recorded.outputs.skip != 'true'
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/wasm-tools
-          key: wasm-tools-${{ runner.os }}-v1
-
       - name: Install WASM build tools and Skia link dependencies
         if: steps.check_recorded.outputs.skip != 'true'
         run: |
@@ -149,11 +142,8 @@ jobs:
             brotli \
             libfreetype-dev \
             libfontconfig-dev
-          if [ ! -x "$HOME/.cargo/bin/wasm-tools" ]; then
-            cargo install --locked wasm-tools
-          fi
 
-      - name: Setup Node.js (terser JS glue minification)
+      - name: Setup Node.js (web-shell apps.json queries)
         if: steps.check_recorded.outputs.skip != 'true'
         uses: actions/setup-node@v4
         with:

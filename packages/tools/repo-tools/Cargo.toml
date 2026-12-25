@@ -15,13 +15,13 @@ path = "src/main.rs"
 # engine, codegen, Skia, `oxc`, or `brotli` by default.
 [features]
 default = []
-web-pack = ["nativeview-web-pack/bundle", "nativeview-web-pack/bindgen"]
+web-pack = ["dep:nativeview-web-pack"]
 
 [dependencies]
 clap = { workspace = true }
 nativeview-hash = { workspace = true, features = ["sha256"] }
 nativeview-progress-schema = { workspace = true }
-nativeview-web-pack = { workspace = true, features = ["wasm-opt"] }
+nativeview-web-pack = { workspace = true, optional = true, features = ["bindgen", "bundle"] }
 serde_json = { workspace = true }
 toml = { workspace = true }
 regex = { workspace = true }

@@ -109,8 +109,8 @@ compared with the same build with the three flags (measured by setting them thro
 `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS`, which `build.sh` no longer sets). The budgets in `build.sh` were re-based ~3 % above the new sizes.
 
 wasm-bindgen emits the start entry as an unnamed shim (externref table init, then the hook).
-`cargo repo wasm sort-funcs` therefore prints with `wasm-tools print --name-unnamed`, because a
-function without a name would be referenced by index and could not be moved.
+The size sort renumbers function references in the binary, so it moves this shim like any other
+function.
 
 ### 2. Target and features
 
@@ -221,8 +221,8 @@ statically reachable: 15.0 KB + 2.1 KB raw. Replacing those 46 bodies with `unre
 the callees saves **−5.8…−6.3 KB brotli** with zero behaviour change.
 
 - `wasm-snip` 0.4.0 cannot parse externref modules (`found type anyref`), so the snip was done with a
-  `wasm-tools print`/`parse` round trip (1.3 s). The snip step was later dropped; the size sort lives on as
-  `cargo repo wasm sort-funcs` (`hosts/web-shell/build.sh`).
+  `wasm-tools print`/`parse` round trip (1.3 s). The snip step was later dropped; the size sort lives on in
+  `nativeview-web-pack` (`src/func_sort.rs`), on the binary itself.
 - `--snip-rust-fmt-code` / `--snip-rust-panicking-code` have no effect after immediate-abort: there is nothing left to snip.
 - `wasm-metadce` needs a manual reachability graph and would only rediscover what `--remove-unused-module-elements`
   already does.
@@ -315,7 +315,7 @@ The step was removed. Removing the source-side `wizer.initialize` export and `Pr
      rustflags `-Zunstable-options -Cpanic=immediate-abort -Zfmt-debug=shallow -Zlocation-detail=none` were
      later removed again (see "Decision: panic messages in production").
   2. wasm-bindgen with names kept.
-  3. Snip, then size sort (today: size sort only, `cargo repo wasm sort-funcs`).
+  3. Snip, then size sort (today: size sort only, in `nativeview-web-pack`).
   4. The tuned wasm-opt list.
   5. terser.
   6. `.br`/`.gz` sidecars, and a brotli (wasm+JS) budget of 240 KB.

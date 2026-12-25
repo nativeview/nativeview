@@ -15,14 +15,10 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-# `wasm-opt` (`sort_wat` / `sort_funcs` / `optimize_wasm`) compiles without `oxc` or compression
-# so lightweight repo tooling can share WAT sorting.
 default = ["bundle"]
-wasm-opt = ["dep:regex"]
 # In-process `wasm-bindgen --target web` glue generation (`bindgen::bindgen_web`).
 bindgen = ["dep:wasm-bindgen-cli-support"]
 bundle = [
-    "wasm-opt",
     "dep:base64",
     "dep:brotli",
     "dep:flate2",
@@ -30,6 +26,7 @@ bundle = [
     "dep:nativeview-web-delivery",
     "dep:oxc",
     "dep:oxc_codegen",
+    "dep:regex",
     "dep:serde",
     "dep:serde_json",
     "dep:sha2",
@@ -67,6 +64,10 @@ required-features = ["bundle", "bindgen"]
 
 [[test]]
 name = "delivery"
+required-features = ["bundle"]
+
+[[test]]
+name = "func_sort"
 required-features = ["bundle"]
 
 [[test]]

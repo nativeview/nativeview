@@ -1,5 +1,5 @@
 //! `nv-repo wasm pack`: packs `wasm-bindgen --target web` output via `nativeview-web-pack`
-//! (oxc ESM snippet flattening & minification, WAT function sorting + `wasm-opt`, `xxh64`
+//! (oxc ESM snippet flattening & minification, function size sorting + `wasm-opt`, `xxh64`
 //! per-file hashing, pure-Rust `.br`/`.gz`/`.dcb` compression, step caching, and manifests).
 
 use std::fs;

@@ -8,7 +8,6 @@ pub mod spec_crates;
 pub mod wasip2_e2e;
 #[cfg(feature = "web-pack")]
 pub mod wasm_pack;
-pub mod wasm_sort;
 
 /// Takes an exclusive, non-blocking `flock(2)` on the inherited descriptor `fd`. The lock belongs
 /// to the open file description the calling shell shares (`exec 9>>file`), so it stays held after

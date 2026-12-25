@@ -61,20 +61,16 @@ post)
   rm -rf "$d"
   ;;
 final)
-  # Same post-processing as hosts/web-shell/build.sh: bindgen (names kept) -> size sort -> tuned
-  # wasm-opt -> terser; JS size includes the snippets/ files.
+  # The tools hosts/web-shell/build.sh runs: bindgen, then pack (size sort, tuned wasm-opt, glue).
   name="$1"
   d=$(mktemp -d)
   mkdir "$d/in" && cp "$OUT/${name}.raw.wasm" "$d/in/nativeview_web_shell.wasm"
-  wasm-bindgen --target web --out-dir "$d/o" --no-typescript --remove-producers-section "$d/in/nativeview_web_shell.wasm" 2>/dev/null
-  w="$d/o/nativeview_web_shell_bg.wasm"
-  (cd "$REPO" && cargo repo wasm sort-funcs "$w" "$w")
-  wasm-opt --strip-debug --strip-producers --strip-target-features --duplicate-function-elimination \
-    --remove-unused-module-elements --vacuum --merge-blocks --dce --remove-unused-brs \
-    --optimize-instructions --precompute --reorder-locals --converge "$w" -o "$w.o" && mv "$w.o" "$w"
-  find "$d/o" -name '*.js' | while read -r js; do npx -y terser@5 "$js" --module --compress passes=3 --mangle --toplevel -o "$js"; done
-  cat $(find "$d/o" -name '*.js' | sort) > "$d/all.js"
-  size_row "$w" "$d/all.js" "$name/final"
+  repo_wasm() { (cd "$REPO" && cargo run --locked -q -p nativeview-repo-tools --features web-pack -- wasm "$@"); }
+  repo_wasm bindgen "$d/in/nativeview_web_shell.wasm" --out-dir "$d/o" --remove-producers-section
+  repo_wasm pack --entry-js "$d/o/nativeview_web_shell.js" --wasm "$d/o/nativeview_web_shell_bg.wasm" \
+    --out-dir "$d/packed" --strict-tools
+  cat "$d"/packed/assets/*.js > "$d/all.js"
+  size_row "$(ls "$d"/packed/assets/nativeview_web_shell.*.wasm)" "$d/all.js" "$name/final"
   rm -rf "$d"
   ;;
 size)

@@ -49,8 +49,8 @@ Pinned nightly, `-Zbuild-std` with `optimize_for_size`, `panic = "abort"` with p
 ::step{title="Generate ES module bindings"}
 `cargo run -p nativeview-repo-tools --features web-pack -- wasm bindgen <cdylib> --out-dir <stage> --remove-producers-section` generates the `--target web` glue in process (no `wasm-bindgen` CLI) into a staging directory.
 ::step{title="Sort functions by size"}
-`cargo repo wasm sort-funcs` (worth ~1 KB brotli / ~22 KB gzip).
-::step{title="Compression-tuned wasm-opt, terser, precompression"}
+The packer orders functions by size, so similar code sits together (worth ~1 KB brotli / ~22 KB gzip).
+::step{title="Compression-tuned wasm-opt, minified glue, precompression"}
 An explicit brotli-positive pass list (not `-Oz`), minified JS glue, and `.br`/`.gz` files next to each shipped file. Each bundle must stay under its brotli budget.
 ::step{title="Publish content-hashed"}
 The bundle lands in `pkg/<bundle>/<hash>/` (immutable: serve with `Cache-Control: public, max-age=31536000, immutable`) and `pkg/<bundle>/manifest.json` names its entry files; `index.html` revalidates only the manifest. See `hosts/web-shell/README.md` "Caching".

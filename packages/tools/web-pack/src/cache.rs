@@ -71,23 +71,10 @@ pub fn step_cache_key(step: &str, input: &[u8], fingerprint: &str) -> String {
     format!("{lo:016x}{hi:016x}")
 }
 
-/// Builds a tool + pass fingerprint string for [`WasmOptOptions`] so upgrading `wasm-opt` /
-/// `wasm-tools` or editing passes automatically invalidates cached `.wasm` outputs.
+/// Builds a tool + pass fingerprint string for [`WasmOptOptions`] so upgrading `wasm-opt`
+/// or editing passes automatically invalidates cached `.wasm` outputs.
 #[must_use]
 pub fn wasm_opt_fingerprint(opts: &WasmOptOptions) -> String {
-    let sort_ver = if opts.sort_funcs {
-        let bin = opts
-            .wasm_tools_bin
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned)
-            .or_else(|| std::env::var("WASM_TOOLS").ok().filter(|s| !s.trim().is_empty()))
-            .unwrap_or_else(|| "wasm-tools".to_owned());
-        probe_tool_version(&bin)
-    } else {
-        "disabled".to_owned()
-    };
-
     let opt_ver = if opts.run_wasm_opt {
         let bin = opts
             .wasm_opt_bin
@@ -102,7 +89,7 @@ pub fn wasm_opt_fingerprint(opts: &WasmOptOptions) -> String {
     };
 
     format!(
-        "v2|sort={}:{sort_ver}|opt={}:{opt_ver}|features={}|passes={}|extra={}",
+        "v3|sort={}|opt={}:{opt_ver}|features={}|passes={}|extra={}",
         opts.sort_funcs,
         opts.run_wasm_opt,
         WASM_OPT_FEATURE_FLAGS.join(","),

@@ -19,6 +19,8 @@ use nativeview_web_pack::js_codegen::{JsCodegenBuildSpec, pack_js_fallback};
 use nativeview_web_pack::manifest_json::encode_asset_manifest;
 use nativeview_web_pack::{PackOptions, pack_web_bundle};
 
+use crate::build::BuildOptions;
+
 /// Web hydration compilation engine for `nativeview-docs-site build --web-engine`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DocsWebEngine {
@@ -74,9 +76,9 @@ impl Drop for TempDirGuard {
 pub(crate) fn build_wasm_hydration_bundle(
     repo_root: &Path,
     target_dir: &Path,
-    out_dir: &Path,
-    web_engine: DocsWebEngine,
+    opts: &BuildOptions,
 ) -> Result<AssetManifest, String> {
+    let (out_dir, web_engine) = (opts.out.as_path(), opts.web_engine);
     if web_engine == DocsWebEngine::Js {
         let fb = build_docs_js_fallback(repo_root, target_dir, out_dir)?;
         let boot_rec = emit_js_fallback_boot_module(
@@ -155,7 +157,7 @@ pub(crate) fn build_wasm_hydration_bundle(
         &stage_dir,
         &BindgenOptions { remove_producers_section: true, ..Default::default() },
     )?;
-    let mut manifest = pack_docs_wasm(&bindings, out_dir)?;
+    let mut manifest = pack_docs_wasm(&bindings, out_dir, opts.strict_tools)?;
     if web_engine == DocsWebEngine::Dual {
         let fb = build_docs_js_fallback(repo_root, target_dir, out_dir)?;
         let wasm_entry_file = manifest
@@ -280,10 +282,15 @@ pub(crate) fn wasm_manifest_stamp(manifest: &AssetManifest) -> String {
 }
 
 /// Packs the generated glue pair into `out_dir` using `nativeview-web-pack`, pruning any stale unhashed or previously hashed docs-site WASM/JS files and `snippets/`.
-pub(crate) fn pack_docs_wasm(bindings: &Bindings, out_dir: &Path) -> Result<AssetManifest, String> {
+pub(crate) fn pack_docs_wasm(
+    bindings: &Bindings,
+    out_dir: &Path,
+    strict_tools: bool,
+) -> Result<AssetManifest, String> {
     println!("==> Packing docs-site web bundle via nativeview-web-pack...");
     let input = bindings.bundle_input();
-    let opts = PackOptions::release(out_dir.to_path_buf());
+    let mut opts = PackOptions::release(out_dir.to_path_buf());
+    opts.wasm_opt.strict_tools = strict_tools;
     let packed = pack_web_bundle(&input, &opts).map_err(|e| format!("web-pack failed: {e}"))?;
 
     // Prune stale assets only AFTER packing succeeds so a pack failure never wipes existing files.
@@ -426,7 +433,7 @@ export default async function init(p) {{
         let minimal_wasm = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
         fs::write(stage.join(format!("{BUNDLE_STEM}_bg.wasm")), minimal_wasm).expect("wasm");
 
-        let manifest = pack_docs_wasm(&glue(&stage), &out).expect("pack docs wasm");
+        let manifest = pack_docs_wasm(&glue(&stage), &out, false).expect("pack docs wasm");
         assert!(manifest.entry.path.starts_with(&format!("assets/{BUNDLE_STEM}.")));
         assert!(manifest.entry.path.ends_with(".js"));
         let wasm_rec = manifest.wasm.as_ref().expect("wasm record");
@@ -451,7 +458,7 @@ export default async function init(p) {{
         fs::write(stage.join(format!("{BUNDLE_STEM}.js")), "export const broken = (;\n")
             .expect("write broken js");
         assert!(
-            pack_docs_wasm(&glue(&stage), &out).is_err(),
+            pack_docs_wasm(&glue(&stage), &out, false).is_err(),
             "broken JS must fail web-pack"
         );
         assert!(

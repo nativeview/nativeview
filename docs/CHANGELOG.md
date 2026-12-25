@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web bundles sort their functions without `wasm-tools`
+
+- **`nativeview-web-pack`** orders functions by size itself, on the wasm binary. It printed the module as text through the `wasm-tools` command before, and skipped the step with a warning where that was not installed. The published docs site was such a place, so its bundle was larger than it had to be. The result is byte for byte the code the text round trip gave, in 0.1 s instead of 20 s for the docs site's 15 MB module.
+- **`nativeview-docs-site build --strict-tools`** fails when `wasm-opt` is missing. The Pages workflow uses it, so an unoptimized bundle is not published unnoticed.
+- **Removed**: `cargo repo wasm sort-funcs`, the `WASM_TOOLS` variable, the `wasm-opt` feature of `nativeview-web-pack`, and the `wasm-tools` and terser installs in CI.
+
+---
+
 ## Dials
 
 - **`Dial` (`packages/framework/ui/`, `feature = "dial"`)** shows a value on a circular scale. Shape, scale (band, dots, ticks), track and fill colors (also gradients), the value the fill starts at, the marker, the middle, and a caption in the gap at the bottom are separate props, so an air quality dial, a battery ring, a share price, and a flight route are the same component. A new value glides in, also when the last one has not arrived yet. `Gauge` stays for widgets that the system draws.
@@ -12,6 +20,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Reduced motion on the web** reaches views and per-frame tick hooks: `use_trait::<ReducedMotion>()` was always `false` there, so everything that asks for it kept moving. It follows the browser setting now, also when it changes while the page is open, and `WebAppSession` forwards `NV_EVENT_WINDOW_REDUCED_MOTION` to live and late-registered `FrameTickHook`s.
 - **Forced colors (`forced-colors: active`) on dials**: `RotaryDial` separates its track (`rotary-dial-track`) from its active fill, ticks, and needle (`rotary-dial-fill`), and `SvgWebSystem` maps SVG dial tracks, active fills/markers, thumbs, and disabled controls to `CanvasText`, `Highlight`, `Canvas`, and `GrayText`.
 - The gauge showcase plays eight dials with `--dials`, and on the web with `?dials`.
+
 
 ---
 

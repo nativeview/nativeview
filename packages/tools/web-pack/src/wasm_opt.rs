@@ -1,18 +1,14 @@
-//! Single-source WASM post-processing: WAT function size-sorting (`sort_wat` / `sort_funcs`)
-//! and the compression-tuned `wasm-opt` pass list (`WASM_OPT_PASSES`).
-//!
-//! This module compiles without `oxc` or compression crates (`default-features = false`) so
-//! lightweight workspace tooling (`nativeview-repo-tools`) can share it with zero extra build time.
+//! WASM post-processing: size-sorted function order ([`sort_funcs`], in process) and the
+//! compression-tuned `wasm-opt` pass list ([`WASM_OPT_PASSES`]).
 
 use std::env;
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use regex::Regex;
+use crate::func_sort::sort_funcs;
 
 /// Baseline Rust `wasm32-unknown-unknown` feature flags passed to `wasm-opt` so stripped `.wasm`
 /// binaries lacking a `target_features` custom section validate and optimize cleanly.
@@ -47,26 +43,20 @@ pub const WASM_OPT_PASSES: &[&str] = &[
     "--converge",
 ];
 
-static NAMED: LazyLock<Result<Regex, regex::Error>> =
-    LazyLock::new(|| Regex::new(r#"^  \(func \$(?:"(?:[^"\\]|\\.)*"|\S+) "#));
-static QUOTED: LazyLock<Result<Regex, regex::Error>> =
-    LazyLock::new(|| Regex::new(r#""(?:[^"\\]|\\.)*""#));
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Options controlling WASM post-processing (`sort_funcs` + compression-tuned `wasm-opt`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WasmOptOptions {
-    /// Sort defined functions by WAT line count via `wasm-tools print`/`parse` before `wasm-opt`.
+    /// Sort defined functions by size ([`sort_funcs`]) before `wasm-opt`.
     pub sort_funcs: bool,
     /// Run `wasm-opt` with [`WASM_OPT_PASSES`].
     pub run_wasm_opt: bool,
-    /// When `false` (default), missing `wasm-tools` or `wasm-opt` on `PATH` records a warning
-    /// and skips that step. When `true`, missing tools return an error.
+    /// When `false` (default), a missing `wasm-opt` on `PATH` records a warning and skips that
+    /// step. When `true`, it is an error.
     pub strict_tools: bool,
     /// Optional explicit path/name for `wasm-opt` (falls back to `WASM_OPT` env var or `"wasm-opt"`).
     pub wasm_opt_bin: Option<String>,
-    /// Optional explicit path/name for `wasm-tools` (falls back to `WASM_TOOLS` env var or `"wasm-tools"`).
-    pub wasm_tools_bin: Option<String>,
     /// Optional extra flags appended after [`WASM_OPT_PASSES`] when invoking `wasm-opt`.
     pub extra_passes: Vec<String>,
 }
@@ -78,7 +68,6 @@ impl Default for WasmOptOptions {
             run_wasm_opt: true,
             strict_tools: false,
             wasm_opt_bin: None,
-            wasm_tools_bin: None,
             extra_passes: Vec::new(),
         }
     }
@@ -87,7 +76,7 @@ impl Default for WasmOptOptions {
 /// Summary of WASM post-processing steps executed by [`optimize_wasm`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WasmOptReport {
-    /// Number of functions sorted when `wasm-tools` ran, or `None` if skipped.
+    /// Number of functions sorted, or `None` when sorting was off.
     pub sorted_funcs: Option<usize>,
     /// Whether `wasm-opt` ran and produced the output module.
     pub wasm_opt_applied: bool,
@@ -95,97 +84,8 @@ pub struct WasmOptReport {
     pub input_bytes: u64,
     /// Output `.wasm` size in bytes.
     pub output_bytes: u64,
-    /// Non-fatal warnings (e.g. skipped steps when optional external tools are not on `PATH`).
+    /// Non-fatal warnings (a skipped `wasm-opt` that is not on `PATH`).
     pub warnings: Vec<String>,
-}
-
-/// Orders top-level `(func …)` blocks in printed WAT by line count (stable: equal sizes keep
-/// link order), returning `(sorted_wat, function_count)`.
-///
-/// Moving `(func ...)` blocks is semantics-preserving only when every function is named
-/// symbolically (`$name`, e.g. via `wasm-tools print --name-unnamed`). An unnamed or
-/// unterminated function block is rejected.
-pub fn sort_wat(wat: &str) -> Result<(String, usize), String> {
-    let named_re = NAMED
-        .as_ref()
-        .map_err(|e| format!("wasm-sort-funcs: internal named regex error: {e}"))?;
-    let quoted_re = QUOTED
-        .as_ref()
-        .map_err(|e| format!("wasm-sort-funcs: internal quoted regex error: {e}"))?;
-
-    let lines: Vec<&str> = wat
-        .split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l))
-        .collect();
-    let mut pre: Vec<&str> = Vec::new();
-    let mut funcs: Vec<&[&str]> = Vec::new();
-    let mut post: Vec<&str> = Vec::new();
-    let mut i = 0;
-
-    while i < lines.len() {
-        let line = lines[i];
-        if !line.starts_with("  (func ") {
-            if funcs.is_empty() {
-                pre.push(line);
-            } else {
-                post.push(line);
-            }
-            i += 1;
-            continue;
-        }
-        if !named_re.is_match(line) {
-            return Err(format!(
-                "wasm-sort-funcs: unnamed function, cannot reorder safely: {}",
-                line.chars().take(80).collect::<String>()
-            ));
-        }
-        let unquoted = quoted_re.replace_all(line, "\"\"");
-        let mut j = i;
-        // A multi-line block ends at its `  )` line, else it is a `(func … )` one-liner.
-        if unquoted.matches('(').count() != unquoted.matches(')').count() {
-            while j < lines.len() && lines[j] != "  )" {
-                j += 1;
-            }
-            if j == lines.len() {
-                return Err(format!(
-                    "wasm-sort-funcs: unterminated function at line {}",
-                    i + 1
-                ));
-            }
-        }
-        funcs.push(&lines[i..=j]);
-        i = j + 1;
-    }
-
-    funcs.sort_by_key(|f| f.len());
-    let n = funcs.len();
-    let out: Vec<&str> = pre
-        .into_iter()
-        .chain(funcs.into_iter().flatten().copied())
-        .chain(post)
-        .collect();
-    Ok((out.join("\n"), n))
-}
-
-/// Runs `wasm-tools print --name-unnamed`, sorts functions with [`sort_wat`], and re-encodes
-/// via `wasm-tools parse -o <dst>`. Returns the number of sorted functions.
-pub fn sort_funcs(src: &Path, dst: &Path) -> Result<usize, String> {
-    let bin = resolve_tool_bin(None, "WASM_TOOLS", "wasm-tools").0;
-    sort_funcs_with(&bin, src, dst)
-}
-
-/// Like [`sort_funcs`], using an explicit `wasm-tools` executable path or command name.
-pub fn sort_funcs_with(wasm_tools_bin: &str, src: &Path, dst: &Path) -> Result<usize, String> {
-    let tmp_dst = temp_sibling(dst, "sort.wasm");
-    let count = match try_sort_funcs(wasm_tools_bin, src, &tmp_dst) {
-        Ok(n) => n,
-        Err(ToolRunError::NotFound(msg) | ToolRunError::Failed(msg)) => {
-            let _ = fs::remove_file(&tmp_dst);
-            return Err(msg);
-        }
-    };
-    replace_file(&tmp_dst, dst)?;
-    Ok(count)
 }
 
 /// Runs the full WASM optimization pipeline (`sort_funcs` -> compression-tuned `wasm-opt`)
@@ -208,79 +108,43 @@ pub fn optimize_wasm(
             .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
     }
 
-    let mut working = src.to_path_buf();
-    let mut working_is_temp = false;
+    let (sorted, sorted_funcs) = if opts.sort_funcs {
+        let wasm =
+            fs::read(src).map_err(|e| format!("failed to read {}: {e}", src.display()))?;
+        let (sorted, count) =
+            sort_funcs(&wasm).map_err(|e| format!("{}: {e}", src.display()))?;
+        let path = TempFile(temp_sibling(dst, "sorted.wasm"));
+        fs::write(&path.0, sorted)
+            .map_err(|e| format!("failed to write {}: {e}", path.0.display()))?;
+        (Some(path), Some(count))
+    } else {
+        (None, None)
+    };
+    let working = sorted.as_ref().map_or(src, |path| path.0.as_path());
+
     let mut warnings = Vec::new();
-    let mut sorted_funcs = None;
-
-    if opts.sort_funcs {
-        let (bin, explicit) =
-            resolve_tool_bin(opts.wasm_tools_bin.as_deref(), "WASM_TOOLS", "wasm-tools");
-        let tmp_sorted = temp_sibling(dst, "sorted.wasm");
-        match try_sort_funcs(&bin, &working, &tmp_sorted) {
-            Ok(count) => {
-                sorted_funcs = Some(count);
-                if working_is_temp {
-                    let _ = fs::remove_file(&working);
-                }
-                working = tmp_sorted;
-                working_is_temp = true;
-            }
-            Err(ToolRunError::NotFound(msg)) if !opts.strict_tools && !explicit => {
-                let _ = fs::remove_file(&tmp_sorted);
-                warnings.push(format!(
-                    "wasm-tools not found ({msg}); skipping WAT function size-sorting (install with `cargo install wasm-tools`)"
-                ));
-            }
-            Err(ToolRunError::NotFound(msg)) | Err(ToolRunError::Failed(msg)) => {
-                let _ = fs::remove_file(&tmp_sorted);
-                if working_is_temp {
-                    let _ = fs::remove_file(&working);
-                }
-                return Err(msg);
-            }
-        }
-    }
-
-    let mut wasm_opt_applied = false;
+    let mut optimized = None;
     if opts.run_wasm_opt {
         let (bin, explicit) =
             resolve_tool_bin(opts.wasm_opt_bin.as_deref(), "WASM_OPT", "wasm-opt");
-        let tmp_opt = temp_sibling(dst, "opt.wasm");
-        match try_wasm_opt(&bin, &working, &tmp_opt, &opts.extra_passes) {
-            Ok(()) => {
-                wasm_opt_applied = true;
-                if working_is_temp {
-                    let _ = fs::remove_file(&working);
-                }
-                working = tmp_opt;
-                working_is_temp = true;
-            }
+        let path = TempFile(temp_sibling(dst, "opt.wasm"));
+        match try_wasm_opt(&bin, working, &path.0, &opts.extra_passes) {
+            Ok(()) => optimized = Some(path),
             Err(ToolRunError::NotFound(msg)) if !opts.strict_tools && !explicit => {
-                let _ = fs::remove_file(&tmp_opt);
                 warnings.push(format!(
                     "wasm-opt not found ({msg}); skipping binaryen optimization (install binaryen)"
                 ));
             }
-            Err(ToolRunError::NotFound(msg)) | Err(ToolRunError::Failed(msg)) => {
-                let _ = fs::remove_file(&tmp_opt);
-                if working_is_temp {
-                    let _ = fs::remove_file(&working);
-                }
-                return Err(msg);
-            }
+            Err(ToolRunError::NotFound(msg) | ToolRunError::Failed(msg)) => return Err(msg),
         }
     }
 
-    if working_is_temp {
-        replace_file(&working, dst)?;
-    } else if working != dst {
-        fs::copy(&working, dst).map_err(|e| {
-            format!(
-                "failed to copy {} -> {}: {e}",
-                working.display(),
-                dst.display()
-            )
+    let wasm_opt_applied = optimized.is_some();
+    if let Some(output) = optimized.as_ref().or(sorted.as_ref()) {
+        replace_file(&output.0, dst)?;
+    } else if src != dst {
+        fs::copy(src, dst).map_err(|e| {
+            format!("failed to copy {} -> {}: {e}", src.display(), dst.display())
         })?;
     }
 
@@ -297,76 +161,18 @@ pub fn optimize_wasm(
     })
 }
 
+/// A scratch file next to the output, removed on every way out unless it was moved into place.
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 enum ToolRunError {
     NotFound(String),
     Failed(String),
-}
-
-fn try_sort_funcs(wasm_tools_bin: &str, src: &Path, dst: &Path) -> Result<usize, ToolRunError> {
-    let safe_src = safe_cli_path(src);
-    let printed = Command::new(wasm_tools_bin)
-        .args(["print", "--name-unnamed"])
-        .arg(&safe_src)
-        .output()
-        .map_err(|e| {
-            let msg = format!("'{wasm_tools_bin}' failed on {}: {e}", src.display());
-            if e.kind() == ErrorKind::NotFound {
-                ToolRunError::NotFound(msg)
-            } else {
-                ToolRunError::Failed(msg)
-            }
-        })?;
-    if !printed.status.success() {
-        return Err(ToolRunError::Failed(format!(
-            "{wasm_tools_bin} print {}: {}",
-            src.display(),
-            String::from_utf8_lossy(&printed.stderr).trim()
-        )));
-    }
-    let (wat, n) =
-        sort_wat(&String::from_utf8_lossy(&printed.stdout)).map_err(ToolRunError::Failed)?;
-
-    let safe_dst = safe_cli_path(dst);
-    let mut child = Command::new(wasm_tools_bin)
-        .args(["parse", "-o"])
-        .arg(&safe_dst)
-        .arg("-")
-        .stdin(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| ToolRunError::Failed(format!("failed to spawn '{wasm_tools_bin} parse': {e}")))?;
-    let write_res = if let Some(mut stdin) = child.stdin.take() {
-        let res = stdin.write_all(wat.as_bytes());
-        drop(stdin);
-        res
-    } else {
-        Ok(())
-    };
-    let output = child.wait_with_output().map_err(|e| {
-        ToolRunError::Failed(format!("failed waiting on '{wasm_tools_bin} parse': {e}"))
-    })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = stderr.trim();
-        let detail = if detail.is_empty() {
-            match write_res {
-                Err(e) => format!("status {} (stdin write error: {e})", output.status),
-                Ok(()) => format!("exited with {}", output.status),
-            }
-        } else {
-            detail.to_owned()
-        };
-        return Err(ToolRunError::Failed(format!(
-            "{wasm_tools_bin} parse -o {} failed: {detail}",
-            dst.display(),
-        )));
-    }
-    if let Err(e) = write_res {
-        return Err(ToolRunError::Failed(format!(
-            "failed writing WAT to '{wasm_tools_bin} parse': {e}"
-        )));
-    }
-    Ok(n)
 }
 
 fn try_wasm_opt(
@@ -456,35 +262,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sorts_blocks_by_size_stably_and_keeps_the_rest() {
-        let wat = "(module\n  (type (;0;) (func))\n  (func $big (type 0)\n    nop\n    nop\n  )\n  (func $one (type 0))\n  (func $mid (type 0)\n    nop\n  )\n  (func $\"q (x)\" (type 0))\n  (export \"a\" (func $big))\n)";
-        let (out, n) = sort_wat(wat).expect("sorted");
-        assert_eq!(n, 4);
-        assert_eq!(
-            out,
-            "(module\n  (type (;0;) (func))\n  (func $one (type 0))\n  (func $\"q (x)\" (type 0))\n  (func $mid (type 0)\n    nop\n  )\n  (func $big (type 0)\n    nop\n    nop\n  )\n  (export \"a\" (func $big))\n)"
-        );
-    }
-
-    #[test]
-    fn rejects_unnamed_and_unterminated_functions() {
-        assert!(sort_wat("(module\n  (func (;0;) (type 0))\n)").is_err());
-        assert!(sort_wat("(module\n  (func $a (type 0)\n    nop\n").is_err());
-    }
-
-    #[test]
-    fn sorts_blocks_with_crlf_line_endings() {
-        let wat = "(module\r\n  (func $big (type 0)\r\n    nop\r\n    nop\r\n  )\r\n  (func $tiny (type 0))\r\n  (export \"a\" (func $big))\r\n)";
-        let (out, n) = sort_wat(wat).expect("sorted CRLF WAT");
-        assert_eq!(n, 2);
-        assert!(!out.contains('\r'));
-        assert_eq!(
-            out,
-            "(module\n  (func $tiny (type 0))\n  (func $big (type 0)\n    nop\n    nop\n  )\n  (export \"a\" (func $big))\n)"
-        );
-    }
-
-    #[test]
     fn compression_tuned_pass_list_avoids_bare_oz_and_enables_baseline_features() {
         assert!(!WASM_OPT_PASSES.contains(&"-Oz"));
         assert!(WASM_OPT_PASSES.contains(&"--strip-debug"));
@@ -496,33 +273,6 @@ mod tests {
         assert!(WASM_OPT_FEATURE_FLAGS.contains(&"--enable-sign-ext"));
         assert!(WASM_OPT_FEATURE_FLAGS.contains(&"--enable-mutable-globals"));
         assert!(WASM_OPT_FEATURE_FLAGS.contains(&"--enable-reference-types"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn sort_funcs_reaps_child_and_reports_parse_stderr_on_epipe() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        let fake_bin = dir.path().join("fake-wasm-tools.sh");
-        // On `print`, emit a large valid WAT so `parse` stdin write triggers EPIPE when `parse` exits immediately.
-        let mut script = String::from("#!/bin/sh\nif [ \"$1\" = \"print\" ]; then\n  printf '(module\\n'\n  i=0\n  while [ $i -lt 5000 ]; do\n    printf '  (func $f%d (type 0) nop)\\n' $i\n    i=$((i+1))\n  done\n  printf ')\\n'\n  exit 0\nfi\necho 'synthetic-parse-failure-stderr' >&2\nexit 1\n");
-        script.push('\n');
-        fs::write(&fake_bin, script).expect("write fake script");
-        let mut perms = fs::metadata(&fake_bin).expect("stat").permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&fake_bin, perms).expect("chmod");
-
-        let src = dir.path().join("in.wasm");
-        let dst = dir.path().join("out.wasm");
-        fs::write(&src, [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]).expect("write wasm");
-
-        let err = sort_funcs_with(fake_bin.to_str().expect("utf8 path"), &src, &dst)
-            .expect_err("must report parse stderr");
-        assert!(
-            err.contains("synthetic-parse-failure-stderr"),
-            "expected child stderr in error, got: {err}"
-        );
     }
 
     #[test]
@@ -538,7 +288,6 @@ mod tests {
             sort_funcs: true,
             run_wasm_opt: true,
             strict_tools: false,
-            wasm_tools_bin: Some("nv-nonexistent-wasm-tools-bin".into()),
             wasm_opt_bin: Some("nv-nonexistent-wasm-opt-bin".into()),
             extra_passes: Vec::new(),
         };

@@ -49,6 +49,8 @@ pub(crate) struct BuildOptions {
     pub base_path: String,
     pub site_url: String,
     pub skip_wasm: bool,
+    /// Fail when `wasm-opt` is missing instead of publishing a larger bundle.
+    pub strict_tools: bool,
     pub web_engine: DocsWebEngine,
     pub web_shell_dist: Option<PathBuf>,
     pub with_examples: bool,
@@ -122,7 +124,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     } else {
         let t_wasm = Instant::now();
         let manifest =
-            build_wasm_hydration_bundle(&repo_root, &target_dir, &opts.out, opts.web_engine)?;
+            build_wasm_hydration_bundle(&repo_root, &target_dir, opts)?;
         println!("  Phase [wasm bundle]: {:.1}s", t_wasm.elapsed().as_secs_f64());
         Some(manifest)
     };

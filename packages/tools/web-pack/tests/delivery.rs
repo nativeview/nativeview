@@ -18,15 +18,18 @@ use nativeview_web_pack::hosting::{HostingAdapter, HostingConfigOptions};
 use nativeview_web_pack::wasm_opt::WasmOptOptions;
 use nativeview_web_pack::{BundleInput, ExtraAssetInput, PackOptions, pack_web_bundle};
 
+/// A valid module whose one custom section holds `len` bytes that do not compress.
 fn synthetic_wasm(len: usize, seed: u64) -> Vec<u8> {
-    let mut out = Vec::with_capacity(len);
-    out.extend_from_slice(&[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
     let mut s = seed;
-    while out.len() < len {
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        out.push((s >> 56) as u8);
-    }
-    out
+    let noise: Vec<u8> = (0..len)
+        .map(|_| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (s >> 56) as u8
+        })
+        .collect();
+    let mut module = wasm_encoder::Module::new();
+    module.section(&wasm_encoder::CustomSection { name: "noise".into(), data: noise.into() });
+    module.finish()
 }
 
 fn write_js_entry(dir: &Path) -> std::path::PathBuf {
@@ -411,7 +414,6 @@ fn step_cache_does_not_cache_skipped_wasm_opt_or_bypass_strict_tools() {
             ])
             .env("PATH", "")
             .env_remove("WASM_OPT")
-            .env_remove("WASM_TOOLS")
             .env("NV_TEST_EMPTY_PATH_CHILD", "1")
             .output()
             .expect("spawn child test");
@@ -451,8 +453,7 @@ fn step_cache_does_not_cache_skipped_wasm_opt_or_bypass_strict_tools() {
     assert_eq!(first.cache_stats.wasm_opt_hits, 0);
     assert_eq!(first.cache_stats.wasm_opt_misses, 1);
     assert!(
-        first.warnings.iter().any(|w| w.contains("wasm-tools"))
-            && first.warnings.iter().any(|w| w.contains("wasm-opt")),
+        first.warnings.iter().any(|w| w.contains("wasm-opt")),
         "expected skipped-tool warnings, got: {:?}",
         first.warnings
     );
@@ -468,7 +469,7 @@ fn step_cache_does_not_cache_skipped_wasm_opt_or_bypass_strict_tools() {
     let strict_err = pack_web_bundle(&input, &make_opts(tmp.path().join("dist3"), true))
         .expect_err("strict_tools=true must fail when tools are missing");
     assert!(
-        strict_err.to_string().contains("wasm-tools") || strict_err.to_string().contains("wasm-opt"),
+        strict_err.to_string().contains("wasm-opt"),
         "unexpected error: {strict_err}"
     );
 }

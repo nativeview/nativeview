@@ -216,8 +216,6 @@ if [[ "${PROFILE}" == "debug" ]]; then
 fi
 
 require "${WASM_OPT_BIN}" "Install binaryen (brew install binaryen)."
-require wasm-tools "Install with: cargo install wasm-tools"
-
 
 build_release_bundle() {
   local bundle="$1" out_dir="${PKG_ROOT}/$1"
