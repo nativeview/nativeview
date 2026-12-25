@@ -108,8 +108,11 @@ bool attach_paragraph_view(JNIEnv* env, nv::android::JavaMeasurer& m, const NvTe
       para.font_families_slab.len > static_cast<size_t>(std::numeric_limits<jint>::max())) {
     return false;
   }
+  // The families live in a slab that a whole new scene moves; most texts name none.
+  const bool names_family = std::any_of(para.runs, para.runs + run_count,
+                                        [](const NvTextRun& run) { return run.font_family_len != 0u; });
   jobject families_ref = nullptr;
-  if (!m.families_buf.sync(env, para.font_families_slab.ptr, para.font_families_slab.len, &families_ref)) {
+  if (names_family && !m.families_buf.sync(env, para.font_families_slab.ptr, para.font_families_slab.len, &families_ref)) {
     return false;
   }
   jobject text_ref = nullptr;
@@ -128,7 +131,7 @@ bool attach_paragraph_view(JNIEnv* env, nv::android::JavaMeasurer& m, const NvTe
   }
   env->CallVoidMethod(
       m.view_obj, m.view_attach, text_ref, 0, static_cast<jint>(para.text.len), runs_ref,
-      static_cast<jint>(run_count), families_ref, static_cast<jint>(para.font_families_slab.len), settings_ref,
+      static_cast<jint>(run_count), families_ref, names_family ? static_cast<jint>(para.font_families_slab.len) : 0, settings_ref,
       static_cast<jint>(setting_count), static_cast<jint>(para.text_align), static_cast<jint>(para.base_direction),
       static_cast<jint>(para.max_lines), static_cast<jint>(para.white_space), static_cast<jint>(para.word_break),
       static_cast<jint>(para.overflow_wrap));
