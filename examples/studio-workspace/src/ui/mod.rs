@@ -240,7 +240,7 @@ fn StudioShell(local_meta: StudioPeerMeta, live_sync: bool) -> impl View {
                     )
                 },
             )
-            .fallback(DesktopSidebar),
+            .fallback(DesktopSidebar::new),
         )
         .child(view! {
             CenterWorkspace(
