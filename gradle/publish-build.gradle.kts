@@ -28,10 +28,10 @@ subprojects {
                                     requireCapability("io.github.nativeview:${req.module}-test-fixtures")
                                 }
                             },
-                            "Substitute local Wave 1 testFixtures project",
+                            "Substitute local NativeView testFixtures project",
                         )
                     } else {
-                        useTarget(target, "Substitute local Wave 1 project")
+                        useTarget(target, "Substitute local NativeView project")
                     }
                 }
             }
