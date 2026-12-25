@@ -44,6 +44,10 @@ pub struct FrameTickRegistry {
     woken_overflow: Arc<AtomicBool>,
     /// Optional host wake callback attached to every [`FrameWaker`] / [`SlotWaker`] handed out.
     on_wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Sticky host `prefers-reduced-motion` flag seeded onto hooks registered later.
+    reduced_motion: bool,
+    /// Sticky host [`nativeview_abi::NvCompositorAnimCaps`] bitmask seeded onto hooks registered later.
+    compositor_anim_caps: u32,
 }
 
 impl Default for FrameTickRegistry {
@@ -83,6 +87,8 @@ impl FrameTickRegistry {
             woken_mask: Arc::new(AtomicU64::new(0)),
             woken_overflow: Arc::new(AtomicBool::new(false)),
             on_wake,
+            reduced_motion: false,
+            compositor_anim_caps: 0,
         }
     }
 
@@ -91,9 +97,7 @@ impl FrameTickRegistry {
         let mut reg = Self::new();
         reg.slots.reserve(hooks.len());
         reg.order.reserve(hooks.len());
-        for hook in hooks {
-            reg.push(hook);
-        }
+        for hook in hooks { reg.push(hook); }
         reg
     }
 
@@ -105,9 +109,7 @@ impl FrameTickRegistry {
         let mut reg = Self::with_on_wake(on_wake);
         reg.slots.reserve(entries.len());
         reg.order.reserve(entries.len());
-        for (priority, hook) in entries {
-            reg.push_with_priority(priority, hook);
-        }
+        for (priority, hook) in entries { reg.push_with_priority(priority, hook); }
         reg
     }
 
@@ -180,7 +182,13 @@ impl FrameTickRegistry {
         hook.bind_waker(self.slot_waker(slot));
         let id = self.next_id;
         self.next_id = TickHookId::new(self.next_id.raw().wrapping_add(1).max(1));
-        let demand = hook.demand().normalize();
+        let mut demand = hook.demand().normalize();
+        if self.reduced_motion {
+            demand = demand.merge(hook.set_reduced_motion(true).normalize());
+        }
+        if self.compositor_anim_caps != 0 {
+            demand = demand.merge(hook.set_compositor_anim_caps(self.compositor_anim_caps).normalize());
+        }
         self.slots.push(Some(HookSlot { id, priority, hook }));
 
         let pos = self
@@ -197,11 +205,7 @@ impl FrameTickRegistry {
             self.live_mask.set(slot);
             self.deadlines_ms[slot] = MonotonicMs::NEVER;
         } else {
-            self.overflow.push(OverflowState {
-                active: false,
-                timed: false,
-                deadline_ms: MonotonicMs::NEVER,
-            });
+            self.overflow.push(OverflowState { active: false, timed: false, deadline_ms: MonotonicMs::NEVER });
             self.overflow_live_count += 1;
         }
 
@@ -277,11 +281,7 @@ impl FrameTickRegistry {
             if ov.active {
                 self.overflow_active_count -= 1;
             }
-            *ov = OverflowState {
-                active: false,
-                timed: false,
-                deadline_ms: MonotonicMs::NEVER,
-            };
+            *ov = OverflowState { active: false, timed: false, deadline_ms: MonotonicMs::NEVER };
             self.overflow_live_count -= 1;
             if self.overflow_live_count == 0 {
                 self.woken_overflow.store(false, Ordering::Release);
@@ -498,15 +498,25 @@ impl FrameTickRegistry {
         }
     }
 
-    /// Notifies every live hook of an OS `prefers-reduced-motion` change (sticky, 0-alloc).
+    /// Remembers `reduced` for future hooks and notifies live hooks on change (sticky, 0-alloc).
     #[inline]
     pub fn set_reduced_motion(&mut self, reduced: bool, now_ms: u64) {
+        self.last_now_ms = Some(MonotonicMs(now_ms));
+        if self.reduced_motion == reduced {
+            return;
+        }
+        self.reduced_motion = reduced;
         self.notify_all_sticky(now_ms, |h| h.set_reduced_motion(reduced));
     }
 
-    /// Notifies every live hook of the host's [`nativeview_abi::NvCompositorAnimCaps`] bitmask (sticky, 0-alloc).
+    /// Remembers `caps` for future hooks and notifies live hooks on change (sticky, 0-alloc).
     #[inline]
     pub fn set_compositor_anim_caps(&mut self, caps: u32, now_ms: u64) {
+        self.last_now_ms = Some(MonotonicMs(now_ms));
+        if self.compositor_anim_caps == caps {
+            return;
+        }
+        self.compositor_anim_caps = caps;
         self.notify_all_sticky(now_ms, |h| h.set_compositor_anim_caps(caps));
     }
 

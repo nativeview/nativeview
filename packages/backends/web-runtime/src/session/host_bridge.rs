@@ -129,7 +129,6 @@ impl WebAppSession {
     /// committing a frame, allowing pre-boot host traits (such as safe-area insets) to be seeded
     /// before Frame 1 renders.
     pub fn seed_host_events(&mut self, batch: &[u8]) -> bool {
-        self.sync_tick_hook_env(batch);
         self.app.dispatch_host_events(batch)
     }
 
@@ -174,13 +173,22 @@ impl WebAppSession {
         self.app.set_printing(printing)
     }
 
+    /// Updates `ReducedMotion` on the app first (matching native order), then notifies live and
+    /// future [`nativeview_engine::FrameTickHook`]s and updates the pacer without committing a frame.
+    pub fn seed_reduced_motion(&mut self, reduced: bool) -> bool {
+        let changed = self.app.set_reduced_motion(reduced);
+        let now = self.current_tick_now_ms();
+        self.tick_hooks.set_reduced_motion(reduced, now);
+        self.apply_demand_and_wake(now);
+        changed
+    }
+
     /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) byte buffer to the app via
     /// `NV_IFACE_HOST = 5`, rendering an incremental frame if the app updated state.
     pub fn dispatch_host_events(
         &mut self,
         batch: &[u8],
     ) -> Result<Option<FrameTiming>, BackendError> {
-        self.sync_tick_hook_env(batch);
         if !self.app.dispatch_host_events(batch) {
             return Ok(None);
         }

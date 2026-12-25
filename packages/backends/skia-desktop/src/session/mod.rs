@@ -150,25 +150,13 @@ impl<A: DesktopApp> DesktopSession<A> {
         clear_color: ColorRgba,
         show_hud: bool,
     ) -> Self {
-        Self::new_with_layout(
-            app,
-            surface_id,
-            viewport,
-            clear_color,
-            show_hud,
-            LayoutEngineChoice::Taffy,
-        )
-        .expect("default Taffy layout engine")
+        Self::new_with_layout(app, surface_id, viewport, clear_color, show_hud, LayoutEngineChoice::Taffy)
+            .expect("default Taffy layout engine")
     }
 
     /// Creates a new [`DesktopSession`] with an explicit [`LayoutEngineChoice`].
     pub fn new_with_layout(
-        app: A,
-        surface_id: SurfaceId,
-        viewport: Viewport,
-        clear_color: ColorRgba,
-        show_hud: bool,
-        layout_choice: LayoutEngineChoice,
+        app: A, surface_id: SurfaceId, viewport: Viewport, clear_color: ColorRgba, show_hud: bool, layout_choice: LayoutEngineChoice,
     ) -> Result<Self, DesktopHostError> {
         Self::new_with_bridge(app, surface_id, viewport, clear_color, show_hud, layout_choice, None)
     }
@@ -434,6 +422,11 @@ impl<A: DesktopApp> DesktopSession<A> {
                 &u32::from(*rm).to_le_bytes(),
             ) {
                 app_handled |= self.app.dispatch_host_batch(batch);
+            }
+            let now_ms = self.monotonic_now_ms();
+            self.tick_hooks.set_reduced_motion(*rm, now_ms);
+            if !self.tick_hooks.next_demand(now_ms).is_idle() {
+                self.tick_wake_bridge.trigger();
             }
         }
         if scale_invalidated && !app_handled {

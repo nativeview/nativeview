@@ -527,4 +527,52 @@ mod tests {
         }
         assert_eq!(session.app().ticks, ticks, "idle again: no more ticks");
     }
+
+    #[test]
+    fn desktop_session_dispatch_host_event_forwards_reduced_motion_to_live_and_late_tick_hooks() {
+        use std::sync::Mutex;
+        struct RmHook(Arc<Mutex<Vec<bool>>>);
+        impl FrameTickHook for RmHook {
+            fn demand(&self) -> TickDemand { TickDemand::Idle }
+            fn tick(&mut self, _tx: &mut nativeview_store::Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
+                TickDemand::Idle
+            }
+            fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
+                self.0.lock().unwrap().push(reduced);
+                TickDemand::NextFrame
+            }
+        }
+
+        let mut session = DesktopSession::new(
+            DummyApp,
+            SurfaceId::ROOT,
+            Viewport { width: 100.0, height: 100.0, scale_factor: 1.0 },
+            ColorRgba::rgb(0, 0, 0),
+            false,
+        );
+        let live = Arc::new(Mutex::new(Vec::new()));
+        let _ = session.add_tick_hook(Box::new(RmHook(Arc::clone(&live))));
+        let _ = session.take_tick_wake_pending();
+
+        let make_rm = |rm: bool| crate::DesktopHostEvent::DirectEvent {
+            service_id: nativeview_abi::HostServiceId(nativeview_abi::NV_SERVICE_WINDOW),
+            event_id: nativeview_abi::NV_EVENT_WINDOW_REDUCED_MOTION,
+            flags: 0,
+            payload: Vec::new(),
+            reduce_animations: Some(rm),
+            font_scale_x1000: None,
+        };
+        let _ = session.dispatch_host_event(&make_rm(true));
+        assert_eq!(*live.lock().unwrap(), [true]);
+        assert!(session.take_tick_wake_pending());
+
+        let late = Arc::new(Mutex::new(Vec::new()));
+        let _ = session.add_tick_hook(Box::new(RmHook(Arc::clone(&late))));
+        assert_eq!(*late.lock().unwrap(), [true]);
+        assert!(session.take_tick_wake_pending());
+
+        let _ = session.dispatch_host_event(&make_rm(false));
+        assert_eq!(*live.lock().unwrap(), [true, false]);
+        assert_eq!(*late.lock().unwrap(), [true, false]);
+    }
 }

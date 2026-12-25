@@ -313,115 +313,86 @@ fn web_app_session_ticks_the_app_only_on_the_frames_it_asked_for() {
 }
 
 #[test]
-fn reduced_motion_host_events_reach_live_and_late_tick_hooks() {
-    use nativeview_abi::{
-        NvHostEventBatchBuilder, NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
-        SERVICE_WINDOW,
-    };
+fn seed_reduced_motion_updates_app_first_then_live_and_late_tick_hooks() {
+    struct OrderApp {
+        inner: ReactiveWebApp,
+        log: Arc<Mutex<Vec<&'static str>>>,
+    }
+    impl WebSessionApp for OrderApp {
+        fn register_web_systems(&self, backend: &mut WebBackend) { self.inner.register_web_systems(backend); }
+        fn commit_to_timed(&mut self, f: FrameId, b: &mut WebBackend) -> Result<(u64, nativeview_engine::BackendApplyStats), BackendError> {
+            self.inner.commit_to_timed(f, b)
+        }
+        fn store(&self) -> &NodeStore { WebSessionApp::store(&self.inner) }
+        fn store_mut(&mut self) -> Option<&mut NodeStore> { WebSessionApp::store_mut(&mut self.inner) }
+        fn poll_work(&mut self, w: &core::task::Waker) -> bool { WebSessionApp::poll_work(&mut self.inner, w) }
+        fn dispatch_events(&mut self, e: nativeview_abi::ValidatedEvents<'_>) -> bool { WebSessionApp::dispatch_events(&mut self.inner, e) }
+        fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { WebSessionApp::take_key_outcome(&mut self.inner) }
+        fn set_reduced_motion(&mut self, reduced: bool) -> bool {
+            self.log.lock().unwrap().push(if reduced { "app:true" } else { "app:false" });
+            self.inner.set_reduced_motion(reduced)
+        }
+        fn as_any(&self) -> &dyn std::any::Any { self }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
+    }
 
     struct MotionProbeHook {
-        seen: Arc<Mutex<Vec<bool>>>,
-        wake_on_change: bool,
+        tag: &'static str,
+        log: Arc<Mutex<Vec<&'static str>>>,
     }
-
     impl FrameTickHook for MotionProbeHook {
-        fn demand(&self) -> TickDemand {
-            TickDemand::Idle
-        }
-
-        fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
-            TickDemand::Idle
-        }
-
+        fn demand(&self) -> TickDemand { TickDemand::Idle }
+        fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand { TickDemand::Idle }
         fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
-            self.seen.lock().unwrap().push(reduced);
-            if self.wake_on_change {
-                TickDemand::NextFrame
-            } else {
-                TickDemand::Idle
-            }
+            self.log.lock().unwrap().push(match (self.tag, reduced) {
+                ("early", true) => "early:true",
+                ("early", false) => "early:false",
+                (_, true) => "late:true",
+                (_, false) => "late:false",
+            });
+            TickDemand::NextFrame
         }
     }
 
-    let push_batch = |values: &[bool]| {
-        let mut b = NvHostEventBatchBuilder::with_capacity(64);
-        for &v in values {
-            b.push_push(
-                SERVICE_WINDOW,
-                NV_EVENT_WINDOW_REDUCED_MOTION,
-                &u32::from(v).to_le_bytes(),
-            )
-            .unwrap();
-        }
-        b.into_bytes()
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let app = OrderApp {
+        inner: ReactiveWebApp::from_surface(ReactiveSurface::new(SurfaceId::ROOT, || ()), |_| {}),
+        log: Arc::clone(&log),
     };
-
-    let surface = ReactiveSurface::new(SurfaceId::ROOT, || ());
-    let mut session = WebAppSession::new_reactive_surface(
-        SurfaceId::ROOT,
-        surface,
-        |_| {},
-        WebBackend::new(),
-        Viewport::default(),
-    );
+    let mut session = WebAppSession::with_app(SurfaceId::ROOT, Box::new(app), WebBackend::new(), Viewport::default());
     session.set_pacer(RafVsyncPacer::with_hooks(RafDriverHooks {
         on_raf: Box::new(|_| {}),
         on_timeout: Box::new(|_| {}),
     }));
     let wakes = Arc::new(AtomicU32::new(0));
     let wakes_cb = Arc::clone(&wakes);
-    session.set_tick_wake_callback(Some(Arc::new(move || {
-        wakes_cb.fetch_add(1, Ordering::AcqRel);
-    })));
+    session.set_tick_wake_callback(Some(Arc::new(move || { wakes_cb.fetch_add(1, Ordering::AcqRel); })));
 
-    let early_seen = Arc::new(Mutex::new(Vec::new()));
-    let _ = session.add_tick_hook(Box::new(MotionProbeHook {
-        seen: Arc::clone(&early_seen),
-        wake_on_change: true,
-    }));
-    assert!(early_seen.lock().unwrap().is_empty(), "starts false: no initial call");
+    let _ = session.add_tick_hook(Box::new(MotionProbeHook { tag: "early", log: Arc::clone(&log) }));
+    assert!(log.lock().unwrap().is_empty(), "starts false: no initial call");
 
-    // Non-reduced-motion window events never notify hooks.
-    let mut safe_area = NvHostEventBatchBuilder::with_capacity(64);
-    safe_area
-        .push_push(
-            SERVICE_WINDOW,
-            NV_EVENT_WINDOW_SAFE_AREA_INSETS,
-            &nativeview_interop::SafeAreaInsets::ZERO.to_le_bytes(),
-        )
-        .unwrap();
-    let _ = session.seed_host_events(&safe_area.into_bytes());
-    assert!(early_seen.lock().unwrap().is_empty());
-
-    // Enabling reduced motion via seed_host_events notifies live hooks, arms rAF, and wakes host.
-    let _ = session.seed_host_events(&push_batch(&[true]));
-    assert_eq!(*early_seen.lock().unwrap(), [true]);
+    // App receives reduced_motion BEFORE tick hooks, pacer arms rAF, and wake fires.
+    assert!(session.seed_reduced_motion(true));
+    assert_eq!(*log.lock().unwrap(), ["app:true", "early:true"]);
     assert!(session.pacer().is_active());
     assert_eq!(wakes.load(Ordering::Acquire), 1);
 
-    // Repeating the same value is a no-op.
-    let _ = session.dispatch_host_events(&push_batch(&[true])).unwrap();
-    assert_eq!(*early_seen.lock().unwrap(), [true]);
+    // Repeating the same value is a no-op for both app trait and hooks.
+    assert!(!session.seed_reduced_motion(true));
+    assert_eq!(*log.lock().unwrap(), ["app:true", "early:true", "app:true"]);
 
-    // A tick drains the snap frame back to idle.
+    // Drain tick back to idle, then register a late hook: FrameTickRegistry seeds it.
     let (_, d) = session.tick_at(16).unwrap();
     assert_eq!(d, TickDemand::Idle);
     assert!(!session.pacer().is_active());
-
-    // A hook registered while reduced_motion is already true receives it immediately.
-    let late_seen = Arc::new(Mutex::new(Vec::new()));
-    let _ = session.add_tick_hook(Box::new(MotionProbeHook {
-        seen: Arc::clone(&late_seen),
-        wake_on_change: true,
-    }));
-    assert_eq!(*late_seen.lock().unwrap(), [true]);
+    let _ = session.add_tick_hook(Box::new(MotionProbeHook { tag: "late", log: Arc::clone(&log) }));
+    assert_eq!(*log.lock().unwrap(), ["app:true", "early:true", "app:true", "late:true"]);
     assert!(session.pacer().is_active());
 
-    // Turning reduced motion off via dispatch_host_events (with multiple records: last wins)
-    // reaches both early and late hooks and arms the pacer.
+    // Turning reduced motion off updates app first, then both early and late hooks.
     let _ = session.tick_at(32).unwrap();
-    let _ = session.dispatch_host_events(&push_batch(&[true, false])).unwrap();
-    assert_eq!(*early_seen.lock().unwrap(), [true, false]);
-    assert_eq!(*late_seen.lock().unwrap(), [true, false]);
+    log.lock().unwrap().clear();
+    assert!(session.seed_reduced_motion(false));
+    assert_eq!(*log.lock().unwrap(), ["app:false", "early:false", "late:false"]);
     assert!(session.pacer().is_active());
 }

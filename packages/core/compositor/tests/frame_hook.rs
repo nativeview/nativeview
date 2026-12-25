@@ -251,3 +251,28 @@ fn app_tick_hooks_compositor_hook_drives_initial_overrides_ticks_and_zero_allocs
     assert!(hook.resolve_transform(node, None).is_none());
     assert!(!hook.needs_next_frame());
 }
+
+#[test]
+fn app_tick_hooks_compositor_hook_remembers_reduced_motion_for_late_hooks() {
+    struct ReducedSpy(Arc<AtomicBool>);
+    impl FrameTickHook for ReducedSpy {
+        fn demand(&self) -> TickDemand { TickDemand::Idle }
+        fn tick(&mut self, _tx: &mut nativeview_store::Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
+            TickDemand::Idle
+        }
+        fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
+            self.0.store(reduced, Ordering::SeqCst);
+            TickDemand::Idle
+        }
+    }
+
+    let shared = SharedTickHooks::new();
+    let mut hook = AppTickHooksCompositorHook::new(shared.clone());
+    assert!(!hook.set_reduce_animations(true), "no hooks yet: no overrides dirtied");
+
+    let seen = Arc::new(AtomicBool::new(false));
+    shared.with_registry(|reg| {
+        let _ = reg.push(Box::new(ReducedSpy(Arc::clone(&seen))));
+    });
+    assert!(seen.load(Ordering::SeqCst), "hook registered after set_reduce_animations must inherit true");
+}

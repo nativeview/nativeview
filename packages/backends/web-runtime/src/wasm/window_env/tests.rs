@@ -224,12 +224,15 @@ fn the_motion_preference_reaches_views_and_follows_changes() {
     let mut session = WebAppSession::new_reactive(SurfaceId::ROOT, app, |_| {}, WebBackend::new(), Viewport::default());
     let full = WindowEnv::INITIAL;
     let reduced = WindowEnv { reduced_motion: true, ..full };
-    assert_eq!(encode_env_changes(&reduced, &reduced), None);
+    // Reduced motion rides the typed session setter, not the NVHB inset batch.
+    assert_eq!(encode_env_changes(&full, &reduced), None);
 
-    assert!(session.seed_host_events(&encode_env_changes(&full, &reduced).unwrap()));
+    assert!(session.seed_reduced_motion(true));
+    assert!(!session.seed_reduced_motion(true), "idempotent");
     session.render_and_submit().expect("frame 1");
     assert!(session.render_html().contains("reduced=true"), "already in the first frame: {}", session.render_html());
 
-    assert!(session.dispatch_host_events(&encode_env_changes(&reduced, &full).unwrap()).unwrap().is_some());
+    assert!(session.seed_reduced_motion(false));
+    session.render_and_submit().expect("frame 2");
     assert!(session.render_html().contains("reduced=false"), "{}", session.render_html());
 }

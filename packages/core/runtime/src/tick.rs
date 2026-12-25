@@ -93,15 +93,7 @@ impl SurfaceRuntime {
         hook: &mut dyn FrameTickHook,
     ) -> (TickDemand, bool) {
         inner.state.scroll_containers.invalidate();
-        let mut extra_demand = if inner.state.reduced_motion {
-            hook.set_reduced_motion(true).normalize()
-        } else {
-            TickDemand::Idle
-        };
-        if inner.state.compositor_anim_caps != 0 {
-            extra_demand = extra_demand
-                .merge(hook.set_compositor_anim_caps(inner.state.compositor_anim_caps).normalize());
-        }
+        let mut extra_demand = TickDemand::Idle;
         let mut seed_dirty = false;
         if inner.state.committed_store != 0 {
             let (store, _, state) = inner.split_store_and_state();
@@ -183,7 +175,11 @@ impl SurfaceRuntime {
         if !extra_demand.is_idle() {
             inner.state.tick_hooks.merge_slot_demand(slot, extra_demand);
         }
-        (id, slot, !demand.merge(extra_demand).is_idle() || seed_dirty)
+        let dirty = seed_dirty || inner.state.tick_hooks.take_publish_dirty();
+        if dirty {
+            inner.state.needs_publish = true;
+        }
+        (id, slot, !demand.merge(extra_demand).is_idle() || dirty)
     }
 
     pub(crate) fn add_tick_hook_with_priority_shared(

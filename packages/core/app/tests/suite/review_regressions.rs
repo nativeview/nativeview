@@ -483,3 +483,79 @@ fn root_layout_event_updates_reactive_size_class_and_preserves_across_inherit() 
     clean.inherit_host_state_from(&mut bad);
     assert_eq!(clean.traits().peek::<nativeview_interop::traits::ContainerSize>().width, 0.0);
 }
+
+#[test]
+fn inherit_host_state_from_preserves_every_builtin_and_host_trait() {
+    use nativeview_abi::keyboard::{KeyboardInsetFlags, KeyboardInsets};
+    use nativeview_abi::{ColorScheme, DeviceTier, DisplayCutout};
+    use nativeview_interop::traits::{
+        BuiltinTraits, CanHover, ContainerSize, DeviceFormFactor, HasHardwareKeyboard, HighContrast,
+        HostToolkit, Locale, PlatformOs, PointerKind, Printing, RealizedTables, ReducedMotion,
+        SafeAreaInsets, ScaleFactor, SizeClass, TextScale, TraitOverrides, UiDensity,
+    };
+
+    let mut prev = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, Node::new);
+    let cutout = DisplayCutout::dynamic_island(393.0);
+    let safe = SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0);
+    let kb = KeyboardInsets::new(310.0, 250, KeyboardInsetFlags::VISIBLE);
+    let locale = Locale::new("de-DE");
+    let tables = RealizedTables::from_keys([1, 4, 7]);
+    let mut ov = TraitOverrides::new();
+    ov.set::<PlatformOs>(PlatformOs::Ios);
+    ov.set::<DeviceFormFactor>(DeviceFormFactor::Phone);
+    ov.set::<HostToolkit>(HostToolkit::UiKit);
+    ov.set::<SafeAreaInsets>(safe);
+    ov.set::<KeyboardInsets>(kb);
+    ov.set::<ScaleFactor>(3.0);
+    ov.set::<PointerKind>(PointerKind::Coarse);
+    ov.set::<CanHover>(false);
+    ov.set::<HasHardwareKeyboard>(false);
+    ov.set::<ColorScheme>(ColorScheme::Dark);
+    ov.set::<ReducedMotion>(true);
+    ov.set::<HighContrast>(true);
+    ov.set::<TextScale>(1.5);
+    ov.set::<UiDensity>(UiDensity::Compact);
+    ov.set::<Locale>(locale);
+    ov.set::<DeviceTier>(DeviceTier::Constrained);
+    ov.set::<DisplayCutout>(cutout);
+    ov.set::<RealizedTables>(tables.clone());
+    ov.set::<Printing>(true);
+    prev.surface().run_in_runtime(|| {
+        prev.traits().apply_overrides(&ov);
+        let _ = prev.traits().update_viewport(393.0, 852.0);
+    });
+
+    let mut rebuilt = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, Node::new);
+    rebuilt.inherit_host_state_from(&mut prev);
+
+    // Exhaustive destructure so adding a new BuiltinTraits field fails to compile until checked.
+    let BuiltinTraits {
+        platform_os, device_form_factor, host_toolkit, size_class, vertical_size_class,
+        container_size, orientation, safe_area, keyboard_insets, scale_factor, pointer_kind,
+        can_hover, has_hardware_keyboard, color_scheme, reduced_motion, high_contrast,
+        text_scale, ui_density, locale: got_locale, device_tier, display_cutout,
+    } = *rebuilt.traits().peek_environment().builtins();
+    assert_eq!(platform_os, PlatformOs::Ios);
+    assert_eq!(device_form_factor, DeviceFormFactor::Phone);
+    assert_eq!(host_toolkit, HostToolkit::UiKit);
+    assert_eq!(size_class, SizeClass::Compact);
+    assert_eq!(vertical_size_class, SizeClass::Medium);
+    assert_eq!(container_size, ContainerSize::new(393.0, 852.0));
+    assert_eq!(orientation, nativeview_interop::traits::ViewportOrientation::Portrait);
+    assert_eq!(safe_area, safe);
+    assert_eq!(keyboard_insets, kb);
+    assert_eq!(scale_factor, 3.0);
+    assert_eq!(pointer_kind, PointerKind::Coarse);
+    assert!(!can_hover);
+    assert!(!has_hardware_keyboard);
+    assert_eq!(color_scheme, ColorScheme::Dark);
+    assert!(reduced_motion);
+    assert!(high_contrast);
+    assert_eq!(text_scale, 1.5);
+    assert_eq!(ui_density, UiDensity::Compact);
+    assert_eq!(got_locale, locale);
+    assert_eq!(device_tier, DeviceTier::Constrained);
+    assert_eq!(display_cutout, cutout);
+    assert_eq!(rebuilt.traits().peek::<RealizedTables>(), tables);
+    assert!(rebuilt.traits().peek::<Printing>());
+}

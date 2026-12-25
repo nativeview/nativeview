@@ -21,7 +21,7 @@ use nativeview_interop::traits::reactive::{
 };
 use nativeview_interop::traits::{
     ContainerSize, HighContrast, HostToolkit, KeyboardInsets, RealizedTables, ReducedMotion,
-    SafeAreaInsets, ScaleFactor, TextScale, TraitStore, WindowEventSink,
+    SafeAreaInsets, ScaleFactor, TextScale, TraitStore,
 };
 use nativeview_reactive::{
     in_scope, provide_context_in_scope, HydrationReport, ScopeId, SlabConflictPolicy, SnapshotError,
@@ -289,32 +289,50 @@ impl ReactiveRuntimeApp {
         self.surface.with_state_slab(nativeview_reactive::StateSlab::hydration_report)
     }
 
-    /// Transfers live host state (`KeyboardInsets`, `SafeAreaInsets`, `TextScale`, `ColorScheme`,
-    /// `HighContrast`, the host environment (`HostToolkit`, `RealizedTables`), unset viewport `ContainerSize`/`SizeClass`, bound `NvDirectHostEnv`, and
-    /// retained `DirectEventBus` snapshots) from `prev` into this freshly built app before mount
-    /// so state-restore rebuilds preserve host bindings cleanly without aliasing `NvDirectHostEnv`.
+    /// Transfers all live host traits (`BuiltinTraits`, `RealizedTables`, `Printing`, plus unset
+    /// viewport `ContainerSize`/`SizeClass`), bound `NvDirectHostEnv`, and retained `DirectEventBus`
+    /// snapshots from `prev` into this freshly built app before mount so state-restore rebuilds
+    /// preserve host bindings cleanly without aliasing `NvDirectHostEnv`.
     pub fn inherit_host_state_from(&mut self, prev: &mut Self) {
-        let kb = prev.traits.peek::<KeyboardInsets>();
-        let sa = prev.traits.peek::<SafeAreaInsets>();
-        let ts = prev.traits.peek::<TextScale>();
-        let cs = prev.traits.peek::<ContainerSize>();
+        use nativeview_interop::traits::{
+            BuiltinTraits, CanHover, DeviceFormFactor, DisplayCutout, HasHardwareKeyboard, Locale,
+            PlatformOs, PointerKind, TraitOverrides, UiDensity,
+        };
+        let prev_env = prev.traits.peek_environment();
+        let BuiltinTraits {
+            platform_os, device_form_factor, host_toolkit, size_class: _, vertical_size_class: _,
+            container_size, orientation: _, safe_area, keyboard_insets, scale_factor, pointer_kind,
+            can_hover, has_hardware_keyboard, color_scheme, reduced_motion, high_contrast,
+            text_scale, ui_density, locale, device_tier, display_cutout,
+        } = *prev_env.builtins();
         let cur = self.traits.peek::<ContainerSize>();
         let valid_vp = |c: ContainerSize| c.width.is_finite() && c.height.is_finite() && c.width > 0.0 && c.height > 0.0;
-        let scheme = prev.traits.peek::<ColorScheme>();
-        let hc = prev.traits.peek::<HighContrast>();
-        let toolkit = prev.traits.peek::<HostToolkit>();
-        let tables = prev.traits.peek::<RealizedTables>();
+        let mut overrides = TraitOverrides::new();
+        overrides.set::<PlatformOs>(platform_os);
+        overrides.set::<DeviceFormFactor>(device_form_factor);
+        overrides.set::<HostToolkit>(host_toolkit);
+        overrides.set::<SafeAreaInsets>(safe_area);
+        overrides.set::<KeyboardInsets>(keyboard_insets);
+        overrides.set::<ScaleFactor>(scale_factor);
+        overrides.set::<PointerKind>(pointer_kind);
+        overrides.set::<CanHover>(can_hover);
+        overrides.set::<HasHardwareKeyboard>(has_hardware_keyboard);
+        overrides.set::<ColorScheme>(color_scheme);
+        overrides.set::<ReducedMotion>(reduced_motion);
+        overrides.set::<HighContrast>(high_contrast);
+        overrides.set::<TextScale>(text_scale);
+        overrides.set::<UiDensity>(ui_density);
+        overrides.set::<Locale>(locale);
+        overrides.set::<nativeview_interop::DeviceTier>(device_tier);
+        overrides.set::<DisplayCutout>(display_cutout);
+        overrides.set::<RealizedTables>(prev.traits.peek::<RealizedTables>());
+        overrides.set::<nativeview_interop::Printing>(prev.traits.peek::<nativeview_interop::Printing>());
         let traits = &self.traits;
         self.surface.run_in_runtime(|| {
-            traits.set::<KeyboardInsets>(kb);
-            traits.set::<SafeAreaInsets>(sa);
-            traits.set::<TextScale>(ts);
-            if !valid_vp(cur) && valid_vp(cs) {
-                let _ = traits.update_viewport(cs.width, cs.height);
+            traits.apply_overrides(&overrides);
+            if !valid_vp(cur) && valid_vp(container_size) {
+                let _ = traits.update_viewport(container_size.width, container_size.height);
             }
-            traits.set::<ColorScheme>(scheme);
-            traits.set::<HighContrast>(hc);
-            traits.set_host_environment(toolkit, tables);
         });
         self.direct_host.take_env_from(&prev.direct_host);
         self.direct_events.copy_retained_from(&prev.direct_events);

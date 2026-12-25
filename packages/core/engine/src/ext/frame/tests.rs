@@ -554,3 +554,78 @@ fn every_registration_path_binds_the_hooks_slot_waker() {
     tick(48);
     assert_eq!((built_ticks.load(Ordering::Relaxed), pushed_ticks.load(Ordering::Relaxed)), (1, 1));
 }
+
+struct StickyEnvHook {
+    rm_calls: Arc<AtomicU32>,
+    last_rm: Arc<std::sync::atomic::AtomicBool>,
+    caps_calls: Arc<AtomicU32>,
+    last_caps: Arc<AtomicU32>,
+    wake_on_env: bool,
+}
+
+impl FrameTickHook for StickyEnvHook {
+    fn demand(&self) -> TickDemand { TickDemand::Idle }
+    fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand { TickDemand::Idle }
+    fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
+        self.rm_calls.fetch_add(1, Ordering::Relaxed);
+        self.last_rm.store(reduced, Ordering::Relaxed);
+        if self.wake_on_env { TickDemand::NextFrame } else { TickDemand::Idle }
+    }
+    fn set_compositor_anim_caps(&mut self, caps: u32) -> TickDemand {
+        self.caps_calls.fetch_add(1, Ordering::Relaxed);
+        self.last_caps.store(caps, Ordering::Relaxed);
+        if self.wake_on_env { TickDemand::NextFrame } else { TickDemand::Idle }
+    }
+}
+
+#[test]
+fn sticky_reduced_motion_and_caps_seed_live_late_overflow_and_allocate_zero() {
+    use std::sync::atomic::AtomicBool;
+    let probe = |wake_on_env: bool| {
+        let (rc, lr, cc, lc) = (
+            Arc::new(AtomicU32::new(0)),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicU32::new(0)),
+            Arc::new(AtomicU32::new(0)),
+        );
+        let h = Box::new(StickyEnvHook {
+            rm_calls: Arc::clone(&rc), last_rm: Arc::clone(&lr),
+            caps_calls: Arc::clone(&cc), last_caps: Arc::clone(&lc), wake_on_env,
+        });
+        (h, rc, lr, cc, lc)
+    };
+
+    // Set before any hook is registered, then push a late hook.
+    let mut reg = FrameTickRegistry::new();
+    reg.set_reduced_motion(true, 10);
+    reg.set_compositor_anim_caps(0b101, 10);
+    let (h0, rc0, lr0, cc0, lc0) = probe(true);
+    let (_, slot0, d0) = reg.push(h0);
+    assert_eq!((slot0, d0), (0, TickDemand::NextFrame));
+    assert_eq!((rc0.load(Ordering::Relaxed), lr0.load(Ordering::Relaxed)), (1, true));
+    assert_eq!((cc0.load(Ordering::Relaxed), lc0.load(Ordering::Relaxed)), (1, 0b101));
+
+    // Repeat calls are no-ops; changes reach live hooks with 0 heap allocations.
+    let ((), allocs) = nativeview_test_support::count_allocs(|| {
+        reg.set_reduced_motion(true, 20);
+        reg.set_compositor_anim_caps(0b101, 20);
+        reg.set_reduced_motion(false, 30);
+        reg.set_compositor_anim_caps(0b11, 30);
+        reg.set_reduced_motion(true, 40);
+    });
+    assert_eq!(allocs, 0, "sticky env notifications must allocate 0 bytes");
+    assert_eq!((rc0.load(Ordering::Relaxed), lr0.load(Ordering::Relaxed)), (3, true));
+    assert_eq!((cc0.load(Ordering::Relaxed), lc0.load(Ordering::Relaxed)), (2, 0b11));
+
+    // Overflow slots (>= 64) are seeded on push and notified on change too.
+    for _ in 1..64 {
+        reg.push(Box::new(CountingHook { remaining: Arc::new(AtomicU32::new(0)), ticks: Arc::new(AtomicU32::new(0)) }));
+    }
+    let (h64, rc64, lr64, cc64, lc64) = probe(true);
+    let (_, slot64, d64) = reg.push(h64);
+    assert_eq!((slot64, d64), (64, TickDemand::NextFrame));
+    assert_eq!((rc64.load(Ordering::Relaxed), lr64.load(Ordering::Relaxed)), (1, true));
+    assert_eq!((cc64.load(Ordering::Relaxed), lc64.load(Ordering::Relaxed)), (1, 0b11));
+    reg.set_reduced_motion(false, 50);
+    assert_eq!((rc64.load(Ordering::Relaxed), lr64.load(Ordering::Relaxed)), (2, false));
+}

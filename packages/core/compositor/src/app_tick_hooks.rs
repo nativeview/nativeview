@@ -239,13 +239,13 @@ impl AppTickHooksCompositorHook {
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
     ) -> bool {
-        if !self.shared.has_hooks() {
-            return false;
-        }
         let now_ms = self.now_ms();
         self.shared.with_registry(|reg| {
             reg.set_reduced_motion(reduced, now_ms);
         });
+        if !self.shared.has_hooks() {
+            return false;
+        }
         self.refresh_overrides_diffing(composite_dirty, paint_dirty)
     }
 }

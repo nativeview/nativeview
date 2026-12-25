@@ -250,6 +250,9 @@ fn deliver(session: &mut WebAppSession, prev: &WindowEnv, next: &WindowEnv) {
     if next.printing != prev.printing {
         changed |= session.seed_printing(next.printing);
     }
+    if next.reduced_motion != prev.reduced_motion {
+        changed |= session.seed_reduced_motion(next.reduced_motion);
+    }
     if changed
         && session.frame_id() != FrameId::ZERO
         && let Err(err) = session.render_and_submit()

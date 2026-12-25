@@ -505,3 +505,37 @@ fn the_media_environment_starts_with_the_platform_s_pointer() {
         assert_eq!(rt.media_env().expect("env").coarse_pointer, coarse, "{os:?} after a resize");
     }
 }
+
+#[test]
+fn surface_runtime_seeds_late_tick_hooks_with_active_reduced_motion_and_caps() {
+    struct LateEnvProbe {
+        rm: Arc<AtomicBool>,
+        caps: Arc<AtomicU32>,
+    }
+    impl FrameTickHook for LateEnvProbe {
+        fn demand(&self) -> TickDemand { TickDemand::Idle }
+        fn tick(&mut self, _tx: &mut nativeview_store::Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
+            TickDemand::Idle
+        }
+        fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
+            self.rm.store(reduced, Ordering::SeqCst);
+            TickDemand::NextFrame
+        }
+        fn set_compositor_anim_caps(&mut self, caps: u32) -> TickDemand {
+            self.caps.store(caps, Ordering::SeqCst);
+            TickDemand::Idle
+        }
+    }
+
+    let mut rt = RuntimeBuilder::new().build();
+    rt.set_reduced_motion(true).expect("set_reduced_motion");
+    rt.set_compositor_anim_caps(nativeview_abi::NV_COMP_ANIM_CAP_KEYFRAMES_OPACITY)
+        .expect("set_compositor_anim_caps");
+    let rm = Arc::new(AtomicBool::new(false));
+    let caps = Arc::new(AtomicU32::new(0));
+    let _ = rt
+        .add_tick_hook(Box::new(LateEnvProbe { rm: Arc::clone(&rm), caps: Arc::clone(&caps) }))
+        .expect("add late hook");
+    assert!(rm.load(Ordering::SeqCst), "late hook must inherit active reduced_motion");
+    assert_eq!(caps.load(Ordering::SeqCst), nativeview_abi::NV_COMP_ANIM_CAP_KEYFRAMES_OPACITY);
+}
