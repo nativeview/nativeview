@@ -13,7 +13,7 @@ use nativeview_haptics::{Haptic, PressHaptic};
 use nativeview_reactive::LocalSignal;
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Typography, Visual};
+use nativeview_tables::tables::{Accessibility, AriaRole, AriaTriState, Interaction, Typography, Visual};
 use nativeview_ui::{
     Button, ButtonRole, ButtonSize, ButtonVariant, IconButton, NativeButton, PressAction,
     Pressable, Theme, ThemeProvider,
@@ -487,4 +487,32 @@ fn card_slots_propagate_to_all_compound_sections() {
             "{tid} must receive its CardSlots override"
         );
     }
+}
+
+#[test]
+fn an_icon_button_reports_whether_it_is_pressed() {
+    let mut h = UiHarness::new(|| {
+        let liked = LocalSignal::new(false);
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                IconButton(
+                    test_id: "like",
+                    accessibility_label: "Like",
+                    icon: "♥",
+                    aria_pressed: move || Some(AriaTriState::from(liked.get())),
+                    on_press: move |()| liked.set(!liked.peek()),
+                )
+                IconButton(test_id: "close", accessibility_label: "Close", icon: "×")
+            }
+        }
+    });
+    let pressed = |h: &UiHarness, id: &str| {
+        h.surface.store().try_row::<Accessibility>(h.find(id)).expect("button semantics").pressed()
+    };
+    assert_eq!(pressed(&h, "like"), Some(AriaTriState::False));
+    h.press("like");
+    assert_eq!(pressed(&h, "like"), Some(AriaTriState::True));
+    h.press("like");
+    assert_eq!(pressed(&h, "like"), Some(AriaTriState::False));
+    assert_eq!(pressed(&h, "close"), None, "a plain button is no toggle");
 }

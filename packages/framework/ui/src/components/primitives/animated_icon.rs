@@ -22,6 +22,7 @@ pub use nativeview_animated_icons::{
     AnimatedIconDef, AnimatedIconFlags, AnimatedIconPack, AnimatedIconRegistry,
     OwnedAnimatedIconPack, ResolvedAnimatedIcon, StaticAnimatedIconPack,
 };
+use nativeview_animated_icons::detect_animated_icon_flags;
 use nativeview_interop::traits::{use_trait, ReducedMotion};
 use nativeview_lottie::{
     lottie_modifier, Lottie, LottieAsset, LottieEvent, LottieFit, LottieLoopMode,
@@ -103,7 +104,7 @@ impl From<ResolvedAnimatedIcon> for AnimatedIconSource {
 impl From<LottieAsset> for AnimatedIconSource {
     #[inline]
     fn from(asset: LottieAsset) -> Self {
-        let flags = if asset.header().slot_count > 0 { AnimatedIconFlags::HAS_SLOTS } else { AnimatedIconFlags::NONE };
+        let flags = detect_animated_icon_flags("", &asset, false);
         Self::Asset { asset, flags }
     }
 }

@@ -542,3 +542,19 @@ fn auto_mode_multicolor_icon_swap_under_active_and_reduced_motion_deselect() {
     assert_eq!(s3_step.demand, TickDemand::Idle);
     assert_eq!(s3_step.frame, 0.0);
 }
+
+#[test]
+fn an_icon_from_lottie_json_is_recognized_like_one_from_a_pack() {
+    let source = |json| AnimatedIconSource::from(LottieAsset::from_json(json).expect("icon"));
+    let AnimatedIconSource::Asset { flags, .. } = source(STATEFUL_SLOTTED_JSON) else {
+        panic!("a Lottie asset is an asset source");
+    };
+    assert!(flags.multicolor() && flags.stateful() && flags.has_slots());
+    assert_eq!(IconRenderingMode::Auto.resolve(flags, None), IconRenderingMode::Multicolor);
+
+    let AnimatedIconSource::Asset { flags, .. } = source(FORWARD_ONLY_JSON) else {
+        panic!("a Lottie asset is an asset source");
+    };
+    assert!(!flags.multicolor() && !flags.has_slots());
+    assert_eq!(IconRenderingMode::Auto.resolve(flags, None), IconRenderingMode::Monochrome);
+}

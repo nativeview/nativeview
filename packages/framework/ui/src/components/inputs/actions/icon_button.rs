@@ -29,6 +29,7 @@ pub fn IconButton(
     #[prop(optional, strip_option)] action: Option<PressAction>,
     #[prop(default)] accessibility_hint: OptTextProp,
     #[prop(default)] aria_expanded: OptProp<AriaTriState>,
+    #[prop(default)] aria_pressed: OptProp<AriaTriState>,
     #[prop(default)] aria_controls: OptTextProp,
     #[prop(default)] aria_describedby: OptTextProp,
     #[prop(default)] id: OptTextProp,
@@ -131,6 +132,7 @@ pub fn IconButton(
         .accessibility_label(OptTextProp::Derived(Box::new(move || Some(a11y_label.get()))))
         .accessibility_hint(accessibility_hint)
         .aria_expanded(aria_expanded)
+        .aria_pressed(aria_pressed)
         .aria_controls(aria_controls)
         .aria_describedby(aria_describedby)
         .nv_style(nv_style)

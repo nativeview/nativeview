@@ -215,6 +215,13 @@ pub enum AriaTriState {
     Mixed = 2,
 }
 
+impl From<bool> for AriaTriState {
+    #[inline]
+    fn from(on: bool) -> Self {
+        if on { Self::True } else { Self::False }
+    }
+}
+
 impl AriaTriState {
     /// Canonical WAI-ARIA tri-state attribute token.
     #[inline]
