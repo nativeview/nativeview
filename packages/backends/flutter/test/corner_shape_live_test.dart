@@ -1,7 +1,7 @@
 // Live `libnv_runtime` + Kitchen Sink corner-shape card through Flutter's `NvCanvasController`:
-// pressing a corner style publishes the in-flight shape as a runtime-owned `nv.res.box_shape`
-// resource (generation 255) behind the tile's `Visual::border_shape`, which the scene painter
-// draws, and the authored shape once the transition settles. `NV_SHOTS_DIR` saves PNGs of the
+// pressing a corner style publishes the in-flight shape as an `nv.res.box_shape` resource behind
+// the tile's `Visual::border_shape`, which the scene painter draws, and the authored shape once
+// the transition settles. `NV_SHOTS_DIR` saves PNGs of the
 // card mid-transition and settled.
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -23,13 +23,15 @@ int _slotByTestId(NvSceneTree t, String testId) {
   return 0;
 }
 
-/// The tile's published `Visual::border_shape` resource id.
-int _borderShape(NvCanvasController c, String testId) => c.withTree((t) {
+/// The tile's published `Visual::border_shape`, `null` without one.
+List<int>? _borderShape(NvCanvasController c, String testId) => c.withTree((t) {
       final slot = _slotByTestId(t, testId);
       expect(slot, isNot(0), reason: '$testId must be mounted');
       final table = t.s.findTable(VisualTable.key);
       final row = t.s.rowOf(table, slot);
-      return row >= 0 ? table!.resource(row, VisualTable.borderShape) : 0;
+      final id = row >= 0 ? table!.resource(row, VisualTable.borderShape) : 0;
+      if (id == 0) return null;
+      return c.resources.payload(id, expectedKind: VisualTable.borderShapeResourceKind)?.toList();
     });
 
 Future<void> _press(WidgetTester tester, NvCanvasController c, String testId) async {
@@ -89,28 +91,31 @@ void main() {
     expect(c.setProps({'section': 'motion'}), isTrue);
     await _frames(tester, 30);
     final authored = _borderShape(c, 'ks-corner-tile');
-    expect(authored, 0, reason: 'round corners are the scalar radius, no shape');
+    expect(authored, isNull, reason: 'round corners are the scalar radius, no shape');
 
     for (final kind in ['bevel', 'scoop', 'squircle', 'notch', 'round']) {
       await _press(tester, c, 'ks-corner-kind-$kind');
       await _frames(tester, 20);
       final mid = _borderShape(c, 'ks-corner-tile');
-      expect(mid >> 24, 255, reason: 'mid-transition to $kind publishes the runtime-owned shape');
+      expect(mid, isNotNull, reason: 'mid-transition to $kind there is a shape');
+      await _frames(tester, 2);
+      expect(_borderShape(c, 'ks-corner-tile'), isNot(mid), reason: 'and it still changes');
       await _shot(tester, key, 'flutter-mid-$kind');
       await _frames(tester, 40);
       final end = _borderShape(c, 'ks-corner-tile');
-      expect(end >> 24, isNot(255), reason: 'settled on the authored $kind shape');
-      expect(end == 0, kind == 'round', reason: 'only round corners need no shape');
+      expect(end == null, kind == 'round', reason: 'only round corners need no shape');
+      await _frames(tester, 2);
+      expect(_borderShape(c, 'ks-corner-tile'), end, reason: 'settled on $kind');
       await _shot(tester, key, 'flutter-end-$kind');
     }
 
     // Circular -> continuous curve on scalar corners: a shape only while animating.
-    expect(_borderShape(c, 'ks-corner-curve-tile'), 0);
+    expect(_borderShape(c, 'ks-corner-curve-tile'), isNull);
     await _press(tester, c, 'ks-corner-curve');
     await _frames(tester, 20);
-    expect(_borderShape(c, 'ks-corner-curve-tile') >> 24, 255);
+    expect(_borderShape(c, 'ks-corner-curve-tile'), isNotNull);
     await _frames(tester, 40);
-    expect(_borderShape(c, 'ks-corner-curve-tile'), 0);
+    expect(_borderShape(c, 'ks-corner-curve-tile'), isNull);
     expect(c.lastError, isNull);
     await unmount(tester, c);
   });

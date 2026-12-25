@@ -141,13 +141,12 @@ void main() {
     expect(c.frameCount, greaterThan(framesBefore));
     expect(() => c.sendCommand('bad', {'v': Object()}), throwsArgumentError);
 
+    // A point where the innermost scroll container is a tall one: it takes the wheel there.
     final (scroller, at) = c.withTree((t) {
-      for (var i = 1; i < t.s.nodeCapacity; i++) {
-        if (t.s.isLive(i) && t.isScrollContainer(i) && !t.isDisplayNone(i)) {
-          final r = t.visualRect(i).intersect(Offset.zero & liveSurface);
-          if (!r.isEmpty && t.contentSize(i).height > t.rectOf(i).height + 50) {
-            return (t.s.nodeId(i), r.center);
-          }
+      for (var y = 20.0; y < liveSurface.height; y += 20) {
+        for (var x = 20.0; x < liveSurface.width; x += 20) {
+          final i = t.deepestAt(Offset(x, y), t.isScrollContainer);
+          if (i != null && t.contentSize(i).height > t.rectOf(i).height + 200) return (t.s.nodeId(i), Offset(x, y));
         }
       }
       return (0, Offset.zero);
@@ -393,7 +392,10 @@ void main() {
       for (var i = 1; i < t.s.nodeCapacity; i++) {
         if (t.s.isLive(i) && t.isScrollContainer(i) && !t.isDisplayNone(i)) {
           final r = t.visualRect(i).intersect(Offset.zero & liveSurface);
-          if (!r.isEmpty && t.contentSize(i).height > t.rectOf(i).height + 50) {
+          // What lies above it, or a scroll container in it, would take the wheel.
+          if (!r.isEmpty &&
+              t.contentSize(i).height > t.rectOf(i).height + 50 &&
+              t.deepestAt(r.center, t.isScrollContainer) == i) {
             return (t.s.nodeId(i), r.center);
           }
         }
