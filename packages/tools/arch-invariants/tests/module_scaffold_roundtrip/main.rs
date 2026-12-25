@@ -150,7 +150,13 @@ fn scaffolded_modules_pass_every_repository_guard() {
         let in_graph = idx.graph.workspace().iter().filter(|p| crates.iter().any(|c| c == p.name())).count();
         assert_eq!(in_graph, crates.len(), "[INV:module-scaffold-roundtrip] the overlay package graph holds every probe crate");
         let mut violations = scaffold_violations(&plan, &idx);
-        violations.extend(added_violations(&idx));
+        // What a guest may do with a new module is its author's decision, so the scaffold leaves
+        // that guard red until the module is in `ORIGIN_POLICY_TABLE`. Until then it is denied.
+        let (undecided, broken): (Vec<_>, Vec<_>) = added_violations(&idx)
+            .into_iter()
+            .partition(|v| v.contains("check_origin_proxy_covers_all_direct_modules") && v.contains("is missing from ORIGIN_POLICY_TABLE"));
+        assert_eq!(undecided.len(), usize::from(plan.files.iter().any(|f| f.rel.ends_with("/src/spec.rs"))), "{undecided:?}");
+        violations.extend(broken);
         assert!(violations.is_empty(), "[INV:module-scaffold-roundtrip] {}:\n  {}", plan.name.kebab, violations.join("\n  "));
 
         let manifest = plan.files.iter().find(|f| f.rel == "Cargo.toml").expect("root Cargo.toml edit");

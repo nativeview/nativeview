@@ -8,9 +8,6 @@ use nativeview_test_support::count_allocs;
 {{#table}}
 use nativeview_{{snake}}::{{pascal}};
 {{/table}}
-{{#direct}}
-use nativeview_{{snake}}::{{pascal}}Backend as _;
-{{/direct}}
 
 nativeview_test_support::install_counting_allocator!();
 

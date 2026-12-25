@@ -14,9 +14,6 @@ fn main() {
 {{#table}}
     use nativeview_{{snake}}::{{pascal}};
 {{/table}}
-{{#direct}}
-    use nativeview_{{snake}}::{{pascal}}Backend as _;
-{{/direct}}
 
     let mut c = criterion::Criterion::default().configure_from_args();
 {{#table}}

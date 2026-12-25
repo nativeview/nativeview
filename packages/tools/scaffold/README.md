@@ -18,7 +18,8 @@ Renders a new capability module under `packages/modules/<cap>/` for `nv new modu
   new files are created exclusively and never overwrite existing ones.
 - `--spec direct` adds `src/spec.rs` (`#[nativeview_hybrid_macros::nativeview_hybrid_spec]`) and
   `[package.metadata.nativeview] swift_target`, from which `nv codegen abi` discovers the spec without a
-  registration list (native OS leaves add `build.rs` for `cc`).
+  registration list (native OS leaves add `build.rs` for `cc`). What a sandboxed guest may do with the
+  module is left to its author: an entry in `ORIGIN_POLICY_TABLE`, without which guests are denied.
 - Rust leaves (`web`, `skia`) register a table system against the backend's table registry; host
   leaves (`apple`, `android`, `cxx`, `dart`) implement the generated `Hybrid<Cap>Host` and so need
   `--spec direct`.
