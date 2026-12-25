@@ -118,6 +118,8 @@ class Probe {
   /// Every interaction event the app received since the last call, in order.
   virtual std::vector<Event> take_events() = 0;
   virtual std::optional<A11y> a11y(uint32_t node) = 0;
+  /// The role `a11y` reports for a node of `role`: another one where the platform has none of its own.
+  virtual uint8_t shown_role(uint8_t role) { return role; }
   /// Rendered colour at `(x, y)`, `0xRRGGBBAA`.
   virtual std::optional<uint32_t> pixel(float x, float y) = 0;
   /// Moves native focus to `node` without synthesizing a key press.
@@ -206,7 +208,7 @@ inline std::string run_check(Probe& p, const Case& c, const Check& k) {
     case Kind::ExpectA11y: {
       const auto a = p.a11y(k.node);
       if (!a) return fmt("node 0x%x: no accessible object", k.node);
-      return a->role == k.value && a->label == k.text
+      return a->role == p.shown_role(static_cast<uint8_t>(k.value)) && a->label == k.text
                  ? std::string()
                  : fmt("node 0x%x: (%u, '%s'), want (%u, '%.*s')", k.node, unsigned(a->role), a->label.c_str(), k.value,
                        int(k.text.size()), k.text.data());

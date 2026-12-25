@@ -119,13 +119,11 @@ class QtConformanceProbe final : public Suite::Probe {
       const QVariant cur = vi->currentValue();
       if (cur.isValid() && !cur.isNull()) value_now = cur.toFloat();
     }
-    for (uint32_t aria = 0u; aria < 256u && role != QAccessible::Grouping; ++aria) {
-      if (qt_role(static_cast<uint8_t>(aria)) == role) {
-        return typename Suite::A11y{static_cast<uint8_t>(aria), label, checked, value_now};
-      }
-    }
-    return typename Suite::A11y{0xFFu, label, checked, value_now};
+    return typename Suite::A11y{aria_role_of(role).value_or(0xFFu), label, checked, value_now};
   }
+
+  // Before 6.11 Qt has no `Switch`, and never a search box: they are a check box and a text field.
+  uint8_t shown_role(uint8_t role) override { return aria_role_of(qt_role(role)).value_or(role); }
 
   std::optional<uint32_t> pixel(float x, float y) override {
     const QColor c = nv::qt::test::pixel(render(widget_.get()), int(x), int(y));
@@ -166,6 +164,14 @@ class QtConformanceProbe final : public Suite::Probe {
   }
 
  private:
+  // The first ARIA role Qt shows as `role`.
+  static std::optional<uint8_t> aria_role_of(QAccessible::Role role) {
+    for (uint32_t aria = 0u; aria < 256u && role != QAccessible::Grouping; ++aria) {
+      if (qt_role(static_cast<uint8_t>(aria)) == role) return static_cast<uint8_t>(aria);
+    }
+    return std::nullopt;
+  }
+
   uint32_t node_at(const QWidget* w) const {
     for (; w != nullptr && w != widget_.get(); w = w->parentWidget()) {
       if (const uint32_t id = widget_->nodeIdForNativeWidget(w); id != 0u) return id;
