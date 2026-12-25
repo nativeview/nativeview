@@ -46,7 +46,7 @@
 //!
 //! | Feature | Default | Enables |
 //! | :--- | :---: | :--- |
-//! | `server` | yes | `NvHyperService`, `ServeConfig`, `serve_service_with_config`, `serve_rpc_with_shutdown`, and `tower_service::Service` support |
+//! | `server` | yes | `NvHyperService`, `ServeConfig`, `serve_service_with_config`, `serve_connections_with_config`, `serve_rpc_with_shutdown`, and `tower_service::Service` support |
 //! | `client` | yes | `HyperTransport` & `HttpProtocol` implementing [`nativeview_rpc::Transport`] over HTTP/1.1 or prior-knowledge HTTP/2 (`h2c`) |
 //! | `client-tls` | no | Enables `https://` TLS client support in `HyperTransport` via `rustls` + `tokio-rustls` + OS native root certificates |
 //!
@@ -95,8 +95,9 @@ pub use client::{
 };
 #[cfg(feature = "server")]
 pub use server::{
-    body_read_error_response, is_transient_connection_accept_error, serve_rpc_with_shutdown,
-    serve_service_with_config, serve_service_with_shutdown, NvHyperService, ServeConfig,
+    body_read_error_response, is_transient_connection_accept_error, serve_connections_with_config,
+    serve_rpc_with_shutdown, serve_service_with_config, serve_service_with_shutdown,
+    NvHyperService, ServeConfig,
     DEFAULT_ACCEPT_ERROR_BACKOFF, DEFAULT_BODY_READ_TIMEOUT, DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT,
     DEFAULT_HEADER_READ_TIMEOUT, DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS, DEFAULT_MAX_CONNECTIONS,
 };

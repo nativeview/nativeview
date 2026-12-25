@@ -6,6 +6,7 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
 use std::io;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -338,6 +339,9 @@ pub fn is_transient_connection_accept_error(err: &io::Error) -> bool {
 /// Serves any `hyper::service::Service` (including streaming response bodies) over BOTH HTTP/1.1
 /// and HTTP/2 (`hyper_util::server::conn::auto::Builder`) until `shutdown` resolves, then
 /// gracefully drains active connections up to `config.graceful_shutdown_timeout`.
+///
+/// Every connection gets a clone of `service`. A service that needs the address of the other end
+/// is made per connection by [`serve_connections_with_config`].
 pub async fn serve_service_with_config<Svc, ResBody, F>(
     listener: TcpListener,
     service: Svc,
@@ -355,6 +359,34 @@ where
         > + Clone
         + Send
         + 'static,
+    Svc::Future: Send + 'static,
+    F: Future<Output = ()>,
+{
+    serve_connections_with_config(listener, move |_| service.clone(), config, shutdown).await
+}
+
+/// Like [`serve_service_with_config`], with a service made for each accepted connection from the
+/// address of its other end, for limits, logs, and access rules that depend on who connects.
+///
+/// Behind a reverse proxy that is the address of the proxy. A forwarded address in a header can be
+/// written by any client: believe it only on a connection that comes from the proxy itself.
+pub async fn serve_connections_with_config<M, Svc, ResBody, F>(
+    listener: TcpListener,
+    mut service_for: M,
+    config: ServeConfig,
+    shutdown: F,
+) -> io::Result<()>
+where
+    ResBody: Body + Send + 'static,
+    ResBody::Data: Send,
+    ResBody::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    Svc: hyper::service::Service<
+            Request<hyper::body::Incoming>,
+            Response = Response<ResBody>,
+            Error = Infallible,
+        > + Send
+        + 'static,
+    M: FnMut(SocketAddr) -> Svc,
     Svc::Future: Send + 'static,
     F: Future<Output = ()>,
 {
@@ -379,7 +411,7 @@ where
             res = listener.accept() => res,
         };
 
-        let (stream, _peer) = match accepted {
+        let (stream, peer) = match accepted {
             Ok(pair) => pair,
             Err(err) => {
                 drop(permit);
@@ -395,7 +427,7 @@ where
 
         let _ = stream.set_nodelay(true);
         let io = TokioIo::new(stream);
-        let svc = service.clone();
+        let svc = service_for(peer);
         let watcher = graceful.watcher();
 
         tokio::spawn(async move {

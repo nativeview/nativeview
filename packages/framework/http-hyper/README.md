@@ -57,7 +57,7 @@ let _svc = NvHyperService::new(server);
 
 | Feature | Default | Enables |
 | :--- | :---: | :--- |
-| `server` | yes | `NvHyperService`, `ServeConfig`, `serve_service_with_config`, `serve_rpc_with_shutdown`, and `tower_service::Service` support |
+| `server` | yes | `NvHyperService`, `ServeConfig`, `serve_service_with_config`, `serve_connections_with_config`, `serve_rpc_with_shutdown`, and `tower_service::Service` support |
 | `client` | yes | `HyperTransport` & `HttpProtocol` implementing [`nativeview_rpc::Transport`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Transport) over HTTP/1.1 or prior-knowledge HTTP/2 (`h2c`) |
 | `client-tls` | no | Enables `https://` TLS client support in `HyperTransport` via `rustls` + `tokio-rustls` + OS native root certificates |
 
