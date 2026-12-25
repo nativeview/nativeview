@@ -86,6 +86,7 @@ pub use decoder::{svg_decoders, SvgFlatResourceDecoder};
 #[cfg(feature = "markup")]
 pub use markup::{SvgMarkupError, MAX_SVG_MARKUP_BYTES};
 
+pub use arc::CircularArc;
 pub use desc::{
     GRADIENT_SLOT_FILL, GRADIENT_SLOT_STROKE, MAX_SVG_DASH_PAIRS, MAX_SVG_FILTER_SIGMA,
     MAX_SVG_GRADIENT_STOPS, MAX_SVG_SCOPE_DEPTH, PAINT_EVEN_ODD, PAINT_FILL,

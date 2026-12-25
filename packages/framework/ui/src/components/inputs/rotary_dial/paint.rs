@@ -1,10 +1,10 @@
 //! Vector arc track, active fill sweep, radial detent ticks, and needle geometry builder for
 //! [`super::RotaryDial`] using `nv.svg` (`SvgPicture`).
 
-use core::f32::consts::{FRAC_PI_2, TAU};
+use core::f32::consts::TAU;
 
 use nativeview_abi::ColorRgba;
-use nativeview_svg::{Paint, StrokeCap, SvgPicture, VectorPathCmd, VectorShape};
+use nativeview_svg::{CircularArc, SvgPicture, VectorPathCmd, VectorShape};
 
 /// Visual colors and geometry parameters for painting a [`super::RotaryDial`] SVG ring.
 #[derive(Debug, Clone, Copy)]
@@ -29,44 +29,6 @@ pub(crate) struct DialPaintSpec {
     pub needle_color: ColorRgba,
 }
 
-/// Appends an exact cubic Bézier circular arc from `a0` to `a1` (radians, clockwise in screen
-/// coordinates) around `(cx, cy)` with radius `r`.
-pub(crate) fn append_arc_cmds(
-    out: &mut Vec<VectorPathCmd>,
-    cx: f32,
-    cy: f32,
-    r: f32,
-    a0: f32,
-    a1: f32,
-) {
-    let total = a1 - a0;
-    if !total.is_finite() || total.abs() < 1e-4 || r <= 0.0 {
-        return;
-    }
-    let segments = ((total.abs() / FRAC_PI_2).ceil() as usize).clamp(1, 8);
-    let dt = total / (segments as f32);
-    let k = (4.0 / 3.0) * (dt * 0.25).tan();
-
-    for i in 0..segments {
-        let t0 = a0 + (i as f32) * dt;
-        let t1 = t0 + dt;
-        let (s0, c0) = t0.sin_cos();
-        let (s1, c1) = t1.sin_cos();
-        let p0x = cx + r * c0;
-        let p0y = cy + r * s0;
-        let p3x = cx + r * c1;
-        let p3y = cy + r * s1;
-        let c1x = p0x - k * r * s0;
-        let c1y = p0y + k * r * c0;
-        let c2x = p3x + k * r * s1;
-        let c2y = p3y - k * r * c1;
-        if i == 0 {
-            out.push(VectorPathCmd::MoveTo(p0x, p0y));
-        }
-        out.push(VectorPathCmd::CubicTo(c1x, c1y, c2x, c2y, p3x, p3y));
-    }
-}
-
 /// Builds the complete content-hashed [`SvgPicture`] for a rotary dial's track, ticks, active
 /// progress arc, and optional center needle indicator.
 pub(crate) fn build_dial_picture(spec: &DialPaintSpec) -> SvgPicture {
@@ -78,25 +40,14 @@ pub(crate) fn build_dial_picture(spec: &DialPaintSpec) -> SvgPicture {
     let mut shapes = Vec::with_capacity(8);
 
     // 1. Background track arc (full circle for unbounded spinner, open arc for bounded dial).
-    let mut track_cmds = Vec::with_capacity(8);
-    if spec.unbounded {
-        append_arc_cmds(&mut track_cmds, cx, cy, r, 0.0, TAU - 1e-3);
-        track_cmds.push(VectorPathCmd::Close);
+    let arc = |from: f32, to: f32| CircularArc::new((cx, cy), r, from, to - from);
+    let track = if spec.unbounded {
+        arc(0.0, TAU)
     } else {
-        append_arc_cmds(
-            &mut track_cmds,
-            cx,
-            cy,
-            r,
-            spec.start_angle_rad,
-            spec.start_angle_rad + spec.sweep_angle_rad,
-        );
-    }
-    if !track_cmds.is_empty() {
-        shapes.push(
-            VectorShape::stroked(track_cmds, Paint::Color(spec.track_color), tw)
-                .with_stroke_cap(StrokeCap::Round),
-        );
+        arc(spec.start_angle_rad, spec.start_angle_rad + spec.sweep_angle_rad)
+    };
+    if track.sweep_rad.abs() > 1e-4 {
+        shapes.push(track.stroke(tw, spec.track_color));
     }
 
     // 2. Radial detent tick marks (batched into inactive + active paths for minimal shape count).
@@ -118,23 +69,19 @@ pub(crate) fn build_dial_picture(spec: &DialPaintSpec) -> SvgPicture {
             0
         };
 
-        let mut inactive_cmds = Vec::with_capacity((total_ticks as usize) * 2);
+        let mut inactive_cmds: Vec<VectorPathCmd> = Vec::with_capacity((total_ticks as usize) * 2);
         let mut active_cmds = Vec::with_capacity((total_ticks as usize) * 2);
 
         let wrapped_cur = nativeview_primitives::rotary_dial::wrap_angle_0_tau(spec.angle_rad);
         for i in 0..total_ticks {
-            let theta = if spec.unbounded {
-                (i as f32 / count as f32) * TAU
-            } else {
-                spec.start_angle_rad + (i as f32 / count as f32) * spec.sweep_angle_rad
-            };
+            let t = i as f32 / count as f32;
+            let theta = track.angle_at(t);
             let is_major = major_every > 0 && i.is_multiple_of(major_every);
             let r_in = if is_major {
                 tick_inner_major
             } else {
                 tick_inner_minor
             };
-            let (s, c) = theta.sin_cos();
             let is_active = if spec.unbounded {
                 let d = nativeview_primitives::rotary_dial::wrap_angle_delta(theta - wrapped_cur).abs();
                 d <= (TAU / count as f32) * 0.55
@@ -146,88 +93,45 @@ pub(crate) fn build_dial_picture(spec: &DialPaintSpec) -> SvgPicture {
             } else {
                 &mut inactive_cmds
             };
-            dst.push(VectorPathCmd::MoveTo(cx + r_in * c, cy + r_in * s));
-            dst.push(VectorPathCmd::LineTo(cx + tick_outer * c, cy + tick_outer * s));
+            track.push_tick(dst, t, r_in - r, tick_outer - r);
         }
 
         if !inactive_cmds.is_empty() {
-            shapes.push(
-                VectorShape::stroked(inactive_cmds, Paint::Color(spec.tick_color), 1.5)
-                    .with_stroke_cap(StrokeCap::Round),
-            );
+            shapes.push(VectorShape::stroked(inactive_cmds, spec.tick_color, 1.5));
         }
         if !active_cmds.is_empty() {
-            shapes.push(
-                VectorShape::stroked(active_cmds, Paint::Color(spec.active_tick_color), 2.0)
-                    .with_stroke_cap(StrokeCap::Round),
-            );
+            shapes.push(VectorShape::stroked(active_cmds, spec.active_tick_color, 2.0));
         }
     }
 
     // 3. Active fill arc.
-    let mut fill_cmds = Vec::with_capacity(8);
-    if spec.unbounded {
+    let fill = if spec.unbounded {
         // Sleek directional momentum arc trailing behind the current angle.
         let vel_boost = (spec.velocity_rad_s.abs() * 0.05).clamp(0.0, 1.4);
         let tail_span = 0.45 + vel_boost;
         let dir = if spec.velocity_rad_s < -0.1 { -1.0 } else { 1.0 };
-        let a0 = spec.angle_rad - dir * tail_span;
-        let a1 = spec.angle_rad;
-        append_arc_cmds(&mut fill_cmds, cx, cy, r, a0.min(a1), a0.max(a1));
+        Some(arc(spec.angle_rad - dir * tail_span, spec.angle_rad))
     } else {
-        let end_clamped = spec
-            .angle_rad
-            .clamp(spec.start_angle_rad, spec.start_angle_rad + spec.sweep_angle_rad);
-        if end_clamped - spec.start_angle_rad > 1e-3 {
-            append_arc_cmds(&mut fill_cmds, cx, cy, r, spec.start_angle_rad, end_clamped);
-        }
-    }
-    if !fill_cmds.is_empty() {
-        let color = if spec.overscroll_rad.abs() > 1e-3 {
-            spec.overscroll_color
-        } else {
-            spec.fill_color
-        };
-        shapes.push(
-            VectorShape::stroked(fill_cmds, Paint::Color(color), tw)
-                .with_stroke_cap(StrokeCap::Round),
-        );
-    }
+        let end = spec.angle_rad.clamp(spec.start_angle_rad, spec.start_angle_rad + spec.sweep_angle_rad);
+        (end - spec.start_angle_rad > 1e-3).then(|| arc(spec.start_angle_rad, end))
+    };
+    let overscrolled = spec.overscroll_rad.abs() > 1e-3;
+    let fill_color = if overscrolled { spec.overscroll_color } else { spec.fill_color };
+    shapes.extend(fill.map(|f| f.stroke(tw, fill_color)));
 
     // 4. Optional overscroll elastic extension past bounded ends.
-    if !spec.unbounded && spec.overscroll_rad.abs() > 1e-3 {
-        let mut over_cmds = Vec::with_capacity(4);
-        if spec.overscroll_rad > 0.0 {
-            let hi = spec.start_angle_rad + spec.sweep_angle_rad;
-            append_arc_cmds(&mut over_cmds, cx, cy, r, hi, hi + spec.overscroll_rad);
-        } else {
-            let lo = spec.start_angle_rad;
-            append_arc_cmds(&mut over_cmds, cx, cy, r, lo + spec.overscroll_rad, lo);
-        }
-        if !over_cmds.is_empty() {
-            shapes.push(
-                VectorShape::stroked(over_cmds, Paint::Color(spec.overscroll_color), tw)
-                    .with_stroke_cap(StrokeCap::Round),
-            );
-        }
+    if !spec.unbounded && overscrolled {
+        let end = if spec.overscroll_rad > 0.0 { track.angle_at(1.0) } else { spec.start_angle_rad };
+        shapes.push(arc(end, end + spec.overscroll_rad).stroke(tw, spec.overscroll_color));
     }
 
     // 5. Optional radial needle / rotor indicator line from inner hub toward the thumb.
     if spec.show_needle {
         let inner_r = (r * 0.42).max(10.0);
         let outer_r = (r - tw * 0.65).max(inner_r + 6.0);
-        let (s, c) = spec.angle_rad.sin_cos();
-        shapes.push(
-            VectorShape::stroked(
-                vec![
-                    VectorPathCmd::MoveTo(cx + inner_r * c, cy + inner_r * s),
-                    VectorPathCmd::LineTo(cx + outer_r * c, cy + outer_r * s),
-                ],
-                Paint::Color(spec.needle_color),
-                2.5,
-            )
-            .with_stroke_cap(StrokeCap::Round),
-        );
+        let mut needle = Vec::with_capacity(2);
+        arc(spec.angle_rad, spec.angle_rad).push_tick(&mut needle, 0.0, inner_r - r, outer_r - r);
+        shapes.push(VectorShape::stroked(needle, spec.needle_color, 2.5));
     }
 
     SvgPicture::new((0.0, 0.0, size, size), shapes)

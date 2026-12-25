@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use nativeview_abi::num::oklch::mix_srgb_rgba;
 use nativeview_abi::ColorRgba;
 
 /// How a gradient behaves outside its `[0, 1]` coordinate range (SVG `spreadMethod`).
@@ -150,6 +151,19 @@ impl GradientStop {
     #[inline]
     pub const fn new(offset: f32, color: ColorRgba) -> Self {
         Self { offset, color }
+    }
+
+    /// Color at `t` of `stops`, sorted by [`Self::offset`]. Before the first and after the last
+    /// stop that stop's color holds; no stops are transparent.
+    pub fn sample(stops: &[Self], t: f32) -> ColorRgba {
+        let Some(next) = stops.iter().position(|s| t < s.offset) else {
+            return stops.last().map_or(ColorRgba::TRANSPARENT, |s| s.color);
+        };
+        let b = stops[next];
+        match next.checked_sub(1).map(|i| stops[i]) {
+            Some(a) => mix_srgb_rgba(b.color, a.color, (t - a.offset) / (b.offset - a.offset)),
+            None => b.color,
+        }
     }
 }
 
