@@ -5,4 +5,5 @@ mod project;
 mod random;
 mod read;
 mod signatures;
+mod variant_edge_cases;
 mod variants;

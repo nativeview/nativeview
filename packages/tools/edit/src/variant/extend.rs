@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use nativeview_view_syntax::{ByteSpan, Lex, LexTables, SyntaxError};
 
 use super::enum_match::{find_exhaustive_match, find_project_enum, insert_enum_variant_change};
+use super::props_wire::{resolve_component_axis_prop, update_props_usages_in_lex};
 use super::recipe_parse::{parse_recipes, ParsedAxis, ParsedRecipe};
 use super::{
-    component_bound_names, detect_newline, generated_enum_name, insert_variant_prop_change,
-    line_indent, ComponentFn,
+    component_bound_names, declared_type_names, detect_newline, generated_enum_name,
+    insert_variant_prop_change, line_indent, ComponentFn,
 };
 use crate::change::Change;
 use crate::edit::EditError;
@@ -24,8 +25,21 @@ pub(crate) struct FoundRecipe {
 pub(crate) struct ExtendRecipePlan {
     pub(crate) recipe: String,
     pub(crate) axis: String,
+    /// Component parameter name wired to `axis` (may differ from `axis`, e.g. `kind` -> `variant`).
+    pub(crate) prop_name: Option<String>,
     pub(crate) enum_name: String,
     pub(crate) file_changes: BTreeMap<PathBuf, Vec<Change>>,
+}
+
+/// Picks the primary non-boolean variant axis of `recipe` (`variant`, then `look`, then first).
+pub(crate) fn choose_primary_enum_axis(recipe: &ParsedRecipe) -> Option<&ParsedAxis> {
+    recipe.variants_section.as_ref().and_then(|vs| {
+        vs.axes
+            .iter()
+            .find(|a| !a.is_bool && a.name == "variant")
+            .or_else(|| vs.axes.iter().find(|a| !a.is_bool && a.name == "look"))
+            .or_else(|| vs.axes.iter().find(|a| !a.is_bool))
+    })
 }
 
 /// If byte `offset` in `lex` points at a class literal inside a `recipe!` variant arm (or a
@@ -96,6 +110,7 @@ pub(crate) fn find_component_recipe(
 }
 
 /// Plans all file changes needed to add `variant_name` to an existing `recipe!`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_extend_recipe(
     project: &Project,
     def_path: &Path,
@@ -104,11 +119,18 @@ pub(crate) fn plan_extend_recipe(
     found: FoundRecipe,
     variant_name: &str,
     active_at_call: Option<&str>,
+    call_site_present: bool,
 ) -> Result<ExtendRecipePlan, EditError> {
     let recipe = &found.recipe;
     if let Some(ref base_path) = recipe.extends {
         return Err(EditError::Variant(format!(
             "cannot add a variant to `{}` because it extends `{base_path}`; edit or copy the base recipe first",
+            recipe.name
+        )));
+    }
+    if let Some(ref target_path) = recipe.override_for {
+        return Err(EditError::Variant(format!(
+            "cannot add a variant to `{}` because it overrides `{target_path}` via `for`; edit or copy the target recipe first",
             recipe.name
         )));
     }
@@ -122,38 +144,46 @@ pub(crate) fn plan_extend_recipe(
         LexTables::tokenize(&recipe_text).map_err(|e| EditError::Syntax(SyntaxError::from(e).to_string()))?;
     let recipe_lex = recipe_tables.lex(&recipe_text);
 
-    let chosen_axis = recipe.variants_section.as_ref().and_then(|vs| {
-        vs.axes
-            .iter()
-            .find(|a| !a.is_bool && a.name == "variant")
-            .or_else(|| vs.axes.iter().find(|a| !a.is_bool && a.name == "look"))
-            .or_else(|| vs.axes.iter().find(|a| !a.is_bool))
-    });
-
-    if let Some(axis) = chosen_axis {
+    if let Some(axis) = choose_primary_enum_axis(recipe) {
         extend_existing_axis(
             project,
+            def_lex,
+            comp,
             &found.path,
             &recipe_lex,
             recipe,
             axis,
             variant_name,
             active_at_call,
+            call_site_present,
         )
     } else {
-        add_first_enum_axis_to_recipe(def_path, def_lex, comp, &found.path, &recipe_lex, recipe, variant_name)
+        add_first_enum_axis_to_recipe(
+            project,
+            def_path,
+            def_lex,
+            comp,
+            &found.path,
+            &recipe_lex,
+            recipe,
+            variant_name,
+        )
     }
 }
 
 /// Case B1 & B3: recipe already has an enum axis (generated or app-defined).
+#[allow(clippy::too_many_arguments)]
 fn extend_existing_axis(
     project: &Project,
+    def_lex: &Lex<'_>,
+    comp: &ComponentFn,
     recipe_path: &Path,
     recipe_lex: &Lex<'_>,
     recipe: &ParsedRecipe,
     axis: &ParsedAxis,
     variant_name: &str,
     active_at_call: Option<&str>,
+    call_site_present: bool,
 ) -> Result<ExtendRecipePlan, EditError> {
     if axis.arms.iter().any(|arm| arm.key == variant_name) {
         return Err(EditError::Variant(format!(
@@ -199,8 +229,26 @@ fn extend_existing_axis(
         file_changes.entry(enum_loc.path).or_default().push(enum_change);
         simple_name
     } else {
-        generated_enum_name(&recipe.name, &axis.name)
+        let gen_name = generated_enum_name(&recipe.name, &axis.name);
+        let existing_variants: Vec<String> = axis.arms.iter().map(|a| a.key.clone()).collect();
+        if let Some((match_path, match_line)) =
+            find_exhaustive_match(project, &gen_name, &existing_variants)
+        {
+            return Err(EditError::Variant(format!(
+                "cannot add `{variant_name}` to `{gen_name}` because an exhaustive `match` exists at {}:{match_line}",
+                match_path.display()
+            )));
+        }
+        gen_name
     };
+
+    let prop_name = resolve_component_axis_prop(def_lex, comp, recipe, axis, &enum_name);
+    if call_site_present && prop_name.is_none() {
+        return Err(EditError::Variant(format!(
+            "cannot switch call site because no parameter on `{}` maps to recipe axis `{}`",
+            comp.name, axis.name
+        )));
+    }
 
     let src = recipe_lex.src;
     let nl = detect_newline(src);
@@ -261,6 +309,7 @@ fn extend_existing_axis(
     Ok(ExtendRecipePlan {
         recipe: recipe.name.clone(),
         axis: axis.name.clone(),
+        prop_name,
         enum_name,
         file_changes,
     })
@@ -268,9 +317,12 @@ fn extend_existing_axis(
 
 /// Case B2: existing `recipe!` has no enum variant axis yet (empty `variants` or only `bool` axes).
 /// Adds `variant` (or `look`) as the FIRST axis, moves `base` into its arms so layer order is
-/// preserved, adds the prop to the component, and updates `<Recipe>Props { ... }` literals.
+/// preserved, adds the prop to the component, wires `<Recipe>Props { ... }` or
+/// `<Recipe>Props::default()...` inside `comp`, and adds `..Default::default()` to external
+/// `<Recipe>Props { ... }` literals across all tracked project files.
 #[allow(clippy::too_many_arguments)]
 fn add_first_enum_axis_to_recipe(
+    project: &Project,
     def_path: &Path,
     def_lex: &Lex<'_>,
     comp: &ComponentFn,
@@ -279,18 +331,36 @@ fn add_first_enum_axis_to_recipe(
     recipe: &ParsedRecipe,
     variant_name: &str,
 ) -> Result<ExtendRecipePlan, EditError> {
-    let mut existing_names: BTreeSet<String> = component_bound_names(def_lex, comp).into_iter().collect();
+    if variant_name == "Default" {
+        return Err(EditError::Variant(
+            "`Default` is already used as the baseline variant; choose another name".into(),
+        ));
+    }
+
+    let mut existing_names = component_bound_names(def_lex, comp);
     if let Some(ref vs) = recipe.variants_section {
         for a in &vs.axes {
             existing_names.insert(a.name.clone());
         }
     }
-    let axis = if !existing_names.contains("variant") {
+    let existing_types = declared_type_names(recipe_lex);
+    let is_axis_free = |cand: &str| {
+        !existing_names.contains(cand)
+            && !existing_types.contains(&generated_enum_name(&recipe.name, cand))
+    };
+    let axis = if is_axis_free("variant") {
         "variant".to_owned()
-    } else if !existing_names.contains("look") {
+    } else if is_axis_free("look") {
         "look".to_owned()
     } else {
-        "style_variant".to_owned()
+        let mut idx = 2usize;
+        loop {
+            let cand = format!("style_variant_{idx}");
+            if is_axis_free(&cand) {
+                break cand;
+            }
+            idx += 1;
+        }
     };
     let enum_name = generated_enum_name(&recipe.name, &axis);
     let src = recipe_lex.src;
@@ -312,6 +382,9 @@ fn add_first_enum_axis_to_recipe(
         )));
     }
 
+    let is_single_line_recipe =
+        !src[recipe_lex.tokens[recipe.body_open].start..recipe_lex.tokens[recipe.body_close].end]
+            .contains('\n');
     let body_indent = line_indent(src, recipe_lex.tokens[recipe.body_open].start);
     let sec_indent = format!("{body_indent}    ");
     let axis_indent = format!("{sec_indent}    ");
@@ -320,7 +393,14 @@ fn add_first_enum_axis_to_recipe(
 
     let format_arm = |arm_name: &str| -> String {
         if base_entries.is_empty() {
-            format!("{arm_indent}{arm_name} => {{}},{nl}")
+            if is_single_line_recipe {
+                format!("{arm_name} => {{}}, ")
+            } else {
+                format!("{arm_indent}{arm_name} => {{}},{nl}")
+            }
+        } else if is_single_line_recipe {
+            let pairs: Vec<String> = base_entries.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+            format!("{arm_name} => {{ {} }}, ", pairs.join(", "))
         } else {
             let mut s = format!("{arm_indent}{arm_name} => {{{nl}");
             for (slot, raw_lit) in &base_entries {
@@ -330,21 +410,37 @@ fn add_first_enum_axis_to_recipe(
             s
         }
     };
-    let new_axis_block = format!(
-        "{axis_indent}{axis}: {{{nl}{}{}{axis_indent}}},",
-        format_arm("Default"),
-        format_arm(variant_name),
-    );
+    let new_axis_block = if is_single_line_recipe {
+        format!(
+            " {axis}: {{ {}{} }},",
+            format_arm("Default"),
+            format_arm(variant_name),
+        )
+    } else {
+        format!(
+            "{axis_indent}{axis}: {{{nl}{}{}{axis_indent}}},",
+            format_arm("Default"),
+            format_arm(variant_name),
+        )
+    };
 
     if let Some(ref vs) = recipe.variants_section {
         let pos = recipe_lex.tokens[vs.open_brace].end;
-        recipe_ch.push(Change::new(pos..pos, format!("{nl}{new_axis_block}")));
+        if is_single_line_recipe {
+            recipe_ch.push(Change::new(pos..pos, new_axis_block));
+        } else {
+            recipe_ch.push(Change::new(pos..pos, format!("{nl}{new_axis_block}")));
+        }
     } else {
         let pos = recipe_lex.tokens[recipe.body_close].start;
-        recipe_ch.push(Change::new(
-            pos..pos,
-            format!("{sec_indent}variants: {{{nl}{new_axis_block}{nl}{sec_indent}}},{nl}"),
-        ));
+        if is_single_line_recipe {
+            recipe_ch.push(Change::new(pos..pos, format!(" variants: {{{new_axis_block} }},")));
+        } else {
+            recipe_ch.push(Change::new(
+                pos..pos,
+                format!("{sec_indent}variants: {{{nl}{new_axis_block}{nl}{sec_indent}}},{nl}"),
+            ));
+        }
     }
 
     if let Some(ref dv) = recipe.default_variants {
@@ -356,10 +452,17 @@ fn add_first_enum_axis_to_recipe(
         }
     } else {
         let pos = recipe_lex.tokens[recipe.body_close].start;
-        recipe_ch.push(Change::new(
-            pos..pos,
-            format!("{sec_indent}default_variants: {{ {axis}: Default }},{nl}"),
-        ));
+        if is_single_line_recipe {
+            recipe_ch.push(Change::new(
+                pos..pos,
+                format!(" default_variants: {{ {axis}: Default }}, "),
+            ));
+        } else {
+            recipe_ch.push(Change::new(
+                pos..pos,
+                format!("{sec_indent}default_variants: {{ {axis}: Default }},{nl}"),
+            ));
+        }
     }
 
     let props_struct_name = format!("{}Props", recipe.name);
@@ -368,60 +471,38 @@ fn add_first_enum_axis_to_recipe(
     let def_ch = file_changes.entry(def_path.to_path_buf()).or_default();
     def_ch.push(insert_variant_prop_change(def_lex, comp, &axis, &enum_name));
 
-    let mut i = 0usize;
-    while i + 1 < def_lex.len() {
-        if def_lex.is_ident(i, &props_struct_name) && def_lex.is_punct(i + 1, b'{') {
-            let preceded_by_arrow =
-                i >= 2 && def_lex.is_punct(i - 2, b'-') && def_lex.is_punct(i - 1, b'>');
-            let preceded_by_type_kw = i > 0
-                && matches!(
-                    def_lex.ident(i - 1),
-                    Some("struct" | "impl" | "trait" | "for" | "where")
-                );
-            if preceded_by_arrow || preceded_by_type_kw {
-                i += 1;
-                continue;
-            }
-            let open = i + 1;
-            let close = def_lex.close(open);
-            let inside_text = &def_lex.src[def_lex.tokens[open].end..def_lex.tokens[close].start];
-            let in_comp = comp_body_range.contains(&def_lex.tokens[i].start);
-            if in_comp {
-                if !inside_text.contains(&axis) {
-                    let pos = def_lex.tokens[open].end;
-                    if inside_text.trim().is_empty() {
-                        def_ch.push(Change::new(pos..pos, format!(" {axis} ")));
-                    } else {
-                        def_ch.push(Change::new(pos..pos, format!(" {axis},")));
-                    }
-                }
-            } else if !inside_text.contains("..") && !inside_text.contains(&axis) {
-                let close_start = def_lex.tokens[close].start;
-                if inside_text.trim().is_empty() {
-                    def_ch.push(Change::new(
-                        close_start..close_start,
-                        " ..Default::default() ",
-                    ));
-                } else {
-                    let prev_tok = close - 1;
-                    let has_comma = def_lex.is_punct(prev_tok, b',');
-                    let insert = if has_comma {
-                        " ..Default::default()"
-                    } else {
-                        ", ..Default::default()"
-                    };
-                    def_ch.push(Change::new(def_lex.tokens[prev_tok].end..def_lex.tokens[prev_tok].end, insert));
-                }
-            }
-            i = close + 1;
+    let wired_in_comp = update_props_usages_in_lex(
+        def_lex,
+        &props_struct_name,
+        &axis,
+        Some(comp_body_range),
+        def_ch,
+    );
+    if !wired_in_comp {
+        return Err(EditError::Variant(format!(
+            "cannot wire new variant axis `{axis}` into `{}` because it does not construct `{props_struct_name}` directly",
+            comp.name
+        )));
+    }
+
+    // Also update `<Recipe>Props { ... }` struct literals in every OTHER tracked project file.
+    for (other_path, other_doc) in project.documents() {
+        if other_path == def_path || !other_doc.text().contains(&props_struct_name) {
             continue;
         }
-        i += 1;
+        let Ok(other_tables) = LexTables::tokenize(other_doc.text()) else { continue };
+        let other_lex = other_tables.lex(other_doc.text());
+        let mut other_ch = Vec::new();
+        update_props_usages_in_lex(&other_lex, &props_struct_name, &axis, None, &mut other_ch);
+        if !other_ch.is_empty() {
+            file_changes.entry(other_path.clone()).or_default().extend(other_ch);
+        }
     }
 
     Ok(ExtendRecipePlan {
         recipe: recipe.name.clone(),
-        axis,
+        axis: axis.clone(),
+        prop_name: Some(axis),
         enum_name,
         file_changes,
     })

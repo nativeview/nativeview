@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::{read, Asked, EditError, Project};
+use crate::{read, Asked, EditError, Project, RollbackOutcome};
 
 fn offset_of(text: &str, needle: &str) -> usize {
     text.find(needle)
@@ -127,9 +127,11 @@ fn RowList(items: Vec<i32>, variant: bool) -> impl View {
     let out = project.document(path).unwrap().text();
     assert!(out.contains("const FIXED: StyleSpec = tw!(\"opacity-50\");"), "const must stay untouched:\n{out}");
     assert!(out.contains("#[prop(default)] look: RowListLook"), "{out}");
-    assert!(out.contains("let look = RowListRecipeProps { look };"), "{out}");
-    // Non-move closures (`let badge = |active|` and `For::new(..., |row|)`) gain `move `.
+    assert!(out.contains("let recipe_look = RowListRecipeProps { look };"), "{out}");
+    // Non-move closures (`let badge = |active|` and `For::new(..., |row|)`) gain `move ` when
+    // they do not borrow a shared outer binding.
     assert!(out.contains("let badge = move |active: bool| -> StyleSpec"), "{out}");
+    // `|row|` references `variant`, which is not used elsewhere in `RowList`, so `move ` is safe.
     assert!(out.contains("move |row| {"), "{out}");
     // Iterator adaptor `.map(|item| ...)` does NOT gain `move `.
     assert!(out.contains(".map(|item| view!"), "{out}");
@@ -464,8 +466,10 @@ fn page() -> impl View {
     assert_eq!(redone.len(), 3);
     assert!(project.document(page_p).unwrap().text().contains("MetricCardVariant::Compact"));
 
-    // `rollback_last()` undoes AND removes from redo stack!
-    let rolled = project.rollback_last().unwrap();
+    // `rollback_step(added.step_id)` undoes AND removes from redo stack!
+    let RollbackOutcome::Reverted(rolled) = project.rollback_step(added.step_id) else {
+        panic!("expected targeted step rollback");
+    };
     assert_eq!(rolled.len(), 3);
     assert!(!project.can_undo() && !project.can_redo());
     assert_eq!(project.document(card_p).unwrap().text(), card_src);

@@ -1,13 +1,13 @@
-//! Closure detection (for inserting `move` on non-iterator closures) and `recipe` macro import
-//! insertion for first-variant derivation.
+//! Closure detection (safe `move` insertion without breaking borrows) and coordinated `recipe` /
+//! unused-`tw` import updates for first-variant derivation.
+
+use std::collections::BTreeSet;
 
 use nativeview_view_syntax::Lex;
 
-use super::detect_newline;
-use crate::change::Change;
+use super::{collect_pat_ident_names, ComponentFn};
 
-/// Iterator adaptor method names whose direct closure argument does NOT need `move` inserted
-/// (borrowing `&look` inside synchronous iterator pipelines avoids moving non-`Copy` siblings).
+/// Iterator adaptor method names whose direct closure argument does NOT need `move` inserted.
 const ITERATOR_ADAPTORS: &[&str] = &[
     "map",
     "filter",
@@ -43,147 +43,16 @@ const ITERATOR_ADAPTORS: &[&str] = &[
 pub(crate) struct BodyClosure {
     /// Byte offset of the opening `|` (where `move ` would be inserted).
     pub(crate) pipe_start: usize,
+    /// Token index range of the parameter list inside `|...|` (empty for `||`).
+    pub(crate) params_toks: (usize, usize),
+    /// Token index range of the closure body.
+    pub(crate) body_toks: (usize, usize),
     /// Byte offset where the closure body begins.
     pub(crate) body_start: usize,
     /// Byte offset where the closure body ends.
     pub(crate) body_end: usize,
     pub(crate) is_move: bool,
     pub(crate) is_iterator_adaptor: bool,
-}
-
-/// Ensures `recipe` is imported in `lex`, matching the file's existing `nativeview_style` /
-/// `nativeview::prelude` / `nativeview::style` imports. Returns `None` if already in scope.
-pub(crate) fn ensure_recipe_import_change(lex: &Lex<'_>) -> Option<Change> {
-    let src = lex.src;
-    let mut style_group_insert: Option<usize> = None;
-    let mut style_single_use: Option<(usize, usize, String)> = None;
-    let mut uses_nativeview_crate = false;
-    let mut last_use_end: Option<usize> = None;
-
-    let mut i = 0usize;
-    while i < lex.len() {
-        if lex.is_ident(i, "use") {
-            let use_start = i;
-            let mut semi = i + 1;
-            while semi < lex.len() && !lex.is_punct(semi, b';') {
-                semi = lex.step_over(semi);
-            }
-            if semi >= lex.len() {
-                break;
-            }
-            let use_slice = &src[lex.tokens[use_start].start..lex.tokens[semi].end];
-            last_use_end = Some(lex.tokens[semi].end);
-            if use_slice.contains("nativeview::") {
-                uses_nativeview_crate = true;
-            }
-            if imports_recipe(lex, use_start + 1, semi) {
-                return None;
-            }
-            if style_group_insert.is_none()
-                && let Some(pos) = find_style_use_group_insert(lex, use_start + 1, semi)
-            {
-                style_group_insert = Some(pos);
-            } else if style_single_use.is_none()
-                && let Some(single) = find_style_single_use(lex, use_start + 1, semi)
-            {
-                style_single_use = Some(single);
-            }
-            i = semi + 1;
-            continue;
-        }
-        if matches!(lex.punct_byte(i), Some(b'(' | b'[' | b'{')) {
-            i = lex.close(i) + 1;
-        } else {
-            i += 1;
-        }
-    }
-
-    if let Some(pos) = style_group_insert {
-        return Some(Change::new(pos..pos, "recipe, "));
-    }
-    if let Some((item_start, item_end, item_name)) = style_single_use {
-        return Some(Change::new(item_start..item_end, format!("{{recipe, {item_name}}}")));
-    }
-
-    let nl = detect_newline(src);
-    let import_line = if uses_nativeview_crate {
-        format!("use nativeview::prelude::recipe;{nl}")
-    } else {
-        format!("use nativeview_style::recipe;{nl}")
-    };
-    if let Some(end) = last_use_end {
-        let insert_at = src[end..].find('\n').map_or(src.len(), |n| end + n + 1);
-        Some(Change::new(insert_at..insert_at, import_line))
-    } else {
-        let mut at = 0usize;
-        for line in src.split_inclusive('\n') {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("//!") || trimmed.starts_with("#![") || trimmed.is_empty() {
-                at += line.len();
-            } else {
-                break;
-            }
-        }
-        Some(Change::new(at..at, format!("{import_line}{nl}")))
-    }
-}
-
-fn imports_recipe(lex: &Lex<'_>, start: usize, end: usize) -> bool {
-    let mut i = start;
-    while i < end {
-        if lex.is_ident(i, "recipe") {
-            return true;
-        }
-        if lex.is_punct(i, b'*') {
-            let prefix = &lex.src[lex.tokens[start].start..lex.tokens[i].start];
-            if prefix.contains("nativeview_style")
-                || prefix.contains("nativeview::prelude")
-                || prefix.contains("nativeview::style")
-            {
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
-}
-
-fn is_style_import_prefix(lex: &Lex<'_>, start: usize) -> Option<usize> {
-    let mut cur = start;
-    if lex.is_punct(cur, b':') && lex.is_punct(cur + 1, b':') {
-        cur += 2;
-    }
-    if lex.is_ident(cur, "nativeview_style") && lex.is_punct(cur + 1, b':') && lex.is_punct(cur + 2, b':') {
-        return Some(cur + 3);
-    }
-    if lex.is_ident(cur, "nativeview")
-        && lex.is_punct(cur + 1, b':')
-        && lex.is_punct(cur + 2, b':')
-        && matches!(lex.ident(cur + 3), Some("prelude" | "style"))
-        && lex.is_punct(cur + 4, b':')
-        && lex.is_punct(cur + 5, b':')
-    {
-        return Some(cur + 6);
-    }
-    None
-}
-
-fn find_style_use_group_insert(lex: &Lex<'_>, start: usize, end: usize) -> Option<usize> {
-    let after = is_style_import_prefix(lex, start)?;
-    if after < end && lex.is_punct(after, b'{') && after + 1 < lex.close(after) {
-        return Some(lex.tokens[after + 1].start);
-    }
-    None
-}
-
-fn find_style_single_use(lex: &Lex<'_>, start: usize, end: usize) -> Option<(usize, usize, String)> {
-    let after = is_style_import_prefix(lex, start)?;
-    if after + 1 == end
-        && let Some(id) = lex.ident(after)
-    {
-        return Some((lex.tokens[after].start, lex.tokens[after].end, id.to_owned()));
-    }
-    None
 }
 
 pub(crate) fn find_closures_in_body(lex: &Lex<'_>, start: usize, end: usize) -> Vec<BodyClosure> {
@@ -194,13 +63,16 @@ pub(crate) fn find_closures_in_body(lex: &Lex<'_>, start: usize, end: usize) -> 
             let is_move = i > start && lex.is_ident(i - 1, "move");
             let pipe_start = lex.tokens[i].start;
             let is_iterator_adaptor = is_iterator_adaptor_arg(lex, i, start, is_move);
-            let after_pipes = if i + 1 < end
+            let (params_toks, after_pipes) = if i + 1 < end
                 && lex.is_punct(i + 1, b'|')
                 && lex.tokens[i].end == lex.tokens[i + 1].start
             {
-                Some(i + 2)
+                ((i + 1, i + 1), Some(i + 2))
             } else {
-                find_closing_pipe(lex, i + 1, end).map(|close_pipe| close_pipe + 1)
+                match find_closing_pipe(lex, i + 1, end) {
+                    Some(close_pipe) => ((i + 1, close_pipe), Some(close_pipe + 1)),
+                    None => ((i + 1, i + 1), None),
+                }
             };
             if let Some(mut body_tok) = after_pipes
                 && body_tok < end
@@ -215,15 +87,24 @@ pub(crate) fn find_closures_in_body(lex: &Lex<'_>, start: usize, end: usize) -> 
                     }
                 }
                 if body_tok < end {
-                    let body_start = lex.tokens[body_tok].start;
-                    let body_end = if lex.is_punct(body_tok, b'{') {
-                        lex.tokens[lex.close(body_tok)].end
+                    let body_start_tok = body_tok;
+                    let (body_end_tok, body_end) = if lex.is_punct(body_tok, b'{') {
+                        let c = lex.close(body_tok);
+                        (c + 1, lex.tokens[c].end)
                     } else {
-                        find_closure_expr_end(lex, body_tok, end)
+                        let end_t = find_closure_expr_end_tok(lex, body_tok, end);
+                        let end_b = if end_t > body_tok {
+                            lex.tokens[end_t - 1].end
+                        } else {
+                            lex.tokens[body_tok].end
+                        };
+                        (end_t, end_b)
                     };
                     out.push(BodyClosure {
                         pipe_start,
-                        body_start,
+                        params_toks,
+                        body_toks: (body_start_tok, body_end_tok),
+                        body_start: lex.tokens[body_start_tok].start,
                         body_end,
                         is_move,
                         is_iterator_adaptor,
@@ -234,6 +115,264 @@ pub(crate) fn find_closures_in_body(lex: &Lex<'_>, start: usize, end: usize) -> 
         i += 1;
     }
     out
+}
+
+/// Returns `true` when `closure` references at least one outer local/parameter binding whose
+/// lexical scope encloses `closure` and that is also referenced elsewhere in `comp` outside
+/// `closure` (meaning `closure` borrows that outer binding in the original code, so inserting
+/// `move` would risk E0382/E0505 and is not needed because the closure is not `'static`).
+pub(crate) fn closure_borrows_shared_outer(
+    lex: &Lex<'_>,
+    comp: &ComponentFn,
+    closure: &BodyClosure,
+    all_closures: &[BodyClosure],
+) -> bool {
+    // 1. Collect bindings whose lexical scope actually encloses `closure`:
+    //    - `comp`'s function parameters
+    //    - parameters of any ancestor closure strictly enclosing `closure`
+    //    - `let`/`for` declarations in `comp` that sit outside all non-ancestor (sibling/inner) closures.
+    let mut enclosing_outer: BTreeSet<String> = BTreeSet::new();
+    if let Some(ps) = crate::signature::params(lex.src, comp.name_span.start) {
+        enclosing_outer.extend(ps.into_iter().map(|p| p.name));
+    }
+    let mut non_ancestor_ranges: Vec<(usize, usize)> = Vec::new();
+    for other in all_closures {
+        let is_ancestor = other.pipe_start < closure.pipe_start
+            && other.body_start <= closure.pipe_start
+            && other.body_end >= closure.body_end;
+        if is_ancestor {
+            collect_closure_param_names(
+                lex,
+                other.params_toks.0,
+                other.params_toks.1,
+                &mut enclosing_outer,
+            );
+        } else {
+            let start_tok = lex
+                .tokens
+                .partition_point(|tok| tok.start < other.pipe_start);
+            non_ancestor_ranges.push((start_tok, other.body_toks.1));
+        }
+    }
+    collect_local_decls_outside(
+        lex,
+        comp.body_open + 1,
+        comp.body_close,
+        &non_ancestor_ranges,
+        &mut enclosing_outer,
+    );
+
+    // 2. Collect all bindings introduced inside `closure` (its own params, nested closure params,
+    //    and inner `let`/`for` declarations) so shadowed names are never mistaken for outer captures.
+    let mut closure_locals: BTreeSet<String> = BTreeSet::new();
+    collect_closure_param_names(lex, closure.params_toks.0, closure.params_toks.1, &mut closure_locals);
+    collect_local_decls_in_range(lex, closure.body_toks.0, closure.body_toks.1, &mut closure_locals);
+    for nested in all_closures {
+        if nested.pipe_start >= closure.body_start && nested.body_end <= closure.body_end {
+            collect_closure_param_names(
+                lex,
+                nested.params_toks.0,
+                nested.params_toks.1,
+                &mut closure_locals,
+            );
+        }
+    }
+
+    let mut used_outer: BTreeSet<String> = BTreeSet::new();
+    for t in closure.body_toks.0..closure.body_toks.1 {
+        if let Some(id) = ident_value_ref(lex, t, closure.body_toks.1)
+            && enclosing_outer.contains(id)
+            && !closure_locals.contains(id)
+        {
+            used_outer.insert(id.to_owned());
+        }
+    }
+    if used_outer.is_empty() {
+        return false;
+    }
+
+    // 3. Check if any identifier in `used_outer` is referenced anywhere else in `comp` outside
+    //    `closure` (skipping `let`/`for` binding declaration tokens themselves).
+    let closure_full_start = lex
+        .tokens
+        .partition_point(|tok| tok.start < closure.pipe_start);
+    let closure_full_end = closure.body_toks.1;
+    let mut decl_toks: BTreeSet<usize> = BTreeSet::new();
+    collect_local_decl_tokens(lex, comp.body_open + 1, comp.body_close, &mut decl_toks);
+
+    for t in comp.body_open + 1..comp.body_close {
+        if t >= closure_full_start && t < closure_full_end {
+            continue;
+        }
+        if decl_toks.contains(&t) {
+            continue;
+        }
+        if let Some(id) = ident_value_ref(lex, t, comp.body_close)
+            && used_outer.contains(id)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn collect_local_decls_outside(
+    lex: &Lex<'_>,
+    start: usize,
+    end: usize,
+    excluded: &[(usize, usize)],
+    out: &mut BTreeSet<String>,
+) {
+    let mut i = start;
+    while i < end {
+        if excluded.iter().any(|&(s, e)| i >= s && i < e) {
+            i += 1;
+            continue;
+        }
+        if lex.is_ident(i, "let") {
+            let mut pat_end = i + 1;
+            while pat_end < end
+                && !lex.is_punct(pat_end, b'=')
+                && !lex.is_punct(pat_end, b';')
+                && !(lex.is_punct(pat_end, b':') && !lex.is_punct(pat_end + 1, b':'))
+            {
+                pat_end = lex.step_over(pat_end);
+            }
+            collect_pat_ident_names(lex, i + 1, pat_end, out);
+            i = pat_end;
+            continue;
+        }
+        if lex.is_ident(i, "for") {
+            let mut pat_end = i + 1;
+            while pat_end < end && !lex.is_ident(pat_end, "in") {
+                pat_end = lex.step_over(pat_end);
+            }
+            collect_pat_ident_names(lex, i + 1, pat_end, out);
+            i = pat_end;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+/// Collects all identifier bindings introduced by closure parameters in token range `start..end`.
+pub(crate) fn collect_closure_param_names(
+    lex: &Lex<'_>,
+    start: usize,
+    end: usize,
+    out: &mut BTreeSet<String>,
+) {
+    let mut cur = start;
+    while cur < end {
+        let param_start = cur;
+        let mut colon = None;
+        while cur < end && !lex.is_punct(cur, b',') {
+            if colon.is_none() && lex.is_punct(cur, b':') && !lex.is_punct(cur + 1, b':') {
+                colon = Some(cur);
+            }
+            cur = lex.step_over(cur);
+        }
+        let pat_end = colon.unwrap_or(cur);
+        collect_pat_ident_names(lex, param_start, pat_end, out);
+        if cur < end && lex.is_punct(cur, b',') {
+            cur += 1;
+        }
+    }
+}
+
+fn collect_local_decls_in_range(
+    lex: &Lex<'_>,
+    start: usize,
+    end: usize,
+    out: &mut BTreeSet<String>,
+) {
+    let mut i = start;
+    while i < end {
+        if lex.is_ident(i, "let") {
+            let mut pat_end = i + 1;
+            while pat_end < end
+                && !lex.is_punct(pat_end, b'=')
+                && !lex.is_punct(pat_end, b';')
+                && !(lex.is_punct(pat_end, b':') && !lex.is_punct(pat_end + 1, b':'))
+            {
+                pat_end = lex.step_over(pat_end);
+            }
+            collect_pat_ident_names(lex, i + 1, pat_end, out);
+            i = pat_end;
+            continue;
+        }
+        if lex.is_ident(i, "for") {
+            let mut pat_end = i + 1;
+            while pat_end < end && !lex.is_ident(pat_end, "in") {
+                pat_end = lex.step_over(pat_end);
+            }
+            collect_pat_ident_names(lex, i + 1, pat_end, out);
+            i = pat_end;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+fn collect_local_decl_tokens(
+    lex: &Lex<'_>,
+    start: usize,
+    end: usize,
+    out: &mut BTreeSet<usize>,
+) {
+    let mut i = start;
+    while i < end {
+        if lex.is_ident(i, "let") {
+            let mut pat_end = i + 1;
+            while pat_end < end
+                && !lex.is_punct(pat_end, b'=')
+                && !lex.is_punct(pat_end, b';')
+                && !(lex.is_punct(pat_end, b':') && !lex.is_punct(pat_end + 1, b':'))
+            {
+                pat_end = lex.step_over(pat_end);
+            }
+            for t in i + 1..pat_end {
+                if lex.ident(t).is_some() {
+                    out.insert(t);
+                }
+            }
+            i = pat_end;
+            continue;
+        }
+        if lex.is_ident(i, "for") {
+            let mut pat_end = i + 1;
+            while pat_end < end && !lex.is_ident(pat_end, "in") {
+                pat_end = lex.step_over(pat_end);
+            }
+            for t in i + 1..pat_end {
+                if lex.ident(t).is_some() {
+                    out.insert(t);
+                }
+            }
+            i = pat_end;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+/// Returns the identifier at token `t` if it looks like a local variable reference (not a field
+/// access `.x`, path tail `::x`, macro `x!`, or named label/prop `x:`).
+fn ident_value_ref<'a>(lex: &'a Lex<'a>, t: usize, end: usize) -> Option<&'a str> {
+    let id = lex.ident(t)?;
+    if t > 0 && lex.is_punct(t - 1, b'.') {
+        return None;
+    }
+    if t >= 2 && lex.is_punct(t - 1, b':') && lex.is_punct(t - 2, b':') {
+        return None;
+    }
+    if t + 1 < end && lex.is_punct(t + 1, b'!') {
+        return None;
+    }
+    if t + 1 < end && lex.is_punct(t + 1, b':') && !(t + 2 < end && lex.is_punct(t + 2, b':')) {
+        return None;
+    }
+    Some(id)
 }
 
 fn can_start_closure(lex: &Lex<'_>, pipe: usize, body_start: usize) -> bool {
@@ -271,16 +410,16 @@ fn find_closing_pipe(lex: &Lex<'_>, start: usize, end: usize) -> Option<usize> {
     None
 }
 
-fn find_closure_expr_end(lex: &Lex<'_>, start: usize, end: usize) -> usize {
+fn find_closure_expr_end_tok(lex: &Lex<'_>, start: usize, end: usize) -> usize {
     let mut i = start;
     while i < end {
         match lex.punct_byte(i) {
-            Some(b',' | b';' | b')' | b']' | b'}') => return lex.tokens[i].start,
+            Some(b',' | b';' | b')' | b']' | b'}') => return i,
             Some(b'(' | b'[' | b'{') => i = lex.close(i) + 1,
             _ => i += 1,
         }
     }
-    lex.tokens[end.saturating_sub(1)].end
+    end
 }
 
 fn is_iterator_adaptor_arg(lex: &Lex<'_>, pipe: usize, body_start: usize, is_move: bool) -> bool {

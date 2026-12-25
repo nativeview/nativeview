@@ -1,0 +1,315 @@
+//! Wiring `<Recipe>Props` struct literals and builder chains (`::default()...`) across tracked
+//! files, and resolving which `#[component]` parameter maps to a recipe's variant axis.
+
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+use nativeview_view_syntax::Lex;
+
+use super::component::ComponentFn;
+use super::recipe_parse::{ParsedAxis, ParsedRecipe};
+use crate::change::Change;
+
+/// Resolves which parameter of `comp` is wired to `axis` on `recipe` (e.g. `fn Btn(kind: BtnVariant)`
+/// passing `BtnRecipeProps { variant: kind }` or `BtnRecipeProps::default().variant(kind)` returns
+/// `Some("kind")`).
+pub(crate) fn resolve_component_axis_prop(
+    def_lex: &Lex<'_>,
+    comp: &ComponentFn,
+    recipe: &ParsedRecipe,
+    axis: &ParsedAxis,
+    enum_name: &str,
+) -> Option<String> {
+    let comp_params = crate::signature::params(def_lex.src, comp.name_span.start).unwrap_or_default();
+    let param_names: BTreeSet<&str> = comp_params.iter().map(|p| p.name.as_str()).collect();
+    let props_struct_name = format!("{}Props", recipe.name);
+
+    let mut i = comp.body_open + 1;
+    while i + 1 < comp.body_close {
+        if def_lex.is_ident(i, &props_struct_name) && def_lex.is_punct(i + 1, b'{') {
+            let open = i + 1;
+            let close = def_lex.close(open);
+            if let Some(expr_ident) = struct_literal_field_ident(def_lex, open, close, &axis.name)
+                && param_names.contains(expr_ident.as_str())
+            {
+                return Some(expr_ident);
+            }
+            i = close + 1;
+            continue;
+        }
+        if def_lex.is_punct(i, b'.')
+            && i + 3 < comp.body_close
+            && def_lex.is_ident(i + 1, &axis.name)
+            && def_lex.is_punct(i + 2, b'(')
+        {
+            let open = i + 2;
+            let close = def_lex.close(open);
+            if close == open + 2
+                && let Some(arg_id) = def_lex.ident(open + 1)
+                && param_names.contains(arg_id)
+            {
+                return Some(arg_id.to_owned());
+            }
+        }
+        i += 1;
+    }
+
+    let matching_type = find_params_with_type(def_lex, comp, enum_name);
+    if matching_type.len() == 1 {
+        return matching_type.into_iter().next();
+    }
+
+    if param_names.contains(axis.name.as_str()) {
+        return Some(axis.name.clone());
+    }
+    None
+}
+
+/// Updates `<Props> { ... }` struct literals (inside `comp_body_range` adding `<axis>`, outside
+/// adding `..Default::default()`) AND `<Props>::default()...` builder chains inside
+/// `comp_body_range` (adding `.<axis>(<axis>)`). Returns `true` if at least one construction
+/// inside `comp_body_range` was wired (or already wired) to `<axis>`.
+pub(crate) fn update_props_usages_in_lex(
+    lex: &Lex<'_>,
+    props_struct_name: &str,
+    axis: &str,
+    comp_body_range: Option<Range<usize>>,
+    out: &mut Vec<Change>,
+) -> bool {
+    let mut wired_in_comp = false;
+    let mut i = 0usize;
+    while i + 1 < lex.len() {
+        if !lex.is_ident(i, props_struct_name) {
+            i += 1;
+            continue;
+        }
+        let in_comp = comp_body_range
+            .as_ref()
+            .is_some_and(|r| r.contains(&lex.tokens[i].start));
+
+        if in_comp
+            && i + 5 < lex.len()
+            && lex.is_punct(i + 1, b':')
+            && lex.is_punct(i + 2, b':')
+            && lex.is_ident(i + 3, "default")
+            && lex.is_punct(i + 4, b'(')
+            && lex.close(i + 4) == i + 5
+        {
+            let default_close = i + 5;
+            if !method_chain_has_call(lex, default_close + 1, axis) {
+                let pos = lex.tokens[default_close].end;
+                out.push(Change::new(pos..pos, format!(".{axis}({axis})")));
+            }
+            wired_in_comp = true;
+            i = default_close + 1;
+            continue;
+        }
+
+        if lex.is_punct(i + 1, b'{') {
+            let preceded_by_arrow =
+                i >= 2 && lex.is_punct(i - 2, b'-') && lex.is_punct(i - 1, b'>');
+            let preceded_by_type_kw = i > 0
+                && matches!(
+                    lex.ident(i - 1),
+                    Some("struct" | "impl" | "trait" | "for" | "where")
+                );
+            if preceded_by_arrow || preceded_by_type_kw {
+                i += 1;
+                continue;
+            }
+            let open = i + 1;
+            let close = lex.close(open);
+            let inside_text = &lex.src[lex.tokens[open].end..lex.tokens[close].start];
+            let (has_field, has_rest) = struct_literal_has_field_or_rest(lex, open, close, axis);
+            if in_comp {
+                if !has_field {
+                    let pos = lex.tokens[open].end;
+                    if inside_text.trim().is_empty() {
+                        out.push(Change::new(pos..pos, format!(" {axis} ")));
+                    } else {
+                        out.push(Change::new(pos..pos, format!(" {axis},")));
+                    }
+                }
+                wired_in_comp = true;
+            } else if !has_rest && !has_field {
+                let close_start = lex.tokens[close].start;
+                if inside_text.trim().is_empty() {
+                    out.push(Change::new(
+                        close_start..close_start,
+                        " ..Default::default() ",
+                    ));
+                } else {
+                    let prev_tok = close - 1;
+                    let has_comma = lex.is_punct(prev_tok, b',');
+                    let insert = if has_comma {
+                        " ..Default::default()"
+                    } else {
+                        ", ..Default::default()"
+                    };
+                    out.push(Change::new(
+                        lex.tokens[prev_tok].end..lex.tokens[prev_tok].end,
+                        insert,
+                    ));
+                }
+            }
+            i = close + 1;
+            continue;
+        }
+        i += 1;
+    }
+    wired_in_comp
+}
+
+fn find_params_with_type(lex: &Lex<'_>, comp: &ComponentFn, enum_name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = comp.params_open + 1;
+    let end = comp.params_close;
+    while cur < end {
+        while cur + 1 < end && lex.is_punct(cur, b'#') && lex.is_punct(cur + 1, b'[') {
+            cur = lex.close(cur + 1) + 1;
+        }
+        if cur < end && lex.is_ident(cur, "mut") {
+            cur += 1;
+        }
+        let Some(pname) = lex.ident(cur) else {
+            cur += 1;
+            continue;
+        };
+        cur += 1;
+        if cur < end && lex.is_punct(cur, b':') {
+            cur += 1;
+            let ty_start = cur;
+            while cur < end && !lex.is_punct(cur, b',') {
+                cur = lex.step_over(cur);
+            }
+            if ty_start < cur {
+                let ty_text = lex.src[lex.tokens[ty_start].start..lex.tokens[cur - 1].end].trim();
+                let tail = ty_text.rsplit("::").next().unwrap_or(ty_text).trim();
+                if tail == enum_name {
+                    out.push(pname.to_owned());
+                }
+            }
+        }
+        while cur < end && !lex.is_punct(cur, b',') {
+            cur = lex.step_over(cur);
+        }
+        if cur < end && lex.is_punct(cur, b',') {
+            cur += 1;
+        }
+    }
+    out
+}
+
+fn method_chain_has_call(lex: &Lex<'_>, start: usize, method: &str) -> bool {
+    let mut cur = start;
+    while cur + 2 < lex.len() && lex.is_punct(cur, b'.') {
+        let Some(name) = lex.ident(cur + 1) else { break };
+        let mut after_name = cur + 2;
+        if after_name + 2 < lex.len()
+            && lex.is_punct(after_name, b':')
+            && lex.is_punct(after_name + 1, b':')
+            && lex.is_punct(after_name + 2, b'<')
+        {
+            after_name += 3;
+            let mut depth = 1usize;
+            while after_name < lex.len() && depth > 0 {
+                match lex.punct_byte(after_name) {
+                    Some(b'<') => depth += 1,
+                    Some(b'>') => depth -= 1,
+                    _ => {}
+                }
+                after_name += 1;
+            }
+        }
+        if after_name < lex.len() && lex.is_punct(after_name, b'(') {
+            if name == method {
+                return true;
+            }
+            cur = lex.close(after_name) + 1;
+        } else {
+            break;
+        }
+    }
+    false
+}
+
+fn struct_literal_has_field_or_rest(
+    lex: &Lex<'_>,
+    open: usize,
+    close: usize,
+    field: &str,
+) -> (bool, bool) {
+    let mut has_field = false;
+    let mut has_rest = false;
+    let mut cur = open + 1;
+    while cur < close {
+        while cur + 1 < close && lex.is_punct(cur, b'#') && lex.is_punct(cur + 1, b'[') {
+            cur = lex.close(cur + 1) + 1;
+        }
+        if cur >= close {
+            break;
+        }
+        if cur + 1 < close && lex.is_punct(cur, b'.') && lex.is_punct(cur + 1, b'.') {
+            has_rest = true;
+            break;
+        }
+        if let Some(name) = lex.ident(cur) {
+            let next = cur + 1;
+            let is_named_or_shorthand = next == close
+                || lex.is_punct(next, b',')
+                || (lex.is_punct(next, b':') && !(next + 1 < close && lex.is_punct(next + 1, b':')));
+            if is_named_or_shorthand && name == field {
+                has_field = true;
+            }
+        }
+        while cur < close && !lex.is_punct(cur, b',') {
+            cur = lex.step_over(cur);
+        }
+        if cur < close && lex.is_punct(cur, b',') {
+            cur += 1;
+        }
+    }
+    (has_field, has_rest)
+}
+
+fn struct_literal_field_ident(
+    lex: &Lex<'_>,
+    open: usize,
+    close: usize,
+    field: &str,
+) -> Option<String> {
+    let mut cur = open + 1;
+    while cur < close {
+        while cur + 1 < close && lex.is_punct(cur, b'#') && lex.is_punct(cur + 1, b'[') {
+            cur = lex.close(cur + 1) + 1;
+        }
+        if cur >= close
+            || (cur + 1 < close && lex.is_punct(cur, b'.') && lex.is_punct(cur + 1, b'.'))
+        {
+            break;
+        }
+        if let Some(name) = lex.ident(cur) {
+            let field_start = cur;
+            let mut field_end = cur;
+            while field_end < close && !lex.is_punct(field_end, b',') {
+                field_end = lex.step_over(field_end);
+            }
+            if name == field {
+                if field_start + 1 == field_end {
+                    return Some(name.to_owned());
+                }
+                if field_start + 2 < field_end
+                    && lex.is_punct(field_start + 1, b':')
+                    && field_start + 3 == field_end
+                    && let Some(val_id) = lex.ident(field_start + 2)
+                {
+                    return Some(val_id.to_owned());
+                }
+            }
+            cur = field_end + usize::from(field_end < close && lex.is_punct(field_end, b','));
+            continue;
+        }
+        cur = lex.step_over(cur);
+    }
+    None
+}

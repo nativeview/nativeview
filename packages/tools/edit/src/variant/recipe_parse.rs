@@ -6,6 +6,7 @@ use nativeview_view_syntax::{is_macro_rules_at, ByteSpan, Lex};
 pub(crate) struct ParsedRecipe {
     pub(crate) name: String,
     pub(crate) extends: Option<String>,
+    pub(crate) override_for: Option<String>,
     pub(crate) body_open: usize,
     pub(crate) body_close: usize,
     pub(crate) base_section: Option<BaseSection>,
@@ -99,6 +100,7 @@ fn parse_recipe_body(lex: &Lex<'_>, start: usize, end: usize) -> Option<ParsedRe
     let name = lex.ident(cur + 1)?.to_owned();
     cur += 2;
     let mut extends = None;
+    let mut override_for = None;
     if cur < end && lex.is_ident(cur, "extends") {
         cur += 1;
         let path_start = lex.tokens.get(cur)?.start;
@@ -107,6 +109,14 @@ fn parse_recipe_body(lex: &Lex<'_>, start: usize, end: usize) -> Option<ParsedRe
         }
         let path_end = lex.tokens[cur - 1].end;
         extends = Some(lex.src[path_start..path_end].trim().to_owned());
+    } else if cur < end && lex.is_ident(cur, "for") {
+        cur += 1;
+        let path_start = lex.tokens.get(cur)?.start;
+        while cur < end && !lex.is_punct(cur, b'{') {
+            cur += 1;
+        }
+        let path_end = lex.tokens[cur - 1].end;
+        override_for = Some(lex.src[path_start..path_end].trim().to_owned());
     }
     if cur >= end || !lex.is_punct(cur, b'{') {
         return None;
@@ -142,10 +152,27 @@ fn parse_recipe_body(lex: &Lex<'_>, start: usize, end: usize) -> Option<ParsedRe
         }
         match sec_name {
             "base" => {
-                let line_s = lex.src[..lex.tokens[s].start].rfind('\n').map_or(0, |n| n + 1);
-                let after = lex.tokens[sec_end_tok].end;
-                let line_e = lex.src[after..].find('\n').map_or(after, |n| after + n + 1);
-                let full_span = ByteSpan::new(line_s, line_e);
+                let tok_start = lex.tokens[s].start;
+                let tok_end = lex.tokens[sec_end_tok].end;
+                let line_s = lex.src[..tok_start].rfind('\n').map_or(0, |n| n + 1);
+                let line_e = lex.src[tok_end..].find('\n').map_or(lex.src.len(), |n| tok_end + n + 1);
+                let only_ws_before = lex.src[line_s..tok_start]
+                    .bytes()
+                    .all(|b| b == b' ' || b == b'\t');
+                let only_ws_after = lex.src[tok_end..line_e]
+                    .bytes()
+                    .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
+                let full_span = if only_ws_before && only_ws_after {
+                    ByteSpan::new(line_s, line_e)
+                } else {
+                    let mut end_off = tok_end;
+                    while end_off < lex.src.len()
+                        && matches!(lex.src.as_bytes()[end_off], b' ' | b'\t')
+                    {
+                        end_off += 1;
+                    }
+                    ByteSpan::new(tok_start, end_off)
+                };
                 let entries = parse_slot_entries(lex, val_open + 1, val_close);
                 base_section = Some(BaseSection { full_span, entries });
             }
@@ -171,6 +198,7 @@ fn parse_recipe_body(lex: &Lex<'_>, start: usize, end: usize) -> Option<ParsedRe
     Some(ParsedRecipe {
         name,
         extends,
+        override_for,
         body_open,
         body_close,
         base_section,

@@ -7,6 +7,31 @@ use std::sync::Arc;
 use crate::change::Patch;
 use crate::document::Document;
 use crate::edit::{Edit, EditError};
+use crate::rollback::rebase_steps;
+
+/// Monotonic identifier assigned to each recorded history step in a [`Project`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StepId(pub u64);
+
+/// Outcome of rolling back one or more specific [`StepId`]s via [`Project::rollback_step`] or
+/// [`Project::rollback_steps`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RollbackOutcome {
+    /// Rolled back the targeted step(s); apply the returned [`DiskOp`]s to sync files on disk.
+    Reverted(Vec<DiskOp>),
+    /// Every targeted step was already undone or dropped before rollback ran (no files changed).
+    AlreadyUndone,
+    /// Rolling back would conflict with newer overlapping edits on these paths; left the project
+    /// and newer edits untouched.
+    Conflicted(Vec<PathBuf>),
+}
+
+/// One recorded entry on the undo or redo stack.
+#[derive(Debug, Clone)]
+pub(crate) struct HistoryStep {
+    pub(crate) id: StepId,
+    pub(crate) ops: Vec<StepOp>,
+}
 
 /// One file operation recorded in a unified history step.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,13 +110,14 @@ impl DiskOp {
 /// files) so a multi-file step is never half-undone.
 #[derive(Debug, Clone, Default)]
 pub struct Project {
-    files: BTreeMap<PathBuf, Document>,
+    pub(crate) files: BTreeMap<PathBuf, Document>,
+    next_step_id: u64,
     /// Undo stack, oldest first. Each `Edited` stores the inverse patch from the current text back
     /// to before the step; each `Created` stores the exact created text to verify before deleting.
-    undo: Vec<Vec<StepOp>>,
+    pub(crate) undo: Vec<HistoryStep>,
     /// Redo stack, oldest first (top is the next step to redo). Each `Edited` stores the forward
     /// patch from the current text; each `Created` stores the text to recreate.
-    redo: Vec<Vec<StepOp>>,
+    pub(crate) redo: Vec<HistoryStep>,
 }
 
 impl Project {
@@ -195,15 +221,16 @@ impl Project {
     /// Atomically validates and applies a multi-file step, pushing one unified undo entry and
     /// clearing redo.
     ///
+    /// Returns `(Some(step_id), disk_ops)` when a step was recorded, or `(None, Vec::new())` if
+    /// all operations were no-ops (leaving undo/redo history untouched).
+    ///
     /// Multiple operations targeting the same path within one step are composed cleanly (`Edited`
     /// + `Edited` compose into one exact `Patch`; `Created` + `Edited` fuse into one `Created`).
-    /// No-op edits are ignored; if no effective operations remain, returns `Ok(Vec::new())`
-    /// without touching undo/redo history.
     ///
     /// # Errors
     /// Fails atomically (leaving every document and history unchanged) if any edited file is
     /// missing, any created file already exists, or any patch does not fit its target file.
-    pub fn apply_step(&mut self, ops: Vec<StepOp>) -> Result<Vec<DiskOp>, EditError> {
+    pub fn apply_step(&mut self, ops: Vec<StepOp>) -> Result<(Option<StepId>, Vec<DiskOp>), EditError> {
         // Stage and normalize per path in insertion order before mutating `self`.
         enum Staged {
             Edited { before: String, current: String, patch: Patch },
@@ -288,11 +315,16 @@ impl Project {
             }
         }
 
-        if !undo_step.is_empty() {
-            self.undo.push(undo_step);
+        let step_id = if !undo_step.is_empty() {
+            self.next_step_id += 1;
+            let id = StepId(self.next_step_id);
+            self.undo.push(HistoryStep { id, ops: undo_step });
             self.redo.clear();
-        }
-        Ok(disk_ops)
+            Some(id)
+        } else {
+            None
+        };
+        Ok((step_id, disk_ops))
     }
 
     /// Takes over `text` saved externally on disk for `path`, rebasing both undo and redo stacks.
@@ -338,14 +370,14 @@ impl Project {
     /// next valid step, or returns `None`.
     pub fn undo(&mut self) -> Option<Vec<DiskOp>> {
         while let Some(step) = self.undo.pop() {
-            if !self.can_apply_undo_step(&step) {
-                let blocked: HashSet<PathBuf> = step.iter().map(|op| op.path().to_path_buf()).collect();
+            if !self.can_apply_undo_step(&step.ops) {
+                let blocked: HashSet<PathBuf> = step.ops.iter().map(|op| op.path().to_path_buf()).collect();
                 rebase_steps(&mut self.undo, &HashMap::new(), &blocked);
                 continue;
             }
-            let mut redo_step = Vec::with_capacity(step.len());
-            let mut disk_ops = Vec::with_capacity(step.len());
-            for op in step {
+            let mut redo_step = Vec::with_capacity(step.ops.len());
+            let mut disk_ops = Vec::with_capacity(step.ops.len());
+            for op in step.ops {
                 match op {
                     StepOp::Edited { path, patch } => {
                         let doc = self.files.get_mut(&path).expect("verified existing doc");
@@ -363,31 +395,23 @@ impl Project {
                     }
                 }
             }
-            self.redo.push(redo_step);
+            self.redo.push(HistoryStep { id: step.id, ops: redo_step });
             return Some(disk_ops);
         }
         None
     }
 
-    /// Undoes the most recent unified step and discards it from the redo stack (used for automatic
-    /// rollback when a build rejects an automated edit).
-    pub fn rollback_last(&mut self) -> Option<Vec<DiskOp>> {
-        let disk_ops = self.undo()?;
-        self.redo.pop();
-        Some(disk_ops)
-    }
-
     /// Redoes the most recently undone unified step, returning the resulting [`DiskOp`]s.
     pub fn redo(&mut self) -> Option<Vec<DiskOp>> {
         while let Some(step) = self.redo.pop() {
-            if !self.can_apply_redo_step(&step) {
-                let blocked: HashSet<PathBuf> = step.iter().map(|op| op.path().to_path_buf()).collect();
+            if !self.can_apply_redo_step(&step.ops) {
+                let blocked: HashSet<PathBuf> = step.ops.iter().map(|op| op.path().to_path_buf()).collect();
                 rebase_steps(&mut self.redo, &HashMap::new(), &blocked);
                 continue;
             }
-            let mut undo_step = Vec::with_capacity(step.len());
-            let mut disk_ops = Vec::with_capacity(step.len());
-            for op in step {
+            let mut undo_step = Vec::with_capacity(step.ops.len());
+            let mut disk_ops = Vec::with_capacity(step.ops.len());
+            for op in step.ops {
                 match op {
                     StepOp::Edited { path, patch } => {
                         let doc = self.files.get_mut(&path).expect("verified existing doc");
@@ -405,7 +429,7 @@ impl Project {
                     }
                 }
             }
-            self.undo.push(undo_step);
+            self.undo.push(HistoryStep { id: step.id, ops: undo_step });
             return Some(disk_ops);
         }
         None
@@ -431,13 +455,19 @@ impl Project {
         if again { self.redo.len() } else { self.undo.len() }
     }
 
+    /// Identifier of the top undo step (or top redo step when `again` is true).
+    pub fn top_step_id(&self, again: bool) -> Option<StepId> {
+        let stack = if again { &self.redo } else { &self.undo };
+        stack.last().map(|s| s.id)
+    }
+
     /// Paths touched by the top undo step (or top redo step when `again` is true).
     pub fn next_step_paths(&self, again: bool) -> Option<Vec<PathBuf>> {
         let stack = if again { &self.redo } else { &self.undo };
-        stack.last().map(|step| step.iter().map(|op| op.path().to_path_buf()).collect())
+        stack.last().map(|step| step.ops.iter().map(|op| op.path().to_path_buf()).collect())
     }
 
-    fn can_apply_undo_step(&self, step: &[StepOp]) -> bool {
+    pub(crate) fn can_apply_undo_step(&self, step: &[StepOp]) -> bool {
         step.iter().all(|op| match op {
             StepOp::Edited { path, patch } => self.files.get(path).is_some_and(|d| patch.fits(d.text())),
             StepOp::Created { path, text } => self.files.get(path).is_some_and(|d| d.text() == text.as_str()),
@@ -450,73 +480,4 @@ impl Project {
             StepOp::Created { path, .. } => !self.files.contains_key(path),
         })
     }
-}
-
-/// Moves history `steps` (oldest first, top applies to the text before `external`) past external
-/// saves in `external` and deleted/conflicting files in `initially_blocked`.
-///
-/// Whenever any op in a step touches an external save or a blocked file, that entire step is
-/// dropped and **every** file in that step is added to `blocked` so no older step on those files
-/// can apply out of order and no multi-file step is ever half-undone.
-fn rebase_steps(
-    steps: &mut Vec<Vec<StepOp>>,
-    external: &HashMap<PathBuf, Patch>,
-    initially_blocked: &HashSet<PathBuf>,
-) {
-    let mut pending = external.clone();
-    let mut blocked = initially_blocked.clone();
-    let mut kept = Vec::with_capacity(steps.len());
-
-    for step in steps.iter().rev() {
-        let touches_blocked = step.iter().any(|op| blocked.contains(op.path()));
-        if touches_blocked {
-            for op in step {
-                blocked.insert(op.path().to_path_buf());
-            }
-            continue;
-        }
-        let mut rebased_ops = Vec::with_capacity(step.len());
-        let mut next_pending_updates: Vec<(PathBuf, Patch)> = Vec::new();
-        let mut conflict = false;
-
-        for op in step {
-            match op {
-                StepOp::Edited { path, patch } => {
-                    if let Some(other) = pending.get(path) {
-                        if let (Some(after), Some(before)) = (patch.after(other), other.after(patch)) {
-                            rebased_ops.push(StepOp::Edited { path: path.clone(), patch: after });
-                            next_pending_updates.push((path.clone(), before));
-                        } else {
-                            conflict = true;
-                            break;
-                        }
-                    } else {
-                        rebased_ops.push(op.clone());
-                    }
-                }
-                StepOp::Created { path, .. } => {
-                    // Any non-empty foreign edit on a created file invalidates deleting it on undo.
-                    if pending.get(path).is_some_and(|p| !p.is_empty()) {
-                        conflict = true;
-                        break;
-                    }
-                    rebased_ops.push(op.clone());
-                }
-            }
-        }
-
-        if conflict {
-            for op in step {
-                blocked.insert(op.path().to_path_buf());
-            }
-        } else {
-            for (path, before) in next_pending_updates {
-                pending.insert(path, before);
-            }
-            kept.push(rebased_ops);
-        }
-    }
-
-    kept.reverse();
-    *steps = kept;
 }

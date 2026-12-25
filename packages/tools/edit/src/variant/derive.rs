@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 
 use nativeview_view_syntax::{is_macro_rules_at, is_rust_keyword, ByteSpan, Lex, ViewArg};
 
-use super::closures::{ensure_recipe_import_change, find_closures_in_body};
+use super::closures::{closure_borrows_shared_outer, find_closures_in_body};
+use super::tw_import::{file_has_remaining_tw_macro, plan_recipe_and_tw_imports};
 use super::{
-    component_bound_names, detect_newline, generated_enum_name, insert_variant_prop_change,
-    line_indent, ComponentFn, SharedStyle,
+    component_bound_names, declared_type_names, detect_newline, generated_enum_name,
+    insert_variant_prop_change, line_indent, ComponentFn, SharedStyle,
 };
 use crate::change::{display_position, Change};
 use crate::edit::EditError;
@@ -37,6 +38,11 @@ pub(crate) fn plan_first_variant(
     comp: &ComponentFn,
     variant_name: &str,
 ) -> Result<FirstVariantPlan, EditError> {
+    if variant_name == "Default" {
+        return Err(EditError::Variant(
+            "`Default` is already used as the baseline variant; choose another name".into(),
+        ));
+    }
     let source = Source::new(*lex);
     let literals = collect_class_literals(&source, comp);
     if literals.is_empty() {
@@ -47,44 +53,61 @@ pub(crate) fn plan_first_variant(
     }
     let shared = collect_shared_styles(lex, comp);
 
+    let recipe_name = format!("{}Recipe", comp.name);
+    let existing_types = declared_type_names(lex);
+    for generated in [
+        recipe_name.clone(),
+        format!("{recipe_name}Props"),
+        format!("{recipe_name}Slots"),
+        format!("{recipe_name}Resolved"),
+    ] {
+        if existing_types.contains(&generated) {
+            return Err(EditError::Variant(format!(
+                "type `{generated}` already exists in this file; rename it before deriving a variant"
+            )));
+        }
+    }
+
     let bound = component_bound_names(lex, comp);
-    let is_used = |name: &str| bound.iter().any(|b| b == name);
-    let axis = if !is_used("variant") {
+    let is_axis_available = |cand: &str| {
+        !bound.contains(cand) && !existing_types.contains(&generated_enum_name(&recipe_name, cand))
+    };
+    let axis = if is_axis_available("variant") {
         "variant".to_owned()
-    } else if !is_used("look") {
+    } else if is_axis_available("look") {
         "look".to_owned()
     } else {
         let mut idx = 2usize;
         loop {
             let cand = format!("style_variant_{idx}");
-            if !is_used(&cand) {
+            if is_axis_available(&cand) {
                 break cand;
             }
             idx += 1;
         }
     };
-    let binding = if !is_used("look") {
+    let binding = if !bound.contains("look") && axis != "look" {
         "look".to_owned()
+    } else if !bound.contains("recipe_look") && axis != "recipe_look" {
+        "recipe_look".to_owned()
     } else {
         let mut idx = 2usize;
         loop {
             let cand = format!("recipe_look_{idx}");
-            if !is_used(&cand) {
+            if !bound.contains(&cand) && axis != cand {
                 break cand;
             }
             idx += 1;
         }
     };
 
-    let recipe_name = format!("{}Recipe", comp.name);
     let enum_name = generated_enum_name(&recipe_name, &axis);
     let slot_names = assign_slot_names(&literals);
 
     let mut changes: Vec<Change> = Vec::new();
-
-    if let Some(import_change) = ensure_recipe_import_change(lex) {
-        changes.push(import_change);
-    }
+    let replaced_spans: Vec<ByteSpan> = literals.iter().map(|l| l.replace_span).collect();
+    let remove_tw = !file_has_remaining_tw_macro(lex, &replaced_spans);
+    changes.extend(plan_recipe_and_tw_imports(lex, remove_tw));
 
     let nl = detect_newline(lex.src);
     let indent = line_indent(lex.src, comp.item_start);
@@ -102,12 +125,20 @@ pub(crate) fn plan_first_variant(
     changes.push(insert_variant_prop_change(lex, comp, &axis, &enum_name));
 
     let body_open_end = lex.tokens[comp.body_open].end;
-    let body_indent = if comp.body_open + 1 < comp.body_close {
-        line_indent(lex.src, lex.tokens[comp.body_open + 1].start).to_owned()
+    let body_close_start = lex.tokens[comp.body_close].start;
+    let is_single_line_body = !lex.src[body_open_end..body_close_start].contains('\n');
+    let props_init = if is_single_line_body {
+        format!(" let {binding} = {recipe_name}Props {{ {axis} }};")
     } else {
-        format!("{indent}    ")
+        let body_indent = if comp.body_open + 1 < comp.body_close
+            && lex.src[body_open_end..lex.tokens[comp.body_open + 1].start].contains('\n')
+        {
+            line_indent(lex.src, lex.tokens[comp.body_open + 1].start).to_owned()
+        } else {
+            format!("{indent}    ")
+        };
+        format!("{nl}{body_indent}let {binding} = {recipe_name}Props {{ {axis} }};")
     };
-    let props_init = format!("{nl}{body_indent}let {binding} = {recipe_name}Props {{ {axis} }};");
     changes.push(Change::new(body_open_end..body_open_end, props_init));
 
     let mut replaced_offsets = Vec::with_capacity(literals.len());
@@ -128,7 +159,10 @@ pub(crate) fn plan_first_variant(
         let encloses_replacement = replaced_offsets
             .iter()
             .any(|&off| off >= closure.body_start && off < closure.body_end);
-        if encloses_replacement && added_moves.insert(closure.pipe_start) {
+        if encloses_replacement
+            && !closure_borrows_shared_outer(lex, comp, closure, &closures)
+            && added_moves.insert(closure.pipe_start)
+        {
             changes.push(Change::new(closure.pipe_start..closure.pipe_start, "move "));
         }
     }
@@ -156,19 +190,20 @@ fn collect_class_literals(source: &Source<'_>, comp: &ComponentFn) -> Vec<Collec
     body_elements.sort_by_key(|e| e.tag_span.start);
     let first_elem_start = body_elements.first().map(|e| e.tag_span.start);
 
+    let mut class_arg_hints: Vec<(ByteSpan, &nativeview_view_syntax::ElementNode, bool)> = Vec::new();
     for elem in body_elements {
+        let is_outermost = first_elem_start == Some(elem.tag_span.start);
         for arg in elem.args.iter().flatten() {
             if let ViewArg::Named { name, value, .. } = arg
                 && name == "class"
-                && source.string_in(value.span).is_ok()
             {
-                let is_outermost = first_elem_start == Some(elem.tag_span.start);
-                let hint = element_slot_hint(source, elem, is_outermost);
-                collected.push(CollectedLiteral {
-                    replace_span: value.span,
-                    raw_lit: value.span.slice(lex.src).to_owned(),
-                    hint,
-                });
+                if source.string_in(value.span).is_ok() {
+                    let raw_lit = value.span.slice(lex.src).to_owned();
+                    let hint = element_slot_hint(source, elem, is_outermost, &raw_lit);
+                    collected.push(CollectedLiteral { replace_span: value.span, raw_lit, hint });
+                } else {
+                    class_arg_hints.push((value.span, elem, is_outermost));
+                }
             }
         }
     }
@@ -184,12 +219,15 @@ fn collect_class_literals(source: &Source<'_>, comp: &ComponentFn) -> Vec<Collec
             continue;
         }
         if let Some((call_span, lit_span, next_i)) = match_tw_macro(lex, i, comp.body_close) {
-            let hint = tw_context_hint(lex, comp.body_open + 1, i);
-            collected.push(CollectedLiteral {
-                replace_span: call_span,
-                raw_lit: lit_span.slice(lex.src).to_owned(),
-                hint,
-            });
+            let raw_lit = lit_span.slice(lex.src).to_owned();
+            let hint = class_arg_hints
+                .iter()
+                .find(|(span, _, _)| call_span.start >= span.start && call_span.end <= span.end)
+                .map(|(_, elem, is_outermost)| {
+                    element_slot_hint(source, elem, *is_outermost, &raw_lit)
+                })
+                .unwrap_or_else(|| tw_context_hint(lex, comp.body_open + 1, i));
+            collected.push(CollectedLiteral { replace_span: call_span, raw_lit, hint });
             i = next_i;
             continue;
         }
@@ -386,27 +424,53 @@ fn nested_item_spans(lex: &Lex<'_>, start: usize, end: usize) -> Vec<ByteSpan> {
     spans
 }
 
-fn element_slot_hint(source: &Source<'_>, elem: &nativeview_view_syntax::ElementNode, is_outermost: bool) -> String {
+fn element_slot_hint(
+    source: &Source<'_>,
+    elem: &nativeview_view_syntax::ElementNode,
+    is_outermost: bool,
+    raw_class_lit: &str,
+) -> String {
     if is_outermost {
         return "root".to_owned();
     }
-    for arg in elem.args.iter().flatten() {
-        if let ViewArg::Named { name, value, .. } = arg
-            && name == "slot"
-            && let Some(shown) = source.shown(value.span)
-            && let Some(clean) = sanitize_slot_ident(&shown)
-        {
-            return clean;
+    for attr in ["slot", "test_id", "role"] {
+        for arg in elem.args.iter().flatten() {
+            if let ViewArg::Named { name, value, .. } = arg
+                && name == attr
+                && let Some(shown) = source.shown(value.span)
+                && let Some(clean) = sanitize_slot_ident(&shown)
+            {
+                return clean;
+            }
         }
     }
     let tag = elem.tag_name();
     if tag == "Text" {
         if let Some(ViewArg::Positional { value, .. }) = elem.args.iter().flatten().next() {
+            if let Some(shown) = source.shown(value.span)
+                && let Some(clean) = sanitize_slot_ident(&shown)
+                && clean.len() <= 18
+                && !clean.contains('_')
+            {
+                return clean;
+            }
             let raw = value.span.slice(source.src()).trim();
             if let Some(clean) = sanitize_slot_ident(raw)
                 && matches!(
                     clean.as_str(),
-                    "label" | "title" | "subtitle" | "heading" | "caption" | "value" | "description" | "badge"
+                    "label"
+                        | "title"
+                        | "subtitle"
+                        | "heading"
+                        | "caption"
+                        | "value"
+                        | "description"
+                        | "badge"
+                        | "name"
+                        | "status"
+                        | "meta"
+                        | "count"
+                        | "delta"
                 )
             {
                 return clean;
@@ -416,13 +480,36 @@ fn element_slot_hint(source: &Source<'_>, elem: &nativeview_view_syntax::Element
     }
     match tag {
         "Icon" | "Svg" | "SvgIcon" | "Graphic" => "icon".to_owned(),
-        "Button" => "button".to_owned(),
-        "Input" => "input".to_owned(),
+        "Button" | "IconButton" => "button".to_owned(),
+        "Input" | "TextArea" => "input".to_owned(),
         "Badge" => "badge".to_owned(),
         "Card" => "card".to_owned(),
+        "Avatar" => "avatar".to_owned(),
+        "Separator" | "Divider" => "divider".to_owned(),
+        "ScrollView" => "scroll".to_owned(),
+        "Image" => "image".to_owned(),
         "LeafNode" => "leaf".to_owned(),
-        "Node" => "slot".to_owned(),
+        "Node" => node_class_hint(raw_class_lit).to_owned(),
         other => sanitize_slot_ident(&to_snake_case(other)).unwrap_or_else(|| "slot".to_owned()),
+    }
+}
+
+fn node_class_hint(raw_class_lit: &str) -> &'static str {
+    let tokens: Vec<&str> = raw_class_lit.trim_matches('"').split_whitespace().collect();
+    if tokens.iter().any(|t| *t == "bg-card" || *t == "bg-popover") {
+        "card"
+    } else if tokens.iter().any(|t| *t == "rounded-full") {
+        "pill"
+    } else if tokens.iter().any(|t| *t == "border-b" || *t == "border-t") {
+        "bar"
+    } else if tokens.iter().any(|t| *t == "grid" || t.starts_with("grid-cols-")) {
+        "grid"
+    } else if tokens.iter().any(|t| *t == "flex-row") {
+        "row"
+    } else if tokens.iter().any(|t| *t == "flex-col") {
+        "stack"
+    } else {
+        "panel"
     }
 }
 

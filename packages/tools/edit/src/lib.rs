@@ -47,6 +47,7 @@ mod literal;
 mod live;
 mod project;
 mod read;
+mod rollback;
 mod signature;
 mod source;
 #[cfg(test)]
@@ -57,7 +58,7 @@ pub use change::{Change, Hunk, Patch};
 pub use document::Document;
 pub use edit::{made_by_position, Edit, EditError, Input};
 pub use live::{live_edits, LiveEdit, NeedsBuild};
-pub use project::{DiskOp, Project, StepOp};
+pub use project::{DiskOp, Project, RollbackOutcome, StepId, StepOp};
 pub use read::{read, Asked, Code, Value};
 pub use signature::{component, is_literal, params, Param};
-pub use variant::{enclosing_component, shared_styles, SharedStyle, VariantAdded};
+pub use variant::{component_has_recipe, enclosing_component, shared_styles, SharedStyle, VariantAdded};

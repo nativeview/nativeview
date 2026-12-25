@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use nativeview_hash::xxh64;
 
-use crate::{Change, DiskOp, Edit, EditError, Hunk, Patch, Project, StepOp};
+use crate::{Change, DiskOp, Edit, EditError, Hunk, Patch, Project, StepId, StepOp};
 
 fn p(name: &str) -> PathBuf {
     PathBuf::from(name)
@@ -37,7 +37,8 @@ fn multi_file_atomic_edit_undo_redo_restores_exact_bytes() {
         StepOp::Edited { path: p("src/c.rs"), patch: text_patch(files[2].1, "gap-2", "gap-4") },
         StepOp::Created { path: p("src/new_comp.rs"), text: "pub fn NewComp() {}\n".into() },
     ];
-    let disk = project.apply_step(ops).unwrap();
+    let (id1, disk) = project.apply_step(ops).unwrap();
+    assert_eq!(id1, Some(StepId(1)));
     assert_eq!(disk.len(), 4);
     assert!(project.can_undo() && !project.can_redo());
 
@@ -306,7 +307,7 @@ fn randomized_multi_file_edit_foreign_save_and_undo_redo_fuzz() {
                     text: format!("pub const GEN_{created_counter}: u32 = {step_idx};\n"),
                 });
             }
-            let disk = project.apply_step(ops).unwrap();
+            let (_, disk) = project.apply_step(ops).unwrap();
             if !disk.is_empty() {
                 clean_snapshots.push(snapshot(&project));
             }
