@@ -53,6 +53,11 @@ pub use crypto::{
 pub use crypto::{sha256_hex_file, sign_ed25519_domain_from_seed, verify_sha256_file};
 pub use direct::{DirectUpdaterEngine, ProgressThrottle};
 pub use error::{UpdaterError, updater_error_to_status};
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::{
+    PlatformBridgeApplier, has_platform_bridge, register_platform_bridge,
+    unregister_platform_bridge,
+};
 pub use policy::{
     DEFAULT_HEALTH_WATCHDOG_MS, MAX_BLACKLIST_ENTRIES, MAX_BOOT_ATTEMPTS, MAX_MANIFEST_BYTES,
     MAX_OTA_ASSET_BYTES, MAX_STATE_FILE_BYTES, MAX_WASM_BYTES, MIN_CHECK_INTERVAL_MS,

@@ -70,6 +70,7 @@ workspace:
   - packages/modules/time-picker/dart
   - packages/modules/toggle/dart
   - packages/modules/tv/dart
+  - packages/modules/updater/dart
   - packages/modules/video/dart
   - packages/modules/web-auth/dart
   - packages/modules/webview/dart

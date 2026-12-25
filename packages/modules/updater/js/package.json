@@ -1,0 +1,45 @@
+{
+  "name": "@nativeview/updater",
+  "version": "0.2.0",
+  "description": "NativeView Updater (impl = rust) TypeScript bindings and PWA Service Worker update leaf backed by @nativeview/host.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview.git",
+    "directory": "packages/modules/updater/js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "sideEffects": [
+    "./dist/js/src/index.js",
+    "./dist/js/index.js",
+    "./src/index.ts",
+    "./index.ts"
+  ],
+  "main": "./dist/js/index.js",
+  "types": "./dist/js/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/js/index.d.ts",
+      "import": "./dist/js/index.js"
+    },
+    "./host": {
+      "import": "./dist/web/js/host.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@nativeview/host": "0.2.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

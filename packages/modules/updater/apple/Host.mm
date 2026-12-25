@@ -1,0 +1,71 @@
+#import <Foundation/Foundation.h>
+#include <TargetConditionals.h>
+#include <dlfcn.h>
+#if TARGET_OS_IOS
+#import <StoreKit/StoreKit.h>
+#import <UIKit/UIKit.h>
+#elif TARGET_OS_OSX
+#import <AppKit/AppKit.h>
+#endif
+#include <nv/updater/apple/host.hpp>
+#include <mutex>
+#include <string>
+
+namespace nv::updater_apple {
+namespace {
+std::mutex g_mu;
+std::string g_id;
+int32_t on_check(void*) { const uint8_t o = detect_origin(); return (o == 1u || o == 2u) ? 0 : -1; }
+int32_t on_sheet(void*) { std::lock_guard<std::mutex> l(g_mu); return present_store_sheet(g_id); }
+}  // namespace
+
+uint8_t detect_origin() noexcept {
+  @autoreleasepool {
+    NSBundle* b = NSBundle.mainBundle;
+    NSString* p = b.bundlePath ?: @"";
+#if TARGET_OS_IOS
+    if ([b.appStoreReceiptURL.lastPathComponent isEqualToString:@"sandboxReceipt"]) return 2u;
+    return [b pathForResource:@"embedded" ofType:@"mobileprovision"].length > 0u ? 0u : 2u;
+#elif TARGET_OS_OSX
+    if ([p containsString:@"/AppTranslocation/"]) return 7u;
+    if ([NSFileManager.defaultManager fileExistsAtPath:[p stringByAppendingPathComponent:@"Contents/_MASReceipt/receipt"]]) return 1u;
+    return ([p containsString:@"/Caskroom/"] || [p containsString:@"/Cellar/"]) ? 6u : 0u;
+#else
+    return 15u;
+#endif
+  }
+}
+
+int32_t present_store_sheet(std::string_view app_store_id) noexcept {
+  if (app_store_id.empty()) return -1;
+  @autoreleasepool {
+    NSString* id = [[NSString alloc] initWithBytes:app_store_id.data() length:app_store_id.size() encoding:NSUTF8StringEncoding];
+#if TARGET_OS_IOS
+    NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"itms-apps://itunes.apple.com/app/id%@", id]];
+    if (!url) return -1;
+    dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; });
+    return 0;
+#elif TARGET_OS_OSX
+    NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"macappstore://itunes.apple.com/app/id%@", id]];
+    return (url && [NSWorkspace.sharedWorkspace openURL:url]) ? 0 : -1;
+#else
+    (void)id; return -1;
+#endif
+  }
+}
+
+int32_t register_bridge(std::string_view app_store_id) noexcept {
+  { std::lock_guard<std::mutex> l(g_mu); g_id.assign(app_store_id); }
+  auto* fn = reinterpret_cast<int32_t (*)(const NvUpdatePlatformBridge*)>(dlsym(RTLD_DEFAULT, "nv_updater_register_platform_bridge"));
+  if (!fn) return 0;
+  NvUpdatePlatformBridge b{nullptr, &on_check, &on_sheet, nullptr};
+  return fn(&b);
+}
+
+int32_t unregister_bridge() noexcept {
+  auto* fn = reinterpret_cast<int32_t (*)()>(dlsym(RTLD_DEFAULT, "nv_updater_unregister_platform_bridge"));
+  return fn ? fn() : 0;
+}
+}  // namespace nv::updater_apple
+
+extern "C" void nv_updater_apple_autoregister_anchor() noexcept {}

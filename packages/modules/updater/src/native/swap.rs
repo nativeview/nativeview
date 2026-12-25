@@ -203,7 +203,12 @@ impl SwapVerifier for OsSwapVerifier {
                 }
                 Ok(())
             }
-            SwapTargetKind::WindowsStagedDir => Ok(()),
+            SwapTargetKind::WindowsStagedDir => {
+                if let Some(()) = crate::native::bridge::platform_bridge_verify_os_signature(staged_path)? {
+                    return Ok(());
+                }
+                Ok(())
+            }
         }
     }
 

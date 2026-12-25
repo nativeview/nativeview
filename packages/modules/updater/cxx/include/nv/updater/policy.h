@@ -11,6 +11,9 @@
 extern "C" {
 #endif
 
+#define NV_UPDATER_BOOT_FLAG_OTA_SLOT    (1u << 0)
+#define NV_UPDATER_BOOT_FLAG_ROLLED_BACK (1u << 1)
+
 static inline uint32_t nv_updater_max_manifest_bytes(void) {
   return (uint32_t)NV_MAX_MANIFEST_BYTES;
 }
@@ -76,13 +79,39 @@ int32_t nv_updater_mark_healthy(
     const uint8_t* native_fingerprint_ptr,
     size_t native_fingerprint_len);
 
-/* C vtable registered by thin Wave 2 OS store leaves. */
+/* C ABI boot hook: returns "<slot>:<update_id>:<sequence>" (or empty) for Frame0Cache keys. */
+int32_t nv_updater_active_ota_release_tag(
+    const uint8_t* app_data_dir_ptr,
+    size_t app_data_dir_len,
+    const uint8_t* native_version_ptr,
+    size_t native_version_len,
+    const uint8_t* native_fingerprint_ptr,
+    size_t native_fingerprint_len,
+    uint8_t* out_buf,
+    size_t out_cap,
+    size_t* out_len);
+
+/* C vtable registered by thin OS store/signature leaves. */
 typedef struct NvUpdatePlatformBridge {
   void* ctx;
   int32_t (*check_store_update)(void* ctx);
   int32_t (*present_store_sheet)(void* ctx);
   int32_t (*verify_os_signature)(void* ctx, const uint8_t* path_ptr, size_t path_len);
 } NvUpdatePlatformBridge;
+
+int32_t nv_updater_register_platform_bridge(const NvUpdatePlatformBridge* bridge);
+int32_t nv_updater_unregister_platform_bridge(void);
+uint8_t nv_updater_detect_install_origin(void);
+int32_t nv_updater_check_store_update(void);
+int32_t nv_updater_present_store_sheet(void);
+int32_t nv_updater_verify_os_signature(const uint8_t* path_ptr, size_t path_len);
+int32_t nv_updater_report_platform_progress(
+    const uint8_t* update_id_ptr,
+    size_t update_id_len,
+    uint64_t bytes_downloaded,
+    uint64_t total_bytes,
+    uint8_t has_total,
+    uint8_t is_delta);
 
 #ifdef __cplusplus
 }

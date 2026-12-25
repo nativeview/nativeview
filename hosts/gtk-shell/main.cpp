@@ -13,6 +13,9 @@
 #if defined(NV_ENABLE_COMPANION)
 #include <nv/companion/gtk/bridge.hpp>
 #endif
+#ifdef NV_HAS_UPDATER
+#include <nv/updater/host.hpp>
+#endif
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <glib-unix.h>
@@ -241,6 +244,9 @@ int main(int argc, char* argv[]) {
   }
   nv::host::apply_launch_theme_env(s);
   nv::host::resolve_launch_state(s, "nv-gtk-shell-builtin");
+#ifdef NV_HAS_UPDATER
+  (void)nv::updater::boot_resolve_from_env(s.dylib_path);
+#endif
   if (!s.screenshot_path.empty()) return run_screenshot(s);
 
   GApplicationFlags app_flags = G_APPLICATION_HANDLES_OPEN;
@@ -288,10 +294,7 @@ int main(int argc, char* argv[]) {
   s.direct_modules.app_scene().bind_window_manager(nullptr, nullptr);
   s.wm.set_application(nullptr);
   s.shared_module.reset();
-  s.direct_modules.set_parent_window(nullptr);
-  s.direct_modules.set_application(nullptr);
-  s.direct_modules.desktop_menu().shutdown();
-  s.direct_modules.unregister_all();
-  g_object_unref(app);
-  return status;
+  s.direct_modules.set_parent_window(nullptr); s.direct_modules.set_application(nullptr);
+  s.direct_modules.desktop_menu().shutdown(); s.direct_modules.unregister_all();
+  g_object_unref(app); return status;
 }

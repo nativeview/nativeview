@@ -10,6 +10,9 @@
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
 #import <nv/companion/apple/bridge.h>
 #endif
+#ifdef NV_HAS_UPDATER
+#include <nv/updater/host.hpp>
+#endif
 #if defined(NV_ENABLE_E2E_PROBE) && NV_ENABLE_E2E_PROBE
 #import "e2e/probe.h"
 #endif
@@ -196,30 +199,23 @@ bool NvShouldUseCompanionForLaunch(void) {
 - (void)disconnectPairedIfNeeded { [self.componentView disconnectPaired]; }
 
 - (nv::apple::Frame0Look)_lookWithScale:(CGFloat)scale textSize:(nullable NSString *)textSize dark:(BOOL)dark {
-  UITraitCollection *size =
-      [UITraitCollection traitCollectionWithPreferredContentSizeCategory:textSize ?: UIContentSizeCategoryLarge];
-  return {.size = self.componentView.bounds.size,
-          .scale = scale,
-          .text_scale = [UIFontMetrics.defaultMetrics scaledValueForValue:1000.0 compatibleWithTraitCollection:size] / 1000.0,
-          .dark = dark == YES,
-          .right_to_left = self.componentView.effectiveUserInterfaceLayoutDirection ==
-                           UIUserInterfaceLayoutDirectionRightToLeft};
+  UITraitCollection *size = [UITraitCollection traitCollectionWithPreferredContentSizeCategory:textSize ?: UIContentSizeCategoryLarge];
+  return {.size = self.componentView.bounds.size, .scale = scale, .text_scale = [UIFontMetrics.defaultMetrics scaledValueForValue:1000.0 compatibleWithTraitCollection:size] / 1000.0, .dark = dark == YES, .right_to_left = self.componentView.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft};
 }
 
 - (void)_bootFrame0IfAvailableForDylibPath:(nullable NSString *)dylibPath {
+#ifdef NV_HAS_UPDATER
+  (void)nv::updater::boot_resolve_from_env(dylibPath.UTF8String ?: "");
+#endif
   _frame0 = nv::apple::Frame0Cache(nv::apple::default_frame0_path(NSBundle.mainBundle.bundleIdentifier), dylibPath, nil);
-  const CGFloat scale = self.initialDisplayScale > 0.0 ? self.initialDisplayScale
-                                                       : [self.componentView nvCurrentDisplayScale];
+  const CGFloat scale = self.initialDisplayScale > 0.0 ? self.initialDisplayScale : [self.componentView nvCurrentDisplayScale];
   NSString *textSize = self.initialContentSizeCategory ?: self.traitCollection.preferredContentSizeCategory;
   (void)_frame0.boot(self.componentView.nvHost, [self _lookWithScale:scale textSize:textSize dark:self.initialDarkMode]);
 }
 
 - (void)saveFrame0IfNeeded {
   UITraitCollection *traits = self.traitCollection;
-  (void)_frame0.save(self.componentView.nvHost,
-                     [self _lookWithScale:[self.componentView nvCurrentDisplayScale]
-                                 textSize:traits.preferredContentSizeCategory
-                                     dark:traits.userInterfaceStyle == UIUserInterfaceStyleDark]);
+  (void)_frame0.save(self.componentView.nvHost, [self _lookWithScale:[self.componentView nvCurrentDisplayScale] textSize:traits.preferredContentSizeCategory dark:traits.userInterfaceStyle == UIUserInterfaceStyleDark]);
 }
 
 - (void)teardownSurface {

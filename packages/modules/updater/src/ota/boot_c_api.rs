@@ -150,6 +150,56 @@ pub unsafe extern "C" fn nv_updater_mark_healthy(
     }
 }
 
+/// Writes the active OTA release tag (`"<slot>:<update_id>:<sequence>"`, or empty when running the
+/// embedded bundle) into `out_buf` for `Frame0Cache` invalidation.
+///
+/// # Safety
+/// All non-null input pointers must point to valid UTF-8 byte slices of their respective lengths,
+/// and non-null output pointers must be valid for writes up to `out_cap`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_updater_active_ota_release_tag(
+    app_data_dir_ptr: *const u8,
+    app_data_dir_len: usize,
+    native_version_ptr: *const u8,
+    native_version_len: usize,
+    native_fingerprint_ptr: *const u8,
+    native_fingerprint_len: usize,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
+    let Ok(app_data_dir) = (unsafe { read_utf8(app_data_dir_ptr, app_data_dir_len) }) else {
+        return NvModStatus::InvalidArg as i32;
+    };
+    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
+    let Ok(native_version) = (unsafe { read_utf8(native_version_ptr, native_version_len) }) else {
+        return NvModStatus::InvalidArg as i32;
+    };
+    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
+    let Ok(native_fingerprint) =
+        (unsafe { read_utf8(native_fingerprint_ptr, native_fingerprint_len) })
+    else {
+        return NvModStatus::InvalidArg as i32;
+    };
+
+    let Ok(mgr) = OtaSlotManager::open(app_data_dir, native_version, native_fingerprint) else {
+        return NvModStatus::IoError as i32;
+    };
+    let st = mgr.state();
+    let tag = st
+        .pending_slot
+        .or(st.active_slot)
+        .and_then(|slot| st.slot_meta(slot).map(|m| format!("{}:{}:{}", slot.as_str(), m.update_id, m.sequence)))
+        .unwrap_or_default();
+
+    // SAFETY: Caller provided output buffer and length pointer per C-ABI contract.
+    if unsafe { write_out_bytes(tag.as_bytes(), out_buf, out_cap, out_len) }.is_err() {
+        return NvModStatus::InvalidArg as i32;
+    }
+    NvModStatus::Ok as i32
+}
+
 unsafe fn read_utf8<'a>(ptr: *const u8, len: usize) -> Result<&'a str, ()> {
     if len == 0 {
         return Ok("");

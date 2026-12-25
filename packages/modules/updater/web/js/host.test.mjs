@@ -1,0 +1,201 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createUpdaterWebHost, NV_SKIP_WAITING_MESSAGE } from './host.js';
+
+class FakeEventTarget {
+  constructor() {
+    this._listeners = new Map();
+  }
+  addEventListener(type, fn) {
+    const list = this._listeners.get(type) ?? [];
+    list.push(fn);
+    this._listeners.set(type, list);
+  }
+  removeEventListener(type, fn) {
+    const list = this._listeners.get(type) ?? [];
+    this._listeners.set(type, list.filter((x) => x !== fn));
+  }
+  dispatch(type) {
+    for (const fn of [...(this._listeners.get(type) ?? [])]) fn();
+  }
+}
+
+function makeFakeSwEnv() {
+  const swContainer = new FakeEventTarget();
+  swContainer.controller = { state: 'activated' };
+  const registration = new FakeEventTarget();
+  registration.waiting = null;
+  registration.installing = null;
+  registration.updateCalls = 0;
+  registration.update = async () => {
+    registration.updateCalls += 1;
+  };
+  swContainer.getRegistration = async () => registration;
+  return { swContainer, registration };
+}
+
+test('detects updatefound -> installed -> waiting, posts NV_SKIP_WAITING, and reloads once on controllerchange', async () => {
+  const { swContainer, registration } = makeFakeSwEnv();
+  const events = [];
+  let reloadCount = 0;
+
+  const host = createUpdaterWebHost({
+    navigatorObj: { serviceWorker: swContainer },
+    fetchFn: null,
+    onReload: () => {
+      reloadCount += 1;
+    },
+    onStateChange: (ev) => events.push(ev),
+  });
+
+  assert.equal(await host.attach(), true);
+  assert.equal(host.updateWaiting, false);
+
+  const worker = new FakeEventTarget();
+  worker.state = 'installing';
+  worker.posted = [];
+  worker.postMessage = (msg) => worker.posted.push(msg);
+
+  registration.installing = worker;
+  registration.dispatch('updatefound');
+
+  worker.state = 'installed';
+  registration.waiting = worker;
+  worker.dispatch('statechange');
+
+  assert.equal(host.updateWaiting, true);
+  assert.equal(events.some((e) => e.kind === 'waiting'), true);
+
+  assert.equal(host.applyUpdate(), true);
+  assert.deepEqual(worker.posted, [NV_SKIP_WAITING_MESSAGE]);
+
+  // Duplicate controllerchange must trigger at most one reload.
+  swContainer.dispatch('controllerchange');
+  swContainer.dispatch('controllerchange');
+  assert.equal(reloadCount, 1);
+
+  host.dispose();
+});
+
+test('polls sw-manifest.json with ETag (304 no-op, asset-only live refresh, code change)', async () => {
+  const { swContainer } = makeFakeSwEnv();
+  const requests = [];
+  let responsePlan = [];
+  let refreshedBytes = null;
+  let reloadCount = 0;
+
+  const fetchFn = async (url, init = {}) => {
+    requests.push({ url, headers: init.headers ?? {} });
+    const next = responsePlan.shift();
+    if (!next) throw new Error(`unexpected fetch to ${url}`);
+    return next;
+  };
+
+  const makeResp = (status, body, etag) => ({
+    status,
+    ok: status >= 200 && status < 300,
+    headers: { get: (k) => (k.toLowerCase() === 'etag' ? etag : null) },
+    json: async () => body,
+    arrayBuffer: async () => body.buffer,
+  });
+
+  const host = createUpdaterWebHost({
+    manifestUrl: '/sw-manifest.json',
+    navigatorObj: { serviceWorker: swContainer },
+    fetchFn,
+    onReload: () => {
+      reloadCount += 1;
+    },
+    setWebAssetManifest: async (bytes) => {
+      refreshedBytes = bytes;
+    },
+  });
+
+  // 1. Initial baseline manifest fetch.
+  responsePlan.push(
+    makeResp(
+      200,
+      {
+        version: '1.0.0',
+        wasm_hash: 'aaa',
+        sw_hash: 'sw1',
+        assets_hash: 'asset1',
+        assets_manifest_url: '/assets-v1.nvmanifest',
+      },
+      '"etag-1"',
+    ),
+  );
+  const first = await host.checkForUpdate();
+  assert.equal(first.changed, false);
+  assert.equal(host.etag, '"etag-1"');
+
+  // 2. Subsequent poll sends If-None-Match and handles 304 cleanly.
+  responsePlan.push(makeResp(304, null, '"etag-1"'));
+  const second = await host.pollManifest();
+  assert.equal(second.changed, false);
+  assert.equal(requests[1].headers['If-None-Match'], '"etag-1"');
+
+  // 3. Asset-only change refreshes NVAM0001 live without reloading the page.
+  const nvamPayload = new Uint8Array([0x4e, 0x56, 0x41, 0x4d, 0x30, 0x30, 0x30, 0x31]);
+  responsePlan.push(
+    makeResp(
+      200,
+      {
+        version: '1.0.1',
+        wasm_hash: 'aaa',
+        sw_hash: 'sw1',
+        assets_hash: 'asset2',
+        assets_manifest_url: '/assets-v2.nvmanifest',
+      },
+      '"etag-2"',
+    ),
+    makeResp(200, nvamPayload, null),
+  );
+  const third = await host.pollManifest();
+  assert.equal(third.changed, true);
+  assert.equal(third.assetOnly, true);
+  assert.deepEqual(refreshedBytes, nvamPayload);
+  assert.equal(reloadCount, 0);
+
+  // 4. WASM hash change reports non-asset-only code update.
+  responsePlan.push(
+    makeResp(
+      200,
+      {
+        version: '1.1.0',
+        wasm_hash: 'bbb',
+        sw_hash: 'sw2',
+        assets_hash: 'asset2',
+        assets_manifest_url: '/assets-v2.nvmanifest',
+      },
+      '"etag-3"',
+    ),
+  );
+  const fourth = await host.pollManifest();
+  assert.equal(fourth.changed, true);
+  assert.equal(fourth.assetOnly, false);
+
+  host.dispose();
+});
+
+test('detects pre-existing waiting worker on attach and handles missing waiting worker / HTTP errors', async () => {
+  const { swContainer, registration } = makeFakeSwEnv();
+  const waitingWorker = { posted: [], postMessage(msg) { this.posted.push(msg); } };
+  registration.waiting = waitingWorker;
+
+  const host = createUpdaterWebHost({
+    navigatorObj: { serviceWorker: swContainer },
+    fetchFn: async () => ({ status: 503, ok: false, headers: { get: () => null } }),
+    onReload: () => {},
+  });
+
+  assert.equal(await host.attach(), true);
+  assert.equal(host.updateWaiting, true);
+  assert.equal(host.applyUpdate(), true);
+  assert.deepEqual(waitingWorker.posted, [NV_SKIP_WAITING_MESSAGE]);
+
+  registration.waiting = null;
+  assert.equal(host.applyUpdate(), false);
+  await assert.rejects(() => host.pollManifest(), /503/);
+  host.dispose();
+});

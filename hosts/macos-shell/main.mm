@@ -10,6 +10,9 @@
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
 #import <nv/companion/apple/bridge.h>
 #endif
+#ifdef NV_HAS_UPDATER
+#include <nv/updater/host.hpp>
+#endif
 
 #include <nv/apple/demo_app.hpp>
 #include <nv/os_modules/apple_app_scene_wiring.hpp>
@@ -605,39 +608,26 @@ int main(int argc, const char *argv[]) {
                                                               : NV_MACOS_FAST_LAUNCH_THEME_SYSTEM),
         .process_start_ns = processStartNs,
     };
-    nv::apple::Frame0Cache frame0(opts.pair_uri.empty() ? toNSString(opts.frame0_path) : nil,
-                                  toNSString(opts.dylib_path), launchProps);
-    if (const auto key = frame0.enabled()
-                             ? frame0.key(nv::macos::first_window_look(
-                                   CGSizeMake(opts.width, opts.height), nv_macos_fast_launch_primary_scale(),
-                                   nv_macos_fast_launch_resolve_dark(fastCfg.theme)))
-                             : std::nullopt) {
-      fastCfg.frame0_path = reinterpret_cast<const uint8_t*>(opts.frame0_path.c_str());
-      fastCfg.app_build_id = key->app_build_id;
-      fastCfg.env_hash = key->env_hash;
+#ifdef NV_HAS_UPDATER
+    (void)nv::updater::boot_resolve_from_env(opts.dylib_path);
+#endif
+    nv::apple::Frame0Cache frame0(opts.pair_uri.empty() ? toNSString(opts.frame0_path) : nil, toNSString(opts.dylib_path), launchProps);
+    if (const auto key = frame0.enabled() ? frame0.key(nv::macos::first_window_look(CGSizeMake(opts.width, opts.height), nv_macos_fast_launch_primary_scale(), nv_macos_fast_launch_resolve_dark(fastCfg.theme))) : std::nullopt) {
+      fastCfg.frame0_path = reinterpret_cast<const uint8_t*>(opts.frame0_path.c_str()); fastCfg.app_build_id = key->app_build_id; fastCfg.env_hash = key->env_hash;
     }
     NvMacosFastLaunchHandle fastLaunch = nv_macos_fast_launch_begin(&fastCfg);
 
     NSApplication *app = [NSApplication sharedApplication];
     nv_macos_fast_launch_trace(fastLaunch, "shared_application");
     nv::macos_shell::apply_launch_appearance(opts);
-    [app setActivationPolicy:regularPolicy ? NSApplicationActivationPolicyRegular
-                                           : NSApplicationActivationPolicyAccessory];
+    [app setActivationPolicy:regularPolicy ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory];
     NvMacAppDelegate *delegate = [[NvMacAppDelegate alloc] init];
-    delegate.dylibPath = toNSString(opts.dylib_path);
-    delegate.pairConnect = toNSString(opts.pair_uri);
-    delegate.pairToken = toNSString(opts.pair_token);
-    delegate.launchUrl = toNSString(opts.launch_url);
-    delegate.wsUrl = opts.no_ws ? nil : toNSString(opts.ws_url);
-    delegate.launchProps = launchProps;
-    delegate.initialTitle = initialTitle;
-    delegate.initialWidth = static_cast<CGFloat>(opts.width);
-    delegate.initialHeight = static_cast<CGFloat>(opts.height);
-    delegate.initialPresence = presence;
-    [delegate setPendingModule:std::move(pendingModule)];
+    delegate.dylibPath = toNSString(opts.dylib_path); delegate.pairConnect = toNSString(opts.pair_uri); delegate.pairToken = toNSString(opts.pair_token);
+    delegate.launchUrl = toNSString(opts.launch_url); delegate.wsUrl = opts.no_ws ? nil : toNSString(opts.ws_url); delegate.launchProps = launchProps;
+    delegate.initialTitle = initialTitle; delegate.initialWidth = static_cast<CGFloat>(opts.width); delegate.initialHeight = static_cast<CGFloat>(opts.height);
+    delegate.initialPresence = presence; [delegate setPendingModule:std::move(pendingModule)];
     [delegate setFastLaunchHandle:fastLaunch frame0:std::move(frame0)];
-    app.delegate = delegate;
-    [app run];
+    app.delegate = delegate; [app run];
   }
   return 0;
 }

@@ -14,6 +14,9 @@
 #if defined(NV_ENABLE_COMPANION)
 #include <nv/companion/windows/bridge.hpp>
 #endif
+#ifdef NV_HAS_UPDATER
+#include <nv/updater/host.hpp>
+#endif
 
 #include <atomic>
 #include <iostream>
@@ -280,18 +283,13 @@ int run_window(nv::host::LaunchOptions& o) {
     hot_reload.reset();
     if (hr_msg_hwnd != nullptr) ::DestroyWindow(hr_msg_hwnd);
     if (auto* h1 = wm.host_for_surface(1u); h1 != nullptr) h1->set_wake_poster({});
-    app_scene.set_headless_wake_callback({});
-    app_scene.set_callbacks({});
-    wm.set_flyout_placement_hooks({});
-    wm.set_window_hooks({});
-    direct_modules.set_owner_hwnd(nullptr);
-    wm.close_all();
+    app_scene.set_headless_wake_callback({}); app_scene.set_callbacks({});
+    wm.set_flyout_placement_hooks({}); wm.set_window_hooks({});
+    direct_modules.set_owner_hwnd(nullptr); wm.close_all();
     app_scene.bind_window_manager(nullptr, nullptr);
   }
-  g_ui_thread_id.store(0u, std::memory_order_release);
-  shared_mod.reset();
-  direct_modules.desktop_menu().shutdown();
-  direct_modules.unregister_all();
+  g_ui_thread_id.store(0u, std::memory_order_release); shared_mod.reset();
+  direct_modules.desktop_menu().shutdown(); direct_modules.unregister_all();
   return status;
 }
 
@@ -305,8 +303,10 @@ int wmain(int argc, wchar_t* argv[]) {
     case nv::host::LaunchParse::Error: std::cerr << "[nv-windows-shell] " << error << "\n"; print_usage(); return 2;
     case nv::host::LaunchParse::Run: break;
   }
-  nv::host::apply_launch_theme_env(o);
-  nv::host::resolve_launch_state(o, "nv-windows-shell-builtin");
+  nv::host::apply_launch_theme_env(o); nv::host::resolve_launch_state(o, "nv-windows-shell-builtin");
+#ifdef NV_HAS_UPDATER
+  (void)nv::updater::boot_resolve_from_env(o.dylib_path);
+#endif
   ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   return o.screenshot_path.empty() ? run_window(o) : screenshot(o);
 }

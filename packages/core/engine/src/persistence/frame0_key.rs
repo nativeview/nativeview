@@ -57,16 +57,35 @@ fn update_runtime(h: &mut Xxh64Hasher) {
 impl AppBuildId {
     /// Identifies the build of an app, and of the runtime that renders it: a newer renderer lays
     /// out and paints the same tables differently. The app is its executable or `cdylib` (path,
-    /// size, modification time) and its own version string (empty when it has none).
+    /// size, modification time), its own version string (empty when it has none), and any active
+    /// OTA release tag (`NV_ACTIVE_OTA_RELEASE` when set and non-empty).
     ///
     /// # Errors
     /// When `binary` cannot be read: a build that cannot be told apart from the next one must not
     /// have a cached frame.
     pub fn of_binary(binary: &Path, version: &str) -> io::Result<Self> {
+        let env_ota = std::env::var("NV_ACTIVE_OTA_RELEASE").ok();
+        let ota = env_ota.as_deref().filter(|s| !s.is_empty());
+        Self::of_binary_with_ota_release(binary, version, ota)
+    }
+
+    /// Like [`AppBuildId::of_binary`], mixing an explicit active OTA release tag when present so
+    /// `Frame0Cache` automatically invalidates whenever the active OTA slot changes.
+    ///
+    /// # Errors
+    /// When `binary` cannot be read.
+    pub fn of_binary_with_ota_release(
+        binary: &Path,
+        version: &str,
+        ota_release: Option<&str>,
+    ) -> io::Result<Self> {
         let mut h = Xxh64Hasher::new(BUILD_SEED);
         update_runtime(&mut h);
         update_file(&mut h, binary)?;
         update_field(&mut h, version.as_bytes());
+        if let Some(tag) = ota_release.filter(|s| !s.is_empty()) {
+            update_field(&mut h, tag.as_bytes());
+        }
         Ok(Self(h.digest()))
     }
 }
@@ -299,6 +318,11 @@ mod tests {
         write(&a, b"four", 1_000);
         assert_ne!(AppBuildId::of_binary(&a, "1.0").unwrap(), id, "size");
         assert!(AppBuildId::of_binary(&dir.join("gone"), "1.0").is_err(), "no file, no identity");
+        assert_eq!(AppBuildId::of_binary_with_ota_release(&a, "1.0", None).unwrap(), AppBuildId::of_binary(&a, "1.0").unwrap());
+        let ota_a = AppBuildId::of_binary_with_ota_release(&a, "1.0", Some("a:ota-1.1.0:2")).unwrap();
+        let ota_b = AppBuildId::of_binary_with_ota_release(&a, "1.0", Some("b:ota-1.2.0:3")).unwrap();
+        assert_ne!(ota_a, AppBuildId::of_binary(&a, "1.0").unwrap(), "active OTA release invalidates frame0");
+        assert_ne!(ota_a, ota_b, "different OTA releases produce distinct frame0 keys");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

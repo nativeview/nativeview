@@ -22,6 +22,9 @@
 #include <nv/host/launch_options.hpp>
 #include <nv/host/shell_session.hpp>
 #include <nv/os_modules/app_scene_wm_wiring.hpp>
+#ifdef NV_HAS_UPDATER
+#include <nv/updater/host.hpp>
+#endif
 
 #include <QApplication>
 #include <QEvent>
@@ -286,15 +289,13 @@ int main(int argc, char* argv[]) {
   }
   nv::host::apply_launch_theme_env(o);
   nv::host::resolve_launch_state(o, "nv-qt-shell-builtin");
+#ifdef NV_HAS_UPDATER
+  (void)nv::updater::boot_resolve_from_env(o.dylib_path);
+#endif
 #ifndef NV_QT_HAS_QUICK
-  if (o.quick) {
-    std::cerr << "[nv-qt-shell] --quick needs a build with Qt6::Quick\n";
-    return 1;
-  }
+  if (o.quick) { std::cerr << "[nv-qt-shell] --quick needs a build with Qt6::Quick\n"; return 1; }
 #else
-  if (o.quick && !o.screenshot_path.empty()) {
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
-  }
+  if (o.quick && !o.screenshot_path.empty()) QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
 #endif
   QApplication qapp(argc, argv);
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
@@ -302,10 +303,7 @@ int main(int argc, char* argv[]) {
   if (!o.launch_url.empty()) direct_modules.linking().deliver_incoming_url(o.launch_url);
   (void)direct_modules.register_all(api, &nv_runtime_register_wire_bridge);
   auto shared_mod = nv::host::load_launch_module(api, o, "nv-qt-shell");
-  const int status = o.screenshot_path.empty() ? run_shell(qapp, o, direct_modules, shared_mod)
-                                               : run_screenshot(o, direct_modules, shared_mod);
-  shared_mod.reset();
-  direct_modules.desktop_menu().shutdown();
-  direct_modules.unregister_all();
+  const int status = o.screenshot_path.empty() ? run_shell(qapp, o, direct_modules, shared_mod) : run_screenshot(o, direct_modules, shared_mod);
+  shared_mod.reset(); direct_modules.desktop_menu().shutdown(); direct_modules.unregister_all();
   return status;
 }
