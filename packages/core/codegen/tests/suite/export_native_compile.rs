@@ -529,6 +529,7 @@ public final class RCTNvComponentView: UIView {
     let bin_codec_swift = root.join("packages/core/host-swift/Sources/NativeViewHost/codec/Bin.swift");
     let out2 = Command::new("swiftc")
         .args(["-typecheck", "-parse-as-library"])
+        .arg(bin_codec_swift.with_file_name("TypedRethrows.swift"))
         .arg(&bin_codec_swift)
         .arg(&nitro_stubs)
         .arg(&nitro_gen)
@@ -631,6 +632,7 @@ public final class RCTNvComponentView: UIView {
     .unwrap();
     let out3 = Command::new("swiftc")
         .args(["-typecheck", "-parse-as-library"])
+        .arg(bin_codec_swift.with_file_name("TypedRethrows.swift"))
         .arg(&bin_codec_swift)
         .arg(&kw_stubs)
         .arg(&kw_gen)

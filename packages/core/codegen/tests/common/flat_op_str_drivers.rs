@@ -200,6 +200,7 @@ precondition(NvTextScene.validate(load("\(base)/trailing.bin")) == .trailingByte
         .arg(&exe)
         .arg(host_src.join("codec/Xxh64.swift"))
         .arg(host_src.join("codec/Key64.swift"))
+        .arg(host_src.join("codec/TypedRethrows.swift"))
         .arg(host_src.join("codec/Bin.swift"))
         .arg(&gen_file)
         .arg(&main_file)

@@ -63,12 +63,19 @@ impl Rustc {
             push_extern(&mut cmd, name, artifact);
         }
         let output = cmd.arg(src).arg("-o").arg(out).output().expect("run rustc");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // A crate that is not found although its file is given: the log says why it was rejected.
+        let log = if stderr.contains("E0463") {
+            cmd.env("RUSTC_LOG", "rustc_metadata::locator=info").output().expect("run rustc").stderr
+        } else {
+            Vec::new()
+        };
         assert!(
             output.status.success(),
-            "rustc {} failed:\nstdout:\n{}\nstderr:\n{}",
+            "rustc {} failed ({externs:?}):\nstdout:\n{}\nstderr:\n{stderr}\n{}",
             src.display(),
             String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            String::from_utf8_lossy(&log)
         );
     }
 
