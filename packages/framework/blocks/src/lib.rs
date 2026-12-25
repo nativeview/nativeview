@@ -1,4 +1,4 @@
-//! Compiled starter blocks, reactive hooks, OKLCH theme packs, and 120 Hz motion/visual effects
+//! Compiled starter blocks, reactive hooks, OKLCH theme packs, and motion/visual effects
 //! built directly on `nativeview-ui`, `nativeview-primitives`, and `nativeview-motion`.
 //!
 //! Every item in this crate compiles and is tested against `nativeview-ui`'s live component API,

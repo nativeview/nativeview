@@ -1,4 +1,4 @@
-//! Copy-in 120 Hz motion effect: continuous horizontal marquee strip (`marquee`).
+//! Copy-in motion effect: continuous horizontal marquee strip (`marquee`).
 
 use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{create_effect, on_cleanup, untrack, LocalSignal, StoredValue, Task};
@@ -36,17 +36,20 @@ impl MarqueeController {
     }
 
     /// Advances the horizontal track offset by `dt_s` seconds unless paused or reduced-motion.
+    ///
+    /// Uses untracked reads so caller-driven effects subscribing to an external tick signal do
+    /// not subscribe to `offset_px` / `paused` and re-trigger on every write.
     pub fn advance(&self, dt_s: f32, reduced_motion: bool) {
         if reduced_motion || !dt_s.is_finite() || dt_s <= 0.0 {
             return;
         }
-        let Ok(paused) = self.paused.try_with(|p| *p) else {
+        let Ok(paused) = self.paused.try_with_untracked(|p| *p) else {
             return;
         };
         if paused {
             return;
         }
-        let Ok(cur) = self.offset_px.try_with(|v| *v) else {
+        let Ok(cur) = self.offset_px.try_with_untracked(|v| *v) else {
             return;
         };
         let next = (cur + self.speed_px_per_sec * dt_s) % self.loop_width_px;
@@ -56,7 +59,7 @@ impl MarqueeController {
     /// Returns `true` while the controller's reactive signals remain alive.
     #[must_use]
     pub fn is_alive(&self) -> bool {
-        self.offset_px.try_with(|_| ()).is_ok()
+        self.offset_px.try_with_untracked(|_| ()).is_ok()
     }
 
     /// Pauses or resumes continuous track motion.
@@ -84,9 +87,9 @@ impl MarqueeController {
 
 /// Continuous horizontal marquee strip with pause-on-hover and reduced-motion support.
 ///
-/// When `tick_dt_s` is `None`, spawns a self-cancelling reactive frame loop backed by
-/// [`nativeview_ui::parts::sleep_ms`] so the strip animates out of the box on every runtime with
-/// an active reactive executor while still respecting `pause_on_hover` and `reduced_motion`.
+/// When `tick_dt_s` is `None`, spawns a self-cancelling reactive timer loop backed by
+/// [`nativeview_ui::parts::sleep_ms`] while active and cancels it completely while paused or
+/// under `reduced_motion` so idle marquees do not wake the runtime.
 #[component]
 pub fn Marquee(
     #[prop(default = true)] pause_on_hover: bool,
@@ -96,10 +99,6 @@ pub fn Marquee(
     items: Vec<AnyView>,
 ) -> impl View {
     let controller = MarqueeController::new(speed_px_per_sec, loop_width_px);
-    let reduced_sig = LocalSignal::new(false);
-    create_effect(move || {
-        reduced_sig.set_if_changed(use_style_env().reduced_motion);
-    });
 
     if let Some(dt_sig) = tick_dt_s {
         create_effect(move || {
@@ -108,27 +107,44 @@ pub fn Marquee(
         });
     } else {
         let task_slot: StoredValue<Option<Task>> = StoredValue::new(None);
-        let task = nativeview_reactive::spawn(async move {
-            let mut last_ms = now_ms();
-            loop {
-                sleep_ms(16).await;
-                if !controller.is_alive() {
-                    break;
-                }
-                let now = now_ms();
-                let dt_s = ((now - last_ms) / 1000.0).clamp(0.001, 0.1) as f32;
-                last_ms = now;
-                let reduced = reduced_sig.try_with(|r| *r).unwrap_or(true);
-                controller.advance(dt_s, reduced);
-            }
-        });
-        let _ = task_slot.try_write(|slot| *slot = task);
         on_cleanup(move || {
             let _ = task_slot.try_write(|slot| {
                 if let Some(t) = slot.take() {
                     t.cancel();
                 }
             });
+        });
+        create_effect(move || {
+            let idle = controller.is_paused() || use_style_env().reduced_motion;
+            if idle {
+                let _ = task_slot.try_write(|slot| {
+                    if let Some(t) = slot.take() {
+                        t.cancel();
+                    }
+                });
+                return;
+            }
+            let already_running = task_slot
+                .try_with(|slot| slot.is_some())
+                .unwrap_or(false);
+            if already_running {
+                return;
+            }
+            let task = nativeview_reactive::spawn(async move {
+                let mut last_ms = now_ms();
+                loop {
+                    sleep_ms(16).await;
+                    if !controller.is_alive() {
+                        break;
+                    }
+                    let now = now_ms();
+                    let dt_s = ((now - last_ms) / 1000.0).clamp(0.001, 0.1) as f32;
+                    last_ms = now;
+                    controller.advance(dt_s, false);
+                }
+                let _ = task_slot.try_write(|slot| slot.take());
+            });
+            let _ = task_slot.try_write(|slot| *slot = task);
         });
     }
 

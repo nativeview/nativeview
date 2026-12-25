@@ -17,10 +17,11 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 
 use crate::ratchet::Baseline;
+use crate::source::files::item_attrs;
 use crate::{is_cfg_test_attr, RepoIndex, Violation};
 
 use super::baseline::{UI_COMPONENTS_PRIVATE_IMPORT_ALLOWLIST, UI_PUBLIC_IMPORTS_BASELINE_FILE};
-use super::crate_graph::{item_attrs, resolve_use_target, CrateGraph, UI_SRC_DIR};
+use super::crate_graph::{resolve_use_target, CrateGraph, UI_SRC_DIR};
 
 const INVARIANT: &str = "[INV:ui-components-public-imports]";
 const TABLE: Baseline = Baseline {
@@ -40,7 +41,7 @@ pub struct PublicImportsReport {
 
 fn has_component_fn(ast: &syn::File) -> bool {
     ast.items.iter().any(|item| {
-        if is_cfg_test_attr(item_attrs(item)) {
+        if is_cfg_test_attr(item_attrs(item).unwrap_or(&[])) {
             return false;
         }
         match item {
@@ -143,7 +144,7 @@ impl ImportCollector<'_> {
 
 impl<'ast> Visit<'ast> for ImportCollector<'_> {
     fn visit_item(&mut self, item: &'ast syn::Item) {
-        if is_cfg_test_attr(item_attrs(item)) {
+        if is_cfg_test_attr(item_attrs(item).unwrap_or(&[])) {
             return;
         }
         match item {

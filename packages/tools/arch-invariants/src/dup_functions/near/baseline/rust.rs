@@ -89,7 +89,6 @@ pub const NEAR_DUP_RUST_ALLOWLIST: &[super::Pair] = &[
     ("packages/framework/mdx/src/api/code_refs/ts_engine/signatures.rs::extract_kotlin_callable", "packages/framework/mdx/src/api/code_refs/ts_engine/signatures.rs::extract_ts_callable"),
     ("packages/framework/mdx/src/api/code_refs/ts_engine/signatures.rs::extract_swift_callable", "packages/framework/mdx/src/api/code_refs/ts_engine/signatures.rs::extract_ts_callable"),
     ("packages/framework/mdx/src/to_markdown.rs::escape_link_label", "packages/framework/mdx/src/to_markdown.rs::escape_text"),
-    ("packages/framework/primitives/src/overlay.rs::use_close_latch_with", "packages/framework/ui/src/components/overlays/close.rs::use_close_latch_with"),
     ("packages/framework/primitives/src/presentation/mod.rs::PresentationPolicyProvider", "packages/framework/ui/src/recipes/mod.rs::provide_reactive_theme_signal"),
     ("packages/framework/primitives/src/pressable.rs::is_activation_key", "packages/modules/accessibility/example/src/app.rs::is_activation_keydown"),
     ("packages/framework/primitives/src/widgets/collapsible.rs::Trigger", "packages/framework/primitives/src/widgets/select.rs::Trigger"),

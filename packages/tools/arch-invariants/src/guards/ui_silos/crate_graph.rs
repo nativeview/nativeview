@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use proc_macro2::{TokenStream, TokenTree};
 
 use crate::is_cfg_test_attr;
+use crate::source::files::item_attrs;
 
 pub(super) const UI_SRC_DIR: &str = "packages/framework/ui/src";
 
@@ -78,7 +79,7 @@ impl CrateGraph {
         let mut child_mods: Vec<(Vec<String>, bool, Option<String>, Option<&[syn::Item]>)> =
             Vec::new();
         for item in items {
-            if is_cfg_test_attr(item_attrs(item)) {
+            if is_cfg_test_attr(item_attrs(item).unwrap_or(&[])) {
                 continue;
             }
             match item {
@@ -420,27 +421,6 @@ fn extract_pub_recipe_names(stream: TokenStream) -> Vec<String> {
         }
     }
     names
-}
-
-pub(super) fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
-    match item {
-        syn::Item::Const(i) => &i.attrs,
-        syn::Item::Enum(i) => &i.attrs,
-        syn::Item::ExternCrate(i) => &i.attrs,
-        syn::Item::Fn(i) => &i.attrs,
-        syn::Item::ForeignMod(i) => &i.attrs,
-        syn::Item::Impl(i) => &i.attrs,
-        syn::Item::Macro(i) => &i.attrs,
-        syn::Item::Mod(i) => &i.attrs,
-        syn::Item::Static(i) => &i.attrs,
-        syn::Item::Struct(i) => &i.attrs,
-        syn::Item::Trait(i) => &i.attrs,
-        syn::Item::TraitAlias(i) => &i.attrs,
-        syn::Item::Type(i) => &i.attrs,
-        syn::Item::Union(i) => &i.attrs,
-        syn::Item::Use(i) => &i.attrs,
-        _ => &[],
-    }
 }
 
 fn item_ident_and_vis(item: &syn::Item) -> Option<(String, &syn::Visibility)> {

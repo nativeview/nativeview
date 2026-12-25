@@ -2,54 +2,54 @@
 
 #[cfg(feature = "toggle")]
 use nativeview_abi::ColorRgba;
-#[cfg(any(feature = "button", feature = "toggle"))]
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_reactive::{untrack, Callback};
-#[cfg(any(feature = "button", feature = "toggle"))]
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-#[cfg(any(feature = "button", feature = "toggle"))]
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_tables::tables::{AriaRole, AriaTriState};
-#[cfg(feature = "button")]
+#[cfg(feature = "checkbox")]
 use nativeview_view::{ModifierList, Text};
-#[cfg(any(feature = "button", feature = "toggle"))]
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_view::{
     component, AnyView, ModifierFn, Node, OptProp, OptTextProp, Prop, View,
 };
 
-#[cfg(any(feature = "button", feature = "toggle"))]
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use crate::presentation::PresentationPolicy;
-#[cfg(any(feature = "button", feature = "toggle"))]
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use crate::components::actions::{PressActivationKeys, Pressable, ToggleAction};
 #[cfg(feature = "toggle")]
 use crate::components::native_switch::NativeSwitch;
 #[cfg(feature = "toggle")]
 use crate::components::actions::PressHapticProp;
-#[cfg(any(feature = "button", feature = "toggle"))]
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use crate::components::form_view::CheckedFormField;
-#[cfg(feature = "button")]
+#[cfg(feature = "checkbox")]
 use crate::parts::{checkbox_native_or_drawn, NativeCheckboxMount};
 #[cfg(feature = "toggle")]
 use crate::parts::{
     field_root, switch_haptic_prop, switch_leaf_presentation, switch_toggle_table_mod,
     toggle_on_label_press,
 };
-#[cfg(any(feature = "button", feature = "toggle"))]
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use crate::parts::{field_base_id, FieldText};
 #[cfg(feature = "text-input")]
 pub use crate::components::inputs::input::Input;
-#[cfg(feature = "button")]
+#[cfg(feature = "checkbox")]
 use crate::recipes::{CheckboxRecipe, CheckboxRecipeProps, CheckboxSlots};
 #[cfg(feature = "toggle")]
 use crate::recipes::{SwitchRecipe, SwitchRecipeProps, SwitchSlots};
-#[cfg(any(feature = "button", feature = "toggle"))]
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use crate::recipes::{merge_slot_and_class, try_use_recipe_theme};
 
-#[cfg(feature = "button")]
+#[cfg(feature = "checkbox")]
 pub use crate::parts::CheckboxState;
 
 /// Accessible tri-state checkbox (`CheckboxState`, `aria-checked="true"|"false"|"mixed"`,
 /// `Space`-only toggle, draft-safe `FormHiddenField`, and `TooltipTriggerContext` integration)
 /// built on [`Pressable`].
-#[cfg(feature = "button")]
+#[cfg(feature = "checkbox")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Checkbox(

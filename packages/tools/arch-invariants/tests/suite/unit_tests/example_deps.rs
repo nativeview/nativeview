@@ -208,3 +208,89 @@ fn unit_examples_dag_covers_clean_vacuous_dev_transitive_target_gated_and_rename
     assert_eq!(bad_v.len(), 5, "expected exactly 5 violations, got: {bad_v:?}");
 }
 
+#[test]
+fn unit_examples_dag_allows_cli_source_catalog_only_ui_and_blocks_but_rejects_default_features() {
+    let make_graph = |uses_default: bool, feats_json: &str| {
+        let json = format!(
+            r#"{{
+            "version": 1, "workspace_root": "/repo", "target_directory": "/repo/target",
+            "workspace_members": [
+                "path+file:///repo/packages/tools/cli#0.1.0",
+                "path+file:///repo/packages/framework/blocks#0.1.0",
+                "path+file:///repo/packages/framework/ui#0.1.0"
+            ],
+            "packages": [
+                {{
+                    "id": "path+file:///repo/packages/tools/cli#0.1.0", "name": "nativeview-cli", "version": "0.1.0",
+                    "manifest_path": "/repo/packages/tools/cli/Cargo.toml", "targets": {t_cli}, "features": {{}},
+                    "dependencies": [
+                        {{"name": "nativeview-ui", "req": "*", "kind": null, "optional": false, "uses_default_features": {uses_default}, "features": {feats_json}, "target": null, "path": "/repo/packages/framework/ui"}},
+                        {{"name": "nativeview-blocks", "req": "*", "kind": null, "optional": false, "uses_default_features": {uses_default}, "features": {feats_json}, "target": null, "path": "/repo/packages/framework/blocks"}}
+                    ]
+                }},
+                {{
+                    "id": "path+file:///repo/packages/framework/blocks#0.1.0", "name": "nativeview-blocks", "version": "0.1.0",
+                    "manifest_path": "/repo/packages/framework/blocks/Cargo.toml", "targets": {t_blocks},
+                    "features": {{"source-catalog": [], "components": ["dep:nativeview-ui"]}},
+                    "dependencies": [
+                        {{"name": "nativeview-ui", "req": "*", "kind": null, "optional": true, "uses_default_features": false, "features": [], "target": null, "path": "/repo/packages/framework/ui"}}
+                    ]
+                }},
+                {{
+                    "id": "path+file:///repo/packages/framework/ui#0.1.0", "name": "nativeview-ui", "version": "0.1.0",
+                    "manifest_path": "/repo/packages/framework/ui/Cargo.toml", "targets": {t_ui},
+                    "features": {{"source-catalog": [], "core-controls": []}},
+                    "dependencies": []
+                }}
+            ],
+            "resolve": {{
+                "nodes": [
+                    {{
+                        "id": "path+file:///repo/packages/tools/cli#0.1.0",
+                        "dependencies": [
+                            "path+file:///repo/packages/framework/ui#0.1.0",
+                            "path+file:///repo/packages/framework/blocks#0.1.0"
+                        ],
+                        "deps": [
+                            {{"name": "nativeview_ui", "pkg": "path+file:///repo/packages/framework/ui#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}},
+                            {{"name": "nativeview_blocks", "pkg": "path+file:///repo/packages/framework/blocks#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}}
+                        ]
+                    }},
+                    {{
+                        "id": "path+file:///repo/packages/framework/blocks#0.1.0",
+                        "dependencies": ["path+file:///repo/packages/framework/ui#0.1.0"],
+                        "deps": [{{"name": "nativeview_ui", "pkg": "path+file:///repo/packages/framework/ui#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                    }},
+                    {{"id": "path+file:///repo/packages/framework/ui#0.1.0", "dependencies": [], "deps": []}}
+                ]
+            }}
+        }}"#,
+            t_cli = lib_target("nativeview_cli", "/repo/packages/tools/cli"),
+            t_blocks = lib_target("nativeview_blocks", "/repo/packages/framework/blocks"),
+            t_ui = lib_target("nativeview_ui", "/repo/packages/framework/ui"),
+        );
+        PackageGraph::from_json(&json).expect("valid synthetic cli catalog graph")
+    };
+
+    // Allowed: default-features = false, features = ["source-catalog"] only.
+    let ok_v = examples_dag::check_packages_zero_example_deps(&make_graph(false, r#"["source-catalog"]"#));
+    assert!(ok_v.is_empty(), "source-catalog-only cli links must be allowed: {ok_v:?}");
+
+    // Rejected: uses_default_features = true.
+    let bad_def = examples_dag::check_packages_zero_example_deps(&make_graph(true, r#"["source-catalog"]"#));
+    assert!(
+        bad_def.iter().any(|v| v.snippet.contains("nativeview-ui")),
+        "default-features cli -> nativeview-ui must fail: {bad_def:?}"
+    );
+
+    // Rejected: extra widget feature alongside source-catalog.
+    let bad_feat = examples_dag::check_packages_zero_example_deps(&make_graph(
+        false,
+        r#"["source-catalog", "core-controls"]"#,
+    ));
+    assert!(
+        bad_feat.iter().any(|v| v.snippet.contains("nativeview-ui")),
+        "widget-feature cli -> nativeview-ui must fail: {bad_feat:?}"
+    );
+}
+

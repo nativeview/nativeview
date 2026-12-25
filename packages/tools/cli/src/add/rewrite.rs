@@ -112,18 +112,47 @@ pub(crate) fn expand_whole_line_span(src: &str, start: usize, end: usize) -> (us
     (next_start, next_end)
 }
 
-/// Rewrites path-leading `<from_ident>::` tokens to `<to_path>::` using `proc_macro2` token spans.
-///
-/// Never touches string literals, raw strings, char literals, comments, `$crate::` macro hygiene,
-/// or trailing path segments like `foo::crate::`.
-pub fn rewrite_ident_path(source: &str, from_ident: &str, to_path: &str) -> String {
+/// Inserts `insert` immediately after any leading `//!` inner doc-comment / blank-line header.
+pub(crate) fn insert_after_inner_docs(src: &str, insert: &str) -> String {
+    let mut split_at = 0usize;
+    for line in src.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//!") || trimmed.is_empty() {
+            split_at += line.len();
+        } else {
+            break;
+        }
+    }
+    let mut out = String::with_capacity(src.len() + insert.len());
+    out.push_str(&src[..split_at]);
+    out.push_str(insert);
+    out.push_str(&src[split_at..]);
+    out
+}
+
+/// Parses `source` as a `proc_macro2::TokenStream`, runs `collect` to gather byte-span edits, and
+/// applies them in a single linear pass.
+fn rewrite_token_stream(
+    source: &str,
+    collect: impl FnOnce(&str, &LineIndex, TokenStream, &mut Vec<(usize, usize, String)>),
+) -> String {
     let Ok(stream) = source.parse::<TokenStream>() else {
         return source.to_owned();
     };
     let index = LineIndex::new(source);
     let mut edits = Vec::new();
-    collect_ident_path_edits(source, &index, stream, from_ident, to_path, &mut edits);
+    collect(source, &index, stream, &mut edits);
     apply_edits(source, edits)
+}
+
+/// Rewrites path-leading `<from_ident>::` tokens to `<to_path>::` using `proc_macro2` token spans.
+///
+/// Never touches string literals, raw strings, char literals, comments, `$crate::` macro hygiene,
+/// or trailing path segments like `foo::crate::`.
+pub fn rewrite_ident_path(source: &str, from_ident: &str, to_path: &str) -> String {
+    rewrite_token_stream(source, |s, idx, stream, edits| {
+        collect_ident_path_edits(s, idx, stream, from_ident, to_path, edits);
+    })
 }
 
 fn collect_ident_path_edits(
@@ -393,13 +422,9 @@ fn collect_flat_use_leaves(
 /// Removes named top-level sections (`slots:`, `default_variants:`) from inside a `recipe! { ... }`
 /// macro body using `proc_macro2` token spans (immune to comments and string literals).
 pub(crate) fn strip_recipe_sections(recipe_src: &str, sections: &[&str]) -> String {
-    let Ok(stream) = recipe_src.parse::<TokenStream>() else {
-        return recipe_src.to_owned();
-    };
-    let index = LineIndex::new(recipe_src);
-    let mut edits = Vec::new();
-    strip_recipe_sections_in_stream(recipe_src, &index, stream, sections, &mut edits);
-    apply_edits(recipe_src, edits)
+    rewrite_token_stream(recipe_src, |s, idx, stream, edits| {
+        strip_recipe_sections_in_stream(s, idx, stream, sections, edits);
+    })
 }
 
 fn strip_recipe_sections_in_stream(

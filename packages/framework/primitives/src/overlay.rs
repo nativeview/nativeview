@@ -64,8 +64,9 @@ impl CloseLatch {
         }
         self.close_pending.set(true);
         on_close();
-        let next = self.reconcile_tick.peek().wrapping_add(1);
-        let _ = self.reconcile_tick.try_set(next);
+        if let Ok(cur) = self.reconcile_tick.try_peek() {
+            let _ = self.reconcile_tick.try_set(cur.wrapping_add(1));
+        }
         true
     }
 
@@ -185,5 +186,23 @@ mod tests {
         });
         assert_eq!(calls.get(), 2);
         assert!(!latch.is_open());
+    }
+
+    #[test]
+    fn close_latch_does_not_panic_when_on_close_disposes_its_scope() {
+        use nativeview_reactive::{create_child_scope, current_scope_id, dispose_scope, in_scope};
+
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+        let _guard = rt.enter();
+        let parent = current_scope_id();
+        let child = create_child_scope(parent).expect("child scope");
+        let open = Signal::new(true);
+        let latch = in_scope(child, || use_close_latch(CopyProp::from_signal(open)));
+
+        let closed = latch.close(|| {
+            open.set(false);
+            dispose_scope(child);
+        });
+        assert!(closed);
     }
 }

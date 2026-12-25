@@ -3,7 +3,7 @@
 //! Zero embedded component template strings:
 //! - Components are read directly from [`nativeview_ui::source::COMPONENT_SOURCES`] and rewritten
 //!   for user crates by [`super::transform::render_ui_component_file`].
-//! - Blocks, hooks, themes, and 120 Hz motion effects are read directly from the compiled
+//! - Blocks, hooks, themes, and motion effects are read directly from the compiled
 //!   workspace crate [`nativeview_blocks::source::BLOCK_SOURCES`] with local dependency import
 //!   rewriting ([`super::rewrite::rewrite_block_local_deps`]).
 //! - Required Cargo crates (`crate_dependencies`) are scanned directly from rendered token streams
@@ -92,6 +92,7 @@ impl ComponentRecipe {
 /// features (`core-controls`, `web-html`, `web-dom`).
 fn ui_component_features(name: &str) -> &'static [&'static str] {
     match name {
+        "checkbox" => &["checkbox"],
         "switch" => &["toggle"],
         "select" => &["overlays", "select"],
         "dialog" | "popover" | "sheet" | "dropdown_menu" | "tooltip" | "hover_card"
@@ -113,7 +114,7 @@ fn map_block_kind(kind: BlockSourceKind) -> RegistryItemKind {
 }
 
 /// All 43 built-in copy-in components (24 from `nativeview-ui`), hooks (2), theme packs (3),
-/// starter blocks (8), and 120 Hz motion/visual effects (6 from `nativeview-blocks`).
+/// starter blocks (8), and motion/visual effects (6 from `nativeview-blocks`).
 pub static BUILTIN_RECIPES: LazyLock<Vec<ComponentRecipe>> = LazyLock::new(|| {
     let mut recipes = Vec::with_capacity(COMPONENT_SOURCES.len() + BLOCK_SOURCES.len());
     for comp in COMPONENT_SOURCES {

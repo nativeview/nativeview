@@ -293,8 +293,20 @@ fn is_focusable_chunk(chunk: &str) -> bool {
 }
 
 fn delegates_to_pressable(chunk: &str) -> bool {
+    // `nativeview-ui`'s own `Pressable` wraps `nativeview_primitives::Pressable` (which does not
+    // wire `TooltipTriggerContext`), so `fn Pressable` itself and direct primitive calls must
+    // never be exempted from tooltip-consumer verification.
+    if code_lines(chunk).any(|(_, line)| {
+        let t = line.trim_start();
+        t.starts_with("pub fn Pressable(")
+            || t.starts_with("pub fn Pressable<")
+            || t.starts_with("fn Pressable(")
+            || t.starts_with("fn Pressable<")
+    }) {
+        return false;
+    }
     code_lines(chunk).any(|(_, line)| {
-        !line.contains("fn Pressable")
+        !line.contains("nativeview_primitives::Pressable")
             && (line.contains("Pressable {")
                 || line.contains("Pressable(")
                 || line.contains("Pressable::"))

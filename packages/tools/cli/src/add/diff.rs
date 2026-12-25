@@ -302,9 +302,36 @@ fn normalize_deletes_before_inserts(ops: &mut [EditOp<'_>]) {
     }
 }
 
+fn append_line_ending_notes(
+    out: &mut String,
+    existing: &str,
+    incoming: &str,
+    content_changed: bool,
+) {
+    let old_crlf = existing.contains("\r\n");
+    let new_crlf = incoming.contains("\r\n");
+    let old_nl = existing.ends_with('\n');
+    let new_nl = incoming.ends_with('\n');
+    if old_crlf != new_crlf {
+        let from = if old_crlf { "CRLF" } else { "LF" };
+        let to = if new_crlf { "CRLF" } else { "LF" };
+        out.push_str(&format!("(line endings differ: {from} -> {to})\n"));
+    }
+    if old_nl != new_nl {
+        out.push_str(if old_nl {
+            "\\ Trailing newline removed at end of file\n"
+        } else {
+            "\\ Trailing newline added at end of file\n"
+        });
+    }
+    if !content_changed && old_crlf == new_crlf && old_nl == new_nl {
+        out.push_str("(line-ending differences only)\n");
+    }
+}
+
 /// Formats a standard unified diff with linear-space Myers shortest-edit hunks (`@@ -a,b +c,d @@`)
-/// and 3 lines of surrounding context, explicitly reporting line-ending or trailing-newline-only
-/// differences.
+/// and 3 lines of surrounding context, explicitly reporting line-ending and trailing-newline
+/// differences both standalone and alongside content hunks.
 pub fn format_unified_diff(path: &Path, existing: &str, incoming: &str) -> String {
     if existing == incoming {
         return format!("--- {}\n(unchanged)\n", path.display());
@@ -325,25 +352,7 @@ pub fn format_unified_diff(path: &Path, existing: &str, incoming: &str) -> Strin
         path.display()
     );
     if change_indices.is_empty() {
-        let old_crlf = existing.contains("\r\n");
-        let new_crlf = incoming.contains("\r\n");
-        let old_nl = existing.ends_with('\n');
-        let new_nl = incoming.ends_with('\n');
-        if old_crlf != new_crlf {
-            let from = if old_crlf { "CRLF" } else { "LF" };
-            let to = if new_crlf { "CRLF" } else { "LF" };
-            out.push_str(&format!("(line endings differ: {from} -> {to})\n"));
-        }
-        if old_nl != new_nl {
-            out.push_str(if old_nl {
-                "\\ Trailing newline removed at end of file\n"
-            } else {
-                "\\ Trailing newline added at end of file\n"
-            });
-        }
-        if old_crlf == new_crlf && old_nl == new_nl {
-            out.push_str("(line-ending differences only)\n");
-        }
+        append_line_ending_notes(&mut out, existing, incoming, false);
         return out;
     }
 
@@ -415,6 +424,7 @@ pub fn format_unified_diff(path: &Path, existing: &str, incoming: &str) -> Strin
         }
     }
 
+    append_line_ending_notes(&mut out, existing, incoming, true);
     out
 }
 
@@ -491,6 +501,20 @@ mod tests {
         assert!(
             nl_diff.contains("Trailing newline added"),
             "expected explicit trailing-newline note:\n{nl_diff}"
+        );
+
+        let mixed_crlf = format_unified_diff(Path::new("mixed.rs"), "a\r\nb\r\n", "a\nc\n");
+        assert!(mixed_crlf.contains("-b\n+c\n"), "content hunk:\n{mixed_crlf}");
+        assert!(
+            mixed_crlf.contains("CRLF -> LF"),
+            "mixed content + CRLF diff must still report CRLF change:\n{mixed_crlf}"
+        );
+
+        let mixed_nl = format_unified_diff(Path::new("mixed_nl.rs"), "a\nb", "a\nc\n");
+        assert!(mixed_nl.contains("-b\n+c\n"), "content hunk:\n{mixed_nl}");
+        assert!(
+            mixed_nl.contains("Trailing newline added"),
+            "mixed content + trailing-newline diff must still report trailing newline:\n{mixed_nl}"
         );
     }
 

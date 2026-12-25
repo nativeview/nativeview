@@ -1,4 +1,4 @@
-//! Copy-in 120 Hz motion effect: spring-driven numeric counter (`number-ticker`).
+//! Copy-in motion effect: spring-driven numeric counter (`number-ticker`).
 
 use nativeview_motion::{SpringSpec, SpringState};
 use nativeview_reactive::{create_effect, on_cleanup, untrack, LocalSignal, StoredValue, Task};
@@ -78,8 +78,10 @@ impl NumberTickerController {
     }
 
     /// Updates the spring target without discarding active velocity.
+    ///
+    /// Uses untracked reads so effects reacting to `target` do not subscribe to `spring`.
     pub fn set_target(&self, target: f64) {
-        let Ok(mut next) = self.spring.try_with(|s| *s) else {
+        let Ok(mut next) = self.spring.try_with_untracked(|s| *s) else {
             return;
         };
         next.retarget(target);
@@ -87,8 +89,10 @@ impl NumberTickerController {
     }
 
     /// Advances the spring by `dt_s` seconds, returning `true` when settled or disposed.
+    ///
+    /// Uses untracked reads so caller-driven `tick_dt_s` effects advance exactly once per tick.
     pub fn tick(&self, dt_s: f32, reduced_motion: bool) -> bool {
-        let Ok(mut next) = self.spring.try_with(|s| *s) else {
+        let Ok(mut next) = self.spring.try_with_untracked(|s| *s) else {
             return true;
         };
         let settled = next.step(dt_s, reduced_motion);
@@ -111,7 +115,7 @@ impl NumberTickerController {
 
 /// Spring-driven numeric counter that respects `prefers-reduced-motion`.
 ///
-/// When `tick_dt_s` is `None`, target updates spawn a self-stopping spring animation loop via
+/// When `tick_dt_s` is `None`, target updates spawn a self-stopping spring timer loop via
 /// [`nativeview_ui::parts::sleep_ms`] (falling back to immediate snap on runtimes without an
 /// active async executor or when `reduced_motion` is enabled).
 #[component]
@@ -162,7 +166,7 @@ pub fn NumberTicker(
                     let now = now_ms();
                     let dt_s = ((now - last_ms) / 1000.0).clamp(0.001, 0.1) as f32;
                     last_ms = now;
-                    let r = reduced_sig.try_with(|v| *v).unwrap_or(true);
+                    let r = reduced_sig.try_with_untracked(|v| *v).unwrap_or(true);
                     if controller.tick(dt_s, r) {
                         break;
                     }

@@ -10,7 +10,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-blocks) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/blocks)
 
-Compiled starter blocks, reactive hooks, OKLCH theme packs, and 120 Hz motion/visual effects
+Compiled starter blocks, reactive hooks, OKLCH theme packs, and motion/visual effects
 built directly on `nativeview-ui`, `nativeview-primitives`, and `nativeview-motion`.
 
 Every item in this crate compiles and is tested against `nativeview-ui`'s live component API,

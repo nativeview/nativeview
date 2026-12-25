@@ -1,9 +1,8 @@
 //! Copy-in theme pack: Shadcn Neutral Zinc (`theme-shadcn-zinc`).
 
 use nativeview_interop::traits::UiDensity;
-use nativeview_ui::{
-    PresentationPresetKey, Skin, ThemeMode, ThemePresetCode, UiProvider,
-};
+use nativeview_ui::parts::preset_theme_provider;
+use nativeview_ui::{PresentationPresetKey, Skin, ThemeMode, ThemePresetCode};
 use nativeview_view::{component, AnyView, View};
 
 /// Portable `nv1:...` preset code for the Shadcn Neutral Zinc theme pack.
@@ -26,14 +25,5 @@ pub fn ShadcnZincThemeProvider(
     #[prop(default = ThemeMode::System)] mode: ThemeMode,
     children: AnyView,
 ) -> impl View {
-    let mut cfg = shadcn_zinc_preset_code();
-    cfg.mode = mode;
-    UiProvider::builder()
-        .skin(cfg.skin)
-        .mode(cfg.mode)
-        .density(Some(cfg.density))
-        .theme_override(Some(cfg.to_theme_override()))
-        .presentation(Some(cfg.to_presentation_policy()))
-        .children(children)
-        .build()
+    preset_theme_provider(shadcn_zinc_preset_code(), mode, children)
 }

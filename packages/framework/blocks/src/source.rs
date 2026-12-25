@@ -11,7 +11,7 @@ pub enum BlockSourceKind {
     Hook,
     /// OKLCH theme pack (`themes/*.rs`).
     Theme,
-    /// 120 Hz motion or visual effect (`effects/*.rs`).
+    /// Motion or visual effect (`effects/*.rs`).
     Effect,
 }
 
@@ -28,73 +28,11 @@ pub struct BlockSource {
     pub rel_path: &'static str,
     /// Transitive built-in registry dependencies installed before this item.
     pub registry_deps: &'static [&'static str],
-    /// Cargo crates imported by this source file.
-    pub crate_deps: &'static [&'static str],
     /// Exact Rust source included directly from this compiled crate.
     pub content: &'static str,
 }
 
-const UI_BLOCK_DEPS: &[&str] = &[
-    "nativeview-reactive",
-    "nativeview-style",
-    "nativeview-ui",
-    "nativeview-view",
-];
-const UI_STYLE_DEPS: &[&str] = &["nativeview-style", "nativeview-ui", "nativeview-view"];
-const DROPZONE_DEPS: &[&str] = &[
-    "nativeview-primitives",
-    "nativeview-reactive",
-    "nativeview-style",
-    "nativeview-ui",
-    "nativeview-view",
-];
-const REACTIVE_DEPS: &[&str] = &["nativeview-reactive"];
-const MEDIA_HOOK_DEPS: &[&str] = &["nativeview-interop", "nativeview-reactive"];
-const THEME_PACK_DEPS: &[&str] = &[
-    "nativeview-abi",
-    "nativeview-interop",
-    "nativeview-ui",
-    "nativeview-view",
-];
-const MOTION_TICKER_DEPS: &[&str] = &[
-    "nativeview-motion",
-    "nativeview-reactive",
-    "nativeview-style",
-    "nativeview-ui",
-    "nativeview-view",
-];
-const MOTION_TABS_DEPS: &[&str] = &[
-    "nativeview-abi",
-    "nativeview-motion",
-    "nativeview-reactive",
-    "nativeview-style",
-    "nativeview-tables",
-    "nativeview-ui",
-    "nativeview-view",
-];
-const MARQUEE_DEPS: &[&str] = &[
-    "nativeview-abi",
-    "nativeview-reactive",
-    "nativeview-style",
-    "nativeview-ui",
-    "nativeview-view",
-];
-const BENTO_DEPS: &[&str] = &[
-    "nativeview-style",
-    "nativeview-tables",
-    "nativeview-ui",
-    "nativeview-view",
-];
-const SHIMMER_SPOTLIGHT_DEPS: &[&str] = &[
-    "nativeview-abi",
-    "nativeview-reactive",
-    "nativeview-style",
-    "nativeview-tables",
-    "nativeview-ui",
-    "nativeview-view",
-];
-
-/// All 19 compiled starter blocks (8), hooks (2), OKLCH theme packs (3), and 120 Hz motion/visual
+/// All 19 compiled starter blocks (8), hooks (2), OKLCH theme packs (3), and motion/visual
 /// effects (6).
 pub const BLOCK_SOURCES: &[BlockSource] = &[
     // Starter blocks (8)
@@ -104,7 +42,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "Sign-in card block composing card, input, and button.",
         rel_path: "blocks/auth_card.rs",
         registry_deps: &["card", "input", "button"],
-        crate_deps: UI_BLOCK_DEPS,
         content: include_str!("blocks/auth_card.rs"),
     },
     BlockSource {
@@ -113,7 +50,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "Responsive sidebar + main workspace layout block composing separator.",
         rel_path: "blocks/sidebar_shell.rs",
         registry_deps: &["separator"],
-        crate_deps: UI_STYLE_DEPS,
         content: include_str!("blocks/sidebar_shell.rs"),
     },
     BlockSource {
@@ -122,7 +58,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "Preferences settings card block composing card, switch, and button.",
         rel_path: "blocks/settings_panel.rs",
         registry_deps: &["card", "switch", "button"],
-        crate_deps: UI_BLOCK_DEPS,
         content: include_str!("blocks/settings_panel.rs"),
     },
     BlockSource {
@@ -131,7 +66,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "KPI dashboard workspace block composing sidebar-shell, card, and badge.",
         rel_path: "blocks/dashboard_shell.rs",
         registry_deps: &["sidebar-shell", "card", "badge"],
-        crate_deps: UI_STYLE_DEPS,
         content: include_str!("blocks/dashboard_shell.rs"),
     },
     BlockSource {
@@ -140,7 +74,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "Searchable data-table view block composing card, input, badge, and button.",
         rel_path: "blocks/data_table_view.rs",
         registry_deps: &["card", "input", "badge", "button"],
-        crate_deps: UI_BLOCK_DEPS,
         content: include_str!("blocks/data_table_view.rs"),
     },
     BlockSource {
@@ -149,7 +82,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "AI-agent chat thread block with transcript, status badge, and composer.",
         rel_path: "blocks/ai_chat_thread.rs",
         registry_deps: &["card", "badge", "input", "button"],
-        crate_deps: UI_BLOCK_DEPS,
         content: include_str!("blocks/ai_chat_thread.rs"),
     },
     BlockSource {
@@ -158,7 +90,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "File upload dropzone block over nativeview_primitives::dropzone.",
         rel_path: "blocks/file_dropzone.rs",
         registry_deps: &["card", "badge", "button"],
-        crate_deps: DROPZONE_DEPS,
         content: include_str!("blocks/file_dropzone.rs"),
     },
     BlockSource {
@@ -167,7 +98,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "Cmd+K command palette dialog block composing dialog, input, badge, and button.",
         rel_path: "blocks/command_dialog.rs",
         registry_deps: &["dialog", "input", "badge", "button"],
-        crate_deps: UI_BLOCK_DEPS,
         content: include_str!("blocks/command_dialog.rs"),
     },
     // Reactive hooks (2)
@@ -177,7 +107,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "Monotonic debounce state helper for text search and filters.",
         rel_path: "hooks/use_debounce.rs",
         registry_deps: &[],
-        crate_deps: REACTIVE_DEPS,
         content: include_str!("hooks/use_debounce.rs"),
     },
     BlockSource {
@@ -186,7 +115,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "Responsive viewport breakpoint matcher hook.",
         rel_path: "hooks/use_media_query.rs",
         registry_deps: &[],
-        crate_deps: MEDIA_HOOK_DEPS,
         content: include_str!("hooks/use_media_query.rs"),
     },
     // Installable OKLCH theme packs (3)
@@ -196,7 +124,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "Shadcn Neutral Zinc OKLCH theme pack and UiProvider wrapper.",
         rel_path: "themes/shadcn_zinc.rs",
         registry_deps: &[],
-        crate_deps: THEME_PACK_DEPS,
         content: include_str!("themes/shadcn_zinc.rs"),
     },
     BlockSource {
@@ -205,7 +132,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "OKLCH Rose accent theme pack and UiProvider wrapper.",
         rel_path: "themes/rose.rs",
         registry_deps: &[],
-        crate_deps: THEME_PACK_DEPS,
         content: include_str!("themes/rose.rs"),
     },
     BlockSource {
@@ -214,17 +140,15 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "OKLCH Emerald accent theme pack and UiProvider wrapper.",
         rel_path: "themes/emerald.rs",
         registry_deps: &[],
-        crate_deps: THEME_PACK_DEPS,
         content: include_str!("themes/emerald.rs"),
     },
-    // Curated 120 Hz motion & visual effects (6)
+    // Motion & visual effects (6)
     BlockSource {
         name: "number-ticker",
         kind: BlockSourceKind::Effect,
-        description: "120 Hz spring-driven numeric counter over nativeview-motion.",
+        description: "Spring-driven numeric counter over nativeview-motion with timer loop.",
         rel_path: "effects/number_ticker.rs",
         registry_deps: &[],
-        crate_deps: MOTION_TICKER_DEPS,
         content: include_str!("effects/number_ticker.rs"),
     },
     BlockSource {
@@ -233,16 +157,14 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "Sliding-pill tabs indicator over TabsRoot and nativeview-motion.",
         rel_path: "effects/animated_tabs_pill.rs",
         registry_deps: &["tabs"],
-        crate_deps: MOTION_TABS_DEPS,
         content: include_str!("effects/animated_tabs_pill.rs"),
     },
     BlockSource {
         name: "marquee",
         kind: BlockSourceKind::Effect,
-        description: "Continuous horizontal marquee strip with pause-on-hover.",
+        description: "Continuous timer-driven horizontal marquee strip with pause-on-hover.",
         rel_path: "effects/marquee.rs",
         registry_deps: &[],
-        crate_deps: MARQUEE_DEPS,
         content: include_str!("effects/marquee.rs"),
     },
     BlockSource {
@@ -251,7 +173,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "Asymmetric multi-column Bento grid layout composing card.",
         rel_path: "effects/bento_grid.rs",
         registry_deps: &["card"],
-        crate_deps: BENTO_DEPS,
         content: include_str!("effects/bento_grid.rs"),
     },
     BlockSource {
@@ -260,7 +181,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "High-contrast CTA shimmer button composing button.",
         rel_path: "effects/shimmer_button.rs",
         registry_deps: &["button"],
-        crate_deps: SHIMMER_SPOTLIGHT_DEPS,
         content: include_str!("effects/shimmer_button.rs"),
     },
     BlockSource {
@@ -269,7 +189,6 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         description: "Pointer-tracked spotlight card container composing card.",
         rel_path: "effects/spotlight_card.rs",
         registry_deps: &["card"],
-        crate_deps: SHIMMER_SPOTLIGHT_DEPS,
         content: include_str!("effects/spotlight_card.rs"),
     },
 ];

@@ -227,3 +227,121 @@ fn hooks_and_controllers_satisfy_copy_and_zero_allocation_contracts() {
     assert_eq!(hook_stats.allocs, 0, "steady-state hook/controller ticks must allocate 0 bytes");
     drop(_guard);
 }
+
+#[test]
+fn marquee_and_number_ticker_caller_driven_ticks_advance_once_without_cycle_amplification() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use nativeview_tables::tables::{TextContent, Transform};
+
+    // 1. Marquee: one 10 ms tick at 48 px/s must translate by exactly -0.48 px (NOT 16x = -7.68 px).
+    let marquee_dt_slot: Rc<Cell<Option<LocalSignal<f32>>>> = Rc::new(Cell::new(None));
+    let marquee_dt_cap = Rc::clone(&marquee_dt_slot);
+    let mut marquee_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let local_dt = LocalSignal::new(0.0f32);
+        marquee_dt_cap.set(Some(local_dt));
+        ThemeProvider::builder()
+            .theme(Theme::DARK)
+            .children(AnyView::new(
+                Marquee::builder()
+                    .speed_px_per_sec(48.0)
+                    .loop_width_px(600.0)
+                    .tick_dt_s(Some(local_dt))
+                    .items(vec![AnyView::new(Text("Item A"))])
+                    .build(),
+            ))
+            .build()
+    });
+    let mut headless = HeadlessBackend::new();
+    marquee_surface
+        .commit_to(FrameId(1), &mut headless)
+        .expect("initial marquee commit");
+    let marquee_dt = marquee_dt_slot.get().expect("marquee local_dt initialized");
+    marquee_surface.runtime().run(|| {
+        marquee_dt.set(0.01);
+    });
+    marquee_surface
+        .commit_to(FrameId(2), &mut headless)
+        .expect("ticked marquee commit");
+
+    let track_node = marquee_surface
+        .store()
+        .live_nodes()
+        .find(|&id| {
+            marquee_surface
+                .store()
+                .try_row::<Transform>(id)
+                .is_some_and(|t| t.translate_x().abs() > 1e-4)
+        })
+        .expect("marquee track node with non-zero translate_x");
+    let tx = marquee_surface
+        .store()
+        .try_row::<Transform>(track_node)
+        .expect("transform row")
+        .translate_x();
+    assert!(
+        (tx - (-0.48)).abs() < 1e-3,
+        "10 ms tick at 48 px/s must advance once to -0.48 px (not 16x cycle-amplified), got {tx}"
+    );
+
+    // 2. NumberTicker: target 0 -> 100 driven by ten 1 ms ticks must advance smoothly to ~2
+    //    (strictly in (0.5, 10.0), not 16x amplified).
+    let target_slot: Rc<Cell<Option<LocalSignal<f64>>>> = Rc::new(Cell::new(None));
+    let dt_slot: Rc<Cell<Option<LocalSignal<f32>>>> = Rc::new(Cell::new(None));
+    let target_cap = Rc::clone(&target_slot);
+    let dt_cap = Rc::clone(&dt_slot);
+    let mut ticker_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let local_target = LocalSignal::new(0.0f64);
+        let local_dt = LocalSignal::new(0.0f32);
+        target_cap.set(Some(local_target));
+        dt_cap.set(Some(local_dt));
+        ThemeProvider::builder()
+            .theme(Theme::DARK)
+            .children(AnyView::new(
+                NumberTicker::builder()
+                    .target(move || local_target.get())
+                    .decimals(2)
+                    .tick_dt_s(Some(local_dt))
+                    .build(),
+            ))
+            .build()
+    });
+    let mut headless_t = HeadlessBackend::new();
+    ticker_surface
+        .commit_to(FrameId(1), &mut headless_t)
+        .expect("initial ticker commit");
+    let local_target = target_slot.get().expect("ticker target initialized");
+    let local_dt = dt_slot.get().expect("ticker dt initialized");
+    ticker_surface.runtime().run(|| {
+        local_target.set(100.0);
+    });
+    ticker_surface
+        .commit_to(FrameId(2), &mut headless_t)
+        .expect("retarget commit");
+
+    for step in 0..10u64 {
+        // Alternate tiny delta so Signal::set always notifies even if values were identical.
+        ticker_surface.runtime().run(|| {
+            local_dt.set(0.001 + (step as f32) * 1e-7);
+        });
+        ticker_surface
+            .commit_to(FrameId(3 + step), &mut headless_t)
+            .expect("ticker step commit");
+    }
+
+    let displayed: f64 = ticker_surface
+        .store()
+        .live_nodes()
+        .find_map(|id| {
+            ticker_surface
+                .store()
+                .try_row::<TextContent>(id)
+                .and_then(|t| t.text().parse::<f64>().ok())
+        })
+        .expect("displayed number ticker text");
+    assert!(
+        displayed > 0.5 && displayed < 10.0,
+        "0->100 after ten 1 ms ticks should be ~2 (not 16x amplified), got {displayed}"
+    );
+}

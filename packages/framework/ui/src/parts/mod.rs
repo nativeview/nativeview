@@ -19,6 +19,7 @@ pub use self::tabs::{TabListVariant, TabsContext};
 
 pub use nativeview_engine::is_subtree_disabled;
 pub use nativeview_engine::semantics::{resolve_effective_visibility_hidden, StaticSemanticOracle};
+pub use nativeview_interop::traits::{use_trait, ReducedMotion, SizeClass};
 #[cfg(feature = "overlays")]
 pub use nativeview_layout::LayoutRect;
 pub use nativeview_primitives::id::use_instance_id;

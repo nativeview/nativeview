@@ -36,7 +36,7 @@ use nativeview_view::{
 };
 
 #[cfg(feature = "icons")]
-pub use super::icon::IconSize;
+pub use crate::components::primitives::icon::IconSize;
 use crate::theme::{use_theme, Theme};
 
 /// Semantic size scale for [`AnimatedIcon`].

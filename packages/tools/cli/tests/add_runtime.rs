@@ -3,10 +3,12 @@
 //! Proves:
 //! - Copied blocks import the local components installed alongside them (H4).
 //! - Copied `slider` preserves native leaf presentation and tick snapping via `parts` (H3).
-//! - Default controls (`checkbox`, `slider`, `auth-card`, `tabs`, `collapsible`) compile cleanly
-//!   under default `nativeview-ui` features using ONLY the exact crates reported by `nv add` (H5).
+//! - Default controls (`slider`, `auth-card`, `tabs`, `collapsible`) plus standalone
+//!   `use-media-query` and `checkbox` compile cleanly using ONLY their own reported dependencies
+//!   and `nativeview-ui` features (H5).
 //! - Editing a copied `Button`'s local `recipe!` takes effect under `None`, static `ThemeProvider`,
-//!   reactive `ThemeProvider`, and `UiProvider` (C1).
+//!   reactive `ThemeProvider`, and `UiProvider`, while unedited copied `Button` and `Badge`
+//!   preserve `Soft`, `Editorial`, and `Terminal` skin rules (C1).
 //! - Copied `Tabs` interoperates bidirectionally with library `Tabs` via `nativeview_ui::parts::TabsContext` (H2).
 
 use std::fs;
@@ -121,38 +123,31 @@ fn nv_add_blocks_import_local_components_and_slider_preserves_native_parts() {
     );
 }
 
-#[test]
-fn nv_add_checkbox_and_default_controls_compile_under_default_ui_features_only() {
-    let ws_root = workspace_root();
+fn check_generated_crate(
+    ws_root: &Path,
+    pkg_name: &str,
+    items: Vec<String>,
+    expected_ui_features: &[&str],
+) {
     let tmp = TempDir::new().expect("tempdir");
     let ui_dir = tmp.path().join("src/ui");
-    let report = run_add(&make_args(
-        vec![
-            "checkbox".into(),
-            "slider".into(),
-            "auth-card".into(),
-            "tabs".into(),
-            "collapsible".into(),
-        ],
-        ui_dir,
-    ))
-    .expect("nv add default controls succeeds");
-    assert!(
-        report.ui_features.is_empty(),
-        "default controls must require zero extra nativeview-ui features: {:?}",
-        report.ui_features
+    let report = run_add(&make_args(items.clone(), ui_dir)).expect("nv add succeeds");
+    let expected: Vec<String> = expected_ui_features.iter().map(|s| (*s).to_owned()).collect();
+    assert_eq!(
+        report.ui_features, expected,
+        "unexpected ui_features for {items:?}"
     );
 
     let deps = report
         .crate_dependencies
         .iter()
-        .map(|c| dep_line_for_crate(&ws_root, c, &report.ui_features))
+        .map(|c| dep_line_for_crate(ws_root, c, &report.ui_features))
         .collect::<Vec<_>>()
         .join("\n");
     fs::write(
         tmp.path().join("Cargo.toml"),
         format!(
-            "[workspace]\n\n[package]\nname = \"nv-add-default-features-check\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n{deps}\n"
+            "[workspace]\n\n[package]\nname = \"{pkg_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n{deps}\n"
         ),
     )
     .expect("write Cargo.toml");
@@ -167,15 +162,46 @@ fn nv_add_checkbox_and_default_controls_compile_under_default_ui_features_only()
         .arg("check")
         .arg("--offline")
         .current_dir(tmp.path())
-        .env("CARGO_TARGET_DIR", resolve_test_target_dir(&ws_root))
+        .env("CARGO_TARGET_DIR", resolve_test_target_dir(ws_root))
         .output()
-        .expect("run cargo check on default-feature crate");
+        .expect("run cargo check on generated crate");
     assert!(
         output.status.success(),
-        "H5: default-feature nv add install failed with reported deps ({:?}):\n{}\n{}",
+        "H5: nv add {items:?} failed with reported deps ({:?}, ui_features {:?}):\n{}\n{}",
         report.crate_dependencies,
+        report.ui_features,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn nv_add_default_controls_and_standalone_items_compile_with_reported_deps_only() {
+    let ws_root = workspace_root();
+    check_generated_crate(
+        &ws_root,
+        "nv-add-default-features-check",
+        vec![
+            "slider".into(),
+            "auth-card".into(),
+            "tabs".into(),
+            "collapsible".into(),
+        ],
+        &[],
+    );
+    // Standalone `use-media-query` must compile with zero extra feature flags (no interop/reactive).
+    check_generated_crate(
+        &ws_root,
+        "nv-add-use-media-query-standalone",
+        vec!["use-media-query".into()],
+        &[],
+    );
+    // Standalone `checkbox` must declare `ui_features = ["checkbox"]` and compile cleanly alone.
+    check_generated_crate(
+        &ws_root,
+        "nv-add-checkbox-standalone",
+        vec!["checkbox".into()],
+        &["checkbox"],
     );
 }
 
@@ -184,11 +210,28 @@ fn copied_button_recipe_edits_win_under_all_providers_and_copied_tabs_interopera
     let ws_root = workspace_root();
     let tmp = TempDir::new().expect("tempdir");
     let ui_dir = tmp.path().join("src/ui");
+    let unedited_dir = tmp.path().join("src/unedited_ui");
     let report = run_add(&make_args(
         vec!["button".into(), "tabs".into()],
         ui_dir.clone(),
     ))
     .expect("nv add button tabs succeeds");
+    run_add(&make_args(
+        vec!["button".into(), "badge".into()],
+        unedited_dir.clone(),
+    ))
+    .expect("nv add unedited button badge succeeds");
+
+    // Verify clean clippy-friendly codegen (no `(*(&props)).clone()`).
+    let unedited_btn_src = fs::read_to_string(unedited_dir.join("button.rs")).expect("button.rs");
+    assert!(
+        !unedited_btn_src.contains("(*(&"),
+        "generated recipe resolution must not emit `(*(&...)`: \n{unedited_btn_src}"
+    );
+    assert!(
+        unedited_btn_src.contains("let mut __nv_props = props.clone();"),
+        "expected clean `props.clone()` in generated button.rs"
+    );
 
     // Edit the copied local ButtonRecipe Primary variant to use destructive red + square corners
     // and remove Soft pill override so we prove local edits win under ALL providers (C1).
@@ -224,6 +267,7 @@ fn copied_button_recipe_edits_win_under_all_providers_and_copied_tabs_interopera
     fs::write(
         tmp.path().join("src/lib.rs"),
         r#"pub mod ui;
+pub mod unedited_ui;
 
 #[cfg(test)]
 mod tests {
@@ -231,20 +275,30 @@ mod tests {
     use nativeview_backend_headless::HeadlessBackend;
     use nativeview_tables::tables::{Accessibility, AriaTriState, Interaction, Visual};
     use nativeview_tables::TestIdExt;
-    use nativeview_ui::{Polarity, Skin, Theme, ThemeMode, ThemeProvider, UiProvider};
+    use nativeview_ui::{PlatformLook, Polarity, Skin, Theme, ThemeMode, ThemeProvider, UiProvider};
     use nativeview_view::{AnyView, ReactiveSurface, Text};
 
     use crate::ui::button::Button as CopiedButton;
     use crate::ui::tabs::{TabList as CopiedTabList, TabTrigger as CopiedTabTrigger, TabsRoot as CopiedTabsRoot};
+    use crate::unedited_ui::badge::Badge as UneditedBadge;
+    use crate::unedited_ui::button::Button as UneditedButton;
 
-    fn mount_and_read_button(build: impl Fn() -> AnyView + 'static) -> (nativeview_abi::ColorRgba, f32) {
+    fn mount_and_read_visual(
+        test_id: &str,
+        build: impl Fn() -> AnyView + 'static,
+    ) -> (nativeview_abi::ColorRgba, f32, f32) {
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, build);
         let mut headless = HeadlessBackend::new();
         surface.commit_to(FrameId(1), &mut headless).expect("commit");
         let store = surface.store();
-        let node = store.find_by_test_id("copied-btn").expect("copied-btn node");
+        let node = store.find_by_test_id(test_id).expect("target node");
         let vis = store.try_row::<Visual>(node).expect("visual row");
-        (vis.background().into(), vis.border_radius())
+        (vis.background().into(), vis.border_radius(), vis.border_width())
+    }
+
+    fn mount_and_read_button(build: impl Fn() -> AnyView + 'static) -> (nativeview_abi::ColorRgba, f32) {
+        let (bg, rad, _) = mount_and_read_visual("copied-btn", build);
+        (bg, rad)
     }
 
     #[test]
@@ -307,6 +361,70 @@ mod tests {
         });
         assert_eq!(bg, soft_danger, "UiProvider: edited bg-destructive must win");
         assert_eq!(rad, 0.0, "UiProvider: edited rounded-none must win");
+    }
+
+    #[test]
+    fn c1_unedited_copied_button_and_badge_honor_soft_editorial_and_terminal_skins() {
+        use nativeview_style::SemanticRadius;
+
+        let soft_term = Theme::preset(Polarity::Light, Skin::Soft)
+            .with_platform_look(PlatformLook::Terminal);
+        let editorial = Theme::preset(Polarity::Light, Skin::Editorial);
+        let edit_xs = editorial.to_theme_values().radii[SemanticRadius::Xs as usize];
+
+        let make_btn = || {
+            AnyView::new(
+                UneditedButton::builder()
+                    .test_id("unedited-btn")
+                    .children(AnyView::new(Text("Save")))
+                    .build(),
+            )
+        };
+        let make_badge = || {
+            AnyView::new(
+                UneditedBadge::builder()
+                    .test_id("unedited-badge")
+                    .label("New")
+                    .build(),
+            )
+        };
+
+        // Unedited Button under Soft -> pill (9999.0); Soft + Terminal -> suppresses pill (!= 9999.0).
+        let (_, soft_btn_rad, _) = mount_and_read_visual("unedited-btn", move || {
+            AnyView::new(
+                UiProvider::builder()
+                    .skin(Skin::Soft)
+                    .mode(ThemeMode::Light)
+                    .children(make_btn())
+                    .build(),
+            )
+        });
+        assert_eq!(soft_btn_rad, 9999.0, "unedited copied Button must honor Soft pill radius");
+
+        let (_, term_btn_rad, _) = mount_and_read_visual("unedited-btn", move || {
+            AnyView::new(ThemeProvider::builder().theme(soft_term).children(make_btn()).build())
+        });
+        assert_ne!(
+            term_btn_rad, 9999.0,
+            "unedited copied Button must honor Terminal suppression of Soft pill"
+        );
+
+        let (_, edit_btn_rad, _) = mount_and_read_visual("unedited-btn", move || {
+            AnyView::new(ThemeProvider::builder().theme(editorial).children(make_btn()).build())
+        });
+        assert_eq!(edit_btn_rad, edit_xs, "unedited copied Button must honor Editorial rounded-xs");
+
+        // Unedited Badge under Editorial -> rounded-xs; Soft + Terminal -> rounded-none (0) & border-0 (0).
+        let (_, edit_badge_rad, _) = mount_and_read_visual("unedited-badge", move || {
+            AnyView::new(ThemeProvider::builder().theme(editorial).children(make_badge()).build())
+        });
+        assert_eq!(edit_badge_rad, edit_xs, "unedited copied Badge must honor Editorial rounded-xs");
+
+        let (_, term_badge_rad, term_badge_bw) = mount_and_read_visual("unedited-badge", move || {
+            AnyView::new(ThemeProvider::builder().theme(soft_term).children(make_badge()).build())
+        });
+        assert_eq!(term_badge_rad, 0.0, "unedited copied Badge under Terminal must be rounded-none");
+        assert_eq!(term_badge_bw, 0.0, "unedited copied Badge under Terminal must have border-0");
     }
 
     #[test]

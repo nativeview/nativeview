@@ -33,44 +33,23 @@ use crate::recipes::CardSlots;
 #[cfg(feature = "checkbox")]
 pub use nativeview_checkbox::CheckboxState;
 
-/// Tri-state checkbox value (`Unchecked`, `Checked`, `Indeterminate`).
-///
-/// Re-exported from `nativeview-checkbox` when `feature = "checkbox"` is enabled, and provided
-/// directly here otherwise so copied `Checkbox` components compile under default `nativeview-ui`
-/// features.
-#[cfg(not(feature = "checkbox"))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum CheckboxState {
-    /// Unchecked state (`aria-checked="false"`).
-    #[default]
-    Unchecked,
-    /// Checked state (`aria-checked="true"`).
-    Checked,
-    /// Mixed / indeterminate state (`aria-checked="mixed"`).
-    Indeterminate,
-}
-
-#[cfg(not(feature = "checkbox"))]
-impl CheckboxState {
-    /// Returns `true` when in the [`Self::Checked`] state.
-    #[inline]
-    pub const fn is_checked(self) -> bool {
-        matches!(self, Self::Checked)
-    }
-
-    /// Returns the next boolean checked state when toggled by the user.
-    #[inline]
-    pub const fn toggled_bool(self) -> bool {
-        !matches!(self, Self::Checked)
-    }
-}
-
-#[cfg(not(feature = "checkbox"))]
-impl From<bool> for CheckboxState {
-    #[inline]
-    fn from(checked: bool) -> Self {
-        if checked { Self::Checked } else { Self::Unchecked }
-    }
+/// Mounts a [`crate::UiProvider`] configured from a portable [`crate::ThemePresetCode`] and
+/// caller-selected [`crate::ThemeMode`].
+pub fn preset_theme_provider(
+    mut cfg: crate::ThemePresetCode,
+    mode: crate::ThemeMode,
+    children: AnyView,
+) -> impl View {
+    cfg.mode = mode;
+    crate::UiProvider::builder()
+        .skin(cfg.skin)
+        .mode(cfg.mode)
+        .accent(cfg.accent)
+        .density(Some(cfg.density))
+        .theme_override(Some(cfg.to_theme_override()))
+        .presentation(Some(cfg.to_presentation_policy()))
+        .children(children)
+        .build()
 }
 
 /// Provides [`CardSlots`] from [`crate::Card`] down to [`crate::CardHeader`], [`crate::CardTitle`],
@@ -103,36 +82,39 @@ impl Modifier for NoopModifier {
     fn apply(self, _cx: &mut nativeview_view::MountCx<'_>, _node: nativeview_store::NodeId) {}
 }
 
-/// Interactive regular Liquid Glass modifier (`nv.glass`) when `feature = "glass"` is enabled,
-/// or a zero-cost no-op modifier when disabled.
-pub fn glass_interactive_mod(active: impl Fn() -> bool + 'static) -> AnyModifier {
+fn glass_regular_mod(active: impl Fn() -> bool + 'static, continuous_corners: bool) -> AnyModifier {
     #[cfg(feature = "glass")]
     {
         AnyModifier::new(nativeview_glass::glass_modifier(move || {
-            active().then(|| nativeview_glass::GlassSpec::regular().interactive(true))
+            active().then(|| {
+                let spec = nativeview_glass::GlassSpec::regular();
+                if continuous_corners {
+                    spec.continuous_corners(true)
+                } else {
+                    spec.interactive(true)
+                }
+            })
         }))
     }
     #[cfg(not(feature = "glass"))]
     {
-        let _ = active;
+        let _ = (active, continuous_corners);
         AnyModifier::new(NoopModifier)
     }
 }
 
+/// Interactive regular Liquid Glass modifier (`nv.glass`) when `feature = "glass"` is enabled,
+/// or a zero-cost no-op modifier when disabled.
+#[inline]
+pub fn glass_interactive_mod(active: impl Fn() -> bool + 'static) -> AnyModifier {
+    glass_regular_mod(active, false)
+}
+
 /// Continuous-corner regular Liquid Glass modifier (`nv.glass`) when `feature = "glass"` is
 /// enabled, or a zero-cost no-op modifier when disabled.
+#[inline]
 pub fn glass_continuous_mod(active: impl Fn() -> bool + 'static) -> AnyModifier {
-    #[cfg(feature = "glass")]
-    {
-        AnyModifier::new(nativeview_glass::glass_modifier(move || {
-            active().then(|| nativeview_glass::GlassSpec::regular().continuous_corners(true))
-        }))
-    }
-    #[cfg(not(feature = "glass"))]
-    {
-        let _ = active;
-        AnyModifier::new(NoopModifier)
-    }
+    glass_regular_mod(active, true)
 }
 
 /// Returns whether [`crate::Button`] should mount its OS-native `nv.button` leaf for
@@ -145,6 +127,7 @@ pub fn native_button_leaf(
 }
 
 /// Props forwarded from [`crate::Checkbox`] when mounting an OS-native `nv.checkbox` leaf.
+#[cfg(feature = "checkbox")]
 pub struct NativeCheckboxMount<R> {
     /// Current tri-state checked value.
     pub checked: CopyProp<CheckboxState>,
@@ -181,7 +164,8 @@ pub struct NativeCheckboxMount<R> {
 }
 
 /// Switches between OS-native `NativeCheckbox` (`nv.checkbox`) and `drawn()` according to
-/// `presentation`, compiling cleanly whether or not `feature = "checkbox"` is enabled.
+/// `presentation`.
+#[cfg(feature = "checkbox")]
 pub fn checkbox_native_or_drawn<R, D>(
     presentation: CopyProp<Option<crate::presentation::PresentationPolicy>>,
     native_props: NativeCheckboxMount<R>,
@@ -191,71 +175,63 @@ where
     R: Fn() -> crate::recipes::CheckboxRecipeSlots + Clone + 'static,
     D: View + 'static,
 {
-    #[cfg(feature = "checkbox")]
-    {
-        let native = move || {
-            let field = FieldText::new(
-                &field_base_id("nv-checkbox", native_props.id, native_props.test_id),
-                native_props.label,
-                native_props.accessibility_label,
-            );
-            let mut mods = native_props.with.call();
-            mods.push(field.labelled_by_aria());
-            let mut leaf = crate::components::native_checkbox::NativeCheckbox::builder()
-                .checked(native_props.checked)
-                .disabled(native_props.disabled)
-                .label(native_props.label)
-                .value(native_props.value)
-                .id(native_props.id)
-                .aria_describedby(native_props.aria_describedby)
-                .accessibility_label(native_props.accessibility_label)
-                .test_id(native_props.test_id)
-                .with(mods);
-            if let Some(n) = native_props.name.clone() {
-                leaf = leaf.name(n);
-            }
-            if let Some(cb) = native_props.on_change {
-                leaf = leaf.on_change(cb);
-            }
-            if let Some(act) = native_props.action.clone() {
-                leaf = leaf.action(act);
-            }
-            let checked = native_props.checked;
-            let toggle = toggle_on_label_press(
-                native_props.disabled,
-                move || untrack(|| checked.get()).toggled_bool(),
-                native_props.on_change,
-                native_props.action.clone(),
-            );
-            let CheckboxSlots { root: slot_root, label: slot_label, .. } =
-                native_props.slots.clone();
-            let resolve_root = native_props.resolve_slots.clone();
-            let resolve_label = native_props.resolve_slots.clone();
-            let class: CopyProp<StyleSpec> = native_props.class;
-            let nv_style: CopyProp<Option<TypedStyle>> = native_props.nv_style;
-            field_root(
-                "checkbox-root",
-                move || merge_slot_and_class(resolve_root().root, slot_root.clone(), class.get()),
-                nv_style,
-            )
-            .child(leaf.build())
-            .child(field.label_view(
-                "checkbox-label",
-                move || resolve_label().label.merge(slot_label.clone()),
-                Some(toggle),
-            ))
-        };
-        AnyView::new(crate::presentation::leaf_presentation::<
-            nativeview_checkbox::Checkbox,
-            _,
-            _,
-        >(presentation, native, drawn))
-    }
-    #[cfg(not(feature = "checkbox"))]
-    {
-        let _ = (presentation, native_props);
-        AnyView::new(drawn())
-    }
+    let native = move || {
+        let field = FieldText::new(
+            &field_base_id("nv-checkbox", native_props.id, native_props.test_id),
+            native_props.label,
+            native_props.accessibility_label,
+        );
+        let mut mods = native_props.with.call();
+        mods.push(field.labelled_by_aria());
+        let mut leaf = crate::components::native_checkbox::NativeCheckbox::builder()
+            .checked(native_props.checked)
+            .disabled(native_props.disabled)
+            .label(native_props.label)
+            .value(native_props.value)
+            .id(native_props.id)
+            .aria_describedby(native_props.aria_describedby)
+            .accessibility_label(native_props.accessibility_label)
+            .test_id(native_props.test_id)
+            .with(mods);
+        if let Some(n) = native_props.name.clone() {
+            leaf = leaf.name(n);
+        }
+        if let Some(cb) = native_props.on_change {
+            leaf = leaf.on_change(cb);
+        }
+        if let Some(act) = native_props.action.clone() {
+            leaf = leaf.action(act);
+        }
+        let checked = native_props.checked;
+        let toggle = toggle_on_label_press(
+            native_props.disabled,
+            move || untrack(|| checked.get()).toggled_bool(),
+            native_props.on_change,
+            native_props.action.clone(),
+        );
+        let CheckboxSlots { root: slot_root, label: slot_label, .. } =
+            native_props.slots.clone();
+        let resolve_root = native_props.resolve_slots.clone();
+        let resolve_label = native_props.resolve_slots.clone();
+        let class: CopyProp<StyleSpec> = native_props.class;
+        let nv_style: CopyProp<Option<TypedStyle>> = native_props.nv_style;
+        field_root(
+            "checkbox-root",
+            move || merge_slot_and_class(resolve_root().root, slot_root.clone(), class.get()),
+            nv_style,
+        )
+        .child(leaf.build())
+        .child(field.label_view(
+            "checkbox-label",
+            move || resolve_label().label.merge(slot_label.clone()),
+            Some(toggle),
+        ))
+    };
+    AnyView::new(crate::presentation::leaf_presentation::<
+        nativeview_checkbox::Checkbox,
+        _,
+        _,
+    >(presentation, native, drawn))
 }
 
 /// Switches between native `nv.toggle` leaf and drawn `Switch` according to `presentation`.

@@ -1,11 +1,11 @@
 //! Copy-in reactive hook: ambient viewport and breakpoint matching (`use-media-query`).
 //!
-//! Reads the ambient [`SizeClass`] and [`ReducedMotion`] traits from `nativeview_interop::traits`
+//! Reads the ambient [`SizeClass`] and [`ReducedMotion`] traits via `nativeview_ui::parts`
 //! (breakpoint-only reactivity with zero per-pixel re-renders), and also provides an explicit
 //! logical-pixel helper [`use_media_query_for_width`] when custom pixel thresholds are needed.
 
-use nativeview_interop::traits::{use_trait, ReducedMotion, SizeClass};
 use nativeview_reactive::LocalSignal;
+use nativeview_ui::parts::{use_trait, ReducedMotion, SizeClass};
 
 /// Standard responsive breakpoint thresholds (in logical px and ambient [`SizeClass`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

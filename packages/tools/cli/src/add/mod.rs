@@ -6,6 +6,7 @@
 //! and maintains duplicate-free `mod.rs` (including `blocks/mod.rs`).
 
 pub mod diff;
+mod recipe_embed;
 pub mod recipes;
 pub mod registry;
 mod rewrite;
