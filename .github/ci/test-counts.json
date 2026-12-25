@@ -1,11 +1,18 @@
 {
+  "android": 1252,
   "clippy": 416,
   "features": 11,
+  "flutter": 435,
   "guards": 547,
-  "host-runtimes": 183,
+  "host-runtimes": 1032,
+  "macos-host": 63,
   "native-linux": 99,
   "rust-linux": 9117,
   "rust-linux-e2e": 975,
-  "windows-host": 68,
+  "rust-macos": 9192,
+  "rust-macos-e2e": 1006,
+  "rust-windows": 9219,
+  "rust-windows-e2e": 965,
+  "windows-host": 69,
   "windows-mingw": 10
 }
