@@ -1,5 +1,5 @@
 import path from "node:path";
-import { assert, COLLAPSED_JS, createPageCdp, pickTheme } from "./harness.mjs";
+import { assert, COLLAPSED_JS, createPageCdp, followLink, pickTheme } from "./harness.mjs";
 
 /**
  * Sections 1 & 2: JS-disabled static SSR verification on `/`, `/examples/`, `/docs/*`,
@@ -260,7 +260,7 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
 
   // SPA navigation from Landing -> /progress (treemap weighting/area/drawer + 30-module search)
   await cdp.eval(`window.__SPA_ALIVE__ = "yes";`);
-  await cdp.eval(`document.querySelector('[data-testid="docs-section-progress"]').click()`);
+  await followLink(cdp, "/progress");
   await cdp.waitFor(`location.pathname.endsWith("/progress") && !!document.querySelector('[data-testid="progress-page"]')`, 5000, "SPA pushState to /progress");
   assert((await cdp.eval(`window.__SPA_ALIVE__`)) === "yes", "Progress nav reloaded the page!");
   await cdp.waitFor(
@@ -354,7 +354,7 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
   console.log("    ✓ SPA /progress dashboard (treemap weighting/filter/drawer + 30-module matrix search) verified");
 
   // SPA navigation from /progress -> /benchmarks (charts, WASM gauge, table search & Ops/s sort)
-  await cdp.eval(`document.querySelector('[data-testid="docs-section-benchmarks"]').click()`);
+  await followLink(cdp, "/benchmarks");
   await cdp.waitFor(`location.pathname.endsWith("/benchmarks") && !!document.querySelector('[data-testid="benchmarks-page"]')`, 5000, "SPA pushState to /benchmarks");
   assert((await cdp.eval(`window.__SPA_ALIVE__`)) === "yes", "Benchmarks nav reloaded the page!");
   await cdp.waitFor(

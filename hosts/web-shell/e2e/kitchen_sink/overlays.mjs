@@ -338,7 +338,8 @@ export async function runOverlaysSection({
       if (!n || !n.matches(":modal") || !p) return false;
       const m = getComputedStyle(p).transform.match(/matrix\\(([^,]+)/);
       const scale = m ? parseFloat(m[1]) : 1;
-      return scale < ${bottomPres.scale - 0.015};
+      // The sheet has to rest before its close button is clicked: until then it slides away from the click.
+      return scale < ${bottomPres.scale - 0.015} && Math.abs(n.getBoundingClientRect().right - window.innerWidth) <= 1;
     }`
   );
   await capturePng(cdp, qaDir, "desktop-04j-edge-sheet-stacked");

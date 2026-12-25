@@ -297,6 +297,16 @@ export async function createPageCdp(debugPort) {
 // Flex items must keep their content size: an element whose content overflows its own
 // visible-overflow box was squeezed or collapsed by its container (e.g. a row-only
 // `flex: 1 1 0%` cell stacked into a column, or scroll content shrunk instead of scrolling).
+/** Follows the first link of the page to `route`. */
+export async function followLink(cdp, route) {
+  await cdp.eval(`(() => {
+    const link = [...document.querySelectorAll("a[href]")]
+      .find((a) => new URL(a.href).pathname.replace(/\\/$/, "").endsWith(${JSON.stringify(route)}));
+    if (!link) throw new Error("no link to ${route} on " + location.pathname);
+    link.click();
+  })()`);
+}
+
 /** Opens or closes the workbench popover of the navbar, which holds the theme control. */
 export async function setWorkbench(cdp, open) {
   const shown = `!!document.querySelector('[data-testid="docs-workbench-panel"]')`;
