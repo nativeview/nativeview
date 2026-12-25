@@ -4,7 +4,10 @@
 //! - Components are read directly from [`nativeview_ui::source::COMPONENT_SOURCES`] and rewritten
 //!   for user crates by [`super::transform::render_ui_component_file`].
 //! - Blocks, hooks, themes, and 120 Hz motion effects are read directly from the compiled
-//!   workspace crate [`nativeview_blocks::source::BLOCK_SOURCES`].
+//!   workspace crate [`nativeview_blocks::source::BLOCK_SOURCES`] with local dependency import
+//!   rewriting ([`super::rewrite::rewrite_block_local_deps`]).
+//! - Required Cargo crates (`crate_dependencies`) are scanned directly from rendered token streams
+//!   so `nv add` never prints an incomplete crate list (H5).
 
 use std::sync::LazyLock;
 
@@ -13,6 +16,7 @@ use nativeview_style_syntax::closest_match;
 use nativeview_ui::source::{ComponentSource, COMPONENT_SOURCES};
 
 use super::registry::{RegistryFile, RegistryItem, RegistryItemKind, REGISTRY_SCHEMA_VERSION};
+use super::rewrite::{rewrite_block_local_deps, scan_nativeview_crate_deps};
 use super::transform::render_ui_component_file;
 
 /// Backing source for a built-in [`ComponentRecipe`].
@@ -35,15 +39,17 @@ pub struct ComponentRecipe {
     pub description: &'static str,
     /// Transitive built-in registry dependencies installed before this item.
     pub registry_deps: &'static [&'static str],
-    /// Cargo crates imported by the copied files.
-    pub crate_deps: &'static [&'static str],
+    /// Optional `nativeview-ui` Cargo features required beyond default (`core-controls`, `web-html`,
+    /// `web-dom`).
+    pub ui_features: &'static [&'static str],
     /// Backing compiled source descriptor.
     pub source: RecipeSource,
 }
 
 impl ComponentRecipe {
     /// Converts this recipe entry into a versioned [`RegistryItem`], rendering any `nativeview-ui`
-    /// component source cleanly for external user crates.
+    /// or `nativeview-blocks` source cleanly for external user crates and deriving exact
+    /// `crate_dependencies` directly from the rendered Rust tokens.
     #[must_use]
     pub fn to_registry_item(self) -> RegistryItem {
         let files = match self.source {
@@ -57,9 +63,14 @@ impl ComponentRecipe {
                 .collect(),
             RecipeSource::Block(block) => vec![RegistryFile {
                 path: block.rel_path.to_owned(),
-                content: block.content.to_owned(),
+                content: rewrite_block_local_deps(
+                    block.content,
+                    block.rel_path,
+                    block.registry_deps,
+                ),
             }],
         };
+        let crate_dependencies = scan_nativeview_crate_deps(&files);
         RegistryItem {
             schema_version: REGISTRY_SCHEMA_VERSION,
             name: self.name.to_owned(),
@@ -70,54 +81,25 @@ impl ComponentRecipe {
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect(),
-            crate_dependencies: self.crate_deps.iter().map(|s| (*s).to_owned()).collect(),
+            crate_dependencies,
+            ui_features: self.ui_features.iter().map(|s| (*s).to_owned()).collect(),
             files,
         }
     }
 }
 
-const UI_BASE_DEPS: &[&str] = &[
-    "nativeview-reactive",
-    "nativeview-style",
-    "nativeview-tables",
-    "nativeview-ui",
-    "nativeview-view",
-];
-const UI_ABI_DEPS: &[&str] = &[
-    "nativeview-abi",
-    "nativeview-reactive",
-    "nativeview-style",
-    "nativeview-tables",
-    "nativeview-ui",
-    "nativeview-view",
-];
-const UI_PRIM_DEPS: &[&str] = &[
-    "nativeview-abi",
-    "nativeview-interop",
-    "nativeview-primitives",
-    "nativeview-reactive",
-    "nativeview-style",
-    "nativeview-tables",
-    "nativeview-ui",
-    "nativeview-view",
-];
-const UI_MOTION_DEPS: &[&str] = &[
-    "nativeview-abi",
-    "nativeview-motion",
-    "nativeview-reactive",
-    "nativeview-style",
-    "nativeview-tables",
-    "nativeview-ui",
-    "nativeview-view",
-];
-
-fn ui_crate_deps(name: &str) -> &'static [&'static str] {
+/// Optional `nativeview-ui` Cargo features required by each copyable component beyond default
+/// features (`core-controls`, `web-html`, `web-dom`).
+fn ui_component_features(name: &str) -> &'static [&'static str] {
     match name {
-        "accordion" => UI_MOTION_DEPS,
-        "sheet" | "hover_card" | "tooltip" | "toast" => UI_PRIM_DEPS,
-        "button" | "switch" | "slider" | "tabs" | "dialog" | "popover" | "select"
-        | "dropdown_menu" | "navbar" | "toolbar" | "radio_group" => UI_ABI_DEPS,
-        _ => UI_BASE_DEPS,
+        "switch" => &["toggle"],
+        "select" => &["overlays", "select"],
+        "dialog" | "popover" | "sheet" | "dropdown_menu" | "tooltip" | "hover_card"
+        | "toast" => &["overlays"],
+        "accordion" => &["motion"],
+        "progress" => &["progress"],
+        "gauge" => &["gauge"],
+        _ => &[],
     }
 }
 
@@ -140,7 +122,7 @@ pub static BUILTIN_RECIPES: LazyLock<Vec<ComponentRecipe>> = LazyLock::new(|| {
             kind: RegistryItemKind::Component,
             description: comp.description,
             registry_deps: &[],
-            crate_deps: ui_crate_deps(comp.name),
+            ui_features: ui_component_features(comp.name),
             source: RecipeSource::Ui(comp),
         });
     }
@@ -150,7 +132,7 @@ pub static BUILTIN_RECIPES: LazyLock<Vec<ComponentRecipe>> = LazyLock::new(|| {
             kind: map_block_kind(block.kind),
             description: block.description,
             registry_deps: block.registry_deps,
-            crate_deps: block.crate_deps,
+            ui_features: &[],
             source: RecipeSource::Block(block),
         });
     }

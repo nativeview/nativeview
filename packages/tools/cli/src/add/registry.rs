@@ -88,6 +88,9 @@ pub struct RegistryItem {
     /// Cargo crate names this item imports (surfaced as hints after installation).
     #[serde(default)]
     pub crate_dependencies: Vec<String>,
+    /// Optional `nativeview-ui` Cargo features required beyond default features.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ui_features: Vec<String>,
     /// Files written into the target UI directory.
     pub files: Vec<RegistryFile>,
 }

@@ -60,6 +60,7 @@ const MOTION_TICKER_DEPS: &[&str] = &[
     "nativeview-motion",
     "nativeview-reactive",
     "nativeview-style",
+    "nativeview-ui",
     "nativeview-view",
 ];
 const MOTION_TABS_DEPS: &[&str] = &[
@@ -75,6 +76,7 @@ const MARQUEE_DEPS: &[&str] = &[
     "nativeview-abi",
     "nativeview-reactive",
     "nativeview-style",
+    "nativeview-ui",
     "nativeview-view",
 ];
 const BENTO_DEPS: &[&str] = &[
@@ -162,9 +164,9 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
     BlockSource {
         name: "command-dialog",
         kind: BlockSourceKind::Block,
-        description: "Cmd+K command palette dialog block composing dialog, input, and badge.",
+        description: "Cmd+K command palette dialog block composing dialog, input, badge, and button.",
         rel_path: "blocks/command_dialog.rs",
-        registry_deps: &["dialog", "input", "badge"],
+        registry_deps: &["dialog", "input", "badge", "button"],
         crate_deps: UI_BLOCK_DEPS,
         content: include_str!("blocks/command_dialog.rs"),
     },
@@ -271,14 +273,3 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         content: include_str!("effects/spotlight_card.rs"),
     },
 ];
-
-/// Looks up a block/hook/theme/effect source entry by name (ASCII case-insensitive, normalizing
-/// `-` and `_`).
-#[must_use]
-pub fn find_block_source(name: &str) -> Option<&'static BlockSource> {
-    let norm = name.trim().replace('-', "_");
-    BLOCK_SOURCES.iter().find(|b| {
-        b.name.eq_ignore_ascii_case(name.trim())
-            || b.name.replace('-', "_").eq_ignore_ascii_case(&norm)
-    })
-}

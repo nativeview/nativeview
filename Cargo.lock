@@ -5309,6 +5309,7 @@ dependencies = [
  "nativeview-wire",
  "nativeview-workspace-hack",
  "notify",
+ "proc-macro2",
  "roxmltree 0.20.0",
  "serde",
  "serde_json",

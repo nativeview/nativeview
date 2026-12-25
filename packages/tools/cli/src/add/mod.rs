@@ -8,6 +8,7 @@
 pub mod diff;
 pub mod recipes;
 pub mod registry;
+mod rewrite;
 mod transform;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,6 +68,8 @@ pub struct AddReport {
     pub preset: String,
     /// Deduplicated Rust crate dependencies imported by the installed items.
     pub crate_dependencies: Vec<String>,
+    /// Deduplicated optional `nativeview-ui` Cargo features required beyond default features.
+    pub ui_features: Vec<String>,
 }
 
 /// CLI entrypoint for `nv add`.
@@ -99,6 +102,12 @@ pub fn cmd_add(args: AddArgs) {
                 println!(
                     "\nEnsure these crates are in Cargo.toml: {}",
                     report.crate_dependencies.join(", ")
+                );
+            }
+            if !report.ui_features.is_empty() {
+                println!(
+                    "Enable these nativeview-ui features: {}",
+                    report.ui_features.join(", ")
                 );
             }
         }
@@ -172,6 +181,7 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
             diff_output: None,
             preset: ui_cfg.preset,
             crate_dependencies: Vec::new(),
+            ui_features: Vec::new(),
         });
     }
 
@@ -190,9 +200,13 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
     let mut seen_rel: BTreeSet<PathBuf> = BTreeSet::new();
     let mut existing_paths: Vec<PathBuf> = Vec::new();
     let mut crate_deps: BTreeSet<String> = BTreeSet::new();
+    let mut ui_features: BTreeSet<String> = BTreeSet::new();
 
     let custom_primitives = ui_cfg.primitives != DEFAULT_UI_PRIMITIVES;
     for item in &items {
+        for feat in &item.ui_features {
+            ui_features.insert(feat.clone());
+        }
         for dep in &item.crate_dependencies {
             if custom_primitives && dep == "nativeview-primitives" {
                 let root = ui_cfg
@@ -242,6 +256,7 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
             diff_output: Some(diff_buf),
             preset: ui_cfg.preset,
             crate_dependencies: crate_deps.into_iter().collect(),
+            ui_features: ui_features.into_iter().collect(),
         });
     }
 
@@ -356,6 +371,7 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
         diff_output: None,
         preset: ui_cfg.preset,
         crate_dependencies: crate_deps.into_iter().collect(),
+        ui_features: ui_features.into_iter().collect(),
     })
 }
 
@@ -373,28 +389,10 @@ fn apply_ui_config_to_source(source: &str, ui_cfg: &UiSection) -> String {
     out
 }
 
-/// Rewrites `nativeview_primitives::` module paths to `<custom_path>::` without touching
-/// unrelated identifiers that merely contain `nativeview_primitives` as a suffix.
+/// Rewrites `nativeview_primitives::` module paths to `<custom_path>::` using `proc_macro2` token
+/// spans (preserving string literals, comments, and nested paths).
 fn rewrite_primitives_path(source: &str, custom_path: &str) -> String {
-    const NEEDLE: &str = "nativeview_primitives::";
-    let mut out = String::with_capacity(source.len());
-    let mut rest = source;
-    while let Some(idx) = rest.find(NEEDLE) {
-        let preceded_by_ident = idx > 0
-            && rest.as_bytes()[idx - 1]
-                .is_ascii_alphanumeric()
-            || (idx > 0 && rest.as_bytes()[idx - 1] == b'_');
-        out.push_str(&rest[..idx]);
-        if preceded_by_ident {
-            out.push_str(NEEDLE);
-        } else {
-            out.push_str(custom_path);
-            out.push_str("::");
-        }
-        rest = &rest[idx + NEEDLE.len()..];
-    }
-    out.push_str(rest);
-    out
+    rewrite::rewrite_ident_path(source, "nativeview_primitives", custom_path)
 }
 
 /// Inserts or updates `pub const UI_PRESET: &str = "<preset>";` in the root UI `mod.rs` without

@@ -1,8 +1,9 @@
 //! Copy-in 120 Hz motion effect: spring-driven numeric counter (`number-ticker`).
 
 use nativeview_motion::{SpringSpec, SpringState};
-use nativeview_reactive::{create_effect, untrack, LocalSignal};
+use nativeview_reactive::{create_effect, on_cleanup, untrack, LocalSignal, StoredValue, Task};
 use nativeview_style::tw;
+use nativeview_ui::parts::{now_ms, sleep_ms};
 use nativeview_view::{component, use_style_env, Node, Prop, Text, View};
 
 /// Analytical damped harmonic oscillator state backing [`NumberTicker`].
@@ -78,16 +79,20 @@ impl NumberTickerController {
 
     /// Updates the spring target without discarding active velocity.
     pub fn set_target(&self, target: f64) {
-        let mut next = untrack(|| self.spring.get());
+        let Ok(mut next) = self.spring.try_with(|s| *s) else {
+            return;
+        };
         next.retarget(target);
-        self.spring.set(next);
+        let _ = self.spring.try_set(next);
     }
 
-    /// Advances the spring by `dt_s` seconds, returning `true` when settled.
+    /// Advances the spring by `dt_s` seconds, returning `true` when settled or disposed.
     pub fn tick(&self, dt_s: f32, reduced_motion: bool) -> bool {
-        let mut next = untrack(|| self.spring.get());
+        let Ok(mut next) = self.spring.try_with(|s| *s) else {
+            return true;
+        };
         let settled = next.step(dt_s, reduced_motion);
-        self.spring.set(next);
+        let _ = self.spring.try_set(next);
         settled
     }
 
@@ -105,6 +110,10 @@ impl NumberTickerController {
 }
 
 /// Spring-driven numeric counter that respects `prefers-reduced-motion`.
+///
+/// When `tick_dt_s` is `None`, target updates spawn a self-stopping spring animation loop via
+/// [`nativeview_ui::parts::sleep_ms`] (falling back to immediate snap on runtimes without an
+/// active async executor or when `reduced_motion` is enabled).
 #[component]
 pub fn NumberTicker(
     target: Prop<f64>,
@@ -115,13 +124,57 @@ pub fn NumberTicker(
     let target = target.into_copy();
     let initial = untrack(|| target.get());
     let controller = NumberTickerController::new(initial, spring);
+    let anim_task: StoredValue<Option<Task>> = StoredValue::new(None);
+    let reduced_sig = LocalSignal::new(false);
+
+    on_cleanup(move || {
+        let _ = anim_task.try_write(|slot| {
+            if let Some(t) = slot.take() {
+                t.cancel();
+            }
+        });
+    });
 
     create_effect(move || {
         let next_target = target.get();
         let reduced = use_style_env().reduced_motion;
+        reduced_sig.set_if_changed(reduced);
         controller.set_target(next_target);
-        if reduced || tick_dt_s.is_none() {
+        if reduced {
+            let _ = anim_task.try_write(|slot| {
+                if let Some(t) = slot.take() {
+                    t.cancel();
+                }
+            });
             controller.tick(0.0, true);
+            return;
+        }
+        if tick_dt_s.is_none() && !untrack(|| controller.is_settled()) {
+            let _ = anim_task.try_write(|slot| {
+                if let Some(t) = slot.take() {
+                    t.cancel();
+                }
+            });
+            let spawned = nativeview_reactive::spawn(async move {
+                let mut last_ms = now_ms();
+                loop {
+                    sleep_ms(16).await;
+                    let now = now_ms();
+                    let dt_s = ((now - last_ms) / 1000.0).clamp(0.001, 0.1) as f32;
+                    last_ms = now;
+                    let r = reduced_sig.try_with(|v| *v).unwrap_or(true);
+                    if controller.tick(dt_s, r) {
+                        break;
+                    }
+                }
+                let _ = anim_task.try_write(|slot| slot.take());
+            });
+            if spawned.is_some() {
+                let _ = anim_task.try_write(|slot| *slot = spawned);
+            } else {
+                // Synchronous/headless runtime without an async executor: converge cleanly.
+                controller.tick(0.0, true);
+            }
         }
     });
 
