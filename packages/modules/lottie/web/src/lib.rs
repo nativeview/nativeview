@@ -2,13 +2,16 @@
 //!
 //! Attaches a DPR-scaled `<canvas data-nv-decoration>` driven by `requestAnimationFrame` **only**
 //! while at least one Lottie node is actively playing (**0 Hz at rest** when paused, scrubbed,
-//! completed, or under `prefers-reduced-motion`), and dispatches [`LottieEvent::Complete`] back
-//! into the Web runtime's event queue.
+//! completed, or under `prefers-reduced-motion`), supports Lottie 2.0 property slots, inherited
+//! text color, RTL mirroring, gradients, dashed strokes, and track mattes, and dispatches
+//! [`LottieEvent::Complete`] back into the Web runtime's event queue.
 
 #![warn(missing_docs)]
 
 #[cfg(target_arch = "wasm32")]
 mod canvas_driver;
+#[cfg(target_arch = "wasm32")]
+mod canvas_paint;
 
 use core::fmt::Write as _;
 #[cfg(target_arch = "wasm32")]
@@ -21,6 +24,24 @@ use nativeview_tables::tables::{Layout, Position};
 
 #[cfg(target_arch = "wasm32")]
 static NEXT_SYSTEM_ID: AtomicU64 = AtomicU64::new(1);
+
+#[cfg(target_arch = "wasm32")]
+#[inline]
+fn resolve_inherited_text_color(store: &NodeStore, node: NodeId) -> nativeview_abi::ColorRgba {
+    let mut cur = Some(node);
+    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+        let Some(n) = cur else {
+            break;
+        };
+        if let Some(row) = store.try_row::<nativeview_tables::tables::Typography>(n)
+            && row.is_color_explicit()
+        {
+            return nativeview_abi::ColorRgba::from(row.color());
+        }
+        cur = store.parent(n).filter(|&p| p != n);
+    }
+    nativeview_abi::ColorRgba::from(nativeview_store::Rgba::BLACK)
+}
 
 /// [`WebTableSystem`] plugin for [`Lottie`] (`nv.lottie`).
 #[derive(Debug, Clone)]
@@ -135,7 +156,9 @@ impl WebTableSystem for LottieWebSystem {
 
         #[cfg(target_arch = "wasm32")]
         {
-            if let Some((cfg, asset_view)) = nativeview_lottie::read_lottie_node(store, node) {
+            if let Some((cfg, asset_view, slots_view)) =
+                nativeview_lottie::read_lottie_node_with_slots(store, node)
+            {
                 let existing = ctx.current_decoration_element(node);
                 if let Some(canvas_el) = canvas_driver::ensure_canvas(existing) {
                     ctx.set_styled_decoration_element(
@@ -144,8 +167,31 @@ impl WebTableSystem for LottieWebSystem {
                         canvas_el.clone().into(),
                         "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:block;",
                     );
-                    if let Some(asset) = nativeview_lottie::LottieAsset::from_words(asset_view.words()) {
-                        canvas_driver::sync_node(self.system_id, node, canvas_el, cfg, asset);
+                    if let Some(asset) =
+                        nativeview_lottie::LottieAsset::from_words(asset_view.words())
+                    {
+                        let slots = slots_view.and_then(|v| {
+                            nativeview_lottie::LottieSlotOverrides::from_words(v.words())
+                        });
+                        let primary_color = cfg.tint_color().or_else(|| {
+                            if cfg.inherit_text_color() {
+                                Some(resolve_inherited_text_color(store, node))
+                            } else {
+                                None
+                            }
+                        });
+                        let mirror_x = cfg.mirror_directional()
+                            && nativeview_tables::tables::is_node_rtl(store, node);
+                        canvas_driver::sync_node(
+                            self.system_id,
+                            node,
+                            canvas_el,
+                            cfg,
+                            asset,
+                            slots,
+                            primary_color,
+                            mirror_x,
+                        );
                     }
                 }
             }

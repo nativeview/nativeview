@@ -1,11 +1,18 @@
-//! Zero-allocation keyframe track, layer transform chain, and morphed bezier path evaluation.
+//! Zero-allocation keyframe track, property slot override, gradient stop, dash pattern,
+//! layer transform chain, and morphed bezier path evaluation.
+
+use nativeview_abi::{ColorRgba, Key64};
 
 use crate::eval::geometry::{solve_cubic_bezier_easing, Affine2D, PathCmd};
+use crate::eval::{GradientStop, LottieEvalOptions};
 use crate::format::LottieSectionOffsets;
 use crate::policy::{
-    LOTTIE_KEYFRAME_WORDS, LOTTIE_LAYER_WORDS, LOTTIE_MAX_PARENT_DEPTH, LOTTIE_NONE_INDEX,
-    LOTTIE_PATH_KF_WORDS, LOTTIE_TRACK_WORDS,
+    LOTTIE_DASH_WORDS, LOTTIE_GRADIENT_WORDS, LOTTIE_KEYFRAME_WORDS, LOTTIE_LAYER_WORDS,
+    LOTTIE_MAX_PARENT_DEPTH, LOTTIE_NONE_INDEX, LOTTIE_PATH_KF_WORDS, LOTTIE_SLOT_WORDS,
+    LOTTIE_TRACK_WORDS,
 };
+
+const KEY_COLOR_PRIMARY: Key64 = Key64::of("color.primary");
 
 pub(crate) fn resolve_layer_transform(
     words: &[u32],
@@ -14,6 +21,7 @@ pub(crate) fn resolve_layer_transform(
     frame: f32,
     parent_xf: Affine2D,
     parent_op: f32,
+    opts: LottieEvalOptions<'_>,
 ) -> (Affine2D, f32) {
     let mut chain = [0usize; LOTTIE_MAX_PARENT_DEPTH + 1];
     let mut len = 0usize;
@@ -33,15 +41,16 @@ pub(crate) fn resolve_layer_transform(
     for i in (0..len).rev() {
         let li = chain[i];
         let lb = off.layers + li * LOTTIE_LAYER_WORDS;
-        let anchor = eval_track_2d(words, off, words[lb + 5], frame, [0.0, 0.0]);
-        let pos = eval_track_2d(words, off, words[lb + 6], frame, [0.0, 0.0]);
-        let scale = eval_track_2d(words, off, words[lb + 7], frame, [100.0, 100.0]);
-        let rot = eval_track_1d(words, off, words[lb + 8], frame, 0.0);
+        let anchor = eval_track_2d(words, off, words[lb + 5], frame, [0.0, 0.0], opts);
+        let pos = eval_track_2d(words, off, words[lb + 6], frame, [0.0, 0.0], opts);
+        let scale = eval_track_2d(words, off, words[lb + 7], frame, [100.0, 100.0], opts);
+        let rot = eval_track_1d(words, off, words[lb + 8], frame, 0.0, opts);
         xf = xf.mul(Affine2D::from_lottie_transform(anchor, pos, scale, rot));
     }
 
     let lb = off.layers + layer_idx * LOTTIE_LAYER_WORDS;
-    let own_op = (eval_track_1d(words, off, words[lb + 9], frame, 100.0) * 0.01).clamp(0.0, 1.0);
+    let own_op =
+        (eval_track_1d(words, off, words[lb + 9], frame, 100.0, opts) * 0.01).clamp(0.0, 1.0);
     (xf, parent_op * own_op)
 }
 
@@ -52,11 +61,12 @@ pub(crate) fn eval_track_1d(
     track_id: u32,
     frame: f32,
     default: f32,
+    opts: LottieEvalOptions<'_>,
 ) -> f32 {
     if track_id == LOTTIE_NONE_INDEX {
         return default;
     }
-    eval_track(words, off, track_id as usize, frame)[0]
+    eval_track(words, off, track_id as usize, frame, opts).0[0]
 }
 
 #[inline]
@@ -66,27 +76,63 @@ pub(crate) fn eval_track_2d(
     track_id: u32,
     frame: f32,
     default: [f32; 2],
+    opts: LottieEvalOptions<'_>,
 ) -> [f32; 2] {
     if track_id == LOTTIE_NONE_INDEX {
         return default;
     }
-    let v = eval_track(words, off, track_id as usize, frame);
+    let v = eval_track(words, off, track_id as usize, frame, opts).0;
     [v[0], v[1]]
 }
 
+/// Evaluates a normalized RGBA color track (`[r, g, b, a]` in `0.0..=1.0`).
+///
+/// Non-overridden 3-component RGB tracks default `a = 1.0`. Color slot overrides and
+/// `opts.primary_color` preserve their alpha channel so callers can multiply it with opacity.
 #[inline]
-pub(crate) fn eval_track_3d(
+pub(crate) fn eval_track_color(
     words: &[u32],
     off: &LottieSectionOffsets,
     track_id: u32,
     frame: f32,
-    default: [f32; 3],
-) -> [f32; 3] {
+    default: [f32; 4],
+    opts: LottieEvalOptions<'_>,
+) -> [f32; 4] {
     if track_id == LOTTIE_NONE_INDEX {
         return default;
     }
-    let v = eval_track(words, off, track_id as usize, frame);
-    [v[0], v[1], v[2]]
+    let (v, has_alpha) = eval_track(words, off, track_id as usize, frame, opts);
+    [v[0], v[1], v[2], if has_alpha { v[3] } else { 1.0 }]
+}
+
+#[inline]
+fn resolve_slot_override(
+    words: &[u32],
+    off: &LottieSectionOffsets,
+    slot_idx: u32,
+    opts: LottieEvalOptions<'_>,
+) -> Option<[f32; 4]> {
+    if slot_idx == LOTTIE_NONE_INDEX {
+        return None;
+    }
+    let sb = off.slots + (slot_idx as usize) * LOTTIE_SLOT_WORDS;
+    let key = Key64(u64::from(words[sb]) | (u64::from(words[sb + 1]) << 32));
+    if let Some(slots) = opts.slots
+        && let Some((_, vals)) = slots.get(key)
+    {
+        return Some(vals);
+    }
+    if key == KEY_COLOR_PRIMARY
+        && let Some(c) = opts.primary_color
+    {
+        return Some([
+            f32::from(c.r) / 255.0,
+            f32::from(c.g) / 255.0,
+            f32::from(c.b) / 255.0,
+            f32::from(c.a) / 255.0,
+        ]);
+    }
+    None
 }
 
 fn eval_track(
@@ -94,8 +140,14 @@ fn eval_track(
     off: &LottieSectionOffsets,
     track_idx: usize,
     frame: f32,
-) -> [f32; 4] {
+    opts: LottieEvalOptions<'_>,
+) -> ([f32; 4], bool) {
     let tb = off.tracks + track_idx * LOTTIE_TRACK_WORDS;
+    let slot_idx = words[tb + 3];
+    if let Some(ov) = resolve_slot_override(words, off, slot_idx, opts) {
+        return (ov, true);
+    }
+
     let dims = words[tb] as usize;
     let first = words[tb + 1] as usize;
     let kf_count = words[tb + 2] as usize;
@@ -105,7 +157,7 @@ fn eval_track(
         for (i, slot) in out.iter_mut().enumerate().take(dims) {
             *slot = f32::from_bits(words[off.floats + first + i]);
         }
-        return out;
+        return (out, dims >= 4);
     }
 
     let first_kb = off.keyframes + first * LOTTIE_KEYFRAME_WORDS;
@@ -115,7 +167,7 @@ fn eval_track(
         for (i, slot) in out.iter_mut().enumerate().take(dims) {
             *slot = f32::from_bits(words[off.floats + vo + i]);
         }
-        return out;
+        return (out, dims >= 4);
     }
 
     let last_kb = off.keyframes + (first + kf_count - 1) * LOTTIE_KEYFRAME_WORDS;
@@ -125,7 +177,7 @@ fn eval_track(
         for (i, slot) in out.iter_mut().enumerate().take(dims) {
             *slot = f32::from_bits(words[off.floats + vo + i]);
         }
-        return out;
+        return (out, dims >= 4);
     }
 
     let mut lo = 0usize;
@@ -152,7 +204,7 @@ fn eval_track(
         for (i, slot) in out.iter_mut().enumerate().take(dims) {
             *slot = f32::from_bits(words[off.floats + vo0 + i]);
         }
-        return out;
+        return (out, dims >= 4);
     }
 
     let u = ((frame - ta) / (tb_t - ta)).clamp(0.0, 1.0);
@@ -169,7 +221,168 @@ fn eval_track(
         let b = f32::from_bits(words[off.floats + vo1 + i]);
         *slot = a + (b - a) * eased;
     }
-    out
+    (out, dims >= 4)
+}
+
+#[inline]
+fn push_stop(out: &mut Vec<GradientStop>, offset: f32, r: f32, g: f32, b: f32, a: f32, op_mul: f32) {
+    let alpha = ((a.clamp(0.0, 1.0) * op_mul * 255.0).round()).clamp(0.0, 255.0) as u8;
+    out.push(GradientStop {
+        offset: offset.clamp(0.0, 1.0),
+        color: ColorRgba::rgba(
+            (r.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (g.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (b.clamp(0.0, 1.0) * 255.0).round() as u8,
+            alpha,
+        ),
+    });
+}
+
+/// Evaluates static or keyframed gradient stops into `out` with zero allocations once warm.
+pub(crate) fn eval_gradient_stops(
+    words: &[u32],
+    off: &LottieSectionOffsets,
+    grad_idx: usize,
+    frame: f32,
+    opacity_mul: f32,
+    out: &mut Vec<GradientStop>,
+) -> (usize, usize) {
+    let stop_start = out.len();
+    let gb = off.gradients + grad_idx * LOTTIE_GRADIENT_WORDS;
+    let stop_count = words[gb] as usize;
+    let first = words[gb + 1] as usize;
+    let kf_count = words[gb + 2] as usize;
+
+    let emit_from_float_off = |foff: usize, out: &mut Vec<GradientStop>| {
+        for i in 0..stop_count {
+            let b = off.floats + foff + i * 5;
+            push_stop(
+                out,
+                f32::from_bits(words[b]),
+                f32::from_bits(words[b + 1]),
+                f32::from_bits(words[b + 2]),
+                f32::from_bits(words[b + 3]),
+                f32::from_bits(words[b + 4]),
+                opacity_mul,
+            );
+        }
+    };
+
+    if kf_count == 0 {
+        emit_from_float_off(first, out);
+        return (stop_start, out.len());
+    }
+
+    let first_kb = off.keyframes + first * LOTTIE_KEYFRAME_WORDS;
+    let t0 = f32::from_bits(words[first_kb]);
+    if frame <= t0 || kf_count == 1 {
+        emit_from_float_off(words[first_kb + 1] as usize, out);
+        return (stop_start, out.len());
+    }
+
+    let last_kb = off.keyframes + (first + kf_count - 1) * LOTTIE_KEYFRAME_WORDS;
+    let t_last = f32::from_bits(words[last_kb]);
+    if frame >= t_last {
+        emit_from_float_off(words[last_kb + 1] as usize, out);
+        return (stop_start, out.len());
+    }
+
+    let mut lo = 0usize;
+    let mut hi = kf_count - 1;
+    while lo + 1 < hi {
+        let mid = (lo + hi) >> 1;
+        let tm = f32::from_bits(words[off.keyframes + (first + mid) * LOTTIE_KEYFRAME_WORDS]);
+        if tm <= frame {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+
+    let k0 = off.keyframes + (first + lo) * LOTTIE_KEYFRAME_WORDS;
+    let k1 = off.keyframes + (first + lo + 1) * LOTTIE_KEYFRAME_WORDS;
+    let ta = f32::from_bits(words[k0]);
+    let tb_t = f32::from_bits(words[k1]);
+    let vo0 = words[k0 + 1] as usize;
+    let vo1 = words[k1 + 1] as usize;
+    let hold = (words[k0 + 6] & 1) != 0;
+
+    if hold || (tb_t - ta).abs() <= 1e-6 {
+        emit_from_float_off(vo0, out);
+        return (stop_start, out.len());
+    }
+
+    let u = ((frame - ta) / (tb_t - ta)).clamp(0.0, 1.0);
+    let eased = solve_cubic_bezier_easing(
+        u,
+        f32::from_bits(words[k0 + 2]),
+        f32::from_bits(words[k0 + 3]),
+        f32::from_bits(words[k0 + 4]),
+        f32::from_bits(words[k0 + 5]),
+    );
+
+    for i in 0..stop_count {
+        let b0 = off.floats + vo0 + i * 5;
+        let b1 = off.floats + vo1 + i * 5;
+        let lerp_at = |c: usize| {
+            let a = f32::from_bits(words[b0 + c]);
+            let b = f32::from_bits(words[b1 + c]);
+            a + (b - a) * eased
+        };
+        push_stop(
+            out,
+            lerp_at(0),
+            lerp_at(1),
+            lerp_at(2),
+            lerp_at(3),
+            lerp_at(4),
+            opacity_mul,
+        );
+    }
+
+    (stop_start, out.len())
+}
+
+/// Evaluates stroke dash intervals (scaled by `scale`, guaranteed even count and positive sum)
+/// and dash offset into `out` with zero allocations once warm.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn eval_dashes(
+    words: &[u32],
+    off: &LottieSectionOffsets,
+    first_dash: usize,
+    dash_count: usize,
+    dash_offset_track: u32,
+    frame: f32,
+    scale: f32,
+    opts: LottieEvalOptions<'_>,
+    out: &mut Vec<f32>,
+) -> (usize, usize, f32) {
+    if dash_count == 0 {
+        return (0, 0, 0.0);
+    }
+    let dash_start = out.len();
+    let mut sum = 0.0f32;
+    for i in 0..dash_count {
+        let db = off.dashes + (first_dash + i) * LOTTIE_DASH_WORDS;
+        let tid = words[db + 1];
+        let val = (eval_track_1d(words, off, tid, frame, 0.0, opts) * scale).max(0.0);
+        sum += val;
+        out.push(val);
+    }
+    if sum <= 1e-4 {
+        out.truncate(dash_start);
+        return (0, 0, 0.0);
+    }
+    // Guarantee even-length interval array (required by Skia PathEffect::dash and Canvas2D parity).
+    let raw_len = out.len() - dash_start;
+    if !raw_len.is_multiple_of(2) {
+        for i in 0..raw_len {
+            let v = out[dash_start + i];
+            out.push(v);
+        }
+    }
+    let dash_offset = eval_track_1d(words, off, dash_offset_track, frame, 0.0, opts) * scale;
+    (dash_start, out.len(), dash_offset)
 }
 
 pub(crate) fn emit_path_kfs(

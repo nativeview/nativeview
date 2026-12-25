@@ -1,16 +1,24 @@
 //! Core Lottie vocabulary, playback state machine, configuration sanitization, and
 //! [`LottieEvent`] ABI shared across `nativeview-lottie` and every platform leaf.
 
-use nativeview_abi::{EventEnum, NvAbi};
+use nativeview_abi::{ColorRgba, EventEnum, NvAbi};
 pub use nativeview_engine::ext::frame::TickDemand;
-use nativeview_store::{NodeId, Transaction, WordEnum};
+use nativeview_store::{NodeId, Rgba, Transaction, WordEnum};
 
-use crate::format::LottieAsset;
-use crate::policy::{LOTTIE_FLAG_REDUCED_MOTION, LOTTIE_MAX_DT_MS};
+use crate::format::{LottieAsset, LottieSlotOverrides};
+use crate::policy::{
+    LOTTIE_FLAG_INHERIT_TEXT_COLOR, LOTTIE_FLAG_MIRROR_DIRECTIONAL, LOTTIE_FLAG_REDUCED_MOTION,
+    LOTTIE_MAX_DT_MS,
+};
 use crate::Lottie;
 
 /// Bitflag on `Lottie::lottie_flags` forcing static `reduced_motion_frame` poster rendering.
 pub const LOTTIE_REDUCED_MOTION_BIT: u8 = LOTTIE_FLAG_REDUCED_MOTION as u8;
+/// Bitflag on `Lottie::lottie_flags` mirroring composition geometry horizontally under RTL layout.
+pub const LOTTIE_MIRROR_DIRECTIONAL_BIT: u8 = LOTTIE_FLAG_MIRROR_DIRECTIONAL as u8;
+/// Bitflag on `Lottie::lottie_flags` binding `"color.primary"` to inherited `Typography::color`
+/// when `tint` is unset and `"color.primary"` is not overridden in `slots`.
+pub const LOTTIE_INHERIT_TEXT_COLOR_BIT: u8 = LOTTIE_FLAG_INHERIT_TEXT_COLOR as u8;
 
 /// Looping mode for [`Lottie`] playback.
 #[repr(u8)]
@@ -56,7 +64,8 @@ pub struct LottieConfig {
     pub loop_mode: LottieLoopMode,
     /// Composition fit mode (`Contain`, `Cover`, `Fill`).
     pub fit: LottieFit,
-    /// Raw `lottie_flags` bitmask (`LOTTIE_REDUCED_MOTION_BIT`).
+    /// Raw `lottie_flags` bitmask (`LOTTIE_REDUCED_MOTION_BIT`, `LOTTIE_MIRROR_DIRECTIONAL_BIT`,
+    /// `LOTTIE_INHERIT_TEXT_COLOR_BIT`).
     pub flags: u8,
     /// Playback speed multiplier (negative plays in reverse; `0.0` pauses time advancement).
     pub speed: f32,
@@ -70,6 +79,8 @@ pub struct LottieConfig {
     pub reduced_motion_frame: Option<f32>,
     /// Monotonic restart counter (incrementing resets a finished `Once` playback).
     pub play_seq: u32,
+    /// Optional convenience override for the `"color.primary"` property slot.
+    pub tint: Option<Rgba>,
 }
 
 impl LottieConfig {
@@ -88,6 +99,7 @@ impl LottieConfig {
         end_frame: f32,
         reduced_motion_frame: f32,
         play_seq: u32,
+        tint: Option<Rgba>,
     ) -> Self {
         let speed = if speed.is_finite() {
             speed.clamp(-16.0, 16.0)
@@ -126,6 +138,7 @@ impl LottieConfig {
             end_frame,
             reduced_motion_frame,
             play_seq,
+            tint,
         }
     }
 
@@ -134,6 +147,27 @@ impl LottieConfig {
     #[must_use]
     pub const fn reduced_motion(&self) -> bool {
         (self.flags & LOTTIE_REDUCED_MOTION_BIT) != 0
+    }
+
+    /// Returns `true` when directional RTL horizontal mirroring is enabled via `lottie_flags`.
+    #[inline]
+    #[must_use]
+    pub const fn mirror_directional(&self) -> bool {
+        (self.flags & LOTTIE_MIRROR_DIRECTIONAL_BIT) != 0
+    }
+
+    /// Returns `true` when `"color.primary"` should fall back to inherited `Typography::color`.
+    #[inline]
+    #[must_use]
+    pub const fn inherit_text_color(&self) -> bool {
+        (self.flags & LOTTIE_INHERIT_TEXT_COLOR_BIT) != 0
+    }
+
+    /// Returns `tint` converted to [`ColorRgba`], if set.
+    #[inline]
+    #[must_use]
+    pub fn tint_color(&self) -> Option<ColorRgba> {
+        self.tint.map(ColorRgba::from)
     }
 
     /// Resolves effective `(seg_start, seg_end)` clamped to the asset's `[in_frame, out_frame]`.
@@ -417,7 +451,8 @@ pub struct LottieSpec {
     pub loop_mode: LottieLoopMode,
     /// Aspect-fit mode (`Contain`, `Cover`, `Fill`).
     pub fit: LottieFit,
-    /// Bitflags (`LOTTIE_REDUCED_MOTION_BIT`).
+    /// Bitflags (`LOTTIE_REDUCED_MOTION_BIT`, `LOTTIE_MIRROR_DIRECTIONAL_BIT`,
+    /// `LOTTIE_INHERIT_TEXT_COLOR_BIT`).
     pub flags: u8,
     /// Playback speed multiplier (negative = reverse).
     pub speed: f32,
@@ -431,6 +466,10 @@ pub struct LottieSpec {
     pub reduced_motion_frame: f32,
     /// Monotonic restart counter (`Once` mode restart trigger).
     pub play_seq: u32,
+    /// Optional convenience override for `"color.primary"`.
+    pub tint: Option<Rgba>,
+    /// Optional semantic Lottie 2.0 property slot overrides resource.
+    pub slots: Option<LottieSlotOverrides>,
 }
 
 impl LottieSpec {
@@ -450,6 +489,8 @@ impl LottieSpec {
             end_frame: -1.0,
             reduced_motion_frame: -1.0,
             play_seq: 0,
+            tint: None,
+            slots: None,
         }
     }
 
@@ -503,6 +544,17 @@ impl LottieSpec {
         self
     }
 
+    /// Constrains playback to the frame range of named marker `name` in `asset` (no-op if absent).
+    #[inline]
+    #[must_use]
+    pub fn marker(mut self, asset: &LottieAsset, name: &str) -> Self {
+        if let Some(m) = asset.marker(name) {
+            self.start_frame = m.time;
+            self.end_frame = m.end_frame();
+        }
+        self
+    }
+
     /// Enables or disables reduced-motion static poster mode.
     #[inline]
     #[must_use]
@@ -511,6 +563,30 @@ impl LottieSpec {
             self.flags |= LOTTIE_REDUCED_MOTION_BIT;
         } else {
             self.flags &= !LOTTIE_REDUCED_MOTION_BIT;
+        }
+        self
+    }
+
+    /// Enables or disables horizontal mirroring under RTL layout (`LOTTIE_MIRROR_DIRECTIONAL_BIT`).
+    #[inline]
+    #[must_use]
+    pub const fn mirror_directional(mut self, enabled: bool) -> Self {
+        if enabled {
+            self.flags |= LOTTIE_MIRROR_DIRECTIONAL_BIT;
+        } else {
+            self.flags &= !LOTTIE_MIRROR_DIRECTIONAL_BIT;
+        }
+        self
+    }
+
+    /// Enables or disables `"color.primary"` fallback to resolved `Typography::color`.
+    #[inline]
+    #[must_use]
+    pub const fn inherit_text_color(mut self, enabled: bool) -> Self {
+        if enabled {
+            self.flags |= LOTTIE_INHERIT_TEXT_COLOR_BIT;
+        } else {
+            self.flags &= !LOTTIE_INHERIT_TEXT_COLOR_BIT;
         }
         self
     }
@@ -531,6 +607,22 @@ impl LottieSpec {
         self
     }
 
+    /// Sets an optional convenience tint overriding the `"color.primary"` slot.
+    #[inline]
+    #[must_use]
+    pub const fn tint(mut self, color: Option<Rgba>) -> Self {
+        self.tint = color;
+        self
+    }
+
+    /// Sets optional semantic Lottie 2.0 property slot overrides.
+    #[inline]
+    #[must_use]
+    pub fn slots(mut self, slots: Option<LottieSlotOverrides>) -> Self {
+        self.slots = slots;
+        self
+    }
+
     /// Writes this spec into `node`'s [`Lottie`] row in `tx`.
     pub fn apply_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
         tx.edit::<Lottie>(node)
@@ -544,6 +636,8 @@ impl LottieSpec {
             .start_frame(self.start_frame)
             .end_frame(self.end_frame)
             .reduced_motion_frame(self.reduced_motion_frame)
-            .play_seq(self.play_seq);
+            .play_seq(self.play_seq)
+            .tint(self.tint)
+            .slots(self.slots.as_ref());
     }
 }

@@ -252,7 +252,7 @@ fn main() {
         .speed(1.0);
     let sanitized = nativeview_lottie::LottieConfig::sanitize(
         cfg.playing, cfg.loop_mode, cfg.fit, cfg.flags, cfg.speed, cfg.progress,
-        cfg.start_frame, cfg.end_frame, cfg.reduced_motion_frame, cfg.play_seq,
+        cfg.start_frame, cfg.end_frame, cfg.reduced_motion_frame, cfg.play_seq, cfg.tint,
     );
 
     let mut state = LottiePlaybackState::new();

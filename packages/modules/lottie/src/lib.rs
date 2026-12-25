@@ -1,10 +1,12 @@
 //! Standalone Lottie-class vector animation player (`nv.lottie` / `nv.res.lottie`) for
 //! Native View Engine.
 //!
-//! Parses standard Lottie JSON into a flat validated [`LottieAsset`] (`FlatResource`),
-//! evaluates frames into reusable scratch buffers with **0 heap allocations per frame**, idles at **0 Hz** when paused, scrubbed,
-//! finished, or under `prefers-reduced-motion`, and renders natively across Skia, Web Canvas2D,
-//! Apple CoreGraphics / SwiftUI, Android Views / Compose, Flutter, Direct2D, GTK4, Qt 6, and TUI.
+//! Parses standard Lottie JSON into a flat validated [`LottieAsset`] (`FlatResource`, `NVLT` v2)
+//! with Lottie 2.0 Property Slots, Named Markers, Stroke Dashes, RTL Mirroring, Linear/Radial
+//! Gradients, and Track Mattes, evaluates frames into reusable scratch buffers with **0 heap
+//! allocations per frame**, idles at **0 Hz** when paused, scrubbed, finished, or under
+//! `prefers-reduced-motion`, and renders natively across Skia, Web Canvas2D, Apple CoreGraphics /
+//! SwiftUI, Android Views / Compose, Flutter, Direct2D, GTK4, Qt 6, and TUI.
 
 #![warn(missing_docs)]
 
@@ -27,30 +29,35 @@ use nativeview_abi::{
     EventBatchBuf, EventFlags, Key64, NodeId, SurfaceId, TimestampUs, ValidatedEvent,
 };
 pub use nativeview_engine::ext::frame::TickDemand;
-use nativeview_store::{NodeStore, NvTable, Res};
+use nativeview_store::{NodeStore, NvTable, Res, Rgba};
 
 pub use builder::{
     pack_stroke_style, unpack_stroke_style, BezierPath, BezierVertex, Easing, FlatAssetWriter,
-    LottieBuilder, LottieFillRule, LottieStrokeCap, LottieStrokeJoin, LottieTrimMode,
+    GradientStopInput, LottieBuilder, LottieDashItem, LottieDashKind, LottieFillRule,
+    LottieGradientKind, LottieMatteMode, LottieStrokeCap, LottieStrokeJoin, LottieTrimMode,
     ShapeListBuilder, TransformTracks,
 };
+pub use direct::DirectLottieEngine;
 pub use eval::{
     compute_fit_transform, solve_cubic_bezier_easing, Affine2D, DrawCommand, DrawPaint,
-    LottieEvalScratch, PathCmd,
+    GradientStop, LottieEvalOptions, LottieEvalScratch, PathCmd,
 };
 pub use format::{
-    compute_lottie_content_hash, compute_lottie_resource_hash, validate_lottie_words, LottieAsset,
-    LottieAssetView, LottieHeader, LOTTIE_ASSET_KIND, MAX_LOTTIE_WORDS,
+    compute_lottie_content_hash, compute_lottie_resource_hash, compute_lottie_slots_resource_hash,
+    validate_lottie_slot_overrides_words, validate_lottie_words, IntoLottieKey, LottieAsset,
+    LottieAssetView, LottieHeader, LottieMarker, LottieSlotDef, LottieSlotOverrides,
+    LottieSlotOverridesBuilder, LottieSlotOverridesView, LOTTIE_ASSET_KIND, LOTTIE_SLOTS_KIND,
+    MAX_LOTTIE_WORDS,
 };
 pub use parser::{parse_lottie_json, parse_lottie_json_bytes, LottieParseError};
-pub use direct::DirectLottieEngine;
 pub use runtime_service::{
     lottie_runtime_service, register_lottie_direct_service, unregister_lottie_direct_service,
     wire_to_direct_lottie_service, LottieRuntimeServiceHandle, LottieRuntimeServiceOps,
 };
 pub use types::{
     LottieConfig, LottieEvent, LottieFit, LottieLoopMode, LottiePlaybackState, LottiePlaybackStep,
-    LottieSpec, LOTTIE_REDUCED_MOTION_BIT,
+    LottieSpec, LOTTIE_INHERIT_TEXT_COLOR_BIT, LOTTIE_MIRROR_DIRECTIONAL_BIT,
+    LOTTIE_REDUCED_MOTION_BIT,
 };
 #[cfg(feature = "view")]
 pub use view_ext::{lottie_modifier, LottieModifier, LottieView, NodeLottieExt};
@@ -79,7 +86,8 @@ pub struct Lottie {
     #[effect(paint)]
     #[default(LottieFit::Contain)]
     pub fit: LottieFit,
-    /// Bitflags (`LOTTIE_REDUCED_MOTION_BIT`).
+    /// Bitflags (`LOTTIE_REDUCED_MOTION_BIT`, `LOTTIE_MIRROR_DIRECTIONAL_BIT`,
+    /// `LOTTIE_INHERIT_TEXT_COLOR_BIT`).
     #[effect(paint)]
     pub lottie_flags: u8,
     /// Playback speed multiplier (`< 0.0` plays in reverse; `0.0` pauses).
@@ -105,6 +113,12 @@ pub struct Lottie {
     /// Monotonic restart trigger (`Once` mode restarts whenever incremented).
     #[effect(paint)]
     pub play_seq: u32,
+    /// Optional convenience override for the `"color.primary"` property slot.
+    #[effect(paint)]
+    pub tint: Option<Rgba>,
+    /// Optional semantic Lottie 2.0 property slot overrides (`nv.res.lottie_slots`).
+    #[effect(paint)]
+    pub slots: Res<LottieSlotOverrides>,
 }
 
 /// Reads and sanitizes a [`LottieConfig`] directly from a [`NodeStore`] [`Lottie`] row.
@@ -123,7 +137,23 @@ pub fn read_lottie_config(store: &NodeStore, node: NodeId) -> Option<LottieConfi
         row.end_frame(),
         row.reduced_motion_frame(),
         row.play_seq(),
+        row.tint(),
     ))
+}
+
+/// Reads the optional zero-copy [`LottieSlotOverridesView`] attached to `node`, if present.
+#[inline]
+#[must_use]
+pub fn read_lottie_slots<'a>(
+    store: &'a NodeStore,
+    node: NodeId,
+) -> Option<LottieSlotOverridesView<'a>> {
+    let row = store.try_row::<Lottie>(node)?;
+    let slots_id = row.slots();
+    if slots_id.is_none() {
+        return None;
+    }
+    store.resources().get::<LottieSlotOverrides>(slots_id)
 }
 
 /// Reads both the sanitized [`LottieConfig`] and zero-copy [`LottieAssetView`] for `node`.
@@ -147,8 +177,46 @@ pub fn read_lottie_node<'a>(
         row.end_frame(),
         row.reduced_motion_frame(),
         row.play_seq(),
+        row.tint(),
     );
     Some((cfg, asset))
+}
+
+/// Reads the sanitized [`LottieConfig`], zero-copy [`LottieAssetView`], and optional
+/// [`LottieSlotOverridesView`] for `node` in one row lookup.
+#[inline]
+#[must_use]
+pub fn read_lottie_node_with_slots<'a>(
+    store: &'a NodeStore,
+    node: NodeId,
+) -> Option<(
+    LottieConfig,
+    LottieAssetView<'a>,
+    Option<LottieSlotOverridesView<'a>>,
+)> {
+    let row = store.try_row::<Lottie>(node)?;
+    let res_id = row.asset();
+    let asset = store.resources().get::<LottieAsset>(res_id)?;
+    let slots_id = row.slots();
+    let slots = if slots_id.is_none() {
+        None
+    } else {
+        store.resources().get::<LottieSlotOverrides>(slots_id)
+    };
+    let cfg = LottieConfig::sanitize(
+        row.playing(),
+        row.loop_mode(),
+        row.fit(),
+        row.lottie_flags(),
+        row.speed(),
+        row.progress(),
+        row.start_frame(),
+        row.end_frame(),
+        row.reduced_motion_frame(),
+        row.play_seq(),
+        row.tint(),
+    );
+    Some((cfg, asset, slots))
 }
 
 /// Decodes a [`ValidatedEvent`] targeting [`Lottie::KEY`] as `Some(LottieEvent)`.

@@ -13,6 +13,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+nativeview-abi = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-lottie = { workspace = true }
 nativeview-resources = { workspace = true }

@@ -1,6 +1,7 @@
 //! Flat 4-byte-aligned [`FlatResource`] binary layout for compiled [`LottieAsset`]s
-//! (`nv.res.lottie`) and zero-copy [`LottieAssetView`] reader.
+//! (`nv.res.lottie`, `NVLT` v2) and [`LottieSlotOverrides`] (`nv.res.lottie_slots`, `NVLS` v1).
 
+mod slots;
 mod validate;
 
 use std::sync::Arc;
@@ -9,10 +10,15 @@ use nativeview_abi::Key64;
 use nativeview_store::{words_as_le_bytes, FlatResource, PrevalidatedWords, ValidatedWords};
 
 use crate::policy::{
-    LOTTIE_COMP_WORDS, LOTTIE_HEADER_WORDS, LOTTIE_KEYFRAME_WORDS, LOTTIE_LAYER_WORDS,
-    LOTTIE_PATH_KF_WORDS, LOTTIE_SHAPE_WORDS, LOTTIE_TRACK_WORDS,
+    LOTTIE_COMP_WORDS, LOTTIE_DASH_WORDS, LOTTIE_GRADIENT_WORDS, LOTTIE_HEADER_WORDS,
+    LOTTIE_KEYFRAME_WORDS, LOTTIE_LAYER_WORDS, LOTTIE_MARKER_WORDS, LOTTIE_PATH_KF_WORDS,
+    LOTTIE_SHAPE_WORDS, LOTTIE_SLOT_WORDS, LOTTIE_TRACK_WORDS,
 };
 
+pub use self::slots::{
+    compute_lottie_slots_resource_hash, validate_lottie_slot_overrides_words, IntoLottieKey,
+    LottieSlotOverrides, LottieSlotOverridesBuilder, LottieSlotOverridesView, LOTTIE_SLOTS_KIND,
+};
 pub use self::validate::validate_lottie_words;
 
 /// Stable `FlatResource::KIND` key for `LottieAsset` (`Key64::of("nv.res.lottie")`).
@@ -21,7 +27,38 @@ pub const LOTTIE_ASSET_KIND: Key64 = Key64::of("nv.res.lottie");
 /// Maximum word count accepted in a single validated `LottieAsset` (`2 MiB`).
 pub const MAX_LOTTIE_WORDS: usize = 512 * 1024;
 
-/// Decoded header metadata of a validated [`LottieAsset`].
+/// Decoded named marker from a validated [`LottieAsset`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LottieMarker {
+    /// Deterministic `Key64::of(cm)` hash of the marker's comment/name.
+    pub key: Key64,
+    /// Marker start frame (`tm`).
+    pub time: f32,
+    /// Marker duration in frames (`dr`, `>= 0.0`).
+    pub duration: f32,
+}
+
+impl LottieMarker {
+    /// Exclusive/inclusive end frame (`time + duration`).
+    #[inline]
+    #[must_use]
+    pub fn end_frame(self) -> f32 {
+        self.time + self.duration.max(0.0)
+    }
+}
+
+/// Decoded Lottie 2.0 property slot definition from a validated [`LottieAsset`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LottieSlotDef {
+    /// Deterministic `Key64::of(sid)` hash of the slot identifier.
+    pub key: Key64,
+    /// Slot kind (`LOTTIE_SLOT_SCALAR..=LOTTIE_SLOT_VEC4`).
+    pub kind: u32,
+    /// Default animation track index, or `LOTTIE_NONE_INDEX` if unbound.
+    pub default_track: u32,
+}
+
+/// Decoded header metadata of a validated [`LottieAsset`] (`NVLT` v2).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LottieHeader {
     /// Deterministic XXH64 content hash over header metadata + body words.
@@ -50,6 +87,14 @@ pub struct LottieHeader {
     pub float_count: u32,
     /// Total composition count (`>= 1`; `0` is root).
     pub comp_count: u32,
+    /// Total named marker count.
+    pub marker_count: u32,
+    /// Total Lottie 2.0 property slot count.
+    pub slot_count: u32,
+    /// Total gradient table record count.
+    pub gradient_count: u32,
+    /// Total stroke dash entry count.
+    pub dash_count: u32,
 }
 
 impl LottieHeader {
@@ -72,7 +117,7 @@ impl LottieHeader {
     }
 }
 
-/// Section word offsets inside a validated `nv.res.lottie` word slice.
+/// Section word offsets inside a validated `NVLT` v2 `nv.res.lottie` word slice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LottieSectionOffsets {
     pub(crate) comps: usize,
@@ -81,10 +126,15 @@ pub struct LottieSectionOffsets {
     pub(crate) tracks: usize,
     pub(crate) keyframes: usize,
     pub(crate) path_kfs: usize,
+    pub(crate) markers: usize,
+    pub(crate) slots: usize,
+    pub(crate) gradients: usize,
+    pub(crate) dashes: usize,
     pub(crate) floats: usize,
     pub(crate) total_words: usize,
 }
 
+#[allow(clippy::too_many_arguments)]
 #[inline]
 pub(crate) fn compute_offsets(
     comp_count: usize,
@@ -93,6 +143,10 @@ pub(crate) fn compute_offsets(
     track_count: usize,
     keyframe_count: usize,
     path_kf_count: usize,
+    marker_count: usize,
+    slot_count: usize,
+    gradient_count: usize,
+    dash_count: usize,
     float_count: usize,
 ) -> Option<LottieSectionOffsets> {
     let comps = LOTTIE_HEADER_WORDS;
@@ -101,7 +155,11 @@ pub(crate) fn compute_offsets(
     let tracks = shapes.checked_add(shape_count.checked_mul(LOTTIE_SHAPE_WORDS)?)?;
     let keyframes = tracks.checked_add(track_count.checked_mul(LOTTIE_TRACK_WORDS)?)?;
     let path_kfs = keyframes.checked_add(keyframe_count.checked_mul(LOTTIE_KEYFRAME_WORDS)?)?;
-    let floats = path_kfs.checked_add(path_kf_count.checked_mul(LOTTIE_PATH_KF_WORDS)?)?;
+    let markers = path_kfs.checked_add(path_kf_count.checked_mul(LOTTIE_PATH_KF_WORDS)?)?;
+    let slots = markers.checked_add(marker_count.checked_mul(LOTTIE_MARKER_WORDS)?)?;
+    let gradients = slots.checked_add(slot_count.checked_mul(LOTTIE_SLOT_WORDS)?)?;
+    let dashes = gradients.checked_add(gradient_count.checked_mul(LOTTIE_GRADIENT_WORDS)?)?;
+    let floats = dashes.checked_add(dash_count.checked_mul(LOTTIE_DASH_WORDS)?)?;
     let total_words = floats.checked_add(float_count)?;
     Some(LottieSectionOffsets {
         comps,
@@ -110,6 +168,10 @@ pub(crate) fn compute_offsets(
         tracks,
         keyframes,
         path_kfs,
+        markers,
+        slots,
+        gradients,
+        dashes,
         floats,
         total_words,
     })
@@ -209,6 +271,34 @@ impl LottieAsset {
     pub fn content_hash(&self) -> u64 {
         self.view().content_hash()
     }
+
+    /// Binary-searches for a named marker by string name (`cm`).
+    #[inline]
+    #[must_use]
+    pub fn marker(&self, name: &str) -> Option<LottieMarker> {
+        self.view().marker(name)
+    }
+
+    /// Binary-searches for a named marker by [`Key64`].
+    #[inline]
+    #[must_use]
+    pub fn marker_by_key(&self, key: Key64) -> Option<LottieMarker> {
+        self.view().marker_by_key(key)
+    }
+
+    /// Binary-searches for a property slot definition by name (`sid`).
+    #[inline]
+    #[must_use]
+    pub fn slot(&self, name: &str) -> Option<(usize, LottieSlotDef)> {
+        self.view().slot(name)
+    }
+
+    /// Binary-searches for a property slot definition by [`Key64`].
+    #[inline]
+    #[must_use]
+    pub fn slot_by_key(&self, key: Key64) -> Option<(usize, LottieSlotDef)> {
+        self.view().slot_by_key(key)
+    }
 }
 
 /// Zero-copy borrowed view over validated flat [`LottieAsset`] words.
@@ -248,6 +338,10 @@ impl<'a> LottieAssetView<'a> {
             path_kf_count: self.0[13],
             float_count: self.0[14],
             comp_count: self.0[15],
+            marker_count: self.0[16],
+            slot_count: self.0[17],
+            gradient_count: self.0[18],
+            dash_count: self.0[19],
         }
     }
 
@@ -260,7 +354,11 @@ impl<'a> LottieAssetView<'a> {
         let tracks = shapes + (h.shape_count as usize) * LOTTIE_SHAPE_WORDS;
         let keyframes = tracks + (h.track_count as usize) * LOTTIE_TRACK_WORDS;
         let path_kfs = keyframes + (h.keyframe_count as usize) * LOTTIE_KEYFRAME_WORDS;
-        let floats = path_kfs + (h.path_kf_count as usize) * LOTTIE_PATH_KF_WORDS;
+        let markers = path_kfs + (h.path_kf_count as usize) * LOTTIE_PATH_KF_WORDS;
+        let slots = markers + (h.marker_count as usize) * LOTTIE_MARKER_WORDS;
+        let gradients = slots + (h.slot_count as usize) * LOTTIE_SLOT_WORDS;
+        let dashes = gradients + (h.gradient_count as usize) * LOTTIE_GRADIENT_WORDS;
+        let floats = dashes + (h.dash_count as usize) * LOTTIE_DASH_WORDS;
         LottieSectionOffsets {
             comps,
             layers,
@@ -268,9 +366,138 @@ impl<'a> LottieAssetView<'a> {
             tracks,
             keyframes,
             path_kfs,
+            markers,
+            slots,
+            gradients,
+            dashes,
             floats,
             total_words: self.0.len(),
         }
+    }
+
+    /// Number of named markers in this asset.
+    #[inline]
+    #[must_use]
+    pub const fn marker_count(self) -> usize {
+        self.0[16] as usize
+    }
+
+    /// Reads the marker at `index`, if in bounds.
+    #[inline]
+    #[must_use]
+    pub fn marker_at(self, index: usize) -> Option<LottieMarker> {
+        if index >= self.marker_count() {
+            return None;
+        }
+        let base = self.offsets().markers + index * LOTTIE_MARKER_WORDS;
+        Some(LottieMarker {
+            key: Key64(u64::from(self.0[base]) | (u64::from(self.0[base + 1]) << 32)),
+            time: f32::from_bits(self.0[base + 2]),
+            duration: f32::from_bits(self.0[base + 3]),
+        })
+    }
+
+    /// Binary-searches for a named marker by string name (`cm`) in O(log M).
+    #[inline]
+    #[must_use]
+    pub fn marker(self, name: &str) -> Option<LottieMarker> {
+        self.marker_by_key(Key64::of(name))
+    }
+
+    /// Binary-searches for a named marker by [`Key64`] in O(log M).
+    #[inline]
+    #[must_use]
+    pub fn marker_by_key(self, key: Key64) -> Option<LottieMarker> {
+        let count = self.marker_count();
+        if count == 0 {
+            return None;
+        }
+        let markers_off = self.offsets().markers;
+        let target = key.0;
+        let mut lo = 0usize;
+        let mut hi = count;
+        while lo < hi {
+            let mid = lo + ((hi - lo) >> 1);
+            let base = markers_off + mid * LOTTIE_MARKER_WORDS;
+            let k = u64::from(self.0[base]) | (u64::from(self.0[base + 1]) << 32);
+            if k == target {
+                return Some(LottieMarker {
+                    key: Key64(k),
+                    time: f32::from_bits(self.0[base + 2]),
+                    duration: f32::from_bits(self.0[base + 3]),
+                });
+            }
+            if k < target {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        None
+    }
+
+    /// Number of property slots in this asset.
+    #[inline]
+    #[must_use]
+    pub const fn slot_count(self) -> usize {
+        self.0[17] as usize
+    }
+
+    /// Reads the property slot at `index`, if in bounds.
+    #[inline]
+    #[must_use]
+    pub fn slot_at(self, index: usize) -> Option<LottieSlotDef> {
+        if index >= self.slot_count() {
+            return None;
+        }
+        let base = self.offsets().slots + index * LOTTIE_SLOT_WORDS;
+        Some(LottieSlotDef {
+            key: Key64(u64::from(self.0[base]) | (u64::from(self.0[base + 1]) << 32)),
+            kind: self.0[base + 2],
+            default_track: self.0[base + 3],
+        })
+    }
+
+    /// Binary-searches for a property slot by name (`sid`) in O(log S).
+    #[inline]
+    #[must_use]
+    pub fn slot(self, name: &str) -> Option<(usize, LottieSlotDef)> {
+        self.slot_by_key(Key64::of(name))
+    }
+
+    /// Binary-searches for a property slot by [`Key64`] in O(log S).
+    #[inline]
+    #[must_use]
+    pub fn slot_by_key(self, key: Key64) -> Option<(usize, LottieSlotDef)> {
+        let count = self.slot_count();
+        if count == 0 {
+            return None;
+        }
+        let slots_off = self.offsets().slots;
+        let target = key.0;
+        let mut lo = 0usize;
+        let mut hi = count;
+        while lo < hi {
+            let mid = lo + ((hi - lo) >> 1);
+            let base = slots_off + mid * LOTTIE_SLOT_WORDS;
+            let k = u64::from(self.0[base]) | (u64::from(self.0[base + 1]) << 32);
+            if k == target {
+                return Some((
+                    mid,
+                    LottieSlotDef {
+                        key: Key64(k),
+                        kind: self.0[base + 2],
+                        default_track: self.0[base + 3],
+                    },
+                ));
+            }
+            if k < target {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        None
     }
 }
 

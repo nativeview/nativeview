@@ -13,6 +13,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-lottie = { workspace = true }
 nativeview-store = { workspace = true }
@@ -22,6 +23,7 @@ nativeview-tables = { workspace = true }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
+    "CanvasGradient",
     "CanvasRenderingContext2d",
     "CanvasWindingRule",
     "CssStyleDeclaration",

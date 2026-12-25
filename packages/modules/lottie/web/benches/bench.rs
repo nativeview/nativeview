@@ -16,7 +16,7 @@ const CHECKMARK_JSON: &str = r#"{
 }"#;
 
 fn bench_lottie_web(c: &mut Criterion) {
-    let asset = LottieAsset::from_json(CHECKMARK_JSON).unwrap();
+    let asset = LottieAsset::from_json(CHECKMARK_JSON).expect("valid checkmark lottie json");
     let mut store = NodeStore::new();
     let mut tx = store.tx();
     let n = tx.create();

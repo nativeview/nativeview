@@ -7186,6 +7186,7 @@ version = "0.2.0"
 dependencies = [
  "criterion",
  "js-sys",
+ "nativeview-abi",
  "nativeview-backend-web",
  "nativeview-lottie",
  "nativeview-store",

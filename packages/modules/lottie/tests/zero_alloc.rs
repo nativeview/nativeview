@@ -236,6 +236,7 @@ fn playback_state_modes_reverse_reduced_motion_and_zero_hz_idle() {
         -1.0,
         -1.0,
         0,
+        None,
     );
 
     let (step_end, stats) = measure_allocs(|| {
@@ -270,6 +271,7 @@ fn playback_state_modes_reverse_reduced_motion_and_zero_hz_idle() {
             60.0,
             24.0,
             0,
+            None,
         );
         let rm_step = pb.step(&cfg_rm, 60.0, 0.0, 60.0, 42, 1.0 / 60.0);
         assert_eq!(rm_step.demand, TickDemand::Idle);
@@ -287,6 +289,7 @@ fn playback_state_modes_reverse_reduced_motion_and_zero_hz_idle() {
             60.0,
             -1.0,
             0,
+            None,
         );
         let scrub_step = pb.step(&cfg_scrub, 60.0, 0.0, 60.0, 42, 1.0 / 60.0);
         assert_eq!(scrub_step.demand, TickDemand::Idle);
@@ -304,6 +307,7 @@ fn playback_state_modes_reverse_reduced_motion_and_zero_hz_idle() {
             60.0,
             -1.0,
             1, // bump play_seq to restart
+            None,
         );
         let mut rev = pb.step(&cfg_rev, 60.0, 0.0, 60.0, 42, 0.0);
         assert!((rev.frame - 60.0).abs() < 1e-3);
@@ -329,6 +333,7 @@ fn playback_state_modes_reverse_reduced_motion_and_zero_hz_idle() {
             20.0,
             -1.0,
             2,
+            None,
         );
         let mut saw_peak = false;
         let mut saw_return = false;

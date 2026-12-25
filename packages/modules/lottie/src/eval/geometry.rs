@@ -65,6 +65,7 @@ impl Affine2D {
     }
 
     /// Concatenates `self * rhs` (applies `rhs` first, then `self`).
+    #[allow(clippy::should_implement_trait)]
     #[inline]
     #[must_use]
     pub fn mul(self, rhs: Self) -> Self {

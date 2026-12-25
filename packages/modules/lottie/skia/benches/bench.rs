@@ -27,7 +27,7 @@ const CHECKMARK_JSON: &str = r#"{
 
 fn bench_lottie_skia(c: &mut Criterion) {
     register_core_tables();
-    let asset = LottieAsset::from_json(CHECKMARK_JSON).unwrap();
+    let asset = LottieAsset::from_json(CHECKMARK_JSON).expect("valid checkmark lottie json");
     let mut store = NodeStore::new();
     let mut backend = SkiaBackend::new();
     backend.register_table_system(LottieSkiaSystem::new());
@@ -40,13 +40,15 @@ fn bench_lottie_skia(c: &mut Criterion) {
     tx.set_children(NodeId::ROOT, &[n]);
     let mut cs = ChangeSet::default();
     tx.commit_into(&mut cs);
-    backend.commit(&store, &cs).unwrap();
+    backend.commit(&store, &cs).expect("commit skia lottie scene");
 
-    let mut surface = CpuSkiaSurface::new_with_scale(160, 160, 1.0).unwrap();
+    let mut surface = CpuSkiaSurface::new_with_scale(160, 160, 1.0).expect("cpu skia surface");
     c.bench_function("lottie_skia_warm_frame", |b| {
         b.iter(|| {
             let (scene, reg) = backend.scene_paint_parts();
-            surface.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg))).unwrap();
+            surface
+                .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
+                .expect("render skia frame");
             black_box(());
         });
     });

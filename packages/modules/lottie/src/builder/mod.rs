@@ -1,248 +1,27 @@
 //! Procedural Rust builder API for compiling vector animations directly into a validated flat
-//! [`LottieAsset`](crate::format::LottieAsset) without JSON serialization overhead.
+//! `NVLT` v2 [`LottieAsset`](crate::format::LottieAsset) without JSON serialization overhead.
 
+mod types;
 mod writer;
 
 use nativeview_store::Rgba;
 
-use crate::format::LottieAsset;
+use crate::format::{IntoLottieKey, LottieAsset};
 use crate::policy::{
-    LOTTIE_LAYER_NULL, LOTTIE_LAYER_PRECOMP, LOTTIE_LAYER_SHAPE, LOTTIE_LAYER_SOLID,
-    LOTTIE_NONE_INDEX, LOTTIE_SHAPE_ELLIPSE, LOTTIE_SHAPE_FILL, LOTTIE_SHAPE_GROUP_END,
-    LOTTIE_SHAPE_GROUP_START, LOTTIE_SHAPE_PATH, LOTTIE_SHAPE_POLYSTAR, LOTTIE_SHAPE_RECT,
-    LOTTIE_SHAPE_STROKE, LOTTIE_SHAPE_TRIM,
+    LOTTIE_LAYER_FLAG_MATTE_SOURCE, LOTTIE_LAYER_NULL, LOTTIE_LAYER_PRECOMP, LOTTIE_LAYER_SHAPE,
+    LOTTIE_LAYER_SOLID, LOTTIE_MATTE_NONE, LOTTIE_NONE_INDEX, LOTTIE_SHAPE_ELLIPSE,
+    LOTTIE_SHAPE_FILL, LOTTIE_SHAPE_GRADIENT_FILL, LOTTIE_SHAPE_GRADIENT_STROKE,
+    LOTTIE_SHAPE_GROUP_END, LOTTIE_SHAPE_GROUP_START, LOTTIE_SHAPE_PATH, LOTTIE_SHAPE_POLYSTAR,
+    LOTTIE_SHAPE_RECT, LOTTIE_SHAPE_STROKE, LOTTIE_SHAPE_TRIM, LOTTIE_SLOT_COLOR,
+    LOTTIE_SLOT_SCALAR, LOTTIE_SLOT_VEC2, LOTTIE_SLOT_VEC4,
 };
 
+pub use self::types::{
+    pack_stroke_style, unpack_stroke_style, BezierPath, BezierVertex, Easing, GradientStopInput,
+    LottieDashItem, LottieDashKind, LottieFillRule, LottieGradientKind, LottieMatteMode,
+    LottieStrokeCap, LottieStrokeJoin, LottieTrimMode, TransformTracks,
+};
 pub use self::writer::FlatAssetWriter;
-
-/// Cubic-bezier easing curve (`(ox, oy)` out-tangent, `(ix, iy)` in-tangent) or hold step.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Easing {
-    /// Out-tangent X (`0.0..=1.0`).
-    pub ox: f32,
-    /// Out-tangent Y.
-    pub oy: f32,
-    /// In-tangent X (`0.0..=1.0`).
-    pub ix: f32,
-    /// In-tangent Y.
-    pub iy: f32,
-    /// Step-hold keyframe (no interpolation until next keyframe).
-    pub hold: bool,
-}
-
-impl Default for Easing {
-    #[inline]
-    fn default() -> Self {
-        Self::LINEAR
-    }
-}
-
-impl Easing {
-    /// Linear easing `(0, 0) -> (1, 1)`.
-    pub const LINEAR: Self = Self {
-        ox: 0.0,
-        oy: 0.0,
-        ix: 1.0,
-        iy: 1.0,
-        hold: false,
-    };
-
-    /// Smooth ease-in-out `(0.42, 0.0) -> (0.58, 1.0)`.
-    pub const EASE_IN_OUT: Self = Self {
-        ox: 0.42,
-        oy: 0.0,
-        ix: 0.58,
-        iy: 1.0,
-        hold: false,
-    };
-
-    /// Fast-out smooth-in `(0.16, 1.0) -> (0.3, 1.0)`.
-    pub const EASE_OUT: Self = Self {
-        ox: 0.16,
-        oy: 1.0,
-        ix: 0.3,
-        iy: 1.0,
-        hold: false,
-    };
-
-    /// Hold keyframe (snaps at the next keyframe time).
-    pub const HOLD: Self = Self {
-        ox: 0.0,
-        oy: 0.0,
-        ix: 1.0,
-        iy: 1.0,
-        hold: true,
-    };
-
-    /// Custom cubic-bezier easing.
-    #[inline]
-    #[must_use]
-    pub const fn cubic(ox: f32, oy: f32, ix: f32, iy: f32) -> Self {
-        Self {
-            ox,
-            oy,
-            ix,
-            iy,
-            hold: false,
-        }
-    }
-}
-
-/// One bezier path vertex with relative in/out control handles (Lottie convention).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BezierVertex {
-    /// Anchor position `(x, y)`.
-    pub pos: [f32; 2],
-    /// Incoming tangent relative to `pos`.
-    pub in_tan: [f32; 2],
-    /// Outgoing tangent relative to `pos`.
-    pub out_tan: [f32; 2],
-}
-
-impl BezierVertex {
-    /// Corner vertex with zero tangents.
-    #[inline]
-    #[must_use]
-    pub const fn corner(x: f32, y: f32) -> Self {
-        Self {
-            pos: [x, y],
-            in_tan: [0.0, 0.0],
-            out_tan: [0.0, 0.0],
-        }
-    }
-
-    /// Smooth vertex with explicit relative in/out tangent offsets.
-    #[inline]
-    #[must_use]
-    pub const fn smooth(pos: [f32; 2], in_tan: [f32; 2], out_tan: [f32; 2]) -> Self {
-        Self {
-            pos,
-            in_tan,
-            out_tan,
-        }
-    }
-}
-
-/// One bezier path shape (static or keyframe of a morphing path).
-#[derive(Debug, Clone, PartialEq)]
-pub struct BezierPath {
-    /// Vertices along the path.
-    pub vertices: Vec<BezierVertex>,
-    /// Whether the final vertex connects back to the first vertex.
-    pub closed: bool,
-}
-
-/// Stroke line-cap style matching Lottie `lc` (`1 = Butt, 2 = Round, 3 = Square`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LottieStrokeCap {
-    /// Flat cap ending at the endpoint (`lc = 1`).
-    Butt = 0,
-    /// Semicircular cap (`lc = 2`).
-    #[default]
-    Round = 1,
-    /// Projecting square cap (`lc = 3`).
-    Square = 2,
-}
-
-/// Stroke line-join style matching Lottie `lj` (`1 = Miter, 2 = Round, 3 = Bevel`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LottieStrokeJoin {
-    /// Sharp miter join (`lj = 1`).
-    Miter = 0,
-    /// Circular arc join (`lj = 2`).
-    #[default]
-    Round = 1,
-    /// Flat bevel join (`lj = 3`).
-    Bevel = 2,
-}
-
-/// Fill winding rule matching Lottie `r` (`1 = NonZero, 2 = EvenOdd`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LottieFillRule {
-    /// Non-zero winding rule (`r = 1`).
-    #[default]
-    NonZero = 1,
-    /// Even-odd winding rule (`r = 2`).
-    EvenOdd = 2,
-}
-
-/// Trim path combination mode matching Lottie `m` (`1 = Simultaneous, 2 = Individual`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LottieTrimMode {
-    /// Trims every path in the group independently (`m = 1`).
-    #[default]
-    Simultaneous = 1,
-    /// Trims the combined arc length of all paths in the group sequentially (`m = 2`).
-    Individual = 2,
-}
-
-/// Packs stroke cap, join, and miter limit (scaled ×10) into shape `aux2`.
-#[inline]
-#[must_use]
-pub fn pack_stroke_style(cap: LottieStrokeCap, join: LottieStrokeJoin, miter_limit: f32) -> u32 {
-    let ml = (miter_limit.clamp(1.0, 200.0) * 10.0).round() as u32;
-    (cap as u32 & 0xF) | (((join as u32) & 0xF) << 4) | (ml << 8)
-}
-
-/// Unpacks `(cap, join, miter_limit)` from shape `aux2`.
-#[inline]
-#[must_use]
-pub fn unpack_stroke_style(aux2: u32) -> (LottieStrokeCap, LottieStrokeJoin, f32) {
-    let cap = match aux2 & 0xF {
-        0 => LottieStrokeCap::Butt,
-        2 => LottieStrokeCap::Square,
-        _ => LottieStrokeCap::Round,
-    };
-    let join = match (aux2 >> 4) & 0xF {
-        0 => LottieStrokeJoin::Miter,
-        2 => LottieStrokeJoin::Bevel,
-        _ => LottieStrokeJoin::Round,
-    };
-    let ml = ((aux2 >> 8) as f32 * 0.1).max(1.0);
-    (cap, join, ml)
-}
-
-/// Transform tracks shared by layers and shape groups.
-#[derive(Debug, Clone, Copy)]
-pub struct TransformTracks {
-    /// Anchor point 2D track.
-    pub anchor: u32,
-    /// Position 2D track.
-    pub position: u32,
-    /// Scale percentage 2D track (`100.0 = 1.0x`).
-    pub scale: u32,
-    /// Rotation degrees 1D track.
-    pub rotation: u32,
-    /// Opacity percentage 1D track (`0.0..=100.0`).
-    pub opacity: u32,
-}
-
-impl Default for TransformTracks {
-    /// Identity transform using compact `LOTTIE_NONE_INDEX` sentinels (zero extra tracks).
-    #[inline]
-    fn default() -> Self {
-        Self {
-            anchor: LOTTIE_NONE_INDEX,
-            position: LOTTIE_NONE_INDEX,
-            scale: LOTTIE_NONE_INDEX,
-            rotation: LOTTIE_NONE_INDEX,
-            opacity: LOTTIE_NONE_INDEX,
-        }
-    }
-}
-
-impl TransformTracks {
-    /// Identity transform tracks (`anchor=[0,0], pos=[0,0], scale=[100,100], rot=0, opacity=100`).
-    pub fn identity(w: &mut FlatAssetWriter) -> Self {
-        Self {
-            anchor: w.add_static_track(&[0.0, 0.0]),
-            position: w.add_static_track(&[0.0, 0.0]),
-            scale: w.add_static_track(&[100.0, 100.0]),
-            rotation: w.add_static_track(&[0.0]),
-            opacity: w.add_static_track(&[100.0]),
-        }
-    }
-}
 
 /// Ergonomic procedural builder for authoring [`LottieAsset`] animations directly in Rust.
 pub struct LottieBuilder {
@@ -268,6 +47,81 @@ impl LottieBuilder {
     #[inline]
     pub fn writer(&mut self) -> &mut FlatAssetWriter {
         &mut self.writer
+    }
+
+    /// Registers a named marker (`name`, `start_frame`, `duration`).
+    #[inline]
+    pub fn add_marker(&mut self, name: impl IntoLottieKey, start_frame: f32, duration: f32) {
+        self.writer
+            .add_marker(name.into_lottie_key(), start_frame, duration);
+    }
+
+    /// Registers a color slot (`LOTTIE_SLOT_COLOR`) with default RGBA and returns its slot index.
+    pub fn add_color_slot(&mut self, name: impl IntoLottieKey, default_rgba: Rgba) -> u32 {
+        let track = self.writer.add_static_track(&[
+            f32::from(default_rgba.r()) / 255.0,
+            f32::from(default_rgba.g()) / 255.0,
+            f32::from(default_rgba.b()) / 255.0,
+            f32::from(default_rgba.a()) / 255.0,
+        ]);
+        let slot_idx = self
+            .writer
+            .add_slot(name.into_lottie_key(), LOTTIE_SLOT_COLOR, track);
+        self.writer.bind_track_slot(track, slot_idx);
+        slot_idx
+    }
+
+    /// Registers a 1D scalar slot (`LOTTIE_SLOT_SCALAR`) and returns its slot index.
+    pub fn add_scalar_slot(&mut self, name: impl IntoLottieKey, default_val: f32) -> u32 {
+        let track = self.writer.add_static_track(&[default_val]);
+        let slot_idx = self
+            .writer
+            .add_slot(name.into_lottie_key(), LOTTIE_SLOT_SCALAR, track);
+        self.writer.bind_track_slot(track, slot_idx);
+        slot_idx
+    }
+
+    /// Registers a 2D vector slot (`LOTTIE_SLOT_VEC2`) and returns its slot index.
+    pub fn add_vec2_slot(&mut self, name: impl IntoLottieKey, default_val: [f32; 2]) -> u32 {
+        let track = self.writer.add_static_track(&default_val);
+        let slot_idx = self
+            .writer
+            .add_slot(name.into_lottie_key(), LOTTIE_SLOT_VEC2, track);
+        self.writer.bind_track_slot(track, slot_idx);
+        slot_idx
+    }
+
+    /// Registers a 4D vector slot (`LOTTIE_SLOT_VEC4`) and returns its slot index.
+    pub fn add_vec4_slot(&mut self, name: impl IntoLottieKey, default_val: [f32; 4]) -> u32 {
+        let track = self.writer.add_static_track(&default_val);
+        let slot_idx = self
+            .writer
+            .add_slot(name.into_lottie_key(), LOTTIE_SLOT_VEC4, track);
+        self.writer.bind_track_slot(track, slot_idx);
+        slot_idx
+    }
+
+    /// Binds `track` to `slot_idx` and returns `track`.
+    #[inline]
+    pub fn bind_slot(&mut self, track: u32, slot_idx: u32) -> u32 {
+        self.writer.bind_track_slot(track, slot_idx);
+        track
+    }
+
+    /// Adds a static normalized gradient and returns its gradient index.
+    #[inline]
+    pub fn add_static_gradient(&mut self, stops: &[GradientStopInput]) -> u32 {
+        self.writer.add_static_gradient(stops)
+    }
+
+    /// Adds a keyframed normalized gradient and returns its gradient index.
+    #[inline]
+    pub fn add_keyframed_gradient(
+        &mut self,
+        stop_count: usize,
+        frames: &[(f32, &[GradientStopInput], Easing)],
+    ) -> u32 {
+        self.writer.add_keyframed_gradient(stop_count, frames)
     }
 
     /// Adds a static 1D scalar track.
@@ -331,11 +185,29 @@ impl LottieBuilder {
     /// Adds a null layer (transform parent) and returns its layer index.
     pub fn add_null_layer(&mut self, parent: Option<u32>, xform: TransformTracks) -> u32 {
         let idx = self.writer.layers.len() as u32;
-        let (ip, op) = (self.writer.in_frame.to_bits(), self.writer.out_frame.to_bits());
+        let (ip, op) = (
+            self.writer.in_frame.to_bits(),
+            self.writer.out_frame.to_bits(),
+        );
         self.writer.layers.push([
-            LOTTIE_LAYER_NULL, parent.unwrap_or(LOTTIE_NONE_INDEX), ip, op, 0.0f32.to_bits(),
-            xform.anchor, xform.position, xform.scale, xform.rotation, xform.opacity,
-            0, 0, 0, 0, 1.0f32.to_bits(), 0, 0, 0,
+            LOTTIE_LAYER_NULL,
+            parent.unwrap_or(LOTTIE_NONE_INDEX),
+            ip,
+            op,
+            0.0f32.to_bits(),
+            xform.anchor,
+            xform.position,
+            xform.scale,
+            xform.rotation,
+            xform.opacity,
+            0,
+            0,
+            0,
+            0,
+            1.0f32.to_bits(),
+            0,
+            LOTTIE_MATTE_NONE,
+            LOTTIE_NONE_INDEX,
         ]);
         self.root_layer_count += 1;
         idx
@@ -351,12 +223,29 @@ impl LottieBuilder {
         height: f32,
     ) -> u32 {
         let idx = self.writer.layers.len() as u32;
-        let (ip, op) = (self.writer.in_frame.to_bits(), self.writer.out_frame.to_bits());
+        let (ip, op) = (
+            self.writer.in_frame.to_bits(),
+            self.writer.out_frame.to_bits(),
+        );
         self.writer.layers.push([
-            LOTTIE_LAYER_SOLID, parent.unwrap_or(LOTTIE_NONE_INDEX), ip, op, 0.0f32.to_bits(),
-            xform.anchor, xform.position, xform.scale, xform.rotation, xform.opacity,
-            0, color.to_word(), width.max(0.0).to_bits(), height.max(0.0).to_bits(),
-            1.0f32.to_bits(), 0, 0, 0,
+            LOTTIE_LAYER_SOLID,
+            parent.unwrap_or(LOTTIE_NONE_INDEX),
+            ip,
+            op,
+            0.0f32.to_bits(),
+            xform.anchor,
+            xform.position,
+            xform.scale,
+            xform.rotation,
+            xform.opacity,
+            0,
+            color.to_word(),
+            width.max(0.0).to_bits(),
+            height.max(0.0).to_bits(),
+            1.0f32.to_bits(),
+            0,
+            LOTTIE_MATTE_NONE,
+            LOTTIE_NONE_INDEX,
         ]);
         self.root_layer_count += 1;
         idx
@@ -371,16 +260,36 @@ impl LottieBuilder {
     ) -> u32 {
         let first_shape = self.writer.shapes.len() as u32;
         {
-            let mut sb = ShapeListBuilder { writer: &mut self.writer };
+            let mut sb = ShapeListBuilder {
+                writer: &mut self.writer,
+            };
             f(&mut sb);
         }
         let shape_count = (self.writer.shapes.len() as u32) - first_shape;
         let idx = self.writer.layers.len() as u32;
-        let (ip, op) = (self.writer.in_frame.to_bits(), self.writer.out_frame.to_bits());
+        let (ip, op) = (
+            self.writer.in_frame.to_bits(),
+            self.writer.out_frame.to_bits(),
+        );
         self.writer.layers.push([
-            LOTTIE_LAYER_SHAPE, parent.unwrap_or(LOTTIE_NONE_INDEX), ip, op, 0.0f32.to_bits(),
-            xform.anchor, xform.position, xform.scale, xform.rotation, xform.opacity,
-            first_shape, shape_count, 0, 0, 1.0f32.to_bits(), 0, 0, 0,
+            LOTTIE_LAYER_SHAPE,
+            parent.unwrap_or(LOTTIE_NONE_INDEX),
+            ip,
+            op,
+            0.0f32.to_bits(),
+            xform.anchor,
+            xform.position,
+            xform.scale,
+            xform.rotation,
+            xform.opacity,
+            first_shape,
+            shape_count,
+            0,
+            0,
+            1.0f32.to_bits(),
+            0,
+            LOTTIE_MATTE_NONE,
+            LOTTIE_NONE_INDEX,
         ]);
         self.root_layer_count += 1;
         idx
@@ -395,14 +304,58 @@ impl LottieBuilder {
         start_time: f32,
     ) -> u32 {
         let idx = self.writer.layers.len() as u32;
-        let (ip, op) = (self.writer.in_frame.to_bits(), self.writer.out_frame.to_bits());
+        let (ip, op) = (
+            self.writer.in_frame.to_bits(),
+            self.writer.out_frame.to_bits(),
+        );
         self.writer.layers.push([
-            LOTTIE_LAYER_PRECOMP, parent.unwrap_or(LOTTIE_NONE_INDEX), ip, op, start_time.to_bits(),
-            xform.anchor, xform.position, xform.scale, xform.rotation, xform.opacity,
-            comp_index, 0, 0, 0, 1.0f32.to_bits(), 0, 0, 0,
+            LOTTIE_LAYER_PRECOMP,
+            parent.unwrap_or(LOTTIE_NONE_INDEX),
+            ip,
+            op,
+            start_time.to_bits(),
+            xform.anchor,
+            xform.position,
+            xform.scale,
+            xform.rotation,
+            xform.opacity,
+            comp_index,
+            0,
+            0,
+            0,
+            1.0f32.to_bits(),
+            0,
+            LOTTIE_MATTE_NONE,
+            LOTTIE_NONE_INDEX,
         ]);
         self.root_layer_count += 1;
         idx
+    }
+
+    /// Configures a track matte on `layer_idx` sourced from `matte_source_layer_idx` and marks
+    /// `matte_source_layer_idx` as a matte source (`LOTTIE_LAYER_FLAG_MATTE_SOURCE`).
+    pub fn set_layer_matte(
+        &mut self,
+        layer_idx: u32,
+        mode: LottieMatteMode,
+        matte_source_layer_idx: u32,
+    ) {
+        if mode == LottieMatteMode::None {
+            if let Some(layer) = self.writer.layers.get_mut(layer_idx as usize) {
+                layer[16] = LOTTIE_MATTE_NONE;
+                layer[17] = LOTTIE_NONE_INDEX;
+            }
+            return;
+        }
+        if layer_idx == matte_source_layer_idx
+            || (layer_idx as usize) >= self.writer.layers.len()
+            || (matte_source_layer_idx as usize) >= self.writer.layers.len()
+        {
+            return;
+        }
+        self.writer.layers[layer_idx as usize][16] = mode as u32;
+        self.writer.layers[layer_idx as usize][17] = matte_source_layer_idx;
+        self.writer.layers[matte_source_layer_idx as usize][15] |= LOTTIE_LAYER_FLAG_MATTE_SOURCE;
     }
 
     /// Finalizes and validates the composition into a [`LottieAsset`].
@@ -575,19 +528,102 @@ impl<'a> ShapeListBuilder<'a> {
         join: LottieStrokeJoin,
         miter_limit: f32,
     ) {
+        self.stroke_dashed(color, opacity, width, cap, join, miter_limit, &[], None);
+    }
+
+    /// Emits a solid stroke (`st`) with optional dash/gap pattern and dash offset track.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stroke_dashed(
+        &mut self,
+        color: u32,
+        opacity: u32,
+        width: u32,
+        cap: LottieStrokeCap,
+        join: LottieStrokeJoin,
+        miter_limit: f32,
+        dashes: &[LottieDashItem],
+        dash_offset: Option<u32>,
+    ) {
+        let (first_dash, dash_count) = self.writer.add_dashes(dashes);
         self.writer.shapes.push([
             LOTTIE_SHAPE_STROKE,
             color,
             opacity,
             width,
+            dash_offset.unwrap_or(LOTTIE_NONE_INDEX),
             LOTTIE_NONE_INDEX,
             LOTTIE_NONE_INDEX,
             LOTTIE_NONE_INDEX,
-            LOTTIE_NONE_INDEX,
-            0,
-            0,
+            first_dash,
+            dash_count,
             pack_stroke_style(cap, join, miter_limit),
             0,
+        ]);
+    }
+
+    /// Emits a linear or radial gradient fill (`gf`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn gradient_fill(
+        &mut self,
+        kind: LottieGradientKind,
+        start: u32,
+        end: u32,
+        opacity: u32,
+        highlight_len: Option<u32>,
+        highlight_angle: Option<u32>,
+        gradient_idx: u32,
+        rule: LottieFillRule,
+    ) {
+        self.writer.shapes.push([
+            LOTTIE_SHAPE_GRADIENT_FILL,
+            start,
+            end,
+            opacity,
+            highlight_len.unwrap_or(LOTTIE_NONE_INDEX),
+            highlight_angle.unwrap_or(LOTTIE_NONE_INDEX),
+            LOTTIE_NONE_INDEX,
+            LOTTIE_NONE_INDEX,
+            gradient_idx,
+            kind as u32,
+            rule as u32,
+            0,
+        ]);
+    }
+
+    /// Emits a linear or radial gradient stroke (`gs`) with optional dash/gap pattern.
+    #[allow(clippy::too_many_arguments)]
+    pub fn gradient_stroke(
+        &mut self,
+        kind: LottieGradientKind,
+        start: u32,
+        end: u32,
+        opacity: u32,
+        width: u32,
+        cap: LottieStrokeCap,
+        join: LottieStrokeJoin,
+        miter_limit: f32,
+        dashes: &[LottieDashItem],
+        dash_offset: Option<u32>,
+        highlight_len: Option<u32>,
+        highlight_angle: Option<u32>,
+        gradient_idx: u32,
+    ) {
+        let (first_dash, dash_count) = self.writer.add_dashes(dashes);
+        let radial_bit = u32::from(kind == LottieGradientKind::Radial) << 1;
+        let flags = radial_bit | ((dash_count & 0xFF) << 8);
+        self.writer.shapes.push([
+            LOTTIE_SHAPE_GRADIENT_STROKE,
+            start,
+            end,
+            opacity,
+            width,
+            dash_offset.unwrap_or(LOTTIE_NONE_INDEX),
+            highlight_len.unwrap_or(LOTTIE_NONE_INDEX),
+            highlight_angle.unwrap_or(LOTTIE_NONE_INDEX),
+            gradient_idx,
+            first_dash,
+            pack_stroke_style(cap, join, miter_limit),
+            flags,
         ]);
     }
 

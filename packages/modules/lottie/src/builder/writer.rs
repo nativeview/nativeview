@@ -1,12 +1,20 @@
-//! Flat binary record writer (`FlatAssetWriter`) shared by the Lottie JSON parser and procedural
-//! [`LottieBuilder`](super::LottieBuilder).
+//! Flat binary record writer (`FlatAssetWriter`) for `NVLT` v2 shared by the Lottie JSON parser
+//! and procedural [`LottieBuilder`](super::LottieBuilder).
 
-use crate::builder::{BezierPath, Easing};
+use nativeview_abi::Key64;
+
+use crate::builder::{BezierPath, Easing, GradientStopInput, LottieDashItem};
 use crate::format::LottieAsset;
-use crate::policy::{LOTTIE_ASSET_MAGIC, LOTTIE_ASSET_VERSION, LOTTIE_HEADER_WORDS};
+use crate::policy::{
+    LOTTIE_ASSET_MAGIC, LOTTIE_ASSET_VERSION, LOTTIE_COMP_WORDS, LOTTIE_DASH_WORDS,
+    LOTTIE_GRADIENT_WORDS, LOTTIE_HEADER_WORDS, LOTTIE_KEYFRAME_WORDS, LOTTIE_LAYER_WORDS,
+    LOTTIE_MARKER_WORDS, LOTTIE_MAX_DASHES, LOTTIE_MAX_DASH_ITEMS, LOTTIE_MAX_GRADIENT_STOPS,
+    LOTTIE_MAX_MARKERS, LOTTIE_MAX_SLOTS, LOTTIE_NONE_INDEX, LOTTIE_PATH_KF_WORDS,
+    LOTTIE_SHAPE_WORDS, LOTTIE_SLOT_WORDS, LOTTIE_TRACK_WORDS,
+};
 
-/// Raw flat record collector compiling layers, shapes, tracks, keyframes, and floats into one
-/// validated [`LottieAsset`].
+/// Raw flat record collector compiling layers, shapes, tracks, keyframes, markers, slots,
+/// gradients, dashes, and floats into one validated `NVLT` v2 [`LottieAsset`].
 #[derive(Debug, Clone)]
 pub struct FlatAssetWriter {
     pub(crate) width: f32,
@@ -20,6 +28,10 @@ pub struct FlatAssetWriter {
     pub(crate) tracks: Vec<[u32; 4]>,
     pub(crate) keyframes: Vec<[u32; 8]>,
     pub(crate) path_kfs: Vec<[u32; 8]>,
+    pub(crate) markers: Vec<(u64, f32, f32)>,
+    pub(crate) slots: Vec<(u64, u32, u32)>,
+    pub(crate) gradients: Vec<[u32; 4]>,
+    pub(crate) dashes: Vec<[u32; 2]>,
     pub(crate) floats: Vec<u32>,
 }
 
@@ -28,9 +40,21 @@ impl FlatAssetWriter {
     #[must_use]
     pub fn new(width: f32, height: f32, fps: f32, in_frame: f32, out_frame: f32) -> Self {
         Self {
-            width: if width.is_finite() && width > 0.0 { width } else { 100.0 },
-            height: if height.is_finite() && height > 0.0 { height } else { 100.0 },
-            fps: if fps.is_finite() && fps > 0.0 { fps } else { 60.0 },
+            width: if width.is_finite() && width > 0.0 {
+                width
+            } else {
+                100.0
+            },
+            height: if height.is_finite() && height > 0.0 {
+                height
+            } else {
+                100.0
+            },
+            fps: if fps.is_finite() && fps > 0.0 {
+                fps
+            } else {
+                60.0
+            },
             in_frame: if in_frame.is_finite() { in_frame } else { 0.0 },
             out_frame: if out_frame.is_finite() && out_frame >= in_frame {
                 out_frame
@@ -43,6 +67,10 @@ impl FlatAssetWriter {
             tracks: Vec::new(),
             keyframes: Vec::new(),
             path_kfs: Vec::new(),
+            markers: Vec::new(),
+            slots: Vec::new(),
+            gradients: Vec::new(),
+            dashes: Vec::new(),
             floats: Vec::new(),
         }
     }
@@ -63,7 +91,8 @@ impl FlatAssetWriter {
             self.push_float(v);
         }
         let idx = self.tracks.len() as u32;
-        self.tracks.push([dims as u32, first_float, 0, 0]);
+        self.tracks
+            .push([dims as u32, first_float, 0, LOTTIE_NONE_INDEX]);
         idx
     }
 
@@ -96,9 +125,146 @@ impl FlatAssetWriter {
             ]);
         }
         let idx = self.tracks.len() as u32;
-        self.tracks
-            .push([dims as u32, first_kf, frames.len() as u32, 0]);
+        self.tracks.push([
+            dims as u32,
+            first_kf,
+            frames.len() as u32,
+            LOTTIE_NONE_INDEX,
+        ]);
         idx
+    }
+
+    /// Registers or updates a named marker (`Key64`, `time`, `duration`).
+    pub fn add_marker(&mut self, key: Key64, time: f32, duration: f32) {
+        let safe_t = if time.is_finite() { time } else { 0.0 };
+        let safe_d = if duration.is_finite() && duration >= 0.0 {
+            duration
+        } else {
+            0.0
+        };
+        if let Some(existing) = self.markers.iter_mut().find(|m| m.0 == key.0) {
+            existing.1 = safe_t;
+            existing.2 = safe_d;
+        } else if self.markers.len() < LOTTIE_MAX_MARKERS {
+            self.markers.push((key.0, safe_t, safe_d));
+        }
+    }
+
+    /// Registers or retrieves a Lottie 2.0 property slot and returns its pre-sort slot index.
+    ///
+    /// Indices are automatically remapped to sorted [`Key64`] order inside [`Self::finish`].
+    pub fn add_slot(&mut self, key: Key64, kind: u32, default_track: u32) -> u32 {
+        if let Some((idx, existing)) = self
+            .slots
+            .iter_mut()
+            .enumerate()
+            .find(|(_, s)| s.0 == key.0)
+        {
+            if default_track != LOTTIE_NONE_INDEX && existing.2 == LOTTIE_NONE_INDEX {
+                existing.2 = default_track;
+            }
+            existing.1 = kind;
+            return idx as u32;
+        }
+        if self.slots.len() >= LOTTIE_MAX_SLOTS {
+            return LOTTIE_NONE_INDEX;
+        }
+        let idx = self.slots.len() as u32;
+        self.slots.push((key.0, kind, default_track));
+        idx
+    }
+
+    /// Binds `track_idx` to pre-sort `slot_idx` (`LOTTIE_NONE_INDEX` unbinds).
+    #[inline]
+    pub fn bind_track_slot(&mut self, track_idx: u32, slot_idx: u32) {
+        if let Some(track) = self.tracks.get_mut(track_idx as usize) {
+            track[3] = slot_idx;
+        }
+    }
+
+    /// Appends a static normalized gradient (`1..=32` stops of `[offset, r, g, b, a]`) and returns
+    /// its gradient index.
+    pub fn add_static_gradient(&mut self, stops: &[GradientStopInput]) -> u32 {
+        let fallback = [GradientStopInput::rgb(0.0, 0.0, 0.0, 0.0)];
+        let slice = if stops.is_empty() {
+            &fallback[..]
+        } else {
+            &stops[..stops.len().min(LOTTIE_MAX_GRADIENT_STOPS)]
+        };
+        let first_float = self.floats.len() as u32;
+        for s in slice {
+            self.push_float(s.offset.clamp(0.0, 1.0));
+            self.push_float(s.r.clamp(0.0, 1.0));
+            self.push_float(s.g.clamp(0.0, 1.0));
+            self.push_float(s.b.clamp(0.0, 1.0));
+            self.push_float(s.a.clamp(0.0, 1.0));
+        }
+        let idx = self.gradients.len() as u32;
+        self.gradients.push([slice.len() as u32, first_float, 0, 0]);
+        idx
+    }
+
+    /// Appends a keyframed normalized gradient where every keyframe carries `stop_count` stops.
+    pub fn add_keyframed_gradient(
+        &mut self,
+        stop_count: usize,
+        frames: &[(f32, &[GradientStopInput], Easing)],
+    ) -> u32 {
+        let sc = stop_count.clamp(1, LOTTIE_MAX_GRADIENT_STOPS);
+        if frames.is_empty() {
+            return self.add_static_gradient(&[]);
+        }
+        if frames.len() == 1 {
+            return self.add_static_gradient(&frames[0].1[..frames[0].1.len().min(sc)]);
+        }
+        let first_kf = self.keyframes.len() as u32;
+        for &(time, stops, ease) in frames {
+            let val_off = self.floats.len() as u32;
+            let last_stop = stops
+                .last()
+                .copied()
+                .unwrap_or(GradientStopInput::rgb(1.0, 0.0, 0.0, 0.0));
+            for i in 0..sc {
+                let s = stops.get(i).copied().unwrap_or(last_stop);
+                self.push_float(s.offset.clamp(0.0, 1.0));
+                self.push_float(s.r.clamp(0.0, 1.0));
+                self.push_float(s.g.clamp(0.0, 1.0));
+                self.push_float(s.b.clamp(0.0, 1.0));
+                self.push_float(s.a.clamp(0.0, 1.0));
+            }
+            let t = if time.is_finite() { time } else { 0.0 };
+            self.keyframes.push([
+                t.to_bits(),
+                val_off,
+                ease.ox.clamp(0.0, 1.0).to_bits(),
+                if ease.oy.is_finite() { ease.oy } else { 0.0 }.to_bits(),
+                ease.ix.clamp(0.0, 1.0).to_bits(),
+                if ease.iy.is_finite() { ease.iy } else { 1.0 }.to_bits(),
+                u32::from(ease.hold),
+                0,
+            ]);
+        }
+        let idx = self.gradients.len() as u32;
+        self.gradients
+            .push([sc as u32, first_kf, frames.len() as u32, 0]);
+        idx
+    }
+
+    /// Appends dash/gap items (clamped to `LOTTIE_MAX_DASH_ITEMS`) and returns `(first_dash, count)`.
+    pub fn add_dashes(&mut self, items: &[LottieDashItem]) -> (u32, u32) {
+        if items.is_empty() {
+            return (0, 0);
+        }
+        let avail = LOTTIE_MAX_DASHES.saturating_sub(self.dashes.len());
+        let count = items.len().min(LOTTIE_MAX_DASH_ITEMS).min(avail);
+        if count == 0 {
+            return (0, 0);
+        }
+        let first = self.dashes.len() as u32;
+        for item in &items[..count] {
+            self.dashes.push([item.kind as u32, item.track]);
+        }
+        (first, count as u32)
     }
 
     /// Appends one or more bezier path keyframes and returns `(first_path_kf, count)`.
@@ -130,16 +296,39 @@ impl FlatAssetWriter {
         (first, frames.len() as u32)
     }
 
-    /// Finalizes and validates the flat word buffer into a [`LottieAsset`].
+    /// Finalizes, sorts markers & slots by [`Key64`], remaps track slot bindings, and validates
+    /// the flat word buffer into a `NVLT` v2 [`LottieAsset`].
     #[must_use]
-    pub fn finish(self) -> Option<LottieAsset> {
+    pub fn finish(mut self) -> Option<LottieAsset> {
+        self.markers.sort_unstable_by_key(|m| m.0);
+
+        let slot_count = self.slots.len();
+        let mut slot_order: Vec<usize> = (0..slot_count).collect();
+        slot_order.sort_unstable_by_key(|&i| self.slots[i].0);
+        let mut slot_remap = vec![LOTTIE_NONE_INDEX; slot_count];
+        for (new_idx, &old_idx) in slot_order.iter().enumerate() {
+            slot_remap[old_idx] = new_idx as u32;
+        }
+        for track in &mut self.tracks {
+            if track[3] != LOTTIE_NONE_INDEX {
+                track[3] = slot_remap
+                    .get(track[3] as usize)
+                    .copied()
+                    .unwrap_or(LOTTIE_NONE_INDEX);
+            }
+        }
+
         let total = LOTTIE_HEADER_WORDS
-            + self.comps.len() * 2
-            + self.layers.len() * 18
-            + self.shapes.len() * 12
-            + self.tracks.len() * 4
-            + self.keyframes.len() * 8
-            + self.path_kfs.len() * 8
+            + self.comps.len() * LOTTIE_COMP_WORDS
+            + self.layers.len() * LOTTIE_LAYER_WORDS
+            + self.shapes.len() * LOTTIE_SHAPE_WORDS
+            + self.tracks.len() * LOTTIE_TRACK_WORDS
+            + self.keyframes.len() * LOTTIE_KEYFRAME_WORDS
+            + self.path_kfs.len() * LOTTIE_PATH_KF_WORDS
+            + self.markers.len() * LOTTIE_MARKER_WORDS
+            + slot_count * LOTTIE_SLOT_WORDS
+            + self.gradients.len() * LOTTIE_GRADIENT_WORDS
+            + self.dashes.len() * LOTTIE_DASH_WORDS
             + self.floats.len();
         let mut out = Vec::with_capacity(total);
         out.extend_from_slice(&[
@@ -159,6 +348,10 @@ impl FlatAssetWriter {
             self.path_kfs.len() as u32,
             self.floats.len() as u32,
             self.comps.len() as u32,
+            self.markers.len() as u32,
+            slot_count as u32,
+            self.gradients.len() as u32,
+            self.dashes.len() as u32,
         ]);
         for c in &self.comps {
             out.extend_from_slice(c);
@@ -177,6 +370,19 @@ impl FlatAssetWriter {
         }
         for pk in &self.path_kfs {
             out.extend_from_slice(pk);
+        }
+        for &(key, time, dur) in &self.markers {
+            out.extend_from_slice(&[key as u32, (key >> 32) as u32, time.to_bits(), dur.to_bits()]);
+        }
+        for &old_idx in &slot_order {
+            let (key, kind, def_track) = self.slots[old_idx];
+            out.extend_from_slice(&[key as u32, (key >> 32) as u32, kind, def_track]);
+        }
+        for g in &self.gradients {
+            out.extend_from_slice(g);
+        }
+        for d in &self.dashes {
+            out.extend_from_slice(d);
         }
         out.extend_from_slice(&self.floats);
         LottieAsset::from_built_words(out)

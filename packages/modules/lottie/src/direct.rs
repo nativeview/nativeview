@@ -17,8 +17,8 @@ fn decode_le_words(bytes: &[u8]) -> Option<Vec<u32>> {
         return None;
     }
     let mut words = Vec::with_capacity(bytes.len() / 4);
-    for chunk in bytes.chunks_exact(4) {
-        words.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    for &chunk in bytes.as_chunks::<4>().0 {
+        words.push(u32::from_le_bytes(chunk));
     }
     Some(words)
 }

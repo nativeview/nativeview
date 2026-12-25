@@ -26,7 +26,7 @@ const CHECKMARK_JSON: &str = r#"{
 
 fn bench_lottie_tui(c: &mut Criterion) {
     register_core_tables();
-    let asset = LottieAsset::from_json(CHECKMARK_JSON).unwrap();
+    let asset = LottieAsset::from_json(CHECKMARK_JSON).expect("valid checkmark lottie json");
     let mut store = NodeStore::new();
     let mut backend = TuiBackend::new(40, 16);
     backend.register_table_system(LottieTuiSystem::with_fixed_dt(1.0 / 60.0));
@@ -38,7 +38,7 @@ fn bench_lottie_tui(c: &mut Criterion) {
     tx.set_children(NodeId::ROOT, &[n]);
     let mut cs = ChangeSet::default();
     tx.commit_into(&mut cs);
-    backend.commit(&store, &cs).unwrap();
+    backend.commit(&store, &cs).expect("commit tui lottie scene");
     backend.paint_with_store(&store);
 
     c.bench_function("lottie_tui_paint", |b| {

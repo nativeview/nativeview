@@ -1,8 +1,9 @@
 //! TUI [`TuiTableSystem`] leaf adapter for `nativeview-lottie` (`nv.lottie`).
 //!
 //! Evaluates each frame with zero steady-state heap allocations, rasterizes vector vertices onto
-//! terminal cells with color fidelity, displays a compact frame progress indicator when room
-//! allows, and idles at 0 Hz when paused, scrubbed, finished, or under reduced motion.
+//! terminal cells with color fidelity (supporting slots, inherited text color, RTL mirroring,
+//! gradients, and mattes), and idles at 0 Hz when paused, scrubbed, finished, or under reduced
+//! motion.
 
 #![warn(missing_docs)]
 
@@ -15,11 +16,11 @@ use nativeview_backend_tui::{CellAttrs, TuiBackend, TuiPainter, TuiTableRegistry
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_lottie::{
-    compute_fit_transform, read_lottie_node, DrawPaint, Lottie, LottieEvalScratch,
-    LottiePlaybackState, PathCmd, TickDemand,
+    compute_fit_transform, read_lottie_node, read_lottie_node_with_slots, DrawPaint, Lottie,
+    LottieEvalOptions, LottieEvalScratch, LottiePlaybackState, PathCmd, TickDemand,
 };
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::Layout;
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_tables::tables::{is_node_rtl, Layout, Typography};
 
 struct TuiNodeLottie {
     playback: LottiePlaybackState,
@@ -35,6 +36,23 @@ impl Default for TuiNodeLottie {
             last_tick: None,
         }
     }
+}
+
+#[inline]
+fn resolve_inherited_text_color(store: &NodeStore, node: NodeId) -> ColorRgba {
+    let mut cur = Some(node);
+    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+        let Some(n) = cur else {
+            break;
+        };
+        if let Some(row) = store.try_row::<Typography>(n)
+            && row.is_color_explicit()
+        {
+            return ColorRgba::from(row.color());
+        }
+        cur = store.parent(n).filter(|&p| p != n);
+    }
+    ColorRgba::from(Rgba::BLACK)
 }
 
 /// [`TuiTableSystem`] rendering [`Lottie`] (`nv.lottie`) onto terminal cell grids.
@@ -84,7 +102,7 @@ impl CompositorTableSystem for LottieTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Layout::slot().bit())
+        TableSet(Layout::slot().bit() | Typography::slot().bit())
     }
 }
 
@@ -104,13 +122,17 @@ impl TuiTableSystem for LottieTuiSystem {
             Some(st) => st
                 .playback
                 .wants_tick(&cfg, h.in_frame, h.out_frame, h.content_hash),
-            None => LottiePlaybackState::new()
-                .wants_tick(&cfg, h.in_frame, h.out_frame, h.content_hash),
+            None => LottiePlaybackState::new().wants_tick(
+                &cfg,
+                h.in_frame,
+                h.out_frame,
+                h.content_hash,
+            ),
         }
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
-        let Some((cfg, asset)) = read_lottie_node(store, node) else {
+        let Some((cfg, asset, slots)) = read_lottie_node_with_slots(store, node) else {
             return false;
         };
         let (cols, rows) = (painter.width(), painter.height());
@@ -119,6 +141,19 @@ impl TuiTableSystem for LottieTuiSystem {
         }
         let h = asset.header();
         let now = Instant::now();
+        let primary_color = cfg.tint_color().or_else(|| {
+            if cfg.inherit_text_color() {
+                Some(resolve_inherited_text_color(store, node))
+            } else {
+                None
+            }
+        });
+        let mirror_x = cfg.mirror_directional() && is_node_rtl(store, node);
+        let opts = LottieEvalOptions {
+            slots,
+            primary_color,
+            mirror_x,
+        };
 
         let mut guard = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
         let entry = guard.entry(node).or_default();
@@ -134,11 +169,24 @@ impl TuiTableSystem for LottieTuiSystem {
             .step(&cfg, h.fps, h.in_frame, h.out_frame, h.content_hash, dt_s);
         let active = matches!(step.demand, TickDemand::NextFrame);
         entry.last_tick = if active { Some(now) } else { None };
-        entry.scratch.evaluate_frame(asset, step.frame);
+        entry
+            .scratch
+            .evaluate_frame_with_options(asset, step.frame, opts);
 
-        let xf = compute_fit_transform(h.width, h.height, f32::from(cols), f32::from(rows), cfg.fit);
+        let xf = compute_fit_transform(
+            h.width,
+            h.height,
+            f32::from(cols),
+            f32::from(rows),
+            cfg.fit,
+        );
         let mut drew = false;
-        let plot = |painter: &mut TuiPainter<'_>, x: f32, y: f32, glyph: char, color: ColorRgba, drew: &mut bool| {
+        let plot = |painter: &mut TuiPainter<'_>,
+                    x: f32,
+                    y: f32,
+                    glyph: char,
+                    color: ColorRgba,
+                    drew: &mut bool| {
             let p = xf.transform_point(x, y);
             let cx = p[0].floor() as i32;
             let cy = p[1].floor() as i32;
@@ -148,12 +196,46 @@ impl TuiTableSystem for LottieTuiSystem {
             }
         };
 
+        let mut in_matte_mask: usize = 0;
         for cmd in entry.scratch.commands() {
             let (color, glyph) = match cmd.paint {
+                DrawPaint::BeginMatteLayer => continue,
+                DrawPaint::BeginMatteMask { .. } => {
+                    in_matte_mask += 1;
+                    continue;
+                }
+                DrawPaint::EndMatteLayer => {
+                    in_matte_mask = in_matte_mask.saturating_sub(1);
+                    continue;
+                }
                 DrawPaint::Fill { color, .. } => (color, '●'),
                 DrawPaint::Stroke { color, .. } => (color, '•'),
+                DrawPaint::GradientFill {
+                    stop_start,
+                    stop_end,
+                    ..
+                } => {
+                    let c = entry
+                        .scratch
+                        .gradient_stops_for(stop_start, stop_end)
+                        .first()
+                        .map_or(ColorRgba::WHITE, |s| s.color);
+                    (c, '●')
+                }
+                DrawPaint::GradientStroke {
+                    stop_start,
+                    stop_end,
+                    ..
+                } => {
+                    let c = entry
+                        .scratch
+                        .gradient_stops_for(stop_start, stop_end)
+                        .first()
+                        .map_or(ColorRgba::WHITE, |s| s.color);
+                    (c, '•')
+                }
             };
-            if color.a < 16 {
+            if in_matte_mask > 0 || color.a < 16 {
                 continue;
             }
             let mut cur = [0.0f32; 2];
@@ -239,7 +321,10 @@ mod tests {
             backend.paint_with_store(&store);
         }
         let text = backend.snapshot_text();
-        assert!(text.contains('●') || text.contains('•'), "expected vector glyphs:\n{text}");
+        assert!(
+            text.contains('●') || text.contains('•'),
+            "expected vector glyphs:\n{text}"
+        );
         assert!(!sys.is_time_varying(&store, n));
     }
 }

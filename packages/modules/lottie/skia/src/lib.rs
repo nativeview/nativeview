@@ -1,28 +1,31 @@
 //! Skia [`SkiaTableSystem`] adapter for `nativeview-lottie` (`nv.lottie`).
 //!
 //! Steps each node's [`LottiePlaybackState`] on VSync via [`CoalescedWake`], evaluates frames into
-//! a reusable per-node [`LottieEvalScratch`] (zero steady-state heap allocations), paints directly
-//! onto `skia_safe::Canvas`, and idles at **0 Hz** when paused, scrubbed, finished, or under
-//! reduced motion.
+//! a reusable per-node [`LottieEvalScratch`] (zero steady-state heap allocations) with property
+//! slots, inherited text color, RTL mirroring, gradients, dashes, and track mattes, paints
+//! directly onto `skia_safe::Canvas`, and idles at **0 Hz** when paused, scrubbed, finished, or
+//! under reduced motion.
 
 #![warn(missing_docs)]
+
+mod paint;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::{PluginCanvas, SkiaPaintPhase, SkiaTableSystem};
 use nativeview_lottie::{
-    compute_fit_transform, read_lottie_node, DrawPaint, Lottie, LottieEvalScratch, LottieFillRule,
-    LottieFit, LottiePlaybackState, LottieStrokeCap, LottieStrokeJoin, PathCmd, TickDemand,
+    read_lottie_node, read_lottie_node_with_slots, Lottie, LottieEvalOptions, LottieEvalScratch,
+    LottiePlaybackState, TickDemand,
 };
 use nativeview_resources::CoalescedWake;
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::Layout;
-use skia_safe::paint::{Cap, Join};
-use skia_safe::{Color, Matrix, Paint, PaintStyle, PathBuilder, PathFillType, Rect};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_tables::tables::{is_node_rtl, Layout, Typography};
+
+pub use self::paint::paint_scratch_onto_canvas;
 
 struct NodeLottieState {
     playback: LottiePlaybackState,
@@ -84,14 +87,24 @@ impl LottieSkiaState {
         };
         let h = asset.header();
         if !self.has_nodes.load(Ordering::Acquire) {
-            return LottiePlaybackState::new().wants_tick(&cfg, h.in_frame, h.out_frame, h.content_hash);
+            return LottiePlaybackState::new().wants_tick(
+                &cfg,
+                h.in_frame,
+                h.out_frame,
+                h.content_hash,
+            );
         }
         let guard = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
         match guard.get(&node) {
             Some(st) => st
                 .playback
                 .wants_tick(&cfg, h.in_frame, h.out_frame, h.content_hash),
-            None => LottiePlaybackState::new().wants_tick(&cfg, h.in_frame, h.out_frame, h.content_hash),
+            None => LottiePlaybackState::new().wants_tick(
+                &cfg,
+                h.in_frame,
+                h.out_frame,
+                h.content_hash,
+            ),
         }
     }
 
@@ -112,6 +125,23 @@ impl LottieSkiaState {
         }
         self.wake.clear_pending();
     }
+}
+
+#[inline]
+fn resolve_inherited_text_color(store: &NodeStore, node: NodeId) -> ColorRgba {
+    let mut cur = Some(node);
+    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+        let Some(n) = cur else {
+            break;
+        };
+        if let Some(row) = store.try_row::<Typography>(n)
+            && row.is_color_explicit()
+        {
+            return ColorRgba::from(row.color());
+        }
+        cur = store.parent(n).filter(|&p| p != n);
+    }
+    ColorRgba::from(Rgba::BLACK)
 }
 
 /// [`SkiaTableSystem`] rendering [`Lottie`] (`nv.lottie`) directly onto Skia canvases.
@@ -148,87 +178,6 @@ impl LottieSkiaSystem {
     }
 }
 
-/// Paints evaluated [`LottieEvalScratch`] commands onto `canvas` inside `[0, 0, w, h]`.
-pub fn paint_scratch_onto_canvas(
-    canvas: &skia_safe::Canvas,
-    scratch: &LottieEvalScratch,
-    comp_w: f32,
-    comp_h: f32,
-    dst_w: f32,
-    dst_h: f32,
-    fit: LottieFit,
-) -> bool {
-    if scratch.commands().is_empty() {
-        return false;
-    }
-    let xf = compute_fit_transform(comp_w, comp_h, dst_w, dst_h, fit);
-    canvas.save();
-    canvas.clip_rect(Rect::from_xywh(0.0, 0.0, dst_w, dst_h), None, Some(true));
-    let mat = Matrix::new_all(xf.a, xf.c, xf.tx, xf.b, xf.d, xf.ty, 0.0, 0.0, 1.0);
-    canvas.concat(&mat);
-
-    let mut paint = Paint::default();
-    paint.set_anti_alias(true);
-
-    for cmd in scratch.commands() {
-        let mut pb = PathBuilder::new();
-        for &pc in scratch.path_cmds_for(cmd) {
-            match pc {
-                PathCmd::MoveTo(x, y) => {
-                    pb.move_to((x, y));
-                }
-                PathCmd::LineTo(x, y) => {
-                    pb.line_to((x, y));
-                }
-                PathCmd::CubicTo(x1, y1, x2, y2, x3, y3) => {
-                    pb.cubic_to((x1, y1), (x2, y2), (x3, y3));
-                }
-                PathCmd::Close => {
-                    pb.close();
-                }
-            }
-        }
-        let mut path = pb.detach();
-        match cmd.paint {
-            DrawPaint::Fill { color, rule } => {
-                path.set_fill_type(match rule {
-                    LottieFillRule::NonZero => PathFillType::Winding,
-                    LottieFillRule::EvenOdd => PathFillType::EvenOdd,
-                });
-                paint.set_style(PaintStyle::Fill);
-                paint.set_color(Color::from_argb(color.a, color.r, color.g, color.b));
-                canvas.draw_path(&path, &paint);
-            }
-            DrawPaint::Stroke {
-                color,
-                width,
-                cap,
-                join,
-                miter_limit,
-            } => {
-                paint.set_style(PaintStyle::Stroke);
-                paint.set_stroke_width(width);
-                paint.set_stroke_cap(match cap {
-                    LottieStrokeCap::Butt => Cap::Butt,
-                    LottieStrokeCap::Round => Cap::Round,
-                    LottieStrokeCap::Square => Cap::Square,
-                });
-                paint.set_stroke_join(match join {
-                    LottieStrokeJoin::Miter => Join::Miter,
-                    LottieStrokeJoin::Round => Join::Round,
-                    LottieStrokeJoin::Bevel => Join::Bevel,
-                });
-                paint.set_stroke_miter(miter_limit);
-                paint.set_color(Color::from_argb(color.a, color.r, color.g, color.b));
-                canvas.draw_path(&path, &paint);
-            }
-        }
-    }
-
-    canvas.restore();
-    true
-}
-
 impl SkiaTableSystem for LottieSkiaSystem {
     fn slot(&self) -> TableSlot {
         Lottie::slot()
@@ -239,7 +188,7 @@ impl SkiaTableSystem for LottieSkiaSystem {
     }
 
     fn watched_slots(&self) -> TableSet {
-        TableSet(Layout::slot().bit())
+        TableSet(Layout::slot().bit() | Typography::slot().bit())
     }
 
     fn may_be_time_varying(&self) -> bool {
@@ -259,8 +208,12 @@ impl SkiaTableSystem for LottieSkiaSystem {
             if let Some((cfg, asset)) = read_lottie_node(store, node) {
                 let h = asset.header();
                 if self.state.is_node_active(store, node)
-                    || LottiePlaybackState::new()
-                        .wants_tick(&cfg, h.in_frame, h.out_frame, h.content_hash)
+                    || LottiePlaybackState::new().wants_tick(
+                        &cfg,
+                        h.in_frame,
+                        h.out_frame,
+                        h.content_hash,
+                    )
                 {
                     any_wake = true;
                 }
@@ -298,7 +251,7 @@ impl SkiaTableSystem for LottieSkiaSystem {
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
-        let Some((cfg, asset)) = read_lottie_node(store, node) else {
+        let Some((cfg, asset, slots)) = read_lottie_node_with_slots(store, node) else {
             return false;
         };
         let (w, h) = (target.width(), target.height());
@@ -307,6 +260,20 @@ impl SkiaTableSystem for LottieSkiaSystem {
         }
         let hdr = asset.header();
         let now = self.state.now();
+
+        let primary_color = cfg.tint_color().or_else(|| {
+            if cfg.inherit_text_color() {
+                Some(resolve_inherited_text_color(store, node))
+            } else {
+                None
+            }
+        });
+        let mirror_x = cfg.mirror_directional() && is_node_rtl(store, node);
+        let opts = LottieEvalOptions {
+            slots,
+            primary_color,
+            mirror_x,
+        };
 
         let mut guard = self.state.nodes.lock().unwrap_or_else(|e| e.into_inner());
         let entry = guard.entry(node).or_default();
@@ -329,7 +296,9 @@ impl SkiaTableSystem for LottieSkiaSystem {
         entry.last_frame = step.frame;
         entry.last_tick = if still_active { Some(now) } else { None };
 
-        entry.scratch.evaluate_frame(asset, step.frame);
+        entry
+            .scratch
+            .evaluate_frame_with_options(asset, step.frame, opts);
         let drew = paint_scratch_onto_canvas(
             target.canvas(),
             &entry.scratch,

@@ -48,15 +48,11 @@ fn cubic_length(p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], p3: [f32; 2]) -> f32 {
     sum
 }
 
+type CubicPts = ([f32; 2], [f32; 2], [f32; 2], [f32; 2]);
+
 /// Splits a cubic bezier at `t` into `(left, right)` using de Casteljau's algorithm.
 #[inline]
-fn split_cubic(
-    p0: [f32; 2],
-    p1: [f32; 2],
-    p2: [f32; 2],
-    p3: [f32; 2],
-    t: f32,
-) -> (([f32; 2], [f32; 2], [f32; 2], [f32; 2]), ([f32; 2], [f32; 2], [f32; 2], [f32; 2])) {
+fn split_cubic(p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], p3: [f32; 2], t: f32) -> (CubicPts, CubicPts) {
     let lerp = |a: [f32; 2], b: [f32; 2]| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     let q0 = lerp(p0, p1);
     let q1 = lerp(p1, p2);
@@ -120,6 +116,7 @@ fn emit_trimmed_range(segs: &[TrimSeg], range_start: f32, range_end: f32, out: &
 
 /// Applies Lottie trim path (`start_pct`, `end_pct` in `0..100`, `offset_deg`) to `input` into
 /// `out` using reusable `seg_buf` and `subpath_ranges` scratch vectors (0 heap allocations once warm).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_trim_path(
     input: &[PathCmd],
     start_pct: f32,

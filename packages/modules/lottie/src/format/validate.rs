@@ -1,20 +1,42 @@
-//! Strict bounds, finiteness, hash, balanced-group, and DAG validator for flat `nv.res.lottie`
-//! word slabs.
+//! Strict bounds, finiteness, hash, balanced-group, matte/parent/comp DAG, gradient, dash,
+//! marker, and slot validator for flat `NVLT` v2 `nv.res.lottie` word slabs.
 
-use crate::format::{compute_lottie_content_hash, compute_offsets, LottieSectionOffsets, MAX_LOTTIE_WORDS};
+use crate::format::{
+    compute_lottie_content_hash, compute_offsets, LottieSectionOffsets, MAX_LOTTIE_WORDS,
+};
 use crate::policy::{
-    LOTTIE_ASSET_MAGIC, LOTTIE_ASSET_VERSION, LOTTIE_COMP_WORDS, LOTTIE_HEADER_WORDS,
-    LOTTIE_KEYFRAME_WORDS, LOTTIE_LAYER_NULL, LOTTIE_LAYER_PRECOMP, LOTTIE_LAYER_SHAPE,
-    LOTTIE_LAYER_SOLID, LOTTIE_LAYER_WORDS, LOTTIE_MAX_GROUP_DEPTH, LOTTIE_MAX_LAYERS,
-    LOTTIE_MAX_PARENT_DEPTH, LOTTIE_MAX_PRECOMP_DEPTH, LOTTIE_MAX_SHAPES, LOTTIE_NONE_INDEX,
-    LOTTIE_PATH_KF_WORDS, LOTTIE_SHAPE_ELLIPSE, LOTTIE_SHAPE_FILL, LOTTIE_SHAPE_GROUP_END,
-    LOTTIE_SHAPE_GROUP_START, LOTTIE_SHAPE_PATH, LOTTIE_SHAPE_POLYSTAR, LOTTIE_SHAPE_RECT,
-    LOTTIE_SHAPE_STROKE, LOTTIE_SHAPE_TRIM, LOTTIE_SHAPE_WORDS, LOTTIE_TRACK_WORDS,
+    LOTTIE_ASSET_MAGIC, LOTTIE_ASSET_VERSION, LOTTIE_COMP_WORDS, LOTTIE_DASH_GAP,
+    LOTTIE_DASH_LENGTH, LOTTIE_DASH_WORDS, LOTTIE_GRADIENT_LINEAR, LOTTIE_GRADIENT_RADIAL,
+    LOTTIE_GRADIENT_WORDS, LOTTIE_HEADER_WORDS, LOTTIE_KEYFRAME_WORDS, LOTTIE_LAYER_NULL,
+    LOTTIE_LAYER_PRECOMP, LOTTIE_LAYER_SHAPE, LOTTIE_LAYER_SOLID, LOTTIE_LAYER_WORDS,
+    LOTTIE_MARKER_WORDS, LOTTIE_MATTE_LUMA_INVERTED, LOTTIE_MATTE_NONE, LOTTIE_MAX_DASHES,
+    LOTTIE_MAX_DASH_ITEMS, LOTTIE_MAX_GRADIENTS, LOTTIE_MAX_GRADIENT_STOPS, LOTTIE_MAX_GROUP_DEPTH,
+    LOTTIE_MAX_LAYERS, LOTTIE_MAX_MARKERS, LOTTIE_MAX_MATTE_DEPTH, LOTTIE_MAX_PARENT_DEPTH,
+    LOTTIE_MAX_PRECOMP_DEPTH, LOTTIE_MAX_SHAPES, LOTTIE_MAX_SLOTS, LOTTIE_NONE_INDEX,
+    LOTTIE_PATH_KF_WORDS, LOTTIE_SHAPE_ELLIPSE, LOTTIE_SHAPE_FILL, LOTTIE_SHAPE_GRADIENT_FILL,
+    LOTTIE_SHAPE_GRADIENT_STROKE, LOTTIE_SHAPE_GROUP_END, LOTTIE_SHAPE_GROUP_START,
+    LOTTIE_SHAPE_PATH, LOTTIE_SHAPE_POLYSTAR, LOTTIE_SHAPE_RECT, LOTTIE_SHAPE_STROKE,
+    LOTTIE_SHAPE_TRIM, LOTTIE_SHAPE_WORDS, LOTTIE_SLOT_VEC4, LOTTIE_SLOT_WORDS, LOTTIE_TRACK_WORDS,
 };
 
-/// Strictly validates a raw `nv.res.lottie` word slice: magic, version, hash, finite floats,
-/// section bounds, track/keyframe/path-keyframe ranges, balanced shape groups, non-cyclic
-/// layer parents, and non-cyclic precomp references.
+struct SectionCounts {
+    comp: usize,
+    layer: usize,
+    shape: usize,
+    track: usize,
+    keyframe: usize,
+    path_kf: usize,
+    marker: usize,
+    slot: usize,
+    gradient: usize,
+    dash: usize,
+    float: usize,
+}
+
+/// Strictly validates a raw `NVLT` v2 `nv.res.lottie` word slice: magic, version, hash, finite
+/// floats, section bounds, track/keyframe/path-keyframe/marker/slot/gradient/dash ranges,
+/// balanced shape groups, non-cyclic layer parents, non-cyclic track mattes, and non-cyclic
+/// precomp references.
 #[must_use]
 pub fn validate_lottie_words(words: &[u32]) -> bool {
     if words.len() < LOTTIE_HEADER_WORDS || words.len() > MAX_LOTTIE_WORDS {
@@ -46,26 +68,43 @@ pub fn validate_lottie_words(words: &[u32]) -> bool {
         return false;
     }
 
-    let layer_count = words[9] as usize;
-    let shape_count = words[10] as usize;
-    let track_count = words[11] as usize;
-    let keyframe_count = words[12] as usize;
-    let path_kf_count = words[13] as usize;
-    let float_count = words[14] as usize;
-    let comp_count = words[15] as usize;
+    let counts = SectionCounts {
+        layer: words[9] as usize,
+        shape: words[10] as usize,
+        track: words[11] as usize,
+        keyframe: words[12] as usize,
+        path_kf: words[13] as usize,
+        float: words[14] as usize,
+        comp: words[15] as usize,
+        marker: words[16] as usize,
+        slot: words[17] as usize,
+        gradient: words[18] as usize,
+        dash: words[19] as usize,
+    };
 
-    if comp_count == 0 || layer_count > LOTTIE_MAX_LAYERS || shape_count > LOTTIE_MAX_SHAPES {
+    if counts.comp == 0
+        || counts.layer > LOTTIE_MAX_LAYERS
+        || counts.shape > LOTTIE_MAX_SHAPES
+        || counts.marker > LOTTIE_MAX_MARKERS
+        || counts.slot > LOTTIE_MAX_SLOTS
+        || counts.gradient > LOTTIE_MAX_GRADIENTS
+        || counts.dash > LOTTIE_MAX_DASHES
+    {
         return false;
     }
 
     let Some(off) = compute_offsets(
-        comp_count,
-        layer_count,
-        shape_count,
-        track_count,
-        keyframe_count,
-        path_kf_count,
-        float_count,
+        counts.comp,
+        counts.layer,
+        counts.shape,
+        counts.track,
+        counts.keyframe,
+        counts.path_kf,
+        counts.marker,
+        counts.slot,
+        counts.gradient,
+        counts.dash,
+        counts.float,
     ) else {
         return false;
     };
@@ -79,18 +118,14 @@ pub fn validate_lottie_words(words: &[u32]) -> bool {
         }
     }
 
-    if !validate_tracks(words, &off, track_count, keyframe_count, float_count)
-        || !validate_path_kfs(words, &off, path_kf_count, float_count)
-        || !validate_comps_and_parents(words, &off, comp_count, layer_count)
-        || !validate_layers(
-            words,
-            &off,
-            comp_count,
-            layer_count,
-            shape_count,
-            track_count,
-            path_kf_count,
-        )
+    if !validate_tracks(words, &off, &counts)
+        || !validate_path_kfs(words, &off, &counts)
+        || !validate_markers(words, &off, counts.marker)
+        || !validate_slots(words, &off, &counts)
+        || !validate_gradients(words, &off, &counts)
+        || !validate_dashes(words, &off, &counts)
+        || !validate_comps_parents_and_mattes(words, &off, counts.comp, counts.layer)
+        || !validate_layers(words, &off, &counts)
     {
         return false;
     }
@@ -99,29 +134,27 @@ pub fn validate_lottie_words(words: &[u32]) -> bool {
     check_comp_dag(words, &off, 0, 0, &mut comp_stack)
 }
 
-fn validate_tracks(
-    words: &[u32],
-    off: &LottieSectionOffsets,
-    track_count: usize,
-    keyframe_count: usize,
-    float_count: usize,
-) -> bool {
-    for ti in 0..track_count {
+fn validate_tracks(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCounts) -> bool {
+    for ti in 0..counts.track {
         let base = off.tracks + ti * LOTTIE_TRACK_WORDS;
         let dims = words[base] as usize;
         let first = words[base + 1] as usize;
         let kf_count = words[base + 2] as usize;
+        let slot_idx = words[base + 3];
         if dims == 0 || dims > 4 {
             return false;
         }
+        if slot_idx != LOTTIE_NONE_INDEX && (slot_idx as usize) >= counts.slot {
+            return false;
+        }
         if kf_count == 0 {
-            if first.checked_add(dims).is_none_or(|end| end > float_count) {
+            if first.checked_add(dims).is_none_or(|end| end > counts.float) {
                 return false;
             }
         } else {
             if first
                 .checked_add(kf_count)
-                .is_none_or(|end| end > keyframe_count)
+                .is_none_or(|end| end > counts.keyframe)
             {
                 return false;
             }
@@ -138,7 +171,9 @@ fn validate_tracks(
                     || !oy.is_finite()
                     || !ix.is_finite()
                     || !iy.is_finite()
-                    || val_off.checked_add(dims).is_none_or(|end| end > float_count)
+                    || val_off
+                        .checked_add(dims)
+                        .is_none_or(|end| end > counts.float)
                 {
                     return false;
                 }
@@ -148,13 +183,8 @@ fn validate_tracks(
     true
 }
 
-fn validate_path_kfs(
-    words: &[u32],
-    off: &LottieSectionOffsets,
-    path_kf_count: usize,
-    float_count: usize,
-) -> bool {
-    for pki in 0..path_kf_count {
+fn validate_path_kfs(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCounts) -> bool {
+    for pki in 0..counts.path_kf {
         let pb = off.path_kfs + pki * LOTTIE_PATH_KF_WORDS;
         let t = f32::from_bits(words[pb]);
         let vcount = words[pb + 1] as usize;
@@ -171,7 +201,7 @@ fn validate_path_kfs(
             || !iy.is_finite()
             || needed
                 .and_then(|n| foff.checked_add(n))
-                .is_none_or(|end| end > float_count)
+                .is_none_or(|end| end > counts.float)
         {
             return false;
         }
@@ -179,7 +209,112 @@ fn validate_path_kfs(
     true
 }
 
-fn validate_comps_and_parents(
+fn validate_markers(words: &[u32], off: &LottieSectionOffsets, marker_count: usize) -> bool {
+    let mut prev_key: Option<u64> = None;
+    for mi in 0..marker_count {
+        let mb = off.markers + mi * LOTTIE_MARKER_WORDS;
+        let key = u64::from(words[mb]) | (u64::from(words[mb + 1]) << 32);
+        if prev_key.is_some_and(|p| key <= p) {
+            return false;
+        }
+        prev_key = Some(key);
+        let time = f32::from_bits(words[mb + 2]);
+        let dur = f32::from_bits(words[mb + 3]);
+        if !time.is_finite() || !dur.is_finite() || dur < 0.0 {
+            return false;
+        }
+    }
+    true
+}
+
+fn validate_slots(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCounts) -> bool {
+    let mut prev_key: Option<u64> = None;
+    for si in 0..counts.slot {
+        let sb = off.slots + si * LOTTIE_SLOT_WORDS;
+        let key = u64::from(words[sb]) | (u64::from(words[sb + 1]) << 32);
+        if prev_key.is_some_and(|p| key <= p) {
+            return false;
+        }
+        prev_key = Some(key);
+        let kind = words[sb + 2];
+        if kind > LOTTIE_SLOT_VEC4 {
+            return false;
+        }
+        let default_track = words[sb + 3];
+        if default_track != LOTTIE_NONE_INDEX && (default_track as usize) >= counts.track {
+            return false;
+        }
+    }
+    true
+}
+
+fn validate_gradients(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCounts) -> bool {
+    for gi in 0..counts.gradient {
+        let gb = off.gradients + gi * LOTTIE_GRADIENT_WORDS;
+        let stop_count = words[gb] as usize;
+        let first_off = words[gb + 1] as usize;
+        let kf_count = words[gb + 2] as usize;
+        if stop_count == 0 || stop_count > LOTTIE_MAX_GRADIENT_STOPS {
+            return false;
+        }
+        let Some(needed_floats) = stop_count.checked_mul(5) else {
+            return false;
+        };
+        if kf_count == 0 {
+            if first_off
+                .checked_add(needed_floats)
+                .is_none_or(|end| end > counts.float)
+            {
+                return false;
+            }
+        } else {
+            if first_off
+                .checked_add(kf_count)
+                .is_none_or(|end| end > counts.keyframe)
+            {
+                return false;
+            }
+            for ki in 0..kf_count {
+                let kb = off.keyframes + (first_off + ki) * LOTTIE_KEYFRAME_WORDS;
+                let t = f32::from_bits(words[kb]);
+                let val_off = words[kb + 1] as usize;
+                let ox = f32::from_bits(words[kb + 2]);
+                let oy = f32::from_bits(words[kb + 3]);
+                let ix = f32::from_bits(words[kb + 4]);
+                let iy = f32::from_bits(words[kb + 5]);
+                if !t.is_finite()
+                    || !ox.is_finite()
+                    || !oy.is_finite()
+                    || !ix.is_finite()
+                    || !iy.is_finite()
+                    || val_off
+                        .checked_add(needed_floats)
+                        .is_none_or(|end| end > counts.float)
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn validate_dashes(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCounts) -> bool {
+    for di in 0..counts.dash {
+        let db = off.dashes + di * LOTTIE_DASH_WORDS;
+        let kind = words[db];
+        let tid = words[db + 1] as usize;
+        if (kind != LOTTIE_DASH_LENGTH && kind != LOTTIE_DASH_GAP)
+            || tid >= counts.track
+            || words[off.tracks + tid * LOTTIE_TRACK_WORDS] < 1
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn validate_comps_parents_and_mattes(
     words: &[u32],
     off: &LottieSectionOffsets,
     comp_count: usize,
@@ -196,6 +331,7 @@ fn validate_comps_and_parents(
             return false;
         }
         for li in first_l..first_l + cnt_l {
+            // Check parent chain acyclicity & same-comp membership.
             let mut cur = li;
             let mut hops = 0usize;
             loop {
@@ -213,29 +349,48 @@ fn validate_comps_and_parents(
                     return false;
                 }
             }
+
+            // Check track matte mode, bounds, and acyclicity.
+            let mut mcur = li;
+            let mut mhops = 0usize;
+            loop {
+                let lb = off.layers + mcur * LOTTIE_LAYER_WORDS;
+                let mode = words[lb + 16];
+                let matte_idx = words[lb + 17];
+                if mode == LOTTIE_MATTE_NONE {
+                    if matte_idx != LOTTIE_NONE_INDEX {
+                        return false;
+                    }
+                    break;
+                }
+                if mode > LOTTIE_MATTE_LUMA_INVERTED || matte_idx == LOTTIE_NONE_INDEX {
+                    return false;
+                }
+                let m = matte_idx as usize;
+                if m < first_l || m >= first_l + cnt_l || m == mcur || m == li {
+                    return false;
+                }
+                mcur = m;
+                mhops += 1;
+                if mhops > LOTTIE_MAX_MATTE_DEPTH {
+                    return false;
+                }
+            }
         }
     }
     true
 }
 
-fn validate_layers(
-    words: &[u32],
-    off: &LottieSectionOffsets,
-    comp_count: usize,
-    layer_count: usize,
-    shape_count: usize,
-    track_count: usize,
-    path_kf_count: usize,
-) -> bool {
+fn validate_layers(words: &[u32], off: &LottieSectionOffsets, counts: &SectionCounts) -> bool {
     let check_track = |tid: u32, min_dims: u32| -> bool {
         if tid == LOTTIE_NONE_INDEX {
             return true;
         }
         let idx = tid as usize;
-        idx < track_count && words[off.tracks + idx * LOTTIE_TRACK_WORDS] >= min_dims
+        idx < counts.track && words[off.tracks + idx * LOTTIE_TRACK_WORDS] >= min_dims
     };
 
-    for li in 0..layer_count {
+    for li in 0..counts.layer {
         let lb = off.layers + li * LOTTIE_LAYER_WORDS;
         let kind = words[lb];
         let ip = f32::from_bits(words[lb + 2]);
@@ -267,24 +422,18 @@ fn validate_layers(
                 let cnt_s = words[lb + 11] as usize;
                 if first_s
                     .checked_add(cnt_s)
-                    .is_none_or(|end| end > shape_count)
+                    .is_none_or(|end| end > counts.shape)
                 {
                     return false;
                 }
-                if !validate_shape_slice(
-                    words,
-                    off,
-                    first_s,
-                    first_s + cnt_s,
-                    path_kf_count,
-                    &check_track,
-                ) {
+                if !validate_shape_slice(words, off, first_s, first_s + cnt_s, counts, &check_track)
+                {
                     return false;
                 }
             }
             LOTTIE_LAYER_PRECOMP => {
                 let cidx = words[lb + 10] as usize;
-                if cidx == 0 || cidx >= comp_count {
+                if cidx == 0 || cidx >= counts.comp {
                     return false;
                 }
             }
@@ -299,7 +448,7 @@ fn validate_shape_slice(
     off: &LottieSectionOffsets,
     start: usize,
     end: usize,
-    path_kf_count: usize,
+    counts: &SectionCounts,
     check_track: &impl Fn(u32, u32) -> bool,
 ) -> bool {
     let mut depth = 0usize;
@@ -327,10 +476,7 @@ fn validate_shape_slice(
             LOTTIE_SHAPE_PATH => {
                 let fkf = words[sb + 8] as usize;
                 let ckf = words[sb + 9] as usize;
-                if fkf
-                    .checked_add(ckf)
-                    .is_none_or(|e| e > path_kf_count)
-                {
+                if fkf.checked_add(ckf).is_none_or(|e| e > counts.path_kf) {
                     return false;
                 }
             }
@@ -364,11 +510,63 @@ fn validate_shape_slice(
                     return false;
                 }
             }
-            LOTTIE_SHAPE_STROKE | LOTTIE_SHAPE_TRIM => {
-                let d0 = if words[sb] == LOTTIE_SHAPE_STROKE { 3 } else { 1 };
-                if !check_track(words[sb + 1], d0)
+            LOTTIE_SHAPE_STROKE => {
+                let first_dash = words[sb + 8] as usize;
+                let dash_cnt = words[sb + 9] as usize;
+                if !check_track(words[sb + 1], 3)
                     || !check_track(words[sb + 2], 1)
                     || !check_track(words[sb + 3], 1)
+                    || !check_track(words[sb + 4], 1)
+                    || dash_cnt > LOTTIE_MAX_DASH_ITEMS
+                    || (dash_cnt > 0
+                        && first_dash
+                            .checked_add(dash_cnt)
+                            .is_none_or(|e| e > counts.dash))
+                {
+                    return false;
+                }
+            }
+            LOTTIE_SHAPE_TRIM => {
+                if !check_track(words[sb + 1], 1)
+                    || !check_track(words[sb + 2], 1)
+                    || !check_track(words[sb + 3], 1)
+                {
+                    return false;
+                }
+            }
+            LOTTIE_SHAPE_GRADIENT_FILL => {
+                let grad_idx = words[sb + 8] as usize;
+                let grad_type = words[sb + 9];
+                let rule = words[sb + 10];
+                if !check_track(words[sb + 1], 2)
+                    || !check_track(words[sb + 2], 2)
+                    || !check_track(words[sb + 3], 1)
+                    || !check_track(words[sb + 4], 1)
+                    || !check_track(words[sb + 5], 1)
+                    || grad_idx >= counts.gradient
+                    || (grad_type != LOTTIE_GRADIENT_LINEAR && grad_type != LOTTIE_GRADIENT_RADIAL)
+                    || (rule != 1 && rule != 2)
+                {
+                    return false;
+                }
+            }
+            LOTTIE_SHAPE_GRADIENT_STROKE => {
+                let grad_idx = words[sb + 8] as usize;
+                let first_dash = words[sb + 9] as usize;
+                let dash_cnt = ((words[sb + 11] >> 8) & 0xFF) as usize;
+                if !check_track(words[sb + 1], 2)
+                    || !check_track(words[sb + 2], 2)
+                    || !check_track(words[sb + 3], 1)
+                    || !check_track(words[sb + 4], 1)
+                    || !check_track(words[sb + 5], 1)
+                    || !check_track(words[sb + 6], 1)
+                    || !check_track(words[sb + 7], 1)
+                    || grad_idx >= counts.gradient
+                    || dash_cnt > LOTTIE_MAX_DASH_ITEMS
+                    || (dash_cnt > 0
+                        && first_dash
+                            .checked_add(dash_cnt)
+                            .is_none_or(|e| e > counts.dash))
                 {
                     return false;
                 }

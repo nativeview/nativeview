@@ -2,14 +2,16 @@
 //! [`lottie_modifier`]) and declarative [`LottieView`] component for `nv.lottie`.
 
 use nativeview_reactive::Callback;
-use nativeview_store::NodeId;
+use nativeview_store::{NodeId, Rgba};
 use nativeview_style::TypedStyle;
 use nativeview_view::{
     component, table_cleanup, table_effect, IntoProp, Modifier, ModifierList, MountCx, Node, Prop,
     View,
 };
 
-use crate::{Lottie, LottieAsset, LottieEvent, LottieFit, LottieLoopMode, LottieSpec};
+use crate::{
+    Lottie, LottieAsset, LottieEvent, LottieFit, LottieLoopMode, LottieSlotOverrides, LottieSpec,
+};
 
 /// Modifier attaching a [`LottieSpec`] (`nv.lottie` row) to a node, or detaching when `None`.
 pub struct LottieModifier {
@@ -95,6 +97,10 @@ pub fn LottieView(
     #[prop(default = -1.0f32)] end_frame: Prop<f32>,
     #[prop(default = false)] reduced_motion: Prop<bool>,
     #[prop(default = -1.0f32)] reduced_motion_frame: Prop<f32>,
+    #[prop(default = false)] mirror_directional: Prop<bool>,
+    #[prop(default = false)] inherit_text_color: Prop<bool>,
+    #[prop(default = None)] tint: Prop<Option<Rgba>>,
+    #[prop(default = None)] slots: Prop<Option<LottieSlotOverrides>>,
     #[prop(default = LottieFit::Contain)] fit: Prop<LottieFit>,
     #[prop(default = 0u32)] play_seq: Prop<u32>,
     #[prop(optional, strip_option, into)] on_complete: Option<Callback<()>>,
@@ -110,6 +116,9 @@ pub fn LottieView(
     let end_frame = end_frame.into_copy();
     let reduced_motion = reduced_motion.into_copy();
     let reduced_motion_frame = reduced_motion_frame.into_copy();
+    let mirror_directional = mirror_directional.into_copy();
+    let inherit_text_color = inherit_text_color.into_copy();
+    let tint = tint.into_copy();
     let fit = fit.into_copy();
     let play_seq = play_seq.into_copy();
 
@@ -122,6 +131,10 @@ pub fn LottieView(
             .segment(start_frame.get(), end_frame.get())
             .reduced_motion(reduced_motion.get())
             .reduced_motion_frame(reduced_motion_frame.get())
+            .mirror_directional(mirror_directional.get())
+            .inherit_text_color(inherit_text_color.get())
+            .tint(tint.get())
+            .slots(slots.get())
             .fit(fit.get())
             .play_seq(play_seq.get());
         Some(spec)

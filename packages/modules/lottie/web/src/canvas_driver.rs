@@ -3,16 +3,18 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use nativeview_abi::ColorRgba;
 use nativeview_backend_web::WebRootEventSinks;
 use nativeview_lottie::{
-    compute_fit_transform, DrawPaint, LottieAsset, LottieConfig, LottieEvalScratch,
-    LottieEventBufExt, LottieFillRule, LottiePlaybackState, LottieStrokeCap, LottieStrokeJoin,
-    PathCmd, TickDemand, LOTTIE_REDUCED_MOTION_BIT,
+    LottieAsset, LottieConfig, LottieEvalOptions, LottieEvalScratch, LottieEventBufExt,
+    LottiePlaybackState, LottieSlotOverrides, TickDemand, LOTTIE_REDUCED_MOTION_BIT,
 };
 use nativeview_store::NodeId;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{CanvasRenderingContext2d, CanvasWindingRule, Element, HtmlCanvasElement};
+use web_sys::{CanvasRenderingContext2d, Element, HtmlCanvasElement};
+
+use crate::canvas_paint::{render_scratch_to_canvas, MatteScratch};
 
 #[wasm_bindgen(inline_js = "
 let rafId = 0;
@@ -63,8 +65,12 @@ extern "C" {
 struct MountedLottie {
     canvas: HtmlCanvasElement,
     ctx2d: Option<CanvasRenderingContext2d>,
+    matte_pool: Vec<MatteScratch>,
     config: LottieConfig,
     asset: LottieAsset,
+    slots: Option<LottieSlotOverrides>,
+    primary_color: Option<ColorRgba>,
+    mirror_x: bool,
     playback: LottiePlaybackState,
     scratch: LottieEvalScratch,
     last_ts_ms: Option<f64>,
@@ -139,12 +145,16 @@ fn with_effective_reduced_motion(mut cfg: LottieConfig) -> LottieConfig {
     cfg
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_node(
     system_id: u64,
     node: NodeId,
     canvas: HtmlCanvasElement,
     raw_cfg: LottieConfig,
     asset: LottieAsset,
+    slots: Option<LottieSlotOverrides>,
+    primary_color: Option<ColorRgba>,
+    mirror_x: bool,
 ) {
     let cfg = with_effective_reduced_motion(raw_cfg);
     let (w, h, dpr) = measure_canvas_css(&canvas);
@@ -159,8 +169,12 @@ pub(crate) fn sync_node(
             MountedLottie {
                 canvas: canvas.clone(),
                 ctx2d,
+                matte_pool: Vec::new(),
                 config: cfg,
                 asset: asset.clone(),
+                slots: slots.clone(),
+                primary_color,
+                mirror_x,
                 playback: LottiePlaybackState::new(),
                 scratch: LottieEvalScratch::with_capacity(64, 512),
                 last_ts_ms: None,
@@ -183,12 +197,27 @@ pub(crate) fn sync_node(
         }
         entry.config = cfg;
         entry.asset = asset;
+        entry.slots = slots;
+        entry.primary_color = primary_color;
+        entry.mirror_x = mirror_x;
 
         let hdr = entry.asset.header();
-        let step = entry
-            .playback
-            .step(&cfg, hdr.fps, hdr.in_frame, hdr.out_frame, hdr.content_hash, 0.0);
-        entry.scratch.evaluate_frame(entry.asset.view(), step.frame);
+        let step = entry.playback.step(
+            &cfg,
+            hdr.fps,
+            hdr.in_frame,
+            hdr.out_frame,
+            hdr.content_hash,
+            0.0,
+        );
+        let opts = LottieEvalOptions {
+            slots: entry.slots.as_ref().map(|s| s.view()),
+            primary_color: entry.primary_color,
+            mirror_x: entry.mirror_x,
+        };
+        entry
+            .scratch
+            .evaluate_frame_with_options(entry.asset.view(), step.frame, opts);
         render_player(entry, w, h, dpr);
         let active = matches!(step.demand, TickDemand::NextFrame);
         if !active {
@@ -294,10 +323,22 @@ fn step_raf(ts_ms: f64) -> bool {
             };
             entry.last_ts_ms = Some(ts_ms);
 
-            let step = entry
-                .playback
-                .step(&cfg, hdr.fps, hdr.in_frame, hdr.out_frame, hdr.content_hash, dt_s);
-            entry.scratch.evaluate_frame(entry.asset.view(), step.frame);
+            let step = entry.playback.step(
+                &cfg,
+                hdr.fps,
+                hdr.in_frame,
+                hdr.out_frame,
+                hdr.content_hash,
+                dt_s,
+            );
+            let opts = LottieEvalOptions {
+                slots: entry.slots.as_ref().map(|s| s.view()),
+                primary_color: entry.primary_color,
+                mirror_x: entry.mirror_x,
+            };
+            entry
+                .scratch
+                .evaluate_frame_with_options(entry.asset.view(), step.frame, opts);
             let (w, h, dpr) = measure_canvas_css(&entry.canvas);
             render_player(entry, w, h, dpr);
 
@@ -365,86 +406,18 @@ fn render_player(entry: &mut MountedLottie, css_w: f32, css_h: f32, dpr: f64) {
         entry.backing_h = bh;
     }
 
-    let _ = ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
-    ctx.clear_rect(0.0, 0.0, f64::from(bw), f64::from(bh));
-
-    if entry.scratch.commands().is_empty() {
-        return;
-    }
-
     let hdr = entry.asset.header();
-    let xf = compute_fit_transform(hdr.width, hdr.height, css_w, css_h, entry.config.fit);
-    let _ = ctx.set_transform(
-        f64::from(xf.a) * dpr,
-        f64::from(xf.b) * dpr,
-        f64::from(xf.c) * dpr,
-        f64::from(xf.d) * dpr,
-        f64::from(xf.tx) * dpr,
-        f64::from(xf.ty) * dpr,
+    render_scratch_to_canvas(
+        ctx,
+        &mut entry.matte_pool,
+        &entry.scratch,
+        hdr.width,
+        hdr.height,
+        css_w,
+        css_h,
+        bw,
+        bh,
+        dpr,
+        entry.config.fit,
     );
-
-    for cmd in entry.scratch.commands() {
-        ctx.begin_path();
-        for &pc in entry.scratch.path_cmds_for(cmd) {
-            match pc {
-                PathCmd::MoveTo(x, y) => ctx.move_to(f64::from(x), f64::from(y)),
-                PathCmd::LineTo(x, y) => ctx.line_to(f64::from(x), f64::from(y)),
-                PathCmd::CubicTo(x1, y1, x2, y2, x3, y3) => ctx.bezier_curve_to(
-                    f64::from(x1),
-                    f64::from(y1),
-                    f64::from(x2),
-                    f64::from(y2),
-                    f64::from(x3),
-                    f64::from(y3),
-                ),
-                PathCmd::Close => ctx.close_path(),
-            }
-        }
-        match cmd.paint {
-            DrawPaint::Fill { color, rule } => {
-                let css = format!(
-                    "rgba({},{},{},{:.4})",
-                    color.r,
-                    color.g,
-                    color.b,
-                    f32::from(color.a) / 255.0
-                );
-                ctx.set_fill_style_str(&css);
-                let wr = match rule {
-                    LottieFillRule::NonZero => CanvasWindingRule::Nonzero,
-                    LottieFillRule::EvenOdd => CanvasWindingRule::Evenodd,
-                };
-                ctx.fill_with_canvas_winding_rule(wr);
-            }
-            DrawPaint::Stroke {
-                color,
-                width,
-                cap,
-                join,
-                miter_limit,
-            } => {
-                let css = format!(
-                    "rgba({},{},{},{:.4})",
-                    color.r,
-                    color.g,
-                    color.b,
-                    f32::from(color.a) / 255.0
-                );
-                ctx.set_stroke_style_str(&css);
-                ctx.set_line_width(f64::from(width));
-                ctx.set_line_cap(match cap {
-                    LottieStrokeCap::Butt => "butt",
-                    LottieStrokeCap::Round => "round",
-                    LottieStrokeCap::Square => "square",
-                });
-                ctx.set_line_join(match join {
-                    LottieStrokeJoin::Miter => "miter",
-                    LottieStrokeJoin::Round => "round",
-                    LottieStrokeJoin::Bevel => "bevel",
-                });
-                ctx.set_miter_limit(f64::from(miter_limit));
-                ctx.stroke();
-            }
-        }
-    }
 }

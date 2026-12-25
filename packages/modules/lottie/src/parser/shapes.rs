@@ -1,10 +1,13 @@
-//! Parsing of Lottie shape items (`gr`, `tr`, `sh`, `rc`, `el`, `sr`, `fl`, `st`, `tm`).
+//! Parsing of Lottie shape items (`gr`, `tr`, `sh`, `rc`, `el`, `sr`, `fl`, `st`, `gf`, `gs`, `tm`).
 
 use nativeview_codec::json::{JsonScanner, JsonValueKind};
 
 use crate::builder::{
-    BezierPath, BezierVertex, Easing, LottieFillRule, LottieStrokeCap, LottieStrokeJoin,
-    LottieTrimMode,
+    BezierPath, BezierVertex, Easing, LottieFillRule, LottieGradientKind, LottieStrokeCap,
+    LottieStrokeJoin, LottieTrimMode,
+};
+use crate::parser::gradients::{
+    parse_dashes_array, parse_gradient_obj, ParsedDashList, ParsedGradientStops,
 };
 use crate::parser::tracks::{parse_easing_handle, parse_num_prop, ParsedProp, ParsedTransform};
 use crate::parser::{parse_bool_tolerant, parse_f32_tolerant, parse_i64_tolerant, LottieParseError};
@@ -64,6 +67,33 @@ pub(crate) enum ParsedShape {
         cap: LottieStrokeCap,
         join: LottieStrokeJoin,
         miter_limit: f32,
+        dashes: ParsedDashList,
+        hidden: bool,
+    },
+    GradientFill {
+        kind: LottieGradientKind,
+        start: ParsedProp,
+        end: ParsedProp,
+        opacity: ParsedProp,
+        highlight_len: Option<ParsedProp>,
+        highlight_angle: Option<ParsedProp>,
+        stops: ParsedGradientStops,
+        rule: LottieFillRule,
+        hidden: bool,
+    },
+    GradientStroke {
+        kind: LottieGradientKind,
+        start: ParsedProp,
+        end: ParsedProp,
+        opacity: ParsedProp,
+        width: ParsedProp,
+        cap: LottieStrokeCap,
+        join: LottieStrokeJoin,
+        miter_limit: f32,
+        dashes: ParsedDashList,
+        highlight_len: Option<ParsedProp>,
+        highlight_angle: Option<ParsedProp>,
+        stops: ParsedGradientStops,
         hidden: bool,
     },
     Trim {
@@ -103,20 +133,18 @@ fn parse_shape_item(s: &mut JsonScanner<'_>) -> Result<Option<ParsedShape>, Lott
     let mut ty = String::new();
     let mut hidden = false;
 
-    // Group fields
     let mut items: Vec<ParsedShape> = Vec::new();
 
-    // Transform fields (if ty == "tr")
     let mut tr_anchor = ParsedProp::static_vec2(0.0, 0.0);
     let mut tr_pos = ParsedProp::static_vec2(0.0, 0.0);
     let mut tr_scale = ParsedProp::static_vec2(100.0, 100.0);
     let mut tr_rot = ParsedProp::static_scalar(0.0);
     let mut tr_opacity = ParsedProp::static_scalar(100.0);
 
-    // Path fields
     let mut path_kfs: Vec<ParsedPathKf> = Vec::new();
 
-    // Geometry / Paint / Trim shared prop slots
+    let mut prop_a: Option<ParsedProp> = None;
+    let mut prop_h: Option<ParsedProp> = None;
     let mut prop_p: Option<ParsedProp> = None;
     let mut prop_s: Option<ParsedProp> = None;
     let mut prop_r: Option<ParsedProp> = None;
@@ -129,8 +157,11 @@ fn parse_shape_item(s: &mut JsonScanner<'_>) -> Result<Option<ParsedShape>, Lott
     let mut prop_or: Option<ParsedProp> = None;
     let mut prop_is: Option<ParsedProp> = None;
     let mut prop_os: Option<ParsedProp> = None;
+    let mut grad_stops: Option<ParsedGradientStops> = None;
+    let mut dashes = ParsedDashList::default();
 
     let mut fill_rule_raw: Option<i64> = None;
+    let mut grad_type_raw: i64 = 1;
     let mut dir: u32 = 1;
     let mut star_type: i64 = 1;
     let mut line_cap: i64 = 2;
@@ -143,24 +174,26 @@ fn parse_shape_item(s: &mut JsonScanner<'_>) -> Result<Option<ParsedShape>, Lott
             "ty" => ty = s.parse_str()?.into_owned(),
             "hd" => hidden = parse_bool_tolerant(s)?,
             "it" => items = parse_shapes_array(s)?,
-            "a" => tr_anchor = parse_num_prop(s, [0.0; 4])?,
-            "ks" => {
-                // `ks` on `sh` is a bezier path property; on `tr` it's unused.
-                path_kfs = parse_path_prop(s)?;
+            "a" => {
+                let prop = parse_num_prop(s, [0.0; 4])?;
+                tr_anchor = prop.clone();
+                prop_a = Some(prop);
             }
+            "h" => prop_h = Some(parse_num_prop(s, [0.0; 4])?),
+            "g" => grad_stops = Some(parse_gradient_obj(s)?),
+            "t" => grad_type_raw = parse_i64_tolerant(s)?,
+            "ks" => path_kfs = parse_path_prop(s)?,
             "p" => {
                 let prop = parse_num_prop(s, [0.0; 4])?;
                 tr_pos = prop.clone();
                 prop_p = Some(prop);
             }
             "s" => {
-                // Used by `tr` (scale), `rc`/`el` (size), `tm` (start).
                 let prop = parse_num_prop(s, [0.0; 4])?;
                 tr_scale = prop.clone();
                 prop_s = Some(prop);
             }
             "r" => {
-                // Used by `fl` (fill rule int), `rc` (corner radius prop), `sr`/`tr` (rotation prop).
                 if s.peek_kind()? == JsonValueKind::Number {
                     let v = s.parse_f64()?;
                     fill_rule_raw = Some(v as i64);
@@ -190,7 +223,13 @@ fn parse_shape_item(s: &mut JsonScanner<'_>) -> Result<Option<ParsedShape>, Lott
             "or" => prop_or = Some(parse_num_prop(s, [50.0, 0.0, 0.0, 0.0])?),
             "is" => prop_is = Some(parse_num_prop(s, [0.0; 4])?),
             "os" => prop_os = Some(parse_num_prop(s, [0.0; 4])?),
-            "d" => dir = if parse_i64_tolerant(s)? == 3 { 3 } else { 1 },
+            "d" => {
+                if s.peek_kind()? == JsonValueKind::Array {
+                    dashes = parse_dashes_array(s)?;
+                } else {
+                    dir = if parse_i64_tolerant(s)? == 3 { 3 } else { 1 };
+                }
+            }
             "sy" => star_type = parse_i64_tolerant(s)?,
             "lc" => line_cap = parse_i64_tolerant(s)?,
             "lj" => line_join = parse_i64_tolerant(s)?,
@@ -199,6 +238,32 @@ fn parse_shape_item(s: &mut JsonScanner<'_>) -> Result<Option<ParsedShape>, Lott
             _ => s.skip_value()?,
         }
     }
+
+    let cap = match line_cap {
+        1 => LottieStrokeCap::Butt,
+        3 => LottieStrokeCap::Square,
+        _ => LottieStrokeCap::Round,
+    };
+    let join = match line_join {
+        1 => LottieStrokeJoin::Miter,
+        3 => LottieStrokeJoin::Bevel,
+        _ => LottieStrokeJoin::Round,
+    };
+    let safe_ml = if miter_limit.is_finite() && miter_limit >= 1.0 {
+        miter_limit
+    } else {
+        4.0
+    };
+    let grad_kind = if grad_type_raw == 2 {
+        LottieGradientKind::Radial
+    } else {
+        LottieGradientKind::Linear
+    };
+    let fill_rule = if fill_rule_raw == Some(2) {
+        LottieFillRule::EvenOdd
+    } else {
+        LottieFillRule::NonZero
+    };
 
     let shape = match ty.as_str() {
         "gr" => {
@@ -259,32 +324,43 @@ fn parse_shape_item(s: &mut JsonScanner<'_>) -> Result<Option<ParsedShape>, Lott
         "fl" => Some(ParsedShape::Fill {
             color: prop_c.unwrap_or_else(|| ParsedProp::static_rgb(0.0, 0.0, 0.0)),
             opacity: prop_o.unwrap_or_else(|| ParsedProp::static_scalar(100.0)),
-            rule: if fill_rule_raw == Some(2) {
-                LottieFillRule::EvenOdd
-            } else {
-                LottieFillRule::NonZero
-            },
+            rule: fill_rule,
             hidden,
         }),
         "st" => Some(ParsedShape::Stroke {
             color: prop_c.unwrap_or_else(|| ParsedProp::static_rgb(0.0, 0.0, 0.0)),
             opacity: prop_o.unwrap_or_else(|| ParsedProp::static_scalar(100.0)),
             width: prop_w.unwrap_or_else(|| ParsedProp::static_scalar(1.0)),
-            cap: match line_cap {
-                1 => LottieStrokeCap::Butt,
-                3 => LottieStrokeCap::Square,
-                _ => LottieStrokeCap::Round,
-            },
-            join: match line_join {
-                1 => LottieStrokeJoin::Miter,
-                3 => LottieStrokeJoin::Bevel,
-                _ => LottieStrokeJoin::Round,
-            },
-            miter_limit: if miter_limit.is_finite() && miter_limit >= 1.0 {
-                miter_limit
-            } else {
-                4.0
-            },
+            cap,
+            join,
+            miter_limit: safe_ml,
+            dashes,
+            hidden,
+        }),
+        "gf" => Some(ParsedShape::GradientFill {
+            kind: grad_kind,
+            start: prop_s.unwrap_or_else(|| ParsedProp::static_vec2(0.0, 0.0)),
+            end: prop_e.unwrap_or_else(|| ParsedProp::static_vec2(100.0, 0.0)),
+            opacity: prop_o.unwrap_or_else(|| ParsedProp::static_scalar(100.0)),
+            highlight_len: prop_h,
+            highlight_angle: prop_a,
+            stops: grad_stops.unwrap_or_default(),
+            rule: fill_rule,
+            hidden,
+        }),
+        "gs" => Some(ParsedShape::GradientStroke {
+            kind: grad_kind,
+            start: prop_s.unwrap_or_else(|| ParsedProp::static_vec2(0.0, 0.0)),
+            end: prop_e.unwrap_or_else(|| ParsedProp::static_vec2(100.0, 0.0)),
+            opacity: prop_o.unwrap_or_else(|| ParsedProp::static_scalar(100.0)),
+            width: prop_w.unwrap_or_else(|| ParsedProp::static_scalar(1.0)),
+            cap,
+            join,
+            miter_limit: safe_ml,
+            dashes,
+            highlight_len: prop_h,
+            highlight_angle: prop_a,
+            stops: grad_stops.unwrap_or_default(),
             hidden,
         }),
         "tm" => Some(ParsedShape::Trim {
@@ -303,7 +379,7 @@ fn parse_shape_item(s: &mut JsonScanner<'_>) -> Result<Option<ParsedShape>, Lott
     Ok(shape)
 }
 
-fn parse_path_prop(s: &mut JsonScanner<'_>) -> Result<Vec<ParsedPathKf>, LottieParseError> {
+pub(crate) fn parse_path_prop(s: &mut JsonScanner<'_>) -> Result<Vec<ParsedPathKf>, LottieParseError> {
     if s.peek_kind()? != JsonValueKind::Object {
         s.skip_value()?;
         return Ok(Vec::new());
@@ -439,11 +515,10 @@ fn parse_bezier_obj(s: &mut JsonScanner<'_>) -> Result<BezierPath, LottieParseEr
         }
     }
 
-    let n = verts.len();
-    let mut vertices = Vec::with_capacity(n);
-    for idx in 0..n {
+    let mut vertices = Vec::with_capacity(verts.len());
+    for (idx, pos) in verts.into_iter().enumerate() {
         vertices.push(BezierVertex {
-            pos: verts[idx],
+            pos,
             in_tan: ins.get(idx).copied().unwrap_or([0.0, 0.0]),
             out_tan: outs.get(idx).copied().unwrap_or([0.0, 0.0]),
         });
