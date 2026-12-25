@@ -7,6 +7,32 @@ import NativeViewHost
 import FoundationModels
 #endif
 
+#if canImport(FoundationModels)
+/// Apple's Private Cloud Compute. Its model came with the SDK of Xcode 27 (Swift 6.4); a build with
+/// an older one has none.
+private enum PrivateCloud {
+    static var isAvailable: Bool {
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, iOS 27.0, visionOS 27.0, *) {
+            return PrivateCloudComputeLanguageModel().isAvailable
+        }
+        #endif
+        return false
+    }
+
+    /// The device can use it, but the system is not ready yet.
+    static var isStarting: Bool {
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, iOS 27.0, visionOS 27.0, *),
+           case .unavailable(.systemNotReady) = PrivateCloudComputeLanguageModel().availability {
+            return true
+        }
+        #endif
+        return false
+    }
+}
+#endif
+
 /// Apple Direct-FFI AI host implementing `AiProvider`.
 ///
 /// Uses Apple's on-device `FoundationModels` (`SystemLanguageModel.default`) on macOS 26 / iOS 26+
@@ -36,8 +62,7 @@ public final class AppleAiHost: AiProvider, Sendable {
             if case .available = SystemLanguageModel.default.availability {
                 return .available
             }
-            if #available(macOS 27.0, iOS 27.0, visionOS 27.0, *),
-               PrivateCloudComputeLanguageModel().isAvailable {
+            if PrivateCloud.isAvailable {
                 return .available
             }
             switch SystemLanguageModel.default.availability {
@@ -50,11 +75,7 @@ public final class AppleAiHost: AiProvider, Sendable {
                 case .appleIntelligenceNotEnabled:
                     return .unavailable
                 case .deviceNotEligible:
-                    if #available(macOS 27.0, iOS 27.0, visionOS 27.0, *),
-                       case .unavailable(.systemNotReady) = PrivateCloudComputeLanguageModel().availability {
-                        return .unavailable
-                    }
-                    return .unsupported
+                    return PrivateCloud.isStarting ? .unavailable : .unsupported
                 @unknown default:
                     return .unavailable
                 }
@@ -71,9 +92,7 @@ public final class AppleAiHost: AiProvider, Sendable {
         let ready = avail == .available
         var supportsRemote = false
         #if canImport(FoundationModels)
-        if #available(macOS 27.0, iOS 27.0, visionOS 27.0, *) {
-            supportsRemote = PrivateCloudComputeLanguageModel().isAvailable
-        }
+        supportsRemote = PrivateCloud.isAvailable
         #endif
         return AiCapabilities(
             onDevice: true,
@@ -153,6 +172,7 @@ public final class AppleAiHost: AiProvider, Sendable {
         }
 
         func makePccSession() -> (LanguageModelSession, String)? {
+            #if compiler(>=6.4)
             if #available(macOS 27.0, iOS 27.0, visionOS 27.0, *) {
                 let pcc = PrivateCloudComputeLanguageModel()
                 guard pcc.isAvailable else { return nil }
@@ -163,6 +183,7 @@ public final class AppleAiHost: AiProvider, Sendable {
                 }
                 return (session, "apple-pcc-foundation-models")
             }
+            #endif
             return nil
         }
 
