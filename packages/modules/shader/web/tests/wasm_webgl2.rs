@@ -10,7 +10,7 @@ mod harness;
 
 use harness::{
     BrowserMountGuard, EventWaiter, assert_rgba_near, flush_microtasks, mount_backend,
-    query_canvas, query_node, read_canvas_pixel, read_webgl2_pixel, yield_macrotask,
+    query_canvas, query_node, read_canvas_pixel, read_webgl2_pixel, yield_for, yield_macrotask,
 };
 use nativeview_abi::ColorRgba;
 use nativeview_backend_web::MemoryPressureLevel;
@@ -524,4 +524,85 @@ fn teardown_node_removal_and_backend_reset_release_resources() {
     backend.reset();
     assert!(ShaderWebSystem::shared_webgl_context().is_none());
     assert!(ShaderWebSystem::shared_webgl_canvas().is_none());
+}
+
+/// Red until time moves (then green); blue is the fraction of the elapsed second.
+const CLOCK_FRAG_GLSL: &str = r#"#version 300 es
+precision highp float;
+uniform float iTime;
+out vec4 fragColor;
+void main() {
+    float moved = step(0.0001, iTime);
+    fragColor = vec4(1.0 - moved, moved, fract(iTime), 1.0);
+}
+"#;
+
+/// Replaces `matchMedia` for the reduced motion query; `set(on)` flips it like the system does.
+struct MotionPreference(js_sys::Object);
+
+impl MotionPreference {
+    fn install(reduce: bool) -> Self {
+        let shim = js_sys::eval(
+            "(() => { const real = window.matchMedia.bind(window); const q = new EventTarget(); q.matches = false; \
+             window.matchMedia = (s) => s.includes('prefers-reduced-motion') ? q : real(s); \
+             return { set(on) { q.matches = on; q.dispatchEvent(new Event('change')); }, \
+                      restore() { window.matchMedia = real; } }; })()",
+        )
+        .expect("matchMedia shim");
+        let shim = Self(shim.unchecked_into());
+        shim.set(reduce);
+        shim
+    }
+
+    fn call(&self, name: &str, arg: &JsValue) {
+        let f = js_sys::Reflect::get(&self.0, &JsValue::from_str(name)).expect("shim method");
+        f.unchecked_into::<js_sys::Function>().call1(&self.0, arg).expect("shim call");
+    }
+
+    fn set(&self, reduce: bool) {
+        self.call("set", &JsValue::from_bool(reduce));
+    }
+}
+
+impl Drop for MotionPreference {
+    fn drop(&mut self) {
+        self.call("restore", &JsValue::UNDEFINED);
+    }
+}
+
+#[wasm_bindgen_test]
+async fn animation_follows_the_reduced_motion_preference() {
+    let motion = MotionPreference::install(true);
+    let guard = BrowserMountGuard::new("nv-shader-webgl2-motion");
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = mount_backend(&guard.container);
+    let node = {
+        let mut tx = store.tx();
+        let n = ShaderView::custom(ShaderSource::glsl_es300(CLOCK_FRAG_GLSL)).animate(true).create(&mut tx);
+        tx.edit::<Layout>(n).width(Length::points(40.0)).height(Length::points(40.0));
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    backend.commit(&store, &changes).expect("commit");
+    let canvas = query_canvas(&guard.container, node);
+    let pixel = || read_canvas_pixel(&canvas, 0.5, 0.5);
+
+    yield_for(120).await;
+    assert_rgba_near(pixel(), [255, 0, 0, 255], 2, "reduced motion shows the first frame");
+
+    motion.set(false);
+    yield_for(200).await;
+    let running = pixel();
+    assert_rgba_near([running[0], running[1], 0, 255], [0, 255, 0, 255], 2, "motion allowed again: it plays");
+
+    motion.set(true);
+    yield_for(50).await;
+    let held = pixel();
+    assert!(held[2] >= running[2], "it stops where it was, not at the start: {held:?} after {running:?}");
+    yield_for(200).await;
+    assert_eq!(pixel(), held, "nothing moves while motion is reduced");
+
+    backend.reset();
 }

@@ -100,7 +100,11 @@ impl Drop for TimeoutFuture {
 }
 
 pub(crate) async fn yield_macrotask() {
-    TimeoutFuture::new(0).await;
+    yield_for(0).await;
+}
+
+pub(crate) async fn yield_for(ms: i32) {
+    TimeoutFuture::new(ms).await;
 }
 
 pub(crate) async fn flush_microtasks() {

@@ -33,7 +33,6 @@ web-sys = { workspace = true, features = [
     "Element",
     "EventTarget",
     "HtmlHeadElement",
-    "MediaQueryList",
     "Node",
     "Performance",
     "Window",

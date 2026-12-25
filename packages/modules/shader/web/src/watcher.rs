@@ -20,6 +20,8 @@ export function nv_web_shader_watch_dpr(id, onChange) {
   const entry = {
     disposed: false,
     dprMql: null,
+    motionMql: null,
+    onMotionChange: null,
     lastDpr: currentDpr(),
     onDprMqlChange: null,
     onResize: null,
@@ -101,6 +103,13 @@ export function nv_web_shader_watch_dpr(id, onChange) {
     } catch (_) {}
   }
   armDpr();
+  if (typeof window.matchMedia === 'function') {
+    try {
+      entry.motionMql = window.matchMedia('(prefers-reduced-motion: reduce)');
+      entry.motionMql.addEventListener('change', handleTransition);
+      entry.onMotionChange = handleTransition;
+    } catch (_) {}
+  }
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('resize', onResize);
   }
@@ -145,6 +154,10 @@ export function nv_web_shader_unwatch_dpr(id) {
   if (entry.dprMql && entry.onDprMqlChange) {
     try { entry.dprMql.removeEventListener('change', entry.onDprMqlChange); } catch (_) {}
     entry.dprMql = null;
+  }
+  if (entry.motionMql && entry.onMotionChange) {
+    try { entry.motionMql.removeEventListener('change', entry.onMotionChange); } catch (_) {}
+    entry.motionMql = null;
   }
   if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function' && entry.onResize) {
     try { window.removeEventListener('resize', entry.onResize); } catch (_) {}

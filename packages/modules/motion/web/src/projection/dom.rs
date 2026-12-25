@@ -21,7 +21,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{AddEventListenerOptions, Animation, AnimationPlayState, Document, Element, EventTarget};
 
-use crate::waapi_dom::{call0, element_animate, element_hold, prefers_reduced_motion, set};
+use crate::waapi_dom::{call0, element_animate, element_hold, set};
+use nativeview_backend_web::table_system::reduced_motion::prefers_reduced_motion;
 
 use super::lift::{mark_ghost, unmark_ghost, Lifted};
 use super::{ProjectionAnimation, WebProjection, PROJECTION_ANIMATION_ID};

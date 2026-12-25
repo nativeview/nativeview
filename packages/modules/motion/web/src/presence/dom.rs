@@ -10,7 +10,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::waapi_dom::{element_animate, element_animations, on_settled, set};
-pub(super) use crate::waapi_dom::prefers_reduced_motion;
+pub(super) use nativeview_backend_web::table_system::reduced_motion::prefers_reduced_motion;
 
 use super::{PresenceFill, PresenceSegment, PRESENCE_ANIMATION_ID, SAFETY_MARGIN_MS};
 

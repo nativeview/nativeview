@@ -20,6 +20,7 @@ use crate::gl_context::{
     CanvasMetrics, FrameRenderInput, SharedGlContext, render_canvas2d_fallback,
     render_offscreen_webgl2_and_blit,
 };
+use nativeview_backend_web::table_system::reduced_motion::prefers_reduced_motion;
 use nativeview_backend_web::table_system::css_lock::{
     current_clamped_dpr, resolve_logical_size, should_skip_hidden_resize,
 };
@@ -37,6 +38,9 @@ struct MountedShaderNode {
     custom_glsl: Option<Arc<str>>,
     uniform_words: Option<Vec<u32>>,
     base_time_s: f32,
+    /// Flags of the `nv.shader` row.
+    authored: ShaderFlags,
+    /// `authored`, held paused while the reader prefers reduced motion.
     flags: ShaderFlags,
     accumulated_s: f64,
     started_at_ms: Option<f64>,
@@ -45,7 +49,25 @@ struct MountedShaderNode {
     last_paint: Option<(f64, f64, f64)>,
 }
 
+/// `authored`, held paused while the reader prefers reduced motion.
+fn motion_flags(authored: ShaderFlags) -> ShaderFlags {
+    authored.with_paused(authored.paused() || (authored.animate() && prefers_reduced_motion()))
+}
+
 impl MountedShaderNode {
+    /// Follows a changed motion preference: the picture stops where it is and goes on from there.
+    fn sync_motion_preference(&mut self, now_ms: f64) {
+        let flags = motion_flags(self.authored);
+        if flags == self.flags {
+            return;
+        }
+        if let Some(start) = self.started_at_ms.take() {
+            self.accumulated_s += (now_ms - start).max(0.0) * 0.001;
+        }
+        self.flags = flags;
+        self.started_at_ms = flags.is_running().then_some(now_ms);
+    }
+
     fn effective_time_s(&self, now_ms: f64) -> f32 {
         if !self.flags.animate() {
             return sanitize_f32(self.base_time_s);
@@ -305,10 +327,11 @@ fn on_system_resize_or_dpr(system_id: u64, force_all: bool) {
         let mut rt = cell.borrow_mut();
         let mut stale = Vec::new();
         let mut live = Vec::new();
-        for (&(sid, nid), entry) in &rt.nodes {
+        for (&(sid, nid), entry) in &mut rt.nodes {
             if sid != system_id {
                 continue;
             }
+            entry.sync_motion_preference(now_ms);
             if !entry.canvas.is_connected() {
                 stale.push((nid, entry.canvas.clone()));
             } else {
@@ -321,6 +344,7 @@ fn on_system_resize_or_dpr(system_id: u64, force_all: bool) {
             nv_web_shader_unobserve_element(system_id as f64, old_canvas.as_ref());
             decrement_watcher(&mut rt, system_id);
         }
+        sync_raf_driver(&mut rt);
         release_idle_resources(&mut rt);
         live
     });
@@ -489,7 +513,8 @@ pub(crate) fn render_shader_dom(system_id: u64, el: &Element, store: &NodeStore,
         .resource::<ShaderUniforms>(row.uniforms())
         .map(|u| u.words().to_vec());
     let base_time_s = sanitize_f32(row.time_s());
-    let flags = ShaderFlags(row.shader_flags());
+    let authored = ShaderFlags(row.shader_flags());
+    let flags = motion_flags(authored);
     let now_ms = performance_now_ms();
     let dpr = current_clamped_dpr();
     let css_w = f64::from(canvas.client_width());
@@ -537,6 +562,7 @@ pub(crate) fn render_shader_dom(system_id: u64, el: &Element, store: &NodeStore,
             custom_glsl,
             uniform_words,
             base_time_s,
+            authored,
             flags,
             accumulated_s,
             started_at_ms,

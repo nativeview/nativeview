@@ -70,10 +70,3 @@ pub(crate) fn element_hold(el: &web_sys::Element, frame: &Object) -> Option<web_
     call0(&anim, "persist");
     Some(anim)
 }
-
-/// `matchMedia("(prefers-reduced-motion: reduce)").matches`.
-pub(crate) fn prefers_reduced_motion() -> bool {
-    web_sys::window()
-        .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten())
-        .is_some_and(|m| m.matches())
-}

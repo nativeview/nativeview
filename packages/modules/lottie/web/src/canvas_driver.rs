@@ -9,6 +9,7 @@ use nativeview_lottie::{
     LottieAsset, LottieConfig, LottieEvalOptions, LottieEvalScratch, LottieEventBufExt,
     LottiePlaybackState, LottieSlotOverrides, TickDemand, LOTTIE_REDUCED_MOTION_BIT,
 };
+use nativeview_backend_web::table_system::reduced_motion::prefers_reduced_motion;
 use nativeview_store::NodeId;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -46,20 +47,10 @@ export function nv_web_lottie_disarm_raf() {
     rafId = 0;
   }
 }
-
-export function nv_web_lottie_prefers_reduced_motion() {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-  try {
-    return !!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  } catch (_) {
-    return false;
-  }
-}
 ")]
 extern "C" {
     fn nv_web_lottie_arm_raf(on_frame: &js_sys::Function);
     fn nv_web_lottie_disarm_raf();
-    fn nv_web_lottie_prefers_reduced_motion() -> bool;
 }
 
 struct MountedLottie {
@@ -139,7 +130,7 @@ fn measure_canvas_css(canvas: &HtmlCanvasElement) -> (f32, f32, f64) {
 }
 
 fn with_effective_reduced_motion(mut cfg: LottieConfig) -> LottieConfig {
-    if nv_web_lottie_prefers_reduced_motion() {
+    if prefers_reduced_motion() {
         cfg.flags |= LOTTIE_REDUCED_MOTION_BIT;
     }
     cfg
@@ -296,7 +287,7 @@ fn step_raf(ts_ms: f64) -> bool {
     let keep = DRIVER.with(|cell| {
         let mut st = cell.borrow_mut();
         let mut any_active = false;
-        let reduced_media = nv_web_lottie_prefers_reduced_motion();
+        let reduced_media = prefers_reduced_motion();
 
         for (&(sid, nid), entry) in st.players.iter_mut() {
             if !entry.canvas.is_connected() {

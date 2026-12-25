@@ -25,6 +25,8 @@ mod trait_impl;
 pub use trait_impl::register_lazy_web_systems;
 mod caps;
 pub mod css_lock;
+#[cfg(target_arch = "wasm32")]
+pub mod reduced_motion;
 mod ctx;
 mod decoration;
 mod entry;
