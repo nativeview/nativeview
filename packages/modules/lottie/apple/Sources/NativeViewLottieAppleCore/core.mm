@@ -115,12 +115,17 @@ void draw_evaluator_to_cg(CGContextRef ctx, CGRect bounds, const LottieHeader &h
         apply_cg_stroke(ctx, cmd, eval.dashes_for(cmd));
         build_cg_path(ctx, pcmds);
         CGContextReplacePathWithStrokedPath(ctx);
-        CGContextClip(ctx);
+        if (!CGContextIsPathEmpty(ctx)) {
+          CGContextClip(ctx);
+          draw_cg_gradient(ctx, cmd, stops);
+        }
       } else {
         build_cg_path(ctx, pcmds);
-        if (cmd.even_odd) CGContextEOClip(ctx); else CGContextClip(ctx);
+        if (!CGContextIsPathEmpty(ctx)) {
+          if (cmd.even_odd) CGContextEOClip(ctx); else CGContextClip(ctx);
+          draw_cg_gradient(ctx, cmd, stops);
+        }
       }
-      draw_cg_gradient(ctx, cmd, stops);
       CGContextRestoreGState(ctx);
     }
   }

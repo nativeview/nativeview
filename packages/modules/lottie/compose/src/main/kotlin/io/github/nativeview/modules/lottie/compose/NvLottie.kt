@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.lottie.compose
 
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TileMode
@@ -455,12 +457,30 @@ private fun buildComposeGradientBrush(evaluator: LottieEvaluator, cmdIdx: Int): 
         val radius = hypot(x1 - x0, y1 - y0).coerceAtLeast(1e-4f)
         val fx = evaluator.cmdGradFx[cmdIdx]
         val fy = evaluator.cmdGradFy[cmdIdx]
-        Brush.radialGradient(
-            colorStops = stops,
-            center = Offset(fx, fy),
-            radius = radius,
-            tileMode = TileMode.Clamp,
-        )
+        if (Build.VERSION.SDK_INT >= 31 && hypot(fx - x0, fy - y0) > 1e-4f) {
+            val colors = LongArray(count) { idx -> android.graphics.Color.pack(evaluator.gradStopArgb[s + idx]) }
+            val positions = FloatArray(count) { idx -> evaluator.gradStopOffset[s + idx] }
+            ShaderBrush(
+                android.graphics.RadialGradient(
+                    fx,
+                    fy,
+                    0f,
+                    x0,
+                    y0,
+                    radius,
+                    colors,
+                    positions,
+                    android.graphics.Shader.TileMode.CLAMP,
+                ),
+            )
+        } else {
+            Brush.radialGradient(
+                colorStops = stops,
+                center = Offset(x0, y0),
+                radius = radius,
+                tileMode = TileMode.Clamp,
+            )
+        }
     }
 }
 

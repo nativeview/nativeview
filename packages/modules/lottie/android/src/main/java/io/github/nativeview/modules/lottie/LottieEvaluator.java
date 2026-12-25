@@ -14,29 +14,31 @@ public final class LottieEvaluator {
     public static final byte CMD_BEGIN_MATTE_MASK = 5;
     public static final byte CMD_END_MATTE = 6;
 
+    private static final int INITIAL_CAP = 64;
+
     public int cmdCount = 0;
-    public byte[] cmdKind = new byte[64];
-    public int[] cmdStart = new int[64];
-    public int[] cmdEnd = new int[64];
-    public int[] cmdArgb = new int[64];
-    public boolean[] cmdEvenOdd = new boolean[64];
-    public float[] cmdStrokeWidth = new float[64];
-    public byte[] cmdCap = new byte[64];
-    public byte[] cmdJoin = new byte[64];
-    public float[] cmdMiter = new float[64];
-    public int[] cmdDashStart = new int[64];
-    public int[] cmdDashEnd = new int[64];
-    public float[] cmdDashOffset = new float[64];
-    public boolean[] cmdGradRadial = new boolean[64];
-    public float[] cmdGradX0 = new float[64];
-    public float[] cmdGradY0 = new float[64];
-    public float[] cmdGradX1 = new float[64];
-    public float[] cmdGradY1 = new float[64];
-    public float[] cmdGradFx = new float[64];
-    public float[] cmdGradFy = new float[64];
-    public int[] cmdStopStart = new int[64];
-    public int[] cmdStopEnd = new int[64];
-    public boolean[] cmdMatteInverted = new boolean[64];
+    public byte[] cmdKind = new byte[INITIAL_CAP];
+    public int[] cmdStart = new int[INITIAL_CAP];
+    public int[] cmdEnd = new int[INITIAL_CAP];
+    public int[] cmdArgb = new int[INITIAL_CAP];
+    public boolean[] cmdEvenOdd = new boolean[INITIAL_CAP];
+    public float[] cmdStrokeWidth = new float[INITIAL_CAP];
+    public byte[] cmdCap = new byte[INITIAL_CAP];
+    public byte[] cmdJoin = new byte[INITIAL_CAP];
+    public float[] cmdMiter = new float[INITIAL_CAP];
+    public int[] cmdDashStart = new int[INITIAL_CAP];
+    public int[] cmdDashEnd = new int[INITIAL_CAP];
+    public float[] cmdDashOffset = new float[INITIAL_CAP];
+    public boolean[] cmdGradRadial = new boolean[INITIAL_CAP];
+    public float[] cmdGradX0 = new float[INITIAL_CAP];
+    public float[] cmdGradY0 = new float[INITIAL_CAP];
+    public float[] cmdGradX1 = new float[INITIAL_CAP];
+    public float[] cmdGradY1 = new float[INITIAL_CAP];
+    public float[] cmdGradFx = new float[INITIAL_CAP];
+    public float[] cmdGradFy = new float[INITIAL_CAP];
+    public int[] cmdStopStart = new int[INITIAL_CAP];
+    public int[] cmdStopEnd = new int[INITIAL_CAP];
+    public boolean[] cmdMatteInverted = new boolean[INITIAL_CAP];
 
     public int gradStopCount = 0;
     public float[] gradStopOffset = new float[64];
@@ -225,11 +227,11 @@ public final class LottieEvaluator {
             float[] parentXf, float parentOp, int precompDepth, int matteDepth, int xfDepth) {
         final int lb = h.offLayers + li * NvLottieFormatPolicy.LOTTIE_LAYER_WORDS;
         final int matteMode = w[lb + 16];
-        final int matteLayer = w[lb + 17];
+        final int matteIdx = w[lb + 17];
         final boolean hasMatte = matteMode != NvLottieFormatPolicy.LOTTIE_MATTE_NONE
-                && matteLayer != NvLottieFormatPolicy.LOTTIE_NONE_INDEX
-                && matteLayer >= 0
-                && matteLayer < h.layerCount
+                && matteIdx != NvLottieFormatPolicy.LOTTIE_NONE_INDEX
+                && matteIdx >= 0
+                && matteIdx < h.layerCount
                 && matteDepth < NvLottieFormatPolicy.LOTTIE_MAX_MATTE_DEPTH;
         if (!hasMatte) {
             evalLayerBody(w, h, li, frame, parentXf, parentOp, precompDepth, matteDepth, xfDepth);
@@ -251,9 +253,9 @@ public final class LottieEvaluator {
         final int maskIdx = allocCmd(CMD_BEGIN_MATTE_MASK, 0, 0);
         cmdMatteInverted[maskIdx] = inverted;
 
-        final int mlb = h.offLayers + matteLayer * NvLottieFormatPolicy.LOTTIE_LAYER_WORDS;
+        final int mlb = h.offLayers + matteIdx * NvLottieFormatPolicy.LOTTIE_LAYER_WORDS;
         if ((w[mlb + 15] & NvLottieFormatPolicy.LOTTIE_LAYER_FLAG_HIDDEN) == 0) {
-            evalLayerWithMatte(w, h, matteLayer, frame, parentXf, 1f, precompDepth, matteDepth + 1, xfDepth);
+            evalLayerWithMatte(w, h, matteIdx, frame, parentXf, 1f, precompDepth, matteDepth + 1, xfDepth);
         }
         allocCmd(CMD_END_MATTE, 0, 0);
     }
@@ -312,10 +314,13 @@ public final class LottieEvaluator {
             final int sb = h.offShapes + si * NvLottieFormatPolicy.LOTTIE_SHAPE_WORDS;
             final int kind = w[sb];
             final boolean hidden = (w[sb + 11] & 1) != 0;
-            pushChildIndex(si);
             if (kind == NvLottieFormatPolicy.LOTTIE_SHAPE_GROUP_START) {
-                si += 1 + w[sb + 8] + 1;
+                final int childCount = w[sb + 8];
+                if (childCount < 0 || si + 1L + childCount >= endSi) break;
+                pushChildIndex(si);
+                si += 1 + childCount + 1;
             } else {
+                pushChildIndex(si);
                 if (kind == NvLottieFormatPolicy.LOTTIE_SHAPE_TRIM && !hidden) {
                     hasTrim = true;
                     trimS = tracks.eval1d(w, h, w[sb + 1], frame, 0f);
@@ -348,7 +353,8 @@ public final class LottieEvaluator {
                 tracks.evalTrack(w, h, w[sb + 1], frame, 0f, 0f, 0f, 0f, true);
                 final float px = tt[0], py = tt[1];
                 tracks.evalTrack(w, h, w[sb + 2], frame, 0f, 0f, 0f, 0f, true);
-                LottieGeometry.emitEllipse(px, py, tt[0], tt[1], w[sb + 10] == 3, xf, geoCmds);
+                final boolean ccw = (w[sb + 10] == 3);
+                LottieGeometry.emitEllipse(px, py, tt[0], tt[1], ccw, xf, geoCmds);
             } else if (kind == NvLottieFormatPolicy.LOTTIE_SHAPE_POLYSTAR) {
                 tracks.evalTrack(w, h, w[sb + 1], frame, 0f, 0f, 0f, 0f, true);
                 final float px = tt[0], py = tt[1];
@@ -378,11 +384,12 @@ public final class LottieEvaluator {
                 final float rot = tracks.eval1d(w, h, w[sb + 4], frame, 0f);
                 final float gop = LottiePlayback.clamp(tracks.eval1d(w, h, w[sb + 5], frame, 100f) * 0.01f, 0f, 1f);
                 final float childOp = opacity * gop;
-                if (childOp > 1e-4f) {
+                final int childCount = w[sb + 8];
+                if (childCount >= 0 && idx + 1L + childCount < endSi && childOp > 1e-4f) {
                     final float[] childXf = xfAt(xfDepth);
                     LottieGeometry.buildLottieMatrix(ax, ay, px, py, sx, sy, rot, tmpMat);
                     LottieGeometry.mulMatrix(xf, tmpMat, childXf);
-                    evalShapeScope(w, h, idx + 1, idx + 1 + w[sb + 8], frame, childXf, childOp,
+                    evalShapeScope(w, h, idx + 1, idx + 1 + childCount, frame, childXf, childOp,
                             hasTrim, trimS, trimE, trimO, trimInd, depth + 1, xfDepth + 1);
                 }
             } else if (kind == NvLottieFormatPolicy.LOTTIE_SHAPE_FILL && geoEnd > geoStart) {
@@ -422,7 +429,8 @@ public final class LottieEvaluator {
                 final float go = LottiePlayback.clamp(tracks.eval1d(w, h, w[sb + 3], frame, 100f) * 0.01f, 0f, 1f);
                 final float effOp = opacity * go;
                 if (effOp > 1e-4f) {
-                    final boolean radial = (w[sb + 9] == NvLottieFormatPolicy.LOTTIE_GRADIENT_RADIAL);
+                    final int gType = w[sb + 9];
+                    final boolean radial = (gType == NvLottieFormatPolicy.LOTTIE_GRADIENT_RADIAL);
                     tracks.evalGradientGeometry(w, h, radial, w[sb + 1], w[sb + 2], w[sb + 4], w[sb + 5], frame, xf);
                     final int stopStart = tracks.evalGradientStops(this, w, h, w[sb + 8], frame, effOp);
                     if (gradStopCount > stopStart) {

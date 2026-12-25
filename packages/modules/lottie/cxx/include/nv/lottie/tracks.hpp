@@ -51,19 +51,44 @@ inline KfBracket find_kf_bracket(std::span<const uint32_t> words, size_t section
   return {first + lo, first + lo + 1u, false};
 }
 
+inline bool slot_kind_matches(uint32_t expected_kind, uint32_t entry_kind,
+                              uint32_t track_dims) noexcept {
+  if (track_dims >= 3u) {
+    const bool exp_c4 =
+        (expected_kind == NV_LOTTIE_SLOT_COLOR || expected_kind == NV_LOTTIE_SLOT_VEC4);
+    const bool ent_c4 =
+        (entry_kind == NV_LOTTIE_SLOT_COLOR || entry_kind == NV_LOTTIE_SLOT_VEC4);
+    return exp_c4 && ent_c4;
+  }
+  if (track_dims == 2u) {
+    return expected_kind == NV_LOTTIE_SLOT_VEC2 && entry_kind == NV_LOTTIE_SLOT_VEC2;
+  }
+  return expected_kind == NV_LOTTIE_SLOT_SCALAR && entry_kind == NV_LOTTIE_SLOT_SCALAR;
+}
+
 inline bool eval_track(std::span<const uint32_t> words, const LottieHeader& h, uint32_t track_id,
                        float frame, const LottieEvalOptions& opts, float out[4], bool& has_alpha,
                        bool allow_slot = true) noexcept {
   has_alpha = false;
   if (track_id == NV_LOTTIE_NONE_INDEX || track_id >= h.track_count) return false;
   const size_t tb = h.off_tracks + static_cast<size_t>(track_id) * NV_LOTTIE_TRACK_WORDS;
+  const uint32_t dims = std::min<uint32_t>(words[tb], 4u);
   if (allow_slot) {
     const uint32_t slot_idx = words[tb + 3];
     if (slot_idx != NV_LOTTIE_NONE_INDEX && slot_idx < h.slot_count) {
       const size_t sb = h.off_slots + static_cast<size_t>(slot_idx) * NV_LOTTIE_SLOT_WORDS;
       const uint64_t key = read_u64_pair(words, sb);
-      if (!opts.slots.empty() && opts.slots.get(key, out)) { has_alpha = true; return true; }
-      if (key == kKeyColorPrimary && opts.has_primary_color) {
+      const uint32_t expected_kind = words[sb + 2];
+      float tmp[4] = {};
+      uint32_t entry_kind = 0u;
+      if (!opts.slots.empty() && opts.slots.get(key, tmp, &entry_kind) &&
+          slot_kind_matches(expected_kind, entry_kind, dims)) {
+        for (size_t c = 0u; c < 4u; ++c) out[c] = tmp[c];
+        has_alpha = (entry_kind == NV_LOTTIE_SLOT_COLOR || entry_kind == NV_LOTTIE_SLOT_VEC4);
+        return true;
+      }
+      if (key == kKeyColorPrimary && opts.has_primary_color && dims >= 3u &&
+          (expected_kind == NV_LOTTIE_SLOT_COLOR || expected_kind == NV_LOTTIE_SLOT_VEC4)) {
         out[0] = static_cast<float>(opts.primary_color & 0xFFu) / 255.0f;
         out[1] = static_cast<float>((opts.primary_color >> 8u) & 0xFFu) / 255.0f;
         out[2] = static_cast<float>((opts.primary_color >> 16u) & 0xFFu) / 255.0f;
@@ -78,7 +103,6 @@ inline bool eval_track(std::span<const uint32_t> words, const LottieHeader& h, u
     }
   }
 
-  const uint32_t dims = std::min<uint32_t>(words[tb], 4u);
   const uint32_t first = words[tb + 1];
   const uint32_t kf_count = words[tb + 2];
   has_alpha = (dims >= 4u);

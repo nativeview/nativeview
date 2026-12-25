@@ -64,6 +64,12 @@ struct LottieHeader {
   size_t off_floats = 0;
 };
 
+}  // namespace nv::lottie_cxx
+
+#include "validate.hpp"
+
+namespace nv::lottie_cxx {
+
 inline bool parse_header(std::span<const uint32_t> words, LottieHeader& out) noexcept {
   if (words.size() < NV_LOTTIE_HEADER_WORDS) return false;
   if (words[0] != NV_LOTTIE_ASSET_MAGIC || words[1] != NV_LOTTIE_ASSET_VERSION) return false;
@@ -96,6 +102,20 @@ inline bool parse_header(std::span<const uint32_t> words, LottieHeader& out) noe
       out.dash_count > NV_LOTTIE_MAX_DASHES) {
     return false;
   }
+  const uint64_t total_u64 =
+      static_cast<uint64_t>(NV_LOTTIE_HEADER_WORDS) +
+      static_cast<uint64_t>(out.comp_count) * NV_LOTTIE_COMP_WORDS +
+      static_cast<uint64_t>(out.layer_count) * NV_LOTTIE_LAYER_WORDS +
+      static_cast<uint64_t>(out.shape_count) * NV_LOTTIE_SHAPE_WORDS +
+      static_cast<uint64_t>(out.track_count) * NV_LOTTIE_TRACK_WORDS +
+      static_cast<uint64_t>(out.keyframe_count) * NV_LOTTIE_KEYFRAME_WORDS +
+      static_cast<uint64_t>(out.path_kf_count) * NV_LOTTIE_PATH_KF_WORDS +
+      static_cast<uint64_t>(out.marker_count) * NV_LOTTIE_MARKER_WORDS +
+      static_cast<uint64_t>(out.slot_count) * NV_LOTTIE_SLOT_WORDS +
+      static_cast<uint64_t>(out.gradient_count) * NV_LOTTIE_GRADIENT_WORDS +
+      static_cast<uint64_t>(out.dash_count) * NV_LOTTIE_DASH_WORDS +
+      static_cast<uint64_t>(out.float_count);
+  if (total_u64 != static_cast<uint64_t>(words.size())) return false;
   out.off_comps = NV_LOTTIE_HEADER_WORDS;
   out.off_layers = out.off_comps + static_cast<size_t>(out.comp_count) * NV_LOTTIE_COMP_WORDS;
   out.off_shapes = out.off_layers + static_cast<size_t>(out.layer_count) * NV_LOTTIE_LAYER_WORDS;
@@ -110,8 +130,7 @@ inline bool parse_header(std::span<const uint32_t> words, LottieHeader& out) noe
   out.off_dashes =
       out.off_gradients + static_cast<size_t>(out.gradient_count) * NV_LOTTIE_GRADIENT_WORDS;
   out.off_floats = out.off_dashes + static_cast<size_t>(out.dash_count) * NV_LOTTIE_DASH_WORDS;
-  return out.off_floats <= words.size() &&
-         (words.size() - out.off_floats) == static_cast<size_t>(out.float_count);
+  return detail::validate_sections(words, out);
 }
 
 // O(log M) binary search over sorted named markers in a validated `NVLT` v2 word slab.
@@ -277,9 +296,11 @@ struct LottiePlaybackState {
     }
 
     if (cfg.reduced_motion()) {
+      const float lo = std::min(h.in_frame, h.out_frame);
+      const float hi = std::max(h.in_frame, h.out_frame);
       const float poster =
           (std::isfinite(cfg.reduced_motion_frame) && cfg.reduced_motion_frame >= 0.0f)
-              ? std::clamp(cfg.reduced_motion_frame, seg_s, seg_e)
+              ? std::clamp(cfg.reduced_motion_frame, lo, hi)
               : seg_s;
       frame = poster;
       return PlaybackStep{frame, false, false};

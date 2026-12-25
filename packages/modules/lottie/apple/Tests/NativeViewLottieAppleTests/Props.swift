@@ -191,6 +191,74 @@ final class NvLottiePropsTests: XCTestCase {
         XCTAssertEqual(rtlRight.3, 0, "RTL right half masked out after horizontal mirror")
     }
 
+    func testDegenerateGradientStrokePathDoesNotFloodCanvas() {
+        // Single-vertex path with gradient stroke produces an empty stroked path in CoreGraphics;
+        // !CGContextIsPathEmpty(ctx) must guard CGContextClip so the canvas is never flooded.
+        let none: UInt32 = 0x7FFF_FFFF
+        var floats: [Float] = []
+        func pushFloats(_ vals: [Float]) -> UInt32 {
+            let off = UInt32(floats.count)
+            floats.append(contentsOf: vals)
+            return off
+        }
+        var tracks: [UInt32] = []
+        func addTrack(_ vals: [Float]) -> UInt32 {
+            let tid = UInt32(tracks.count / 4)
+            tracks.append(contentsOf: [UInt32(vals.count), pushFloats(vals), 0, none])
+            return tid
+        }
+        let gStart = addTrack([0, 0])
+        let gEnd = addTrack([32, 32])
+        let sw = addTrack([4])
+        let gradOff = pushFloats([0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0])
+        let grads: [UInt32] = [2, gradOff, 0, 0]
+        // Single vertex path keyframe (vcount=1, open): MoveTo only -> empty fill/stroke path.
+        let vOff = pushFloats([16, 16, 0, 0, 0, 0])
+        let pathKfs: [UInt32] = [Float(0).bitPattern, 1, vOff, 0, 0, 0, 0, 0]
+        let shapes: [UInt32] = [
+            1, none, none, none, none, none, none, none, 0, 1, 0, 0,
+            10, gStart, gEnd, none, sw, none, none, none, 0, 0, 1 | (1 << 4) | (40 << 8), 0,
+        ]
+        let layers: [UInt32] = [
+            2, none, Float(0).bitPattern, Float(60).bitPattern, Float(0).bitPattern,
+            none, none, none, none, none, 0, 2, 0, 0, Float(1).bitPattern, 0, 0, none,
+        ]
+        var w: [UInt32] = [
+            0x4E56_4C54, 2, 0xDEAD, 0xBEEF,
+            Float(32).bitPattern, Float(32).bitPattern, Float(60).bitPattern,
+            Float(0).bitPattern, Float(60).bitPattern,
+            1, 2, UInt32(tracks.count / 4), 0, 1, UInt32(floats.count), 1,
+            0, 0, 1, 0,
+            0, 1,
+        ]
+        w.append(contentsOf: layers)
+        w.append(contentsOf: shapes)
+        w.append(contentsOf: tracks)
+        w.append(contentsOf: pathKfs)
+        w.append(contentsOf: grads)
+        w.append(contentsOf: floats.map(\.bitPattern))
+        let asset = packWords(w)
+
+        var pixels = [UInt8](repeating: 0, count: 32 * 32 * 4)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 32 * 4,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            XCTFail("failed to create CGBitmapContext")
+            return
+        }
+        let ok = asset.withUnsafeBytes { raw -> Bool in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return false }
+            return nv_apple_cg_lottie_render_frame(
+                ctx, CGRect(x: 0, y: 0, width: 32, height: 32), ptr, raw.count,
+                nil, 0, 0.0, NvLottieFit.contain.rawValue, false, 0, false
+            )
+        }
+        XCTAssertTrue(ok)
+        XCTAssertTrue(pixels.allSatisfy { $0 == 0 }, "empty gradient stroke path must not flood canvas")
+    }
+
     #if !os(watchOS)
     @MainActor
     func testAppleLottieViewOnCompleteInOnceModeAndReplay() {

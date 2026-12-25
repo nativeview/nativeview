@@ -19,6 +19,8 @@ final class TrackEval {
     private final float[] tmpV0 = new float[6];
     private final float[] tmpV1 = new float[6];
     private final float[] tmpVf = new float[6];
+    private final float[] tmpSlot = new float[4];
+    private final int[] tmpSlotKind = new int[1];
 
     private int[] activeSlotWords;
     private boolean activeHasPrimary;
@@ -34,21 +36,47 @@ final class TrackEval {
         this.activeSlotWords = null;
     }
 
+    private static boolean slotKindMatches(int expectedKind, int entryKind, int trackDims) {
+        if (trackDims >= 3) {
+            return (expectedKind == NvLottieFormatPolicy.LOTTIE_SLOT_COLOR
+                            || expectedKind == NvLottieFormatPolicy.LOTTIE_SLOT_VEC4)
+                    && (entryKind == NvLottieFormatPolicy.LOTTIE_SLOT_COLOR
+                            || entryKind == NvLottieFormatPolicy.LOTTIE_SLOT_VEC4);
+        }
+        if (trackDims == 2) {
+            return expectedKind == NvLottieFormatPolicy.LOTTIE_SLOT_VEC2
+                    && entryKind == NvLottieFormatPolicy.LOTTIE_SLOT_VEC2;
+        }
+        return expectedKind == NvLottieFormatPolicy.LOTTIE_SLOT_SCALAR
+                && entryKind == NvLottieFormatPolicy.LOTTIE_SLOT_SCALAR;
+    }
+
     boolean evalTrack(
             int[] w, LottiePlayback.Header h, int tid, float frame,
             float d0, float d1, float d2, float d3, boolean allowSlot) {
         tmpTrack[0] = d0; tmpTrack[1] = d1; tmpTrack[2] = d2; tmpTrack[3] = d3;
         if (tid == NvLottieFormatPolicy.LOTTIE_NONE_INDEX || tid < 0 || tid >= h.trackCount) return false;
         final int tb = h.offTracks + tid * NvLottieFormatPolicy.LOTTIE_TRACK_WORDS;
+        final int dims = Math.min(w[tb], 4);
         if (allowSlot) {
             final int slotIdx = w[tb + 3];
             if (slotIdx != NvLottieFormatPolicy.LOTTIE_NONE_INDEX && slotIdx >= 0 && slotIdx < h.slotCount) {
                 final int sb = h.offSlots + slotIdx * NvLottieFormatPolicy.LOTTIE_SLOT_WORDS;
                 final long slotKey = (w[sb] & 0xFFFFFFFFL) | ((w[sb + 1] & 0xFFFFFFFFL) << 32);
-                if (activeSlotWords != null && LottiePlayback.findSlotOverride(activeSlotWords, slotKey, tmpTrack)) {
-                    return true;
+                final int expectedKind = w[sb + 2];
+                if (activeSlotWords != null
+                        && LottiePlayback.findSlotOverride(activeSlotWords, slotKey, tmpSlot, tmpSlotKind)
+                        && slotKindMatches(expectedKind, tmpSlotKind[0], dims)) {
+                    System.arraycopy(tmpSlot, 0, tmpTrack, 0, 4);
+                    final int ek = tmpSlotKind[0];
+                    return ek == NvLottieFormatPolicy.LOTTIE_SLOT_COLOR
+                            || ek == NvLottieFormatPolicy.LOTTIE_SLOT_VEC4;
                 }
-                if (activeHasPrimary && slotKey == KEY_COLOR_PRIMARY) {
+                if (activeHasPrimary
+                        && slotKey == KEY_COLOR_PRIMARY
+                        && dims >= 3
+                        && (expectedKind == NvLottieFormatPolicy.LOTTIE_SLOT_COLOR
+                                || expectedKind == NvLottieFormatPolicy.LOTTIE_SLOT_VEC4)) {
                     tmpTrack[0] = Rgba.r(activePrimaryRgba) / 255f;
                     tmpTrack[1] = Rgba.g(activePrimaryRgba) / 255f;
                     tmpTrack[2] = Rgba.b(activePrimaryRgba) / 255f;
@@ -64,7 +92,6 @@ final class TrackEval {
                 }
             }
         }
-        final int dims = Math.min(w[tb], 4);
         final int first = w[tb + 1];
         final int kfc = w[tb + 2];
         if (kfc == 0) {
@@ -136,12 +163,33 @@ final class TrackEval {
                 fy = sy + (float) Math.sin(ang) * radius * hlPct;
             }
         }
-        tmpGradGeom[0] = xf[0] * sx + xf[2] * sy + xf[4];
-        tmpGradGeom[1] = xf[1] * sx + xf[3] * sy + xf[5];
-        tmpGradGeom[2] = xf[0] * ex + xf[2] * ey + xf[4];
-        tmpGradGeom[3] = xf[1] * ex + xf[3] * ey + xf[5];
-        tmpGradGeom[4] = xf[0] * fx + xf[2] * fy + xf[4];
-        tmpGradGeom[5] = xf[1] * fx + xf[3] * fy + xf[5];
+        float gx0 = xf[0] * sx + xf[2] * sy + xf[4];
+        float gy0 = xf[1] * sx + xf[3] * sy + xf[5];
+        float gx1 = xf[0] * ex + xf[2] * ey + xf[4];
+        float gy1 = xf[1] * ex + xf[3] * ey + xf[5];
+        float gfx = xf[0] * fx + xf[2] * fy + xf[4];
+        float gfy = xf[1] * fx + xf[3] * fy + xf[5];
+        if (radial) {
+            final float r = (float) Math.hypot(gx1 - gx0, gy1 - gy0);
+            final float fdx = gfx - gx0;
+            final float fdy = gfy - gy0;
+            final float fd = (float) Math.hypot(fdx, fdy);
+            final float maxFd = 0.99f * r;
+            if (r <= 1e-5f) {
+                gfx = gx0;
+                gfy = gy0;
+            } else if (fd > maxFd && fd > 1e-5f) {
+                final float sc = maxFd / fd;
+                gfx = gx0 + fdx * sc;
+                gfy = gy0 + fdy * sc;
+            }
+        }
+        tmpGradGeom[0] = gx0;
+        tmpGradGeom[1] = gy0;
+        tmpGradGeom[2] = gx1;
+        tmpGradGeom[3] = gy1;
+        tmpGradGeom[4] = gfx;
+        tmpGradGeom[5] = gfy;
     }
 
     int evalGradientStops(LottieEvaluator out, int[] w, LottiePlayback.Header h, int gradIdx, float frame, float opMul) {

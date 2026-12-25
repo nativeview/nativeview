@@ -2,6 +2,7 @@ package io.github.nativeview.modules.lottie;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.DashPathEffect;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
@@ -11,6 +12,7 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.RadialGradient;
 import android.graphics.Shader;
+import android.os.Build;
 import android.provider.Settings;
 import android.util.AttributeSet;
 import android.view.Choreographer;
@@ -39,6 +41,7 @@ public final class NvLottieView extends View {
     private final float[] fit6 = new float[6];
     private final float[] mat9 = new float[9];
     private final int[][] stopColorCache = new int[NvLottieFormatPolicy.LOTTIE_MAX_GRADIENT_STOPS + 1][];
+    private final long[][] stopColorLongCache = new long[NvLottieFormatPolicy.LOTTIE_MAX_GRADIENT_STOPS + 1][];
     private final float[][] stopPosCache = new float[NvLottieFormatPolicy.LOTTIE_MAX_GRADIENT_STOPS + 1][];
     private final float[][] dashCache = new float[NvLottieFormatPolicy.LOTTIE_MAX_DASH_ITEMS * 2 + 1][];
 
@@ -409,7 +412,18 @@ public final class NvLottieView extends View {
         final float radius = Math.max((float) Math.hypot(x1 - x0, y1 - y0), 1e-4f);
         final float fx = evaluator.cmdGradFx[cmdIndex];
         final float fy = evaluator.cmdGradFy[cmdIndex];
-        return new RadialGradient(fx, fy, radius, colors, pos, Shader.TileMode.CLAMP);
+        if (Build.VERSION.SDK_INT >= 31 && Math.hypot(fx - x0, fy - y0) > 1e-4f) {
+            long[] longColors = stopColorLongCache[count];
+            if (longColors == null) {
+                longColors = new long[count];
+                stopColorLongCache[count] = longColors;
+            }
+            for (int i = 0; i < count; i++) {
+                longColors[i] = Color.pack(colors[i]);
+            }
+            return new RadialGradient(fx, fy, 0f, x0, y0, radius, longColors, pos, Shader.TileMode.CLAMP);
+        }
+        return new RadialGradient(x0, y0, radius, colors, pos, Shader.TileMode.CLAMP);
     }
 
     private void configureStroke(int i) {

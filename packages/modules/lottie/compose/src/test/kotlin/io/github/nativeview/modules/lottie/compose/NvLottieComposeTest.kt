@@ -122,6 +122,8 @@ class NvLottieComposeTest {
         val sw = tr(4f)
         val gStart = tr(20f, 50f)
         val gEnd = tr(80f, 50f)
+        val hlLen = tr(50f)
+        val hlAng = tr(45f)
         val dashLen = tr(8f)
 
         val gradFloats = f(0f, 1f, 0f, 0f, 1f, 1f, 0f, 0f, 1f, 1f)
@@ -130,9 +132,9 @@ class NvLottieComposeTest {
             // Layer 0 (matte source): rect + fill
             intArrayOf(NvLottieFormatPolicy.LOTTIE_SHAPE_RECT, pos, sz, rad, none, none, none, none, 0, 0, 1, 0),
             intArrayOf(NvLottieFormatPolicy.LOTTIE_SHAPE_FILL, white, op, none, none, none, none, none, 0, 0, 1, 0),
-            // Layer 1 (matted content): rect + radial grad fill + dashed linear grad stroke + slot fill
+            // Layer 1 (matted content): rect + off-center radial grad fill + dashed linear grad stroke + slot fill
             intArrayOf(NvLottieFormatPolicy.LOTTIE_SHAPE_RECT, pos, sz, rad, none, none, none, none, 0, 0, 1, 0),
-            intArrayOf(NvLottieFormatPolicy.LOTTIE_SHAPE_GRADIENT_FILL, gStart, gEnd, op, none, none, none, none, 0, NvLottieFormatPolicy.LOTTIE_GRADIENT_RADIAL, 1, 0),
+            intArrayOf(NvLottieFormatPolicy.LOTTIE_SHAPE_GRADIENT_FILL, gStart, gEnd, op, hlLen, hlAng, none, none, 0, NvLottieFormatPolicy.LOTTIE_GRADIENT_RADIAL, 1, 0),
             intArrayOf(NvLottieFormatPolicy.LOTTIE_SHAPE_GRADIENT_STROKE, gStart, gEnd, op, sw, none, none, none, 0, 0, style, 1 shl 8),
             intArrayOf(NvLottieFormatPolicy.LOTTIE_SHAPE_FILL, slotColor, op, none, none, none, none, none, 0, 0, 1, 0),
         )

@@ -435,6 +435,161 @@ void test_gradients_dashes_and_mattes() {
   require(cmds[5].paint_kind == nv::lottie_cxx::DrawPaintKind::EndMatteLayer, "EndMatteLayer");
 }
 
+void test_adversarial_validation_and_edge_cases() {
+  // P0-1: Crafted GROUP_START with child_count = 0xFFFF_FFFE (would wrap u32 si += 1 + cnt + 1 -> 0).
+  {
+    AssetBuilder b;
+    b.add_shape({NV_LOTTIE_SHAPE_GROUP_START, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, 0xFFFFFFFEu, 0u, 0u, 0u});
+    b.add_shape({NV_LOTTIE_SHAPE_GROUP_END, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, 0u, 0u, 0u, 0u});
+    b.add_layer(NV_LOTTIE_LAYER_SHAPE, 0u, 2u);
+    const auto bytes = b.build();
+    nv::lottie_cxx::LottiePlayer player;
+    require(!player.set_asset(bytes), "GROUP_START child_count=0xFFFFFFFE rejected by set_asset");
+
+    // Defense-in-depth: direct evaluate_frame on manually populated header must not infinite-loop.
+    std::vector<uint32_t> raw_words(bytes.size() / 4u);
+    std::memcpy(raw_words.data(), bytes.data(), bytes.size());
+    nv::lottie_cxx::LottieHeader hdr{};
+    hdr.width = 100.0f; hdr.height = 100.0f; hdr.fps = 60.0f; hdr.out_frame = 60.0f;
+    hdr.comp_count = 1u; hdr.layer_count = 1u; hdr.shape_count = 2u;
+    hdr.off_comps = NV_LOTTIE_HEADER_WORDS;
+    hdr.off_layers = hdr.off_comps + NV_LOTTIE_COMP_WORDS;
+    hdr.off_shapes = hdr.off_layers + NV_LOTTIE_LAYER_WORDS;
+    nv::lottie_cxx::LottieEvaluator eval;
+    eval.evaluate_frame(raw_words, hdr, 0.0f);
+    require(eval.commands().empty(), "unvalidated corrupt GROUP_START exits safely");
+  }
+
+  // P0-1: GROUP_START missing matching GROUP_END at si + 1 + child_count.
+  {
+    AssetBuilder b;
+    const uint32_t pos = b.add_static_track({50.0f, 50.0f});
+    const uint32_t sz = b.add_static_track({20.0f, 20.0f});
+    b.add_shape({NV_LOTTIE_SHAPE_GROUP_START, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, 0u, 0u, 0u, 0u});
+    b.add_shape({NV_LOTTIE_SHAPE_RECT, pos, sz, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, 0u, 0u, 1u, 0u});
+    b.add_layer(NV_LOTTIE_LAYER_SHAPE, 0u, 2u);
+    nv::lottie_cxx::LottiePlayer player;
+    require(!player.set_asset(b.build()), "GROUP_START without GROUP_END rejected");
+  }
+
+  // P0-2: OOB static track float offset rejected in parse_header / set_asset.
+  {
+    AssetBuilder b;
+    b.tracks.insert(b.tracks.end(), {3u, 99u, 0u, NV_LOTTIE_NONE_INDEX});
+    b.add_layer(NV_LOTTIE_LAYER_NULL, 0u, 0u);
+    nv::lottie_cxx::LottiePlayer player;
+    require(!player.set_asset(b.build()), "OOB track float offset rejected");
+  }
+
+  // P0-2: OOB keyframe range on track rejected.
+  {
+    AssetBuilder b;
+    b.tracks.insert(b.tracks.end(), {1u, 0u, 5u, NV_LOTTIE_NONE_INDEX});
+    b.add_layer(NV_LOTTIE_LAYER_NULL, 0u, 0u);
+    nv::lottie_cxx::LottiePlayer player;
+    require(!player.set_asset(b.build()), "OOB track keyframe count rejected");
+  }
+
+  // P0-2: Cyclic matte layers rejected.
+  {
+    AssetBuilder b;
+    b.add_layer(NV_LOTTIE_LAYER_SOLID, 0u, 0xFFFFFFFFu, 0u, NV_LOTTIE_MATTE_ALPHA, 1u);
+    b.add_layer(NV_LOTTIE_LAYER_SOLID, 0u, 0xFFFFFFFFu, 0u, NV_LOTTIE_MATTE_ALPHA, 0u);
+    nv::lottie_cxx::LottiePlayer player;
+    require(!player.set_asset(b.build()), "cyclic matte layers rejected");
+  }
+
+  // P1-6: Mismatched NVLS slot kind (SCALAR on COLOR slot) ignored; VEC4 supplies alpha.
+  {
+    AssetBuilder b;
+    const uint32_t def_col = b.add_static_track({0.0f, 1.0f, 0.0f});
+    const uint32_t slot_idx = b.add_slot(nv::lottie_cxx::kKeyColorPrimary, NV_LOTTIE_SLOT_COLOR, def_col);
+    const uint32_t fill_col = b.add_static_track({1.0f, 0.0f, 0.0f}, slot_idx);
+    const uint32_t pos = b.add_static_track({50.0f, 50.0f});
+    const uint32_t sz = b.add_static_track({40.0f, 40.0f});
+    b.add_shape({NV_LOTTIE_SHAPE_RECT, pos, sz, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, 0u, 0u, 1u, 0u});
+    b.add_shape({NV_LOTTIE_SHAPE_FILL, fill_col, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, 0u, 0u, 1u, 0u});
+    b.add_layer(NV_LOTTIE_LAYER_SHAPE, 0u, 2u);
+    nv::lottie_cxx::LottiePlayer player;
+    require(player.set_asset(b.build()), "load slot kind test asset");
+    const auto bad_kind_slots = make_slots_blob(
+        {{nv::lottie_cxx::kKeyColorPrimary, NV_LOTTIE_SLOT_SCALAR, 0.5f, 0.0f, 0.0f, 0.0f}});
+    require(player.set_slots(bad_kind_slots), "valid NVLS header accepted");
+    player.step_dt(0.0f);
+    require(player.commands().size() == 1u && player.commands()[0].g == 255u &&
+                player.commands()[0].a == 255u,
+            "mismatched SCALAR slot ignored, falls back to green default track");
+
+    const auto vec4_slots = make_slots_blob(
+        {{nv::lottie_cxx::kKeyColorPrimary, NV_LOTTIE_SLOT_VEC4, 0.0f, 0.0f, 1.0f, 0.5f}});
+    require(player.set_slots(vec4_slots), "valid VEC4 NVLS accepted");
+    player.step_dt(0.0f);
+    require(player.commands().size() == 1u && player.commands()[0].b == 255u &&
+                player.commands()[0].a == 128u,
+            "VEC4 slot supplies RGBA including alpha");
+  }
+
+  // P1-7: Non-uniform scale clamps post-transform radial gradient focal inside 0.99 * r.
+  {
+    AssetBuilder b;
+    const uint32_t pos = b.add_static_track({0.0f, 0.0f});
+    const uint32_t sz = b.add_static_track({40.0f, 40.0f});
+    const uint32_t g_s = b.add_static_track({0.0f, 0.0f});
+    const uint32_t g_e = b.add_static_track({10.0f, 0.0f});
+    const uint32_t hl_len = b.add_static_track({50.0f});
+    const uint32_t hl_ang = b.add_static_track({90.0f});
+    const uint32_t scale_non_uniform = b.add_static_track({100.0f, 1000.0f});
+    const uint32_t gid = b.add_gradient({0.0f, 1.0f, 0.0f, 0.0f, 1.0f,
+                                         1.0f, 0.0f, 0.0f, 1.0f, 1.0f}, 2u);
+    b.add_shape({NV_LOTTIE_SHAPE_GROUP_START, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 scale_non_uniform, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, 2u, 0u, 0u, 0u});
+    b.add_shape({NV_LOTTIE_SHAPE_RECT, pos, sz, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, 0u, 0u, 1u, 0u});
+    b.add_shape({NV_LOTTIE_SHAPE_GRADIENT_FILL, g_s, g_e, NV_LOTTIE_NONE_INDEX, hl_len, hl_ang,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, gid, NV_LOTTIE_GRADIENT_RADIAL, 1u, 0u});
+    b.add_shape({NV_LOTTIE_SHAPE_GROUP_END, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX,
+                 NV_LOTTIE_NONE_INDEX, NV_LOTTIE_NONE_INDEX, 0u, 0u, 0u, 0u});
+    b.add_layer(NV_LOTTIE_LAYER_SHAPE, 0u, 4u);
+    nv::lottie_cxx::LottiePlayer player;
+    require(player.set_asset(b.build()), "load non-uniform radial asset");
+    player.step_dt(0.0f);
+    require(player.commands().size() == 1u, "1 radial gradient fill");
+    const auto& cmd = player.commands()[0];
+    const float r = std::hypot(cmd.grad_ex - cmd.grad_sx, cmd.grad_ey - cmd.grad_sy);
+    const float fd = std::hypot(cmd.grad_fx - cmd.grad_sx, cmd.grad_fy - cmd.grad_sy);
+    require(std::fabs(r - 10.0f) < 1e-3f && fd <= 0.99f * r + 1e-4f && fd > 9.8f,
+            "post-transform radial focal clamped inside 0.99 * r");
+  }
+
+  // P1-9: Explicit reduced_motion_frame clamps to [in_frame, out_frame], not [seg_start, seg_end].
+  {
+    nv::lottie_cxx::LottiePlayer player;
+    require(player.set_asset(make_solid_asset(0x55AAu, 60.0f, 0.0f, 60.0f)), "load solid");
+    player.set_segment(10.0f, 20.0f);
+    player.set_reduced_motion(true, 45.0f);
+    require(std::fabs(player.step_dt(0.0f).frame - 45.0f) < 1e-3f,
+            "explicit reduced_motion_frame outside segment preserved within [in, out]");
+    player.set_reduced_motion(true, 120.0f);
+    require(std::fabs(player.step_dt(0.0f).frame - 60.0f) < 1e-3f,
+            "reduced_motion_frame above out_frame clamped to out_frame");
+    player.set_reduced_motion(true, -1.0f);
+    require(std::fabs(player.step_dt(0.0f).frame - 10.0f) < 1e-3f,
+            "default reduced_motion_frame < 0 uses seg_start");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -444,6 +599,7 @@ int main() {
   test_once_completion_callback_and_replay();
   test_markers_and_slots_and_tint();
   test_gradients_dashes_and_mattes();
+  test_adversarial_validation_and_edge_cases();
   std::cout << "nv_lottie_player_test passed.\n";
   return 0;
 }

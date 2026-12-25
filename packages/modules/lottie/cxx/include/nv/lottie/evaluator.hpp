@@ -13,13 +13,13 @@
 namespace nv::lottie_cxx {
 
 enum class DrawPaintKind : uint8_t {
-  Fill = 0,
-  Stroke = 1,
-  GradientFill = 2,
-  GradientStroke = 3,
-  BeginMatteLayer = 4,
-  BeginMatteMask = 5,
-  EndMatteLayer = 6,
+  Fill,
+  Stroke,
+  GradientFill,
+  GradientStroke,
+  BeginMatteLayer,
+  BeginMatteMask,
+  EndMatteLayer,
 };
 
 struct DrawCommand {
@@ -109,6 +109,21 @@ class LottieEvaluator {
     xf.transform_point(slx, sly, cmd.grad_sx, cmd.grad_sy);
     xf.transform_point(elx, ely, cmd.grad_ex, cmd.grad_ey);
     xf.transform_point(flx, fly, cmd.grad_fx, cmd.grad_fy);
+    if (radial) {
+      const float r = std::hypot(cmd.grad_ex - cmd.grad_sx, cmd.grad_ey - cmd.grad_sy);
+      const float fdx = cmd.grad_fx - cmd.grad_sx;
+      const float fdy = cmd.grad_fy - cmd.grad_sy;
+      const float fd = std::hypot(fdx, fdy);
+      const float max_fd = 0.99f * r;
+      if (r <= 1e-5f) {
+        cmd.grad_fx = cmd.grad_sx;
+        cmd.grad_fy = cmd.grad_sy;
+      } else if (fd > max_fd && fd > 1e-5f) {
+        const float sc = max_fd / fd;
+        cmd.grad_fx = cmd.grad_sx + fdx * sc;
+        cmd.grad_fy = cmd.grad_sy + fdy * sc;
+      }
+    }
   }
 
   static inline void unpack_stroke(uint32_t aux2, DrawCommand& cmd) noexcept {
@@ -217,10 +232,13 @@ class LottieEvaluator {
     for (uint32_t si = start_si; si < end_si;) {
       const size_t sb = h.off_shapes + static_cast<size_t>(si) * NV_LOTTIE_SHAPE_WORDS;
       const uint32_t kind = words[sb];
-      child_indices_.push_back(si);
       if (kind == NV_LOTTIE_SHAPE_GROUP_START) {
-        si += 1u + words[sb + 8] + 1u;
+        const uint32_t child_cnt = words[sb + 8];
+        if (child_cnt >= end_si - si - 1u) break;
+        child_indices_.push_back(si);
+        si += 1u + child_cnt + 1u;
       } else {
+        child_indices_.push_back(si);
         if (kind == NV_LOTTIE_SHAPE_TRIM && (words[sb + 11] & 1u) == 0u) {
           trim = {true, eval_1d(words, h, words[sb + 1], frame, 0.0f, opts),
                   eval_1d(words, h, words[sb + 2], frame, 100.0f, opts),
@@ -272,8 +290,9 @@ class LottieEvaluator {
         eval_2d(words, h, words[sb + 2], frame, 0.0f, 0.0f, opts, px, py);
         eval_2d(words, h, words[sb + 3], frame, 100.0f, 100.0f, opts, sx, sy);
         const float gop = std::clamp(eval_1d(words, h, words[sb + 5], frame, 100.0f, opts) * 0.01f, 0.0f, 1.0f);
-        if (opacity * gop > 1e-4f) {
-          eval_shape_scope(words, h, idx + 1u, idx + 1u + words[sb + 8], frame,
+        const uint32_t child_cnt = words[sb + 8];
+        if (child_cnt < end_si - idx - 1u && opacity * gop > 1e-4f) {
+          eval_shape_scope(words, h, idx + 1u, idx + 1u + child_cnt, frame,
                            xf.mul(Affine2D::from_lottie_transform(
                                ax, ay, px, py, sx, sy, eval_1d(words, h, words[sb + 4], frame, 0.0f, opts))),
                            opacity * gop, trim, depth + 1u, opts);
@@ -306,8 +325,9 @@ class LottieEvaluator {
         if (eff_op <= 1e-4f) continue;
         DrawCommand cmd{};
         if (kind == NV_LOTTIE_SHAPE_GRADIENT_FILL) {
+          const uint32_t g_type = words[sb + 9];
           cmd.paint_kind = DrawPaintKind::GradientFill;
-          cmd.radial = (words[sb + 9] == NV_LOTTIE_GRADIENT_RADIAL);
+          cmd.radial = (g_type == NV_LOTTIE_GRADIENT_RADIAL);
           cmd.even_odd = (words[sb + 10] == 2u);
           eval_gradient_geometry(words, h, cmd.radial, words[sb + 1], words[sb + 2],
                                  words[sb + 4], words[sb + 5], frame, xf, opts, cmd);

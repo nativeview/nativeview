@@ -131,7 +131,7 @@ public final class LottiePlayback {
         out.offGradients = (int) grads;
         out.offDashes = (int) dashes;
         out.offFloats = (int) floats;
-        return true;
+        return LottieValidator.validate(words, out);
     }
 
     /** O(log M) unsigned binary search for a named marker, writing {@code [start, end]} into {@code out2}. */
@@ -214,6 +214,11 @@ public final class LottiePlayback {
 
     /** O(log N) unsigned binary search over validated {@code NVLS} v1 words, writing 4 floats into {@code out4}. */
     public static boolean findSlotOverride(int[] slotWords, long key64, float[] out4) {
+        return findSlotOverride(slotWords, key64, out4, null);
+    }
+
+    /** O(log N) unsigned binary search over validated {@code NVLS} v1 words, writing 4 floats and optional kind. */
+    public static boolean findSlotOverride(int[] slotWords, long key64, float[] out4, int[] outKind) {
         if (slotWords == null
                 || out4 == null
                 || out4.length < 4
@@ -234,10 +239,14 @@ public final class LottiePlayback {
             final long k = (slotWords[base] & 0xFFFFFFFFL) | ((slotWords[base + 1] & 0xFFFFFFFFL) << 32);
             final int cmp = Long.compareUnsigned(k, key64);
             if (cmp == 0) {
-                out4[0] = Float.intBitsToFloat(slotWords[base + 3]);
-                out4[1] = Float.intBitsToFloat(slotWords[base + 4]);
-                out4[2] = Float.intBitsToFloat(slotWords[base + 5]);
-                out4[3] = Float.intBitsToFloat(slotWords[base + 6]);
+                final int kindOff = base + 2;
+                final int valOff = base + 3;
+                if (outKind != null && outKind.length > 0) {
+                    outKind[0] = slotWords[kindOff];
+                }
+                for (int c = 0; c < 4; c++) {
+                    out4[c] = Float.intBitsToFloat(slotWords[valOff + c]);
+                }
                 return true;
             }
             if (cmp < 0) lo = mid + 1;
@@ -389,7 +398,9 @@ public final class LottiePlayback {
         }
 
         if (forceReducedMotion || p.isReducedMotion()) {
-            frame = p.reducedMotionFrame >= 0f ? clamp(p.reducedMotionFrame, segS, segE) : segS;
+            frame = (Float.isFinite(p.reducedMotionFrame) && p.reducedMotionFrame >= 0f)
+                    ? clamp(p.reducedMotionFrame, lo, hi)
+                    : segS;
             active = false;
             return;
         }

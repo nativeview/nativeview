@@ -299,4 +299,117 @@ final class LottieEvaluatorTest {
         assertEquals(255, (eval.cmdArgb[5] >>> 24) & 0xFF);
         assertEquals(LottieEvaluator.CMD_END_MATTE, eval.cmdKind[6]);
     }
+
+    @Test
+    void adversarialValidationSlotKindRadialClampAndReducedMotionBounds() {
+        // P0-1: Crafted GROUP_START with childCount = 0xFFFF_FFFE (-2) rejected and safe if evaluated directly.
+        final V2TestAssetBuilder badGroup = new V2TestAssetBuilder(100f, 100f, 60f, 0f, 60f);
+        final int none = NvLottieFormatPolicy.LOTTIE_NONE_INDEX;
+        badGroup.shapes.add(new int[] {
+                NvLottieFormatPolicy.LOTTIE_SHAPE_GROUP_START, none, none, none, none, none, none, none,
+                0xFFFF_FFFE, 0, 0, 0
+        });
+        badGroup.shapes.add(new int[] {
+                NvLottieFormatPolicy.LOTTIE_SHAPE_GROUP_END, none, none, none, none, none, none, none,
+                0, 0, 0, 0
+        });
+        badGroup.addShapeLayer(0, 2, none, none, 0, NvLottieFormatPolicy.LOTTIE_MATTE_NONE, none);
+        final int[] badGroupWords = badGroup.buildWords();
+        assertFalse(LottiePlayback.parseHeader(badGroupWords, new LottiePlayback.Header()));
+
+        // Direct evaluator defense-in-depth must not loop on corrupt childCount.
+        final LottiePlayback.Header manualH = new LottiePlayback.Header();
+        manualH.width = 100f; manualH.height = 100f; manualH.fps = 60f; manualH.outFrame = 60f;
+        manualH.compCount = 1; manualH.layerCount = 1; manualH.shapeCount = 2;
+        manualH.offComps = NvLottieFormatPolicy.LOTTIE_HEADER_WORDS;
+        manualH.offLayers = manualH.offComps + NvLottieFormatPolicy.LOTTIE_COMP_WORDS;
+        manualH.offShapes = manualH.offLayers + NvLottieFormatPolicy.LOTTIE_LAYER_WORDS;
+        final LottieEvaluator safeEval = new LottieEvaluator();
+        safeEval.evaluateFrame(badGroupWords, manualH, 0f);
+        assertEquals(0, safeEval.cmdCount);
+
+        // P1-6: Mismatched NVLS slot kind (SCALAR on COLOR slot) ignored; VEC4 supplies alpha.
+        final V2TestAssetBuilder slotB = new V2TestAssetBuilder(100f, 100f, 60f, 0f, 60f);
+        final int pos = slotB.addStaticTrack(50f, 50f);
+        final int sz = slotB.addStaticTrack(40f, 40f);
+        final int rad = slotB.addStaticTrack(0f);
+        final int op = slotB.addStaticTrack(100f);
+        final int green = slotB.addStaticTrack(0f, 1f, 0f, 1f);
+        final int primarySlot = slotB.addSlot("color.primary", NvLottieFormatPolicy.LOTTIE_SLOT_COLOR, green);
+        final int inlineCol = slotB.addStaticTrack(1f, 0f, 0f);
+        slotB.bindTrackSlot(inlineCol, primarySlot);
+        final int s0 = slotB.addShapeRect(pos, sz, rad);
+        slotB.addShapeFill(inlineCol, op, 1);
+        slotB.addShapeLayer(s0, 2, none, op, 0, NvLottieFormatPolicy.LOTTIE_MATTE_NONE, none);
+        final int[] slotAssetWords = slotB.buildWords();
+        final LottiePlayback.Header slotH = new LottiePlayback.Header();
+        assertTrue(LottiePlayback.parseHeader(slotAssetWords, slotH));
+
+        final int[] scalarOverride = new LottiePlayback.SlotOverridesBuilder()
+                .withScalar("color.primary", 0.5f)
+                .buildWords();
+        safeEval.evaluateFrame(slotAssetWords, slotH, 0f, scalarOverride, false, 0, false);
+        assertEquals(1, safeEval.cmdCount);
+        assertEquals(0xFF00FF00, safeEval.cmdArgb[0]);
+
+        final int[] vec4Override = new LottiePlayback.SlotOverridesBuilder()
+                .withVec4("color.primary", 0f, 0f, 1f, 0.5f)
+                .buildWords();
+        safeEval.evaluateFrame(slotAssetWords, slotH, 0f, vec4Override, false, 0, false);
+        assertEquals(1, safeEval.cmdCount);
+        assertEquals(0x800000FF, safeEval.cmdArgb[0]);
+
+        // P1-7: Non-uniform scale clamps post-transform radial focal inside 0.99 * radius.
+        final V2TestAssetBuilder radB = new V2TestAssetBuilder(100f, 100f, 60f, 0f, 60f);
+        final int rPos = radB.addStaticTrack(0f, 0f);
+        final int rSz = radB.addStaticTrack(40f, 40f);
+        final int rRad = radB.addStaticTrack(0f);
+        final int rOp = radB.addStaticTrack(100f);
+        final int gS = radB.addStaticTrack(0f, 0f);
+        final int gE = radB.addStaticTrack(10f, 0f);
+        final int hlL = radB.addStaticTrack(50f);
+        final int hlA = radB.addStaticTrack(90f);
+        final int nuScale = radB.addStaticTrack(100f, 1000f);
+        final int gid = radB.addStaticGradient(0f, 1f, 0f, 0f, 1f, 1f, 0f, 0f, 1f, 1f);
+        radB.shapes.add(new int[] {
+                NvLottieFormatPolicy.LOTTIE_SHAPE_GROUP_START, none, none, nuScale, none, none, none, none,
+                2, 0, 0, 0
+        });
+        radB.addShapeRect(rPos, rSz, rRad);
+        radB.addShapeGradFill(gS, gE, rOp, hlL, hlA, gid, NvLottieFormatPolicy.LOTTIE_GRADIENT_RADIAL, 1);
+        radB.shapes.add(new int[] {
+                NvLottieFormatPolicy.LOTTIE_SHAPE_GROUP_END, none, none, none, none, none, none, none,
+                0, 0, 0, 0
+        });
+        radB.addShapeLayer(0, 4, none, rOp, 0, NvLottieFormatPolicy.LOTTIE_MATTE_NONE, none);
+        final int[] radWords = radB.buildWords();
+        final LottiePlayback.Header radH = new LottiePlayback.Header();
+        assertTrue(LottiePlayback.parseHeader(radWords, radH));
+        safeEval.evaluateFrame(radWords, radH, 0f);
+        assertEquals(1, safeEval.cmdCount);
+        final float rr = (float) Math.hypot(
+                safeEval.cmdGradX1[0] - safeEval.cmdGradX0[0],
+                safeEval.cmdGradY1[0] - safeEval.cmdGradY0[0]);
+        final float fd = (float) Math.hypot(
+                safeEval.cmdGradFx[0] - safeEval.cmdGradX0[0],
+                safeEval.cmdGradFy[0] - safeEval.cmdGradY0[0]);
+        assertEquals(10f, rr, 1e-3f);
+        assertTrue(fd <= 0.99f * rr + 1e-4f && fd > 9.8f);
+
+        // P1-9: Explicit reducedMotionFrame clamps to [inFrame, outFrame], not [segStart, segEnd].
+        final LottiePlayback pb = new LottiePlayback();
+        final LottieProps rmOutsideSeg = new LottieProps(
+                1, true, NvLottieTables.Values.LottieLoopMode.LOOP,
+                NvLottieTables.Values.LottieFit.CONTAIN, NvLottiePolicy.LOTTIE_FLAG_REDUCED_MOTION,
+                1f, -1f, 10f, 20f, 45f, 0);
+        pb.step(rmOutsideSeg, slotH, 0f, false);
+        assertEquals(45f, pb.frame, 1e-4f);
+
+        final LottieProps rmDefault = new LottieProps(
+                1, true, NvLottieTables.Values.LottieLoopMode.LOOP,
+                NvLottieTables.Values.LottieFit.CONTAIN, NvLottiePolicy.LOTTIE_FLAG_REDUCED_MOTION,
+                1f, -1f, 10f, 20f, -1f, 0);
+        pb.step(rmDefault, slotH, 0f, false);
+        assertEquals(10f, pb.frame, 1e-4f);
+    }
 }

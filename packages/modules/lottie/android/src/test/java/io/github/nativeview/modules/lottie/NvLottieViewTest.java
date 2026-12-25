@@ -207,6 +207,8 @@ public final class NvLottieViewTest {
         final int grad = b.addStaticGradient(0f, 1f, 0f, 0f, 1f, 1f, 0f, 0f, 1f, 1f);
         final int gStart = b.addStaticTrack(20f, 50f);
         final int gEnd = b.addStaticTrack(80f, 50f);
+        final int hlLen = b.addStaticTrack(50f);
+        final int hlAng = b.addStaticTrack(45f);
         final int dashLen = b.addStaticTrack(8f);
         final int firstDash = b.addDash(NvLottieFormatPolicy.LOTTIE_DASH_LENGTH, dashLen);
 
@@ -219,11 +221,11 @@ public final class NvLottieViewTest {
                 NvLottieFormatPolicy.LOTTIE_MATTE_NONE,
                 NvLottieFormatPolicy.LOTTIE_NONE_INDEX);
 
-        // Layer 1: matted radial gradient fill + dashed linear gradient stroke + slot-bound fill.
+        // Layer 1: matted off-center radial gradient fill (API 31+ two-point) + dashed linear gradient stroke + slot-bound fill.
         final int s1 = b.addShapeRect(pos, sz, rad);
         b.addShapeGradFill(
                 gStart, gEnd, op100,
-                NvLottieFormatPolicy.LOTTIE_NONE_INDEX, NvLottieFormatPolicy.LOTTIE_NONE_INDEX,
+                hlLen, hlAng,
                 grad, NvLottieFormatPolicy.LOTTIE_GRADIENT_RADIAL, 1);
         b.addShapeGradStroke(
                 gStart, gEnd, op100, sw, NvLottieFormatPolicy.LOTTIE_NONE_INDEX,
