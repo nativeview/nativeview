@@ -35,7 +35,7 @@ use crate::cargo_env::{build_artifact_with_rustc_args, AppContext, BuildProfile,
 
 #[allow(unused_imports)]
 pub(crate) use config::{
-    apply_plist_build_number, render_export_options_plist, resolve_asc_auth, resolve_asc_auth_from,
+    apply_plist_build_number, resolve_asc_auth, resolve_asc_auth_from,
     validate_build_number, AscAuthKey, IosExportMethod,
 };
 #[allow(unused_imports)]

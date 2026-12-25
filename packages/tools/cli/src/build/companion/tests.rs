@@ -3,13 +3,9 @@ use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{AndroidShell, LinkMode, NvManifest, WindowsArch};
 
-use super::apple::find_exported_ipa;
 use super::commands::{
-    build_appimagetool_command, build_ios_archive_command, build_ios_export_archive_command,
-    build_ios_sim_zip_command, build_macos_dmg_command, build_makeappx_command,
-    macos_dmg_arch_label, parse_mobileprovision_specifier, render_ios_export_options_plist,
-    resolve_ios_companion_mode, stage_linux_appdir, IosArchiveSigningOptions,
-    IosCompanionPackageMode, IosXcodeAuthKey,
+    build_appimagetool_command, build_makeappx_command, resolve_ios_companion_mode,
+    stage_linux_appdir, IosCompanionPackageMode,
 };
 use super::plan::format_companion_plan_with_env;
 use super::{
@@ -18,7 +14,14 @@ use super::{
     COMPANION_ANDROID_LIB_FILE, COMPANION_RUNTIME_PACKAGE,
 };
 use crate::build::android::compose::render_compose_build_gradle;
+use crate::build::apple::ios_device::{AscAuthKey, IosExportMethod};
 use crate::build::host_cache::HostShell;
+use crate::build::package::ios::{
+    build_ios_archive_command, build_ios_export_archive_command, build_ios_sim_zip_command,
+    find_exported_ipa, parse_mobileprovision_specifier, render_ios_export_options_plist,
+    IosArchiveSigningOptions,
+};
+use crate::build::package::macos::macos_arch_label;
 use crate::build::signing::{MapEnv, SigningCliArgs};
 use crate::build::target::{AppBuildOptions, BuildTarget, ResolvedBuildPlan};
 use crate::cargo_env::{AppSelector, BuildProfile};
@@ -259,7 +262,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         resolve_ios_companion_mode(&manifest, &ios_plan, None, &ios_signed_env).unwrap(),
         IosCompanionPackageMode::SignedIpa(IosArchiveSigningOptions {
             team_id: "A1B2C3D4E5".to_owned(),
-            export_method: "app-store-connect",
+            export_method: IosExportMethod::AppStoreConnect,
             provisioning_profile_specifier: Some("11112222-3333-4444-5555-666677778888".to_owned()),
             code_sign_identity: Some("Apple Distribution: Native View".to_owned()),
             asc_auth_key: None,
@@ -542,9 +545,10 @@ fn linux_appdir_staging_and_packaging_command_builders() {
 
     // ExportOptions.plist, mobileprovision parsing, IPA lookup, Mach-O universal check & commands.
     let plist = render_ios_export_options_plist(
-        "A1B2C3D4E5",
-        "org.nativeview.companion",
-        "app-store-connect",
+        IosExportMethod::AppStoreConnect,
+        false,
+        Some("A1B2C3D4E5"),
+        Some("org.nativeview.companion"),
         Some("Companion Dist"),
     );
     assert!(plist.contains("<string>app-store-connect</string>"));
@@ -566,21 +570,16 @@ fn linux_appdir_staging_and_packaging_command_builders() {
     fs::write(&fat_bin, [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2]).unwrap();
     let thin_bin = tmp.path().join("thin-bin");
     fs::write(&thin_bin, [0xCF, 0xFA, 0xED, 0xFE, 0, 0, 0, 0]).unwrap();
-    assert_eq!(macos_dmg_arch_label(Some(&fat_bin)), "universal");
-    assert_eq!(macos_dmg_arch_label(Some(&thin_bin)), std::env::consts::ARCH);
-    assert_eq!(macos_dmg_arch_label(None), std::env::consts::ARCH);
+    assert_eq!(macos_arch_label(Some(&fat_bin)), "universal");
+    assert_eq!(macos_arch_label(Some(&thin_bin)), std::env::consts::ARCH);
+    assert_eq!(macos_arch_label(None), std::env::consts::ARCH);
 
-    assert_eq!(
-        build_macos_dmg_command(Path::new("/s"), "Native View Companion", Path::new("/o.dmg"))
-            .format_redacted(),
-        "hdiutil create -volname Native View Companion -srcfolder /s -ov -format UDZO /o.dmg"
-    );
     let asc_opts = IosArchiveSigningOptions {
         team_id: "A1B2C3D4E5".to_owned(),
-        export_method: "app-store-connect",
+        export_method: IosExportMethod::AppStoreConnect,
         provisioning_profile_specifier: None,
         code_sign_identity: None,
-        asc_auth_key: Some(IosXcodeAuthKey {
+        asc_auth_key: Some(AscAuthKey {
             key_path: PathBuf::from("/k.p8"),
             key_id: "KID1".to_owned(),
             issuer_id: "ISS1".to_owned(),
@@ -589,6 +588,8 @@ fn linux_appdir_staging_and_packaging_command_builders() {
     let arch_str = build_ios_archive_command(
         Path::new("/a.xcodeproj"),
         "NativeViewCompanion",
+        "Release",
+        None,
         Path::new("/a.xcarchive"),
         &asc_opts,
     )
@@ -597,7 +598,7 @@ fn linux_appdir_staging_and_packaging_command_builders() {
     let exp_str = build_ios_export_archive_command(
         Path::new("/a.xcarchive"),
         Path::new("/ExportOptions.plist"),
-        Path::new("/out"),
+        Some(Path::new("/out")),
         &asc_opts,
     )
     .format_redacted();

@@ -8,11 +8,18 @@ use nativeview_cli::manifest::{EntitlementValue, NvManifest, WindowsArch};
 use super::android::companion_android_lib_rustc_args;
 use super::commands::{
     android_companion_aab_path, android_companion_apk_path, build_appimagetool_command,
-    build_ios_archive_command, build_ios_export_archive_command, build_ios_sim_zip_command,
-    build_macos_dmg_command, build_makeappx_command, ios_ipa_path, ios_sim_zip_path,
-    linux_appimage_path, macos_dmg_arch_label, macos_dmg_path, resolve_ios_companion_mode,
-    windows_msix_path, windows_portable_zip_path, IosCompanionPackageMode,
+    build_makeappx_command, linux_appimage_path, resolve_ios_companion_mode, windows_msix_path,
+    windows_portable_zip_path, IosCompanionPackageMode,
 };
+use crate::build::apple::macos_dmg::{
+    build_macos_dmg_convert_command, build_macos_dmg_create_command, resolved_dmg_volume_name,
+    should_enable_dmg_auto_install,
+};
+use crate::build::package::ios::{
+    build_ios_archive_command, build_ios_export_archive_command, build_ios_sim_zip_command,
+    ios_ipa_path, ios_sim_zip_path,
+};
+use crate::build::package::macos::{macos_arch_label, macos_dmg_path};
 use super::{
     android_abi_rust_triple, companion_android_lib_spec, companion_cmake_configure_args,
     companion_host_cache_dir, companion_ios_runtime_spec, companion_ios_sim_cache_dir,
@@ -213,9 +220,14 @@ fn format_macos_plan(
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    let arch_label = macos_dmg_arch_label(prebuilt_bin.as_deref());
+    let arch_label = macos_arch_label(prebuilt_bin.as_deref());
     let dmg = macos_dmg_path(&plan.out_dir, &exe, &info.package_version, arch_label, unsigned);
-    let dmg_cmd = build_macos_dmg_command(&plan.out_dir.join(".dmg-stage"), &manifest.resolved_name(&info), &dmg);
+    let vol = resolved_dmg_volume_name(manifest, &info);
+    let auto_install = should_enable_dmg_auto_install(manifest);
+    let rw_dmg = plan.out_dir.join(".dmg-work/rw.dmg");
+    let dmg_create =
+        build_macos_dmg_create_command(&plan.out_dir.join(".dmg-work/stage"), &vol, &rw_dmg);
+    let dmg_convert = build_macos_dmg_convert_command(&rw_dmg, &dmg);
 
     out.push_str(&format!(
         "[3/3] macOS Companion .app + .dmg\n\
@@ -223,13 +235,15 @@ fn format_macos_plan(
          \x20 bundle_id {bundle_id}\n\
          \x20 schemes   {}\n\
          \x20 domains   {}\n\
-         \x20 dmg       {}\n\
+         \x20 dmg       {} (auto_install={auto_install})\n\
+         \x20 cmd       {}\n\
          \x20 cmd       {}\n",
         bundle.display(),
         manifest.apple.url_schemes.join(", "),
         associated_domains_summary(manifest, false),
         dmg.display(),
-        dmg_cmd.format_redacted(),
+        dmg_create.format_redacted(),
+        dmg_convert.format_redacted(),
     ));
     if unsigned {
         out.push_str("  fallback  ad-hoc unsigned fallback (set APPLE_DEV_ID_CERT_P12 / NV_SIGN_APPLE_IDENTITY for Developer ID + notarytool)\n");
@@ -391,11 +405,19 @@ fn format_ios_plan(
     if xcode_only {
         out.push_str("  skip      --xcode-only\n");
     } else if let IosCompanionPackageMode::SignedIpa(ref ios_signing) = mode {
-        let arch = build_ios_archive_command(&xcodeproj, &exe, &archive, ios_signing);
+        let arch = build_ios_archive_command(
+            &xcodeproj,
+            &exe,
+            "Release",
+            None,
+            &archive,
+            ios_signing,
+        );
+        let export_dir = plan.out_dir.join("ipa-export");
         let exp = build_ios_export_archive_command(
             &archive,
             &plan.out_dir.join("ExportOptions.plist"),
-            &plan.out_dir.join("ipa-export"),
+            Some(&export_dir),
             ios_signing,
         );
         let style = if ios_signing.provisioning_profile_specifier.is_some() {
@@ -406,7 +428,7 @@ fn format_ios_plan(
         out.push_str(&format!(
             "  signing   team={}, method={}, style={style}\n  cmd       {}\n  cmd       {}\n",
             ios_signing.team_id,
-            ios_signing.export_method,
+            ios_signing.export_method.as_str(),
             arch.format_redacted(),
             exp.format_redacted(),
         ));

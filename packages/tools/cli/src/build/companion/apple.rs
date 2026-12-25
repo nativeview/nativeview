@@ -1,18 +1,15 @@
-//! Live macOS (`.app` + `.dmg`) and iOS (`.ipa` or `ios-sim` `.app.zip`) Companion packaging.
+//! Live macOS (`.app` + `.dmg`) and iOS (`.ipa` or `ios-sim` `.app.zip`) Companion packaging,
+//! delegating packaging primitives to `crate::build::package::{macos, ios}`.
 
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 use nativeview_cli::manifest::NvManifest;
 
-use super::commands::{
-    build_ios_archive_command, build_ios_export_archive_command, build_ios_sim_zip_command,
-    build_macos_dmg_command, ios_ipa_path, ios_sim_zip_path, macos_dmg_arch_label, macos_dmg_path,
-    render_ios_export_options_plist, resolve_ios_companion_mode, IosCompanionPackageMode,
-};
+use super::commands::{resolve_ios_companion_mode, IosCompanionPackageMode};
 use super::desktop::build_desktop_companion_shell;
 use super::{
     companion_ios_runtime_spec, companion_ios_sim_cache_dir,
@@ -26,9 +23,7 @@ use crate::build::apple::ios_bundle::{
 use crate::build::apple::ios_device::{
     build_host_archive, parse_ios_link_manifest, IOS_STATIC_HOST_CMAKE_TARGET,
 };
-use crate::build::apple::macos_bundle::{
-    package_macos_app_bundle, run_checked as run_apple_checked, MacosBundleSpec,
-};
+use crate::build::apple::macos_bundle::run_checked as run_apple_checked;
 use crate::build::apple::xcode_proj::emit_ios_xcode_project;
 use crate::build::apple::xcode_script::IosXcodeProjectSpec;
 use crate::build::export_pkg::native_libs::IOS_DEVICE_RUST_TARGET;
@@ -36,9 +31,16 @@ use crate::build::host_cache::{
     cmake_build_args, expected_cmake_generator, has_ninja_on_path, locate_cmake_shell_binary,
     reset_stale_cmake_cache, HostShell,
 };
+use crate::build::package::ios::{
+    build_ios_sim_zip_command, execute_ios_archive_and_export, ios_ipa_path, ios_sim_zip_path,
+    record_ios_package_manifest, IosArchiveExportSpec, IosManifestInputs,
+};
+use crate::build::package::macos::{
+    package_macos, resolve_macos_pkg_signing_identity, MacosPackageSpec,
+};
+use crate::build::package::PackageFormat;
 use crate::build::signing::apple::{
-    build_apple_notarize_commands, resolve_apple_signing, ApplePlatform, ResolvedAppleMode,
-    ResolvedAppleSigning,
+    resolve_apple_signing, ApplePlatform, ResolvedAppleMode, ResolvedAppleSigning,
 };
 use crate::build::signing::{run_resolved_command, OsEnv};
 use crate::build::target::{
@@ -88,76 +90,33 @@ pub(crate) fn build_macos_companion(
         bin
     };
     let info = app.manifest_app_info();
-    // Sign the `.app` first; defer notarization to the `.dmg` below so we notarize once.
-    let app_signing = ResolvedAppleSigning { notarize: None, ..signing.clone() };
-    let bundle = package_macos_app_bundle(&MacosBundleSpec {
+    let pkg_installer_id = resolve_macos_pkg_signing_identity(manifest, &OsEnv);
+    let packaged = package_macos(&MacosPackageSpec {
         out_dir: &plan.out_dir,
         manifest_dir: &app.manifest_dir,
         manifest,
         info: &info,
         shell: HostShell::Macos,
         shell_binary: &shell_bin,
+        universal_inputs: None,
         app_dylib: None,
         build_number: None,
         strip_symbols: plan.release,
-        signing: &app_signing,
-        auto_install_from_dmg: false,
-        skip_notarize: false,
+        formats: &[PackageFormat::App, PackageFormat::Dmg],
+        signing: &signing,
+        pkg_installer_identity: pkg_installer_id.as_deref(),
+        channel: "stable",
     })?;
-
-    let unsigned = !matches!(signing.mode, ResolvedAppleMode::Certificate { .. });
-    let executable = manifest.resolved_executable(&info);
-    let arch_label = macos_dmg_arch_label(prebuilt_bin.as_deref());
-    let dmg_path =
-        macos_dmg_path(&plan.out_dir, &executable, &info.package_version, arch_label, unsigned);
-    let dmg_stage = plan.out_dir.join(".dmg-stage");
-    if dmg_stage.exists() {
-        let _ = fs::remove_dir_all(&dmg_stage);
-    }
-    fs::create_dir_all(&dmg_stage)
-        .map_err(|e| format!("failed to create '{}': {e}", dmg_stage.display()))?;
-    run_apple_checked(
-        "ditto",
-        &[
-            bundle.app_bundle.display().to_string(),
-            dmg_stage.join(format!("{executable}.app")).display().to_string(),
-        ],
-    )?;
-    #[cfg(unix)]
-    {
-        let _ = std::os::unix::fs::symlink("/Applications", dmg_stage.join("Applications"));
-    }
-    let dmg_cmd = build_macos_dmg_command(&dmg_stage, &manifest.resolved_name(&info), &dmg_path);
-    run_resolved_command(&dmg_cmd, &BTreeMap::new())?;
-    let _ = fs::remove_dir_all(&dmg_stage);
-
-    if let ResolvedAppleMode::Certificate { ref identity, timestamp, ref keychain, .. } =
-        signing.mode
-    {
-        let mut sign_dmg = crate::build::signing::ResolvedCommand::new("codesign");
-        sign_dmg.args(["--force", "--sign", identity.as_str()]);
-        if timestamp {
-            sign_dmg.arg("--timestamp");
-        }
-        if let Some(kc) = keychain {
-            sign_dmg.args(["--keychain", &kc.display().to_string()]);
-        }
-        sign_dmg.arg(dmg_path.display().to_string());
-        run_resolved_command(&sign_dmg, &BTreeMap::new())?;
-    }
-
-    if let Some(ref notarize) = signing.notarize {
-        let cmds = build_apple_notarize_commands(notarize, &dmg_path, &dmg_path);
-        for cmd in cmds.into_iter().skip(1) {
-            run_resolved_command(&cmd, &BTreeMap::new())?;
-        }
-    }
+    let dmg_path = packaged
+        .dmg_path
+        .ok_or_else(|| "macOS Companion packaging did not produce a .dmg artifact".to_owned())?;
+    let signed = matches!(signing.mode, ResolvedAppleMode::Certificate { .. });
 
     Ok(BuiltAppArtifact::CompanionPackage {
         target: BuildTarget::Macos,
         primary_artifact: dmg_path,
-        secondary_artifacts: vec![bundle.app_bundle],
-        signed: !unsigned,
+        secondary_artifacts: vec![packaged.app_bundle],
+        signed,
         signing_summary: signing.mode_summary(),
     })
 }
@@ -229,6 +188,13 @@ pub(crate) fn build_ios_sim_companion(
     )?;
     let zip = ios_sim_zip_path(&plan.out_dir, &manifest.resolved_executable(&info), &info.package_version);
     run_resolved_command(&build_ios_sim_zip_command(&bundle.app_bundle, &zip), &BTreeMap::new())?;
+    let _ = record_ios_package_manifest(
+        &plan.out_dir,
+        manifest,
+        &info,
+        "stable",
+        IosManifestInputs { sim_zip_path: Some(&zip), ..IosManifestInputs::default() },
+    )?;
 
     Ok(BuiltAppArtifact::CompanionPackage {
         target: BuildTarget::IosSim,
@@ -355,34 +321,40 @@ pub(crate) fn build_ios_companion(
     let IosCompanionPackageMode::SignedIpa(ios_signing) = mode else {
         return build_ios_sim_companion(app, sdk_root, manifest, plan);
     };
-    let archive_path = plan.out_dir.join(format!("{executable}.xcarchive"));
-    let export_dir = plan.out_dir.join("ipa-export");
-    if export_dir.exists() {
-        let _ = fs::remove_dir_all(&export_dir);
-    }
-    let export_plist = plan.out_dir.join("ExportOptions.plist");
-    fs::write(
-        &export_plist,
-        render_ios_export_options_plist(
-            &ios_signing.team_id,
-            &bundle_id,
-            ios_signing.export_method,
-            ios_signing.provisioning_profile_specifier.as_deref(),
-        ),
-    )
-    .map_err(|e| format!("failed to write '{}': {e}", export_plist.display()))?;
-
-    run_resolved_command(
-        &build_ios_archive_command(&xcode_out.xcodeproj_dir, &executable, &archive_path, &ios_signing),
-        &BTreeMap::new(),
-    )?;
-    run_resolved_command(
-        &build_ios_export_archive_command(&archive_path, &export_plist, &export_dir, &ios_signing),
-        &BTreeMap::new(),
-    )?;
-    let exported_ipa = find_exported_ipa(&export_dir, &executable)?;
+    let exported = execute_ios_archive_and_export(&IosArchiveExportSpec {
+        out_dir: &plan.out_dir,
+        xcodeproj_dir: &xcode_out.xcodeproj_dir,
+        scheme_name: &executable,
+        configuration: "Release",
+        derived_data: None,
+        bundle_id: &bundle_id,
+        clip_exe: None,
+        standalone_app_clip: false,
+        signing: &ios_signing,
+        run_export: true,
+        upload: false,
+        export_dir_name: "ipa-export",
+    })?;
+    let exported_ipa = exported.ipa_path.ok_or_else(|| {
+        format!(
+            "xcodebuild -exportArchive succeeded but no .ipa file was found in '{}'",
+            plan.out_dir.join("ipa-export").display()
+        )
+    })?;
     let final_ipa = ios_ipa_path(&plan.out_dir, &executable, &info.package_version);
     copy_file_ensuring_parent(&exported_ipa, &final_ipa)?;
+    let _ = record_ios_package_manifest(
+        &plan.out_dir,
+        manifest,
+        &info,
+        "stable",
+        IosManifestInputs {
+            archive_path: Some(&exported.archive_path),
+            ipa_path: Some(&final_ipa),
+            sim_zip_path: None,
+            signed: true,
+        },
+    )?;
 
     let style = if ios_signing.provisioning_profile_specifier.is_some() {
         "manual"
@@ -392,33 +364,12 @@ pub(crate) fn build_ios_companion(
     Ok(BuiltAppArtifact::CompanionPackage {
         target: BuildTarget::Ios,
         primary_artifact: final_ipa,
-        secondary_artifacts: vec![archive_path, xcode_out.xcodeproj_dir],
+        secondary_artifacts: vec![exported.archive_path, xcode_out.xcodeproj_dir],
         signed: true,
         signing_summary: format!(
             "team={}, method={}, style={style}",
-            ios_signing.team_id, ios_signing.export_method
+            ios_signing.team_id,
+            ios_signing.export_method.as_str()
         ),
-    })
-}
-
-/// Locates the exported `.ipa` inside `export_dir`, preferring `<executable>.ipa` and returning an
-/// error if `xcodebuild -exportArchive` produced no `.ipa` file.
-pub(crate) fn find_exported_ipa(export_dir: &Path, executable: &str) -> Result<PathBuf, String> {
-    let preferred = export_dir.join(format!("{executable}.ipa"));
-    if preferred.is_file() {
-        return Ok(preferred);
-    }
-    let mut ipas: Vec<PathBuf> = fs::read_dir(export_dir)
-        .map_err(|e| format!("failed to read iOS export directory '{}': {e}", export_dir.display()))?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("ipa"))
-        .collect();
-    ipas.sort();
-    ipas.into_iter().next().ok_or_else(|| {
-        format!(
-            "xcodebuild -exportArchive succeeded but no .ipa file was found in '{}'",
-            export_dir.display()
-        )
     })
 }

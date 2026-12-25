@@ -21,7 +21,7 @@ use super::macos_bundle::run_checked;
 use crate::build::signing::apple::{
     build_apple_dmg_codesign_commands, build_apple_dmg_notarize_commands, ResolvedAppleSigning,
 };
-use crate::build::signing::run_resolved_command;
+use crate::build::signing::{run_resolved_command, ResolvedCommand};
 
 const DMG_WINDOW_WIDTH: u32 = 640;
 const DMG_WINDOW_HEIGHT: u32 = 373;
@@ -34,6 +34,10 @@ pub(crate) struct MacosDmgSpec<'a> {
     pub info: &'a ManifestAppInfo,
     pub app_bundle: &'a Path,
     pub signing: &'a ResolvedAppleSigning,
+    /// Optional explicit output `.dmg` path (defaults to `<out_dir>/<Executable>.dmg`).
+    pub dmg_path: Option<&'a Path>,
+    /// Single-icon auto-install layout (`true`) vs two-icon drag-to-Applications (`false`).
+    pub auto_install: bool,
 }
 
 /// Output artifact metadata from [`package_macos_dmg`].
@@ -262,17 +266,70 @@ fn detach_mount_best_effort(mount_point: &Path) {
     }
 }
 
+/// Builds the `hdiutil create` command producing the intermediate read-write HFS+ UDIF image.
+pub(crate) fn build_macos_dmg_create_command(
+    stage_dir: &Path,
+    volume_name: &str,
+    rw_dmg: &Path,
+) -> ResolvedCommand {
+    let mut cmd = ResolvedCommand::new("hdiutil");
+    cmd.args([
+        "create",
+        "-srcfolder",
+        &stage_dir.display().to_string(),
+        "-volname",
+        volume_name,
+        "-fs",
+        "HFS+",
+        "-format",
+        "UDRW",
+        "-ov",
+        &rw_dmg.display().to_string(),
+    ]);
+    cmd
+}
+
+/// Builds the `hdiutil convert` command producing the final compressed UDZO `.dmg`.
+pub(crate) fn build_macos_dmg_convert_command(
+    rw_dmg: &Path,
+    dmg_path: &Path,
+) -> ResolvedCommand {
+    let mut cmd = ResolvedCommand::new("hdiutil");
+    cmd.args([
+        "convert",
+        &rw_dmg.display().to_string(),
+        "-format",
+        "UDZO",
+        "-imagekey",
+        "zlib-level=9",
+        "-ov",
+        "-o",
+        &dmg_path.display().to_string(),
+    ]);
+    cmd
+}
+
 /// Packages a signed macOS `.app` bundle into a compressed UDIF `.dmg`, applies Finder layout,
 /// signs the `.dmg` when certificate signing is active, and optionally notarizes + staples it.
 pub(crate) fn package_macos_dmg(spec: &MacosDmgSpec<'_>) -> Result<MacosDmgOutput, String> {
-    let MacosDmgSpec { out_dir, manifest_dir, manifest, info, app_bundle, signing } = *spec;
+    let MacosDmgSpec {
+        out_dir,
+        manifest_dir,
+        manifest,
+        info,
+        app_bundle,
+        signing,
+        dmg_path: dmg_path_override,
+        auto_install,
+    } = *spec;
     let app_bundle_name = app_bundle
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| format!("invalid app bundle path '{}'", app_bundle.display()))?;
-    let auto_install = should_enable_dmg_auto_install(manifest);
     let volume_name = resolved_dmg_volume_name(manifest, info);
-    let dmg_path = resolved_dmg_path(out_dir, manifest, info);
+    let dmg_path = dmg_path_override
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| resolved_dmg_path(out_dir, manifest, info));
 
     let pid = std::process::id();
     let work_dir = out_dir.join(format!(".dmg-work-{pid}"));
@@ -312,21 +369,10 @@ pub(crate) fn package_macos_dmg(spec: &MacosDmgSpec<'_>) -> Result<MacosDmgOutpu
         )?;
 
         // 3. Create read-write HFS+ UDIF image.
-        run_checked(
-            "hdiutil",
-            &[
-                "create".to_owned(),
-                "-srcfolder".to_owned(),
-                stage_dir.display().to_string(),
-                "-volname".to_owned(),
-                volume_name.clone(),
-                "-fs".to_owned(),
-                "HFS+".to_owned(),
-                "-format".to_owned(),
-                "UDRW".to_owned(),
-                "-ov".to_owned(),
-                rw_dmg.display().to_string(),
-            ],
+        let empty_env = BTreeMap::new();
+        run_resolved_command(
+            &build_macos_dmg_create_command(&stage_dir, &volume_name, &rw_dmg),
+            &empty_env,
         )?;
 
         // 4. Mount RW image and apply Finder `.DS_Store` layout (best-effort when headless).
@@ -367,23 +413,9 @@ pub(crate) fn package_macos_dmg(spec: &MacosDmgSpec<'_>) -> Result<MacosDmgOutpu
         if dmg_path.exists() {
             let _ = fs::remove_file(&dmg_path);
         }
-        run_checked(
-            "hdiutil",
-            &[
-                "convert".to_owned(),
-                rw_dmg.display().to_string(),
-                "-format".to_owned(),
-                "UDZO".to_owned(),
-                "-imagekey".to_owned(),
-                "zlib-level=9".to_owned(),
-                "-ov".to_owned(),
-                "-o".to_owned(),
-                dmg_path.display().to_string(),
-            ],
-        )?;
+        run_resolved_command(&build_macos_dmg_convert_command(&rw_dmg, &dmg_path), &empty_env)?;
 
         // 6. Sign `.dmg` (when certificate signing is active) and optionally notarize + staple.
-        let empty_env = BTreeMap::new();
         for cmd in &build_apple_dmg_codesign_commands(signing, &dmg_path) {
             run_resolved_command(cmd, &empty_env)?;
         }

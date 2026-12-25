@@ -57,10 +57,14 @@ LINKFLAG:-liconv
 
 #[test]
 fn export_options_plist_covers_all_methods_upload_export_and_plutil_lint() {
-    let asc_upload = render_export_options_plist(
+    use crate::build::package::ios::render_ios_export_options_plist;
+
+    let asc_upload = render_ios_export_options_plist(
         IosExportMethod::AppStoreConnect,
         true,
         Some("A1B2C3D4E5"),
+        None,
+        None,
     );
     assert!(asc_upload.contains("<key>destination</key>\n  <string>upload</string>"));
     assert!(asc_upload.contains("<key>method</key>\n  <string>app-store-connect</string>"));
@@ -69,33 +73,39 @@ fn export_options_plist_covers_all_methods_upload_export_and_plutil_lint() {
     assert!(asc_upload.contains("<key>manageAppVersionAndBuildNumber</key>\n  <false/>"));
     assert!(asc_upload.contains("<key>uploadSymbols</key>\n  <true/>"));
 
-    let asc_export = render_export_options_plist(
+    let asc_export = render_ios_export_options_plist(
         IosExportMethod::AppStoreConnect,
         false,
         Some("A1B2C3D4E5"),
+        None,
+        None,
     );
     assert!(asc_export.contains("<key>destination</key>\n  <string>export</string>"));
     assert!(asc_export.contains("<key>method</key>\n  <string>app-store-connect</string>"));
     assert!(asc_export.contains("<key>uploadSymbols</key>\n  <true/>"));
 
-    let ad_hoc = render_export_options_plist(
+    let ad_hoc = render_ios_export_options_plist(
         IosExportMethod::AdHoc,
         false,
         Some("A1B2C3D4E5"),
+        None,
+        None,
     );
     assert!(ad_hoc.contains("<key>destination</key>\n  <string>export</string>"));
     assert!(ad_hoc.contains("<key>method</key>\n  <string>ad-hoc</string>"));
     assert!(!ad_hoc.contains("uploadSymbols"));
 
-    let dev = render_export_options_plist(IosExportMethod::Development, false, None);
+    let dev = render_ios_export_options_plist(IosExportMethod::Development, false, None, None, None);
     assert!(dev.contains("<key>destination</key>\n  <string>export</string>"));
     assert!(dev.contains("<key>method</key>\n  <string>development</string>"));
     assert!(!dev.contains("teamID"));
 
-    let ent = render_export_options_plist(
+    let ent = render_ios_export_options_plist(
         IosExportMethod::Enterprise,
         false,
         Some("TEAM999999"),
+        None,
+        None,
     );
     assert!(ent.contains("<key>method</key>\n  <string>enterprise</string>"));
     assert!(ent.contains("<key>teamID</key>\n  <string>TEAM999999</string>"));

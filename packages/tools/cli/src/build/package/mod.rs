@@ -5,11 +5,19 @@
 
 pub(crate) mod archive;
 mod delta;
+pub(crate) mod ios;
+pub(crate) mod macos;
 mod zip;
+
+#[cfg(test)]
+mod apple_tests;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
+use nativeview_hash::hex_lower;
+use ring::digest::{Context as Sha256Context, SHA256};
 use serde::{Deserialize, Serialize};
 
 /// Canonical filename of the artifact inventory emitted into every packaging output directory.
@@ -166,6 +174,64 @@ impl PackageFormat {
             Self::SwManifest => ".json",
         }
     }
+
+    /// Canonical MIME content type for HTTP/CDN uploads (directory bundles return `None`).
+    #[must_use]
+    pub(crate) const fn content_type(self) -> Option<&'static str> {
+        match self {
+            Self::Dmg => Some("application/x-apple-diskimage"),
+            Self::Pkg | Self::Ipa | Self::Msix | Self::ExeInstaller | Self::AppImage => {
+                Some("application/octet-stream")
+            }
+            Self::TarZst => Some("application/zstd"),
+            Self::Zip | Self::SimZip => Some("application/zip"),
+            Self::AppInstaller => Some("application/appinstaller"),
+            Self::Deb => Some("application/vnd.debian.binary-package"),
+            Self::Rpm => Some("application/x-rpm"),
+            Self::Apk => Some("application/vnd.android.package-archive"),
+            Self::Aab => Some("application/octet-stream"),
+            Self::SwManifest => Some("application/json"),
+            Self::App | Self::Xcarchive | Self::Pwa | Self::Extension => None,
+        }
+    }
+}
+
+/// Resolves the canonical artifact filename stem (`[package].artifact_name` or resolved executable).
+#[must_use]
+pub(crate) fn resolved_artifact_stem(manifest: &NvManifest, info: &ManifestAppInfo) -> String {
+    manifest
+        .package
+        .artifact_name
+        .clone()
+        .unwrap_or_else(|| manifest.resolved_executable(info))
+}
+
+fn hash_dir_deterministic(root: &Path) -> Result<(String, u64), String> {
+    let mut entries = Vec::new();
+    archive::collect_dir_entries_recursive(root, root, &mut entries)?;
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut ctx = Sha256Context::new(&SHA256);
+    let mut total_bytes: u64 = 0;
+    for entry in entries {
+        ctx.update(&(entry.path.len() as u64).to_le_bytes());
+        ctx.update(entry.path.as_bytes());
+        ctx.update(&entry.mode.to_le_bytes());
+        match entry.kind {
+            archive::ArchiveEntryKind::Directory => ctx.update(&[0]),
+            archive::ArchiveEntryKind::Symlink(target) => {
+                ctx.update(&[1]);
+                ctx.update(&(target.len() as u64).to_le_bytes());
+                ctx.update(target.as_bytes());
+            }
+            archive::ArchiveEntryKind::File(bytes) => {
+                ctx.update(&[2]);
+                ctx.update(&(bytes.len() as u64).to_le_bytes());
+                ctx.update(&bytes);
+                total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+            }
+        }
+    }
+    Ok((hex_lower(ctx.finish().as_ref()), total_bytes))
 }
 
 /// Metadata for a single packaged deliverable emitted by `nv package`.
@@ -194,6 +260,44 @@ pub(crate) struct PackageArtifact {
     /// Optional MIME content type for HTTP uploads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_type: Option<String>,
+}
+
+impl PackageArtifact {
+    /// Builds a [`PackageArtifact`] by computing the exact SHA-256 hex digest and byte size of a
+    /// packaged file or directory bundle (`.app`, `.xcarchive`) on disk.
+    pub(crate) fn from_path(
+        format: PackageFormat,
+        target: impl Into<String>,
+        arch: impl Into<String>,
+        path: &Path,
+        signed: bool,
+        signature_path: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let meta = fs::metadata(path)
+            .map_err(|e| format!("failed to stat artifact '{}': {e}", path.display()))?;
+        let (sha256, size_bytes) = if meta.is_dir() {
+            hash_dir_deterministic(path)?
+        } else {
+            crate::release::crypto::sha256_file_hex(path).map_err(|e| e.to_string())?
+        };
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| format!("invalid artifact filename '{}'", path.display()))?
+            .to_owned();
+        Ok(Self {
+            format,
+            target: target.into(),
+            arch: arch.into(),
+            path: path.to_path_buf(),
+            filename,
+            sha256,
+            size_bytes,
+            signed,
+            signature_path,
+            content_type: format.content_type().map(str::to_owned),
+        })
+    }
 }
 
 /// Top-level `package-artifacts.json` inventory produced by `nv package` and consumed by
@@ -264,5 +368,52 @@ impl PackageManifest {
             .map_err(|e| format!("failed to write '{}': {e}", tmp_path.display()))?;
         fs::rename(&tmp_path, path)
             .map_err(|e| format!("failed to move '{}' to '{}': {e}", tmp_path.display(), path.display()))
+    }
+
+    /// Inserts or replaces an artifact matching `(format, target, arch, filename)`.
+    pub(crate) fn upsert_artifact(&mut self, artifact: PackageArtifact) {
+        if let Some(existing) = self.artifacts.iter_mut().find(|a| {
+            a.format == artifact.format
+                && a.target == artifact.target
+                && a.arch == artifact.arch
+                && a.filename == artifact.filename
+        }) {
+            *existing = artifact;
+        } else {
+            self.artifacts.push(artifact);
+        }
+    }
+
+    /// Reads an existing `<out_dir>/package-artifacts.json` when it matches the same app/version/
+    /// channel, merges `artifacts`, and writes it back atomically.
+    pub(crate) fn upsert_and_write(
+        out_dir: &Path,
+        app_name: &str,
+        app_id: &str,
+        version: &str,
+        channel: &str,
+        artifacts: &[PackageArtifact],
+    ) -> Result<PathBuf, String> {
+        let manifest_path = out_dir.join(PACKAGE_ARTIFACTS_FILENAME);
+        let mut manifest = if manifest_path.is_file() {
+            match Self::read_file(&manifest_path) {
+                Ok(existing)
+                    if existing.app_id == app_id
+                        && existing.version == version
+                        && existing.channel == channel =>
+                {
+                    existing
+                }
+                _ => Self::new(app_name, app_id, version, channel),
+            }
+        } else {
+            Self::new(app_name, app_id, version, channel)
+        };
+        manifest.app_name = app_name.to_owned();
+        for artifact in artifacts {
+            manifest.upsert_artifact(artifact.clone());
+        }
+        manifest.write_file(&manifest_path)?;
+        Ok(manifest_path)
     }
 }

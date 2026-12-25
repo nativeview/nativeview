@@ -267,6 +267,8 @@ fn execute_build(
                     info: &info,
                     app_bundle: &bundle.app_bundle,
                     signing: &apple_signing,
+                    dmg_path: None,
+                    auto_install: auto_install_from_dmg,
                 })?;
                 Some(dmg.dmg_path)
             } else {

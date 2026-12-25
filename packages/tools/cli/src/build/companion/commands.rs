@@ -1,40 +1,25 @@
-//! Pure output-path helpers, packaging command builders, iOS ExportOptions.plist rendering,
-//! signing-fallback resolvers, and Linux AppDir staging for `nv build --companion`.
+//! Companion-specific output-path helpers, signing-fallback resolver, Windows/Linux packaging
+//! command builders, and Linux AppDir staging for `nv build --companion`.
+//!
+//! Apple/iOS packaging primitives (`macos_arch_label`, `is_macho_universal_binary`,
+//! `parse_mobileprovision_specifier`, `render_ios_export_options_plist`, `xcodebuild` commands)
+//! live in `crate::build::package::{macos, ios}`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest, WindowsArch};
-use nativeview_codegen::xml_escape;
 
+use crate::build::apple::ios_device::IosExportMethod;
 use crate::build::apple::macos_bundle::set_mode;
-use crate::build::signing::apple::{resolve_apple_signing, ApplePlatform, ResolvedAppleMode};
-use crate::build::signing::{resolve_first_env, EnvLookup, ResolvedCommand};
 use crate::build::artwork::linux_icon_png;
+use crate::build::package::ios::{
+    resolve_ios_asc_auth_key, resolve_provisioning_profile_specifier, IosArchiveSigningOptions,
+};
+use crate::build::signing::apple::{resolve_apple_signing, ApplePlatform, ResolvedAppleMode};
+use crate::build::signing::{EnvLookup, ResolvedCommand};
 use crate::build::target::ResolvedBuildPlan;
 use crate::build::web_bundle::copy_file_ensuring_parent;
-
-/// Optional App Store Connect API key credentials for `xcodebuild -allowProvisioningUpdates`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct IosXcodeAuthKey {
-    pub key_path: PathBuf,
-    pub key_id: String,
-    pub issuer_id: String,
-}
-
-/// Resolved signing inputs for `xcodebuild archive` and `-exportArchive`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct IosArchiveSigningOptions {
-    pub team_id: String,
-    pub export_method: &'static str,
-    /// Provisioning profile specifier (UUID or Name) for Manual signing when a
-    /// `.mobileprovision` profile is supplied (`NV_SIGN_APPLE_PROVISIONING_PROFILE`).
-    pub provisioning_profile_specifier: Option<String>,
-    /// Optional code-signing identity (e.g. `"Apple Distribution: ..."`) for Manual signing.
-    pub code_sign_identity: Option<String>,
-    /// Optional App Store Connect API key for Automatic signing in headless CI.
-    pub asc_auth_key: Option<IosXcodeAuthKey>,
-}
 
 /// Selected iOS Companion packaging mode based on signing availability.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,68 +28,6 @@ pub(crate) enum IosCompanionPackageMode {
     SignedIpa(IosArchiveSigningOptions),
     /// Graceful fallback when Apple distribution signing secrets are unset.
     SimulatorZipFallback { reason: String },
-}
-
-/// Extracts a top-level `<key>K</key><string>V</string>` value from an Apple XML plist slice.
-fn plist_string_value(xml: &str, key: &str) -> Option<String> {
-    let key_tag = format!("<key>{key}</key>");
-    let after_key = xml.split_once(&key_tag)?.1;
-    let trimmed = after_key.trim_start();
-    let after_open = trimmed.strip_prefix("<string>")?;
-    let val = after_open.split_once("</string>")?.0.trim();
-    if val.is_empty() {
-        return None;
-    }
-    Some(
-        val.replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&apos;", "'"),
-    )
-}
-
-/// Extracts the provisioning profile `UUID` (or `Name` fallback) from the embedded XML plist
-/// inside a CMS-signed `.mobileprovision` file without shelling out to `security`.
-pub(crate) fn parse_mobileprovision_specifier(bytes: &[u8]) -> Option<String> {
-    let start = bytes.windows(6).position(|w| w == b"<plist")?;
-    let end_tag = b"</plist>";
-    let rel_end = bytes[start..].windows(end_tag.len()).position(|w| w == end_tag)?;
-    let xml = std::str::from_utf8(&bytes[start..start + rel_end + end_tag.len()]).ok()?;
-    plist_string_value(xml, "UUID").or_else(|| plist_string_value(xml, "Name"))
-}
-
-fn resolve_provisioning_profile_specifier(
-    profile_path: Option<&Path>,
-    env: &dyn EnvLookup,
-) -> Option<String> {
-    if let Some((_, explicit)) =
-        resolve_first_env(env, &["NV_SIGN_APPLE_PROVISIONING_PROFILE_SPECIFIER"])
-    {
-        return Some(explicit);
-    }
-    let path = profile_path?;
-    if let Ok(bytes) = fs::read(path)
-        && let Some(spec) = parse_mobileprovision_specifier(&bytes)
-    {
-        return Some(spec);
-    }
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if ext.eq_ignore_ascii_case("mobileprovision") || ext.eq_ignore_ascii_case("provisionprofile") {
-        path.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).map(str::to_owned)
-    } else {
-        Some(path.display().to_string())
-    }
-}
-
-fn resolve_ios_asc_auth_key(env: &dyn EnvLookup) -> Option<IosXcodeAuthKey> {
-    let (_, key_path) =
-        resolve_first_env(env, &["APPLE_ASC_API_KEY_PATH", "NV_SIGN_APPLE_API_KEY_PATH"])?;
-    let (_, key_id) =
-        resolve_first_env(env, &["APPLE_ASC_API_KEY_ID", "NV_SIGN_APPLE_API_KEY_ID"])?;
-    let (_, issuer_id) =
-        resolve_first_env(env, &["APPLE_ASC_API_ISSUER", "NV_SIGN_APPLE_API_ISSUER"])?;
-    Some(IosXcodeAuthKey { key_path: PathBuf::from(key_path), key_id, issuer_id })
 }
 
 /// Resolves whether a `--target ios --companion` build emits a signed `.ipa` or falls back to
@@ -136,9 +59,9 @@ pub(crate) fn resolve_ios_companion_mode(
             || code_sign_identity.is_some()
             || asc_auth_key.is_some()
         {
-            "app-store-connect"
+            IosExportMethod::AppStoreConnect
         } else {
-            "development"
+            IosExportMethod::Development
         };
         return Ok(IosCompanionPackageMode::SignedIpa(IosArchiveSigningOptions {
             team_id,
@@ -152,58 +75,6 @@ pub(crate) fn resolve_ios_companion_mode(
         reason: "no Apple Team ID / distribution signing configured; falling back to ios-sim .app.zip"
             .to_owned(),
     })
-}
-
-/// Returns `true` when `path` begins with a Mach-O universal ("fat") binary header magic.
-pub(crate) fn is_macho_universal_binary(path: &Path) -> bool {
-    use std::io::Read;
-    let Ok(mut file) = fs::File::open(path) else {
-        return false;
-    };
-    let mut magic = [0u8; 4];
-    if file.read_exact(&mut magic).is_err() {
-        return false;
-    }
-    matches!(
-        magic,
-        [0xCA, 0xFE, 0xBA, 0xBE]
-            | [0xBE, 0xBA, 0xFE, 0xCA]
-            | [0xCA, 0xFE, 0xBA, 0xBF]
-            | [0xBF, 0xBA, 0xFE, 0xCA]
-    )
-}
-
-/// Resolves the macOS `.dmg` architecture label: `"universal"` when a universal
-/// `NV_COMPANION_PREBUILT_SHELL_BIN` is supplied, otherwise the current host `env::consts::ARCH`.
-pub(crate) fn macos_dmg_arch_label(prebuilt_shell_bin: Option<&Path>) -> &'static str {
-    if let Some(path) = prebuilt_shell_bin
-        && (!path.exists() || is_macho_universal_binary(path))
-    {
-        return "universal";
-    }
-    std::env::consts::ARCH
-}
-
-/// Output `.dmg` path for macOS Companion builds.
-pub(crate) fn macos_dmg_path(
-    out_dir: &Path,
-    executable: &str,
-    version: &str,
-    arch_label: &str,
-    unsigned: bool,
-) -> PathBuf {
-    let suffix = if unsigned { "-unsigned" } else { "" };
-    out_dir.join(format!("{executable}-v{version}-{arch_label}{suffix}.dmg"))
-}
-
-/// Output `.ipa` path for signed iOS Companion builds.
-pub(crate) fn ios_ipa_path(out_dir: &Path, executable: &str, version: &str) -> PathBuf {
-    out_dir.join(format!("{executable}-v{version}.ipa"))
-}
-
-/// Output `.app.zip` path for `ios-sim` Companion builds (or iOS unsigned fallback).
-pub(crate) fn ios_sim_zip_path(out_dir: &Path, executable: &str, version: &str) -> PathBuf {
-    out_dir.join(format!("{executable}-v{version}-ios-sim.app.zip"))
 }
 
 /// Output `.apk` path for Android Companion builds.
@@ -252,163 +123,6 @@ pub(crate) fn linux_appimage_path(
     arch: &str,
 ) -> PathBuf {
     out_dir.join(format!("{executable}-v{version}-{arch}.AppImage"))
-}
-
-/// Builds the `hdiutil create` command for packaging a macOS `.dmg` from a staged directory.
-pub(crate) fn build_macos_dmg_command(
-    stage_dir: &Path,
-    volume_name: &str,
-    dmg_path: &Path,
-) -> ResolvedCommand {
-    let mut cmd = ResolvedCommand::new("hdiutil");
-    cmd.args([
-        "create",
-        "-volname",
-        volume_name,
-        "-srcfolder",
-        &stage_dir.display().to_string(),
-        "-ov",
-        "-format",
-        "UDZO",
-        &dmg_path.display().to_string(),
-    ]);
-    cmd
-}
-
-/// Renders an Xcode `ExportOptions.plist` for `xcodebuild -exportArchive`.
-pub(crate) fn render_ios_export_options_plist(
-    team_id: &str,
-    bundle_id: &str,
-    method: &str,
-    provisioning_profile_name: Option<&str>,
-) -> String {
-    let mut out = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-         <plist version=\"1.0\">\n\
-         <dict>\n\
-         \x20 <key>method</key>\n\
-         \x20 <string>{}</string>\n\
-         \x20 <key>teamID</key>\n\
-         \x20 <string>{}</string>\n\
-         \x20 <key>signingStyle</key>\n\
-         \x20 <string>{}</string>\n\
-         \x20 <key>stripSwiftSymbols</key>\n\
-         \x20 <true/>\n",
-        xml_escape(method),
-        xml_escape(team_id),
-        if provisioning_profile_name.is_some() { "manual" } else { "automatic" },
-    );
-    if let Some(profile) = provisioning_profile_name {
-        out.push_str(&format!(
-            "  <key>provisioningProfiles</key>\n\
-             \x20 <dict>\n\
-             \x20   <key>{}</key>\n\
-             \x20   <string>{}</string>\n\
-             \x20 </dict>\n",
-            xml_escape(bundle_id),
-            xml_escape(profile),
-        ));
-    }
-    out.push_str("</dict>\n</plist>\n");
-    out
-}
-
-/// Builds the `xcodebuild archive` command for a signed iOS Companion build.
-pub(crate) fn build_ios_archive_command(
-    xcodeproj: &Path,
-    scheme: &str,
-    archive_path: &Path,
-    signing: &IosArchiveSigningOptions,
-) -> ResolvedCommand {
-    let mut cmd = ResolvedCommand::new("xcodebuild");
-    cmd.args([
-        "-project",
-        &xcodeproj.display().to_string(),
-        "-scheme",
-        scheme,
-        "-configuration",
-        "Release",
-        "-sdk",
-        "iphoneos",
-        "-destination",
-        "generic/platform=iOS",
-        "-archivePath",
-        &archive_path.display().to_string(),
-    ]);
-    if let Some(ref profile) = signing.provisioning_profile_specifier {
-        let identity = signing.code_sign_identity.as_deref().unwrap_or("Apple Distribution");
-        cmd.args([
-            "CODE_SIGN_STYLE=Manual",
-            &format!("PROVISIONING_PROFILE_SPECIFIER={profile}"),
-            &format!("CODE_SIGN_IDENTITY={identity}"),
-        ]);
-    } else {
-        cmd.arg("-allowProvisioningUpdates");
-        if let Some(ref auth) = signing.asc_auth_key {
-            cmd.args([
-                "-authenticationKeyPath",
-                &auth.key_path.display().to_string(),
-                "-authenticationKeyID",
-                &auth.key_id,
-                "-authenticationKeyIssuerID",
-                &auth.issuer_id,
-            ]);
-        }
-    }
-    cmd.args([
-        &format!("DEVELOPMENT_TEAM={}", signing.team_id),
-        "NV_SKIP_CARGO_PHASE=1",
-        "archive",
-    ]);
-    cmd
-}
-
-/// Builds the `xcodebuild -exportArchive` command emitting an `.ipa`.
-pub(crate) fn build_ios_export_archive_command(
-    archive_path: &Path,
-    export_options_plist: &Path,
-    export_dir: &Path,
-    signing: &IosArchiveSigningOptions,
-) -> ResolvedCommand {
-    let mut cmd = ResolvedCommand::new("xcodebuild");
-    cmd.args([
-        "-exportArchive",
-        "-archivePath",
-        &archive_path.display().to_string(),
-        "-exportOptionsPlist",
-        &export_options_plist.display().to_string(),
-        "-exportPath",
-        &export_dir.display().to_string(),
-    ]);
-    if signing.provisioning_profile_specifier.is_none() {
-        cmd.arg("-allowProvisioningUpdates");
-        if let Some(ref auth) = signing.asc_auth_key {
-            cmd.args([
-                "-authenticationKeyPath",
-                &auth.key_path.display().to_string(),
-                "-authenticationKeyID",
-                &auth.key_id,
-                "-authenticationKeyIssuerID",
-                &auth.issuer_id,
-            ]);
-        }
-    }
-    cmd
-}
-
-/// Builds the `ditto` command archiving an `ios-sim` `.app` bundle into `.app.zip`.
-pub(crate) fn build_ios_sim_zip_command(app_bundle: &Path, zip_path: &Path) -> ResolvedCommand {
-    let mut cmd = ResolvedCommand::new("ditto");
-    cmd.args([
-        "-c",
-        "-k",
-        "--sequesterRsrc",
-        "--keepParent",
-        &app_bundle.display().to_string(),
-        &zip_path.display().to_string(),
-    ]);
-    cmd
 }
 
 /// Builds the `MakeAppx pack` command packaging a staged Windows MSIX directory.
