@@ -1,8 +1,11 @@
 //! Ergonomic `nativeview-view` modifiers ([`NodeGlassExt`], [`GlassModifier`], [`glass_modifier`])
 //! and [`GlassEffectContainer`] component for attaching `nv.glass` rows reactively.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use nativeview_abi::ColorRgba;
-use nativeview_store::NodeId;
+use nativeview_store::{NodeId, Transaction};
 use nativeview_view::{
     component, table_cleanup, table_effect, AnyView, IntoProp, Modifier, ModifierList, MountCx,
     Node, Prop, View,
@@ -25,37 +28,40 @@ pub fn glass_modifier<M>(spec: impl IntoProp<Option<GlassSpec>, M>) -> GlassModi
 
 impl Modifier for GlassModifier {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        // Several glass modifiers can sit on one node (a button's variant and its caller's own):
+        // `None` takes back only the glass this one attached.
+        let attached = Rc::new(Cell::new(false));
+        let detach = {
+            let attached = Rc::clone(&attached);
+            move |tx: &mut Transaction<'_>, node: NodeId| {
+                if attached.replace(false) && tx.store().has::<Glass>(node) {
+                    tx.detach::<Glass>(node);
+                }
+            }
+        };
         match self.spec {
+            Prop::Static(None) => return,
             Prop::Static(Some(spec)) => {
                 spec.apply_to(cx.tx(), node);
-            }
-            Prop::Static(None) => {
-                if cx.tx().store().has::<Glass>(node) {
-                    cx.tx().detach::<Glass>(node);
-                }
+                attached.set(true);
             }
             reactive => {
                 let copy = reactive.into_copy();
+                let detach = detach.clone();
                 table_effect(
                     move || copy.get(),
-                    |tx, nid, opt| match *opt {
-                        Some(spec) => spec.apply_to(tx, nid),
-                        None => {
-                            if tx.store().has::<Glass>(nid) {
-                                tx.detach::<Glass>(nid);
-                            }
+                    move |tx, nid, opt| match *opt {
+                        Some(spec) => {
+                            spec.apply_to(tx, nid);
+                            attached.set(true);
                         }
+                        None => detach(tx, nid),
                     },
                 )
                 .apply(cx, node);
             }
         }
-        table_cleanup(|tx, nid| {
-            if tx.store().has::<Glass>(nid) {
-                tx.detach::<Glass>(nid);
-            }
-        })
-        .apply(cx, node);
+        table_cleanup(detach).apply(cx, node);
     }
 }
 

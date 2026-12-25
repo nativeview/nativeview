@@ -106,17 +106,19 @@ pub fn IconButton(
     };
     let body = AnyView::new((content, busy_indicator(loading, spinner_class)));
 
-    let mut with = with;
-    with.push(glass_interactive_mod(move || {
+    // The caller's modifiers come last, so a glass of their own wins over the variant's.
+    let mut mods = ModifierList::new();
+    mods.push(glass_interactive_mod(move || {
         variant.get() == ButtonVariant::Glass
     }));
+    mods.extend_list(with);
 
     let mut pressable = Pressable::builder()
         .id(id)
         .test_id(test_id)
         .data_slot("icon-button-root")
         .class(btn_class)
-        .with(with)
+        .with(mods)
         .disabled(disabled)
         .loading(loading)
         .button_type(button_type)

@@ -517,4 +517,46 @@ mod tests {
             .count();
         assert_eq!(glass_count_flat, 1, "Only explicit ButtonVariant::Glass remains when ChromeMaterial::Flat");
     }
+
+    #[cfg(all(feature = "glass", feature = "button"))]
+    #[test]
+    fn a_button_keeps_the_glass_its_caller_gives_it() {
+        use nativeview_abi::{FrameId, SurfaceId};
+        use nativeview_backend_headless::HeadlessBackend;
+        use nativeview_glass::{glass_modifier, Glass, GlassSpec, GlassVariant};
+        use nativeview_reactive::LocalSignal;
+        use nativeview_view::{view, ModifierList, ReactiveSurface};
+
+        use crate::{Button, ButtonVariant, IconButton};
+
+        let handle: std::rc::Rc<core::cell::Cell<Option<LocalSignal<GlassSpec>>>> = Default::default();
+        let handle_in = std::rc::Rc::clone(&handle);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let glass = LocalSignal::new(GlassSpec::clear());
+            handle_in.set(Some(glass));
+            let own = move || ModifierList::new().with(glass_modifier(move || Some(glass.get())));
+            view! {
+                IconButton(accessibility_label: "Ghost", with: own())
+                IconButton(accessibility_label: "Glass", variant: ButtonVariant::Glass, with: own())
+                IconButton(
+                    accessibility_label: "Fixed",
+                    with: ModifierList::new().with(glass_modifier(Some(GlassSpec::clear()))),
+                )
+                Button(with: own) { "Text" }
+                IconButton(accessibility_label: "None")
+            }
+        });
+        let mut backend = HeadlessBackend::new();
+        let variants = |surface: &ReactiveSurface| {
+            let store = surface.store();
+            store.live_nodes().filter_map(|id| store.try_row::<Glass>(id)).map(|row| row.variant()).collect::<Vec<_>>()
+        };
+        surface.commit_to(FrameId(1), &mut backend).unwrap();
+        assert_eq!(variants(&surface), [GlassVariant::Clear; 4]);
+
+        surface.runtime().run(|| handle.get().unwrap().set(GlassSpec::regular()));
+        surface.commit_to(FrameId(2), &mut backend).unwrap();
+        let now = variants(&surface);
+        assert_eq!(now.iter().filter(|v| **v == GlassVariant::Regular).count(), 3, "{now:?}");
+    }
 }

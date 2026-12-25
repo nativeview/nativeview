@@ -7,7 +7,7 @@ use nativeview_reactive::Callback;
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::AriaTriState;
 use nativeview_view::{
-    component, AnyView, ModifierFn, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp, View,
+    component, AnyView, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp, View,
 };
 
 use crate::components::actions::{
@@ -135,10 +135,12 @@ pub fn Button(
     let drawn = move || {
         let slots = slots.clone();
         let action = action.clone();
-        let mut with = with.call();
-        with.push(glass_interactive_mod(move || {
+        // The caller's modifiers come last, so a glass of their own wins over the variant's.
+        let mut mods = ModifierList::new();
+        mods.push(glass_interactive_mod(move || {
             variant.get() == ButtonVariant::Glass
         }));
+        mods.extend_list(with.call());
         // Only a childless button can switch modes, so rich children mount exactly once.
         let children = children.take().unwrap_or_else(AnyView::empty);
         let recipe_theme = try_use_recipe_theme();
@@ -191,7 +193,7 @@ pub fn Button(
             .test_id(test_id)
             .data_slot("button-root")
             .class(root_class)
-            .with(with)
+            .with(mods)
             .disabled(disabled)
             .loading(loading)
             .button_type(button_type)
