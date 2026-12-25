@@ -8,7 +8,7 @@
 //! - `primitives/icon.rs::Icon`: square vector icon sized via `dim = size.resolved_px(&theme)` (`theme.scaled_control_px`)
 //! - `forms.rs::Switch`: `track_style` (`track_h`) & `thumb_style` (`thumb_dim`) scaled geometry only
 //! - `sheet/mod.rs::Sheet`: `sheet_style` (`sheet_h`) detent only
-//! - Anchored overlay viewport clamping (`overlays/mod.rs::apply_anchored_viewport_bounds`):
+//! - Anchored overlay viewport clamping (`overlays/helpers.rs::apply_anchored_viewport_bounds`):
 //!   the single shared helper applying viewport-computed `.max_height_px(mh)` to anchored overlays
 //! - [`GEOMETRY`]: audited functions whose heights are geometry (divider thickness, hardware pane
 //!   sizes, document or canvas coordinates), never a text box
@@ -143,7 +143,7 @@ pub fn scan_dynamic_type_fixed_height(
                 return matches!(
                     (self.rel, fn_name, binding),
                     (
-                        "packages/framework/ui/src/components/overlays/mod.rs",
+                        "packages/framework/ui/src/components/overlays/helpers.rs",
                         "apply_anchored_viewport_bounds",
                         "style"
                     )
@@ -332,7 +332,7 @@ mod tests {
         let ast = syn::parse_file(overlay_src).expect("parse synthetic overlays");
         let mut out = Vec::new();
         scan_dynamic_type_fixed_height(
-            "packages/framework/ui/src/components/overlays/mod.rs",
+            "packages/framework/ui/src/components/overlays/helpers.rs",
             overlay_src,
             &ast,
             &mut out,

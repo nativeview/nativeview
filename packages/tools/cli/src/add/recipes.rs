@@ -11,7 +11,7 @@
 
 use std::sync::LazyLock;
 
-use nativeview_blocks::source::{BlockSource, BlockSourceKind, BLOCK_SOURCES};
+use nativeview_blocks::source::{BlockSource, BLOCK_SOURCES};
 use nativeview_style_syntax::closest_match;
 use nativeview_ui::source::{ComponentSource, COMPONENT_SOURCES};
 
@@ -104,15 +104,6 @@ fn ui_component_features(name: &str) -> &'static [&'static str] {
     }
 }
 
-fn map_block_kind(kind: BlockSourceKind) -> RegistryItemKind {
-    match kind {
-        BlockSourceKind::Block => RegistryItemKind::Block,
-        BlockSourceKind::Hook => RegistryItemKind::Hook,
-        BlockSourceKind::Theme => RegistryItemKind::Theme,
-        BlockSourceKind::Effect => RegistryItemKind::Effect,
-    }
-}
-
 /// All 43 built-in copy-in components (24 from `nativeview-ui`), hooks (2), theme packs (3),
 /// starter blocks (8), and motion/visual effects (6 from `nativeview-blocks`).
 pub static BUILTIN_RECIPES: LazyLock<Vec<ComponentRecipe>> = LazyLock::new(|| {
@@ -130,7 +121,7 @@ pub static BUILTIN_RECIPES: LazyLock<Vec<ComponentRecipe>> = LazyLock::new(|| {
     for block in BLOCK_SOURCES {
         recipes.push(ComponentRecipe {
             name: block.name,
-            kind: map_block_kind(block.kind),
+            kind: RegistryItemKind::from_label(block.kind),
             description: block.description,
             registry_deps: block.registry_deps,
             ui_features: &[],

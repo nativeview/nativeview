@@ -1,4 +1,4 @@
-//! Copy-in 120 Hz motion effect: sliding-pill tabs (`animated-tabs-pill`).
+//! Copy-in motion effect: sliding-pill tabs (`animated-tabs-pill`).
 //! Composes `nativeview_ui::{TabsRoot, TabList, TabTrigger, TabPanel}` with `nativeview_motion::SpringSpec`.
 
 use nativeview_abi::Dimension;

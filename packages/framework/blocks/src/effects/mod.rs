@@ -1,4 +1,4 @@
-//! Curated 120 Hz motion and visual effects built on `nativeview-motion` and `nativeview-ui`.
+//! Curated motion and visual effects built on `nativeview-motion` and `nativeview-ui`.
 
 pub mod animated_tabs_pill;
 pub mod bento_grid;

@@ -39,7 +39,7 @@ pub enum RegistryItemKind {
     Theme,
     /// Standalone `recipe!` skin override.
     Recipe,
-    /// Curated 120 Hz motion or visual-effect component (e.g. `number-ticker`, `marquee`).
+    /// Curated motion or visual-effect component (e.g. `number-ticker`, `marquee`).
     Effect,
 }
 
@@ -55,6 +55,20 @@ impl RegistryItemKind {
             Self::Theme => "theme",
             Self::Recipe => "recipe",
             Self::Effect => "effect",
+        }
+    }
+
+    /// Parses a catalog kind label (matching [`Self::as_str`]).
+    #[must_use]
+    pub fn from_label(label: &str) -> Self {
+        match label {
+            "block" => Self::Block,
+            "hook" => Self::Hook,
+            "lib" => Self::Lib,
+            "theme" => Self::Theme,
+            "recipe" => Self::Recipe,
+            "effect" => Self::Effect,
+            _ => Self::Component,
         }
     }
 }

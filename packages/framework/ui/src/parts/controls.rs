@@ -20,7 +20,7 @@ use nativeview_view::{AnyModifier, AnyView, View};
 
 #[cfg(feature = "checkbox")]
 use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
+#[cfg(feature = "toggle")]
 use crate::components::inputs::field_text::OptText;
 #[cfg(feature = "overlays")]
 use crate::components::html_tables::OverlaySpec;
