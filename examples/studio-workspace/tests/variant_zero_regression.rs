@@ -29,7 +29,8 @@ const VARIANT_NAME: &str = "DerivedProof";
 
 struct DerivedApp {
     files: BTreeMap<PathBuf, String>,
-    derived: Vec<String>,
+    /// `(component_name, recipe_name, def_path)` for every derived component.
+    derived: Vec<(String, String, PathBuf)>,
     switched_calls: usize,
     refused: Vec<(String, String)>,
 }
@@ -216,7 +217,7 @@ fn derive_all_eligible_components(app_src_dir: &Path) -> DerivedApp {
         );
         match res {
             Ok(added) => {
-                derived.push(comp_name.clone());
+                derived.push((comp_name.clone(), added.recipe.clone(), def_path.clone()));
                 if first_call.is_some() {
                     switched_calls += 1;
                 }
@@ -254,8 +255,7 @@ fn derive_all_eligible_components(app_src_dir: &Path) -> DerivedApp {
                 if first_call.is_some()
                     && let Ok(added_no_call) = project.add_variant(def_path, def_off, None, VARIANT_NAME)
                 {
-                    let _ = added_no_call;
-                    derived.push(comp_name.clone());
+                    derived.push((comp_name.clone(), added_no_call.recipe, def_path.clone()));
                 } else {
                     refused.push((comp_name.clone(), err.to_string()));
                 }
@@ -311,105 +311,13 @@ fn copy_dir_recursive(src: &Path, dst: &Path) {
     }
 }
 
-/// Rewrites an example app's `Cargo.toml` so it compiles as a renamed derived workspace member
-/// inside `tmp_ws` with absolute paths to `repo_root/packages/...` and no dev-deps/benches.
-fn rewrite_app_manifest(orig_toml: &str, repo_root: &Path, new_pkg: &str, new_lib: &str) -> String {
-    let abs_packages = repo_root.join("packages").display().to_string();
-    let mut out = String::new();
-    let mut skip_section = false;
-    for line in orig_toml.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') {
-            skip_section = trimmed.starts_with("[dev-dependencies")
-                || trimmed.ends_with(".dev-dependencies]")
-                || trimmed == "[[bench]]";
-        }
-        if skip_section {
-            continue;
-        }
-        let rewritten = if trimmed.starts_with("name = \"nativeview-") && !out.contains(new_pkg) {
-            format!("name = \"{new_pkg}\"")
-        } else if trimmed.starts_with("name = \"nativeview_") && !out.contains(new_lib) {
-            format!("name = \"{new_lib}\"")
-        } else {
-            line.replace("../../packages", &abs_packages)
-        };
-        out.push_str(&rewritten);
-        out.push('\n');
-    }
-    out
-}
+#[path = "variant_proof/support.rs"]
+mod support;
 
-/// Generates the temporary `[workspace]` root `Cargo.toml` reusing `repo_root/Cargo.toml`'s
-/// `[workspace.package]`, `[workspace.lints]`, `[workspace.dependencies]`, and `[profile.*]`.
-fn build_temp_workspace_toml(repo_root: &Path) -> String {
-    let root_toml = fs::read_to_string(repo_root.join("Cargo.toml")).unwrap();
-    let ws_pkg_idx = root_toml
-        .find("[workspace.package]")
-        .expect("[workspace.package] in root Cargo.toml");
-    let tail = &root_toml[ws_pkg_idx..];
-    let root_str = repo_root.display().to_string();
-    let rewritten_tail = tail
-        .replace("path = \"packages/", &format!("path = \"{root_str}/packages/"))
-        .replace("path = \"examples/", &format!("path = \"{root_str}/examples/"))
-        .replace("path = \"hosts/", &format!("path = \"{root_str}/hosts/"));
-    format!(
-        "[workspace]\nresolver = \"2\"\nmembers = [\"studio-workspace\", \"kitchen-sink\", \"proof-runner\"]\n\n{rewritten_tail}"
-    )
-}
-
-fn resolve_target_dir(repo_root: &Path) -> PathBuf {
-    match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(raw) => {
-            let p = PathBuf::from(raw);
-            if p.is_absolute() { p } else { repo_root.join(p) }
-        }
-        None => repo_root.join("target"),
-    }
-}
-
-const PROOF_RUNNER_TOML_TEMPLATE: &str = r#"[package]
-name = "proof-runner"
-version = "0.1.0"
-edition.workspace = true
-
-[dependencies]
-orig_studio = { package = "nativeview-studio-workspace-app", path = "__REPO_ROOT__/examples/studio-workspace" }
-derived_studio = { package = "nativeview-studio-workspace-app-derived", path = "../studio-workspace" }
-orig_ks = { package = "nativeview-example-kitchen-sink-app", path = "__REPO_ROOT__/examples/kitchen-sink" }
-derived_ks = { package = "nativeview-example-kitchen-sink-app-derived", path = "../kitchen-sink" }
-nativeview-abi = { workspace = true }
-nativeview-engine = { workspace = true }
-nativeview-store = { workspace = true, features = ["devtools"] }
-nativeview-tables = { workspace = true }
-nativeview-backend-skia = { workspace = true }
-nativeview-canvas-skia = { workspace = true }
-nativeview-image-skia = { workspace = true }
-nativeview-svg-skia = { workspace = true }
-nativeview-text-input-skia = { workspace = true }
-nativeview-button = { workspace = true, features = ["layout"] }
-nativeview-button-skia = { workspace = true }
-nativeview-checkbox = { workspace = true, features = ["layout"] }
-nativeview-checkbox-skia = { workspace = true }
-nativeview-color-picker = { workspace = true, features = ["layout"] }
-nativeview-color-picker-skia = { workspace = true }
-nativeview-date-picker = { workspace = true, features = ["layout"] }
-nativeview-date-picker-skia = { workspace = true }
-nativeview-progress = { workspace = true, features = ["layout"] }
-nativeview-progress-skia = { workspace = true }
-nativeview-segmented-control = { workspace = true, features = ["layout"] }
-nativeview-segmented-control-skia = { workspace = true }
-nativeview-select = { workspace = true, features = ["layout"] }
-nativeview-select-skia = { workspace = true }
-nativeview-slider = { workspace = true, features = ["layout"] }
-nativeview-slider-skia = { workspace = true }
-nativeview-stepper = { workspace = true, features = ["layout"] }
-nativeview-stepper-skia = { workspace = true }
-nativeview-time-picker = { workspace = true, features = ["layout"] }
-nativeview-time-picker-skia = { workspace = true }
-nativeview-toggle = { workspace = true, features = ["layout"] }
-nativeview-toggle-skia = { workspace = true }
-"#;
+use support::{
+    build_temp_workspace_toml, measure_executed_derived_arms, resolve_target_dir,
+    rewrite_app_manifest, PROOF_RUNNER_TOML_TEMPLATE,
+};
 
 const PROOF_RUNNER_MAIN_RS: &str = include_str!("variant_proof_runner.rs.txt");
 
@@ -423,17 +331,17 @@ fn real_two_app_nodestore_and_skia_pixel_zero_regression_proof() {
     let derived_ks = derive_all_eligible_components(&ks_dir.join("src"));
 
     assert!(
-        derived_studio.derived.iter().any(|c| c == "KpiCard"),
+        derived_studio.derived.iter().any(|(c, _, _)| c == "KpiCard"),
         "expected KpiCard to derive cleanly: {:?}",
         derived_studio.refused
     );
     assert!(
-        derived_studio.derived.iter().any(|c| c == "LiveCollabBar"),
+        derived_studio.derived.iter().any(|(c, _, _)| c == "LiveCollabBar"),
         "expected LiveCollabBar to derive cleanly (H4): {:?}",
         derived_studio.refused
     );
     assert!(
-        derived_ks.derived.iter().any(|c| c == "TokenSwatch"),
+        derived_ks.derived.iter().any(|(c, _, _)| c == "TokenSwatch"),
         "expected TokenSwatch to derive cleanly: {:?}",
         derived_ks.refused
     );
@@ -574,14 +482,48 @@ fn real_two_app_nodestore_and_skia_pixel_zero_regression_proof() {
     let mut orig_files: Vec<String> = fs::read_dir(&out_orig)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('_'))
         .collect();
     let mut derived_files: Vec<String> = fs::read_dir(&out_derived)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('_'))
         .collect();
     orig_files.sort();
     derived_files.sort();
     assert_eq!(orig_files, derived_files, "frame output file lists differed");
+
+    // Honestly measure which derived components' `DerivedProof` arms ACTUALLY executed at runtime
+    // across the 23 rendered frames (distinguishing runtime-verified arms from components gated
+    // behind closed overlays/modals/unmounted views).
+    let origins_raw = fs::read_to_string(out_derived.join("_style_origins.txt")).unwrap_or_default();
+    let (studio_exec, studio_unmounted) = measure_executed_derived_arms(
+        "studio-workspace",
+        &derived_studio.derived,
+        &derived_studio.files,
+        VARIANT_NAME,
+        &origins_raw,
+    );
+    let (ks_exec, ks_unmounted) = measure_executed_derived_arms(
+        "kitchen-sink",
+        &derived_ks.derived,
+        &derived_ks.files,
+        VARIANT_NAME,
+        &origins_raw,
+    );
+    assert!(
+        studio_exec.iter().any(|c| c == "KpiCard") && studio_exec.iter().any(|c| c == "LiveCollabBar"),
+        "expected KpiCard and LiveCollabBar DerivedProof arms to execute at runtime; executed={studio_exec:?}"
+    );
+    assert!(
+        ks_exec.iter().any(|c| c == "TokenSwatch"),
+        "expected TokenSwatch DerivedProof arm to execute at runtime; executed={ks_exec:?}"
+    );
+    let total_exec = studio_exec.len() + ks_exec.len();
+    assert!(
+        total_exec >= 30,
+        "expected >= 30 derived components to execute their DerivedProof arm at runtime, got {total_exec} (studio={studio_exec:?}, ks={ks_exec:?})"
+    );
 
     let mut frames_compared = 0usize;
     for name in &orig_files {
@@ -619,5 +561,15 @@ fn real_two_app_nodestore_and_skia_pixel_zero_regression_proof() {
     let derived_summary = String::from_utf8_lossy(&run_derived.stdout).trim().to_owned();
     let _ = fs::remove_dir_all(&tmp);
     assert!(frames_compared >= 20, "expected >= 20 rendered frames across both apps, got {frames_compared}");
-    eprintln!("VARIANT_ZERO_REGRESSION_OK frames_compared={frames_compared}\n  {orig_summary}\n  {derived_summary}");
+    eprintln!(
+        "VARIANT_ZERO_REGRESSION_OK frames_compared={frames_compared}\n  {orig_summary}\n  {derived_summary}\n  runtime_executed_derived_arms: studio={}/{} (unmounted/gated={}: {:?}), ks={}/{} (unmounted/gated={}: {:?})",
+        studio_exec.len(),
+        derived_studio.derived.len(),
+        studio_unmounted.len(),
+        studio_unmounted,
+        ks_exec.len(),
+        derived_ks.derived.len(),
+        ks_unmounted.len(),
+        ks_unmounted,
+    );
 }

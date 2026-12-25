@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
@@ -9,11 +10,13 @@ use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::inspect::read_node_tables;
 use nativeview_store::{NodeStore, NvTable};
 
-fn dump_store(store: &NodeStore) -> (usize, String) {
+fn dump_store(store: &NodeStore) -> (usize, Vec<NodeId>, String) {
     let mut out = String::new();
+    let mut ids = Vec::new();
     let mut nodes = 0usize;
     let mut stack = vec![NodeId::ROOT];
     while let Some(id) = stack.pop() {
+        ids.push(id);
         let children: Vec<NodeId> = store.children(id).to_vec();
         let tables = read_node_tables(store, id, true);
         let _ = writeln!(out, "node #{nodes} children={} tables={}", children.len(), tables.len());
@@ -32,7 +35,7 @@ fn dump_store(store: &NodeStore) -> (usize, String) {
             stack.push(child);
         }
     }
-    (nodes, out)
+    (nodes, ids, out)
 }
 
 fn new_studio_skia(width: f32, height: f32) -> SkiaBackend {
@@ -117,10 +120,17 @@ fn new_ks_skia(width: f32, height: f32) -> SkiaBackend {
     skia
 }
 
-fn write_frame(out_dir: &Path, key: &str, store: &NodeStore, skia: &mut SkiaBackend, w: u32, h: u32) -> usize {
+fn write_frame(
+    out_dir: &Path,
+    key: &str,
+    store: &NodeStore,
+    skia: &mut SkiaBackend,
+    w: u32,
+    h: u32,
+) -> (usize, Vec<NodeId>) {
     let clear = ColorRgba::rgb(24, 24, 27);
     let clear_px: u32 = (24u32 << 16) | (24u32 << 8) | 27u32;
-    let (nodes, dump) = dump_store(store);
+    let (nodes, ids, dump) = dump_store(store);
     fs::write(out_dir.join(format!("{key}.tables.txt")), dump).unwrap();
 
     let mut buf = PixelBuffer::new(w, h);
@@ -135,13 +145,14 @@ fn write_frame(out_dir: &Path, key: &str, store: &NodeStore, skia: &mut SkiaBack
         raw.extend_from_slice(&px.to_le_bytes());
     }
     fs::write(out_dir.join(format!("{key}.pixels.bin")), raw).unwrap();
-    nodes
+    (nodes, ids)
 }
 
 macro_rules! run_both_apps {
-    ($studio:ident, $ks:ident, $out_dir:expr) => {{
+    ($studio:ident, $ks:ident, $out_dir:expr, $record_origins:expr) => {{
         let mut total_nodes = 0usize;
         let mut total_frames = 0usize;
+        let mut style_origins: BTreeSet<(String, u32)> = BTreeSet::new();
         let studio_views = [
             ("Board", $studio::ActiveView::Board),
             ("Metrics", $studio::ActiveView::Metrics),
@@ -163,7 +174,17 @@ macro_rules! run_both_apps {
                     app.reconcile(FrameId(frame));
                     skia.commit(app.surface().store(), app.surface().last_changes()).unwrap();
                 }
-                total_nodes += write_frame($out_dir, &key, app.surface().store(), &mut skia, w, h);
+                let (nodes, ids) = write_frame($out_dir, &key, app.surface().store(), &mut skia, w, h);
+                if $record_origins {
+                    for orig in app.surface().origins_of(&ids, true) {
+                        for fp in orig.fields {
+                            for p in fp.places {
+                                style_origins.insert((p.file.replace('\\', "/"), p.line));
+                            }
+                        }
+                    }
+                }
+                total_nodes += nodes;
                 total_frames += 1;
             }
         }
@@ -177,8 +198,25 @@ macro_rules! run_both_apps {
                 app.reconcile(FrameId(frame));
                 skia.commit(app.surface().store(), app.surface().last_changes()).unwrap();
             }
-            total_nodes += write_frame($out_dir, &key, app.surface().store(), &mut skia, ks_w, ks_h);
+            let (nodes, ids) = write_frame($out_dir, &key, app.surface().store(), &mut skia, ks_w, ks_h);
+            if $record_origins {
+                for orig in app.surface().origins_of(&ids, true) {
+                    for fp in orig.fields {
+                        for p in fp.places {
+                            style_origins.insert((p.file.replace('\\', "/"), p.line));
+                        }
+                    }
+                }
+            }
+            total_nodes += nodes;
             total_frames += 1;
+        }
+        if $record_origins {
+            let mut buf = String::new();
+            for (file, line) in &style_origins {
+                let _ = writeln!(buf, "{file}:{line}");
+            }
+            fs::write($out_dir.join("_style_origins.txt"), buf).unwrap();
         }
         (total_frames, total_nodes)
     }};
@@ -192,8 +230,8 @@ fn main() {
     fs::create_dir_all(out_dir).unwrap();
 
     let (frames, nodes) = match mode {
-        "orig" => run_both_apps!(orig_studio, orig_ks, out_dir),
-        "derived" => run_both_apps!(derived_studio, derived_ks, out_dir),
+        "orig" => run_both_apps!(orig_studio, orig_ks, out_dir, false),
+        "derived" => run_both_apps!(derived_studio, derived_ks, out_dir, true),
         other => panic!("unknown mode `{other}`"),
     };
     println!("PROOF_DUMP_OK mode={mode} frames={frames} live_nodes={nodes}");
