@@ -13,6 +13,8 @@ pub(crate) struct Value {
     pub(crate) name: String,
     /// The value without its quotes.
     pub(crate) text: String,
+    /// Active `recipe!` variant arm name (e.g. `"Compact"`), or `None` for base / non-variant values.
+    pub(crate) variant: Option<String>,
 }
 
 impl Value {
@@ -23,6 +25,7 @@ impl Value {
             input: input.map(|(name, component)| (name.to_owned(), component.cloned())),
             name: value.name.clone(),
             text: value.text.clone(),
+            variant: value.variant.clone(),
         })
     }
 

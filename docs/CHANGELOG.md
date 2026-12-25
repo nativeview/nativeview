@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Deriving and Adding Component Variants (Studio Slice 3B)
+
+- **`recipe!` macro ergonomics (`nativeview-style-macros`)**: drops the trailing `Recipe` suffix from generated variant enum names (`KpiCardRecipe` generates `KpiCardVariant` instead of `KpiCardRecipeVariant`), derives `Copy` on `*RecipeProps` so `look` can be captured by value across multiple `move` closures, and emits one per-slot `StyleSpec` method (`KpiCardRecipe.root(look)`) resolving only that slot with `origins` recording and zero steady-state allocations (`CountingAlloc` verified), including for `recipe! ... for Target` overrides.
+- **Byte-preserving variant derivation and extension (`nativeview-edit`)**: `Project::add_variant` derives a first variant (moving literal `class: "..."` and `tw!("...")` including `cn((...))` and `if`/`else` branches into a new `recipe!` with classes in the arms, adding `#[prop(default)] variant` or `look` on collision, safely binding slot styles for closures, and reporting shared `TypedStyle`/helper/`const` styles), extends existing recipes (copying the active/default arm plus matching `compound_variants`/`compound_slots`, moving `base` into a new first axis when no enum axis exists, or adding variants to app-defined enums while refusing exhaustive `match` sites with `file:line`, `extends` recipes, and library enums), switches the selected call site, updates cross-file `use` / `pub use` re-exports in one atomic multi-file step, and tags `read()` values inside variant arms with their variant name.
+- **Protocol, automatic Tier-2 build rollback, DevTools, CLI, and MCP (`DEVTOOLS_WIRE_VERSION = 4`)**: added `SourceChange::AddVariant`, `SourceValue.variant`, and `SourceAnswer.shared`; wired `nv dev` to run Tier-2 verification with `PlaceRemap` and automatically roll back the multi-file `Project` step on disk if native or web compilation fails; added the DevTools `Source` pane **New variant** form, 3-group display (`This <Comp>`, `<Comp> · <Variant>`, `Every <Comp>`), and **Shared by all variants** readout; exposed `--new-variant <NAME>` on `nv debug source edit` and `new_variant` on `nv_edit_source`.
+
+---
+
 ## Demos for Icons, Media Fit, and Paint Effects; UI Text Follows the Reading Direction
 
 - **Three module pages** have a live demo: an icon search that forgives typos and turns around from right to left, a profile picture cut out of a photo, and the patterns behind an empty page.

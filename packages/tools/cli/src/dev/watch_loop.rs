@@ -16,7 +16,7 @@ use super::tier1::Tier1;
 use super::tty::DevLogSink;
 use super::watch::{collect_relevant_paths, drain_notify_events};
 use super::ws::DevWsHub;
-use crate::source::Show;
+use crate::source::{Show, ShowReply};
 
 /// Shared runtime handles consumed by [`run_watch_loop`].
 pub(crate) struct WatchLoopState {
@@ -51,11 +51,17 @@ pub(crate) struct BuildOutcome {
     pub native_ok: bool,
     /// Content hash of the newly published web bundle when the web build succeeded.
     pub web_hash: Option<String>,
+    /// Compiler / build error message when `native_ok` is `false`.
+    pub error: Option<String>,
 }
 
 impl BuildOutcome {
     pub(crate) fn ok(native_ok: bool, web_hash: Option<String>) -> Self {
-        Self { native_ok, web_hash }
+        Self { native_ok, web_hash, error: None }
+    }
+
+    pub(crate) fn failed(error: impl Into<String>) -> Self {
+        Self { native_ok: false, web_hash: None, error: Some(error.into()) }
     }
 }
 
@@ -102,11 +108,11 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     if initial_outcome.native_ok {
         live.adopt_native_snapshot(1, initial_snapshot);
     } else {
-        live.record_failed(initial_snapshot);
+        live.record_failed(initial_snapshot, initial_outcome.error.clone());
     }
     // Builds what is saved now, attaching independent place-remap tables for native hosts and
     // per-`bundle_hash` web tabs.
-    let rebuild = |live: &mut Live, has_built_once: &mut bool, generation: u64, paths: &[PathBuf], why: &str| {
+    let rebuild = |live: &mut Live, has_built_once: &mut bool, generation: u64, paths: &[PathBuf], why: &str| -> BuildOutcome {
         let snapshot = Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, paths);
         let remap = if *has_built_once {
             let (native_base_gen, native_remap) = live.compute_place_remap(&snapshot);
@@ -120,14 +126,15 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
             live.adopt_web_snapshot(hash, &snapshot);
         }
         if !outcome.native_ok {
-            live.record_failed(snapshot);
-            return;
+            live.record_failed(snapshot, outcome.error.clone());
+            return outcome;
         }
         live.adopt_native_snapshot(generation, snapshot);
         if !std::mem::replace(has_built_once, true) {
             start_pair_server();
             let _ = skia_ready_tx.try_send(());
         }
+        outcome
     };
 
     let (notify_tx, notify_rx) = unbounded();
@@ -156,7 +163,8 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
         let mut changed_paths: Vec<PathBuf> = Vec::new();
         let mut force_scan_epoch: Option<u64> = None;
         let mut rebuild_because: Option<String> = None;
-        let mut show_replies: Vec<Sender<Option<String>>> = Vec::new();
+        let mut show_replies: Vec<ShowReply> = Vec::new();
+        let mut verify_replies: Vec<(String, ShowReply)> = Vec::new();
         let mut shutdown = false;
 
         let apply_trigger = |trig: Result<WatchTrigger, _>,
@@ -165,7 +173,8 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                                  changed_paths: &mut Vec<PathBuf>,
                                  force_scan_epoch: &mut Option<u64>,
                                  rebuild_because: &mut Option<String>,
-                                 show_replies: &mut Vec<Sender<Option<String>>>,
+                                 show_replies: &mut Vec<ShowReply>,
+                                 verify_replies: &mut Vec<(String, ShowReply)>,
                                  shutdown: &mut bool| {
             match trig {
                 Ok(WatchTrigger::ForceScan { paths, target_scan_epoch }) => {
@@ -193,22 +202,25 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                         tier1.preview(message, *generation);
                     }
                     // What was shown before stays.
-                    let _ = reply.send(shown.err());
+                    let _ = reply.send(Ok(shown.err()));
                 }
                 Ok(WatchTrigger::Show(Show::EndPreview { reply })) => {
                     if live.end_preview() {
                         *generation += 1;
                         show_saved(live, &tier1, *generation);
                     }
-                    let _ = reply.send(None);
+                    let _ = reply.send(Ok(None));
                 }
-                Ok(WatchTrigger::Show(Show::Saved { paths, reply })) => {
+                Ok(WatchTrigger::Show(Show::Saved { paths, reply, rollback_on_failure })) => {
                     for path in paths {
                         if !changed_paths.contains(&path) {
                             changed_paths.push(path);
                         }
                     }
-                    show_replies.push(reply);
+                    match rollback_on_failure {
+                        Some(label) => verify_replies.push((label, reply)),
+                        None => show_replies.push(reply),
+                    }
                 }
                 Ok(WatchTrigger::Shutdown) => {
                     if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -229,6 +241,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                 &mut force_scan_epoch,
                 &mut rebuild_because,
                 &mut show_replies,
+                &mut verify_replies,
                 &mut shutdown,
             );
         } else {
@@ -242,18 +255,20 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                         std::thread::sleep(Duration::from_millis(40));
                         drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, &mut changed_paths);
                         // Drain ONLY leading `Show::Saved` triggers that arrived during the 40ms
-                        // debounce window so `show_replies` gets this save's exact `needs_build`
-                        // outcome, while preserving any subsequent non-`Saved` trigger (`Preview`,
-                        // `ForceScan`, `ForceRebuild`, etc.) in order for the next iteration.
+                        // debounce window so `show_replies` / `verify_replies` get this save's
+                        // exact outcome, while preserving any subsequent non-`Saved` trigger.
                         while let Ok(trig) = trigger_rx.try_recv() {
                             match trig {
-                                WatchTrigger::Show(Show::Saved { paths, reply }) => {
+                                WatchTrigger::Show(Show::Saved { paths, reply, rollback_on_failure }) => {
                                     for path in paths {
                                         if !changed_paths.contains(&path) {
                                             changed_paths.push(path);
                                         }
                                     }
-                                    show_replies.push(reply);
+                                    match rollback_on_failure {
+                                        Some(label) => verify_replies.push((label, reply)),
+                                        None => show_replies.push(reply),
+                                    }
                                 }
                                 other => {
                                     pending_trigger = Some(other);
@@ -272,6 +287,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                         &mut force_scan_epoch,
                         &mut rebuild_because,
                         &mut show_replies,
+                        &mut verify_replies,
                         &mut shutdown,
                     );
                 }
@@ -284,10 +300,11 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
         if let Some(why) = rebuild_because {
             generation += 1;
             built_generation = generation;
-            rebuild(&mut live, &mut has_built_once, generation, &[], &why);
+            let outcome = rebuild(&mut live, &mut has_built_once, generation, &[], &why);
             for reply in show_replies.drain(..) {
-                let _ = reply.send(Some(why.clone()));
+                let _ = reply.send(Ok(Some(why.clone())));
             }
+            finish_verified_replies(&coord, &mut live, &dev_log, &mut verify_replies, &outcome);
             if let Some(epoch) = force_scan_epoch {
                 coord.mark_scan_completed(epoch);
             }
@@ -310,7 +327,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                 live.save(&changed_paths).and_then(|changed| Ok((live.message(generation)?, changed)))
             };
             for reply in show_replies.drain(..) {
-                let _ = reply.send(saved.as_ref().err().cloned());
+                let _ = reply.send(Ok(saved.as_ref().err().cloned()));
             }
             let first = changed_paths[0].display();
             match saved {
@@ -321,7 +338,9 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                     }
                     dev_log.info(&format!("[tier-2] {first} ({reason}) — rebuilding..."));
                     built_generation = generation;
-                    rebuild(&mut live, &mut has_built_once, generation, &changed_paths, &reason);
+                    let outcome =
+                        rebuild(&mut live, &mut has_built_once, generation, &changed_paths, &reason);
+                    finish_verified_replies(&coord, &mut live, &dev_log, &mut verify_replies, &outcome);
                 }
                 Ok((_, changed)) if changed.is_empty() => {
                     dev_log.info(&format!("[watch] {first} — nothing on screen is different (no-op)"));
@@ -331,6 +350,9 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                         generation -= 1;
                     }
                     coord.record_noop(generation, &changed_paths);
+                    for (_, reply) in verify_replies.drain(..) {
+                        let _ = reply.send(Ok(None));
+                    }
                 }
                 Ok((message, changed)) => {
                     tier1.save(&message, generation, &changed, since);
@@ -345,19 +367,30 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                             live.adopt_web_snapshot(&hash, &web_snap);
                         }
                     }
+                    for (_, reply) in verify_replies.drain(..) {
+                        let _ = reply.send(Ok(None));
+                    }
                 }
             }
         }
         // The system was faster to report the file, and it is built or shown already. Something that was
         // tried out before the save can have come behind that.
-        if !show_replies.is_empty() {
+        if !show_replies.is_empty() || !verify_replies.is_empty() {
             if live.end_preview() {
                 generation += 1;
                 show_saved(&live, &tier1, generation);
             }
             let failed = live.has_failed().then(|| "the build failed".to_owned());
             for reply in show_replies {
-                let _ = reply.send(failed.clone());
+                let _ = reply.send(Ok(failed.clone()));
+            }
+            if !verify_replies.is_empty() {
+                let outcome = if live.has_failed() {
+                    BuildOutcome::failed(live.last_error().unwrap_or("compiler error"))
+                } else {
+                    BuildOutcome::ok(true, None)
+                };
+                finish_verified_replies(&coord, &mut live, &dev_log, &mut verify_replies, &outcome);
             }
         }
 
@@ -371,5 +404,51 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
 fn show_saved(live: &Live, tier1: &Tier1, generation: u64) {
     if let Ok(message) = live.message(generation) {
         tier1.preview(&message, generation);
+    }
+}
+
+/// Resolves build-verified replies (e.g. `AddVariant`): on build success reports `Ok(None)`; on
+/// build failure automatically rolls back the last multi-file `Project` step on disk and reports
+/// the compiler error so the user never gets stuck with broken Rust code.
+fn finish_verified_replies(
+    coord: &DevCoordinator,
+    live: &mut Live,
+    dev_log: &DevLogSink,
+    verify_replies: &mut Vec<(String, ShowReply)>,
+    outcome: &BuildOutcome,
+) {
+    if verify_replies.is_empty() {
+        return;
+    }
+    if outcome.native_ok {
+        for (_, reply) in verify_replies.drain(..) {
+            let _ = reply.send(Ok(None));
+        }
+        return;
+    }
+    let why = outcome.error.as_deref().unwrap_or("compiler error");
+    match coord.sources().lock().rollback_last() {
+        Ok(restored) => {
+            live.mark_rolled_back(&restored);
+            dev_log.error(&format!(
+                "[tier-2] build failed ({why}); automatically rolled back {} file(s)",
+                restored.len()
+            ));
+            for (label, reply) in verify_replies.drain(..) {
+                let _ = reply.send(Err(format!(
+                    "rolled back {label} because the build failed: {why}"
+                )));
+            }
+        }
+        Err(rb_err) => {
+            dev_log.error(&format!(
+                "[tier-2] build failed ({why}); rollback also failed: {rb_err}"
+            ));
+            for (label, reply) in verify_replies.drain(..) {
+                let _ = reply.send(Err(format!(
+                    "build failed for {label} ({why}), and automatic rollback failed: {rb_err}"
+                )));
+            }
+        }
     }
 }

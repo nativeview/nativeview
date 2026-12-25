@@ -3,7 +3,8 @@
 use std::rc::Rc;
 
 use nativeview_engine::devtools::{
-    DevToolsRequest, DevToolsResponse, NodeDetailInfo, SourceAnswer, SourcePlace, SourceQuestion, SourceRequest,
+    DevToolsRequest, DevToolsResponse, NodeDetailInfo, SourceAnswer, SourceChange, SourceEdit,
+    SourcePlace, SourceQuestion, SourceRequest,
 };
 use nativeview_reactive::{untrack, LocalSignal, ReadSignal};
 
@@ -34,6 +35,13 @@ pub(crate) struct SourceEditing {
     can_redo: LocalSignal<bool>,
     /// Counts answers, so inputs show what is in the source now.
     answers: LocalSignal<u32>,
+    /// Styles in the component that remain shared across variants.
+    shared: LocalSignal<Vec<SourcePlace>>,
+    /// Inline "New variant" form visibility, draft name, inline error, and input generation.
+    adding_variant: LocalSignal<bool>,
+    variant_draft: LocalSignal<String>,
+    variant_error: LocalSignal<Option<String>>,
+    variant_gen: LocalSignal<u32>,
 }
 
 impl SourceEditing {
@@ -47,6 +55,11 @@ impl SourceEditing {
             can_undo: LocalSignal::new(false),
             can_redo: LocalSignal::new(false),
             answers: LocalSignal::new(0),
+            shared: LocalSignal::new(Vec::new()),
+            adding_variant: LocalSignal::new(false),
+            variant_draft: LocalSignal::new(String::new()),
+            variant_error: LocalSignal::new(None),
+            variant_gen: LocalSignal::new(0),
         }
     }
 }
@@ -101,6 +114,109 @@ impl DevToolsState {
         self.source.values.read_only()
     }
 
+    /// Styles in the selected component that remain shared across variants.
+    pub(crate) fn source_shared(&self) -> ReadSignal<Vec<SourcePlace>> {
+        self.source.shared.read_only()
+    }
+
+    /// Whether a new variant can be created for the selected node's component.
+    pub(crate) fn can_add_variant(&self) -> bool {
+        self.has_source()
+            && self.detail.with(|d| {
+                d.as_ref()
+                    .and_then(|d| d.components.last())
+                    .is_some_and(|c| c.defined.is_some())
+            })
+    }
+
+    pub(crate) fn adding_variant(&self) -> bool {
+        self.source.adding_variant.get()
+    }
+
+    pub(crate) fn variant_draft(&self) -> String {
+        self.source.variant_draft.get()
+    }
+
+    pub(crate) fn variant_error(&self) -> Option<String> {
+        self.source.variant_error.get()
+    }
+
+    pub(crate) fn variant_gen(&self) -> u32 {
+        self.source.variant_gen.get()
+    }
+
+    /// Opens the inline "New variant" name input.
+    pub(crate) fn begin_add_variant(&self) {
+        self.source.variant_draft.set(String::new());
+        self.source.variant_error.set(None);
+        self.source.variant_gen.set(untrack(|| self.source.variant_gen.get()).wrapping_add(1));
+        self.source.adding_variant.set(true);
+    }
+
+    pub(crate) fn set_variant_draft(&self, text: String) {
+        self.source.variant_draft.set(text);
+        if untrack(|| self.source.variant_error.with(Option::is_some)) {
+            self.source.variant_error.set(None);
+        }
+    }
+
+    /// Cancels and hides the inline "New variant" input.
+    pub(crate) fn cancel_add_variant(&self) {
+        self.source.adding_variant.set(false);
+        self.source.variant_draft.set(String::new());
+        self.source.variant_error.set(None);
+    }
+
+    /// Submits a `SourceChange::AddVariant` request for the selected component.
+    pub(crate) fn submit_add_variant(&self, submitted: Option<&str>) {
+        let name = submitted
+            .map(str::to_owned)
+            .unwrap_or_else(|| untrack(|| self.source.variant_draft.get()));
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            self.source
+                .variant_error
+                .set(Some("Enter a PascalCase variant name (e.g. Compact)".into()));
+            return;
+        }
+        let target = untrack(|| {
+            self.detail.with(|d| {
+                let comp = d.as_ref()?.components.last()?;
+                let defined = comp.defined.clone()?;
+                let place = comp.used.clone().unwrap_or_else(|| defined.clone());
+                Some((place, defined))
+            })
+        });
+        let Some((place, defined)) = target else {
+            self.source
+                .variant_error
+                .set(Some("Select a node inside a component to create a variant".into()));
+            return;
+        };
+        self.source.draft.set(None);
+        self.source.variant_error.set(None);
+        let edit = SourceEdit {
+            place,
+            change: SourceChange::AddVariant { name },
+            component: Some(defined),
+        };
+        self.ask_source(SourceRequest::Edit(edit), |state, answer| match answer {
+            Ok(answer) => {
+                state.source.adding_variant.set(false);
+                state.source.variant_draft.set(String::new());
+                state.source.variant_error.set(None);
+                state.source.shared.set(answer.shared.clone());
+                state.source_changed(answer);
+            }
+            Err(why) => {
+                state.source.variant_error.set(Some(why.clone()));
+                state.status_error.set(Some(why));
+                state.source_answered();
+                state.connect_source();
+            }
+        });
+    }
+
     /// Opens `place` in the developer's editor.
     pub fn open_source(&self, place: &SourcePlace) {
         self.ask_source(SourceRequest::Open(place.clone()), |state, answer| state.status_error.set(answer.err()));
@@ -142,6 +258,9 @@ impl DevToolsState {
     fn source_changed(&self, answer: SourceAnswer) {
         self.steps_changed(&answer);
         self.status_error.set(None);
+        if !answer.shared.is_empty() {
+            self.source.shared.set(answer.shared.clone());
+        }
         self.source.is_building.set(answer.needs_build.is_some());
         let note = format_saved_note(&answer.saved, answer.needs_build.as_deref());
         self.status_note.set(note);
@@ -211,8 +330,10 @@ impl DevToolsState {
         if untrack(|| self.source.of.get()) != Some(node) {
             // What was typed belongs to the node before.
             self.cancel_source();
+            self.cancel_add_variant();
             self.source.of.set(Some(node));
             self.source.values.set(Vec::new());
+            self.source.shared.set(Vec::new());
         }
         if self.source_fn().is_none() {
             self.source.values.set(source_values(&detail));
@@ -238,6 +359,9 @@ impl DevToolsState {
             // Another node may be selected by now.
             if untrack(|| state.detail.with(|d| d.as_ref().map(|d| d.node_id))) == Some(node) {
                 state.source.values.set(source_values(&detail));
+                if !answer.shared.is_empty() {
+                    state.source.shared.set(answer.shared);
+                }
                 state.detail.set(Some(detail));
             }
         });

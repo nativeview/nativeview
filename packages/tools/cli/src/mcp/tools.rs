@@ -91,7 +91,7 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "nv_edit_source",
-            "description": "Change the source of the running app at one place and save the file. Every use of the component shows it at once; what only the compiler can do is built. Give exactly one of: add_classes/remove_classes, text, input+value, argument+value, remove_input.",
+            "description": "Change the source of the running app at one place and save the file. Every use of the component shows it at once; what only the compiler can do is built. Give exactly one of: add_classes/remove_classes, text, input+value, argument+value, remove_input, new_variant.",
             "inputSchema": {
                 "type": "object",
                 "required": ["place"],
@@ -104,6 +104,7 @@ pub(crate) fn tool_definitions() -> Value {
                     "argument": { "type": "integer", "description": "Number of an argument, from 0, such as 0 in padding(4.0). Needs `value`." },
                     "value": { "type": "string", "description": "New value, a Rust expression." },
                     "remove_input": { "type": "string", "description": "Named input to take away, so it has its default again." },
+                    "new_variant": { "type": "string", "description": "PascalCase name of a new variant (e.g. `Compact`) to derive or add on the component at `place`, switching the call site and rebuilding." },
                     "preview": { "type": "boolean", "description": "Show the change without saving it, until the next edit or nv_end_preview." }
                 }
             }
@@ -357,9 +358,10 @@ fn decode_change(args: &Value) -> Result<SourceChange, String> {
         changes.push(SourceChange::Argument { index, value });
     }
     changes.extend(text("remove_input").map(SourceChange::RemoveInput));
+    changes.extend(text("new_variant").map(|name| SourceChange::AddVariant { name }));
     match changes.len() {
         1 => Ok(changes.remove(0)),
-        _ => Err("give exactly one of add_classes/remove_classes, text, input, argument, remove_input".to_owned()),
+        _ => Err("give exactly one of add_classes/remove_classes, text, input, argument, remove_input, new_variant".to_owned()),
     }
 }
 
@@ -441,9 +443,14 @@ mod tests {
             Ok(SourceChange::Argument { index: 0, value: "8.0".into() })
         );
         assert_eq!(change(json!({ "remove_input": "wide" })), Ok(SourceChange::RemoveInput("wide".into())));
+        assert_eq!(
+            change(json!({ "new_variant": "Compact" })),
+            Ok(SourceChange::AddVariant { name: "Compact".into() })
+        );
         for wrong in [
             json!({}),
             json!({ "text": "a", "add_classes": ["b"] }),
+            json!({ "text": "a", "new_variant": "Compact" }),
             json!({ "input": "wide" }),
             json!({ "add_classes": "p-4" }),
         ] {

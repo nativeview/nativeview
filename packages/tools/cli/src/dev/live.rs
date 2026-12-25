@@ -142,6 +142,8 @@ pub(crate) struct Live {
     unsure: HashSet<PathBuf>,
     /// The last build failed, and nothing was shown since.
     has_failed: bool,
+    /// Compiler error summary from the last failed build, if any.
+    last_error: Option<String>,
 }
 
 impl Live {
@@ -276,6 +278,7 @@ impl Live {
         self.unsure = unsure_paths(&snap);
         self.seen = snap.seen;
         self.has_failed = false;
+        self.last_error = None;
     }
 
     /// Records the source snapshot of a published web bundle identified by `bundle_hash`,
@@ -308,14 +311,33 @@ impl Live {
 
     /// A build of `snap` failed. The hosts show what they did, and nothing is built again before a file
     /// changes.
-    pub(crate) fn record_failed(&mut self, snap: WatchSnapshot) {
+    pub(crate) fn record_failed(&mut self, snap: WatchSnapshot, error: Option<String>) {
         self.seen.extend(snap.seen);
         self.has_failed = true;
+        self.last_error = error;
     }
 
     /// Whether what is saved was built without success.
     pub(crate) fn has_failed(&self) -> bool {
         self.has_failed
+    }
+
+    /// Error message from the most recent failed build, if any.
+    pub(crate) fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
+    }
+
+    /// Updates cached disk hashes after an automatic rollback restores `paths` on disk so the
+    /// file watcher does not trigger a redundant rebuild for the restored original files.
+    pub(crate) fn mark_rolled_back(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            let key = canonicalize_preserving_missing(path);
+            let hash = std::fs::read(&key).ok().map(|bytes| xxh64(&bytes, 0));
+            self.seen.insert(key.clone(), hash);
+            self.saved.remove(&key);
+        }
+        self.has_failed = false;
+        self.last_error = None;
     }
 
     /// Number of `.rs` files that the hosts were built from.

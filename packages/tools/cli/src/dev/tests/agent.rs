@@ -621,7 +621,7 @@ fn pre_build_snapshot_preserves_mid_build_edits_and_failed_build_dedups_disk_sca
 
     // Failed Tier-2 attempt records attempted hashes without clobbering good baseline:
     // repeated ForceScan on unchanged broken `b.rs` returns empty (zero redundant rebuilds).
-    cache.record_failed(Live::snapshot(std::slice::from_ref(&src), &[], &[], &[]));
+    cache.record_failed(Live::snapshot(std::slice::from_ref(&src), &[], &[], &[]), None);
     assert!(cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], &[]).is_empty());
 
     // Deleting `a.rs` is detected even via directory filter.

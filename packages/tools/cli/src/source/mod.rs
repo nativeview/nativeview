@@ -8,6 +8,8 @@ mod serve;
 #[cfg(test)]
 mod tests;
 mod text;
+#[cfg(test)]
+mod variant_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -15,11 +17,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nativeview_cargo::{canonicalize_preserving_missing, SourceRoots};
-use nativeview_edit::{component, made_by_position, params, DiskOp, Document, Edit, Input, Patch, Project, StepOp};
+use nativeview_edit::{
+    component, enclosing_component, made_by_position, params, shared_styles, DiskOp, Document,
+    Edit, Input, Patch, Project, StepOp,
+};
 use nativeview_engine::devtools::{SourceAnswer, SourceChange, SourceEdit, SourcePlace};
 
 pub(crate) use cli::{parse_place, print_answer, SourceAction};
-pub(crate) use serve::{Show, Started};
+pub(crate) use serve::{Show, ShowReply, Started};
 
 /// Shared by the watch loop, which sees every save, and the DevTools requests.
 #[derive(Debug, Clone, Default)]
@@ -138,7 +143,8 @@ impl Sources {
         if edit.place.code.is_some() && edit.place.code != text::code_at(document, offset) {
             return Err(format!("the code of {} changed in the meantime", edit.place));
         }
-        let (change, input) = change_of(&edit.change);
+        let (change, input) = change_of(&edit.change)
+            .ok_or_else(|| "adding a variant cannot be previewed; save to build it".to_owned())?;
         // `Card::new(title)` takes what every card needs by position.
         let required = match (&edit.component, input) {
             (Some(component), Some(_)) => self.required_inputs(component),
@@ -187,6 +193,160 @@ impl Sources {
             return Ok(Vec::new());
         }
         let outcome = self.commit_checked(&disk_ops)?;
+        for (path, dirs) in outcome.created_dirs {
+            self.created_dirs.insert(path, dirs);
+        }
+        let paths: Vec<PathBuf> = disk_ops.into_iter().map(|op| op.path().to_path_buf()).collect();
+        self.project = next;
+        Ok(paths)
+    }
+
+    /// Derives a first variant or adds another variant to an existing `recipe!`, applying all
+    /// affected files in one atomic [`Project`] step and committing them to disk.
+    /// Returns `(saved_paths, shared_style_places)`.
+    pub(crate) fn add_variant(
+        &mut self,
+        edit: &SourceEdit,
+        variant_name: &str,
+    ) -> Result<(Vec<PathBuf>, Vec<SourcePlace>), String> {
+        for place in core::iter::once(&edit.place).chain(&edit.component) {
+            if let Ok(path) = self.file_of(place) {
+                self.read(&path)?;
+            }
+        }
+        let (def_path, def_offset, def_file_label, call_site) =
+            self.resolve_variant_target(edit)?;
+
+        let mut next = self.project.clone();
+        let added = next
+            .add_variant(
+                &def_path,
+                def_offset,
+                call_site.as_ref().map(|(p, o)| (p.as_path(), *o)),
+                variant_name,
+            )
+            .map_err(|e| e.to_string())?;
+        if added.disk_ops.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let outcome = self.commit_checked(&added.disk_ops)?;
+        for (path, dirs) in outcome.created_dirs {
+            self.created_dirs.insert(path, dirs);
+        }
+        let paths: Vec<PathBuf> = added.disk_ops.into_iter().map(|op| op.path().to_path_buf()).collect();
+        self.project = next;
+
+        let shared = added
+            .shared
+            .into_iter()
+            .map(|s| SourcePlace {
+                file: def_file_label.clone(),
+                line: s.line,
+                col: s.col,
+                code: Some(s.code),
+                now: None,
+                value: None,
+            })
+            .collect();
+        Ok((paths, shared))
+    }
+
+    /// Resolves `(def_path, def_offset, def_file_label, optional_call_site)` for `AddVariant`.
+    #[allow(clippy::type_complexity)]
+    fn resolve_variant_target(
+        &self,
+        edit: &SourceEdit,
+    ) -> Result<(PathBuf, usize, String, Option<(PathBuf, usize)>), String> {
+        if let Some(comp_place) = &edit.component {
+            let def_found = self.find(comp_place)?;
+            let call_site = if edit.place.file != comp_place.file
+                || edit.place.line != comp_place.line
+                || edit.place.col != comp_place.col
+                || edit.place.now != comp_place.now
+            {
+                self.find(&edit.place).ok().map(|f| (f.path, f.offset))
+            } else {
+                None
+            };
+            return Ok((def_found.path, def_found.offset, comp_place.file.clone(), call_site));
+        }
+
+        // CLI / MCP caller supplied only `edit.place`: it may point to a `#[component]` definition,
+        // a call site (`Comp(...)` / `Comp::new(...)`), or a place inside a `#[component]` body.
+        let found = self.find(&edit.place)?;
+        let doc = self.project.document(&found.path).expect("validated tracked file");
+        let text = doc.text();
+
+        // 1. Directly on a `#[component]` definition?
+        if params(text, found.offset).is_some()
+            && enclosing_component(text, found.offset) == Some(found.offset)
+        {
+            return Ok((found.path, found.offset, edit.place.file.clone(), None));
+        }
+
+        // 2. On a component call site (`Comp(...)` / `Comp::new(...)`)?
+        if let Some(comp_name) = component_name_at_call(text, found.offset) {
+            let mut matches: Vec<(PathBuf, usize)> = self
+                .project
+                .documents()
+                .filter_map(|(p, d)| Some((p.clone(), component(d.text(), &comp_name)?)))
+                .collect();
+            if matches.len() == 1 {
+                let (def_path, def_offset) = matches.remove(0);
+                let label = self.display_file_label(&def_path, &edit.place.file);
+                return Ok((def_path, def_offset, label, Some((found.path, found.offset))));
+            }
+            if matches.len() > 1 {
+                return Err(format!(
+                    "more than one component named `{comp_name}` exists; pass the component definition place"
+                ));
+            }
+        }
+
+        // 3. Inside a `#[component]` body?
+        if let Some(def_offset) = enclosing_component(text, found.offset) {
+            return Ok((found.path, def_offset, edit.place.file.clone(), None));
+        }
+
+        // Fall back to passing `found` directly so `Project::add_variant` produces the exact
+        // refusal message (e.g. macro-generated component).
+        Ok((found.path, found.offset, edit.place.file.clone(), None))
+    }
+
+    fn display_file_label(&self, path: &Path, fallback: &str) -> String {
+        for (p, _) in self.project.documents() {
+            if p == path {
+                return path
+                    .file_name()
+                    .map(|_| {
+                        if let Some(found) = self.roots.find(fallback)
+                            && nativeview_cargo::canonicalize_preserving_missing(&found) == path
+                        {
+                            fallback.to_owned()
+                        } else {
+                            path.display().to_string()
+                        }
+                    })
+                    .unwrap_or_else(|| fallback.to_owned());
+            }
+        }
+        fallback.to_owned()
+    }
+
+    /// Rolls back the most recent unified [`Project`] step on disk and discards it from redo
+    /// (called automatically when a Tier-2 rebuild fails after an automated edit such as
+    /// `AddVariant`).
+    pub(crate) fn rollback_last(&mut self) -> Result<Vec<PathBuf>, String> {
+        let mut next = self.project.clone();
+        let Some(disk_ops) = next.rollback_last() else {
+            return Ok(Vec::new());
+        };
+        let outcome = self.commit_checked(&disk_ops)?;
+        for op in &disk_ops {
+            if let DiskOp::Delete { path, .. } = op {
+                self.created_dirs.remove(path);
+            }
+        }
         for (path, dirs) in outcome.created_dirs {
             self.created_dirs.insert(path, dirs);
         }
@@ -311,14 +471,60 @@ impl Sources {
 
     /// What a client is told after a request.
     pub(crate) fn answer(&self, saved: &[PathBuf], needs_build: Option<String>) -> SourceAnswer {
+        self.answer_with_shared(saved, needs_build, Vec::new())
+    }
+
+    /// What a client is told after a request, including any shared styles reported for a component.
+    pub(crate) fn answer_with_shared(
+        &self,
+        saved: &[PathBuf],
+        needs_build: Option<String>,
+        shared: Vec<SourcePlace>,
+    ) -> SourceAnswer {
         SourceAnswer {
             places: Vec::new(),
             saved: saved.iter().map(|path| path.display().to_string()).collect(),
             needs_build,
             can_undo: self.project.can_undo(),
             can_redo: self.project.can_redo(),
+            shared,
         }
     }
+
+    /// Collects shared styles for the first component referenced in `asked` (when it uses a `recipe!`).
+    pub(crate) fn shared_styles_for(&self, asked: &[nativeview_engine::devtools::SourceQuestion]) -> Vec<SourcePlace> {
+        let comp_place = asked.iter().find_map(|q| q.component.as_ref());
+        let Some(comp_place) = comp_place else { return Vec::new() };
+        let Ok(found) = self.find(comp_place) else { return Vec::new() };
+        let Some(doc) = self.project.document(&found.path) else { return Vec::new() };
+        if !doc.text().contains("recipe!") {
+            return Vec::new();
+        }
+        shared_styles(doc.text(), found.offset)
+            .into_iter()
+            .map(|s| SourcePlace {
+                file: comp_place.file.clone(),
+                line: s.line,
+                col: s.col,
+                code: Some(s.code),
+                now: None,
+                value: None,
+            })
+            .collect()
+    }
+}
+
+fn component_name_at_call(text: &str, offset: usize) -> Option<String> {
+    let tables = nativeview_view_syntax::LexTables::tokenize(text).ok()?;
+    let lex = tables.lex(text);
+    let at = lex.tokens.binary_search_by_key(&offset, |t| t.start).ok()?;
+    let call = nativeview_view_syntax::parse_call(&lex, at).ok()?;
+    let name = match call.path_segments.as_slice() {
+        [.., comp, ctor] if ctor == "new" || ctor == "builder" => comp,
+        [.., comp] => comp,
+        _ => return None,
+    };
+    name.starts_with(|c: char| c.is_ascii_uppercase()).then(|| name.clone())
 }
 
 /// The inputs that every use has to give of the component whose name starts at `offset`.
@@ -327,8 +533,8 @@ fn required(text: &str, offset: usize) -> Vec<String> {
 }
 
 /// The edit, and the name of the input it is about.
-fn change_of(change: &SourceChange) -> (Edit, Option<&str>) {
-    match change {
+fn change_of(change: &SourceChange) -> Option<(Edit, Option<&str>)> {
+    Some(match change {
         SourceChange::Classes { remove, add } => {
             (Edit::Classes { remove: remove.clone(), add: add.clone() }, None)
         }
@@ -343,5 +549,6 @@ fn change_of(change: &SourceChange) -> (Edit, Option<&str>) {
             (Edit::Set { input: Input::At(*index as usize), value: value.clone() }, None)
         }
         SourceChange::RemoveInput(name) => (Edit::Unset(name.clone()), Some(name)),
-    }
+        SourceChange::AddVariant { .. } => return None,
+    })
 }

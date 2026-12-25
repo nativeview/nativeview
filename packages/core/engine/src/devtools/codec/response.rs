@@ -412,7 +412,11 @@ mod tests {
             col: 9,
             code: code.map(str::to_owned),
             now: code.map(|_| (line + 2, 11)),
-            value: code.map(|code| SourceValue { name: "class".into(), text: code.to_owned() }),
+            value: code.map(|code| SourceValue {
+                name: "class".into(),
+                text: code.to_owned(),
+                variant: (line == 3).then(|| "Compact".into()),
+            }),
         }
     }
 
@@ -458,6 +462,11 @@ mod tests {
                 place: place(3, None),
                 change: SourceChange::Type { input: Some("title".into()), text: "Prices".into() },
                 component: None,
+            })),
+            DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+                place: place(9, None),
+                change: SourceChange::AddVariant { name: "Compact".into() },
+                component: Some(place(1, None)),
             })),
             DevToolsRequest::Source(SourceRequest::Undo),
             DevToolsRequest::Source(SourceRequest::Open(place(8, None))),
@@ -567,6 +576,7 @@ mod tests {
                 needs_build: Some("a style was added".into()),
                 can_undo: true,
                 can_redo: false,
+                shared: vec![place(12, Some("TypedStyle::new().gap(4.0)"))],
             }),
             DevToolsResponse::Ack { ok: true, message: "applied".into() },
             DevToolsResponse::Error { code: 404, message: "missing".into() },

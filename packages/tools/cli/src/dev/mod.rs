@@ -360,8 +360,8 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     dev_log.error(&format!(
                         "[gen {generation}] build failed after {elapsed_ms}ms: {err_msg}"
                     ));
-                    coord.record_error(seq, generation, tier, files, elapsed_ms, err_msg, diags);
-                    return BuildOutcome::ok(false, None);
+                    coord.record_error(seq, generation, tier, files, elapsed_ms, err_msg.clone(), diags);
+                    return BuildOutcome::failed(err_msg);
                 }
             };
 
@@ -394,8 +394,8 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 && !desktop_enabled
                 && !pair_enabled
             {
-                coord.record_error(seq, generation, tier, files, elapsed_ms, err, Vec::new());
-                return BuildOutcome::ok(false, None);
+                coord.record_error(seq, generation, tier, files, elapsed_ms, err.clone(), Vec::new());
+                return BuildOutcome::failed(err);
             }
             let native_msg = make_dylib_reload_msg(generation, remap.native_base_gen, &built_dylib, elapsed_ms, &remap.native_remap);
             let web_reload = (!web_failed).then(|| WebDylibReload {

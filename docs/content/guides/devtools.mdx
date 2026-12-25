@@ -108,6 +108,19 @@ cargo nv debug source end-preview
 cargo nv debug source undo
 ```
 
+### Deriving and Adding Variants
+
+Press **New variant** in the **Source** section (or pass `--new-variant <NAME>` / `new_variant` from the CLI or MCP) to copy the current look of a component under a new PascalCase variant name and switch the selected call site to it:
+
+- **First variant**: moves the component's literal `class: "..."` and `tw!("...")` strings into a new `recipe!` above the component, adds `#[prop(default)] variant: <Component>Variant` (or `look` if `variant` is already used), switches the selected use, and updates `use` and `pub use` imports across files in one undo step.
+- **Further variants**: copies the active (or default) arm and every matching `compound_variants` and `compound_slots` entry under the new name. For an app-defined enum, adds the new variant if no exhaustive `match` on that enum exists elsewhere in the project.
+- **Scoped display**: the **Source** section separates call-site inputs (`This <Component>`), the active variant arm (`<Component> · <Variant>`), and shared component values (`Every <Component>`). `TypedStyle` builder chains, helper functions, and `const` styles stay shared across variants and appear under **Shared by all variants**.
+- **Automatic rollback**: `cargo nv dev` rebuilds the app while preserving reactive signal state across the inserted lines. If the build fails, `cargo nv dev` rolls back every file in the step automatically and returns the compiler error.
+
+```bash title="Derive a new variant from the command line"
+cargo nv debug source edit src/page.rs:14:9 --new-variant Compact
+```
+
 <LangOnly lang="rust">
 
 ## Writing a Runtime DevTools Plugin

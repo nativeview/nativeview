@@ -114,6 +114,12 @@ pub enum SourceChange {
     },
     /// Takes a named input away, so it has its default again.
     RemoveInput(String),
+    /// Derives a first variant (emitting a `recipe!`) or adds another variant to the component,
+    /// switching the selected call site when one is given.
+    AddVariant {
+        /// PascalCase name of the new variant (e.g. `"Compact"`).
+        name: String,
+    },
 }
 
 /// What came of a [`SourceRequest`].
@@ -130,6 +136,10 @@ pub struct SourceAnswer {
     pub can_undo: bool,
     /// Whether [`SourceRequest::Redo`] has something to make again.
     pub can_redo: bool,
+    /// Style expressions inside the component that remain shared across all variants
+    /// (`TypedStyle` chains, helper functions, `const` styles, or dynamic `class:` / `style:`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<SourcePlace>,
 }
 
 /// Answer of an app that is asked itself.

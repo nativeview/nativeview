@@ -91,7 +91,9 @@ impl Sources {
                 let now = document.position(offset);
                 place.now = (now != (place.line, place.col)).then_some(now);
                 place.code = Some(shortened(&code.text));
-                let value = code.value.map(|v| SourceValue { name: v.name, text: v.text });
+                let value = code
+                    .value
+                    .map(|v| SourceValue { name: v.name, text: v.text, variant: v.variant });
                 place.value = value.filter(|_| file.is_watched());
             }
         }

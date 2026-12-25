@@ -294,7 +294,9 @@ fn places_are_read_on_their_own() {
     let DevToolsResponse::Source(answer) = app.sources.serve(SourceRequest::Read(asked), &triggers) else {
         panic!("an answer");
     };
-    let value = |name: &str, text: &str| Some(SourceValue { name: name.into(), text: text.into() });
+    let value = |name: &str, text: &str| {
+        Some(SourceValue { name: name.into(), text: text.into(), variant: None })
+    };
     let [class, missing, card, title, wide] = answer.places.as_slice() else { panic!("{answer:?}") };
     assert_eq!(class.code.as_deref(), Some("\"p-4 gap-2\""));
     assert_eq!(class.value, value("class", "p-4 gap-2"));
@@ -320,10 +322,10 @@ fn watch_loop(reply: Option<&str>) -> (Sender<WatchTrigger>, Receiver<(Option<St
             let (shown, reply) = match show {
                 Show::Preview { text, reply, .. } => ((Some(text), Vec::new()), reply),
                 Show::EndPreview { reply } => ((None, Vec::new()), reply),
-                Show::Saved { paths, reply } => ((None, paths), reply),
+                Show::Saved { paths, reply, .. } => ((None, paths), reply),
             };
             let _ = shown_tx.send(shown);
-            let _ = reply.send(answer.clone());
+            let _ = reply.send(Ok(answer.clone()));
         }
     });
     (triggers, shown)

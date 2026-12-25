@@ -206,7 +206,11 @@ fn saved_followed_by_preview_in_same_window_preserves_order() {
     let (saved_tx, saved_rx) = bounded(1);
     let (prev_tx, prev_rx) = bounded(1);
     triggers
-        .send(WatchTrigger::Show(Show::Saved { paths: vec![page_path.clone()], reply: saved_tx }))
+        .send(WatchTrigger::Show(Show::Saved {
+            paths: vec![page_path.clone()],
+            reply: saved_tx,
+            rollback_on_failure: None,
+        }))
         .unwrap();
     triggers
         .send(WatchTrigger::Show(Show::Preview {
@@ -217,8 +221,8 @@ fn saved_followed_by_preview_in_same_window_preserves_order() {
         }))
         .unwrap();
 
-    assert_eq!(saved_rx.recv_timeout(Duration::from_secs(3)).unwrap(), None);
-    assert_eq!(prev_rx.recv_timeout(Duration::from_secs(3)).unwrap(), None);
+    assert_eq!(saved_rx.recv_timeout(Duration::from_secs(3)).unwrap(), Ok(None));
+    assert_eq!(prev_rx.recv_timeout(Duration::from_secs(3)).unwrap(), Ok(None));
 
     // Host MUST receive `p-6` first (Saved) and `p-9` second (Preview) — never inverted!
     let (gen1, edits1) = next_source_edits(&mut host);
@@ -290,9 +294,13 @@ fn failed_initial_web_build_and_tier1_web_sync_track_web_base_independently() {
     std::fs::write(src.join("page.rs"), &v2_t2).unwrap();
     let (reply_tx2, reply_rx2) = bounded(1);
     triggers
-        .send(WatchTrigger::Show(Show::Saved { paths: vec![src.join("page.rs")], reply: reply_tx2 }))
+        .send(WatchTrigger::Show(Show::Saved {
+            paths: vec![src.join("page.rs")],
+            reply: reply_tx2,
+            rollback_on_failure: None,
+        }))
         .unwrap();
-    assert!(reply_rx2.recv_timeout(Duration::from_secs(3)).unwrap().is_some());
+    assert!(reply_rx2.recv_timeout(Duration::from_secs(3)).unwrap().unwrap().is_some());
 
     let (gen_t2, nat_base, nat_raw, web_remaps) =
         build_rx.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -303,31 +311,39 @@ fn failed_initial_web_build_and_tier1_web_sync_track_web_base_independently() {
     // Barrier: wait until `adopt_native_snapshot` has finished before saving Step 2.
     let (bar_tx, bar_rx) = bounded(1);
     triggers.send(WatchTrigger::Show(Show::EndPreview { reply: bar_tx })).unwrap();
-    bar_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let _ = bar_rx.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
 
     // Step 2: Tier-1 edit triggers `sync_standalone_web` -> adopts `"sync-hash-v2"`!
     let v3_t1 = v2_t2.replace("p-4", "p-8");
     std::fs::write(src.join("page.rs"), &v3_t1).unwrap();
     let (reply_tx3, reply_rx3) = bounded(1);
     triggers
-        .send(WatchTrigger::Show(Show::Saved { paths: vec![src.join("page.rs")], reply: reply_tx3 }))
+        .send(WatchTrigger::Show(Show::Saved {
+            paths: vec![src.join("page.rs")],
+            reply: reply_tx3,
+            rollback_on_failure: None,
+        }))
         .unwrap();
-    assert_eq!(reply_rx3.recv_timeout(Duration::from_secs(3)).unwrap(), None);
+    assert_eq!(reply_rx3.recv_timeout(Duration::from_secs(3)).unwrap(), Ok(None));
     web_sync_rx.recv_timeout(Duration::from_secs(3)).expect("Tier-1 web sync ran");
 
     // Barrier: wait until `adopt_web_snapshot` has finished before saving Step 3.
     let (bar_tx2, bar_rx2) = bounded(1);
     triggers.send(WatchTrigger::Show(Show::EndPreview { reply: bar_tx2 })).unwrap();
-    bar_rx2.recv_timeout(Duration::from_secs(3)).unwrap();
+    let _ = bar_rx2.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
 
     // Step 3: Next Tier-2 rebuild (+2 more lines) MUST include a +2 remap for `"sync-hash-v2"`!
     let v4_t2 = format!("fn more() {{}}\n// x\n{v3_t1}");
     std::fs::write(src.join("page.rs"), &v4_t2).unwrap();
     let (reply_tx4, reply_rx4) = bounded(1);
     triggers
-        .send(WatchTrigger::Show(Show::Saved { paths: vec![src.join("page.rs")], reply: reply_tx4 }))
+        .send(WatchTrigger::Show(Show::Saved {
+            paths: vec![src.join("page.rs")],
+            reply: reply_tx4,
+            rollback_on_failure: None,
+        }))
         .unwrap();
-    assert!(reply_rx4.recv_timeout(Duration::from_secs(3)).unwrap().is_some());
+    assert!(reply_rx4.recv_timeout(Duration::from_secs(3)).unwrap().unwrap().is_some());
 
     let (_, nat_base2, _, web_remaps2) = build_rx.recv_timeout(Duration::from_secs(3)).unwrap();
     assert_eq!(nat_base2, gen_t2);
@@ -410,14 +426,18 @@ fn open_and_refreshed_web_tabs_both_receive_and_accept_exact_remap_across_tier1_
     std::fs::write(src.join("page.rs"), &v2_t1).unwrap();
     let (r1_tx, r1_rx) = bounded(1);
     triggers
-        .send(WatchTrigger::Show(Show::Saved { paths: vec![src.join("page.rs")], reply: r1_tx }))
+        .send(WatchTrigger::Show(Show::Saved {
+            paths: vec![src.join("page.rs")],
+            reply: r1_tx,
+            rollback_on_failure: None,
+        }))
         .unwrap();
-    assert_eq!(r1_rx.recv_timeout(Duration::from_secs(3)).unwrap(), None);
+    assert_eq!(r1_rx.recv_timeout(Duration::from_secs(3)).unwrap(), Ok(None));
     let _ = next_source_edits(&mut open_tab);
     web_sync_rx.recv_timeout(Duration::from_secs(3)).expect("Tier-1 web sync published hash-v2");
     let (bar_tx, bar_rx) = bounded(1);
     triggers.send(WatchTrigger::Show(Show::EndPreview { reply: bar_tx })).unwrap();
-    bar_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let _ = bar_rx.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
 
     // 3. Refreshed tab B boots `hash-v2` at gen 1; unknown tab C reports an unrecognized hash.
     let mut refreshed_tab = connect_web(&hub, "hash-v2", 0);
@@ -430,9 +450,13 @@ fn open_and_refreshed_web_tabs_both_receive_and_accept_exact_remap_across_tier1_
     std::fs::write(src.join("page.rs"), &v3_t2).unwrap();
     let (r2_tx, r2_rx) = bounded(1);
     triggers
-        .send(WatchTrigger::Show(Show::Saved { paths: vec![src.join("page.rs")], reply: r2_tx }))
+        .send(WatchTrigger::Show(Show::Saved {
+            paths: vec![src.join("page.rs")],
+            reply: r2_tx,
+            rollback_on_failure: None,
+        }))
         .unwrap();
-    assert!(r2_rx.recv_timeout(Duration::from_secs(3)).unwrap().is_some());
+    assert!(r2_rx.recv_timeout(Duration::from_secs(3)).unwrap().unwrap().is_some());
 
     // Open tab A (running_gen=1, hash-v1) accepts base_generation=1 and maps line 8 -> line 3!
     let (gen_a, base_a, raw_a) = next_dylib_reload(&mut open_tab);
@@ -451,6 +475,113 @@ fn open_and_refreshed_web_tabs_both_receive_and_accept_exact_remap_across_tier1_
     let (gen_c, base_c, raw_c) = next_dylib_reload(&mut unknown_tab);
     assert_eq!(gen_c, gen_a);
     assert_eq!((base_c, raw_c), (0, Vec::new()));
+
+    let _ = triggers.send(WatchTrigger::Shutdown);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// End-to-end test for automatic multi-file rollback on Tier-2 build failure after `AddVariant`:
+/// when the compiler rejects the generated variant edit, `watch_loop` automatically rolls back
+/// EVERY modified file on disk, returns a `DevToolsResponse::Error` explaining the compiler
+/// failure, leaves `can_undo`/`can_redo` clean, and does not trigger a spurious follow-up rebuild.
+#[test]
+fn add_variant_automatically_rolls_back_all_files_when_tier2_build_fails() {
+    use nativeview_engine::devtools::{
+        DevToolsResponse, SourceChange, SourceEdit, SourcePlace, SourceRequest,
+    };
+
+    let (dir, src) = setup_workspace("variant-rollback");
+    let card_src = r#"use nativeview_style::StyleSpec;
+use nativeview_view::{component, view, View};
+
+#[component]
+pub fn Card(title: &'static str) -> impl View {
+    view! { Node(class: "p-4 bg-card") { Text(title, class: "text-sm") } }
+}
+"#;
+    let use_src = r#"use crate::card::Card;
+
+fn page() -> impl View {
+    view! { Card(title: "Overview") }
+}
+"#;
+    std::fs::write(src.join("card.rs"), card_src).unwrap();
+    std::fs::write(src.join("page.rs"), use_src).unwrap();
+
+    let files = Arc::new(DevSessionFiles::create(&dir.join("target"), &dir, "app").unwrap());
+    let (triggers, trigger_rx) = unbounded();
+    let coord = DevCoordinator::new("app".into(), vec![src.clone()], files, triggers.clone());
+    let (ev_tx, _ev_rx) = unbounded();
+    let hub = Arc::new(DevWsHub::bind("127.0.0.1:0", ev_tx).unwrap());
+    let state = WatchLoopState {
+        workspace_root: dir.clone(),
+        watch_roots: vec![src.clone()],
+        web_asset_paths: Vec::new(),
+        excluded_dirs: vec![dir.join("target")],
+        force_tier2_for_web: false,
+        sync_standalone_web_on_tier1: false,
+        initial_outcome: BuildOutcome::ok(true, None),
+        initial_snapshot: Live::snapshot(std::slice::from_ref(&src), &[], &[], &[]),
+        ws_hub: Arc::clone(&hub),
+        pair_tx_slot: Arc::new(Mutex::new(None)),
+        coord: Arc::clone(&coord),
+        trigger_rx,
+        skia_ready_tx: bounded(1).0,
+        dev_log: DevLogSink::console(),
+    };
+    let build_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let build_count_cb = Arc::clone(&build_count);
+    let handle = std::thread::spawn(move || {
+        run_watch_loop(
+            state,
+            move |_generation, _files, _tier, _why, remap: &BuildRemap| {
+                build_count_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // Verify PlaceRemap was computed for the shifted lines before the build failed.
+                assert!(!remap.native_remap.is_empty(), "Tier-2 build must receive PlaceRemap");
+                BuildOutcome::failed("E0412: cannot find type `MissingThing` in this scope")
+            },
+            || {},
+            || None,
+        );
+    });
+
+    // Wait for watch loop to adopt initial snapshot.
+    let (bar_tx, bar_rx) = bounded(1);
+    triggers.send(WatchTrigger::Show(Show::EndPreview { reply: bar_tx })).unwrap();
+    let _ = bar_rx.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
+
+    // Send `AddVariant` across `card.rs` + `page.rs` through `SharedSources::serve`.
+    let edit = SourceEdit {
+        place: SourcePlace {
+            file: "app/src/page.rs".into(),
+            line: 0,
+            col: 0,
+            now: Some((4, 13)),
+            ..SourcePlace::default()
+        },
+        change: SourceChange::AddVariant { name: "Compact".into() },
+        component: None,
+    };
+    let resp = coord.sources().serve(SourceRequest::Edit(edit), &triggers);
+    match resp {
+        DevToolsResponse::Error { code, message } => {
+            assert_eq!(code, 422);
+            assert!(message.contains("rolled back new variant `Compact`"), "{message}");
+            assert!(message.contains("E0412: cannot find type `MissingThing`"), "{message}");
+        }
+        other => panic!("expected rolled-back error response, got {other:?}"),
+    }
+
+    // Both files on disk MUST be restored byte-for-byte!
+    assert_eq!(std::fs::read_to_string(src.join("card.rs")).unwrap(), card_src);
+    assert_eq!(std::fs::read_to_string(src.join("page.rs")).unwrap(), use_src);
+    // Undo/redo stack must not retain the failed rolled-back step.
+    let ans = coord.sources().lock().answer(&[], None);
+    assert!(!ans.can_undo && !ans.can_redo);
+    // Allow notify events from rollback to settle and confirm no spurious second build ran.
+    std::thread::sleep(Duration::from_millis(120));
+    assert_eq!(build_count.load(std::sync::atomic::Ordering::SeqCst), 1);
 
     let _ = triggers.send(WatchTrigger::Shutdown);
     let _ = handle.join();

@@ -38,6 +38,10 @@ pub struct SourceValue {
     pub name: String,
     /// The value. A string has no quotes here.
     pub text: String,
+    /// When this value lives inside a `recipe!` variant arm, the name of that variant
+    /// (e.g. `"Default"` or `"Compact"`). `None` for component base or non-variant values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
 }
 
 impl From<&Location<'_>> for SourcePlace {
