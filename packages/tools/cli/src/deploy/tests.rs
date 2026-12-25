@@ -1,0 +1,268 @@
+//! Unit tests for `deploy` orchestration (`run_deploy_all`), artifact discovery, `deploy::init`
+//! workflow scaffolding, and cross-provider secret redaction.
+
+use std::fs;
+use std::time::Duration;
+
+use nativeview_cli::manifest::{DeployChannel, NvManifest};
+use serde_json::json;
+
+use crate::build::package::{PackageArtifact, PackageFormat, PackageManifest, PACKAGE_ARTIFACTS_FILENAME};
+use crate::net::{MapEnv, MockHttpTransport, RetryPolicy};
+
+use super::github::GithubDeployProvider;
+use super::init::{render_release_workflow, write_release_workflow, DeployInitOptions};
+use super::s3::S3DeployProvider;
+use super::{
+    collect_deploy_artifacts, infer_content_type, is_mutable_feed_filename, run_deploy_all,
+    DeployArtifact, DeployOptions, DeployProvider,
+};
+
+fn zero_delay_retry() -> RetryPolicy {
+    RetryPolicy { max_attempts: 3, base_delay: Duration::ZERO, max_delay: Duration::ZERO }
+}
+
+#[test]
+fn run_deploy_all_executes_channels_in_deterministic_order_and_supports_dry_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let dmg = dir.path().join("MyApp-1.0.0.dmg");
+    let feed = dir.path().join("latest.json");
+    fs::write(&dmg, b"fake-dmg-bytes").unwrap();
+    fs::write(&feed, br#"{"version":"1.0.0"}"#).unwrap();
+
+    let manifest = NvManifest::parse_toml(
+        r#"
+        [deploy]
+        channels = ["s3", "github"]
+
+        [deploy.github]
+        repo = "acme/myapp"
+        token_env = "GH_RELEASE_TOK"
+
+        [deploy.s3]
+        bucket_env = "CDN_BUCKET"
+        endpoint_env = "CDN_ENDPOINT"
+        region = "auto"
+        path_style = true
+        access_key_id_env = "CDN_AK"
+        secret_access_key_env = "CDN_SK"
+        "#,
+    )
+    .unwrap();
+
+    let mut opts = DeployOptions::new(manifest, "com.acme.myapp", "MyApp", "1.0.0");
+    opts.artifacts = vec![
+        DeployArtifact::from_path(&feed).unwrap(),
+        DeployArtifact::from_path(&dmg).unwrap(),
+    ];
+    opts.retry_policy = zero_delay_retry();
+
+    let env = MapEnv::from_pairs(&[
+        ("GH_RELEASE_TOK", "ghp_SUPER_SECRET_TOKEN_987654321"),
+        ("CDN_BUCKET", "acme-releases"),
+        ("CDN_ENDPOINT", "https://r2.example.com"),
+        ("CDN_AK", "AKIA_SECRET_KEY_ID"),
+        ("CDN_SK", "TOP_SECRET_ACCESS_KEY_XYZ"),
+    ]);
+
+    // Dry-run executes in declared [s3, github] order, makes zero HTTP calls, and leaks zero secrets.
+    let mut dry_opts = opts.clone();
+    dry_opts.dry_run = true;
+    let gh = GithubDeployProvider;
+    let s3 = S3DeployProvider { amz_date_override: Some("20261225T120000Z".to_owned()) };
+    let providers: [&dyn DeployProvider; 2] = [&gh, &s3];
+    let mut dry_transport = MockHttpTransport::new();
+    let dry_outcomes = run_deploy_all(&dry_opts, &env, &mut dry_transport, &providers).unwrap();
+
+    assert_eq!(dry_transport.requests().len(), 0);
+    assert_eq!(dry_outcomes.len(), 2);
+    assert_eq!(dry_outcomes[0].channel, DeployChannel::S3);
+    assert_eq!(dry_outcomes[1].channel, DeployChannel::Github);
+    assert!(dry_outcomes.iter().all(|o| o.dry_run));
+
+    let combined_plan = format!("{dry_outcomes:?}");
+    for secret in [
+        "ghp_SUPER_SECRET_TOKEN_987654321",
+        "AKIA_SECRET_KEY_ID",
+        "TOP_SECRET_ACCESS_KEY_XYZ",
+    ] {
+        assert!(!combined_plan.contains(secret), "secret leaked in dry-run plan: {combined_plan}");
+    }
+
+    // Live run executes S3 first (2 PUTs), then GitHub (GET 404, POST draft, 2 uploads, PATCH).
+    let mut mock = MockHttpTransport::new();
+    // S3: immutable dmg first, mutable latest.json second.
+    mock.push_json(200, &json!(null), vec![])
+        .push_json(200, &json!(null), vec![])
+        // GitHub: GET tag -> 404, POST draft release, POST dmg, POST latest.json, PATCH publish.
+        .push_json(404, &json!({"message": "Not Found"}), vec![])
+        .push_json(
+            201,
+            &json!({
+                "id": 77,
+                "html_url": "https://github.com/acme/myapp/releases/tag/v1.0.0",
+                "upload_url": "https://uploads.github.com/repos/acme/myapp/releases/77/assets{?name,label}",
+                "assets": []
+            }),
+            vec![],
+        )
+        .push_json(201, &json!({"browser_download_url": "https://dl.example/MyApp-1.0.0.dmg"}), vec![])
+        .push_json(201, &json!({"browser_download_url": "https://dl.example/latest.json"}), vec![])
+        .push_json(200, &json!({"id": 77, "html_url": "https://github.com/acme/myapp/releases/tag/v1.0.0"}), vec![]);
+
+    let outcomes = run_deploy_all(&opts, &env, &mut mock, &providers).unwrap();
+    assert_eq!(outcomes.len(), 2);
+    assert_eq!(outcomes[0].channel, DeployChannel::S3);
+    assert_eq!(outcomes[1].channel, DeployChannel::Github);
+    assert_eq!(mock.remaining(), 0);
+}
+
+#[test]
+fn run_deploy_all_errors_when_no_channels_configured() {
+    let manifest = NvManifest::default();
+    let opts = DeployOptions::new(manifest, "com.acme.app", "App", "1.0.0");
+    let env = MapEnv::default();
+    let mut mock = MockHttpTransport::new();
+    let gh = GithubDeployProvider;
+    let err = run_deploy_all(&opts, &env, &mut mock, &[&gh]).unwrap_err();
+    assert!(err.contains("[deploy].channels"), "{err}");
+}
+
+#[test]
+fn collect_deploy_artifacts_combines_package_manifest_and_release_feeds() {
+    let dir = tempfile::tempdir().unwrap();
+    let dmg = dir.path().join("MyApp-1.0.0.dmg");
+    let sig = dir.path().join("MyApp-1.0.0.dmg.sig");
+    let sums = dir.path().join("SHA256SUMS.txt");
+    let latest = dir.path().join("latest.json");
+    let appcast = dir.path().join("appcast.xml");
+    let appinstaller = dir.path().join("MyApp.appinstaller");
+
+    for (p, data) in [
+        (&dmg, b"dmg".as_slice()),
+        (&sig, b"sig"),
+        (&sums, b"sums"),
+        (&latest, b"{}"),
+        (&appcast, b"<rss/>"),
+        (&appinstaller, b"<AppInstaller/>"),
+    ] {
+        fs::write(p, data).unwrap();
+    }
+
+    let mut pkg = PackageManifest::new("MyApp", "com.acme.myapp", "1.0.0", "stable");
+    pkg.artifacts.push(PackageArtifact {
+        format: PackageFormat::Dmg,
+        target: "macos".to_owned(),
+        arch: "aarch64".to_owned(),
+        path: dmg.clone(),
+        filename: "MyApp-1.0.0.dmg".to_owned(),
+        sha256: "0".repeat(64),
+        size_bytes: 3,
+        signed: true,
+        signature_path: Some(sig.clone()),
+        content_type: Some("application/x-apple-diskimage".to_owned()),
+    });
+    pkg.write_file(&dir.path().join(PACKAGE_ARTIFACTS_FILENAME)).unwrap();
+
+    let collected = collect_deploy_artifacts(dir.path()).unwrap();
+    let names: Vec<&str> = collected.iter().map(|a| a.filename.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "MyApp-1.0.0.dmg",
+            "MyApp-1.0.0.dmg.sig",
+            "MyApp.appinstaller",
+            "SHA256SUMS.txt",
+            "appcast.xml",
+            "latest.json",
+        ]
+    );
+
+    let dmg_art = collected.iter().find(|a| a.filename == "MyApp-1.0.0.dmg").unwrap();
+    assert_eq!(dmg_art.target.as_deref(), Some("macos"));
+    assert_eq!(dmg_art.arch.as_deref(), Some("aarch64"));
+    assert!(!dmg_art.is_mutable_feed);
+
+    assert!(is_mutable_feed_filename("latest.json"));
+    assert!(is_mutable_feed_filename("ota-manifest.json"));
+    assert!(is_mutable_feed_filename("appcast.xml"));
+    assert!(is_mutable_feed_filename("sw-manifest.json"));
+    assert!(is_mutable_feed_filename("MyApp.appinstaller"));
+    assert!(!is_mutable_feed_filename("SHA256SUMS.txt"));
+    assert!(!is_mutable_feed_filename("MyApp-1.0.0.dmg"));
+    assert_eq!(infer_content_type("app.tar.zst"), "application/zstd");
+    assert_eq!(infer_content_type("app.apk"), "application/vnd.android.package-archive");
+}
+
+#[test]
+fn deploy_init_renders_multi_os_workflow_with_exact_secrets_and_respects_force() {
+    let opts = DeployInitOptions {
+        platforms: vec!["macos".to_owned(), "windows".to_owned(), "android".to_owned()],
+        channels: vec![
+            DeployChannel::Github,
+            DeployChannel::S3,
+            DeployChannel::Apple,
+            DeployChannel::GooglePlay,
+            DeployChannel::MicrosoftStore,
+        ],
+        force: false,
+        app_name: Some("AcmeApp".to_owned()),
+        output_path: None,
+    };
+
+    let yaml = render_release_workflow(&opts).unwrap();
+    assert!(yaml.contains("name: Release AcmeApp"), "{yaml}");
+    assert!(yaml.contains("- \"v*.*.*\""), "{yaml}");
+    assert!(yaml.contains("package-macos:"), "{yaml}");
+    assert!(yaml.contains("package-windows:"), "{yaml}");
+    assert!(yaml.contains("package-android:"), "{yaml}");
+    assert!(!yaml.contains("package-linux:"), "unselected platform must not appear");
+    assert!(yaml.contains("nv package --target macos --release --out dist/macos"));
+    assert!(yaml.contains("nv release sign --dir dist"));
+    assert!(yaml.contains("nv release manifest --dir dist --version \"$VERSION\""));
+    assert!(yaml.contains("nv deploy github --artifacts dist"));
+    assert!(yaml.contains("nv deploy s3 --artifacts dist"));
+    assert!(yaml.contains("nv deploy apple --artifacts dist"));
+    assert!(yaml.contains("nv deploy google-play --artifacts dist"));
+    assert!(yaml.contains("nv deploy microsoft-store --artifacts dist"));
+    assert!(yaml.contains("NV_RELEASE_SIGNING_KEY"));
+    assert!(yaml.contains("NV_S3_SECRET_ACCESS_KEY"));
+    assert!(yaml.contains("NV_ASC_KEY_P8_BASE64"));
+    assert!(yaml.contains("NV_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON"));
+    assert!(yaml.contains("NV_MS_STORE_CLIENT_SECRET"));
+    // Apple deploy needs macos-15 runner for xcrun altool.
+    assert!(yaml.contains("  release-and-deploy:\n    name: Release & Deploy\n    needs: [package-macos, package-windows, package-android]\n    runs-on: macos-15"));
+
+    // Without Apple channel, release-and-deploy runs on ubuntu-latest and omits ASC secrets.
+    let linux_only = DeployInitOptions {
+        platforms: vec!["linux".to_owned(), "web".to_owned()],
+        channels: vec![DeployChannel::Github],
+        force: false,
+        app_name: None,
+        output_path: None,
+    };
+    let linux_yaml = render_release_workflow(&linux_only).unwrap();
+    assert!(linux_yaml.contains("runs-on: ubuntu-latest"));
+    assert!(!linux_yaml.contains("NV_ASC_KEY_P8_BASE64"));
+    assert!(!linux_yaml.contains("NV_S3_BUCKET"));
+
+    // Invalid platform fails cleanly.
+    let bad = DeployInitOptions {
+        platforms: vec!["solaris".to_owned()],
+        ..Default::default()
+    };
+    assert!(render_release_workflow(&bad).unwrap_err().contains("solaris"));
+
+    // File writing honors --force guard.
+    let dir = tempfile::tempdir().unwrap();
+    let written = write_release_workflow(dir.path(), &opts).unwrap();
+    assert_eq!(written, dir.path().join(".github/workflows/release.yml"));
+    assert!(written.is_file());
+
+    let err = write_release_workflow(dir.path(), &opts).unwrap_err();
+    assert!(err.contains("--force"), "{err}");
+
+    let mut force_opts = opts.clone();
+    force_opts.force = true;
+    write_release_workflow(dir.path(), &force_opts).unwrap();
+}

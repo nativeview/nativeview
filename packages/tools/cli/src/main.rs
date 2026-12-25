@@ -22,6 +22,7 @@ mod build;
 mod cache;
 mod args;
 mod debug;
+pub(crate) mod deploy;
 mod dev;
 mod docs;
 mod doctor;

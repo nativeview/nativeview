@@ -1,0 +1,404 @@
+//! S3 / Cloudflare R2 / MinIO deployment provider (`nv deploy s3`) using pure-Rust AWS SigV4
+//! signing ([`crate::release::sign_aws_sigv4`]) and constant-memory streaming uploads.
+//!
+//! **Atomic cutover invariant**: versioned immutable binaries, `.sig`, `.nvdelta`, and
+//! `SHA256SUMS.txt` payloads are ALWAYS uploaded FIRST (with `immutable` cache headers), and
+//! mutable feed manifests (`latest.json`, `ota-manifest.json`, `appcast.xml`, `*.appinstaller`,
+//! `sw-manifest.json`) are ALWAYS uploaded LAST (with `must-revalidate` cache headers). If any
+//! immutable upload fails, deployment aborts before any feed manifest is touched.
+
+use std::time::SystemTime;
+
+use nativeview_cli::manifest::{DeployChannel, S3DeploySection};
+
+use crate::net::{EnvLookup, HttpMethod, HttpRequest, HttpTransport, SecretValue};
+use crate::release::{format_amz_date, sha256_file_hex, sign_aws_sigv4, AwsSigV4Params};
+
+use super::{
+    resolve_non_secret_env, resolve_optional_non_secret_env, resolve_optional_secret_env,
+    resolve_secret_env, sanitize_secrets, send_deploy_request, url_encode_component,
+    url_encode_path_segments, DeployArtifact, DeployOptions, DeployOutcome, DeployPlan,
+    DeployProvider,
+};
+
+/// Default `Cache-Control` header for immutable versioned binaries and deltas.
+pub(crate) const DEFAULT_IMMUTABLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
+/// Default `Cache-Control` header for mutable release feed manifests.
+pub(crate) const DEFAULT_MANIFEST_CACHE_CONTROL: &str = "public, max-age=60, must-revalidate";
+
+/// S3 / Cloudflare R2 / MinIO deployment provider.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct S3DeployProvider {
+    /// Optional fixed `YYYYMMDDTHHMMSSZ` timestamp for deterministic unit tests.
+    pub amz_date_override: Option<String>,
+}
+
+impl S3DeployProvider {
+    /// Creates an [`S3DeployProvider`] using the live system UTC clock.
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self { amz_date_override: None }
+    }
+}
+
+struct ResolvedS3Config {
+    bucket: String,
+    endpoint: String,
+    region: String,
+    prefix: Option<String>,
+    access_key_id: SecretValue,
+    secret_access_key: SecretValue,
+    session_token: Option<SecretValue>,
+    path_style: bool,
+    immutable_cache_control: String,
+    manifest_cache_control: String,
+}
+
+fn resolve_s3_config(opts: &DeployOptions, env: &dyn EnvLookup) -> Result<ResolvedS3Config, String> {
+    let cfg: S3DeploySection = opts.manifest.deploy.s3.clone().unwrap_or_default();
+
+    let bucket = resolve_non_secret_env(
+        env,
+        cfg.bucket_env.as_deref(),
+        &["NV_S3_BUCKET", "AWS_S3_BUCKET", "R2_BUCKET"],
+        "S3/R2 bucket name",
+    )?;
+    if bucket.contains('/') || bucket.chars().any(char::is_whitespace) {
+        return Err(format!("invalid S3 bucket name '{bucket}'"));
+    }
+
+    let region = resolve_optional_non_secret_env(
+        env,
+        cfg.region_env.as_deref(),
+        &["NV_S3_REGION", "AWS_REGION", "AWS_DEFAULT_REGION"],
+    )
+    .map(|(_, v)| v)
+    .or_else(|| cfg.region.clone())
+    .ok_or_else(|| {
+        "missing required S3/R2 region: set [deploy.s3].region or NV_S3_REGION / AWS_REGION"
+            .to_owned()
+    })?;
+
+    let endpoint = resolve_optional_non_secret_env(
+        env,
+        cfg.endpoint_env.as_deref(),
+        &["NV_S3_ENDPOINT", "AWS_ENDPOINT_URL_S3", "R2_ENDPOINT"],
+    )
+    .map(|(_, v)| v.trim_end_matches('/').to_owned())
+    .unwrap_or_else(|| format!("https://s3.{region}.amazonaws.com"));
+
+    if !(endpoint.starts_with("https://") || endpoint.starts_with("http://")) {
+        return Err(format!(
+            "invalid S3 endpoint URL '{endpoint}' (expected http:// or https://)"
+        ));
+    }
+
+    let access_key_id = resolve_secret_env(
+        env,
+        cfg.access_key_id_env.as_deref(),
+        &["NV_S3_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID", "R2_ACCESS_KEY_ID"],
+        "S3/R2 Access Key ID",
+    )?;
+    let secret_access_key = resolve_secret_env(
+        env,
+        cfg.secret_access_key_env.as_deref(),
+        &["NV_S3_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "R2_SECRET_ACCESS_KEY"],
+        "S3/R2 Secret Access Key",
+    )?;
+    let session_token = resolve_optional_secret_env(
+        env,
+        cfg.session_token_env.as_deref(),
+        &["NV_S3_SESSION_TOKEN", "AWS_SESSION_TOKEN"],
+    );
+
+    let prefix = cfg
+        .prefix
+        .as_deref()
+        .map(|p| p.trim_matches('/').to_owned())
+        .filter(|p| !p.is_empty());
+
+    Ok(ResolvedS3Config {
+        bucket,
+        endpoint,
+        region,
+        prefix,
+        access_key_id,
+        secret_access_key,
+        session_token,
+        path_style: cfg.path_style,
+        immutable_cache_control: cfg
+            .cache_control_immutable
+            .unwrap_or_else(|| DEFAULT_IMMUTABLE_CACHE_CONTROL.to_owned()),
+        manifest_cache_control: cfg
+            .cache_control_manifest
+            .unwrap_or_else(|| DEFAULT_MANIFEST_CACHE_CONTROL.to_owned()),
+    })
+}
+
+/// Computes the destination S3 object key for `artifact`.
+///
+/// Immutable artifacts live under `[prefix/]<version>/<filename>`; mutable feed manifests live
+/// at `[prefix/]<filename>` unless `artifact.object_key` explicitly overrides the relative path.
+#[must_use]
+pub(crate) fn compute_s3_object_key(
+    prefix: Option<&str>,
+    version: &str,
+    artifact: &DeployArtifact,
+) -> String {
+    let rel = if let Some(explicit) = artifact.object_key.as_deref() {
+        explicit.trim_start_matches('/').to_owned()
+    } else if artifact.is_mutable_feed {
+        artifact.filename.clone()
+    } else {
+        format!("{}/{}", version.trim(), artifact.filename)
+    };
+    match prefix.map(|p| p.trim_matches('/')).filter(|p| !p.is_empty()) {
+        Some(p) => format!("{p}/{rel}"),
+        None => rel,
+    }
+}
+
+/// Builds a path-style (`https://endpoint/bucket/key`) or virtual-host style
+/// (`https://bucket.endpoint/key`) object URL.
+pub(crate) fn build_s3_object_url(
+    endpoint: &str,
+    bucket: &str,
+    object_key: &str,
+    path_style: bool,
+) -> Result<String, String> {
+    let trimmed = endpoint.trim_end_matches('/');
+    let encoded_key = url_encode_path_segments(object_key);
+    if path_style {
+        return Ok(format!(
+            "{trimmed}/{}/{encoded_key}",
+            url_encode_component(bucket)
+        ));
+    }
+
+    let (scheme, rest) = trimmed
+        .split_once("://")
+        .ok_or_else(|| format!("invalid S3 endpoint URL '{endpoint}'"))?;
+    let (authority, base_path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    if authority.is_empty() {
+        return Err(format!("S3 endpoint URL missing host: '{endpoint}'"));
+    }
+    let bucket_prefix = format!("{bucket}.");
+    let vhost = if authority.starts_with(&bucket_prefix) {
+        authority.to_owned()
+    } else {
+        format!("{bucket}.{authority}")
+    };
+    let clean_base = base_path.trim_end_matches('/');
+    if clean_base.is_empty() {
+        Ok(format!("{scheme}://{vhost}/{encoded_key}"))
+    } else {
+        Ok(format!("{scheme}://{vhost}{clean_base}/{encoded_key}"))
+    }
+}
+
+/// Partitions artifacts into `(immutable_first, mutable_feeds_last)` in deterministic sorted order.
+fn partition_s3_upload_batches(
+    artifacts: &[DeployArtifact],
+) -> (Vec<&DeployArtifact>, Vec<&DeployArtifact>) {
+    let mut immutable: Vec<&DeployArtifact> =
+        artifacts.iter().filter(|a| !a.is_mutable_feed).collect();
+    let mut mutable: Vec<&DeployArtifact> =
+        artifacts.iter().filter(|a| a.is_mutable_feed).collect();
+    immutable.sort_by(|a, b| a.filename.cmp(&b.filename));
+    mutable.sort_by(|a, b| a.filename.cmp(&b.filename));
+    (immutable, mutable)
+}
+
+fn upload_s3_object(
+    cfg: &ResolvedS3Config,
+    opts: &DeployOptions,
+    artifact: &DeployArtifact,
+    cache_control: &str,
+    amz_date: &str,
+    transport: &mut dyn HttpTransport,
+    secrets: &[&SecretValue],
+) -> Result<(String, String), String> {
+    if !artifact.path.is_file() {
+        return Err(format!(
+            "S3 deploy artifact not found on disk: '{}'",
+            artifact.path.display()
+        ));
+    }
+    let object_key = compute_s3_object_key(cfg.prefix.as_deref(), &opts.version, artifact);
+    let url = build_s3_object_url(&cfg.endpoint, &cfg.bucket, &object_key, cfg.path_style)?;
+    let (content_sha256, _size) = sha256_file_hex(&artifact.path)
+        .map_err(|e| format!("failed hashing '{}' for S3 upload: {e}", artifact.path.display()))?;
+
+    let extra_headers = [
+        ("cache-control", cache_control),
+        ("content-type", artifact.content_type.as_str()),
+    ];
+    let sig = sign_aws_sigv4(&AwsSigV4Params {
+        method: "PUT",
+        url: &url,
+        region: &cfg.region,
+        service: "s3",
+        access_key_id: cfg.access_key_id.expose_secret(),
+        secret_access_key: cfg.secret_access_key.expose_secret(),
+        session_token: cfg.session_token.as_ref().map(SecretValue::expose_secret),
+        amz_date,
+        content_sha256: &content_sha256,
+        extra_headers: &extra_headers,
+    })
+    .map_err(|e| sanitize_secrets(&format!("failed signing S3 PUT for '{object_key}': {e}"), secrets))?;
+
+    let mut req = HttpRequest::new(HttpMethod::Put, &url)
+        .header("Cache-Control", cache_control)
+        .header("Content-Type", &artifact.content_type)
+        .header("x-amz-date", &sig.amz_date)
+        .header("x-amz-content-sha256", &sig.content_sha256)
+        .secret_header(
+            "Authorization",
+            SecretValue::new("S3_SIGV4_AUTH", sig.authorization),
+        )
+        .body_file(&artifact.path);
+
+    if let Some(ref tok) = cfg.session_token {
+        req = req.secret_header("x-amz-security-token", tok.clone());
+    }
+    if let Some(t) = opts.timeout {
+        req = req.timeout(t);
+    }
+
+    let resp = send_deploy_request(transport, &req, &opts.retry_policy, secrets)?;
+    if !resp.is_success() {
+        let body_snippet = String::from_utf8_lossy(&resp.body);
+        let msg = format!(
+            "S3 PUT failed for '{object_key}' (HTTP {}): {}",
+            resp.status,
+            body_snippet.trim()
+        );
+        return Err(sanitize_secrets(&msg, secrets));
+    }
+
+    Ok((object_key, url))
+}
+
+/// Executes an S3 / Cloudflare R2 / MinIO deployment with strict immutable-first, manifest-last
+/// atomic cutover ordering.
+pub(crate) fn deploy_s3(
+    opts: &DeployOptions,
+    env: &dyn EnvLookup,
+    transport: &mut dyn HttpTransport,
+    amz_date_override: Option<&str>,
+) -> Result<DeployOutcome, String> {
+    let cfg = resolve_s3_config(opts, env)?;
+    let mut secret_refs: Vec<&SecretValue> = vec![&cfg.access_key_id, &cfg.secret_access_key];
+    if let Some(ref tok) = cfg.session_token {
+        secret_refs.push(tok);
+    }
+
+    let amz_date = amz_date_override
+        .map(str::to_owned)
+        .unwrap_or_else(|| format_amz_date(SystemTime::now()));
+    let (immutable_batch, mutable_batch) = partition_s3_upload_batches(&opts.artifacts);
+
+    let mut uploaded = Vec::with_capacity(opts.artifacts.len());
+    let mut notes = Vec::new();
+
+    // Phase 1: Upload all immutable payloads (binaries, .sig, .nvdelta, SHA256SUMS.txt) FIRST.
+    for art in &immutable_batch {
+        let (key, _url) = upload_s3_object(
+            &cfg,
+            opts,
+            art,
+            &cfg.immutable_cache_control,
+            &amz_date,
+            transport,
+            &secret_refs,
+        )?;
+        uploaded.push(key);
+    }
+
+    // Phase 2: Upload all mutable release feeds (latest.json, ota-manifest.json, appcast.xml,
+    // .appinstaller, sw-manifest.json) LAST for atomic cutover.
+    for art in &mutable_batch {
+        let (key, _url) = upload_s3_object(
+            &cfg,
+            opts,
+            art,
+            &cfg.manifest_cache_control,
+            &amz_date,
+            transport,
+            &secret_refs,
+        )?;
+        uploaded.push(key);
+    }
+
+    notes.push(format!(
+        "uploaded {} immutable payload(s) first, then {} mutable feed(s) last to bucket '{}' (region={})",
+        immutable_batch.len(),
+        mutable_batch.len(),
+        cfg.bucket,
+        cfg.region
+    ));
+
+    Ok(DeployOutcome {
+        channel: DeployChannel::S3,
+        dry_run: false,
+        uploaded,
+        release_url: None,
+        external_id: Some(cfg.bucket),
+        notes,
+    })
+}
+
+impl DeployProvider for S3DeployProvider {
+    fn channel(&self) -> DeployChannel {
+        DeployChannel::S3
+    }
+
+    fn plan(&self, opts: &DeployOptions, env: &dyn EnvLookup) -> Result<DeployPlan, String> {
+        let cfg = resolve_s3_config(opts, env)?;
+        let (immutable_batch, mutable_batch) = partition_s3_upload_batches(&opts.artifacts);
+        let mut actions = vec![format!(
+            "Target bucket '{}' at {} (region={}, path_style={}, credentials={}/{})",
+            cfg.bucket,
+            cfg.endpoint,
+            cfg.region,
+            cfg.path_style,
+            cfg.access_key_id.redacted_placeholder(),
+            cfg.secret_access_key.redacted_placeholder(),
+        )];
+        for art in immutable_batch {
+            let key = compute_s3_object_key(cfg.prefix.as_deref(), &opts.version, art);
+            actions.push(format!(
+                "PUT [immutable] s3://{}/{key} (Cache-Control: {})",
+                cfg.bucket, cfg.immutable_cache_control
+            ));
+        }
+        for art in mutable_batch {
+            let key = compute_s3_object_key(cfg.prefix.as_deref(), &opts.version, art);
+            actions.push(format!(
+                "PUT [manifest-last] s3://{}/{key} (Cache-Control: {})",
+                cfg.bucket, cfg.manifest_cache_control
+            ));
+        }
+        Ok(DeployPlan {
+            channel: DeployChannel::S3,
+            summary: format!(
+                "S3/R2 bucket '{}' ({} artifacts, immutable-first atomic cutover)",
+                cfg.bucket,
+                opts.artifacts.len()
+            ),
+            actions,
+        })
+    }
+
+    fn deploy(
+        &self,
+        opts: &DeployOptions,
+        env: &dyn EnvLookup,
+        transport: &mut dyn HttpTransport,
+    ) -> Result<DeployOutcome, String> {
+        deploy_s3(opts, env, transport, self.amz_date_override.as_deref())
+    }
+}
