@@ -49,6 +49,8 @@ export function validateMediaUri(uri, utf8ByteLen) {
   }
   if (lower.startsWith('file://') && trimmed.length > 7) return trimmed;
   if (lower.startsWith('blob:') && trimmed.length > 5) return trimmed;
+  // `/path` on the page's own origin; `//host` and `/\host` name another one.
+  if (/^\/[^/\\]/.test(trimmed)) return trimmed;
   return null;
 }
 

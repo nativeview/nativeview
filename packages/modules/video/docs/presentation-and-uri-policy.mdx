@@ -79,7 +79,7 @@ Every host (Rust, C/Apple, Kotlin/Android, JavaScript/Web, Dart/Flutter) enforce
 - **Length cap**: raw input must be non-empty and at most `MAX_MEDIA_URI_BYTES` (`8192` bytes) before trimming leading ASCII spaces.
 - **Allowed schemes (case-insensitive)**:
   - `MediaUriSchemePolicy::Native`: `https://<authority>`, `http://<authority>` (non-empty host/authority), and `file://<path>` (non-empty path).
-  - `MediaUriSchemePolicy::Web`: all native schemes plus `blob:<rest>`.
+  - `MediaUriSchemePolicy::Web`: all native schemes plus `blob:<rest>` and `/<path>` on the page's own origin.
 - **Rejected inputs**: empty/blank strings, `javascript:`, `data:`, `about:`, protocol-relative `//`, any ASCII control byte (`< 0x20` or `0x7F`), and any unencoded ASCII space inside the trimmed URI.
 
 <LangOnly lang="rust">

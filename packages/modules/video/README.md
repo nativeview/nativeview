@@ -61,7 +61,7 @@ fn main() -> Result<(), NvModStatus> {
 | **Android** | `android.media.MediaPlayer` + `SurfaceView` (rate control on API 23+) |
 | **Windows** | Media Foundation (`mfplay.dll` / `IMFPMediaPlayer`) |
 | **Linux (GTK4 / Qt 6)** | GStreamer 1.0 (`playbin3`/`playbin`) or Qt Multimedia (`QMediaPlayer`) |
-| **Web (WASM)** | `nativeview-video-web` (`HTMLVideoElement`, allows `blob:` URIs) |
+| **Web (WASM)** | `nativeview-video-web` (`HTMLVideoElement`, allows `blob:` and `/path` URIs) |
 | **Skia / Flutter** | `nativeview-video-skia` (`VideoFrameHub`) and `nativeview_video_flutter` |
 | **Tests** | [`MemoryVideo`](https://docs.rs/nativeview-video/latest/nativeview_video/?search=MemoryVideo) |
 

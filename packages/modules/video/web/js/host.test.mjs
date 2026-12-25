@@ -139,7 +139,8 @@ test('URI, volume, and playback rate validation enforces single-sourced NvVideoP
   assert.equal(validateMediaUri('  HTTPS://example.com/v.mp4', utf8ByteLen), 'HTTPS://example.com/v.mp4');
   assert.equal(validateMediaUri('blob:https://app.local/123', utf8ByteLen), 'blob:https://app.local/123');
   assert.equal(validateMediaUri('file:///tmp/demo.mp4', utf8ByteLen), 'file:///tmp/demo.mp4');
-  for (const bad of ['', '   ', 'javascript:alert(1)', 'data:video/mp4;base64,AA', 'https://', 'https:///no-host', 'https://a.com/v 1.mp4', 'https://a.com/v\x01.mp4', 'blob:']) {
+  assert.equal(validateMediaUri(' /clips/v.mp4?t=1', utf8ByteLen), '/clips/v.mp4?t=1');
+  for (const bad of ['', '   ', '/', '//evil.example/v.mp4', '/\\evil.example/v.mp4', 'clips/v.mp4', '/clips/my video.mp4', 'javascript:alert(1)', 'data:video/mp4;base64,AA', 'https://', 'https:///no-host', 'https://a.com/v 1.mp4', 'https://a.com/v\x01.mp4', 'blob:']) {
     assert.equal(validateMediaUri(bad, utf8ByteLen), null, `should reject ${JSON.stringify(bad)}`);
   }
   const oversized = `https://example.com/${'a'.repeat(NvVideoPolicy.videoMaxUriBytes)}`;

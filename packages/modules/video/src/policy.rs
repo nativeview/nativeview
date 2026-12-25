@@ -55,7 +55,7 @@ pub const MAX_PLAYBACK_RATE: f32 = (VIDEO_MAX_PLAYBACK_RATE_TEN_THOUSANDTHS as f
 pub enum MediaUriSchemePolicy {
     /// Native hosts (`https://`, `http://`, `file://`).
     Native,
-    /// Web hosts (`https://`, `http://`, `file://`, `blob:`).
+    /// Web hosts (`https://`, `http://`, `file://`, `blob:`, and `/path` on the page's own origin).
     Web,
 }
 
@@ -63,6 +63,12 @@ pub enum MediaUriSchemePolicy {
 fn has_valid_authority(rest: &str) -> bool {
     let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
     !auth.is_empty()
+}
+
+/// `/path` on the page's own origin; `//host` and `/\host` name another one.
+#[inline]
+fn is_root_relative(uri: &str) -> bool {
+    matches!(uri.as_bytes(), [b'/', next, ..] if !matches!(next, b'/' | b'\\'))
 }
 
 /// Validates a media URI against NV's security policy, returning the trimmed slice on success.
@@ -73,8 +79,10 @@ fn has_valid_authority(rest: &str) -> bool {
 ///   C0 control byte (`< 0x20`), `0x7F` (DEL), or any unencoded ASCII space (`0x20`) inside the
 ///   trimmed URI (matching Apple `[NSURL URLWithString:]`).
 /// - Allows case-insensitive `https://<authority>`, `http://<authority>` (non-empty authority),
-///   `file://<path>` (non-empty path), plus `blob:<rest>` when `policy == MediaUriSchemePolicy::Web`.
-/// - Rejects `javascript:`, `data:`, `about:`, protocol-relative `//`, and all other schemes.
+///   `file://<path>` (non-empty path), plus `blob:<rest>` and root-relative `/<path>`
+///   (the page's own origin) when `policy == MediaUriSchemePolicy::Web`.
+/// - Rejects `javascript:`, `data:`, `about:`, protocol-relative `//` (and `/\`, which browsers read
+///   the same way), and all other schemes.
 #[inline]
 pub fn validate_media_uri(uri: &str, policy: MediaUriSchemePolicy) -> Result<&str, NvModStatus> {
     if uri.is_empty() || uri.len() > MAX_MEDIA_URI_BYTES {
@@ -100,7 +108,9 @@ pub fn validate_media_uri(uri: &str, policy: MediaUriSchemePolicy) -> Result<&st
     if has_ascii_prefix_with_tail(trimmed, b"file://") {
         return Ok(trimmed);
     }
-    if policy == MediaUriSchemePolicy::Web && has_ascii_prefix_with_tail(trimmed, b"blob:") {
+    if policy == MediaUriSchemePolicy::Web
+        && (has_ascii_prefix_with_tail(trimmed, b"blob:") || is_root_relative(trimmed))
+    {
         return Ok(trimmed);
     }
     Err(NvModStatus::InvalidArg)
@@ -211,6 +221,10 @@ mod tests {
             "data:video/mp4;base64,AAAA",
             "about:blank",
             "//evil.example/v.mp4",
+            "/\\evil.example/v.mp4",
+            "/",
+            "clips/v.mp4",
+            "/clips/my video.mp4",
             "ht tps://example.com/v.mp4",
             "\thttps://example.com/v.mp4",
             "\nhttps://example.com/v.mp4",
@@ -229,6 +243,14 @@ mod tests {
                 Err(NvModStatus::InvalidArg),
                 "web should reject {bad:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_path_on_the_own_origin_is_a_web_address_only() {
+        for path in ["/clips/v.mp4", "/v.mp4?t=1#start", "  /clips/v.mp4"] {
+            assert_eq!(validate_media_uri(path, MediaUriSchemePolicy::Web), Ok(path.trim_start()));
+            assert_eq!(validate_media_uri(path, MediaUriSchemePolicy::Native), Err(NvModStatus::InvalidArg));
         }
     }
 
