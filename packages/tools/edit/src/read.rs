@@ -25,6 +25,9 @@ pub struct Value {
     /// The value. A string is given as the program reads it, without quotes. A text that has
     /// expressions in it is given with them: `{count} items`.
     pub text: String,
+    /// When this value sits inside a `recipe!` variant arm, the name of that variant
+    /// (e.g. `"Default"` or `"Compact"`). `None` for component base or non-recipe values.
+    pub variant: Option<String>,
 }
 
 /// A place that is asked for.
@@ -61,7 +64,8 @@ pub fn read(text: &str, places: &[Asked<'_>]) -> Vec<Option<Code>> {
         let value = source.value(at, asked.input, asked.required).and_then(|(name, span)| {
             let is_class = asked.input.is_none() && classes.contains(&span);
             let text = source.shown(span)?;
-            Some(Value { name: if is_class { "class".into() } else { name }, text })
+            let variant = is_class.then(|| crate::variant::recipe_arm_at(&source.lex, span.start)).flatten();
+            Some(Value { name: if is_class { "class".into() } else { name }, text, variant })
         });
         Some(Code { text: source.expression(at).slice(text).to_owned(), value })
     };

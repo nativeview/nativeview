@@ -8756,6 +8756,7 @@ dependencies = [
  "nativeview-cargo",
  "nativeview-clipboard",
  "nativeview-desktop-menu",
+ "nativeview-edit",
  "nativeview-engine",
  "nativeview-filesystem",
  "nativeview-haptics",
@@ -8793,6 +8794,7 @@ dependencies = [
  "nativeview-wire",
  "nativeview-workspace-hack",
  "serde",
+ "syn 2.0.119",
  "web-sys",
 ]
 

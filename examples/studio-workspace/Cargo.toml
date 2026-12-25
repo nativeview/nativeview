@@ -68,6 +68,8 @@ web-sys = { workspace = true, features = ["Window", "Location", "Crypto"] }
 
 [dev-dependencies]
 nativeview-cargo = { workspace = true }
+nativeview-edit = { workspace = true }
+syn = { workspace = true }
 nativeview-accessibility-web = { workspace = true }
 nativeview-test-support = { workspace = true, features = ["origins", "text"] }
 nativeview-backend-headless = { workspace = true }

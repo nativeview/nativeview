@@ -51,6 +51,7 @@ mod signature;
 mod source;
 #[cfg(test)]
 mod tests;
+mod variant;
 
 pub use change::{Change, Hunk, Patch};
 pub use document::Document;
@@ -59,3 +60,4 @@ pub use live::{live_edits, LiveEdit, NeedsBuild};
 pub use project::{DiskOp, Project, StepOp};
 pub use read::{read, Asked, Code, Value};
 pub use signature::{component, is_literal, params, Param};
+pub use variant::{enclosing_component, shared_styles, SharedStyle, VariantAdded};

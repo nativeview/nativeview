@@ -369,6 +369,14 @@ impl Project {
         None
     }
 
+    /// Undoes the most recent unified step and discards it from the redo stack (used for automatic
+    /// rollback when a build rejects an automated edit).
+    pub fn rollback_last(&mut self) -> Option<Vec<DiskOp>> {
+        let disk_ops = self.undo()?;
+        self.redo.pop();
+        Some(disk_ops)
+    }
+
     /// Redoes the most recently undone unified step, returning the resulting [`DiskOp`]s.
     pub fn redo(&mut self) -> Option<Vec<DiskOp>> {
         while let Some(step) = self.redo.pop() {

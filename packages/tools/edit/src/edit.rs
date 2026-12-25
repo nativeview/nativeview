@@ -84,6 +84,8 @@ pub enum EditError {
     FileExists(PathBuf),
     /// A patch's byte ranges do not fit the current file contents.
     InvalidPatch(PathBuf),
+    /// A variant could not be derived or added for the target component.
+    Variant(String),
 }
 
 impl fmt::Display for EditError {
@@ -99,6 +101,7 @@ impl fmt::Display for EditError {
             Self::MissingFile(path) => write!(f, "`{}` is not in the project", path.display()),
             Self::FileExists(path) => write!(f, "`{}` already exists in the project", path.display()),
             Self::InvalidPatch(path) => write!(f, "the patch does not fit `{}`", path.display()),
+            Self::Variant(why) => f.write_str(why),
         }
     }
 }
