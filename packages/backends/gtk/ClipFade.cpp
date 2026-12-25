@@ -84,6 +84,7 @@ void nv_gtk_fade_bin_init(NvGtkFadeBin* self) {
 // widget kinds (`Fixed`, `Label`, `Scrolled`, `NativeComponent`).
 struct NvGtkMaskFixed {
   GtkFixed parent_instance;
+  gboolean see_through;
 };
 struct NvGtkMaskFixedClass {
   GtkFixedClass parent_class;
@@ -94,11 +95,17 @@ void nv_gtk_mask_fixed_snapshot(GtkWidget* widget, GtkSnapshot* snapshot) {
   gtk_internal::snapshot_children_with_blend(widget, snapshot);
 }
 
+gboolean nv_gtk_mask_fixed_contains(GtkWidget* widget, double x, double y) {
+  return !reinterpret_cast<NvGtkMaskFixed*>(widget)->see_through &&
+         GTK_WIDGET_CLASS(nv_gtk_mask_fixed_parent_class)->contains(widget, x, y);
+}
+
 void nv_gtk_mask_fixed_class_init(NvGtkMaskFixedClass* klass) {
+  GTK_WIDGET_CLASS(klass)->contains = &nv_gtk_mask_fixed_contains;
   GTK_WIDGET_CLASS(klass)->snapshot = &nv_gtk_mask_fixed_snapshot;
 }
 
-void nv_gtk_mask_fixed_init(NvGtkMaskFixed*) {}
+void nv_gtk_mask_fixed_init(NvGtkMaskFixed* self) { self->see_through = FALSE; }
 
 #if GTK_CHECK_VERSION(4, 14, 0)
 GskPath* build_squircle_gsk_path(float ox, float oy, float fw, float fh, float radius) {
@@ -412,8 +419,10 @@ void detach_fade_bin(GtkWidget* bin) noexcept {
   if (bin != nullptr) reinterpret_cast<NvGtkFadeBin*>(bin)->view = nullptr;
 }
 
-GtkWidget* new_mask_fixed() {
-  return GTK_WIDGET(g_object_new(nv_gtk_mask_fixed_get_type(), nullptr));
+GtkWidget* new_mask_fixed(bool see_through) {
+  GtkWidget* const fixed = GTK_WIDGET(g_object_new(nv_gtk_mask_fixed_get_type(), nullptr));
+  reinterpret_cast<NvGtkMaskFixed*>(fixed)->see_through = see_through;
+  return fixed;
 }
 
 void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot) {

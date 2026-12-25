@@ -192,7 +192,8 @@ void unparent_children(GtkWidget* container);
 [[nodiscard]] GtkWidget* new_fade_bin(GtkNodeView* view);
 void detach_fade_bin(GtkWidget* bin) noexcept;
 /// Creates a `GtkFixed` subclass that applies child `clip-path` and squircle masks in `snapshot`.
-[[nodiscard]] GtkWidget* new_mask_fixed();
+/// Where a `see_through` one has no child, the pointer reaches the widgets below it.
+[[nodiscard]] GtkWidget* new_mask_fixed(bool see_through = false);
 /// Snapshots `child` under `parent`, pushing `clip-path` / continuous squircle masks around the
 /// full child render tree (CSS background, border, content, and descendants).
 void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot);

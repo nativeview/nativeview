@@ -117,21 +117,10 @@ void test_top_layer_contract() {
   // Picking reads allocations, which the popover gets with the next frame.
   gtk_test_widget_wait_for_draw(host.host_widget());
   app.events.clear();
-  if (host.press_top_layer(10.0f, 10.0f) || app.close_count() != 0u) {  // the trigger's box: its anchor
-    GtkWidget* const picked = gtk_widget_pick(host.host_widget(), 10.0, 10.0, GTK_PICK_DEFAULT);
-    for (GtkWidget* at : {picked, host.widget_for_node_id(S::kTrigger)}) {
-      std::fprintf(stderr, "%s:\n", at == picked ? "picked at 10,10" : "trigger");
-      for (; at != nullptr; at = gtk_widget_get_parent(at)) {
-        graphene_point_t in = GRAPHENE_POINT_INIT_ZERO;
-        const graphene_point_t press = GRAPHENE_POINT_INIT(10.0f, 10.0f);
-        const bool mapped = gtk_widget_compute_point(host.host_widget(), at, &press, &in);
-        std::fprintf(stderr, "  %s %p %dx%d target=%d visible=%d mapped=%d press=%s%g,%g contains=%d\n",
-                     G_OBJECT_TYPE_NAME(at), static_cast<void*>(at), gtk_widget_get_width(at), gtk_widget_get_height(at),
-                     gtk_widget_get_can_target(at), gtk_widget_get_visible(at), gtk_widget_get_mapped(at),
-                     mapped ? "" : "unmapped ", double(in.x), double(in.y), gtk_widget_contains(at, in.x, in.y));
-      }
-    }
-  }
+  // The top layer covers the window, yet where it shows nothing the pointer reaches what is below.
+  GtkWidget* const below = gtk_widget_pick(host.host_widget(), 10.0, 10.0, GTK_PICK_DEFAULT);
+  NV_CHECK(below != nullptr && gtk_widget_is_ancestor(below, host.viewport_widget()));
+  NV_CHECK(!host.press_top_layer(10.0f, 10.0f));  // the trigger's box: its anchor
   NV_CHECK(app.close_count() == 0u);
   NV_CHECK(!host.press_top_layer(95.0f, 55.0f));  // inside the clip, off the trigger
   NV_CHECK(app.close_count(S::kPopover) == 1u);

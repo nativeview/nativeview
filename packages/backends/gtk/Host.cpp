@@ -65,7 +65,7 @@ NvGtkHost::NvGtkHost(GtkHostConfig config)
   gtk_widget_set_vexpand(viewport_widget_, TRUE);
   gtk_scrolled_window_set_child(sw, root_widget_);
 
-  top_layer_fixed_ = gtk_internal::new_mask_fixed();
+  top_layer_fixed_ = gtk_internal::new_mask_fixed(true);
   g_object_ref_sink(top_layer_fixed_);
   gtk_widget_set_hexpand(top_layer_fixed_, TRUE);
   gtk_widget_set_vexpand(top_layer_fixed_, TRUE);

@@ -255,10 +255,7 @@ bool NvGtkHost::owns_native_pointer_at(float x, float y) const noexcept {
   if (picked != nullptr) {
     if (check_chain(picked)) return true;
     if (gtk_internal::view_at_or_above(picked) != nullptr) return false;
-    if (top_layer_fixed_ != nullptr &&
-        (picked == top_layer_fixed_ || gtk_widget_is_ancestor(picked, top_layer_fixed_))) {
-      return false;
-    }
+    if (top_layer_fixed_ != nullptr && gtk_widget_is_ancestor(picked, top_layer_fixed_)) return false;
   }
   uint32_t hit_id = 0u;
   if (session_ && session_->runtime().hit_test_painted(x, y, &hit_id) == NV_RUNTIME_OK && hit_id != 0u) {
@@ -371,7 +368,7 @@ bool NvGtkHost::press_top_layer(float x, float y) {
   if (const GtkNodeView* hit = gtk_internal::view_at_or_above(picked); hit != nullptr) {
     hit_id = hit->id;
   } else if (session_ && (picked == nullptr || top_layer_fixed_ == nullptr ||
-                          (picked != top_layer_fixed_ && !gtk_widget_is_ancestor(picked, top_layer_fixed_)))) {
+                          !gtk_widget_is_ancestor(picked, top_layer_fixed_))) {
     (void)session_->runtime().hit_test_painted(x, y, &hit_id);
   }
   const auto alive = alive_;
