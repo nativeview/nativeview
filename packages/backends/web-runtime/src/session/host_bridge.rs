@@ -183,6 +183,11 @@ impl WebAppSession {
         changed
     }
 
+    /// Updates [`nativeview_interop::traits::HighContrast`] without committing a frame.
+    pub fn seed_high_contrast(&mut self, high_contrast: bool) -> bool {
+        self.app.set_high_contrast(high_contrast)
+    }
+
     /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) byte buffer to the app via
     /// `NV_IFACE_HOST = 5`, rendering an incremental frame if the app updated state.
     pub fn dispatch_host_events(

@@ -127,7 +127,10 @@ fn base_reset_css_two_tier_forced_colors_and_transparent_border_emission() {
     let checked_rule = ":where(.nv[role=\"checkbox\"][aria-checked=\"true\"] > .nv:first-child,.nv[role=\"checkbox\"][aria-checked=\"mixed\"] > .nv:first-child,.nv[role=\"switch\"][aria-checked=\"true\"] > .nv:first-child){border-color:Highlight!important}";
     let selected_rule = ":where(.nv[aria-selected=\"true\"],.nv[aria-pressed=\"true\"]){border-color:Highlight!important}";
     let invalid_rule = ":where(input.nv[aria-invalid=\"true\"],textarea.nv[aria-invalid=\"true\"]){border-width:2px!important;border-style:dashed!important;border-color:LinkText!important}";
-    let disabled_rule = ":where(button.nv:disabled,input.nv:disabled,textarea.nv:disabled,.nv[aria-disabled=\"true\"],.nv[aria-disabled=\"true\"] .nv,.nv:has(> input.nv:disabled,> textarea.nv:disabled) > .nv){opacity:1!important;color:GrayText!important;border-color:GrayText!important}";
+    let svg_rule = ":where(svg.nv){color:CanvasText!important}";
+    let btn_svg_rule = ":where(button.nv svg.nv){color:ButtonText!important}";
+    let link_svg_rule = ":where(a.nv svg.nv){color:LinkText!important}";
+    let disabled_rule = ":where(button.nv:disabled,button.nv:disabled svg.nv,input.nv:disabled,textarea.nv:disabled,.nv[aria-disabled=\"true\"],.nv[aria-disabled=\"true\"] .nv,.nv:has(> input.nv:disabled,> textarea.nv:disabled) > .nv){opacity:1!important;color:GrayText!important;border-color:GrayText!important}";
     let checked_pos = unlayered
         .find(checked_rule)
         .expect("checked rule with uniform :where() 0,0,0 specificity");
@@ -137,12 +140,28 @@ fn base_reset_css_two_tier_forced_colors_and_transparent_border_emission() {
     let invalid_pos = unlayered
         .find(invalid_rule)
         .expect("invalid rule with uniform :where() 0,0,0 specificity");
+    let svg_pos = unlayered
+        .find(svg_rule)
+        .expect("svg CanvasText rule with uniform :where() 0,0,0 specificity");
+    let btn_svg_pos = unlayered
+        .find(btn_svg_rule)
+        .expect("button svg ButtonText rule with uniform :where() 0,0,0 specificity");
+    let link_svg_pos = unlayered
+        .find(link_svg_rule)
+        .expect("link svg LinkText rule with uniform :where() 0,0,0 specificity");
     let disabled_pos = unlayered
         .find(disabled_rule)
         .expect("disabled GrayText rule with uniform :where() 0,0,0 specificity");
     assert!(
-        disabled_pos > checked_pos && disabled_pos > selected_pos && disabled_pos > invalid_pos,
-        "disabled GrayText rule MUST follow checked/selected/invalid at equal (0,0,0) specificity so disabled controls always render GrayText"
+        svg_pos < btn_svg_pos && btn_svg_pos < link_svg_pos,
+        "button/link SVG color rules must follow generic svg.nv rule at equal specificity"
+    );
+    assert!(
+        disabled_pos > checked_pos
+            && disabled_pos > selected_pos
+            && disabled_pos > invalid_pos
+            && disabled_pos > link_svg_pos,
+        "disabled GrayText rule MUST follow checked/selected/invalid/SVG rules at equal (0,0,0) specificity so disabled controls always render GrayText"
     );
     assert!(unlayered.contains("dialog.nv::backdrop{background:Canvas;opacity:.75}"));
     assert!(unlayered.contains("svg.nv{forced-color-adjust:auto}"));

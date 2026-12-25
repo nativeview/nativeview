@@ -32,21 +32,12 @@ const _: () = {
 const WEB_SVG_CACHE_MAX_ENTRIES: usize = 512;
 const WEB_SVG_CACHE_MAX_BYTES: usize = 256 * 1024;
 
-/// Forced-colors system palette mapping for `nv.svg` meter/slider scales (`CanvasText`), active
-/// fills/markers (`Highlight`), rotary-dial thumbs (`Highlight` border on `Canvas`), and disabled
-/// controls (`GrayText`). Emitted once per document whenever an `nv.svg` node renders.
-const FORCED_COLORS_SVG_RULE: (&str, &str) = (
-    "nv-svg-fc",
-    "@media (forced-colors:active){\
-:where(svg.nv[data-slot$=\"-track\"]) :is(path,circle,rect,line,polyline,polygon)[stroke]:not([stroke=\"none\"]){stroke:CanvasText!important;stroke-opacity:1!important}\
-:where(svg.nv[data-slot$=\"-track\"]) :is(path,circle,rect,line,polyline,polygon)[fill]:not([fill=\"none\"]){fill:CanvasText!important;fill-opacity:1!important}\
-:where(svg.nv:is([data-slot=\"dial-value\"],[data-slot$=\"-fill\"]),[data-slot=\"dial-marker\"] svg.nv) :is(path,circle,rect,line,polyline,polygon)[stroke]:not([stroke=\"none\"]){stroke:Highlight!important;stroke-opacity:1!important}\
-:where(svg.nv:is([data-slot=\"dial-value\"],[data-slot$=\"-fill\"]),[data-slot=\"dial-marker\"] svg.nv) :is(path,circle,rect,line,polyline,polygon)[fill]:not([fill=\"none\"]){fill:Highlight!important;fill-opacity:1!important}\
-:where([data-slot=\"rotary-dial-thumb\"]){border-color:Highlight!important;background:Canvas!important}\
-:where([aria-disabled=\"true\"]) :is(svg.nv[data-slot$=\"-track\"],svg.nv:is([data-slot=\"dial-value\"],[data-slot$=\"-fill\"]),[data-slot=\"dial-marker\"] svg.nv) :is(path,circle,rect,line,polyline,polygon)[stroke]:not([stroke=\"none\"]){stroke:GrayText!important;stroke-opacity:1!important}\
-:where([aria-disabled=\"true\"]) :is(svg.nv[data-slot$=\"-track\"],svg.nv:is([data-slot=\"dial-value\"],[data-slot$=\"-fill\"]),[data-slot=\"dial-marker\"] svg.nv) :is(path,circle,rect,line,polyline,polygon)[fill]:not([fill=\"none\"]){fill:GrayText!important;fill-opacity:1!important}\
-:where([aria-disabled=\"true\"] [data-slot=\"rotary-dial-thumb\"]){border-color:GrayText!important}\
-}",
+/// Maps `--nv-svg-tint` to `currentColor` under forced colors so tinted icons and high-contrast
+/// controls inherit the system ink (`CanvasText` / `ButtonText` / `LinkText` / `GrayText`) set by
+/// the base reset without flattening literal artwork or coupling to UI slot names.
+const FORCED_COLORS_SVG_TINT_RULE: (&str, &str) = (
+    "nv-svg-fc-tint",
+    "@media (forced-colors:active){svg.nv{--nv-svg-tint:currentColor!important}}",
 );
 
 #[derive(Clone)]
@@ -169,10 +160,10 @@ impl WebTableSystem for SvgWebSystem {
         let Some(row) = store.try_row::<Svg>(node) else {
             return;
         };
-        out.push_at_rule(FORCED_COLORS_SVG_RULE.0, FORCED_COLORS_SVG_RULE.1);
         let mut decls = String::new();
         Self::write_tint_decl(row.tint(), &mut decls);
         if !decls.is_empty() {
+            out.push_at_rule(FORCED_COLORS_SVG_TINT_RULE.0, FORCED_COLORS_SVG_TINT_RULE.1);
             out.push_hashed_class_rule("nv-svg-", decls);
         }
     }
@@ -558,12 +549,12 @@ mod tests {
     }
 
     #[test]
-    fn svg_web_emits_deduplicated_forced_colors_rules_for_dial_and_rotary_dial_slots() {
+    fn svg_web_emits_single_slot_free_forced_colors_tint_rule() {
         let pic = SvgPicture::new(
             (0.0, 0.0, 24.0, 24.0),
             vec![VectorShape::stroked(
                 vec![VectorPathCmd::MoveTo(2.0, 12.0), VectorPathCmd::LineTo(22.0, 12.0)],
-                ColorRgba::rgb(10, 132, 255),
+                Paint::CURRENT_COLOR,
                 4.0,
             )],
         );
@@ -573,8 +564,8 @@ mod tests {
             let a = tx.create();
             let b = tx.create();
             tx.set_children(NodeId::ROOT, &[a, b]);
-            tx.edit::<Svg>(a).picture(Some(&pic));
-            tx.edit::<Svg>(b).picture(Some(&pic));
+            tx.edit::<Svg>(a).picture(Some(&pic)).tint(Some(Rgba::rgb(10, 132, 255)));
+            tx.edit::<Svg>(b).picture(Some(&pic)).tint(Some(Rgba::rgb(15, 23, 42)));
             tx.commit_into(&mut ChangeSet::default());
         }
         let mut web = WebBackend::new();
@@ -582,14 +573,17 @@ mod tests {
         let ssr = web.render_ssr(&store);
 
         assert_eq!(
-            ssr.style_css.matches("@media (forced-colors:active){:where(svg.nv[data-slot$=\"-track\"])").count(),
+            ssr.style_css
+                .matches("@media (forced-colors:active){svg.nv{--nv-svg-tint:currentColor!important}}")
+                .count(),
             1,
-            "forced-colors SVG rule must be emitted once per document: {}",
+            "forced-colors SVG tint rule must be emitted once per document: {}",
             ssr.style_css
         );
-        assert!(ssr.style_css.contains("stroke:CanvasText!important;stroke-opacity:1!important"));
-        assert!(ssr.style_css.contains("stroke:Highlight!important;stroke-opacity:1!important"));
-        assert!(ssr.style_css.contains("[data-slot=\"rotary-dial-thumb\"]"));
-        assert!(ssr.style_css.contains("stroke:GrayText!important;stroke-opacity:1!important"));
+        assert!(
+            !ssr.style_css.contains("data-slot"),
+            "SvgWebSystem CSS must stay decoupled from UI slot names: {}",
+            ssr.style_css
+        );
     }
 }

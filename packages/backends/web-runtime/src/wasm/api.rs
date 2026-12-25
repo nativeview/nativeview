@@ -336,7 +336,10 @@ where
         Rc::clone(&suspended),
         async_wake.handle(),
         if should_hydrate {
-            EnvSignals::COLOR_SCHEME.union(EnvSignals::POINTER).union(EnvSignals::REDUCED_MOTION)
+            EnvSignals::COLOR_SCHEME
+                .union(EnvSignals::POINTER)
+                .union(EnvSignals::REDUCED_MOTION)
+                .union(EnvSignals::HIGH_CONTRAST)
         } else {
             EnvSignals::NONE
         },

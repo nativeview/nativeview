@@ -78,6 +78,8 @@ pub struct WindowEnv {
     pub printing: bool,
     /// `prefers-reduced-motion: reduce`.
     pub reduced_motion: bool,
+    /// `(prefers-contrast: more), (forced-colors: active)`.
+    pub high_contrast: bool,
 }
 
 impl WindowEnv {
@@ -90,6 +92,7 @@ impl WindowEnv {
         pointer_kind: None,
         printing: false,
         reduced_motion: false,
+        high_contrast: false,
     };
 }
 
@@ -115,8 +118,10 @@ impl EnvSignals {
     pub const PRINT_BEGIN: Self = Self(32);
     /// [`WindowEnv::reduced_motion`].
     pub const REDUCED_MOTION: Self = Self(64);
+    /// [`WindowEnv::high_contrast`].
+    pub const HIGH_CONTRAST: Self = Self(128);
     /// Every field, sampled outside of printing.
-    pub const ALL: Self = Self(1 | 2 | 4 | 8 | 16 | 64);
+    pub const ALL: Self = Self(1 | 2 | 4 | 8 | 16 | 64 | 128);
 
     /// What these signals make of [`WindowEnv::printing`].
     #[inline]

@@ -42,6 +42,9 @@ const COARSE_POINTER_MEDIA_QUERY: &str = "(pointer: coarse)";
 /// OS/browser request for less motion.
 const REDUCED_MOTION_MEDIA_QUERY: &str = "(prefers-reduced-motion: reduce)";
 
+/// OS/browser request for higher contrast or forced colors.
+const HIGH_CONTRAST_MEDIA_QUERY: &str = "(prefers-contrast: more), (forced-colors: active)";
+
 /// Window events that change only the safe area.
 const SAFE_AREA_EVENTS: &[(EnvEventSource, &str)] =
     &[(EnvEventSource::Window, "resize"), (EnvEventSource::Window, "orientationchange")];
@@ -56,6 +59,7 @@ struct EnvState {
     dark_query: Option<web_sys::MediaQueryList>,
     coarse_query: Option<web_sys::MediaQueryList>,
     reduced_motion_query: Option<web_sys::MediaQueryList>,
+    high_contrast_query: Option<web_sys::MediaQueryList>,
     keyboard: RefCell<KeyboardTracker>,
     last: Cell<WindowEnv>,
     /// Signals whose events arrived while the session was borrowed.
@@ -197,6 +201,11 @@ impl EnvState {
         {
             next.reduced_motion = q.matches();
         }
+        if signals.contains(EnvSignals::HIGH_CONTRAST)
+            && let Some(q) = self.high_contrast_query.as_ref()
+        {
+            next.high_contrast = q.matches();
+        }
         (next, follow_up)
     }
 
@@ -252,6 +261,9 @@ fn deliver(session: &mut WebAppSession, prev: &WindowEnv, next: &WindowEnv) {
     }
     if next.reduced_motion != prev.reduced_motion {
         changed |= session.seed_reduced_motion(next.reduced_motion);
+    }
+    if next.high_contrast != prev.high_contrast {
+        changed |= session.seed_high_contrast(next.high_contrast);
     }
     if changed
         && session.frame_id() != FrameId::ZERO
@@ -355,6 +367,7 @@ impl WindowEnvGuard {
             dark_query: window.match_media(PREFERS_DARK_MEDIA_QUERY).ok().flatten(),
             coarse_query: window.match_media(COARSE_POINTER_MEDIA_QUERY).ok().flatten(),
             reduced_motion_query: window.match_media(REDUCED_MOTION_MEDIA_QUERY).ok().flatten(),
+            high_contrast_query: window.match_media(HIGH_CONTRAST_MEDIA_QUERY).ok().flatten(),
             keyboard: RefCell::new(KeyboardTracker::new(
                 keyboard_tier(caps, KeyboardMode::Auto),
                 caps.has(WebCap::Touch),
@@ -397,6 +410,7 @@ impl WindowEnvGuard {
         route(state.dark_query.clone().map(Into::into), "change", EnvSignals::COLOR_SCHEME);
         route(state.coarse_query.clone().map(Into::into), "change", EnvSignals::POINTER);
         route(state.reduced_motion_query.clone().map(Into::into), "change", EnvSignals::REDUCED_MOTION);
+        route(state.high_contrast_query.clone().map(Into::into), "change", EnvSignals::HIGH_CONTRAST);
 
         let listeners = routes
             .into_iter()

@@ -62,7 +62,8 @@ fn env_signals_set_algebra() {
     let appearance = EnvSignals::COLOR_SCHEME
         .union(EnvSignals::POINTER)
         .union(EnvSignals::PRINT_END)
-        .union(EnvSignals::REDUCED_MOTION);
+        .union(EnvSignals::REDUCED_MOTION)
+        .union(EnvSignals::HIGH_CONTRAST);
     assert_eq!(s.union(appearance), EnvSignals::ALL);
     assert_eq!(EnvSignals::ALL.without(s), appearance);
     assert!(EnvSignals::ALL.without(EnvSignals::ALL).is_empty());
@@ -178,6 +179,7 @@ fn keyboard_samples_reach_the_trait_store_through_window_host_events() {
         pointer_kind: None,
         printing: false,
         reduced_motion: false,
+        high_contrast: false,
     };
     assert!(session.seed_host_events(&encode_env_changes(&last, &boot).unwrap()));
     last = boot;
@@ -235,4 +237,25 @@ fn the_motion_preference_reaches_views_and_follows_changes() {
     assert!(session.seed_reduced_motion(false));
     session.render_and_submit().expect("frame 2");
     assert!(session.render_html().contains("reduced=false"), "{}", session.render_html());
+}
+
+#[test]
+fn the_high_contrast_preference_reaches_views_and_follows_changes() {
+    fn app_view() -> impl View {
+        Text(|| format!("hc={}", use_trait::<nativeview_interop::traits::HighContrast>()))
+    }
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, app_view);
+    let mut session = WebAppSession::new_reactive(SurfaceId::ROOT, app, |_| {}, WebBackend::new(), Viewport::default());
+    let normal = WindowEnv::INITIAL;
+    let hc = WindowEnv { high_contrast: true, ..normal };
+    assert_eq!(encode_env_changes(&normal, &hc), None);
+
+    assert!(session.seed_high_contrast(true));
+    assert!(!session.seed_high_contrast(true), "idempotent");
+    session.render_and_submit().expect("frame 1");
+    assert!(session.render_html().contains("hc=true"), "already in frame 1: {}", session.render_html());
+
+    assert!(session.seed_high_contrast(false));
+    session.render_and_submit().expect("frame 2");
+    assert!(session.render_html().contains("hc=false"), "{}", session.render_html());
 }
