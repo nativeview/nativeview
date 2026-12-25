@@ -430,7 +430,7 @@ Touch uses the browser's own handles on Web and block handles elsewhere (slice 7
 
 ### 4.4 Clipboard
 
-Copy writes HTML, Markdown, and plain text. Paste maps known HTML to registered kinds, strips the rest, and never runs markup. Hidden text in pasted content is dropped and reported.
+Copy writes HTML, Markdown, and plain text. Paste maps known HTML to registered kinds, strips the rest, and never runs markup. Hidden text in pasted content is dropped and reported. **Built** for HTML: `HtmlRules` in `packages/framework/editor`. Markdown and samples from real programs follow.
 
 ## 5. Word files (separate module)
 

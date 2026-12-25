@@ -12,4 +12,6 @@ mod h2c_multiplex;
 #[cfg(all(feature = "server", feature = "client"))]
 mod panic_and_tls;
 #[cfg(feature = "server")]
+mod peer_address;
+#[cfg(feature = "server")]
 mod streaming_body;

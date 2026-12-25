@@ -170,6 +170,12 @@ impl Rich {
         }
     }
 
+    /// An `input` event.
+    pub(crate) fn browser_edited(&self) {
+        let guard = self.fields().guard.clone();
+        guard.browser_edited();
+    }
+
     /// The task of the last canceled event is over.
     fn end_task(&self) {
         let guard = self.fields().guard.clone();
@@ -363,7 +369,10 @@ pub(crate) fn attach(ctx: &mut WebRootEventsCtx<'_>, rich: &Rich) {
         move |ev: web_sys::Event| f(&rich, &ev)
     };
     ctx.on_root("beforeinput", false, on(Rich::before_input));
-    ctx.on_root("compositionstart", true, on(|rich, _| rich.end_task()));
+    // What the user does next is theirs, even if the browser was too busy for the timer.
+    for next in ["compositionstart", "keydown", "pointerdown"] {
+        ctx.on_root(next, true, on(|rich, _| rich.end_task()));
+    }
     ctx.on_root(
         "focusin",
         false,
