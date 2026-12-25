@@ -154,7 +154,7 @@ pub(crate) fn intern_mask_def(
             }
             MaskImageKind::Image { uri } => {
                 out.push_str("<image href=\"");
-                write_xml_attr_escaped(out, uri);
+                nativeview_codec::markup::push_escaped(uri, out);
                 out.push_str("\" x=\"");
                 write_num(out, rect.x);
                 out.push_str("\" y=\"");
@@ -169,16 +169,4 @@ pub(crate) fn intern_mask_def(
         out.push_str("</mask>");
     });
     Some(id)
-}
-
-fn write_xml_attr_escaped(out: &mut String, s: &str) {
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(ch),
-        }
-    }
 }

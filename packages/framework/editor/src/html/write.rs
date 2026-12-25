@@ -2,24 +2,14 @@
 
 use std::fmt::Write as _;
 
+use nativeview_codec::markup::push_escaped as escape;
+
 use super::nest::{Step, nest, tag};
 use super::{Count, HtmlBlock, HtmlMark, HtmlRules, number};
 use crate::fragment::Fragment;
 use crate::rich::RichText;
 
-pub(super) fn escape(text: &str, out: &mut String) {
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            c => out.push(c),
-        }
-    }
-}
-
-fn write_text(rules: &HtmlRules, text: &RichText, block: HtmlBlock, out: &mut String) {
+pub(super) fn write_text(rules: &HtmlRules, text: &RichText, block: HtmlBlock, out: &mut String) {
     for step in nest(rules, text) {
         match step {
             Step::Open(HtmlMark::Link, address) => {

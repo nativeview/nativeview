@@ -4693,6 +4693,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-backend-skia",
+ "nativeview-codec",
  "nativeview-compositor",
  "nativeview-engine",
  "nativeview-export-fonts",
@@ -5911,6 +5912,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "minicbor",
+ "nativeview-codec",
  "nativeview-crdt",
  "nativeview-sync",
  "nativeview-test-support",

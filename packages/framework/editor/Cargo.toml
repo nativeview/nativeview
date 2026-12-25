@@ -16,6 +16,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 minicbor = { workspace = true }
+nativeview-codec = { workspace = true }
 nativeview-crdt = { workspace = true }
 nativeview-sync = { workspace = true }
 unicode-segmentation = { workspace = true }

@@ -3,6 +3,7 @@
 use nativeview_crdt::CrdtValue;
 
 use super::signs::{Numbers, Signs};
+use super::tokens::lower;
 use super::{HtmlMark, is_safe, yes};
 
 /// What an element hands on to what is inside of it.
@@ -54,7 +55,7 @@ pub(super) fn declarations(style: &str) -> impl Iterator<Item = (String, String)
     parts.filter_map(|part| {
         let (name, value) = part.split_once(':')?;
         let value = value.trim().trim_end_matches("!important").trim();
-        Some((name.trim().to_ascii_lowercase(), value.to_ascii_lowercase()))
+        Some((lower(name.trim()), lower(value)))
     })
 }
 
@@ -182,7 +183,7 @@ impl Look {
                 "hidden" => self.hidden |= value != "until-found",
                 "face" => self.signs = Signs::of(value),
                 "data-nv-marker" => self.marker = true,
-                "bgcolor" => self.ground = color(&value.to_ascii_lowercase()).or(self.ground),
+                "bgcolor" => self.ground = color(&lower(value)).or(self.ground),
                 _ => {}
             }
         }

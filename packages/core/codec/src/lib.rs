@@ -71,6 +71,7 @@ mod at;
 mod flat;
 pub mod base64;
 pub mod json;
+pub mod markup;
 pub mod media_type;
 pub mod percent;
 mod reader;

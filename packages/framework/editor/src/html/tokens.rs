@@ -80,7 +80,7 @@ impl<'a> Tokens<'a> {
 
     fn open(&mut self) -> Token<'a> {
         let end = |c: char| c.is_whitespace() || c == '>' || c == '/';
-        let name = self.take_until(end).to_ascii_lowercase();
+        let name = lower(self.take_until(end));
         let mut attributes = Vec::new();
         let mut closed = false;
         loop {
@@ -98,7 +98,7 @@ impl<'a> Tokens<'a> {
                 }
                 Some(_) => closed = false,
             }
-            let key = self.take_until(|c| end(c) || c == '=').to_ascii_lowercase();
+            let key = lower(self.take_until(|c| end(c) || c == '='));
             self.rest = self.rest.trim_start();
             let value = match self.rest.strip_prefix('=') {
                 Some(rest) => {
@@ -171,7 +171,7 @@ impl<'a> Iterator for Tokens<'a> {
                 self.rest = end;
                 let name = self.take_until(|c| c == '>' || c.is_whitespace());
                 self.skip_past(">");
-                return Some(Token::Close(name.to_ascii_lowercase()));
+                return Some(Token::Close(lower(name)));
             } else if tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
                 self.rest = tag;
                 return Some(self.open());
@@ -281,6 +281,12 @@ pub(super) fn unescape(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// `text` in lower case, as HTML and CSS compare names.
+#[expect(clippy::disallowed_methods, reason = "runs once per paste, not per frame")]
+pub(super) fn lower(text: &str) -> String {
+    text.to_ascii_lowercase()
 }
 
 #[cfg(test)]
