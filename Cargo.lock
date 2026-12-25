@@ -5850,6 +5850,7 @@ dependencies = [
  "nativeview-accessibility",
  "nativeview-accessibility-web",
  "nativeview-ai",
+ "nativeview-animated-icons",
  "nativeview-app",
  "nativeview-backend-headless",
  "nativeview-backend-skia",

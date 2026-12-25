@@ -1,6 +1,7 @@
-//! Playgrounds of the media modules (`image`, `lottie`, `video`), in the `pg_media` chunk, and the files
+//! Playgrounds of the media modules (`animated-icons`, `image`, `lottie`, `video`), in the `pg_media` chunk, and the files
 //! demos load (`assets/media/`, served as `/assets/docs/media/`).
 
+mod animated_icons;
 mod image;
 mod lottie;
 mod video;
@@ -20,6 +21,7 @@ pub(crate) fn media_url(file: &str) -> String {
 const IMAGE: u8 = 0;
 const LOTTIE: u8 = 1;
 const VIDEO: u8 = 2;
+const ANIMATED_ICONS: u8 = 3;
 
 define_split_view!(
     pg_media_split,
@@ -28,6 +30,7 @@ define_split_view!(
         IMAGE => AnyView::new(image::ModuleImageDemo::new()),
         LOTTIE => AnyView::new(lottie::ModuleLottieDemo::new()),
         VIDEO => AnyView::new(video::ModuleVideoDemo::new()),
+        ANIMATED_ICONS => AnyView::new(animated_icons::ModuleAnimatedIconsDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -44,6 +47,12 @@ define_split_view!(
 );
 
 pub(super) fn register(reg: &mut PlaygroundRegistry) {
+    reg.register_split(
+        PlaygroundMeta::new("module-animated-icons", "Animated Icons", animated_icons::source())
+            .with_description("Turn the actions of a post on and off, and change how their icons are colored.")
+            .with_default_height(240),
+        || pg_media_split(ANIMATED_ICONS),
+    );
     reg.register_split(
         PlaygroundMeta::new("module-image", "Image", image::source())
             .with_description("Change how the cover photo fills its frame and which part stays visible.")

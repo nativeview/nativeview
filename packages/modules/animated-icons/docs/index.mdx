@@ -1,0 +1,82 @@
+---
+title: "Animated Icons"
+description: "Show icons that move when someone presses, hovers, or turns something on."
+order: 0
+badge: "Rust-only"
+type: how-to
+stage: module-animated-icons
+---
+
+Show icons that move when someone presses them, hovers over them, or turns something on. You write the interface in Rust, and the icons are [Lottie](/modules/lottie) animations collected in one pack file. For icons that stand still, use [Icons](/modules/icons).
+
+## Make an icon pack
+
+The repository contains icons under the MIT license, from hearts and bells to folders and locks. Compile the ones you need:
+
+```bash
+nv icons pack-animated packages/modules/animated-icons/catalog/signature \
+  --prefix signature \
+  --include heart,bell,bookmark \
+  --out assets/animated-icons/signature.nvapack
+```
+
+The input can be any folder of Lottie files. To download the `generative-icons` set from npm, run `nv icons fetch-animated generative-icons`.
+
+<LangOnly lang="rust">
+
+## Load the pack
+
+Read the file's bytes, then provide the pack in your root component:
+
+```rust file=../../../../examples/nativeview-docs-site/snippets/animated_icons.rs region=pack
+```
+
+## Show an icon
+
+Name an icon by its pack and its file name. This heart plays forward when it turns on and plays its way back when it turns off:
+
+```rust file=../../../../examples/nativeview-docs-site/snippets/animated_icons.rs region=toggle
+```
+
+An icon without a `label` is hidden from screen readers, so give the button around it an accessibility label.
+
+</LangOnly>
+
+## Choose when it plays
+
+| Trigger | When the icon plays |
+| :--- | :--- |
+| `Active(on)` | Forward when `on` becomes true, back when it becomes false. |
+| `OnPress` | Once per press. |
+| `OnHover` | Once when the pointer enters. |
+| `Loop` | Over and over. |
+| `Manual` | When you change `playing`, `progress`, or `play_seq`. This is the default. |
+
+When someone prefers reduced motion, the icon stands still. With `Active` it still switches between its off and on picture.
+
+## Change the colors
+
+Set `rendering_mode` to choose how an icon is colored:
+
+| Mode | Result |
+| :--- | :--- |
+| `Multicolor` | The colors the icon was drawn with. |
+| `Monochrome` | One color: `tint`, or the text color around the icon. |
+| `Hierarchical` | One color in three strengths. |
+| `Palette` | Your own color for each layer. |
+
+By default an icon with several colors keeps them, unless you set a `tint`.
+
+## Draw your own icons
+
+Export each icon as a Lottie file and name its parts, so that triggers and colors find them:
+
+| Name | Kind | Use |
+| :--- | :--- | :--- |
+| `rest`, `active` | Marker | The still picture when the icon is off, and when it is on. |
+| `select`, `deselect` | Marker | The way from off to on, and back. |
+| `action` | Marker | What plays on a press or hover. |
+| `color.primary`, `color.secondary`, `color.accent` | Color slot | Layers that take a new color. |
+| `color.surface` | Color slot | Parts that show the background behind the icon. |
+
+To check the result in light and dark, run `nv icons preview-animated`.

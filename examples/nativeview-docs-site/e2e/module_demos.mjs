@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Opens module pages in Chrome (desktop dark, desktop light, phone), uses their live demo and saves screenshots.
-//   node examples/nativeview-docs-site/e2e/module_demos.mjs <distDir> --shots-dir <dir> [--only glass,video]
+//   node examples/nativeview-docs-site/e2e/module_demos.mjs <distDir> --shots-dir <dir> [--only glass,video] [--origin https://nativeview.org]
 
 import fs from "node:fs";
 import path from "node:path";
@@ -41,6 +41,35 @@ const loaded = (cdp, id) =>
 
 /** What a reader does with each demo; `shot(name)` saves the state in between. */
 const demos = {
+  "animated-icons": async (cdp, shot) => {
+    for (const id of ["post-like", "post-save", "post-follow"]) {
+      const icon = `${byId(id)}.querySelector("canvas")`;
+      const px = () => cdp.eval(`${icon}.toDataURL()`);
+      const pressed = () => cdp.eval(`${byId(id)}.getAttribute("aria-pressed")`);
+      const off = await px();
+      assert((await pressed()) !== "true", `${id} starts off`);
+      await click(cdp, id);
+      await sleep(1300);
+      const on = await px();
+      assert((await pressed()) === "true", `${id} is on`);
+      assert(on !== off, `${id}: the icon shows that it is on`);
+      await sleep(300);
+      assert(on === (await px()), `${id}: the icon comes to rest`);
+    }
+    await shot("on");
+    const look = () => cdp.eval(`${byId("post-like")}.querySelector("canvas").toDataURL()`);
+    const looks = new Set([await look()]);
+    for (const color of ["monochrome", "hierarchical"]) {
+      await click(cdp, `pg-mod-animated-icons-color-option-${color}`);
+      await sleep(400);
+      looks.add(await look());
+      await shot(color);
+    }
+    assert(looks.size === 3, "every color choice looks different");
+    await click(cdp, "post-like");
+    await sleep(1300);
+    assert(!looks.has(await look()), "the icon goes back to off");
+  },
   image: async (cdp, shot) => {
     await loaded(cdp, "profile-cover");
     await loaded(cdp, "profile-avatar");
@@ -140,6 +169,16 @@ async function checkDemo({ debugPort, origin, shotsDir }, slug, view) {
     assert(!state.error, `hydration error: ${state.error}`);
     assert(state.mismatches === 0 && state.replaced === 0, `hydration: ${JSON.stringify(state)}`);
     await cdp.waitFor(`!!${byId(`pg-mod-${slug}-root`)}`, 8000, "demo mounted");
+    if (view.size[2]) {
+      await cdp.capturePng(path.join(shotsDir, `${slug}-${view.name}-top.png`));
+      await click(cdp, "docs-stage-jump");
+      await cdp.waitFor(
+        `(() => { const r = ${byId(`docs-stage-module-${slug}`)}.getBoundingClientRect(); return r.top > 0 && (r.top < innerHeight / 2 || r.bottom <= innerHeight); })()`,
+        3000,
+        "the link below the title shows the demo",
+      );
+      await cdp.capturePng(path.join(shotsDir, `${slug}-${view.name}-jumped.png`));
+    }
     await cdp.eval(`${byId(`docs-stage-module-${slug}`)}.scrollIntoView({ block: "center" })`);
     await sleep(500);
     const shot = (name) => cdp.capturePng(path.join(shotsDir, `${slug}-${view.name}-${name}.png`));
@@ -160,14 +199,16 @@ async function checkDemo({ debugPort, origin, shotsDir }, slug, view) {
   }
 }
 
-const { distDir, shotsDir } = parseArgs(process.argv.slice(2).filter((a, i, all) => a !== "--only" && all[i - 1] !== "--only"));
-const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1].split(",") : Object.keys(demos);
+const own = ["--only", "--origin"];
+const option = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
+const { distDir, shotsDir } = parseArgs(process.argv.slice(2).filter((a, i, all) => !own.includes(a) && !own.includes(all[i - 1])));
+const only = option("--only")?.split(",") ?? Object.keys(demos);
 fs.mkdirSync(shotsDir, { recursive: true });
 const { server, port } = await startStaticServer(distDir, "");
 const chrome = await launchHeadlessChrome(findChromeBinary());
 const failures = [];
 try {
-  const ctx = { debugPort: chrome.debugPort, origin: `http://127.0.0.1:${port}`, shotsDir };
+  const ctx = { debugPort: chrome.debugPort, origin: option("--origin") ?? `http://127.0.0.1:${port}`, shotsDir };
   for (const slug of only) {
     for (const view of views) {
       try {

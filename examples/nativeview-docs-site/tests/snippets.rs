@@ -1,6 +1,8 @@
 //! Compiles and mounts documentation snippet sources so published code blocks cannot drift from
 //! the live API.
 
+#[path = "../snippets/animated_icons.rs"]
+mod animated_icons;
 #[path = "../snippets/primitives.rs"]
 mod primitives;
 #[path = "../snippets/ui_components.rs"]
@@ -79,4 +81,26 @@ fn primitives_snippets_compile_and_mount() {
         .commit_to(FrameId(1), &mut backend)
         .expect("mount primitives snippets");
     assert!(surface.store().live_nodes().count() > 5);
+}
+
+#[test]
+fn animated_icons_snippets_show_the_heart_of_the_pack() {
+    use nativeview_lottie::{LottieAsset, read_lottie_node};
+    use nativeview_ui::AnimatedIconFlags;
+
+    const HEART: &str = include_str!("../../../packages/modules/animated-icons/catalog/signature/heart.json");
+    let mut pack = nativeview_animated_icons::AnimatedIconPackBuilder::new("signature");
+    pack.add_icon("heart", &LottieAsset::from_json(HEART).expect("heart"), AnimatedIconFlags::MULTICOLOR)
+        .expect("icon");
+    let pack = pack.build().expect("pack");
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        animated_icons::provide_icons(pack);
+        view! { animated_icons::LikeButton() }
+    });
+    surface.commit_to(FrameId(1), &mut HeadlessBackend::new()).expect("commit");
+
+    let store = surface.store();
+    let icons = store.live_nodes().filter(|&node| read_lottie_node(store, node).is_some()).count();
+    assert_eq!(icons, 1, "the button shows the icon of the pack");
 }

@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Animated Icons Page, Demo, and the Way to a Demo on Phones
+
+- **Animated Icons** has a docs page and a live demo: Like, Save, and Follow buttons whose icons play forward and back, in three ways of coloring. The page's code blocks are compiled and mounted by `tests/snippets.rs`.
+- **Module pages below 1024px** have a "Live demo" link under the title that scrolls to the demo, which follows the text there.
+- **`IconButton`** takes `aria_pressed`, and `AriaTriState` converts from `bool`.
+- **`AnimatedIconSource::from(LottieAsset)`** detects several colors and on/off markers like a pack does, so such an icon keeps its colors.
+- **`module_demos.mjs --origin <url>`** runs the demo checks against a deployed site.
+
+---
+
 ## Universal App Packaging, Self-Update, OTA & Multi-Channel Deployment
 
 - **Universal packaging (`nv package`)**: unified packaging across macOS (`.app`, `.dmg`, `.pkg` with non-relocatable component plist and dual-domain `Distribution.xml`, `.tar.zst`, `lipo`), iOS (`.xcarchive`, `.ipa`, App Clip validation, `ios-sim` `.app.zip`), Windows (`.msix`, `.appinstaller`, pure-Rust `.zip`, NSIS/Inno `.exe`), Linux (`AppDir`/`.AppImage`, pure-Rust `.deb`, `.rpm`, `.tar.zst`), Android (multi-ABI `.apk` + `.aab`), and Web (`sw-manifest.json`, `sw.js` with `NV_SKIP_WAITING`, PWA `.tar.zst`, MV3 `.zip`), all emitting `package-artifacts.json`.

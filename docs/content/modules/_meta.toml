@@ -23,6 +23,7 @@ image = { title = "Image" }
 media-fit = { title = "Media Fit" }
 svg = { title = "SVG" }
 icons = { title = "Icons" }
+animated-icons = { title = "Animated Icons" }
 canvas = { title = "Canvas" }
 gpu-canvas = { title = "GPU Canvas" }
 shader = { title = "Shader" }
