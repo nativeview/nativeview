@@ -563,7 +563,7 @@ mod tests {
             }]),
             DevToolsResponse::Source(SourceAnswer {
                 places: vec![place(3, Some("\"p-4\"")), place(9, None)],
-                saved: Some("src/app.rs".into()),
+                saved: vec!["src/app.rs".into(), "src/card.rs".into()],
                 needs_build: Some("a style was added".into()),
                 can_undo: true,
                 can_redo: false,

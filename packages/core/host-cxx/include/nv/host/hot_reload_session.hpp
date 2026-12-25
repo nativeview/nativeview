@@ -36,8 +36,8 @@ struct HotReloadCallbacks {
   std::function<void()> on_wake;
   /// UI thread: apply raw `NV_HOT_PATCH` Tier-1 frame bytes across active surfaces.
   std::function<HotReloadApplyResult(uint64_t generation, std::span<const uint8_t> raw_frame)> apply_tier1;
-  /// UI thread: hot-reload Tier-2 app cdylib (preserving state) and re-render active surfaces.
-  std::function<HotReloadApplyResult(uint64_t generation, std::string_view dylib_path, uint64_t build_ms)> reload_tier2;
+  /// UI thread: hot-reload Tier-2 app cdylib (preserving state with optional place remap) and re-render active surfaces.
+  std::function<HotReloadApplyResult(uint64_t generation, std::string_view dylib_path, uint64_t build_ms, std::span<const uint8_t> place_remap)> reload_tier2;
   /// UI thread (optional): diagnostic status banner from `nv dev`.
   std::function<void(std::string_view message, uint64_t latency_ms)> on_status;
 };
@@ -142,7 +142,7 @@ class HotReloadClient {
       const auto t0 = std::chrono::steady_clock::now();
       const std::string resolved = resolve_hot_reload_dylib_path(dr->dylib_path);
       HotReloadApplyResult res{false, false, "tier-2 handler not configured"};
-      if (callbacks_.reload_tier2) res = callbacks_.reload_tier2(dr->generation, resolved, dr->build_ms);
+      if (callbacks_.reload_tier2) res = callbacks_.reload_tier2(dr->generation, resolved, dr->build_ms, dr->place_remap);
       if (res.ok) reloaded_generation_.store(dr->generation, std::memory_order_release);
       (void)ws_.send_binary(
           encode_reload_ack(dr->generation, res.ok, res.applied, elapsed_ms_since(t0), res.detail));

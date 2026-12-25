@@ -55,7 +55,7 @@ pub(crate) struct PairOptions {
 pub(crate) enum PairControlMsg {
     /// Edits of the source, encoded. A `preview` is not saved.
     Tier1 { generation: u64, message: Vec<u8>, is_preview: bool },
-    DylibReload { generation: u64, path: PathBuf },
+    DylibReload { generation: u64, path: PathBuf, place_remap: Vec<u8> },
     Shutdown,
 }
 
@@ -408,7 +408,7 @@ impl<A: PairedApp> PairSession<A> {
                             }
                         }
                     }
-                    PairControlMsg::DylibReload { generation, path } => match self.app.reload(&path) {
+                    PairControlMsg::DylibReload { generation, path, place_remap } => match self.app.reload_with_remap(&path, &place_remap) {
                         Ok(_) => match self.render_reloaded_app() {
                             Ok(broadcasted) => {
                                 let wire_seq = if broadcasted {

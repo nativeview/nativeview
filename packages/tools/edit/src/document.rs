@@ -5,17 +5,16 @@ use std::sync::Arc;
 use crate::change::Patch;
 use crate::edit::{patch, Edit, EditError};
 
-/// A source file that is edited by tools and by a text editor, while places of older builds still come
-/// in.
+/// A source file that is edited by tools and by a text editor, while places of older builds still
+/// come in.
 ///
 /// A place from a running app is a line and a column in the source it was built from. The document
-/// knows every change since, so it finds the same thing in the text of now, or says that it is gone.
+/// knows every change since, so it finds the same thing in the text of now, or says that it is
+/// gone. Cross-file undo/redo history lives on [`Project`](crate::Project).
 #[derive(Debug, Clone, Default)]
 pub struct Document {
     text: Arc<str>,
     builds: Vec<Build>,
-    undo: Vec<Patch>,
-    redo: Vec<Patch>,
 }
 
 /// The text one build was made from, and what happened to it.
@@ -65,8 +64,25 @@ impl Document {
         self.builds.iter().find(|b| b.id == id).map(|b| &*b.text)
     }
 
-    /// Where the thing is now that build `id` had at `line` and `column` (both from 1, the column in
-    /// characters). `None` when it is gone, or the build is not known.
+    /// Composes every recorded change since build `id` into one exact [`Patch`] from that build's
+    /// text to `self.text()`.
+    pub fn patch_since(&self, id: u64) -> Option<Patch> {
+        let build = self.builds.iter().find(|b| b.id == id)?;
+        let mut combined = Patch::default();
+        let mut current = build.text.to_string();
+        for next in &build.since {
+            if next.is_empty() {
+                continue;
+            }
+            let after = next.apply(&current);
+            combined = combined.compose(next, &build.text, &current);
+            current = after;
+        }
+        Some(combined)
+    }
+
+    /// Where the thing is now that build `id` had at `line` and `column` (both from 1, the column
+    /// in characters). `None` when it is gone, or the build is not known.
     pub fn find(&self, id: u64, line: u32, column: u32) -> Option<usize> {
         let build = self.builds.iter().find(|b| b.id == id)?;
         let offset = offset(&build.text, line, column)?;
@@ -86,76 +102,42 @@ impl Document {
         (line as u32, column as u32)
     }
 
-    /// Changes the thing at `offset`, and returns the changed bytes. `required` names the inputs that
-    /// the component at `offset` takes by position (`Card::new(title)`).
+    /// Computes the [`Patch`] that `edit` would make at `offset` without mutating this document.
+    /// `required` names the inputs that the component at `offset` takes by position.
+    ///
+    /// # Errors
+    /// When the edit does not fit what is there.
+    pub fn patch(&self, offset: usize, required: &[String], edit: &Edit) -> Result<Patch, EditError> {
+        patch(&self.text, offset, required, edit)
+    }
+
+    /// Applies an already-computed `patch` to this document and records it for tracked builds.
+    pub fn apply(&mut self, patch: &Patch) {
+        if !patch.is_empty() {
+            self.text = patch.apply(&self.text).into();
+            for build in &mut self.builds {
+                build.since.push(patch.clone());
+            }
+        }
+    }
+
+    /// Changes the thing at `offset`, and returns the changed bytes. `required` names the inputs
+    /// that the component at `offset` takes by position (`Card::new(title)`).
     ///
     /// # Errors
     /// When the edit does not fit what is there. The text is unchanged then.
     pub fn edit(&mut self, offset: usize, required: &[String], edit: &Edit) -> Result<Patch, EditError> {
-        let patch = patch(&self.text, offset, required, edit)?;
-        if !patch.is_empty() {
-            self.undo.push(patch.inverse(&self.text));
-            self.redo.clear();
-            self.change(&patch);
-        }
+        let patch = self.patch(offset, required, edit)?;
+        self.apply(&patch);
         Ok(patch)
     }
 
-    /// Takes over the text that somebody else saved, and returns what is different. Edits that touch
-    /// it cannot be undone any more, all others can.
+    /// Takes over the text that somebody else saved, and returns what is different.
     pub fn replace(&mut self, text: &str) -> Patch {
         let patch = Patch::between(&self.text, text);
-        if !patch.is_empty() {
-            for steps in [&mut self.undo, &mut self.redo] {
-                rebase(steps, &patch);
-            }
-            self.change(&patch);
-        }
+        self.apply(&patch);
         patch
     }
-
-    /// Takes the last edit back, and returns the changed bytes. `None` when there is none.
-    pub fn undo(&mut self) -> Option<Patch> {
-        let patch = self.undo.pop()?;
-        self.redo.push(patch.inverse(&self.text));
-        self.change(&patch);
-        Some(patch)
-    }
-
-    /// Whether there is an edit to take back, or with `again` one to make again.
-    pub fn can_step(&self, again: bool) -> bool {
-        !if again { &self.redo } else { &self.undo }.is_empty()
-    }
-
-    /// Makes the last edit again that was taken back.
-    pub fn redo(&mut self) -> Option<Patch> {
-        let patch = self.redo.pop()?;
-        self.undo.push(patch.inverse(&self.text));
-        self.change(&patch);
-        Some(patch)
-    }
-
-    fn change(&mut self, patch: &Patch) {
-        self.text = patch.apply(&self.text).into();
-        for build in &mut self.builds {
-            build.since.push(patch.clone());
-        }
-    }
-}
-
-/// Moves the undo `steps`, the last of which is for the text before `other`, behind `other`. A step
-/// that `other` touches ends the list, because the steps before it build on its text.
-fn rebase(steps: &mut Vec<Patch>, other: &Patch) {
-    let mut other = other.clone();
-    let mut moved = Vec::with_capacity(steps.len());
-    // Each step leads to the text that the one before it is for, so `other` goes back step by step.
-    for step in steps.iter().rev() {
-        let (Some(after), Some(before)) = (step.after(&other), other.after(step)) else { break };
-        moved.push(after);
-        other = before;
-    }
-    moved.reverse();
-    *steps = moved;
 }
 
 /// Byte offset of a line and a column, both from 1.

@@ -109,11 +109,12 @@ pub(crate) fn parse_place(text: &str) -> Result<SourcePlace, String> {
 }
 
 pub(crate) fn print_answer(answer: &SourceAnswer) {
-    match (&answer.saved, &answer.needs_build) {
-        (Some(file), None) => println!("saved {file}"),
-        (Some(file), Some(why)) => println!("saved {file}, building: {why}"),
-        (None, Some(why)) => println!("not shown: {why}"),
-        (None, None) => println!("ok"),
+    let files = answer.saved.join(", ");
+    match (answer.saved.is_empty(), &answer.needs_build) {
+        (false, None) => println!("saved {files}"),
+        (false, Some(why)) => println!("saved {files}, building: {why}"),
+        (true, Some(why)) => println!("not shown: {why}"),
+        (true, None) => println!("ok"),
     }
 }
 

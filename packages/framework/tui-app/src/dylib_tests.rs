@@ -469,6 +469,7 @@ fn hot_dylib_clean_frames_direct_ffi_wake_tick_and_reload_lifecycle() {
             generation: 2,
             dylib_path: dir.path().join("nonexistent.dylib").to_string_lossy().into_owned(),
             build_ms: 0,
+            place_remap: Vec::new(),
         },
         &sys_env,
     );
@@ -489,6 +490,7 @@ fn hot_dylib_clean_frames_direct_ffi_wake_tick_and_reload_lifecycle() {
                 generation: 2,
                 dylib_path: dylib_v2.to_string_lossy().into_owned(),
                 build_ms: 0,
+                place_remap: Vec::new(),
             },
             &sys_env,
         )

@@ -491,7 +491,7 @@ void test_loopback_ws_hot_reload_and_recovery() {
     if (ack1 == nullptr || ack1->generation != 1u || ack1->ok != ack1->applied) return;
 
     // 2. Tier-2 state-preserving DylibReload -> expect ReloadAck(gen=2, ok=true, applied=true).
-    const auto dr2 = nv::host::encode_dylib_reload(2u, NV_TEST_STATEFUL_DYLIB, 42u);
+    const auto dr2 = nv::host::encode_dylib_reload(2u, NV_TEST_STATEFUL_DYLIB, 42u, {});
     if (!server.send_binary(dr2)) return;
     LoopbackWsServer::ClientFrame ack2F;
     if (!server.recv_frame(ack2F) || ack2F.opcode != 0x2u) return;
@@ -501,7 +501,7 @@ void test_loopback_ws_hot_reload_and_recovery() {
     if (ack2 == nullptr || ack2->generation != 2u || !ack2->ok || !ack2->applied) return;
 
     // 3. Bad-dylib DylibReload -> expect ReloadAck(gen=3, ok=false, applied=false) & app survives.
-    const auto dr3 = nv::host::encode_dylib_reload(3u, NV_TEST_NO_SURFACE_DYLIB, 10u);
+    const auto dr3 = nv::host::encode_dylib_reload(3u, NV_TEST_NO_SURFACE_DYLIB, 10u, {});
     if (!server.send_binary(dr3)) return;
     LoopbackWsServer::ClientFrame ack3F;
     if (!server.recv_frame(ack3F) || ack3F.opcode != 0x2u) return;

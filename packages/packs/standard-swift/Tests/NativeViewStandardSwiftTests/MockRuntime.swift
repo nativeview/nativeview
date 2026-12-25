@@ -80,7 +80,7 @@ final class PackMockRuntime: @unchecked Sendable {
         a.module_from_interface = { _ in PackMockRuntime.moduleHandle }
         a.module_destroy = { _ in }
         a.attach_module = { _, _, _, _ in 0 }
-        a.module_reload = { _, _, _ in 0 }
+        a.module_reload = { _, _, _, _ in 0 }
         a.load_app_module_symbol = { _, _, _, _ in 0 }
         a.focus_traverse = { _, _, _, _, outTarget, outFlags in
             outTarget?.pointee = 0

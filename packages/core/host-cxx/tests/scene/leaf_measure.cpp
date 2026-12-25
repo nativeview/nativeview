@@ -292,7 +292,7 @@ NvRuntimeApi make_binder_mock_api() {
   api.attach_module = [](NvRuntimeHandle, NvModuleHandle, NvStrSlice, NvBufferSlice) -> int32_t {
     return NV_RUNTIME_OK;
   };
-  api.module_reload = [](NvModuleHandle, NvStrSlice, uint32_t) -> int32_t { return NV_RUNTIME_OK; };
+  api.module_reload = [](NvModuleHandle, NvStrSlice, uint32_t, NvBufferSlice) -> int32_t { return NV_RUNTIME_OK; };
   api.load_app_module_symbol = [](NvRuntimeHandle, NvStrSlice, NvStrSlice, uint32_t) -> int32_t {
     return NV_RUNTIME_IO;
   };

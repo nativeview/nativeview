@@ -31,8 +31,8 @@ pub(crate) enum Show {
     },
     /// What is saved, again.
     EndPreview { reply: Reply },
-    /// A file that was saved just now.
-    Saved { path: PathBuf, reply: Reply },
+    /// Files that were saved atomically in one step.
+    Saved { paths: Vec<PathBuf>, reply: Reply },
 }
 
 impl Show {
@@ -47,7 +47,7 @@ pub(crate) enum Started {
     Answered(DevToolsResponse),
     Showing {
         sources: SharedSources,
-        saved: Option<PathBuf>,
+        saved: Vec<PathBuf>,
         shown: Receiver<Option<String>>,
         is_too_late: Arc<AtomicBool>,
     },
@@ -64,7 +64,7 @@ impl Started {
             is_too_late.store(true, Ordering::Release);
             Some("a build is running".to_owned())
         });
-        DevToolsResponse::Source(sources.lock().answer(saved.as_deref(), needs_build))
+        DevToolsResponse::Source(sources.lock().answer(&saved, needs_build))
     }
 }
 
@@ -88,25 +88,28 @@ impl SharedSources {
         let show = match request {
             SourceRequest::Read(asked) => {
                 let places = sources.read_places(asked);
-                let answer = SourceAnswer { places, ..sources.answer(None, None) };
+                let answer = SourceAnswer { places, ..sources.answer(&[], None) };
                 return Ok(Started::Answered(DevToolsResponse::Source(answer)));
             }
             SourceRequest::Open(place) => {
                 sources.open(&place)?;
-                return Ok(Started::Answered(DevToolsResponse::Source(sources.answer(None, None))));
+                return Ok(Started::Answered(DevToolsResponse::Source(sources.answer(&[], None))));
             }
             SourceRequest::EndPreview => None,
             SourceRequest::Preview(edit) => {
                 let (path, text) = sources.preview(&edit)?;
                 Some(Show::Preview { path, text, reply: reply.clone(), is_too_late: is_too_late.clone() })
             }
-            SourceRequest::Edit(edit) => sources.edit(&edit)?.map(|path| Show::Saved { path, reply: reply.clone() }),
-            SourceRequest::Undo => Some(Show::Saved { path: sources.step_back(false)?, reply: reply.clone() }),
-            SourceRequest::Redo => Some(Show::Saved { path: sources.step_back(true)?, reply: reply.clone() }),
+            SourceRequest::Edit(edit) => {
+                let paths = sources.edit(&edit)?;
+                (!paths.is_empty()).then(|| Show::Saved { paths, reply: reply.clone() })
+            }
+            SourceRequest::Undo => Some(Show::Saved { paths: sources.step_back(false)?, reply: reply.clone() }),
+            SourceRequest::Redo => Some(Show::Saved { paths: sources.step_back(true)?, reply: reply.clone() }),
         };
         // An edit that changes nothing ends what was tried out.
         let show = show.unwrap_or(Show::EndPreview { reply });
-        let saved = if let Show::Saved { path, .. } = &show { Some(path.clone()) } else { None };
+        let saved = if let Show::Saved { paths, .. } = &show { paths.clone() } else { Vec::new() };
         // `sources` is still locked, so no other request comes in between.
         watch_loop.send(WatchTrigger::Show(show)).map_err(|_| "`nv dev` is shutting down".to_owned())?;
         Ok(Started::Showing { sources: self.clone(), saved, shown, is_too_late })

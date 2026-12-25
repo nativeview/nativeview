@@ -224,10 +224,12 @@ impl StateSlab {
 
     /// Allocates a new flat slot for `T`, adopting from an active scoped snapshot,
     /// `pending_hot_reload`, or `pending_snapshot` when `(key, T::TYPE_TAG)` matches and validates.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn alloc_slot<T: FlatState>(
         &mut self,
         owner_scope: ScopeId,
         key: u64,
+        callsite: Option<(&str, u32, u32, u64, u32)>,
         flags: u32,
         default_val: &T,
         materialize: Option<MaterializeFn>,
@@ -242,8 +244,8 @@ impl StateSlab {
         let storage_flag = if uses_bytes { SLOT_STORAGE_BYTES } else { 0 };
         let final_flags = (flags & !(SLOT_LIVE | SLOT_STORAGE_BYTES)) | SLOT_LIVE | storage_flag;
 
-        let (word_span, byte_span, offset, len, missed_default) =
-            self.hydrate_or_write_spans::<T>(key, Span::EMPTY, Span::EMPTY, scoped_snap_idx);
+        let (word_span, byte_span, offset, len, missed_default) = self
+            .hydrate_or_write_spans::<T>(key, callsite, Span::EMPTY, Span::EMPTY, scoped_snap_idx);
 
         let header = SlotHeader {
             key,

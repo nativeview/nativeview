@@ -147,7 +147,7 @@ void test_loopback_ws_hot_reload(QApplication& qapp) {
 
     std::filesystem::copy_file(NV_TEST_COUNTER_DOUBLE_MODULE, app_path,
                                std::filesystem::copy_options::overwrite_existing);
-    if (!server.send_binary(nv::host::encode_dylib_reload(2u, app_path, 25u))) return;
+    if (!server.send_binary(nv::host::encode_dylib_reload(2u, app_path, 25u, {}))) return;
     LoopbackWsServer::ClientFrame ack2_f;
     if (!server.recv_frame(ack2_f) || ack2_f.opcode != 0x2u) return;
     HotPatchMsg ack2_msg;
@@ -155,7 +155,7 @@ void test_loopback_ws_hot_reload(QApplication& qapp) {
     const auto* ack2 = std::get_if<ReloadAckMsg>(&ack2_msg);
     if (ack2 == nullptr || ack2->generation != 2u || !ack2->ok || !ack2->applied) return;
 
-    if (!server.send_binary(nv::host::encode_dylib_reload(3u, NV_TEST_NO_ENTRY_MODULE, 5u))) return;
+    if (!server.send_binary(nv::host::encode_dylib_reload(3u, NV_TEST_NO_ENTRY_MODULE, 5u, {}))) return;
     LoopbackWsServer::ClientFrame ack3_f;
     if (!server.recv_frame(ack3_f) || ack3_f.opcode != 0x2u) return;
     HotPatchMsg ack3_msg;

@@ -1,19 +1,23 @@
 //! What each edit does to the source around it.
 
-use crate::{Document, Edit, EditError, Input};
+use std::path::Path;
+
+use crate::{Document, Edit, EditError, Input, Project};
 
 /// Edits at the first place that starts with `at`.
 fn try_edit(source: &str, at: &str, required: &[&str], edit: &Edit) -> Result<String, EditError> {
     let offset = source.find(at).unwrap_or_else(|| panic!("no `{at}` in {source}"));
     let required: Vec<String> = required.iter().map(|r| (*r).to_owned()).collect();
-    let mut document = Document::new(source);
-    document.edit(offset, &required, edit)?;
-    let edited = document.text().to_owned();
+    let path = Path::new("test.rs");
+    let mut project = Project::new();
+    project.insert(path, source);
+    project.edit(path, offset, &required, edit)?;
+    let edited = project.document(path).unwrap().text().to_owned();
     if edited != source {
-        document.undo().expect("an edit can be undone");
-        assert_eq!(document.text(), source, "undo of {edit:?}");
-        document.redo().expect("an undone edit can be made again");
-        assert_eq!(document.text(), edited, "redo of {edit:?}");
+        project.undo().expect("an edit can be undone");
+        assert_eq!(project.document(path).unwrap().text(), source, "undo of {edit:?}");
+        project.redo().expect("an undone edit can be made again");
+        assert_eq!(project.document(path).unwrap().text(), edited, "redo of {edit:?}");
     }
     Ok(edited)
 }
@@ -237,14 +241,16 @@ fn a_value_is_one_expression() {
 #[test]
 fn an_edit_at_no_place_is_refused() {
     let source = "view! { Card(a: 1) }";
-    let mut document = Document::new(source);
+    let path = Path::new("test.rs");
+    let mut project = Project::new();
+    project.insert(path, source);
     for offset in [1, source.find('(').unwrap(), source.len(), source.len() + 5] {
-        assert!(document.edit(offset, &[], &Edit::Unset("a".into())).is_err(), "{offset}");
+        assert!(project.edit(path, offset, &[], &Edit::Unset("a".into())).is_err(), "{offset}");
     }
     let broken = Document::new("fn f() { \"open").edit(0, &[], &Edit::Text(String::new()));
     assert!(matches!(broken, Err(EditError::Syntax(_))), "{broken:?}");
-    assert_eq!(document.text(), source);
-    assert_eq!(document.undo(), None);
+    assert_eq!(project.document(path).unwrap().text(), source);
+    assert_eq!(project.undo(), None);
 }
 
 #[test]

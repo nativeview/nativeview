@@ -9,10 +9,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use nativeview_abi::xxh64;
+use nativeview_abi::{xxh64, FilePlaceRemap, PlaceHunk, PlaceRemap};
 use nativeview_cargo::{canonicalize_preserving_missing, source_path};
 use nativeview_codec::NvEncode;
-use nativeview_edit::live_edits;
+use nativeview_edit::{live_edits, Patch};
 use nativeview_engine::HotPatchMsg;
 use nativeview_style_live::Edit;
 
@@ -165,6 +165,47 @@ impl Live {
         }
         changed.iter().cloned().for_each(hash);
         snap
+    }
+
+    /// Computes a compact binary [`PlaceRemap`] mapping every `.rs` file's new-build `(line, col)`
+    /// positions in `next` back to the build currently running on hosts, so Tier-2 reloads
+    /// preserve reactive signal state across line and column shifts.
+    pub(crate) fn place_remap_to(&self, next: &WatchSnapshot) -> Vec<u8> {
+        let sources = self.sources.lock();
+        let mut files = Vec::new();
+        for (path, new_text) in &next.rs_files {
+            let Some(old_text) = sources.built(path) else {
+                continue;
+            };
+            if old_text == new_text {
+                continue;
+            }
+            let patch = sources
+                .patch_since_build(path, new_text)
+                .unwrap_or_else(|| Patch::between(old_text, new_text));
+            let hunks: Vec<PlaceHunk> = patch
+                .hunks(old_text)
+                .into_iter()
+                .map(|h| PlaceHunk {
+                    new_start_line: h.new_start.0,
+                    new_start_col: h.new_start.1,
+                    new_end_line: h.new_end.0,
+                    new_end_col: h.new_end.1,
+                    old_start_line: h.old_start.0,
+                    old_start_col: h.old_start.1,
+                    old_end_line: h.old_end.0,
+                    old_end_col: h.old_end.1,
+                })
+                .collect();
+            if !hunks.is_empty() {
+                files.push(FilePlaceRemap { file: self.compiled_name(path), hunks });
+            }
+        }
+        if files.is_empty() {
+            return Vec::new();
+        }
+        files.sort_by(|a, b| a.file.cmp(&b.file));
+        PlaceRemap { files }.encode_to_vec().unwrap_or_default()
     }
 
     /// The hosts run a build that was made from `snap`.

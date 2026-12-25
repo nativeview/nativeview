@@ -332,3 +332,95 @@ fn reactive_surface_app_hooks_enter_reactive_runtime() {
     assert_eq!(sz.width, "prop:compact".len() as f32);
     assert_eq!(app.hit_test(1.0, 1.0, 0), NvGestureDisposition::Claim);
 }
+
+#[inline(never)]
+fn app_v1_view() -> (Node, Signal<i32>, u32) {
+    let l = line!() + 1;
+    let count = Signal::new(0i32);
+    let view = Node::new().child(Text(move || format!("count={}", count.get())));
+    (view, count, l)
+}
+
+// Simulated 12 lines inserted above the component (e.g. a newly generated `recipe!`).
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+
+#[inline(never)]
+fn app_v2_view_shifted() -> (Node, Signal<i32>, u32) {
+    let l = line!() + 1;
+    let count = Signal::new(0i32);
+    let view = Node::new().child(Text(move || format!("count={}", count.get())));
+    (view, count, l)
+}
+
+#[test]
+fn reactive_runtime_app_preserves_signal_state_across_line_shifted_tier2_swap() {
+    use nativeview_abi::codec::NvEncode;
+    use nativeview_reactive::{attach_place_remap, FilePlaceRemap, PlaceHunk, PlaceRemap};
+
+    let mut g1 = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+        let (node, sig, line) = app_v1_view();
+        nativeview_reactive::provide_context_in_scope(ScopeId::ROOT, (sig, line));
+        node
+    });
+    let _ = g1.reconcile(FrameId(1));
+    let g1_line = g1.in_root_scope(|| {
+        let (sig, line) = nativeview_reactive::try_use_context::<(Signal<i32>, u32)>().unwrap();
+        sig.set(77);
+        line
+    });
+    let _ = g1.reconcile(FrameId(2));
+    let snap = g1.snapshot_state().expect("snap").to_vec();
+
+    // Determine Gen 2's shifted line.
+    let g2_line = {
+        let mut probe = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+            let (node, sig, line) = app_v2_view_shifted();
+            nativeview_reactive::provide_context_in_scope(ScopeId::ROOT, (sig, line));
+            node
+        });
+        let _ = probe.reconcile(FrameId(1));
+        probe.in_root_scope(|| nativeview_reactive::try_use_context::<(Signal<i32>, u32)>().unwrap().1)
+    };
+    assert!(g2_line > g1_line + 10);
+
+    let remap = PlaceRemap {
+        files: vec![FilePlaceRemap {
+            file: file!().replace('\\', "/"),
+            hunks: vec![PlaceHunk {
+                new_start_line: g1_line,
+                new_start_col: 1,
+                new_end_line: g2_line,
+                new_end_col: 1,
+                old_start_line: g1_line,
+                old_start_col: 1,
+                old_end_line: g1_line,
+                old_end_col: 1,
+            }],
+        }],
+    };
+    let remapped_snap =
+        attach_place_remap(&snap, &remap.encode_to_vec().unwrap()).expect("attach remap");
+
+    let mut g2 = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+        let (node, sig, line) = app_v2_view_shifted();
+        nativeview_reactive::provide_context_in_scope(ScopeId::ROOT, (sig, line));
+        node
+    });
+    g2.restore_state(&remapped_snap).expect("restore remapped snapshot");
+    let _ = g2.reconcile(FrameId(1));
+
+    let store = g2.surface().store();
+    let root_child = store.children(NodeId::ROOT)[0];
+    let text_node = store.children(root_child)[0];
+    assert_eq!(store.row::<TextContent>(text_node).text(), "count=77");
+}

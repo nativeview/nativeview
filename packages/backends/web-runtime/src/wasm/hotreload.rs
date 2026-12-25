@@ -92,6 +92,7 @@ pub(crate) fn connect_hot_reload(
     set_hud_status("connecting", &format!("Hot reload: connecting ({ws_url})"));
 
     let gen_key = format!("nv:dev:pending_gen:{ws_url}");
+    let state_key = format!("nv:dev:reload_state:{ws_url}");
     let (url_open, ws_open, key_open) = (ws_url.to_string(), socket.clone(), gen_key.clone());
     let on_open = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
         web_sys::console::log_1(&JsValue::from_str(&format!("[NV Web] Connected: {url_open}")));
@@ -180,6 +181,7 @@ pub(crate) fn connect_hot_reload(
                 Ok(HotReloadAction::ReloadPage {
                     generation,
                     build_ms,
+                    place_remap,
                     ..
                 }) => {
                     set_hud_status(
@@ -189,6 +191,14 @@ pub(crate) fn connect_hot_reload(
                     if let Some(w) = web_sys::window() {
                         if let Ok(Some(s)) = w.session_storage() {
                             let _ = s.set_item(&gen_key, &generation.to_string());
+                            if let Ok(mut guard) = session.try_borrow_mut()
+                                && let Some(raw) = guard.snapshot_all_state()
+                            {
+                                let payload = nativeview_abi::attach_place_remap(&raw, &place_remap)
+                                    .unwrap_or(raw);
+                                let encoded = nativeview_abi::codec::base64::encode(&payload);
+                                let _ = s.set_item(&state_key, &encoded);
+                            }
                         }
                         let _ = w.location().reload();
                     }

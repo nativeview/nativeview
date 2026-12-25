@@ -22,6 +22,8 @@ pub enum HotReloadAction {
         dylib_path: String,
         /// Rebuild duration in milliseconds.
         build_ms: u64,
+        /// Encoded [`nativeview_abi::PlaceRemap`] for preserving line-shifted reactive signals.
+        place_remap: Vec<u8>,
     },
     /// Status heartbeat from `nv dev`.
     DevStatus {
@@ -65,10 +67,12 @@ impl WebAppSession {
                 generation,
                 dylib_path,
                 build_ms,
+                place_remap,
             } => Ok(HotReloadAction::ReloadPage {
                 generation,
                 dylib_path,
                 build_ms,
+                place_remap,
             }),
             HotPatchMsg::DevStatus {
                 message,

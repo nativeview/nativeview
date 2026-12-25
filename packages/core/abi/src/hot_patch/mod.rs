@@ -10,8 +10,13 @@ use std::fmt;
 
 use nativeview_codec::CodecError;
 
+mod place_remap;
 #[cfg(test)]
 mod tests;
+
+pub use place_remap::{
+    attach_place_remap, FilePlaceRemap, PlaceHunk, PlaceRemap, RemappedPlace, PLACE_REMAP_META_TAG,
+};
 
 /// Error returned when decoding a binary `NV_HOT_PATCH` [`HotPatchMsg`] frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +106,9 @@ nativeview_codec::define_wire_protocol! {
                 dylib_path: String,
                 /// Compiler build duration in milliseconds.
                 build_ms: u64,
+                /// Encoded [`PlaceRemap`] mapping new-build locations back to the previous build
+                /// so `StateSlab` hydration preserves reactive signals across line/column shifts.
+                place_remap: Vec<u8>,
             },
             /// Heartbeat / diagnostic banner sent to the live on-screen HUD.
             3 => DevStatus {

@@ -464,7 +464,7 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
     let watch_thread = std::thread::spawn(move || {
         run_watch_loop(
             watch_state,
-            move |generation, _files, _tier, _reason| {
+            move |generation, _files, _tier, _reason, _place_remap| {
                 build_count_c.fetch_add(1, Ordering::SeqCst);
                 let built_dylib = dir_c.join(format!("libdemo-gen{generation}.dylib"));
                 refresh_hook(&built_dylib);

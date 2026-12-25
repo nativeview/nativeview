@@ -161,6 +161,12 @@ pub trait WebSessionApp: 'static {
         None
     }
 
+    /// Captures every live `StateSlab` slot for dev hot-reload state preservation across WASM
+    /// rebuilds (defaults to [`Self::snapshot_state`]).
+    fn snapshot_all_state(&mut self) -> Option<Vec<u8>> {
+        self.snapshot_state()
+    }
+
     /// Attempts to restore persisted binary state, returning `true` on success.
     fn try_restore_state(&mut self, _bytes: &[u8]) -> bool {
         false
@@ -286,6 +292,7 @@ impl WebSessionApp for ReactiveWebApp {
     fn dispatch_direct_completion(&mut self, id: u64, st: i32, p: &[u8]) -> bool { self.app.dispatch_direct_completion(id, st, p) }
     fn dispatch_direct_event(&mut self, sid: HostServiceId, eid: u32, f: u32, p: &[u8]) -> bool { self.app.dispatch_direct_event(sid, eid, f, p) }
     fn snapshot_state(&mut self) -> Option<Vec<u8>> { let b = self.app.snapshot_persisted_state(); (!b.is_empty()).then(|| b.to_vec()) }
+    fn snapshot_all_state(&mut self) -> Option<Vec<u8>> { let b = self.app.snapshot_all_state(); (!b.is_empty()).then(|| b.to_vec()) }
     fn try_restore_state(&mut self, bytes: &[u8]) -> bool { !bytes.is_empty() && self.app.restore_state_checked(bytes).is_ok() }
     fn build_canonical_for_state(&self, sid: SurfaceId, _vp: Viewport, bytes: &[u8]) -> Option<Box<dyn WebSessionApp>> {
         if bytes.is_empty() { return None; }

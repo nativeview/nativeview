@@ -130,6 +130,9 @@ pub use signal::{
     WriteSignal,
 };
 pub use slot_triggers::{notify_triggers, SlotTriggerTable};
+pub use nativeview_abi::{
+    attach_place_remap, FilePlaceRemap, PlaceHunk, PlaceRemap, RemappedPlace,
+};
 pub use state_slab::{
     callsite_slot_key, combine_type_tag, diff_state_snapshots, inspect_state_snapshot,
     merge_three_way, slot_key, FlatRes, FlatSlice, FlatSliceIter, FlatState, FlatStateOwned,

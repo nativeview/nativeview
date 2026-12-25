@@ -92,6 +92,7 @@ pub(super) unsafe extern "C" fn rt_module_reload(
     module: NvModuleHandle,
     new_utf8_path: NvStrSlice,
     carry_state: u32,
+    place_remap: NvBufferSlice,
 ) -> i32 {
     runtime_catch_unwind(
         "nv_runtime::module_reload",
@@ -110,7 +111,15 @@ pub(super) unsafe extern "C" fn rt_module_reload(
                     return NvRuntimeStatus::InvalidArg.as_i32();
                 }
             };
-            match mod_ref.reload(path, carry_state != 0) {
+            // SAFETY: Caller guarantees `place_remap` is readable for `len` bytes when `len > 0`.
+            let remap = match unsafe { host_bytes(place_remap, "invalid place_remap NvBufferSlice") } {
+                Ok(b) => b,
+                Err(err) => {
+                    set_last_error(err.to_string());
+                    return err.status().as_i32();
+                }
+            };
+            match mod_ref.reload_with_remap(path, carry_state != 0, remap) {
                 Ok(_) => NvRuntimeStatus::Ok.as_i32(),
                 Err(err) => {
                     set_last_error(err.to_string());

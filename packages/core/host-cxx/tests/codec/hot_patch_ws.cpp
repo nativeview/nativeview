@@ -215,8 +215,10 @@ void test_loopback_hot_reload_session() {
     captured_tier1_raw.assign(raw.begin(), raw.end());
     return HotReloadApplyResult{true, true, "tier1-ok"};
   };
-  cbs.reload_tier2 = [&](uint64_t gen, std::string_view path, uint64_t build_ms) {
+  cbs.reload_tier2 = [&](uint64_t gen, std::string_view path, uint64_t build_ms,
+                         std::span<const uint8_t> place_remap) {
     CHECK(gen == 12u);
+    CHECK(place_remap.size() == 2u && place_remap[0] == 9u && place_remap[1] == 8u);
     captured_dylib.assign(path);
     captured_build_ms = build_ms;
     return HotReloadApplyResult{true, true, "tier2-ok"};
@@ -228,7 +230,8 @@ void test_loopback_hot_reload_session() {
 
   const std::array<uint8_t, 6> edits = {1u, 2u, 3u, 4u, 5u, 6u};
   const std::vector<uint8_t> se_bin = *encode_source_edits(11u, edits);
-  const std::vector<uint8_t> dr_bin = encode_dylib_reload(12u, "/tmp/fake_app.dylib", 175u);
+  const std::array<uint8_t, 2> remap = {9u, 8u};
+  const std::vector<uint8_t> dr_bin = *encode_dylib_reload(12u, "/tmp/fake_app.dylib", 175u, remap);
   const std::vector<uint8_t> st_bin = encode_dev_status("Hot reload: connected", 5u);
 
   std::atomic<bool> server_ok{false};

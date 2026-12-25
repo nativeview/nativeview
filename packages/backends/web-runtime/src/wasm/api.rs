@@ -201,7 +201,26 @@ where
         Some(explicit) => explicit,
         None => session_val.app_slug().map(str::to_owned),
     };
-    let restored_from_snapshot = if let Some(ref key) = snapshot_key {
+    #[cfg(feature = "dev")]
+    let restored_from_dev_reload = if !is_reset
+        && let Some(ref url) = ws_url
+        && let Ok(Some(storage)) = window.session_storage()
+    {
+        let key = format!("nv:dev:reload_state:{url}");
+        let encoded = storage.get_item(&key).ok().flatten();
+        let _ = storage.remove_item(&key);
+        encoded
+            .and_then(|b64| nativeview_abi::codec::base64::decode(b64.as_bytes()).ok())
+            .is_some_and(|bytes| session_val.try_restore_state(&bytes))
+    } else {
+        false
+    };
+    #[cfg(not(feature = "dev"))]
+    let restored_from_dev_reload = false;
+
+    let restored_from_snapshot = if restored_from_dev_reload {
+        true
+    } else if let Some(ref key) = snapshot_key {
         let schema_version = session_val.schema_version();
         let restored = if is_reset {
             clear_persisted_snapshot(key, schema_version);

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use nativeview_hash::xxh64;
 use nativeview_view_syntax::{scan_file_views, Lex, LexTables};
 
-use crate::{Document, Edit, Input};
+use crate::{Document, Edit, Input, Patch, Project};
 
 /// Numbers that are the same in every run.
 struct Random(u64);
@@ -76,11 +76,12 @@ fn edits_change_only_their_value_and_undo_to_the_byte() {
     let mut made = 0;
     for (path, original) in sources() {
         assert_eq!(view_errors(&original), [""; 0], "{}", path.display());
-        let mut document = Document::new(original.clone());
-        document.built(1);
+        let mut project = Project::new();
+        project.insert(&path, original.clone());
+        project.built(1);
         let mut steps = vec![original.clone()];
         for _ in 0..180 {
-            let before = document.text().to_owned();
+            let before = project.document(&path).unwrap().text().to_owned();
             let tables = LexTables::tokenize(&before).expect("the source can be read");
             let lex = tables.lex(&before);
             let places: Vec<usize> = (0..lex.len()).filter(|&i| starts_something(&lex, i)).collect();
@@ -90,39 +91,42 @@ fn edits_change_only_their_value_and_undo_to_the_byte() {
             let is_string = lex.is_string_lit(token);
             let edit = edit(&mut random, is_string, classes[0]);
             let offset = lex.tokens[token].start;
-            let Ok(patch) = document.edit(offset, &[], &edit) else {
-                assert_eq!(document.text(), before, "a refused edit changes nothing");
+            let Ok(maybe_patch) = project.edit(&path, offset, &[], &edit) else {
+                assert_eq!(project.document(&path).unwrap().text(), before, "a refused edit changes nothing");
                 continue;
             };
+            let Some(patch) = maybe_patch else {
+                assert_eq!(project.document(&path).unwrap().text(), before);
+                continue;
+            };
+            let now_text = project.document(&path).unwrap().text();
             let context = || format!("{} at {offset}, {edit:?}: {patch:?}", path.display());
-            assert_eq!(patch.apply(&before), document.text(), "{}", context());
-            assert_eq!(view_errors(document.text()), [""; 0], "{}", context());
+            assert_eq!(patch.apply(&before), now_text, "{}", context());
+            assert_eq!(view_errors(now_text), [""; 0], "{}", context());
             // A call can also be a pattern, where no app is, and then the file is broken from there on. A
             // string is one everywhere.
             let is_rust = |text: &str| syn::parse_file(text).is_ok();
-            assert!(!is_string || is_rust(document.text()) || !is_rust(&before), "{}", context());
+            assert!(!is_string || is_rust(now_text) || !is_rust(&before), "{}", context());
             // Everything that stands outside of the changed bytes is found where it is now.
             for other in lex.tokens.iter().step_by(7) {
                 let touched = patch.changes().iter().any(|c| c.range.start < other.end && other.start < c.range.end);
                 if !touched {
                     let now = patch.map(other.start).expect("it was not replaced");
                     let same = &before[other.start..other.end];
-                    assert_eq!(&document.text()[now..now + same.len()], same, "{}", context());
+                    assert_eq!(&now_text[now..now + same.len()], same, "{}", context());
                 }
             }
-            if !patch.is_empty() {
-                steps.push(document.text().to_owned());
-                made += 1;
-            }
+            steps.push(now_text.to_owned());
+            made += 1;
         }
         for step in steps.iter().rev().skip(1) {
-            document.undo().expect("every edit can be undone");
-            assert_eq!(document.text(), step, "{}", path.display());
+            project.undo().expect("every edit can be undone");
+            assert_eq!(project.document(&path).unwrap().text(), step, "{}", path.display());
         }
-        assert_eq!(document.undo(), None);
+        assert_eq!(project.undo(), None);
         for step in steps.iter().skip(1) {
-            document.redo().expect("and made again");
-            assert_eq!(document.text(), step, "{}", path.display());
+            project.redo().expect("and made again");
+            assert_eq!(project.document(&path).unwrap().text(), step, "{}", path.display());
         }
     }
     assert!(made > 1_000, "only {made} random edits fit");
@@ -152,6 +156,21 @@ fn a_random_difference_leads_to_the_new_text_and_back() {
             let patch = document.replace(&new);
             assert_eq!(document.text(), new, "{}", path.display());
             assert_eq!(patch.inverse(&original).apply(&new), original, "{}", path.display());
+            let lines2: Vec<&str> = new.split_inclusive('\n').collect();
+            let mut third = lines2.clone();
+            if !third.is_empty() {
+                let at = random.below(third.len());
+                third.insert(at, "    // second pass\n");
+                if third.len() > 2 {
+                    let del = random.below(third.len());
+                    third.remove(del);
+                }
+            }
+            let third = third.concat();
+            let p2 = Patch::between(&new, &third);
+            let composed = patch.compose(&p2, &original, &new);
+            assert_eq!(composed.apply(&original), third, "compose {}", path.display());
+            assert_eq!(composed.inverse(&original).apply(&third), original, "compose inv {}", path.display());
         }
     }
 }

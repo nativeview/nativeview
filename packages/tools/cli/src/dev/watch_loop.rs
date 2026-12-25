@@ -43,7 +43,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     start_pair_server: FPair,
     sync_standalone_web: FWebSync,
 ) where
-    FBuild: Fn(u64, &[PathBuf], &str, Option<&str>) -> bool,
+    FBuild: Fn(u64, &[PathBuf], &str, Option<&str>, &[u8]) -> bool,
     FPair: Fn(),
     FWebSync: Fn(),
 {
@@ -77,10 +77,16 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     } else {
         live.record_failed(initial_snapshot);
     }
-    // Builds what is saved now.
+    // Builds what is saved now, attaching the place-remap table from the running build to the new
+    // snapshot so Tier-2 reloads preserve reactive signal state across line/column shifts.
     let rebuild = |live: &mut Live, has_built_once: &mut bool, generation: u64, paths: &[PathBuf], why: &str| {
         let snapshot = Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, paths);
-        if !build_once(generation, paths, "tier2", Some(why)) {
+        let place_remap = if *has_built_once {
+            live.place_remap_to(&snapshot)
+        } else {
+            Vec::new()
+        };
+        if !build_once(generation, paths, "tier2", Some(why), &place_remap) {
             live.record_failed(snapshot);
             return;
         }
@@ -170,8 +176,12 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                         }
                         let _ = reply.send(None);
                     }
-                    Ok(WatchTrigger::Show(Show::Saved { path, reply })) => {
-                        changed_paths.push(path);
+                    Ok(WatchTrigger::Show(Show::Saved { paths, reply })) => {
+                        for path in paths {
+                            if !changed_paths.contains(&path) {
+                                changed_paths.push(path);
+                            }
+                        }
                         show_reply = Some(reply);
                     }
                     Ok(WatchTrigger::Shutdown) => {

@@ -13,9 +13,29 @@ pub struct Change {
 }
 
 impl Change {
-    pub(crate) fn new(range: Range<usize>, with: impl Into<String>) -> Self {
+    /// Creates a byte replacement of `range` with `with`.
+    pub fn new(range: Range<usize>, with: impl Into<String>) -> Self {
         Self { range, with: with.into() }
     }
+
+    /// Whether `self` and `other` overlap or share a boundary byte offset.
+    pub(crate) fn touches(&self, other: &Self) -> bool {
+        !(other.range.end < self.range.start || self.range.end < other.range.start)
+    }
+}
+
+/// One edit hunk in 1-based `(line, column)` coordinates (character columns, matching
+/// [`core::panic::Location`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hunk {
+    /// 1-based `(line, col)` where the replaced range starts in the old text.
+    pub old_start: (u32, u32),
+    /// 1-based `(line, col)` where the replaced range ends in the old text.
+    pub old_end: (u32, u32),
+    /// 1-based `(line, col)` where the replacement starts in the new text.
+    pub new_start: (u32, u32),
+    /// 1-based `(line, col)` where the replacement ends in the new text.
+    pub new_end: (u32, u32),
 }
 
 /// Changes of one text that happen together, in the order of the text.
@@ -23,11 +43,29 @@ impl Change {
 pub struct Patch(Vec<Change>);
 
 impl Patch {
-    /// `changes` must not overlap.
-    pub(crate) fn new(mut changes: Vec<Change>) -> Self {
+    /// Builds a patch from non-overlapping `changes`, sorting them in ascending text order.
+    pub fn new(mut changes: Vec<Change>) -> Self {
         changes.sort_by_key(|c| (c.range.start, c.range.end));
         debug_assert!(changes.is_sorted_by(|a, b| a.range.end <= b.range.start), "{changes:?}");
         Self(changes)
+    }
+
+    /// Returns `true` when every change range is within `text`, on UTF-8 char boundaries, and
+    /// non-overlapping in order.
+    pub(crate) fn fits(&self, text: &str) -> bool {
+        let mut prev_end = 0usize;
+        for c in &self.0 {
+            if c.range.start > c.range.end
+                || c.range.start < prev_end
+                || c.range.end > text.len()
+                || !text.is_char_boundary(c.range.start)
+                || !text.is_char_boundary(c.range.end)
+            {
+                return false;
+            }
+            prev_end = c.range.end;
+        }
+        true
     }
 
     /// The changes, in the order of the text.
@@ -54,7 +92,7 @@ impl Patch {
     }
 
     /// The changes that lead back to `text`, which these changes are for.
-    pub(crate) fn inverse(&self, text: &str) -> Self {
+    pub fn inverse(&self, text: &str) -> Self {
         let mut moved = 0;
         let back = self.0.iter().map(|change| {
             let start = change.range.start.wrapping_add(moved);
@@ -62,6 +100,159 @@ impl Patch {
             Change::new(start..start + change.with.len(), &text[change.range.clone()])
         });
         Self(back.collect())
+    }
+
+    /// Composes `self` (taking `before_first` to `after_first`) followed by `next` (taking
+    /// `after_first` to the final text) into a single exact non-overlapping [`Patch`] over
+    /// `before_first`.
+    pub fn compose(&self, next: &Self, before_first: &str, after_first: &str) -> Self {
+        if self.is_empty() {
+            return next.clone();
+        }
+        if next.is_empty() {
+            return self.clone();
+        }
+        // Map each `self` change into `after_first` (`t1`) byte coordinates.
+        let mut p1: Vec<(Range<usize>, Range<usize>, &str)> = Vec::with_capacity(self.0.len());
+        let mut delta = 0usize;
+        for c1 in &self.0 {
+            let t1_start = c1.range.start.wrapping_add(delta);
+            let t1_end = t1_start + c1.with.len();
+            delta = delta.wrapping_add(c1.with.len()).wrapping_sub(c1.range.len());
+            p1.push((c1.range.clone(), t1_start..t1_end, c1.with.as_str()));
+        }
+        let p2 = &next.0;
+        let mut out = Vec::with_capacity(p1.len() + p2.len());
+        let (mut i, mut j) = (0usize, 0usize);
+        let mut cur_delta = 0usize;
+
+        while i < p1.len() || j < p2.len() {
+            if j == p2.len() || (i < p1.len() && p1[i].1.end < p2[j].range.start) {
+                let (ref t0, ref t1, with) = p1[i];
+                if &before_first[t0.clone()] != with {
+                    out.push(Change::new(t0.clone(), with));
+                }
+                cur_delta = t1.end.wrapping_sub(t0.end);
+                i += 1;
+            } else if i == p1.len() || p2[j].range.end < p1[i].1.start {
+                let c2 = &p2[j];
+                let t0_start = c2.range.start.wrapping_sub(cur_delta);
+                let t0_end = c2.range.end.wrapping_sub(cur_delta);
+                if before_first[t0_start..t0_end] != c2.with {
+                    out.push(Change::new(t0_start..t0_end, &c2.with));
+                }
+                j += 1;
+            } else {
+                // `p1[i]` and `p2[j]` overlap or touch in `t1` coordinates; fuse their connected
+                // component into one exact change over `before_first`.
+                let i0 = i;
+                let j0 = j;
+                let cluster_t1_start = p1[i].1.start.min(p2[j].range.start);
+                let mut cluster_t1_end = p1[i].1.end.max(p2[j].range.end);
+                i += 1;
+                j += 1;
+                loop {
+                    let mut grew = false;
+                    while i < p1.len() && p1[i].1.start <= cluster_t1_end {
+                        cluster_t1_end = cluster_t1_end.max(p1[i].1.end);
+                        i += 1;
+                        grew = true;
+                    }
+                    while j < p2.len() && p2[j].range.start <= cluster_t1_end {
+                        cluster_t1_end = cluster_t1_end.max(p2[j].range.end);
+                        j += 1;
+                        grew = true;
+                    }
+                    if !grew {
+                        break;
+                    }
+                }
+                let first_p1 = &p1[i0];
+                let last_p1 = &p1[i - 1];
+                let t0_start = if cluster_t1_start < first_p1.1.start {
+                    first_p1.0.start - (first_p1.1.start - cluster_t1_start)
+                } else {
+                    first_p1.0.start
+                };
+                let t0_end = if cluster_t1_end > last_p1.1.end {
+                    last_p1.0.end + (cluster_t1_end - last_p1.1.end)
+                } else {
+                    last_p1.0.end
+                };
+                let mut with = String::new();
+                let mut pos = cluster_t1_start;
+                for c2 in &p2[j0..j] {
+                    with.push_str(&after_first[pos..c2.range.start]);
+                    with.push_str(&c2.with);
+                    pos = c2.range.end;
+                }
+                with.push_str(&after_first[pos..cluster_t1_end]);
+                if before_first[t0_start..t0_end] != with {
+                    out.push(Change::new(t0_start..t0_end, with));
+                }
+                cur_delta = last_p1.1.end.wrapping_sub(last_p1.0.end);
+            }
+        }
+        Self(out)
+    }
+
+    /// Converts each byte change in `self` (relative to `old_text`) into a 1-based `(line, col)`
+    /// [`Hunk`] pairing old-text coordinates with new-text coordinates.
+    pub fn hunks(&self, old_text: &str) -> Vec<Hunk> {
+        if self.0.is_empty() {
+            return Vec::new();
+        }
+        let mut hunks = Vec::with_capacity(self.0.len());
+        let mut old_pos = (1u32, 1u32);
+        let mut new_pos = (1u32, 1u32);
+        let mut prev_old_end = 0usize;
+        let has_old_bom = old_text.starts_with('\u{feff}');
+        let mut new_at_start = true;
+
+        for change in &self.0 {
+            let gap = &old_text[prev_old_end..change.range.start];
+            let old_gap = if prev_old_end == 0 && has_old_bom {
+                gap.strip_prefix('\u{feff}').unwrap_or(gap)
+            } else {
+                gap
+            };
+            let new_gap = if new_at_start {
+                if !gap.is_empty() {
+                    new_at_start = false;
+                }
+                gap.strip_prefix('\u{feff}').unwrap_or(gap)
+            } else {
+                gap
+            };
+            old_pos = advance_pos(old_pos, old_gap);
+            new_pos = advance_pos(new_pos, new_gap);
+
+            let old_start = old_pos;
+            let new_start = new_pos;
+
+            let removed = &old_text[change.range.clone()];
+            let removed_adj = if change.range.start == 0 && has_old_bom {
+                removed.strip_prefix('\u{feff}').unwrap_or(removed)
+            } else {
+                removed
+            };
+            let added_adj = if new_at_start {
+                if !change.with.is_empty() {
+                    new_at_start = false;
+                }
+                change.with.strip_prefix('\u{feff}').unwrap_or(&change.with)
+            } else {
+                &change.with
+            };
+            let old_end = advance_pos(old_start, removed_adj);
+            let new_end = advance_pos(new_start, added_adj);
+
+            hunks.push(Hunk { old_start, old_end, new_start, new_end });
+            old_pos = old_end;
+            new_pos = new_end;
+            prev_old_end = change.range.end;
+        }
+        hunks
     }
 
     /// Where the thing that starts at `offset` is after the changes. `None` when it was replaced.
@@ -83,10 +274,9 @@ impl Patch {
     /// changed something that these changes touch.
     pub(crate) fn after(&self, other: &Self) -> Option<Self> {
         let moved = |change: &Change| {
-            let Range { start, end } = change.range;
-            let apart = other.0.iter().all(|o| o.range.end < start || end < o.range.start);
-            let at = apart.then(|| other.map(start))??;
-            Some(Change::new(at..at + (end - start), &change.with))
+            let apart = other.0.iter().all(|o| !change.touches(o));
+            let at = apart.then(|| other.map(change.range.start))??;
+            Some(Change::new(at..at + change.range.len(), &change.with))
         };
         self.0.iter().map(moved).collect::<Option<_>>().map(Self)
     }
@@ -96,7 +286,7 @@ impl Patch {
     /// Lines that are in both versions and in no other place of them are the same lines, and so are
     /// their equal neighbors. A line that changed where it stands keeps the start and the end that are
     /// the same. Everything else is new: where it was is not guessed.
-    pub(crate) fn between(old: &str, new: &str) -> Self {
+    pub fn between(old: &str, new: &str) -> Self {
         let (a, b) = (lines(old), lines(new));
         let mut changes = Vec::new();
         let mut hunk = |from: Range<usize>, to: Range<usize>| {
@@ -245,4 +435,16 @@ pub(crate) fn join_touching(mut changes: Vec<Change>) -> Vec<Change> {
         }
     }
     out
+}
+
+fn advance_pos((mut line, mut col): (u32, u32), text: &str) -> (u32, u32) {
+    for ch in text.chars() {
+        if ch == '\n' {
+            line += 1;
+            col = 1;
+        } else {
+            col += 1;
+        }
+    }
+    (line, col)
 }

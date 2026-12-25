@@ -166,6 +166,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 generation,
                 dylib_path,
                 build_ms,
+                place_remap,
             } = msg
                 && let Some(shared) = self.shared_module.clone()
             {
@@ -179,12 +180,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     Ok(new_mod) => {
                         let mut first_err: Option<String> = None;
                         for session in self.headless_surfaces.values_mut() {
-                            if let Err(err) = session.handle_shared_module_reload(
-                                &new_mod,
-                                *generation,
-                                *build_ms,
-                                false,
-                            ) {
+                            if let Err(err) = session.handle_shared_module_reload(&new_mod, *generation, *build_ms, place_remap, false) {
                                 eprintln!("[nativeview-backend-skia-desktop] headless reload error: {err}");
                                 if first_err.is_none() {
                                     first_err = Some(err.to_string());
@@ -192,12 +188,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             }
                         }
                         for sw in self.windows.values_mut() {
-                            if let Err(err) = sw.session.handle_shared_module_reload(
-                                &new_mod,
-                                *generation,
-                                *build_ms,
-                                !sw.hibernated,
-                            ) {
+                            if let Err(err) = sw.session.handle_shared_module_reload(&new_mod, *generation, *build_ms, place_remap, !sw.hibernated) {
                                 eprintln!("[nativeview-backend-skia-desktop] {err}");
                                 if first_err.is_none() {
                                     first_err = Some(err.to_string());

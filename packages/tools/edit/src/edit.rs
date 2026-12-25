@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::ops::Range;
+use std::path::PathBuf;
 
 use nativeview_view_syntax::{
     analyze_unescaped_template, parse_arg, InterpPart, InterpSlotKind, LexTables, StringAnalysis,
@@ -77,6 +78,12 @@ pub enum EditError {
     NoInput(String),
     /// The value is not one Rust expression.
     BadValue(String),
+    /// The targeted file is not tracked in the project.
+    MissingFile(PathBuf),
+    /// A file being created already exists in the project.
+    FileExists(PathBuf),
+    /// A patch's byte ranges do not fit the current file contents.
+    InvalidPatch(PathBuf),
 }
 
 impl fmt::Display for EditError {
@@ -89,6 +96,9 @@ impl fmt::Display for EditError {
             Self::BadClass(class) => write!(f, "`{class}` is not one class"),
             Self::NoInput(name) => write!(f, "`{name}` is not given at this place"),
             Self::BadValue(value) => write!(f, "`{value}` is not one value"),
+            Self::MissingFile(path) => write!(f, "`{}` is not in the project", path.display()),
+            Self::FileExists(path) => write!(f, "`{}` already exists in the project", path.display()),
+            Self::InvalidPatch(path) => write!(f, "the patch does not fit `{}`", path.display()),
         }
     }
 }

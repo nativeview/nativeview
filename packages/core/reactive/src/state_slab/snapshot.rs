@@ -1,8 +1,8 @@
 //! Snapshot encoding (`dump_all`, `dump_persisted`), XXH64 checksum validation,
 //! zero-copy adoption (`load_snapshot`), pre-mount 3-way hot-reload merge, and `StateFile` I/O.
 
-use nativeview_abi::codec::ByteReader;
-use nativeview_abi::xxh64;
+use nativeview_abi::codec::{ByteReader, NvDecode};
+use nativeview_abi::{xxh64, PlaceRemap, RemappedPlace, PLACE_REMAP_META_TAG};
 use nativeview_engine::{PersistenceError, StateFile, StateSaveOutcome};
 use nativeview_store::Span;
 use rustc_hash::FxHashMap;
@@ -33,6 +33,7 @@ pub(crate) struct ParsedSnapshot {
     bytes: Vec<u8>,
     checksum: u64,
     pub(crate) scope_root_path_hash: Option<u64>,
+    pub(crate) place_remap: Option<PlaceRemap>,
 }
 
 impl ParsedSnapshot {
@@ -71,6 +72,7 @@ impl ParsedSnapshot {
         let mut headers = Vec::with_capacity(slot_count);
         let mut by_key = FxHashMap::with_capacity_and_hasher(slot_count, Default::default());
         let mut scope_root_path_hash = None;
+        let mut remap_span: Option<(usize, usize)> = None;
         for _ in 0..slot_count {
             let hdr = SlotHeader::decode_le(&mut r)?;
             let end = (hdr.offset as usize)
@@ -87,6 +89,10 @@ impl ParsedSnapshot {
                 by_key.insert(hdr.key, headers.len());
             } else if hdr.flags == SLOT_SCOPE_META && hdr.type_tag == SCOPE_ROOT_META_TAG {
                 scope_root_path_hash = Some(hdr.key);
+            } else if hdr.flags == (SLOT_SCOPE_META | SLOT_STORAGE_BYTES)
+                && hdr.type_tag == PLACE_REMAP_META_TAG
+            {
+                remap_span = Some((hdr.offset as usize, end));
             }
             headers.push(hdr);
         }
@@ -95,6 +101,14 @@ impl ParsedSnapshot {
         r.read_u32_words_into(words_len, &mut words)?;
         let bytes = r.read_exact(bytes_len)?.to_vec();
         r.finish()?;
+        let place_remap = match remap_span {
+            Some((start, end)) => {
+                let remap = PlaceRemap::decode_exact(&bytes[start..end])
+                    .map_err(|_| SnapshotError::CorruptSlotHeader)?;
+                (!remap.is_empty()).then_some(remap)
+            }
+            None => None,
+        };
         let claimed = vec![false; headers.len()];
 
         Ok(Self {
@@ -105,6 +119,7 @@ impl ParsedSnapshot {
             bytes,
             checksum: expected_checksum,
             scope_root_path_hash,
+            place_remap,
         })
     }
 
@@ -141,6 +156,26 @@ impl ParsedSnapshot {
             .values()
             .filter(|&&idx| !self.claimed[idx])
             .count()
+    }
+
+    #[inline]
+    pub(crate) fn resolve_lookup_key(
+        &self,
+        new_key: u64,
+        callsite: Option<(&str, u32, u32, u64, u32)>,
+    ) -> Option<u64> {
+        let (Some(remap), Some((file, line, col, path_hash, ord))) =
+            (self.place_remap.as_ref(), callsite)
+        else {
+            return Some(new_key);
+        };
+        match remap.map_to_old(file, line, col) {
+            RemappedPlace::Unchanged => Some(new_key),
+            RemappedPlace::Moved(old_line, old_col) => {
+                Some(super::callsite_slot_key(file, old_line, old_col, path_hash, ord))
+            }
+            RemappedPlace::Replaced => None,
+        }
     }
 }
 
@@ -277,12 +312,19 @@ impl StateSlab {
     pub(crate) fn hydrate_or_write_spans<T: FlatState>(
         &mut self,
         key: u64,
+        callsite: Option<(&str, u32, u32, u64, u32)>,
         old_word_span: Span<u32>,
         old_byte_span: Span<u8>,
         scoped_snap_idx: Option<usize>,
     ) -> (Span<u32>, Span<u8>, u32, u32, bool) {
-        let (ws, bs, off, len, missed, _) =
-            self.hydrate_spans_impl::<T>(key, old_word_span, old_byte_span, true, scoped_snap_idx);
+        let (ws, bs, off, len, missed, _) = self.hydrate_spans_impl::<T>(
+            key,
+            callsite,
+            old_word_span,
+            old_byte_span,
+            true,
+            scoped_snap_idx,
+        );
         (ws, bs, off, len, missed)
     }
 
@@ -295,12 +337,20 @@ impl StateSlab {
         old_byte_span: Span<u8>,
         scoped_snap_idx: Option<usize>,
     ) -> (Span<u32>, Span<u8>, u32, u32, bool, bool) {
-        self.hydrate_spans_impl::<T>(key, old_word_span, old_byte_span, false, scoped_snap_idx)
+        self.hydrate_spans_impl::<T>(
+            key,
+            None,
+            old_word_span,
+            old_byte_span,
+            false,
+            scoped_snap_idx,
+        )
     }
 
     fn hydrate_spans_impl<T: FlatState>(
         &mut self,
         key: u64,
+        callsite: Option<(&str, u32, u32, u64, u32)>,
         old_word_span: Span<u32>,
         old_byte_span: Span<u8>,
         write_default_on_miss: bool,
@@ -329,10 +379,50 @@ impl StateSlab {
             .and_then(|idx| self.scoped_snapshots.get_mut(idx))
             .map(|e| &mut e.snap);
 
+        let adopt = |data: SlabData<'_>,
+                     words_pool: &mut nativeview_store::SpanPool<u32>,
+                     bytes_pool: &mut nativeview_store::SpanPool<u8>|
+         -> AdoptedSpan {
+            match data {
+                SlabData::Bytes(b) => {
+                    let changed = bytes_pool.get(old_byte_span) != b;
+                    let sp = if changed || write_default_on_miss {
+                        bytes_pool.replace(old_byte_span, b)
+                    } else {
+                        old_byte_span
+                    };
+                    AdoptedSpan {
+                        words: Span::EMPTY,
+                        bytes: sp,
+                        offset: sp.off(),
+                        len: sp.len(),
+                        changed,
+                    }
+                }
+                SlabData::Words(w) => {
+                    let changed = words_pool.get(old_word_span) != w;
+                    let sp = if changed || write_default_on_miss {
+                        words_pool.replace(old_word_span, w)
+                    } else {
+                        old_word_span
+                    };
+                    AdoptedSpan {
+                        words: sp,
+                        bytes: Span::EMPTY,
+                        offset: sp.off(),
+                        len: sp.len(),
+                        changed,
+                    }
+                }
+            }
+        };
+
         if let Some(snap) = active_snap.or(self.pending_snapshot.as_mut())
             && (scoped_snap_idx.is_some() || self.pending_hot_reload.is_none())
         {
-            if let Some((snap_idx, hdr, snap_data)) = snap.get_by_key(key) {
+            if let Some(lookup_key) = snap.resolve_lookup_key(key, callsite)
+                && let Some((snap_idx, hdr, snap_data)) = snap.get_by_key(lookup_key)
+            {
                 if hdr.type_tag != T::TYPE_TAG {
                     snap.claimed[snap_idx] = true;
                     report.type_mismatches += 1;
@@ -340,38 +430,7 @@ impl StateSlab {
                     snap.claimed[snap_idx] = true;
                     report.validation_failures += 1;
                 } else {
-                    match snap_data {
-                        SlabData::Bytes(b) => {
-                            let changed = bytes_pool.get(old_byte_span) != b;
-                            let sp = if changed || write_default_on_miss {
-                                bytes_pool.replace(old_byte_span, b)
-                            } else {
-                                old_byte_span
-                            };
-                            adopted_span = Some(AdoptedSpan {
-                                words: Span::EMPTY,
-                                bytes: sp,
-                                offset: sp.off(),
-                                len: sp.len(),
-                                changed,
-                            });
-                        }
-                        SlabData::Words(w) => {
-                            let changed = words_pool.get(old_word_span) != w;
-                            let sp = if changed || write_default_on_miss {
-                                words_pool.replace(old_word_span, w)
-                            } else {
-                                old_word_span
-                            };
-                            adopted_span = Some(AdoptedSpan {
-                                words: sp,
-                                bytes: Span::EMPTY,
-                                offset: sp.off(),
-                                len: sp.len(),
-                                changed,
-                            });
-                        }
-                    }
+                    adopted_span = Some(adopt(snap_data, words_pool, bytes_pool));
                     snap.claimed[snap_idx] = true;
                     report.adopted += 1;
                 }
@@ -380,7 +439,9 @@ impl StateSlab {
                 missed_default = true;
             }
         } else if let Some(hr) = self.pending_hot_reload.as_mut() {
-            if let Some((arch_idx, hdr, arch_data)) = hr.archived.get_by_key(key) {
+            if let Some(lookup_key) = hr.archived.resolve_lookup_key(key, callsite)
+                && let Some((arch_idx, hdr, arch_data)) = hr.archived.get_by_key(lookup_key)
+            {
                 if hdr.type_tag != T::TYPE_TAG {
                     hr.archived.claimed[arch_idx] = true;
                     report.type_mismatches += 1;
@@ -389,7 +450,7 @@ impl StateSlab {
                     report.validation_failures += 1;
                 } else {
                     let base_data = hr.base.as_ref().and_then(|b| {
-                        let (_, bhdr, bd) = b.get_by_key(key)?;
+                        let (_, bhdr, bd) = b.get_by_key(lookup_key)?;
                         (bhdr.type_tag == T::TYPE_TAG).then_some(bd)
                     });
                     let (outcome, use_local) = match arch_data {
@@ -417,38 +478,7 @@ impl StateSlab {
                         }
                     }
                     if use_local {
-                        match arch_data {
-                            SlabData::Bytes(b) => {
-                                let changed = bytes_pool.get(old_byte_span) != b;
-                                let sp = if changed || write_default_on_miss {
-                                    bytes_pool.replace(old_byte_span, b)
-                                } else {
-                                    old_byte_span
-                                };
-                                adopted_span = Some(AdoptedSpan {
-                                    words: Span::EMPTY,
-                                    bytes: sp,
-                                    offset: sp.off(),
-                                    len: sp.len(),
-                                    changed,
-                                });
-                            }
-                            SlabData::Words(w) => {
-                                let changed = words_pool.get(old_word_span) != w;
-                                let sp = if changed || write_default_on_miss {
-                                    words_pool.replace(old_word_span, w)
-                                } else {
-                                    old_word_span
-                                };
-                                adopted_span = Some(AdoptedSpan {
-                                    words: sp,
-                                    bytes: Span::EMPTY,
-                                    offset: sp.off(),
-                                    len: sp.len(),
-                                    changed,
-                                });
-                            }
-                        }
+                        adopted_span = Some(adopt(arch_data, words_pool, bytes_pool));
                     }
                     hr.archived.claimed[arch_idx] = true;
                 }

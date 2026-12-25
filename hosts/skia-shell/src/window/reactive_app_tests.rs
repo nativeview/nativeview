@@ -156,6 +156,7 @@ fn reactive_skia_app_runs_headlessly_with_skia_shell_services_and_async_wake() {
             generation: 2,
             dylib_path: "nonexistent.dylib".into(),
             build_ms: 5,
+            place_remap: Vec::new(),
         })
         .expect_err("in-process ReactiveSkiaApp must reject dylib reload");
     assert!(matches!(err, DesktopHostError::Reload(_)));

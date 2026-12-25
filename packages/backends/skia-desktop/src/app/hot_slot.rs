@@ -119,11 +119,14 @@ impl DesktopApp for HotAppSlot {
     fn reload(&mut self, new_dylib_path: &Path, surface_id: SurfaceId) -> Result<u64, DesktopHostError> {
         Ok(self.inner.reload(new_dylib_path, surface_id)?)
     }
+    fn reload_with_remap(&mut self, new_dylib_path: &Path, surface_id: SurfaceId, place_remap: &[u8]) -> Result<u64, DesktopHostError> {
+        Ok(self.inner.reload_with_generation_remap(new_dylib_path, surface_id, 0, place_remap)?)
+    }
     fn measure_surface(&mut self, constraints: NvSizeConstraints) -> Option<NvIntrinsicSize> {
         self.inner.measure(constraints)
     }
-    fn reload_from_module(&mut self, new_module: &NvAppModule) -> Result<u64, DesktopHostError> {
-        Ok(self.inner.reload_from_module(new_module)?)
+    fn reload_from_module(&mut self, new_module: &NvAppModule, place_remap: &[u8]) -> Result<u64, DesktopHostError> {
+        Ok(self.inner.reload_from_module_remap(new_module, place_remap)?)
     }
     fn has_host_interface(&self) -> bool { self.inner.has_host_interface() }
     fn has_direct_host_interface(&self) -> bool { self.inner.has_direct_host_interface() }

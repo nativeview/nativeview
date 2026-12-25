@@ -159,6 +159,7 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
         generation: 4,
         dylib_path: "target/debug/libnativeview_example_kitchen_sink.dylib".into(),
         build_ms: 215,
+        place_remap: vec![7, 8],
     };
     let act2 = session
         .handle_hot_patch_frame(&reload.to_bytes().unwrap())
@@ -169,6 +170,7 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
             generation: 4,
             dylib_path: "target/debug/libnativeview_example_kitchen_sink.dylib".into(),
             build_ms: 215,
+            place_remap: vec![7, 8],
         }
     );
 

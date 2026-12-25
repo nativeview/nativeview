@@ -215,44 +215,7 @@ impl<T: FlatState> Signal<T> {
         loc: &'static Location<'static>,
         initial: T,
     ) -> Self {
-        with_pinned_runtime(|rt| {
-            let scope = explicit_scope.unwrap_or_else(|| rt.current_scope.get());
-            let (path_hash, ord, scoped_snap_idx) = {
-                let mut core = rt.core.borrow_mut();
-                let (path_hash, ord) = core
-                    .scopes
-                    .next_signal_key_parts(scope)
-                    .expect("cannot create Signal on disposed scope");
-                let scoped_idx = if rt.scoped_snapshot_depth.get() > 0 {
-                    let slab = rt.state_slab.borrow();
-                    slab.matching_scoped_snapshot(|root| core.scopes.is_in_subtree(scope, root))
-                } else {
-                    None
-                };
-                (path_hash, ord, scoped_idx)
-            };
-            let key = explicit_key.unwrap_or_else(|| {
-                callsite_slot_key(loc.file(), loc.line(), loc.column(), path_hash, ord)
-            });
-            let id = rt.state_slab.borrow_mut().alloc_slot(
-                scope,
-                key,
-                flags,
-                &initial,
-                None,
-                None,
-                scoped_snap_idx,
-            );
-            let mut core = rt.core.borrow_mut();
-            core.register_flat_dep(id);
-            core.scopes.records[scope.index as usize].owned_flat.push(id);
-            Self {
-                index: id.index,
-                generation: id.generation,
-                runtime_id: rt.id,
-                _marker: PhantomData,
-            }
-        })
+        Self::alloc_signal(explicit_scope, explicit_key, flags, loc, initial, None, None)
     }
 
     fn new_owned_impl(
@@ -265,6 +228,26 @@ impl<T: FlatState> Signal<T> {
     where
         T: FlatStateOwned,
     {
+        Self::alloc_signal(
+            explicit_scope,
+            explicit_key,
+            flags,
+            loc,
+            initial,
+            Some(materialize_flat_owned::<T>),
+            Some(with_flat_owned::<T>),
+        )
+    }
+
+    fn alloc_signal(
+        explicit_scope: Option<ScopeId>,
+        explicit_key: Option<u64>,
+        flags: u32,
+        loc: &'static Location<'static>,
+        initial: T,
+        materialize: Option<crate::state_slab::MaterializeFn>,
+        with_erased: Option<crate::state_slab::WithFlatSlotFn>,
+    ) -> Self {
         with_pinned_runtime(|rt| {
             let scope = explicit_scope.unwrap_or_else(|| rt.current_scope.get());
             let (path_hash, ord, scoped_snap_idx) = {
@@ -281,16 +264,21 @@ impl<T: FlatState> Signal<T> {
                 };
                 (path_hash, ord, scoped_idx)
             };
-            let key = explicit_key.unwrap_or_else(|| {
-                callsite_slot_key(loc.file(), loc.line(), loc.column(), path_hash, ord)
-            });
+            let (key, callsite) = match explicit_key {
+                Some(k) => (k, None),
+                None => (
+                    callsite_slot_key(loc.file(), loc.line(), loc.column(), path_hash, ord),
+                    Some((loc.file(), loc.line(), loc.column(), path_hash, ord)),
+                ),
+            };
             let id = rt.state_slab.borrow_mut().alloc_slot(
                 scope,
                 key,
+                callsite,
                 flags,
                 &initial,
-                Some(materialize_flat_owned::<T>),
-                Some(with_flat_owned::<T>),
+                materialize,
+                with_erased,
                 scoped_snap_idx,
             );
             let mut core = rt.core.borrow_mut();

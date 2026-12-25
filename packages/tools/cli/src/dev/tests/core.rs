@@ -30,7 +30,7 @@ fn hot_reload_helpers_cover_platform_paths_and_filters() {
         "examples/studio-workspace/src/.ui.rs.swp"
     )));
 
-    let msg = make_dylib_reload_msg(3, &dylib, 180);
+    let msg = make_dylib_reload_msg(3, &dylib, 180, &[1, 2, 3]);
     assert_eq!(
         HotPatchMsg::from_bytes(&msg.to_bytes().unwrap()).unwrap(),
         msg
@@ -472,4 +472,52 @@ fn resolve_watch_roots_and_session_root_cover_standalone_camera_example() {
         super::super::session::fast_workspace_and_target_dir_from(&cam_dir)
             .expect("fast workspace lookup from standalone example dir");
     assert_eq!(std::fs::canonicalize(fast_from_example).unwrap(), canon_sdk);
+}
+
+#[test]
+fn tier2_place_remap_tracks_line_and_column_shifts_between_builds() {
+    use nativeview_abi::{PlaceRemap, RemappedPlace};
+    use nativeview_codec::NvDecode as _;
+
+    let dir = std::env::temp_dir().join(format!(
+        "nv-dev-place-remap-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let src = dir.join("app/src");
+    std::fs::create_dir_all(&src).unwrap();
+    let page_v1 = "fn page() -> impl View {\n    view! {\n        Node(class: \"p-4\") {\n            Text(\"Plans\")\n        }\n    }\n}\n";
+    let other_v1 = "fn other() -> &'static str { \"ok\" }\n";
+    std::fs::write(src.join("page.rs"), page_v1).unwrap();
+    std::fs::write(src.join("other.rs"), other_v1).unwrap();
+
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let src = dir.join("app/src");
+    let roots = [src.clone()];
+    let snap_v1 = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
+    let sources = crate::source::SharedSources::new(&roots);
+    let mut live = super::super::live::Live::new(&dir, sources);
+    live.adopt_snapshot(snap_v1);
+
+    let header = "// header\n".repeat(12);
+    let page_v2 = format!("{header}{}", page_v1.replace("            Text(", "                Text("));
+    std::fs::write(src.join("page.rs"), &page_v2).unwrap();
+    let snap_v2 = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
+
+    let raw = live.place_remap_to(&snap_v2);
+    assert!(!raw.is_empty());
+    let remap = PlaceRemap::decode_exact(&raw).expect("valid encoded PlaceRemap");
+    // `Node(class: "p-4")` moved from line 3 col 9 -> line 15 col 9.
+    assert_eq!(remap.map_to_old("app/src/page.rs", 15, 9), RemappedPlace::Moved(3, 9));
+    // `Text("Plans")` moved from line 4 col 13 -> line 16 col 17.
+    assert_eq!(remap.map_to_old("app/src/page.rs", 16, 17), RemappedPlace::Moved(4, 13));
+    // Newly inserted header line 5 col 1 must report Replaced (never collide with old signals).
+    assert_eq!(remap.map_to_old("app/src/page.rs", 5, 1), RemappedPlace::Replaced);
+    // Unchanged file `other.rs` stays Unchanged.
+    assert_eq!(remap.map_to_old("app/src/other.rs", 1, 29), RemappedPlace::Unchanged);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

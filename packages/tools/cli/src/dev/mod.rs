@@ -346,7 +346,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let coord = Arc::clone(&coord);
         let dev_log = Arc::clone(&dev_log);
         let headless_tui_snapshot = headless_tui_snapshot.clone();
-        move |generation: u64, files: &[PathBuf], tier: &str, reason: Option<&str>| -> bool {
+        move |generation: u64, files: &[PathBuf], tier: &str, reason: Option<&str>, place_remap: &[u8]| -> bool {
             let seq = coord.begin_cycle(generation, tier, files, reason);
             let t0 = Instant::now();
             let build_res = cargo_diag::build_package_cdylib_detailed(&app_for_build, &dev_log);
@@ -397,7 +397,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 coord.record_error(seq, generation, tier, files, elapsed_ms, err, Vec::new());
                 return false;
             }
-            let msg = make_dylib_reload_msg(generation, &built_dylib, elapsed_ms);
+            let msg = make_dylib_reload_msg(generation, &built_dylib, elapsed_ms, place_remap);
             if let Some(ref refresh_snapshot) = headless_tui_snapshot {
                 refresh_snapshot(&built_dylib);
             }
@@ -430,6 +430,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     .send(PairControlMsg::DylibReload {
                         generation,
                         path: built_dylib.clone(),
+                        place_remap: place_remap.to_vec(),
                     })
                     .is_err()
             {
@@ -505,7 +506,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     };
 
     let initial_snapshot = live::Live::snapshot(&watch_roots, &web_asset_paths, &excluded_dirs, &[]);
-    let initial_ok = build_once(1, &[], "initial", None);
+    let initial_ok = build_once(1, &[], "initial", None, &[]);
     if initial_ok {
         start_pair_server();
     }

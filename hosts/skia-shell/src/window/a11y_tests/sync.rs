@@ -139,6 +139,7 @@ fn desktop_session_accesskit_full_sync_actions_scroll_and_reload_epoch_invalidat
             generation: 2,
             dylib_path: "dummy.dylib".into(),
             build_ms: 10,
+            place_remap: Vec::new(),
         })
         .expect("dylib reload");
     assert_ne!(session.store_generation(), gen_before);

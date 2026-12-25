@@ -434,8 +434,20 @@ impl ManagedHotApp {
         surface_id: SurfaceId,
         min_generation: u64,
     ) -> Result<u64, LoaderError> {
+        self.reload_with_generation_remap(new_dylib_path, surface_id, min_generation, &[])
+    }
+
+    /// Like [`Self::reload_with_generation`], attaching optional encoded `PlaceRemap` bytes onto
+    /// the captured `NVSS` state snapshot so line-shifted reactive signals preserve their values.
+    pub fn reload_with_generation_remap(
+        &mut self,
+        new_dylib_path: &Path,
+        surface_id: SurfaceId,
+        min_generation: u64,
+        place_remap: &[u8],
+    ) -> Result<u64, LoaderError> {
         let next_gen = min_generation.max(self.generation.saturating_add(1));
-        self.reload_with(surface_id, |prior| {
+        self.reload_with(surface_id, place_remap, |prior| {
             HotAppInstance::load(new_dylib_path, surface_id, next_gen, prior)
         })
     }
@@ -443,8 +455,18 @@ impl ManagedHotApp {
     /// Transactionally reloads this surface from an already-loaded shared [`NvAppModule`]
     /// (`[INV:multi-surface-shared-dylib]`).
     pub fn reload_from_module(&mut self, new_module: &NvAppModule) -> Result<u64, LoaderError> {
+        self.reload_from_module_remap(new_module, &[])
+    }
+
+    /// Like [`Self::reload_from_module`], attaching optional encoded `PlaceRemap` bytes onto the
+    /// captured `NVSS` state snapshot before restoring into the reloaded module.
+    pub fn reload_from_module_remap(
+        &mut self,
+        new_module: &NvAppModule,
+        place_remap: &[u8],
+    ) -> Result<u64, LoaderError> {
         let surface_id = self.surface_id;
-        self.reload_with(surface_id, |prior| {
+        self.reload_with(surface_id, place_remap, |prior| {
             HotAppInstance::from_module(new_module, surface_id, prior)
         })
     }
@@ -489,10 +511,15 @@ impl ManagedHotApp {
     fn reload_with(
         &mut self,
         surface_id: SurfaceId,
+        place_remap: &[u8],
         load_candidate: impl FnOnce(Option<&[u8]>) -> Result<HotAppInstance, LoaderError>,
     ) -> Result<u64, LoaderError> {
         self.capture_saved_state();
-        let candidate = load_candidate(self.prior_state())?;
+        let remapped = self
+            .prior_state()
+            .and_then(|raw| nativeview_abi::attach_place_remap(raw, place_remap));
+        let prior = remapped.as_deref().or_else(|| self.prior_state());
+        let candidate = load_candidate(prior)?;
         let (next_slot, next_direct) = self.bindings.next_bindings_with_caps(
             surface_id,
             candidate.has_host_interface(),

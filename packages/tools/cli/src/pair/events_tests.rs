@@ -177,7 +177,12 @@ fn pair_session_hands_its_app_the_paired_hosts_environment_latest_wins_and_repla
 
     // A reloaded app starts without the environment: the session replays the latest one to it.
     let (tx, rx) = unbounded();
-    tx.send(PairControlMsg::DylibReload { generation: 2, path: PathBuf::from("reloaded.dylib") }).unwrap();
+    tx.send(PairControlMsg::DylibReload {
+        generation: 2,
+        path: PathBuf::from("reloaded.dylib"),
+        place_remap: Vec::new(),
+    })
+    .unwrap();
     let _ = session.poll_once(Some(&rx));
     assert_eq!(
         *received.lock().unwrap(),

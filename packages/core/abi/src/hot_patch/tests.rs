@@ -13,6 +13,7 @@ fn hot_patch_roundtrips_all_variants_and_rejects_corrupt_inputs() {
                 generation: 99,
                 dylib_path: "target/debug/libnativeview_studio_workspace.dylib".into(),
                 build_ms: 287,
+                place_remap: vec![1, 2, 3],
             },
         ),
         (
@@ -187,9 +188,60 @@ fn hosts_learn_what_goes_to_the_app_and_what_is_acknowledged() {
     assert_eq!((edits.is_for_app(), edits.generation_to_acknowledge()), (true, Some(3)));
     assert_eq!(edits.outcome(true), Ok(true));
     assert!(edits.outcome(false).is_err());
-    let reload = HotPatchMsg::DylibReload { generation: 4, dylib_path: String::new(), build_ms: 0 };
+    let reload = HotPatchMsg::DylibReload {
+        generation: 4,
+        dylib_path: String::new(),
+        build_ms: 0,
+        place_remap: Vec::new(),
+    };
     assert_eq!((reload.is_for_app(), reload.generation_to_acknowledge()), (false, Some(4)));
     assert_eq!(reload.outcome(false), Ok(false));
     let status = HotPatchMsg::DevStatus { message: String::new(), latency_ms: 0 };
     assert_eq!((status.is_for_app(), status.generation_to_acknowledge()), (false, None));
+}
+
+#[test]
+fn place_remap_roundtrips_maps_lines_cols_and_handles_windows_slashes() {
+    use nativeview_codec::{NvDecode, NvEncode};
+
+    let remap = PlaceRemap {
+        files: vec![FilePlaceRemap {
+            file: "examples/counter/src/main.rs".into(),
+            hunks: vec![
+                PlaceHunk {
+                    new_start_line: 1,
+                    new_start_col: 1,
+                    new_end_line: 13,
+                    new_end_col: 1,
+                    old_start_line: 1,
+                    old_start_col: 1,
+                    old_end_line: 1,
+                    old_end_col: 1,
+                },
+                PlaceHunk {
+                    new_start_line: 20,
+                    new_start_col: 10,
+                    new_end_line: 20,
+                    new_end_col: 18,
+                    old_start_line: 8,
+                    old_start_col: 10,
+                    old_end_line: 8,
+                    old_end_col: 12,
+                },
+            ],
+        }],
+    };
+    let bytes = remap.encode_to_vec().unwrap();
+    let decoded = PlaceRemap::decode_exact(&bytes).unwrap();
+    assert_eq!(decoded, remap);
+
+    assert_eq!(decoded.map_to_old("examples/counter/src/main.rs", 5, 1), RemappedPlace::Replaced);
+    assert_eq!(decoded.map_to_old("examples/counter/src/main.rs", 15, 9), RemappedPlace::Moved(3, 9));
+    assert_eq!(decoded.map_to_old(r"examples\counter\src\main.rs", 20, 22), RemappedPlace::Moved(8, 16));
+    assert_eq!(decoded.map_to_old("examples/counter/src/main.rs", 20, 12), RemappedPlace::Replaced);
+    assert_eq!(decoded.map_to_old("examples/counter/src/other.rs", 15, 9), RemappedPlace::Unchanged);
+
+    // Non-NVSS payloads return None cleanly so callers fall back without corruption.
+    assert_eq!(attach_place_remap(b"v1:42", &bytes), None);
+    assert_eq!(attach_place_remap(&[], &bytes), None);
 }

@@ -1,7 +1,9 @@
 //! Places after changes, and undo with somebody else editing the same file.
 
+use std::path::Path;
+
 use crate::change::Patch;
-use crate::{Document, Edit, Input};
+use crate::{Document, Edit, Input, Project};
 
 const SOURCE: &str = "\
 fn page() -> impl View {
@@ -64,16 +66,28 @@ fn lines_that_change_places_are_the_same_lines() {
 
 #[test]
 fn a_place_is_found_through_many_edits() {
-    let (mut document, find) = built(SOURCE, "Text(\"Two\")");
+    let path = Path::new("page.rs");
+    let mut project = Project::new();
+    project.insert(path, SOURCE);
+    project.built(1);
+    let offset = SOURCE.find("Text(\"Two\")").unwrap();
+    let line = SOURCE[..offset].matches('\n').count() as u32 + 1;
+    let column = SOURCE[..offset].chars().rev().take_while(|&c| c != '\n').count() as u32 + 1;
+    let find = |project: &Project| {
+        let found = project.find(path, 1, line, column)?;
+        let text = project.document(path)?.text();
+        Some(text[found..].lines().next().unwrap_or_default().to_owned())
+    };
     for i in 0..20 {
-        let class = document.text().find("\"p-").unwrap();
+        let class = project.document(path).unwrap().text().find("\"p-").unwrap();
         let wide = Edit::Text(format!("p-{}", 1_u64 << i));
-        document.edit(class, &[], &wide).unwrap();
-        document.replace(&document.text().replacen("view! {", "view! {\n        // note", 1));
-        assert_eq!(find(&document).as_deref(), Some("Text(\"Two\")"));
+        project.edit(path, class, &[], &wide).unwrap();
+        let replaced = project.document(path).unwrap().text().replacen("view! {", "view! {\n        // note", 1);
+        project.external_save(path, &replaced);
+        assert_eq!(find(&project).as_deref(), Some("Text(\"Two\")"));
     }
-    while document.undo().is_some() {}
-    assert_eq!(document.text().replace("\n        // note", ""), SOURCE);
+    while project.undo().is_some() {}
+    assert_eq!(project.document(path).unwrap().text().replace("\n        // note", ""), SOURCE);
 }
 
 #[test]
@@ -108,37 +122,44 @@ fn only_the_last_builds_are_remembered() {
 
 #[test]
 fn undo_goes_on_when_somebody_else_edited_elsewhere() {
-    let mut document = Document::new(SOURCE);
-    let text = |document: &mut Document, at: &str, new: &str| {
-        let offset = document.text().find(at).unwrap();
-        document.edit(offset, &[], &Edit::Text(new.into())).unwrap();
+    let path = Path::new("page.rs");
+    let mut project = Project::new();
+    project.insert(path, SOURCE);
+    let text = |project: &mut Project, at: &str, new: &str| {
+        let offset = project.document(path).unwrap().text().find(at).unwrap();
+        project.edit(path, offset, &[], &Edit::Text(new.into())).unwrap();
     };
-    text(&mut document, "\"One\"", "1");
-    text(&mut document, "\"Two\"", "2");
-    text(&mut document, "\"p-4\"", "p-6");
+    text(&mut project, "\"One\"", "1");
+    text(&mut project, "\"Two\"", "2");
+    text(&mut project, "\"p-4\"", "p-6");
     // Touches the second edit: that one and the first cannot be taken back any more.
-    document.replace(&document.text().replace("Text(\"2\")", "Text(\"two!\")"));
-    assert!(document.undo().is_some());
-    assert_eq!(document.undo(), None);
-    assert_eq!(document.text(), SOURCE.replace("One", "1").replace("Two", "two!"));
+    let foreign = project.document(path).unwrap().text().replace("Text(\"2\")", "Text(\"two!\")");
+    project.external_save(path, &foreign);
+    assert!(project.undo().is_some());
+    assert_eq!(project.undo(), None);
+    assert_eq!(project.document(path).unwrap().text(), SOURCE.replace("One", "1").replace("Two", "two!"));
     // Redo knows the new text as well.
-    document.replace(&document.text().replace("fn page()", "pub fn page()"));
-    assert!(document.redo().is_some());
-    assert!(document.text().starts_with("pub fn page()") && document.text().contains("p-6"));
+    let foreign2 = project.document(path).unwrap().text().replace("fn page()", "pub fn page()");
+    project.external_save(path, &foreign2);
+    assert!(project.redo().is_some());
+    let now = project.document(path).unwrap().text();
+    assert!(now.starts_with("pub fn page()") && now.contains("p-6"));
 }
 
 #[test]
 fn a_new_edit_ends_redo() {
-    let mut document = Document::new("f(1)");
+    let path = Path::new("f.rs");
+    let mut project = Project::new();
+    project.insert(path, "f(1)");
     let value = |v: &str| Edit::Set { input: Input::At(0), value: v.into() };
-    document.edit(0, &[], &value("2")).unwrap();
-    document.undo().unwrap();
-    document.edit(0, &[], &value("3")).unwrap();
-    assert_eq!(document.redo(), None);
-    assert!(document.edit(0, &[], &value("3")).is_ok(), "the same again is no step");
-    document.undo().unwrap();
-    assert_eq!(document.undo(), None);
-    assert_eq!(document.text(), "f(1)");
+    project.edit(path, 0, &[], &value("2")).unwrap();
+    project.undo().unwrap();
+    project.edit(path, 0, &[], &value("3")).unwrap();
+    assert_eq!(project.redo(), None);
+    assert!(project.edit(path, 0, &[], &value("3")).is_ok(), "the same again is no step");
+    project.undo().unwrap();
+    assert_eq!(project.undo(), None);
+    assert_eq!(project.document(path).unwrap().text(), "f(1)");
 }
 
 #[test]

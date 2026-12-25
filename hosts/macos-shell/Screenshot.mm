@@ -244,11 +244,11 @@ std::unique_ptr<nv::host::HotReloadClient> make_hot_reload_client(
     return {true, applied, ""};
   };
   cbs.reload_tier2 = [weakWm, primarySurfaceId, sharedModule, headlessSession, propsCopy](
-                         uint64_t, std::string_view path, uint64_t) -> nv::host::HotReloadApplyResult {
+                         uint64_t, std::string_view path, uint64_t, std::span<const uint8_t> place_remap) -> nv::host::HotReloadApplyResult {
     if (sharedModule == nullptr || !sharedModule->valid()) {
       return {false, false, "no shared app module loaded"};
     }
-    if (sharedModule->reload(path, true) != NV_RUNTIME_OK) {
+    if (sharedModule->reload(path, true, place_remap) != NV_RUNTIME_OK) {
       return {false, false, "module reload failed"};
     }
     NvMacWindowManager *wm = weakWm;

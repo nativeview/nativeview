@@ -403,10 +403,14 @@ pub trait DesktopApp {
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool;
     /// Reloads the app from a freshly built `cdylib` at `new_dylib_path`, returning the new generation.
     fn reload(&mut self, new_dylib_path: &Path, surface_id: SurfaceId) -> Result<u64, DesktopHostError>;
+    /// Reloads the app from `new_dylib_path`, forwarding optional encoded `PlaceRemap` bytes.
+    fn reload_with_remap(&mut self, new_dylib_path: &Path, surface_id: SurfaceId, _place_remap: &[u8]) -> Result<u64, DesktopHostError> {
+        self.reload(new_dylib_path, surface_id)
+    }
     /// Measures the surface's intrinsic size under `constraints` (for content-sized flyouts).
     fn measure_surface(&mut self, _constraints: NvSizeConstraints) -> Option<NvIntrinsicSize> { None }
     /// Reloads this surface instance from an already-loaded shared [`nativeview_engine::NvAppModule`].
-    fn reload_from_module(&mut self, _new_module: &nativeview_engine::NvAppModule) -> Result<u64, DesktopHostError> { Ok(self.generation()) }
+    fn reload_from_module(&mut self, _new_module: &nativeview_engine::NvAppModule, _place_remap: &[u8]) -> Result<u64, DesktopHostError> { Ok(self.generation()) }
     /// Acknowledges that the most recently ingested frame has been presented to screen.
     fn ack_presented_frame(&mut self) {}
     /// Returns `true` when the app exposes the `NV_IFACE_HOST = 5` host service interface.

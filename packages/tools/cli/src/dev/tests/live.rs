@@ -283,7 +283,12 @@ fn a_host_that_connects_later_gets_the_edits_since_the_build() {
     let mut late = connect(&hub);
     assert_eq!(next(&mut late), source_edits(3), "only the last list counts");
 
-    let reload = HotPatchMsg::DylibReload { generation: 4, dylib_path: "app".into(), build_ms: 1 };
+    let reload = HotPatchMsg::DylibReload {
+        generation: 4,
+        dylib_path: "app".into(),
+        build_ms: 1,
+        place_remap: Vec::new(),
+    };
     hub.broadcast(&reload);
     let mut after_build = connect(&hub);
     wait(&events, is_hello);
@@ -299,7 +304,12 @@ fn a_build_without_the_web_reaches_native_hosts_only() {
     let (events_tx, events) = unbounded();
     let hub = DevWsHub::bind("127.0.0.1:0", events_tx).unwrap();
     let (mut native, mut page) = (connect_silently(&hub), connect_silently(&hub));
-    let reload = HotPatchMsg::DylibReload { generation: 2, dylib_path: "app".into(), build_ms: 1 };
+    let reload = HotPatchMsg::DylibReload {
+        generation: 2,
+        dylib_path: "app".into(),
+        build_ms: 1,
+        place_remap: Vec::new(),
+    };
     hub.broadcast_filtered(&reload, true);
     say_hello(&mut native, "skia");
     say_hello(&mut page, "web");
@@ -384,7 +394,7 @@ impl Daemon {
             dev_log: DevLogSink::console(),
         };
         let (built, builds) = unbounded();
-        let build = move |_: u64, _: &[PathBuf], _: &str, why: Option<&str>| {
+        let build = move |_: u64, _: &[PathBuf], _: &str, why: Option<&str>, _: &[u8]| {
             built.send(why.unwrap_or_default().to_owned()).is_ok()
         };
         let watch_loop = std::thread::spawn(move || run_watch_loop(state, build, || {}, || {}));
@@ -445,7 +455,7 @@ fn a_dragged_value_is_on_screen_before_it_is_saved() {
     assert!(daemon.ask(SourceRequest::Preview(page_edit("p-"))).needs_build.is_some());
 
     let answer = daemon.ask(SourceRequest::Edit(page_edit("p-7")));
-    assert!(answer.saved.is_some() && answer.needs_build.is_none() && answer.can_undo);
+    assert!(!answer.saved.is_empty() && answer.needs_build.is_none() && answer.can_undo);
     assert_eq!(daemon.text(), PAGE.replace("p-4", "p-7"));
 
     assert_eq!(next_edits(&mut host), [edit("page.rs", 3, 21, class("p-7"))], "and never what was there before");
@@ -521,7 +531,7 @@ fn the_devtools_inside_of_an_app_reach_the_source() {
         }
     };
     let edit = DevToolsRequest::Source(SourceRequest::Edit(page_edit("p-6")));
-    assert!(matches!(ask(&mut host, 5, edit), DevToolsResponse::Source(answer) if answer.saved.is_some()));
+    assert!(matches!(ask(&mut host, 5, edit), DevToolsResponse::Source(answer) if !answer.saved.is_empty()));
     assert_eq!(daemon.text(), PAGE.replace("p-4", "p-6"));
     // What the app knows itself is not asked here.
     assert!(matches!(ask(&mut host, 6, DevToolsRequest::GetWarnings), DevToolsResponse::Error { code: 501, .. }));

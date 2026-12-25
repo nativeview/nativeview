@@ -291,13 +291,15 @@ pub struct NvRuntimeApi {
         props_bytes: NvBufferSlice,
     ) -> i32,
     /// Owner thread; atomically reloads `module` across every live attached surface: stages and
-    /// `dlopen`s Gen N+1 once, snapshots/restores state when `carry_state != 0`, recreates every
-    /// attached surface with incremented `reload_gen`, deactivates Gen N direct bindings, and drops
-    /// Gen N. Any failure before commit leaves every Gen N surface untouched.
+    /// `dlopen`s Gen N+1 once, snapshots/restores state when `carry_state != 0` (attaching optional
+    /// encoded `PlaceRemap` bytes in `place_remap` so line-shifted reactive signals hydrate),
+    /// recreates every attached surface with incremented `reload_gen`, deactivates Gen N direct
+    /// bindings, and drops Gen N. Any failure before commit leaves every Gen N surface untouched.
     pub module_reload: unsafe extern "C" fn(
         module: NvModuleHandle,
         new_utf8_path: NvStrSlice,
         carry_state: u32,
+        place_remap: NvBufferSlice,
     ) -> i32,
     /// Owner thread; validates `symbol_name` (`""` -> `nv_get_interface`, otherwise
     /// `nv_get_interface` or `nv_get_interface_[A-Za-z0-9_]+`), loads it from staged `utf8_path`

@@ -7,6 +7,7 @@
 #include "../runtime_session.hpp"
 
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -63,11 +64,10 @@ class AppModule final {
   [[nodiscard]] bool valid() const noexcept { return api_ != nullptr && handle_ != nullptr; }
   [[nodiscard]] NvModuleHandle handle() const noexcept { return handle_; }
 
-  [[nodiscard]] NvRuntimeStatus reload(std::string_view new_utf8_path,
-                                        bool carry_state = true) noexcept {
+  [[nodiscard]] NvRuntimeStatus reload(std::string_view new_utf8_path, bool carry_state = true, std::span<const uint8_t> place_remap = {}) noexcept {
     if (!valid() || api_->module_reload == nullptr) return NV_RUNTIME_INVALID_ARG;
-    return static_cast<NvRuntimeStatus>(
-        api_->module_reload(handle_, str_slice(new_utf8_path), carry_state ? 1u : 0u));
+    const NvBufferSlice remap{place_remap.empty() ? nullptr : place_remap.data(), place_remap.size()};
+    return static_cast<NvRuntimeStatus>(api_->module_reload(handle_, str_slice(new_utf8_path), carry_state ? 1u : 0u, remap));
   }
 
  private:

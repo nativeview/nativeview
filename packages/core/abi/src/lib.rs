@@ -231,8 +231,9 @@ pub use host::{
     WindowStateLatch,
 };
 pub use hot_patch::{
-    HotPatchDecodeError, HotPatchMsg, HOT_PATCH_PROTOCOL_DESC, HOT_PATCH_VERSION,
-    HOT_PATCH_WIRE_MAGIC,
+    attach_place_remap, FilePlaceRemap, HotPatchDecodeError, HotPatchMsg, PlaceHunk, PlaceRemap,
+    RemappedPlace, HOT_PATCH_PROTOCOL_DESC, HOT_PATCH_VERSION, HOT_PATCH_WIRE_MAGIC,
+    PLACE_REMAP_META_TAG,
 };
 pub use table::NV_PRIMARY_SLOT_NONE;
 pub use runtime::{

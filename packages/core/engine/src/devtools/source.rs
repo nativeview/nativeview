@@ -121,8 +121,8 @@ pub enum SourceChange {
 pub struct SourceAnswer {
     /// The places of [`SourceRequest::Read`], with what stands there.
     pub places: Vec<SourcePlace>,
-    /// File that changed on disk.
-    pub saved: Option<String>,
+    /// Files that changed on disk.
+    pub saved: Vec<String>,
     /// Why the change is on screen only after a build. A saved change is built at once, a preview is
     /// not shown.
     pub needs_build: Option<String>,

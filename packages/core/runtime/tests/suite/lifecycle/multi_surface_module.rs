@@ -436,7 +436,7 @@ fn shared_dylib_multi_surface_static_parity_headless_and_atomic_reload() {
     let gen2_str = gen2_path.to_str().expect("utf8 path");
     assert_eq!(
         // SAFETY: Valid module handle and UTF-8 slice.
-        unsafe { (api.module_reload)(module, NvStrSlice::from_str(gen2_str), 1) },
+        unsafe { (api.module_reload)(module, NvStrSlice::from_str(gen2_str), 1, NvBufferSlice::EMPTY) },
         NvRuntimeStatus::Ok.as_i32()
     );
     assert_eq!(StagedDylib::total_staged_loads() - loads_after_gen1, 1);
@@ -531,6 +531,7 @@ fn reverse_teardown_and_failed_reload_rollback_preserve_gen1() {
             module,
             NvStrSlice::from_str(gen1_path.to_str().expect("utf8")),
             1,
+            NvBufferSlice::EMPTY,
         )
     };
     assert_eq!(busy_rc, NvRuntimeStatus::Busy.as_i32());
@@ -550,6 +551,7 @@ fn reverse_teardown_and_failed_reload_rollback_preserve_gen1() {
             module,
             NvStrSlice::from_str(bad_gen2_path.to_str().expect("utf8")),
             1,
+            NvBufferSlice::EMPTY,
         )
     };
     assert_ne!(fail_rc, NvRuntimeStatus::Ok.as_i32());

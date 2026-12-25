@@ -220,13 +220,25 @@ impl RuntimeModule {
     ///    Gen `N` handles outside locks, flushes wakes, and finally drops Gen `N`'s `NvAppModule`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn reload(&self, new_path: &Path, carry_state: bool) -> Result<u64, RuntimeError> {
+        self.reload_with_remap(new_path, carry_state, &[])
+    }
+
+    /// Transactionally reloads this module from `new_path`, attaching optional encoded
+    /// `PlaceRemap` bytes onto each captured `NVSS` state snapshot before restoring into Gen N+1.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn reload_with_remap(
+        &self,
+        new_path: &Path,
+        carry_state: bool,
+        place_remap: &[u8],
+    ) -> Result<u64, RuntimeError> {
         let _reload_guard = self
             .inner
             .reload_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let next_gen = self.generation() + 1;
-        let targets = self.snapshot_attached_targets(carry_state)?;
+        let targets = self.snapshot_attached_targets(carry_state, place_remap)?;
         let new_module =
             NvAppModule::load_generation(new_path, crate::app_files::MODULE_STAGING_DIR, next_gen)
                 .map_err(|e| crate::app_files::loader_error(e, new_path))?;
@@ -239,6 +251,17 @@ impl RuntimeModule {
         Err(RuntimeError::Unsupported("app files need a native filesystem"))
     }
 
+    /// Transactionally reloads this module from `new_path` with place remapping (unsupported on `wasm32`).
+    #[cfg(target_arch = "wasm32")]
+    pub fn reload_with_remap(
+        &self,
+        _new_path: &Path,
+        _carry_state: bool,
+        _place_remap: &[u8],
+    ) -> Result<u64, RuntimeError> {
+        Err(RuntimeError::Unsupported("app files need a native filesystem"))
+    }
+
     /// Transactional multi-surface reload using an in-process / statically linked
     /// `nv_get_interface` entry point (useful for static swaps and unit tests on all targets).
     pub fn reload_from_interface(
@@ -246,13 +269,24 @@ impl RuntimeModule {
         get_iface: NvGetInterfaceFn,
         carry_state: bool,
     ) -> Result<u64, RuntimeError> {
+        self.reload_from_interface_with_remap(get_iface, carry_state, &[])
+    }
+
+    /// Like [`Self::reload_from_interface`], attaching optional encoded `PlaceRemap` bytes onto
+    /// each captured `NVSS` snapshot before restoring into Gen N+1.
+    pub fn reload_from_interface_with_remap(
+        &self,
+        get_iface: NvGetInterfaceFn,
+        carry_state: bool,
+        place_remap: &[u8],
+    ) -> Result<u64, RuntimeError> {
         let _reload_guard = self
             .inner
             .reload_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let next_gen = self.generation() + 1;
-        let targets = self.snapshot_attached_targets(carry_state)?;
+        let targets = self.snapshot_attached_targets(carry_state, place_remap)?;
         let new_module = NvAppModule::from_get_interface_generation(get_iface, next_gen);
         self.commit_reload_module(new_module, targets)
     }
@@ -260,6 +294,7 @@ impl RuntimeModule {
     fn snapshot_attached_targets(
         &self,
         carry_state: bool,
+        place_remap: &[u8],
     ) -> Result<Vec<ReloadTarget>, RuntimeError> {
         let entries: Vec<(Arc<SurfaceRuntimeCore>, SurfaceId, String, Vec<u8>)> = {
             let mut st = self.inner.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -296,7 +331,10 @@ impl RuntimeModule {
                     .as_deref_mut()
                     .and_then(|app| app.snapshot_state().ok())
                     .filter(|bytes| !bytes.is_empty())
-                    .map(<[u8]>::to_vec))
+                    .map(|bytes| {
+                        nativeview_abi::attach_place_remap(bytes, place_remap)
+                            .unwrap_or_else(|| bytes.to_vec())
+                    }))
             })?;
             targets.push(ReloadTarget {
                 core,

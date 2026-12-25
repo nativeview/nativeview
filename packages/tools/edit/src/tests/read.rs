@@ -116,18 +116,20 @@ fn typing_over_a_value_shows_what_was_typed() {
         ("Card::new(", Some("wide"), "true", "Card::new(\"Offers\")"),
     ] {
         let offset = PAGE.find(place).unwrap();
-        let mut document = Document::new(PAGE);
+        let path = std::path::Path::new("page.rs");
+        let mut project = crate::Project::new();
+        project.insert(path, PAGE);
         let edit = Edit::Type { input: input.map(str::to_owned), text: typed.into() };
-        document.edit(offset, &["title".to_owned()], &edit).unwrap_or_else(|e| panic!("{place}: {e}"));
-        let now = document.text().to_owned();
+        project.edit(path, offset, &["title".to_owned()], &edit).unwrap_or_else(|e| panic!("{place}: {e}"));
+        let now = project.document(path).unwrap().text().to_owned();
         let (code, value) = {
             let required = ["title".to_owned()];
             let code = read(&now, &[Asked { offset, input, required: &required }]).remove(0).unwrap();
             (code.text, code.value.map(|v| v.text))
         };
         assert_eq!((code.as_str(), value.as_deref()), (written, Some(typed)), "{place}");
-        document.undo();
-        assert_eq!(document.text(), PAGE);
+        project.undo();
+        assert_eq!(project.document(path).unwrap().text(), PAGE);
     }
 }
 

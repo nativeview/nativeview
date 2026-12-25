@@ -153,11 +153,11 @@ template <class GetIdsFn, class GetHostFn, class AfterReloadFn>
     return {true, applied, ""};
   };
   cbs.reload_tier2 = [&shared_mod, get_surface_ids, get_host, after_reload](
-                         uint64_t, std::string_view path, uint64_t) -> HotReloadApplyResult {
+                         uint64_t, std::string_view path, uint64_t, std::span<const uint8_t> place_remap) -> HotReloadApplyResult {
     if (!shared_mod.has_value() || !shared_mod->valid()) {
       return {false, false, "no shared app module loaded"};
     }
-    if (shared_mod->reload(path, true) != NV_RUNTIME_OK) {
+    if (shared_mod->reload(path, true, place_remap) != NV_RUNTIME_OK) {
       return {false, false, "shared module reload failed"};
     }
     for (const uint32_t sid : get_surface_ids()) {

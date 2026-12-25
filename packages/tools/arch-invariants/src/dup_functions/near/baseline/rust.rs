@@ -49,7 +49,6 @@ pub const NEAR_DUP_RUST_ALLOWLIST: &[super::Pair] = &[
     ("packages/core/reactive/src/signal/copy_prop.rs::CopyProp::try_with", "packages/core/reactive/src/signal/views.rs::ReadSignal::try_with"),
     ("packages/core/reactive/src/signal/local.rs::try_write_local_raw", "packages/core/reactive/src/signal/stored.rs::try_read_stored_raw"),
     ("packages/core/reactive/src/signal/local.rs::try_write_local_raw", "packages/core/reactive/src/signal/stored.rs::try_write_stored_raw"),
-    ("packages/core/reactive/src/signal/mod.rs::Signal::new_flat_impl", "packages/core/reactive/src/signal/mod.rs::Signal::new_owned_impl"),
     ("packages/core/reactive/src/signal/stored.rs::try_read_stored_raw", "packages/core/reactive/src/signal/stored.rs::try_write_stored_raw"),
     ("packages/core/runtime/src/c_api/mod.rs::rt_last_error", "packages/framework/companion/src/c_api.rs::nv_companion_last_error"),
     ("packages/core/runtime/src/c_api/wm/mod.rs::nv_wm_close_window", "packages/core/runtime/src/c_api/wm/mod.rs::nv_wm_respond_close_request"),

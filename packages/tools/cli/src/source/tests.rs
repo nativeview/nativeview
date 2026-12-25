@@ -2,10 +2,12 @@ use std::fs;
 use std::path::PathBuf;
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
+use nativeview_edit::{Change, DiskOp, Patch, StepOp};
 use nativeview_engine::devtools::{
     ComponentUse, DevToolsResponse, HitTestResult, SourceAnswer, SourceChange, SourceEdit, SourcePlace, SourceQuestion, SourceRequest, SourceValue,
 };
 
+use super::commit::commit_disk_ops_with;
 use super::{SharedSources, Show};
 use crate::dev::control::WatchTrigger;
 
@@ -68,7 +70,7 @@ impl App {
         SourcePlace { file: format!("src/{file}"), line, col, ..SourcePlace::default() }
     }
 
-    fn edit(&self, place: SourcePlace, change: SourceChange) -> Result<Option<PathBuf>, String> {
+    fn edit(&self, place: SourcePlace, change: SourceChange) -> Result<Vec<PathBuf>, String> {
         self.sources.lock().edit(&SourceEdit { place, change, component: None })
     }
 
@@ -167,15 +169,15 @@ fn a_file_nobody_has_seen_yet_is_read_before_it_is_changed() {
     fs::write(app.path("card.rs"), &text).unwrap();
     let at = app.place("card.rs", &text, "\"p-4");
     let now = SourcePlace { now: Some((at.line, at.col)), line: 0, col: 0, ..at };
-    assert_eq!(app.edit(now, class("p-4", "p-6")), Ok(Some(app.path("card.rs"))));
+    assert_eq!(app.edit(now, class("p-4", "p-6")), Ok(vec![app.path("card.rs")]));
     assert_eq!(app.text("card.rs"), text.replace("p-4", "p-6"));
 }
 
 #[test]
 fn an_edit_that_changes_nothing_saves_nothing() {
     let app = App::new();
-    assert_eq!(app.edit(app.class_place(), class("p-4", "p-4")), Ok(None));
-    assert!(!app.sources.lock().answer(None, None).can_undo);
+    assert_eq!(app.edit(app.class_place(), class("p-4", "p-4")), Ok(Vec::new()));
+    assert!(!app.sources.lock().answer(&[], None).can_undo);
 }
 
 #[test]
@@ -190,10 +192,10 @@ fn undo_goes_through_the_files_in_the_order_of_the_edits() {
     let after = (app.text("card.rs"), app.text("page.rs"));
 
     let step = |again| app.sources.lock().step_back(again);
-    assert_eq!(step(false).unwrap(), app.path("card.rs"));
+    assert_eq!(step(false).unwrap(), vec![app.path("card.rs")]);
     assert_eq!(app.text("card.rs"), CARD.replace("p-4", "p-6"));
-    assert_eq!(step(false).unwrap(), app.path("page.rs"));
-    assert_eq!(step(false).unwrap(), app.path("card.rs"));
+    assert_eq!(step(false).unwrap(), vec![app.path("page.rs")]);
+    assert_eq!(step(false).unwrap(), vec![app.path("card.rs")]);
     assert_eq!((app.text("card.rs").as_str(), app.text("page.rs").as_str()), (CARD, PAGE), "every byte is back");
     assert_eq!(step(false), Err("there is nothing to undo".into()));
 
@@ -217,7 +219,7 @@ fn undo_leaves_what_somebody_else_typed() {
     // Around the first edit, and on top of the second one.
     app.save("card.rs", &app.text("card.rs").replace("fn Card", "/// A plan.\nfn Card"));
     app.save("page.rs", &PAGE.replace("Plans", "Typed"));
-    assert_eq!(app.sources.lock().step_back(false).unwrap(), app.path("card.rs"));
+    assert_eq!(app.sources.lock().step_back(false).unwrap(), vec![app.path("card.rs")]);
     assert_eq!(app.text("card.rs"), CARD.replace("fn Card", "/// A plan.\nfn Card"));
     assert_eq!(app.text("page.rs"), PAGE.replace("Plans", "Typed"));
 }
@@ -229,7 +231,7 @@ fn a_deleted_file_cannot_be_edited_and_ends_no_undo() {
     app.edit(app.place("page.rs", PAGE, "\"Plans\""), SourceChange::Text("Prices".into())).unwrap();
     fs::remove_file(app.dir.path().join("src/page.rs")).unwrap();
     assert!(app.edit(app.place("page.rs", PAGE, "\"Plans\""), SourceChange::Text("x".into())).is_err());
-    assert_eq!(app.sources.lock().step_back(false).unwrap(), app.path("card.rs"));
+    assert_eq!(app.sources.lock().step_back(false).unwrap(), vec![app.path("card.rs")]);
     assert_eq!(app.text("card.rs"), CARD);
 }
 
@@ -309,16 +311,16 @@ fn places_are_read_on_their_own() {
 }
 
 /// The watch loop for tests: answers `reply` and passes on what it was told to show.
-fn watch_loop(reply: Option<&str>) -> (Sender<WatchTrigger>, Receiver<(Option<String>, Option<PathBuf>)>) {
+fn watch_loop(reply: Option<&str>) -> (Sender<WatchTrigger>, Receiver<(Option<String>, Vec<PathBuf>)>) {
     let (triggers, incoming) = unbounded();
     let (shown_tx, shown) = unbounded();
     let answer = reply.map(str::to_owned);
     std::thread::spawn(move || {
         while let Ok(WatchTrigger::Show(show)) = incoming.recv() {
             let (shown, reply) = match show {
-                Show::Preview { text, reply, .. } => ((Some(text), None), reply),
-                Show::EndPreview { reply } => ((None, None), reply),
-                Show::Saved { path, reply } => ((None, Some(path)), reply),
+                Show::Preview { text, reply, .. } => ((Some(text), Vec::new()), reply),
+                Show::EndPreview { reply } => ((None, Vec::new()), reply),
+                Show::Saved { paths, reply } => ((None, paths), reply),
             };
             let _ = shown_tx.send(shown);
             let _ = reply.send(answer.clone());
@@ -340,19 +342,19 @@ fn a_request_is_carried_out_and_shown() {
 
     let answer = serve(SourceRequest::Preview(edit(class("p-4", "p-6"))));
     assert_eq!(answer, SourceAnswer::default(), "nothing is saved, and nothing can be undone");
-    assert_eq!(shown.recv().unwrap(), (Some(after.clone()), None));
+    assert_eq!(shown.recv().unwrap(), (Some(after.clone()), Vec::new()));
     assert_eq!(app.text("card.rs"), CARD);
 
     serve(SourceRequest::EndPreview);
-    assert_eq!(shown.recv().unwrap(), (None, None));
+    assert_eq!(shown.recv().unwrap(), (None, Vec::new()));
 
     let answer = serve(SourceRequest::Edit(edit(class("p-4", "p-6"))));
-    assert!(answer.saved.unwrap().ends_with("card.rs") && answer.can_undo && !answer.can_redo);
-    assert_eq!(shown.recv().unwrap(), (None, Some(app.path("card.rs"))));
+    assert!(answer.saved.len() == 1 && answer.saved[0].ends_with("card.rs") && answer.can_undo && !answer.can_redo);
+    assert_eq!(shown.recv().unwrap(), (None, vec![app.path("card.rs")]));
     assert_eq!(app.text("card.rs"), after);
 
     let answer = serve(SourceRequest::Undo);
-    assert!(!answer.can_undo && answer.can_redo);
+    assert!(!answer.can_undo && answer.can_redo && answer.saved.len() == 1);
     assert_eq!(app.text("card.rs"), CARD);
     assert!(serve(SourceRequest::Redo).can_undo);
     assert_eq!(app.text("card.rs"), after);
@@ -372,7 +374,7 @@ fn a_request_that_cannot_be_carried_out_says_why() {
     else {
         panic!("it is saved");
     };
-    assert!(answer.saved.is_some(), "a build shows it");
+    assert!(!answer.saved.is_empty(), "a build shows it");
     assert_eq!(answer.needs_build.as_deref(), Some("a style was added"));
 }
 
@@ -387,4 +389,102 @@ fn an_edit_during_a_build_is_saved_at_once() {
     };
     assert_eq!(answer.needs_build.as_deref(), Some("a build is running"));
     assert!(app.text("card.rs").contains("p-6"));
+}
+
+#[test]
+fn atomic_disk_commit_rolls_back_all_files_and_cleans_temp_files_on_rename_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.rs");
+    let b = dir.path().join("b.rs");
+    let created = dir.path().join("created.rs");
+    let removed = dir.path().join("removed.rs");
+    fs::write(&a, "original a").unwrap();
+    fs::write(&b, "original b").unwrap();
+    fs::write(&removed, "original removed").unwrap();
+
+    let ops = vec![
+        DiskOp::Write { path: a.clone(), text: "modified a".into() },
+        DiskOp::Write { path: created.clone(), text: "brand new".into() },
+        DiskOp::Delete { path: removed.clone() },
+        DiskOp::Write { path: b.clone(), text: "modified b".into() },
+    ];
+
+    // Fail on the 3rd rename (`b.rs`) AFTER `a.rs` was overwritten, `created.rs` was created, and
+    // `removed.rs` was deleted. Every single change must be rolled back with zero stray `.tmp`s!
+    let mut renames = 0usize;
+    let err = commit_disk_ops_with(
+        &ops,
+        |from, to| {
+            renames += 1;
+            if renames == 3 {
+                return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "simulated rename failure"));
+            }
+            fs::rename(from, to)
+        },
+        |path| fs::remove_file(path),
+    )
+    .unwrap_err();
+    assert!(err.contains("simulated rename failure"), "{err}");
+
+    assert_eq!(fs::read_to_string(&a).unwrap(), "original a");
+    assert_eq!(fs::read_to_string(&b).unwrap(), "original b");
+    assert_eq!(fs::read_to_string(&removed).unwrap(), "original removed");
+    assert!(!created.exists(), "created file must be removed on rollback");
+
+    let stray_temps: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(stray_temps.is_empty(), "stray temp files left behind: {stray_temps:?}");
+}
+
+#[test]
+fn multi_file_step_and_created_file_undo_redo_return_all_saved_paths() {
+    let app = App::new();
+    let (triggers, shown) = watch_loop(None);
+    let card_path = app.path("card.rs");
+    let page_path = app.path("page.rs");
+    let extra_path = app.dir.path().join("src/extra.rs");
+    let p_card = Patch::new(vec![Change::new(
+        CARD.find("p-4").unwrap()..CARD.find("p-4").unwrap() + 3,
+        "p-8",
+    )]);
+    let p_page = Patch::new(vec![Change::new(
+        PAGE.find("Plans").unwrap()..PAGE.find("Plans").unwrap() + 5,
+        "Teams",
+    )]);
+    let saved = app
+        .sources
+        .lock()
+        .apply_step(vec![
+            StepOp::Edited { path: card_path.clone(), patch: p_card },
+            StepOp::Edited { path: page_path.clone(), patch: p_page },
+            StepOp::Created { path: extra_path.clone(), text: "pub fn extra() {}\n".into() },
+        ])
+        .unwrap();
+    assert_eq!(saved, vec![card_path.clone(), page_path.clone(), extra_path.clone()]);
+    assert_eq!(fs::read_to_string(&extra_path).unwrap(), "pub fn extra() {}\n");
+
+    // Undo via `serve` reverts all 3 files in one atomic step and reports all 3 paths in `saved`.
+    let DevToolsResponse::Source(answer) = app.sources.serve(SourceRequest::Undo, &triggers) else {
+        panic!("expected source answer");
+    };
+    assert_eq!(answer.saved.len(), 3);
+    assert!(!answer.can_undo && answer.can_redo);
+    assert_eq!(app.text("card.rs"), CARD);
+    assert_eq!(app.text("page.rs"), PAGE);
+    assert!(!extra_path.exists());
+    assert_eq!(shown.recv().unwrap().1.len(), 3);
+
+    // Redo recreates `extra.rs` and restores edits to `card.rs` and `page.rs` atomically.
+    let DevToolsResponse::Source(redo_ans) = app.sources.serve(SourceRequest::Redo, &triggers) else {
+        panic!("expected source answer");
+    };
+    assert_eq!(redo_ans.saved.len(), 3);
+    assert!(redo_ans.can_undo && !redo_ans.can_redo);
+    assert!(app.text("card.rs").contains("p-8"));
+    assert!(app.text("page.rs").contains("Teams"));
+    assert_eq!(fs::read_to_string(&extra_path).unwrap(), "pub fn extra() {}\n");
+    assert_eq!(shown.recv().unwrap().1.len(), 3);
 }

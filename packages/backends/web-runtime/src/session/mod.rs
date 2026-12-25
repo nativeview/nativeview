@@ -224,6 +224,11 @@ impl WebAppSession {
         self.app.snapshot_state()
     }
 
+    /// Captures every live `StateSlab` slot for dev hot-reload preservation across WASM rebuilds.
+    pub fn snapshot_all_state(&mut self) -> Option<Vec<u8>> {
+        self.app.snapshot_all_state()
+    }
+
     /// Restores the app's binary state payload, returning `true` on success.
     pub fn try_restore_state(&mut self, bytes: &[u8]) -> bool {
         self.app.try_restore_state(bytes)

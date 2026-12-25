@@ -99,7 +99,7 @@ impl Sources {
 
     fn open_file(&self, place: &SourcePlace) -> Option<File<'_>> {
         let path = self.roots.find(&place.file)?;
-        if let Some(document) = self.files.get(&canonicalize_preserving_missing(&path)) {
+        if let Some(document) = self.project.document(&canonicalize_preserving_missing(&path)) {
             return Some(File::Watched(document));
         }
         let mut document = Document::new(fs::read_to_string(path).ok()?);

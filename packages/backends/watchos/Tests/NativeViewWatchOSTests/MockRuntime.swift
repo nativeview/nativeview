@@ -438,7 +438,7 @@ final class MockRuntime: @unchecked Sendable {
             MockRuntime.shared.attaches += 1
             return MockRuntime.shared.status()
         }
-        a.module_reload = { module, path, _ in
+        a.module_reload = { module, path, _, _ in
             guard module != nil, path.ptr != nil, path.len > 0 else {
                 return Int32(NV_RUNTIME_INVALID_ARG.rawValue)
             }

@@ -191,6 +191,7 @@ fn handles_tier1_edits_tier2_dylib_reload_and_dev_status() {
             generation: 2,
             dylib_path: "target/debug/libnativeview_example_kitchen_sink.dylib".into(),
             build_ms: 185,
+            place_remap: Vec::new(),
         })
         .unwrap();
     assert!(updated);
@@ -234,6 +235,7 @@ fn websocket_hot_reload_client_receives_messages_and_invokes_wake() {
             generation: 3,
             dylib_path: "target/debug/libdemo.dylib".into(),
             build_ms: 210,
+            place_remap: vec![1, 2],
         };
         ws.send(Message::Binary(m1.to_bytes().unwrap().into()))
             .unwrap();
@@ -270,6 +272,7 @@ fn websocket_hot_reload_client_receives_messages_and_invokes_wake() {
             generation: 3,
             dylib_path: "target/debug/libdemo.dylib".into(),
             build_ms: 210,
+            place_remap: vec![1, 2],
         }
     );
     assert!(wake_count.load(Ordering::SeqCst) >= 2);

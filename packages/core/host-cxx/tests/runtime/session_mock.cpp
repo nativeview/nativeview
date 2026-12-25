@@ -205,7 +205,7 @@ void test_scene_reader_and_session_mock() {
   mock_api.attach_module = [](NvRuntimeHandle, NvModuleHandle, NvStrSlice, NvBufferSlice) -> int32_t {
     return NV_RUNTIME_OK;
   };
-  mock_api.module_reload = [](NvModuleHandle, NvStrSlice, uint32_t) -> int32_t {
+  mock_api.module_reload = [](NvModuleHandle, NvStrSlice, uint32_t, NvBufferSlice) -> int32_t {
     return NV_RUNTIME_OK;
   };
   mock_api.load_app_module_symbol = [](NvRuntimeHandle, NvStrSlice, NvStrSlice, uint32_t) -> int32_t {

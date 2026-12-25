@@ -2,18 +2,18 @@
 //! and takes changes back.
 
 mod cli;
+pub(crate) mod commit;
 mod editor;
 mod serve;
 #[cfg(test)]
 mod tests;
 mod text;
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nativeview_cargo::{canonicalize_preserving_missing, SourceRoots};
-use nativeview_edit::{component, made_by_position, params, Document, Edit, Input};
+use nativeview_edit::{component, made_by_position, params, Document, Edit, Input, Patch, Project, StepOp};
 use nativeview_engine::devtools::{SourceAnswer, SourceChange, SourceEdit, SourcePlace};
 
 pub(crate) use cli::{parse_place, print_answer, SourceAction};
@@ -34,17 +34,14 @@ impl SharedSources {
     }
 }
 
-/// Every watched Rust file, from the last build until now.
+/// Every watched Rust file, from the last build until now, backed by a single unified
+/// [`nativeview_edit::Project`].
 #[derive(Debug, Default)]
 pub(crate) struct Sources {
     roots: SourceRoots,
-    files: HashMap<PathBuf, Document>,
+    project: Project,
     /// Number of the build that the hosts run.
     build: u64,
-    /// Files of the saved changes, oldest first. The change itself is in the document.
-    done: Vec<PathBuf>,
-    /// Files of the changes that were taken back, the last one at the end.
-    undone: Vec<PathBuf>,
 }
 
 /// A place in the text of now.
@@ -57,32 +54,48 @@ impl Sources {
     /// The hosts run a build that was made from `files`. Somebody may have saved since it started.
     pub(crate) fn adopt_build<'a>(&mut self, files: impl IntoIterator<Item = (&'a PathBuf, &'a String)>) {
         self.build += 1;
-        for (path, text) in files {
-            let document = self.files.entry(path.clone()).or_insert_with(|| Document::new(text.as_str()));
-            if let Ok(saved) = std::fs::read_to_string(path) {
-                document.replace(&saved);
-            }
-            document.built_from(self.build, text);
-        }
         let build = self.build;
-        self.files.retain(|_, document| document.text_of(build).is_some());
+        for (path, text) in files {
+            if !self.project.contains(path) {
+                self.project.insert(path.clone(), text.as_str());
+            }
+            if let Ok(saved) = std::fs::read_to_string(path) {
+                self.project.external_save(path, &saved);
+            }
+            self.project.built_from(path.clone(), build, text);
+        }
+        let retained: Vec<PathBuf> = self
+            .project
+            .documents()
+            .filter(|(_, doc)| doc.text_of(build).is_some())
+            .map(|(path, _)| path.clone())
+            .collect();
+        self.project.retain_files(|path| retained.iter().any(|keep| keep == path));
     }
 
     /// Somebody saved `text` in the file `path`.
     pub(crate) fn saved(&mut self, path: &Path, text: &str) {
-        if let Some(document) = self.files.get_mut(path) {
-            document.replace(text);
-        }
+        self.project.external_save(path, text);
     }
 
     /// Number of files.
     pub(crate) fn len(&self) -> usize {
-        self.files.len()
+        self.project.len()
     }
 
     /// The text of `path` that the hosts were built from.
     pub(crate) fn built(&self, path: &Path) -> Option<&str> {
-        self.files.get(path)?.text_of(self.build)
+        self.project.document(path)?.text_of(self.build)
+    }
+
+    /// Exact composed patch of `path` from the running build to `text` (when `path`'s current
+    /// tracked text matches `text`), or `None` otherwise.
+    pub(crate) fn patch_since_build(&self, path: &Path, text: &str) -> Option<Patch> {
+        let doc = self.project.document(path)?;
+        if doc.text() != text {
+            return None;
+        }
+        doc.patch_since(self.build)
     }
 
     /// The watched file of `place`.
@@ -92,7 +105,7 @@ impl Sources {
             .find(&place.file)
             .ok_or_else(|| format!("{} is not in the source of this app", place.file))?;
         let path = canonicalize_preserving_missing(&path);
-        if self.files.contains_key(&path) {
+        if self.project.contains(&path) {
             return Ok(path);
         }
         Err(format!("{} belongs to a library. Copy the component into the app to change it", place.file))
@@ -100,7 +113,7 @@ impl Sources {
 
     fn find(&self, place: &SourcePlace) -> Result<Found, String> {
         let path = self.file_of(place)?;
-        let document = &self.files[&path];
+        let document = self.project.document(&path).expect("validated tracked file");
         // Without a line of the build it is the place in the text of now.
         let offset = match place.now.filter(|_| place.line == 0) {
             Some((line, col)) => document.offset(line, col).ok_or_else(|| format!("there is no {place}"))?,
@@ -111,8 +124,8 @@ impl Sources {
         Ok(Found { path, offset })
     }
 
-    /// `document` with `edit`.
-    fn change(&self, edit: &SourceEdit, document: &mut Document, offset: usize) -> Result<(), String> {
+    /// Computes the [`Patch`] for `edit` on `document` without mutating `self`.
+    fn compute_patch(&self, edit: &SourceEdit, document: &Document, offset: usize) -> Result<Patch, String> {
         // Whoever edits saw this code. After a build, or when somebody else was faster, something else
         // can stand at the place.
         if edit.place.code.is_some() && edit.place.code != text::code_at(document, offset) {
@@ -129,17 +142,21 @@ impl Sources {
             },
             _ => Vec::new(),
         };
-        document.edit(offset, &required, &change).map(drop).map_err(|e| e.to_string())
+        document.patch(offset, &required, &change).map_err(|e| e.to_string())
     }
 
     fn required_inputs(&self, component: &SourcePlace) -> Vec<String> {
         let Ok(found) = self.find(component) else { return Vec::new() };
-        required(self.files[&found.path].text(), found.offset)
+        let Some(doc) = self.project.document(&found.path) else { return Vec::new() };
+        required(doc.text(), found.offset)
     }
 
     /// The inputs that the component `name` needs, for a use of it that gives some by position.
     fn required_by(&self, name: &str, input: &str) -> Result<Vec<String>, String> {
-        let defined = self.files.values().filter_map(|d| Some(required(d.text(), component(d.text(), name)?)));
+        let defined = self
+            .project
+            .documents()
+            .filter_map(|(_, d)| Some(required(d.text(), component(d.text(), name)?)));
         match defined.collect::<Vec<_>>().as_slice() {
             [required] => Ok(required.clone()),
             _ => Err(format!("`{input}` may be given by position here. Change the argument by its number")),
@@ -149,13 +166,27 @@ impl Sources {
     /// The file and its text with `edit`, which is not saved.
     pub(crate) fn preview(&self, edit: &SourceEdit) -> Result<(PathBuf, String), String> {
         let found = self.find(&edit.place)?;
-        let mut document = self.files[&found.path].clone();
-        self.change(edit, &mut document, found.offset)?;
-        Ok((found.path, document.text().to_owned()))
+        let document = self.project.document(&found.path).expect("validated tracked file");
+        let patch = self.compute_patch(edit, document, found.offset)?;
+        Ok((found.path, patch.apply(document.text())))
     }
 
-    /// Saves `edit`, and returns the file. `None`: it says what the source says already.
-    pub(crate) fn edit(&mut self, edit: &SourceEdit) -> Result<Option<PathBuf>, String> {
+    /// Atomically applies a multi-file [`StepOp`] list to disk and updates in-memory [`Project`]
+    /// only after every target file commits cleanly.
+    pub(crate) fn apply_step(&mut self, ops: Vec<StepOp>) -> Result<Vec<PathBuf>, String> {
+        let mut next = self.project.clone();
+        let disk_ops = next.apply_step(ops).map_err(|e| e.to_string())?;
+        if disk_ops.is_empty() {
+            return Ok(Vec::new());
+        }
+        commit::commit_disk_ops(&disk_ops)?;
+        let paths: Vec<PathBuf> = disk_ops.into_iter().map(|op| op.path().to_path_buf()).collect();
+        self.project = next;
+        Ok(paths)
+    }
+
+    /// Saves `edit`, and returns the changed files (empty when it says what the source says already).
+    pub(crate) fn edit(&mut self, edit: &SourceEdit) -> Result<Vec<PathBuf>, String> {
         // What is on disk counts, also when nobody has seen it yet.
         for place in core::iter::once(&edit.place).chain(&edit.component) {
             if let Ok(path) = self.file_of(place) {
@@ -163,38 +194,42 @@ impl Sources {
             }
         }
         let Found { path, offset } = self.find(&edit.place)?;
-        let mut document = self.files[&path].clone();
-        self.change(edit, &mut document, offset)?;
-        if document.text() == self.files[&path].text() {
-            return Ok(None);
+        let document = self.project.document(&path).expect("validated tracked file");
+        let patch = self.compute_patch(edit, document, offset)?;
+        if patch.is_empty() {
+            return Ok(Vec::new());
         }
-        write(&path, document.text())?;
-        self.files.insert(path.clone(), document);
-        self.done.push(path.clone());
-        self.undone.clear();
-        Ok(Some(path))
+        self.apply_step(vec![StepOp::Edited { path, patch }])
     }
 
-    /// Takes the last saved change back, or with `again` makes the last one again that was taken back.
-    pub(crate) fn step_back(&mut self, again: bool) -> Result<PathBuf, String> {
+    /// Takes the last saved step back, or with `again` makes the last one again that was taken back.
+    pub(crate) fn step_back(&mut self, again: bool) -> Result<Vec<PathBuf>, String> {
         loop {
-            let from = if again { &mut self.undone } else { &mut self.done };
-            let Some(path) = from.pop() else {
+            let Some(paths) = self.project.next_step_paths(again) else {
                 return Err(format!("there is nothing to {}", if again { "redo" } else { "undo" }));
             };
-            // A file that was deleted, or a change that somebody else changed since, is passed over.
-            if self.read(&path).is_err() {
+            // Sync every file touched by the candidate step from disk before undoing/redoing.
+            let mut invalidated = false;
+            for path in &paths {
+                let before = self.project.step_count(again);
+                self.sync_from_disk(path);
+                if self.project.step_count(again) != before {
+                    invalidated = true;
+                    break;
+                }
+            }
+            if invalidated {
                 continue;
             }
-            let mut document = self.files[&path].clone();
-            if (if again { document.redo() } else { document.undo() }).is_none() {
+            let mut next = self.project.clone();
+            let Some(disk_ops) = (if again { next.redo() } else { next.undo() }) else {
+                self.project = next;
                 continue;
-            }
-            write(&path, document.text())?;
-            self.files.insert(path.clone(), document);
-            let to = if again { &mut self.done } else { &mut self.undone };
-            to.push(path.clone());
-            return Ok(path);
+            };
+            commit::commit_disk_ops(&disk_ops)?;
+            let changed: Vec<PathBuf> = disk_ops.into_iter().map(|op| op.path().to_path_buf()).collect();
+            self.project = next;
+            return Ok(changed);
         }
     }
 
@@ -202,6 +237,18 @@ impl Sources {
         let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         self.saved(path, &text);
         Ok(())
+    }
+
+    fn sync_from_disk(&mut self, path: &Path) {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                self.project.external_save(path, &text);
+            }
+            Err(_) if self.project.contains(path) => {
+                self.project.external_delete(path);
+            }
+            Err(_) => {}
+        }
     }
 
     /// Opens `place` in the editor of the developer.
@@ -217,21 +264,17 @@ impl Sources {
     /// Line and column where `place` is now.
     fn now(&self, place: &SourcePlace) -> Option<(u32, u32)> {
         let found = self.find(place).ok()?;
-        Some(self.files[&found.path].position(found.offset))
+        Some(self.project.document(&found.path)?.position(found.offset))
     }
 
     /// What a client is told after a request.
-    pub(crate) fn answer(&self, saved: Option<&Path>, needs_build: Option<String>) -> SourceAnswer {
-        // Somebody else may have changed what an edit left.
-        let can_step = |files: &[PathBuf], again| {
-            files.iter().any(|path| self.files.get(path).is_some_and(|document| document.can_step(again)))
-        };
+    pub(crate) fn answer(&self, saved: &[PathBuf], needs_build: Option<String>) -> SourceAnswer {
         SourceAnswer {
             places: Vec::new(),
-            saved: saved.map(|path| path.display().to_string()),
+            saved: saved.iter().map(|path| path.display().to_string()).collect(),
             needs_build,
-            can_undo: can_step(&self.done, false),
-            can_redo: can_step(&self.undone, true),
+            can_undo: self.project.can_undo(),
+            can_redo: self.project.can_redo(),
         }
     }
 }
@@ -239,10 +282,6 @@ impl Sources {
 /// The inputs that every use has to give of the component whose name starts at `offset`.
 fn required(text: &str, offset: usize) -> Vec<String> {
     params(text, offset).into_iter().flatten().filter(|p| !p.optional).map(|p| p.name).collect()
-}
-
-fn write(path: &Path, text: &str) -> Result<(), String> {
-    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 /// The edit, and the name of the input it is about.
