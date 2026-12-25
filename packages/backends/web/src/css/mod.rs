@@ -137,7 +137,7 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     // DOM parent (a hover card inside a code block's `<pre>` must still wrap).
     ":where(dialog.nv,.nv[popover]){margin:0;padding:0;border:none;background:transparent;color:inherit;white-space:normal;inset:auto;max-width:none;max-height:none;overflow:visible}",
     ":where(input.nv,textarea.nv){font-family:inherit}:where(textarea.nv){resize:none}",
-    ":where(input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"color\"],[data-nv-date-picker],[data-nv-time-picker]),textarea.nv){color:inherit;background:transparent;border:none;outline:none}",
+    ":where(input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"color\"],[data-nv-date-picker],[data-nv-time-picker]),textarea.nv){margin:0;padding:0;color:inherit;background:transparent;border:none;outline:none}",
     ":where(table.nv){display:table;border-collapse:collapse;border-style:hidden}",
     ":where(caption.nv){display:table-caption;caption-side:top;text-align:left}",
     ":where(colgroup.nv){display:table-column-group}:where(col.nv){display:table-column}",

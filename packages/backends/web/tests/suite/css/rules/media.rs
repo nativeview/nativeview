@@ -31,7 +31,7 @@ fn base_reset_css_hides_closed_dialog_and_popover_without_hiding_open_states() {
     );
     assert!(
         NV_BASE_RESET_CSS.contains(
-            ":where(input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"color\"],[data-nv-date-picker],[data-nv-time-picker]),textarea.nv){color:inherit;background:transparent;border:none;outline:none}"
+            ":where(input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"color\"],[data-nv-date-picker],[data-nv-time-picker]),textarea.nv){margin:0;padding:0;color:inherit;background:transparent;border:none;outline:none}"
         ),
         "base reset must exclude native non-text controls & [data-nv-date-picker]/[data-nv-time-picker] without breaking TextInput(Date|Time): {NV_BASE_RESET_CSS}"
     );

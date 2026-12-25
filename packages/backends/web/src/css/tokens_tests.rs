@@ -117,6 +117,17 @@ fn watermarked_delta_reemits_only_the_changed_suffix() {
     assert_eq!(sheet.serialize_css_since(mark).0, "");
 }
 
+/// Browsers pad a text field by 1 or 2 px. A style without padding means none, as on native hosts: `AutoResizeTextarea`
+/// measures a copy of its text without any and scrolled by the difference.
+#[test]
+fn text_fields_have_only_the_room_their_style_gives_them() {
+    let rule = crate::css::NV_BASE_RESET_CSS
+        .split('}')
+        .find(|rule| rule.contains(",textarea.nv){") && rule.contains("border:none"))
+        .expect("the reset of text fields");
+    assert!(rule.contains("margin:0;padding:0;"), "{rule}");
+}
+
 #[test]
 fn base_reset_suppresses_transitions_and_sheet_emits_at_property_rules() {
     use nativeview_store::CssPropertySyntax;

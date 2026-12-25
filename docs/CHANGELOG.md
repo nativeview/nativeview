@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Text Fields Have No Hidden Padding on the Web
+
+- **`input` and `textarea`** no longer keep the 1 or 2 px of padding that browsers give them. A style without padding means none, as on every other host. `AutoResizeTextarea` measured its text without them, so a long text scrolled by 4 px and could wrap differently from what was measured.
+
+---
+
 ## People as circles
 
 - **`Avatar`** in `nativeview-ui` shows the initials of a name, and a picture over them. The initials stand there from the first frame and stay when the picture does not load. Names in scripts without upper case give one letter.
