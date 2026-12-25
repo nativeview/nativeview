@@ -213,7 +213,8 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          LAYER0="$(cargo metadata --no-deps --format-version 1 | "$NV_REPO_TOOL" crates layers --version "$VERSION" | head -n 1)"
+          LAYERS_OUT="$(cargo metadata --no-deps --format-version 1 | "$NV_REPO_TOOL" crates layers --version "$VERSION")"
+          IFS= read -r LAYER0 <<< "$LAYERS_OUT"
           test -n "$LAYER0"
           for crate in $LAYER0; do
             echo "Packaging Layer-0 crate: $crate"
