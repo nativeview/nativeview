@@ -4,6 +4,7 @@ pub(crate) mod apksim;
 pub(crate) mod bundle;
 pub(crate) mod compose;
 pub(crate) mod jdk;
+pub(crate) mod multi_abi;
 pub(crate) mod resources;
 pub(crate) mod run;
 pub(crate) mod tools;

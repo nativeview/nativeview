@@ -1,0 +1,514 @@
+//! Universal Web packager consuming [`BuiltWebBundle`] (`pwa/` + optional `extension/` +
+//! `assets.manifest.json`) and emitting `sw-manifest.json`, production `sw.js` (precache,
+//! `stale-while-revalidate` / `cache-first` / `network-first`, and `NV_SKIP_WAITING` message
+//! handoff matching `packages/modules/updater`'s Web leaf), distributable PWA `.tar.zst`, and
+//! MV3 browser extension `.zip`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use nativeview_cli::manifest::{ManifestAppInfo, NvManifest, WebSwStrategy};
+use nativeview_hash::sha256_hex;
+use nativeview_web_delivery::manifest::{AssetManifest, ASSET_MANIFEST_FILENAME};
+use serde::{Deserialize, Serialize};
+
+use crate::build::package::archive::{write_tar_zst, DEFAULT_ZSTD_LEVEL};
+use crate::build::package::zip::write_zip_from_dir;
+use crate::build::package::{resolved_artifact_stem, PackageArtifact, PackageFormat};
+use crate::build::web_bundle::BuiltWebBundle;
+
+/// Canonical Service Worker manifest filename emitted into `pwa/`.
+pub(crate) const SW_MANIFEST_FILENAME: &str = "sw-manifest.json";
+/// Canonical Service Worker script filename emitted into `pwa/`.
+pub(crate) const SW_SCRIPT_FILENAME: &str = "sw.js";
+/// Current `sw-manifest.json` schema version.
+pub(crate) const SW_MANIFEST_SCHEMA_VERSION: u32 = 1;
+
+/// Single precached asset entry inside `sw-manifest.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SwPrecacheEntry {
+    /// Root-relative asset URL (always starting with `/`, e.g. `"/index.html"`).
+    pub url: String,
+    /// Lowercase 64-character SHA-256 hex digest of the file bytes.
+    pub sha256: String,
+    /// Exact asset byte size.
+    pub size_bytes: u64,
+    /// Short 16-character revision prefix derived from `sha256`.
+    pub revision: String,
+}
+
+/// Deterministic `sw-manifest.json` emitted for Web PWA offline caching and update checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SwManifest {
+    pub schema_version: u32,
+    pub version: String,
+    pub revision: String,
+    pub strategy: String,
+    pub cache_prefix: String,
+    pub cache_name: String,
+    pub precache: Vec<SwPrecacheEntry>,
+}
+
+/// Inputs for universal Web packaging (`nv package -t web`).
+pub(crate) struct WebPackageSpec<'a> {
+    pub bundle: &'a BuiltWebBundle,
+    pub out_dir: &'a Path,
+    pub manifest: &'a NvManifest,
+    pub info: &'a ManifestAppInfo,
+    pub formats: &'a [PackageFormat],
+}
+
+/// Outputs emitted by [`package_web_app`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WebPackageOutput {
+    pub sw_manifest_path: PathBuf,
+    pub sw_script_path: PathBuf,
+    pub sw_manifest: SwManifest,
+    pub artifacts: Vec<PackageArtifact>,
+}
+
+/// Output PWA `.tar.zst` path for Web packaging.
+pub(crate) fn web_pwa_tar_zst_path(out_dir: &Path, stem: &str, version: &str) -> PathBuf {
+    out_dir.join(format!("{stem}-v{version}-web-pwa.tar.zst"))
+}
+
+/// Output MV3 browser extension `.zip` path for Web packaging.
+pub(crate) fn web_extension_zip_path(out_dir: &Path, stem: &str, version: &str) -> PathBuf {
+    out_dir.join(format!("{stem}-v{version}-web-extension.zip"))
+}
+
+/// Resolves the Service Worker cache prefix from `[package.web].sw_cache_prefix` or derives a
+/// deterministic slug from `[app].id`.
+pub(crate) fn resolved_sw_cache_prefix(manifest: &NvManifest, info: &ManifestAppInfo) -> String {
+    if let Some(prefix) = manifest.package.web.sw_cache_prefix.as_deref() {
+        return prefix.to_owned();
+    }
+    let id = manifest.resolved_id(info);
+    let slug: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        "nv-pwa".to_owned()
+    } else {
+        format!("nv-{trimmed}")
+    }
+}
+
+fn should_exclude_from_precache(rel_path: &str) -> bool {
+    if rel_path == SW_SCRIPT_FILENAME
+        || rel_path == SW_MANIFEST_FILENAME
+        || rel_path == "_headers"
+        || rel_path == "_redirects"
+        || rel_path == "vercel.json"
+        || rel_path == "netlify.toml"
+        || rel_path == "firebase.json"
+        || rel_path.starts_with(".well-known/")
+    {
+        return true;
+    }
+    let lower = rel_path.to_ascii_lowercase();
+    lower.ends_with(".br") || lower.ends_with(".gz") || lower.ends_with(".zst") || lower.ends_with(".dcb")
+}
+
+fn collect_pwa_precache_files(
+    pwa_dir: &Path,
+    out: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    if !pwa_dir.is_dir() {
+        return Err(format!("web PWA directory does not exist: '{}'", pwa_dir.display()));
+    }
+
+    // If `assets.manifest.json` exists, validate it parses cleanly and seed any declared asset
+    // paths (falling through to a full deterministic directory walk so HTML/icons/webmanifest are
+    // also precached).
+    let asset_manifest_path = pwa_dir.join(ASSET_MANIFEST_FILENAME);
+    if asset_manifest_path.is_file() {
+        let raw = fs::read_to_string(&asset_manifest_path).map_err(|e| {
+            format!("failed to read '{}': {e}", asset_manifest_path.display())
+        })?;
+        let parsed: AssetManifest = serde_json::from_str(&raw).map_err(|e| {
+            format!("invalid '{}': {e}", asset_manifest_path.display())
+        })?;
+        for (_, rec) in parsed.code_records() {
+            let file = pwa_dir.join(&rec.path);
+            if file.is_file() && !should_exclude_from_precache(&rec.path) {
+                let bytes = fs::read(&file)
+                    .map_err(|e| format!("failed to read '{}': {e}", file.display()))?;
+                out.insert(rec.path.clone(), bytes);
+            }
+        }
+        if let Some(fb) = &parsed.js_fallback {
+            for rel in [&fb.shim.path, &fb.app.path] {
+                let file = pwa_dir.join(rel);
+                if file.is_file() && !should_exclude_from_precache(rel) {
+                    let bytes = fs::read(&file)
+                        .map_err(|e| format!("failed to read '{}': {e}", file.display()))?;
+                    out.insert(rel.clone(), bytes);
+                }
+            }
+        }
+        for rec in parsed.external_font_assets() {
+            let file = pwa_dir.join(&rec.path);
+            if file.is_file() && !should_exclude_from_precache(&rec.path) {
+                let bytes = fs::read(&file)
+                    .map_err(|e| format!("failed to read '{}': {e}", file.display()))?;
+                out.insert(rec.path.clone(), bytes);
+            }
+        }
+    }
+
+    let mut stack = vec![pwa_dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let mut children: Vec<PathBuf> = fs::read_dir(&dir)
+            .map_err(|e| format!("failed to read '{}': {e}", dir.display()))?
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        children.sort();
+        for path in children {
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.is_file() {
+                let rel = path
+                    .strip_prefix(pwa_dir)
+                    .map_err(|e| format!("failed relative path for '{}': {e}", path.display()))?;
+                let rel_str = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if should_exclude_from_precache(&rel_str) || out.contains_key(&rel_str) {
+                    continue;
+                }
+                let bytes = fs::read(&path)
+                    .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+                out.insert(rel_str, bytes);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Builds a deterministic [`SwManifest`] from `pwa_dir`, `[package.web].sw_strategy`, and
+/// `[package.web].sw_cache_prefix`.
+pub(crate) fn build_sw_manifest(
+    pwa_dir: &Path,
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+) -> Result<SwManifest, String> {
+    let mut files = BTreeMap::new();
+    collect_pwa_precache_files(pwa_dir, &mut files)?;
+
+    let strategy = manifest.package.web.sw_strategy.as_str().to_owned();
+    let cache_prefix = resolved_sw_cache_prefix(manifest, info);
+    let version = info.package_version.clone();
+
+    let mut precache = Vec::with_capacity(files.len());
+    let mut rev_input = String::new();
+    rev_input.push_str(&format!("v1\0{version}\0{strategy}\0{cache_prefix}\0"));
+    for (rel, bytes) in files {
+        let hash = sha256_hex(&bytes);
+        let url = format!("/{}", rel.trim_start_matches('/'));
+        rev_input.push_str(&format!("{url}\0{hash}\n"));
+        precache.push(SwPrecacheEntry {
+            url,
+            revision: hash[..16].to_owned(),
+            sha256: hash,
+            size_bytes: bytes.len() as u64,
+        });
+    }
+
+    let revision = sha256_hex(rev_input.as_bytes());
+    let cache_name = format!("{cache_prefix}-{}", &revision[..12]);
+
+    Ok(SwManifest {
+        schema_version: SW_MANIFEST_SCHEMA_VERSION,
+        version,
+        revision,
+        strategy,
+        cache_prefix,
+        cache_name,
+        precache,
+    })
+}
+
+/// Renders a production Service Worker (`sw.js`) supporting precache,
+/// `stale-while-revalidate` / `cache-first` / `network-first`, and `{ type: "NV_SKIP_WAITING" }`
+/// message activation matching `packages/modules/updater`'s Web leaf.
+pub(crate) fn render_service_worker_js(sw_manifest: &SwManifest) -> Result<String, String> {
+    let urls: Vec<&str> = sw_manifest.precache.iter().map(|e| e.url.as_str()).collect();
+    let urls_json = serde_json::to_string_pretty(&urls)
+        .map_err(|e| format!("failed serializing SW precache list: {e}"))?;
+    let cache_name_json = serde_json::to_string(&sw_manifest.cache_name)
+        .map_err(|e| format!("failed serializing SW cache_name: {e}"))?;
+    let cache_prefix_json = serde_json::to_string(&sw_manifest.cache_prefix)
+        .map_err(|e| format!("failed serializing SW cache_prefix: {e}"))?;
+    let strategy_json = serde_json::to_string(&sw_manifest.strategy)
+        .map_err(|e| format!("failed serializing SW strategy: {e}"))?;
+    let version_json = serde_json::to_string(&sw_manifest.version)
+        .map_err(|e| format!("failed serializing SW version: {e}"))?;
+    let revision_json = serde_json::to_string(&sw_manifest.revision)
+        .map_err(|e| format!("failed serializing SW revision: {e}"))?;
+
+    Ok(format!(
+        "// Generated by Native View Engine (`nv package -t web`). Do not edit by hand.\n\
+         const NV_SW_VERSION = {version_json};\n\
+         const NV_SW_REVISION = {revision_json};\n\
+         const NV_CACHE_PREFIX = {cache_prefix_json};\n\
+         const NV_CACHE_NAME = {cache_name_json};\n\
+         const NV_SW_STRATEGY = {strategy_json};\n\
+         const NV_PRECACHE_URLS = {urls_json};\n\
+         \n\
+         self.addEventListener(\"install\", (event) => {{\n\
+         \x20 event.waitUntil(\n\
+         \x20   caches.open(NV_CACHE_NAME).then((cache) => cache.addAll(NV_PRECACHE_URLS))\n\
+         \x20 );\n\
+         }});\n\
+         \n\
+         self.addEventListener(\"activate\", (event) => {{\n\
+         \x20 event.waitUntil(\n\
+         \x20   caches.keys().then((keys) =>\n\
+         \x20     Promise.all(\n\
+         \x20       keys\n\
+         \x20         .filter((k) => k.startsWith(NV_CACHE_PREFIX + \"-\") && k !== NV_CACHE_NAME)\n\
+         \x20         .map((k) => caches.delete(k))\n\
+         \x20     )\n\
+         \x20   ).then(() => self.clients.claim())\n\
+         \x20 );\n\
+         }});\n\
+         \n\
+         self.addEventListener(\"message\", (event) => {{\n\
+         \x20 const msg = event.data;\n\
+         \x20 if (!msg || typeof msg !== \"object\") return;\n\
+         \x20 if (msg.type === \"NV_SKIP_WAITING\") {{\n\
+         \x20   self.skipWaiting();\n\
+         \x20   if (event.ports && event.ports[0]) {{\n\
+         \x20     event.ports[0].postMessage({{ type: \"NV_SKIP_WAITING_ACK\", revision: NV_SW_REVISION }});\n\
+         \x20   }}\n\
+         \x20 }} else if (msg.type === \"NV_GET_VERSION\" && event.ports && event.ports[0]) {{\n\
+         \x20   event.ports[0].postMessage({{\n\
+         \x20     version: NV_SW_VERSION,\n\
+         \x20     revision: NV_SW_REVISION,\n\
+         \x20     cacheName: NV_CACHE_NAME,\n\
+         \x20     strategy: NV_SW_STRATEGY,\n\
+         \x20   }});\n\
+         \x20 }}\n\
+         }});\n\
+         \n\
+         function isCacheableResponse(response) {{\n\
+         \x20 return Boolean(response && response.ok && response.type === \"basic\");\n\
+         }}\n\
+         \n\
+         async function fetchAndCache(request) {{\n\
+         \x20 const response = await fetch(request);\n\
+         \x20 if (isCacheableResponse(response)) {{\n\
+         \x20   const cache = await caches.open(NV_CACHE_NAME);\n\
+         \x20   await cache.put(request, response.clone());\n\
+         \x20 }}\n\
+         \x20 return response;\n\
+         }}\n\
+         \n\
+         self.addEventListener(\"fetch\", (event) => {{\n\
+         \x20 const request = event.request;\n\
+         \x20 if (request.method !== \"GET\") return;\n\
+         \x20 const url = new URL(request.url);\n\
+         \x20 if (url.origin !== self.location.origin) return;\n\
+         \x20 if (url.pathname.endsWith(\"/{SW_SCRIPT_FILENAME}\") || url.pathname.endsWith(\"/{SW_MANIFEST_FILENAME}\")) {{\n\
+         \x20   return;\n\
+         \x20 }}\n\
+         \n\
+         \x20 if (NV_SW_STRATEGY === \"cache-first\") {{\n\
+         \x20   event.respondWith(\n\
+         \x20     caches.match(request).then((cached) => cached || fetchAndCache(request))\n\
+         \x20   );\n\
+         \x20 }} else if (NV_SW_STRATEGY === \"network-first\") {{\n\
+         \x20   event.respondWith(\n\
+         \x20     fetchAndCache(request).catch(() => caches.match(request))\n\
+         \x20   );\n\
+         \x20 }} else {{\n\
+         \x20   // stale-while-revalidate (default)\n\
+         \x20   event.respondWith(\n\
+         \x20     caches.match(request).then((cached) => {{\n\
+         \x20       const revalidation = fetchAndCache(request).catch(() => cached);\n\
+         \x20       if (cached) {{\n\
+         \x20         event.waitUntil(revalidation);\n\
+         \x20         return cached;\n\
+         \x20       }}\n\
+         \x20       return revalidation;\n\
+         \x20     }})\n\
+         \x20   );\n\
+         \x20 }}\n\
+         }});\n"
+    ))
+}
+
+/// Resolves which Web package formats to produce from CLI overrides or `[package.web].formats`.
+pub(crate) fn resolve_web_package_formats(
+    manifest: &NvManifest,
+    requested: &[PackageFormat],
+    has_extension: bool,
+) -> Result<Vec<PackageFormat>, String> {
+    let mut out = Vec::new();
+    let validate = |fmt: PackageFormat| -> Result<(), String> {
+        if matches!(
+            fmt,
+            PackageFormat::Pwa
+                | PackageFormat::Extension
+                | PackageFormat::SwManifest
+                | PackageFormat::TarZst
+                | PackageFormat::Zip
+        ) {
+            Ok(())
+        } else {
+            Err(format!(
+                "unsupported Web package format '{}' (expected pwa, extension, sw-manifest, tar.zst, or zip)",
+                fmt.as_str()
+            ))
+        }
+    };
+    if !requested.is_empty() {
+        for &fmt in requested {
+            validate(fmt)?;
+            if !out.contains(&fmt) {
+                out.push(fmt);
+            }
+        }
+        return Ok(out);
+    }
+    if !manifest.package.web.formats.is_empty() {
+        for raw in &manifest.package.web.formats {
+            let fmt = PackageFormat::parse(raw)?;
+            validate(fmt)?;
+            if !out.contains(&fmt) {
+                out.push(fmt);
+            }
+        }
+        return Ok(out);
+    }
+    out.push(PackageFormat::SwManifest);
+    out.push(PackageFormat::TarZst);
+    if has_extension {
+        out.push(PackageFormat::Zip);
+    }
+    Ok(out)
+}
+
+/// Packages a [`BuiltWebBundle`] into `sw-manifest.json`, production `sw.js`, distributable PWA
+/// `.tar.zst`, and (when an MV3 extension was built) extension `.zip`.
+pub(crate) fn package_web_app(spec: &WebPackageSpec<'_>) -> Result<WebPackageOutput, String> {
+    let has_extension = spec.bundle.extension_dir.as_deref().is_some_and(Path::is_dir);
+    let formats = resolve_web_package_formats(spec.manifest, spec.formats, has_extension)?;
+    let stem = resolved_artifact_stem(spec.manifest, spec.info);
+
+    let sw_manifest = build_sw_manifest(&spec.bundle.pwa_dir, spec.manifest, spec.info)?;
+    let sw_manifest_path = spec.bundle.pwa_dir.join(SW_MANIFEST_FILENAME);
+    let mut sw_json = serde_json::to_string_pretty(&sw_manifest)
+        .map_err(|e| format!("failed serializing sw-manifest.json: {e}"))?;
+    sw_json.push('\n');
+    fs::write(&sw_manifest_path, sw_json.as_bytes())
+        .map_err(|e| format!("failed to write '{}': {e}", sw_manifest_path.display()))?;
+
+    let sw_script_path = spec.bundle.pwa_dir.join(SW_SCRIPT_FILENAME);
+    let sw_js = render_service_worker_js(&sw_manifest)?;
+    fs::write(&sw_script_path, sw_js.as_bytes())
+        .map_err(|e| format!("failed to write '{}': {e}", sw_script_path.display()))?;
+
+    let mut artifacts = Vec::new();
+    if formats.contains(&PackageFormat::SwManifest) || formats.contains(&PackageFormat::Pwa) {
+        artifacts.push(PackageArtifact::from_file(
+            PackageFormat::SwManifest,
+            "web",
+            "wasm32",
+            &sw_manifest_path,
+            false,
+            None,
+            Some("application/json"),
+        )?);
+    }
+
+    if formats.contains(&PackageFormat::TarZst) {
+        let tar_path = web_pwa_tar_zst_path(spec.out_dir, &stem, &spec.info.package_version);
+        write_tar_zst(&spec.bundle.pwa_dir, &tar_path, DEFAULT_ZSTD_LEVEL)?;
+        artifacts.push(PackageArtifact::from_file(
+            PackageFormat::TarZst,
+            "web",
+            "wasm32",
+            &tar_path,
+            false,
+            None,
+            Some("application/zstd"),
+        )?);
+    }
+
+    if formats.contains(&PackageFormat::Zip) || formats.contains(&PackageFormat::Extension) {
+        if let Some(ext_dir) = spec.bundle.extension_dir.as_deref() {
+            let zip_path = web_extension_zip_path(spec.out_dir, &stem, &spec.info.package_version);
+            write_zip_from_dir(ext_dir, &zip_path)?;
+            artifacts.push(PackageArtifact::from_file(
+                PackageFormat::Zip,
+                "web",
+                "wasm32",
+                &zip_path,
+                false,
+                None,
+                Some("application/zip"),
+            )?);
+        } else if formats.contains(&PackageFormat::Extension) {
+            return Err(
+                "Web extension packaging requested, but no MV3 extension was built (configure `[web.extension]` in nativeview.toml)"
+                    .to_owned(),
+            );
+        }
+    }
+
+    Ok(WebPackageOutput { sw_manifest_path, sw_script_path, sw_manifest, artifacts })
+}
+
+/// Deterministic `--dry-run` plan formatter for universal Web packaging.
+pub(crate) fn format_web_package_plan(
+    out_dir: &Path,
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+    formats: &[PackageFormat],
+) -> Result<String, String> {
+    let has_ext = manifest.web.extension.is_some();
+    let resolved = resolve_web_package_formats(manifest, formats, has_ext)?;
+    let stem = resolved_artifact_stem(manifest, info);
+    let strategy: WebSwStrategy = manifest.package.web.sw_strategy;
+    let cache_prefix = resolved_sw_cache_prefix(manifest, info);
+
+    let mut out = format!(
+        "Web Packaging Plan ({})\n\
+         \x20 sw_strategy   {}\n\
+         \x20 cache_prefix  {cache_prefix}\n\
+         \x20 sw_manifest   {}\n\
+         \x20 sw_script     {}\n",
+        manifest.resolved_name(info),
+        strategy.as_str(),
+        out_dir.join("pwa").join(SW_MANIFEST_FILENAME).display(),
+        out_dir.join("pwa").join(SW_SCRIPT_FILENAME).display(),
+    );
+    if resolved.contains(&PackageFormat::TarZst) {
+        let tar = web_pwa_tar_zst_path(out_dir, &stem, &info.package_version);
+        out.push_str(&format!("  pwa_tar_zst   {}\n", tar.display()));
+    }
+    if has_ext && (resolved.contains(&PackageFormat::Zip) || resolved.contains(&PackageFormat::Extension))
+    {
+        let zip = web_extension_zip_path(out_dir, &stem, &info.package_version);
+        out.push_str(&format!("  ext_zip       {}\n", zip.display()));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+#[path = "web_tests.rs"]
+mod tests;

@@ -3,11 +3,15 @@
 
 #![allow(dead_code)]
 
+pub(crate) mod android;
 pub(crate) mod archive;
-mod delta;
+pub(crate) mod delta;
 pub(crate) mod ios;
+pub(crate) mod linux;
 pub(crate) mod macos;
-mod zip;
+pub(crate) mod web;
+pub(crate) mod windows;
+pub(crate) mod zip;
 
 #[cfg(test)]
 mod apple_tests;
@@ -297,6 +301,25 @@ impl PackageArtifact {
             signature_path,
             content_type: format.content_type().map(str::to_owned),
         })
+    }
+
+    /// Constructs a [`PackageArtifact`] from a packaged file on disk with an explicit optional
+    /// MIME content type override.
+    pub(crate) fn from_file(
+        format: PackageFormat,
+        target: impl Into<String>,
+        arch: impl Into<String>,
+        path: &Path,
+        signed: bool,
+        signature_path: Option<PathBuf>,
+        content_type: Option<&str>,
+    ) -> Result<Self, String> {
+        let mut artifact =
+            Self::from_path(format, target, arch, path, signed, signature_path)?;
+        if let Some(ct) = content_type {
+            artifact.content_type = Some(ct.to_owned());
+        }
+        Ok(artifact)
     }
 }
 

@@ -1,0 +1,170 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
+use nativeview_web_delivery::manifest::{AssetManifest, AssetRecord, ASSET_MANIFEST_FILENAME};
+
+use super::*;
+use crate::build::package::archive::read_tar_zst_entries;
+use crate::build::package::zip::read_zip_entries;
+use crate::build::web_bundle::BuiltWebBundle;
+
+fn sample_web_manifest(strategy: &str) -> NvManifest {
+    NvManifest::parse_toml(&format!(
+        r#"
+[app]
+name = "Acme Web"
+id = "com.acme.web"
+executable = "acme-web"
+
+[web.extension]
+popup = "popup.html"
+service_worker = "background.js"
+
+[package.web]
+formats = ["sw-manifest", "tar.zst", "zip"]
+sw_strategy = "{strategy}"
+sw_cache_prefix = "acme-cache"
+"#
+    ))
+    .expect("parse web manifest")
+}
+
+#[test]
+fn web_packager_emits_sw_manifest_sw_js_pwa_tar_zst_and_mv3_extension_zip() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let pwa_dir = tmp.path().join("pwa");
+    let ext_dir = tmp.path().join("extension");
+    let out_dir = tmp.path().join("dist");
+    fs::create_dir_all(pwa_dir.join("assets")).unwrap();
+    fs::create_dir_all(&ext_dir).unwrap();
+
+    fs::write(pwa_dir.join("index.html"), "<!doctype html><html><body>Acme</body></html>").unwrap();
+    fs::write(pwa_dir.join("manifest.webmanifest"), r#"{"name":"Acme Web"}"#).unwrap();
+    fs::write(pwa_dir.join("assets/app.abcd1234.js"), "export default () => {};\n").unwrap();
+    fs::write(pwa_dir.join("assets/app.abcd1234.js.br"), b"compressed-br").unwrap();
+    fs::write(pwa_dir.join("assets/app.abcd1234.js.gz"), b"compressed-gz").unwrap();
+    fs::write(pwa_dir.join("assets/app.ef567890.wasm"), b"\x00asm\x01\x00\x00\x00").unwrap();
+    fs::write(pwa_dir.join("_headers"), "/*\n  X-Test: 1\n").unwrap();
+
+    let assets_manifest = AssetManifest {
+        schema_version: 1,
+        entry: AssetRecord {
+            path: "assets/app.abcd1234.js".to_owned(),
+            hash: "abcd1234".to_owned(),
+            raw_bytes: 25,
+            br_bytes: Some(13),
+            gz_bytes: Some(13),
+            integrity: None,
+        },
+        chunks: Vec::new(),
+        wasm: Some(AssetRecord {
+            path: "assets/app.ef567890.wasm".to_owned(),
+            hash: "ef567890".to_owned(),
+            raw_bytes: 8,
+            br_bytes: None,
+            gz_bytes: None,
+            integrity: None,
+        }),
+        wasm_chunks: BTreeMap::new(),
+        js_fallback: None,
+        assets: BTreeMap::new(),
+        dictionaries: Vec::new(),
+        fonts: Vec::new(),
+    };
+    fs::write(
+        pwa_dir.join(ASSET_MANIFEST_FILENAME),
+        serde_json::to_string_pretty(&assets_manifest).unwrap(),
+    )
+    .unwrap();
+
+    fs::write(ext_dir.join("manifest.json"), r#"{"manifest_version":3,"name":"Acme Web"}"#).unwrap();
+    fs::write(ext_dir.join("popup.html"), "<html><body>Popup</body></html>").unwrap();
+    fs::write(ext_dir.join("background.js"), "console.log('mv3');\n").unwrap();
+
+    let bundle = BuiltWebBundle { pwa_dir: pwa_dir.clone(), extension_dir: Some(ext_dir) };
+    let manifest = sample_web_manifest("stale-while-revalidate");
+    let info = ManifestAppInfo::new("acme-web", "3.2.1", "acme_web");
+
+    let packaged = package_web_app(&WebPackageSpec {
+        bundle: &bundle,
+        out_dir: &out_dir,
+        manifest: &manifest,
+        info: &info,
+        formats: &[],
+    })
+    .expect("package web app");
+
+    // 1. Verify `sw-manifest.json` excludes `.br`/`.gz`/`_headers`/`sw.js`/`sw-manifest.json`.
+    assert!(packaged.sw_manifest_path.is_file());
+    let parsed_sw: SwManifest =
+        serde_json::from_str(&fs::read_to_string(&packaged.sw_manifest_path).unwrap())
+            .expect("parse sw-manifest.json");
+    assert_eq!(parsed_sw.schema_version, SW_MANIFEST_SCHEMA_VERSION);
+    assert_eq!(parsed_sw.version, "3.2.1");
+    assert_eq!(parsed_sw.strategy, "stale-while-revalidate");
+    assert_eq!(parsed_sw.cache_prefix, "acme-cache");
+    assert_eq!(parsed_sw.revision.len(), 64);
+    assert!(parsed_sw.cache_name.starts_with("acme-cache-"));
+
+    let urls: Vec<&str> = parsed_sw.precache.iter().map(|e| e.url.as_str()).collect();
+    assert!(urls.contains(&"/index.html"), "urls: {urls:?}");
+    assert!(urls.contains(&"/manifest.webmanifest"), "urls: {urls:?}");
+    assert!(urls.contains(&"/assets/app.abcd1234.js"), "urls: {urls:?}");
+    assert!(urls.contains(&"/assets/app.ef567890.wasm"), "urls: {urls:?}");
+    assert!(!urls.iter().any(|u| u.ends_with(".br") || u.ends_with(".gz")));
+    assert!(!urls.contains(&"/_headers"));
+    assert!(!urls.contains(&"/sw.js"));
+    assert!(!urls.contains(&"/sw-manifest.json"));
+
+    // 2. Verify `sw.js` supports precache, strategy, and `NV_SKIP_WAITING`.
+    let sw_js = fs::read_to_string(&packaged.sw_script_path).expect("read sw.js");
+    assert!(sw_js.contains("NV_SKIP_WAITING"));
+    assert!(sw_js.contains("self.skipWaiting()"));
+    assert!(sw_js.contains("stale-while-revalidate"));
+    assert!(sw_js.contains("cache-first"));
+    assert!(sw_js.contains("network-first"));
+    assert!(sw_js.contains("/assets/app.abcd1234.js"));
+    assert!(sw_js.contains("acme-cache"));
+
+    // 3. Verify distributable PWA `.tar.zst` includes `sw-manifest.json` and `sw.js`.
+    let tar_art = packaged
+        .artifacts
+        .iter()
+        .find(|a| a.format == PackageFormat::TarZst)
+        .expect("pwa tar.zst");
+    assert_eq!(tar_art.filename, "acme-web-v3.2.1-web-pwa.tar.zst");
+    let tar_entries = read_tar_zst_entries(&tar_art.path).expect("read pwa tar.zst");
+    let tar_paths: Vec<&str> = tar_entries.iter().map(|e| e.path.as_str()).collect();
+    assert!(tar_paths.contains(&"sw-manifest.json"), "tar_paths: {tar_paths:?}");
+    assert!(tar_paths.contains(&"sw.js"), "tar_paths: {tar_paths:?}");
+    assert!(tar_paths.contains(&"index.html"), "tar_paths: {tar_paths:?}");
+    assert!(tar_paths.contains(&"assets/app.abcd1234.js"), "tar_paths: {tar_paths:?}");
+
+    // 4. Verify MV3 extension `.zip`.
+    let zip_art = packaged
+        .artifacts
+        .iter()
+        .find(|a| a.format == PackageFormat::Zip)
+        .expect("extension zip");
+    assert_eq!(zip_art.filename, "acme-web-v3.2.1-web-extension.zip");
+    let zip_entries = read_zip_entries(&zip_art.path).expect("read extension zip");
+    let zip_paths: Vec<&str> = zip_entries.iter().map(|e| e.path.as_str()).collect();
+    assert!(zip_paths.contains(&"manifest.json"));
+    assert!(zip_paths.contains(&"popup.html"));
+    assert!(zip_paths.contains(&"background.js"));
+
+    // 5. Re-running produces identical revision hash (deterministic even with sw.js/sw-manifest.json present).
+    let rev2 = build_sw_manifest(&pwa_dir, &manifest, &info).expect("second sw manifest").revision;
+    assert_eq!(rev2, parsed_sw.revision);
+
+    // 6. Dry-run plan covers all configured strategies and outputs.
+    let net_first = sample_web_manifest("network-first");
+    let plan = format_web_package_plan(Path::new("/tmp/web-out"), &net_first, &info, &[])
+        .expect("web plan");
+    assert!(plan.contains("sw_strategy   network-first"));
+    assert!(plan.contains("cache_prefix  acme-cache"));
+    assert!(plan.contains("acme-web-v3.2.1-web-pwa.tar.zst"));
+    assert!(plan.contains("acme-web-v3.2.1-web-extension.zip"));
+}

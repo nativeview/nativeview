@@ -93,15 +93,7 @@ pub(crate) const COMPANION_ANDROID_ABIS: &[(&str, &str)] = &[
 ];
 
 /// Maps an Android ABI name to its Rust target triple.
-pub(crate) fn android_abi_rust_triple(abi: &str) -> Option<&'static str> {
-    match abi {
-        "arm64-v8a" => Some("aarch64-linux-android"),
-        "x86_64" => Some("x86_64-linux-android"),
-        "armeabi-v7a" => Some("armv7-linux-androideabi"),
-        "x86" => Some("i686-linux-android"),
-        _ => None,
-    }
-}
+pub(crate) use crate::build::android::multi_abi::android_abi_rust_triple;
 
 /// Validates target and flag combinations for `nv build --companion`.
 pub(crate) fn validate_companion_flags(

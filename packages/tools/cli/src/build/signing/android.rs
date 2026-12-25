@@ -298,7 +298,6 @@ pub(crate) fn execute_android_apk_signing(
 }
 
 /// Executes `jarsigner` sign + verify for an Android App Bundle (`.aab`).
-#[allow(dead_code)]
 pub(crate) fn execute_android_aab_signing(
     rel: &AndroidReleaseSigning,
     jarsigner_bin: &Path,
