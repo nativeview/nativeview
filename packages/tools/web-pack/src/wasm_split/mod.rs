@@ -12,6 +12,7 @@
 //!   the real split root into its table slot on instantiation.
 //! - Validates Primary and every Secondary chunk with `wasmparser::Validator`.
 
+mod code_refs;
 mod data_emit;
 mod emit;
 mod graph;
@@ -28,6 +29,7 @@ use std::fmt;
 
 use wasmparser::{Validator, WasmFeatures};
 
+pub use self::code_refs::attach_code_refs;
 pub use self::runtime_js::{
     render_chunk_loader_js, render_chunk_loader_js_full, render_chunk_loader_js_with_sri,
 };

@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use wasmparser::{DataKind, ElementItems, ElementKind, Operator};
 
+use super::code_refs::{self, CodeRef};
 use super::ops::{eval_const_i32, operator_memarg, read_leb_i64, read_leb_u64};
 use super::parse::ParsedModule;
 use super::reloc_parse::{
@@ -304,7 +305,8 @@ pub(crate) fn analyze_table_slots(
     let mut func_direct_slots = vec![Vec::new(); num_def_funcs];
     let mut func_data_refs = vec![Vec::new(); num_def_funcs];
 
-    let used_exact_reloc_code = reloc_code_entries.as_deref().is_some_and(|entries| {
+    let saved_refs = module.code_refs_section.and_then(code_refs::decode);
+    let used_exact_reloc_code = saved_refs.is_none() && reloc_code_entries.as_deref().is_some_and(|entries| {
         try_apply_exact_reloc_code(
             module,
             entries,
@@ -319,6 +321,30 @@ pub(crate) fn analyze_table_slots(
     let has_reloc_code = reloc_code_entries.is_some();
     if !used_exact_reloc_code {
         for (def_idx, body) in module.code_bodies.iter().enumerate() {
+            if let Some(refs) = &saved_refs {
+                let constants = code_refs::constants(body)?;
+                if let Some(marks) = refs.get(&code_refs::fingerprint(&constants)) {
+                    for mark in marks {
+                        match *mark {
+                            CodeRef::Slot { constant } => {
+                                let (slot, _) = constants[constant as usize];
+                                if slot_to_func.contains_key(&slot) {
+                                    func_direct_slots[def_idx].push(slot);
+                                }
+                            }
+                            CodeRef::Data { constant, sym } => {
+                                let (addr, _) = constants[constant as usize];
+                                func_data_refs[def_idx].extend(
+                                    sym_to_obj.get(&sym).copied().or_else(|| lookup_data_obj(&data_objects, addr)),
+                                );
+                            }
+                        }
+                    }
+                    continue;
+                }
+            }
+            // No marks for this body (`wasm-bindgen` wrote or changed it): every constant that
+            // could be a reference counts as one.
             let mut reader = body
                 .get_operators_reader()
                 .map_err(|e| SplitError::Parse(e.to_string()))?;

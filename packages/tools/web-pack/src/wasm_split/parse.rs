@@ -46,6 +46,8 @@ pub(crate) struct ParsedModule<'a> {
     pub linking_section: Option<&'a [u8]>,
     pub reloc_code_section: Option<&'a [u8]>,
     pub reloc_data_section: Option<&'a [u8]>,
+    /// Marks saved by [`super::attach_code_refs`].
+    pub code_refs_section: Option<&'a [u8]>,
     pub split_roots: Vec<SplitRoot>,
 }
 
@@ -72,6 +74,7 @@ impl<'a> ParsedModule<'a> {
         let mut data_section_range = None;
         let mut datas = Vec::new();
         let mut linking_section = None;
+        let mut code_refs_section = None;
         let mut reloc_code_section = None;
         let mut reloc_data_section = None;
 
@@ -165,6 +168,7 @@ impl<'a> ParsedModule<'a> {
                     }
                 }
                 Payload::CustomSection(reader) => match reader.name() {
+                    super::code_refs::CODE_REFS_SECTION => code_refs_section = Some(reader.data()),
                     "linking" => linking_section = Some(reader.data()),
                     "reloc.CODE" => reloc_code_section = Some(reader.data()),
                     "reloc.DATA" => reloc_data_section = Some(reader.data()),
@@ -256,6 +260,7 @@ impl<'a> ParsedModule<'a> {
             linking_section,
             reloc_code_section,
             reloc_data_section,
+            code_refs_section,
             split_roots,
         })
     }

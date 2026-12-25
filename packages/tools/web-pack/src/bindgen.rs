@@ -59,8 +59,24 @@ pub fn bindgen_web(wasm: &Path, out_dir: &Path, opts: &BindgenOptions) -> Result
         .web(true)
         .and_then(|b| b.generate(out_dir))
         .map_err(|e| format!("wasm-bindgen failed for '{}': {e:#}", wasm.display()))?;
-    Ok(Bindings {
+    let bindings = Bindings {
         entry_js: out_dir.join(format!("{out_name}.js")),
         wasm: out_dir.join(format!("{out_name}_bg.wasm")),
-    })
+    };
+    #[cfg(feature = "bundle")]
+    keep_code_refs(wasm, &bindings.wasm)?;
+    Ok(bindings)
+}
+
+/// Saves the linker's reference marks for the splitter when `bound` has lazy chunks.
+#[cfg(feature = "bundle")]
+fn keep_code_refs(linked: &Path, bound: &Path) -> Result<(), String> {
+    use crate::wasm_split::{attach_code_refs, may_contain_split_exports};
+    let read = |path: &Path| std::fs::read(path).map_err(|e| format!("failed to read '{}': {e}", path.display()));
+    let module = read(bound)?;
+    if !may_contain_split_exports(&module) {
+        return Ok(());
+    }
+    let module = attach_code_refs(&read(linked)?, module).map_err(|e| format!("'{}': {e}", linked.display()))?;
+    std::fs::write(bound, module).map_err(|e| format!("failed to write '{}': {e}", bound.display()))
 }

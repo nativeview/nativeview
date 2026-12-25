@@ -9,10 +9,10 @@ use std::borrow::Cow;
 use std::fs;
 use std::process::Command;
 
-use nativeview_web_pack::wasm_split::{SplitResult, split_wasm_module};
+use nativeview_web_pack::wasm_split::{SplitResult, attach_code_refs, split_wasm_module};
 use wasm_encoder::{
-    CodeSection, ConstExpr, CustomSection, DataSection, ExportKind, ExportSection, Function,
-    FunctionSection, Instruction, MemArg, MemorySection, MemoryType, Module, TypeSection, ValType,
+    CodeSection, ConstExpr, CustomSection, DataSection, ElementSection, Elements, ExportKind, ExportSection, Function,
+    FunctionSection, Instruction, MemArg, MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection, ValType,
 };
 use wasmparser::{Parser, Payload, Validator, WasmFeatures};
 
@@ -351,4 +351,109 @@ fn data_section_partitioning_disabled_without_reloc_code() {
     assert_eq!(out.chunks["beta"].exclusive_data_bytes, 0);
     assert!(out.primary.windows(4).any(|w| w == b"cyan"));
     assert!(out.primary.windows(16).any(|w| w == b"BETA_ONLY_RODATA"));
+}
+
+/// `main` returns the plain number `2`; `__nv_split_alpha` returns the table slot `2` of `helper`,
+/// which nothing else names. `shift` puts a function in front, as `wasm-bindgen` moves code, and
+/// `reloc.CODE` always holds the offsets of the unshifted module.
+fn build_slot_lookalike_wasm(shift: bool, changed_main: bool) -> Vec<u8> {
+    let mut m = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([], [ValType::I32]);
+    m.section(&types);
+    let first = u32::from(shift);
+    let mut funcs = FunctionSection::new();
+    for _ in 0..3 + first {
+        funcs.function(0);
+    }
+    m.section(&funcs);
+    let mut tables = TableSection::new();
+    tables.table(TableType { element_type: RefType::FUNCREF, minimum: 3, maximum: None, table64: false, shared: false });
+    m.section(&tables);
+    let mut exports = ExportSection::new();
+    exports.export("main", ExportKind::Func, first);
+    exports.export("__nv_split_alpha", ExportKind::Func, first + 1);
+    exports.export("__indirect_function_table", ExportKind::Table, 0);
+    m.section(&exports);
+    let mut elements = ElementSection::new();
+    elements.active(Some(0), &ConstExpr::i32_const(2), Elements::Functions(Cow::Owned(vec![first + 2])));
+    m.section(&elements);
+
+    let body = |ops: &[Instruction<'_>]| {
+        let mut f = Function::new([]);
+        for op in ops {
+            f.instruction(op);
+        }
+        f.instruction(&Instruction::End);
+        f
+    };
+    let mut code = CodeSection::new();
+    if shift {
+        code.function(&body(&[Instruction::I32Const(900)]));
+    }
+    if changed_main {
+        code.function(&body(&[Instruction::I32Const(2), Instruction::Drop, Instruction::I32Const(5)]));
+    } else {
+        code.function(&body(&[Instruction::I32Const(2)]));
+    }
+    code.function(&body(&[Instruction::I32Const(40), Instruction::Drop, Instruction::I32Const(2)]));
+    code.function(&body(&[Instruction::I32Const(0x4e56)]));
+    m.section(&code);
+
+    // Payload: count, then per body its size, `0` locals and the operators. The marked operand is
+    // the `2` of alpha: count 1 + main 5 + size 1 + locals 1 + `i32.const 40` 2 + drop 1 + opcode 1.
+    let mut reloc = Vec::new();
+    push_uleb(&mut reloc, 5);
+    push_uleb(&mut reloc, 1);
+    reloc.push(1); // R_WASM_TABLE_INDEX_SLEB
+    push_uleb(&mut reloc, 12);
+    push_uleb(&mut reloc, 0);
+    m.section(&CustomSection { name: Cow::Borrowed("reloc.CODE"), data: Cow::Borrowed(&reloc) });
+    m.finish()
+}
+
+/// `i32.const 0x4e56`, the body of `helper`.
+const HELPER_BODY: [u8; 4] = [0x41, 0xd6, 0x9c, 0x01];
+
+fn helper_is_in_primary(module: &[u8]) -> bool {
+    let SplitResult::Split(out) = split_wasm_module(module).expect("split") else {
+        panic!("expected Split");
+    };
+    let holds = |wasm: &[u8]| wasm.windows(4).any(|w| w == HELPER_BODY);
+    let in_primary = holds(&out.primary);
+    assert_ne!(in_primary, holds(&out.chunks["alpha"].wasm), "exactly one module holds the helper");
+    assert!(!out.primary.windows(12).any(|w| w == b"nv.code_refs"), "the marks are not shipped");
+    in_primary
+}
+
+#[test]
+fn a_number_that_equals_a_table_slot_keeps_no_function_in_primary() {
+    let linked = build_slot_lookalike_wasm(false, false);
+    assert!(!helper_is_in_primary(&linked), "the linker's own offsets are exact");
+    let bound = build_slot_lookalike_wasm(true, false);
+    assert!(helper_is_in_primary(&bound), "without the marks the `2` in main counts as the slot");
+    assert!(!helper_is_in_primary(&attach_code_refs(&linked, bound).expect("attach")));
+}
+
+#[test]
+fn a_function_changed_after_linking_falls_back_to_every_possible_reference() {
+    let linked = build_slot_lookalike_wasm(false, false);
+    let bound = attach_code_refs(&linked, build_slot_lookalike_wasm(true, true)).expect("attach");
+    assert!(helper_is_in_primary(&bound));
+}
+
+#[test]
+fn a_module_linked_without_relocations_stays_as_it_is() {
+    let linked = build_lsr_regression_wasm(false, false);
+    assert_eq!(attach_code_refs(&linked, linked.clone()).expect("attach"), linked);
+}
+
+#[test]
+fn saved_marks_place_data_like_the_scan_does() {
+    let linked = build_lsr_regression_wasm(false, false);
+    let bound = attach_code_refs(&linked, build_lsr_regression_wasm(true, true)).expect("attach");
+    let SplitResult::Split(out) = split_wasm_module(&bound).expect("split") else {
+        panic!("expected Split");
+    };
+    assert!(out.shared.expect("shared").wasm.windows(4).any(|w| w == b"cyan"));
 }
