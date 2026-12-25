@@ -42,6 +42,11 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     /// Registers the systems of tables that only work together with this one.
     fn register_companions(&self, _registry: &mut SkiaTableRegistry) {}
 
+    /// Finds out how large a node is that its style gives no size.
+    fn measure_hook(&self) -> Option<Arc<dyn nativeview_layout::LeafMeasureHook>> {
+        None
+    }
+
     /// Draws `node` onto `target` in node-local logical coordinates. Returns `false` when it
     /// drew nothing (e.g. the node row or its resource is missing).
     ///

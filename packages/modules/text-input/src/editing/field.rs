@@ -12,14 +12,14 @@ use nativeview_engine::editing::{
 };
 use nativeview_layout::{StyledRange, TextLayout, TextMeasurer, TextStyle};
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{FontStyle, OverflowWrap, WhiteSpace};
 
-use crate::{TextInput, TextInputSpan, TextInputSpansView, painted_spans};
+use crate::{TextInput, painted_spans};
 
 use super::geometry::{
     CARET_WIDTH, compute_text_input_inner_rect_for_measurer, is_multiline_node, is_secure_node,
-    resolved_font_family, resolved_typography,
+    resolved_typography,
 };
+use super::measure::{styled_ranges, text_style};
 
 const BULLET: &str = "•";
 
@@ -40,46 +40,6 @@ pub struct FieldText<'a> {
     scroll: (f32, f32),
 }
 
-/// The ranges that take another width than the rest of the text, moved behind a preedit.
-fn styled_ranges(
-    spans: Option<TextInputSpansView<'_>>,
-    preedit: Option<&Range<usize>>,
-) -> Vec<StyledRange> {
-    let mut out = Vec::new();
-    for span in spans.iter().flat_map(|view| view.iter()) {
-        let TextInputSpan {
-            start_byte,
-            end_byte,
-            font_weight,
-            flags,
-            ..
-        } = span;
-        if font_weight == 0 && !flags.italic() && !flags.monospace() {
-            continue;
-        }
-        let mut add = |start: usize, end: usize| {
-            if start < end {
-                out.push(StyledRange {
-                    start,
-                    end,
-                    font_weight,
-                    italic: flags.italic(),
-                    monospace: flags.monospace(),
-                });
-            }
-        };
-        let (start, end) = (start_byte as usize, end_byte as usize);
-        match preedit {
-            None => add(start, end),
-            Some(p) => {
-                add(start, end.min(p.start));
-                add(start.max(p.start) + p.len(), end + p.len());
-            }
-        }
-    }
-    out
-}
-
 impl<'a> FieldText<'a> {
     /// Lays out the field `node` showing `value`. `focus` is the editing state when the field has
     /// the focus: it adds the text being composed and scrolls the caret into view.
@@ -91,7 +51,7 @@ impl<'a> FieldText<'a> {
         value: &'a str,
         focus: Option<&TextFocusState>,
     ) -> Self {
-        let (font_size, font_weight) = resolved_typography(store, node);
+        let (font_size, _) = resolved_typography(store, node);
         let r = visual_rect;
         let known = [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite());
         let visual_rect = if known { r } else { LayoutRect::default() };
@@ -129,19 +89,7 @@ impl<'a> FieldText<'a> {
         let spans = store
             .try_row::<TextInput>(node)
             .and_then(|row| painted_spans(store, row, secure));
-        let style = TextStyle {
-            font_family: resolved_font_family(store, node),
-            font_size,
-            font_weight,
-            font_style: FontStyle::Normal,
-            white_space: if multiline {
-                WhiteSpace::PreWrap
-            } else {
-                WhiteSpace::NoWrap
-            },
-            overflow_wrap: OverflowWrap::BreakWord,
-            ..TextStyle::default()
-        };
+        let style = text_style(store, node, multiline);
         let ranges = styled_ranges(spans, preedit.as_ref());
         let layout = measurer.text_layout(&shown, &style, &ranges, multiline.then_some(rect.width));
         let mut out = Self {

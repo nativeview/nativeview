@@ -34,13 +34,16 @@ pub mod geometry;
 mod paint;
 mod spans_paint;
 
+use std::sync::Arc;
+
 use nativeview_backend_skia::{
     DirectPaintCtx, EditHandler, PluginCanvas, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem,
 };
 use nativeview_engine::editing::TextFocusState;
+use nativeview_layout::LeafMeasureHook;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Layout, TextContent, Typography};
-use nativeview_text_input::editing::{TextInputEditController, TextRegionEditor};
+use nativeview_text_input::editing::{RichTextMeasure, TextInputEditController, TextRegionEditor};
 use nativeview_text_input::{TextInput, TextRegion};
 
 use crate::geometry::{is_multiline_node, is_secure_node, is_text_input_node};
@@ -123,6 +126,10 @@ impl SkiaTableSystem for TextInputSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         TextInput::slot()
+    }
+
+    fn measure_hook(&self) -> Option<Arc<dyn LeafMeasureHook>> {
+        Some(Arc::new(RichTextMeasure))
     }
 
     fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {

@@ -430,6 +430,8 @@ Two events, on the container:
 - What is no text is not selectable either (`user-select: none`). Where a region begins or ends with something that is only not editable, Chrome and Safari answer "select all" with a caret.
 - "Cancelable" is not a promise. Chrome on Android deletes after the event was canceled. Until the end of the task, every change that comes from no commit is undone in reverse.
 
+**All blocks stay in the page**, without `content-visibility`. Measured with 2,000 blocks on the real model in Chrome 159: scrolling keeps 60 frames a second and needs 3 ms of each. With `content-visibility: auto` it needs 6 ms, the length of the page is a guess (69,000 instead of 112,000 px), and Firefox drops to 33 ms and more between two frames. Layout is 1 to 2 ms of a key. What a key costs is reading the document (§ 3.4, Keystroke).
+
 Touch uses the browser's own handles on Web and block handles elsewhere (slice 7).
 
 ### 4.4 Clipboard

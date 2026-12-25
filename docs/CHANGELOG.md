@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A formatted field on Skia is as high as its text
+
+- **`rich` fields grow with their text (`RichTextMeasure`)**, as they do in a browser. On Skia they had no height of their own: a block of a `TextRegion` was as high as whatever stood beside it, its lines were cut off, and the next block did not move. Seen in a real window; no test had asked. Plain fields keep the size their style gives them.
+- **`SkiaTableSystem::measure_hook`**: a plugin brings the size of its nodes along, and `register_table_system` registers it.
+
+---
+
 ## Pasting from Word keeps the meaning
 
 - **Numbers of lists (`HtmlRules::with_marker`)**: "a)", "1.2", and a list that begins with "3." became "1.", "2.", and so on, and every reference to them was wrong. An item now has its own marker as an attribute; an app without that attribute gets it as text. The number of a heading stands in its text.
