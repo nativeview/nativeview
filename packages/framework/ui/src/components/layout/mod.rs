@@ -13,6 +13,7 @@ pub mod split_pane;
 pub mod split_pane_state;
 #[cfg(feature = "button")]
 pub mod tabs;
+pub mod scroll_away;
 pub mod titlebar;
 
 use nativeview_abi::{FlexAlign, FlexDirection, FlexJustify};

@@ -2,10 +2,11 @@
 
 use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_style::TypedStyle;
+use nativeview_tables::media::MediaQuery;
 use nativeview_ui::components::passage_links::{LinkSide, PassageLinks, use_passage_links};
 use nativeview_ui::prelude::*;
-use nativeview_ui::{AutoResizeTextarea, Avatar, AvatarGroup};
-use nativeview_view::{AnyView, Node, Text, View, component, view};
+use nativeview_ui::{AutoResizeTextarea, Avatar, AvatarGroup, ScrollAway};
+use nativeview_view::{AnyView, Node, ScrollProps, Text, View, component, view};
 
 // region: mount_surface
 #[component]
@@ -252,6 +253,28 @@ pub fn WhoIsHere() -> impl View {
     AvatarGroup::builder().names(move || here.get()).max(4).build()
 }
 // endregion: avatar
+
+// region: scroll_away
+#[component]
+pub fn Article() -> impl View {
+    let bars = ScrollAway::new().only(MediaQuery::max_width(700));
+
+    Node::new()
+        .style(TypedStyle::new().flex_col().height_pct(100.0).position_relative().overflow_clip())
+        .child(bars.bar(0, Text("My article")))
+        .child(
+            Node::new()
+                .with(ScrollProps::new())
+                .style(move || bars.stop_below(TypedStyle::new().flex_grow(1.0).min_height_px(0.0)))
+                .on_scroll(move |cx| bars.scrolled_to(cx.event().y()))
+                .child(
+                    Node::new()
+                        .style(move || bars.room(TypedStyle::new(), 16.0))
+                        .child(Text("A long text …")),
+                ),
+        )
+}
+// endregion: scroll_away
 
 fn save() {}
 fn cancel() {}

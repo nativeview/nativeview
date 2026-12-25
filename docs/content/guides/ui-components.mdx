@@ -244,6 +244,19 @@ Set `decorative` when the name stands next to the avatar. Otherwise a screen rea
 
 </LangOnly>
 
+## Hide bars while somebody reads
+
+In a small window, a title bar takes room that the text needs. `ScrollAway` slides bars out at the top while a person scrolls down, and brings them back when they scroll up, reach the top, or move the keyboard focus into a bar. The bars lie over the content, so the text never jumps when they go or come.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=scroll_away
+```
+
+`room` keeps the top of the content free, and `stop_below` makes the keyboard stop below the bars. With `only`, the bars slide in windows that match the query and stand still everywhere else. Use `staying_bar` for a bar that moves up to the edge and stays visible.
+
+</LangOnly>
+
 ## Confirm an action with a toast
 
 A toast reports the result of an action without interrupting the user. Add a `ToastProvider` once near the root, then call `use_toast()` wherever you need it.
@@ -264,7 +277,7 @@ Screen readers announce toasts automatically.
 | Layout | [Stack](/api/nativeview-ui/struct.Stack), [Row](/api/nativeview-ui/struct.Row), [Col](/api/nativeview-ui/struct.Col), [Card](/api/nativeview-ui/struct.Card), [Separator](/api/nativeview-ui/struct.Separator), [SplitPane](/api/nativeview-ui/struct.SplitPane) |
 | Actions | [Button](/api/nativeview-ui/struct.Button), [IconButton](/api/nativeview-ui/struct.IconButton), [Badge](/api/nativeview-ui/struct.Badge), [Progress](/api/nativeview-ui/struct.Progress) |
 | Forms | [Input](/api/nativeview-ui/struct.Input), [AutoResizeTextarea](/api/nativeview-ui/struct.AutoResizeTextarea), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
-| Navigation | [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |
+| Navigation | [ScrollAway](/api/nativeview-ui/struct.ScrollAway), [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |
 | Overlays | [Dialog](/api/nativeview-ui/struct.Dialog), [Sheet](/api/nativeview-ui/struct.Sheet), [SheetDock](/api/nativeview-ui/struct.SheetDock), [Popover](/api/nativeview-ui/struct.Popover), [Tooltip](/api/nativeview-ui/struct.Tooltip), [ToastProvider](/api/nativeview-ui/struct.ToastProvider) |
 | Data | [Avatar](/api/nativeview-ui/struct.Avatar), [AvatarGroup](/api/nativeview-ui/struct.AvatarGroup), [Table](/api/nativeview-ui/struct.Table), [DataGrid](/api/nativeview-ui/struct.DataGrid), [TreeView](/api/nativeview-ui/struct.TreeView), [VirtualList](/api/nativeview-ui/struct.VirtualList) |
 

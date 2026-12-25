@@ -292,7 +292,7 @@ pub use components::{
     SafeArea, SafeAreaEdges,
     SafeAreaInsets, ScaledRow, Separator, SinglePaneMode, Slider, SliderKeyStep, SliderRange,
     SliderStyle,
-    Spacer, SpanIndicator, SplitBound, SplitPane, SplitPaneState, Stack, StylusEventDecision,
+    ScrollAway, Spacer, SpanIndicator, SplitBound, SplitPane, SplitPaneState, Stack, StylusEventDecision,
     StylusPredictorConfig, StylusSample, StylusStrokePredictor, StylusTracker, Table, TableAlign,
     TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope, TableRow,
     TextSpan, TextSpanTone, TimeTravelFrame, TimeTravelHandle, TimeTravelInspector,

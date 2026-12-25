@@ -97,7 +97,7 @@ pub use crate::components::{
     PressActivationKeys, PrintPreview, RangeSlider, RotaryDial, RotaryDialVariant, Row, SafeArea,
     SafeAreaEdges,
     SafeAreaInsets, ScaledRow, Separator, SinglePaneMode, Slider, SliderRange, SliderStyle, Spacer, SpanIndicator,
-    SplitBound, SplitPane, SplitPaneState, Stack, StylusEventDecision, StylusPredictorConfig,
+    ScrollAway, SplitBound, SplitPane, SplitPaneState, Stack, StylusEventDecision, StylusPredictorConfig,
     StylusSample, StylusStrokePredictor, StylusTracker, Table, TableAlign, TableBody,
     TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope, TableRow, TextSpan,
     TextSpanTone, TimeTravelFrame, TimeTravelHandle, TimeTravelInspector, TimeTravelTimeline,

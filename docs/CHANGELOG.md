@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Bars that step back while somebody reads
+
+- **`ScrollAway`** (`nativeview-ui`) lays bars over something that scrolls. They slide out at the top while a person reads on and come back when they turn, reach the top, or focus something in a bar. The bars take no room from the content, so the text does not move under the finger. A bar can also stay at the edge, and a media query says where all of this applies.
+
+---
+
 ## Text Fields Have No Hidden Padding on the Web
 
 - **`input` and `textarea`** no longer keep the 1 or 2 px of padding that browsers give them. A style without padding means none, as on every other host. `AutoResizeTextarea` measured its text without them, so a long text scrolled by 4 px and could wrap differently from what was measured.

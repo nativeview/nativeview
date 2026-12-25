@@ -82,6 +82,7 @@ pub use layout::{
     collapsible, dock, foldable, keyboard, navbar, safe_area, split_pane, split_pane_state,
     titlebar,
 };
+pub use layout::scroll_away::ScrollAway;
 pub use titlebar::{use_titlebar_insets, TitlebarInsetsProvider, WindowTitlebar};
 pub use foldable::{
     compute_safe_panes, use_display_feature, DisplayFeature, FoldKind, FoldOrientation,
