@@ -242,7 +242,7 @@ fn docs_build_skip_wasm_emits_one_page_per_sitemap_route_plus_search_index() {
     assert!(root_html.contains("<link rel=\"stylesheet\" href=\"/nativeview/assets/"));
     assert!(!root_html.contains("<style data-nv-base>"), "the shared stylesheet has the base rules");
     assert!(root_html.contains("<h1"));
-    assert!(root_html.contains("Native-speed UI in Rust"));
+    assert!(root_html.contains("One Rust codebase."));
     assert!(!root_html.contains("<script type=\"module\""), "--skip-wasm must not bootstrap hydration");
     assert!(!root_html.contains("nativeview_web_shell"));
     assert!(root_html.contains("href=\"/nativeview/docs/getting-started/quickstart\""));
