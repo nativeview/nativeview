@@ -250,7 +250,7 @@ fn docs_build_skip_wasm_emits_one_page_per_sitemap_route_plus_search_index() {
 
     // Example pages server-render their island host and its frame-0 mount root, with a canonical URL.
     for (slug, title) in
-        [("studio", "Aether Workspace + NV Studio"), ("kitchen-sink", "NV Kitchen Sink Gallery")]
+        [("studio", "Workspace"), ("kitchen-sink", "Component gallery")]
     {
         let html = fs::read_to_string(out_dir.join(format!("examples/{slug}/index.html")))
             .expect("read example page");

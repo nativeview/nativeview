@@ -140,7 +140,8 @@ pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
 
     // Every one of these sets `dirty = true` in the TUI loop while the dylib returns `&[]`
     // (clean frame). Previously, the very first one crashed with `Wire(Truncated)`.
-    pty.send_and_wait_frame(b"\t");
+    // None has to paint anything new; that the host lives and still paints shows the resize below.
+    pty.write_bytes(b"\t");
     pty.write_bytes(b"\x1b[<35;10;5M");
     pty.write_bytes(b"\x1b[6;20;10t");
     pty.write_bytes(b"\x1b]11;rgb:1111/2222/3333\x1b\\");

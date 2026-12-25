@@ -13,7 +13,7 @@ const MACOS_ARM = "macos-26";
 const WINDOWS = "windows-latest";
 
 const JOBS = [
-  { id: "guards", os: LINUX, suites: "ast-grep,cargo-deny,hakari,arch,scaffold", setup: "history lints" },
+  { id: "guards", os: LINUX, suites: "ast-grep,cargo-deny,hakari,arch,scaffold", setup: "history lints dart" },
   { id: "arch-debt", os: LINUX, suites: "arch-debt", setup: "history" },
   { id: "rust-linux", os: LINUX, suites: "abi,workspace", setup: "disk" },
   { id: "rust-linux-e2e", os: LINUX, suites: "workspace-e2e", setup: "disk" },
