@@ -1,0 +1,61 @@
+[package]
+name = "nativeview-updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone Direct-FFI self-update and signed WASM/asset OTA capability module with pluggable Provider/Stager/Applier SPI, A/B crash-rollback slots, zstd binary deltas, and detached desktop bundle swapping."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "updater", "ota", "delta", "gui"]
+categories = ["os", "gui"]
+include = ["Cargo.toml", "build.rs", "README.md", "src/**", "tests/**", "cxx/include/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["ota", "native"]
+# Signed WASM + asset A/B slot OTA engine, hot-swap coordinator, and C boot hook.
+ota = []
+# Desktop install-origin detection, zstd `.nvdelta` binary patcher, and detached bundle swapper.
+native = ["dep:zstd"]
+# Strictly opt-in Android direct APK sideloading capability (`REQUEST_INSTALL_PACKAGES`).
+# Never enabled by default; rejected at build time for Play Store distributions.
+direct-apk = []
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build updater`).
+cdylib = []
+# Opt-in Updater DevTools inspection hook.
+devtools = []
+
+[dependencies]
+nativeview-abi = { version = "=0.2.0", path = "../../core/abi", default-features = false }
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true, features = ["sha256"] }
+nativeview-hybrid-macros = { workspace = true }
+nativeview-resources = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ring = { workspace = true }
+sha2 = { workspace = true }
+zstd = { workspace = true, optional = true }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+nativeview-module-build = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+tempfile = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true
+
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+swift_target = "NativeViewUpdaterDirect"

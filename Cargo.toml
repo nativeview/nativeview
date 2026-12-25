@@ -271,6 +271,7 @@ members = [
     "packages/modules/toggle/web",
     "packages/modules/tv",
     "packages/modules/tv/web",
+    "packages/modules/updater",
     "packages/modules/video",
     "packages/modules/video/skia",
     "packages/modules/video/tui",
@@ -565,6 +566,7 @@ nativeview-toggle-tui = { version = "=0.2.0", path = "packages/modules/toggle/tu
 nativeview-toggle-web = { version = "=0.2.0", path = "packages/modules/toggle/web" }
 nativeview-tv = { version = "=0.2.0", path = "packages/modules/tv" }
 nativeview-tv-web = { version = "=0.2.0", path = "packages/modules/tv/web" }
+nativeview-updater = { version = "=0.2.0", path = "packages/modules/updater" }
 nativeview-video = { version = "=0.2.0", path = "packages/modules/video" }
 nativeview-video-tui = { version = "=0.2.0", path = "packages/modules/video/tui" }
 nativeview-video-web = { version = "=0.2.0", path = "packages/modules/video/web" }
@@ -646,6 +648,7 @@ base64 = "0.23"
 brotli = { version = "9.1.5", default-features = false, features = ["std"] }
 brotli-decompressor = "6.4.2"
 flate2 = "1"
+zstd = { version = "0.13", default-features = false }
 oxc = { version = "0.162.0", default-features = false }
 # Use the code generator directly so inline JS and bundles do not enable source maps.
 oxc_codegen = { version = "0.162.0", default-features = false }

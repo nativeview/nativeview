@@ -4379,6 +4379,7 @@ dependencies = [
  "nativeview-text-input",
  "nativeview-time-picker",
  "nativeview-toggle",
+ "nativeview-updater",
  "nativeview-video",
  "nativeview-web-auth",
  "nativeview-webview",
@@ -6625,6 +6626,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-tv",
+ "nativeview-updater",
  "nativeview-vault",
  "nativeview-video",
  "nativeview-web-auth",
@@ -9545,6 +9547,25 @@ dependencies = [
  "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "nativeview-updater"
+version = "0.2.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-codegen",
+ "nativeview-hash",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
+ "nativeview-resources",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "ring",
+ "sha2 0.11.3",
+ "tempfile",
+ "zstd",
 ]
 
 [[package]]
@@ -15592,6 +15613,34 @@ name = "zmij_ecma"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "458b3e7a977f14499066b6bdb63d69da30ce337d6c160f077e6c575c82a44db9"
+
+[[package]]
+name = "zstd"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "7.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.2.1+zstd.1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
+dependencies = [
+ "cc",
+ "pkg-config",
+]
 
 [[package]]
 name = "zvariant"

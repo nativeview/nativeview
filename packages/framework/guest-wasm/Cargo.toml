@@ -67,6 +67,7 @@ nativeview-sync = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-tv = { workspace = true }
+nativeview-updater = { workspace = true }
 nativeview-vault = { workspace = true }
 nativeview-video = { workspace = true }
 nativeview-web-auth = { workspace = true }

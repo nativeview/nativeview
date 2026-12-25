@@ -96,6 +96,8 @@ pub const SVC_MOTION: u32 = nativeview_motion::spec::NV_MOD_MOTION_SERVICE_ID.ra
 pub const SVC_SHORTCUTS: u32 = nativeview_shortcuts::spec::NV_MOD_SHORTCUTS_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `tv`.
 pub const SVC_TV: u32 = nativeview_tv::spec::NV_MOD_TV_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `updater`.
+pub const SVC_UPDATER: u32 = nativeview_updater::NV_MOD_UPDATER_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `i18n`.
 pub const SVC_I18N: u32 = nativeview_i18n::spec::NV_MOD_I18N_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `math`.
@@ -202,6 +204,8 @@ pub const ORIGIN_POLICY_TABLE: &[ModulePolicyEntry] = &[
     ModulePolicyEntry { interface_id: SVC_SYNC, module_dir: "sync", tier: PolicyTier::AutoGranted },
     // Keychain-backed vault lacks per-origin isolation; guests use origin-isolated `secure-store`.
     ModulePolicyEntry { interface_id: SVC_VAULT, module_dir: "vault", tier: PolicyTier::Denied },
+    // App self-update and signed OTA slot management are strictly host-owned.
+    ModulePolicyEntry { interface_id: SVC_UPDATER, module_dir: "updater", tier: PolicyTier::Denied },
 ];
 
 /// Looks up the explicit [`ModulePolicyEntry`] for `interface_id` (`None` => deny-by-default).
