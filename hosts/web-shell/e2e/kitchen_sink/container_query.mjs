@@ -49,8 +49,9 @@ export async function runContainerQuerySuite({ cdp, evalJs, waitForCondition, ca
       // Pane padding is 12px per side, so the queried content width is (w - 24)px. The last four
       // widths pin the half-open range syntax at fractional edges in real Blink: ScaledRow stacks
       // for (width < 300px), the card accents for (320px <= width). Blink compares lower bounds
-      // with 1/64px LayoutUnit slack (docs/UPSTREAM.md), so the lower edge probes 319.9px.
-      const widths = [400, 260, 400, 323.99, 324, 343.9, 344];
+      // with 1/64px LayoutUnit slack (docs/UPSTREAM.md), and newer versions upper bounds as well, so
+      // the edges are probed at 319.9px and 300.1px.
+      const widths = [400, 260, 400, 323.99, 324.1, 343.9, 344];
       const samples = [];
       for (const w of widths) {
         pane.style.setProperty('width', w + 'px');
@@ -103,7 +104,7 @@ export async function runContainerQuerySuite({ cdp, evalJs, waitForCondition, ca
   if (s[0].badgeBorder !== 2 || s[2].badgeBorder !== 2) fail("wide container must accent the card (2px)");
   if (s[1].badgeBorder !== 1) fail("narrow container must restore the 1px card border");
   if (s[3].rowDir !== "column" || s[4].rowDir !== "row") {
-    fail("(width < 300px) must stack at 299.99px and not at 300px");
+    fail("(width < 300px) must stack at 299.99px and not at 300.1px");
   }
   if (s[5].badgeBorder !== 1 || s[6].badgeBorder !== 2) {
     fail("(320px <= width) must not match at 319.9px and match at 320px");

@@ -173,7 +173,7 @@ hold = "manual"
     // Compose settings.gradle.kts must includeBuild nativeview-splash-android so standard-android resolves.
     let settings_kts = fs::read_to_string(&proj.settings_gradle).expect("read settings.gradle.kts");
     assert!(
-        settings_kts.contains("packages/modules/splash/android")
+        settings_kts.replace("\\\\", "/").contains("packages/modules/splash/android")
             && settings_kts.contains("nativeview-splash-android"),
         "Compose settings.gradle.kts missing nativeview-splash-android:\n{settings_kts}"
     );

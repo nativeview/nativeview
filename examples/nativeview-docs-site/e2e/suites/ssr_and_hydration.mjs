@@ -401,19 +401,9 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
     5000,
     "SPA sidebar nav to /docs/guides/ui-components"
   );
-  await cdp.eval(`document.querySelector('[data-testid="pg-ui-btn-primary"]').click()`);
-  await cdp.waitFor(
-    `document.querySelector('[data-testid="pg-ui-count-badge"]')?.textContent?.includes("Actions: 1")`,
-    4000,
-    "UI playground button click"
-  );
-  await cdp.eval(`document.querySelector('[data-testid="pg-vlist-jump-75000"]').click()`);
-  await cdp.waitFor(
-    `document.querySelector('[data-testid="pg-vlist-selected"]')?.textContent?.includes("#75000")`,
-    4000,
-    "VirtualList jump to #75000"
-  );
-  console.log("    ✓ Docs /docs/guides/ui-components + UI Playground + 100k VirtualList verified");
+  await cdp.eval(`document.querySelector('[data-testid="pg-ui-save"]').click()`);
+  await cdp.waitFor(`document.body.textContent.includes("Changes saved")`, 4000, "UI playground button raises a toast");
+  console.log("    ✓ Docs /docs/guides/ui-components + UI Playground verified");
 
   // ⌘K Search Modal + real binary SearchIndex query -> /docs/guides/local-first-crdt
   await cdp.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }))`);

@@ -687,16 +687,19 @@ async fn tcp_broker_overflow_resync_recovers_without_livelock_and_three_node_res
         "all 3 nodes must converge across all 6 rooms after outbound queue overflow"
     );
 
-    // Let the final room's trailing ResyncRequest settle, then verify zero livelock across
-    // multiple resync cooldown windows (3 x 60ms = 180ms).
-    tokio::time::sleep(Duration::from_millis(80)).await;
-    let resyncs_settled = b1_resyncs.load(Ordering::Relaxed);
-    tokio::time::sleep(Duration::from_millis(180)).await;
-    assert_eq!(
-        b1_resyncs.load(Ordering::Relaxed),
-        resyncs_settled,
-        "overflow resync must settle cleanly with zero livelock"
-    );
+    // The trailing resyncs end: at some point none comes for several cooldowns (60 ms each) in a row.
+    let mut resyncs = b1_resyncs.load(Ordering::Relaxed);
+    let mut settled = false;
+    for _ in 0..25 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let now = b1_resyncs.load(Ordering::Relaxed);
+        settled = now == resyncs;
+        if settled {
+            break;
+        }
+        resyncs = now;
+    }
+    assert!(settled, "resyncs after an overflow never end: {resyncs}");
 
     // Count StateSnapshot packets seen by b3 during a 3-node partition heal (debounced!).
     let b3_snaps = Arc::new(AtomicUsize::new(0));

@@ -438,7 +438,7 @@ fn color_emoji_preserves_rgba_color_adjacent_text_tinting_and_inline_baseline_st
 
     // 1. Complex emoji sequences shape cleanly into 1 cluster glyph each (no tofu, no splitting).
     let mut runs = ShapedRuns::default();
-    // The emoji font of Windows 11 draws the members of a family next to each other.
+    // The emoji font of Windows 11 draws the members of a family next to each other, and no flags.
     for (name, emoji) in [
         ("grinning", "😀"),
         ("skin-tone", "👍🏽"),
@@ -446,7 +446,11 @@ fn color_emoji_preserves_rgba_color_adjacent_text_tinting_and_inline_baseline_st
         ("flag-de", "🇩🇪"),
     ] {
         engine.shape_runs(emoji, 24.0, 400, TextAlign::Left, None, 0.0, &mut runs);
-        let whole = if cfg!(windows) && name == "zwj-family" { 4 } else { 1 };
+        let whole = match name {
+            "zwj-family" if cfg!(windows) => 4,
+            "flag-de" if cfg!(windows) => 2,
+            _ => 1,
+        };
         assert!(
             matches!(runs.glyphs.len(), n if n == 1 || n == whole),
             "{name} ({emoji}) must shape into 1 color emoji glyph, got {}",
@@ -523,6 +527,9 @@ fn color_emoji_preserves_rgba_color_adjacent_text_tinting_and_inline_baseline_st
     for (path_name, buf, x_off) in [("DrawText", &draw_buf, draw_x_off), ("MultiRunParagraph", &para_buf, 0.0)] {
         let mut all_buckets = BTreeSet::new();
         for (slot_idx, &ex) in emoji_xs.iter().enumerate() {
+            if cfg!(windows) && slot_idx == 3 {
+                continue; // The letters of the country, in the color of the text.
+            }
             let sx0 = (x_off + ex - 2.0).max(0.0) as u32;
             let sx1 = (x_off + ex + 30.0).min(460.0) as u32;
             let (warm_px, untinted_px, buckets) = count_emoji_px(buf, sx0, sx1);
