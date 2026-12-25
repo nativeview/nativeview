@@ -1,0 +1,63 @@
+[package]
+name = "nativeview-blocks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Compiled starter blocks, reactive hooks, OKLCH theme packs, and motion effects over nativeview-ui for Native View Engine."
+keywords = ["nativeview", "gui", "ui", "blocks", "components"]
+categories = ["gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["components"]
+components = [
+    "dep:nativeview-abi",
+    "dep:nativeview-interop",
+    "dep:nativeview-motion",
+    "dep:nativeview-primitives",
+    "dep:nativeview-reactive",
+    "dep:nativeview-style",
+    "dep:nativeview-tables",
+    "dep:nativeview-ui",
+    "dep:nativeview-view",
+]
+# Embeds every block/hook/theme/effect source file via `include_str!` for `nv add`
+# (disabled by default so apps pay zero binary size).
+source-catalog = []
+
+[dependencies]
+nativeview-abi = { workspace = true, optional = true }
+nativeview-interop = { version = "=0.2.0", path = "../../core/interop", default-features = false, features = ["reactive"], optional = true }
+nativeview-motion = { workspace = true, optional = true }
+nativeview-primitives = { version = "=0.2.0", path = "../primitives", default-features = false, features = ["button", "overlays"], optional = true }
+nativeview-reactive = { workspace = true, optional = true }
+nativeview-style = { workspace = true, features = ["physics"], optional = true }
+nativeview-tables = { workspace = true, optional = true }
+nativeview-ui = { version = "=0.2.0", path = "../ui", default-features = false, features = ["core-controls", "toggle", "overlays", "web-html"], optional = true }
+nativeview-view = { workspace = true, features = ["macros"], optional = true }
+
+[dev-dependencies]
+nativeview-backend-headless = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[test]]
+name = "blocks"
+required-features = ["components"]
+
+[[bench]]
+name = "blocks"
+harness = false
+required-features = ["components"]
+
+[lints]
+workspace = true

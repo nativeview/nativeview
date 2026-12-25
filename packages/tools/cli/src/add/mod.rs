@@ -5,9 +5,10 @@
 //! URLs, installs transitive `registry_dependencies` in topological order, supports `--diff`,
 //! and maintains duplicate-free `mod.rs` (including `blocks/mod.rs`).
 
+pub mod diff;
 pub mod recipes;
 pub mod registry;
-mod templates;
+mod transform;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -19,7 +20,7 @@ use crate::manifest::{NvManifest, UiSection, DEFAULT_UI_PRIMITIVES};
 
 use self::recipes::BUILTIN_RECIPES;
 use self::registry::{
-    format_simple_diff, resolve_items_topological, validate_registry_file_path, RegistryItemKind,
+    format_unified_diff, resolve_items_topological, validate_registry_file_path, RegistryItemKind,
 };
 
 /// CLI arguments for `nv add`.
@@ -229,7 +230,7 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
             } else {
                 String::new()
             };
-            diff_buf.push_str(&format_simple_diff(full, &existing, content));
+            diff_buf.push_str(&format_unified_diff(full, &existing, content));
         }
         return Ok(AddReport {
             dir: target_dir,
@@ -256,6 +257,17 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
     }
 
     // 3. Plan `mod.rs` updates for root dir and any subdirectories (e.g. `blocks/mod.rs`).
+    //    Subdirectories that ship their own `mod.rs` (such as multi-file `sheet/` or `slider/`)
+    //    are registered in `target_dir/mod.rs` without generating or overwriting their `mod.rs`.
+    let owned_mod_dirs: BTreeSet<PathBuf> = targets
+        .iter()
+        .filter_map(|(rel, _, _)| {
+            (rel.file_name().and_then(|s| s.to_str()) == Some("mod.rs"))
+                .then(|| rel.parent().map(|p| target_dir.join(p)))
+                .flatten()
+        })
+        .collect();
+
     let mut dir_mods: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
     for (rel, _, _) in &targets {
         if rel.extension().and_then(|e| e.to_str()) != Some("rs") {
@@ -266,15 +278,15 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
             .and_then(|s| s.to_str())
             .unwrap_or_default()
             .to_owned();
-        if stem.is_empty() || stem == "mod" {
+        if stem.is_empty() {
             continue;
         }
         match rel.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => {
-                dir_mods
-                    .entry(target_dir.join(parent))
-                    .or_default()
-                    .push(stem);
+                let sub_dir = target_dir.join(parent);
+                if stem != "mod" && !owned_mod_dirs.contains(&sub_dir) {
+                    dir_mods.entry(sub_dir).or_default().push(stem);
+                }
                 if let Some(top) = parent.components().next() {
                     dir_mods
                         .entry(target_dir.clone())
@@ -283,7 +295,9 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
                 }
             }
             _ => {
-                dir_mods.entry(target_dir.clone()).or_default().push(stem);
+                if stem != "mod" {
+                    dir_mods.entry(target_dir.clone()).or_default().push(stem);
+                }
             }
         }
     }

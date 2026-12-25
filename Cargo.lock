@@ -4883,6 +4883,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-blocks"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-headless",
+ "nativeview-interop",
+ "nativeview-motion",
+ "nativeview-primitives",
+ "nativeview-reactive",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-ui",
+ "nativeview-view",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-button"
 version = "0.2.0"
 dependencies = [
@@ -5255,6 +5274,7 @@ dependencies = [
  "nativeview-animated-icons",
  "nativeview-assets",
  "nativeview-backend-headless",
+ "nativeview-blocks",
  "nativeview-cargo",
  "nativeview-clipboard",
  "nativeview-codec",
@@ -5281,6 +5301,7 @@ dependencies = [
  "nativeview-system-env",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-ui",
  "nativeview-view",
  "nativeview-view-syntax",
  "nativeview-web-delivery",

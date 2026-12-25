@@ -46,6 +46,7 @@ members = [
     "packages/backends/tui",
     "packages/backends/web",
     "packages/backends/web-runtime",
+    "packages/framework/blocks",
     "packages/framework/editor",
     "packages/framework/primitives",
     "packages/framework/ui",
@@ -379,6 +380,7 @@ nativeview-ui = { version = "=0.2.0", path = "packages/framework/ui" }
 nativeview-virtual-list = { version = "=0.2.0", path = "packages/framework/virtual-list" }
 nativeview-rpc = { version = "=0.2.0", path = "packages/framework/rpc" }
 nativeview-rpc-wire = { version = "=0.2.0", path = "packages/framework/rpc-wire" }
+nativeview-blocks = { version = "=0.2.0", path = "packages/framework/blocks" }
 nativeview-server = { version = "=0.2.0", path = "packages/framework/server" }
 nativeview-web-delivery = { version = "=0.2.0", path = "packages/framework/web-delivery" }
 nativeview-http-hyper = { version = "=0.2.0", path = "packages/framework/http-hyper" }

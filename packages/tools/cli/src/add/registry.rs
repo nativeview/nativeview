@@ -375,25 +375,4 @@ fn visit_spec(
     Ok(())
 }
 
-/// Formats a compact line-by-line unified diff between `existing` and `incoming` for `nv add --diff`.
-pub fn format_simple_diff(path: &Path, existing: &str, incoming: &str) -> String {
-    if existing == incoming {
-        return format!("--- {}\n(unchanged)\n", path.display());
-    }
-    let mut out = format!("--- {} (local)\n+++ {} (registry)\n", path.display(), path.display());
-    let old_lines: Vec<&str> = existing.lines().collect();
-    let new_lines: Vec<&str> = incoming.lines().collect();
-    let max_len = old_lines.len().max(new_lines.len());
-    for i in 0..max_len {
-        match (old_lines.get(i), new_lines.get(i)) {
-            (Some(a), Some(b)) if a == b => {}
-            (Some(a), Some(b)) => {
-                out.push_str(&format!("-L{}: {a}\n+L{}: {b}\n", i + 1, i + 1));
-            }
-            (Some(a), None) => out.push_str(&format!("-L{}: {a}\n", i + 1)),
-            (None, Some(b)) => out.push_str(&format!("+L{}: {b}\n", i + 1)),
-            (None, None) => {}
-        }
-    }
-    out
-}
+pub use super::diff::format_unified_diff;

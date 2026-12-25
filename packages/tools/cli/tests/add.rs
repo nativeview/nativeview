@@ -97,7 +97,7 @@ fn nv_add_writes_components_updates_mod_rs_without_duplicates_and_protects_overw
     custom_mod.push_str("// user helper\npub fn custom_helper() {}\n");
     fs::write(ui_dir.join("mod.rs"), &custom_mod).expect("write custom mod.rs");
 
-    // `--diff` reports differences without touching disk.
+    // `--diff` produces a structural Myers unified diff (`@@ ... @@`) without touching disk.
     let diff_report = run_add(&make_args(
         vec!["button".into()],
         Some(ui_dir.clone()),
@@ -108,7 +108,8 @@ fn nv_add_writes_components_updates_mod_rs_without_duplicates_and_protects_overw
     ))
     .expect("diff succeeds");
     let diff_text = diff_report.diff_output.expect("diff output");
-    assert!(diff_text.contains("// user customization"), "diff: {diff_text}");
+    assert!(diff_text.contains("@@ "), "expected unified diff hunk header: {diff_text}");
+    assert!(diff_text.contains("-// user customization"), "diff: {diff_text}");
     assert!(diff_text.contains("ButtonRecipe"), "diff: {diff_text}");
 
     // Refuses overwrite without `--force`.
@@ -157,7 +158,32 @@ fn nv_add_writes_components_updates_mod_rs_without_duplicates_and_protects_overw
     ))
     .expect("nv add --force succeeds");
     let overwritten = fs::read_to_string(ui_dir.join("button.rs")).expect("read button.rs");
-    assert!(overwritten.contains("pub struct ButtonRecipe"));
+    assert!(overwritten.contains("pub struct ButtonRecipe for nativeview_ui::recipes::ButtonRecipe"));
+
+    // Inserting one comment line at the top must produce a compact unified diff hunk, not mark
+    // the entire rest of the file as changed.
+    let with_banner = format!("// local header comment\n{overwritten}");
+    fs::write(ui_dir.join("button.rs"), &with_banner).expect("write shifted button.rs");
+    let shifted_diff = run_add(&make_args(
+        vec!["button".into()],
+        Some(ui_dir.clone()),
+        false,
+        false,
+        false,
+        true,
+    ))
+    .expect("shifted diff succeeds")
+    .diff_output
+    .expect("shifted diff output");
+    assert!(shifted_diff.contains("-// local header comment\n"));
+    let changed_lines = shifted_diff
+        .lines()
+        .filter(|l| (l.starts_with('+') || l.starts_with('-')) && !l.starts_with("+++") && !l.starts_with("---"))
+        .count();
+    assert_eq!(
+        changed_lines, 1,
+        "inserting one line must diff as 1 deleted line, not cascade:\n{shifted_diff}"
+    );
     let mod_final = fs::read_to_string(ui_dir.join("mod.rs")).expect("read mod.rs");
     assert_eq!(mod_final.matches("pub mod button;").count(), 1);
 }
@@ -320,7 +346,13 @@ fn every_nv_add_recipe_parses_with_syn_and_has_valid_tailwind_classes() {
     ))
     .expect("add all recipes succeeds");
 
-    assert_eq!(report.component_files.len(), BUILTIN_RECIPES.len());
+    // Multi-file components (`slider/` = 2 files, `sheet/` = 5 files) produce > 43 files total.
+    assert!(
+        report.component_files.len() >= BUILTIN_RECIPES.len(),
+        "expected >= {} files, got {}",
+        BUILTIN_RECIPES.len(),
+        report.component_files.len()
+    );
     for path in &report.component_files {
         let src = fs::read_to_string(path).expect("read generated file");
         let parsed = syn::parse_file(&src);
@@ -394,7 +426,7 @@ primitives = "acme_primitives::headless"
 
     let report = run_add_in(
         &make_args(
-            vec!["button".into(), "file-dropzone".into()],
+            vec!["hover_card".into(), "file-dropzone".into()],
             None,
             false,
             false,
@@ -417,9 +449,10 @@ primitives = "acme_primitives::headless"
         report.crate_dependencies
     );
 
-    let button_src = fs::read_to_string(tmp.path().join("src/ui/button.rs")).expect("button.rs");
-    assert!(button_src.contains("use acme_primitives::headless::Pressable;"));
-    assert!(!button_src.contains("nativeview_primitives::"));
+    let hover_src =
+        fs::read_to_string(tmp.path().join("src/ui/hover_card.rs")).expect("hover_card.rs");
+    assert!(hover_src.contains("acme_primitives::headless::"));
+    assert!(!hover_src.contains("nativeview_primitives::"));
 
     let dropzone_src =
         fs::read_to_string(tmp.path().join("src/ui/blocks/file_dropzone.rs")).expect("dropzone");
@@ -479,7 +512,7 @@ fn every_nv_add_recipe_compiles_with_cargo_check() {
         false,
     ))
     .expect("add all 43 recipes succeeds");
-    assert_eq!(report.component_files.len(), 43);
+    assert!(report.component_files.len() >= 43);
 
     let p = |rel: &str| workspace_root.join(rel).display().to_string();
     let cargo_toml = format!(
@@ -498,7 +531,7 @@ nativeview-primitives = {{ path = "{primitives}" }}
 nativeview-reactive = {{ path = "{reactive}" }}
 nativeview-style = {{ path = "{style}" }}
 nativeview-tables = {{ path = "{tables}" }}
-nativeview-ui = {{ path = "{ui}" }}
+nativeview-ui = {{ path = "{ui}", features = ["all-widgets"] }}
 nativeview-view = {{ path = "{view}" }}
 "#,
         abi = p("packages/core/abi"),

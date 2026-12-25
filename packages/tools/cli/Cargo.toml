@@ -38,6 +38,8 @@ tokio = { workspace = true }
 tungstenite = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-assets = { workspace = true }
+nativeview-blocks = { workspace = true, default-features = false, features = ["source-catalog"] }
+nativeview-ui = { workspace = true, default-features = false, features = ["source-catalog"] }
 nativeview-cargo = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-edit = { workspace = true }
