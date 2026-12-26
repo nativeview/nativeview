@@ -6,6 +6,7 @@
 use nativeview_codec::NvCodec;
 use serde::{Deserialize, Serialize};
 
+use super::component_page::ComponentQuery;
 use super::origin::SourcePlace;
 use super::types::{DevToolsResponse, NodeDetailInfo};
 
@@ -26,6 +27,8 @@ pub enum SourceRequest {
     Redo,
     /// Opens a place in the editor of the developer.
     Open(SourcePlace),
+    /// Inspects a component's source metadata (props, recipe, call sites, shared styles).
+    Component(ComponentQuery),
 }
 
 /// A place that a tool asks about.

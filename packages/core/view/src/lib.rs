@@ -88,6 +88,7 @@ pub mod control;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 pub mod events;
+mod frame_loop;
 pub mod hooks;
 pub mod modifier;
 pub mod node;
@@ -95,6 +96,7 @@ pub mod node;
 pub mod origins;
 #[cfg(not(feature = "origins"))]
 mod origins;
+pub use origins::{provide_surroundings_wrapper, SurroundingsOverride};
 /// Put `#[origins(callers)]` on the `impl` of a trait that adds builder methods to [`Node`],
 /// [`LeafNode`] or [`TextView`], so what they set leads to the call and not into the trait.
 #[cfg(feature = "origins")]
@@ -142,6 +144,7 @@ pub use events::{
     FrameShare, FrameStep, ListenerToken, PostDispatchHookId, PostDispatchModifier,
     RawEventModifier, TypedEventModifier, ViewFrameTick, ViewInputCtx, ViewInputInterceptor,
 };
+pub use frame_loop::{use_frame_loop, FrameLoop};
 pub use hooks::{
     use_controlled_signal, use_node_rect, use_node_ref, use_root_pointer_move, ControlledSignal,
     NodeRef,
@@ -224,6 +227,7 @@ pub mod prelude {
         on_dispatch_batch_end, CustomEventModifier, DragPayloadView, EventCx, EventListener,
         PostDispatchHookId, PostDispatchModifier, RawEventModifier, TypedEventModifier,
     };
+    pub use crate::frame_loop::{use_frame_loop, FrameLoop};
     pub use crate::hooks::{
         use_controlled_signal, use_node_rect, use_node_ref, ControlledSignal, NodeRef,
     };

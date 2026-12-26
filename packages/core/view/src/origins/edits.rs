@@ -81,7 +81,7 @@ pub(crate) fn receive_edits(edits: &[u8]) -> Result<(), String> {
 // Styles
 
 /// Makes the current effect run again after each edit. Whether a style is edited now.
-fn watch_edits() -> bool {
+pub(crate) fn watch_edits() -> bool {
     EditCount::get().0.with(|_| ());
     STYLE_EDITS.any()
 }

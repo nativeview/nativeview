@@ -99,6 +99,8 @@ web-dom = [
 # Embeds `nativeview-ui` component and recipe source strings via `include_str!` for `nv add`
 # and Studio copy-from-library tooling (disabled by default so apps pay zero binary size).
 source-catalog = []
+# Dev-only source origin tracking & live Component Page support.
+origins = ["nativeview-view/origins"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -221,6 +223,10 @@ required-features = ["button"]
 [[test]]
 name = "spatial_focus"
 required-features = ["spatial-focus"]
+
+[[test]]
+name = "component_page"
+required-features = ["origins", "button"]
 
 [lints]
 workspace = true

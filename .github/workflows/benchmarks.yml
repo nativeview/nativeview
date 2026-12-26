@@ -129,6 +129,7 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           targets: wasm32-unknown-unknown
+          components: rust-src
 
       - name: Cache Rust build artifacts
         if: steps.check_recorded.outputs.skip != 'true'
@@ -155,6 +156,8 @@ jobs:
 
       - name: Build release web-shell WASM bundles (Studio & Kitchen Sink)
         if: steps.check_recorded.outputs.skip != 'true'
+        env:
+          NV_SKIP_CODEGEN: "1"
         run: ./hosts/web-shell/build.sh studio kitchen-sink
 
       - name: Capture zero-noise deterministic metrics (WASM + NV02 wire)

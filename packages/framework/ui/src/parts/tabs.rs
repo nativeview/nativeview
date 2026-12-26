@@ -32,6 +32,8 @@ pub enum TabListVariant {
     Plain,
 }
 
+nativeview_abi::impl_variant_cases!(TabListVariant => Surface, Glass);
+
 /// Reactive context provided by [`crate::TabsRoot`] to [`crate::TabList`], [`crate::TabTrigger`],
 /// and [`crate::TabPanel`].
 #[derive(Clone)]

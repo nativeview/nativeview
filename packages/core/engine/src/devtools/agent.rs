@@ -9,9 +9,12 @@ use std::collections::BTreeMap;
 use nativeview_abi::NodeId;
 use nativeview_store::inspect::{read_node_tables, OverrideLedger};
 use nativeview_store::{NodeStore, Transaction, MAX_TREE_DEPTH};
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::TextContent;
+
+use super::{primary_table_name, test_id_of, truncate_preview};
 
 use super::a11y::compute_a11y_audit;
+use super::component_page::{ComponentPageRequest, ComponentPageStatus};
 use super::diagnostics::{
     ActiveAnimationInfo, ReactiveGraphWire, TimeControlState, TimelineSnapshot,
 };
@@ -23,8 +26,6 @@ use super::types::{
     TreeSnapshot, WarningEntry, WireTableSnapshot,
 };
 use crate::{LayoutRect, StoreBackend, StoreWireReplica, Viewport};
-
-const MAX_TEXT_PREVIEW_CHARS: usize = 64;
 
 /// Optional per-node layout/stacking diagnostics provided by layout-backed hosts (`nativeview-layout`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -101,6 +102,8 @@ pub struct DevToolsContext<'a> {
     pub reactivity_graph: &'a dyn Fn() -> ReactiveGraphWire,
     /// Returns active animations/transitions reported by the host motion clock.
     pub animations: &'a dyn Fn() -> Vec<ActiveAnimationInfo>,
+    /// Handles a live in-app Component Page overlay request.
+    pub component_page: &'a dyn Fn(&ComponentPageRequest) -> Result<ComponentPageStatus, String>,
 }
 
 impl DevToolsContext<'_> {
@@ -142,6 +145,7 @@ impl DevToolsContext<'static> {
             origins_of: &|nodes, _| vec![NodeOrigin::default(); nodes.len()],
             reactivity_graph: &ReactiveGraphWire::default,
             animations: &Vec::new,
+            component_page: &|_| Err("component page is unavailable on this host".to_owned()),
         }
     }
 }
@@ -163,6 +167,8 @@ pub struct DevToolsEffects {
     pub time_control: Option<TimeControlState>,
     /// Optional single-frame scrub step in milliseconds requested by `SetTimeControl`.
     pub step_ms: Option<f32>,
+    /// True when the in-app Component Page overlay opened, closed, or changed surroundings.
+    pub component_page_changed: bool,
 }
 
 /// Stateful per-surface DevTools agent tracking ephemeral overrides, forced pseudo-states, and
@@ -294,6 +300,15 @@ impl DevToolsAgent {
                 &mut effects,
             ),
             DevToolsRequest::Source(_) => super::source::not_in_the_app(),
+            DevToolsRequest::SetComponentPage(cp_req) => match (ctx.component_page)(cp_req) {
+                Ok(status) => {
+                    if !matches!(cp_req, ComponentPageRequest::Status) {
+                        effects.component_page_changed = true;
+                    }
+                    DevToolsResponse::ComponentPage(status)
+                }
+                Err(message) => DevToolsResponse::Error { code: 400, message },
+            },
             DevToolsRequest::ResetOverrides { node_id } => {
                 reset_overrides(
                     &mut self.overrides,
@@ -613,36 +628,5 @@ impl DevToolsAgent {
             entry.place = origin.place;
         }
         DevToolsResponse::Warnings(list)
-    }
-}
-
-fn test_id_of(store: &NodeStore, id: NodeId) -> Option<String> {
-    let row = store.try_row::<DebugId>(id)?;
-    Some(row.test_id().to_owned()).filter(|s| !s.is_empty())
-}
-
-fn primary_table_name(store: &NodeStore, id: NodeId) -> String {
-    if let Some(nr) = store.get(id) {
-        let primary = nr.primary_slot();
-        if !primary.is_none()
-            && let Some(desc) = store.table_desc(primary)
-        {
-            return desc.name.to_owned();
-        }
-    }
-    if store.try_row::<TextContent>(id).is_some() {
-        return "nv.text".to_owned();
-    }
-    "container".to_owned()
-}
-
-fn truncate_preview(text: &str) -> String {
-    let trimmed = text.trim();
-    let mut chars = trimmed.chars();
-    let preview: String = chars.by_ref().take(MAX_TEXT_PREVIEW_CHARS).collect();
-    if chars.next().is_some() {
-        format!("{preview}…")
-    } else {
-        preview
     }
 }

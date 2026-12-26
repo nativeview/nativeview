@@ -26,6 +26,7 @@ pub const LAZY_REALIZED_TABLE_KEYS: &[u64] = &[
     Key64::of("nv.camera.preview").0,
     Key64::of("nv.gesture").0,
     Key64::of("nv.date_text").0,
+    Key64::of("nv.web_view").0,
 ];
 
 /// Minimal Frame-0 `WebTableRegistry` plugins needed by `DocsShell`, articles, and API pages.
@@ -86,6 +87,7 @@ pub fn register_web_systems_with_island(
         .register(nativeview_canvas_web::CanvasWebSystem::new())
         .register(nativeview_charts_web::ChartWebSystem)
         .register(nativeview_date_text_web::DateTextWebSystem::new())
+        .register(nativeview_webview_web::WebViewWebSystem::new())
         .register(nativeview_gauge_web::GaugeWebSystem)
         .register(nativeview_glass_web::GlassWebSystem::new())
         .register(nativeview_lottie_web::LottieWebSystem::new())

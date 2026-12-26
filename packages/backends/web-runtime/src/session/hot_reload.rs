@@ -257,10 +257,12 @@ impl WebAppSession {
                     #[cfg(not(target_arch = "wasm32"))]
                     self.tick_hooks.collect_active_animations()
                 },
+                component_page: &|cp_req| app_ref.component_page(cp_req),
             };
             let mut ro = ReadOnlyStore(app_ref.store());
             self.devtools.handle(&req, &mut ro, &ctx)
         };
+        if effects.component_page_changed { let _ = self.render_and_submit(); }
         if let Some(tc) = effects.time_control {
             #[cfg(target_arch = "wasm32")]
             apply_browser_waapi_time_control(tc, effects.step_ms);

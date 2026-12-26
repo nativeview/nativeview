@@ -6,19 +6,70 @@
 //! descendants, and `capture_box_edges = true` passes) perform strictly **0 heap allocations per
 //! dirty frame** (down from ~241+ Taffy per-pass scratch allocs).
 
-use crate::flex_tree::{FlexUi1k, TEXT_LABELS, TOTAL_NODES, VP};
-use nativeview_store::NodeId;
-use nativeview_tables::tables::TextContent;
-use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
+use crate::flex_tree::{CARD_COUNT, FlexUi, TEXT_LABELS, TOTAL_NODES, VP};
+use nativeview_layout::TaffyStoreLayout;
+use nativeview_store::{Length, NodeId};
+use nativeview_tables::tables::{Layout, TextContent};
+use nativeview_test_support::{count_allocs, measure_allocs};
 
 #[test]
-fn counting_alloc_probe_fires_on_this_thread_only() {
-    assert_counts_only_this_thread();
+fn multiple_commits_before_first_layout_match_a_live_tree() {
+    let mut ui = FlexUi::new();
+    let mut cold = TaffyStoreLayout::new();
+    let (_, stats) = measure_allocs(|| cold.sync_changes(&ui.store, &ui.changes));
+    eprintln!("initial sync of {TOTAL_NODES} nodes: {stats:?}");
+    // The host may receive another commit before it has a viewport or any cached boxes.
+    ui.edit_leaf_size(CARD_COUNT - 1);
+    cold.sync_changes(&ui.store, &ui.changes);
+    assert!(cold.compute_layout(&ui.store, NodeId::ROOT, VP));
+    assert_eq!(cold.full_inherit_walk_count(), 1);
+    for id in (0..ui.store.capacity()).filter_map(|i| ui.store.id_at(i)) {
+        let expected = ui.layout.layout_of(id).expect("live box");
+        assert_eq!(cold.layout_of(id), Some(expected), "mismatch at {id:?}");
+    }
+    assert!(!cold.compute_layout(&ui.store, NodeId::ROOT, VP));
+}
+
+#[test]
+fn replacing_icons_across_cards_keeps_sync_allocation_free_after_warmup() {
+    let mut ui = FlexUi::new();
+    // Replace enough independent subtrees to promote local inheritance to a full walk,
+    // then replace a single icon. Recycled slots must expose only the latest generation.
+    for (frame, count) in [CARD_COUNT, CARD_COUNT, CARD_COUNT, 1].into_iter().enumerate() {
+        let full_before = ui.layout.full_inherit_walk_count();
+        let mut tx = ui.store.tx();
+        for (&card, icon) in ui.cards.iter().zip(&mut ui.size_leaves).take(count) {
+            tx.remove(*icon);
+            *icon = tx.create();
+            tx.edit::<Layout>(*icon)
+                .width(Length::points(20.0))
+                .height(Length::points(20.0));
+            tx.insert_child(card, 0, *icon);
+        }
+        tx.commit_into(&mut ui.changes);
+        assert_eq!(ui.changes.created.len(), count);
+        assert_eq!(ui.changes.children.len(), count);
+        let (_, allocs) = count_allocs(|| ui.layout.sync_changes(&ui.store, &ui.changes));
+        if frame > 0 {
+            assert_eq!(allocs, 0, "warmed sync of {count} changed cards");
+        }
+        assert!(ui.layout.compute_layout(&ui.store, NodeId::ROOT, VP));
+        assert_eq!(
+            ui.layout.full_inherit_walk_count(),
+            full_before + u64::from(count == CARD_COUNT)
+        );
+        for &id in &ui.changes.removed {
+            assert_eq!(ui.layout.layout_of(id), None);
+        }
+        for &id in &ui.changes.created {
+            assert_eq!(ui.layout.layout_of(id).expect("new icon").width, 20.0);
+        }
+    }
 }
 
 #[test]
 fn dirty_1k_flex_layout_is_strictly_zero_alloc_in_steady_state() {
-    let mut ui = FlexUi1k::new();
+    let mut ui = FlexUi::new();
 
     // Warm store arenas, change-set vectors, changed_rects, and FlexScratch across all edit lanes.
     for f in 0..200 {

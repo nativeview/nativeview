@@ -246,4 +246,12 @@ impl RuntimeApp for ReactiveRuntimeApp {
     fn reactivity_graph(&self) -> nativeview_engine::devtools::ReactiveGraphWire {
         self.surface.reactivity_graph_wire()
     }
+
+    #[cfg(feature = "devtools")]
+    fn component_page(
+        &self,
+        req: &nativeview_engine::devtools::ComponentPageRequest,
+    ) -> Result<nativeview_engine::devtools::ComponentPageStatus, String> {
+        self.surface.component_page(req)
+    }
 }

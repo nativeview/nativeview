@@ -128,6 +128,7 @@ impl ReactiveRuntimeApp {
             query,
             |nodes, fields| self.surface.origins_of(nodes, fields),
             || self.surface.reactivity_graph_wire(),
+            |req| self.surface.component_page(req),
         );
         #[cfg(not(feature = "devtools"))]
         let reply = Vec::new();

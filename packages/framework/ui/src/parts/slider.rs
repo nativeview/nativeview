@@ -28,6 +28,9 @@ pub enum SliderStyle {
     Fluid,
 }
 
+#[cfg(not(feature = "slider"))]
+nativeview_abi::impl_variant_cases!(SliderStyle => Default, Fluid);
+
 /// Quantizes `raw` against discrete ticks (or continuous step) matching `nativeview-slider`.
 #[inline]
 pub fn slider_quantize_ticks(

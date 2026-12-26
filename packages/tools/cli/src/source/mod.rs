@@ -5,6 +5,7 @@ mod cli;
 pub(crate) mod commit;
 #[cfg(test)]
 mod commit_tests;
+mod component;
 mod editor;
 mod serve;
 #[cfg(test)]
@@ -25,7 +26,7 @@ use nativeview_edit::{
 };
 use nativeview_engine::devtools::{SourceAnswer, SourceChange, SourceEdit, SourcePlace};
 
-pub(crate) use cli::{parse_place, print_answer, SourceAction};
+pub(crate) use cli::{parse_component_query, parse_place, print_answer, print_component_info, SourceAction};
 pub(crate) use serve::{
     effective_request_timeout_ms, Show, ShowReply, Started,
 };

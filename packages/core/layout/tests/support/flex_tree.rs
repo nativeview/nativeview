@@ -1,10 +1,10 @@
-//! Shared 1,001-node / 301-container 1D flex UI fixture used by `tests/suite/zero_alloc/flex1d.rs`
+//! Shared 1D flex UI fixture used by `tests/suite/zero_alloc/flex1d.rs`
 //! and `benches/flex.rs`.
 //!
-//! Topology: `NodeId::ROOT` (Column) → 100 cards (Row) → `[icon, body (Column), trailing]`,
+//! Topology: `NodeId::ROOT` (Column) → cards (Row) → `[icon, body (Column), trailing]`,
 //! where `body` → `[title (AlignSelf::FlexStart text), subtitle (text), meta (Row)]`, and
 //! `meta` → `[tag_a (flex_grow: 1), tag_b (flex_grow: 1), tag_c (fixed)]`.
-//! Total: 1 + 100 * 10 = 1,001 live nodes across 1 + 100 * 3 = 301 flex containers.
+//! The default 100 cards give 1,001 live nodes across 301 flex containers.
 
 use nativeview_engine::Viewport;
 use nativeview_layout::TaffyStoreLayout;
@@ -32,7 +32,7 @@ pub const TEXT_LABELS: [&str; 4] = [
 ];
 
 #[allow(dead_code)]
-pub struct FlexUi1k {
+pub struct FlexUi {
     pub store: NodeStore,
     pub changes: ChangeSet,
     pub layout: TaffyStoreLayout,
@@ -42,15 +42,19 @@ pub struct FlexUi1k {
     pub text_leaves: Vec<NodeId>,
 }
 
-impl FlexUi1k {
+impl FlexUi {
     pub fn new() -> Self {
+        Self::with_cards(CARD_COUNT)
+    }
+
+    pub fn with_cards(count: usize) -> Self {
         let mut store = NodeStore::new();
         store.set_realization_order(core_realization_order());
         let mut changes = ChangeSet::default();
-        let mut cards = Vec::with_capacity(CARD_COUNT);
-        let mut size_leaves = Vec::with_capacity(CARD_COUNT);
-        let mut grow_leaves = Vec::with_capacity(CARD_COUNT);
-        let mut text_leaves = Vec::with_capacity(CARD_COUNT);
+        let mut cards = Vec::with_capacity(count);
+        let mut size_leaves = Vec::with_capacity(count);
+        let mut grow_leaves = Vec::with_capacity(count);
+        let mut text_leaves = Vec::with_capacity(count);
 
         {
             let mut tx = store.tx();
@@ -61,7 +65,7 @@ impl FlexUi1k {
                 .padding_left(Length::points(12.0))
                 .padding_right(Length::points(12.0));
 
-            for c in 0..CARD_COUNT {
+            for c in 0..count {
                 let card = tx.create();
                 tx.edit::<Layout>(card)
                     .flex_direction(FlexDirection::Row)
@@ -132,7 +136,7 @@ impl FlexUi1k {
         let live = (0..store.capacity())
             .filter(|&i| store.id_at(i).is_some())
             .count();
-        assert_eq!(live, TOTAL_NODES);
+        assert_eq!(live, 1 + count * 10);
 
         let mut layout = TaffyStoreLayout::new();
         layout.sync_changes(&store, &changes);

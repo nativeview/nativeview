@@ -1,5 +1,5 @@
-//! Apple-style asymptotic rubber-band overscroll resistance ([`RubberBandSpec`]) with exact
-//! forward and inverse mappings for smooth drag unwinding.
+//! Resistance against a pull: [`RubberBandSpec`] approaches a limit (overscroll),
+//! [`StretchResistance`] has none (a strap that keeps stretching). Both map forward and back exactly.
 
 use crate::positive_or;
 
@@ -97,9 +97,91 @@ impl RubberBandSpec {
     }
 }
 
+/// Resistance that rises with the pull and never reaches a limit:
+/// `given = give / exponent * ((1 + pull / give)^exponent - 1)`.
+///
+/// The first pixel of pull moves by one pixel, every further one by less.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StretchResistance {
+    /// Pull in px over which the resistance sets in: the larger, the softer.
+    pub give: f32,
+    /// How much long pulls still move, between `0` (hardly) and `1` (no resistance).
+    pub exponent: f32,
+}
+
+impl Default for StretchResistance {
+    #[inline]
+    fn default() -> Self {
+        Self::STRAP
+    }
+}
+
+impl StretchResistance {
+    /// A woven strap.
+    pub const STRAP: Self = Self { give: 90.0, exponent: 0.55 };
+
+    /// Creates a sanitized [`StretchResistance`].
+    #[inline]
+    pub fn new(give: f32, exponent: f32) -> Self {
+        Self { give, exponent }.sanitized()
+    }
+
+    fn sanitized(self) -> Self {
+        Self {
+            give: positive_or(self.give, Self::STRAP.give),
+            exponent: positive_or(self.exponent, Self::STRAP.exponent).min(1.0),
+        }
+    }
+
+    /// Maps a pull distance to how far it moves.
+    #[inline]
+    pub fn forward(self, pull: f32) -> f32 {
+        if !pull.is_finite() {
+            return 0.0;
+        }
+        let Self { give, exponent } = self.sanitized();
+        let (give, exponent) = (f64::from(give), f64::from(exponent));
+        let moved = give / exponent * ((exponent * (f64::from(pull).abs() / give).ln_1p()).exp_m1());
+        moved.copysign(f64::from(pull)) as f32
+    }
+
+    /// Exact inverse of [`Self::forward`].
+    #[inline]
+    pub fn inverse(self, moved: f32) -> f32 {
+        if !moved.is_finite() {
+            return 0.0;
+        }
+        let Self { give, exponent } = self.sanitized();
+        let (give, exponent) = (f64::from(give), f64::from(exponent));
+        let pull = give * (((f64::from(moved).abs() * exponent / give).ln_1p() / exponent).exp_m1());
+        (pull.min(f64::from(f32::MAX))).copysign(f64::from(moved)) as f32
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stretch_has_no_limit_and_every_pixel_gives_less() {
+        let strap = StretchResistance::STRAP;
+        let (mut before, mut rate) = (0.0, 1.0);
+        for pull in [1.0_f32, 100.0, 400.0, 1_600.0, 6_400.0, 25_600.0, 1e6] {
+            let moved = strap.forward(pull);
+            assert!(moved > before, "{pull} moved {moved}, not past {before}");
+            assert!(moved / pull < rate, "{pull} resists less than a shorter pull");
+            (before, rate) = (moved, moved / pull);
+            assert!((strap.inverse(moved) / pull - 1.0).abs() < 1e-3, "{pull}");
+            assert_eq!(strap.forward(-pull), -moved);
+        }
+        assert!((strap.forward(0.01) - 0.01).abs() < 1e-5);
+        assert_eq!(strap.forward(0.0), 0.0);
+        assert_eq!(StretchResistance::new(90.0, 1.0).forward(500.0), 500.0);
+        for odd in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!((strap.forward(odd), strap.inverse(odd)), (0.0, 0.0));
+            assert_eq!(StretchResistance { give: odd, exponent: odd }.forward(50.0), strap.forward(50.0));
+        }
+    }
 
     #[test]
     fn forward_and_inverse_roundtrip_and_stay_bounded() {

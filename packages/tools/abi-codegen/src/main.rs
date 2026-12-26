@@ -1,10 +1,12 @@
-//! Lean CLI entrypoint for `nativeview-abi-codegen` (`[--check] [--out <DIR>] [--quiet]`).
+//! Host ABI generation, with an optional second pass for workspace spec bindings.
 
+use nativeview_abi_codegen::CODEGEN_TEMPLATES_REL;
 use std::path::PathBuf;
 
 fn main() {
     let mut check = false;
     let mut quiet = false;
+    let mut with_specs = false;
     let mut out = PathBuf::from(".");
 
     let mut args = std::env::args().skip(1);
@@ -12,6 +14,7 @@ fn main() {
         match arg.as_str() {
             "codegen" | "abi" => {}
             "--check" => check = true,
+            "--with-specs" => with_specs = true,
             "-q" | "--quiet" => quiet = true,
             "--out" => {
                 let Some(dir) = args.next() else {
@@ -21,7 +24,12 @@ fn main() {
                 out = PathBuf::from(dir);
             }
             "-h" | "--help" => {
-                println!("Usage: nativeview-abi-codegen [--check] [--out <DIR>] [--quiet]");
+                println!(
+                    "Usage: nativeview-abi-codegen [--check] [--out <DIR>] [--quiet] [--with-specs]"
+                );
+                println!(
+                    "  --with-specs  Also process per-crate bindings (requires a checkout root)."
+                );
                 return;
             }
             other => {
@@ -29,6 +37,14 @@ fn main() {
                 std::process::exit(2);
             }
         }
+    }
+
+    // Specs write into their owning crates. Never let an ABI overlay redirect
+    // the spec pass back into the invoking checkout through nv_checkout's fallback.
+    if with_specs && !(out.join(CODEGEN_TEMPLATES_REL).is_dir() && out.join("Cargo.toml").is_file())
+    {
+        eprintln!("error: --with-specs requires a NativeView checkout root as --out");
+        std::process::exit(2);
     }
 
     match nativeview_abi_codegen::run_codegen_abi(&out, check) {
@@ -53,6 +69,16 @@ fn main() {
         Err(err) => {
             eprintln!("{err}");
             std::process::exit(1);
+        }
+    }
+    if with_specs {
+        let paths = nativeview_abi_codegen::run_codegen_specs(&out, check).unwrap_or_else(|err| {
+            eprintln!("{err}");
+            std::process::exit(1);
+        });
+        if !quiet {
+            let verb = if check { "Verified" } else { "Synced" };
+            println!("{verb} {} per-crate spec binding file(s).", paths.len());
         }
     }
 }

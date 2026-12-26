@@ -371,6 +371,48 @@ fn global_key_targets_receive_unhandled_keys_after_ancestor_listener() {
 }
 
 #[test]
+fn non_modal_global_key_listeners_fire_oldest_first_behind_open_modals() {
+    let log: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(Vec::new()));
+    let l1 = Rc::clone(&log);
+    let l2 = Rc::clone(&log);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        Node::new()
+            .child(
+                Node::new()
+                    .global_key_target(true)
+                    .on_key(InteractionEvent::KeyDown, move |_| {
+                        l1.borrow_mut().push("first");
+                    }),
+            )
+            .child(
+                Node::new()
+                    .global_key_target(true)
+                    .on_key(InteractionEvent::KeyDown, move |_| {
+                        l2.borrow_mut().push("second");
+                    }),
+            )
+    });
+    surface.reconcile(FrameId(1));
+
+    let mut batch = EventBatchBuf::new();
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::NULL,
+        timestamp: TimestampUs(1),
+        key: "x",
+        code: "KeyX",
+        flags: EventFlags::EMPTY,
+        key_code: 0,
+    });
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(
+        *log.borrow(),
+        vec!["first", "second"],
+        "non-modal global key listeners must preserve oldest-first (FIFO) dispatch order"
+    );
+}
+
+#[test]
 fn surface_poll_work_wait_for_work_state_snapshot_and_drop_cleanup_safety() {
     let waker = Waker::noop();
     let drop_write_ok = Rc::new(RefCell::new(false));

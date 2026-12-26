@@ -22,21 +22,6 @@ using namespace nv::win;
 using namespace nv::win::test;
 namespace h = nv::host;
 
-std::string env(const char* name) {
-  std::string out;
-#ifdef _MSC_VER
-  char* raw = nullptr;
-  size_t len = 0u;
-  if (_dupenv_s(&raw, &len, name) == 0 && raw != nullptr) {
-    out.assign(raw);
-    std::free(raw);
-  }
-#else
-  if (const char* raw = std::getenv(name); raw != nullptr) out.assign(raw);
-#endif
-  return out;
-}
-
 /// `text` without zero-width struts (`U+200B`, which every rolling glyph paragraph starts with).
 std::string visible(std::string text) {
   for (size_t at; (at = text.find("\xE2\x80\x8B")) != std::string::npos;) text.erase(at, 3u);
@@ -128,9 +113,9 @@ void film(NvWinHost& host, const std::string& dir, const char* tag, float from, 
 }
 
 void test_kitchen_sink_balance_rolls() {
-  const std::string dylib = env("NV_TEST_KITCHEN_SINK_DYLIB");
+  const std::string dylib = kitchen_sink_path();
   if (dylib.empty()) return;
-  const std::string frames_dir = env("NV_TEST_FRAMES_DIR");
+  const std::string frames_dir = h::app_state::env("NV_TEST_FRAMES_DIR");
   constexpr float kW = 1280.0f, kH = 6000.0f;  // tall enough to lay out the whole overview
   const auto host_owner = make_host(WinHostConfig{.width = kW, .height = kH});
   NvWinHost& host = *host_owner;

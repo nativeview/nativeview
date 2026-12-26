@@ -48,7 +48,8 @@ fn every_web_host_module_type_checks_against_its_generated_interface() {
         }
         hosts += 1;
         let cap = module.file_name().to_string_lossy().into_owned();
-        let leaf = std::fs::read_to_string(module.path().join("web/src/lib.rs")).expect("read web/src/lib.rs");
+        // Absent for a host that only JavaScript apps use (`updater`).
+        let leaf = std::fs::read_to_string(module.path().join("web/src/lib.rs")).unwrap_or_default();
         // `host.js` plus the extra host modules it imports (`files = [..]`).
         let mut files = Vec::new();
         for entry in std::fs::read_dir(&js_dir).expect("read web/js").flatten() {

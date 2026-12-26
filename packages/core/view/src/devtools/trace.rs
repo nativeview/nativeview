@@ -7,7 +7,7 @@
 
 use core::num::NonZeroU32;
 
-use nativeview_reactive::ScopeId;
+use nativeview_reactive::{parent_scope_of, ScopeId};
 use nativeview_store::{NodeId, NodeSlotTable};
 use rustc_hash::FxHashMap;
 
@@ -72,6 +72,12 @@ pub struct ComponentTrace {
     /// The edits of the source that the surface shows ([`crate::origins::edits_so_far`]).
     #[cfg(feature = "origins")]
     pub(crate) seen_edits: u64,
+    /// Dev-only repeatable input captures keyed by live [`ComponentId`].
+    #[cfg(feature = "origins")]
+    captured: FxHashMap<ComponentId, crate::origins::capture::CapturedComponentUse>,
+    /// Per-surface Component Page overlay controller.
+    #[cfg(feature = "origins")]
+    pub(crate) component_page: crate::origins::component_page::ComponentPageHost,
 }
 
 impl ComponentTrace {
@@ -79,6 +85,18 @@ impl ComponentTrace {
     #[inline]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn component_in_scope_chain(&self, scope: ScopeId) -> Option<ComponentId> {
+        let mut cur = Some(scope);
+        for _ in 0..MAX_COMPONENT_DEPTH {
+            let sid = cur?;
+            if let Some(&cid) = self.scope_to_component.get(&sid) {
+                return Some(cid);
+            }
+            cur = parent_scope_of(sid);
+        }
+        None
     }
 
     /// Pushes a new component mount frame onto the active stack and returns its [`ComponentId`].
@@ -99,7 +117,7 @@ impl ComponentTrace {
             .active_stack
             .last()
             .copied()
-            .or_else(|| self.scope_to_component.get(&parent_scope).copied())
+            .or_else(|| self.component_in_scope_chain(parent_scope))
             .or_else(|| {
                 if parent_node.is_null() {
                     None
@@ -141,10 +159,32 @@ impl ComponentTrace {
         }
     }
 
+    /// Registers a repeatable input capture for the active mounting component frame.
+    #[cfg(feature = "origins")]
+    pub fn note_capture(&mut self, captured: crate::origins::capture::CapturedComponentUse) {
+        if let Some(&id) = self.active_stack.last() {
+            self.captured.insert(id, captured);
+        }
+    }
+
+    /// Returns the captured repeatable inputs for `id`, if recorded.
+    #[cfg(feature = "origins")]
+    #[inline]
+    pub fn captured_use(
+        &self,
+        id: ComponentId,
+    ) -> Option<&crate::origins::capture::CapturedComponentUse> {
+        self.captured.get(&id)
+    }
+
     /// Forgets `id` when its owning reactive scope tears down.
     pub fn dispose_frame(&mut self, id: ComponentId) {
         if let Some(frame) = self.frames.remove(&id) {
             self.scope_to_component.remove(&frame.scope);
+        }
+        #[cfg(feature = "origins")]
+        {
+            self.captured.remove(&id);
         }
     }
 
@@ -157,7 +197,7 @@ impl ComponentTrace {
             .active_stack
             .last()
             .copied()
-            .or_else(|| self.scope_to_component.get(&scope).copied())
+            .or_else(|| self.component_in_scope_chain(scope))
             .or_else(|| {
                 if parent_node.is_null() {
                     None
@@ -240,6 +280,7 @@ impl ComponentTrace {
         {
             self.applied_once.reset();
             self.shown_ops.reset();
+            self.captured.clear();
         }
     }
 }

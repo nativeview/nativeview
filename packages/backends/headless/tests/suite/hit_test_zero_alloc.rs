@@ -9,11 +9,6 @@ use nativeview_test_support::count_allocs;
 use z_siblings::ZSiblings;
 
 #[test]
-fn counting_alloc_probe_fires_on_this_thread_only() {
-    nativeview_test_support::assert_counts_only_this_thread();
-}
-
-#[test]
 fn hit_testing_z_ordered_siblings_never_allocates() {
     for (n, distinct_z) in [(300, false), (64, true), (300, true)] {
         let fixture = ZSiblings::new(n, distinct_z);

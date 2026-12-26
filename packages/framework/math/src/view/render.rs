@@ -5,11 +5,9 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AlignSelf, FontStyle, WhiteSpace};
 use nativeview_view::{AnyView, Node, Text};
 
-use crate::ast::{
-    AccentKind, LimitsMode, MathDisplayMode, MathFontStyle, MathNode, MatrixEnv,
-};
-use crate::layout::{layout_math, MathLayoutConfig};
-use crate::symbols::{apply_unicode_math_alphabet, parse_color_rgba};
+use crate::ast::{AccentKind, LimitsMode, MathDisplayMode, MathFontStyle, MathNode, MatrixEnv};
+use crate::layout::{MathLayoutConfig, layout_math};
+use crate::symbols::{apply_unicode_math_alphabet, lookup_named_function, parse_color_rgba};
 
 #[derive(Clone, Copy)]
 pub(super) struct ViewCtx {
@@ -22,9 +20,11 @@ pub(super) struct ViewCtx {
     pub(super) compact: bool,
 }
 
+const MATH_SERIF_FONT: &str = "\"STIX Two Math\", \"Cambria Math\", \"Latin Modern Math\", \"Times New Roman\", Georgia, serif";
+
 impl ViewCtx {
     fn script(self) -> Self {
-        let scale = if self.compact { 0.66 } else { 0.72 };
+        let scale = if self.compact { 0.64 } else { 0.68 };
         Self {
             font_size: (self.font_size * scale).max(self.min_font_size),
             display: MathDisplayMode::Inline,
@@ -49,6 +49,8 @@ impl ViewCtx {
     fn text_style(self, default_italic: bool) -> TypedStyle {
         let mut st = TypedStyle::new()
             .font_size(self.font_size)
+            .line_height_ratio(1.15)
+            .font_family(MATH_SERIF_FONT)
             .white_space(WhiteSpace::NoWrap);
         if let Some(c) = self.color {
             st = st.color(c);
@@ -79,7 +81,10 @@ impl ViewCtx {
                     .font_style(FontStyle::Normal);
             }
             Some(
-                MathFontStyle::Roman | MathFontStyle::BlackboardBold | MathFontStyle::Calligraphic,
+                MathFontStyle::Roman
+                | MathFontStyle::BlackboardBold
+                | MathFontStyle::Calligraphic
+                | MathFontStyle::Fraktur,
             ) => {
                 st = st.font_style(FontStyle::Normal);
             }
@@ -95,7 +100,26 @@ impl ViewCtx {
 pub(super) fn render_node(node: &MathNode, ctx: &ViewCtx) -> AnyView {
     match node {
         MathNode::Row(items) => {
-            let children: Vec<AnyView> = items.iter().map(|n| render_node(n, ctx)).collect();
+            let mut children: Vec<AnyView> = Vec::with_capacity(items.len());
+            let mut prev: Option<&MathNode> = None;
+            for (idx, item) in items.iter().enumerate() {
+                let next = items[idx + 1..]
+                    .iter()
+                    .find(|n| !matches!(n, MathNode::Space(_)));
+                let rendered = match item {
+                    MathNode::Operator(op) => {
+                        render_operator(op, prev_is_prefix_context(prev), ctx)
+                    }
+                    MathNode::Text(text) if lookup_named_function(text).is_some() => {
+                        render_named_function(text, prev, next, ctx)
+                    }
+                    _ => render_node(item, ctx),
+                };
+                children.push(rendered);
+                if !matches!(item, MathNode::Space(_)) {
+                    prev = Some(item);
+                }
+            }
             AnyView::new(
                 Node::new()
                     .style(TypedStyle::row().align_items(FlexAlign::Center))
@@ -107,7 +131,15 @@ pub(super) fn render_node(node: &MathNode, ctx: &ViewCtx) -> AnyView {
             let rendered = ctx
                 .font_style
                 .map_or_else(|| id.clone(), |st| apply_unicode_math_alphabet(id, st));
-            AnyView::new(Text(rendered).style(ctx.text_style(true)))
+            let is_italic = matches!(
+                ctx.font_style,
+                None | Some(MathFontStyle::Italic | MathFontStyle::BoldItalic)
+            );
+            let mut st = ctx.text_style(true);
+            if is_italic {
+                st = st.padding_right(ctx.font_size * 0.05);
+            }
+            AnyView::new(Text(rendered).style(st))
         }
         MathNode::Text(text) => {
             let rendered = ctx
@@ -115,7 +147,7 @@ pub(super) fn render_node(node: &MathNode, ctx: &ViewCtx) -> AnyView {
                 .map_or_else(|| text.clone(), |st| apply_unicode_math_alphabet(text, st));
             AnyView::new(Text(rendered).style(ctx.text_style(false)))
         }
-        MathNode::Operator(op) => render_operator(op, ctx),
+        MathNode::Operator(op) => render_operator(op, true, ctx),
         MathNode::Space(sp) => {
             let scale = if ctx.compact { 0.75 } else { 1.0 };
             let px = (sp.em_width() * ctx.font_size * scale).max(0.0);
@@ -158,18 +190,81 @@ pub(super) fn render_node(node: &MathNode, ctx: &ViewCtx) -> AnyView {
     }
 }
 
-fn render_operator(op: &str, ctx: &ViewCtx) -> AnyView {
-    let rel_pad = if ctx.compact { 0.12 } else { 0.20 };
-    let bin_pad = if ctx.compact { 0.08 } else { 0.14 };
-    let pad = match op {
-        "=" | "≠" | "<" | ">" | "≤" | "≥" | "≈" | "≡" | "→" | "←" | "⇒" | "⇐" | "⇔" | "⟹"
-        | "⟺" | "∈" | "∉" | "⊂" | "⊃" | "⊆" | "⊇" | "⊥" | "∥" => ctx.font_size * rel_pad,
-        "+" | "−" | "-" | "±" | "∓" | "×" | "÷" | "·" | "∪" | "∩" => ctx.font_size * bin_pad,
-        _ => 0.0,
-    };
+fn is_named_func_node(node: Option<&MathNode>) -> bool {
+    matches!(node, Some(MathNode::Text(t)) if lookup_named_function(t).is_some())
+}
+
+fn next_suppresses_func_space(next: Option<&MathNode>) -> bool {
+    match next {
+        None => true,
+        Some(MathNode::Operator(op)) => matches!(
+            op.as_str(),
+            "(" | "[" | "{" | ")" | "]" | "}" | "," | ";" | "." | "!" | "/"
+        ),
+        Some(MathNode::Delimited { .. }) => true,
+        _ => false,
+    }
+}
+
+fn render_named_function(
+    text: &str,
+    prev: Option<&MathNode>,
+    next: Option<&MathNode>,
+    ctx: &ViewCtx,
+) -> AnyView {
+    let pad = ctx.font_size * if ctx.compact { 0.12 } else { 0.16 };
     let mut st = ctx.text_style(false);
-    if pad > 0.0 {
-        st = st.padding_x(pad);
+    if !prev_is_prefix_context(prev) && !is_named_func_node(prev) {
+        st = st.padding_left(pad);
+    }
+    if !next_suppresses_func_space(next) {
+        st = st.padding_right(pad);
+    }
+    let rendered = ctx
+        .font_style
+        .map_or_else(|| text.to_owned(), |s| apply_unicode_math_alphabet(text, s));
+    AnyView::new(Text(rendered).style(st))
+}
+
+fn prev_is_prefix_context(prev: Option<&MathNode>) -> bool {
+    match prev {
+        None => true,
+        Some(MathNode::Operator(op)) => !matches!(op.as_str(), ")" | "]" | "}" | "!" | "′"),
+        Some(MathNode::BigOp { .. }) => true,
+        _ => false,
+    }
+}
+
+fn render_operator(op: &str, unary: bool, ctx: &ViewCtx) -> AnyView {
+    let rel_pad = if ctx.compact { 0.14 } else { 0.22 };
+    let bin_pad = if ctx.compact { 0.09 } else { 0.15 };
+    let mut st = ctx.text_style(false);
+    match op {
+        "," | ";" => {
+            st = st.padding_right(ctx.font_size * if ctx.compact { 0.12 } else { 0.18 });
+        }
+        "=" | "≠" | "<" | ">" | "≤" | "≥" | "≈" | "≡" | "≅" | "∼" | "≍" | "≪" | "≫" | "≺" | "≻"
+        | "⪯" | "⪰" | "→" | "←" | "↦" | "⇒" | "⇐" | "⇔" | "⟹" | "⟺" | "∈" | "∉" | "⊂" | "⊃"
+        | "⊆" | "⊇" | "⊥" | "∥" => {
+            st = st.padding_x(ctx.font_size * rel_pad);
+        }
+        "+" | "−" | "-" | "±" | "∓" => {
+            if !unary {
+                st = st.padding_x(ctx.font_size * bin_pad);
+            }
+        }
+        "×" | "÷" | "·" | "∪" | "∩" => {
+            st = st.padding_x(ctx.font_size * bin_pad);
+        }
+        _ if op.len() > 1 && op.chars().all(|c| c.is_ascii_alphabetic()) => {
+            let word_pad = ctx.font_size * if ctx.compact { 0.08 } else { 0.14 };
+            st = if unary {
+                st.padding_right(word_pad)
+            } else {
+                st.padding_x(word_pad)
+            };
+        }
+        _ => {}
     }
     AnyView::new(Text(op.to_owned()).style(st))
 }
@@ -211,38 +306,55 @@ fn render_frac(
 }
 
 fn render_sqrt(index: Option<&MathNode>, radicand: &MathNode, ctx: &ViewCtx) -> AnyView {
-    let rule_h = (ctx.font_size * 0.06).max(1.0);
+    let rule_h = (ctx.font_size * 0.055).max(1.0);
     let mut parts: Vec<AnyView> = Vec::with_capacity(3);
     if let Some(idx) = index {
         let mut idx_ctx = ctx.script();
-        idx_ctx.font_size = (ctx.font_size * 0.58).max(ctx.min_font_size);
+        idx_ctx.font_size = (ctx.font_size * 0.56).max(ctx.min_font_size);
         parts.push(AnyView::new(
             Node::new()
                 .style(
                     TypedStyle::new()
                         .align_self(AlignSelf::FlexStart)
-                        .padding_right(ctx.font_size * 0.04),
+                        .padding_right(ctx.font_size * 0.03),
                 )
                 .child(render_node(idx, &idx_ctx)),
         ));
     }
     parts.push(AnyView::new(
-        Text("√").style(ctx.text_style(false).font_size(ctx.font_size * 1.12)),
+        Text("√").style(
+            ctx.text_style(false)
+                .font_size(ctx.font_size * 1.10)
+                .line_height_ratio(1.15),
+        ),
     ));
     let overbar = Node::new().style(
         TypedStyle::new()
             .width_pct(100.0)
             .height_px(rule_h)
+            .margin_bottom(ctx.font_size * 0.04)
             .bg(ctx.rule_color()),
     );
+    let radicand_box = Node::new()
+        .style(
+            TypedStyle::new()
+                .padding_left(ctx.font_size * 0.06)
+                .padding_right(ctx.font_size * 0.08),
+        )
+        .child(render_node(radicand, ctx));
     parts.push(AnyView::new(
         Node::new()
-            .style(TypedStyle::col().align_items(FlexAlign::Stretch))
-            .children(vec![AnyView::new(overbar), render_node(radicand, ctx)]),
+            .style(
+                TypedStyle::col()
+                    .align_items(FlexAlign::Stretch)
+                    .margin_top(-ctx.font_size * 0.045)
+                    .margin_left(-ctx.font_size * 0.11),
+            )
+            .children(vec![AnyView::new(overbar), AnyView::new(radicand_box)]),
     ));
     AnyView::new(
         Node::new()
-            .style(TypedStyle::row().align_items(FlexAlign::Center))
+            .style(TypedStyle::row().align_items(FlexAlign::FlexStart))
             .children(parts),
     )
 }
@@ -254,14 +366,18 @@ fn render_script(
     ctx: &ViewCtx,
 ) -> AnyView {
     let sc = ctx.script();
-    let script_pad_l = ctx.font_size * if ctx.compact { 0.02 } else { 0.03 };
+    let script_pad_l = ctx.font_size * if ctx.compact { 0.01 } else { 0.02 };
+    let script_pad_r = ctx.font_size * if ctx.compact { 0.03 } else { 0.05 };
+    let shift = ctx.font_size * if ctx.compact { 0.24 } else { 0.30 };
     let script_view = match (sup, sub) {
         (Some(s), None) => AnyView::new(
             Node::new()
                 .style(
                     TypedStyle::new()
                         .align_self(AlignSelf::FlexStart)
-                        .padding_left(script_pad_l),
+                        .margin_bottom(shift)
+                        .padding_left(script_pad_l)
+                        .padding_right(script_pad_r),
                 )
                 .child(render_node(s, &sc)),
         ),
@@ -270,18 +386,21 @@ fn render_script(
                 .style(
                     TypedStyle::new()
                         .align_self(AlignSelf::FlexEnd)
-                        .padding_left(script_pad_l),
+                        .margin_top(shift)
+                        .padding_left(script_pad_l)
+                        .padding_right(script_pad_r),
                 )
                 .child(render_node(s, &sc)),
         ),
         (Some(u), Some(l)) => {
-            let gap = ctx.font_size * if ctx.compact { 0.14 } else { 0.22 };
+            let gap = ctx.font_size * if ctx.compact { 0.10 } else { 0.14 };
             AnyView::new(
                 Node::new()
                     .style(
                         TypedStyle::col()
                             .align_items(FlexAlign::FlexStart)
                             .padding_left(script_pad_l)
+                            .padding_right(script_pad_r)
                             .gap(gap),
                     )
                     .children(vec![render_node(u, &sc), render_node(l, &sc)]),
@@ -311,9 +430,8 @@ fn render_big_op(
     } else {
         ctx.font_size * if ctx.compact { 1.05 } else { 1.15 }
     };
-    let op_view = AnyView::new(
-        Text(symbol.to_owned()).style(ctx.text_style(false).font_size(op_size)),
-    );
+    let op_view =
+        AnyView::new(Text(symbol.to_owned()).style(ctx.text_style(false).font_size(op_size)));
     let stacked = match limits {
         LimitsMode::Limits => true,
         LimitsMode::NoLimits => false,
@@ -355,16 +473,17 @@ fn render_big_op(
                     .children(side),
             ));
         }
-        let pad_r = ctx.font_size * if ctx.compact { 0.06 } else { 0.12 };
-        AnyView::new(
-            Node::new()
-                .style(
-                    TypedStyle::row()
-                        .align_items(FlexAlign::Center)
-                        .padding_right(pad_r),
-                )
-                .children(row_children),
-        )
+        let pad_x = ctx.font_size * if ctx.compact { 0.07 } else { 0.12 };
+        let row_style = if is_word {
+            TypedStyle::row()
+                .align_items(FlexAlign::Center)
+                .padding_x(pad_x)
+        } else {
+            TypedStyle::row()
+                .align_items(FlexAlign::Center)
+                .padding_right(pad_x)
+        };
+        AnyView::new(Node::new().style(row_style).children(row_children))
     }
 }
 
@@ -395,20 +514,24 @@ fn render_accent(kind: AccentKind, body: &MathNode, ctx: &ViewCtx) -> AnyView {
     let children = match kind {
         AccentKind::Underline => vec![
             body_view,
-            AnyView::new(Node::new().style(
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .height_px(rule_h)
-                    .bg(ctx.rule_color()),
-            )),
+            AnyView::new(
+                Node::new().style(
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .height_px(rule_h)
+                        .bg(ctx.rule_color()),
+                ),
+            ),
         ],
         AccentKind::Bar | AccentKind::Overline => vec![
-            AnyView::new(Node::new().style(
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .height_px(rule_h)
-                    .bg(ctx.rule_color()),
-            )),
+            AnyView::new(
+                Node::new().style(
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .height_px(rule_h)
+                        .bg(ctx.rule_color()),
+                ),
+            ),
             body_view,
         ],
         _ => {
@@ -420,12 +543,28 @@ fn render_accent(kind: AccentKind, body: &MathNode, ctx: &ViewCtx) -> AnyView {
                 AccentKind::Ddot => "¨",
                 AccentKind::Bar | AccentKind::Overline | AccentKind::Underline => "",
             };
-            vec![
-                AnyView::new(
-                    Text(mark).style(ctx.text_style(false).font_size(ctx.font_size * 0.72)),
-                ),
-                body_view,
-            ]
+            return AnyView::new(
+                Node::new()
+                    .style(
+                        TypedStyle::new()
+                            .position_relative()
+                            .display(nativeview_tables::tables::Display::InlineFlex)
+                            .align_items(FlexAlign::Center),
+                    )
+                    .children(vec![
+                        body_view,
+                        AnyView::new(
+                            Text(mark).style(
+                                ctx.text_style(false)
+                                    .font_size(ctx.font_size * 0.72)
+                                    .line_height_ratio(1.0)
+                                    .position_absolute()
+                                    .inset_top_px(-ctx.font_size * 0.32)
+                                    .inset_left_px(ctx.font_size * 0.12),
+                            ),
+                        ),
+                    ]),
+            );
         }
     };
     AnyView::new(
@@ -470,7 +609,9 @@ fn render_matrix(env: MatrixEnv, rows: &[Vec<MathNode>], ctx: &ViewCtx) -> AnyVi
                         .min_width_px(col_widths[c]);
                     if env == MatrixEnv::Aligned {
                         if c % 2 == 1 && c + 1 < ncols {
-                            st = st.padding_right(ctx.font_size * if ctx.compact { 0.50 } else { 0.80 });
+                            st = st.padding_right(
+                                ctx.font_size * if ctx.compact { 0.50 } else { 0.80 },
+                            );
                         }
                     } else {
                         st = st.padding_x(cell_pad_x);

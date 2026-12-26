@@ -62,6 +62,26 @@ fn event_bubbles(ev: ValidatedEvent<'_>) -> bool {
     }
 }
 
+#[cfg(feature = "origins")]
+fn inert_component_preview_wrapper(store: &NodeStore, mut id: NodeId) -> Option<NodeId> {
+    for _ in 0..MAX_TREE_DEPTH {
+        if !store.is_live(id) {
+            return None;
+        }
+        if store
+            .try_row::<nativeview_tables::tables::DebugId>(id)
+            .is_some_and(|d| d.test_id() == crate::origins::component_page::INERT_PREVIEW_TEST_ID)
+        {
+            return Some(id);
+        }
+        match store.parent(id) {
+            Some(p) if p != id => id = p,
+            _ => return None,
+        }
+    }
+    None
+}
+
 impl EventRegistry {
     /// Dispatches a validated event batch against `store` with **0 heap allocations** on steady
     /// state bubbling and automatic re-entrant buffering via `EventBatchBuf`.
@@ -188,10 +208,36 @@ impl EventRegistry {
                 }
             }
 
+            let bubbles = event_bubbles(ev);
+            let is_key_down = ev.table() == NV_TABLE_INTERACTION
+                && ev.interaction() == Some(InteractionEvent::KeyDown);
+            let is_close_key = is_key_down && ev.is_close_request_key_down();
+
+            // Suppress ALL user/input/keyboard/focus/change/submit/scroll/drag/gesture/custom
+            // events targeting nodes inside an inert Component Page preview cell (preserving only
+            // layout measurement events, and letting Escape/Tab bypass preview nodes to reach the
+            // enclosing Component Page overlay root).
+            #[cfg(feature = "origins")]
+            let inert_wrapper = if ev.table() != NV_TABLE_LAYOUT && !target.is_null() {
+                inert_component_preview_wrapper(store, target)
+            } else {
+                None
+            };
+            #[cfg(feature = "origins")]
+            if inert_wrapper.is_some()
+                && !(is_key_down && matches!(ev.key(), "Escape" | "Tab"))
+            {
+                continue;
+            }
+
             if ev.table() == NV_TABLE_INTERACTION {
                 self.pointer_captures.observe(store, &ev);
             }
-            if !self.interceptors.is_empty() && self.interceptors.matches(&ev) {
+            #[cfg(feature = "origins")]
+            let skip_interceptors = inert_wrapper.is_some();
+            #[cfg(not(feature = "origins"))]
+            let skip_interceptors = false;
+            if !skip_interceptors && !self.interceptors.is_empty() && self.interceptors.matches(&ev) {
                 let mut icx = super::ViewInputCtx::new(store);
                 let d = self.interceptors.run(&ev, |hook| hook.intercept(&ev, &mut icx));
                 any_handled |= icx.changed();
@@ -210,11 +256,6 @@ impl EventRegistry {
                     continue;
                 }
             }
-
-            let bubbles = event_bubbles(ev);
-            let is_key_down = ev.table() == NV_TABLE_INTERACTION
-                && ev.interaction() == Some(InteractionEvent::KeyDown);
-            let is_close_key = is_key_down && ev.is_close_request_key_down();
 
             // Suppress `ScrollEvent::Snap` callbacks on disabled nodes/subtrees (matching
             // `dispatch_haptic_event` and native hosts).
@@ -253,7 +294,17 @@ impl EventRegistry {
             let mut propagation_stopped = false;
             let mut default_prevented = false;
 
+            #[cfg(feature = "origins")]
+            let mut passed_inert = inert_wrapper.is_none();
+
             for &nid in &chain[..chain_len] {
+                #[cfg(feature = "origins")]
+                if !passed_inert {
+                    if Some(nid) == inert_wrapper {
+                        passed_inert = true;
+                    }
+                    continue;
+                }
                 if !store.is_live(nid) || !store.is_connected(nid) {
                     continue;
                 }
@@ -262,7 +313,7 @@ impl EventRegistry {
                     continue;
                 }
                 let (ran_any, stopped, prevented) =
-                    self.invoke_matched(store, target, nid, ev, &matched);
+                    self.invoke_matched(store, target, nid, ev, &matched, default_prevented);
                 if ran_any {
                     invoked = true;
                     propagation_stopped |= stopped;
@@ -281,11 +332,33 @@ impl EventRegistry {
                 && !propagation_stopped
                 && !self.global_key_targets.is_empty()
             {
+                // Prioritize open `OverlayLayer::Modal` global targets in LIFO order first so a
+                // topmost modal (such as the Component Page overlay) receives Escape before
+                // earlier app-level global shortcut listeners, while preserving FIFO (oldest-first)
+                // dispatch order for all non-modal global listeners.
                 let mut globals: SmallVec<[NodeId; 8]> = SmallVec::new();
+                for &gid in self.global_key_targets.iter().rev() {
+                    if store.is_live(gid)
+                        && store.is_connected(gid)
+                        && !chain[..chain_len].contains(&gid)
+                        && nativeview_engine::semantics::is_open_modal(
+                            store,
+                            &nativeview_engine::semantics::StaticSemanticOracle,
+                            gid,
+                        )
+                    {
+                        globals.push(gid);
+                    }
+                }
                 for &gid in &self.global_key_targets {
                     if store.is_live(gid)
                         && store.is_connected(gid)
                         && !chain[..chain_len].contains(&gid)
+                        && !nativeview_engine::semantics::is_open_modal(
+                            store,
+                            &nativeview_engine::semantics::StaticSemanticOracle,
+                            gid,
+                        )
                     {
                         globals.push(gid);
                     }
@@ -299,7 +372,7 @@ impl EventRegistry {
                         continue;
                     }
                     let (ran_any, stopped, prevented) =
-                        self.invoke_matched(store, target, gid, ev, &matched);
+                        self.invoke_matched(store, target, gid, ev, &matched, default_prevented);
                     if ran_any {
                         invoked = true;
                         propagation_stopped |= stopped;
@@ -373,8 +446,12 @@ impl EventRegistry {
         current_target: NodeId,
         ev: ValidatedEvent<'_>,
         matched: &[(ScopeId, EventListener)],
+        already_default_prevented: bool,
     ) -> (bool, bool, bool) {
         let mut cx = EventCx::new(ev, target, current_target, store, self);
+        if already_default_prevented {
+            cx.prevent_default();
+        }
         let mut ran_any = false;
         for (scope, handler) in matched {
             if !is_scope_alive(*scope) || is_scope_faulted(*scope) {

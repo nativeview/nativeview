@@ -8,6 +8,7 @@ use nativeview_engine::devtools::{
 };
 use nativeview_reactive::{untrack, LocalSignal, ReadSignal};
 
+use super::component_page::ComponentPageControlState;
 use super::value::{source_values, Value};
 use crate::state::DevToolsState;
 
@@ -43,6 +44,8 @@ pub(crate) struct SourceEditing {
     variant_draft: LocalSignal<String>,
     variant_error: LocalSignal<Option<String>>,
     variant_gen: LocalSignal<u32>,
+    /// Component Page overlay toggle and surroundings state.
+    pub(crate) component_page: ComponentPageControlState,
 }
 
 impl SourceEditing {
@@ -62,11 +65,24 @@ impl SourceEditing {
             variant_draft: LocalSignal::new(String::new()),
             variant_error: LocalSignal::new(None),
             variant_gen: LocalSignal::new(0),
+            component_page: ComponentPageControlState::new(),
         }
     }
 }
 
 impl DevToolsState {
+    /// Sends a raw [`SourceRequest`] to `nv dev` and hands the full [`DevToolsResponse`] to `then`.
+    pub(crate) fn ask_raw_source(
+        &self,
+        request: SourceRequest,
+        then: impl FnOnce(DevToolsResponse) + 'static,
+    ) {
+        match self.source_fn() {
+            Some(ask) => ask(request, Box::new(then)),
+            None => then(self.request(&DevToolsRequest::Source(request))),
+        }
+    }
+
     /// Asks `nv dev`. The DevTools of a host that has no connection of its own ask through the
     /// transport, which passes `nv dev` anyway.
     fn ask_source(&self, request: SourceRequest, then: impl FnOnce(&Self, Result<SourceAnswer, String>) + 'static) {

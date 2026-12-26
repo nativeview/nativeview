@@ -121,6 +121,20 @@ Press **New variant** in the **Source** section (or pass `--new-variant <NAME>` 
 cargo nv debug source edit src/page.rs:14:9 --new-variant Compact
 ```
 
+### Component page
+
+Select any element inside a component and press **Component Page** in the **Source** section to inspect that component in isolation over the live app. The overlay runs inside the selected use's reactive scope, so ambient themes, stores, and contexts resolve the same way they do on screen.
+
+- **Variants and axes**: renders one instance for each variant on the primary axis and one row for each remaining enum or boolean axis, highlighting the selected use's active case.
+- **Interactive states**: renders the selected use in default, hover, active, focus, and disabled states side by side.
+- **Surroundings**: switch light or dark mode, high contrast, text scale, and preview width from the DevTools bar without remounting the overlay.
+- **Live edits**: editing a class string in a variant arm updates every instance of that variant on the component page at the same time.
+- **Non-repeatable inputs**: `AnyView` children appear as labelled slot placeholders. Components with non-repeatable inputs such as move-only closures, or components not currently mounted on screen, display a data view listing their props, axes, call sites, and any non-repeatable inputs by name.
+
+```bash title="Inspect a component's props, recipe, and uses from the command line"
+cargo nv debug source component KpiCard
+```
+
 <LangOnly lang="rust">
 
 ## Writing a Runtime DevTools Plugin

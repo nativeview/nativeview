@@ -54,7 +54,7 @@ pub fn FileSearch(files: Vec<(&'static str, &'static [u8])>) -> impl View {
     );
 
     view! {
-        Node(style: TypedStyle::col().width_px(320.0).gap(12.0)) {
+        Node(style: TypedStyle::col().width_px(320.0).max_width_pct(100.0).gap(12.0)) {
             Input(
                 test_id: "file-search",
                 label: "Search your files",

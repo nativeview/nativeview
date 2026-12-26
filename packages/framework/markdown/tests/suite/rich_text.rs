@@ -233,30 +233,30 @@ fn widget_boxes_partition_paragraph_into_contiguous_segments() {
         assert_eq!(store.is_inline_context_root(child), i % 2 == 0, "child {i}");
     }
     assert!(segments.iter().all(|&s| store.is_inline_context_root(s)));
-    // Words between widgets stay in one segment (never one flex box per word); widget-adjacent
-    // edge spaces are pinned as no-break spaces so block layout cannot trim them.
+    // Words between widgets stay in one inline segment (never one flex box per word) and preserve
+    // normal ASCII edge spaces so inline-flow paragraphs wrap naturally next to widgets.
     assert_eq!(
-        paragraph_root_of(store, "\u{a0}middle "),
+        paragraph_root_of(store, " middle "),
         paragraph_root_of(store, "words")
     );
     assert_eq!(
         paragraph_root_of(store, "words"),
-        paragraph_root_of(store, " here\u{a0}")
+        paragraph_root_of(store, " here ")
     );
     // A host inline-code override is a run of the surrounding segment: `after`, `Sym`, and the
     // trailing comma share one paragraph root, so they wrap together.
     let sym = store.get_by_test_id("host-sym").expect("host run");
     assert!(store.is_inline(sym));
     let sym_root = ancestor_where(store, sym, |id| store.is_inline_context_root(id));
-    assert_eq!(sym_root, Some(paragraph_root_of(store, "\u{a0}after ")));
-    assert_eq!(sym_root, Some(paragraph_root_of(store, ", tail\u{a0}")));
+    assert_eq!(sym_root, Some(paragraph_root_of(store, " after ")));
+    assert_eq!(sym_root, Some(paragraph_root_of(store, ", tail ")));
     // A link containing an image renders as one boxed link row with its own text segment.
     let boxed = direct[5];
     assert_eq!(
         store.try_row::<Accessibility>(boxed).and_then(|a| a.role()),
         Some(AriaRole::Link)
     );
-    let see_root = paragraph_root_of(store, "see\u{a0}");
+    let see_root = paragraph_root_of(store, "see ");
     assert!(ancestor_where(store, see_root, |id| id == boxed).is_some());
     for &s in &segments {
         assert_eq!(effective_user_select(store, s), UserSelect::Text);

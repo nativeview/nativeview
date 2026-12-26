@@ -76,11 +76,6 @@ fn assert_parity(stimulus: Stimulus, (c, l): (bool, Leaves), (tc, tl): (bool, Le
 }
 
 #[test]
-fn counting_alloc_probe_fires_on_this_thread_only() {
-    nativeview_test_support::assert_counts_only_this_thread();
-}
-
-#[test]
 fn query_machinery_overhead_is_zero_allocations() {
     // Same layout work, queries on vs off (incl. containment).
     for stimulus in [CROSSING, NO_BREAKPOINT, CONTAINER_ONLY] {

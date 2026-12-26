@@ -114,6 +114,8 @@ pub enum MathFontStyle {
     Calligraphic,
     /// Blackboard bold (`\mathbb`).
     BlackboardBold,
+    /// Fraktur (`\mathfrak`).
+    Fraktur,
     /// Sans-serif (`\mathsf`).
     SansSerif,
     /// Monospace typewriter (`\mathtt`).

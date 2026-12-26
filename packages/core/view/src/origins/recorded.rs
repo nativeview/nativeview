@@ -119,6 +119,12 @@ impl<const N: usize> ComponentOrigin<N> {
     pub fn give(&mut self, input: usize) {
         self.inputs[input] = Some(Location::caller());
     }
+
+    /// The place where this component use was constructed, if recorded.
+    #[inline]
+    pub fn used(self) -> Option<Place> {
+        self.used
+    }
 }
 
 impl<const N: usize> Default for ComponentOrigin<N> {

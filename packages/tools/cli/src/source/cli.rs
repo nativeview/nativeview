@@ -1,7 +1,10 @@
 //! `nv debug source`: changes the source of the running app from a terminal.
 
 use clap::{Args, Subcommand};
-use nativeview_engine::devtools::{SourceAnswer, SourceChange, SourceEdit, SourcePlace, SourceRequest};
+use nativeview_engine::devtools::{
+    ComponentInfo, ComponentQuery, SourceAnswer, SourceChange, SourceEdit, SourcePlace,
+    SourceRequest,
+};
 
 /// A change of the source, shown on every connected host.
 #[derive(Subcommand, Debug, Clone)]
@@ -26,6 +29,11 @@ pub(crate) enum SourceAction {
     Open {
         /// `FILE:LINE:COLUMN`.
         place: String,
+    },
+    /// Inspect a `#[component]` definition (props, recipe axes/slots, uses, shared styles).
+    Component {
+        /// Component name (e.g. `KpiCard`) or `FILE:LINE:COLUMN`.
+        target: String,
     },
 }
 
@@ -71,6 +79,7 @@ impl SourceAction {
             Self::Undo => SourceRequest::Undo,
             Self::Redo => SourceRequest::Redo,
             Self::Open { place } => SourceRequest::Open(parse_place(place)?),
+            Self::Component { target } => SourceRequest::Component(parse_component_query(target)?),
         })
     }
 }
@@ -112,6 +121,61 @@ pub(crate) fn parse_place(text: &str) -> Result<SourcePlace, String> {
     let (col, line) = (number()?, number()?);
     let file = parts.next().filter(|file| !file.is_empty()).ok_or_else(error)?;
     Ok(SourcePlace { file: file.to_owned(), now: Some((line, col)), ..SourcePlace::default() })
+}
+
+/// Parses either `FILE:LINE:COLUMN` or a bare component identifier into a [`ComponentQuery`].
+pub(crate) fn parse_component_query(target: &str) -> Result<ComponentQuery, String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err("expected a component name or FILE:LINE:COLUMN".to_owned());
+    }
+    if let Ok(place) = parse_place(trimmed) {
+        Ok(ComponentQuery::Place(place))
+    } else {
+        Ok(ComponentQuery::Name(trimmed.to_owned()))
+    }
+}
+
+pub(crate) fn print_component_info(info: &ComponentInfo) {
+    println!("{}  {}:{}:{}", info.name, info.file, info.line, info.col);
+    if !info.props.is_empty() {
+        println!("  props:");
+        for prop in &info.props {
+            let status = if prop.required {
+                "required".to_owned()
+            } else if let Some(ref def) = prop.default {
+                format!("default = {def}")
+            } else {
+                "optional".to_owned()
+            };
+            println!("    {}: {} ({status})", prop.name, prop.ty);
+        }
+    }
+    if let Some(ref recipe) = info.recipe {
+        println!("  recipe: {}  slots=[{}]", recipe.name, recipe.slots.join(", "));
+        for axis in &recipe.axes {
+            let def = axis.default.as_deref().unwrap_or("-");
+            println!(
+                "    axis {}: {} = [{}] (default: {def})",
+                axis.name,
+                axis.enum_name,
+                axis.cases.join(", ")
+            );
+        }
+    }
+    if !info.uses.is_empty() {
+        println!("  uses ({}):", info.uses.len());
+        for u in &info.uses {
+            let args: Vec<String> = u.args.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+            println!("    {}:{}:{} ({})", u.file, u.line, u.col, args.join(", "));
+        }
+    }
+    if !info.shared.is_empty() {
+        println!("  shared styles ({}):", info.shared.len());
+        for s in &info.shared {
+            println!("    {}  {}", s, s.code.as_deref().unwrap_or(""));
+        }
+    }
 }
 
 pub(crate) fn print_answer(answer: &SourceAnswer) {

@@ -1,7 +1,10 @@
 #pragma once
 
+#include "check.hpp"
+
 #include <nv/windows/host.hpp>
 
+#include <nv/host/app_state.hpp>
 #include <nv/host/nv02_writer.hpp>
 #include <nv/host/testing/scratch_dir.hpp>
 #include <nv/host/testing/scripted_app.hpp>
@@ -18,18 +21,14 @@
 #include <utility>
 #include <vector>
 
-#define NV_CHECK(expr)                                                                         \
-  do {                                                                                          \
-    if (!(expr)) {                                                                              \
-      std::cerr << "NV_CHECK failed at " << __FILE__ << ":" << __LINE__ << ": " #expr << "\n"; \
-      std::abort();                                                                             \
-    }                                                                                           \
-  } while (0)
-
 namespace nv::win::test {
 
 using host::testing::ScratchDir;
 using host::testing::ScriptedApp;
+
+inline std::string kitchen_sink_path() {
+  return host::app_state::env("NV_TEST_KITCHEN_SINK_DYLIB");
+}
 
 #if defined(_WIN32)
 /// Dispatches up to 200 queued Win32 messages on this thread (bounded so a self-reposting

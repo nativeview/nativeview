@@ -233,6 +233,9 @@ fn hidden_input_and_display_none_nodes_have_zero_layout_paint_hit_and_reject_foc
             &mut self,
             _new_dylib_path: &Path,
             _surface_id: SurfaceId,
+            _generation: u64,
+            _base_generation: u64,
+            _place_remap: &[u8],
         ) -> Result<u64, DesktopHostError> {
             Ok(1)
         }

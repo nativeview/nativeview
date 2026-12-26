@@ -320,6 +320,46 @@ fn interrupted_uploads_are_repeated_only_when_that_is_safe() {
     assert_eq!(requests.load(Ordering::SeqCst), 3);
 }
 
+fn journal_entries(state: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
+    std::fs::read_dir(state)
+        .unwrap()
+        .flat_map(|journal| std::fs::read_dir(journal.unwrap().path()).unwrap())
+        .map(Result::unwrap)
+}
+
+fn contains_secret(file: &std::fs::DirEntry) -> bool {
+    let secret = b"secret-token";
+    let content = std::fs::read(file.path()).unwrap();
+    content.windows(secret.len()).any(|part| part == secret)
+}
+
+fn assert_sanitized_journal(state: &Path, expected_records: usize) {
+    let mut records = 0;
+    for file in journal_entries(state) {
+        // An open session locks this empty file. Windows denies even a read at EOF.
+        if file.file_name() == "lock" {
+            assert_eq!(
+                file.metadata().unwrap().len(),
+                0,
+                "lock must contain no data"
+            );
+            continue;
+        }
+        assert!(!contains_secret(&file), "credentials in {:?}", file.path());
+        if file.path().extension().is_some_and(|x| x == "transfer") {
+            records += 1;
+            let metadata = file.metadata().unwrap();
+            assert!(metadata.len() > 0, "empty record at {:?}", file.path());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+            }
+        }
+    }
+    assert_eq!(records, expected_records);
+}
+
 #[test]
 fn a_paused_download_stays_paused_across_runs() {
     let sink = EventSinkGuard::install();
@@ -351,17 +391,15 @@ fn a_paused_download_stays_paused_across_runs() {
         )
         .unwrap();
     received(&sink, &id, 1);
-    let is_on_disk = || {
-        let journals = std::fs::read_dir(&state).unwrap().flatten();
-        let mut files = journals.flat_map(|dir| std::fs::read_dir(dir.path()).unwrap().flatten());
-        files.any(|file| {
-            let content = std::fs::read(file.path()).unwrap_or_default();
-            content.windows(12).any(|part| part == b"secret-token")
-        })
-    };
-    assert!(is_on_disk(), "a running transfer may have to continue");
+    // A checkpoint may be replacing a temporary file. Only a published record can resume.
+    assert!(
+        journal_entries(&state).any(|file| {
+            file.path().extension().is_some_and(|x| x == "transfer") && contains_secret(&file)
+        }),
+        "a running transfer may have to continue"
+    );
     let token = pause(&mut engine, &id);
-    assert!(!is_on_disk(), "resuming brings its own headers");
+    assert_sanitized_journal(&state, 2);
     pause(&mut engine, &scheduled);
     drop(engine);
 
@@ -494,28 +532,9 @@ fn a_closed_session_releases_its_journal_and_keeps_only_finished_results() {
             .wait_state(&running, HttpTransferState::Cancelled, WAIT)
             .is_some()
     );
-    let journal = std::fs::read_dir(&state).unwrap().next().unwrap().unwrap();
-    for file in std::fs::read_dir(journal.path()).unwrap().flatten() {
-        let content = std::fs::read(file.path()).unwrap();
-        assert!(
-            !content.windows(12).any(|w| w == b"secret-token"),
-            "a finished transfer keeps no credentials"
-        );
-        #[cfg(unix)]
-        if file.path().extension().is_some_and(|x| x == "transfer") {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-        }
-    }
+    assert_sanitized_journal(&state, 1);
     engine.ack_background_session("com.example/sync").unwrap();
-    assert_eq!(
-        std::fs::read_dir(journal.path())
-            .unwrap()
-            .flatten()
-            .filter(|f| f.path().extension().is_some_and(|x| x == "transfer"))
-            .count(),
-        0
-    );
+    assert_sanitized_journal(&state, 0);
 }
 
 #[test]

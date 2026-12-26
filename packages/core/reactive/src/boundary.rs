@@ -244,6 +244,16 @@ impl ErrorContext {
         self.inner.borrow().tripped
     }
 
+    /// Returns `true` while this boundary can absorb errors: either not yet tripped, or tripped
+    /// during the current flush before its fallback has called [`Self::take_pending_error`].
+    /// Once `take_pending_error()` has run (`tripped && pending_error.is_none()`), any subsequent
+    /// error (such as a fault thrown by the fallback itself) escalates to an enclosing boundary.
+    #[inline]
+    pub fn can_absorb_error_untracked(&self) -> bool {
+        let g = self.inner.borrow();
+        !g.tripped || g.pending_error.is_some()
+    }
+
     /// Returns the currently captured error (tracks reactive trigger).
     pub fn error(&self) -> Option<CapturedError> {
         let (err, trigger) = {
@@ -265,14 +275,23 @@ impl ErrorContext {
     }
 
     /// Records `error`, marks this boundary tripped, and notifies subscribers.
+    ///
+    /// If another error was already queued before [`Self::take_pending_error`] ran (e.g. a second
+    /// child component faulting in the same reactive flush), the first error is preserved without
+    /// triggering a redundant notification.
     pub fn record_error(&self, error: CapturedError) {
-        let trigger = {
+        let notify = {
             let mut g = self.inner.borrow_mut();
-            g.pending_error = Some(error);
+            let first = !g.tripped;
+            if g.pending_error.is_none() {
+                g.pending_error = Some(error);
+            }
             g.tripped = true;
-            g.trigger
+            first.then_some(g.trigger)
         };
-        trigger.notify();
+        if let Some(trigger) = notify {
+            trigger.notify();
+        }
     }
 
     /// Clears captured errors, resets `tripped = false`, clears fault state across this boundary's
@@ -334,8 +353,8 @@ impl ErrorBoundaryReset {
 }
 
 /// Throws `error` into the current scope: marks the current scope `faulted = true` and records
-/// the error on the nearest **non-tripped** enclosing [`ErrorContext`] (works identically on
-/// `wasm32` with `panic = "abort"` and native!).
+/// the error on the nearest enclosing [`ErrorContext`] that can still absorb errors (works
+/// identically on `wasm32` with `panic = "abort"` and native!).
 pub fn throw_error(error: impl Into<CapturedError>) {
     let captured = error.into();
     with_pinned_runtime(|rt| {
@@ -351,14 +370,14 @@ pub fn throw_ui_error(message: impl Into<String>) {
     throw_error(UiError::new(message));
 }
 
-/// Internal helper marking `scope` faulted and routing `error` to the nearest non-tripped
-/// enclosing [`ErrorContext`] (or `runtime.unhandled_error` if none exists).
+/// Internal helper marking `scope` faulted and routing `error` to the nearest enclosing
+/// [`ErrorContext`] that can still absorb errors (or `runtime.unhandled_error` if none exists).
 pub(crate) fn report_error_in_scope(rt: &Rc<RuntimeInner>, scope: ScopeId, error: CapturedError) {
     let target_ctx = {
         let mut core = rt.core.borrow_mut();
         let ctx = core.scopes.find_context_matching::<ErrorContext, ErrorContext>(
             scope,
-            |_sid, ctx| (!ctx.is_tripped_untracked()).then(|| ctx.clone()),
+            |_sid, ctx| ctx.can_absorb_error_untracked().then(|| ctx.clone()),
         );
         // Never mark `target_ctx.boundary_scope()` itself faulted so the boundary's own
         // fallback/recovery effects remain live!

@@ -175,6 +175,10 @@ impl SharedSources {
                 sources.open(&place)?;
                 return Ok(Started::Answered(DevToolsResponse::Source(sources.answer(&[], None))));
             }
+            SourceRequest::Component(query) => {
+                let info = sources.inspect_component(&query)?;
+                return Ok(Started::Answered(DevToolsResponse::Component(info)));
+            }
             SourceRequest::EndPreview => None,
             SourceRequest::Preview(edit) => {
                 let (path, text) = sources.preview(&edit)?;

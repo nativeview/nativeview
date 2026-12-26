@@ -12,6 +12,7 @@ mod enum_match;
 mod enum_resolve;
 mod extend;
 mod imports;
+mod inspect;
 mod match_pats;
 mod mod_paths;
 mod props_wire;
@@ -32,6 +33,10 @@ pub(crate) use component::{
     insert_variant_prop_change, locate_component, ComponentFn,
 };
 pub(crate) use extend::recipe_arm_at;
+pub use inspect::{
+    ComponentAxisSummary, ComponentPropSummary, ComponentRecipeSummary, ComponentSummary,
+    ComponentUseSummary,
+};
 
 /// A style expression inside a component that stays shared across all variants
 /// (`TypedStyle` builder chains, helper functions, `const` styles, or dynamic props).

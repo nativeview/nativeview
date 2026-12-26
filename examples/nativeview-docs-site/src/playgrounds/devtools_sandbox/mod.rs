@@ -307,6 +307,7 @@ impl SandboxEngine {
                 origins_of: &|nodes, fields| self.surface.origins_of(nodes, fields),
                 reactivity_graph: &|| self.surface.reactivity_graph_wire(),
                 animations: &Vec::new,
+                ..DevToolsContext::noop(vp)
             };
             let mut ro = ReadOnlyStore(self.surface.store());
             self.agent.handle(req, &mut ro, &ctx)

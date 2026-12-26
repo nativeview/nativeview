@@ -116,6 +116,8 @@ impl DesktopApp for HotAppSlot {
     fn origins_of(&self, nodes: &[nativeview_abi::NodeId], fields: bool) -> Vec<devtools::NodeOrigin> { devtools::ask_origins(nodes, fields, |q| self.inner.inspect(q)) }
     #[cfg(feature = "devtools")]
     fn reactivity_graph(&self) -> devtools::ReactiveGraphWire { devtools::ask_reactivity_graph(|q| self.inner.inspect(q)) }
+    #[cfg(feature = "devtools")]
+    fn component_page(&self, req: &devtools::ComponentPageRequest) -> Result<devtools::ComponentPageStatus, String> { devtools::ask_component_page(req, |q| self.inner.inspect(q)) }
     fn reload(&mut self, new_dylib_path: &Path, surface_id: SurfaceId, generation: u64, base_generation: u64, place_remap: &[u8]) -> Result<u64, DesktopHostError> {
         Ok(self.inner.reload(new_dylib_path, surface_id, generation, base_generation, place_remap)?)
     }

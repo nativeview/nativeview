@@ -165,10 +165,17 @@ fn has_shadow_focus(host_el: &web_sys::Element) -> bool {
     false
 }
 
+/// Whether `el` shows a document of its own. While focus is anywhere in that document, `el` is the
+/// `activeElement` of this one, and which element inside has it cannot be seen from here.
+#[inline]
+fn is_nested_document(el: &web_sys::Element) -> bool {
+    el.tag_name().eq_ignore_ascii_case("IFRAME")
+}
+
 /// Whether `active_el` is a focusable strict descendant of a live, visible, enabled, non-inert
 /// plugin host (`owns_children()`, plugin-owned inner HTML, or pre-hydration SSR `data-nv-html-hash`),
-/// or a Shadow host (`active_el == host_el`) whose open Shadow DOM holds focus, so focus inside its
-/// subtree is preserved across unrelated commits.
+/// a Shadow host (`active_el == host_el`) whose open Shadow DOM holds focus, or a nested document,
+/// so focus inside its subtree is preserved across unrelated commits.
 #[inline]
 fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(
     r: &crate::table_system::WebStoreRenderer,
@@ -179,7 +186,7 @@ fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(
     active_el: &web_sys::Element,
 ) -> bool {
     let owned_focus = if active_el.is_same_node(Some(host_el)) {
-        has_shadow_focus(host_el)
+        has_shadow_focus(host_el) || is_nested_document(host_el)
     } else {
         is_dom_focusable(active_el)
             && (r.registry().owns_children(store, id)
@@ -209,6 +216,7 @@ pub(crate) fn is_dom_focusable(el: &web_sys::Element) -> bool {
         .any(|t| tag.eq_ignore_ascii_case(t))
         || (tag.eq_ignore_ascii_case("A") && el.has_attribute("href"))
         || el.has_attribute("tabindex")
+        || is_nested_document(el)
         || el.dyn_ref::<web_sys::HtmlElement>().is_some_and(|h| h.is_content_editable())
 }
 

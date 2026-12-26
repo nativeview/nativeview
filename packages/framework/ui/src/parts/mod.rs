@@ -103,6 +103,8 @@ pub enum CardVariant {
     Subtle,
 }
 
+nativeview_abi::impl_variant_cases!(CardVariant => Elevated, Outlined, Subtle);
+
 /// Placement of a [`crate::Collapsible`] trigger relative to its expandable content region.
 ///
 /// Defined in [`crate::parts`] so copied `Collapsible` components share the exact same type as
@@ -134,6 +136,8 @@ pub enum ToolbarVariant {
     /// Translucent Liquid Glass bar (`nv.glass`) over backdrop content.
     Glass,
 }
+
+nativeview_abi::impl_variant_cases!(ToolbarVariant => Surface, Subtle, Transparent, Glass);
 
 /// Item entry rendered inside [`crate::DropdownMenu`] and [`crate::ContextMenu`].
 ///

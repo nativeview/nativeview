@@ -192,6 +192,9 @@ impl DesktopApp for TextMaturityApp {
         &mut self,
         _new_dylib_path: &Path,
         _surface_id: SurfaceId,
+        _generation: u64,
+        _base_generation: u64,
+        _place_remap: &[u8],
     ) -> Result<u64, DesktopHostError> {
         Ok(1)
     }

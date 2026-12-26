@@ -66,6 +66,10 @@ pub trait WebSessionApp: 'static {
         nativeview_engine::devtools::ReactiveGraphWire::default()
     }
 
+    /// Opens, updates surroundings of, queries, or closes the in-app Component Page overlay.
+    #[cfg(feature = "dev")]
+    fn component_page(&self, _req: &nativeview_engine::devtools::ComponentPageRequest) -> Result<nativeview_engine::devtools::ComponentPageStatus, String> { Err("component page unavailable".into()) }
+
     /// Polls ready async tasks/effects with `waker`, returning `true` if UI state changed.
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool;
 
@@ -274,6 +278,7 @@ impl WebSessionApp for ReactiveWebApp {
     #[cfg(feature = "dev")] fn reactivity_graph(&self) -> nativeview_engine::devtools::ReactiveGraphWire {
         self.app.surface().reactivity_graph_wire()
     }
+    #[cfg(feature = "dev")] fn component_page(&self, req: &nativeview_engine::devtools::ComponentPageRequest) -> Result<nativeview_engine::devtools::ComponentPageStatus, String> { self.app.surface().component_page(req) }
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool { self.app.poll_work(waker) }
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(events) }
     fn tick(&mut self, now_ms: u64) -> bool { self.app.tick(now_ms) }

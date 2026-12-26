@@ -33,6 +33,10 @@ pub enum ButtonVariant {
     Glass = 5,
 }
 
+nativeview_abi::impl_variant_cases!(
+    ButtonVariant => Primary, Secondary, Ghost, Destructive, Outline, Glass
+);
+
 impl ButtonVariant {
     /// Canonical lowercase token used in HTML `data-nv-button-variant` and diagnostics.
     #[inline]
@@ -96,6 +100,8 @@ pub enum ButtonSize {
     /// Prominent large control size for primary calls to action.
     Lg = 2,
 }
+
+nativeview_abi::impl_variant_cases!(ButtonSize => Sm, Md, Lg);
 
 impl ButtonSize {
     /// Canonical lowercase token used in HTML `data-nv-button-size` and diagnostics.

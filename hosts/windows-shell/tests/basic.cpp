@@ -176,21 +176,7 @@ void test_modules_hot_reload_and_state() {
 /// texts are laid out (non-empty rects), surface-point presses on its buttons count, and the
 /// count survives a hot reload.
 void test_live_kitchen_sink_if_configured() {
-  std::string path_str;
-#ifdef _MSC_VER
-  {
-    char* raw = nullptr;
-    size_t len = 0u;
-    if (_dupenv_s(&raw, &len, "NV_TEST_KITCHEN_SINK_DYLIB") == 0 && raw != nullptr) {
-      path_str.assign(raw);
-      std::free(raw);
-    }
-  }
-#else
-  if (const char* raw = std::getenv("NV_TEST_KITCHEN_SINK_DYLIB"); raw != nullptr) {
-    path_str.assign(raw);
-  }
-#endif
+  const std::string path_str = kitchen_sink_path();
   if (path_str.empty()) return;
   const char* path = path_str.c_str();
   const auto host_owner = make_host(WinHostConfig{.width = 1280.0f, .height = 800.0f});
@@ -565,52 +551,82 @@ void nv_test_win_runtime_os_live();
 void nv_test_win_window_hooks();
 #endif
 
-int main() {
+int main(int argc, char** argv) {
+  nv::win::test::configure_test_process();
+  struct Suite {
+    std::string_view name;
+    void (*run)();
+    bool needs_app = false;
+  };
+#define NV_SUITE(name) {#name, nv_test_win_##name}
+  static constexpr Suite suites[] = {
+      {"counter_model_and_events", test_counter_model_and_events},
+      {"modules_hot_reload_and_state", test_modules_hot_reload_and_state},
+      {"live_kitchen_sink", test_live_kitchen_sink_if_configured, true},
 #if defined(_WIN32)
-  // A failed `NV_CHECK` aborts: without this the debug CRT shows a modal "abort() has been called"
-  // dialog and ctest waits on it forever.
-  _set_abort_behavior(0u, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+      {"content_transition", nv_test_win_content_transition, true},
 #endif
-  test_counter_model_and_events();
-  test_modules_hot_reload_and_state();
-  test_live_kitchen_sink_if_configured();
+      {"damage_follows_moved_and_removed_children", test_damage_follows_moved_and_removed_children},
+      {"damage_follows_reparented_subtree", test_damage_follows_reparented_subtree},
+      {"damage_follows_transformed_resize", test_damage_follows_transformed_resize},
+      {"a11y_action_epoch_validation_and_batch_drain", test_a11y_action_epoch_validation_and_batch_drain},
+      NV_SUITE(media_and_input),
+      NV_SUITE(canvas_scroll_and_windows),
+      NV_SUITE(svg),
+      NV_SUITE(components),
+      NV_SUITE(toggle_progress),
+      NV_SUITE(checkbox_slider),
+      NV_SUITE(select_date_picker),
+      NV_SUITE(segmented_color_picker),
+      NV_SUITE(time_picker_stepper),
+      NV_SUITE(leaf_measure_pointer_parity),
+      NV_SUITE(keyboard_ime_and_frame0),
+      NV_SUITE(text_input_spans),
+      NV_SUITE(top_layer),
+      NV_SUITE(direct_modules),
+      NV_SUITE(webview_video),
+      NV_SUITE(desktop_menu),
 #if defined(_WIN32)
-  nv_test_win_content_transition();
+      NV_SUITE(conformance),
+      NV_SUITE(controls_hwnd),
+      NV_SUITE(text_input_selection),
+      NV_SUITE(direct2d),
+      NV_SUITE(d2d_parity),
+      NV_SUITE(direct2d_svg),
+      NV_SUITE(direct2d_transform),
+      NV_SUITE(direct2d_filters),
+      NV_SUITE(direct2d_corners),
+      NV_SUITE(direct2d_text_runs),
+      NV_SUITE(runtime_os_live),
+      NV_SUITE(window_hooks),
 #endif
-  test_damage_follows_moved_and_removed_children();
-  test_damage_follows_reparented_subtree();
-  test_damage_follows_transformed_resize();
-  test_a11y_action_epoch_validation_and_batch_drain();
-  nv_test_win_media_and_input();
-  nv_test_win_canvas_scroll_and_windows();
-  nv_test_win_svg();
-  nv_test_win_components();
-  nv_test_win_toggle_progress();
-  nv_test_win_checkbox_slider();
-  nv_test_win_select_date_picker();
-  nv_test_win_segmented_color_picker();
-  nv_test_win_time_picker_stepper();
-  nv_test_win_leaf_measure_pointer_parity();
-  nv_test_win_keyboard_ime_and_frame0();
-  nv_test_win_text_input_spans();
-  nv_test_win_top_layer();
-  nv_test_win_direct_modules();
-  nv_test_win_webview_video();
-  nv_test_win_desktop_menu();
-#if defined(_WIN32)
-  nv_test_win_conformance();
-  nv_test_win_controls_hwnd();
-  nv_test_win_text_input_selection();
-  nv_test_win_direct2d();
-  nv_test_win_d2d_parity();
-  nv_test_win_direct2d_svg();
-  nv_test_win_direct2d_transform();
-  nv_test_win_direct2d_filters();
-  nv_test_win_direct2d_corners();
-  nv_test_win_direct2d_text_runs();
-  nv_test_win_runtime_os_live();
-  nv_test_win_window_hooks();
-#endif
+  };
+#undef NV_SUITE
+
+  if (argc == 2 && std::string_view(argv[1]) == "--list") {
+    for (const auto& suite : suites) std::cout << suite.name << '\n';
+    return 0;
+  }
+  if (argc == 3 && std::string_view(argv[1]) == "--only") {
+    const std::string_view only = argv[2];
+    for (const auto& suite : suites) {
+      if (suite.name != only) continue;
+      if (suite.needs_app && nv::win::test::kitchen_sink_path().empty()) {
+        std::cerr << only << " requires NV_TEST_KITCHEN_SINK_DYLIB\n";
+        return 2;
+      }
+      suite.run();
+      std::cout << "nv_windows_shell_test (--only " << only << "): ok\n";
+      return 0;
+    }
+    std::cerr << "unknown suite '" << only << "' (see --list)\n";
+    return 2;
+  }
+  if (argc != 1) {
+    std::cerr << "usage: nv_windows_shell_test [--list | --only NAME]\n";
+    return 2;
+  }
+  for (const auto& suite : suites) suite.run();
   std::cout << "nv_windows_shell_test: ok\n";
   return 0;
 }

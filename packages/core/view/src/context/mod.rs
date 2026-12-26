@@ -190,6 +190,11 @@ impl<'a> MountCx<'a> {
     ) {
         #[cfg(feature = "devtools")]
         {
+            #[cfg(feature = "origins")]
+            if crate::origins::capture::in_component_page_mount() {
+                self.in_child_scope(f);
+                return;
+            }
             let parent_scope = current_scope_id();
             if let Some(child_scope) = create_child_scope_at(parent_scope, loc) {
                 let frame_id = self
@@ -240,6 +245,18 @@ impl<'a> MountCx<'a> {
             trace.note_places(crate::origins::ComponentPlaces::new(defined, origin, inputs));
         }
         crate::origins::enter(crate::origins::Writer::Component(defined))
+    }
+
+    /// Registers captured repeatable inputs for the mounting `#[component]` frame (`origins` only).
+    #[cfg(feature = "origins")]
+    #[doc(hidden)]
+    pub fn note_component_capture(
+        &mut self,
+        captured: crate::origins::capture::CapturedComponentUse,
+    ) {
+        if let Some(trace) = self.component_trace.as_deref_mut() {
+            trace.note_capture(captured);
+        }
     }
 
     /// Records the owning component frame for a newly created `node` (no-op without `devtools`).

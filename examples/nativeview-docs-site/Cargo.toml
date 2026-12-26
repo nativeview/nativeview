@@ -82,6 +82,10 @@ web = [
     "dep:nativeview-toggle-web",
     "dep:nativeview-video-web",
     "dep:nativeview-web-html-web",
+    "dep:nativeview-webview-web",
+    "dep:nativeview-filesystem-web",
+    "dep:nativeview-media-picker-web",
+    "dep:nativeview-share-web",
 ]
 island-frame0 = ["web", "dep:nativeview-example-kitchen-sink-app", "dep:nativeview-studio-workspace-app"]
 
@@ -160,6 +164,14 @@ nativeview-resources = { workspace = true }
 nativeview-style = { workspace = true, features = ["physics"] }
 nativeview-view = { version = "=0.2.0", path = "../../packages/core/view", features = ["macros"] }
 nativeview-web-html = { version = "=0.2.0", path = "../../packages/modules/web-html", features = ["view"] }
+nativeview-webview = { workspace = true }
+nativeview-filesystem = { workspace = true }
+nativeview-filesystem-web = { workspace = true, optional = true }
+nativeview-media-picker = { workspace = true }
+nativeview-media-picker-web = { workspace = true, optional = true }
+nativeview-share = { workspace = true }
+nativeview-share-web = { workspace = true, optional = true }
+nativeview-webview-web = { workspace = true, optional = true }
 nativeview-web-html-web = { workspace = true, optional = true }
 nativeview-island = { workspace = true }
 nativeview-island-web = { workspace = true, optional = true }

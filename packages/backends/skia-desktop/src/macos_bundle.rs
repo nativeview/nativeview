@@ -51,6 +51,7 @@ pub fn detect_macos_bundle() -> Option<BundleDefaults> {
     Some(defaults)
 }
 
+/// Returns `None` on platforms without macOS application bundles.
 #[cfg(not(target_os = "macos"))]
 pub fn detect_macos_bundle() -> Option<BundleDefaults> { None }
 

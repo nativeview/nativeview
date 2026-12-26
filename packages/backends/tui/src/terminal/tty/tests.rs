@@ -4,7 +4,6 @@
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::terminal::input::VtInputDecoder;
 
 #[test]
 fn terminal_size_clamping_enforces_dim_and_cell_budget() {
@@ -115,6 +114,7 @@ mod unix_tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+    use crate::terminal::input::VtInputDecoder;
     use crate::terminal::tty::unix::{
         create_wake_pipe, errno_ptr, handle_exit_signal, handle_tstp_signal, handle_winch_signal,
         immortal_wake_pipe, read_fd_with_wake, WAKE_PIPE_TX,

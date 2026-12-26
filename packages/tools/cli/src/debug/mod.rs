@@ -22,7 +22,7 @@ use nativeview_engine::devtools::{
 use crate::dev::control::ControlRequest;
 use crate::dev::session::discover_live_session;
 use crate::dev::wait::{resolve_dev_client_workspace_dirs, send_control_request};
-use crate::source::{print_answer, SourceAction};
+use crate::source::{print_answer, print_component_info, SourceAction};
 use plugin::PluginCliAction;
 
 #[derive(Subcommand, Debug, Clone)]
@@ -294,6 +294,20 @@ pub(crate) fn cmd_debug(opts: DebugOptions) {
             f.nv02_bytes.len()
         ),
         DevToolsResponse::Source(answer) => print_answer(answer),
+        DevToolsResponse::Component(info) => print_component_info(info),
+        DevToolsResponse::ComponentPage(status) => {
+            if status.open {
+                println!(
+                    "component page open: {} (uses={}, repeatable={}, axes={})",
+                    status.component.as_deref().unwrap_or("?"),
+                    status.active_uses,
+                    status.repeatable,
+                    status.axes.len()
+                );
+            } else {
+                println!("component page closed");
+            }
+        }
         DevToolsResponse::Ack { message, .. } => println!("{message}"),
         DevToolsResponse::Error { code, message } => {
             eprintln!("error ({code}): {message}");

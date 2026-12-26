@@ -115,3 +115,7 @@ pub enum BadgeVariant {
     /// muted ink text, and clean tracking).
     Hairline,
 }
+
+nativeview_abi::impl_variant_cases!(
+    BadgeVariant => Neutral, Accent, Success, Warning, Danger, Hairline
+);

@@ -68,7 +68,9 @@ assert!(CubicBezier::EASE_OUT.evaluate(0.5) > 0.5);
 - [`FlipFlight4D`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=FlipFlight4D), [`HeroRect`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=HeroRect) & [`FlipTransform`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=FlipTransform) — 4-axis spring-driven shared-element /
   FLIP flights with mid-flight retargeting, scroll shifting, and gesture scrubbing, plus
   [`inverse_child_scale`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=inverse_child_scale), [`compensated_border_radius`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=compensated_border_radius), and [`alpha_compensated_crossfade`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=alpha_compensated_crossfade).
-- [`RubberBandSpec`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=RubberBandSpec) — Asymptotic overscroll resistance with exact forward/inverse mapping.
+- [`RubberBandSpec`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=RubberBandSpec) & [`StretchResistance`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=StretchResistance) — Resistance against a pull, with and without a
+  limit, with exact forward/inverse mapping.
+- [`Tether`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=Tether) — A rigid body on an elastic strap that can be dragged, thrown and turned around.
 - [`SmoothWheelSpec`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=SmoothWheelSpec) — Step-size-invariant exponential smoothing for discrete wheel detents.
 - [`VelocityTracker`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=VelocityTracker) & [`VelocityTrackerConfig`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=VelocityTrackerConfig) — Zero-allocation EMA gesture velocity
   estimator.

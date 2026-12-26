@@ -4,18 +4,19 @@
 //! was written and how its signals are connected.
 
 use nativeview_abi::NodeId;
-use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
 
 use super::codec::diagnostics::{read_reactivity_graph, write_reactivity_graph};
 use super::codec::{
     read_components, read_place, write_components, write_place, DevToolsDecodeError, MAX_LIST,
     MIN_PLACE_BYTES,
 };
-use super::{FieldPlaces, NodeOrigin, ReactiveGraphWire};
+use super::{ComponentPageRequest, ComponentPageStatus, FieldPlaces, NodeOrigin, ReactiveGraphWire};
 
 const ORIGINS: u8 = 1;
 const ORIGINS_WITH_FIELDS: u8 = 2;
 const REACTIVITY: u8 = 3;
+const COMPONENT_PAGE: u8 = 4;
 
 /// Least size of an encoded [`NodeOrigin`]: no place, no components, no fields.
 const MIN_ORIGIN_BYTES: usize = 1 + 4 + 4;
@@ -46,11 +47,36 @@ pub fn ask_reactivity_graph(ask: impl FnOnce(&[u8]) -> Vec<u8>) -> ReactiveGraph
     read_graph(&ask(&[REACTIVITY])).unwrap_or_default()
 }
 
+/// Sends a [`ComponentPageRequest`] through `ask` (`NvInspectApi::inspect`) to open, update,
+/// query, or close the in-app Component Page overlay.
+pub fn ask_component_page(
+    req: &ComponentPageRequest,
+    ask: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> Result<ComponentPageStatus, String> {
+    let mut query = ByteWriter::with_capacity(64);
+    query.write_u8(COMPONENT_PAGE);
+    req.encode(&mut query).map_err(|e| e.to_string())?;
+    let reply = ask(&query.into_bytes());
+    if reply.is_empty() {
+        return Err("the running app was built without `origins` (Component Page unavailable)".to_owned());
+    }
+    let mut r = ByteReader::new(&reply);
+    let ok = r.read_bool().map_err(|e| e.to_string())?;
+    let res = if ok {
+        Ok(ComponentPageStatus::decode(&mut r).map_err(|e| e.to_string())?)
+    } else {
+        Err(r.read_string(DEFAULT_MAX_BYTES).map_err(|e| e.to_string())?)
+    };
+    r.finish().map_err(|e| e.to_string())?;
+    res
+}
+
 /// Answers a query in the app. A query it does not know gets an empty reply.
 pub fn answer_app_query(
     query: &[u8],
     origins_of: impl FnOnce(&[NodeId], bool) -> Vec<NodeOrigin>,
     reactivity_graph: impl FnOnce() -> ReactiveGraphWire,
+    component_page: impl FnOnce(&ComponentPageRequest) -> Result<ComponentPageStatus, String>,
 ) -> Vec<u8> {
     let mut reply = ByteWriter::with_capacity(256);
     let written = match query {
@@ -64,6 +90,21 @@ pub fn answer_app_query(
             write_origins(&mut reply, &origins_of(&nodes, *tag == ORIGINS_WITH_FIELDS))
         }
         [REACTIVITY] => write_reactivity_graph(&mut reply, &reactivity_graph()),
+        [COMPONENT_PAGE, payload @ ..] => {
+            let Ok(req) = ComponentPageRequest::decode_exact(payload) else {
+                return Vec::new();
+            };
+            match component_page(&req) {
+                Ok(status) => {
+                    reply.write_bool(true);
+                    status.encode(&mut reply)
+                }
+                Err(msg) => {
+                    reply.write_bool(false);
+                    reply.write_str_max(&msg, DEFAULT_MAX_BYTES)
+                }
+            }
+        }
         _ => return Vec::new(),
     };
     written.map_or_else(|_| Vec::new(), |()| reply.into_bytes())
@@ -145,7 +186,13 @@ mod tests {
     }
 
     fn app(query: &[u8]) -> Vec<u8> {
-        answer_app_query(query, origins, graph)
+        answer_app_query(query, origins, graph, |_| {
+            Ok(ComponentPageStatus {
+                open: true,
+                component: Some("Card".into()),
+                ..ComponentPageStatus::default()
+            })
+        })
     }
 
     fn nodes(count: u32) -> Vec<NodeId> {
@@ -160,6 +207,9 @@ mod tests {
             assert_eq!(ask_origins(&nodes, false, app), origins(&nodes, false));
         }
         assert_eq!(ask_reactivity_graph(app), graph());
+        let status = ask_component_page(&ComponentPageRequest::Status, app).unwrap();
+        assert!(status.open);
+        assert_eq!(status.component.as_deref(), Some("Card"));
     }
 
     #[test]

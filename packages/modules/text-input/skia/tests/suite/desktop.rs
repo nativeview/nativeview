@@ -415,6 +415,9 @@ impl nativeview_backend_skia_desktop::DesktopApp for CustomInputsApp {
         &mut self,
         _new_dylib_path: &std::path::Path,
         _surface_id: nativeview_abi::SurfaceId,
+        _generation: u64,
+        _base_generation: u64,
+        _place_remap: &[u8],
     ) -> Result<u64, nativeview_backend_skia_desktop::DesktopHostError> {
         Ok(1)
     }
@@ -468,10 +471,14 @@ fn read_only_blocks_keyboard_and_ime_edits_while_allowing_navigation_selection_a
     let cmd = ModifiersState::SUPER;
     assert!(session.text_exchange_mut().set_text("PASTED"));
 
-    // Mutating keys and IME Preedit/Commit must all be ignored.
+    // Exercise Backspace at the end and Delete at the start, where each could remove text.
+    let end = "ReadOnly123".len();
+    ti.set_caret_and_selection(session.store(), end, end);
     assert!(!session.handle_keyboard_input(&Key::Character("z".into()), Some("z"), none).unwrap());
     assert!(!session.handle_keyboard_input(&Key::Named(NamedKey::Backspace), None, none).unwrap());
-    assert!(!session.handle_keyboard_input(&Key::Named(NamedKey::Home), None, none).unwrap() || true);
+    assert_eq!(ti.focus_state().caret_byte_index, end);
+    assert!(session.handle_keyboard_input(&Key::Named(NamedKey::Home), None, none).unwrap());
+    assert_eq!(ti.focus_state().caret_byte_index, 0);
     assert!(!session.handle_keyboard_input(&Key::Named(NamedKey::Delete), None, none).unwrap());
     assert!(!session.handle_keyboard_input(&Key::Character("v".into()), None, cmd).unwrap());
     assert!(!session.handle_ime(&Ime::Preedit("にほん".into(), Some((0, 9)))).unwrap());
@@ -480,7 +487,7 @@ fn read_only_blocks_keyboard_and_ime_edits_while_allowing_navigation_selection_a
 
     // Navigation, SelectAll, and Copy still work, while Cut is ignored.
     assert!(session.handle_keyboard_input(&Key::Named(NamedKey::End), None, none).unwrap());
-    assert_eq!(ti.focus_state().caret_byte_index, "ReadOnly123".len());
+    assert_eq!(ti.focus_state().caret_byte_index, end);
     assert!(session.handle_keyboard_input(&Key::Named(NamedKey::ArrowLeft), None, ModifiersState::SHIFT).unwrap());
     assert_eq!(session.selected_text().as_deref(), Some("3"));
     assert!(session.handle_keyboard_input(&Key::Character("a".into()), None, cmd).unwrap());

@@ -18,8 +18,8 @@ use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Layout, TextDe
 use nativeview_view::{AnyView, Node, Prop, ReactiveSurface, Text};
 
 use crate::rich_text_support::{
-    web_ssr, all_by_test_id, ancestor_where, compiled_text, dfs, key_down, mount, paragraph_root_of,
-    text_node,
+    all_by_test_id, ancestor_where, compiled_text, dfs, key_down, mount, paragraph_root_of,
+    text_node, web_ssr,
 };
 
 type Log = Rc<RefCell<Vec<String>>>;
@@ -150,16 +150,14 @@ fn widget_adjacent_edge_spaces_survive_on_headless_and_web() {
     let store = surface.store();
     let segments = all_by_test_id(store, "md-inline-segment");
     assert_eq!(segments.len(), 2);
-    assert_eq!(paragraph_root_of(store, "Before\u{a0}"), segments[0]);
-    assert_eq!(paragraph_root_of(store, "\u{a0}after"), segments[1]);
+    assert_eq!(paragraph_root_of(store, "Before "), segments[0]);
+    assert_eq!(paragraph_root_of(store, " after"), segments[1]);
 
     let html = web_ssr(move || MarkdownView::new(src.to_owned())).0;
-    for edge in ["Before\u{a0}", "\u{a0}after"] {
-        let escaped = edge.replace('\u{a0}', "&nbsp;");
-        let numeric = edge.replace('\u{a0}', "&#160;");
+    for edge in ["Before ", " after"] {
         assert!(
-            html.contains(edge) || html.contains(&escaped) || html.contains(&numeric),
-            "`{edge}` must keep its no-break space: {html}"
+            html.contains(edge),
+            "`{edge}` must keep its inline edge space: {html}"
         );
     }
 }

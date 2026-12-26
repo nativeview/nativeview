@@ -1,10 +1,11 @@
 //! Playgrounds of the modules between an app and its platform (`document-extract`, `storage`,
-//! `system-env`, `web-html`), in the `pg_platform` chunk.
+//! `system-env`, `web-html`, `webview`), in the `pg_platform` chunk.
 
 mod document_extract;
 mod storage;
 mod system_env;
 mod web_html;
+mod webview;
 
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use nativeview_view::{AnyView, define_split_view};
@@ -13,6 +14,7 @@ const DOCUMENT_EXTRACT: u8 = 0;
 const STORAGE: u8 = 1;
 const SYSTEM_ENV: u8 = 2;
 const WEB_HTML: u8 = 3;
+const WEBVIEW: u8 = 4;
 
 define_split_view!(
     pg_platform_split,
@@ -22,13 +24,28 @@ define_split_view!(
         STORAGE => AnyView::new(storage::ModuleStorageDemo::new()),
         SYSTEM_ENV => AnyView::new(system_env::ModuleSystemEnvDemo::new()),
         WEB_HTML => AnyView::new(web_html::ModuleWebHtmlDemo::new()),
+        WEBVIEW => AnyView::new(webview::ModuleWebviewDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
         #[cfg(all(target_arch = "wasm32", feature = "web"))]
         nativeview_backend_web::register_lazy_web_systems(cx, "web:pg_platform", |reg| {
             nativeview_checkbox_web::register(reg);
+            nativeview_webview_web::register_webview_web_tables(reg);
         });
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        {
+            static ON: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            crate::playgrounds::provide_host_service(&ON, |state| {
+                let webview = nativeview_webview_web::web_web_view();
+                state.register_op(Box::new(nativeview_webview_web::web_web_view_host_ops(std::sync::Arc::clone(&webview))));
+                if let Ok(events) =
+                    nativeview_webview_web::subscribe_web_web_view(&webview, state.event_sink(), state.surface())
+                {
+                    state.retain_guard(Box::new(events));
+                }
+            });
+        }
         let _ = cx;
     }
 );
@@ -57,5 +74,11 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
             .with_description("Open the answers. The browser folds them itself, and its page search finds them while closed.")
             .with_default_height(280),
         || pg_platform_split(WEB_HTML),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-webview", "WebView", webview::source())
+            .with_description("Choose a pickup point on the embedded web page: it tells the app, which takes the order.")
+            .with_default_height(340),
+        || pg_platform_split(WEBVIEW),
     );
 }

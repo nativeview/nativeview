@@ -470,6 +470,12 @@ pub fn cn(items: impl IntoStyleSpec) -> StyleSpec {
     items.into_style_spec()
 }
 
+pub use nativeview_abi::{impl_variant_cases, RepeatableInput, VariantCases};
+
+impl RepeatableInput for StyleSpec {}
+impl RepeatableInput for crate::TypedStyle {}
+impl RepeatableInput for crate::ThemeOverride {}
+
 /// Multi-part component slot recipe contract implemented by `recipe!`-generated skins.
 pub trait SlotRecipe {
     /// Struct holding one [`StyleSpec`] per named component slot.

@@ -4,6 +4,7 @@ use nativeview_store::inspect::{FieldSnapshot, InspectValue, OverrideValue, Tabl
 use nativeview_store::{GridLine, Length, NodeId, Rgba, WordValue};
 use serde::{Deserialize, Serialize};
 
+use super::component_page::{ComponentInfo, ComponentPageRequest, ComponentPageStatus};
 use super::diagnostics::{A11yAuditSnapshot, ReactiveGraphWire, TimelineSnapshot};
 use super::origin::{ComponentUse, SourcePlace};
 use super::plugin::{DevToolsPluginMeta, PluginSurfaceFrame, PluginUiEvent, PluginValue};
@@ -537,6 +538,8 @@ pub enum DevToolsRequest {
     },
     /// Changes the source of the app. `nv dev` answers it.
     Source(SourceRequest),
+    /// Opens, updates surroundings of, queries, or closes the in-app Component Page overlay.
+    SetComponentPage(ComponentPageRequest),
 }
 
 /// Response returned by a live host for a [`DevToolsRequest`].
@@ -569,6 +572,10 @@ pub enum DevToolsResponse {
     PluginFrame(PluginSurfaceFrame),
     /// What came of a [`DevToolsRequest::Source`].
     Source(SourceAnswer),
+    /// Live status of the in-app Component Page overlay.
+    ComponentPage(ComponentPageStatus),
+    /// Structured component metadata returned by `SourceRequest::Component` / `nv_get_component`.
+    Component(ComponentInfo),
     /// Mutation acknowledgement.
     Ack {
         /// Whether the command succeeded / changed state.
