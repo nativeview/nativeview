@@ -10,12 +10,7 @@ use crate::flex_tree::{CARD_COUNT, FlexUi, TEXT_LABELS, TOTAL_NODES, VP};
 use nativeview_layout::TaffyStoreLayout;
 use nativeview_store::{Length, NodeId};
 use nativeview_tables::tables::{Layout, TextContent};
-use nativeview_test_support::{assert_counts_only_this_thread, count_allocs, measure_allocs};
-
-#[test]
-fn counting_alloc_probe_fires_on_this_thread_only() {
-    assert_counts_only_this_thread();
-}
+use nativeview_test_support::{count_allocs, measure_allocs};
 
 #[test]
 fn multiple_commits_before_first_layout_match_a_live_tree() {

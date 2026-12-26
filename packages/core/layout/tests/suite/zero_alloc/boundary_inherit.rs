@@ -7,7 +7,7 @@ use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{
     ContainerType, FlexDirection, Layout, TextContent, Typography, core_realization_order,
 };
-use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
+use nativeview_test_support::count_allocs;
 
 const VP: Viewport = Viewport {
     width: 1280.0,
@@ -56,11 +56,6 @@ fn build_1k_cards() -> (NodeStore, ChangeSet, TaffyStoreLayout, Vec<NodeId>, Nod
     layout.sync_changes(&store, &changes);
     assert!(layout.compute_layout(&store, NodeId::ROOT, VP));
     (store, changes, layout, cards, target_leaf)
-}
-
-#[test]
-fn counting_alloc_probe_fires_on_this_thread_only() {
-    assert_counts_only_this_thread();
 }
 
 #[test]

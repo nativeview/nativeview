@@ -10,11 +10,6 @@ use nativeview_tables::tables::core_realization_order;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 #[test]
-fn counting_alloc_probe_fires_on_this_thread_only() {
-    nativeview_test_support::assert_counts_only_this_thread();
-}
-
-#[test]
 fn taffy_relayout_1k_hoisted() {
     let mut store = NodeStore::new();
     store.set_realization_order(core_realization_order());

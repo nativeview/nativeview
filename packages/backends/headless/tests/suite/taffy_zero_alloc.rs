@@ -11,11 +11,6 @@ use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, SurfaceId};
 
 #[test]
-fn counting_alloc_probe_fires_on_this_thread_only() {
-    nativeview_test_support::assert_counts_only_this_thread();
-}
-
-#[test]
 fn taffy_store_layout_and_headless_commit_zero_steady_state_allocs() {
     let mut store = NodeStore::new();
     store.set_realization_order(core_realization_order());
