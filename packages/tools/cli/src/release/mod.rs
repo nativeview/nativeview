@@ -48,9 +48,9 @@ pub use keygen::{
     KeygenReport,
 };
 pub use layout::{
-    expand_layout_template, path_ends_with_channel_segment, LayoutVars, ReleasePublicationEntry,
-    ReleasePublicationLayout, ReleasePublicationPlan, RELEASE_PLAN_FILENAME,
-    RELEASE_PLAN_SCHEMA_VERSION,
+    expand_layout_template, path_ends_with_channel_segment, path_has_channel_segment, LayoutVars,
+    ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
+    RELEASE_PLAN_FILENAME, RELEASE_PLAN_SCHEMA_VERSION,
 };
 pub use manifest::{
     build_signed_envelope_json, canonical_target_platform, run_manifest,

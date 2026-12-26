@@ -312,6 +312,11 @@ fn deploy_microsoft_store_inner(
 ) -> Result<DeployOutcome, String> {
     let cfg = resolve_ms_store_config(opts, env)?;
     let artifacts = select_msix_artifacts(&opts.artifacts)?;
+    // Fail closed BEFORE making any Partner Center API call if any package/bundle cannot be
+    // inspected for exact architecture coverage.
+    for art in &artifacts {
+        let _ = inspect_msix_arch_coverage(art)?;
+    }
     let access_token = fetch_entra_access_token(&provider.login_base, &cfg, opts, transport)?;
     let secrets = [&cfg.client_secret, &access_token];
 
@@ -433,7 +438,6 @@ fn deploy_microsoft_store_inner(
         is_flight,
         &artifacts,
         cfg.rollout_bps,
-        opts.replace_pending,
     )?;
     notes.push(diff.summary_line());
     let writable_payload = WritableStoreSubmission::from_cloned_submission(&submission)?.into_value();
@@ -505,34 +509,32 @@ impl DeployProvider for MicrosoftStoreDeployProvider {
             "preserve existing pending submission and abort if one exists (--replace-pending=false)"
         };
 
-        let incoming: Vec<(MsixArchCoverage, &DeployArtifact)> = artifacts
-            .iter()
-            .map(|a| (inspect_msix_arch_coverage(a), *a))
-            .collect();
+        let mut incoming: Vec<(MsixArchCoverage, &DeployArtifact)> = Vec::with_capacity(artifacts.len());
+        for &a in &artifacts {
+            incoming.push((inspect_msix_arch_coverage(a)?, a));
+        }
         let added_desc: Vec<String> = incoming
             .iter()
             .map(|(cov, a)| format!("{} ({})", a.filename, cov.describe()))
             .collect();
-        let replace_scope = if incoming.iter().any(|(cov, _)| matches!(cov, MsixArchCoverage::OpaqueBundle)) {
-            "replace all existing packages (multi-arch bundle), keep none".to_owned()
-        } else {
-            let mut arches = Vec::new();
-            for (cov, _) in &incoming {
-                match cov {
-                    MsixArchCoverage::Single(k) => arches.push(k.as_str()),
-                    MsixArchCoverage::Bundle(set) => {
-                        for k in set {
-                            arches.push(k.as_str());
-                        }
+        let mut arches = std::collections::BTreeSet::new();
+        for (cov, _) in &incoming {
+            match cov {
+                MsixArchCoverage::Single(k) => {
+                    arches.insert(k.as_str());
+                }
+                MsixArchCoverage::Bundle(set) => {
+                    for k in set {
+                        arches.insert(k.as_str());
                     }
-                    MsixArchCoverage::OpaqueBundle => {}
                 }
             }
-            format!(
-                "replace only existing packages matching arch [{}]; keep all other architectures and bundles",
-                arches.join(", ")
-            )
-        };
+        }
+        let arch_list: Vec<&str> = arches.into_iter().collect();
+        let replace_scope = format!(
+            "replace only existing packages matching arch [{}]; keep all other architectures and bundles",
+            arch_list.join(", ")
+        );
 
         let mut actions = vec![
             format!(

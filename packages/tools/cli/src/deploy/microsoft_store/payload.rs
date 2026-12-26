@@ -62,13 +62,12 @@ impl MsixArchKey {
     }
 }
 
-/// Real architecture coverage determined from `AppxManifest.xml` / `AppxBundleManifest.xml` (or
-/// filename/metadata fallback when the archive is synthetic).
+/// Real architecture coverage determined from `AppxManifest.xml` / `AppxBundleManifest.xml`.
+/// Never falls back to an opaque wildcard: unreadable or unparseable packages fail closed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MsixArchCoverage {
     Single(MsixArchKey),
     Bundle(BTreeSet<MsixArchKey>),
-    OpaqueBundle,
 }
 
 impl MsixArchCoverage {
@@ -76,20 +75,14 @@ impl MsixArchCoverage {
     pub(crate) fn primary_key(&self) -> MsixArchKey {
         match self {
             Self::Single(k) => *k,
-            Self::Bundle(_) | Self::OpaqueBundle => MsixArchKey::Bundle,
+            Self::Bundle(_) => MsixArchKey::Bundle,
         }
-    }
-
-    #[must_use]
-    pub(crate) fn is_bundle(&self) -> bool {
-        matches!(self, Self::Bundle(_) | Self::OpaqueBundle)
     }
 
     #[must_use]
     pub(crate) fn describe(&self) -> String {
         match self {
             Self::Single(k) => k.as_str().to_owned(),
-            Self::OpaqueBundle => "bundle".to_owned(),
             Self::Bundle(set) => {
                 let parts: Vec<&str> = set.iter().map(|k| k.as_str()).collect();
                 format!("bundle[{}]", parts.join("+"))
@@ -292,47 +285,123 @@ fn file_looks_like_zip(path: &std::path::Path) -> bool {
     f.read_exact(&mut magic).is_ok() && &magic == b"PK\x03\x04"
 }
 
-/// Inspects an `.msix`/`.msixbundle` artifact's actual `AppxManifest.xml` or
-/// `AppxMetadata/AppxBundleManifest.xml` ZIP entry via targeted `read_zip_entry_bytes` to
-/// determine real architecture coverage, falling back to metadata/filename classification when
-/// the file is not a ZIP archive.
-#[must_use]
-pub(crate) fn inspect_msix_arch_coverage(artifact: &DeployArtifact) -> MsixArchCoverage {
+/// Strictly inspects an `.msix`/`.msixbundle`/`.appx`/`.appxbundle` artifact's actual
+/// `AppxManifest.xml` or `AppxMetadata/AppxBundleManifest.xml` ZIP entry via targeted
+/// `read_zip_entry_bytes` to establish its exact architecture coverage.
+///
+/// Fails closed (`Err`) whenever the file is unreadable, not a valid ZIP archive, missing its
+/// manifest, invalid UTF-8, or declares no recognizable architecture — never collapsing failures
+/// into an opaque wildcard with permission to delete existing store packages.
+pub(crate) fn inspect_msix_arch_coverage(
+    artifact: &DeployArtifact,
+) -> Result<MsixArchCoverage, String> {
+    if !artifact.path.is_file() {
+        return Err(format!(
+            "Microsoft Store package '{}' does not exist on disk: '{}'",
+            artifact.filename,
+            artifact.path.display()
+        ));
+    }
+    if !file_looks_like_zip(&artifact.path) {
+        return Err(format!(
+            "cannot inspect Microsoft Store package '{}': file is not a valid ZIP/MSIX archive (fail-closed)",
+            artifact.filename
+        ));
+    }
+
     let is_bundle_name = ends_with_ignore_ascii_case(&artifact.filename, ".msixbundle")
         || ends_with_ignore_ascii_case(&artifact.filename, ".appxbundle");
-    if file_looks_like_zip(&artifact.path) {
-        if is_bundle_name {
-            let manifest_bytes =
-                read_zip_entry_bytes(&artifact.path, "AppxMetadata/AppxBundleManifest.xml", MAX_APPX_MANIFEST_BYTES)
-                    .ok()
-                    .flatten()
-                    .or_else(|| {
-                        read_zip_entry_bytes(&artifact.path, "AppxBundleManifest.xml", MAX_APPX_MANIFEST_BYTES)
-                            .ok()
-                            .flatten()
-                    });
-            if let Some(bytes) = manifest_bytes
-                && let Ok(xml) = std::str::from_utf8(&bytes)
-            {
-                let arches = parse_appx_bundle_manifest_arches(xml);
-                if !arches.is_empty() {
-                    return MsixArchCoverage::Bundle(arches);
-                }
-            }
-            return MsixArchCoverage::OpaqueBundle;
+
+    if is_bundle_name {
+        let primary = read_zip_entry_bytes(
+            &artifact.path,
+            "AppxMetadata/AppxBundleManifest.xml",
+            MAX_APPX_MANIFEST_BYTES,
+        )
+        .map_err(|e| {
+            format!(
+                "failed reading AppxMetadata/AppxBundleManifest.xml from '{}': {e}",
+                artifact.filename
+            )
+        })?;
+        let manifest_bytes = match primary {
+            Some(bytes) => Some(bytes),
+            None => read_zip_entry_bytes(
+                &artifact.path,
+                "AppxBundleManifest.xml",
+                MAX_APPX_MANIFEST_BYTES,
+            )
+            .map_err(|e| {
+                format!(
+                    "failed reading AppxBundleManifest.xml from '{}': {e}",
+                    artifact.filename
+                )
+            })?,
+        };
+        let bytes = manifest_bytes.ok_or_else(|| {
+            format!(
+                "MSIX bundle '{}' is missing AppxMetadata/AppxBundleManifest.xml; refusing to guess architecture coverage",
+                artifact.filename
+            )
+        })?;
+        let xml = std::str::from_utf8(&bytes).map_err(|e| {
+            format!(
+                "MSIX bundle '{}' has non-UTF-8 AppxBundleManifest.xml: {e}",
+                artifact.filename
+            )
+        })?;
+        let arches = parse_appx_bundle_manifest_arches(xml);
+        if arches.is_empty() {
+            return Err(format!(
+                "MSIX bundle '{}' manifest declares no application package architectures; refusing unverified package replacement",
+                artifact.filename
+            ));
         }
-        if let Ok(Some(bytes)) =
-            read_zip_entry_bytes(&artifact.path, "AppxManifest.xml", MAX_APPX_MANIFEST_BYTES)
-            && let Ok(xml) = std::str::from_utf8(&bytes)
-            && let Some(arch) = parse_appx_manifest_arch(xml)
-        {
-            return MsixArchCoverage::Single(arch);
+        return Ok(MsixArchCoverage::Bundle(arches));
+    }
+
+    let manifest_bytes =
+        read_zip_entry_bytes(&artifact.path, "AppxManifest.xml", MAX_APPX_MANIFEST_BYTES)
+            .map_err(|e| {
+                format!("failed reading AppxManifest.xml from '{}': {e}", artifact.filename)
+            })?
+            .ok_or_else(|| {
+                format!(
+                    "MSIX package '{}' is missing AppxManifest.xml; refusing unverified architecture classification",
+                    artifact.filename
+                )
+            })?;
+    let xml = std::str::from_utf8(&manifest_bytes).map_err(|e| {
+        format!("MSIX package '{}' has non-UTF-8 AppxManifest.xml: {e}", artifact.filename)
+    })?;
+    let arch = parse_appx_manifest_arch(xml).ok_or_else(|| {
+        format!(
+            "MSIX package '{}' AppxManifest.xml missing valid Identity/@ProcessorArchitecture",
+            artifact.filename
+        )
+    })?;
+    if matches!(arch, MsixArchKey::Bundle | MsixArchKey::Unknown) {
+        return Err(format!(
+            "MSIX package '{}' AppxManifest.xml resolved unsupported architecture '{}'",
+            artifact.filename,
+            arch.as_str()
+        ));
+    }
+    Ok(MsixArchCoverage::Single(arch))
+}
+
+fn existing_bundle_arches(pkg_obj: &Map<String, Value>) -> Option<BTreeSet<MsixArchKey>> {
+    let arr = pkg_obj.get("architectures").and_then(Value::as_array)?;
+    let mut set = BTreeSet::new();
+    for item in arr {
+        let token = item.as_str()?;
+        let parsed = parse_arch_token(token)?;
+        if matches!(parsed, MsixArchKey::Bundle | MsixArchKey::Unknown) {
+            return None;
         }
+        set.insert(parsed);
     }
-    match classify_msix_arch(artifact.arch.as_deref(), &artifact.filename) {
-        MsixArchKey::Bundle => MsixArchCoverage::OpaqueBundle,
-        other => MsixArchCoverage::Single(other),
-    }
+    (!set.is_empty()).then_some(set)
 }
 
 /// Summary of package mutations applied to `applicationPackages` / `flightPackages`.
@@ -366,44 +435,38 @@ impl StorePackageDiff {
     }
 }
 
-/// Updates `applicationPackages` / `flightPackages` in `submission` using real manifest-inspected
-/// architecture coverage:
-/// - Never marks an existing multi-architecture `.msixbundle` as `PendingDelete` when uploading a
-///   single-architecture `.msix` unless `replace_pending` is set (preserving uncovered arches!).
-/// - When uploading a `.msixbundle` with explicit `AppxBundleManifest.xml` architecture entries,
-///   only marks existing per-arch `.msix` packages whose architecture is covered by the bundle
-///   (unless `replace_pending` is set).
+/// Updates `applicationPackages` / `flightPackages` in `submission` using fail-closed
+/// manifest-inspected architecture coverage:
+/// - Fails closed (`Err`) if any incoming `.msix`/`.msixbundle` cannot be inspected to establish
+///   its exact architecture set.
+/// - Marks an existing package or bundle `PendingDelete` ONLY when incoming packages provably
+///   cover every architecture of that existing package/bundle (or replace the exact same filename).
+/// - Completely independent of `--replace-pending` (pending submission deletion never widens
+///   architecture removal).
 pub(crate) fn update_submission_packages(
     submission: &mut Value,
     is_flight: bool,
     artifacts: &[&DeployArtifact],
     rollout_bps: Option<u16>,
-    replace_pending: bool,
 ) -> Result<StorePackageDiff, String> {
     let packages_key = if is_flight { "flightPackages" } else { "applicationPackages" };
     let obj = submission
         .as_object_mut()
         .ok_or_else(|| "Microsoft Store submission payload is not a JSON object".to_owned())?;
 
-    let incoming: Vec<(MsixArchCoverage, &DeployArtifact)> = artifacts
-        .iter()
-        .map(|a| (inspect_msix_arch_coverage(a), *a))
-        .collect();
-    let has_any_bundle = incoming.iter().any(|(cov, _)| cov.is_bundle());
-    let has_opaque_bundle = incoming
-        .iter()
-        .any(|(cov, _)| matches!(cov, MsixArchCoverage::OpaqueBundle));
+    let mut incoming = Vec::with_capacity(artifacts.len());
     let mut covered_arches = BTreeSet::new();
-    for (cov, _) in &incoming {
-        match cov {
-            MsixArchCoverage::Single(k) if *k != MsixArchKey::Unknown => {
+    for &art in artifacts {
+        let cov = inspect_msix_arch_coverage(art)?;
+        match &cov {
+            MsixArchCoverage::Single(k) => {
                 covered_arches.insert(*k);
             }
             MsixArchCoverage::Bundle(set) => {
                 covered_arches.extend(set.iter().copied());
             }
-            _ => {}
         }
+        incoming.push((cov, art));
     }
 
     let packages = obj
@@ -433,15 +496,15 @@ pub(crate) fn update_submission_packages(
             .any(|(_, inc_art)| existing_name.eq_ignore_ascii_case(&inc_art.filename));
 
         let should_replace = if existing_arch == MsixArchKey::Bundle {
-            // Preserve existing multi-arch `.msixbundle` when uploading single-arch `.msix` unless
-            // explicitly replaced (`--replace-pending`) or superseded by another bundle / same name.
-            same_filename || has_any_bundle || replace_pending
+            // Only replace an existing `.msixbundle` when replacing the exact filename or when
+            // its known architecture set is provably covered in full by the incoming upload.
+            same_filename
+                || existing_bundle_arches(pkg_obj)
+                    .is_some_and(|bundle_arches| bundle_arches.is_subset(&covered_arches))
+        } else if existing_arch != MsixArchKey::Unknown {
+            same_filename || covered_arches.contains(&existing_arch)
         } else {
             same_filename
-                || has_opaque_bundle
-                || (replace_pending && has_any_bundle)
-                || (existing_arch != MsixArchKey::Unknown
-                    && covered_arches.contains(&existing_arch))
         };
 
         if should_replace {

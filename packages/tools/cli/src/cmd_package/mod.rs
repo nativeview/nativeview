@@ -32,7 +32,7 @@ use crate::build::package::macos::{
     resolve_macos_pkg_signing_identity, MacosPackageSpec,
 };
 use crate::build::package::macos_universal::{
-    build_macos_universal_slices, MACOS_UNIVERSAL_SLICES,
+    build_macos_companion_universal_slices, build_macos_universal_slices, MACOS_UNIVERSAL_SLICES,
 };
 use crate::build::package::web::{format_web_package_plan, package_web_app, WebPackageSpec};
 use crate::build::package::windows::{
@@ -259,7 +259,23 @@ fn dispatch_desktop_package(
             }
             ensure_matching_host_os(BuildTarget::Macos)?;
             let sdk = require_sdk(sdk_root, target)?;
-            let out = if args.universal {
+            let out = if args.universal && companion {
+                let slices = build_macos_companion_universal_slices(
+                    sdk, &app.target_directory, shell, plan.release, &app.host_modules,
+                )?;
+                package_macos(&MacosPackageSpec {
+                    out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest,
+                    info: &info, shell, shell_binary: &slices.shell_slices[0],
+                    universal_inputs: Some(&slices.shell_slices), app_dylib: None,
+                    universal_dylib_inputs: None,
+                    runtime_libs: &[],
+                    universal_runtime_libs: (!slices.runtime_lib_slices.is_empty())
+                        .then_some(&slices.runtime_lib_slices),
+                    host_modules: &app.host_modules, build_number: build_num.as_deref(),
+                    strip_symbols: plan.release, formats: &mac_formats, signing: &signing,
+                    pkg_installer_identity: pkg_id.as_deref(), channel: &channel,
+                })?
+            } else if args.universal {
                 let slices = build_macos_universal_slices(app, sdk, plan, shell)?;
                 package_macos(&MacosPackageSpec {
                     out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest,

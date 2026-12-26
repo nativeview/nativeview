@@ -179,21 +179,30 @@ fn push_proto_len_field(out: &mut Vec<u8>, field_num: u64, payload: &[u8]) {
     out.extend_from_slice(payload);
 }
 
-/// Builds a real `aapt.pb.XmlNode` protobuf manifest (`<manifest><tag attr_name="attr_value"/></manifest>`).
+/// Builds a real `aapt.pb.XmlNode` protobuf manifest matching official Android AAPT2
+/// `Resources.proto` wire tags:
+/// - `XmlNode`: `element = 1`
+/// - `XmlElement`: `namespace_uri = 2`, `name = 3`, `attribute = 4`, `child = 5`
+/// - `XmlAttribute`: `namespace_uri = 1`, `name = 2`, `value = 3`
 fn build_proto_manifest(child_tag: &str, attr_name: &str, attr_value: &str) -> Vec<u8> {
     let mut attr = Vec::new();
+    push_proto_len_field(&mut attr, 1, b"http://schemas.android.com/apk/res/android");
     push_proto_len_field(&mut attr, 2, attr_name.as_bytes());
-    push_proto_len_field(&mut attr, 4, attr_value.as_bytes());
+    push_proto_len_field(&mut attr, 3, attr_value.as_bytes());
 
     let mut child_elem = Vec::new();
-    push_proto_len_field(&mut child_elem, 2, child_tag.as_bytes());
-    push_proto_len_field(&mut child_elem, 3, &attr);
+    // Explicitly encode empty namespace_uri (field 2 = "") just as real AAPT2 outputs for
+    // `<uses-permission>`, proving parser reads field 3 (`name`) and field 4 (`attribute`).
+    push_proto_len_field(&mut child_elem, 2, b"");
+    push_proto_len_field(&mut child_elem, 3, child_tag.as_bytes());
+    push_proto_len_field(&mut child_elem, 4, &attr);
 
     let mut child_node = Vec::new();
     push_proto_len_field(&mut child_node, 1, &child_elem);
 
     let mut root_elem = Vec::new();
-    push_proto_len_field(&mut root_elem, 2, b"manifest");
+    push_proto_len_field(&mut root_elem, 2, b"");
+    push_proto_len_field(&mut root_elem, 3, b"manifest");
     push_proto_len_field(&mut root_elem, 5, &child_node);
 
     let mut root_node = Vec::new();
@@ -379,6 +388,47 @@ fn google_play_rejects_apk_and_aab_containing_request_install_packages_before_ap
         .unwrap_err()
         .contains("REQUEST_INSTALL_PACKAGES"));
     assert!(manifest_bytes_contain_request_install_packages(&axml_dirty_utf16));
+
+    // Dynamic feature module manifest containing REQUEST_INSTALL_PACKAGES MUST also be rejected
+    // even when `base/manifest/AndroidManifest.xml` is completely clean!
+    let dirty_feature_aab = dir.path().join("dirty-feature.aab");
+    write_zip_entries(
+        &[
+            ZipEntryInput {
+                path: "base/manifest/AndroidManifest.xml".to_owned(),
+                data: proto_clean.clone(),
+                unix_mode: 0o100_644,
+                compression: ZipCompression::Deflate,
+            },
+            ZipEntryInput {
+                path: "dynamic_updater/manifest/AndroidManifest.xml".to_owned(),
+                data: proto_dirty,
+                unix_mode: 0o100_644,
+                compression: ZipCompression::Deflate,
+            },
+        ],
+        &dirty_feature_aab,
+    )
+    .unwrap();
+    let feat_err =
+        inspect_play_artifact_manifest(&dirty_feature_aab, PlayArtifactKind::Bundle).unwrap_err();
+    assert!(
+        feat_err.contains("REQUEST_INSTALL_PACKAGES")
+            && feat_err.contains("dynamic_updater/manifest/AndroidManifest.xml"),
+        "{feat_err}"
+    );
+
+    // An `.aab` missing `base/manifest/AndroidManifest.xml` MUST be rejected even if a dynamic
+    // feature module manifest is present!
+    let missing_base_aab = dir.path().join("missing-base.aab");
+    write_synthetic_archive(
+        &missing_base_aab,
+        "feature_only/manifest/AndroidManifest.xml",
+        &proto_clean,
+    );
+    let base_err =
+        inspect_play_artifact_manifest(&missing_base_aab, PlayArtifactKind::Bundle).unwrap_err();
+    assert!(base_err.contains("base/manifest/AndroidManifest.xml"), "{base_err}");
 
     // Full deploy must reject dirty AAB BEFORE making a single HTTP call!
     let mut opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "1.0.0");

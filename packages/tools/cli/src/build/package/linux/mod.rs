@@ -369,6 +369,11 @@ pub(crate) fn package_linux_tar_zst(
         spec.host_modules,
         &stage,
     )?;
+    crate::build::package::updater_config::write_install_root_marker(
+        &stage,
+        &app_id,
+        &spec.info.package_version,
+    )?;
     fs::write(
         stage.join(format!("{app_id}.desktop")),
         spec.manifest.emit_linux_desktop_entry(spec.info, &executable, &app_id),

@@ -18,6 +18,11 @@ use serde::{Deserialize, Serialize};
 
 /// Canonical embedded updater configuration filename read by `UpdaterRuntimeConfig::discover()`.
 pub(crate) const UPDATER_CONFIG_FILENAME: &str = "nv_updater_config.json";
+/// Ownership marker file written inside packaged Linux `.tar.zst` and Windows portable `.zip`
+/// install roots so the runtime desktop swapper can verify app ownership before directory swap.
+pub(crate) const INSTALL_ROOT_MARKER_FILENAME: &str = ".nv-install-root";
+/// Environment variable overriding the embedded `native_sequence` when unset in `nativeview.toml`.
+pub(crate) const NATIVE_SEQUENCE_ENV: &str = "NV_NATIVE_SEQUENCE";
 
 /// Sparkle 2 feed configuration inside `nv_updater_config.json`, matching
 /// `nativeview_updater::config::SparkleRuntimeConfig`.
@@ -35,6 +40,7 @@ pub(crate) struct EmbeddedUpdaterConfig {
     pub enabled: bool,
     pub app_id: String,
     pub native_version: String,
+    pub native_sequence: u64,
     pub channel: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ota_channel: Option<String>,
@@ -185,10 +191,13 @@ pub(crate) fn build_embedded_updater_config(
     let android_distribution = (target == Some("android"))
         .then(|| manifest.android.updater.distribution.as_str().to_owned());
 
+    let native_sequence = resolve_native_sequence(manifest)?;
+
     Ok(EmbeddedUpdaterConfig {
         enabled: manifest.updater.enabled,
         app_id,
         native_version: version,
+        native_sequence,
         channel,
         ota_channel: ota_channel_opt,
         endpoints,
@@ -258,6 +267,51 @@ pub(crate) fn stage_updater_config_if_needed(
     Ok(Some(dest))
 }
 
+fn resolve_native_sequence(manifest: &NvManifest) -> Result<u64, String> {
+    if let Some(seq) = manifest.updater.native_sequence {
+        if seq == 0 {
+            return Err("updater.native_sequence must be >= 1".to_owned());
+        }
+        return Ok(seq);
+    }
+    if let Ok(raw) = env::var(NATIVE_SEQUENCE_ENV) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let parsed = trimmed.parse::<u64>().map_err(|e| {
+                format!("invalid {NATIVE_SEQUENCE_ENV} '{trimmed}' (expected integer >= 1): {e}")
+            })?;
+            if parsed == 0 {
+                return Err(format!("{NATIVE_SEQUENCE_ENV} must be >= 1"));
+            }
+            return Ok(parsed);
+        }
+    }
+    Ok(1)
+}
+
+/// Writes a deterministic `.nv-install-root` ownership marker inside a packaged directory install
+/// root (Linux `.tar.zst` / Windows portable `.zip`) so `DesktopSwapper` can verify ownership.
+pub(crate) fn write_install_root_marker(
+    stage_dir: &Path,
+    app_id: &str,
+    version: &str,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(stage_dir)
+        .map_err(|e| format!("failed to create '{}': {e}", stage_dir.display()))?;
+    let dest = stage_dir.join(INSTALL_ROOT_MARKER_FILENAME);
+    let payload = serde_json::json!({
+        "schema_version": 1,
+        "app_id": app_id,
+        "version": version,
+    });
+    let mut json = serde_json::to_string_pretty(&payload)
+        .map_err(|e| format!("failed to serialize {INSTALL_ROOT_MARKER_FILENAME}: {e}"))?;
+    json.push('\n');
+    fs::write(&dest, json.as_bytes())
+        .map_err(|e| format!("failed to write '{}': {e}", dest.display()))?;
+    Ok(dest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,6 +370,7 @@ distribution = "play"
 
         let embedded: EmbeddedUpdaterConfig =
             serde_json::from_slice(&raw).expect("parse EmbeddedUpdaterConfig");
+        assert_eq!(embedded.native_sequence, 1);
         assert_eq!(embedded.ota_channel.as_deref(), Some("ota-canary"));
         assert_eq!(embedded.host_modules, vec!["camera", "updater"]);
         assert_eq!(embedded.app_store_id.as_deref(), Some("6846677578"));
@@ -331,7 +386,24 @@ distribution = "play"
         assert!(parsed.enabled);
         assert_eq!(parsed.app_id, "com.acme.studio");
         assert_eq!(parsed.native_version, "1.2.3");
+        assert_eq!(parsed.native_sequence, 1);
         assert_eq!(parsed.channel, "beta");
+
+        // Explicit `[updater].native_sequence` propagates cleanly into embedded config.
+        let mut seq_manifest = manifest.clone();
+        seq_manifest.updater.native_sequence = Some(42);
+        let seq_raw = render_updater_config_json_if_needed(
+            &seq_manifest,
+            &info,
+            Some("linux"),
+            Some("x86_64"),
+            &modules,
+        )
+        .unwrap()
+        .unwrap();
+        let seq_parsed = nativeview_updater::config::UpdaterRuntimeConfig::from_json_bytes(&seq_raw)
+            .expect("parse explicit native_sequence");
+        assert_eq!(seq_parsed.native_sequence, 42);
         assert_eq!(parsed.endpoints, vec!["https://updates.acme.invalid/beta/latest.json"]);
         assert_eq!(
             parsed.ota_endpoints,

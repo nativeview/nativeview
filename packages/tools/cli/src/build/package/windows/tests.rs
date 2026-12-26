@@ -249,6 +249,7 @@ fn pure_rust_windows_portable_zip_and_appinstaller_package_cross_platform() {
     let entries = read_zip_entries(&zip.path).expect("read pure-Rust zip");
     let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
     assert!(paths.contains(&"AcmeStudio.exe"), "paths: {paths:?}");
+    assert!(paths.contains(&".nv-install-root"), "paths: {paths:?}");
     assert!(paths.contains(&"nativeview_accessibility_windows.dll"), "paths: {paths:?}");
     assert!(paths.contains(&"AppxManifest.xml"), "paths: {paths:?}");
 

@@ -18,7 +18,8 @@ use super::{
 };
 use crate::build::apple::devicectl::resolve_apple_team_id;
 use crate::build::apple::ios_bundle::{
-    package_ios_sim_app_bundle, resolve_apple_sdk, IOS_SIM_CMAKE_TARGET, IOS_SIM_RUST_TARGET,
+    package_ios_sim_app_bundle_with_runtime, resolve_apple_sdk, IOS_SIM_CMAKE_TARGET,
+    IOS_SIM_RUST_TARGET,
 };
 use crate::build::apple::ios_device::{
     build_host_archive, parse_ios_link_manifest, IOS_STATIC_HOST_CMAKE_TARGET,
@@ -178,14 +179,18 @@ pub(crate) fn build_ios_sim_companion(
     let shell_bin = locate_cmake_shell_binary(&build_dir, IOS_SIM_CMAKE_TARGET, plan.profile, "")
         .ok_or_else(|| format!("missing built '{IOS_SIM_CMAKE_TARGET}' in '{}'", build_dir.display()))?;
 
+    let runtime_libs =
+        crate::build::package::inventory::collect_staged_runtime_libs(&shell_bin, &[]);
     let info = app.manifest_app_info();
-    let bundle = package_ios_sim_app_bundle(
+    let bundle = package_ios_sim_app_bundle_with_runtime(
         &plan.out_dir,
         &app.manifest_dir,
         manifest,
         &info,
         &shell_bin,
         None,
+        &runtime_libs,
+        &app.host_modules,
         &signing,
         false,
         plan.release,
@@ -273,6 +278,19 @@ pub(crate) fn build_ios_companion(
     copy_file_ensuring_parent(&merged_lib, &plan.out_dir.join("HostLibs/iphoneos/libnv_ios_host.a"))?;
 
     let info = app.manifest_app_info();
+    crate::build::package::updater_config::stage_updater_config_if_needed(
+        manifest,
+        &info,
+        Some("ios"),
+        Some("arm64"),
+        &app.host_modules,
+        &plan.out_dir,
+    )?;
+    for src_lib in crate::build::package::inventory::collect_staged_runtime_libs(&merged_lib, &[]) {
+        if let Some(name) = src_lib.file_name().and_then(|n| n.to_str()) {
+            copy_file_ensuring_parent(&src_lib, &plan.out_dir.join("Frameworks").join(name))?;
+        }
+    }
     let executable = manifest.resolved_executable(&info);
     let display_name = manifest.resolved_name(&info);
     let bundle_id = manifest.resolved_id(&info);

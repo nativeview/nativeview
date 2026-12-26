@@ -5,6 +5,7 @@
 //! match `nativeview_updater::providers::manifest` byte-for-byte.
 
 mod discover;
+mod feeds;
 mod types;
 
 use std::collections::BTreeMap;
@@ -22,15 +23,10 @@ use super::crypto::{
     derive_ed25519_public_key, parse_ed25519_public_key_input, sha256_bytes_hex,
     sign_domain_ed25519, verify_domain_ed25519, NATIVE_MANIFEST_DOMAIN,
 };
-use super::emitters::{
-    build_sw_manifest_from_dir, normalize_msix_arch, render_appinstaller_xml,
-    semver_to_msix_version, AppInstallerXmlOptions, DEFAULT_SW_STRATEGY,
-};
 use super::layout::{
     ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
 };
 use super::sign::resolve_private_key_der;
-use super::sparkle::{write_appcast_xml, SparkleAppcastOptions};
 
 pub use discover::canonical_target_platform;
 pub use types::{
@@ -232,30 +228,7 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
     };
 
     let mut platforms: BTreeMap<String, NativePlatformEntry> = BTreeMap::new();
-    let mut selected_artifacts: BTreeMap<String, ReleasePackageArtifact> = BTreeMap::new();
-
-    for art in &all_artifacts {
-        if !discover::is_native_updater_artifact(art) {
-            continue;
-        }
-        let target_key = canonical_target_platform(&art.target, &art.arch);
-        let replace = match selected_artifacts.get(&target_key) {
-            None => true,
-            Some(prev) => {
-                discover::updater_format_priority(&art.format)
-                    > discover::updater_format_priority(&prev.format)
-            }
-        };
-        if replace {
-            selected_artifacts.insert(target_key, art.clone());
-        }
-    }
-
-    if let Some(univ) = selected_artifacts.get("macos-universal").cloned() {
-        for alias in ["macos-arm64", "macos-x86_64"] {
-            selected_artifacts.entry(alias.to_owned()).or_insert_with(|| univ.clone());
-        }
-    }
+    let selected_artifacts = discover::select_native_platform_artifacts(&all_artifacts);
 
     for (platform_key, art) in &selected_artifacts {
         let mut deltas = BTreeMap::new();
@@ -264,6 +237,7 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
                 let d_name = d.url.rsplit('/').next().unwrap_or(&d.from_version);
                 plan.upsert_entry(ReleasePublicationEntry {
                     relative_path: d_name.to_owned(),
+                    local_path: Some(d_name.to_owned()),
                     object_key: layout.plan_artifact_object_key(d_name),
                     public_url: d.url.clone(),
                     sha256: d.delta_sha256.clone(),
@@ -283,6 +257,7 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         let art_url = layout.artifact_url(&art.filename);
         plan.upsert_entry(ReleasePublicationEntry {
             relative_path: art.filename.clone(),
+            local_path: Some(art.filename.clone()),
             object_key: layout.plan_artifact_object_key(&art.filename),
             public_url: art_url.clone(),
             sha256: art.sha256.clone(),
@@ -295,6 +270,7 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
                 url: art_url,
                 sha256: art.sha256.clone(),
                 size_bytes: art.size_bytes,
+                format: Some(discover::canonical_manifest_format(&art.format)),
                 deltas,
             },
         );
@@ -346,6 +322,7 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         .unwrap_or("latest.json");
     plan.upsert_entry(ReleasePublicationEntry {
         relative_path: latest_filename.to_owned(),
+        local_path: Some(latest_filename.to_owned()),
         object_key: layout.plan_feed_object_key(latest_filename),
         public_url: layout.feed_url(latest_filename),
         sha256: sha256_bytes_hex(manifest_json.as_bytes()),
@@ -353,193 +330,41 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         immutable: false,
     })?;
 
+    let sparkle_path = feeds::emit_sparkle_feed(
+        opts,
+        &all_artifacts,
+        &layout,
+        &mut plan,
+        app_name.as_deref(),
+        &version,
+        published_at,
+        notes.as_deref(),
+        &channel,
+        key_der.as_deref(),
+    )?;
+
+    let appinstaller_path = feeds::emit_appinstaller_feed(
+        opts,
+        &all_artifacts,
+        &layout,
+        &mut plan,
+        app_id.as_deref(),
+        &version,
+    )?;
+
+    let sw_manifest_path = match &opts.sw_manifest {
+        Some(sw) => Some(feeds::emit_sw_manifest_feed(
+            opts, sw, &layout, &mut plan, &channel, &version,
+        )?),
+        None => None,
+    };
+
     if !opts.dry_run {
-        write_text_file(&opts.out, &manifest_json)?;
-    }
-
-    let sparkle_path = if let Some(sp) = &opts.sparkle {
-        let items = discover::build_sparkle_items(
-            &all_artifacts,
-            &layout,
-            &version,
-            opts.sequence,
-            sp.build_number.as_deref(),
-            published_at,
-            notes.as_deref(),
-            &channel,
-            sp.minimum_system_version.as_deref(),
-            key_der.as_deref(),
-        )?;
-        for item in &items {
-            if let Some(art) = all_artifacts
-                .iter()
-                .find(|a| layout.artifact_url(&a.filename) == item.url)
-            {
-                plan.upsert_entry(ReleasePublicationEntry {
-                    relative_path: art.filename.clone(),
-                    object_key: layout.plan_artifact_object_key(&art.filename),
-                    public_url: item.url.clone(),
-                    sha256: art.sha256.clone(),
-                    size_bytes: art.size_bytes,
-                    immutable: true,
-                })?;
-            }
+        if let Some(out_dir) = opts.out.parent() {
+            let plan_dir = if out_dir.as_os_str().is_empty() { Path::new(".") } else { out_dir };
+            plan.upsert_and_write(plan_dir)?;
         }
-        let title = sp.title.clone().unwrap_or_else(|| {
-            format!("{} Releases", app_name.as_deref().unwrap_or("NativeView App"))
-        });
-        let report = write_appcast_xml(
-            &SparkleAppcastOptions {
-                title,
-                link: sp.link.clone(),
-                description: None,
-                language: Some("en".to_owned()),
-                items,
-            },
-            &sp.out,
-            opts.dry_run,
-        )?;
-        let sp_name = sp.out.file_name().and_then(|n| n.to_str()).unwrap_or("appcast.xml");
-        plan.upsert_entry(ReleasePublicationEntry {
-            relative_path: sp_name.to_owned(),
-            object_key: layout.plan_feed_object_key(sp_name),
-            public_url: layout.feed_url(sp_name),
-            sha256: sha256_bytes_hex(report.xml.as_bytes()),
-            size_bytes: report.xml.len() as u64,
-            immutable: false,
-        })?;
-        Some(report.path)
-    } else {
-        None
-    };
-
-    let appinstaller_path = if let Some(ai) = &opts.appinstaller {
-        let msix_art = select_appinstaller_msix(ai, &all_artifacts)?;
-        let msix_uri = ai
-            .msix_uri
-            .clone()
-            .or_else(|| msix_art.map(|a| layout.artifact_url(&a.filename)))
-            .ok_or_else(|| {
-                "appinstaller enabled but no `.msix` artifact found and no `msix_uri` provided"
-                    .to_owned()
-            })?;
-        let ai_filename = ai
-            .out
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("app.appinstaller");
-        let appinstaller_uri = ai
-            .appinstaller_uri
-            .clone()
-            .unwrap_or_else(|| layout.feed_url(ai_filename));
-        let persisted_id = msix_art.and_then(|a| a.msix_identity.as_ref());
-        let identity_name = ai
-            .identity_name
-            .clone()
-            .or_else(|| persisted_id.map(|id| id.name.clone()))
-            .or_else(|| app_id.clone())
-            .ok_or_else(|| {
-                "appinstaller requires MSIX identity name (persist `msix_identity` in package-artifacts.json or pass explicit `identity_name`)"
-                    .to_owned()
-            })?;
-        let publisher = ai
-            .publisher
-            .clone()
-            .or_else(|| persisted_id.map(|id| id.publisher.clone()))
-            .ok_or_else(|| {
-                "appinstaller requires MSIX publisher DN (persist `msix_identity.publisher` in package-artifacts.json or pass explicit `publisher`; refusing to synthesize `CN=<app_name>`)"
-                    .to_owned()
-            })?;
-        let msix_version = persisted_id
-            .map(|id| id.version.clone())
-            .unwrap_or_else(|| semver_to_msix_version(&version));
-        let arch = ai
-            .processor_architecture
-            .as_deref()
-            .or_else(|| persisted_id.map(|id| id.processor_arch.as_str()))
-            .or_else(|| msix_art.map(|a| a.arch.as_str()))
-            .ok_or_else(|| {
-                "appinstaller requires MSIX processor architecture (persist `msix_identity.processor_arch` or pass `--appinstaller-arch`)"
-                    .to_owned()
-            })?;
-        let xml = render_appinstaller_xml(&AppInstallerXmlOptions {
-            appinstaller_uri: appinstaller_uri.clone(),
-            msix_uri: msix_uri.clone(),
-            identity_name,
-            publisher,
-            version: msix_version,
-            processor_architecture: arch.to_owned(),
-            hours_between_checks: ai.hours_between_checks,
-            show_prompt: false,
-            update_blocks_activation: opts.mandatory,
-        })?;
-        if let Some(msix) = msix_art {
-            plan.upsert_entry(ReleasePublicationEntry {
-                relative_path: msix.filename.clone(),
-                object_key: layout.plan_artifact_object_key(&msix.filename),
-                public_url: msix_uri,
-                sha256: msix.sha256.clone(),
-                size_bytes: msix.size_bytes,
-                immutable: true,
-            })?;
-        }
-        plan.upsert_entry(ReleasePublicationEntry {
-            relative_path: ai_filename.to_owned(),
-            object_key: layout.plan_feed_object_key(ai_filename),
-            public_url: appinstaller_uri,
-            sha256: sha256_bytes_hex(xml.as_bytes()),
-            size_bytes: xml.len() as u64,
-            immutable: false,
-        })?;
-        if !opts.dry_run {
-            write_text_file(&ai.out, &xml)?;
-        }
-        Some(ai.out.clone())
-    } else {
-        None
-    };
-
-    let sw_manifest_path = if let Some(sw) = &opts.sw_manifest {
-        let sw_base_owned = match sw.base_url.as_deref() {
-            Some(raw) => ReleasePublicationLayout::from_base_url(raw, &channel, &version)?.base_url,
-            None => layout.base_url.clone(),
-        };
-        let sw_doc = build_sw_manifest_from_dir(
-            &sw.web_dir,
-            &version,
-            DEFAULT_SW_STRATEGY,
-            &sw_base_owned,
-            sw.cache_prefix.as_deref().unwrap_or("nv-sw"),
-        )?;
-        let mut json = serde_json::to_string_pretty(&sw_doc)
-            .map_err(|e| format!("failed to serialize sw-manifest.json: {e}"))?;
-        json.push('\n');
-        let sw_name = sw
-            .out
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("sw-manifest.json");
-        plan.upsert_entry(ReleasePublicationEntry {
-            relative_path: sw_name.to_owned(),
-            object_key: layout.plan_feed_object_key(sw_name),
-            public_url: layout.feed_url(sw_name),
-            sha256: sha256_bytes_hex(json.as_bytes()),
-            size_bytes: json.len() as u64,
-            immutable: false,
-        })?;
-        if !opts.dry_run {
-            write_text_file(&sw.out, &json)?;
-        }
-        Some(sw.out.clone())
-    } else {
-        None
-    };
-
-    if !opts.dry_run
-        && let Some(out_dir) = opts.out.parent()
-    {
-        let plan_dir = if out_dir.as_os_str().is_empty() { Path::new(".") } else { out_dir };
-        plan.upsert_and_write(plan_dir)?;
+        feeds::write_text_file(&opts.out, &manifest_json)?;
     }
 
     Ok(ManifestReport {
@@ -555,81 +380,9 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
     })
 }
 
-fn select_appinstaller_msix<'a>(
-    ai: &AppInstallerEmitConfig,
-    all_artifacts: &'a [ReleasePackageArtifact],
-) -> Result<Option<&'a ReleasePackageArtifact>, String> {
-    let candidates: Vec<&ReleasePackageArtifact> = all_artifacts
-        .iter()
-        .filter(|a| a.format.eq_ignore_ascii_case("msix"))
-        .collect();
-    if candidates.is_empty() {
-        return Ok(None);
-    }
-    let filtered: Vec<&ReleasePackageArtifact> =
-        if let Some(wanted_arch) = ai.processor_architecture.as_deref() {
-            let norm_wanted = normalize_msix_arch(wanted_arch);
-            candidates
-                .into_iter()
-                .filter(|a| {
-                    let art_arch = a
-                        .msix_identity
-                        .as_ref()
-                        .map(|id| normalize_msix_arch(&id.processor_arch))
-                        .unwrap_or_else(|| normalize_msix_arch(&a.arch));
-                    art_arch == norm_wanted
-                })
-                .collect()
-        } else {
-            candidates
-        };
-
-    match filtered.as_slice() {
-        [] => {
-            if let Some(wanted_arch) = ai.processor_architecture.as_deref() {
-                Err(format!(
-                    "no `.msix` artifact matched `--appinstaller-arch '{wanted_arch}'`"
-                ))
-            } else {
-                Ok(None)
-            }
-        }
-        [single] => Ok(Some(*single)),
-        many => {
-            if ai.msix_uri.is_some()
-                && ai.identity_name.is_some()
-                && ai.publisher.is_some()
-                && ai.processor_architecture.is_some()
-            {
-                return Ok(None);
-            }
-            let listing: Vec<String> = many
-                .iter()
-                .map(|a| format!("{} (arch={})", a.filename, normalize_msix_arch(&a.arch)))
-                .collect();
-            Err(format!(
-                "ambiguous multi-MSIX selection for .appinstaller (found: {}); \
-                 specify `--appinstaller-arch <x64|arm64|x86|neutral>` or explicit `msix_uri`",
-                listing.join(", ")
-            ))
-        }
-    }
-}
-
 fn current_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-fn write_text_file(path: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-    }
-    fs::write(path, content.as_bytes())
-        .map_err(|e| format!("failed to write '{}': {e}", path.display()))
 }

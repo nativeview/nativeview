@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::build::apple::macos_bundle::set_mode;
+use crate::build::companion::{
+    companion_cmake_configure_args, companion_host_cache_dir, companion_runtime_spec,
+};
 use crate::build::host_cache::{
     cargo_host_shell_spec, cmake_build_args, cmake_configure_args, expected_cmake_generator,
     has_ninja_on_path, host_cache_dir, locate_cmake_shell_binary, modules_cache_key,
@@ -204,6 +207,49 @@ pub(crate) fn build_lipo_create_command(
     Ok(cmd)
 }
 
+/// Appends macOS universal slice CMake flags (`CMAKE_OSX_ARCHITECTURES` and
+/// `NV_RUNTIME_CARGO_TARGET`) so both C++/ObjC targets and Rust C-ABI module dylibs (such as
+/// `libnativeview_updater.dylib` via `NvUpdaterCAbi.cmake`) build for the exact slice arch.
+pub(crate) fn append_macos_universal_cmake_args(
+    cfg_args: &mut Vec<String>,
+    rust_triple: &str,
+    cmake_arch: &str,
+) {
+    cfg_args.push(format!("-DCMAKE_OSX_ARCHITECTURES={cmake_arch}"));
+    cfg_args.push(format!("-DNV_RUNTIME_CARGO_TARGET={rust_triple}"));
+}
+
+/// Verifies a single-architecture Mach-O slice matches `expected_arch` (`"arm64"` or `"x86_64"`)
+/// via `lipo -archs` before merging slices with `lipo -create`.
+pub(crate) fn verify_slice_matches_arch(path: &Path, expected_arch: &str) -> Result<(), String> {
+    if !path.is_file() {
+        return Err(format!("universal Mach-O slice does not exist: '{}'", path.display()));
+    }
+    let out = Command::new("lipo")
+        .args(["-archs", &path.display().to_string()])
+        .output()
+        .map_err(|e| format!("failed to run `lipo -archs` on '{}': {e}", path.display()))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "`lipo -archs` failed on '{}': {}",
+            path.display(),
+            stderr.trim()
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let arches: Vec<&str> = stdout.split_whitespace().collect();
+    if arches.len() != 1 || arches[0] != expected_arch {
+        return Err(format!(
+            "Mach-O slice '{}' has architectures {:?}, expected single slice '{}'",
+            path.display(),
+            arches,
+            expected_arch
+        ));
+    }
+    Ok(())
+}
+
 /// Assembles a universal Mach-O binary from `inputs` via `lipo -create`, sets mode `0755`, and
 /// verifies the resulting file contains both `arm64` and `x86_64` Mach-O slices.
 pub(crate) fn assemble_universal_binary(inputs: &[PathBuf], output: &Path) -> Result<PathBuf, String> {
@@ -363,7 +409,7 @@ fn build_macos_host_shell_for_arch(
         use_ninja,
         true,
     );
-    cfg_args.push(format!("-DCMAKE_OSX_ARCHITECTURES={cmake_arch}"));
+    append_macos_universal_cmake_args(&mut cfg_args, rust_triple, cmake_arch);
     println!(
         "==> Configuring '{target_name}' ({cmake_arch}, modules={})...",
         modules_cache_key(modules)
@@ -442,13 +488,18 @@ pub(crate) fn build_macos_universal_slices(
             static_lib.as_ref().map(BuiltStaticAppLib::as_cache_input),
             (triple, cmake_arch),
         )?;
+        verify_slice_matches_arch(&host_bin, cmake_arch)?;
         for lib in crate::build::package::inventory::collect_staged_runtime_libs(&host_bin, &[]) {
+            if is_macho_binary(&lib) {
+                verify_slice_matches_arch(&lib, cmake_arch)?;
+            }
             if let Some(name) = lib.file_name().and_then(|n| n.to_str()) {
                 runtime_lib_slices.entry(name.to_owned()).or_default().push(lib);
             }
         }
         shell_slices.push(host_bin);
         if let Some(d) = dylib {
+            verify_slice_matches_arch(&d, cmake_arch)?;
             dylib_slices.push(d);
         }
     }
@@ -468,4 +519,116 @@ pub(crate) fn build_macos_universal_slices(
         dylib_slices: (!dylib_slices.is_empty()).then_some(dylib_slices),
         runtime_lib_slices,
     })
+}
+
+/// Builds BOTH `aarch64-apple-darwin` and `x86_64-apple-darwin` Companion host shell binaries and
+/// runtime shared libraries (`-DNV_ENABLE_COMPANION=ON`) for `nv package --companion --universal`.
+pub(crate) fn build_macos_companion_universal_slices(
+    sdk: &NvSdkRoot,
+    target_dir: &Path,
+    shell: HostShell,
+    release: bool,
+    modules: &[String],
+) -> Result<BuiltMacosUniversalSlices, String> {
+    ensure_macos_universal_rust_targets()?;
+    let host_dir = shell
+        .cmake_host_dir()
+        .ok_or_else(|| format!("shell '{}' has no CMake host directory", shell.as_str()))?;
+    let target_name = shell
+        .cmake_target_name()
+        .ok_or_else(|| format!("shell '{}' has no CMake target", shell.as_str()))?;
+    let source_dir = sdk.path().join("hosts").join(host_dir);
+    if !source_dir.join("CMakeLists.txt").is_file() {
+        return Err(format!("missing host CMakeLists.txt at '{}'", source_dir.display()));
+    }
+    crate::codegen::ensure_sdk_abi_headers(sdk)?;
+
+    let profile = crate::cargo_env::BuildProfile::from_release(release, false);
+    let base_cache = companion_host_cache_dir(target_dir, shell, release, modules);
+    let use_ninja = has_ninja_on_path();
+
+    let mut shell_slices = Vec::with_capacity(MACOS_UNIVERSAL_SLICES.len());
+    let mut runtime_lib_slices: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+
+    for &(triple, cmake_arch) in MACOS_UNIVERSAL_SLICES {
+        println!("==> Building nativeview-companion-runtime staticlib for {triple}...");
+        let runtime_lib = build_artifact(&companion_runtime_spec(
+            sdk.path(),
+            target_dir,
+            Some(triple),
+            release,
+            false,
+            BTreeMap::new(),
+        ))?;
+
+        let build_dir = base_cache.with_file_name(format!(
+            "{}-{cmake_arch}",
+            base_cache.file_name().and_then(|n| n.to_str()).unwrap_or("companion-macos")
+        ));
+        reset_stale_cmake_cache(&build_dir, &source_dir, expected_cmake_generator(use_ninja))?;
+
+        let mut cfg_args = companion_cmake_configure_args(
+            &source_dir,
+            &build_dir,
+            shell,
+            release,
+            modules,
+            &runtime_lib,
+            None,
+            use_ninja,
+            true,
+        );
+        append_macos_universal_cmake_args(&mut cfg_args, triple, cmake_arch);
+        println!("==> Configuring Companion '{target_name}' ({cmake_arch})...");
+        let cfg_status = Command::new("cmake")
+            .args(&cfg_args)
+            .status()
+            .map_err(|e| format!("failed to run `cmake` configure for Companion {cmake_arch}: {e}"))?;
+        if !cfg_status.success() {
+            return Err(format!(
+                "`cmake` configure for Companion '{target_name}' ({cmake_arch}) failed with {cfg_status}"
+            ));
+        }
+        println!("==> Building Companion '{target_name}' ({cmake_arch})...");
+        let build_args = cmake_build_args(&build_dir, target_name, profile, false);
+        let build_status = Command::new("cmake")
+            .args(&build_args)
+            .status()
+            .map_err(|e| format!("failed to run `cmake --build` for Companion {cmake_arch}: {e}"))?;
+        if !build_status.success() {
+            return Err(format!(
+                "`cmake --build` for Companion '{target_name}' ({cmake_arch}) failed with {build_status}"
+            ));
+        }
+
+        let host_bin = locate_cmake_shell_binary(&build_dir, target_name, profile, "")
+            .ok_or_else(|| {
+                format!(
+                    "Companion CMake build succeeded but '{target_name}' ({cmake_arch}) was not found under '{}'",
+                    build_dir.display()
+                )
+            })?;
+        verify_slice_matches_arch(&host_bin, cmake_arch)?;
+        for lib in crate::build::package::inventory::collect_staged_runtime_libs(&host_bin, &[]) {
+            if is_macho_binary(&lib) {
+                verify_slice_matches_arch(&lib, cmake_arch)?;
+            }
+            if let Some(name) = lib.file_name().and_then(|n| n.to_str()) {
+                runtime_lib_slices.entry(name.to_owned()).or_default().push(lib);
+            }
+        }
+        shell_slices.push(host_bin);
+    }
+
+    for (name, slices) in &runtime_lib_slices {
+        if slices.len() != shell_slices.len() {
+            return Err(format!(
+                "--companion --universal macOS build produced runtime library '{name}' for only {} of {} architecture slices",
+                slices.len(),
+                shell_slices.len()
+            ));
+        }
+    }
+
+    Ok(BuiltMacosUniversalSlices { shell_slices, dylib_slices: None, runtime_lib_slices })
 }

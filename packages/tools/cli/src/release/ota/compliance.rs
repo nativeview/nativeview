@@ -153,13 +153,26 @@ pub fn validate_ota_asset(rel_path: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Verified static OTA asset entry returned by [`audit_ota_assets_dir_against_manifest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AuditedOtaAsset {
+    /// Exact normalized relative path declared in `assets.nvmanifest` (preserving nested subdirs).
+    pub rel_path: String,
+    /// Verified source file path inside `assets_dir`.
+    pub source_path: PathBuf,
+    /// Lowercase 64-char SHA-256 hex digest matching `assets.nvmanifest`.
+    pub sha256: String,
+    /// Exact byte length matching `assets.nvmanifest`.
+    pub size_bytes: u64,
+}
+
 /// Audits a staged OTA `assets_dir` strictly against a verified `NVAM0001` [`AssetManifest`]:
 /// verifies every declared entry exists, matches its SHA-256 and byte size, and passes store
 /// compliance, while rejecting any undeclared stray file in the staged pack.
 pub(super) fn audit_ota_assets_dir_against_manifest(
     root: &Path,
     manifest: &AssetManifest,
-) -> Result<usize, String> {
+) -> Result<Vec<AuditedOtaAsset>, String> {
     if !root.is_dir() {
         return Err(format!("OTA assets directory not found: '{}'", root.display()));
     }
@@ -167,6 +180,7 @@ pub(super) fn audit_ota_assets_dir_against_manifest(
     collect_disk_files_recursive(root, root, &mut disk_files)?;
 
     let mut declared_disk_keys = BTreeSet::new();
+    let mut audited = Vec::with_capacity(manifest.entries().len());
     let mut total_bytes = 0u64;
     for entry in manifest.entries() {
         validate_ota_rel_path(&entry.path)?;
@@ -204,6 +218,12 @@ pub(super) fn audit_ota_assets_dir_against_manifest(
         }
         total_bytes = total_bytes.saturating_add(bytes.len() as u64);
         declared_disk_keys.insert(matched_key);
+        audited.push(AuditedOtaAsset {
+            rel_path: entry.path.clone(),
+            source_path: file_path.clone(),
+            sha256: expected_hex,
+            size_bytes: entry.size,
+        });
     }
 
     for rel in disk_files.keys() {
@@ -223,7 +243,7 @@ pub(super) fn audit_ota_assets_dir_against_manifest(
             "OTA assets directory total ({total_bytes} bytes) exceeds MAX_OTA_ASSET_BYTES ({MAX_OTA_ASSET_BYTES} bytes)"
         ));
     }
-    Ok(manifest.entries().len())
+    Ok(audited)
 }
 
 fn collect_disk_files_recursive(

@@ -61,6 +61,44 @@ pub(crate) fn is_semver_prerelease(version: &str) -> bool {
     semver::Version::parse(trimmed).is_ok_and(|v| !v.pre.is_empty())
 }
 
+fn tag_contains_channel_token_ci(tag: &str, channel: &str) -> bool {
+    let tb = tag.as_bytes();
+    let cb = channel.as_bytes();
+    if cb.is_empty() || tb.len() < cb.len() {
+        return false;
+    }
+    let is_sep = |b: u8| matches!(b, b'-' | b'.' | b'/' | b'_');
+    for start in 0..=tb.len() - cb.len() {
+        if !tb[start..start + cb.len()].eq_ignore_ascii_case(cb) {
+            continue;
+        }
+        let left_ok = start == 0 || is_sep(tb[start - 1]);
+        let right_ok = start + cb.len() == tb.len() || is_sep(tb[start + cb.len()]);
+        if left_ok && right_ok {
+            return true;
+        }
+    }
+    false
+}
+
+/// Derives a channel-isolated GitHub release tag so `stable` and non-default channels (`beta`,
+/// `canary`, etc.) for the same SemVer never collide on a single GitHub tag.
+///
+/// - For `stable` (or empty channel): `<tag_prefix><version>`.
+/// - For non-default channels: `<tag_prefix><version>-<channel>`, unless `<tag_prefix><version>`
+///   already encodes `<channel>` as a delimited token (e.g. `v2.0.0-beta.1` or `beta-v2.0.0`).
+#[must_use]
+pub(crate) fn derive_github_release_tag(tag_prefix: &str, version: &str, channel: &str) -> String {
+    let ver = version.trim();
+    let ch = channel.trim();
+    let base = format!("{tag_prefix}{ver}");
+    if ch.is_empty() || ch.eq_ignore_ascii_case("stable") || tag_contains_channel_token_ci(&base, ch) {
+        base
+    } else {
+        format!("{base}-{ch}")
+    }
+}
+
 fn parse_owner_repo(slug: &str) -> Result<(String, String), String> {
     let trimmed = slug.trim();
     let Some((owner, repo)) = trimmed.split_once('/') else {
@@ -117,9 +155,11 @@ fn resolve_github_config(
         return Err(format!("invalid GitHub API base URL '{api_base}' (expected http:// or https://)"));
     }
 
-    let tag = format!("{}{}", cfg.tag_prefix, opts.version.trim());
+    let tag = derive_github_release_tag(&cfg.tag_prefix, &opts.version, &opts.channel);
     let draft = opts.draft_override.unwrap_or(cfg.draft);
-    let prerelease = cfg.prerelease || is_semver_prerelease(&opts.version);
+    let prerelease = cfg.prerelease
+        || is_semver_prerelease(&opts.version)
+        || is_semver_prerelease(&tag);
 
     Ok(ResolvedGithubConfig {
         owner,
@@ -230,7 +270,16 @@ fn format_github_error(
     sanitize_secrets(&msg, secrets)
 }
 
-fn ordered_github_artifacts(artifacts: &[DeployArtifact]) -> Vec<&DeployArtifact> {
+fn ordered_github_artifacts(artifacts: &[DeployArtifact]) -> Result<Vec<&DeployArtifact>, String> {
+    let mut seen = std::collections::BTreeSet::new();
+    for a in artifacts {
+        if !seen.insert(a.filename.as_str()) {
+            return Err(format!(
+                "duplicate GitHub release asset filename '{}' (GitHub Releases uses a flat asset namespace; deploy nested asset trees to S3/R2)",
+                a.filename
+            ));
+        }
+    }
     let mut immutable: Vec<&DeployArtifact> =
         artifacts.iter().filter(|a| !a.is_mutable_feed).collect();
     let mut mutable: Vec<&DeployArtifact> =
@@ -238,7 +287,7 @@ fn ordered_github_artifacts(artifacts: &[DeployArtifact]) -> Vec<&DeployArtifact
     immutable.sort_by(|a, b| a.filename.cmp(&b.filename));
     mutable.sort_by(|a, b| a.filename.cmp(&b.filename));
     immutable.extend(mutable);
-    immutable
+    Ok(immutable)
 }
 
 /// Executes a GitHub Releases deployment over `transport`.
@@ -340,9 +389,10 @@ pub(crate) fn deploy_github(
         ));
     };
 
+    let ordered_artifacts = ordered_github_artifacts(&opts.artifacts)?;
     // 2. Upload each artifact (deleting colliding existing asset IDs first if clobbering).
     let mut uploaded = Vec::new();
-    for artifact in ordered_github_artifacts(&opts.artifacts) {
+    for artifact in ordered_artifacts {
         if !artifact.path.is_file() {
             return Err(format!(
                 "GitHub deploy artifact not found on disk: '{}'",
@@ -463,7 +513,7 @@ impl DeployProvider for GithubDeployProvider {
             "Create or reuse release '{}' (draft={}, prerelease={})",
             cfg.tag, cfg.draft, cfg.prerelease
         ));
-        for art in ordered_github_artifacts(&opts.artifacts) {
+        for art in ordered_github_artifacts(&opts.artifacts)? {
             actions.push(format!(
                 "Upload asset '{}' ({}, clobber={})",
                 art.filename, art.content_type, opts.clobber

@@ -310,6 +310,40 @@ fn pure_rust_zip_is_deterministic_preserves_unix_modes_and_detects_crc_tamper() 
     );
     let cap_err = super::super::zip::read_zip_entry_bytes(&z1, "bin/nv", 8).unwrap_err();
     assert!(cap_err.contains("exceeds max_entry_bytes"), "{cap_err}");
+
+    // Deflated entry whose compressed bytes exceed the small inspection budget must be rejected
+    // before reading/allocating the compressed payload (P2-5).
+    let noisy_zip = dir.path().join("noisy.zip");
+    let mut noisy = vec![0u8; 8192];
+    let mut rng: u64 = 0x1234_5678_9ABC_DEF0;
+    for b in &mut noisy {
+        rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        *b = (rng >> 56) as u8;
+    }
+    write_zip_entries(
+        &[ZipEntryInput {
+            path: "AndroidManifest.xml".to_owned(),
+            data: noisy,
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Deflate,
+        }],
+        &noisy_zip,
+    )
+    .expect("write noisy zip");
+    // Patch Central Directory `uncomp_size` to claim 16 bytes while `comp_size` remains > 8000 bytes!
+    let mut noisy_bytes = fs::read(&noisy_zip).unwrap();
+    let cd_pos = noisy_bytes
+        .windows(4)
+        .position(|w| w == b"PK\x01\x02")
+        .expect("central dir");
+    noisy_bytes[cd_pos + 24..cd_pos + 28].copy_from_slice(&16u32.to_le_bytes());
+    fs::write(&noisy_zip, &noisy_bytes).unwrap();
+    let comp_err = super::super::zip::read_zip_entry_bytes(&noisy_zip, "AndroidManifest.xml", 128)
+        .unwrap_err();
+    assert!(
+        comp_err.contains("compressed size") && comp_err.contains("max_compressed_bytes"),
+        "{comp_err}"
+    );
 }
 
 #[test]

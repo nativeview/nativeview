@@ -45,6 +45,10 @@ pub struct NativePlatformEntry {
     pub sha256: String,
     /// Exact artifact byte size.
     pub size_bytes: u64,
+    /// Explicit canonical payload format token (`"tar.zst"`, `"appimage"`, `"zip"`, `"dmg"`, etc.)
+    /// consumed by `nativeview_updater::spec::PayloadFormat::resolve`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
     /// Optional map of `from_version -> delta patch metadata`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deltas: BTreeMap<String, NativeDeltaEntry>,

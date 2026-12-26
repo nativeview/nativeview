@@ -7,12 +7,13 @@
 
 #[path = "packaging_updater_e2e/helpers.rs"]
 mod helpers;
+#[path = "packaging_updater_e2e/wave_d2.rs"]
+mod wave_d2;
 
 use std::fs;
 use std::path::PathBuf;
 
 use nativeview_abi::NV_GUEST_ABI_VERSION;
-use nativeview_assets::{AssetManifest, AssetManifestEntry, ASSET_FLAG_BUNDLED};
 use nativeview_cli::manifest::NvManifest;
 use nativeview_cli::release::{
     parse_nvdelta_header, ReleasePublicationLayout, WasmGuestMeta, NVDELTA_HEADER_LEN,
@@ -23,8 +24,7 @@ use nativeview_tables::tables::core_tables_schema_hash;
 use nativeview_updater::config::{
     build_production_engine_from_config, UpdaterRuntimeConfig, UPDATER_CONFIG_FILENAME,
 };
-use nativeview_updater::ota::slots::{BootToken, OtaSlotManager, SlotId};
-use nativeview_updater::{UpdateCheckOptions, UpdateKind, MAX_BOOT_ATTEMPTS};
+use nativeview_updater::{UpdateCheckOptions, UpdateKind};
 
 use helpers::{
     exercise_real_process_swap_and_rollback, extract_getting_started_updater_toml,
@@ -141,11 +141,16 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     let lin_embedded_cfg = read_tar_zst_file(&lin_v1_tar, UPDATER_CONFIG_FILENAME)
         .expect("Linux .tar.zst must embed nv_updater_config.json");
     assert!(
+        read_tar_zst_file(&lin_v1_tar, ".nv-install-root").is_some(),
+        "Linux .tar.zst must embed .nv-install-root ownership marker"
+    );
+    assert!(
         read_tar_zst_file(&lin_v1_tar, "usr/lib/libnativeview_updater.so").is_some(),
         "Linux .tar.zst must bundle usr/lib/libnativeview_updater.so"
     );
     let lin_cfg_text = String::from_utf8(lin_embedded_cfg.clone()).unwrap();
     assert!(!lin_cfg_text.contains("PRIVATE KEY") && !lin_cfg_text.contains("private_key"));
+    assert!(lin_cfg_text.contains("\"native_sequence\""), "embedded config must carry native_sequence: {lin_cfg_text}");
     assert!(lin_cfg_text.contains("\"updater\""), "embedded config must carry host_modules: {lin_cfg_text}");
 
     // Windows packaging with inventory + a11y_dll + nativeview_updater.dll + persisted `MsixPackageIdentity`.
@@ -193,9 +198,14 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
         &win_env_refs,
     );
     assert!(fs::read_to_string(find_file_with_ext(&dist_v2_win, ".appinstaller")).unwrap().contains("<AppInstaller"));
+    let win_zip = find_file_with_ext(&dist_v2_win, ".zip");
     assert!(
-        zip_contains_entry_name(&find_file_with_ext(&dist_v2_win, ".zip"), "nativeview_updater.dll"),
+        zip_contains_entry_name(&win_zip, "nativeview_updater.dll"),
         "Windows .zip must bundle nativeview_updater.dll"
+    );
+    assert!(
+        zip_contains_entry_name(&win_zip, ".nv-install-root"),
+        "Windows portable .zip must embed .nv-install-root ownership marker"
     );
     let win_pkg_json: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(dist_v2_win.join("package-artifacts.json")).unwrap(),
@@ -394,29 +404,19 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     fs::write(&wasm_path, &wasm_bytes).unwrap();
     let wasm_sha = sha256_hex(&wasm_bytes);
 
-    let ota_assets_dir = root.join("ota-assets");
-    fs::create_dir_all(&ota_assets_dir).unwrap();
-    let greeting_bytes = b"hello-ota-v2-verified".to_vec();
-    fs::write(ota_assets_dir.join("greeting.txt"), &greeting_bytes).unwrap();
-    let greeting_sha = sha256_hex(&greeting_bytes);
-    // Stage content-addressed asset at `<pub_dir>/2.0.0/assets/<sha256>/greeting.txt`.
-    let content_addr_dir = version_dir.join("assets").join(&greeting_sha);
-    fs::create_dir_all(&content_addr_dir).unwrap();
-    fs::write(content_addr_dir.join("greeting.txt"), &greeting_bytes).unwrap();
-    let asset_entry = AssetManifestEntry::new(
-        "greeting.txt",
-        nativeview_hash::sha256_bytes(&greeting_bytes),
-        greeting_bytes.len() as u64,
-        ASSET_FLAG_BUNDLED,
-    )
-    .expect("valid asset entry");
-    let asset_manifest = AssetManifest::new(
-        format!("{}/2.0.0/assets", server.base_url),
-        vec![asset_entry],
-    )
-    .expect("asset manifest");
-    let assets_manifest_path = version_dir.join("assets.nvmanifest");
-    fs::write(&assets_manifest_path, asset_manifest.encode().expect("encode NVAM0001")).unwrap();
+    let ota_assets = wave_d2::prepare_nested_ota_assets(root, &version_dir, &server.base_url);
+    let (ota_assets_dir, assets_manifest_path) =
+        (&ota_assets.assets_dir, &ota_assets.assets_manifest_path);
+    let (greeting_bytes, icon_logo_bytes, media_logo_bytes) = (
+        &ota_assets.greeting_bytes,
+        &ota_assets.icon_logo_bytes,
+        &ota_assets.media_logo_bytes,
+    );
+    let (greeting_sha, icon_logo_sha, media_logo_sha) = (
+        &ota_assets.greeting_sha,
+        &ota_assets.icon_logo_sha,
+        &ota_assets.media_logo_sha,
+    );
 
     let guest_meta_path = root.join("wasm-guest-meta.json");
     let guest_meta = WasmGuestMeta {
@@ -499,12 +499,27 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let materialized_bytes = fs::read(&staged_native_path).expect("read materialized executable");
         assert!(
-            materialized_bytes.starts_with(b"\x7fELF"),
-            "Linux production stager must materialize ELF executable, never raw .tar.zst"
+            staged_native_path.is_dir(),
+            "Linux production stager must materialize install root directory, got {}",
+            staged_native_path.display()
         );
+        let materialized_bytes =
+            fs::read(staged_native_path.join("acme-studio")).expect("read materialized ELF");
+        assert!(materialized_bytes.starts_with(b"\x7fELF"), "materialized Linux binary must be ELF");
         assert_eq!(materialized_bytes, bin_v2, "materialized v2.0.0 binary must match bit-for-bit");
+        assert!(
+            staged_native_path.join("usr/lib/libnativeview_updater.so").is_file(),
+            "Linux install root must preserve usr/lib/libnativeview_updater.so"
+        );
+        assert!(
+            staged_native_path.join(UPDATER_CONFIG_FILENAME).is_file(),
+            "Linux install root must preserve nv_updater_config.json"
+        );
+        assert!(
+            staged_native_path.join(".nv-install-root").is_file(),
+            "Linux install root must preserve .nv-install-root marker"
+        );
     }
 
     // 6. Real compiled child-process DesktopSwapper swap (1.0.0 -> 2.0.0) & crash rollback (2.0.0 -> 2.0.1-bad).
@@ -526,43 +541,22 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
         ota_engine.download_sync(&ota_info.update_id).expect("OTA download + NVAM0001 verification"),
     );
     assert_eq!(fs::read(staged_ota_dir.join("app.wasm")).unwrap(), wasm_bytes);
-    assert_eq!(fs::read(staged_ota_dir.join("assets/greeting.txt")).unwrap(), greeting_bytes);
+    assert_eq!(fs::read(staged_ota_dir.join("assets/greeting.txt")).unwrap(), *greeting_bytes);
+    assert_eq!(fs::read(staged_ota_dir.join("assets/icons/logo.png")).unwrap(), *icon_logo_bytes);
+    assert_eq!(fs::read(staged_ota_dir.join("assets/media/logo.png")).unwrap(), *media_logo_bytes);
 
-    let asset_manifest_bytes = fs::read(&assets_manifest_path).unwrap();
-    let asset_manifest_sha = sha256_hex(&asset_manifest_bytes);
-    let mut slots = OtaSlotManager::open_scoped(
-        root.join("ota-slot-test"), "com.acme.studio", "stable", "1.0.0", 1, None, "fp-e2e-1",
-    )
-    .expect("open scoped OtaSlotManager");
-    let slot_a = slots
-        .stage_and_activate_with_assets_manifest(
-            &ota_info.update_id, "2.0.0", 2, &wasm_bytes, &wasm_sha,
-            Some(&asset_manifest_bytes), Some(&asset_manifest_sha),
-            &[("greeting.txt", &greeting_bytes)],
-        )
-        .expect("stage authenticated slot A");
-    assert_eq!(slot_a, SlotId::A);
-    let boot_a = slots.resolve_boot_slot().expect("resolve boot slot A");
-    assert_eq!(boot_a.slot, Some(SlotId::A));
-    let forged_token = BootToken {
-        slot: boot_a.boot_token.slot,
-        update_id: boot_a.boot_token.update_id.clone(),
-        generation: boot_a.boot_token.generation.wrapping_add(99),
-    };
-    assert!(slots.mark_healthy_with_token(&forged_token).is_err(), "forged BootToken must fail");
-    slots.mark_healthy_with_token(&boot_a.boot_token).expect("valid BootToken promotes slot A");
-    assert_eq!(slots.state().active_slot, Some(SlotId::A));
-
-    let bad_wasm = b"\0asm\x01\x00\x00\x00\x00\x09\x04name\x01\x03bad".to_vec();
-    slots
-        .stage_and_activate("ota-2.0.1-bad", "2.0.1", 3, &bad_wasm, &sha256_hex(&bad_wasm), &[])
-        .expect("stage bad slot B");
-    for _ in 0..MAX_BOOT_ATTEMPTS {
-        assert_eq!(slots.resolve_boot_slot().unwrap().slot, Some(SlotId::B));
-    }
-    let rollback = slots.resolve_boot_slot().expect("rollback after crash budget");
-    assert_eq!(rollback.slot, Some(SlotId::A));
-    assert!(slots.state().is_blacklisted("ota-2.0.1-bad"));
+    wave_d2::exercise_ota_slot_promotion_and_crash_rollback(
+        root,
+        &ota_info.update_id,
+        &wasm_bytes,
+        &wasm_sha,
+        assets_manifest_path,
+        &[
+            ("greeting.txt", greeting_bytes.as_slice()),
+            ("icons/logo.png", icon_logo_bytes.as_slice()),
+            ("media/logo.png", media_logo_bytes.as_slice()),
+        ],
+    );
 
     // 8. 1:1 `ReleasePublicationLayout` URL <-> S3 object key parity + `nv deploy init` + zero leaked secrets.
     let s3_layout = layout.clone().with_prefix(Some("releases/acme")).expect("s3 layout");
@@ -579,6 +573,17 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     assert_eq!(expected_s3_feed_key, "releases/acme/latest.json");
     verify_release_plan_s3_parity_for_stable_and_beta(
         root, &app_v2, &pub_dir, &server.base_url, &priv_key,
+    );
+    wave_d2::verify_wave_d2_release_plan_and_channel_invariants(
+        root,
+        &app_v2,
+        &pub_dir,
+        &priv_key,
+        &[
+            ("greeting.txt", greeting_sha),
+            ("icons/logo.png", icon_logo_sha),
+            ("media/logo.png", media_logo_sha),
+        ],
     );
 
     let wf_path = app_v2.join(".github/workflows/release.yml");

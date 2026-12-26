@@ -31,6 +31,8 @@ pub(crate) struct IosLinkManifest {
     pub archive_inputs: Vec<PathBuf>,
     pub frameworks: Vec<String>,
     pub link_flags: Vec<String>,
+    /// Shared runtime libraries (e.g. `libnativeview_updater.dylib`) staged alongside the build.
+    pub runtime_libs: Vec<PathBuf>,
 }
 
 /// Shared static iOS host CMake build directory:
@@ -165,6 +167,12 @@ pub(crate) fn ios_static_host_cmake_configure_args(
     args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(profile)));
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
     args.push("-DNV_IOS_BUILD_STATIC_HOST=ON".to_owned());
+    let rust_triple = if sdk_name == "iphoneos" {
+        IOS_DEVICE_RUST_TARGET
+    } else {
+        super::super::ios_bundle::IOS_SIM_RUST_TARGET
+    };
+    args.push(format!("-DNV_RUNTIME_CARGO_TARGET={rust_triple}"));
     args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
     if static_app {
         args.push("-DNV_STATIC_APP=1".to_owned());
@@ -365,9 +373,11 @@ pub(crate) fn ensure_ios_static_host(
             manifest_path.display()
         )
     })?;
-    let link_manifest = parse_ios_link_manifest(&raw_manifest);
+    let mut link_manifest = parse_ios_link_manifest(&raw_manifest);
     let merged_lib = build_dir.join("libnv_ios_host.a");
     println!("==> Assembling iOS host archive ({} inputs)...", link_manifest.archive_inputs.len());
     build_host_archive(&link_manifest.archive_inputs, &merged_lib)?;
+    link_manifest.runtime_libs =
+        crate::build::package::inventory::collect_staged_runtime_libs(&merged_lib, &[]);
     Ok((merged_lib, link_manifest))
 }

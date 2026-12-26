@@ -195,6 +195,7 @@ pub(crate) fn ios_sim_cmake_configure_args(
     args.push(format!("-DCMAKE_OSX_DEPLOYMENT_TARGET={min_ios}"));
     args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(profile)));
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
+    args.push(format!("-DNV_RUNTIME_CARGO_TARGET={IOS_SIM_RUST_TARGET}"));
     args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
     if static_app {
         args.push("-DNV_STATIC_APP=1".to_owned());

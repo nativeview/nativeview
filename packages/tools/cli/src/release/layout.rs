@@ -19,8 +19,12 @@ pub const RELEASE_PLAN_SCHEMA_VERSION: u32 = 1;
 /// key, public URL, content digest, and cache immutability 1:1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleasePublicationEntry {
-    /// Local staging relative path (filename inside the publish directory).
+    /// Local staging relative path (filename or nested relative path inside the publish directory).
     pub relative_path: String,
+    /// Explicit local staging path relative to the publish directory (e.g.
+    /// `"2.0.0/assets/<sha256>/icons/logo.png"`). Defaults to `relative_path` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<String>,
     /// Relative publication object key below the bucket/CDN root prefix (channel-scoped when
     /// channel separation is active).
     pub object_key: String,
@@ -32,6 +36,18 @@ pub struct ReleasePublicationEntry {
     pub size_bytes: u64,
     /// `true` for immutable versioned payloads uploaded first; `false` for mutable feeds uploaded last.
     pub immutable: bool,
+}
+
+impl ReleasePublicationEntry {
+    /// Returns the local staging relative path (`local_path` when explicitly set, else
+    /// `relative_path`).
+    #[must_use]
+    pub fn resolved_local_path(&self) -> &str {
+        self.local_path
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&self.relative_path)
+    }
 }
 
 /// Single resolved publication plan persisted as `release-plan.json` by `nv release manifest` and
@@ -77,13 +93,29 @@ impl ReleasePublicationPlan {
     }
 
     /// Inserts or replaces an entry matching `relative_path`, rejecting contradictory digests or
-    /// URLs for the same relative path.
+    /// colliding destination `object_key`s across distinct local paths.
     pub fn upsert_entry(&mut self, entry: ReleasePublicationEntry) -> Result<(), String> {
+        if let Some(collider) = self
+            .files
+            .iter()
+            .find(|e| e.object_key == entry.object_key && e.relative_path != entry.relative_path)
+        {
+            return Err(format!(
+                "conflicting release plan destination object_key '{}' for '{}' vs '{}'",
+                entry.object_key, collider.relative_path, entry.relative_path
+            ));
+        }
         if let Some(existing) = self
             .files
             .iter_mut()
             .find(|e| e.relative_path == entry.relative_path)
         {
+            if existing.object_key != entry.object_key {
+                return Err(format!(
+                    "conflicting object_key for release plan entry '{}' ('{}' vs '{}')",
+                    entry.relative_path, existing.object_key, entry.object_key
+                ));
+            }
             if existing.sha256 != entry.sha256 && entry.immutable {
                 return Err(format!(
                     "conflicting SHA-256 for immutable release plan entry '{}' ({} vs {})",
@@ -94,7 +126,11 @@ impl ReleasePublicationPlan {
         } else {
             self.files.push(entry);
         }
-        self.files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+        self.files.sort_by(|a, b| {
+            a.object_key
+                .cmp(&b.object_key)
+                .then_with(|| a.relative_path.cmp(&b.relative_path))
+        });
         Ok(())
     }
 
@@ -139,17 +175,21 @@ impl ReleasePublicationPlan {
         Ok(plan)
     }
 
-    /// Merges with an existing `<dir>/release-plan.json` when `(app_id, channel, version)` match
-    /// (rejecting mismatched channel/version) and writes atomically.
+    /// Merges with an existing `<dir>/release-plan.json` ONLY when `(app_id, channel, version)`
+    /// match; strictly rejects conflicting existing plans instead of silently overwriting and
+    /// leaving stale files from another release in `dir`.
     pub fn upsert_and_write(&self, dir: &Path) -> Result<PathBuf, String> {
         fs::create_dir_all(dir)
             .map_err(|e| format!("failed to create '{}': {e}", dir.display()))?;
         let dest = dir.join(RELEASE_PLAN_FILENAME);
         let mut merged = if dest.is_file() {
             let prev = Self::read_file(&dest)?;
-            if prev.channel == self.channel
+            let same_app = prev.app_id.is_empty()
+                || self.app_id.is_empty()
+                || prev.app_id == self.app_id;
+            if prev.channel.eq_ignore_ascii_case(&self.channel)
                 && prev.version == self.version
-                && (prev.app_id.is_empty() || self.app_id.is_empty() || prev.app_id == self.app_id)
+                && same_app
             {
                 let mut m = prev;
                 if m.app_id.is_empty() {
@@ -161,12 +201,28 @@ impl ReleasePublicationPlan {
                 }
                 m
             } else {
-                self.clone()
+                return Err(format!(
+                    "conflicting existing {RELEASE_PLAN_FILENAME} in '{}': \
+                     existing=(app_id='{}', channel='{}', version='{}') vs \
+                     incoming=(app_id='{}', channel='{}', version='{}'); \
+                     refusing to overwrite stale release directory — use a clean output directory",
+                    dir.display(),
+                    prev.app_id,
+                    prev.channel,
+                    prev.version,
+                    self.app_id,
+                    self.channel,
+                    self.version,
+                ));
             }
         } else {
             self.clone()
         };
-        merged.files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+        merged.files.sort_by(|a, b| {
+            a.object_key
+                .cmp(&b.object_key)
+                .then_with(|| a.relative_path.cmp(&b.relative_path))
+        });
         let mut json = serde_json::to_string_pretty(&merged)
             .map_err(|e| format!("failed to serialize {RELEASE_PLAN_FILENAME}: {e}"))?;
         json.push('\n');
@@ -257,6 +313,27 @@ pub fn path_ends_with_channel_segment(path_or_url: &str, channel: &str) -> bool 
         .is_some_and(|seg| seg.eq_ignore_ascii_case(ch))
 }
 
+/// Returns `true` when any path segment of `path_or_url` (excluding `scheme://authority` for
+/// HTTP(S) URLs) equals `channel` (ASCII case-insensitive).
+#[must_use]
+pub fn path_has_channel_segment(path_or_url: &str, channel: &str) -> bool {
+    let ch = channel.trim();
+    if ch.is_empty() {
+        return false;
+    }
+    let path_only = if let Some((_, rest)) = path_or_url.split_once("://") {
+        match rest.find('/') {
+            Some(idx) => &rest[idx + 1..],
+            None => "",
+        }
+    } else {
+        path_or_url
+    };
+    path_only
+        .split('/')
+        .any(|seg| !seg.is_empty() && seg.eq_ignore_ascii_case(ch))
+}
+
 fn normalize_prefix(raw: Option<&str>, vars: &LayoutVars<'_>) -> Result<Option<String>, String> {
     let Some(pfx) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
@@ -320,9 +397,8 @@ impl ReleasePublicationLayout {
         let versioned_artifact_dir =
             !(had_version_tpl || ends_with_version_segment(&normalized, version));
         let base_url_has_channel_segment =
-            had_channel_tpl || path_ends_with_channel_segment(&normalized, ch);
-        let include_channel_segment = versioned_artifact_dir
-            && !base_url_has_channel_segment
+            had_channel_tpl || path_has_channel_segment(&normalized, ch);
+        let include_channel_segment = !base_url_has_channel_segment
             && !ch.is_empty()
             && !ch.eq_ignore_ascii_case("stable");
         Ok(Self {
@@ -378,8 +454,10 @@ impl ReleasePublicationLayout {
         let prefix_has_channel = had_channel_tpl
             || prefix
                 .as_deref()
-                .is_some_and(|p| path_ends_with_channel_segment(p, ch));
-        let eff_include_channel = include_channel_segment && !prefix_has_channel;
+                .is_some_and(|p| path_has_channel_segment(p, ch));
+        let eff_include_channel = (include_channel_segment
+            || (!ch.is_empty() && !ch.eq_ignore_ascii_case("stable")))
+            && !prefix_has_channel;
         Ok(Self {
             base_url: String::new(),
             prefix,
@@ -485,7 +563,7 @@ impl ReleasePublicationLayout {
         let mut clean = rel_path.trim_start_matches('/');
         if let Some(p) = self.prefix.as_deref().filter(|p| !p.is_empty()) {
             if !self.channel.is_empty()
-                && path_ends_with_channel_segment(p, &self.channel)
+                && path_has_channel_segment(p, &self.channel)
                 && let Some(rest) = clean.strip_prefix(&self.channel).and_then(|r| r.strip_prefix('/'))
             {
                 clean = rest;

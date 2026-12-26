@@ -278,7 +278,8 @@ fn read_proto_bytes<'a>(buf: &'a [u8], pos: &mut usize) -> Result<&'a [u8], Stri
     Ok(slice)
 }
 
-/// Parses `aapt.pb.XmlAttribute` (`field 2 = name`, `field 4 = value`).
+/// Parses `aapt.pb.XmlAttribute` matching official Android AAPT2 `Resources.proto`:
+/// `namespace_uri = 1`, `name = 2`, `value = 3`, `source = 4`, `compiled_item = 5`.
 fn parse_proto_xml_attribute(buf: &[u8]) -> Result<(Option<&str>, Option<&str>), String> {
     let mut pos = 0usize;
     let mut name = None;
@@ -292,7 +293,7 @@ fn parse_proto_xml_attribute(buf: &[u8]) -> Result<(Option<&str>, Option<&str>),
                 let raw = read_proto_bytes(buf, &mut pos)?;
                 name = std::str::from_utf8(raw).ok();
             }
-            (4, 2) => {
+            (3, 2) => {
                 let raw = read_proto_bytes(buf, &mut pos)?;
                 value = std::str::from_utf8(raw).ok();
             }
@@ -302,7 +303,8 @@ fn parse_proto_xml_attribute(buf: &[u8]) -> Result<(Option<&str>, Option<&str>),
     Ok((name, value))
 }
 
-/// Parses `aapt.pb.XmlElement` (`field 2 = name`, `field 3 = attribute`, `field 5 = child`).
+/// Parses `aapt.pb.XmlElement` matching official Android AAPT2 `Resources.proto`:
+/// `namespace_declaration = 1`, `namespace_uri = 2`, `name = 3`, `attribute = 4`, `child = 5`.
 fn parse_proto_xml_element(buf: &[u8], depth: usize) -> Result<bool, String> {
     if depth > MAX_PROTO_XML_DEPTH {
         return Err("protobuf AndroidManifest.xml nesting exceeds safety limit".to_owned());
@@ -317,11 +319,11 @@ fn parse_proto_xml_element(buf: &[u8], depth: usize) -> Result<bool, String> {
         let field_num = tag >> 3;
         let wire_type = tag & 0x07;
         match (field_num, wire_type) {
-            (2, 2) => {
+            (3, 2) => {
                 let raw = read_proto_bytes(buf, &mut pos)?;
                 elem_name = std::str::from_utf8(raw).ok();
             }
-            (3, 2) => attrs.push(read_proto_bytes(buf, &mut pos)?),
+            (4, 2) => attrs.push(read_proto_bytes(buf, &mut pos)?),
             (5, 2) => children.push(read_proto_bytes(buf, &mut pos)?),
             _ => skip_proto_field(buf, &mut pos, wire_type)?,
         }
@@ -475,9 +477,19 @@ fn is_target_manifest_entry(entry_path: &str, kind: PlayArtifactKind) -> bool {
     match kind {
         PlayArtifactKind::Apk => entry_path.eq_ignore_ascii_case("AndroidManifest.xml"),
         PlayArtifactKind::Bundle => {
-            entry_path.eq_ignore_ascii_case("base/manifest/AndroidManifest.xml")
-                || (entry_path.ends_with("/manifest/AndroidManifest.xml")
-                    && !entry_path.contains(".."))
+            if entry_path.eq_ignore_ascii_case("base/manifest/AndroidManifest.xml") {
+                return true;
+            }
+            let mut parts = entry_path.split('/');
+            matches!(
+                (parts.next(), parts.next(), parts.next(), parts.next()),
+                (Some(module), Some(mid), Some(file), None)
+                    if !module.is_empty()
+                        && module != "."
+                        && module != ".."
+                        && mid.eq_ignore_ascii_case("manifest")
+                        && file.eq_ignore_ascii_case("AndroidManifest.xml")
+            )
         }
     }
 }
@@ -512,6 +524,16 @@ pub(crate) fn inspect_play_artifact_manifest(
         };
         return Err(format!(
             "Google Play artifact '{}' is missing required '{expected}' entry inside archive",
+            path.display()
+        ));
+    }
+    if kind == PlayArtifactKind::Bundle
+        && !entries
+            .iter()
+            .any(|e| e.path.eq_ignore_ascii_case("base/manifest/AndroidManifest.xml"))
+    {
+        return Err(format!(
+            "Google Play app bundle '{}' is missing required 'base/manifest/AndroidManifest.xml' entry",
             path.display()
         ));
     }

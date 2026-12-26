@@ -117,3 +117,55 @@ fn build_artifact_spec_custom_profile_and_app_clip_size_opt_args() {
     let custom_clip = AppleAppClipSection { profile: Some("clip".into()), ..Default::default() };
     assert!(app_clip_size_opt_rustc_args(&custom_clip, true).is_empty());
 }
+
+#[test]
+fn ios_and_macos_universal_cmake_args_pass_nv_runtime_cargo_target() {
+    let sim_args = ios_sim_cmake_configure_args(
+        Path::new("/repo/hosts/ios-shell"),
+        Path::new("/repo/target/ios-sim"),
+        BuildProfile::Release,
+        &["updater".to_owned()],
+        Path::new("/repo/target/libnv_runtime.a"),
+        false,
+        "17.0",
+        true,
+    );
+    assert!(
+        sim_args.iter().any(|a| a == "-DNV_RUNTIME_CARGO_TARGET=aarch64-apple-ios-sim"),
+        "iOS Simulator CMake configure must pass NV_RUNTIME_CARGO_TARGET: {sim_args:?}"
+    );
+
+    let dev_args = crate::build::apple::ios_device::ios_static_host_cmake_configure_args(
+        Path::new("/repo/hosts/ios-shell"),
+        Path::new("/repo/target/ios-dev"),
+        "iphoneos",
+        BuildProfile::Release,
+        &["updater".to_owned()],
+        Path::new("/repo/target/libnv_runtime.a"),
+        false,
+        "17.0",
+        true,
+    );
+    assert!(
+        dev_args.iter().any(|a| a == "-DNV_RUNTIME_CARGO_TARGET=aarch64-apple-ios"),
+        "iOS Device CMake configure must pass NV_RUNTIME_CARGO_TARGET: {dev_args:?}"
+    );
+
+    let mut arm64_args = vec!["-GNinja".to_owned()];
+    crate::build::package::macos_universal::append_macos_universal_cmake_args(
+        &mut arm64_args,
+        "aarch64-apple-darwin",
+        "arm64",
+    );
+    assert!(arm64_args.iter().any(|a| a == "-DNV_RUNTIME_CARGO_TARGET=aarch64-apple-darwin"));
+    assert!(arm64_args.iter().any(|a| a == "-DCMAKE_OSX_ARCHITECTURES=arm64"));
+
+    let mut x64_args = vec!["-GNinja".to_owned()];
+    crate::build::package::macos_universal::append_macos_universal_cmake_args(
+        &mut x64_args,
+        "x86_64-apple-darwin",
+        "x86_64",
+    );
+    assert!(x64_args.iter().any(|a| a == "-DNV_RUNTIME_CARGO_TARGET=x86_64-apple-darwin"));
+    assert!(x64_args.iter().any(|a| a == "-DCMAKE_OSX_ARCHITECTURES=x86_64"));
+}

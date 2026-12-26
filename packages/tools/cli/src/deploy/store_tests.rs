@@ -344,11 +344,28 @@ impl HttpTransport for ZipInspectingTransport {
     }
 }
 
+fn write_minimal_msix_zip(path: &Path, arch: &str) -> Vec<u8> {
+    let xml = format!(
+        r#"<?xml version="1.0"?><Package><Identity Name="Acme.App" Publisher="CN=Acme" Version="1.0.0.0" ProcessorArchitecture="{arch}"/></Package>"#
+    );
+    write_zip_entries(
+        &[ZipEntryInput {
+            path: "AppxManifest.xml".to_owned(),
+            data: xml.into_bytes(),
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Deflate,
+        }],
+        path,
+    )
+    .expect("write minimal msix zip");
+    fs::read(path).expect("read minimal msix zip")
+}
+
 #[test]
 fn microsoft_store_public_submission_bundles_msix_preserves_pricing_and_commits() {
     let dir = tempfile::tempdir().unwrap();
     let msix = dir.path().join("Acme_1.0.0_x64.msix");
-    fs::write(&msix, b"MSIX-PACKAGE-BINARY-DATA").unwrap();
+    let msix_bytes = write_minimal_msix_zip(&msix, "x64");
 
     let manifest = NvManifest::parse_toml(
         r#"
@@ -413,7 +430,7 @@ fn microsoft_store_public_submission_bundles_msix_preserves_pricing_and_commits(
     assert_eq!(transport.inner.remaining(), 0);
     assert_eq!(
         transport.captured_zip_entries,
-        vec![("Acme_1.0.0_x64.msix".to_owned(), b"MSIX-PACKAGE-BINARY-DATA".to_vec())]
+        vec![("Acme_1.0.0_x64.msix".to_owned(), msix_bytes)]
     );
 
     // Check Azure SAS Blob PUT has x-ms-blob-type: BlockBlob and NO Authorization header.
@@ -443,7 +460,7 @@ fn microsoft_store_public_submission_bundles_msix_preserves_pricing_and_commits(
 fn microsoft_store_flight_clobbers_pending_and_respects_no_commit() {
     let dir = tempfile::tempdir().unwrap();
     let msix = dir.path().join("Acme_beta.msix");
-    fs::write(&msix, b"BETA-MSIX").unwrap();
+    let _ = write_minimal_msix_zip(&msix, "x64");
 
     let mut opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "1.1.0-beta.1");
     opts.artifacts = vec![DeployArtifact::from_path(&msix).unwrap()];
@@ -579,7 +596,7 @@ fn exclusive_temp_files_use_strict_modes_and_entra_scrubs_urlencoded_secret() {
 
     // 2. TempZipGuard::bundle_packages creates exclusive 0600 zip and cleans up on Drop.
     let msix = dir.path().join("App.msix");
-    fs::write(&msix, b"MSIX-DATA").unwrap();
+    let _ = write_minimal_msix_zip(&msix, "x64");
     let art = DeployArtifact::from_path(&msix).unwrap();
     let zip_path;
     {

@@ -7,13 +7,14 @@
 //! `sw-manifest.json`) are ALWAYS uploaded LAST (with `must-revalidate` cache headers). If any
 //! immutable upload fails, deployment aborts before any feed manifest is touched.
 
+use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use nativeview_cli::manifest::{DeployChannel, NvManifest, S3DeploySection};
 
 use crate::net::{EnvLookup, HttpMethod, HttpRequest, HttpTransport, SecretValue};
 use crate::release::{
-    format_amz_date, path_ends_with_channel_segment, sha256_file_hex, sign_aws_sigv4,
+    format_amz_date, path_has_channel_segment, sha256_file_hex, sign_aws_sigv4,
     AwsSigV4Params, ReleasePublicationLayout,
 };
 
@@ -151,7 +152,7 @@ pub(crate) fn should_include_channel_segment(
         return false;
     }
     if let Some(p) = prefix
-        && (p.contains("{{channel}}") || path_ends_with_channel_segment(p, ch))
+        && (p.contains("{{channel}}") || path_has_channel_segment(p, ch))
     {
         return false;
     }
@@ -242,17 +243,48 @@ pub(crate) fn build_s3_object_url(
     }
 }
 
-/// Partitions artifacts into `(immutable_first, mutable_feeds_last)` in deterministic sorted order.
+/// Partitions artifacts into `(immutable_first, mutable_feeds_last)` in deterministic sorted
+/// order keyed by destination `object_key` (never collapsing distinct nested paths by basename).
 fn partition_s3_upload_batches(
     artifacts: &[DeployArtifact],
 ) -> (Vec<&DeployArtifact>, Vec<&DeployArtifact>) {
+    let cmp_artifacts = |a: &&DeployArtifact, b: &&DeployArtifact| {
+        let ka = a.object_key.as_deref().unwrap_or(a.filename.as_str());
+        let kb = b.object_key.as_deref().unwrap_or(b.filename.as_str());
+        ka.cmp(kb)
+            .then_with(|| a.filename.cmp(&b.filename))
+            .then_with(|| a.path.cmp(&b.path))
+    };
     let mut immutable: Vec<&DeployArtifact> =
         artifacts.iter().filter(|a| !a.is_mutable_feed).collect();
     let mut mutable: Vec<&DeployArtifact> =
         artifacts.iter().filter(|a| a.is_mutable_feed).collect();
-    immutable.sort_by(|a, b| a.filename.cmp(&b.filename));
-    mutable.sort_by(|a, b| a.filename.cmp(&b.filename));
+    immutable.sort_by(cmp_artifacts);
+    mutable.sort_by(cmp_artifacts);
     (immutable, mutable)
+}
+
+fn validate_unique_s3_keys(
+    cfg: &ResolvedS3Config,
+    opts: &DeployOptions,
+    batches: (&[&DeployArtifact], &[&DeployArtifact]),
+) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for art in batches.0.iter().chain(batches.1.iter()) {
+        let key = compute_s3_object_key_with_manifest(
+            cfg.prefix.as_deref(),
+            &opts.channel,
+            &opts.version,
+            &opts.manifest,
+            art,
+        )?;
+        if !seen.insert(key.clone()) {
+            return Err(format!(
+                "duplicate S3 destination object key '{key}' (refusing to overwrite colliding asset)"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn upload_s3_object<FNow>(
@@ -367,6 +399,7 @@ where
     }
 
     let (immutable_batch, mutable_batch) = partition_s3_upload_batches(&opts.artifacts);
+    validate_unique_s3_keys(&cfg, opts, (&immutable_batch, &mutable_batch))?;
 
     let mut uploaded = Vec::with_capacity(opts.artifacts.len());
     let mut notes = Vec::new();
@@ -426,6 +459,7 @@ impl DeployProvider for S3DeployProvider {
     fn plan(&self, opts: &DeployOptions, env: &dyn EnvLookup) -> Result<DeployPlan, String> {
         let cfg = resolve_s3_config(opts, env)?;
         let (immutable_batch, mutable_batch) = partition_s3_upload_batches(&opts.artifacts);
+        validate_unique_s3_keys(&cfg, opts, (&immutable_batch, &mutable_batch))?;
         let mut actions = vec![format!(
             "Target bucket '{}' at {} (region={}, path_style={}, credentials={}/{})",
             cfg.bucket,

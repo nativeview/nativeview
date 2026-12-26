@@ -94,7 +94,7 @@ fn ensure_ios_sim_host_shell(
     min_ios: &str,
     sdkroot: &str,
     static_app: Option<(&Path, &str)>,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, Vec<PathBuf>), String> {
     let source_dir = sdk_root.path().join("hosts").join("ios-shell");
     if !source_dir.join("CMakeLists.txt").is_file() {
         return Err(format!("missing iOS shell CMakeLists.txt at '{}'", source_dir.display()));
@@ -173,12 +173,16 @@ fn ensure_ios_sim_host_shell(
         ));
     }
 
-    locate_cmake_shell_binary(&build_dir, IOS_SIM_CMAKE_TARGET, profile, "").ok_or_else(|| {
-        format!(
-            "CMake build succeeded but '{IOS_SIM_CMAKE_TARGET}' was not found under '{}'",
-            build_dir.display()
-        )
-    })
+    let shell_bin =
+        locate_cmake_shell_binary(&build_dir, IOS_SIM_CMAKE_TARGET, profile, "").ok_or_else(|| {
+            format!(
+                "CMake build succeeded but '{IOS_SIM_CMAKE_TARGET}' was not found under '{}'",
+                build_dir.display()
+            )
+        })?;
+    let runtime_libs =
+        crate::build::package::inventory::collect_staged_runtime_libs(&shell_bin, &[]);
+    Ok((shell_bin, runtime_libs))
 }
 
 /// Packages `shell_binary` and optional `app_dylib` into a signed iOS Simulator `<Executable>.app`.
@@ -190,6 +194,40 @@ pub(crate) fn package_ios_sim_app_bundle(
     info: &ManifestAppInfo,
     shell_binary: &Path,
     app_dylib: Option<&Path>,
+    signing: &ResolvedAppleSigning,
+    app_clip: bool,
+    release: bool,
+    build_number: Option<&str>,
+) -> Result<IosSimBundleOutput, String> {
+    package_ios_sim_app_bundle_with_runtime(
+        out_dir,
+        manifest_dir,
+        manifest,
+        info,
+        shell_binary,
+        app_dylib,
+        &[],
+        &[],
+        signing,
+        app_clip,
+        release,
+        build_number,
+    )
+}
+
+/// Packages `shell_binary`, optional `app_dylib`, runtime shared libraries (such as
+/// `libnativeview_updater.dylib` staged into `<Executable>.app/Frameworks/`), and embedded
+/// `nv_updater_config.json` into a signed iOS Simulator `<Executable>.app`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn package_ios_sim_app_bundle_with_runtime(
+    out_dir: &Path,
+    manifest_dir: &Path,
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+    shell_binary: &Path,
+    app_dylib: Option<&Path>,
+    runtime_libs: &[PathBuf],
+    host_modules: &[String],
     signing: &ResolvedAppleSigning,
     app_clip: bool,
     release: bool,
@@ -252,6 +290,52 @@ pub(crate) fn package_ios_sim_app_bundle(
         }
     };
 
+    let mut staged_runtime_libs = Vec::with_capacity(runtime_libs.len());
+    if !runtime_libs.is_empty() {
+        let frameworks_dir = app_bundle.join("Frameworks");
+        fs::create_dir_all(&frameworks_dir)
+            .map_err(|e| format!("failed to create '{}': {e}", frameworks_dir.display()))?;
+        for src_lib in runtime_libs {
+            let Some(name) = src_lib.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.eq_ignore_ascii_case("libnv_app.dylib") {
+                continue;
+            }
+            let dest = frameworks_dir.join(name);
+            if staged_runtime_libs.contains(&dest) {
+                continue;
+            }
+            fs::copy(src_lib, &dest).map_err(|e| {
+                format!(
+                    "failed to copy iOS runtime library '{}' -> '{}': {e}",
+                    src_lib.display(),
+                    dest.display()
+                )
+            })?;
+            set_mode(&dest, 0o755)?;
+            if cfg!(target_os = "macos")
+                && crate::build::package::macos_universal::is_macho_binary(&dest)
+            {
+                run_checked(
+                    "install_name_tool",
+                    &[
+                        "-id".to_owned(),
+                        format!("@rpath/{name}"),
+                        dest.display().to_string(),
+                    ],
+                )?;
+            }
+            staged_runtime_libs.push(dest);
+        }
+        if !staged_runtime_libs.is_empty()
+            && cfg!(target_os = "macos")
+            && crate::build::package::macos_universal::is_macho_binary(&executable_path)
+        {
+            ensure_ios_frameworks_rpath(&executable_path)?;
+        }
+    }
+
     let plist_path = app_bundle.join("Info.plist");
     let plist_xml = if app_clip {
         manifest
@@ -278,11 +362,24 @@ pub(crate) fn package_ios_sim_app_bundle(
         assets: &resolved_assets,
         bundle_is_assets_dir: false,
     })?;
+    crate::build::package::updater_config::stage_updater_config_if_needed(
+        manifest,
+        info,
+        Some("ios"),
+        Some("arm64"),
+        host_modules,
+        &app_bundle,
+    )?;
 
     if release && cfg!(target_os = "macos") {
         run_checked("strip", &["-x".to_owned(), executable_path.display().to_string()])?;
         if let Some(dylib) = dylib_path.as_deref() {
             run_checked("strip", &["-x".to_owned(), dylib.display().to_string()])?;
+        }
+        for rt_lib in &staged_runtime_libs {
+            if crate::build::package::macos_universal::is_macho_binary(rt_lib) {
+                run_checked("strip", &["-x".to_owned(), rt_lib.display().to_string()])?;
+            }
         }
     }
 
@@ -431,7 +528,7 @@ pub(crate) fn build_ios_sim_app(
     } else {
         &app.host_modules
     };
-    let shell_bin = ensure_ios_sim_host_shell(
+    let (shell_bin, runtime_libs) = ensure_ios_sim_host_shell(
         sdk_root,
         &app.target_directory,
         profile,
@@ -447,16 +544,53 @@ pub(crate) fn build_ios_sim_app(
         if app_clip { "App Clip .app" } else { ".app" },
         signing.mode_summary()
     );
-    package_ios_sim_app_bundle(
+    package_ios_sim_app_bundle_with_runtime(
         out_dir,
         &app.manifest_dir,
         manifest,
         &info,
         &shell_bin,
         dylib.as_deref(),
+        &runtime_libs,
+        host_modules,
         &signing,
         app_clip,
         release,
         build_number,
     )
+}
+
+fn ensure_ios_frameworks_rpath(executable_path: &Path) -> Result<(), String> {
+    let exe_str = executable_path.display().to_string();
+    let out = Command::new("otool")
+        .args(["-l", &exe_str])
+        .output()
+        .map_err(|e| format!("failed to run `otool -l`: {e}"))?;
+    if !out.status.success()
+        || String::from_utf8_lossy(&out.stdout).contains("@executable_path/Frameworks")
+    {
+        return Ok(());
+    }
+    let add = Command::new("install_name_tool")
+        .args(["-add_rpath", "@executable_path/Frameworks", &exe_str])
+        .output()
+        .map_err(|e| format!("failed to run `install_name_tool`: {e}"))?;
+    if add.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&add.stderr);
+    if stderr.contains("larger updated load commands do not fit") {
+        let deps = Command::new("otool").args(["-L", &exe_str]).output().ok();
+        let needs_rpath = deps.is_some_and(|d| {
+            d.status.success() && String::from_utf8_lossy(&d.stdout).contains("@rpath/")
+        });
+        if !needs_rpath {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "`install_name_tool -add_rpath @executable_path/Frameworks {exe_str}` failed with {}: {}",
+        add.status,
+        stderr.trim()
+    ))
 }

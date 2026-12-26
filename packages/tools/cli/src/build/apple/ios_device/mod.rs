@@ -443,6 +443,40 @@ pub(crate) fn build_ios_device_app(
         assets: &main_assets,
         bundle_is_assets_dir: false,
     })?;
+    crate::build::package::updater_config::stage_updater_config_if_needed(
+        manifest,
+        &info,
+        Some("ios"),
+        Some("arm64"),
+        &app.host_modules,
+        out_dir,
+    )?;
+    if !link_manifest.runtime_libs.is_empty() {
+        let fw_dir = out_dir.join("Frameworks");
+        fs::create_dir_all(&fw_dir)
+            .map_err(|e| format!("failed to create '{}': {e}", fw_dir.display()))?;
+        for src_lib in &link_manifest.runtime_libs {
+            if let Some(name) = src_lib.file_name().and_then(|n| n.to_str()) {
+                let dst = fw_dir.join(name);
+                fs::copy(src_lib, &dst).map_err(|e| {
+                    format!(
+                        "failed to stage iOS runtime library '{}' -> '{}': {e}",
+                        src_lib.display(),
+                        dst.display()
+                    )
+                })?;
+                super::macos_bundle::set_mode(&dst, 0o755)?;
+                if cfg!(target_os = "macos")
+                    && crate::build::package::macos_universal::is_macho_binary(&dst)
+                {
+                    run_checked(
+                        "install_name_tool",
+                        &["-id".to_owned(), format!("@rpath/{name}"), dst.display().to_string()],
+                    )?;
+                }
+            }
+        }
+    }
     let clip_assets_stage_rel = if manifest
         .apple
         .app_clip

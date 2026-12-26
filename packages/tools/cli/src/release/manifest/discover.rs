@@ -1,7 +1,7 @@
-//! Artifact loading, delta discovery, target platform normalization, and Sparkle item assembly
-//! for `nv release manifest`.
+//! Artifact loading, delta discovery, and target platform normalization for
+//! `nv release manifest`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,8 +10,6 @@ use nativeview_hash::{hex_lower, is_sha256_hex};
 use crate::release::crypto::sha256_file_hex;
 use crate::release::delta::{parse_nvdelta_header, DeltaIndex, DELTA_INDEX_FILENAME};
 use crate::release::layout::ReleasePublicationLayout;
-use crate::release::sign::{sig_path_for, sign_artifact_file_base64};
-use crate::release::sparkle::SparkleReleaseItem;
 
 use super::types::{ReleasePackageArtifact, ReleasePackageManifest};
 
@@ -147,6 +145,84 @@ pub(super) fn updater_format_priority(format: &str) -> u8 {
     } else {
         10
     }
+}
+
+/// Normalizes a package format token into the canonical manifest `format` string understood by
+/// `nativeview_updater::spec::PayloadFormat::parse_manifest_format`.
+pub(super) fn canonical_manifest_format(format: &str) -> String {
+    let f = format.trim();
+    if eq_any_ci(f, &["tar-zst", "tar.zst", "tar_zst", "tzst"]) {
+        "tar.zst".to_owned()
+    } else if eq_any_ci(f, &["tar-xz", "tar.xz"]) {
+        "tar.xz".to_owned()
+    } else if eq_any_ci(f, &["tar-gz", "tar.gz", "tgz"]) {
+        "tar.gz".to_owned()
+    } else if f.eq_ignore_ascii_case("appimage") {
+        "appimage".to_owned()
+    } else if f.eq_ignore_ascii_case("zip") {
+        "zip".to_owned()
+    } else if f.eq_ignore_ascii_case("dmg") {
+        "dmg".to_owned()
+    } else if f.eq_ignore_ascii_case("pkg") {
+        "pkg".to_owned()
+    } else if f.eq_ignore_ascii_case("msix") {
+        "msix".to_owned()
+    } else if f.eq_ignore_ascii_case("deb") {
+        "deb".to_owned()
+    } else if f.eq_ignore_ascii_case("rpm") {
+        "rpm".to_owned()
+    } else if eq_any_ci(f, &["exe-installer", "exe"]) {
+        "exe-installer".to_owned()
+    } else {
+        f.chars().map(|c| c.to_ascii_lowercase()).collect()
+    }
+}
+
+/// Selects the primary platform artifact per canonical `<os>-<arch>` key, while allowing Linux
+/// manifests to carry BOTH `.tar.zst` (`linux-<arch>`) and `.AppImage` (`linux-<arch>-appimage`)
+/// when both formats are packaged (and placing `.AppImage` directly on `linux-<arch>` when it is
+/// the sole/selected format).
+pub(super) fn select_native_platform_artifacts(
+    all_artifacts: &[ReleasePackageArtifact],
+) -> BTreeMap<String, ReleasePackageArtifact> {
+    let mut selected: BTreeMap<String, ReleasePackageArtifact> = BTreeMap::new();
+    let mut linux_appimages: BTreeMap<String, ReleasePackageArtifact> = BTreeMap::new();
+
+    for art in all_artifacts {
+        if !is_native_updater_artifact(art) {
+            continue;
+        }
+        let target_key = canonical_target_platform(&art.target, &art.arch);
+        if target_key.starts_with("linux-") && art.format.eq_ignore_ascii_case("appimage") {
+            linux_appimages.insert(target_key.clone(), art.clone());
+        }
+        let replace = match selected.get(&target_key) {
+            None => true,
+            Some(prev) => updater_format_priority(&art.format) > updater_format_priority(&prev.format),
+        };
+        if replace {
+            selected.insert(target_key, art.clone());
+        }
+    }
+
+    // When Linux has BOTH `.tar.zst` (primary `linux-<arch>`) and `.AppImage`, expose the
+    // AppImage cleanly under `linux-<arch>-appimage` so AppImage installs and tar.zst installs
+    // are both served from a single manifest without format collision.
+    for (target_key, appimage_art) in linux_appimages {
+        let primary_is_appimage = selected
+            .get(&target_key)
+            .is_some_and(|p| p.format.eq_ignore_ascii_case("appimage"));
+        if !primary_is_appimage {
+            selected.insert(format!("{target_key}-appimage"), appimage_art);
+        }
+    }
+
+    if let Some(univ) = selected.get("macos-universal").cloned() {
+        for alias in ["macos-arm64", "macos-x86_64"] {
+            selected.entry(alias.to_owned()).or_insert_with(|| univ.clone());
+        }
+    }
+    selected
 }
 
 /// Format preference for Sparkle 2 macOS enclosures: Sparkle natively supports `.dmg`, `.zip`,
@@ -524,125 +600,4 @@ fn infer_artifact_metadata(name: &str) -> Option<(&'static str, &'static str, &'
         "x86_64"
     };
     Some((target, arch, format))
-}
-
-fn resolve_sparkle_build_version(
-    build_number: Option<&str>,
-    sequence: u64,
-) -> Result<String, String> {
-    if let Some(raw) = build_number.map(str::trim).filter(|s| !s.is_empty()) {
-        if !raw.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-            || raw.starts_with('.')
-            || raw.ends_with('.')
-            || raw.contains("..")
-        {
-            return Err(format!(
-                "invalid Sparkle --build-number '{raw}' (expected CFBundleVersion matching [0-9.]+)"
-            ));
-        }
-        return Ok(raw.to_owned());
-    }
-    Ok(sequence.to_string())
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn build_sparkle_items(
-    all_artifacts: &[ReleasePackageArtifact],
-    layout: &ReleasePublicationLayout,
-    version: &str,
-    sequence: u64,
-    build_number: Option<&str>,
-    published_at: u64,
-    notes: Option<&str>,
-    channel: &str,
-    min_system_version: Option<&str>,
-    key_der: Option<&[u8]>,
-) -> Result<Vec<SparkleReleaseItem>, String> {
-    let sparkle_version = resolve_sparkle_build_version(build_number, sequence)?;
-
-    // Select the best Sparkle-compatible macOS archive per canonical macOS platform key
-    // (.dmg, .zip, .tar.xz, .pkg, .tar.gz); `.tar.zst` is excluded outright.
-    let mut sparkle_selected: BTreeMap<String, &ReleasePackageArtifact> = BTreeMap::new();
-    for art in all_artifacts {
-        let target_key = canonical_target_platform(&art.target, &art.arch);
-        if !target_key.starts_with("macos-") {
-            continue;
-        }
-        let Some(prio) = sparkle_format_priority(&art.format) else {
-            continue;
-        };
-        let replace = match sparkle_selected.get(&target_key) {
-            None => true,
-            Some(prev) => sparkle_format_priority(&prev.format).is_none_or(|p| prio > p),
-        };
-        if replace {
-            sparkle_selected.insert(target_key, art);
-        }
-    }
-
-    let mut items = Vec::new();
-    let mut seen_urls = BTreeSet::new();
-    for art in sparkle_selected.values() {
-        let url = layout.artifact_url(&art.filename);
-        if !seen_urls.insert(url.clone()) {
-            continue;
-        }
-        let ed_signature = resolve_artifact_ed_signature(art, key_der)?;
-        // Never advertise NVDELTA1 (.nvdelta) patches under <sparkle:deltas>: Sparkle 2 only
-        // understands its own BinaryDelta format.
-        items.push(SparkleReleaseItem {
-            title: format!("Version {version}"),
-            version: sparkle_version.clone(),
-            short_version: version.to_owned(),
-            published_at: Some(published_at),
-            release_notes: notes.map(str::to_owned),
-            minimum_system_version: min_system_version.map(str::to_owned),
-            channel: Some(channel.to_owned()),
-            url,
-            length: art.size_bytes,
-            ed_signature,
-            os: Some("macos".to_owned()),
-            mime_type: art.content_type.clone(),
-            deltas: Vec::new(),
-        });
-    }
-    if items.is_empty() {
-        return Err(
-            "Sparkle appcast requested, but no Sparkle-compatible macOS archive (.dmg, .zip, .pkg, .tar.xz, .tar.gz) was found (.tar.zst is not supported by Sparkle)"
-                .to_owned(),
-        );
-    }
-    Ok(items)
-}
-
-fn resolve_artifact_ed_signature(
-    art: &ReleasePackageArtifact,
-    key_der: Option<&[u8]>,
-) -> Result<Option<String>, String> {
-    if let Some(sig_path) = &art.signature_path
-        && sig_path.is_file()
-    {
-        let raw = fs::read_to_string(sig_path)
-            .map_err(|e| format!("failed to read '{}': {e}", sig_path.display()))?;
-        return Ok(Some(raw.trim().to_owned()));
-    }
-    if let Some(p) = &art.path {
-        return resolve_file_ed_signature(p, key_der);
-    }
-    Ok(None)
-}
-
-fn resolve_file_ed_signature(path: &Path, key_der: Option<&[u8]>) -> Result<Option<String>, String> {
-    let sibling_sig = sig_path_for(path);
-    if sibling_sig.is_file() {
-        let raw = fs::read_to_string(&sibling_sig)
-            .map_err(|e| format!("failed to read '{}': {e}", sibling_sig.display()))?;
-        return Ok(Some(raw.trim().to_owned()));
-    }
-    if let Some(der) = key_der
-        && path.is_file()
-    {
-        return Ok(Some(sign_artifact_file_base64(der, path)?));
-    }
-    Ok(None)
 }

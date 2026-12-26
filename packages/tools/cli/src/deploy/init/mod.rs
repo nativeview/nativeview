@@ -356,6 +356,20 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
     let _ = writeln!(out, "          mkdir -p dist dist/publish");
     let _ = writeln!(out, "          for p in {platform_loop_list}; do");
     let _ = writeln!(out, "            mv \"dist-raw/dist-$p\" \"dist/$p\"");
+    let _ = writeln!(out, "            if [ -d \"dist/$p/pwa\" ]; then");
+    let _ = writeln!(out, "              while IFS= read -r -d '' f; do");
+    let _ = writeln!(out, "                rel=\"${{f#dist/$p/}}\"");
+    let _ = writeln!(out, "                if [ -e \"dist/publish/$rel\" ]; then");
+    let _ = writeln!(
+        out,
+        "                  echo \"error: duplicate artifact filename '$rel' while staging dist/$p\" >&2"
+    );
+    let _ = writeln!(out, "                  exit 1");
+    let _ = writeln!(out, "                fi");
+    let _ = writeln!(out, "                mkdir -p \"$(dirname \"dist/publish/$rel\")\"");
+    let _ = writeln!(out, "                cp -p \"$f\" \"dist/publish/$rel\"");
+    let _ = writeln!(out, "              done < <(find \"dist/$p/pwa\" -type f -print0)");
+    let _ = writeln!(out, "            fi");
     let _ = writeln!(out, "            while IFS= read -r -d '' f; do");
     let _ = writeln!(out, "              base=\"$(basename \"$f\")\"");
     let _ = writeln!(out, "              if [ -e \"dist/publish/$base\" ]; then");
@@ -368,7 +382,7 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
     let _ = writeln!(out, "              cp -p \"$f\" \"dist/publish/$base\"");
     let _ = writeln!(
         out,
-        "            done < <(find \"dist/$p\" -type f ! -name 'package-artifacts.json' ! -name 'nv-build-inventory.json' ! -path '*.app/*' ! -path '*.xcarchive/*' \\( ! -path '*/pwa/*' -o -name 'sw-manifest.json' \\) -print0)"
+        "            done < <(find \"dist/$p\" -type f ! -name 'package-artifacts.json' ! -name 'nv-build-inventory.json' ! -path '*.app/*' ! -path '*.xcarchive/*' ! -path '*/pwa/*' -print0)"
     );
     let _ = writeln!(out, "          done");
 
@@ -413,11 +427,16 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
     let _ = writeln!(out, "          set -euo pipefail");
     let _ = writeln!(out, "          nv release sign --dir dist/publish");
     if has_native_updater_platform {
+        let sw_flag = if platforms.contains(&"web") {
+            " --sw-manifest dist/web/pwa"
+        } else {
+            ""
+        };
         let _ = writeln!(out, "          VERSION=\"${{INPUT_VERSION:-$GITHUB_REF_NAME}}\"");
         let _ = writeln!(out, "          VERSION=\"${{VERSION#v}}\"");
         let _ = writeln!(
             out,
-            "          nv release manifest {artifact_flags} --version \"$VERSION\" --sequence \"${{GITHUB_RUN_NUMBER:-1}}\" --out-dir dist/publish"
+            "          nv release manifest {artifact_flags}{sw_flag} --version \"$VERSION\" --sequence \"${{GITHUB_RUN_NUMBER:-1}}\" --out-dir dist/publish"
         );
     }
 

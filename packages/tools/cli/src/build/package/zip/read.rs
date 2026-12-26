@@ -2,7 +2,7 @@
 //! `Seek`-based single-entry extraction (never loading full archives for manifest inspection).
 
 use std::fs::{self, File};
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use flate2::read::DeflateDecoder;
@@ -349,30 +349,38 @@ fn decode_single_entry(
         return Err(format!("truncated zip payload for '{}'", rec.path));
     }
 
-    // Reject compressed payloads that clearly exceed reasonable bounds for Store or Deflate.
+    // Enforce tight pre-read compressed byte cap proportional to the caller's entry budget BEFORE
+    // reading or allocating anything (so small inspection budgets never allocate up to 512 MiB).
     let comp_cap = max_entry_bytes.min(rem_total);
-    if rec.method_id == 0 && rec.comp_size > comp_cap {
+    let max_compressed_bytes = match rec.method_id {
+        0 => comp_cap,
+        8 => comp_cap
+            .saturating_add(comp_cap / 1024)
+            .saturating_add(4096)
+            .min(DEFAULT_MAX_ZIP_ARCHIVE_BYTES),
+        other => return Err(format!("unsupported zip compression method {other} for '{}'", rec.path)),
+    };
+    if rec.comp_size > max_compressed_bytes {
         return Err(format!(
-            "zip stored entry '{}' size {} exceeds budget ({comp_cap})",
+            "zip entry '{}' compressed size {} exceeds max_compressed_bytes budget ({max_compressed_bytes})",
             rec.path, rec.comp_size
         ));
     }
-    if rec.comp_size > DEFAULT_MAX_ZIP_ARCHIVE_BYTES {
-        return Err(format!(
-            "zip entry '{}' compressed size {} exceeds archive limit",
-            rec.path, rec.comp_size
-        ));
-    }
-    let comp_len = usize::try_from(rec.comp_size)
-        .map_err(|_| format!("zip compressed size overflow for '{}'", rec.path))?;
-    let comp_buf = read_exact_at(file, data_start, comp_len)?;
 
     let effective_cap = rec.uncomp_size.min(max_entry_bytes).min(rem_total);
     let (compression, data) = match rec.method_id {
-        0 => (ZipCompression::Store, comp_buf),
+        0 => {
+            let comp_len = usize::try_from(rec.comp_size)
+                .map_err(|_| format!("zip stored size overflow for '{}'", rec.path))?;
+            let stored = read_exact_at(file, data_start, comp_len)?;
+            (ZipCompression::Store, stored)
+        }
         8 => {
-            let mut dec = DeflateDecoder::new(Cursor::new(&comp_buf))
-                .take(effective_cap.saturating_add(1));
+            file.seek(SeekFrom::Start(data_start))
+                .map_err(|e| format!("failed seeking zip to offset {data_start}: {e}"))?;
+            let bounded_src = BufReader::new((&mut *file).take(rec.comp_size));
+            let mut dec =
+                DeflateDecoder::new(bounded_src).take(effective_cap.saturating_add(1));
             let mut inflated = Vec::with_capacity(effective_cap.min(16 * 1024 * 1024) as usize);
             dec.read_to_end(&mut inflated)
                 .map_err(|e| format!("failed to inflate zip entry '{}': {e}", rec.path))?;

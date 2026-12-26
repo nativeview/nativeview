@@ -298,6 +298,7 @@ fn rpm_spec_rendering_tar_zst_and_dry_run_plan() {
     let entries = read_tar_zst_entries(&tar_art.path).expect("read tar.zst");
     let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
     assert!(paths.contains(&"acme-studio"), "paths: {paths:?}");
+    assert!(paths.contains(&".nv-install-root"), "paths: {paths:?}");
     assert!(paths.contains(&"com.acme.studio.desktop"), "paths: {paths:?}");
     assert!(paths.contains(&"com.acme.studio.png"), "paths: {paths:?}");
 

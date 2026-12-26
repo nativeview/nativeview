@@ -553,3 +553,95 @@ fn collect_deploy_artifacts_fails_on_missing_listed_file_and_cmd_deploy_refuses_
     .unwrap_err();
     assert!(ver_err.contains("cannot resolve release version"), "{ver_err}");
 }
+
+#[test]
+fn collect_deploy_artifacts_treats_release_plan_as_closed_and_preserves_nested_assets() {
+    use crate::release::{
+        sha256_bytes_hex, ReleasePublicationEntry, ReleasePublicationPlan, RELEASE_PLAN_FILENAME,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let pub_dir = dir.path().join("publish");
+    let icon_path = pub_dir.join("2.0.0/assets/aaa/icons/logo.png");
+    let media_path = pub_dir.join("2.0.0/assets/bbb/media/logo.png");
+    let latest_path = pub_dir.join("latest.json");
+    let stray_path = pub_dir.join("unplanned-stray.dmg");
+    fs::create_dir_all(icon_path.parent().unwrap()).unwrap();
+    fs::create_dir_all(media_path.parent().unwrap()).unwrap();
+    fs::write(&icon_path, b"icon-png").unwrap();
+    fs::write(&media_path, b"media-png").unwrap();
+    fs::write(&latest_path, b"{}").unwrap();
+    fs::write(&stray_path, b"stray-file-must-never-be-swept").unwrap();
+
+    let layout = crate::release::ReleasePublicationLayout::from_base_url(
+        "https://cdn.acme.invalid",
+        "stable",
+        "2.0.0",
+    )
+    .unwrap();
+    let mut plan = ReleasePublicationPlan::new("com.acme.app", "stable", "2.0.0", &layout);
+    plan.upsert_entry(ReleasePublicationEntry {
+        relative_path: "assets/aaa/icons/logo.png".to_owned(),
+        local_path: Some("2.0.0/assets/aaa/icons/logo.png".to_owned()),
+        object_key: "2.0.0/assets/aaa/icons/logo.png".to_owned(),
+        public_url: "https://cdn.acme.invalid/2.0.0/assets/aaa/icons/logo.png".to_owned(),
+        sha256: sha256_bytes_hex(b"icon-png"),
+        size_bytes: 8,
+        immutable: true,
+    })
+    .unwrap();
+    plan.upsert_entry(ReleasePublicationEntry {
+        relative_path: "assets/bbb/media/logo.png".to_owned(),
+        local_path: Some("2.0.0/assets/bbb/media/logo.png".to_owned()),
+        object_key: "2.0.0/assets/bbb/media/logo.png".to_owned(),
+        public_url: "https://cdn.acme.invalid/2.0.0/assets/bbb/media/logo.png".to_owned(),
+        sha256: sha256_bytes_hex(b"media-png"),
+        size_bytes: 9,
+        immutable: true,
+    })
+    .unwrap();
+    plan.upsert_entry(ReleasePublicationEntry {
+        relative_path: "latest.json".to_owned(),
+        local_path: None,
+        object_key: "latest.json".to_owned(),
+        public_url: "https://cdn.acme.invalid/latest.json".to_owned(),
+        sha256: sha256_bytes_hex(b"{}"),
+        size_bytes: 2,
+        immutable: false,
+    })
+    .unwrap();
+    plan.upsert_and_write(&pub_dir).unwrap();
+    assert!(pub_dir.join(RELEASE_PLAN_FILENAME).is_file());
+
+    let collected = collect_deploy_artifacts(&pub_dir).unwrap();
+    let keys: Vec<Option<&str>> = collected.iter().map(|a| a.object_key.as_deref()).collect();
+    assert_eq!(
+        keys,
+        vec![
+            Some("2.0.0/assets/aaa/icons/logo.png"),
+            Some("2.0.0/assets/bbb/media/logo.png"),
+            Some("latest.json"),
+        ]
+    );
+    assert!(
+        !collected.iter().any(|a| a.filename == "unplanned-stray.dmg"),
+        "closed release-plan.json must never sweep unplanned stray files"
+    );
+
+    // Web PWA tree discovery without release-plan.json preserves relative paths & marks sw.js mutable.
+    let pwa_dir = dir.path().join("pwa-dist");
+    fs::create_dir_all(pwa_dir.join("pwa/assets")).unwrap();
+    fs::write(pwa_dir.join("pwa/index.html"), b"<html></html>").unwrap();
+    fs::write(pwa_dir.join("pwa/app.wasm"), b"\0asm\x01\x00\x00\x00").unwrap();
+    fs::write(pwa_dir.join("pwa/sw.js"), b"self.addEventListener('fetch',()=>{});").unwrap();
+    fs::write(pwa_dir.join("pwa/sw-manifest.json"), b"{}").unwrap();
+    fs::write(pwa_dir.join("pwa/assets/logo.png"), b"logo").unwrap();
+    let pwa_arts = collect_deploy_artifacts(&pwa_dir).unwrap();
+    assert_eq!(pwa_arts.len(), 5);
+    assert!(pwa_arts.iter().find(|a| a.object_key.as_deref() == Some("pwa/sw.js")).unwrap().is_mutable_feed);
+    assert!(pwa_arts.iter().find(|a| a.object_key.as_deref() == Some("pwa/sw-manifest.json")).unwrap().is_mutable_feed);
+    assert!(!pwa_arts.iter().find(|a| a.object_key.as_deref() == Some("pwa/app.wasm")).unwrap().is_mutable_feed);
+    assert!(is_mutable_feed_filename("sw.js"));
+    assert_eq!(infer_content_type("pwa/sw.js"), "application/javascript; charset=utf-8");
+    assert_eq!(infer_content_type("pwa/index.html"), "text/html; charset=utf-8");
+}

@@ -129,6 +129,9 @@ pub struct UpdaterSection {
     pub endpoints: Vec<String>,
     /// Release channel name (default `"stable"`).
     pub channel: String,
+    /// Optional monotonic native build sequence number embedded into `nv_updater_config.json`
+    /// (defaults to `1` when omitted).
+    pub native_sequence: Option<u64>,
     /// Emit and consume `.nvdelta` zstd binary delta patches (default `true`).
     pub delta: bool,
     /// Emit Sparkle 2-compatible `appcast.xml` feed on macOS releases (default `false`).
@@ -152,6 +155,7 @@ impl Default for UpdaterSection {
             private_key_password_env: None,
             endpoints: Vec::new(),
             channel: DEFAULT_UPDATER_CHANNEL.to_owned(),
+            native_sequence: None,
             delta: true,
             sparkle: false,
             sparkle_feed_url: None,
@@ -188,6 +192,7 @@ pub(super) struct RawUpdaterSection {
     #[serde(default)]
     endpoints: Vec<String>,
     channel: Option<String>,
+    native_sequence: Option<u64>,
     delta: Option<bool>,
     #[serde(default)]
     sparkle: bool,
@@ -311,6 +316,15 @@ pub(super) fn parse_updater_section(
         hot_swap: raw.ota.hot_swap.unwrap_or(true),
     };
 
+    if let Some(seq) = raw.native_sequence
+        && seq == 0
+    {
+        return Err(ManifestError::InvalidField {
+            field: "updater.native_sequence",
+            reason: "must be >= 1".to_owned(),
+        });
+    }
+
     Ok(UpdaterSection {
         enabled: raw.enabled,
         pubkey,
@@ -335,6 +349,7 @@ pub(super) fn parse_updater_section(
             Some(v) => validate_channel_name("updater.channel", v)?,
             None => DEFAULT_UPDATER_CHANNEL.to_owned(),
         },
+        native_sequence: raw.native_sequence,
         delta: raw.delta.unwrap_or(true),
         sparkle: raw.sparkle,
         sparkle_feed_url: raw

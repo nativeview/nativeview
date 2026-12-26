@@ -326,3 +326,49 @@ fn github_reuses_existing_draft_release_when_tag_endpoint_returns_404() {
         "must NOT POST a duplicate release when an existing draft matches tag_name"
     );
 }
+
+#[test]
+fn github_isolates_non_stable_channel_tags_and_rejects_duplicate_asset_basenames() {
+    use super::github::derive_github_release_tag;
+
+    assert_eq!(derive_github_release_tag("v", "2.0.0", "stable"), "v2.0.0");
+    assert_eq!(derive_github_release_tag("v", "2.0.0", "beta"), "v2.0.0-beta");
+    assert_eq!(derive_github_release_tag("v", "2.0.0-beta.1", "beta"), "v2.0.0-beta.1");
+    assert_eq!(derive_github_release_tag("beta-v", "2.0.0", "beta"), "beta-v2.0.0");
+
+    let dir = tempfile::tempdir().unwrap();
+    let dmg = dir.path().join("Acme-2.0.0.dmg");
+    fs::write(&dmg, b"beta-dmg").unwrap();
+    let manifest = NvManifest::parse_toml(
+        r#"
+        [deploy.github]
+        repo = "acme/app"
+        "#,
+    )
+    .unwrap();
+    let mut opts = DeployOptions::new(manifest.clone(), "com.acme.app", "Acme", "2.0.0");
+    opts.channel = "beta".to_owned();
+    opts.artifacts = vec![DeployArtifact::from_path(&dmg).unwrap()];
+    let env = MapEnv::from_pairs(&[("GITHUB_TOKEN", "ghp_beta")]);
+
+    let plan = GithubDeployProvider.plan(&opts, &env).unwrap();
+    assert!(plan.summary.contains("v2.0.0-beta"), "{plan:?}");
+    assert!(plan.actions.iter().any(|a| a.contains("prerelease=true")), "{plan:?}");
+
+    // Two nested assets with the same basename MUST fail loudly on flat GitHub release uploads.
+    let icons = dir.path().join("icons");
+    let media = dir.path().join("media");
+    fs::create_dir_all(&icons).unwrap();
+    fs::create_dir_all(&media).unwrap();
+    let icon_logo = icons.join("logo.png");
+    let media_logo = media.join("logo.png");
+    fs::write(&icon_logo, b"icon").unwrap();
+    fs::write(&media_logo, b"media").unwrap();
+    let mut dup_opts = DeployOptions::new(manifest, "com.acme.app", "Acme", "2.0.0");
+    dup_opts.artifacts = vec![
+        DeployArtifact::from_path(&icon_logo).unwrap(),
+        DeployArtifact::from_path(&media_logo).unwrap(),
+    ];
+    let err = GithubDeployProvider.plan(&dup_opts, &env).unwrap_err();
+    assert!(err.contains("duplicate GitHub release asset filename") && err.contains("logo.png"), "{err}");
+}

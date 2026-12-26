@@ -2,19 +2,55 @@
 //! package replacement, writable payload sanitization, and dry-run plan reporting.
 
 use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
 use nativeview_cli::manifest::NvManifest;
 use serde_json::{json, Value};
 
+use crate::build::package::zip::{write_zip_entries, ZipCompression, ZipEntryInput};
 use crate::net::{HttpBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
 
 use super::payload::{
-    classify_msix_arch, update_submission_packages, MsixArchKey, WritableStoreSubmission,
-    READ_ONLY_SUBMISSION_FIELDS,
+    classify_msix_arch, inspect_msix_arch_coverage, update_submission_packages, MsixArchKey,
+    WritableStoreSubmission, READ_ONLY_SUBMISSION_FIELDS,
 };
 use super::MicrosoftStoreDeployProvider;
 use super::super::{DeployArtifact, DeployOptions, DeployProvider};
+
+fn write_test_msix(path: &Path, arch: &str) {
+    let xml = format!(
+        r#"<?xml version="1.0"?><Package><Identity Name="Acme.App" Publisher="CN=Acme" Version="2.0.0.0" ProcessorArchitecture="{arch}"/></Package>"#
+    );
+    write_zip_entries(
+        &[ZipEntryInput {
+            path: "AppxManifest.xml".to_owned(),
+            data: xml.into_bytes(),
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Deflate,
+        }],
+        path,
+    )
+    .expect("write test msix zip");
+}
+
+fn write_test_msixbundle(path: &Path, arches: &[&str]) {
+    let pkgs: String = arches
+        .iter()
+        .map(|a| format!(r#"<Package Type="application" Architecture="{a}" FileName="app_{a}.msix"/>"#))
+        .collect();
+    let xml = format!(r#"<?xml version="1.0"?><Bundle><Packages>{pkgs}</Packages></Bundle>"#);
+    write_zip_entries(
+        &[ZipEntryInput {
+            path: "AppxMetadata/AppxBundleManifest.xml".to_owned(),
+            data: xml.into_bytes(),
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Deflate,
+        }],
+        path,
+    )
+    .expect("write test msixbundle zip");
+}
 
 fn ms_env() -> MapEnv {
     MapEnv::from_pairs(&[
@@ -40,7 +76,7 @@ fn body_json(body: &HttpBody) -> Value {
 fn microsoft_store_preserves_pending_submission_by_default_and_replaces_only_with_flag() {
     let dir = tempfile::tempdir().unwrap();
     let msix = dir.path().join("Acme_2.0.0_x64.msix");
-    fs::write(&msix, b"MSIX-X64").unwrap();
+    write_test_msix(&msix, "x64");
 
     let mut opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "2.0.0");
     opts.artifacts = vec![DeployArtifact::from_path(&msix).unwrap()];
@@ -85,7 +121,7 @@ fn microsoft_store_replaces_only_matching_arch_and_strips_readonly_fields_on_put
 
     let dir = tempfile::tempdir().unwrap();
     let x64_msix = dir.path().join("Acme_2.0.0_x64.msix");
-    fs::write(&x64_msix, b"MSIX-V2-X64").unwrap();
+    write_test_msix(&x64_msix, "x64");
 
     let mut x64_art = DeployArtifact::from_path(&x64_msix).unwrap();
     x64_art.arch = Some("x86_64".to_owned());
@@ -153,10 +189,10 @@ fn microsoft_store_replaces_only_matching_arch_and_strips_readonly_fields_on_put
 }
 
 #[test]
-fn msixbundle_replaces_all_per_arch_packages_and_writable_wrapper_strips_sas() {
+fn msixbundle_replaces_only_provably_covered_packages_and_writable_wrapper_strips_sas() {
     let dir = tempfile::tempdir().unwrap();
     let bundle = dir.path().join("Acme_2.0.0.msixbundle");
-    fs::write(&bundle, b"BUNDLE").unwrap();
+    write_test_msixbundle(&bundle, &["x64", "arm64"]);
     let art = DeployArtifact::from_path(&bundle).unwrap();
 
     let mut sub = json!({
@@ -168,10 +204,10 @@ fn msixbundle_replaces_all_per_arch_packages_and_writable_wrapper_strips_sas() {
             {"fileName": "Acme_1.0.0_arm64.msix", "architecture": "arm64", "fileStatus": "Uploaded"}
         ]
     });
-    let diff = update_submission_packages(&mut sub, false, &[&art], None, false).unwrap();
+    let diff = update_submission_packages(&mut sub, false, &[&art], None).unwrap();
     assert_eq!(diff.replaced.len(), 2);
     assert!(diff.kept.is_empty());
-    assert_eq!(diff.added, vec!["Acme_2.0.0.msixbundle (bundle)"]);
+    assert_eq!(diff.added, vec!["Acme_2.0.0.msixbundle (bundle[x64+arm64])"]);
 
     let writable = WritableStoreSubmission::from_cloned_submission(&sub)
         .unwrap()
@@ -186,7 +222,7 @@ fn msixbundle_replaces_all_per_arch_packages_and_writable_wrapper_strips_sas() {
 fn microsoft_store_redacts_sas_signature_and_client_secret_on_blob_failure() {
     let dir = tempfile::tempdir().unwrap();
     let msix = dir.path().join("Acme.msix");
-    fs::write(&msix, b"MSIX").unwrap();
+    write_test_msix(&msix, "x64");
 
     let mut opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "1.0.0");
     opts.artifacts = vec![DeployArtifact::from_path(&msix).unwrap()];
@@ -222,67 +258,91 @@ fn microsoft_store_redacts_sas_signature_and_client_secret_on_blob_failure() {
 }
 
 #[test]
-fn microsoft_store_classifies_x86_64_inspects_zip_manifest_and_preserves_existing_msixbundle() {
-    use crate::build::package::zip::{write_zip_entries, ZipCompression, ZipEntryInput};
-
+fn microsoft_store_fails_closed_on_corrupt_bundle_and_never_deletes_uncovered_arches() {
     // x86_64 / amd64 / win64 filenames MUST classify as X64, NEVER X86!
     assert_eq!(classify_msix_arch(None, "Acme-1.0.0-x86_64.msix"), MsixArchKey::X64);
     assert_eq!(classify_msix_arch(None, "Acme_1.0.0_amd64.msix"), MsixArchKey::X64);
     assert_eq!(classify_msix_arch(None, "Acme-win64.msix"), MsixArchKey::X64);
     assert_eq!(classify_msix_arch(None, "Acme-1.0.0-x86.msix"), MsixArchKey::X86);
 
-    // Real AppxManifest.xml inside a single-arch `.msix` overrides ambiguous filename.
     let dir = tempfile::tempdir().unwrap();
-    let single_msix = dir.path().join("Acme-2.0.0-x86_64.msix");
+
+    // 1. Corrupt / non-ZIP `.msixbundle` MUST fail closed BEFORE any Partner Center API call!
+    let corrupt_bundle = dir.path().join("Acme-corrupt.msixbundle");
+    fs::write(&corrupt_bundle, b"NOT-A-ZIP-CORRUPT-BUNDLE").unwrap();
+    let corrupt_art = DeployArtifact::from_path(&corrupt_bundle).unwrap();
+    let corrupt_err = inspect_msix_arch_coverage(&corrupt_art).unwrap_err();
+    assert!(corrupt_err.contains("fail-closed") || corrupt_err.contains("valid ZIP"), "{corrupt_err}");
+
+    let mut corrupt_opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "2.0.0");
+    corrupt_opts.artifacts = vec![corrupt_art.clone()];
+    corrupt_opts.retry_policy = zero_retry();
+    let mut empty_mock = MockHttpTransport::new();
+    assert!(MicrosoftStoreDeployProvider::new()
+        .deploy(&corrupt_opts, &ms_env(), &mut empty_mock)
+        .is_err());
+    assert!(
+        empty_mock.requests().is_empty(),
+        "corrupt .msixbundle must fail closed before making any HTTP call"
+    );
+
+    // 2. Valid ZIP `.msixbundle` missing AppxBundleManifest.xml MUST also fail closed!
+    let empty_manifest_bundle = dir.path().join("Acme-missing-manifest.msixbundle");
     write_zip_entries(
         &[ZipEntryInput {
-            path: "AppxManifest.xml".to_owned(),
-            data: br#"<?xml version="1.0"?><Package><Identity Name="Acme.App" Publisher="CN=Acme" Version="2.0.0.0" ProcessorArchitecture="x64"/></Package>"#.to_vec(),
+            path: "readme.txt".to_owned(),
+            data: b"no manifest".to_vec(),
             unix_mode: 0o100_644,
-            compression: ZipCompression::Deflate,
+            compression: ZipCompression::Store,
         }],
-        &single_msix,
+        &empty_manifest_bundle,
     )
     .unwrap();
+    let missing_err =
+        inspect_msix_arch_coverage(&DeployArtifact::from_path(&empty_manifest_bundle).unwrap())
+            .unwrap_err();
+    assert!(missing_err.contains("AppxBundleManifest.xml"), "{missing_err}");
+
+    // 3. Single-arch `.msix` MUST NOT delete an existing multi-arch `.msixbundle`!
+    let single_msix = dir.path().join("Acme-2.0.0-x86_64.msix");
+    write_test_msix(&single_msix, "x64");
     let single_art = DeployArtifact::from_path(&single_msix).unwrap();
 
-    // Uploading a single-arch `.msix` alongside an existing multi-arch `.msixbundle` MUST NOT
-    // mark the `.msixbundle` PendingDelete unless `replace_pending == true`!
     let mut sub = json!({
         "id": "sub-bundle-keep",
         "applicationPackages": [
             {"fileName": "Acme_1.0.0.msixbundle", "fileStatus": "Uploaded"}
         ]
     });
-    let diff = update_submission_packages(&mut sub, false, &[&single_art], None, false).unwrap();
+    let diff = update_submission_packages(&mut sub, false, &[&single_art], None).unwrap();
     assert!(diff.replaced.is_empty(), "existing .msixbundle must NOT be deleted: {diff:?}");
     assert_eq!(diff.kept, vec!["Acme_1.0.0.msixbundle (bundle)"]);
     assert_eq!(sub["applicationPackages"][0]["fileStatus"], json!("Uploaded"));
     assert_eq!(sub["applicationPackages"][1]["architecture"], json!("x64"));
 
-    // Real AppxBundleManifest.xml covering only x64 preserves uncovered arm64!
+    // 4. Partial `.msixbundle` covering ONLY x64 preserves uncovered arm64 AND preserves an
+    //    existing opaque/broader `.msixbundle` (even if `--replace-pending` was used on deploy)!
     let partial_bundle = dir.path().join("Acme-2.0.0.msixbundle");
-    write_zip_entries(
-        &[ZipEntryInput {
-            path: "AppxMetadata/AppxBundleManifest.xml".to_owned(),
-            data: br#"<?xml version="1.0"?><Bundle><Packages><Package Type="application" Architecture="x64" FileName="app_x64.msix"/></Packages></Bundle>"#.to_vec(),
-            unix_mode: 0o100_644,
-            compression: ZipCompression::Deflate,
-        }],
-        &partial_bundle,
-    )
-    .unwrap();
+    write_test_msixbundle(&partial_bundle, &["x64"]);
     let bundle_art = DeployArtifact::from_path(&partial_bundle).unwrap();
     let mut sub2 = json!({
         "id": "sub-partial-bundle",
         "applicationPackages": [
             {"fileName": "Acme_1.0.0_x64.msix", "architecture": "x64", "fileStatus": "Uploaded"},
-            {"fileName": "Acme_1.0.0_arm64.msix", "architecture": "arm64", "fileStatus": "Uploaded"}
+            {"fileName": "Acme_1.0.0_arm64.msix", "architecture": "arm64", "fileStatus": "Uploaded"},
+            {"fileName": "Acme_1.0.0.msixbundle", "architectures": ["x64", "arm64"], "fileStatus": "Uploaded"}
         ]
     });
-    let diff2 = update_submission_packages(&mut sub2, false, &[&bundle_art], None, false).unwrap();
+    let diff2 = update_submission_packages(&mut sub2, false, &[&bundle_art], None).unwrap();
     assert_eq!(diff2.replaced, vec!["Acme_1.0.0_x64.msix (x64)"]);
-    assert_eq!(diff2.kept, vec!["Acme_1.0.0_arm64.msix (arm64)"]);
+    assert_eq!(
+        diff2.kept,
+        vec![
+            "Acme_1.0.0_arm64.msix (arm64)",
+            "Acme_1.0.0.msixbundle (bundle)",
+        ]
+    );
     assert_eq!(sub2["applicationPackages"][0]["fileStatus"], json!("PendingDelete"));
     assert_eq!(sub2["applicationPackages"][1]["fileStatus"], json!("Uploaded"));
+    assert_eq!(sub2["applicationPackages"][2]["fileStatus"], json!("Uploaded"));
 }

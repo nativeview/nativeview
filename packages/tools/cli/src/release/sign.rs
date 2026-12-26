@@ -374,45 +374,29 @@ pub fn run_sign(opts: &SignOptions, env: &dyn EnvLookup) -> Result<SignReport, S
     })
 }
 
-/// Publishes a batch of `(dest_path, bytes)` outputs atomically:
-/// - When `force == false`: uses `create_new(true)` for every file and rolls back any newly
-///   created files on error so partial failures never leave half-written outputs.
-/// - When `force == true`: writes every payload into unique sibling temp files first, then
-///   atomically renames each temp file into place (cleaning up all temp files on any error).
+/// Publishes a batch of `(dest_path, bytes)` outputs atomically via sibling `.nvtmp` staging:
+/// - `force == false`: pre-checks existence, atomically links/creates each file, and deletes any
+///   newly created targets if a later step fails.
+/// - `force == true`: backs up every pre-existing target into a sibling `.nvbak` before atomic
+///   `rename`, and restores all backups (and removes newly created files) if a later step fails.
 fn publish_files_atomically(writes: &[(PathBuf, Vec<u8>)], force: bool) -> Result<(), String> {
+    static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     for (dest, _) in writes {
         ensure_parent_dir(dest)?;
     }
-    if !force {
-        let mut created: Vec<&Path> = Vec::with_capacity(writes.len());
-        for (dest, bytes) in writes {
-            let res = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(dest)
-                .and_then(|mut f| f.write_all(bytes));
-            if let Err(e) = res {
-                for path in created {
-                    let _ = fs::remove_file(path);
-                }
-                return Err(format!("failed to write '{}': {e}", dest.display()));
-            }
-            created.push(dest.as_path());
-        }
-        return Ok(());
-    }
 
     let pid = std::process::id();
+    let run_id = NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let sibling = |dest: &Path, idx: usize, ext: &str| {
+        let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("output");
+        dest.parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(format!(".{name}.{pid}.{run_id}.{idx}.{ext}"))
+    };
+
     let mut temps: Vec<(PathBuf, &Path)> = Vec::with_capacity(writes.len());
     for (idx, (dest, bytes)) in writes.iter().enumerate() {
-        let name = dest
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("output");
-        let tmp = dest
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(format!(".{name}.{pid}.{idx}.nvtmp"));
+        let tmp = sibling(dest, idx, "nvtmp");
         let res = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -420,27 +404,98 @@ fn publish_files_atomically(writes: &[(PathBuf, Vec<u8>)], force: bool) -> Resul
             .and_then(|mut f| f.write_all(bytes));
         if let Err(e) = res {
             let _ = fs::remove_file(&tmp);
-            for (t, _) in temps {
-                let _ = fs::remove_file(&t);
-            }
+            cleanup_temp_pairs(&temps);
             return Err(format!("failed staging temp file '{}': {e}", tmp.display()));
         }
         temps.push((tmp, dest.as_path()));
     }
 
+    if !force {
+        if let Some((_, existing)) = temps.iter().find(|(_, d)| d.exists()) {
+            cleanup_temp_pairs(&temps);
+            return Err(format!(
+                "refusing to overwrite existing output '{}' (pass --force to overwrite)",
+                existing.display()
+            ));
+        }
+        let mut created: Vec<&Path> = Vec::with_capacity(temps.len());
+        for (idx, (tmp, dest)) in temps.iter().enumerate() {
+            let publish_res = match fs::hard_link(tmp, dest) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::Unsupported => OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(dest)
+                    .and_then(|mut f| f.write_all(&writes[idx].1)),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = publish_res {
+                for path in created.into_iter().rev() {
+                    let _ = fs::remove_file(path);
+                }
+                cleanup_temp_pairs(&temps);
+                return Err(format!("failed publishing '{}': {e}", dest.display()));
+            }
+            created.push(*dest);
+        }
+        cleanup_temp_pairs(&temps);
+        return Ok(());
+    }
+
+    let mut backups: Vec<Option<PathBuf>> = Vec::with_capacity(temps.len());
+    for (idx, (_, dest)) in temps.iter().enumerate() {
+        if dest.is_file() {
+            let bak = sibling(dest, idx, "nvbak");
+            let bak_res = fs::hard_link(dest, &bak).or_else(|_| fs::copy(dest, &bak).map(|_| ()));
+            if let Err(e) = bak_res {
+                let _ = fs::remove_file(&bak);
+                cleanup_backups(&backups);
+                cleanup_temp_pairs(&temps);
+                return Err(format!(
+                    "failed backing up existing '{}' before overwrite: {e}",
+                    dest.display()
+                ));
+            }
+            backups.push(Some(bak));
+        } else {
+            backups.push(None);
+        }
+    }
+
+    let mut committed: Vec<(&Path, Option<&Path>)> = Vec::with_capacity(temps.len());
     for (idx, (tmp, dest)) in temps.iter().enumerate() {
         if let Err(e) = fs::rename(tmp, dest) {
-            for (rem_tmp, _) in &temps[idx..] {
-                let _ = fs::remove_file(rem_tmp);
+            for (c_dest, c_bak) in committed.into_iter().rev() {
+                if let Some(bak) = c_bak {
+                    let _ = fs::rename(bak, c_dest);
+                } else {
+                    let _ = fs::remove_file(c_dest);
+                }
             }
+            cleanup_temp_pairs(&temps[idx..]);
+            cleanup_backups(&backups);
             return Err(format!(
                 "failed publishing '{}' -> '{}': {e}",
                 tmp.display(),
                 dest.display()
             ));
         }
+        committed.push((*dest, backups[idx].as_deref()));
     }
+    cleanup_backups(&backups);
     Ok(())
+}
+
+fn cleanup_temp_pairs(temps: &[(PathBuf, &Path)]) {
+    for (t, _) in temps {
+        let _ = fs::remove_file(t);
+    }
+}
+
+fn cleanup_backups(backups: &[Option<PathBuf>]) {
+    for bak in backups.iter().flatten() {
+        let _ = fs::remove_file(bak);
+    }
 }
 
 /// Parses a `SHA256SUMS.txt` document into `(sha256_hex, filename)` pairs, validating format,
