@@ -175,6 +175,7 @@ pub(crate) fn android_app_cdylib_spec_for_target(
 }
 
 /// Shared CMake build cache directory for `libnv_android_shell.so` for any ABI.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn android_jni_cache_dir_for_abi(
     target_dir: &Path,
     abi: &str,

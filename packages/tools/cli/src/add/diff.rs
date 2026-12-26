@@ -271,7 +271,7 @@ fn myers_rec<'a>(
 
 /// Computes a shortest edit script between `old` and `new` line slices in `O(N + M)` space.
 fn myers_diff<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<EditOp<'a>> {
-    let max_d = (old.len() + new.len() + 1) / 2;
+    let max_d = (old.len() + new.len()).div_ceil(2);
     let buf_len = 2 * max_d + 4;
     let mut vf = vec![0isize; buf_len];
     let mut vb = vec![0isize; buf_len];

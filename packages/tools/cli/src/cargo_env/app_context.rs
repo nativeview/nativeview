@@ -214,7 +214,11 @@ pub fn collect_host_modules(meta: &CargoMetadata, root_pkg_id: &str) -> Vec<Stri
     let modules: BTreeSet<String> = reachable_packages(meta, root_pkg_id)
         .into_iter()
         .filter_map(|pkg| pkg.host_module.as_deref())
-        .map(str::to_ascii_lowercase)
+        .map(|s| {
+            let mut out = s.to_owned();
+            out.make_ascii_lowercase();
+            out
+        })
         .collect();
     modules.into_iter().collect()
 }

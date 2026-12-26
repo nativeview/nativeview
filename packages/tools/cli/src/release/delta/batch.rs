@@ -64,7 +64,7 @@ pub(super) fn match_batch_directories(
             let p = resolve_artifact_in_dir(from_dir, &a.filename, a.path.as_deref());
             if p.is_file() {
                 from_map.insert(
-                    (a.target.to_ascii_lowercase(), a.arch.to_ascii_lowercase(), a.format.clone()),
+                    (ascii_lower_owned(&a.target), ascii_lower_owned(&a.arch), a.format.clone()),
                     p,
                 );
             }
@@ -73,7 +73,7 @@ pub(super) fn match_batch_directories(
         let mut pairs = Vec::new();
         for a in &to_m.artifacts {
             let key =
-                (a.target.to_ascii_lowercase(), a.arch.to_ascii_lowercase(), a.format.clone());
+                (ascii_lower_owned(&a.target), ascii_lower_owned(&a.arch), a.format.clone());
             let to_p = resolve_artifact_in_dir(to_dir, &a.filename, a.path.as_deref());
             if let Some(from_p) = from_map.get(&key)
                 && to_p.is_file()
@@ -206,13 +206,20 @@ pub fn normalize_versionless_stem(
                     stem.push_str(&filename[..start]);
                     stem.push_str("VER");
                     stem.push_str(&filename[abs_end..]);
-                    return (stem.to_ascii_lowercase(), Some(matched_ver));
+                    stem.make_ascii_lowercase();
+                    return (stem, Some(matched_ver));
                 }
             }
         }
         i += 1;
     }
-    (filename.to_ascii_lowercase(), None)
+    (ascii_lower_owned(filename), None)
+}
+
+fn ascii_lower_owned(s: &str) -> String {
+    let mut out = s.to_owned();
+    out.make_ascii_lowercase();
+    out
 }
 
 fn replace_version_token(filename: &str, ver: &str) -> Option<String> {
@@ -222,14 +229,16 @@ fn replace_version_token(filename: &str, ver: &str) -> Option<String> {
         out.push_str(&filename[..idx]);
         out.push_str("VER");
         out.push_str(&filename[idx + v_prefixed.len()..]);
-        return Some(out.to_ascii_lowercase());
+        out.make_ascii_lowercase();
+        return Some(out);
     }
     if let Some(idx) = filename.find(ver) {
         let mut out = String::with_capacity(filename.len());
         out.push_str(&filename[..idx]);
         out.push_str("VER");
         out.push_str(&filename[idx + ver.len()..]);
-        return Some(out.to_ascii_lowercase());
+        out.make_ascii_lowercase();
+        return Some(out);
     }
     None
 }
@@ -255,7 +264,10 @@ fn match_semver_prefix(s: &str) -> Option<usize> {
     if b.get(i) == Some(&b'-') {
         let rest = &s[i + 1..];
         let known_pre = ["alpha", "beta", "rc", "pre", "dev", "nightly", "canary"];
-        if known_pre.iter().any(|p| rest.to_ascii_lowercase().starts_with(p)) {
+        if known_pre
+            .iter()
+            .any(|p| rest.get(..p.len()).is_some_and(|head| head.eq_ignore_ascii_case(p)))
+        {
             i += 1;
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.') {
                 i += 1;

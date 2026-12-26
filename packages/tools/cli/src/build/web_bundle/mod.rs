@@ -636,8 +636,9 @@ fn inject_bundle_hash_script(html: &str, hash: &str) -> String {
         html.to_owned()
     };
     let tag = format!("<script data-nv-bundle-hash>window.__nvBundleHash=\"{hash}\";</script>");
-    let lower = cleaned.to_ascii_lowercase();
-    if let Some(pos) = lower.find("</head>").or_else(|| lower.find("</body>")) {
+    let bytes = cleaned.as_bytes();
+    let find_tag = |needle: &[u8]| bytes.windows(needle.len()).position(|w| w.eq_ignore_ascii_case(needle));
+    if let Some(pos) = find_tag(b"</head>").or_else(|| find_tag(b"</body>")) {
         format!("{}{tag}{}", &cleaned[..pos], &cleaned[pos..])
     } else {
         format!("{tag}{cleaned}")
