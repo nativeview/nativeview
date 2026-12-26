@@ -332,10 +332,13 @@ fn resolve_site_scope(
 
     let in_def_module = fctx.path == def.path && from_mods == def.mods;
     let defines_other_local = !in_def_module && fctx.local_comp_names[mod_idx].contains(comp_name);
+    let has_unmatched_glob = globs
+        .iter()
+        .any(|g| def.matches_glob(from_crate.as_deref(), &from_mods, g).is_empty());
 
     if !comp_name_shadowed_by_import
         && !defines_other_local
-        && (in_def_module || def.name_is_unique_in_project)
+        && (in_def_module || (def.name_is_unique_in_project && !has_unmatched_glob))
     {
         unqualified_targets.insert(comp_name.to_owned());
     }

@@ -567,3 +567,55 @@ recipe! {
     assert!(lib_rec.axes.iter().any(|a| a.name == "skin"));
     assert!(lib_rec.axes.iter().any(|a| a.name == "terminal"));
 }
+
+#[test]
+fn inspect_component_does_not_overcount_library_calls_under_prelude_glob() {
+    let mut project = Project::new();
+    let card_file = Path::new("app/src/card.rs");
+    let dash_file = Path::new("app/src/dash.rs");
+    let own_file = Path::new("app/src/own.rs");
+
+    project.insert(
+        card_file,
+        r#"
+use nativeview_view::{component, view, View};
+#[component]
+pub fn Card(title: &'static str) -> impl View {
+    view! { Node { Text(title) } }
+}
+"#,
+    );
+    project.insert(
+        dash_file,
+        r#"
+use nativeview_ui::prelude::*;
+use nativeview_view::view;
+
+pub fn dashboard() {
+    let _ = view! { Card { Text("library card") } };
+}
+"#,
+    );
+    project.insert(
+        own_file,
+        r#"
+use nativeview_ui::prelude::*;
+use crate::card::Card;
+use nativeview_view::view;
+
+pub fn own_page() {
+    let _ = view! { Card(title: "app card") };
+}
+"#,
+    );
+
+    let off = project.document(card_file).unwrap().text().find("fn Card").unwrap() + 3;
+    let info = project.inspect_component(card_file, off).unwrap();
+    assert_eq!(
+        info.uses.len(),
+        1,
+        "must NOT count library Card under `use nativeview_ui::prelude::*;`, only explicit import in own.rs: {:?}",
+        info.uses
+    );
+    assert_eq!(info.uses[0].path, own_file);
+}

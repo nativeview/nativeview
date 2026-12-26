@@ -504,3 +504,85 @@ fn real_ui_button_inert_preview_blocks_enter_and_tab_focus() {
     surface.dispatch_events(batch.as_validated());
     assert_eq!(presses.get(), 0, "Enter on inert real Button preview must not fire on_press");
 }
+
+/// M1: A dark `ScopedTheme` nested inside a light `ThemeProvider` preserves its custom dark card
+/// color when clicking "Dark" (`dark: Some(true)`) and switches cleanly to light when clicking
+/// "Light" (`dark: Some(false)`).
+#[test]
+fn dark_scoped_theme_inside_light_theme_provider_switches_on_light_and_preserves_on_dark() {
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 },
+    );
+
+    let custom_dark_card = ColorRgba::rgb(19, 31, 49);
+    let mut ov = ThemeOverride::new();
+    ov.colors[SemanticColor::Card.index()] = Some(custom_dark_card);
+    let dark_scoped = ThemeValues::dark().with_override(&ov);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                ScopedTheme::new(dark_scoped.clone()).children(view! { ThemeProbeCard() }),
+            ))
+            .build()
+    });
+    let c1 = surface.reconcile(FrameId(1)).clone();
+    headless.commit(surface.store(), &c1).unwrap();
+    let app_probe = find_by_test_id(&surface, "theme-probe-root").unwrap();
+    let expected_dark_bg = headless.effective_visual(surface.store(), app_probe).background;
+
+    // 1. Clicking "Dark" preserves the nested dark ScopedTheme's custom dark card color verbatim!
+    surface
+        .component_page(&ComponentPageRequest::Open {
+            node_id: Some(app_probe.raw()),
+            defined: None,
+            stack_index: None,
+            surroundings: ComponentPageSurroundings {
+                dark: Some(true),
+                ..ComponentPageSurroundings::default()
+            },
+            meta: None,
+        })
+        .unwrap();
+    let c2 = surface.reconcile(FrameId(2)).clone();
+    headless.commit(surface.store(), &c2).unwrap();
+    let ov_dark = find_by_test_id(&surface, "nv-comp-page-overlay").unwrap();
+    let prev_probe = collect_descendants(&surface, ov_dark)
+        .into_iter()
+        .find(|&id| {
+            surface
+                .store()
+                .try_row::<DebugId>(id)
+                .is_some_and(|d| d.test_id() == "nv-comp-page-preview::theme-probe-root")
+        })
+        .unwrap();
+    assert_eq!(
+        headless.effective_visual(surface.store(), prev_probe).background,
+        expected_dark_bg,
+        "clicking Dark on a dark ScopedTheme inside a light ThemeProvider must preserve its custom dark card"
+    );
+
+    // 2. Clicking "Light" switches the nested dark ScopedTheme cleanly to light!
+    surface
+        .component_page(&ComponentPageRequest::UpdateSurroundings(
+            ComponentPageSurroundings {
+                dark: Some(false),
+                ..ComponentPageSurroundings::default()
+            },
+        ))
+        .unwrap();
+    let c3 = surface.reconcile(FrameId(3)).clone();
+    headless.commit(surface.store(), &c3).unwrap();
+    let light_bg = headless.effective_visual(surface.store(), prev_probe).background;
+    assert_ne!(
+        light_bg, expected_dark_bg,
+        "clicking Light on a dark ScopedTheme inside a light ThemeProvider must switch to light"
+    );
+    assert!(
+        light_bg.r > 200 && light_bg.g > 200 && light_bg.b > 200,
+        "expected light card background after switching to Light, got {light_bg:?}"
+    );
+}

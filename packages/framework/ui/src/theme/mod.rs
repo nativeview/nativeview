@@ -243,23 +243,41 @@ pub(crate) fn provide_ui_surroundings_wrapper(
         let theme_override = theme_override.clone();
 
         // Returns `Some(overridden_theme)` ONLY when the user requested a polarity or contrast
-        // level that differs from the nearest inherited `Theme`; returns `None` when inheriting
-        // or when the requested polarity/contrast already matches the inherited theme (preserving
-        // custom dark/light `Theme` colors and nested brand `ScopedTheme` tokens verbatim).
+        // level that differs from the effective inherited theme (reading a nested `ScopedTheme`'s
+        // polarity when present so dark `ScopedTheme` inside a light `ThemeProvider` keeps its
+        // dark colors on "Dark" and switches to light on "Light").
         let resolve_override = move || -> Option<Theme> {
             let base = inherited_theme.get();
             let surr = surr_sig.get();
             if surr.dark.is_none() && surr.high_contrast.is_none() {
                 return None;
             }
-            let scheme = surr.dark.map_or(base.polarity.scheme(), |d| {
+            let (eff_scheme, eff_contrast) = if let Some(tv_sig) = inherited_tv {
+                let tv = tv_sig.get();
+                (
+                    if tv.is_dark {
+                        nativeview_abi::ColorScheme::Dark
+                    } else {
+                        nativeview_abi::ColorScheme::Light
+                    },
+                    if tv.high_contrast {
+                        nativeview_abi::ContrastLevel::High
+                    } else {
+                        nativeview_abi::ContrastLevel::Standard
+                    },
+                )
+            } else {
+                (base.polarity.scheme(), base.polarity.contrast())
+            };
+            let eff_pol = Polarity::new(eff_scheme, eff_contrast);
+            let scheme = surr.dark.map_or(eff_scheme, |d| {
                 if d {
                     nativeview_abi::ColorScheme::Dark
                 } else {
                     nativeview_abi::ColorScheme::Light
                 }
             });
-            let contrast = surr.high_contrast.map_or(base.polarity.contrast(), |hc| {
+            let contrast = surr.high_contrast.map_or(eff_contrast, |hc| {
                 if hc {
                     nativeview_abi::ContrastLevel::High
                 } else {
@@ -267,7 +285,7 @@ pub(crate) fn provide_ui_surroundings_wrapper(
                 }
             });
             let target_pol = Polarity::new(scheme, contrast);
-            if target_pol == base.polarity {
+            if target_pol == eff_pol {
                 return None;
             }
             let mut next = Theme::preset(target_pol, base.skin);
