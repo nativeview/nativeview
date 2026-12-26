@@ -545,6 +545,7 @@ Connects to a running NativeView app over the `NV_DEVTOOLS` control channel (aut
 - `cargo nv debug set <ID> <TABLE.FIELD> <VALUE>` / `reset [ID]` — Apply or clear live field overrides.
 - `cargo nv debug source edit <FILE:LINE:COLUMN>` — Change the source at a place and save it (see [Change a value in the source](/guides/devtools#change-a-value-in-the-source)). Takes one kind of change: `--add-class` / `--remove-class` (repeatable), `--text`, `--input NAME=EXPRESSION`, `--arg NUMBER=EXPRESSION`, `--remove-input NAME`, or `--new-variant NAME`. `--preview` shows it without saving.
 - `cargo nv debug source end-preview` / `undo` / `redo` / `open <FILE:LINE:COLUMN>` — Show what is saved again, step through the saved changes, or open a place in your editor.
+- `cargo nv debug source component <NAME|FILE:LINE:COLUMN>` — Print a component's props, recipe slots and axes, call sites across the project, and shared styles.
 - `cargo nv debug warnings` / `reactivity` / `a11y` / `timeline` — Dump layout anomalies, signal-to-effect causality graphs, WCAG audit findings, and active animations.
 - `cargo nv debug plugin list` — List all runtime-registered DevTools plugins and their actions.
 - `cargo nv debug plugin snapshot <PLUGIN_ID>` — Fetch a plugin's structured JSON state snapshot.
@@ -562,7 +563,7 @@ cargo nv debug export --out /tmp/nv-diagnostics.json
 
 Runs a stdio JSON-RPC Model Context Protocol (MCP) server for the app that `cargo nv dev` runs, with these tools:
 
-- **Look**: `nv_list_hosts`, `nv_get_tree`, `nv_inspect_node`, `nv_hit_test`, `nv_get_warnings`, `nv_get_reactivity`, `nv_get_a11y_audit`, `nv_get_timeline`, `nv_export_bundle`.
+- **Look**: `nv_list_hosts`, `nv_get_tree`, `nv_inspect_node`, `nv_hit_test`, `nv_get_warnings`, `nv_get_reactivity`, `nv_get_a11y_audit`, `nv_get_timeline`, `nv_get_component`, `nv_export_bundle`.
 - **Change the source**: `nv_edit_source` changes classes, a text, or a value at a place (or derives/adds a component variant with `new_variant`) and saves the file, or shows it with `preview` until `nv_end_preview`. `nv_undo_source_edit` takes the last change back.
 - **Try out on the running app**: `nv_set_override`, `nv_reset_overrides`, `nv_set_forced_pseudo`, `nv_set_time_control`. Nothing of this is saved.
 - **Plugins**: `nv_list_plugins`, `nv_plugin_snapshot`, `nv_plugin_invoke`.
