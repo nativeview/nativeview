@@ -56,7 +56,7 @@ else()
   list(APPEND _nv_android_module_jni_sources ${NV_ANDROID_DIRECT_JNI_SOURCES})
 endif()
 
-# Extra handwritten JNI module leaves (image cache, linking, share, splash, web-auth, gpu-canvas).
+# Extra handwritten JNI module leaves (image cache, linking, share, splash, web-auth, gpu-canvas, updater).
 foreach(_entry
   "image:${NV_REPO_ROOT}/packages/modules/image/android/jni/Cache.cpp"
   "linking:${NV_REPO_ROOT}/packages/modules/linking/android/jni/Core.cpp"
@@ -64,6 +64,7 @@ foreach(_entry
   "splash:${NV_REPO_ROOT}/packages/modules/splash/android/jni/Core.cpp"
   "web-auth:${NV_REPO_ROOT}/packages/modules/web-auth/android/jni/Core.cpp"
   "gpu-canvas:${NV_REPO_ROOT}/packages/modules/gpu-canvas/android/jni/Core.cpp"
+  "updater:${NV_REPO_ROOT}/packages/modules/updater/android/jni/bridge.cpp"
 )
   string(FIND "${_entry}" ":" _sep_idx)
   string(SUBSTRING "${_entry}" 0 ${_sep_idx} _entry_mod)
@@ -89,6 +90,7 @@ add_library(nv::host_java_jni ALIAS nv_android_shell)
 add_library(nativeview::host_java_jni ALIAS nv_android_shell)
 target_include_directories(nv_android_shell PRIVATE
   "${NV_REPO_ROOT}/packages/modules/image/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/updater/cxx/include"
   ${NV_ANDROID_DIRECT_JNI_INCLUDES}
 )
 if(NOT MSVC)

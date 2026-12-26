@@ -64,6 +64,19 @@ if(NV_ENABLE_OS_MODULES)
   target_link_libraries(${_nv_ios_target} PRIVATE ${NV_APPLE_OS_MODULE_TARGETS})
 endif()
 nv_configure_host_modules(TARGET ${_nv_ios_target} HOST ios SCOPE PRIVATE)
+nv_module_enabled(_nv_has_updater updater)
+if(_nv_has_updater AND TARGET nv_updater_cabi)
+  target_compile_definitions(${_nv_ios_target} PRIVATE NV_HAS_UPDATER=1)
+  target_link_libraries(${_nv_ios_target} PRIVATE nv::updater_cabi)
+  get_target_property(_nv_upd_type nv_updater_cabi TYPE)
+  if(_nv_upd_type STREQUAL "SHARED_LIBRARY" AND NOT NV_IOS_BUILD_STATIC_HOST)
+    add_custom_command(TARGET ${_nv_ios_target} POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:nv::updater_cabi>"
+        "$<TARGET_FILE_DIR:${_nv_ios_target}>"
+      COMMENT "Staging libnativeview_updater alongside nv_ios_shell")
+  endif()
+endif()
 if(NV_STATIC_APP_LIB)
   if(NOT EXISTS "${NV_STATIC_APP_LIB}")
     message(FATAL_ERROR "nv_ios_shell: NV_STATIC_APP_LIB does not exist: '${NV_STATIC_APP_LIB}'")

@@ -49,6 +49,19 @@ target_link_options(nv_macos_shell PRIVATE
   $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,-dead_strip>
 )
 nv_configure_host_modules(TARGET nv_macos_shell HOST macos SCOPE PRIVATE)
+nv_module_enabled(_nv_has_updater updater)
+if(_nv_has_updater AND TARGET nv_updater_cabi)
+  target_compile_definitions(nv_macos_shell PRIVATE NV_HAS_UPDATER=1)
+  target_link_libraries(nv_macos_shell PRIVATE nv::updater_cabi)
+  get_target_property(_nv_upd_type nv_updater_cabi TYPE)
+  if(_nv_upd_type STREQUAL "SHARED_LIBRARY")
+    add_custom_command(TARGET nv_macos_shell POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:nv::updater_cabi>"
+        "$<TARGET_FILE_DIR:nv_macos_shell>"
+      COMMENT "Staging libnativeview_updater alongside nv_macos_shell")
+  endif()
+endif()
 if(NV_STATIC_APP_LIB)
   if(NOT EXISTS "${NV_STATIC_APP_LIB}")
     message(FATAL_ERROR "nv_macos_shell: NV_STATIC_APP_LIB does not exist: '${NV_STATIC_APP_LIB}'")

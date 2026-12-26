@@ -1,5 +1,7 @@
 #include <nv/updater/linux/host.hpp>
 
+#include <atomic>
+
 #if defined(__unix__)
 #include <dlfcn.h>
 #endif
@@ -8,8 +10,10 @@ namespace nv::updater_linux {
 namespace {
 
 using DetectOriginFn = uint8_t (*)();
-using RegisterBridgeFn = int32_t (*)(const NvUpdatePlatformBridge*);
-using UnregisterBridgeFn = int32_t (*)();
+using RegisterBridgeFn = uint64_t (*)(const NvUpdatePlatformBridge*);
+using UnregisterBridgeGenFn = bool (*)(uint64_t);
+
+std::atomic<uint64_t> g_bridge_gen{0u};
 
 template <typename Fn>
 Fn resolve_sym(const char* name) noexcept {
@@ -40,12 +44,19 @@ int32_t register_bridge() noexcept {
   if (fn == nullptr) return 0;
   NvUpdatePlatformBridge bridge{};
   bridge.check_store_update = &linux_check_store_update;
-  return fn(&bridge);
+  const uint64_t gen = fn(&bridge);
+  if (gen == 0u) return -1;
+  g_bridge_gen.store(gen, std::memory_order_release);
+  return 0;
 }
 
 int32_t unregister_bridge() noexcept {
-  auto* fn = resolve_sym<UnregisterBridgeFn>("nv_updater_unregister_platform_bridge");
-  return fn != nullptr ? fn() : 0;
+  const uint64_t gen = g_bridge_gen.exchange(0u, std::memory_order_acq_rel);
+  if (gen == 0u) return 0;
+  if (auto* fn = resolve_sym<UnregisterBridgeGenFn>("nv_updater_unregister_platform_bridge_gen")) {
+    (void)fn(gen);
+  }
+  return 0;
 }
 
 }  // namespace nv::updater_linux

@@ -290,7 +290,7 @@ int main(int argc, char* argv[]) {
   nv::host::apply_launch_theme_env(o);
   nv::host::resolve_launch_state(o, "nv-qt-shell-builtin");
 #ifdef NV_HAS_UPDATER
-  (void)nv::updater::boot_resolve_from_env(o.dylib_path);
+  nv::updater::boot_and_log(o.dylib_path, "nv-qt-shell");
 #endif
 #ifndef NV_QT_HAS_QUICK
   if (o.quick) { std::cerr << "[nv-qt-shell] --quick needs a build with Qt6::Quick\n"; return 1; }

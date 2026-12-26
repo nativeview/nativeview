@@ -2,6 +2,7 @@
 #ifndef NV_UPDATER_POLICY_H
 #define NV_UPDATER_POLICY_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -30,24 +31,12 @@ static inline uint32_t nv_updater_default_health_watchdog_ms(void) { return (uin
 static inline uint32_t nv_updater_min_check_interval_ms(void) { return (uint32_t)NV_MIN_CHECK_INTERVAL_MS; }
 #endif
 
-int32_t nv_updater_boot_resolve_slot(
-    const uint8_t* app_data_dir_ptr, size_t app_data_dir_len,
-    const uint8_t* native_version_ptr, size_t native_version_len,
-    const uint8_t* native_fingerprint_ptr, size_t native_fingerprint_len,
-    uint8_t* out_wasm_path_buf, size_t out_wasm_path_cap, size_t* out_wasm_path_len,
-    uint8_t* out_assets_dir_buf, size_t out_assets_dir_cap, size_t* out_assets_dir_len,
-    uint32_t* out_flags);
-
-int32_t nv_updater_mark_healthy(
-    const uint8_t* app_data_dir_ptr, size_t app_data_dir_len,
-    const uint8_t* native_version_ptr, size_t native_version_len,
-    const uint8_t* native_fingerprint_ptr, size_t native_fingerprint_len);
-
-int32_t nv_updater_active_ota_release_tag(
-    const uint8_t* app_data_dir_ptr, size_t app_data_dir_len,
-    const uint8_t* native_version_ptr, size_t native_version_len,
-    const uint8_t* native_fingerprint_ptr, size_t native_fingerprint_len,
-    uint8_t* out_buf, size_t out_cap, size_t* out_len);
+int32_t nv_updater_boot_resolve_slot(const uint8_t* app_data_dir_ptr, size_t app_data_dir_len, const uint8_t* native_version_ptr, size_t native_version_len, const uint8_t* native_fingerprint_ptr, size_t native_fingerprint_len, uint8_t* out_wasm_path_buf, size_t out_wasm_path_cap, size_t* out_wasm_path_len, uint8_t* out_assets_dir_buf, size_t out_assets_dir_cap, size_t* out_assets_dir_len, uint32_t* out_flags);
+int32_t nv_updater_boot_resolve_slot_token(const uint8_t* app_data_dir_ptr, size_t app_data_dir_len, const uint8_t* native_version_ptr, size_t native_version_len, const uint8_t* native_fingerprint_ptr, size_t native_fingerprint_len, uint8_t* out_wasm_path_buf, size_t out_wasm_path_cap, size_t* out_wasm_path_len, uint8_t* out_assets_dir_buf, size_t out_assets_dir_cap, size_t* out_assets_dir_len, uint32_t* out_flags, uint8_t* out_slot_buf, size_t out_slot_cap, size_t* out_slot_len, uint8_t* out_update_id_buf, size_t out_update_id_cap, size_t* out_update_id_len, uint64_t* out_generation);
+int32_t nv_updater_mark_healthy(const uint8_t* app_data_dir_ptr, size_t app_data_dir_len, const uint8_t* native_version_ptr, size_t native_version_len, const uint8_t* native_fingerprint_ptr, size_t native_fingerprint_len);
+int32_t nv_updater_mark_healthy_token(const uint8_t* app_data_dir_ptr, size_t app_data_dir_len, const uint8_t* native_version_ptr, size_t native_version_len, const uint8_t* native_fingerprint_ptr, size_t native_fingerprint_len, const uint8_t* slot_ptr, size_t slot_len, const uint8_t* update_id_ptr, size_t update_id_len, uint64_t generation);
+int32_t nv_updater_active_ota_release_tag(const uint8_t* app_data_dir_ptr, size_t app_data_dir_len, const uint8_t* native_version_ptr, size_t native_version_len, const uint8_t* native_fingerprint_ptr, size_t native_fingerprint_len, uint8_t* out_buf, size_t out_cap, size_t* out_len);
+int32_t nv_updater_activate_boot_assets(const uint8_t* assets_dir_ptr, size_t assets_dir_len);
 
 /* C vtable registered by thin OS store/signature leaves. */
 typedef struct NvUpdatePlatformBridge {
@@ -57,15 +46,17 @@ typedef struct NvUpdatePlatformBridge {
   int32_t (*verify_os_signature)(void* ctx, const uint8_t* path_ptr, size_t path_len);
 } NvUpdatePlatformBridge;
 
-int32_t nv_updater_register_platform_bridge(const NvUpdatePlatformBridge* bridge);
+typedef void (*NvUpdaterDestroyCtxFn)(void* ctx);
+
+uint64_t nv_updater_register_platform_bridge(const NvUpdatePlatformBridge* bridge);
+uint64_t nv_updater_register_platform_bridge_with_destructor(const NvUpdatePlatformBridge* bridge, NvUpdaterDestroyCtxFn destroy_ctx);
+bool nv_updater_unregister_platform_bridge_gen(uint64_t generation);
 int32_t nv_updater_unregister_platform_bridge(void);
 uint8_t nv_updater_detect_install_origin(void);
 int32_t nv_updater_check_store_update(void);
 int32_t nv_updater_present_store_sheet(void);
 int32_t nv_updater_verify_os_signature(const uint8_t* path_ptr, size_t path_len);
-int32_t nv_updater_report_platform_progress(
-    const uint8_t* update_id_ptr, size_t update_id_len,
-    uint64_t bytes_downloaded, uint64_t total_bytes, uint8_t has_total, uint8_t is_delta);
+int32_t nv_updater_report_platform_progress(const uint8_t* update_id_ptr, size_t update_id_len, uint64_t bytes_downloaded, uint64_t total_bytes, uint8_t has_total, uint8_t is_delta);
 
 #ifdef __cplusplus
 }

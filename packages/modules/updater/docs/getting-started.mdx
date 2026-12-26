@@ -150,15 +150,15 @@ delta = true
 endpoints = ["https://updates.example.com/{{channel}}/latest.json"]
 private_key_env = "NV_RELEASE_SIGNING_KEY"
 
-# Rotate signing keys smoothly by keeping both the current and next public keys:
-[updater.pubkeys]
-key-2026 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-key-2027 = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
-
 # Optional native ecosystem feed exports:
 sparkle = true
 sparkle_feed_url = "https://updates.example.com/appcast.xml"
 appinstaller = true
+
+# Rotate signing keys smoothly by keeping both the current and next public keys:
+[updater.pubkeys]
+key-2026 = "N1RKgUnTpLUIUNHyi8QwGpFkvgpyfapOSuzf3GcYVFg="
+key-2027 = "5gRyJYAqi1/ZUywkz7J1i95VE7XNMfyiVvtNSVxu834="
 
 [updater.ota]
 enabled = true

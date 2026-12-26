@@ -150,6 +150,20 @@ if(WIN32)
     nativeview_accessibility_windows
   )
   nv_link_windows_os_modules(nv_windows_shell)
+  nv_module_enabled(_nv_has_updater updater)
+  if(_nv_has_updater AND TARGET nv_updater_cabi)
+    target_compile_definitions(nv_windows_shell PRIVATE NV_HAS_UPDATER=1)
+    target_link_libraries(nv_windows_shell PRIVATE nv::updater_cabi)
+    get_target_property(_nv_upd_type nv_updater_cabi TYPE)
+    if(_nv_upd_type STREQUAL "SHARED_LIBRARY")
+      add_custom_command(TARGET nv_windows_shell POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "$<TARGET_FILE:nv::updater_cabi>"
+          "$<TARGET_FILE_DIR:nv_windows_shell>"
+        COMMENT "Staging nativeview_updater.dll next to nv_windows_shell"
+      )
+    endif()
+  endif()
   nv_link_app_scene_module(nv_windows_shell win)
   if(NV_ENABLE_COMPANION)
     add_subdirectory(

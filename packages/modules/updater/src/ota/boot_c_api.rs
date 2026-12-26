@@ -5,11 +5,28 @@
 //! without duplicating any slot logic (`HOST_PROD_LOC`).
 
 use core::slice;
+use std::path::Path;
+use std::sync::Arc;
 
 use nativeview_abi::{NvHostStatus, NvModStatus};
+use nativeview_resources::AssetSourceChain;
 
 use crate::error::updater_error_to_status;
+use crate::ota::hot_swap::{OTA_ASSET_SOURCE_NAME, OtaSlotAssetSource};
 use crate::ota::slots::{BootToken, OtaSlotManager, SlotId};
+
+fn open_boot_manager(
+    app_data_dir: &str,
+    native_version: &str,
+    native_fingerprint: &str,
+) -> Result<OtaSlotManager, crate::error::UpdaterError> {
+    let path = Path::new(app_data_dir);
+    if path.file_name().and_then(|n| n.to_str()) == Some("nv_updater") {
+        OtaSlotManager::open_root(path, native_version, native_fingerprint)
+    } else {
+        OtaSlotManager::open(path, native_version, native_fingerprint)
+    }
+}
 
 /// Flag bit set in `out_flags` when the resolved boot slot is an OTA slot (rather than embedded).
 pub const NV_UPDATER_BOOT_FLAG_OTA_SLOT: u32 = 1 << 0;
@@ -110,7 +127,7 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_slot_token(
         return NvModStatus::InvalidArg as i32;
     };
 
-    let Ok(mut mgr) = OtaSlotManager::open(app_data_dir, native_version, native_fingerprint) else {
+    let Ok(mut mgr) = open_boot_manager(app_data_dir, native_version, native_fingerprint) else {
         return NvModStatus::IoError as i32;
     };
 
@@ -282,7 +299,7 @@ pub unsafe extern "C" fn nv_updater_mark_healthy(
         return NvModStatus::InvalidArg as i32;
     };
 
-    let Ok(mut mgr) = OtaSlotManager::open(app_data_dir, native_version, native_fingerprint) else {
+    let Ok(mut mgr) = open_boot_manager(app_data_dir, native_version, native_fingerprint) else {
         return NvModStatus::IoError as i32;
     };
     match mgr.mark_healthy() {
@@ -344,7 +361,7 @@ pub unsafe extern "C" fn nv_updater_mark_healthy_token(
         return NvModStatus::InvalidArg as i32;
     };
 
-    let Ok(mut mgr) = OtaSlotManager::open(app_data_dir, native_version, native_fingerprint) else {
+    let Ok(mut mgr) = open_boot_manager(app_data_dir, native_version, native_fingerprint) else {
         return NvModStatus::IoError as i32;
     };
     let token = BootToken {
@@ -391,7 +408,7 @@ pub unsafe extern "C" fn nv_updater_active_ota_release_tag(
         return NvModStatus::InvalidArg as i32;
     };
 
-    let Ok(mgr) = OtaSlotManager::open(app_data_dir, native_version, native_fingerprint) else {
+    let Ok(mgr) = open_boot_manager(app_data_dir, native_version, native_fingerprint) else {
         return NvModStatus::IoError as i32;
     };
     let st = mgr.state();
@@ -408,6 +425,36 @@ pub unsafe extern "C" fn nv_updater_active_ota_release_tag(
     if unsafe { write_out_bytes(tag.as_bytes(), out_buf, out_cap, out_len) }.is_err() {
         return NvHostStatus::BufferTooSmall as i32;
     }
+    NvModStatus::Ok as i32
+}
+
+/// Registers an activated OTA boot slot's `assets/` directory at the head of
+/// [`AssetSourceChain::global`] via [`OtaSlotAssetSource`].
+///
+/// Passing an empty slice (`assets_dir_len == 0`) unregisters any previously active OTA asset
+/// source so the embedded bundle's assets take precedence.
+///
+/// # Safety
+/// When `assets_dir_len > 0`, `assets_dir_ptr` must point to `assets_dir_len` valid UTF-8 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_updater_activate_boot_assets(
+    assets_dir_ptr: *const u8,
+    assets_dir_len: usize,
+) -> i32 {
+    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
+    let Ok(assets_dir) = (unsafe { read_utf8(assets_dir_ptr, assets_dir_len) }) else {
+        return NvModStatus::InvalidArg as i32;
+    };
+    let chain = AssetSourceChain::global();
+    if assets_dir.is_empty() {
+        chain.unregister(OTA_ASSET_SOURCE_NAME);
+        return NvModStatus::Ok as i32;
+    }
+    let path = Path::new(assets_dir);
+    if !path.is_dir() {
+        return NvModStatus::NotFound as i32;
+    }
+    chain.register(Arc::new(OtaSlotAssetSource::new(path)));
     NvModStatus::Ok as i32
 }
 

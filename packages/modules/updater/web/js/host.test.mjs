@@ -1,7 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import module from 'node:module';
 import { createUpdaterWebHost, MAX_OTA_ASSET_BYTES, NV_SKIP_WAITING_MESSAGE } from './host.js';
+
+module.registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '@nativeview/host') {
+      return { url: new URL('../../../../core/host-ts/src/index.ts', import.meta.url).href, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const { ApplyMode, InstallOrigin, UpdateKind, UpdatePhase, UpdaterManager } = await import('../../js/src/index.ts');
 
 function sha256Hex(bytes) {
   return crypto.createHash('sha256').update(bytes).digest('hex');
@@ -321,4 +333,184 @@ test('detects pre-existing waiting worker on attach and handles missing waiting 
   assert.equal(host.applyUpdate(), false);
   await assert.rejects(() => host.pollManifest(), /503/);
   host.dispose();
+});
+
+test('failed asset-only install does NOT commit ETag/manifest and retries cleanly on next poll', async () => {
+  const { swContainer } = makeFakeSwEnv();
+  const requests = [];
+  const nvamPayload = new Uint8Array([0x4e, 0x56, 0x41, 0x4d, 0x30, 0x30, 0x30, 0x31]);
+  const nvamHash = sha256Hex(nvamPayload);
+  let failCallback = true;
+  let installedCount = 0;
+
+  const makeResp = (status, body, etag) => ({
+    status,
+    ok: status >= 200 && status < 300,
+    headers: { get: (k) => (k.toLowerCase() === 'etag' ? etag : null) },
+    json: async () => body,
+    arrayBuffer: async () => body.buffer,
+  });
+
+  const manifestV1 = {
+    version: '1.0.0',
+    revision: 'rev-1',
+    sw_hash: 'sw-same',
+    wasm_hash: 'wasm-same',
+    assets_hash: 'old-hash',
+    assets_manifest_url: '/assets-v1.nvmanifest',
+  };
+  const manifestV2 = {
+    version: '1.0.1',
+    revision: 'rev-2',
+    sw_hash: 'sw-same',
+    wasm_hash: 'wasm-same',
+    assets_hash: nvamHash,
+    assets_manifest_url: '/assets-v2.nvmanifest',
+  };
+
+  const plan = [
+    makeResp(200, manifestV1, '"etag-v1"'),
+    makeResp(200, manifestV2, '"etag-v2"'),
+    makeResp(200, nvamPayload, null),
+    makeResp(200, manifestV2, '"etag-v2"'),
+    makeResp(200, nvamPayload, null),
+    makeResp(304, null, '"etag-v2"'),
+  ];
+
+  const host = createUpdaterWebHost({
+    navigatorObj: { serviceWorker: swContainer },
+    fetchFn: async (url, init = {}) => {
+      requests.push({ url, ifNoneMatch: init.headers?.['If-None-Match'] ?? null });
+      return plan.shift();
+    },
+    setWebAssetManifest: async () => {
+      if (failCallback) {
+        failCallback = false;
+        throw new Error('transient IDB write failure');
+      }
+      installedCount += 1;
+    },
+  });
+
+  // Baseline fetch commits etag-v1.
+  const r0 = await host.check();
+  assert.equal(r0.available, false);
+  assert.equal(host.etag, '"etag-v1"');
+
+  // Asset-only update where setWebAssetManifest fails MUST NOT commit etag-v2 or manifestV2!
+  await assert.rejects(() => host.check(), /transient IDB write failure/);
+  assert.equal(host.etag, '"etag-v1"');
+  assert.equal(host.currentManifest.version, '1.0.0');
+  assert.equal(installedCount, 0);
+
+  // Next poll MUST still send If-None-Match: "etag-v1" (not suppressed by 304!) and succeed.
+  const r2 = await host.check();
+  assert.equal(requests[3].ifNoneMatch, '"etag-v1"');
+  assert.equal(r2.available, true);
+  assert.equal(r2.kind, 'assets_only');
+  assert.equal(r2.version, '1.0.1');
+  assert.equal(r2.revision, 'rev-2');
+  assert.equal(r2.assetsOnly, true);
+  assert.equal(r2.applied, true);
+  assert.equal(installedCount, 1);
+  assert.equal(host.etag, '"etag-v2"');
+
+  // Subsequent poll now sends "etag-v2" and handles 304 cleanly.
+  const r3 = await host.check();
+  assert.equal(requests[5].ifNoneMatch, '"etag-v2"');
+  assert.equal(r3.available, false);
+  host.dispose();
+});
+
+test('missing setWebAssetManifest callback fails explicitly on asset-only refresh', async () => {
+  const { swContainer } = makeFakeSwEnv();
+  const plan = [
+    {
+      status: 200, ok: true, headers: { get: () => '"e1"' },
+      json: async () => ({ version: '1.0.0', sw_hash: 's1', wasm_hash: 'w1', assets_hash: 'a1', assets_manifest_url: '/a1.bin' }),
+    },
+    {
+      status: 200, ok: true, headers: { get: () => '"e2"' },
+      json: async () => ({ version: '1.0.1', sw_hash: 's1', wasm_hash: 'w1', assets_hash: 'a2', assets_manifest_url: '/a2.bin' }),
+    },
+  ];
+  const host = createUpdaterWebHost({
+    navigatorObj: { serviceWorker: swContainer },
+    fetchFn: async () => plan.shift(),
+  });
+  await host.check();
+  await assert.rejects(() => host.check(), /setWebAssetManifest callback is required/);
+  assert.equal(host.etag, '"e1"');
+  host.dispose();
+});
+
+test('UpdaterManager returns real WebServiceWorker UpdateInfo and routes apply without double-invoking native client', async () => {
+  const { swContainer, registration } = makeFakeSwEnv();
+  const waitingWorker = { posted: [], postMessage(msg) { this.posted.push(msg); } };
+  registration.waiting = waitingWorker;
+
+  let nativeCheckCalls = 0;
+  let nativeApplyCalls = [];
+  const fakeClient = {
+    async check() {
+      nativeCheckCalls += 1;
+      return null;
+    },
+    async download(id) { return `native:${id}`; },
+    cancelDownload() {},
+    async apply(id, mode) {
+      nativeApplyCalls.push({ id, mode });
+      return {
+        phase: UpdatePhase.RestartRequired,
+        origin: InstallOrigin.Standalone,
+        activeSlot: { slotName: 'a', version: '2.0.0', sequence: 1n, healthy: true, bootAttempts: 0, pendingSlot: null, nativeVersion: '1.0.0' },
+        available: null,
+        errorMessage: null,
+      };
+    },
+    currentState() { throw new Error('unused'); },
+    markHealthy() { throw new Error('unused'); },
+    rollback() { throw new Error('unused'); },
+    dispose() {},
+  };
+
+  const manifestResponses = [
+    {
+      status: 200, ok: true, headers: { get: () => '"m1"' },
+      json: async () => ({ version: '2.4.0', revision: 'rev-42', sw_hash: 'sw-new', wasm_hash: 'wasm-new' }),
+    },
+  ];
+  const manager = new UpdaterManager(fakeClient, {
+    manifestUrl: '/sw-manifest.json',
+    navigatorObj: { serviceWorker: swContainer },
+    fetchFn: async () => manifestResponses.shift(),
+    onReload: () => {},
+  });
+
+  // check() MUST return the real SW UpdateInfo instead of discarding it for fakeClient's null!
+  const info = await manager.check();
+  assert.ok(info !== null);
+  assert.equal(info.kind, UpdateKind.WebServiceWorker);
+  assert.equal(info.version, '2.4.0');
+  assert.equal(info.providerId, 'web-service-worker');
+  assert.equal(nativeCheckCalls, 0);
+
+  // download() for web candidate does not invoke native client.
+  assert.equal(await manager.download(info.updateId), info.updateId);
+
+  // apply() for web candidate with Immediate activates waiting SW without calling native client.apply!
+  const applyState = await manager.apply(info.updateId, ApplyMode.Immediate);
+  assert.equal(applyState.phase, UpdatePhase.Applying);
+  assert.equal(applyState.origin, InstallOrigin.WebPwa);
+  assert.deepEqual(waitingWorker.posted, [NV_SKIP_WAITING_MESSAGE]);
+  assert.equal(nativeApplyCalls.length, 0);
+
+  // apply() for a native candidate routes strictly to native client without touching waiting SW!
+  waitingWorker.posted.length = 0;
+  const nativeState = await manager.apply('native-release-9', ApplyMode.Immediate);
+  assert.equal(nativeState.phase, UpdatePhase.RestartRequired);
+  assert.deepEqual(nativeApplyCalls, [{ id: 'native-release-9', mode: ApplyMode.Immediate }]);
+  assert.equal(waitingWorker.posted.length, 0);
+
+  manager.dispose();
 });

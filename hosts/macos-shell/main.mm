@@ -568,7 +568,7 @@ int main(int argc, const char *argv[]) {
     NSString *initialTitle = nil;
     nv::macos::apply_main_bundle_defaults(opts, &initialTitle);
 #ifdef NV_HAS_UPDATER
-    (void)nv::updater::boot_resolve_from_env(opts.dylib_path);
+    nv::updater::boot_and_log(opts.dylib_path, "nv-macos-shell");
 #endif
     nv::apple::prewarm_text_stack_async();
     if (opts.screenshot_path.empty() && nv_macos_maybe_auto_install_from_dmg()) {

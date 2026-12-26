@@ -64,3 +64,33 @@ workspace = true
 [package.metadata.nativeview]
 spec = "src/spec.rs"
 swift_target = "NativeViewUpdaterDirect"
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "updater"
+guard_target = "nv_updater_cxx"
+target = "nv::updater_apple"
+raw_targets = ["nv_updater_apple"]
+include = "<nv/updater/apple/host.hpp>"
+register = "    (void)nv::updater_apple::register_bridge();\n"
+unregister = "    (void)nv::updater_apple::unregister_bridge();\n"
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "updater"
+guard_target = "nv_updater_cxx"
+target = "nv::updater_linux"
+raw_targets = ["nv_updater_linux"]
+include = "<nv/updater/linux/host.hpp>"
+register = "    (void)nv::updater_linux::register_bridge();\n"
+unregister = "    (void)nv::updater_linux::unregister_bridge();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "updater"
+guard_target = "nv_updater_cxx"
+target = "nv::updater_win"
+raw_targets = ["nv_updater_win"]
+include = "<nv/updater/windows/host.hpp>"
+register = "    (void)nv::updater_win::register_bridge();\n"
+unregister = "    (void)nv::updater_win::unregister_bridge();\n"

@@ -245,7 +245,7 @@ int main(int argc, char* argv[]) {
   nv::host::apply_launch_theme_env(s);
   nv::host::resolve_launch_state(s, "nv-gtk-shell-builtin");
 #ifdef NV_HAS_UPDATER
-  (void)nv::updater::boot_resolve_from_env(s.dylib_path);
+  nv::updater::boot_and_log(s.dylib_path, "nv-gtk-shell");
 #endif
   if (!s.screenshot_path.empty()) return run_screenshot(s);
 

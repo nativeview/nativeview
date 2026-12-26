@@ -10,32 +10,44 @@ import UIKit
 import AppKit
 #endif
 
-/// Classified Apple distribution channel for the running app bundle.
 public enum AppleDistributionOrigin: UInt8, Sendable, Equatable {
     case standalone = 0, macAppStore = 1, iosAppStore = 2, homebrew = 6, appTranslocation = 7, testFlight = 100, enterprise = 101
 }
 
-/// Optional Sparkle 2 SPI adapter protocol for macOS apps without forcing a hard Sparkle dependency.
 public protocol NvSparkleAdapter: AnyObject, Sendable {
     func checkForUpdates() -> Bool
     func presentUpdateSheet() -> Bool
 }
 
-/// Thin Apple updater bridge for iOS (StoreKit/TestFlight/App Store; zero Mach-O download/exec)
-/// and macOS (MAS/Homebrew/optional Sparkle 2 SPI).
+private final class SyncLookupBox: @unchecked Sendable { var version: String? }
+
 public final class AppleUpdaterHost: @unchecked Sendable {
     public static let shared = AppleUpdaterHost()
+    typealias RegisterFn = @convention(c) (UnsafePointer<NvUpdatePlatformBridge>, NvUpdaterDestroyCtxFn?) -> UInt64
+    typealias UnregisterGenFn = @convention(c) (UInt64) -> Bool
+
     private let lock = NSLock(), registrationLock = NSLock()
-    private var appStoreId = "", sparkleAdapter: (any NvSparkleAdapter)?, retainedBridgeCtx: UnsafeMutableRawPointer?
+    private var appStoreId = "", bundleId = Bundle.main.bundleIdentifier ?? ""
+    private var currentVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
+    private var discoveredVersion: String?, sparkleAdapter: (any NvSparkleAdapter)?, urlSession: URLSession = .shared
+    private var bridgeGeneration: UInt64 = 0
+    var registerBridgeOverride: RegisterFn?
+    var unregisterBridgeGenOverride: UnregisterGenFn?
 
     public init() {}
+    public var latestStoreVersion: String? { lock.withLock { discoveredVersion } }
     public func registerSparkleBridge(_ adapter: (any NvSparkleAdapter)?) { lock.withLock { sparkleAdapter = adapter } }
-    public func configure(appStoreId: String) { lock.withLock { self.appStoreId = appStoreId } }
+    public func configure(appStoreId: String, bundleId: String? = nil, currentVersion: String? = nil, session: URLSession? = nil) {
+        lock.withLock {
+            self.appStoreId = appStoreId; self.discoveredVersion = nil
+            if let bundleId { self.bundleId = bundleId }
+            if let currentVersion { self.currentVersion = currentVersion }
+            if let session { self.urlSession = session }
+        }
+    }
     public static func isValidAppStoreId(_ id: String) -> Bool { !id.isEmpty && id.utf8.allSatisfy { $0 >= 48 && $0 <= 57 } }
 
-    public static func classifyOrigin(
-        isIOS: Bool, bundlePath: String, receiptLastComponent: String?, hasMasReceipt: Bool, hasEmbeddedProvision: Bool
-    ) -> AppleDistributionOrigin {
+    public static func classifyOrigin(isIOS: Bool, bundlePath: String, receiptLastComponent: String?, hasMasReceipt: Bool, hasEmbeddedProvision: Bool) -> AppleDistributionOrigin {
         if isIOS { return receiptLastComponent == "sandboxReceipt" ? .testFlight : (hasEmbeddedProvision ? .enterprise : .iosAppStore) }
         if bundlePath.contains("/AppTranslocation/") { return .appTranslocation }
         if hasMasReceipt { return .macAppStore }
@@ -61,11 +73,9 @@ public final class AppleUpdaterHost: @unchecked Sendable {
     public static func lookupURL(bundleId: String) -> URL? {
         guard !bundleId.isEmpty else { return nil }
         var c = URLComponents(); c.scheme = "https"; c.host = "itunes.apple.com"; c.path = "/lookup"
-        c.queryItems = [URLQueryItem(name: "bundleId", value: bundleId)]
-        return c.url
+        c.queryItems = [URLQueryItem(name: "bundleId", value: bundleId)]; return c.url
     }
 
-    /// SemVer 2.0.0 comparison (prereleases `<` release; ignores `+build` metadata).
     public static func isNewerSemVer(_ candidate: String, than current: String) -> Bool {
         func parse(_ raw: String) -> ([UInt64], [String])? {
             let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -79,29 +89,37 @@ public final class AppleUpdaterHost: @unchecked Sendable {
         for i in 0..<3 where aCore[i] != bCore[i] { return aCore[i] > bCore[i] }
         if aPre.isEmpty != bPre.isEmpty { return aPre.isEmpty }
         for (x, y) in zip(aPre, bPre) where x != y {
-            switch (UInt64(x), UInt64(y)) {
-            case let (nx?, ny?): return nx > ny
-            case (_?, nil): return false
-            case (nil, _?): return true
-            case (nil, nil): return x > y
-            }
+            switch (UInt64(x), UInt64(y)) { case let (nx?, ny?): return nx > ny; case (_?, nil): return false; case (nil, _?): return true; case (nil, nil): return x > y }
         }
         return aPre.count > bPre.count
     }
 
-    /// Queries the App Store iTunes Lookup API for a newer version than `currentVersion`.
-    public func lookupAppStoreVersion(bundleId: String, currentVersion: String, session: URLSession = .shared) async throws -> String? {
-        guard let url = Self.lookupURL(bundleId: bundleId) else { return nil }
-        let (data, _) = try await session.data(from: url)
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+    private static func parseLookupVersion(_ data: Data, currentVersion: String) -> String? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let v = (obj["results"] as? [[String: Any]])?.first?["version"] as? String else { return nil }
-        return Self.isNewerSemVer(v, than: currentVersion) ? v : nil
+        return isNewerSemVer(v, than: currentVersion) ? v : nil
     }
 
-    public func checkStoreUpdate() -> Bool { lock.withLock({ sparkleAdapter })?.checkForUpdates() ?? false }
+    public func lookupAppStoreVersion(bundleId: String, currentVersion: String, session: URLSession? = nil) async throws -> String? {
+        guard let url = Self.lookupURL(bundleId: bundleId) else { return nil }
+        let (data, _) = try await (session ?? lock.withLock { urlSession }).data(from: url)
+        let newer = Self.parseLookupVersion(data, currentVersion: currentVersion)
+        lock.withLock { discoveredVersion = newer }; return newer
+    }
 
-    @discardableResult
-    public func presentStoreSheet() -> Bool {
+    public func checkStoreUpdate() -> Bool {
+        let (sparkle, bid, cur, cached, sess) = lock.withLock { (sparkleAdapter, bundleId, currentVersion, discoveredVersion, urlSession) }
+        if let sparkle { return sparkle.checkForUpdates() }
+        if let cached, Self.isNewerSemVer(cached, than: cur) { return true }
+        guard !bid.isEmpty, !cur.isEmpty, let url = Self.lookupURL(bundleId: bid) else { return false }
+        if Thread.isMainThread { Task { _ = try? await self.lookupAppStoreVersion(bundleId: bid, currentVersion: cur, session: sess) }; return false }
+        let sem = DispatchSemaphore(value: 0), box = SyncLookupBox()
+        sess.dataTask(with: url) { data, _, _ in if let data { box.version = Self.parseLookupVersion(data, currentVersion: cur) }; sem.signal() }.resume()
+        _ = sem.wait(timeout: .now() + .seconds(5))
+        lock.withLock { discoveredVersion = box.version }; return box.version != nil
+    }
+
+    @discardableResult public func presentStoreSheet() -> Bool {
         let (id, sparkle) = lock.withLock { (appStoreId, sparkleAdapter) }
         if let sparkle { return sparkle.presentUpdateSheet() }
         #if os(iOS)
@@ -113,39 +131,40 @@ public final class AppleUpdaterHost: @unchecked Sendable {
                     DispatchQueue.main.async { if ok { root.present(sheet, animated: true) } else { UIApplication.shared.open(url) } }
                 }
             } else { UIApplication.shared.open(url) }
-        }
-        return true
+        }; return true
         #elseif os(macOS)
-        return Self.storeURL(appStoreId: id, isIOS: false).map { NSWorkspace.shared.open($0) } ?? false
+        guard let url = Self.storeURL(appStoreId: id, isIOS: false) else { return false }
+        DispatchQueue.main.async { NSWorkspace.shared.open(url) }; return true
         #else
         return false
         #endif
     }
 
-    @discardableResult
-    public func registerPlatformBridge() -> Bool {
+    @discardableResult public func registerPlatformBridge() -> Bool {
         registrationLock.withLock {
-            typealias RegisterFn = @convention(c) (UnsafePointer<NvUpdatePlatformBridge>) -> Int32
-            guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "nv_updater_register_platform_bridge") else { return false }
-            if retainedBridgeCtx != nil { unregisterLocked() }
+            let regFn: RegisterFn
+            if let fn = registerBridgeOverride { regFn = fn }
+            else if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "nv_updater_register_platform_bridge_with_destructor") { regFn = unsafeBitCast(sym, to: RegisterFn.self) }
+            else { return false }
+            if bridgeGeneration != 0 { _ = unregisterLocked() }
             let retained = Unmanaged.passRetained(self).toOpaque()
-            var vtable = NvUpdatePlatformBridge(
-                ctx: retained,
+            let destroyCtx: NvUpdaterDestroyCtxFn = { if let p = $0 { Unmanaged<AppleUpdaterHost>.fromOpaque(p).release() } }
+            var vtable = NvUpdatePlatformBridge(ctx: retained,
                 check_store_update: { $0.map { Unmanaged<AppleUpdaterHost>.fromOpaque($0).takeUnretainedValue().checkStoreUpdate() ? 1 : 0 } ?? -1 },
                 present_store_sheet: { $0.map { Unmanaged<AppleUpdaterHost>.fromOpaque($0).takeUnretainedValue().presentStoreSheet() ? 0 : -1 } ?? -1 },
-                verify_os_signature: nil
-            )
-            let ok = withUnsafePointer(to: &vtable) { unsafeBitCast(sym, to: RegisterFn.self)($0) == 0 }
-            if ok { retainedBridgeCtx = retained } else { Unmanaged<AppleUpdaterHost>.fromOpaque(retained).release() }
-            return ok
+                verify_os_signature: nil)
+            let gen = withUnsafePointer(to: &vtable) { regFn($0, destroyCtx) }
+            if gen != 0 { bridgeGeneration = gen; return true }
+            Unmanaged<AppleUpdaterHost>.fromOpaque(retained).release(); return false
         }
     }
 
-    public func unregisterPlatformBridge() { registrationLock.withLock { unregisterLocked() } }
+    @discardableResult public func unregisterPlatformBridge() -> Bool { registrationLock.withLock { unregisterLocked() } }
 
-    private func unregisterLocked() {
-        typealias UnregFn = @convention(c) () -> Int32
-        if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "nv_updater_unregister_platform_bridge") { _ = unsafeBitCast(sym, to: UnregFn.self)() }
-        if let ctx = retainedBridgeCtx { retainedBridgeCtx = nil; Unmanaged<AppleUpdaterHost>.fromOpaque(ctx).release() }
+    private func unregisterLocked() -> Bool {
+        let gen = bridgeGeneration; bridgeGeneration = 0; guard gen != 0 else { return false }
+        if let fn = unregisterBridgeGenOverride { return fn(gen) }
+        if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "nv_updater_unregister_platform_bridge_gen") { return unsafeBitCast(sym, to: UnregisterGenFn.self)(gen) }
+        return false
     }
 }

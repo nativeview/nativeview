@@ -20,7 +20,8 @@ use nativeview_resources::AssetSourceChain;
 use nativeview_updater::crypto::sha256_hex_bytes;
 use nativeview_updater::error::UpdaterError;
 use nativeview_updater::ota::boot_c_api::{
-    nv_updater_boot_resolve_slot_token, nv_updater_mark_healthy_token,
+    nv_updater_activate_boot_assets, nv_updater_boot_resolve_slot_token,
+    nv_updater_mark_healthy_token,
 };
 use nativeview_updater::ota::hot_swap::{HotSwapGuestHooks, OtaHotSwapCoordinator};
 use nativeview_updater::ota::slots::{BootToken, OtaSlotManager, SlotId};
@@ -467,4 +468,91 @@ fn transactional_hot_swap_keeps_live_guest_and_assets_intact_on_prepare_failure_
         msg.contains("recovery errors") && msg.contains("restore previous wasm failed"),
         "expected explicit recovery error surfacing, got: {msg}"
     );
+}
+
+#[test]
+fn boot_c_api_normalizes_nv_updater_root_and_activates_global_asset_chain() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("nv_updater");
+    let root_str = root.to_string_lossy().into_owned();
+    let ver = "1.0.0";
+    let fp = "fp-root-act";
+
+    // Stage via `open_root` (matching `factory.rs` / `default_os_data_dir`) directly at `.../nv_updater`.
+    let mut mgr = OtaSlotManager::open_root(&root, ver, fp).unwrap();
+    let wasm = valid_wasm(77);
+    let sha = sha256_hex_bytes(&wasm);
+    mgr.stage_and_activate(
+        "ota-root-1",
+        "1.2.0",
+        1,
+        &wasm,
+        &sha,
+        &[("boot/hello.txt", b"ota-boot-asset")],
+    )
+    .unwrap();
+
+    let mut wasm_buf = [0u8; 512];
+    let mut wasm_len = 0usize;
+    let mut assets_buf = [0u8; 512];
+    let mut assets_len = 0usize;
+    let mut flags = 0u32;
+    let mut slot_buf = [0u8; 16];
+    let mut slot_len = 0usize;
+    let mut uid_buf = [0u8; 128];
+    let mut uid_len = 0usize;
+    let mut generation = 0u64;
+
+    // Passing `.../nv_updater` directly MUST NOT double-nest `nv_updater/nv_updater`!
+    // SAFETY: All pointers reference valid stack/string buffers with matching lengths.
+    let rc = unsafe {
+        nv_updater_boot_resolve_slot_token(
+            root_str.as_ptr(),
+            root_str.len(),
+            ver.as_ptr(),
+            ver.len(),
+            fp.as_ptr(),
+            fp.len(),
+            wasm_buf.as_mut_ptr(),
+            wasm_buf.len(),
+            &mut wasm_len,
+            assets_buf.as_mut_ptr(),
+            assets_buf.len(),
+            &mut assets_len,
+            &mut flags,
+            slot_buf.as_mut_ptr(),
+            slot_buf.len(),
+            &mut slot_len,
+            uid_buf.as_mut_ptr(),
+            uid_buf.len(),
+            &mut uid_len,
+            &mut generation,
+        )
+    };
+    assert_eq!(rc, NvModStatus::Ok as i32);
+    assert!(wasm_len > 0);
+    assert!(assets_len > 0);
+    let assets_dir = std::str::from_utf8(&assets_buf[..assets_len]).unwrap();
+
+    // Activate resolved assets directory into `AssetSourceChain::global()`.
+    // SAFETY: Valid UTF-8 pointer/length.
+    let act_rc = unsafe { nv_updater_activate_boot_assets(assets_dir.as_ptr(), assets_dir.len()) };
+    assert_eq!(act_rc, NvModStatus::Ok as i32);
+    let loaded = AssetSourceChain::global()
+        .load("asset://boot/hello.txt")
+        .expect("OTA boot asset registered in global chain")
+        .expect("asset readable");
+    assert_eq!(&*loaded.bytes, b"ota-boot-asset");
+
+    // Non-existent assets dir returns NotFound.
+    let bogus = "/nonexistent/nv_updater_missing_assets_dir";
+    // SAFETY: Valid UTF-8 pointer/length.
+    let missing_rc = unsafe { nv_updater_activate_boot_assets(bogus.as_ptr(), bogus.len()) };
+    assert_eq!(missing_rc, NvModStatus::NotFound as i32);
+
+    // Empty slice unregisters the OTA boot asset source cleanly.
+    // SAFETY: Zero length with null pointer is valid per C-ABI contract.
+    let clear_rc = unsafe { nv_updater_activate_boot_assets(core::ptr::null(), 0) };
+    assert_eq!(clear_rc, NvModStatus::Ok as i32);
+    assert!(AssetSourceChain::global().load("asset://boot/hello.txt").is_none());
 }

@@ -200,16 +200,14 @@ int run_window(nv::host::LaunchOptions& o) {
         return 1;
       }
       direct_modules.set_owner_hwnd(win->hwnd());
+#if defined(NV_MOD_UPDATER) && NV_MOD_UPDATER
+      nv::updater_win::set_owner_hwnd(win->hwnd());
+#endif
       nv::win::attach_win_desktop_menu(*win, direct_modules.desktop_menu());
       direct_modules.system_env().notify_theme_changed(false);
-      win->set_on_setting_change([&direct_modules](std::string_view p) {
-        direct_modules.system_env().on_setting_change(p);
-      });
-      win->set_on_dpi_changed([&direct_modules](uint32_t dpi) {
-        direct_modules.system_env().on_dpi_changed(dpi);
-      });
-      g_main_window.store(win->hwnd(), std::memory_order_release);
-      root_host = &win->host();
+      win->set_on_setting_change([&direct_modules](std::string_view p) { direct_modules.system_env().on_setting_change(p); });
+      win->set_on_dpi_changed([&direct_modules](uint32_t dpi) { direct_modules.system_env().on_dpi_changed(dpi); });
+      g_main_window.store(win->hwnd(), std::memory_order_release); root_host = &win->host();
     }
     app_scene.register_root_surface(o.presence, o.width, o.height, "NV Windows Host Shell", false);
 
@@ -286,6 +284,9 @@ int run_window(nv::host::LaunchOptions& o) {
     app_scene.set_headless_wake_callback({}); app_scene.set_callbacks({});
     wm.set_flyout_placement_hooks({}); wm.set_window_hooks({});
     direct_modules.set_owner_hwnd(nullptr); wm.close_all();
+#if defined(NV_MOD_UPDATER) && NV_MOD_UPDATER
+    nv::updater_win::set_owner_hwnd(nullptr);
+#endif
     app_scene.bind_window_manager(nullptr, nullptr);
   }
   g_ui_thread_id.store(0u, std::memory_order_release); shared_mod.reset();
@@ -305,7 +306,7 @@ int wmain(int argc, wchar_t* argv[]) {
   }
   nv::host::apply_launch_theme_env(o); nv::host::resolve_launch_state(o, "nv-windows-shell-builtin");
 #ifdef NV_HAS_UPDATER
-  (void)nv::updater::boot_resolve_from_env(o.dylib_path);
+  nv::updater::boot_and_log(o.dylib_path, "nv-windows-shell");
 #endif
   ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   return o.screenshot_path.empty() ? run_window(o) : screenshot(o);

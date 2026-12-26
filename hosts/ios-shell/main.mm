@@ -490,7 +490,7 @@ bool NvShouldUseCompanionForLaunch(void) {
 extern "C" int nv_ios_shell_main(int argc, char *argv[]) {
   @autoreleasepool {
 #ifdef NV_HAS_UPDATER
-    (void)nv::updater::boot_resolve_from_env(NvResolveAppDylibPath().UTF8String ?: "");
+    nv::updater::boot_and_log(NvResolveAppDylibPath().UTF8String ?: "", "nv-ios-shell");
 #endif
     nv::apple::prewarm_text_stack_async();
     return UIApplicationMain(argc, argv, nil, NSStringFromClass([NvIosAppDelegate class]));

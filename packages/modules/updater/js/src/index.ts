@@ -1,6 +1,9 @@
 import * as _nv from '@nativeview/host';
 import {
   ApplyMode,
+  InstallOrigin,
+  UpdateKind,
+  UpdatePhase,
   UpdaterClient,
   type ActiveSlotInfo,
   type UpdateCheckOptions,
@@ -13,6 +16,7 @@ import {
   NV_SKIP_WAITING_MESSAGE,
   WebUpdaterHost,
   type SwManifest,
+  type WebUpdateResult,
   type WebUpdaterOptions,
 } from '../../web/js/host.js';
 
@@ -22,6 +26,7 @@ export {
   NV_SKIP_WAITING_MESSAGE,
   WebUpdaterHost,
   type SwManifest,
+  type WebUpdateResult,
   type WebUpdaterOptions,
 };
 
@@ -31,6 +36,8 @@ export interface UpdaterSubscriptions {
   onRolledBack?: (slot: ActiveSlotInfo, reason: string) => void;
 }
 
+const WEB_UPDATE_ID_PREFIX = 'web-sw:';
+
 /**
  * Ergonomic async + event wrapper over generated `UpdaterClient` and optional PWA Service Worker
  * host (`WebUpdaterHost`).
@@ -39,6 +46,7 @@ export class UpdaterManager {
   readonly client: UpdaterClient;
   readonly webHost: WebUpdaterHost | null;
   private readonly controllers = new Set<AbortController>();
+  private readonly webCandidates = new Map<string, { info: UpdateInfo; result: WebUpdateResult }>();
 
   constructor(client: UpdaterClient = new UpdaterClient(), webOptions?: WebUpdaterOptions) {
     this.client = client;
@@ -81,7 +89,37 @@ export class UpdaterManager {
   }
 
   async check(options: Partial<UpdateCheckOptions> = {}): Promise<UpdateInfo | null> {
-    if (this.webHost) await this.webHost.checkForUpdate();
+    if (this.webHost) {
+      const webRes = await this.webHost.check();
+      if (webRes.available) {
+        const version = webRes.version ?? '0.0.0';
+        const suffix = webRes.revision ?? webRes.kind;
+        const updateId = `${WEB_UPDATE_ID_PREFIX}${version}:${suffix}`;
+        const m = webRes.manifest ?? null;
+        const info: UpdateInfo = {
+          updateId,
+          kind: UpdateKind.WebServiceWorker,
+          version,
+          sequence: 0n,
+          releaseNotes: null,
+          publishedAtUnixS: null,
+          downloadSizeBytes: 0n,
+          deltaSizeBytes: null,
+          mandatory: false,
+          sha256Hex: m?.assets_hash ?? m?.wasm_hash ?? m?.sw_hash ?? '',
+          downloadUrl: this.webHost.manifestUrl,
+          deltaUrl: null,
+          deltaSha256Hex: null,
+          signature: null,
+          deltaSignature: null,
+          assetsUrl: m?.assets_manifest_url ?? null,
+          assetsSha256Hex: m?.assets_hash ?? null,
+          providerId: webRes.assetsOnly ? 'web-assets' : 'web-service-worker',
+        };
+        this.webCandidates.set(updateId, { info, result: webRes });
+        return info;
+      }
+    }
     return this.client.check({
       channel: options.channel ?? null,
       force: options.force ?? false,
@@ -92,16 +130,57 @@ export class UpdaterManager {
   }
 
   download(updateId: string): Promise<string> {
+    if (this.webCandidates.has(updateId)) {
+      return Promise.resolve(updateId);
+    }
     return this.client.download(updateId);
   }
 
   cancelDownload(updateId: string): void {
+    if (this.webCandidates.has(updateId)) return;
     this.client.cancelDownload(updateId);
   }
 
-  apply(updateId: string, mode: ApplyMode = ApplyMode.OnNextRestart): Promise<UpdateStateEvent> {
-    if (this.webHost && mode === ApplyMode.Immediate) {
-      this.webHost.applyUpdate();
+  async apply(updateId: string, mode: ApplyMode = ApplyMode.OnNextRestart): Promise<UpdateStateEvent> {
+    const webCandidate = this.webCandidates.get(updateId);
+    if (this.webHost && (webCandidate !== undefined || updateId.startsWith(WEB_UPDATE_ID_PREFIX))) {
+      const activeSlot: ActiveSlotInfo = {
+        slotName: 'web',
+        version: webCandidate?.info.version ?? this.webHost.currentManifest?.version ?? '0.0.0',
+        sequence: 0n,
+        healthy: true,
+        bootAttempts: 0,
+        pendingSlot: null,
+        nativeVersion: 'web',
+      };
+      if (webCandidate?.result.assetsOnly) {
+        this.webCandidates.delete(updateId);
+        return {
+          phase: UpdatePhase.UpToDate,
+          origin: InstallOrigin.WebPwa,
+          activeSlot,
+          available: webCandidate.info,
+          errorMessage: null,
+        };
+      }
+      if (mode === ApplyMode.OnNextRestart) {
+        return {
+          phase: UpdatePhase.RestartRequired,
+          origin: InstallOrigin.WebPwa,
+          activeSlot,
+          available: webCandidate?.info ?? null,
+          errorMessage: null,
+        };
+      }
+      const res = await this.webHost.apply();
+      if (res.applied) this.webCandidates.delete(updateId);
+      return {
+        phase: res.applied ? UpdatePhase.Applying : UpdatePhase.Failed,
+        origin: InstallOrigin.WebPwa,
+        activeSlot,
+        available: webCandidate?.info ?? null,
+        errorMessage: res.applied ? null : 'no waiting Service Worker to activate',
+      };
     }
     return this.client.apply(updateId, mode);
   }
@@ -117,6 +196,7 @@ export class UpdaterManager {
   dispose(): void {
     for (const ctrl of this.controllers) ctrl.abort();
     this.controllers.clear();
+    this.webCandidates.clear();
     this.webHost?.dispose();
     this.client.dispose();
   }
