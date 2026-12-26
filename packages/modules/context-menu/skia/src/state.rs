@@ -11,7 +11,7 @@ use nativeview_context_menu::{
     ContextMenuEventBufExt, MenuElementSize, MenuPopup, MenuRowKind, MenuSession,
     active_level_with_size,
 };
-use nativeview_layout::overlay::Point;
+use nativeview_layout::overlay::{CorridorDecision, HoverCorridor, PointerSample};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::is_node_rtl;
 
@@ -55,8 +55,14 @@ pub struct ContextMenuPopupState {
     anchor_y: f32,
     /// Reading direction of the trigger, and whether a finger opened the menu.
     metrics: PanelMetrics,
-    /// Last pointer position on the parent panel for safe-polygon hover corridor checks.
-    last_pointer: Option<Point>,
+    /// Safe-polygon hover corridor with 140ms dwell for desktop cascading submenus.
+    corridor: HoverCorridor,
+    /// Last pointer sample on the open cascade's trigger row (corridor apex).
+    last_trigger_sample: Option<PointerSample>,
+    /// Most recent pointer sample on the parent panel.
+    last_sample: Option<PointerSample>,
+    /// Deferred parent row waiting for the corridor dwell timer to commit.
+    pending_row: Option<usize>,
 }
 
 impl ContextMenuPopupState {
@@ -91,7 +97,10 @@ impl ContextMenuPopupState {
             anchor_x: x,
             anchor_y: y,
             metrics,
-            last_pointer: None,
+            corridor: HoverCorridor::default(),
+            last_trigger_sample: None,
+            last_sample: None,
+            pending_row: None,
         };
         st.rebuild_layout_with_store(Some(store));
         st.active_row = st.rows.iter().position(|r| r.kind.is_interactive());
@@ -175,10 +184,21 @@ impl ContextMenuPopupState {
     /// Updates hovered row from pointer coordinates with safe-polygon corridor protection for
     /// desktop cascading submenus; returns `true` when focus or cascade state changed.
     pub fn handle_pointer_move(&mut self, x: f32, y: f32) -> bool {
-        let cur = Point::new(x, y);
+        self.handle_pointer_move_at(x, y, 0)
+    }
+
+    /// Updates hovered row from pointer coordinates at monotonic timestamp `now_us` with
+    /// safe-polygon corridor + 140ms dwell protection; returns `true` when focus or cascade
+    /// state changed.
+    pub fn handle_pointer_move_at(&mut self, x: f32, y: f32, now_us: u64) -> bool {
+        let sample = PointerSample::mouse(x, y, now_us);
+        self.last_sample = Some(sample);
+
         if let Some(cas) = self.cascade.as_mut() {
             if let Some(cidx) = cas.hit_test(x, y) {
-                self.last_pointer = None;
+                self.corridor.on_enter_safe_surface();
+                self.last_trigger_sample = None;
+                self.pending_row = None;
                 let next = cas.rows[cidx].kind.is_interactive().then_some(cidx);
                 let changed = next != cas.active_row;
                 cas.active_row = next;
@@ -191,28 +211,84 @@ impl ContextMenuPopupState {
             .hit_test(x, y)
             .filter(|&i| self.rows[i].kind.is_interactive());
 
-        if let (Some(cas), Some(anchor)) = (self.cascade.as_ref(), self.last_pointer) {
+        if let Some(cas) = self.cascade.as_ref() {
             let hovered_same_sub = next.is_some_and(|i| {
                 matches!(self.rows[i].kind, MenuRowKind::Submenu { id, .. } if id == cas.submenu_id)
             });
-            if !hovered_same_sub && cas.holds_pointer(cur, anchor) {
-                if cas.moved_closer(cur, anchor) {
-                    self.last_pointer = Some(cur);
+            if hovered_same_sub {
+                self.corridor.on_enter_safe_surface();
+                self.pending_row = None;
+                self.last_trigger_sample = Some(sample);
+                let changed = next != self.active_row;
+                self.active_row = next;
+                return changed;
+            }
+
+            let sub_rect = cas.rect();
+            if !self.corridor.is_active()
+                && let Some(trig) = self.last_trigger_sample
+            {
+                let arm_sample = PointerSample {
+                    pos: trig.pos,
+                    ..sample
+                };
+                self.corridor.arm(arm_sample, None, Some(sub_rect));
+            }
+            if self.corridor.is_active() {
+                match self
+                    .corridor
+                    .on_pointer_move(sample, None, Some(sub_rect), &[])
+                {
+                    CorridorDecision::Hold { .. } => {
+                        self.pending_row = next;
+                        return false;
+                    }
+                    CorridorDecision::InsideTarget => {
+                        self.pending_row = None;
+                        return false;
+                    }
+                    CorridorDecision::CommitNow | CorridorDecision::Inactive => {}
                 }
-                return false;
             }
         }
 
+        self.commit_hover_row(next, Some(sample))
+    }
+
+    /// Commits a deferred hover transition once the 140ms corridor dwell timer expires at `now_us`
+    /// (`now_us == 0` forces commit). Returns `true` when focus or cascade state changed.
+    pub fn tick_at(&mut self, now_us: u64) -> bool {
+        if self.corridor.on_dwell_timeout(now_us) != CorridorDecision::CommitNow {
+            return false;
+        }
+        let next = self.pending_row.take();
+        self.commit_hover_row(next, self.last_sample)
+    }
+
+    /// Remaining corridor dwell budget in milliseconds at `now_us`, or `None` when no corridor
+    /// dwell timer is active.
+    #[inline]
+    pub fn dwell_remaining_ms(&self, now_us: u64) -> Option<u32> {
+        self.corridor.dwell_remaining_ms(now_us)
+    }
+
+    fn reset_corridor(&mut self) {
+        self.corridor.reset();
+        self.last_trigger_sample = None;
+        self.pending_row = None;
+    }
+
+    fn commit_hover_row(&mut self, next: Option<usize>, sample: Option<PointerSample>) -> bool {
+        self.corridor.reset();
+        self.pending_row = None;
         let mut changed = next != self.active_row;
         self.active_row = next;
-        if next.is_some() {
-            self.last_pointer = Some(cur);
-        }
 
         if let Some(idx) = next
             && self.view_w >= 480.0
             && let MenuRowKind::Submenu { id, .. } = self.rows[idx].kind
         {
+            self.last_trigger_sample = sample;
             if self.cascade.as_ref().is_none_or(|c| c.submenu_id != id) {
                 let mut sub_path = self.session.submenu_path.clone();
                 sub_path.push(id);
@@ -237,6 +313,7 @@ impl ContextMenuPopupState {
             }
         } else if next.is_some() && self.cascade.is_some() {
             self.cascade = None;
+            self.last_trigger_sample = None;
             changed = true;
         }
         changed
@@ -267,7 +344,7 @@ impl ContextMenuPopupState {
                     return true;
                 };
                 self.cascade = None;
-                self.last_pointer = None;
+                self.reset_corridor();
                 if matches!(row.kind, MenuRowKind::Submenu { .. }) {
                     self.session.submenu_path.push(cas_sub_id);
                 }
@@ -275,18 +352,18 @@ impl ContextMenuPopupState {
             }
             Some(ContextMenuHit::MenuRow(idx)) => {
                 self.cascade = None;
-                self.last_pointer = None;
+                self.reset_corridor();
                 self.activate_row(idx, surface, timestamp, events)
             }
             Some(ContextMenuHit::Accessory { target_node, .. }) => {
                 self.cascade = None;
-                self.last_pointer = None;
+                self.reset_corridor();
                 events.push_press(surface, target_node, timestamp, x, y);
                 true
             }
             Some(ContextMenuHit::Preview(_)) => {
                 self.cascade = None;
-                self.last_pointer = None;
+                self.reset_corridor();
                 events.push_context_menu_preview_commit(surface, self.session.node, timestamp);
                 events.push_context_menu_will_close(surface, self.session.node, timestamp);
                 events.push_context_menu_did_close(surface, self.session.node, timestamp);
@@ -294,7 +371,7 @@ impl ContextMenuPopupState {
             }
             None => {
                 self.cascade = None;
-                self.last_pointer = None;
+                self.reset_corridor();
                 events.push_context_menu_will_close(surface, self.session.node, timestamp);
                 events.push_context_menu_did_close(surface, self.session.node, timestamp);
                 false
@@ -311,7 +388,7 @@ impl ContextMenuPopupState {
         events: &mut EventBatchBuf,
     ) -> bool {
         self.cascade = None;
-        self.last_pointer = None;
+        self.reset_corridor();
         match key {
             "Escape" => {
                 events.push_context_menu_will_close(surface, self.session.node, timestamp);
@@ -488,7 +565,7 @@ impl ContextMenuPopupState {
 
     fn relayout_with_store(&mut self, store: Option<&NodeStore>) {
         self.cascade = None;
-        self.last_pointer = None;
+        self.reset_corridor();
         self.rebuild_layout_with_store(store);
     }
 

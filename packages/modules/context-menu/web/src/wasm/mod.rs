@@ -56,6 +56,7 @@ pub(crate) struct ActivePopover {
     pub(crate) accessories_snapshot: Vec<MenuAccessory>,
     preview_click_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
     pub cascade: CascadeDom,
+    pub specs: Arc<Mutex<HashMap<NodeId, (CachedMenuSpec, bool)>>>,
     pub sinks: WebRootEventSinks,
     pub requested_deferred: Vec<u32>,
     pub previous_focus: Option<web_sys::HtmlElement>,
@@ -126,7 +127,23 @@ pub(crate) fn with_active_popover<R>(f: impl FnOnce(&mut ActivePopover) -> Optio
 
 pub(crate) fn on_cascade_panel_enter() {
     with_active_popover(|active| {
-        active.cascade.state.on_enter_submenu_panel();
+        active.cascade.on_enter_submenu_panel();
+        Some(())
+    });
+}
+
+pub(crate) fn on_cascade_dwell_timeout() {
+    with_active_popover(|active| {
+        let map = active.specs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((spec, _)) = map.get(&active.node_id) {
+            active.cascade.handle_dwell_timeout(
+                &active.element,
+                spec,
+                &active.nav,
+                active.node_id,
+                &active.sinks,
+            );
+        }
         Some(())
     });
 }
@@ -597,6 +614,7 @@ pub(crate) fn open_popover_for_node(
             accessories_snapshot: spec.accessories,
             preview_click_cb,
             cascade: CascadeDom::new(is_rtl),
+            specs: Arc::clone(specs),
             sinks: sinks.clone(),
             requested_deferred: pending.clone(),
             previous_focus,

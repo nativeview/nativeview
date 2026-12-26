@@ -314,6 +314,23 @@ impl TransientOverlayHost for ContextMenuOverlayAdapter {
         if !self.system.is_open() { return OverlayInputOutcome::default(); }
         OverlayInputOutcome { consumed: true, visual_changed: self.system.handle_pointer_move(x, y) }
     }
+    fn handle_pointer_move_at(&mut self, x: f32, y: f32, now_ms: u64) -> OverlayInputOutcome {
+        if !self.system.is_open() { return OverlayInputOutcome::default(); }
+        OverlayInputOutcome {
+            consumed: true,
+            visual_changed: self.system.handle_pointer_move_at(x, y, now_ms.saturating_mul(1_000)),
+        }
+    }
+    fn next_tick_demand(&self, now_ms: u64) -> nativeview_engine::TickDemand {
+        match self.system.dwell_remaining_ms(now_ms.saturating_mul(1_000)) {
+            None => nativeview_engine::TickDemand::Idle,
+            Some(0) => nativeview_engine::TickDemand::NextFrame,
+            Some(ms) => nativeview_engine::TickDemand::AfterMs(ms),
+        }
+    }
+    fn tick(&mut self, now_ms: u64) -> bool {
+        self.system.tick_at(now_ms.saturating_mul(1_000))
+    }
     fn handle_pointer_down(&mut self, x: f32, y: f32, _button: u8, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> OverlayInputOutcome {
         let consumed = self.system.handle_pointer_down(x, y, surface, timestamp, events);
         OverlayInputOutcome { consumed, visual_changed: consumed }

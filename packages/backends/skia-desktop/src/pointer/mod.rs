@@ -292,10 +292,11 @@ impl<A: DesktopApp> DesktopSession<A> {
             let next = self.debug_overlay_pick_at(x, y);
             return Ok(next != prev);
         }
+        let now_ms = self.monotonic_now_ms();
         if let Some(ov) = self.transient_overlay.as_mut()
             && ov.is_open()
         {
-            let mut outcome = ov.handle_pointer_move(x, y);
+            let mut outcome = ov.handle_pointer_move_at(x, y, now_ms);
             if self.is_scrubbing_overlay() {
                 outcome.visual_changed |= self.move_overlay_scrub(x, y)?;
             }

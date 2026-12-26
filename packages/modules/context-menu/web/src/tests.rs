@@ -157,42 +157,97 @@ fn roving_focus_submenus_deferred_splicing_and_html_rendering() {
 }
 
 #[test]
-fn web_cascade_corridor_holds_diagonal_and_switches_outside_or_on_click() {
+fn web_cascade_corridor_holds_diagonal_commits_after_dwell_and_cancels_on_enter_or_click() {
     use crate::cascade::{CascadeHoverAction, CascadeHoverState};
-    use nativeview_layout::overlay::{Point, Rect};
+    use nativeview_layout::overlay::{DEFAULT_CORRIDOR_DWELL_MS, PointerSample, Rect};
 
     let sub_rect = Rect::new(200.0, 100.0, 180.0, 200.0);
     let mut state = CascadeHoverState::default();
 
-    // Open Export (10) on hover at (140, 116).
+    // Open Export (10) on hover at (140, 116), t = 0.
     assert_eq!(
-        state.on_row_hover(Some(10), Point::new(140.0, 116.0), None),
+        state.on_row_hover(Some(10), PointerSample::mouse(140.0, 116.0, 0), None),
         CascadeHoverAction::Open(10)
     );
 
-    // Move diagonally across Share (20) toward PDF inside Export's safe polygon -> Hold!
+    // Sitting on the trigger for 5s and then moving diagonally across Share (20) toward Export's
+    // panel must still get the full 140ms grace window (not prematurely expire).
+    let t0 = 5_000_000;
     assert_eq!(
-        state.on_row_hover(Some(20), Point::new(175.0, 155.0), Some(sub_rect)),
-        CascadeHoverAction::Hold
+        state.on_row_hover(Some(20), PointerSample::mouse(175.0, 155.0, t0), Some(sub_rect)),
+        CascadeHoverAction::Hold {
+            dwell_ms: DEFAULT_CORRIDOR_DWELL_MS,
+            reset_dwell: true,
+        }
     );
     assert_eq!(state.open_submenu_id(), Some(10));
 
-    // Move straight down onto Share (20) outside safe polygon -> switch immediately!
+    // Before 140ms elapses, dwell timeout keeps holding.
     assert_eq!(
-        state.on_row_hover(Some(20), Point::new(115.0, 165.0), Some(sub_rect)),
+        state.on_dwell_timeout(t0 + 80_000),
+        CascadeHoverAction::Hold {
+            dwell_ms: 60,
+            reset_dwell: false,
+        }
+    );
+    assert_eq!(state.open_submenu_id(), Some(10));
+
+    // At 140ms of pausing on Share (20), dwell commits and opens Share (20).
+    assert_eq!(
+        state.on_dwell_timeout(t0 + u64::from(DEFAULT_CORRIDOR_DWELL_MS) * 1_000),
+        CascadeHoverAction::Open(20)
+    );
+    assert_eq!(state.open_submenu_id(), Some(20));
+
+    // Re-open Export (10), move diagonally across a leaf row (None), and dwell 140ms -> Close.
+    let t1 = 6_000_000;
+    assert_eq!(
+        state.on_row_hover(Some(10), PointerSample::mouse(140.0, 116.0, t1), None),
+        CascadeHoverAction::Open(10)
+    );
+    assert!(matches!(
+        state.on_row_hover(None, PointerSample::mouse(175.0, 155.0, t1 + 16_000), Some(sub_rect)),
+        CascadeHoverAction::Hold { dwell_ms: DEFAULT_CORRIDOR_DWELL_MS, reset_dwell: true }
+    ));
+    assert_eq!(state.on_dwell_timeout(0), CascadeHoverAction::Close);
+    assert_eq!(state.open_submenu_id(), None);
+
+    // Entering the submenu panel cancels the pending dwell commit.
+    let t2 = 7_000_000;
+    assert_eq!(
+        state.on_row_hover(Some(10), PointerSample::mouse(140.0, 116.0, t2), None),
+        CascadeHoverAction::Open(10)
+    );
+    assert!(matches!(
+        state.on_row_hover(Some(20), PointerSample::mouse(175.0, 155.0, t2 + 16_000), Some(sub_rect)),
+        CascadeHoverAction::Hold { .. }
+    ));
+    state.on_enter_submenu_panel();
+    assert_eq!(state.on_dwell_timeout(0), CascadeHoverAction::None);
+    assert_eq!(state.open_submenu_id(), Some(10));
+
+    // Move straight down onto Share (20) outside safe polygon -> switches immediately.
+    let t3 = 8_000_000;
+    assert_eq!(
+        state.on_row_hover(Some(10), PointerSample::mouse(140.0, 116.0, t3), None),
+        CascadeHoverAction::None
+    );
+    assert_eq!(
+        state.on_row_hover(Some(20), PointerSample::mouse(115.0, 165.0, t3 + 16_000), Some(sub_rect)),
         CascadeHoverAction::Open(20)
     );
     assert_eq!(state.open_submenu_id(), Some(20));
 
     // Click priority while holding corridor.
+    let t4 = 9_000_000;
     assert_eq!(
-        state.on_row_hover(Some(10), Point::new(140.0, 116.0), None),
+        state.on_row_hover(Some(10), PointerSample::mouse(140.0, 116.0, t4), None),
         CascadeHoverAction::Open(10)
     );
-    assert_eq!(
-        state.on_row_hover(Some(20), Point::new(175.0, 155.0), Some(sub_rect)),
-        CascadeHoverAction::Hold
-    );
+    assert!(matches!(
+        state.on_row_hover(Some(20), PointerSample::mouse(175.0, 155.0, t4 + 16_000), Some(sub_rect)),
+        CascadeHoverAction::Hold { .. }
+    ));
     assert_eq!(state.on_row_click(Some(20)), CascadeHoverAction::Open(20));
 }
 

@@ -184,15 +184,45 @@ impl ContextMenuSkiaSystem {
 
     /// Routes pointer hover to the active popup.
     pub fn handle_pointer_move(&self, x: f32, y: f32) -> bool {
+        self.handle_pointer_move_at(x, y, 0)
+    }
+
+    /// Routes pointer hover at monotonic timestamp `now_us` to the active popup.
+    pub fn handle_pointer_move_at(&self, x: f32, y: f32, now_us: u64) -> bool {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let changed = guard
             .popup
             .as_mut()
-            .is_some_and(|popup| popup.handle_pointer_move(x, y));
+            .is_some_and(|popup| popup.handle_pointer_move_at(x, y, now_us));
         if changed {
             guard.visual_dirty = true;
         }
         changed
+    }
+
+    /// Advances the active popup's hover-corridor dwell timer at `now_us`. Returns `true` when
+    /// focus or cascade state changed.
+    pub fn tick_at(&self, now_us: u64) -> bool {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = guard
+            .popup
+            .as_mut()
+            .is_some_and(|popup| popup.tick_at(now_us));
+        if changed {
+            guard.visual_dirty = true;
+        }
+        changed
+    }
+
+    /// Remaining hover-corridor dwell budget in milliseconds at `now_us`, or `None` when idle.
+    #[inline]
+    pub fn dwell_remaining_ms(&self, now_us: u64) -> Option<u32> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .popup
+            .as_ref()
+            .and_then(|popup| popup.dwell_remaining_ms(now_us))
     }
 
     /// Routes pointer click to the active popup, closing it if an action or outside click occurred.

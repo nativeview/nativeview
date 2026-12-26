@@ -56,6 +56,21 @@ pub trait TransientOverlayHost: Send {
     /// Routes a pointer move at logical `(x, y)` while open.
     fn handle_pointer_move(&mut self, x: f32, y: f32) -> OverlayInputOutcome;
 
+    /// Routes a pointer move at logical `(x, y)` with monotonic timestamp `now_ms` while open.
+    fn handle_pointer_move_at(&mut self, x: f32, y: f32, _now_ms: u64) -> OverlayInputOutcome {
+        self.handle_pointer_move(x, y)
+    }
+
+    /// Next timed wakeup needed by an open overlay (e.g. cascading submenu dwell timer).
+    fn next_tick_demand(&self, _now_ms: u64) -> nativeview_engine::TickDemand {
+        nativeview_engine::TickDemand::Idle
+    }
+
+    /// Advances any due overlay timers at monotonic `now_ms`. Returns `true` when visuals changed.
+    fn tick(&mut self, _now_ms: u64) -> bool {
+        false
+    }
+
     /// Routes a pointer press at logical `(x, y)` with `button` while open, pushing any
     /// resulting events into `events`.
     fn handle_pointer_down(

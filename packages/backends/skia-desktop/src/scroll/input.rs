@@ -399,7 +399,13 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 sw.request_redraw();
                             }
                         }
-                        Ok(false) => sw.sync_cursor_state(),
+                        Ok(false) => {
+                            sw.sync_cursor_state();
+                            let demand = sw.session.next_tick_demand();
+                            if demand != nativeview_engine::TickDemand::Idle {
+                                sw.set_tick_demand(demand, std::time::Instant::now());
+                            }
+                        }
                         Err(err) => eprintln!("[nativeview-backend-skia-desktop] pointer move error: {err}"),
                     }
                 }

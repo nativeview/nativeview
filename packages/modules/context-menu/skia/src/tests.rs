@@ -177,17 +177,43 @@ fn skia_cascading_submenu_hover_corridor_holds_diagonal_flips_and_clicks() {
     let pdf_x = cascade.origin_x + 20.0;
     let pdf_y = cascade.origin_y + cascade.rows[3].y + cascade.rows[3].height * 0.5;
 
-    // Move diagonally across Share toward PDF inside Export's safe polygon -> Export stays open!
-    let _ = sys.handle_pointer_move(right_x, share_row_y);
+    // Move diagonally across Share toward PDF inside Export's safe polygon -> Export stays open
+    // and arms the 140ms dwell timer.
+    let t0 = 5_000_000;
+    assert!(!sys.handle_pointer_move_at(right_x, share_row_y, t0));
     let popup = sys.active_popup().expect("open");
     assert_eq!(
         popup.cascade.as_ref().map(|c| c.submenu_id),
         Some(10),
         "Export cascade must stay open during diagonal move across Share"
     );
+    assert_eq!(sys.dwell_remaining_ms(t0), Some(140));
+    // Still held before 140ms elapses.
+    assert!(!sys.tick_at(t0 + 100_000));
+    assert_eq!(sys.active_popup().unwrap().cascade.as_ref().map(|c| c.submenu_id), Some(10));
+    // Pausing on Share for 140ms commits the switch to Share!
+    assert!(sys.tick_at(t0 + 140_000));
+    assert_eq!(
+        sys.active_popup().unwrap().cascade.as_ref().map(|c| c.submenu_id),
+        Some(20),
+        "Dwelling 140ms on Share inside the corridor must commit to Share"
+    );
+    assert_eq!(sys.dwell_remaining_ms(t0 + 140_000), None);
 
-    // Move straight down on the left side of Share (outside safe polygon) -> switches to Share!
-    let _ = sys.handle_pointer_move(popup.origin_x + 12.0, share_row_y);
+    // Re-open Export, move diagonally across Share, then enter Export's panel -> cancels dwell.
+    let t1 = 6_000_000;
+    assert!(sys.handle_pointer_move_at(mid_x, export_row_y, t1));
+    assert!(!sys.handle_pointer_move_at(right_x, share_row_y, t1 + 16_000));
+    assert_eq!(sys.dwell_remaining_ms(t1 + 16_000), Some(140));
+    let _ = sys.handle_pointer_move_at(pdf_x, pdf_y, t1 + 40_000);
+    assert_eq!(sys.dwell_remaining_ms(t1 + 40_000), None);
+    assert!(!sys.tick_at(t1 + 200_000));
+    assert_eq!(sys.active_popup().unwrap().cascade.as_ref().map(|c| c.submenu_id), Some(10));
+
+    // Move straight down on the left side of Share (outside safe polygon) -> switches immediately!
+    let t2 = 7_000_000;
+    let _ = sys.handle_pointer_move_at(mid_x, export_row_y, t2);
+    let _ = sys.handle_pointer_move_at(popup.origin_x + 12.0, share_row_y, t2 + 16_000);
     let popup = sys.active_popup().expect("open");
     assert_eq!(
         popup.cascade.as_ref().map(|c| c.submenu_id),

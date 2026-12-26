@@ -1,10 +1,11 @@
 //! Live DOM desktop cascading submenu popover management for `nativeview-context-menu-web`,
 //! driven by [`crate::cascade::CascadeHoverState`].
 
+use nativeview_abi::{NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN};
 use nativeview_backend_web::WebRootEventSinks;
 use nativeview_context_menu::ContextMenuEventBufExt;
 use nativeview_context_menu::policy::{menu_padding_y, menu_viewport_margin};
-use nativeview_layout::overlay::{Point, Rect};
+use nativeview_layout::overlay::{Point, PointerSample, Rect};
 use nativeview_store::NodeId;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -25,6 +26,8 @@ pub(crate) struct CascadeDom {
     pub state: CascadeHoverState,
     sub_element: Option<web_sys::HtmlElement>,
     trigger: Option<web_sys::Element>,
+    pending_trigger: Option<(u32, web_sys::Element)>,
+    dwell_timer: Option<(i32, Closure<dyn FnMut()>)>,
     sub_click_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
     sub_enter_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
 }
@@ -35,14 +38,32 @@ impl CascadeDom {
         Self { is_rtl, ..Self::default() }
     }
 
+    /// Cancels any pending 140ms corridor dwell timer.
+    pub fn cancel_dwell_timer(&mut self) {
+        self.pending_trigger = None;
+        if let Some((handle, _cb)) = self.dwell_timer.take()
+            && let Some(win) = web_sys::window()
+        {
+            win.clear_timeout_with_handle(handle);
+        }
+    }
+
+    /// Pointer entered the open cascading submenu panel; clears corridor and pending dwell timer.
+    pub fn on_enter_submenu_panel(&mut self) {
+        self.cancel_dwell_timer();
+        self.state.on_enter_submenu_panel();
+    }
+
     /// Closes and removes any open cascading submenu popover and detaches its DOM listeners.
     pub fn close(&mut self) {
+        self.cancel_dwell_timer();
         self.state.reset();
         self.unmount();
     }
 
     /// Removes the submenu element but keeps `self.state`.
     fn unmount(&mut self) {
+        self.cancel_dwell_timer();
         if let Some(trigger) = self.trigger.take() {
             let _ = trigger.set_attribute("aria-expanded", "false");
         }
@@ -55,6 +76,64 @@ impl CascadeDom {
         }
         super::hide_top_layer(&el);
         el.remove();
+    }
+
+    fn schedule_dwell_timer(&mut self, dwell_ms: u32, reset_dwell: bool) {
+        if !reset_dwell && self.dwell_timer.is_some() {
+            return;
+        }
+        if let Some((handle, _cb)) = self.dwell_timer.take()
+            && let Some(win) = web_sys::window()
+        {
+            win.clear_timeout_with_handle(handle);
+        }
+        let Some(win) = web_sys::window() else {
+            return;
+        };
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            super::on_cascade_dwell_timeout();
+        });
+        if let Ok(handle) = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+            cb.as_ref().unchecked_ref(),
+            dwell_ms as i32,
+        ) {
+            self.dwell_timer = Some((handle, cb));
+        }
+    }
+
+    /// Commits a deferred hover transition when the 140ms corridor dwell timer fires.
+    pub fn handle_dwell_timeout(
+        &mut self,
+        parent_el: &web_sys::HtmlElement,
+        spec: &CachedMenuSpec,
+        parent_nav: &MenuNavState,
+        node_id: NodeId,
+        sinks: &WebRootEventSinks,
+    ) {
+        let pending_trigger = self.pending_trigger.take();
+        self.dwell_timer = None;
+        match self.state.on_dwell_timeout(0) {
+            CascadeHoverAction::Close => self.close(),
+            CascadeHoverAction::Open(sub_id) => {
+                if let Some((pending_id, trigger_btn)) = pending_trigger
+                    && pending_id == sub_id
+                    && let Some(win) = web_sys::window()
+                {
+                    let (vw, vh) = viewport_size(&win);
+                    if vw >= MIN_CASCADE_VIEWPORT_WIDTH {
+                        self.open_submenu(
+                            sub_id, spec, parent_nav, parent_el, &trigger_btn, vw, vh, node_id,
+                            sinks,
+                        );
+                    }
+                }
+            }
+            CascadeHoverAction::Hold { dwell_ms, reset_dwell } => {
+                self.pending_trigger = pending_trigger;
+                self.schedule_dwell_timer(dwell_ms, reset_dwell);
+            }
+            CascadeHoverAction::None => {}
+        }
     }
 
     /// Opens the submenu of a clicked row next to the panel. Returns `false` when the viewport is
@@ -121,15 +200,25 @@ impl CascadeDom {
         }
 
         // Bypass hover corridor on touch pointers.
-        if let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>()
-            && pe.pointer_type() == "touch"
-        {
-            return;
-        }
+        let (pointer_id, pointer_type) = if let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() {
+            match pe.pointer_type().as_str() {
+                "touch" => return,
+                "pen" => (pe.pointer_id().max(1) as u32, NV_POINTER_TYPE_PEN),
+                _ => (pe.pointer_id().max(1) as u32, NV_POINTER_TYPE_MOUSE),
+            }
+        } else {
+            (1, NV_POINTER_TYPE_MOUSE)
+        };
         let Some(me) = ev.dyn_ref::<web_sys::MouseEvent>() else {
             return;
         };
-        let cursor = Point::new(me.client_x() as f32, me.client_y() as f32);
+        let ts_us = (ev.time_stamp().max(0.0) * 1_000.0) as u64;
+        let sample = PointerSample {
+            pos: Point::new(me.client_x() as f32, me.client_y() as f32),
+            pointer_id,
+            pointer_type,
+            timestamp_us: ts_us,
+        };
 
         let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {
             return;
@@ -146,8 +235,17 @@ impl CascadeDom {
         };
         let sub_rect = self.sub_rect();
 
-        match self.state.on_row_hover(hovered_sub_id, cursor, sub_rect) {
-            CascadeHoverAction::Hold | CascadeHoverAction::None => {}
+        match self.state.on_row_hover(hovered_sub_id, sample, sub_rect) {
+            CascadeHoverAction::Hold {
+                dwell_ms,
+                reset_dwell,
+            } => {
+                self.pending_trigger = hovered_sub_id.map(|id| (id, btn));
+                self.schedule_dwell_timer(dwell_ms, reset_dwell);
+            }
+            CascadeHoverAction::None => {
+                self.cancel_dwell_timer();
+            }
             CascadeHoverAction::Close => self.close(),
             CascadeHoverAction::Open(sub_id) => {
                 self.open_submenu(sub_id, spec, parent_nav, parent_el, &btn, vw, vh, node_id, sinks);

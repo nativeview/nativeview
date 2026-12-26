@@ -104,7 +104,13 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// due at `now_ms`.
     #[inline]
     fn clock_due(&mut self, now_ms: u64) -> bool {
-        self.tick_hooks.has_due(now_ms) || self.gestures_due(now_ms) || self.app_deadline.is_due(now_ms)
+        self.tick_hooks.has_due(now_ms)
+            || self.gestures_due(now_ms)
+            || self.app_deadline.is_due(now_ms)
+            || self
+                .transient_overlay
+                .as_ref()
+                .is_some_and(|ov| ov.is_open() && ov.next_tick_demand(now_ms) == TickDemand::NextFrame)
     }
 
     /// Returns the aggregate [`TickDemand`] combining `SkiaBackend`, debug overlay, the app,
@@ -121,6 +127,11 @@ impl<A: DesktopApp> DesktopSession<A> {
             .merge(self.app_tick_hooks.next_demand(now_ms))
             .merge(self.replica.backend().gesture_demand(now_ms))
             .merge(self.app_deadline.demand(now_ms));
+        if let Some(ov) = self.transient_overlay.as_ref()
+            && ov.is_open()
+        {
+            demand = demand.merge(ov.next_tick_demand(now_ms));
+        }
         if self.needs_next_frame() {
             demand = demand.merge(TickDemand::NextFrame);
         }
@@ -209,6 +220,13 @@ impl<A: DesktopApp> DesktopSession<A> {
         if self.gestures_due(now_ms) {
             self.tick_gestures(now_ms);
         }
+        let overlay_changed = self
+            .transient_overlay
+            .as_mut()
+            .is_some_and(|ov| ov.is_open() && ov.tick(now_ms));
+        if overlay_changed {
+            self.pixel_buffer_dirty = true;
+        }
         let app = &mut self.app;
         let app_dirty = self.app_deadline.run_due(now_ms, |now| (app.tick(now), app.tick_demand(now)));
         let mut hooks_changed = false;
@@ -289,6 +307,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let overlay_flashing = self.debug_overlay.advance_frame();
         if !app_rendered
             && (hooks_changed
+                || overlay_changed
                 || frame_animating
                 || scroll_visual
                 || needs_full

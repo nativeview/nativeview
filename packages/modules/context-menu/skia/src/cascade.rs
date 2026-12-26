@@ -1,13 +1,10 @@
-//! Side-by-side cascading submenu panel and safe-polygon hover corridor for
-//! `nativeview-context-menu-skia`.
+//! Side-by-side cascading submenu panel for `nativeview-context-menu-skia`.
 
 use nativeview_context_menu::policy::menu_padding_y;
 use nativeview_context_menu::{MenuElementSize, MenuNode, flatten_menu_level_sized};
-use nativeview_layout::overlay::{point_in_buffered_safe_polygon, Point, Rect};
+use nativeview_layout::overlay::Rect;
 
 use crate::layout::{PanelMetrics, SkiaMenuRow, hit_row, layout_rows};
-
-const CORRIDOR_BUFFER_PX: f32 = 2.0;
 
 /// Side-by-side laid-out cascading submenu panel painted beside the parent popup on desktop.
 #[derive(Debug, Clone)]
@@ -81,23 +78,5 @@ impl CascadePanel {
     /// Hit-tests `(x, y)` in surface logical px against this panel's rows.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<usize> {
         hit_row(&self.rows, (self.origin_x, self.origin_y, self.width, self.height), x, y)
-    }
-
-    /// Returns `true` when moving from `anchor` to `cursor` stays inside this panel's buffered
-    /// safe-polygon hover corridor (allowing diagonal travel across sibling rows).
-    #[inline]
-    pub fn holds_pointer(&self, cursor: Point, anchor: Point) -> bool {
-        let r = self.rect();
-        if !point_in_buffered_safe_polygon(cursor, anchor, r, CORRIDOR_BUFFER_PX) {
-            return false;
-        }
-        r.distance_to_point(cursor) <= r.distance_to_point(anchor) + CORRIDOR_BUFFER_PX
-    }
-
-    /// Returns `true` when `cursor` moved strictly closer to this panel than `anchor`.
-    #[inline]
-    pub fn moved_closer(&self, cursor: Point, anchor: Point) -> bool {
-        let r = self.rect();
-        r.distance_to_point(cursor) < r.distance_to_point(anchor) - 0.5
     }
 }
