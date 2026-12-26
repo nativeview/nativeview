@@ -47,7 +47,6 @@ fn every_module_page_names_its_crate_and_prose_pages_stay_a_reading_column() {
 /// its demo lands.
 const MODULES_WITHOUT_A_DEMO: &[&str] = &[
     "accessibility",
-    "adaptive-paint",
     "app-scene",
     "assets",
     "clipboard",

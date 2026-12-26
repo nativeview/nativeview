@@ -49,6 +49,8 @@ pub fn register_default_web_systems(registry: &mut WebTableRegistry) {
     registry.register(nativeview_svg_web::SvgWebSystem);
     #[cfg(feature = "web-motion")]
     registry.register(nativeview_motion_web::MotionWebSystem::new());
+    #[cfg(feature = "web-adaptive-paint")]
+    nativeview_adaptive_paint_web::register(registry);
     #[cfg(feature = "web-paint-effects")]
     nativeview_paint_effects_web::register_paint_effects_web(registry);
     #[cfg(feature = "web-controls")]

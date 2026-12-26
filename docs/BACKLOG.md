@@ -313,7 +313,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
 
 - [ ] **Cross-Platform Camera — Live Hardware QA** ([docs/design/archive/camera.md](./design/archive/camera.md)):
   - Windows physical webcam QA (`samuel-pc`: D3D12 shared NT handle importer + capture/recording/3A/disk-full); native Linux PipeWire/V4L2 Vulkan DMA-BUF hardware QA (`skia-shell`, `gtk-shell`, `qt-shell`); physical iOS (ProRAW/HDR10 `P010`/multi-cam/thermal) and Android (`LEGACY`/`LIMITED`/`FULL`/`LEVEL_3`) device QA; optional `stream_config_changed` push event.
-- [ ] **Adaptive Paint on Web (`packages/modules/adaptive-paint`)**: no Web leaf reads `nv.adaptive_paint`, so system roles and Light/Dark pairs show their light fallback in the browser. Resolve the roles in CSS (`light-dark()` and system colors), then add the module page's demo.
 - [ ] **Liquid Glass merging on Web (`packages/modules/glass/web`)**: `GlassWebSystem` ignores `merge_group` and `merge_spacing`, so shapes in a `GlassEffectContainer` stay separate in the browser while the module page describes merging without that limit. Draw the smooth union, then show it in the page's demo.
 - [ ] **Cross-Platform `<ShaderView>` — Hardware QA & Watch List (`packages/modules/shader`)**:
   - Hold `nv.shader` animation under the reduced motion setting on the native hosts (Skia, Apple, Android, GTK, Qt, Windows, Flutter), as the Web leaf does.

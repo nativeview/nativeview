@@ -41,6 +41,19 @@ const loaded = (cdp, id) =>
 
 /** What a reader does with each demo; `shot(name)` saves the state in between. */
 const demos = {
+  "adaptive-paint": async (cdp, shot) => {
+    const colors = () => cdp.eval(`[["parcel-notice", "backgroundColor"], ["parcel-notice", "borderTopColor"], ["parcel-status", "backgroundColor"], ["parcel-title", "color"]].map(([id, key]) => getComputedStyle(document.querySelector('[data-testid="' + id + '"]'))[key]).join(" ")`);
+    const page = await colors();
+    const seen = {};
+    for (const appearance of ["light", "dark"]) {
+      await click(cdp, `pg-mod-adaptive-paint-appearance-option-${appearance}`);
+      await sleep(300);
+      seen[appearance] = await colors();
+      await shot(appearance);
+    }
+    seen.light.split(") ").forEach((c, i) => assert(c !== seen.dark.split(") ")[i], `color ${i} changes: ${c}`));
+    assert(page === seen[cdp.scheme], `"Like the page" is ${cdp.scheme}: ${page}`);
+  },
   "animated-icons": async (cdp, shot) => {
     for (const id of ["post-like", "post-save", "post-follow"]) {
       const icon = `${byId(id)}.querySelector("canvas")`;

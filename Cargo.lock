@@ -4162,6 +4162,7 @@ dependencies = [
  "nativeview-accessibility",
  "nativeview-accessibility-web",
  "nativeview-adaptive-paint",
+ "nativeview-adaptive-paint-web",
  "nativeview-animated-icons",
  "nativeview-animated-icons-macros",
  "nativeview-app",
@@ -4458,6 +4459,21 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-adaptive-paint-web"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-adaptive-paint",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
  "nativeview-workspace-hack",
 ]
 
@@ -5849,6 +5865,8 @@ dependencies = [
  "nativeview-abi",
  "nativeview-accessibility",
  "nativeview-accessibility-web",
+ "nativeview-adaptive-paint",
+ "nativeview-adaptive-paint-web",
  "nativeview-ai",
  "nativeview-animated-icons",
  "nativeview-app",
@@ -9964,6 +9982,7 @@ dependencies = [
  "js-sys",
  "nativeview-abi",
  "nativeview-accessibility-web",
+ "nativeview-adaptive-paint-web",
  "nativeview-app",
  "nativeview-app-scene",
  "nativeview-app-scene-web",

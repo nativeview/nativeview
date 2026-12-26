@@ -44,7 +44,7 @@ use crate::playgrounds::motion_stage::{MODULE_MOTION_SOURCE, MotionStageDemo};
 use crate::playgrounds::native_controls::NativeControlsDemo;
 
 /// All interactive module playground IDs registered in [`PlaygroundRegistry`].
-pub const MODULE_PLAYGROUND_IDS: [&str; 30] = [
+pub const MODULE_PLAYGROUND_IDS: [&str; 31] = [
     "module-button",
     "module-checkbox",
     "module-toggle",
@@ -68,6 +68,7 @@ pub const MODULE_PLAYGROUND_IDS: [&str; 30] = [
     "module-glass",
     "module-particles",
     "module-shader",
+    "module-adaptive-paint",
     "module-animated-icons",
     "module-icons",
     "module-image",

@@ -106,6 +106,7 @@ members = [
     "packages/modules/accessibility/web",
     "packages/modules/accessibility/windows",
     "packages/modules/adaptive-paint",
+    "packages/modules/adaptive-paint/web",
     "packages/modules/ai",
     "packages/modules/ai/web",
     "packages/modules/animated-icons",
@@ -412,6 +413,7 @@ nativeview-accessibility = { version = "=0.2.0", path = "packages/modules/access
 nativeview-accessibility-web = { version = "=0.2.0", path = "packages/modules/accessibility/web" }
 nativeview-accessibility-windows = { version = "=0.2.0", path = "packages/modules/accessibility/windows" }
 nativeview-adaptive-paint = { version = "=0.2.0", path = "packages/modules/adaptive-paint" }
+nativeview-adaptive-paint-web = { version = "=0.2.0", path = "packages/modules/adaptive-paint/web" }
 nativeview-ai = { version = "=0.2.0", path = "packages/modules/ai" }
 nativeview-animated-icons = { version = "=0.2.0", path = "packages/modules/animated-icons" }
 nativeview-animated-icons-macros = { version = "=0.2.0", path = "packages/modules/animated-icons/macros" }

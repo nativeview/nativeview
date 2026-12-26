@@ -291,6 +291,12 @@ web-motion = [
     "dep:nativeview-motion-web",
 ]
 
+web-adaptive-paint = [
+    "web-core",
+    "dep:nativeview-adaptive-paint",
+    "dep:nativeview-adaptive-paint-web",
+]
+
 web-paint-effects = [
     "web-core",
     "dep:nativeview-paint-effects",
@@ -333,6 +339,7 @@ web = [
     "web-image",
     "web-svg",
     "web-motion",
+    "web-adaptive-paint",
     "web-paint-effects",
     "web-controls",
 ]
@@ -536,6 +543,7 @@ nativeview-virtual-list = { workspace = true, optional = true }
 nativeview-accessibility = { workspace = true, optional = true }
 nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-adaptive-paint = { workspace = true, optional = true }
+nativeview-adaptive-paint-web = { workspace = true, optional = true }
 nativeview-animated-icons = { workspace = true, optional = true }
 nativeview-animated-icons-macros = { workspace = true, optional = true }
 nativeview-button = { workspace = true, optional = true }

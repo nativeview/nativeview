@@ -54,6 +54,7 @@ pub use nativeview_example_issues_client::register_web_systems as register_issue
 #[cfg(feature = "dev")]
 pub fn register_dev_web_systems(backend: &mut nativeview_backend_web::WebBackend) {
     let reg = backend.table_registry_mut();
+    nativeview_adaptive_paint_web::register(reg);
     nativeview_paint_effects_web::register_paint_effects_web(reg);
     nativeview_web_html_web::register_web_html_systems(reg); nativeview_accessibility_web::register_accessibility_web_tables(reg); nativeview_linking_web::register_linking_web_tables(reg);
     nativeview_button_web::register(reg); nativeview_checkbox_web::register(reg); nativeview_color_picker_web::register(reg); nativeview_context_menu_web::register(reg); nativeview_date_picker_web::register(reg); nativeview_segmented_control_web::register(reg); nativeview_select_web::register(reg); nativeview_slider_web::register(reg); nativeview_stepper_web::register(reg); nativeview_time_picker_web::register(reg); nativeview_toggle_web::register(reg); nativeview_progress_web::register(reg);

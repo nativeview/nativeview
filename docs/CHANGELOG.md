@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Adaptive Paint in the Browser
+
+- **`nativeview-adaptive-paint-web`** writes adaptive backgrounds, text, and borders as CSS `light-dark()`. Before, the browser always showed the light color. The `web` preset includes it.
+- **The Web backend** writes a node's text color before the CSS of table plugins, like its background and border, so a plugin can replace all three.
+- **Adaptive Paint** has a live demo: a notice in light and in dark surroundings.
+
+---
+
 ## Deriving and Adding Component Variants (Studio Slice 3B)
 
 - **`recipe!` macro ergonomics (`nativeview-style-macros`)**: drops the trailing `Recipe` suffix from generated variant enum names (`KpiCardRecipe` generates `KpiCardVariant` instead of `KpiCardRecipeVariant`), derives `Copy` on `*RecipeProps` so `look` can be captured by value across multiple `move` closures, and emits one per-slot `StyleSpec` method (`KpiCardRecipe.root(look)`) resolving only that slot with `origins` recording and zero steady-state allocations (`CountingAlloc` verified), including for `recipe! ... for Target` overrides.

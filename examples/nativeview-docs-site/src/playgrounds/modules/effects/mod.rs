@@ -1,5 +1,6 @@
-//! Playgrounds of the effect modules (`glass`, `paint-effects`, `particles`, `shader`), in the `pg_effects` chunk.
+//! Playgrounds of the effect modules (`adaptive-paint`, `glass`, `paint-effects`, `particles`, `shader`), in the `pg_effects` chunk.
 
+mod adaptive_paint;
 mod glass;
 mod paint_effects;
 mod particles;
@@ -12,6 +13,7 @@ const GLASS: u8 = 0;
 const PARTICLES: u8 = 1;
 const SHADER: u8 = 2;
 const PAINT_EFFECTS: u8 = 3;
+const ADAPTIVE_PAINT: u8 = 4;
 
 define_split_view!(
     pg_effects_split,
@@ -21,6 +23,7 @@ define_split_view!(
         PARTICLES => AnyView::new(particles::ModuleParticlesDemo::new()),
         SHADER => AnyView::new(shader::ModuleShaderDemo::new()),
         PAINT_EFFECTS => AnyView::new(paint_effects::ModulePaintEffectsDemo::new()),
+        ADAPTIVE_PAINT => AnyView::new(adaptive_paint::ModuleAdaptivePaintDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -29,6 +32,7 @@ define_split_view!(
             nativeview_slider_web::register(reg);
             nativeview_progress_web::register(reg);
             nativeview_checkbox_web::register(reg);
+            nativeview_adaptive_paint_web::register(reg);
             nativeview_paint_effects_web::register_paint_effects_web(reg);
             reg.register(nativeview_glass_web::GlassWebSystem::new())
                 .register(nativeview_particles_web::ParticlesWebSystem::new())
@@ -39,6 +43,12 @@ define_split_view!(
 );
 
 pub(super) fn register(reg: &mut PlaygroundRegistry) {
+    reg.register_split(
+        PlaygroundMeta::new("module-adaptive-paint", "Adaptive Paint", adaptive_paint::source())
+            .with_description("Show a notice in light and in dark surroundings.")
+            .with_default_height(320),
+        || pg_effects_split(ADAPTIVE_PAINT),
+    );
     reg.register_split(
         PlaygroundMeta::new("module-glass", "Glass", glass::source())
             .with_description("Zoom the photo with the glass buttons and switch the kind of glass.")

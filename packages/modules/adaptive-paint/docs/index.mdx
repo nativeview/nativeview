@@ -2,6 +2,7 @@
 title: "Adaptive Paint"
 description: "OS-native system color roles, semantic tone hints, and custom Light/Dark color pairs for Native View Engine."
 order: 0
+stage: module-adaptive-paint
 ---
 
 # Adaptive Paint (`nativeview-adaptive-paint`)
@@ -203,7 +204,8 @@ For hosts that style containers and text with coarse tone buckets (such as Windo
 | **Android (Java / Kotlin)** | `io.github.nativeview.modules.adaptivepaint` | Generated `NvAdaptivePaintTables` plus `AdaptivePaintResolver` (3-tier `resolveChannel`, `packRow`, `TableReader` accessors). Hosts supply a `SystemColorLookup` callback backed by `Theme.DeviceDefault` / Material You attributes (see `example/android`). |
 | **Windows (C / C++20)** | `nv_adaptive_paint_cxx` | Header-only generated `nv_adaptive_paint_tables.generated.h` constants. Consumed directly by `nativeview-widgets` for Windows Adaptive Cards 1.5 (`Container.style`, `TextBlock.color`, `isSubtle`). |
 | **Dart / Flutter** | `nativeview_adaptive_paint_dart` | Pure-Dart, web-safe (no `dart:ffi`) generated table metadata plus `AdaptivePaintChannel.resolve(isDark:, resolveSystem:)`. Hosts pass a `SystemColorResolver` callback backed by `Theme.of(context)` / `MediaQuery`. |
-| **Web / Skia / GTK / Qt** | `NodeStore` / `NV02` wire | `AdaptivePaint` rows travel over `NodeStore` and `NV02`. Renderers without a native OS palette lookup render the Light RGBA in `Visual` / `Typography` and can resolve `AdaptivePaint` rows using `default_system_fallbacks` or host theme state. |
+| **Web** | `nativeview-adaptive-paint-web` | Included in the `web` preset. Each adaptive color becomes CSS `light-dark()`, so the browser follows the inherited `color-scheme`. Roles use the light and dark values of `default_system_fallbacks`; browsers without `light-dark()` show the light color. |
+| **Skia / GTK / Qt** | `NodeStore` / `NV02` wire | `AdaptivePaint` rows travel over `NodeStore` and `NV02`. These renderers show the light color in `Visual` / `Typography` and can resolve the rows with `default_system_fallbacks` or host theme state. |
 | **Headless Testing** | `NodeStore` + `ReactiveSurface` | Deterministic in-memory tests in CI with no window, GPU, or OS theme service required. |
 
 <Callout kind="info" title="High-Contrast Adaptation">

@@ -40,6 +40,7 @@ pub fn register_shell_web_systems_with_island(
     registry: &mut WebTableRegistry,
     island: nativeview_island_web::IslandWebSystem,
 ) {
+    nativeview_adaptive_paint_web::register(registry);
     nativeview_paint_effects_web::register_paint_effects_web(registry);
     nativeview_web_html_web::register_web_html_systems(registry);
     nativeview_accessibility_web::register_accessibility_web_tables(registry);
