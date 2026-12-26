@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::net::EnvLookup;
 
-use super::crypto::{sha256_file_hex, OTA_MANIFEST_DOMAIN};
-use super::layout::ReleasePublicationLayout;
+use super::crypto::{sha256_bytes_hex, sha256_file_hex, OTA_MANIFEST_DOMAIN};
+use super::layout::{ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan};
 use super::manifest::{
     build_signed_envelope_json, normalize_base_url, resolve_notes_input,
     verify_signed_envelope_bytes, DEFAULT_EXPIRES_HOURS, MAX_MANIFEST_BYTES,
@@ -304,6 +304,17 @@ pub fn run_ota_manifest(
         });
 
     let mut audited_asset_count = 0usize;
+    let mut plan = ReleasePublicationPlan::new("", &channel, &opts.version, &layout);
+    let wasm_url = layout.artifact_url(wasm_filename);
+    plan.upsert_entry(ReleasePublicationEntry {
+        relative_path: wasm_filename.to_owned(),
+        object_key: layout.plan_artifact_object_key(wasm_filename),
+        public_url: wasm_url.clone(),
+        sha256: actual_wasm_sha.clone(),
+        size_bytes: actual_wasm_size,
+        immutable: true,
+    })?;
+
     let (assets_url, assets_sha256, assets_size_bytes) =
         if let Some(assets_manifest_path) = &opts.assets_manifest_path {
             if !assets_manifest_path.is_file() {
@@ -331,26 +342,40 @@ pub fn run_ota_manifest(
             for entry in decoded.entries() {
                 validate_ota_rel_path(&entry.path)?;
                 total_asset_bytes = total_asset_bytes.saturating_add(entry.size);
-                audited_asset_count += 1;
             }
             if total_asset_bytes > MAX_OTA_ASSET_BYTES {
                 return Err(format!(
                     "OTA asset pack total size ({total_asset_bytes} bytes) exceeds MAX_OTA_ASSET_BYTES ({MAX_OTA_ASSET_BYTES} bytes)"
                 ));
             }
-            let (sha, size) = sha256_file_hex(assets_manifest_path).map_err(|e| e.to_string())?;
+            if let Some(assets_dir) = &opts.assets_dir {
+                audited_asset_count =
+                    compliance::audit_ota_assets_dir_against_manifest(assets_dir, &decoded)?;
+            } else {
+                audited_asset_count = decoded.entries().len();
+            }
+            let (sha, manifest_file_size) =
+                sha256_file_hex(assets_manifest_path).map_err(|e| e.to_string())?;
             let fname = assets_manifest_path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("assets.nvmanifest");
-            (Some(layout.artifact_url(fname)), Some(sha), size)
+            let a_url = layout.artifact_url(fname);
+            plan.upsert_entry(ReleasePublicationEntry {
+                relative_path: fname.to_owned(),
+                object_key: layout.plan_artifact_object_key(fname),
+                public_url: a_url.clone(),
+                sha256: sha.clone(),
+                size_bytes: manifest_file_size,
+                immutable: true,
+            })?;
+            (Some(a_url), Some(sha), total_asset_bytes)
         } else {
+            if let Some(assets_dir) = &opts.assets_dir {
+                audited_asset_count = compliance::audit_ota_assets_dir(assets_dir)?;
+            }
             (None, None, 0)
         };
-
-    if let Some(assets_dir) = &opts.assets_dir {
-        audited_asset_count += compliance::audit_ota_assets_dir(assets_dir)?;
-    }
 
     let mut modules: BTreeSet<String> = meta.required_modules.into_iter().collect();
     for m in &opts.extra_required_modules {
@@ -384,7 +409,7 @@ pub fn run_ota_manifest(
         min_native_version: opts.min_native_version.clone(),
         max_native_version: opts.max_native_version.clone(),
         required_modules: modules.into_iter().collect(),
-        wasm_url: layout.artifact_url(wasm_filename),
+        wasm_url,
         wasm_sha256: actual_wasm_sha,
         wasm_size_bytes: actual_wasm_size,
         assets_url,
@@ -421,6 +446,20 @@ pub fn run_ota_manifest(
         (pretty, false, None)
     };
 
+    let ota_fname = opts
+        .out
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("ota-manifest.json");
+    plan.upsert_entry(ReleasePublicationEntry {
+        relative_path: ota_fname.to_owned(),
+        object_key: layout.plan_feed_object_key(ota_fname),
+        public_url: layout.feed_url(ota_fname),
+        sha256: sha256_bytes_hex(manifest_json.as_bytes()),
+        size_bytes: manifest_json.len() as u64,
+        immutable: false,
+    })?;
+
     if !opts.dry_run {
         if let Some(parent) = opts.out.parent()
             && !parent.as_os_str().is_empty()
@@ -430,6 +469,12 @@ pub fn run_ota_manifest(
         }
         fs::write(&opts.out, manifest_json.as_bytes())
             .map_err(|e| format!("failed to write '{}': {e}", opts.out.display()))?;
+        let plan_dir = opts
+            .out
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        plan.upsert_and_write(plan_dir)?;
     }
 
     Ok(OtaManifestReport {

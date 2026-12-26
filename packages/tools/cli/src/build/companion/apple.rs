@@ -71,23 +71,24 @@ pub(crate) fn build_macos_companion(
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    let shell_bin = if let Some(ref p) = prebuilt_bin {
+    let (shell_bin, rt_libs) = if let Some(ref p) = prebuilt_bin {
         if !p.is_file() {
             return Err(format!(
                 "NV_COMPANION_PREBUILT_SHELL_BIN does not exist: '{}'",
                 p.display()
             ));
         }
-        p.clone()
+        let libs = crate::build::package::inventory::collect_staged_runtime_libs(p, &[]);
+        (p.clone(), libs)
     } else {
-        let (bin, _) = build_desktop_companion_shell(
+        let (bin, _, libs) = build_desktop_companion_shell(
             sdk_root,
             &app.target_directory,
             HostShell::Macos,
             plan.release,
             &app.host_modules,
         )?;
-        bin
+        (bin, libs)
     };
     let info = app.manifest_app_info();
     let pkg_installer_id = resolve_macos_pkg_signing_identity(manifest, &OsEnv);
@@ -101,6 +102,9 @@ pub(crate) fn build_macos_companion(
         universal_inputs: None,
         app_dylib: None,
         universal_dylib_inputs: None,
+        runtime_libs: &rt_libs,
+        universal_runtime_libs: None,
+        host_modules: &app.host_modules,
         build_number: None,
         strip_symbols: plan.release,
         formats: &[PackageFormat::App, PackageFormat::Dmg],

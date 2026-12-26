@@ -366,8 +366,11 @@ pub(crate) fn package_linux_deb(
         spec.info,
         Some("linux"),
         Some(spec.arch),
+        spec.host_modules,
     )?;
-    if spec.app_dylib.is_some() || updater_cfg_bytes.is_some() {
+    let needs_wrapper =
+        spec.app_dylib.is_some() || !spec.runtime_libs.is_empty() || updater_cfg_bytes.is_some();
+    if needs_wrapper {
         let wrapper = render_linux_bin_wrapper(&deb_pkg, &executable)?;
         files.push(ArchiveEntry {
             path: format!("usr/bin/{executable}"),
@@ -394,28 +397,24 @@ pub(crate) fn package_linux_deb(
         });
     }
 
-    if let Some(dylib) = spec.app_dylib
-        && let Some(name) = dylib.file_name().and_then(|n| n.to_str())
+    let mut staged_lib_names = BTreeSet::new();
+    for lib in spec
+        .app_dylib
+        .into_iter()
+        .chain(spec.runtime_libs.iter().map(PathBuf::as_path))
+        .chain(spec.extra_files.iter().map(PathBuf::as_path))
     {
-        validate_linux_filename_segment("library", name)?;
-        let bytes = fs::read(dylib)
-            .map_err(|e| format!("failed to read '{}': {e}", dylib.display()))?;
-        files.push(ArchiveEntry {
-            path: format!("usr/lib/{deb_pkg}/{name}"),
-            mode: 0o644,
-            kind: ArchiveEntryKind::File(bytes),
-        });
-    }
-    for extra in spec.extra_files {
-        if let Some(name) = extra.file_name().and_then(|n| n.to_str()) {
-            validate_linux_filename_segment("extra file", name)?;
-            let bytes = fs::read(extra)
-                .map_err(|e| format!("failed to read '{}': {e}", extra.display()))?;
-            files.push(ArchiveEntry {
-                path: format!("usr/lib/{deb_pkg}/{name}"),
-                mode: 0o644,
-                kind: ArchiveEntryKind::File(bytes),
-            });
+        if let Some(name) = lib.file_name().and_then(|n| n.to_str()) {
+            validate_linux_filename_segment("library", name)?;
+            if staged_lib_names.insert(name.to_owned()) {
+                let bytes = fs::read(lib)
+                    .map_err(|e| format!("failed to read '{}': {e}", lib.display()))?;
+                files.push(ArchiveEntry {
+                    path: format!("usr/lib/{deb_pkg}/{name}"),
+                    mode: 0o644,
+                    kind: ArchiveEntryKind::File(bytes),
+                });
+            }
         }
     }
     if spec.include_assets {

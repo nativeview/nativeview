@@ -168,7 +168,7 @@ fn msixbundle_replaces_all_per_arch_packages_and_writable_wrapper_strips_sas() {
             {"fileName": "Acme_1.0.0_arm64.msix", "architecture": "arm64", "fileStatus": "Uploaded"}
         ]
     });
-    let diff = update_submission_packages(&mut sub, false, &[&art], None).unwrap();
+    let diff = update_submission_packages(&mut sub, false, &[&art], None, false).unwrap();
     assert_eq!(diff.replaced.len(), 2);
     assert!(diff.kept.is_empty());
     assert_eq!(diff.added, vec!["Acme_2.0.0.msixbundle (bundle)"]);
@@ -219,4 +219,70 @@ fn microsoft_store_redacts_sas_signature_and_client_secret_on_blob_failure() {
     assert!(!err.contains("SUPER_SECRET_AZURE_CRED"), "client secret leaked: {err}");
     assert!(!err.contains("BEARER_SECRET_XYZ"), "bearer token leaked: {err}");
     assert!(err.contains("<redacted-query>"), "{err}");
+}
+
+#[test]
+fn microsoft_store_classifies_x86_64_inspects_zip_manifest_and_preserves_existing_msixbundle() {
+    use crate::build::package::zip::{write_zip_entries, ZipCompression, ZipEntryInput};
+
+    // x86_64 / amd64 / win64 filenames MUST classify as X64, NEVER X86!
+    assert_eq!(classify_msix_arch(None, "Acme-1.0.0-x86_64.msix"), MsixArchKey::X64);
+    assert_eq!(classify_msix_arch(None, "Acme_1.0.0_amd64.msix"), MsixArchKey::X64);
+    assert_eq!(classify_msix_arch(None, "Acme-win64.msix"), MsixArchKey::X64);
+    assert_eq!(classify_msix_arch(None, "Acme-1.0.0-x86.msix"), MsixArchKey::X86);
+
+    // Real AppxManifest.xml inside a single-arch `.msix` overrides ambiguous filename.
+    let dir = tempfile::tempdir().unwrap();
+    let single_msix = dir.path().join("Acme-2.0.0-x86_64.msix");
+    write_zip_entries(
+        &[ZipEntryInput {
+            path: "AppxManifest.xml".to_owned(),
+            data: br#"<?xml version="1.0"?><Package><Identity Name="Acme.App" Publisher="CN=Acme" Version="2.0.0.0" ProcessorArchitecture="x64"/></Package>"#.to_vec(),
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Deflate,
+        }],
+        &single_msix,
+    )
+    .unwrap();
+    let single_art = DeployArtifact::from_path(&single_msix).unwrap();
+
+    // Uploading a single-arch `.msix` alongside an existing multi-arch `.msixbundle` MUST NOT
+    // mark the `.msixbundle` PendingDelete unless `replace_pending == true`!
+    let mut sub = json!({
+        "id": "sub-bundle-keep",
+        "applicationPackages": [
+            {"fileName": "Acme_1.0.0.msixbundle", "fileStatus": "Uploaded"}
+        ]
+    });
+    let diff = update_submission_packages(&mut sub, false, &[&single_art], None, false).unwrap();
+    assert!(diff.replaced.is_empty(), "existing .msixbundle must NOT be deleted: {diff:?}");
+    assert_eq!(diff.kept, vec!["Acme_1.0.0.msixbundle (bundle)"]);
+    assert_eq!(sub["applicationPackages"][0]["fileStatus"], json!("Uploaded"));
+    assert_eq!(sub["applicationPackages"][1]["architecture"], json!("x64"));
+
+    // Real AppxBundleManifest.xml covering only x64 preserves uncovered arm64!
+    let partial_bundle = dir.path().join("Acme-2.0.0.msixbundle");
+    write_zip_entries(
+        &[ZipEntryInput {
+            path: "AppxMetadata/AppxBundleManifest.xml".to_owned(),
+            data: br#"<?xml version="1.0"?><Bundle><Packages><Package Type="application" Architecture="x64" FileName="app_x64.msix"/></Packages></Bundle>"#.to_vec(),
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Deflate,
+        }],
+        &partial_bundle,
+    )
+    .unwrap();
+    let bundle_art = DeployArtifact::from_path(&partial_bundle).unwrap();
+    let mut sub2 = json!({
+        "id": "sub-partial-bundle",
+        "applicationPackages": [
+            {"fileName": "Acme_1.0.0_x64.msix", "architecture": "x64", "fileStatus": "Uploaded"},
+            {"fileName": "Acme_1.0.0_arm64.msix", "architecture": "arm64", "fileStatus": "Uploaded"}
+        ]
+    });
+    let diff2 = update_submission_packages(&mut sub2, false, &[&bundle_art], None, false).unwrap();
+    assert_eq!(diff2.replaced, vec!["Acme_1.0.0_x64.msix (x64)"]);
+    assert_eq!(diff2.kept, vec!["Acme_1.0.0_arm64.msix (arm64)"]);
+    assert_eq!(sub2["applicationPackages"][0]["fileStatus"], json!("PendingDelete"));
+    assert_eq!(sub2["applicationPackages"][1]["fileStatus"], json!("Uploaded"));
 }

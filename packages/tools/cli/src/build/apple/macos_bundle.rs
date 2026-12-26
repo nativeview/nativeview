@@ -35,6 +35,7 @@ pub(crate) struct MacosBundleOutput {
     pub app_bundle: PathBuf,
     pub executable_path: PathBuf,
     pub dylib_path: Option<PathBuf>,
+    pub runtime_lib_paths: Vec<PathBuf>,
     pub plist_path: PathBuf,
     pub bundle_id: String,
 }
@@ -125,6 +126,11 @@ pub(crate) struct MacosBundleSpec<'a> {
     pub shell: HostShell,
     pub shell_binary: &'a Path,
     pub app_dylib: Option<&'a Path>,
+    /// Additional runtime shared libraries (e.g. `libnativeview_updater.dylib`) copied into
+    /// `Contents/Frameworks/` with `@rpath/<name>` install_name and signed bottom-up.
+    pub runtime_libs: &'a [PathBuf],
+    /// Enabled native host modules embedded into `Contents/Resources/nv_updater_config.json`.
+    pub host_modules: &'a [String],
     pub build_number: Option<&'a str>,
     pub strip_symbols: bool,
     pub signing: &'a ResolvedAppleSigning,
@@ -264,6 +270,8 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
         shell,
         shell_binary,
         app_dylib: None,
+        runtime_libs: &[],
+        host_modules: &[],
         build_number: None,
         strip_symbols: false,
         signing: &signing,
@@ -287,6 +295,8 @@ fn package_macos_app_bundle_inner(
         shell,
         shell_binary,
         app_dylib,
+        runtime_libs,
+        host_modules,
         build_number,
         strip_symbols,
         signing,
@@ -307,7 +317,7 @@ fn package_macos_app_bundle_inner(
     }
     fs::create_dir_all(&macos_dir)
         .map_err(|e| format!("failed to create '{}': {e}", macos_dir.display()))?;
-    if app_dylib.is_some() {
+    if app_dylib.is_some() || !runtime_libs.is_empty() {
         fs::create_dir_all(&frameworks_dir)
             .map_err(|e| format!("failed to create '{}': {e}", frameworks_dir.display()))?;
     }
@@ -335,14 +345,16 @@ fn package_macos_app_bundle_inner(
             )
         })?;
         set_mode(&dest, 0o755)?;
-        run_checked(
-            "install_name_tool",
-            &[
-                "-id".to_owned(),
-                "@rpath/libnv_app.dylib".to_owned(),
-                dest.display().to_string(),
-            ],
-        )?;
+        if cfg!(target_os = "macos") && crate::build::package::macos_universal::is_macho_binary(&dest) {
+            run_checked(
+                "install_name_tool",
+                &[
+                    "-id".to_owned(),
+                    "@rpath/libnv_app.dylib".to_owned(),
+                    dest.display().to_string(),
+                ],
+            )?;
+        }
         Some(dest)
     } else {
         // Remove any stale loose `libnv_app.dylib` from an earlier dynamic build so host
@@ -353,6 +365,48 @@ fn package_macos_app_bundle_inner(
         }
         None
     };
+
+    // 2b. Copy additional runtime shared libraries (e.g. `libnativeview_updater.dylib`) into
+    //     `Contents/Frameworks/` with `@rpath/<name>` install_name and ensure the executable
+    //     carries `@executable_path/../Frameworks` in `LC_RPATH`.
+    let mut runtime_lib_paths = Vec::with_capacity(runtime_libs.len());
+    for src_lib in runtime_libs {
+        let Some(name) = src_lib.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("libnv_app.dylib") {
+            continue;
+        }
+        let dest = frameworks_dir.join(name);
+        if runtime_lib_paths.contains(&dest) {
+            continue;
+        }
+        fs::copy(src_lib, &dest).map_err(|e| {
+            format!(
+                "failed to copy runtime library '{}' -> '{}': {e}",
+                src_lib.display(),
+                dest.display()
+            )
+        })?;
+        set_mode(&dest, 0o755)?;
+        if cfg!(target_os = "macos") && crate::build::package::macos_universal::is_macho_binary(&dest) {
+            run_checked(
+                "install_name_tool",
+                &[
+                    "-id".to_owned(),
+                    format!("@rpath/{name}"),
+                    dest.display().to_string(),
+                ],
+            )?;
+        }
+        runtime_lib_paths.push(dest);
+    }
+    if (!runtime_lib_paths.is_empty() || dylib_path.is_some())
+        && cfg!(target_os = "macos")
+        && crate::build::package::macos_universal::is_macho_binary(&executable_path)
+    {
+        ensure_macos_frameworks_rpath(&executable_path)?;
+    }
 
     // 3. Emit and lint Contents/Info.plist, then stage app artwork.
     let plist_path = contents_dir.join("Info.plist");
@@ -383,6 +437,7 @@ fn package_macos_app_bundle_inner(
         info,
         Some("macos"),
         Some(arch),
+        host_modules,
         &resources_dir,
     )?;
 
@@ -392,6 +447,11 @@ fn package_macos_app_bundle_inner(
         run_checked("strip", &["-x".to_owned(), executable_path.display().to_string()])?;
         if let Some(dylib) = dylib_path.as_deref() {
             run_checked("strip", &["-x".to_owned(), dylib.display().to_string()])?;
+        }
+        for rt_lib in &runtime_lib_paths {
+            if crate::build::package::macos_universal::is_macho_binary(rt_lib) {
+                run_checked("strip", &["-x".to_owned(), rt_lib.display().to_string()])?;
+            }
         }
     }
 
@@ -414,7 +474,52 @@ fn package_macos_app_bundle_inner(
         println!("==> Apple signing: {note}");
     }
 
-    Ok(MacosBundleOutput { app_bundle, executable_path, dylib_path, plist_path, bundle_id })
+    Ok(MacosBundleOutput {
+        app_bundle,
+        executable_path,
+        dylib_path,
+        runtime_lib_paths,
+        plist_path,
+        bundle_id,
+    })
+}
+
+fn ensure_macos_frameworks_rpath(executable_path: &Path) -> Result<(), String> {
+    let exe_str = executable_path.display().to_string();
+    let out = Command::new("otool")
+        .args(["-l", &exe_str])
+        .output()
+        .map_err(|e| format!("failed to run `otool -l`: {e}"))?;
+    if !out.status.success() {
+        return Ok(());
+    }
+    if String::from_utf8_lossy(&out.stdout).contains("@executable_path/../Frameworks") {
+        return Ok(());
+    }
+    let add = Command::new("install_name_tool")
+        .args(["-add_rpath", "@executable_path/../Frameworks", &exe_str])
+        .output()
+        .map_err(|e| format!("failed to run `install_name_tool`: {e}"))?;
+    if add.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&add.stderr);
+    // If the binary lacks Mach-O headerpad (e.g. a prebuilt system binary with zero @rpath
+    // dependencies), only fail when the executable actually links `@rpath/` libraries.
+    if stderr.contains("larger updated load commands do not fit") {
+        let deps = Command::new("otool").args(["-L", &exe_str]).output().ok();
+        let needs_rpath = deps.is_some_and(|d| {
+            d.status.success() && String::from_utf8_lossy(&d.stdout).contains("@rpath/")
+        });
+        if !needs_rpath {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "`install_name_tool -add_rpath @executable_path/../Frameworks {exe_str}` failed with {}: {}",
+        add.status,
+        stderr.trim()
+    ))
 }
 
 /// Launches a packaged macOS `.app` bundle either directly (`Contents/MacOS/<Executable>`) or via
@@ -504,6 +609,8 @@ mod tests {
             shell: HostShell::Macos,
             shell_binary: &bin,
             app_dylib: None,
+            runtime_libs: &[],
+            host_modules: &[],
             build_number: None,
             strip_symbols: true,
             signing: &signing,

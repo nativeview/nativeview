@@ -394,7 +394,7 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     }
     let info = app.manifest_app_info();
     crate::build::package::updater_config::stage_updater_config_if_needed(
-        manifest, &info, Some("web"), Some("wasm32"), pwa_guard.path(),
+        manifest, &info, Some("web"), Some("wasm32"), &app.host_modules, pwa_guard.path(),
     )?;
     if manifest.app.has_package_artwork() {
         stage_web_pwa_manifest(pwa_guard.path(), &manifest.web.index, manifest, &info)?;

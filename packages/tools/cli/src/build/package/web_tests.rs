@@ -93,6 +93,7 @@ fn web_packager_emits_sw_manifest_sw_js_pwa_tar_zst_and_mv3_extension_zip() {
         out_dir: &out_dir,
         manifest: &manifest,
         info: &info,
+        host_modules: &[],
         formats: &[],
     })
     .expect("package web app");
@@ -196,7 +197,7 @@ fn web_packager_emits_sw_manifest_sw_js_pwa_tar_zst_and_mv3_extension_zip() {
 }
 
 #[test]
-fn web_asset_only_change_preserves_sw_hash_and_wasm_hash_while_updating_assets_hash() {
+fn web_three_pwa_variants_separate_code_revision_from_assets_hash() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let manifest = NvManifest::parse_toml(
         r#"
@@ -222,31 +223,47 @@ sw_cache_prefix = "acme-cache"
     .expect("parse web manifest");
     let info = ManifestAppInfo::new("acme-web", "1.0.0", "acme_web");
 
-    let build_variant = |name: &str, asset_body: &[u8]| {
+    let build_variant = |name: &str, js_body: &[u8], wasm_body: &[u8], asset_body: &[u8]| {
         let pwa = tmp.path().join(name).join("pwa");
         let out = tmp.path().join(name).join("dist");
         fs::create_dir_all(pwa.join("assets")).unwrap();
         fs::write(pwa.join("index.html"), b"<!doctype html><h1>Acme</h1>").unwrap();
-        fs::write(pwa.join("assets/app.js"), b"export default () => 42;\n").unwrap();
-        fs::write(pwa.join("assets/app.wasm"), b"\x00asm\x01\x00\x00\x00").unwrap();
+        fs::write(pwa.join("assets/app.js"), js_body).unwrap();
+        fs::write(pwa.join("assets/app.wasm"), wasm_body).unwrap();
         fs::write(pwa.join("assets/banner.png"), asset_body).unwrap();
         let pkg = package_web_app(&WebPackageSpec {
             bundle: &BuiltWebBundle { pwa_dir: pwa.clone(), extension_dir: None },
             out_dir: &out,
             manifest: &manifest,
             info: &info,
+            host_modules: &["updater".to_owned()],
             formats: &[],
         })
         .expect("package web variant");
         assert!(pwa.join("nv_updater_config.json").is_file());
+        let sw_js = fs::read_to_string(&pkg.sw_script_path).expect("read sw.js");
+        let code_rev = pkg.sw_manifest.code_revision.as_deref().expect("code_revision present");
+        assert!(sw_js.contains(code_rev), "sw.js must embed code_revision");
+        assert!(
+            !sw_js.contains(pkg.sw_manifest.assets_hash.as_deref().unwrap()),
+            "sw.js must NOT embed assets_hash"
+        );
         pkg.sw_manifest
     };
 
-    let m1 = build_variant("v1", b"png-bytes-v1");
-    let m2 = build_variant("v2", b"png-bytes-v2-updated");
+    let m_v1 = build_variant("v1", b"export default () => 42;\n", b"\x00asm\x01\x00\x00\x00", b"png-v1");
+    let m_v1a = build_variant("v1a", b"export default () => 42;\n", b"\x00asm\x01\x00\x00\x00", b"png-v1a-updated");
+    let m_v2 = build_variant("v2", b"export default () => 99;\n", b"\x00asm\x01\x00\x00\x00\x00", b"png-v1a-updated");
 
-    assert_eq!(m1.sw_hash, m2.sw_hash, "sw_hash must stay identical on asset-only change");
-    assert_eq!(m1.wasm_hash, m2.wasm_hash, "wasm_hash must stay identical on asset-only change");
-    assert_ne!(m1.assets_hash, m2.assets_hash, "assets_hash must change when a static asset changes");
-    assert_ne!(m1.revision, m2.revision, "overall manifest revision must change");
+    // v1 -> v1a (asset-only): sw_hash, code_revision, wasm_hash stay identical; assets_hash changes!
+    assert_eq!(m_v1.sw_hash, m_v1a.sw_hash, "sw_hash must stay identical on asset-only change");
+    assert_eq!(m_v1.code_revision, m_v1a.code_revision, "code_revision must stay identical on asset-only change");
+    assert_eq!(m_v1.wasm_hash, m_v1a.wasm_hash, "wasm_hash must stay identical on asset-only change");
+    assert_ne!(m_v1.assets_hash, m_v1a.assets_hash, "assets_hash must change when a static asset changes");
+    assert_ne!(m_v1.revision, m_v1a.revision, "overall manifest revision must change");
+
+    // v1a -> v2 (WASM/JS code change): sw_hash, code_revision, and wasm_hash all change!
+    assert_ne!(m_v1a.sw_hash, m_v2.sw_hash, "sw_hash must change when WASM/JS code changes");
+    assert_ne!(m_v1a.code_revision, m_v2.code_revision, "code_revision must change when WASM/JS code changes");
+    assert_ne!(m_v1a.wasm_hash, m_v2.wasm_hash, "wasm_hash must change when WASM changes");
 }

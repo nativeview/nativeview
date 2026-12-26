@@ -9,9 +9,7 @@
 mod helpers;
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
 
 use nativeview_abi::NV_GUEST_ABI_VERSION;
 use nativeview_assets::{AssetManifest, AssetManifestEntry, ASSET_FLAG_BUNDLED};
@@ -25,16 +23,15 @@ use nativeview_tables::tables::core_tables_schema_hash;
 use nativeview_updater::config::{
     build_production_engine_from_config, UpdaterRuntimeConfig, UPDATER_CONFIG_FILENAME,
 };
-use nativeview_updater::native::swap::{
-    DesktopSwapper, NoopSwapVerifier, SwapPlan, SwapReconcileResult, SwapTargetKind,
-};
 use nativeview_updater::ota::slots::{BootToken, OtaSlotManager, SlotId};
 use nativeview_updater::{UpdateCheckOptions, UpdateKind, MAX_BOOT_ATTEMPTS};
 
 use helpers::{
-    compile_test_executable, extract_getting_started_updater_toml, find_file_with_ext,
-    make_synthetic_payload, read_tar_zst_file, run_nv, write_app_scaffold, write_build_inventory,
-    LoopbackServer, CANONICAL_MANIFEST_TOML,
+    exercise_real_process_swap_and_rollback, extract_getting_started_updater_toml,
+    find_file_with_ext, has_sparkle_compatible_macos_archive, make_synthetic_payload,
+    read_tar_zst_file, run_nv, verify_release_plan_s3_parity_for_stable_and_beta,
+    write_app_scaffold, write_build_inventory, zip_contains_entry_name, LoopbackServer,
+    CANONICAL_MANIFEST_TOML,
 };
 
 #[test]
@@ -106,8 +103,18 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     let bin_v2 = make_synthetic_payload(7, 256 * 1024, &[(1024, 0xAA), (8192, 0xBB), (65_536, 0xCC)]);
     fs::write(stage_lin_v1.join("acme-studio"), &bin_v1).unwrap();
     fs::write(stage_lin_v2.join("acme-studio"), &bin_v2).unwrap();
-    write_build_inventory(&stage_lin_v1, "linux", host_linux_triple, host_linux_arch, "1.0.0", "acme-studio", None);
-    write_build_inventory(&stage_lin_v2, "linux", host_linux_triple, host_linux_arch, "2.0.0", "acme-studio", None);
+    fs::write(stage_lin_v1.join("libnativeview_updater.so"), b"\x7fELF-updater-v1").unwrap();
+    fs::write(stage_lin_v2.join("libnativeview_updater.so"), b"\x7fELF-updater-v2").unwrap();
+    write_build_inventory(
+        &stage_lin_v1, "linux", host_linux_triple, host_linux_arch, "1.0.0", "acme-studio",
+        None, &["libnativeview_updater.so"], &["updater"],
+    );
+    write_build_inventory(
+        &stage_lin_v2, "linux", host_linux_triple, host_linux_arch, "2.0.0", "acme-studio",
+        None, &["libnativeview_updater.so"], &["updater"],
+    );
+    let lin_inv_raw = fs::read_to_string(stage_lin_v2.join("nv-build-inventory.json")).unwrap();
+    assert!(lin_inv_raw.contains("libnativeview_updater.so") && lin_inv_raw.contains("\"updater\""));
 
     let (dist_v1_lin, dist_v2_lin) = (root.join("dist-v1/linux"), root.join("dist-v2/linux"));
     run_nv(
@@ -131,17 +138,24 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     let lin_v1_tar = find_file_with_ext(&dist_v1_lin, ".tar.zst");
     let lin_embedded_cfg = read_tar_zst_file(&lin_v1_tar, UPDATER_CONFIG_FILENAME)
         .expect("Linux .tar.zst must embed nv_updater_config.json");
+    assert!(
+        read_tar_zst_file(&lin_v1_tar, "usr/lib/libnativeview_updater.so").is_some(),
+        "Linux .tar.zst must bundle usr/lib/libnativeview_updater.so"
+    );
     let lin_cfg_text = String::from_utf8(lin_embedded_cfg.clone()).unwrap();
     assert!(!lin_cfg_text.contains("PRIVATE KEY") && !lin_cfg_text.contains("private_key"));
+    assert!(lin_cfg_text.contains("\"updater\""), "embedded config must carry host_modules: {lin_cfg_text}");
 
-    // Windows packaging with inventory + a11y_dll + real persisted `MsixPackageIdentity`.
+    // Windows packaging with inventory + a11y_dll + nativeview_updater.dll + persisted `MsixPackageIdentity`.
     let stage_win_v2 = root.join("stage/windows-v2");
     fs::create_dir_all(&stage_win_v2).unwrap();
     fs::write(stage_win_v2.join("acme-studio.exe"), &bin_v2[..64 * 1024]).unwrap();
     fs::write(stage_win_v2.join("nativeview_accessibility_windows.dll"), b"MZ-a11y").unwrap();
+    fs::write(stage_win_v2.join("nativeview_updater.dll"), b"MZ-updater").unwrap();
     write_build_inventory(
         &stage_win_v2, "windows", "x86_64-pc-windows-msvc", "x86_64", "2.0.0",
         "acme-studio.exe", Some("nativeview_accessibility_windows.dll"),
+        &["nativeview_updater.dll"], &["updater"],
     );
     let dist_v2_win = root.join("dist-v2/windows");
     let mut win_envs: Vec<(&str, String)> = Vec::new();
@@ -177,6 +191,10 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
         &win_env_refs,
     );
     assert!(fs::read_to_string(find_file_with_ext(&dist_v2_win, ".appinstaller")).unwrap().contains("<AppInstaller"));
+    assert!(
+        zip_contains_entry_name(&find_file_with_ext(&dist_v2_win, ".zip"), "nativeview_updater.dll"),
+        "Windows .zip must bundle nativeview_updater.dll"
+    );
     let win_pkg_json: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(dist_v2_win.join("package-artifacts.json")).unwrap(),
     )
@@ -224,13 +242,22 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
             fs::create_dir_all(&stage_mac_v2).unwrap();
             fs::copy("/usr/bin/true", stage_mac_v1.join("acme-studio")).expect("copy mach-o v1");
             fs::copy("/usr/bin/true", stage_mac_v2.join("acme-studio")).expect("copy mach-o v2");
+            let updater_dylib = helpers::compile_test_dylib(&root.join("compiled-dylib"), "nativeview_updater");
+            fs::copy(&updater_dylib, stage_mac_v1.join("libnativeview_updater.dylib")).unwrap();
+            fs::copy(&updater_dylib, stage_mac_v2.join("libnativeview_updater.dylib")).unwrap();
             let mac_triple = if std::env::consts::ARCH == "aarch64" {
                 "aarch64-apple-darwin"
             } else {
                 "x86_64-apple-darwin"
             };
-            write_build_inventory(&stage_mac_v1, "macos", mac_triple, std::env::consts::ARCH, "1.0.0", "acme-studio", None);
-            write_build_inventory(&stage_mac_v2, "macos", mac_triple, std::env::consts::ARCH, "2.0.0", "acme-studio", None);
+            write_build_inventory(
+                &stage_mac_v1, "macos", mac_triple, std::env::consts::ARCH, "1.0.0", "acme-studio",
+                None, &["libnativeview_updater.dylib"], &["updater"],
+            );
+            write_build_inventory(
+                &stage_mac_v2, "macos", mac_triple, std::env::consts::ARCH, "2.0.0", "acme-studio",
+                None, &["libnativeview_updater.dylib"], &["updater"],
+            );
             let (dist_v1_mac, dist_v2_mac) = (root.join("dist-v1/macos"), root.join("dist-v2/macos"));
             run_nv(
                 &app_v1,
@@ -252,6 +279,10 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
             assert!(fs::read(&pkg_v2).unwrap().starts_with(b"xar!"), "real macOS .pkg XAR magic");
             let cfg_in_app = dist_v1_mac.join("acme-studio.app/Contents/Resources").join(UPDATER_CONFIG_FILENAME);
             assert!(cfg_in_app.is_file(), "macOS .app must embed Contents/Resources/nv_updater_config.json");
+            assert!(
+                dist_v2_mac.join("acme-studio.app/Contents/Frameworks/libnativeview_updater.dylib").is_file(),
+                "macOS .app must bundle Contents/Frameworks/libnativeview_updater.dylib"
+            );
             (
                 find_file_with_ext(&dist_v1_mac, ".tar.zst"),
                 find_file_with_ext(&dist_v2_mac, ".tar.zst"),
@@ -335,9 +366,12 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
         "--notes".into(), "Live E2E release 2.0.0".into(), "--key-id".into(), "prod-e2e".into(),
         "--private-key".into(), priv_key.to_str().unwrap().to_owned(),
         "--delta-dir".into(), delta_dir.to_str().unwrap().to_owned(),
-        "--sparkle".into(), "--sw-manifest".into(), stage_web_v2.to_str().unwrap().to_owned(),
+        "--sw-manifest".into(), stage_web_v2.to_str().unwrap().to_owned(),
         "--out-dir".into(), pub_dir.to_str().unwrap().to_owned(),
     ]);
+    if has_sparkle_compatible_macos_archive(&manifest_artifact_dirs) {
+        manifest_cmd.push("--sparkle".into());
+    }
     #[cfg(unix)]
     manifest_cmd.push("--appinstaller".into());
     let manifest_refs: Vec<&str> = manifest_cmd.iter().map(String::as_str).collect();
@@ -441,88 +475,7 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     assert_eq!(reconstructed_bytes, expected_v2_bytes, "reconstructed v2.0.0 must match bit-for-bit");
 
     // 6. Real compiled child-process DesktopSwapper swap (1.0.0 -> 2.0.0) & crash rollback (2.0.0 -> 2.0.1-bad).
-    let swap_dir = root.join("real-process-swap");
-    let compile_dir = swap_dir.join("compiled");
-    let exe_v1 = compile_test_executable(
-        &compile_dir,
-        "child_v1",
-        "fn main() { println!(\"v1.0.0\"); }\n",
-    );
-    let exe_v2_good = compile_test_executable(
-        &compile_dir,
-        "child_v2_good",
-        "fn main() {\n\
-         \x20 if let Ok(p) = std::env::var(\"NV_HEALTHY_MARKER\") { std::fs::write(p, \"healthy\\n\").unwrap(); }\n\
-         \x20 println!(\"v2.0.0\");\n\
-         }\n",
-    );
-    let exe_v2_bad = compile_test_executable(
-        &compile_dir,
-        "child_v2_bad",
-        "fn main() { eprintln!(\"simulated startup crash\"); std::process::exit(42); }\n",
-    );
-    let v2_good_bytes = fs::read(&exe_v2_good).unwrap();
-    let live_bin = swap_dir.join(format!("AcmeApp{}", std::env::consts::EXE_SUFFIX));
-    let backup_bin = swap_dir.join(format!("AcmeApp{}.bak", std::env::consts::EXE_SUFFIX));
-    fs::copy(&exe_v1, &live_bin).unwrap();
-
-    let now_s = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let swapper = DesktopSwapper::new(swap_dir.join("state"), Box::new(NoopSwapVerifier));
-    let marker_path = swapper.healthy_marker_path();
-
-    let spawn_real_child = |target: &Path| {
-        let status = Command::new(target)
-            .env("NV_HEALTHY_MARKER", &marker_path)
-            .status()
-            .expect("spawn compiled swap target");
-        Ok(status.code().unwrap_or(-1))
-    };
-
-    let staged_good = swap_dir.join("staged-v2-good");
-    fs::copy(&exe_v2_good, &staged_good).unwrap();
-    let promote = swapper
-        .swap_and_verify(
-            &SwapPlan {
-                target_path: live_bin.clone(),
-                staged_path: staged_good,
-                backup_path: backup_bin.clone(),
-                from_version: "1.0.0".into(),
-                to_version: "2.0.0".into(),
-                kind: SwapTargetKind::LinuxAppImageOrBinary,
-                created_unix_s: now_s,
-            },
-            spawn_real_child,
-        )
-        .expect("real child swap 1.0.0 -> 2.0.0");
-    assert_eq!(promote, SwapReconcileResult::ConfirmedHealthy { version: "2.0.0".into() });
-    assert!(!backup_bin.exists());
-    let live_out = Command::new(&live_bin).output().expect("exec live v2.0.0");
-    assert_eq!(String::from_utf8_lossy(&live_out.stdout).trim(), "v2.0.0");
-
-    let staged_bad = swap_dir.join("staged-v2-bad");
-    fs::copy(&exe_v2_bad, &staged_bad).unwrap();
-    let rolled_back = swapper
-        .swap_and_verify(
-            &SwapPlan {
-                target_path: live_bin.clone(),
-                staged_path: staged_bad,
-                backup_path: backup_bin,
-                from_version: "2.0.0".into(),
-                to_version: "2.0.1".into(),
-                kind: SwapTargetKind::LinuxAppImageOrBinary,
-                created_unix_s: now_s,
-            },
-            spawn_real_child,
-        )
-        .expect("real crashing child rollback");
-    assert_eq!(
-        rolled_back,
-        SwapReconcileResult::RolledBack {
-            restored_version: "2.0.0".into(),
-            failed_version: "2.0.1".into(),
-        }
-    );
-    assert_eq!(fs::read(&live_bin).unwrap(), v2_good_bytes, "restored binary must match v2.0.0");
+    exercise_real_process_swap_and_rollback(root);
 
     // 7. Real OTA `NVAM0001` download via `build_production_engine_from_config` + `BootToken` confirmation.
     let mut ota_cfg = runtime_cfg;
@@ -588,6 +541,9 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
         format!("releases/acme/2.0.0/{}", delta_file.file_name().unwrap().to_str().unwrap())
     );
     assert_eq!(expected_s3_feed_key, "releases/acme/latest.json");
+    verify_release_plan_s3_parity_for_stable_and_beta(
+        root, &app_v2, &pub_dir, &server.base_url, &priv_key,
+    );
 
     let wf_path = app_v2.join(".github/workflows/release.yml");
     run_nv(

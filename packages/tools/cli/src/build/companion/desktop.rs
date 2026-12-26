@@ -32,7 +32,7 @@ pub(crate) fn build_desktop_companion_shell(
     shell: HostShell,
     release: bool,
     modules: &[String],
-) -> Result<(PathBuf, Option<PathBuf>), String> {
+) -> Result<(PathBuf, Option<PathBuf>, Vec<PathBuf>), String> {
     let host_dir = shell
         .cmake_host_dir()
         .ok_or_else(|| format!("shell '{}' has no CMake host directory", shell.as_str()))?;
@@ -98,7 +98,15 @@ pub(crate) fn build_desktop_companion_shell(
 
     let binary = locate_cmake_shell_binary(&build_dir, target_name, profile, env::consts::EXE_SUFFIX)
         .ok_or_else(|| format!("missing built companion shell '{target_name}' in '{}'", build_dir.display()))?;
-    Ok((binary, win_a11y.map(|(d, _)| d)))
+    let a11y = win_a11y.map(|(d, _)| d);
+    let mut rt_libs = crate::build::package::inventory::collect_staged_runtime_libs(&binary, &[]);
+    if let Some(ref d) = a11y
+        && !rt_libs.iter().any(|p| p.file_name() == d.file_name())
+    {
+        rt_libs.push(d.clone());
+    }
+    rt_libs.sort();
+    Ok((binary, a11y, rt_libs))
 }
 
 pub(crate) fn build_windows_companion(
@@ -109,7 +117,7 @@ pub(crate) fn build_windows_companion(
 ) -> Result<BuiltAppArtifact, String> {
     ensure_matching_host_os(BuildTarget::Windows)?;
     let signing = resolve_windows_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv)?;
-    let (shell_bin, a11y_dll) = build_desktop_companion_shell(
+    let (shell_bin, a11y_dll, rt_libs) = build_desktop_companion_shell(
         sdk_root,
         &app.target_directory,
         HostShell::Windows,
@@ -129,6 +137,8 @@ pub(crate) fn build_windows_companion(
         shell_binary: &shell_bin,
         app_dylib: None,
         a11y_dll: a11y_dll.as_deref(),
+        runtime_libs: &rt_libs,
+        host_modules: &app.host_modules,
         extra_files: &[],
         arch,
         formats: &[PackageFormat::Msix, PackageFormat::Zip],
@@ -173,7 +183,7 @@ pub(crate) fn build_linux_companion(
 ) -> Result<BuiltAppArtifact, String> {
     ensure_matching_host_os(BuildTarget::Linux)?;
     let signing = resolve_linux_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv)?;
-    let (shell_bin, _) = build_desktop_companion_shell(
+    let (shell_bin, _, rt_libs) = build_desktop_companion_shell(
         sdk_root,
         &app.target_directory,
         HostShell::Gtk,
@@ -182,6 +192,8 @@ pub(crate) fn build_linux_companion(
     )?;
 
     let info = app.manifest_app_info();
+    let arch = crate::build::package::inventory::detect_native_binary_arch(&shell_bin)
+        .unwrap_or(env::consts::ARCH);
     let packaged = package_linux_app(&LinuxPackageSpec {
         out_dir: &plan.out_dir,
         manifest_dir: &app.manifest_dir,
@@ -189,8 +201,10 @@ pub(crate) fn build_linux_companion(
         info: &info,
         shell_binary: &shell_bin,
         app_dylib: None,
+        runtime_libs: &rt_libs,
+        host_modules: &app.host_modules,
         extra_files: &[],
-        arch: env::consts::ARCH,
+        arch,
         formats: &[PackageFormat::AppImage],
         signing: &signing,
         include_assets: false,

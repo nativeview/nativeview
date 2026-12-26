@@ -13,6 +13,7 @@ pub(super) fn write_nv_cli_bootstrap(out: &mut String) {
     let _ = writeln!(out, "          set -euo pipefail");
     let _ = writeln!(out, "          if [ -f packages/tools/cli/Cargo.toml ]; then");
     let _ = writeln!(out, "            cargo build --locked --release -p nativeview-cli --bin nv");
+    let _ = writeln!(out, "            export PATH=\"$(pwd)/target/release:$PATH\"");
     let _ = writeln!(out, "            echo \"$(pwd)/target/release\" >> \"$GITHUB_PATH\"");
     let _ = writeln!(out, "          else");
     let _ = writeln!(

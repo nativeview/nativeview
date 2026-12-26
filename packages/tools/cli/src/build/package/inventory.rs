@@ -1,9 +1,12 @@
 //! Typed `nv-build-inventory.json` emitted by `nv build` and consumed by
 //! `nv package --from-build` so CI packaging runners receive exact version, target triple,
-//! architecture, executable, app dylib, runtime libraries (including `a11y_dll`), and assets.
+//! architecture, executable, app dylib, runtime libraries (including `a11y_dll` and
+//! `libnativeview_updater.*`), enabled `host_modules`, and assets.
 
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
@@ -43,9 +46,13 @@ pub(crate) struct BuildInventory {
     /// Path to the built app `cdylib`, if dynamically linked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_dylib_path: Option<PathBuf>,
-    /// Additional runtime shared libraries (including Windows accessibility DLL) staged alongside the app.
+    /// Additional runtime shared libraries (e.g. `libnativeview_updater.*`, `nv_accessibility_windows.dll`,
+    /// `libnv_runtime.*`) staged alongside the app.
     #[serde(default)]
     pub runtime_libs: Vec<PathBuf>,
+    /// Enabled native host modules linked into the host shell (e.g. `["camera", "updater"]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_modules: Vec<String>,
     /// Explicit Windows accessibility DLL path when staged (also recorded in `runtime_libs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub a11y_dll: Option<PathBuf>,
@@ -56,6 +63,152 @@ pub(crate) struct BuildInventory {
 
 fn relativize_to(base_dir: &Path, path: &Path) -> PathBuf {
     path.strip_prefix(base_dir).map(Path::to_path_buf).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn ends_with_ci(s: &str, suffix: &str) -> bool {
+    let Some(start) = s.len().checked_sub(suffix.len()) else {
+        return false;
+    };
+    s.is_char_boundary(start) && s[start..].eq_ignore_ascii_case(suffix)
+}
+
+/// Returns `true` when `filename` is a shared runtime library (`.dylib`, `.so`, `.so.<ver>`, `.dll`).
+#[must_use]
+pub(crate) fn is_shared_runtime_lib_filename(filename: &str) -> bool {
+    if filename.starts_with('.') {
+        return false;
+    }
+    if ends_with_ci(filename, ".dylib")
+        || ends_with_ci(filename, ".dll")
+        || ends_with_ci(filename, ".so")
+    {
+        return true;
+    }
+    if let Some((_, tail)) = filename.rsplit_once(".so.") {
+        return !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    }
+    false
+}
+
+/// Collects all runtime shared libraries staged beside `shell_binary` (excluding any filenames
+/// in `exclude_filenames` and app `libnv_app.*` / `nv_app.*`), sorted deterministically.
+#[must_use]
+pub(crate) fn collect_staged_runtime_libs(
+    shell_binary: &Path,
+    exclude_filenames: &[&str],
+) -> Vec<PathBuf> {
+    let Some(dir) = shell_binary.parent() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !is_shared_runtime_lib_filename(name) {
+            continue;
+        }
+        if name.eq_ignore_ascii_case("libnv_app.dylib")
+            || name.eq_ignore_ascii_case("libnv_app.so")
+            || name.eq_ignore_ascii_case("nv_app.dll")
+            || exclude_filenames.iter().any(|ex| name.eq_ignore_ascii_case(ex))
+        {
+            continue;
+        }
+        found.push(path);
+    }
+    found.sort();
+    found
+}
+
+/// Detects the CPU architecture directly from a native ELF, PE, or Mach-O binary header
+/// (reading only the initial header bytes, never the entire binary).
+#[must_use]
+pub(crate) fn detect_native_binary_arch(path: &Path) -> Option<&'static str> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut bytes = [0u8; 256];
+    let n = file.read(&mut bytes).ok()?;
+    let hdr = &bytes[..n];
+    if hdr.len() >= 20 && &hdr[0..4] == b"\x7fELF" {
+        let machine = match hdr[5] {
+            1 => u16::from_le_bytes([hdr[18], hdr[19]]),
+            2 => u16::from_be_bytes([hdr[18], hdr[19]]),
+            _ => return None,
+        };
+        return match machine {
+            0x003E => Some("x86_64"),
+            0x00B7 => Some("aarch64"),
+            0x0028 => Some("arm"),
+            0x0003 => Some("x86"),
+            0x00F3 => Some("riscv64"),
+            _ => None,
+        };
+    }
+    if hdr.len() >= 64 && &hdr[0..2] == b"MZ" {
+        let pe_off = u32::from_le_bytes([hdr[60], hdr[61], hdr[62], hdr[63]]) as usize;
+        if let Some(sig) = hdr.get(pe_off..pe_off.saturating_add(6))
+            && &sig[0..4] == b"PE\0\0"
+        {
+            let machine = u16::from_le_bytes([sig[4], sig[5]]);
+            return match machine {
+                0x8664 => Some("x86_64"),
+                0xAA64 => Some("aarch64"),
+                0x014C => Some("x86"),
+                _ => None,
+            };
+        }
+        // PE header offset may lie beyond 256 bytes; read at pe_off if needed.
+        if pe_off >= hdr.len() && pe_off < 65_536 {
+            use std::io::{Seek, SeekFrom};
+            if file.seek(SeekFrom::Start(pe_off as u64)).is_ok() {
+                let mut pe_hdr = [0u8; 6];
+                if file.read_exact(&mut pe_hdr).is_ok() && &pe_hdr[0..4] == b"PE\0\0" {
+                    let machine = u16::from_le_bytes([pe_hdr[4], pe_hdr[5]]);
+                    return match machine {
+                        0x8664 => Some("x86_64"),
+                        0xAA64 => Some("aarch64"),
+                        0x014C => Some("x86"),
+                        _ => None,
+                    };
+                }
+            }
+        }
+        return None;
+    }
+    if hdr.len() >= 8 {
+        let magic = [hdr[0], hdr[1], hdr[2], hdr[3]];
+        if matches!(
+            magic,
+            [0xCA, 0xFE, 0xBA, 0xBE]
+                | [0xBE, 0xBA, 0xFE, 0xCA]
+                | [0xCA, 0xFE, 0xBA, 0xBF]
+                | [0xBF, 0xBA, 0xFE, 0xCA]
+        ) {
+            return Some("universal");
+        }
+        let cputype = match magic {
+            [0xCF, 0xFA, 0xED, 0xFE] | [0xCE, 0xFA, 0xED, 0xFE] => {
+                u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]])
+            }
+            [0xFE, 0xED, 0xFA, 0xCF] | [0xFE, 0xED, 0xFA, 0xCE] => {
+                u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]])
+            }
+            _ => return None,
+        };
+        return match cputype {
+            0x0100_000C => Some("aarch64"),
+            0x0100_0007 => Some("x86_64"),
+            _ => None,
+        };
+    }
+    None
 }
 
 impl BuildInventory {
@@ -157,9 +310,30 @@ impl BuildInventory {
             .filter(|p| a11y.as_ref() != Some(p))
             .collect()
     }
+
+    /// Resolves ALL runtime shared libraries recorded in `runtime_libs` (plus `a11y_dll` if not
+    /// already present), deduplicated deterministically.
+    #[must_use]
+    pub(crate) fn resolved_all_runtime_libs(&self, base_dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::with_capacity(self.runtime_libs.len() + 1);
+        for p in &self.runtime_libs {
+            let resolved = Self::resolve_path(base_dir, p);
+            if !out.contains(&resolved) {
+                out.push(resolved);
+            }
+        }
+        if let Some(ref a11y) = self.a11y_dll {
+            let resolved = Self::resolve_path(base_dir, a11y);
+            if !out.contains(&resolved) {
+                out.push(resolved);
+            }
+        }
+        out
+    }
 }
 
 /// Emits `<out_dir>/nv-build-inventory.json` for a completed `nv build` output.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_build_inventory(
     out_dir: &Path,
     target: BuildTarget,
@@ -168,6 +342,7 @@ pub(crate) fn emit_build_inventory(
     built: &BuiltAppArtifact,
     runtime_libs: &[PathBuf],
     a11y_dll: Option<&Path>,
+    host_modules: &[String],
 ) -> Result<Option<PathBuf>, String> {
     let app_name = manifest.resolved_name(info);
     let executable_name = manifest.resolved_executable(info);
@@ -189,9 +364,12 @@ pub(crate) fn emit_build_inventory(
         }
         BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {
             let assets = out_dir.join("assets");
+            let arch = detect_native_binary_arch(shell_binary)
+                .unwrap_or(env::consts::ARCH)
+                .to_owned();
             (
                 host_target_triple().map(str::to_owned),
-                env::consts::ARCH.to_owned(),
+                arch,
                 Some(relativize_to(out_dir, shell_binary)),
                 app_dylib.as_deref().map(|p| relativize_to(out_dir, p)),
                 assets.is_dir().then(|| relativize_to(out_dir, &assets)),
@@ -238,9 +416,24 @@ pub(crate) fn emit_build_inventory(
         | BuiltAppArtifact::CompanionPackage { .. } => return Ok(None),
     };
 
-    let rel_runtime_libs: Vec<PathBuf> =
+    let mut rel_runtime_libs: Vec<PathBuf> =
         runtime_libs.iter().map(|p| relativize_to(out_dir, p)).collect();
     let rel_a11y = a11y_dll.map(|p| relativize_to(out_dir, p));
+    if let Some(ref a11y_rel) = rel_a11y
+        && !rel_runtime_libs.contains(a11y_rel)
+    {
+        rel_runtime_libs.push(a11y_rel.clone());
+    }
+    rel_runtime_libs.sort();
+    rel_runtime_libs.dedup();
+
+    let norm_modules: Vec<String> = host_modules
+        .iter()
+        .map(|m| m.trim().to_owned())
+        .filter(|m| !m.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
 
     let inv = BuildInventory {
         schema_version: BUILD_INVENTORY_SCHEMA_VERSION,
@@ -254,6 +447,7 @@ pub(crate) fn emit_build_inventory(
         executable_path,
         app_dylib_path,
         runtime_libs: rel_runtime_libs,
+        host_modules: norm_modules,
         a11y_dll: rel_a11y,
         assets_dir,
     };
@@ -265,7 +459,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_inventory_round_trips_and_resolves_a11y_dll() {
+    fn build_inventory_round_trips_runtime_libs_and_host_modules() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let inv = BuildInventory {
             schema_version: BUILD_INVENTORY_SCHEMA_VERSION,
@@ -280,8 +474,9 @@ mod tests {
             app_dylib_path: Some(PathBuf::from("acme_studio.dll")),
             runtime_libs: vec![
                 PathBuf::from("nativeview_accessibility_windows.dll"),
-                PathBuf::from("extra_runtime.dll"),
+                PathBuf::from("nativeview_updater.dll"),
             ],
+            host_modules: vec!["camera".to_owned(), "updater".to_owned()],
             a11y_dll: Some(PathBuf::from("nativeview_accessibility_windows.dll")),
             assets_dir: Some(PathBuf::from("assets")),
         };
@@ -299,7 +494,27 @@ mod tests {
         );
         assert_eq!(
             loaded.resolved_extra_runtime_libs(&base),
-            vec![tmp.path().join("extra_runtime.dll")]
+            vec![tmp.path().join("nativeview_updater.dll")]
         );
+        assert_eq!(loaded.host_modules, vec!["camera", "updater"]);
+    }
+
+    #[test]
+    fn collects_staged_runtime_libs_and_excludes_app_cdylib() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let shell = tmp.path().join("nv_macos_shell");
+        fs::write(&shell, b"bin").unwrap();
+        fs::write(tmp.path().join("libnativeview_updater.dylib"), b"upd").unwrap();
+        fs::write(tmp.path().join("libnv_runtime.dylib"), b"rt").unwrap();
+        fs::write(tmp.path().join("libnv_app.dylib"), b"app").unwrap();
+        fs::write(tmp.path().join("libmy_app.dylib"), b"my-app").unwrap();
+        fs::write(tmp.path().join("README.txt"), b"txt").unwrap();
+
+        let libs = collect_staged_runtime_libs(&shell, &["libmy_app.dylib"]);
+        let names: Vec<&str> = libs
+            .iter()
+            .filter_map(|p| p.file_name().and_then(|n| n.to_str()))
+            .collect();
+        assert_eq!(names, vec!["libnativeview_updater.dylib", "libnv_runtime.dylib"]);
     }
 }

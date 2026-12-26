@@ -34,9 +34,9 @@ use crate::build::web_bundle::BuiltWebBundle;
 use crate::cargo_env::absolutize_path_from;
 
 use super::discover::{
-    find_prebuilt_binary, find_prebuilt_dylib, find_prebuilt_windows_a11y_dll,
-    find_universal_slices, load_lightweight_manifest_info, parse_windows_arch,
-    resolve_target_arch_for_from_build,
+    find_prebuilt_binary, find_prebuilt_dylib, find_prebuilt_runtime_libs,
+    find_prebuilt_windows_a11y_dll, find_universal_slices, load_lightweight_manifest_info,
+    parse_windows_arch, resolve_target_arch_for_from_build,
 };
 use super::{format_packaged_summary, resolve_linux_formats, resolve_windows_formats};
 
@@ -46,7 +46,7 @@ pub(super) fn run_from_build_package(
     formats: &[PackageFormat],
     from_build: &Path,
     cwd: &Path,
-    companion_override: Option<(PathBuf, NvManifest, ManifestAppInfo)>,
+    companion_override: Option<(PathBuf, NvManifest, ManifestAppInfo, Vec<String>)>,
 ) -> Result<String, String> {
     let inventory_opt = BuildInventory::read_optional(from_build)?;
     if let Some((_, ref inv)) = inventory_opt
@@ -60,7 +60,7 @@ pub(super) fn run_from_build_package(
         ));
     }
 
-    let (manifest_dir, manifest, mut info) = if let Some(ctx) = companion_override {
+    let (manifest_dir, manifest, mut info, fallback_modules) = if let Some(ctx) = companion_override {
         ctx
     } else {
         let app_dir = args
@@ -68,11 +68,17 @@ pub(super) fn run_from_build_package(
             .as_deref()
             .map(|p| absolutize_path_from(p, cwd))
             .unwrap_or_else(|| cwd.to_path_buf());
-        load_lightweight_manifest_info(
+        let (dir, m, i) = load_lightweight_manifest_info(
             &app_dir,
             inventory_opt.as_ref().map(|(_, inv)| inv.version.as_str()),
-        )?
+        )?;
+        (dir, m, i, Vec::new())
     };
+    let host_modules: Vec<String> = inventory_opt
+        .as_ref()
+        .map(|(_, inv)| inv.host_modules.clone())
+        .filter(|m| !m.is_empty())
+        .unwrap_or(fallback_modules);
     if let Some((_, ref inv)) = inventory_opt {
         info.package_version = inv.version.clone();
     }
@@ -131,20 +137,19 @@ pub(super) fn run_from_build_package(
                 release, &manifest_dir, &OsEnv,
             )?;
             let pkg_id = resolve_macos_pkg_signing_identity(&manifest, &OsEnv);
-            let (slices, dylib_slices) = if args.universal {
-                let (b, d) = find_universal_slices(from_build, &exe, &info.lib_name)?;
-                (Some(b), d)
+            let discovered_universal = if args.universal {
+                Some(find_universal_slices(from_build, &exe, &info.lib_name)?)
             } else {
-                (None, None)
+                None
             };
-            let shell_bin = if let Some(ref s) = slices {
-                s[0].clone()
+            let shell_bin = if let Some(ref u) = discovered_universal {
+                u.bin_slices[0].clone()
             } else if let Some(p) = inv_binary()? {
                 p
             } else {
                 find_prebuilt_binary(from_build, &exe, false)?
             };
-            let dylib = if dylib_slices.is_some() {
+            let dylib = if discovered_universal.as_ref().is_some_and(|u| u.dylib_slices.is_some()) {
                 None
             } else if let Some(p) = inv_dylib()? {
                 Some(p)
@@ -153,7 +158,22 @@ pub(super) fn run_from_build_package(
             } else {
                 None
             };
-            if args.universal && slices.is_none() && !is_macho_universal_binary(&shell_bin) {
+            let runtime_libs = if discovered_universal.is_some() {
+                Vec::new()
+            } else if let Some((ref base, ref inv)) = inventory_opt {
+                inv.resolved_all_runtime_libs(base)
+            } else {
+                find_prebuilt_runtime_libs(&shell_bin, dylib.as_deref())
+            };
+            let effective_modules = discovered_universal
+                .as_ref()
+                .map(|u| u.host_modules.clone())
+                .filter(|m| !m.is_empty())
+                .unwrap_or(host_modules);
+            if args.universal
+                && discovered_universal.is_none()
+                && !is_macho_universal_binary(&shell_bin)
+            {
                 return Err(format!(
                     "--universal requested, but '{}' is not a Mach-O universal binary",
                     shell_bin.display()
@@ -161,12 +181,29 @@ pub(super) fn run_from_build_package(
             }
             let build_num = args.build_number.as_deref().map(validate_build_number).transpose()?;
             let spec = MacosPackageSpec {
-                out_dir: &out_dir, manifest_dir: &manifest_dir, manifest: &manifest, info: &info,
-                shell: HostShell::Macos, shell_binary: &shell_bin,
-                universal_inputs: slices.as_deref(), app_dylib: dylib.as_deref(),
-                universal_dylib_inputs: dylib_slices.as_deref(),
-                build_number: build_num.as_deref(), strip_symbols: false, formats: &mac_formats,
-                signing: &signing, pkg_installer_identity: pkg_id.as_deref(), channel: &channel,
+                out_dir: &out_dir,
+                manifest_dir: &manifest_dir,
+                manifest: &manifest,
+                info: &info,
+                shell: HostShell::Macos,
+                shell_binary: &shell_bin,
+                universal_inputs: discovered_universal.as_ref().map(|u| u.bin_slices.as_slice()),
+                app_dylib: dylib.as_deref(),
+                universal_dylib_inputs: discovered_universal
+                    .as_ref()
+                    .and_then(|u| u.dylib_slices.as_deref()),
+                runtime_libs: &runtime_libs,
+                universal_runtime_libs: discovered_universal
+                    .as_ref()
+                    .map(|u| &u.runtime_lib_slices)
+                    .filter(|m| !m.is_empty()),
+                host_modules: &effective_modules,
+                build_number: build_num.as_deref(),
+                strip_symbols: false,
+                formats: &mac_formats,
+                signing: &signing,
+                pkg_installer_identity: pkg_id.as_deref(),
+                channel: &channel,
             };
             if args.dry_run {
                 return Ok(format_macos_package_plan(&spec));
@@ -196,13 +233,15 @@ pub(super) fn run_from_build_package(
                 }
                 None => None,
             };
-            let extra_libs = inventory_opt
-                .as_ref()
-                .map(|(base, inv)| inv.resolved_extra_runtime_libs(base))
-                .unwrap_or_default();
+            let runtime_libs = if let Some((ref base, ref inv)) = inventory_opt {
+                inv.resolved_all_runtime_libs(base)
+            } else {
+                find_prebuilt_runtime_libs(&shell_bin, dylib.as_deref())
+            };
             let out = package_linux_app(&LinuxPackageSpec {
                 out_dir: &out_dir, manifest_dir: &manifest_dir, manifest: &manifest, info: &info,
-                shell_binary: &shell_bin, app_dylib: dylib.as_deref(), extra_files: &extra_libs,
+                shell_binary: &shell_bin, app_dylib: dylib.as_deref(), runtime_libs: &runtime_libs,
+                host_modules: &host_modules, extra_files: &[],
                 arch: &arch, formats: &lin_formats, signing: &signing,
                 include_assets: manifest_dir.join("assets").is_dir(),
             })?;
@@ -239,14 +278,19 @@ pub(super) fn run_from_build_package(
                 .as_ref()
                 .and_then(|(base, inv)| inv.resolved_a11y_dll(base))
                 .or_else(|| find_prebuilt_windows_a11y_dll(from_build));
-            let extra_libs = inventory_opt
-                .as_ref()
-                .map(|(base, inv)| inv.resolved_extra_runtime_libs(base))
-                .unwrap_or_default();
+            let runtime_libs = if let Some((ref base, ref inv)) = inventory_opt {
+                inv.resolved_extra_runtime_libs(base)
+            } else {
+                find_prebuilt_runtime_libs(&shell_bin, dylib.as_deref())
+                    .into_iter()
+                    .filter(|p| a11y_dll.as_ref() != Some(p))
+                    .collect()
+            };
             let out = package_windows_app(&WindowsPackageSpec {
                 out_dir: &out_dir, manifest_dir: &manifest_dir, manifest: &manifest, info: &info,
                 shell_binary: &shell_bin, app_dylib: dylib.as_deref(),
-                a11y_dll: a11y_dll.as_deref(), extra_files: &extra_libs, arch,
+                a11y_dll: a11y_dll.as_deref(), runtime_libs: &runtime_libs,
+                host_modules: &host_modules, extra_files: &[], arch,
                 formats: &win_formats, signing: &signing,
                 include_assets: manifest_dir.join("assets").is_dir(),
             })?;
@@ -275,7 +319,8 @@ pub(super) fn run_from_build_package(
                 extension_dir: extension_dir.is_dir().then_some(extension_dir),
             };
             let out = package_web_app(&WebPackageSpec {
-                bundle: &bundle, out_dir: &out_dir, manifest: &manifest, info: &info, formats,
+                bundle: &bundle, out_dir: &out_dir, manifest: &manifest, info: &info,
+                host_modules: &host_modules, formats,
             })?;
             let manifest_path = PackageManifest::upsert_and_write(
                 &out_dir, &manifest.resolved_name(&info), &manifest.resolved_id(&info),

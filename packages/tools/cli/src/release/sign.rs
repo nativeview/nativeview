@@ -2,7 +2,8 @@
 //! signing, and `--verify <PUBKEY>` verification.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use base64::engine::general_purpose::STANDARD;
@@ -323,7 +324,9 @@ pub fn run_sign(opts: &SignOptions, env: &dyn EnvLookup) -> Result<SignReport, S
 
     let mut sums_content = String::new();
     let mut artifacts = Vec::with_capacity(collected.len());
+    let mut staged_writes: Vec<(PathBuf, Vec<u8>)> = Vec::with_capacity(collected.len() + 2);
 
+    // Prepare all checksums and signatures in memory before writing anything to disk.
     for (filename, path) in collected {
         let (sha256, size_bytes) = sha256_file_hex(&path).map_err(|e| e.to_string())?;
         sums_content.push_str(&format!("{sha256}  {filename}\n"));
@@ -331,10 +334,7 @@ pub fn run_sign(opts: &SignOptions, env: &dyn EnvLookup) -> Result<SignReport, S
         let (signature_path, signature_base64) = if let Some(ref der) = key_der {
             let sig_b64 = sign_artifact_file_base64(der, &path)?;
             let sig_p = sig_path_for(&path);
-            if !opts.dry_run {
-                fs::write(&sig_p, format!("{sig_b64}\n"))
-                    .map_err(|e| format!("failed to write '{}': {e}", sig_p.display()))?;
-            }
+            staged_writes.push((sig_p.clone(), format!("{sig_b64}\n").into_bytes()));
             (Some(sig_p), Some(sig_b64))
         } else {
             (None, None)
@@ -350,26 +350,20 @@ pub fn run_sign(opts: &SignOptions, env: &dyn EnvLookup) -> Result<SignReport, S
         });
     }
 
+    staged_writes.push((sums_path.clone(), sums_content.as_bytes().to_vec()));
     let sums_signature_path = if let Some(ref der) = key_der {
         let sums_sig_b64 = sign_ed25519_base64(der, sums_content.as_bytes())
             .map_err(|e| format!("failed to sign {SHA256SUMS_FILENAME}: {e}"))?;
         let sums_sig_path = sig_path_for(&sums_path);
-        if !opts.dry_run {
-            ensure_parent_dir(&sums_path)?;
-            fs::write(&sums_path, sums_content.as_bytes())
-                .map_err(|e| format!("failed to write '{}': {e}", sums_path.display()))?;
-            fs::write(&sums_sig_path, format!("{sums_sig_b64}\n"))
-                .map_err(|e| format!("failed to write '{}': {e}", sums_sig_path.display()))?;
-        }
+        staged_writes.push((sums_sig_path.clone(), format!("{sums_sig_b64}\n").into_bytes()));
         Some(sums_sig_path)
     } else {
-        if !opts.dry_run {
-            ensure_parent_dir(&sums_path)?;
-            fs::write(&sums_path, sums_content.as_bytes())
-                .map_err(|e| format!("failed to write '{}': {e}", sums_path.display()))?;
-        }
         None
     };
+
+    if !opts.dry_run {
+        publish_files_atomically(&staged_writes, opts.force)?;
+    }
 
     Ok(SignReport {
         sums_path,
@@ -378,6 +372,75 @@ pub fn run_sign(opts: &SignOptions, env: &dyn EnvLookup) -> Result<SignReport, S
         artifacts,
         dry_run: opts.dry_run,
     })
+}
+
+/// Publishes a batch of `(dest_path, bytes)` outputs atomically:
+/// - When `force == false`: uses `create_new(true)` for every file and rolls back any newly
+///   created files on error so partial failures never leave half-written outputs.
+/// - When `force == true`: writes every payload into unique sibling temp files first, then
+///   atomically renames each temp file into place (cleaning up all temp files on any error).
+fn publish_files_atomically(writes: &[(PathBuf, Vec<u8>)], force: bool) -> Result<(), String> {
+    for (dest, _) in writes {
+        ensure_parent_dir(dest)?;
+    }
+    if !force {
+        let mut created: Vec<&Path> = Vec::with_capacity(writes.len());
+        for (dest, bytes) in writes {
+            let res = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dest)
+                .and_then(|mut f| f.write_all(bytes));
+            if let Err(e) = res {
+                for path in created {
+                    let _ = fs::remove_file(path);
+                }
+                return Err(format!("failed to write '{}': {e}", dest.display()));
+            }
+            created.push(dest.as_path());
+        }
+        return Ok(());
+    }
+
+    let pid = std::process::id();
+    let mut temps: Vec<(PathBuf, &Path)> = Vec::with_capacity(writes.len());
+    for (idx, (dest, bytes)) in writes.iter().enumerate() {
+        let name = dest
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("output");
+        let tmp = dest
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(format!(".{name}.{pid}.{idx}.nvtmp"));
+        let res = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .and_then(|mut f| f.write_all(bytes));
+        if let Err(e) = res {
+            let _ = fs::remove_file(&tmp);
+            for (t, _) in temps {
+                let _ = fs::remove_file(&t);
+            }
+            return Err(format!("failed staging temp file '{}': {e}", tmp.display()));
+        }
+        temps.push((tmp, dest.as_path()));
+    }
+
+    for (idx, (tmp, dest)) in temps.iter().enumerate() {
+        if let Err(e) = fs::rename(tmp, dest) {
+            for (rem_tmp, _) in &temps[idx..] {
+                let _ = fs::remove_file(rem_tmp);
+            }
+            return Err(format!(
+                "failed publishing '{}' -> '{}': {e}",
+                tmp.display(),
+                dest.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Parses a `SHA256SUMS.txt` document into `(sha256_hex, filename)` pairs, validating format,

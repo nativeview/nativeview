@@ -789,6 +789,8 @@ team_id = "A1B2C3D4E5"
         shell: HostShell::Macos,
         shell_binary: &shell_bin,
         app_dylib: Some(&app_dylib),
+        runtime_libs: &[],
+        host_modules: &[],
         build_number: None,
         strip_symbols: false,
         signing: &signing,

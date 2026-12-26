@@ -35,11 +35,11 @@ use std::time::Duration;
 
 use nativeview_cli::manifest::{DeployChannel, NvManifest};
 
-use crate::build::package::{PackageManifest, PACKAGE_ARTIFACTS_FILENAME};
+use crate::build::package::{PackageFormat, PackageManifest, PACKAGE_ARTIFACTS_FILENAME};
 use crate::net::{
     send_with_retry, EnvLookup, HttpRequest, HttpResponse, HttpTransport, RetryPolicy, SecretValue,
 };
-use crate::release::sha256_file_hex;
+use crate::release::{sha256_file_hex, ReleasePublicationPlan, RELEASE_PLAN_FILENAME};
 
 pub(crate) use google_play::PlayReleaseStatus;
 
@@ -285,11 +285,10 @@ pub(crate) fn run_deploy_all_default(
 
 /// Discovers deployable artifacts from `artifacts_dir` in deterministic order.
 ///
-/// When `package-artifacts.json` is present, it is treated as the authoritative inventory:
-/// every registered file artifact's size and SHA-256 digest is verified on disk, and only
-/// registered artifacts plus explicitly known release sidecars (`latest.json`,
-/// `ota-manifest.json`, `appcast.xml`, `*.appinstaller`, `sw-manifest.json`, `SHA256SUMS.txt`,
-/// `*.sig`, `*.nvdelta`) are deployed — never sweeping unrelated loose files or duplicate copies.
+/// When `package-artifacts.json` and/or `release-plan.json` is present, it is treated as the
+/// authoritative inventory: EVERY registered file artifact MUST exist on disk and match its
+/// SHA-256 and byte size (missing files fail loudly before any upload!), and `release-plan.json`
+/// binds each file's exact S3/CDN `object_key` and immutability flag 1:1 with the emitted feeds.
 pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<DeployArtifact>, String> {
     if !artifacts_dir.is_dir() {
         return Err(format!(
@@ -301,17 +300,41 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     let manifest_path = artifacts_dir.join(PACKAGE_ARTIFACTS_FILENAME);
+    let plan_path = artifacts_dir.join(RELEASE_PLAN_FILENAME);
     let has_authoritative_manifest = manifest_path.is_file();
+    let release_plan = if plan_path.is_file() {
+        Some(ReleasePublicationPlan::read_file(&plan_path)?)
+    } else {
+        None
+    };
 
     if has_authoritative_manifest {
         let pkg = PackageManifest::read_file(&manifest_path)?;
         for art in pkg.artifacts {
+            let is_dir_bundle = matches!(
+                art.format,
+                PackageFormat::App
+                    | PackageFormat::Xcarchive
+                    | PackageFormat::Pwa
+                    | PackageFormat::Extension
+            );
             let path = if art.path.is_file() {
                 art.path
             } else {
                 artifacts_dir.join(&art.filename)
             };
-            if path.is_file() && seen.insert(art.filename.clone()) {
+            if !path.is_file() {
+                if is_dir_bundle {
+                    continue;
+                }
+                return Err(format!(
+                    "deploy artifact '{}' listed in '{}' is missing on disk (expected '{}')",
+                    art.filename,
+                    manifest_path.display(),
+                    path.display()
+                ));
+            }
+            if seen.insert(art.filename.clone()) {
                 let (actual_sha, actual_size) = sha256_file_hex(&path).map_err(|e| {
                     format!("failed verifying deploy artifact '{}': {e}", path.display())
                 })?;
@@ -341,12 +364,25 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
                     object_key: None,
                 });
             }
-            if let Some(sig_path) = art.signature_path
-                && sig_path.is_file()
-                && let Ok(sig_art) = DeployArtifact::from_path(&sig_path)
-                && seen.insert(sig_art.filename.clone())
-            {
-                out.push(sig_art);
+            if let Some(sig_path) = art.signature_path {
+                let resolved_sig = if sig_path.is_file() {
+                    sig_path
+                } else if let Some(sig_name) = sig_path.file_name() {
+                    artifacts_dir.join(sig_name)
+                } else {
+                    sig_path
+                };
+                if !resolved_sig.is_file() {
+                    return Err(format!(
+                        "signature file '{}' listed in '{}' is missing on disk",
+                        resolved_sig.display(),
+                        manifest_path.display()
+                    ));
+                }
+                let sig_art = DeployArtifact::from_path(&resolved_sig)?;
+                if seen.insert(sig_art.filename.clone()) {
+                    out.push(sig_art);
+                }
             }
         }
     }
@@ -364,6 +400,7 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
             continue;
         };
         if name == PACKAGE_ARTIFACTS_FILENAME
+            || name == RELEASE_PLAN_FILENAME
             || name.starts_with('.')
             || ends_with_ignore_ascii_case(name, ".tmp")
             || ends_with_ignore_ascii_case(name, ".nvtmp")
@@ -378,8 +415,57 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
         }
     }
 
+    // Bind exact object keys & verify digests for every file covered by `release-plan.json`.
+    if let Some(ref plan) = release_plan {
+        for entry in &plan.files {
+            if let Some(existing) = out.iter_mut().find(|a| a.filename == entry.relative_path) {
+                verify_planned_file(&existing.path, entry, &plan_path)?;
+                existing.object_key = Some(entry.object_key.clone());
+                existing.is_mutable_feed = !entry.immutable;
+            } else {
+                // Planned file may live under `artifacts_dir/<object_key>` or `artifacts_dir/<version>/<name>`.
+                let rel_candidates = [
+                    artifacts_dir.join(&entry.relative_path),
+                    artifacts_dir.join(&entry.object_key),
+                    artifacts_dir.join(&plan.version).join(&entry.relative_path),
+                ];
+                let Some(found) = rel_candidates.into_iter().find(|p| p.is_file()) else {
+                    return Err(format!(
+                        "planned artifact '{}' listed in '{}' is missing under '{}'",
+                        entry.relative_path,
+                        plan_path.display(),
+                        artifacts_dir.display()
+                    ));
+                };
+                verify_planned_file(&found, entry, &plan_path)?;
+                let mut art = DeployArtifact::from_path(&found)?;
+                art.object_key = Some(entry.object_key.clone());
+                art.is_mutable_feed = !entry.immutable;
+                if seen.insert(art.filename.clone()) {
+                    out.push(art);
+                }
+            }
+        }
+    }
+
     out.sort_by(|a, b| a.filename.cmp(&b.filename));
     Ok(out)
+}
+
+fn verify_planned_file(
+    path: &Path,
+    entry: &crate::release::ReleasePublicationEntry,
+    plan_path: &Path,
+) -> Result<(), String> {
+    let (actual_sha, actual_size) = sha256_file_hex(path)
+        .map_err(|e| format!("failed verifying planned file '{}': {e}", path.display()))?;
+    if actual_size != entry.size_bytes || !actual_sha.eq_ignore_ascii_case(&entry.sha256) {
+        return Err(format!(
+            "planned artifact '{}' on disk does not match '{}' (expected size={} sha256={}, actual size={} sha256={})",
+            entry.relative_path, plan_path.display(), entry.size_bytes, entry.sha256, actual_size, actual_sha
+        ));
+    }
+    Ok(())
 }
 
 /// Returns `true` for explicitly recognized release sidecar files allowed alongside an
@@ -415,71 +501,49 @@ pub(crate) fn is_mutable_feed_filename(filename: &str) -> bool {
 /// Infers a standard MIME `Content-Type` from an artifact filename.
 #[must_use]
 pub(crate) fn infer_content_type(filename: &str) -> &'static str {
-    if ends_with_ignore_ascii_case(filename, ".json") {
-        "application/json"
-    } else if ends_with_ignore_ascii_case(filename, ".xml")
-        || ends_with_ignore_ascii_case(filename, ".appinstaller")
-    {
-        "application/xml"
-    } else if ends_with_ignore_ascii_case(filename, ".txt")
-        || ends_with_ignore_ascii_case(filename, ".sig")
-        || ends_with_ignore_ascii_case(filename, ".asc")
-    {
-        "text/plain; charset=utf-8"
-    } else if ends_with_ignore_ascii_case(filename, ".zip") {
-        "application/zip"
-    } else if ends_with_ignore_ascii_case(filename, ".dmg") {
-        "application/x-apple-diskimage"
-    } else if ends_with_ignore_ascii_case(filename, ".pkg") {
-        "application/octet-stream"
-    } else if ends_with_ignore_ascii_case(filename, ".apk") {
-        "application/vnd.android.package-archive"
-    } else if ends_with_ignore_ascii_case(filename, ".deb") {
-        "application/vnd.debian.binary-package"
-    } else if ends_with_ignore_ascii_case(filename, ".rpm") {
-        "application/x-rpm"
-    } else if ends_with_ignore_ascii_case(filename, ".tar.zst")
-        || ends_with_ignore_ascii_case(filename, ".zst")
-    {
-        "application/zstd"
-    } else if ends_with_ignore_ascii_case(filename, ".tar.gz")
-        || ends_with_ignore_ascii_case(filename, ".tgz")
-    {
-        "application/gzip"
-    } else if ends_with_ignore_ascii_case(filename, ".msix")
-        || ends_with_ignore_ascii_case(filename, ".msixbundle")
-    {
-        "application/msix"
-    } else {
-        "application/octet-stream"
-    }
+    const TABLE: &[(&str, &str)] = &[
+        (".json", "application/json"),
+        (".xml", "application/xml"),
+        (".appinstaller", "application/xml"),
+        (".txt", "text/plain; charset=utf-8"),
+        (".sig", "text/plain; charset=utf-8"),
+        (".asc", "text/plain; charset=utf-8"),
+        (".zip", "application/zip"),
+        (".dmg", "application/x-apple-diskimage"),
+        (".apk", "application/vnd.android.package-archive"),
+        (".deb", "application/vnd.debian.binary-package"),
+        (".rpm", "application/x-rpm"),
+        (".tar.zst", "application/zstd"),
+        (".zst", "application/zstd"),
+        (".tar.gz", "application/gzip"),
+        (".tgz", "application/gzip"),
+        (".msix", "application/msix"),
+        (".msixbundle", "application/msix"),
+    ];
+    TABLE
+        .iter()
+        .find_map(|(ext, mime)| ends_with_ignore_ascii_case(filename, ext).then_some(*mime))
+        .unwrap_or("application/octet-stream")
 }
 
 fn infer_target_from_filename(filename: &str) -> Option<&'static str> {
-    if ends_with_ignore_ascii_case(filename, ".ipa") {
-        Some("ios")
-    } else if ends_with_ignore_ascii_case(filename, ".pkg")
-        || ends_with_ignore_ascii_case(filename, ".dmg")
-    {
-        Some("macos")
-    } else if ends_with_ignore_ascii_case(filename, ".aab")
-        || ends_with_ignore_ascii_case(filename, ".apk")
-    {
-        Some("android")
-    } else if ends_with_ignore_ascii_case(filename, ".msix")
-        || ends_with_ignore_ascii_case(filename, ".msixbundle")
-        || ends_with_ignore_ascii_case(filename, ".appinstaller")
-        || ends_with_ignore_ascii_case(filename, ".exe")
-    {
-        Some("windows")
-    } else if ends_with_ignore_ascii_case(filename, ".appimage")
-        || ends_with_ignore_ascii_case(filename, ".deb")
-        || ends_with_ignore_ascii_case(filename, ".rpm")
-    {
-        Some("linux")
-    } else {
-        None
-    }
+    const TABLE: &[(&str, &str)] = &[
+        (".ipa", "ios"),
+        (".pkg", "macos"),
+        (".dmg", "macos"),
+        (".aab", "android"),
+        (".apk", "android"),
+        (".msix", "windows"),
+        (".msixbundle", "windows"),
+        (".appinstaller", "windows"),
+        (".exe", "windows"),
+        (".appimage", "linux"),
+        (".deb", "linux"),
+        (".rpm", "linux"),
+    ];
+    TABLE
+        .iter()
+        .find_map(|(ext, target)| ends_with_ignore_ascii_case(filename, ext).then_some(*target))
 }
 
 /// Resolves a required secret from `primary_env` (if set in `nativeview.toml`) or `fallback_envs`.
@@ -489,11 +553,9 @@ pub(crate) fn resolve_secret_env(
     fallback_envs: &[&str],
     label: &str,
 ) -> Result<SecretValue, String> {
-    if let Some(val) = resolve_optional_secret_env(env, primary_env, fallback_envs) {
-        return Ok(val);
-    }
-    let checked = format_env_candidates(primary_env, fallback_envs);
-    Err(format!("missing required secret for {label}: set environment variable {checked}"))
+    resolve_optional_secret_env(env, primary_env, fallback_envs).ok_or_else(|| {
+        format!("missing required secret for {label}: set environment variable {}", format_env_candidates(primary_env, fallback_envs))
+    })
 }
 
 /// Resolves an optional secret from `primary_env` or `fallback_envs`.
@@ -502,19 +564,10 @@ pub(crate) fn resolve_optional_secret_env(
     primary_env: Option<&str>,
     fallback_envs: &[&str],
 ) -> Option<SecretValue> {
-    if let Some(name) = primary_env
-        && let Some(val) = env.get_var(name)
-    {
-        return Some(SecretValue::new(name, val));
-    }
-    for &name in fallback_envs {
-        if Some(name) != primary_env
-            && let Some(val) = env.get_var(name)
-        {
-            return Some(SecretValue::new(name, val));
-        }
-    }
-    None
+    primary_env
+        .into_iter()
+        .chain(fallback_envs.iter().copied())
+        .find_map(|name| env.get_var(name).map(|val| SecretValue::new(name, val)))
 }
 
 /// Resolves a required non-secret string (such as a bucket name, endpoint, or app ID) from env.
@@ -524,11 +577,11 @@ pub(crate) fn resolve_non_secret_env(
     fallback_envs: &[&str],
     label: &str,
 ) -> Result<String, String> {
-    if let Some((_, val)) = resolve_optional_non_secret_env(env, primary_env, fallback_envs) {
-        return Ok(val);
-    }
-    let checked = format_env_candidates(primary_env, fallback_envs);
-    Err(format!("missing required configuration for {label}: set environment variable {checked}"))
+    resolve_optional_non_secret_env(env, primary_env, fallback_envs)
+        .map(|(_, val)| val)
+        .ok_or_else(|| {
+            format!("missing required configuration for {label}: set environment variable {}", format_env_candidates(primary_env, fallback_envs))
+        })
 }
 
 /// Resolves an optional non-secret string and the environment variable name that supplied it.
@@ -537,19 +590,10 @@ pub(crate) fn resolve_optional_non_secret_env(
     primary_env: Option<&str>,
     fallback_envs: &[&str],
 ) -> Option<(String, String)> {
-    if let Some(name) = primary_env
-        && let Some(val) = env.get_var(name)
-    {
-        return Some((name.to_owned(), val.trim().to_owned()));
-    }
-    for &name in fallback_envs {
-        if Some(name) != primary_env
-            && let Some(val) = env.get_var(name)
-        {
-            return Some((name.to_owned(), val.trim().to_owned()));
-        }
-    }
-    None
+    primary_env
+        .into_iter()
+        .chain(fallback_envs.iter().copied())
+        .find_map(|name| env.get_var(name).map(|val| (name.to_owned(), val.trim().to_owned())))
 }
 
 fn format_env_candidates(primary: Option<&str>, fallbacks: &[&str]) -> String {

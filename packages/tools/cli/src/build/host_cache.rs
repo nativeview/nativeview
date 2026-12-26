@@ -96,6 +96,7 @@ impl HostShell {
 pub(crate) struct BuiltHostShell {
     pub binary_path: PathBuf,
     pub a11y_dll_path: Option<PathBuf>,
+    pub runtime_libs: Vec<PathBuf>,
 }
 
 /// Deterministic cache key segment for a sorted unique list of host modules.
@@ -524,7 +525,7 @@ fn build_cargo_host_shell(
     let pkg = shell
         .cargo_shell_package()
         .ok_or_else(|| format!("shell '{}' is not a Cargo host shell", shell.as_str()))?;
-    if sdk_root.is_packaged_sdk() {
+    let binary_path = if sdk_root.is_packaged_sdk() {
         let triple = crate::cargo_env::host_target_triple()
             .ok_or_else(|| "could not determine host target triple via `rustc -vV`".to_owned())?;
         let prebuilt = match shell {
@@ -532,20 +533,21 @@ fn build_cargo_host_shell(
             HostShell::Tui => crate::cargo_env::sdk::resolve_prebuilt_tui_shell(sdk_root, triple)?,
             _ => None,
         };
-        let binary_path = prebuilt.ok_or_else(|| {
+        prebuilt.ok_or_else(|| {
             let label = if shell == HostShell::Skia { "nv-skia-shell" } else { pkg };
             format!(
                 "packaged SDK at '{}' does not provide a prebuilt `{label}` for '{triple}' (reinstall with `nv sdk install --force`)",
                 sdk_root.path().display()
             )
-        })?;
-        return Ok(BuiltHostShell { binary_path, a11y_dll_path: None });
-    }
-    let spec = cargo_host_shell_spec(sdk_root.path(), target_dir, shell, profile)
-        .ok_or_else(|| format!("shell '{}' is not a Cargo host shell", shell.as_str()))?;
-    println!("==> Building host shell '{pkg}'...");
-    let binary_path = build_artifact(&spec)?;
-    Ok(BuiltHostShell { binary_path, a11y_dll_path: None })
+        })?
+    } else {
+        let spec = cargo_host_shell_spec(sdk_root.path(), target_dir, shell, profile)
+            .ok_or_else(|| format!("shell '{}' is not a Cargo host shell", shell.as_str()))?;
+        println!("==> Building host shell '{pkg}'...");
+        build_artifact(&spec)?
+    };
+    let runtime_libs = crate::build::package::inventory::collect_staged_runtime_libs(&binary_path, &[]);
+    Ok(BuiltHostShell { binary_path, a11y_dll_path: None, runtime_libs })
 }
 
 /// Ensures the requested host shell binary is built in the shared cache (zero recursive Cargo
@@ -565,23 +567,16 @@ pub(crate) fn ensure_host_shell(
         return build_cargo_host_shell(sdk_root, target_dir, shell, profile);
     }
 
-    let host_dir = shell
-        .cmake_host_dir()
-        .ok_or_else(|| format!("shell '{}' has no CMake host directory", shell.as_str()))?;
-    let target_name = shell
-        .cmake_target_name()
-        .ok_or_else(|| format!("shell '{}' has no CMake target", shell.as_str()))?;
+    let host_dir = shell.cmake_host_dir().ok_or_else(|| format!("shell '{}' has no CMake host directory", shell.as_str()))?;
+    let target_name = shell.cmake_target_name().ok_or_else(|| format!("shell '{}' has no CMake target", shell.as_str()))?;
     let source_dir = sdk_root.path().join("hosts").join(host_dir);
     if !source_dir.join("CMakeLists.txt").is_file() {
         return Err(format!("missing host CMakeLists.txt at '{}'", source_dir.display()));
     }
 
-    // 1. Ensure ABI headers exist (skip when packaged SDK has prebuilt_codegen=true).
     println!("==> Ensuring generated ABI headers...");
     crate::codegen::ensure_sdk_abi_headers(sdk_root)?;
 
-    // 2. Resolve or prebuild libnv_runtime staticlib (or reuse unified static app archive),
-    //    and Windows a11y DLL when building windows-shell.
     let static_app_key = static_app.map(|(_, key)| key);
     let runtime_lib = match static_app {
         Some((lib, _)) => lib.to_path_buf(),
@@ -597,9 +592,7 @@ pub(crate) fn ensure_host_shell(
         None
     };
 
-    // 3. Configure + build CMake host shell in the shared cache.
-    let build_dir =
-        host_cache_dir(target_dir, shell, profile, wire_enabled, static_app_key, modules);
+    let build_dir = host_cache_dir(target_dir, shell, profile, wire_enabled, static_app_key, modules);
     let use_ninja = should_use_ninja_for_host(
         cfg!(all(windows, target_env = "msvc")),
         has_ninja_on_path(),
@@ -607,21 +600,12 @@ pub(crate) fn ensure_host_shell(
     );
     reset_stale_cmake_cache(&build_dir, &source_dir, expected_cmake_generator(use_ninja))?;
     let cfg_args = cmake_configure_args(
-        &source_dir,
-        &build_dir,
-        shell,
-        profile,
-        modules,
-        &runtime_lib,
-        static_app_key.is_some(),
-        win_a11y.as_ref().map(|(d, i)| (d.as_path(), i.as_path())),
-        use_ninja,
-        cfg!(target_os = "macos"),
+        &source_dir, &build_dir, shell, profile, modules, &runtime_lib,
+        static_app_key.is_some(), win_a11y.as_ref().map(|(d, i)| (d.as_path(), i.as_path())),
+        use_ninja, cfg!(target_os = "macos"),
     );
     println!("==> Configuring '{target_name}' (modules={})...", modules_cache_key(modules));
-    let cfg_status = Command::new("cmake")
-        .args(&cfg_args)
-        .status()
+    let cfg_status = Command::new("cmake").args(&cfg_args).status()
         .map_err(|e| format!("failed to run `cmake` configure: {e}"))?;
     if !cfg_status.success() {
         return Err(format!("`cmake` configure for '{target_name}' failed with {cfg_status}"));
@@ -629,21 +613,21 @@ pub(crate) fn ensure_host_shell(
 
     println!("==> Building '{target_name}'...");
     let build_args = cmake_build_args(&build_dir, target_name, profile, cfg!(windows) && !use_ninja);
-    let build_status = Command::new("cmake")
-        .args(&build_args)
-        .status()
+    let build_status = Command::new("cmake").args(&build_args).status()
         .map_err(|e| format!("failed to run `cmake --build`: {e}"))?;
     if !build_status.success() {
         return Err(format!("`cmake --build` for '{target_name}' failed with {build_status}"));
     }
 
-    let binary_path =
-        locate_cmake_shell_binary(&build_dir, target_name, profile, std::env::consts::EXE_SUFFIX)
-            .ok_or_else(|| {
-                format!(
-                    "CMake build succeeded but '{target_name}' was not found under '{}'",
-                    build_dir.display()
-                )
-            })?;
-    Ok(BuiltHostShell { binary_path, a11y_dll_path: win_a11y.map(|(d, _)| d) })
+    let binary_path = locate_cmake_shell_binary(&build_dir, target_name, profile, std::env::consts::EXE_SUFFIX)
+        .ok_or_else(|| format!("CMake build succeeded but '{target_name}' was not found under '{}'", build_dir.display()))?;
+    let a11y_dll_path = win_a11y.map(|(d, _)| d);
+    let mut runtime_libs = crate::build::package::inventory::collect_staged_runtime_libs(&binary_path, &[]);
+    if let Some(ref a11y) = a11y_dll_path
+        && !runtime_libs.iter().any(|p| p.file_name() == a11y.file_name())
+    {
+        runtime_libs.push(a11y.clone());
+    }
+    runtime_libs.sort();
+    Ok(BuiltHostShell { binary_path, a11y_dll_path, runtime_libs })
 }

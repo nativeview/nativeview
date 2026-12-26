@@ -1,6 +1,183 @@
-//! Single authoritative release publication layout shared by `nv release manifest`,
-//! `nv release ota`, and `nv deploy s3` so every emitted feed download/delta URL matches the
-//! exact object key uploaded to S3/R2 or CDN storage 1:1.
+//! Single authoritative release publication layout and persisted `release-plan.json`
+//! ([`ReleasePublicationPlan`]) shared by `nv release manifest`, `nv release ota`, and
+//! `nv deploy s3` so every emitted feed download/delta URL matches the exact object key uploaded
+//! to S3/R2 or CDN storage 1:1 across channels (`stable`, `beta`, etc.).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use nativeview_hash::is_sha256_hex;
+use serde::{Deserialize, Serialize};
+
+/// Canonical filename of the persisted release publication plan emitted by `nv release manifest`
+/// and `nv release ota`, and consumed by `nv deploy s3` / `nv deploy`.
+pub const RELEASE_PLAN_FILENAME: &str = "release-plan.json";
+/// Current schema version of [`ReleasePublicationPlan`].
+pub const RELEASE_PLAN_SCHEMA_VERSION: u32 = 1;
+
+/// One planned file entry inside `release-plan.json` binding local staging path, S3/CDN object
+/// key, public URL, content digest, and cache immutability 1:1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleasePublicationEntry {
+    /// Local staging relative path (filename inside the publish directory).
+    pub relative_path: String,
+    /// Relative publication object key below the bucket/CDN root prefix (channel-scoped when
+    /// channel separation is active).
+    pub object_key: String,
+    /// Exact public HTTP(S) URL emitted into feeds (`latest.json`, `ota-manifest.json`, etc.).
+    pub public_url: String,
+    /// Lowercase 64-char SHA-256 hex digest of the file bytes.
+    pub sha256: String,
+    /// Exact file byte size.
+    pub size_bytes: u64,
+    /// `true` for immutable versioned payloads uploaded first; `false` for mutable feeds uploaded last.
+    pub immutable: bool,
+}
+
+/// Single resolved publication plan persisted as `release-plan.json` by `nv release manifest` and
+/// `nv release ota` and consumed by `nv deploy` / `nv deploy s3`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleasePublicationPlan {
+    /// Plan schema version (always [`RELEASE_PLAN_SCHEMA_VERSION`]).
+    pub schema_version: u32,
+    /// Reverse-DNS application identifier (empty when inferred without a package manifest).
+    #[serde(default)]
+    pub app_id: String,
+    /// Release channel name (e.g. `"stable"`, `"beta"`).
+    pub channel: String,
+    /// Release SemVer version string.
+    pub version: String,
+    /// Normalized public HTTP(S) base URL (without trailing `/`).
+    pub base_url: String,
+    /// Whether `<channel>/` is included in object keys below the root prefix.
+    #[serde(default)]
+    pub include_channel_segment: bool,
+    /// Deterministically sorted publication entries.
+    pub files: Vec<ReleasePublicationEntry>,
+}
+
+impl ReleasePublicationPlan {
+    /// Creates an empty publication plan for `(app_id, channel, version, layout)`.
+    #[must_use]
+    pub fn new(
+        app_id: impl Into<String>,
+        channel: impl Into<String>,
+        version: impl Into<String>,
+        layout: &ReleasePublicationLayout,
+    ) -> Self {
+        Self {
+            schema_version: RELEASE_PLAN_SCHEMA_VERSION,
+            app_id: app_id.into(),
+            channel: channel.into(),
+            version: version.into(),
+            base_url: layout.base_url.clone(),
+            include_channel_segment: layout.include_channel_segment || layout.base_url_has_channel_segment,
+            files: Vec::new(),
+        }
+    }
+
+    /// Inserts or replaces an entry matching `relative_path`, rejecting contradictory digests or
+    /// URLs for the same relative path.
+    pub fn upsert_entry(&mut self, entry: ReleasePublicationEntry) -> Result<(), String> {
+        if let Some(existing) = self
+            .files
+            .iter_mut()
+            .find(|e| e.relative_path == entry.relative_path)
+        {
+            if existing.sha256 != entry.sha256 && entry.immutable {
+                return Err(format!(
+                    "conflicting SHA-256 for immutable release plan entry '{}' ({} vs {})",
+                    entry.relative_path, existing.sha256, entry.sha256
+                ));
+            }
+            *existing = entry;
+        } else {
+            self.files.push(entry);
+        }
+        self.files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+        Ok(())
+    }
+
+    /// Looks up a planned file by basename / `relative_path`.
+    #[must_use]
+    pub fn find_by_filename(&self, filename: &str) -> Option<&ReleasePublicationEntry> {
+        self.files.iter().find(|e| {
+            e.relative_path == filename
+                || Path::new(&e.relative_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    == Some(filename)
+        })
+    }
+
+    /// Reads and validates a `release-plan.json` file.
+    pub fn read_file(path: &Path) -> Result<Self, String> {
+        let raw = fs::read_to_string(path)
+            .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+        let plan: Self = serde_json::from_str(&raw)
+            .map_err(|e| format!("invalid {RELEASE_PLAN_FILENAME} '{}': {e}", path.display()))?;
+        if plan.schema_version != RELEASE_PLAN_SCHEMA_VERSION {
+            return Err(format!(
+                "unsupported {RELEASE_PLAN_FILENAME} schema_version {} (expected {})",
+                plan.schema_version, RELEASE_PLAN_SCHEMA_VERSION
+            ));
+        }
+        if plan.channel.trim().is_empty() {
+            return Err(format!("{RELEASE_PLAN_FILENAME} missing non-empty `channel`"));
+        }
+        if plan.version.trim().is_empty() {
+            return Err(format!("{RELEASE_PLAN_FILENAME} missing non-empty `version`"));
+        }
+        for entry in &plan.files {
+            if !is_sha256_hex(&entry.sha256) {
+                return Err(format!(
+                    "{RELEASE_PLAN_FILENAME} entry '{}' has invalid sha256 '{}'",
+                    entry.relative_path, entry.sha256
+                ));
+            }
+        }
+        Ok(plan)
+    }
+
+    /// Merges with an existing `<dir>/release-plan.json` when `(app_id, channel, version)` match
+    /// (rejecting mismatched channel/version) and writes atomically.
+    pub fn upsert_and_write(&self, dir: &Path) -> Result<PathBuf, String> {
+        fs::create_dir_all(dir)
+            .map_err(|e| format!("failed to create '{}': {e}", dir.display()))?;
+        let dest = dir.join(RELEASE_PLAN_FILENAME);
+        let mut merged = if dest.is_file() {
+            let prev = Self::read_file(&dest)?;
+            if prev.channel == self.channel
+                && prev.version == self.version
+                && (prev.app_id.is_empty() || self.app_id.is_empty() || prev.app_id == self.app_id)
+            {
+                let mut m = prev;
+                if m.app_id.is_empty() {
+                    m.app_id = self.app_id.clone();
+                }
+                m.include_channel_segment |= self.include_channel_segment;
+                for entry in &self.files {
+                    m.upsert_entry(entry.clone())?;
+                }
+                m
+            } else {
+                self.clone()
+            }
+        } else {
+            self.clone()
+        };
+        merged.files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+        let mut json = serde_json::to_string_pretty(&merged)
+            .map_err(|e| format!("failed to serialize {RELEASE_PLAN_FILENAME}: {e}"))?;
+        json.push('\n');
+        let tmp = dir.join(format!(".{RELEASE_PLAN_FILENAME}.{}.nvtmp", std::process::id()));
+        fs::write(&tmp, json.as_bytes())
+            .map_err(|e| format!("failed to write '{}': {e}", tmp.display()))?;
+        fs::rename(&tmp, &dest)
+            .map_err(|e| format!("failed to publish '{}': {e}", dest.display()))?;
+        Ok(dest)
+    }
+}
 
 /// Template variables expanded across release URLs and S3/R2 prefixes (`{{channel}}`,
 /// `{{version}}`, `{{target}}`, `{{arch}}`).
@@ -54,8 +231,6 @@ pub fn expand_layout_template(template: &str, vars: &LayoutVars<'_>) -> Result<S
     Ok(out)
 }
 
-/// Returns `true` when `path_or_url` already terminates in `<version>` or `v<version>` (such as
-/// GitHub Releases `.../releases/download/v2.0.0` or a pre-versioned base URL `.../v2.0.0`).
 #[must_use]
 fn ends_with_version_segment(path_or_url: &str, version: &str) -> bool {
     let trimmed = path_or_url.trim_end_matches('/');
@@ -65,6 +240,21 @@ fn ends_with_version_segment(path_or_url: &str, version: &str) -> bool {
     }
     let last_seg = trimmed.rsplit('/').next().unwrap_or("");
     last_seg == ver || last_seg == format!("v{ver}")
+}
+
+/// Returns `true` when the final `/`-delimited segment of `path_or_url` matches `channel`
+/// (ASCII case-insensitive), ignoring trailing slashes.
+#[must_use]
+pub fn path_ends_with_channel_segment(path_or_url: &str, channel: &str) -> bool {
+    let ch = channel.trim();
+    if ch.is_empty() {
+        return false;
+    }
+    let trimmed = path_or_url.trim_end_matches('/');
+    trimmed
+        .rsplit('/')
+        .next()
+        .is_some_and(|seg| seg.eq_ignore_ascii_case(ch))
 }
 
 fn normalize_prefix(raw: Option<&str>, vars: &LayoutVars<'_>) -> Result<Option<String>, String> {
@@ -93,8 +283,10 @@ pub struct ReleasePublicationLayout {
     pub channel: String,
     /// Release SemVer version string (e.g. `"2.0.0"`).
     pub version: String,
-    /// When `true`, place `<channel>/` between root/prefix and feeds/artifacts.
+    /// When `true`, place `<channel>/` between `base_url`/prefix and feeds/artifacts.
     pub include_channel_segment: bool,
+    /// `true` when `base_url` itself already carries `<channel>` (via `{{channel}}` or suffix).
+    pub base_url_has_channel_segment: bool,
     /// When `true`, nest immutable artifacts under `<version>/<filename>`; when `false`,
     /// `base_url` / `prefix` is already version-scoped (e.g. GitHub Releases `.../download/v2.0.0`).
     pub versioned_artifact_dir: bool,
@@ -106,15 +298,18 @@ impl ReleasePublicationLayout {
     ///
     /// - If `raw_base_url` already ends with `<version>` or `v<version>` (or contains
     ///   `{{version}}`), artifacts sit directly under the expanded `base_url` (flat version dir).
-    /// - Otherwise, mutable feeds live at `<base_url>/<feed>` and immutable binaries/deltas live
-    ///   at `<base_url>/<version>/<filename>` — matching `nv deploy s3` 1:1.
+    /// - If `channel` is non-default (`!= "stable"`) and `raw_base_url` does not already scope
+    ///   by channel (`{{channel}}` or trailing `/<channel>`) or version, `include_channel_segment`
+    ///   is enabled automatically so `beta` / `canary` never collide with `stable`.
     pub fn from_base_url(
         raw_base_url: &str,
         channel: &str,
         version: &str,
     ) -> Result<Self, String> {
-        let vars = LayoutVars { channel, version, target: None, arch: None };
+        let ch = channel.trim();
+        let vars = LayoutVars { channel: ch, version, target: None, arch: None };
         let had_version_tpl = raw_base_url.contains("{{version}}");
+        let had_channel_tpl = raw_base_url.contains("{{channel}}");
         let expanded = expand_layout_template(raw_base_url.trim(), &vars)?;
         let normalized = expanded.trim().trim_end_matches('/').to_owned();
         if !normalized.starts_with("https://") && !normalized.starts_with("http://") {
@@ -124,12 +319,19 @@ impl ReleasePublicationLayout {
         }
         let versioned_artifact_dir =
             !(had_version_tpl || ends_with_version_segment(&normalized, version));
+        let base_url_has_channel_segment =
+            had_channel_tpl || path_ends_with_channel_segment(&normalized, ch);
+        let include_channel_segment = versioned_artifact_dir
+            && !base_url_has_channel_segment
+            && !ch.is_empty()
+            && !ch.eq_ignore_ascii_case("stable");
         Ok(Self {
             base_url: normalized,
             prefix: None,
-            channel: channel.trim().to_owned(),
+            channel: ch.to_owned(),
             version: version.trim().to_owned(),
-            include_channel_segment: false,
+            include_channel_segment,
+            base_url_has_channel_segment,
             versioned_artifact_dir,
         })
     }
@@ -142,12 +344,18 @@ impl ReleasePublicationLayout {
         channel: &str,
         version: &str,
     ) -> Result<Self, String> {
+        let had_channel_tpl = endpoint_template.contains("{{channel}}");
         let vars = LayoutVars { channel, version, target: None, arch: None };
         let expanded = expand_layout_template(endpoint_template.trim(), &vars)?;
         let (parent, _) = expanded.rsplit_once('/').ok_or_else(|| {
             format!("updater endpoint '{endpoint_template}' has no parent URL path")
         })?;
-        Self::from_base_url(parent, channel, version)
+        let mut layout = Self::from_base_url(parent, channel, version)?;
+        if had_channel_tpl {
+            layout.base_url_has_channel_segment = true;
+            layout.include_channel_segment = false;
+        }
+        Ok(layout)
     }
 
     /// Constructs an S3/R2 object-key layout for `nv deploy s3`, expanding any `{{channel}}` or
@@ -158,19 +366,27 @@ impl ReleasePublicationLayout {
         version: &str,
         include_channel_segment: bool,
     ) -> Result<Self, String> {
-        let vars = LayoutVars { channel, version, target: None, arch: None };
+        let ch = channel.trim();
+        let vars = LayoutVars { channel: ch, version, target: None, arch: None };
         let had_version_tpl = raw_prefix.is_some_and(|p| p.contains("{{version}}"));
+        let had_channel_tpl = raw_prefix.is_some_and(|p| p.contains("{{channel}}"));
         let prefix = normalize_prefix(raw_prefix, &vars)?;
         let versioned_artifact_dir = !(had_version_tpl
             || prefix
                 .as_deref()
                 .is_some_and(|p| ends_with_version_segment(p, version)));
+        let prefix_has_channel = had_channel_tpl
+            || prefix
+                .as_deref()
+                .is_some_and(|p| path_ends_with_channel_segment(p, ch));
+        let eff_include_channel = include_channel_segment && !prefix_has_channel;
         Ok(Self {
             base_url: String::new(),
             prefix,
-            channel: channel.trim().to_owned(),
+            channel: ch.to_owned(),
             version: version.trim().to_owned(),
-            include_channel_segment,
+            include_channel_segment: eff_include_channel,
+            base_url_has_channel_segment: prefix_has_channel,
             versioned_artifact_dir,
         })
     }
@@ -187,8 +403,7 @@ impl ReleasePublicationLayout {
         Ok(self)
     }
 
-    /// Relative path (below `base_url` / `prefix`) for a mutable release feed file
-    /// (`latest.json`, `ota-manifest.json`, `appcast.xml`, `<App>.appinstaller`, `sw-manifest.json`).
+    /// Relative path (below `base_url` / `prefix`) for a mutable release feed file.
     #[must_use]
     pub fn feed_rel_path(&self, filename: &str) -> String {
         let clean = filename.trim_start_matches('/');
@@ -204,6 +419,34 @@ impl ReleasePublicationLayout {
     pub fn artifact_rel_path(&self, filename: &str) -> String {
         let clean = filename.trim_start_matches('/');
         match (self.include_channel_segment, self.versioned_artifact_dir) {
+            (true, true) => format!("{}/{}/{clean}", self.channel, self.version),
+            (true, false) => format!("{}/{clean}", self.channel),
+            (false, true) => format!("{}/{clean}", self.version),
+            (false, false) => clean.to_owned(),
+        }
+    }
+
+    /// Canonical channel-aware object key stored in `release-plan.json` (includes `<channel>/`
+    /// whenever channel separation is active on either `base_url` or `include_channel_segment`).
+    #[must_use]
+    pub fn plan_feed_object_key(&self, filename: &str) -> String {
+        let clean = filename.trim_start_matches('/');
+        if (self.include_channel_segment || self.base_url_has_channel_segment)
+            && !self.channel.is_empty()
+        {
+            format!("{}/{clean}", self.channel)
+        } else {
+            clean.to_owned()
+        }
+    }
+
+    /// Canonical channel-aware object key stored in `release-plan.json` for an immutable artifact.
+    #[must_use]
+    pub fn plan_artifact_object_key(&self, filename: &str) -> String {
+        let clean = filename.trim_start_matches('/');
+        let has_ch = (self.include_channel_segment || self.base_url_has_channel_segment)
+            && !self.channel.is_empty();
+        match (has_ch, self.versioned_artifact_dir) {
             (true, true) => format!("{}/{}/{clean}", self.channel, self.version),
             (true, false) => format!("{}/{clean}", self.channel),
             (false, true) => format!("{}/{clean}", self.version),
@@ -235,13 +478,21 @@ impl ReleasePublicationLayout {
         self.join_prefix(&self.artifact_rel_path(filename))
     }
 
-    /// Resolves any relative object path (or explicit override) under `self.prefix`.
+    /// Resolves any relative object path (or explicit override from `release-plan.json`) under
+    /// `self.prefix`, deduplicating a leading `<channel>/` if `self.prefix` already ends in `<channel>`.
     #[must_use]
     pub fn join_prefix(&self, rel_path: &str) -> String {
-        let clean = rel_path.trim_start_matches('/');
-        match self.prefix.as_deref() {
-            Some(p) if !p.is_empty() => format!("{p}/{clean}"),
-            _ => clean.to_owned(),
+        let mut clean = rel_path.trim_start_matches('/');
+        if let Some(p) = self.prefix.as_deref().filter(|p| !p.is_empty()) {
+            if !self.channel.is_empty()
+                && path_ends_with_channel_segment(p, &self.channel)
+                && let Some(rest) = clean.strip_prefix(&self.channel).and_then(|r| r.strip_prefix('/'))
+            {
+                clean = rest;
+            }
+            format!("{p}/{clean}")
+        } else {
+            clean.to_owned()
         }
     }
 

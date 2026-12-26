@@ -442,7 +442,7 @@ fn invalid_nativeview_toml_surfaces_parse_error_in_deploy_and_release_commands()
             version: Some("1.0.0".to_owned()),
             sequence: 1,
             build_number: None,
-            channel: "stable".to_owned(),
+            channel: Some("stable".to_owned()),
             base_url: None,
             notes: None,
             rollout_percent: 100,
@@ -463,4 +463,93 @@ fn invalid_nativeview_toml_surfaces_parse_error_in_deploy_and_release_commands()
     )
     .unwrap_err();
     assert!(rel_err.contains("failed to parse nativeview.toml"), "{rel_err}");
+}
+
+#[test]
+fn deploy_init_web_only_and_mobile_only_omit_native_manifest_and_export_path_immediately() {
+    for platforms in [vec!["web".to_owned()], vec!["ios".to_owned(), "android".to_owned()]] {
+        let yaml = render_release_workflow(&DeployInitOptions {
+            platforms,
+            channels: vec![DeployChannel::Github],
+            force: false,
+            app_name: Some("Acme".to_owned()),
+            output_path: None,
+        })
+        .unwrap();
+        // Bootstrap step must export PATH in the SAME step BEFORE invoking `nv --version`!
+        let export_idx = yaml
+            .find("export PATH=\"$(pwd)/target/release:$PATH\"")
+            .expect("bootstrap must export PATH immediately");
+        let ver_idx = yaml.find("nv --version").expect("bootstrap must invoke nv --version");
+        assert!(export_idx < ver_idx, "PATH export must precede nv --version");
+        assert!(
+            !yaml.contains("nv release manifest"),
+            "Web-only / mobile-only workflow must NOT invoke `nv release manifest`:\n{yaml}"
+        );
+        assert!(yaml.contains("duplicate artifact filename"), "staging must detect filename collisions");
+    }
+}
+
+#[test]
+fn collect_deploy_artifacts_fails_on_missing_listed_file_and_cmd_deploy_refuses_version_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let dist = dir.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    let missing = dist.join("Acme-1.0.0.tar.zst");
+    let pkg_json = serde_json::json!({
+        "schema_version": 1,
+        "app_name": "Acme",
+        "app_id": "com.acme.app",
+        "version": "1.0.0",
+        "channel": "stable",
+        "artifacts": [{
+            "format": "tar-zst",
+            "target": "linux",
+            "arch": "x86_64",
+            "path": missing,
+            "filename": "Acme-1.0.0.tar.zst",
+            "sha256": "a".repeat(64),
+            "size_bytes": 10,
+            "signed": false,
+            "signature_path": null,
+            "content_type": "application/zstd",
+            "msix_identity": null
+        }]
+    });
+    fs::write(dist.join("package-artifacts.json"), serde_json::to_vec_pretty(&pkg_json).unwrap())
+        .unwrap();
+
+    let err = collect_deploy_artifacts(&dist).unwrap_err();
+    assert!(err.contains("missing on disk"), "expected loud missing-file error, got: {err}");
+
+    // Without Cargo.toml, package-artifacts.json, release-plan.json, --version, or --tag,
+    // `nv deploy` must error instead of silently falling back to "0.1.0"!
+    let bare_dir = tempfile::tempdir().unwrap();
+    let bare_dist = bare_dir.path().join("dist");
+    fs::create_dir_all(&bare_dist).unwrap();
+    fs::write(bare_dist.join("app.tar.zst"), b"bin").unwrap();
+    let env = MapEnv::from_pairs(&[
+        ("NV_S3_BUCKET", "bkt"),
+        ("NV_S3_ENDPOINT", "https://r2.acme.invalid"),
+        ("NV_S3_ACCESS_KEY_ID", "AK"),
+        ("NV_S3_SECRET_ACCESS_KEY", "SK"),
+    ]);
+    let mut mock = MockHttpTransport::new();
+    let ver_err = crate::cmd_deploy::run_deploy_command(
+        crate::args_release::DeployAction::S3(crate::args_release::DeployS3Args {
+            artifacts: bare_dist,
+            bucket: None,
+            endpoint: None,
+            region: None,
+            prefix: None,
+            path_style: false,
+            version: None,
+            dry_run: true,
+        }),
+        bare_dir.path(),
+        &env,
+        &mut mock,
+    )
+    .unwrap_err();
+    assert!(ver_err.contains("cannot resolve release version"), "{ver_err}");
 }

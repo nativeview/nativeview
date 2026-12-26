@@ -1,8 +1,12 @@
 //! App Store / Google Play store-compliance auditor for OTA WASM and static asset payloads
 //! (mirrors `nativeview_updater::ota::compliance` byte-for-byte).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+
+use nativeview_assets::AssetManifest;
+use nativeview_hash::{hex_lower, sha256_bytes};
 
 /// Maximum OTA WASM module size matching `nativeview_updater::policy::MAX_WASM_BYTES` (32 MiB).
 pub const MAX_WASM_BYTES: u64 = 32 * 1024 * 1024;
@@ -145,6 +149,116 @@ pub fn validate_ota_asset(rel_path: &str, bytes: &[u8]) -> Result<(), String> {
         return Err(format!(
             "store compliance violation: OTA asset `{rel_path}` contains disallowed native {fmt} binary magic"
         ));
+    }
+    Ok(())
+}
+
+/// Audits a staged OTA `assets_dir` strictly against a verified `NVAM0001` [`AssetManifest`]:
+/// verifies every declared entry exists, matches its SHA-256 and byte size, and passes store
+/// compliance, while rejecting any undeclared stray file in the staged pack.
+pub(super) fn audit_ota_assets_dir_against_manifest(
+    root: &Path,
+    manifest: &AssetManifest,
+) -> Result<usize, String> {
+    if !root.is_dir() {
+        return Err(format!("OTA assets directory not found: '{}'", root.display()));
+    }
+    let mut disk_files = BTreeMap::new();
+    collect_disk_files_recursive(root, root, &mut disk_files)?;
+
+    let mut declared_disk_keys = BTreeSet::new();
+    let mut total_bytes = 0u64;
+    for entry in manifest.entries() {
+        validate_ota_rel_path(&entry.path)?;
+        let expected_hex = hex_lower(&entry.sha256);
+        let content_addr_key = format!("{expected_hex}/{}", entry.path);
+        let (matched_key, file_path) = if let Some(p) = disk_files.get(&entry.path) {
+            (entry.path.clone(), p)
+        } else if let Some(p) = disk_files.get(&content_addr_key) {
+            (content_addr_key, p)
+        } else {
+            return Err(format!(
+                "OTA asset '{}' declared in assets.nvmanifest is missing from '{}'",
+                entry.path,
+                root.display()
+            ));
+        };
+        let bytes = fs::read(file_path)
+            .map_err(|e| format!("failed to read OTA asset '{}': {e}", file_path.display()))?;
+        validate_ota_asset(&entry.path, &bytes)?;
+        if bytes.len() as u64 != entry.size {
+            return Err(format!(
+                "OTA asset '{}' size mismatch (manifest={}, disk={})",
+                entry.path,
+                entry.size,
+                bytes.len()
+            ));
+        }
+        let actual_sha = sha256_bytes(&bytes);
+        if actual_sha != entry.sha256 {
+            return Err(format!(
+                "OTA asset '{}' SHA-256 mismatch (manifest={expected_hex}, disk={})",
+                entry.path,
+                hex_lower(&actual_sha)
+            ));
+        }
+        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+        declared_disk_keys.insert(matched_key);
+    }
+
+    for rel in disk_files.keys() {
+        if rel == "assets.nvmanifest" {
+            continue;
+        }
+        if !declared_disk_keys.contains(rel) {
+            return Err(format!(
+                "store compliance violation: undeclared stray file `{rel}` in OTA assets directory '{}' (not listed in assets.nvmanifest)",
+                root.display()
+            ));
+        }
+    }
+
+    if total_bytes > MAX_OTA_ASSET_BYTES {
+        return Err(format!(
+            "OTA assets directory total ({total_bytes} bytes) exceeds MAX_OTA_ASSET_BYTES ({MAX_OTA_ASSET_BYTES} bytes)"
+        ));
+    }
+    Ok(manifest.entries().len())
+}
+
+fn collect_disk_files_recursive(
+    root: &Path,
+    current: &Path,
+    out: &mut BTreeMap<String, PathBuf>,
+) -> Result<(), String> {
+    let mut children: Vec<PathBuf> = fs::read_dir(current)
+        .map_err(|e| format!("failed to read '{}': {e}", current.display()))?
+        .map(|entry| {
+            entry
+                .map(|e| e.path())
+                .map_err(|e| format!("failed iterating '{}': {e}", current.display()))
+        })
+        .collect::<Result<_, _>>()?;
+    children.sort();
+    for path in children {
+        let rel = path
+            .strip_prefix(root)
+            .map_err(|e| format!("failed to relativize '{}': {e}", path.display()))?;
+        let rel_str = rel
+            .components()
+            .map(|c| {
+                c.as_os_str()
+                    .to_str()
+                    .ok_or_else(|| format!("non-UTF-8 OTA asset path '{}'", rel.display()))
+            })
+            .collect::<Result<Vec<_>, _>>()?
+            .join("/");
+        if path.is_dir() {
+            validate_ota_rel_path(&rel_str)?;
+            collect_disk_files_recursive(root, &path, out)?;
+        } else if path.is_file() {
+            out.insert(rel_str, path);
+        }
     }
     Ok(())
 }

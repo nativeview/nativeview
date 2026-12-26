@@ -219,6 +219,8 @@ fn pure_rust_windows_portable_zip_and_appinstaller_package_cross_platform() {
         shell_binary: &fake_exe,
         app_dylib: None,
         a11y_dll: Some(&fake_dll),
+        runtime_libs: &[],
+        host_modules: &[],
         extra_files: &[],
         arch: WindowsArch::X64,
         formats: &[PackageFormat::Zip, PackageFormat::AppInstaller],

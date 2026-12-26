@@ -260,11 +260,13 @@ pub(crate) fn ensure_macos_universal_rust_targets() -> Result<(), String> {
     Ok(())
 }
 
-/// Built per-arch macOS host shell and optional app `cdylib` slices ready for `lipo` assembly.
+/// Built per-arch macOS host shell, optional app `cdylib`, and per-arch runtime shared library
+/// slices ready for `lipo` assembly.
 #[derive(Debug, Clone)]
 pub(crate) struct BuiltMacosUniversalSlices {
     pub shell_slices: Vec<PathBuf>,
     pub dylib_slices: Option<Vec<PathBuf>>,
+    pub runtime_lib_slices: BTreeMap<String, Vec<PathBuf>>,
 }
 
 fn build_macos_host_shell_for_arch(
@@ -408,6 +410,7 @@ pub(crate) fn build_macos_universal_slices(
 
     let mut shell_slices = Vec::with_capacity(MACOS_UNIVERSAL_SLICES.len());
     let mut dylib_slices = Vec::with_capacity(MACOS_UNIVERSAL_SLICES.len());
+    let mut runtime_lib_slices: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
 
     for &(triple, cmake_arch) in MACOS_UNIVERSAL_SLICES {
         let (dylib, static_lib) = if plan.static_link {
@@ -439,14 +442,30 @@ pub(crate) fn build_macos_universal_slices(
             static_lib.as_ref().map(BuiltStaticAppLib::as_cache_input),
             (triple, cmake_arch),
         )?;
+        for lib in crate::build::package::inventory::collect_staged_runtime_libs(&host_bin, &[]) {
+            if let Some(name) = lib.file_name().and_then(|n| n.to_str()) {
+                runtime_lib_slices.entry(name.to_owned()).or_default().push(lib);
+            }
+        }
         shell_slices.push(host_bin);
         if let Some(d) = dylib {
             dylib_slices.push(d);
         }
     }
 
+    for (name, slices) in &runtime_lib_slices {
+        if slices.len() != shell_slices.len() {
+            return Err(format!(
+                "--universal macOS build produced runtime library '{name}' for only {} of {} architecture slices",
+                slices.len(),
+                shell_slices.len()
+            ));
+        }
+    }
+
     Ok(BuiltMacosUniversalSlices {
         shell_slices,
         dylib_slices: (!dylib_slices.is_empty()).then_some(dylib_slices),
+        runtime_lib_slices,
     })
 }

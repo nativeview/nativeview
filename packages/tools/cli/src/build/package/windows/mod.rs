@@ -85,6 +85,11 @@ pub(crate) struct WindowsPackageSpec<'a> {
     pub shell_binary: &'a Path,
     pub app_dylib: Option<&'a Path>,
     pub a11y_dll: Option<&'a Path>,
+    /// Additional runtime shared libraries (e.g. `nativeview_updater.dll`, `nv_runtime.dll`)
+    /// staged beside the `.exe` and Authenticode-signed when signing is active.
+    pub runtime_libs: &'a [PathBuf],
+    /// Enabled native host modules embedded into `nv_updater_config.json`.
+    pub host_modules: &'a [String],
     pub extra_files: &'a [PathBuf],
     pub arch: WindowsArch,
     pub formats: &'a [PackageFormat],
@@ -312,17 +317,25 @@ pub(crate) fn stage_windows_app_dir(
     copy_file_ensuring_parent(spec.shell_binary, &staged_exe)?;
     let mut to_sign = vec![staged_exe];
 
-    for extra in [spec.app_dylib, spec.a11y_dll].into_iter().flatten() {
+    for extra in [spec.app_dylib, spec.a11y_dll]
+        .into_iter()
+        .flatten()
+        .chain(spec.runtime_libs.iter().map(PathBuf::as_path))
+    {
         if let Some(name) = extra.file_name() {
             let dst = stage_dir.join(name);
-            copy_file_ensuring_parent(extra, &dst)?;
-            to_sign.push(dst);
+            if !to_sign.contains(&dst) {
+                copy_file_ensuring_parent(extra, &dst)?;
+                to_sign.push(dst);
+            }
         }
     }
     for extra in spec.extra_files {
         if let Some(name) = extra.file_name() {
             let dst = stage_dir.join(name);
-            copy_file_ensuring_parent(extra, &dst)?;
+            if !dst.exists() {
+                copy_file_ensuring_parent(extra, &dst)?;
+            }
         }
     }
     if spec.include_assets {
@@ -339,6 +352,7 @@ pub(crate) fn stage_windows_app_dir(
         spec.info,
         Some("windows"),
         Some(spec.arch.as_str()),
+        spec.host_modules,
         stage_dir,
     )?;
     Ok((exe_filename, to_sign))

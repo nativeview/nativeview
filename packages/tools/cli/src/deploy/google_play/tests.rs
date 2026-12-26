@@ -18,6 +18,7 @@ use super::inspect::{
     inspect_play_artifact_manifest, manifest_bytes_contain_request_install_packages,
     PlayArtifactKind,
 };
+use super::track::parse_play_rollout_bps;
 use super::upload::parse_resumable_next_offset;
 use super::{
     build_track_release_payload, resolve_play_release_status, GooglePlayDeployProvider,
@@ -80,8 +81,124 @@ fn write_synthetic_archive(path: &Path, entry_path: &str, manifest_bytes: &[u8])
     .expect("write synthetic android zip");
 }
 
-fn utf16le_bytes(s: &str) -> Vec<u8> {
-    s.encode_utf16().flat_map(u16::to_le_bytes).collect()
+/// Builds a real Android Binary XML (`AXML`) buffer containing a string pool (UTF-8 or UTF-16LE)
+/// and one `<tag name="value"/>` start element.
+fn build_axml_manifest(tag_name: &str, attr_name: &str, attr_value: &str, utf8: bool) -> Vec<u8> {
+    let strings = [tag_name, attr_name, attr_value];
+    let mut str_data = Vec::new();
+    let mut offsets = Vec::new();
+    for s in &strings {
+        offsets.push(str_data.len() as u32);
+        if utf8 {
+            let utf16_len = s.encode_utf16().count() as u8;
+            str_data.push(utf16_len);
+            str_data.push(s.len() as u8);
+            str_data.extend_from_slice(s.as_bytes());
+            str_data.push(0);
+        } else {
+            let units: Vec<u16> = s.encode_utf16().collect();
+            str_data.extend_from_slice(&(units.len() as u16).to_le_bytes());
+            for u in units {
+                str_data.extend_from_slice(&u.to_le_bytes());
+            }
+            str_data.extend_from_slice(&0u16.to_le_bytes());
+        }
+    }
+    while str_data.len() % 4 != 0 {
+        str_data.push(0);
+    }
+
+    let pool_hdr_size: u16 = 28;
+    let strings_start: u32 = u32::from(pool_hdr_size) + (strings.len() as u32) * 4;
+    let pool_chunk_size: u32 = strings_start + str_data.len() as u32;
+    let mut pool = Vec::new();
+    pool.extend_from_slice(&0x0001u16.to_le_bytes());
+    pool.extend_from_slice(&pool_hdr_size.to_le_bytes());
+    pool.extend_from_slice(&pool_chunk_size.to_le_bytes());
+    pool.extend_from_slice(&(strings.len() as u32).to_le_bytes());
+    pool.extend_from_slice(&0u32.to_le_bytes()); // styleCount
+    pool.extend_from_slice(&(if utf8 { 1u32 << 8 } else { 0u32 }).to_le_bytes());
+    pool.extend_from_slice(&strings_start.to_le_bytes());
+    pool.extend_from_slice(&0u32.to_le_bytes()); // stylesStart
+    for off in offsets {
+        pool.extend_from_slice(&off.to_le_bytes());
+    }
+    pool.extend_from_slice(&str_data);
+
+    // RES_XML_START_ELEMENT_TYPE (0x0102): 16-byte header + 20-byte ext + 1 * 20-byte attr = 56 bytes
+    let mut elem = Vec::new();
+    elem.extend_from_slice(&0x0102u16.to_le_bytes());
+    elem.extend_from_slice(&16u16.to_le_bytes());
+    elem.extend_from_slice(&56u32.to_le_bytes());
+    elem.extend_from_slice(&1u32.to_le_bytes()); // lineNumber
+    elem.extend_from_slice(&(-1i32).to_le_bytes()); // comment
+    elem.extend_from_slice(&(-1i32).to_le_bytes()); // ns
+    elem.extend_from_slice(&0i32.to_le_bytes()); // name idx = 0 (tag_name)
+    elem.extend_from_slice(&20u16.to_le_bytes()); // attrStart
+    elem.extend_from_slice(&20u16.to_le_bytes()); // attrSize
+    elem.extend_from_slice(&1u16.to_le_bytes()); // attrCount
+    elem.extend_from_slice(&0u16.to_le_bytes()); // idIndex
+    elem.extend_from_slice(&0u16.to_le_bytes()); // classIndex
+    elem.extend_from_slice(&0u16.to_le_bytes()); // styleIndex
+    // Attribute 0: name = idx 1, rawValue = idx 2, typedValue(STRING, idx 2)
+    elem.extend_from_slice(&(-1i32).to_le_bytes());
+    elem.extend_from_slice(&1i32.to_le_bytes());
+    elem.extend_from_slice(&2i32.to_le_bytes());
+    elem.extend_from_slice(&8u16.to_le_bytes());
+    elem.push(0);
+    elem.push(0x03); // TYPE_STRING
+    elem.extend_from_slice(&2u32.to_le_bytes());
+
+    let total_size = 8u32 + pool.len() as u32 + elem.len() as u32;
+    let mut doc = Vec::with_capacity(total_size as usize);
+    doc.extend_from_slice(&0x0003u16.to_le_bytes());
+    doc.extend_from_slice(&8u16.to_le_bytes());
+    doc.extend_from_slice(&total_size.to_le_bytes());
+    doc.extend_from_slice(&pool);
+    doc.extend_from_slice(&elem);
+    doc
+}
+
+fn push_proto_varint(out: &mut Vec<u8>, mut v: u64) {
+    loop {
+        let mut b = (v & 0x7F) as u8;
+        v >>= 7;
+        if v != 0 {
+            b |= 0x80;
+        }
+        out.push(b);
+        if v == 0 {
+            break;
+        }
+    }
+}
+
+fn push_proto_len_field(out: &mut Vec<u8>, field_num: u64, payload: &[u8]) {
+    push_proto_varint(out, (field_num << 3) | 2);
+    push_proto_varint(out, payload.len() as u64);
+    out.extend_from_slice(payload);
+}
+
+/// Builds a real `aapt.pb.XmlNode` protobuf manifest (`<manifest><tag attr_name="attr_value"/></manifest>`).
+fn build_proto_manifest(child_tag: &str, attr_name: &str, attr_value: &str) -> Vec<u8> {
+    let mut attr = Vec::new();
+    push_proto_len_field(&mut attr, 2, attr_name.as_bytes());
+    push_proto_len_field(&mut attr, 4, attr_value.as_bytes());
+
+    let mut child_elem = Vec::new();
+    push_proto_len_field(&mut child_elem, 2, child_tag.as_bytes());
+    push_proto_len_field(&mut child_elem, 3, &attr);
+
+    let mut child_node = Vec::new();
+    push_proto_len_field(&mut child_node, 1, &child_elem);
+
+    let mut root_elem = Vec::new();
+    push_proto_len_field(&mut root_elem, 2, b"manifest");
+    push_proto_len_field(&mut root_elem, 5, &child_node);
+
+    let mut root_node = Vec::new();
+    push_proto_len_field(&mut root_node, 1, &root_elem);
+    root_node
 }
 
 #[test]
@@ -191,41 +308,67 @@ fn google_play_halted_status_halts_explicit_version_code_and_rejects_missing_ver
 }
 
 #[test]
+fn play_rollout_bps_rejects_boundary_rounding_to_zero_or_completed() {
+    assert_eq!(parse_play_rollout_bps(0.5).unwrap(), 5000);
+    assert_eq!(parse_play_rollout_bps(1.0).unwrap(), 10_000);
+    assert_eq!(parse_play_rollout_bps(0.0001).unwrap(), 1);
+    assert_eq!(parse_play_rollout_bps(0.9999).unwrap(), 9999);
+
+    let err_hi = parse_play_rollout_bps(0.99999).unwrap_err();
+    assert!(err_hi.contains("10000"), "{err_hi}");
+    let err_lo = parse_play_rollout_bps(0.00001).unwrap_err();
+    assert!(err_lo.contains("0 basis points"), "{err_lo}");
+    assert!(parse_play_rollout_bps(0.0).is_err());
+    assert!(parse_play_rollout_bps(-0.1).is_err());
+    assert!(parse_play_rollout_bps(1.1).is_err());
+    assert!(parse_play_rollout_bps(f64::NAN).is_err());
+}
+
+#[test]
 fn google_play_rejects_apk_and_aab_containing_request_install_packages_before_api_call() {
     let dir = tempfile::tempdir().unwrap();
     let clean_apk = dir.path().join("clean.apk");
+    let metadata_only_apk = dir.path().join("meta-only.apk");
     let dirty_apk_utf8 = dir.path().join("dirty-utf8.apk");
     let dirty_apk_utf16 = dir.path().join("dirty-utf16.apk");
     let clean_aab = dir.path().join("clean.aab");
+    let metadata_only_aab = dir.path().join("meta-only.aab");
     let dirty_aab = dir.path().join("dirty.aab");
 
-    write_synthetic_archive(
-        &clean_apk,
-        "AndroidManifest.xml",
-        b"\x03\x00\x08\x00android.permission.INTERNET\x00",
-    );
-    write_synthetic_archive(
-        &dirty_apk_utf8,
-        "AndroidManifest.xml",
-        b"\x03\x00\x08\x00android.permission.REQUEST_INSTALL_PACKAGES\x00",
-    );
-    let mut utf16_axml = vec![0x03, 0x00, 0x08, 0x00];
-    utf16_axml.extend_from_slice(&utf16le_bytes("android.permission.REQUEST_INSTALL_PACKAGES"));
-    write_synthetic_archive(&dirty_apk_utf16, "AndroidManifest.xml", &utf16_axml);
+    let axml_clean = build_axml_manifest("uses-permission", "name", "android.permission.INTERNET", true);
+    let axml_meta = build_axml_manifest("meta-data", "value", "android.permission.REQUEST_INSTALL_PACKAGES", true);
+    let axml_dirty_utf8 =
+        build_axml_manifest("uses-permission", "name", "android.permission.REQUEST_INSTALL_PACKAGES", true);
+    let axml_dirty_utf16 =
+        build_axml_manifest("uses-permission", "name", "android.permission.REQUEST_INSTALL_PACKAGES", false);
 
-    write_synthetic_archive(
-        &clean_aab,
-        "base/manifest/AndroidManifest.xml",
-        b"\x0a\x10android.permission.INTERNET",
-    );
-    write_synthetic_archive(
-        &dirty_aab,
-        "base/manifest/AndroidManifest.xml",
-        b"\x0a\x2bandroid.permission.REQUEST_INSTALL_PACKAGES",
-    );
+    let proto_clean = build_proto_manifest("uses-permission", "name", "android.permission.INTERNET");
+    let proto_meta = build_proto_manifest("meta-data", "value", "android.permission.REQUEST_INSTALL_PACKAGES");
+    let proto_dirty =
+        build_proto_manifest("uses-permission", "name", "android.permission.REQUEST_INSTALL_PACKAGES");
+
+    write_synthetic_archive(&clean_apk, "AndroidManifest.xml", &axml_clean);
+    write_synthetic_archive(&metadata_only_apk, "AndroidManifest.xml", &axml_meta);
+    write_synthetic_archive(&dirty_apk_utf8, "AndroidManifest.xml", &axml_dirty_utf8);
+    write_synthetic_archive(&dirty_apk_utf16, "AndroidManifest.xml", &axml_dirty_utf16);
+    write_synthetic_archive(&clean_aab, "base/manifest/AndroidManifest.xml", &proto_clean);
+    write_synthetic_archive(&metadata_only_aab, "base/manifest/AndroidManifest.xml", &proto_meta);
+    write_synthetic_archive(&dirty_aab, "base/manifest/AndroidManifest.xml", &proto_dirty);
 
     assert!(inspect_play_artifact_manifest(&clean_apk, PlayArtifactKind::Apk).is_ok());
+    assert!(
+        inspect_play_artifact_manifest(&metadata_only_apk, PlayArtifactKind::Apk).is_ok(),
+        "unrelated <meta-data> string in AXML must not false-positive"
+    );
     assert!(inspect_play_artifact_manifest(&clean_aab, PlayArtifactKind::Bundle).is_ok());
+    assert!(
+        inspect_play_artifact_manifest(&metadata_only_aab, PlayArtifactKind::Bundle).is_ok(),
+        "unrelated <meta-data> string in Protobuf manifest must not false-positive"
+    );
+    // Plain XML comment containing the permission string must not false-positive either.
+    assert!(!manifest_bytes_contain_request_install_packages(
+        b"<manifest><!-- android.permission.REQUEST_INSTALL_PACKAGES --><uses-permission android:name=\"android.permission.INTERNET\"/></manifest>"
+    ));
     assert!(inspect_play_artifact_manifest(&dirty_apk_utf8, PlayArtifactKind::Apk)
         .unwrap_err()
         .contains("REQUEST_INSTALL_PACKAGES"));
@@ -235,7 +378,7 @@ fn google_play_rejects_apk_and_aab_containing_request_install_packages_before_ap
     assert!(inspect_play_artifact_manifest(&dirty_aab, PlayArtifactKind::Bundle)
         .unwrap_err()
         .contains("REQUEST_INSTALL_PACKAGES"));
-    assert!(manifest_bytes_contain_request_install_packages(&utf16_axml));
+    assert!(manifest_bytes_contain_request_install_packages(&axml_dirty_utf16));
 
     // Full deploy must reject dirty AAB BEFORE making a single HTTP call!
     let mut opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "1.0.0");
@@ -259,7 +402,11 @@ fn google_play_resumable_upload_handles_chunking_partial_308_range_and_location_
     write_synthetic_archive(
         &aab,
         "base/manifest/AndroidManifest.xml",
-        b"clean-proto-manifest-payload-with-enough-bytes-for-multi-chunk-resumable-upload",
+        &build_proto_manifest(
+            "uses-permission",
+            "name",
+            "android.permission.INTERNET-padding-for-multi-chunk-resumable-upload-verification",
+        ),
     );
     let total_len = fs::metadata(&aab).unwrap().len();
     assert!(total_len > 64, "expected zip > 64 bytes, got {total_len}");

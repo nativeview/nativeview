@@ -1,14 +1,25 @@
 //! Lightweight manifest version resolution, native ELF/PE/Mach-O architecture detection, and
-//! unambiguous prebuilt binary/dylib discovery for `nv package --from-build`.
+//! unambiguous prebuilt binary/dylib/runtime-library discovery for `nv package --from-build`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest, WindowsArch};
 
-use crate::build::package::inventory::{BuildInventory, BUILD_INVENTORY_FILENAME};
+use crate::build::package::inventory::{
+    collect_staged_runtime_libs, detect_native_binary_arch, BuildInventory, BUILD_INVENTORY_FILENAME,
+};
 use crate::build::target::BuildTarget;
+
+/// Universal macOS slices discovered under `--from-build` (`arm64`/`aarch64` + `x86_64`).
+pub(super) struct DiscoveredUniversalSlices {
+    pub bin_slices: Vec<PathBuf>,
+    pub dylib_slices: Option<Vec<PathBuf>>,
+    pub runtime_lib_slices: BTreeMap<String, Vec<PathBuf>>,
+    pub host_modules: Vec<String>,
+}
 
 fn resolve_workspace_inherited_version(manifest_dir: &Path) -> Option<String> {
     for ancestor in manifest_dir.ancestors().skip(1) {
@@ -125,62 +136,7 @@ pub(super) fn load_lightweight_manifest_info(
 
 /// Detects the CPU architecture directly from a native ELF, PE, or Mach-O binary header.
 pub(super) fn detect_binary_arch(path: &Path) -> Option<&'static str> {
-    let bytes = fs::read(path).ok()?;
-    if bytes.len() >= 20 && &bytes[0..4] == b"\x7fELF" {
-        let machine = match bytes[5] {
-            1 => u16::from_le_bytes([bytes[18], bytes[19]]),
-            2 => u16::from_be_bytes([bytes[18], bytes[19]]),
-            _ => return None,
-        };
-        return match machine {
-            0x003E => Some("x86_64"),
-            0x00B7 => Some("aarch64"),
-            0x0028 => Some("arm"),
-            0x0003 => Some("x86"),
-            0x00F3 => Some("riscv64"),
-            _ => None,
-        };
-    }
-    if bytes.len() >= 64 && &bytes[0..2] == b"MZ" {
-        let pe_off = u32::from_le_bytes([bytes[60], bytes[61], bytes[62], bytes[63]]) as usize;
-        if bytes.get(pe_off..pe_off + 4) == Some(b"PE\0\0") && bytes.len() >= pe_off + 6 {
-            let machine = u16::from_le_bytes([bytes[pe_off + 4], bytes[pe_off + 5]]);
-            return match machine {
-                0x8664 => Some("x86_64"),
-                0xAA64 => Some("aarch64"),
-                0x014C => Some("x86"),
-                _ => None,
-            };
-        }
-        return None;
-    }
-    if bytes.len() >= 8 {
-        let magic = [bytes[0], bytes[1], bytes[2], bytes[3]];
-        if matches!(
-            magic,
-            [0xCA, 0xFE, 0xBA, 0xBE]
-                | [0xBE, 0xBA, 0xFE, 0xCA]
-                | [0xCA, 0xFE, 0xBA, 0xBF]
-                | [0xBF, 0xBA, 0xFE, 0xCA]
-        ) {
-            return Some("universal");
-        }
-        let cputype = match magic {
-            [0xCF, 0xFA, 0xED, 0xFE] | [0xCE, 0xFA, 0xED, 0xFE] => {
-                u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]])
-            }
-            [0xFE, 0xED, 0xFA, 0xCF] | [0xFE, 0xED, 0xFA, 0xCE] => {
-                u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]])
-            }
-            _ => return None,
-        };
-        return match cputype {
-            0x0100_000C => Some("aarch64"),
-            0x0100_0007 => Some("x86_64"),
-            _ => None,
-        };
-    }
-    None
+    detect_native_binary_arch(path)
 }
 
 /// Parses a Rust or Windows architecture token (`x86_64`, `x64`, `aarch64`, `arm64`, `x86`) into
@@ -272,7 +228,9 @@ fn is_runtime_support_lib(name: &str) -> bool {
     let b = name.as_bytes();
     b.windows(21)
         .any(|w| w.eq_ignore_ascii_case(b"accessibility_windows"))
+        || b.windows(18).any(|w| w.eq_ignore_ascii_case(b"nativeview_updater"))
         || (b.len() >= 13 && b[..13].eq_ignore_ascii_case(b"libnv_runtime"))
+        || (b.len() >= 10 && b[..10].eq_ignore_ascii_case(b"nv_runtime"))
         || name.eq_ignore_ascii_case("libc++_shared.so")
 }
 
@@ -347,40 +305,90 @@ pub(super) fn find_prebuilt_windows_a11y_dll(from_build: &Path) -> Option<PathBu
     candidate.is_file().then_some(candidate)
 }
 
+/// Discovers runtime support libraries staged beside `shell_binary` (or in `Contents/Frameworks/`
+/// for an `.app` bundle) when no `BuildInventory` is present.
+pub(super) fn find_prebuilt_runtime_libs(
+    shell_binary: &Path,
+    app_dylib: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut exclude = Vec::new();
+    if let Some(name) = app_dylib.and_then(|p| p.file_name()).and_then(|n| n.to_str()) {
+        exclude.push(name);
+    }
+    let mut libs = collect_staged_runtime_libs(shell_binary, &exclude);
+    // Also check `<bundle>.app/Contents/Frameworks/` if `shell_binary` is inside `Contents/MacOS/`.
+    if let Some(macos_dir) = shell_binary.parent()
+        && macos_dir.file_name().and_then(|n| n.to_str()) == Some("MacOS")
+        && let Some(contents) = macos_dir.parent()
+    {
+        let fw = contents.join("Frameworks");
+        if fw.is_dir() {
+            let fake_anchor = fw.join("__anchor__");
+            for lib in collect_staged_runtime_libs(&fake_anchor, &exclude) {
+                if !libs.iter().any(|existing| existing.file_name() == lib.file_name()) {
+                    libs.push(lib);
+                }
+            }
+        }
+    }
+    libs.sort();
+    libs
+}
+
 pub(super) fn find_universal_slices(
     from_build: &Path,
     executable: &str,
     lib_name: &str,
-) -> Result<(Vec<PathBuf>, Option<Vec<PathBuf>>), String> {
+) -> Result<DiscoveredUniversalSlices, String> {
     let mut bin_slices = Vec::new();
     let mut dylib_slices = Vec::new();
+    let mut runtime_lib_slices: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    let mut host_modules = BTreeSet::new();
+
     for subdir in ["aarch64", "arm64", "x86_64"] {
         let dir = from_build.join(subdir);
         if !dir.is_dir() {
             continue;
         }
-        let bin = if let Some((base, inv)) = BuildInventory::read_optional(&dir)? {
+        let inv_opt = BuildInventory::read_optional(&dir)?;
+        let bin = if let Some((ref base, ref inv)) = inv_opt {
             inv.executable_path
                 .as_deref()
-                .map(|p| BuildInventory::resolve_path(&base, p))
+                .map(|p| BuildInventory::resolve_path(base, p))
                 .ok_or_else(|| format!("slice inventory in '{}' missing executable_path", dir.display()))?
         } else {
             find_prebuilt_binary(&dir, executable, false)?
         };
         if !bin_slices.contains(&bin) {
-            bin_slices.push(bin);
+            bin_slices.push(bin.clone());
         }
-        let dylib = if let Some((base, inv)) = BuildInventory::read_optional(&dir)? {
+        let dylib = if let Some((ref base, ref inv)) = inv_opt {
             inv.app_dylib_path
                 .as_deref()
-                .map(|p| BuildInventory::resolve_path(&base, p))
+                .map(|p| BuildInventory::resolve_path(base, p))
         } else {
             find_prebuilt_dylib(&dir, lib_name, BuildTarget::Macos)?
         };
-        if let Some(d) = dylib
-            && !dylib_slices.contains(&d)
+        if let Some(ref d) = dylib
+            && !dylib_slices.contains(d)
         {
-            dylib_slices.push(d);
+            dylib_slices.push(d.clone());
+        }
+        let slice_rt_libs = if let Some((ref base, ref inv)) = inv_opt {
+            for m in &inv.host_modules {
+                host_modules.insert(m.clone());
+            }
+            inv.resolved_all_runtime_libs(base)
+        } else {
+            find_prebuilt_runtime_libs(&bin, dylib.as_deref())
+        };
+        for rt in slice_rt_libs {
+            if let Some(name) = rt.file_name().and_then(|n| n.to_str()) {
+                let entry = runtime_lib_slices.entry(name.to_owned()).or_default();
+                if !entry.contains(&rt) {
+                    entry.push(rt);
+                }
+            }
         }
     }
     if bin_slices.len() < 2 {
@@ -398,7 +406,22 @@ pub(super) fn find_universal_slices(
             from_build.display()
         ));
     }
-    Ok((bin_slices, (!dylib_slices.is_empty()).then_some(dylib_slices)))
+    for (name, slices) in &runtime_lib_slices {
+        if slices.len() != bin_slices.len() {
+            return Err(format!(
+                "--universal with --from-build found runtime library '{name}' in {} of {} slices under '{}' (all slices must match)",
+                slices.len(),
+                bin_slices.len(),
+                from_build.display()
+            ));
+        }
+    }
+    Ok(DiscoveredUniversalSlices {
+        bin_slices,
+        dylib_slices: (!dylib_slices.is_empty()).then_some(dylib_slices),
+        runtime_lib_slices,
+        host_modules: host_modules.into_iter().collect(),
+    })
 }
 
 pub(super) fn resolve_target_arch_for_from_build(

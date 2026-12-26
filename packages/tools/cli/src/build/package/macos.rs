@@ -39,13 +39,40 @@ pub(crate) const DEFAULT_MACOS_PKG_IDENTITY_ENV: &str = "NV_SIGN_APPLE_INSTALLER
 /// Default macOS `.pkg` installation directory when `[package.macos].pkg_install_location` is unset.
 pub(crate) const DEFAULT_MACOS_PKG_INSTALL_LOCATION: &str = "/Applications";
 
-/// Resolves the macOS artifact architecture label (`"universal"` when a universal binary or
-/// not-yet-materialized prebuilt universal path is supplied, otherwise `std::env::consts::ARCH`).
+/// Resolves the macOS artifact architecture label from the Mach-O binary header (and `lipo -archs`
+/// on macOS when available), returning `"universal"`, `"aarch64"`, or `"x86_64"` instead of
+/// blindly assuming `std::env::consts::ARCH`.
 pub(crate) fn macos_arch_label(binary: Option<&Path>) -> &'static str {
-    if let Some(path) = binary
-        && (!path.exists() || is_macho_universal_binary(path))
-    {
-        return "universal";
+    if let Some(path) = binary {
+        if !path.exists() {
+            return "universal";
+        }
+        if is_macho_universal_binary(path) {
+            return "universal";
+        }
+        if let Some(arch) = super::inventory::detect_native_binary_arch(path) {
+            return arch;
+        }
+        #[cfg(target_os = "macos")]
+        if let Ok(out) = std::process::Command::new("lipo")
+            .args(["-archs", &path.display().to_string()])
+            .output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let tokens: Vec<&str> = text.split_whitespace().collect();
+            if tokens.len() >= 2 {
+                return "universal";
+            }
+            if let Some(&only) = tokens.first() {
+                if only.eq_ignore_ascii_case("arm64") || only.eq_ignore_ascii_case("aarch64") {
+                    return "aarch64";
+                }
+                if only.eq_ignore_ascii_case("x86_64") {
+                    return "x86_64";
+                }
+            }
+        }
     }
     std::env::consts::ARCH
 }
@@ -396,6 +423,13 @@ pub(crate) struct MacosPackageSpec<'a> {
     pub app_dylib: Option<&'a Path>,
     /// Optional multi-arch Mach-O app `cdylib` slices assembled via `lipo` before bundling/signing.
     pub universal_dylib_inputs: Option<&'a [PathBuf]>,
+    /// Additional single-arch (or pre-lipo'd universal) runtime shared libraries staged into
+    /// `Contents/Frameworks/` (e.g. `libnativeview_updater.dylib`).
+    pub runtime_libs: &'a [PathBuf],
+    /// Optional per-filename multi-arch runtime library slices assembled via `lipo` when `--universal`.
+    pub universal_runtime_libs: Option<&'a BTreeMap<String, Vec<PathBuf>>>,
+    /// Enabled native host modules embedded into `Contents/Resources/nv_updater_config.json`.
+    pub host_modules: &'a [String],
     pub build_number: Option<&'a str>,
     pub strip_symbols: bool,
     pub formats: &'a [PackageFormat],
@@ -459,19 +493,12 @@ pub(crate) fn format_macos_package_plan(spec: &MacosPackageSpec<'_>) -> String {
     if spec.formats.contains(&PackageFormat::Pkg) {
         let pkg_signed = spec.pkg_installer_identity.is_some();
         let pkg = macos_pkg_path(spec.out_dir, &stem, &spec.info.package_version, arch, !pkg_signed);
-        let loc = spec
-            .manifest
-            .package
-            .macos
-            .pkg_install_location
-            .as_deref()
-            .unwrap_or(DEFAULT_MACOS_PKG_INSTALL_LOCATION);
+        let loc = spec.manifest.package.macos.pkg_install_location.as_deref().unwrap_or(DEFAULT_MACOS_PKG_INSTALL_LOCATION);
         let scripts = spec.manifest.package.macos.pkg_scripts_dir.as_deref().map(|r| spec.manifest_dir.join(r));
         let work = spec.out_dir.join(".pkg-work");
         let comp = work.join(format!("{stem}-component.pkg"));
         let pb = build_macos_pkgbuild_command(
-            &work.join("root"), &work.join("component.plist"), &bundle_id, &spec.info.package_version,
-            loc, scripts.as_deref(), &comp,
+            &work.join("root"), &work.join("component.plist"), &bundle_id, &spec.info.package_version, loc, scripts.as_deref(), &comp,
         );
         let unsigned_target = if pkg_signed { work.join("product-unsigned.pkg") } else { pkg.clone() };
         let prod = build_macos_productbuild_command(&work.join("Distribution.xml"), &work, &unsigned_target);
@@ -515,21 +542,32 @@ pub(crate) fn package_macos(spec: &MacosPackageSpec<'_>) -> Result<MacosPackageO
     };
     let assembled_dylib;
     let effective_dylib: Option<&Path> = if let Some(dylib_slices) = spec.universal_dylib_inputs {
-        let fat_dylib = lipo_work.join("libnv_app.dylib");
-        assembled_dylib = assemble_universal_binary(dylib_slices, &fat_dylib)?;
+        assembled_dylib = assemble_universal_binary(dylib_slices, &lipo_work.join("libnv_app.dylib"))?;
         Some(assembled_dylib.as_path())
     } else {
         if spec.universal_inputs.is_some()
             && let Some(single_dylib) = spec.app_dylib
         {
-            verify_macho_universal_arm64_x86_64(single_dylib).map_err(|e| {
-                format!(
-                    "--universal macOS packaging requires a universal app dylib (both arm64 and x86_64): {e}"
-                )
-            })?;
+            verify_macho_universal_arm64_x86_64(single_dylib)
+                .map_err(|e| format!("--universal macOS packaging requires a universal app dylib (both arm64 and x86_64): {e}"))?;
         }
         spec.app_dylib
     };
+    let mut effective_runtime_libs = Vec::new();
+    if let Some(rt_map) = spec.universal_runtime_libs {
+        for (name, slices) in rt_map {
+            effective_runtime_libs.push(assemble_universal_binary(slices, &lipo_work.join(name))?);
+        }
+    } else {
+        if spec.universal_inputs.is_some() {
+            for lib in spec.runtime_libs.iter().filter(|l| super::macos_universal::is_macho_binary(l)) {
+                verify_macho_universal_arm64_x86_64(lib).map_err(|e| {
+                    format!("--universal macOS packaging requires universal runtime library '{}' (both arm64 and x86_64): {e}", lib.display())
+                })?;
+            }
+        }
+        effective_runtime_libs.extend(spec.runtime_libs.iter().cloned());
+    }
     let arch = macos_arch_label(Some(effective_binary));
     let app_signed = matches!(spec.signing.mode, ResolvedAppleMode::Certificate { .. });
     let (has_dmg, has_pkg, has_tar_zst) = (
@@ -538,27 +576,28 @@ pub(crate) fn package_macos(spec: &MacosPackageSpec<'_>) -> Result<MacosPackageO
         spec.formats.contains(&PackageFormat::TarZst),
     );
     let auto_install = has_dmg && should_enable_dmg_auto_install(spec.manifest);
-
     // `package_macos_app_bundle` runs `codesign` ONLY after universal assembly completes above.
     let bundle = package_macos_app_bundle(&MacosBundleSpec {
         out_dir: spec.out_dir, manifest_dir: spec.manifest_dir, manifest: spec.manifest,
         info: spec.info, shell: spec.shell, shell_binary: effective_binary,
-        app_dylib: effective_dylib, build_number: spec.build_number,
+        app_dylib: effective_dylib, runtime_libs: &effective_runtime_libs,
+        host_modules: spec.host_modules, build_number: spec.build_number,
         strip_symbols: spec.strip_symbols, signing: spec.signing,
         auto_install_from_dmg: auto_install, skip_notarize: has_dmg || has_pkg,
     })?;
     if lipo_work.exists() {
         let _ = fs::remove_dir_all(&lipo_work);
     }
-    if spec.universal_inputs.is_some() || spec.universal_dylib_inputs.is_some() {
+    if spec.universal_inputs.is_some()
+        || spec.universal_dylib_inputs.is_some()
+        || spec.universal_runtime_libs.is_some()
+    {
         verify_app_bundle_universal_machos(&bundle.app_bundle)?;
     }
 
     let mut artifacts = Vec::new();
     if spec.formats.contains(&PackageFormat::App) {
-        artifacts.push(PackageArtifact::from_path(
-            PackageFormat::App, "macos", arch, &bundle.app_bundle, app_signed, None,
-        )?);
+        artifacts.push(PackageArtifact::from_path(PackageFormat::App, "macos", arch, &bundle.app_bundle, app_signed, None)?);
     }
     let dmg_path = if has_dmg {
         let target_dmg = macos_dmg_path(spec.out_dir, &stem, &spec.info.package_version, arch, !app_signed);
@@ -567,9 +606,7 @@ pub(crate) fn package_macos(spec: &MacosPackageSpec<'_>) -> Result<MacosPackageO
             info: spec.info, app_bundle: &bundle.app_bundle, signing: spec.signing,
             dmg_path: Some(&target_dmg), auto_install,
         })?;
-        artifacts.push(PackageArtifact::from_path(
-            PackageFormat::Dmg, "macos", arch, &dmg.dmg_path, app_signed, None,
-        )?);
+        artifacts.push(PackageArtifact::from_path(PackageFormat::Dmg, "macos", arch, &dmg.dmg_path, app_signed, None)?);
         Some(dmg.dmg_path)
     } else {
         None
@@ -583,9 +620,7 @@ pub(crate) fn package_macos(spec: &MacosPackageSpec<'_>) -> Result<MacosPackageO
             arch_label: arch, pkg_path: &target_pkg, signing: spec.signing,
             installer_identity: spec.pkg_installer_identity,
         })?;
-        artifacts.push(PackageArtifact::from_path(
-            PackageFormat::Pkg, "macos", arch, &built, pkg_signed, None,
-        )?);
+        artifacts.push(PackageArtifact::from_path(PackageFormat::Pkg, "macos", arch, &built, pkg_signed, None)?);
         Some(built)
     } else {
         None
@@ -593,9 +628,7 @@ pub(crate) fn package_macos(spec: &MacosPackageSpec<'_>) -> Result<MacosPackageO
     let tar_zst_path = if has_tar_zst {
         let target_tar = macos_tar_zst_path(spec.out_dir, &stem, &spec.info.package_version, arch);
         let built = package_macos_tar_zst(&bundle.app_bundle, &target_tar)?;
-        artifacts.push(PackageArtifact::from_path(
-            PackageFormat::TarZst, "macos", arch, &built, app_signed, None,
-        )?);
+        artifacts.push(PackageArtifact::from_path(PackageFormat::TarZst, "macos", arch, &built, app_signed, None)?);
         Some(built)
     } else {
         None

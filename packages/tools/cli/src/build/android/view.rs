@@ -370,6 +370,7 @@ pub(crate) fn build_android_view_apk(
         &info,
         Some("android"),
         Some("arm64-v8a"),
+        &app.host_modules,
         &apk_assets_dir,
     )?;
     let staged_asset_entries =

@@ -180,7 +180,7 @@ fn cli_parses_release_subcommands() {
             assert_eq!(version.as_deref(), Some("2.0.0"));
             assert_eq!(sequence, 4);
             assert_eq!(build_number.as_deref(), Some("402"));
-            assert_eq!(channel, "beta");
+            assert_eq!(channel.as_deref(), Some("beta"));
             assert_eq!(base_url.as_deref(), Some("https://releases.example.com/v2.0.0"));
             assert_eq!(notes.as_deref(), Some("Release notes"));
             assert_eq!(rollout_percent, 25);
@@ -224,7 +224,7 @@ fn cli_parses_release_subcommands() {
             assert_eq!(assets_dir, Some(PathBuf::from("dist/assets")));
             assert_eq!(version, "2.0.1");
             assert_eq!(sequence, 5);
-            assert_eq!(channel, "stable");
+            assert_eq!(channel.as_deref(), Some("stable"));
             assert_eq!(base_url, "https://cdn.example.com/ota/2.0.1");
             assert_eq!(min_native_version, "2.0.0");
             assert_eq!(max_native_version.as_deref(), Some("2.9.9"));

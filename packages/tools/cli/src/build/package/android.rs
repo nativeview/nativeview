@@ -22,7 +22,7 @@ use crate::build::android::tools::{
 };
 use crate::build::assets_stage::{stage_assets, AssetStageSpec};
 use crate::build::options::AppFeatureSelection;
-use crate::build::package::zip::read_zip_entries;
+use crate::build::package::zip::list_zip_entry_names;
 use crate::build::package::{resolved_artifact_stem, PackageArtifact, PackageFormat};
 use crate::build::signing::android::{
     build_android_aab_sign_commands, execute_android_aab_signing, gradle_release_signing_env,
@@ -30,6 +30,7 @@ use crate::build::signing::android::{
 };
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{AppContext, BuildProfile, NvSdkRoot};
+use crate::deploy::google_play::inspect::{inspect_play_artifact_manifest, PlayArtifactKind};
 
 const REQUEST_INSTALL_PACKAGES_PERMISSION: &str = "android.permission.REQUEST_INSTALL_PACKAGES";
 
@@ -181,15 +182,18 @@ pub(crate) fn find_gradle_aab(bundle_dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// Returns `true` when `aab_path` already carries a JAR v1 signature block (`META-INF/*.RSA`,
-/// `*.DSA`, or `*.EC`).
+/// `*.DSA`, or `*.EC`) by reading only the ZIP Central Directory (zero decompression).
 pub(crate) fn aab_has_jar_signature(aab_path: &Path) -> bool {
-    let Ok(entries) = read_zip_entries(aab_path) else {
+    let Ok(names) = list_zip_entry_names(aab_path) else {
         return false;
     };
-    entries.iter().any(|e| {
-        let upper = e.path.to_ascii_uppercase();
-        upper.starts_with("META-INF/")
-            && (upper.ends_with(".RSA") || upper.ends_with(".DSA") || upper.ends_with(".EC"))
+    names.iter().any(|name| {
+        let b = name.as_bytes();
+        b.len() > 9
+            && b[..9].eq_ignore_ascii_case(b"META-INF/")
+            && (b[b.len() - 4..].eq_ignore_ascii_case(b".RSA")
+                || b[b.len() - 4..].eq_ignore_ascii_case(b".DSA")
+                || b[b.len() - 3..].eq_ignore_ascii_case(b".EC"))
     })
 }
 
@@ -380,6 +384,7 @@ pub(crate) fn package_android_app(
                 &info,
                 Some("android"),
                 abis.first().map(String::as_str),
+                &spec.app.host_modules,
                 &proj.project_dir.join("src/main/assets"),
             )?;
             execute_compose_gradle_packaging(
@@ -437,6 +442,19 @@ pub(crate) fn package_android_app(
             )?]
         }
     };
+
+    // Enforce Google Play manifest compliance on every final packaged `.apk` and `.aab`
+    // (catching transitive Gradle/library manifest merges BEFORE upload!).
+    if spec.manifest.android.updater.distribution == AndroidUpdaterDistribution::Play {
+        for art in &artifacts {
+            let kind = match art.format {
+                PackageFormat::Aab => PlayArtifactKind::Bundle,
+                PackageFormat::Apk => PlayArtifactKind::Apk,
+                _ => continue,
+            };
+            inspect_play_artifact_manifest(&art.path, kind)?;
+        }
+    }
 
     Ok(AndroidPackageOutput {
         app_id,

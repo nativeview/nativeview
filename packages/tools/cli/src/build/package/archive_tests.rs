@@ -297,6 +297,19 @@ fn pure_rust_zip_is_deterministic_preserves_unix_modes_and_detects_crc_tamper() 
     )
     .unwrap_err();
     assert!(err_total.contains("max_total_bytes"), "{err_total}");
+
+    // Targeted entry reader extracts a single entry without expanding unrelated entries & caps size.
+    let single = super::super::zip::read_zip_entry_bytes(&z1, "README.md", 1024)
+        .expect("targeted read")
+        .expect("README.md exists");
+    assert_eq!(single, b"# NativeView\n");
+    assert!(
+        super::super::zip::read_zip_entry_bytes(&z1, "missing.txt", 1024)
+            .expect("missing ok")
+            .is_none()
+    );
+    let cap_err = super::super::zip::read_zip_entry_bytes(&z1, "bin/nv", 8).unwrap_err();
+    assert!(cap_err.contains("exceeds max_entry_bytes"), "{cap_err}");
 }
 
 #[test]

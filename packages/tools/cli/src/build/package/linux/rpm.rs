@@ -288,9 +288,11 @@ pub(crate) fn package_linux_rpm(
         spec.info,
         Some("linux"),
         Some(spec.arch),
+        spec.host_modules,
         &stage_root.join(format!("usr/lib/{pkg}")),
     )?;
-    let has_wrapped_binary = spec.app_dylib.is_some() || staged_updater_cfg.is_some();
+    let has_wrapped_binary =
+        spec.app_dylib.is_some() || !spec.runtime_libs.is_empty() || staged_updater_cfg.is_some();
     let usr_bin_path = stage_root.join("usr/bin").join(&executable);
     if has_wrapped_binary {
         let real_bin_path = stage_root.join(format!("usr/lib/{pkg}/{executable}"));
@@ -329,14 +331,23 @@ pub(crate) fn package_linux_rpm(
         .map_err(|e| format!("failed to write '{}': {e}", icon_dst.display()))?;
 
     let mut lib_filenames = Vec::new();
+    let mut seen_libs = BTreeSet::new();
     if staged_updater_cfg.is_some() {
+        seen_libs.insert(UPDATER_CONFIG_FILENAME.to_owned());
         lib_filenames.push(UPDATER_CONFIG_FILENAME.to_owned());
     }
-    for extra in spec.app_dylib.into_iter().chain(spec.extra_files.iter().map(PathBuf::as_path)) {
+    for extra in spec
+        .app_dylib
+        .into_iter()
+        .chain(spec.runtime_libs.iter().map(PathBuf::as_path))
+        .chain(spec.extra_files.iter().map(PathBuf::as_path))
+    {
         if let Some(name) = extra.file_name().and_then(|n| n.to_str()) {
             validate_linux_filename_segment("library", name)?;
-            copy_file_ensuring_parent(extra, &stage_root.join(format!("usr/lib/{pkg}/{name}")))?;
-            lib_filenames.push(name.to_owned());
+            if seen_libs.insert(name.to_owned()) {
+                copy_file_ensuring_parent(extra, &stage_root.join(format!("usr/lib/{pkg}/{name}")))?;
+                lib_filenames.push(name.to_owned());
+            }
         }
     }
     lib_filenames.sort();

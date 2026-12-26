@@ -523,10 +523,7 @@ fn sign_force_checks_all_outputs_before_writing_and_delta_enforces_size_limit() 
         &SignOptions {
             inputs: vec![dir.clone()],
             sums_out: None,
-            private_key: Some(PrivateKeySource::Secret(crate::net::SecretValue::new(
-                "KEY",
-                kp.pkcs8_pem.clone(),
-            ))),
+            private_key: Some(PrivateKeySource::Secret(crate::net::SecretValue::new("KEY", kp.pkcs8_pem.clone()))),
             force: false,
             dry_run: false,
         },
@@ -539,39 +536,20 @@ fn sign_force_checks_all_outputs_before_writing_and_delta_enforces_size_limit() 
     assert_eq!(fs::read_to_string(&b_sig).unwrap(), "sentinel-existing-sig\n");
 
     // With force=true -> succeeds and overwrites all outputs!
-    run_sign(
-        &SignOptions {
-            inputs: vec![dir.clone()],
-            sums_out: None,
-            private_key: Some(PrivateKeySource::Secret(crate::net::SecretValue::new(
-                "KEY",
-                kp.pkcs8_pem.clone(),
-            ))),
-            force: true,
-            dry_run: false,
-        },
-        &env,
-    )
-    .unwrap();
+    let make_opts = |force: bool| SignOptions {
+        inputs: vec![dir.clone()],
+        sums_out: None,
+        private_key: Some(PrivateKeySource::Secret(crate::net::SecretValue::new("KEY", kp.pkcs8_pem.clone()))),
+        force,
+        dry_run: false,
+    };
+    run_sign(&make_opts(true), &env).unwrap();
     assert!(dir.join(SHA256SUMS_FILENAME).is_file());
     assert!(sig_path_for(&dir.join(SHA256SUMS_FILENAME)).is_file());
     assert!(sig_path_for(&a).is_file());
 
     // Re-running with force=false now refuses default SHA256SUMS.txt + .sig collisions!
-    let err2 = run_sign(
-        &SignOptions {
-            inputs: vec![dir],
-            sums_out: None,
-            private_key: Some(PrivateKeySource::Secret(crate::net::SecretValue::new(
-                "KEY",
-                kp.pkcs8_pem,
-            ))),
-            force: false,
-            dry_run: false,
-        },
-        &env,
-    )
-    .unwrap_err();
+    let err2 = run_sign(&make_opts(false), &env).unwrap_err();
     assert!(err2.contains("SHA256SUMS.txt") && err2.contains("--force"), "{err2}");
 
     // NVDELTA1 size cap enforced identically for create_nvdelta and parse_nvdelta_header.
@@ -582,4 +560,77 @@ fn sign_force_checks_all_outputs_before_writing_and_delta_enforces_size_limit() 
     let target = synthetic_binary(1, 256, &[(10, 0xAA)]);
     let patch = create_nvdelta(&base, &target, 3).unwrap();
     assert_eq!(apply_nvdelta(&base, &patch).unwrap(), target);
+}
+
+#[test]
+fn sparkle_rejects_tar_zst_only_and_manifest_rejects_channel_override_and_relocates_nested() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = MapEnv::default();
+    let base_opts = |pm: std::path::PathBuf, ch: Option<&str>, out: &str| ManifestOptions {
+        package_manifests: vec![pm],
+        artifact_dirs: Vec::new(),
+        version: None,
+        sequence: 1,
+        channel: ch.map(str::to_owned),
+        base_url: "https://cdn.acme.invalid/releases".to_owned(),
+        notes: None,
+        rollout_percent: 100,
+        mandatory: false,
+        expires_hours: 24,
+        published_at: Some(1_750_000_000),
+        key_id: None,
+        delta_dir: None,
+        private_key: None,
+        out: tmp.path().join(out),
+        sparkle: None,
+        appinstaller: None,
+        sw_manifest: None,
+        dry_run: true,
+    };
+
+    // 1. `.tar.zst`-only macOS inventory MUST fail when Sparkle appcast is requested (P1-15).
+    let mac_dir = tmp.path().join("mac");
+    let zst = write_artifact(&mac_dir, "Acme-2.0.0-macos-arm64.tar.zst", "tar-zst", "macos", "aarch64", b"zst-only");
+    let pm = mac_dir.join("package-artifacts.json");
+    let write_pm = |path: &std::path::Path, art: ReleasePackageArtifact| {
+        fs::write(
+            path,
+            serde_json::to_string_pretty(&ReleasePackageManifest {
+                schema_version: 1,
+                app_name: "Acme".to_owned(),
+                app_id: "com.acme.app".to_owned(),
+                version: "2.0.0".to_owned(),
+                channel: "stable".to_owned(),
+                artifacts: vec![art],
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    };
+    write_pm(&pm, zst.clone());
+    let mut sparkle_opts = base_opts(pm.clone(), None, "out/latest.json");
+    sparkle_opts.sparkle = Some(SparkleEmitConfig {
+        out: tmp.path().join("out/appcast.xml"),
+        title: None,
+        link: None,
+        minimum_system_version: None,
+        build_number: None,
+    });
+    let sparkle_err = run_manifest(&sparkle_opts, &env).unwrap_err();
+    assert!(sparkle_err.contains("no Sparkle-compatible macOS archive"), "{sparkle_err}");
+
+    // 2. Contradictory explicit --channel vs package-artifacts.json MUST fail cleanly (P0-6).
+    let ch_err = run_manifest(&base_opts(pm, Some("beta"), "out/latest2.json"), &env).unwrap_err();
+    assert!(ch_err.contains("contradicts"), "{ch_err}");
+
+    // 3. Relocated nested artifact (old runner path missing, moved into `export/` subdir) resolves!
+    let relocated_dir = tmp.path().join("relocated");
+    fs::create_dir_all(relocated_dir.join("export")).unwrap();
+    fs::write(relocated_dir.join("export/Acme-2.0.0-macos-arm64.tar.zst"), b"zst-only").unwrap();
+    let mut relocated_art = zst;
+    relocated_art.path = Some(tmp.path().join("nonexistent-runner/export/Acme-2.0.0-macos-arm64.tar.zst"));
+    let reloc_pm = relocated_dir.join("package-artifacts.json");
+    write_pm(&reloc_pm, relocated_art);
+    let rep = run_manifest(&base_opts(reloc_pm, None, "out/latest3.json"), &env).unwrap();
+    assert!(rep.payload.platforms.contains_key("macos-arm64"));
 }

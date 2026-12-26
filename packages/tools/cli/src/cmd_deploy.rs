@@ -14,6 +14,7 @@ use crate::args_release::{
 use crate::build::package::{PackageManifest, PACKAGE_ARTIFACTS_FILENAME};
 use crate::deploy::apple::AppleDeployProvider;
 use crate::deploy::github::GithubDeployProvider;
+use crate::deploy::google_play::track::parse_play_rollout_bps;
 use crate::deploy::google_play::GooglePlayDeployProvider;
 use crate::deploy::init::{write_release_workflow, DeployInitOptions};
 use crate::deploy::microsoft_store::MicrosoftStoreDeployProvider;
@@ -22,6 +23,7 @@ use crate::deploy::{
     collect_deploy_artifacts, run_deploy_all_default, DeployArtifact, DeployOptions, DeployOutcome,
     DeployProvider, PlayReleaseStatus,
 };
+use crate::release::{ReleasePublicationPlan, RELEASE_PLAN_FILENAME};
 
 struct OverlayEnv<'a> {
     overrides: BTreeMap<String, String>,
@@ -59,11 +61,46 @@ pub(crate) fn cmd_deploy(action: DeployAction) {
     }
 }
 
+fn read_cargo_package_version(cwd: &Path) -> Result<Option<String>, String> {
+    let cargo_toml = cwd.join("Cargo.toml");
+    if !cargo_toml.is_file() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(&cargo_toml)
+        .map_err(|e| format!("failed to read '{}': {e}", cargo_toml.display()))?;
+    let doc: toml::Table = toml::from_str(&raw)
+        .map_err(|e| format!("failed to parse '{}': {e}", cargo_toml.display()))?;
+    if let Some(ver) = doc
+        .get("package")
+        .and_then(toml::Value::as_table)
+        .and_then(|p| p.get("version"))
+        .and_then(toml::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(Some(ver.to_owned()));
+    }
+    if let Some(ver) = doc
+        .get("workspace")
+        .and_then(toml::Value::as_table)
+        .and_then(|w| w.get("package"))
+        .and_then(toml::Value::as_table)
+        .and_then(|p| p.get("version"))
+        .and_then(toml::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(Some(ver.to_owned()));
+    }
+    Ok(None)
+}
+
 fn load_base_deploy_options(
     cwd: &Path,
     artifacts_dir: Option<&Path>,
     single_artifact: Option<&Path>,
     version_override: Option<&str>,
+    tag_hint: Option<&str>,
 ) -> Result<DeployOptions, String> {
     let manifest = NvManifest::load_for_dir(cwd)
         .map_err(|e| format!("failed to parse nativeview.toml: {e}"))?;
@@ -72,6 +109,32 @@ fn load_base_deploy_options(
         .filter(|p| p.is_file())
         .map(|p| PackageManifest::read_file(&p))
         .transpose()?;
+    let release_plan = artifacts_dir
+        .map(|d| d.join(RELEASE_PLAN_FILENAME))
+        .filter(|p| p.is_file())
+        .map(|p| ReleasePublicationPlan::read_file(&p))
+        .transpose()?;
+
+    if let (Some(pkg), Some(plan)) = (pkg_manifest.as_ref(), release_plan.as_ref()) {
+        if pkg.version != plan.version {
+            return Err(format!(
+                "conflicting versions between {PACKAGE_ARTIFACTS_FILENAME} ('{}') and {RELEASE_PLAN_FILENAME} ('{}')",
+                pkg.version, plan.version
+            ));
+        }
+        if !pkg.channel.eq_ignore_ascii_case(&plan.channel) {
+            return Err(format!(
+                "conflicting channels between {PACKAGE_ARTIFACTS_FILENAME} ('{}') and {RELEASE_PLAN_FILENAME} ('{}')",
+                pkg.channel, plan.channel
+            ));
+        }
+        if !plan.app_id.is_empty() && pkg.app_id != plan.app_id {
+            return Err(format!(
+                "conflicting app_id between {PACKAGE_ARTIFACTS_FILENAME} ('{}') and {RELEASE_PLAN_FILENAME} ('{}')",
+                pkg.app_id, plan.app_id
+            ));
+        }
+    }
 
     let mut artifacts = Vec::new();
     if let Some(dir) = artifacts_dir {
@@ -93,6 +156,7 @@ fn load_base_deploy_options(
     let app_id = pkg_manifest
         .as_ref()
         .map(|m| m.app_id.clone())
+        .or_else(|| release_plan.as_ref().filter(|p| !p.app_id.is_empty()).map(|p| p.app_id.clone()))
         .or_else(|| manifest.app.id.clone())
         .unwrap_or_else(|| "com.example.app".to_owned());
     let app_name = pkg_manifest
@@ -100,15 +164,38 @@ fn load_base_deploy_options(
         .map(|m| m.app_name.clone())
         .or_else(|| manifest.app.name.clone())
         .unwrap_or_else(|| "App".to_owned());
-    let version = version_override
+
+    let inventory_version = release_plan
+        .as_ref()
+        .map(|p| p.version.as_str())
+        .or_else(|| pkg_manifest.as_ref().map(|m| m.version.as_str()));
+    let clean_override = version_override.map(str::trim).filter(|s| !s.is_empty());
+    if let (Some(explicit), Some(inv_ver)) = (clean_override, inventory_version)
+        && explicit != inv_ver
+    {
+        return Err(format!(
+            "conflicting version override: --version '{explicit}' does not match release/package inventory version '{inv_ver}'"
+        ));
+    }
+    let tag_version = tag_hint
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .map(|t| t.strip_prefix('v').unwrap_or(t).to_owned());
+    let version = clean_override
         .map(str::to_owned)
-        .or_else(|| pkg_manifest.as_ref().map(|m| m.version.clone()))
-        .unwrap_or_else(|| "0.1.0".to_owned());
-    let channel = pkg_manifest
+        .or_else(|| inventory_version.map(str::to_owned))
+        .or(tag_version)
+        .or(read_cargo_package_version(cwd)?)
+        .ok_or_else(|| {
+            format!(
+                "cannot resolve release version: pass `--version <SEMVER>`, provide `{PACKAGE_ARTIFACTS_FILENAME}` / `{RELEASE_PLAN_FILENAME}`, or run from a directory with `Cargo.toml`"
+            )
+        })?;
+
+    let channel = release_plan
         .as_ref()
-        .map(|m| m.channel.clone())
+        .map(|p| p.channel.clone())
+        .or_else(|| pkg_manifest.as_ref().map(|m| m.channel.clone()))
         .unwrap_or_else(|| manifest.updater.channel.clone());
 
     let mut opts = DeployOptions::new(manifest, app_id, app_name, version);
@@ -203,6 +290,7 @@ pub(crate) fn run_deploy_command(
                 Some(&artifacts),
                 None,
                 version.as_deref(),
+                tag.as_deref(),
             )?;
             apply_tag_override(&mut opts, tag.as_deref(), version.is_some());
             let gh = opts.manifest.deploy.github.get_or_insert_with(Default::default);
@@ -237,6 +325,7 @@ pub(crate) fn run_deploy_command(
                 Some(&artifacts),
                 None,
                 version.as_deref(),
+                None,
             )?;
             let mut ov = OverlayEnv::new(env);
             let s3_cfg = opts.manifest.deploy.s3.get_or_insert_with(Default::default);
@@ -287,6 +376,7 @@ pub(crate) fn run_deploy_command(
                 dir_fallback.as_deref(),
                 artifact.as_deref(),
                 version.as_deref(),
+                None,
             )?;
             let mut ov = OverlayEnv::new(env);
             let ap = opts.manifest.deploy.apple.get_or_insert_with(Default::default);
@@ -343,6 +433,7 @@ pub(crate) fn run_deploy_command(
                 dir_fallback.as_deref(),
                 artifact.as_deref(),
                 version.as_deref(),
+                None,
             )?;
             if let Some(pkg) = package_name {
                 opts.app_id = pkg;
@@ -354,10 +445,7 @@ pub(crate) fn run_deploy_command(
             opts.play_status_override = parsed_status;
             opts.play_version_codes = version_codes;
             if let Some(frac) = rollout {
-                if !(frac.is_finite() && frac > 0.0 && frac <= 1.0) {
-                    return Err(format!("invalid --rollout {frac} (expected fraction in (0.0, 1.0])"));
-                }
-                gp.rollout_bps = Some((frac * 10_000.0).round().clamp(1.0, 10_000.0) as u16);
+                gp.rollout_bps = Some(parse_play_rollout_bps(frac)?);
             }
             opts.release_notes =
                 crate::release::manifest::resolve_notes_input(notes.as_deref())?;
@@ -386,6 +474,7 @@ pub(crate) fn run_deploy_command(
                 dir_fallback.as_deref(),
                 artifact.as_deref(),
                 version.as_deref(),
+                None,
             )?;
             let mut ov = OverlayEnv::new(env);
             let ms = opts.manifest.deploy.microsoft_store.get_or_insert_with(Default::default);
@@ -416,6 +505,7 @@ pub(crate) fn run_deploy_command(
                 Some(&artifacts),
                 None,
                 version.as_deref(),
+                tag.as_deref(),
             )?;
             apply_tag_override(&mut opts, tag.as_deref(), version.is_some());
             if !channels.is_empty() {

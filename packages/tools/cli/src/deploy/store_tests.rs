@@ -184,7 +184,7 @@ fn google_play_transactional_edit_supports_base64_sa_rollout_and_notes() {
     write_zip_entries(
         &[ZipEntryInput {
             path: "base/manifest/AndroidManifest.xml".to_owned(),
-            data: b"android.permission.INTERNET".to_vec(),
+            data: b"<manifest><uses-permission android:name=\"android.permission.INTERNET\"/></manifest>".to_vec(),
             unix_mode: 0o100_644,
             compression: ZipCompression::Deflate,
         }],
@@ -284,7 +284,7 @@ fn google_play_deletes_uncommitted_edit_and_redacts_token_on_upload_failure() {
     write_zip_entries(
         &[ZipEntryInput {
             path: "AndroidManifest.xml".to_owned(),
-            data: b"android.permission.INTERNET".to_vec(),
+            data: b"<manifest><uses-permission android:name=\"android.permission.INTERNET\"/></manifest>".to_vec(),
             unix_mode: 0o100_644,
             compression: ZipCompression::Deflate,
         }],

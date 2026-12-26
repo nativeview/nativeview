@@ -210,6 +210,11 @@ pub struct SwManifest {
     pub version: String,
     /// Deterministic 64-char SHA-256 revision digest across the precache inventory.
     pub revision: String,
+    /// Deterministic 64-char SHA-256 revision digest over code files (`.wasm`, `.js`, `.mjs`,
+    /// `.html`) only — embedded in `sw.js` so code updates trigger SW replacement while
+    /// static-asset-only updates preserve `sw_hash` identically.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_revision: Option<String>,
     /// Deterministic Service Worker cache storage name (`<cache_prefix>-<short_revision>`).
     pub cache_name: String,
     /// Service Worker caching strategy (`stale-while-revalidate`, `cache-first`, `network-first`).
@@ -306,6 +311,7 @@ pub fn build_sw_manifest_from_precache(
     };
 
     let mut rev_input = format!("v1\0{version}\0{eff_strategy}\0{eff_prefix}\0");
+    let mut code_rev_input = String::new();
     let mut wasm_entries: Vec<&SwPrecacheEntry> = Vec::new();
     let mut nvmanifest_entry: Option<&SwPrecacheEntry> = None;
     let mut static_asset_entries: Vec<&SwPrecacheEntry> = Vec::new();
@@ -317,6 +323,17 @@ pub fn build_sw_manifest_from_precache(
         rev_input.push('\n');
 
         let path = url_path_without_query(&entry.url);
+        let is_code_file = ends_with_ci(path, ".wasm")
+            || ends_with_ci(path, ".js")
+            || ends_with_ci(path, ".mjs")
+            || ends_with_ci(path, ".html")
+            || ends_with_ci(path, ".htm");
+        if is_code_file {
+            code_rev_input.push_str(&entry.url);
+            code_rev_input.push('\0');
+            code_rev_input.push_str(&entry.sha256);
+            code_rev_input.push('\n');
+        }
         if ends_with_ci(path, ".wasm") {
             wasm_entries.push(entry);
         } else if ends_with_ci(path, ".nvmanifest") {
@@ -326,13 +343,12 @@ pub fn build_sw_manifest_from_precache(
             if prefer {
                 nvmanifest_entry = Some(entry);
             }
-        } else if !ends_with_ci(path, ".js")
-            && !ends_with_ci(path, ".mjs")
-            && !ends_with_ci(path, ".html")
-        {
+        } else if !is_code_file {
             static_asset_entries.push(entry);
         }
     }
+
+    let code_revision = (!code_rev_input.is_empty()).then(|| sha256_bytes_hex(code_rev_input.as_bytes()));
 
     let wasm_hash = match wasm_entries.as_slice() {
         [] => None,
@@ -371,6 +387,7 @@ pub fn build_sw_manifest_from_precache(
         schema_version: SW_MANIFEST_SCHEMA_VERSION,
         version: version.to_owned(),
         revision,
+        code_revision,
         cache_name,
         strategy: eff_strategy.to_owned(),
         wasm_hash,

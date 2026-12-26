@@ -54,6 +54,11 @@ pub(crate) struct LinuxPackageSpec<'a> {
     pub info: &'a ManifestAppInfo,
     pub shell_binary: &'a Path,
     pub app_dylib: Option<&'a Path>,
+    /// Additional runtime shared libraries (e.g. `libnativeview_updater.so`, `libnv_runtime.so`)
+    /// staged into `usr/lib/` (with `LD_LIBRARY_PATH` wired in `AppRun` / `/usr/bin` wrappers).
+    pub runtime_libs: &'a [PathBuf],
+    /// Enabled native host modules embedded into `nv_updater_config.json`.
+    pub host_modules: &'a [String],
     pub extra_files: &'a [PathBuf],
     pub arch: &'a str,
     pub formats: &'a [PackageFormat],
@@ -178,8 +183,9 @@ pub(crate) fn build_appimagetool_command(appdir: &Path, appimage_path: &Path) ->
     cmd
 }
 
-/// Stages a complete freedesktop `AppDir` (`usr/bin/<exe>`, `AppRun`, `.desktop`, and 256×256
-/// icon PNG), with optional companion/app dylib, extra files, and `[assets]`.
+/// Stages a complete freedesktop `AppDir` (`usr/bin/<exe>`, `usr/lib/`, `AppRun`, `.desktop`,
+/// and 256×256 icon PNG), with optional app dylib, runtime shared libraries, extra files, and
+/// `[assets]`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn stage_linux_appdir_with_extras(
     appdir: &Path,
@@ -188,6 +194,9 @@ pub(crate) fn stage_linux_appdir_with_extras(
     info: &ManifestAppInfo,
     shell_binary: &Path,
     app_dylib: Option<&Path>,
+    runtime_libs: &[PathBuf],
+    host_modules: &[String],
+    arch: &str,
     extra_files: &[PathBuf],
     include_assets: bool,
     cdn_out_dir: &Path,
@@ -211,13 +220,16 @@ pub(crate) fn stage_linux_appdir_with_extras(
     set_mode(&binary_path, 0o755)?;
 
     let mut has_libs = false;
-    if let Some(dylib) = app_dylib
-        && let Some(name) = dylib.file_name()
-    {
-        fs::create_dir_all(&lib_dir)
-            .map_err(|e| format!("failed to create '{}': {e}", lib_dir.display()))?;
-        copy_file_ensuring_parent(dylib, &lib_dir.join(name))?;
-        has_libs = true;
+    for lib in app_dylib.into_iter().chain(runtime_libs.iter().map(PathBuf::as_path)) {
+        if let Some(name) = lib.file_name() {
+            fs::create_dir_all(&lib_dir)
+                .map_err(|e| format!("failed to create '{}': {e}", lib_dir.display()))?;
+            let dst = lib_dir.join(name);
+            if !dst.exists() {
+                copy_file_ensuring_parent(lib, &dst)?;
+            }
+            has_libs = true;
+        }
     }
     for extra in extra_files {
         if let Some(name) = extra.file_name() {
@@ -237,7 +249,8 @@ pub(crate) fn stage_linux_appdir_with_extras(
         manifest,
         info,
         Some("linux"),
-        Some(std::env::consts::ARCH),
+        Some(arch),
+        host_modules,
         &bin_dir,
     )?;
 
@@ -291,6 +304,8 @@ pub(crate) fn stage_linux_appdir(
     info: &ManifestAppInfo,
     shell_binary: &Path,
 ) -> Result<StagedLinuxAppDir, String> {
+    let arch = crate::build::package::inventory::detect_native_binary_arch(shell_binary)
+        .unwrap_or(std::env::consts::ARCH);
     stage_linux_appdir_with_extras(
         appdir,
         manifest_dir,
@@ -298,6 +313,9 @@ pub(crate) fn stage_linux_appdir(
         info,
         shell_binary,
         None,
+        &[],
+        &[],
+        arch,
         &[],
         false,
         appdir,
@@ -323,6 +341,12 @@ pub(crate) fn package_linux_tar_zst(
     let staged_bin = stage.join(&executable);
     copy_file_ensuring_parent(spec.shell_binary, &staged_bin)?;
     set_mode(&staged_bin, 0o755)?;
+    let usr_lib = stage.join("usr/lib");
+    for lib in spec.runtime_libs {
+        if let Some(name) = lib.file_name() {
+            copy_file_ensuring_parent(lib, &usr_lib.join(name))?;
+        }
+    }
     for extra in spec.app_dylib.into_iter().chain(spec.extra_files.iter().map(PathBuf::as_path)) {
         if let Some(name) = extra.file_name() {
             copy_file_ensuring_parent(extra, &stage.join(name))?;
@@ -342,6 +366,7 @@ pub(crate) fn package_linux_tar_zst(
         spec.info,
         Some("linux"),
         Some(spec.arch),
+        spec.host_modules,
         &stage,
     )?;
     fs::write(
@@ -392,6 +417,9 @@ pub(crate) fn package_linux_app(spec: &LinuxPackageSpec<'_>) -> Result<LinuxPack
             spec.info,
             spec.shell_binary,
             spec.app_dylib,
+            spec.runtime_libs,
+            spec.host_modules,
+            spec.arch,
             spec.extra_files,
             spec.include_assets,
             spec.out_dir,

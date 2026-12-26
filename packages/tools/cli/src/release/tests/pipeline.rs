@@ -139,6 +139,15 @@ fn end_to_end_pipeline_keygen_delta_sign_manifest_sparkle_appinstaller_and_sw() 
         "aarch64",
         &mac_v2_bytes,
     );
+    let mac_v2_dmg_bytes = b"synthetic-acme-2.0.0-dmg-payload".to_vec();
+    let v2_mac_dmg_art = write_artifact(
+        &v2_mac_dir,
+        "AcmeStudio-2.0.0-macos-arm64.dmg",
+        "dmg",
+        "macos",
+        "aarch64",
+        &mac_v2_dmg_bytes,
+    );
     let v2_mac_json = v2_mac_dir.join("package-artifacts.json");
     fs::write(
         &v2_mac_json,
@@ -148,7 +157,7 @@ fn end_to_end_pipeline_keygen_delta_sign_manifest_sparkle_appinstaller_and_sw() 
             app_id: "com.acme.studio".to_owned(),
             version: "2.0.0".to_owned(),
             channel: "stable".to_owned(),
-            artifacts: vec![v2_mac_art],
+            artifacts: vec![v2_mac_art, v2_mac_dmg_art],
         })
         .unwrap(),
     )
@@ -359,16 +368,17 @@ fn end_to_end_pipeline_keygen_delta_sign_manifest_sparkle_appinstaller_and_sw() 
     assert!(verified_payload.platforms["macos-arm64"].deltas.contains_key("1.0.0"));
     assert!(verified_payload.platforms["linux-x86_64"].deltas.contains_key("1.0.0"));
 
-    // Verify Sparkle appcast.xml with roxmltree + verify Ed25519 signature over raw archive bytes.
+    // Verify Sparkle appcast.xml with roxmltree + verify Ed25519 signature over Sparkle-compatible `.dmg`.
     let appcast_xml = fs::read_to_string(&appcast_out).unwrap();
     let xml_doc = roxmltree::Document::parse(&appcast_xml).expect("valid appcast XML");
     let enclosure = xml_doc
         .descendants()
-        .find(|n| n.has_tag_name("enclosure") && n.attribute("url").unwrap().ends_with(".tar.zst"))
-        .expect("primary enclosure");
+        .find(|n| n.has_tag_name("enclosure") && n.attribute("url").unwrap().ends_with(".dmg"))
+        .expect("primary Sparkle .dmg enclosure");
     let sparkle_ns = "http://www.andymatuschak.org/xml-namespaces/sparkle";
     let ed_sig = STANDARD.decode(enclosure.attribute((sparkle_ns, "edSignature")).unwrap()).unwrap();
-    verify_ed25519(&keygen_rep.public_key_base64, &mac_v2_bytes, &ed_sig).unwrap();
+    verify_ed25519(&keygen_rep.public_key_base64, &mac_v2_dmg_bytes, &ed_sig).unwrap();
+    assert!(!appcast_xml.contains(".tar.zst"), "Sparkle must exclude .tar.zst");
     assert!(appcast_xml.contains("<sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>"));
     assert!(appcast_xml.contains("<sparkle:version>200</sparkle:version>"));
     assert!(!appcast_xml.contains(".nvdelta"), "Sparkle must never advertise NVDELTA1 patches");

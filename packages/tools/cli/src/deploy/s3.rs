@@ -9,11 +9,12 @@
 
 use std::time::SystemTime;
 
-use nativeview_cli::manifest::{DeployChannel, S3DeploySection};
+use nativeview_cli::manifest::{DeployChannel, NvManifest, S3DeploySection};
 
 use crate::net::{EnvLookup, HttpMethod, HttpRequest, HttpTransport, SecretValue};
 use crate::release::{
-    format_amz_date, sha256_file_hex, sign_aws_sigv4, AwsSigV4Params, ReleasePublicationLayout,
+    format_amz_date, path_ends_with_channel_segment, sha256_file_hex, sign_aws_sigv4,
+    AwsSigV4Params, ReleasePublicationLayout,
 };
 
 use super::{
@@ -137,17 +138,47 @@ fn resolve_s3_config(opts: &DeployOptions, env: &dyn EnvLookup) -> Result<Resolv
     })
 }
 
+/// Returns `true` when S3 object keys must include `<channel>/` below `prefix` so distinct
+/// channels (`stable`, `beta`, `canary`) never overwrite each other's mutable feeds.
+#[must_use]
+pub(crate) fn should_include_channel_segment(
+    prefix: Option<&str>,
+    channel: &str,
+    manifest: &NvManifest,
+) -> bool {
+    let ch = channel.trim();
+    if ch.is_empty() {
+        return false;
+    }
+    if let Some(p) = prefix
+        && (p.contains("{{channel}}") || path_ends_with_channel_segment(p, ch))
+    {
+        return false;
+    }
+    let endpoints_use_channel = manifest
+        .updater
+        .endpoints
+        .iter()
+        .chain(manifest.updater.ota.endpoints.iter())
+        .chain(manifest.updater.sparkle_feed_url.iter())
+        .any(|u| u.contains("{{channel}}"));
+    endpoints_use_channel || !ch.eq_ignore_ascii_case("stable")
+}
+
 /// Computes the destination S3 object key for `artifact` via [`ReleasePublicationLayout`],
-/// guaranteeing 1:1 parity with URLs emitted by `nv release manifest` and `nv release ota`.
+/// guaranteeing 1:1 parity with `release-plan.json` and URLs emitted by `nv release manifest` /
+/// `nv release ota` across both `stable` and non-default channels (`beta`, `canary`, etc.).
 ///
 /// Supports `{{channel}}` and `{{version}}` template expansion inside `prefix`.
-pub(crate) fn compute_s3_object_key(
+pub(crate) fn compute_s3_object_key_with_manifest(
     prefix: Option<&str>,
     channel: &str,
     version: &str,
+    manifest: &NvManifest,
     artifact: &DeployArtifact,
 ) -> Result<String, String> {
-    let layout = ReleasePublicationLayout::for_s3(prefix, channel, version, false)?;
+    let include_channel = should_include_channel_segment(prefix, channel, manifest);
+    let layout = ReleasePublicationLayout::for_s3(prefix, channel, version, include_channel)?;
     if let Some(explicit) = artifact.object_key.as_deref() {
         return Ok(layout.join_prefix(explicit));
     }
@@ -156,6 +187,18 @@ pub(crate) fn compute_s3_object_key(
     } else {
         Ok(layout.artifact_object_key(&artifact.filename))
     }
+}
+
+/// Computes the destination S3 object key for `artifact` without manifest endpoint context
+/// (still separating non-default channels from `stable`).
+#[allow(dead_code)]
+pub(crate) fn compute_s3_object_key(
+    prefix: Option<&str>,
+    channel: &str,
+    version: &str,
+    artifact: &DeployArtifact,
+) -> Result<String, String> {
+    compute_s3_object_key_with_manifest(prefix, channel, version, &NvManifest::default(), artifact)
 }
 
 /// Builds a path-style (`https://endpoint/bucket/key`) or virtual-host style
@@ -230,8 +273,13 @@ where
             artifact.path.display()
         ));
     }
-    let object_key =
-        compute_s3_object_key(cfg.prefix.as_deref(), &opts.channel, &opts.version, artifact)?;
+    let object_key = compute_s3_object_key_with_manifest(
+        cfg.prefix.as_deref(),
+        &opts.channel,
+        &opts.version,
+        &opts.manifest,
+        artifact,
+    )?;
     let url = build_s3_object_url(&cfg.endpoint, &cfg.bucket, &object_key, cfg.path_style)?;
     let (content_sha256, _size) = sha256_file_hex(&artifact.path)
         .map_err(|e| format!("failed hashing '{}' for S3 upload: {e}", artifact.path.display()))?;
@@ -388,16 +436,26 @@ impl DeployProvider for S3DeployProvider {
             cfg.secret_access_key.redacted_placeholder(),
         )];
         for art in immutable_batch {
-            let key =
-                compute_s3_object_key(cfg.prefix.as_deref(), &opts.channel, &opts.version, art)?;
+            let key = compute_s3_object_key_with_manifest(
+                cfg.prefix.as_deref(),
+                &opts.channel,
+                &opts.version,
+                &opts.manifest,
+                art,
+            )?;
             actions.push(format!(
                 "PUT [immutable] s3://{}/{key} (Cache-Control: {})",
                 cfg.bucket, cfg.immutable_cache_control
             ));
         }
         for art in mutable_batch {
-            let key =
-                compute_s3_object_key(cfg.prefix.as_deref(), &opts.channel, &opts.version, art)?;
+            let key = compute_s3_object_key_with_manifest(
+                cfg.prefix.as_deref(),
+                &opts.channel,
+                &opts.version,
+                &opts.manifest,
+                art,
+            )?;
             actions.push(format!(
                 "PUT [manifest-last] s3://{}/{key} (Cache-Control: {})",
                 cfg.bucket, cfg.manifest_cache_control

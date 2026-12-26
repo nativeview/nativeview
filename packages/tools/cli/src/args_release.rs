@@ -201,9 +201,9 @@ pub(crate) struct ReleaseManifestArgs {
     /// Optional Apple build number (`CFBundleVersion`) emitted in Sparkle `<sparkle:version>`.
     #[arg(long, value_name = "BUILD_NUMBER")]
     pub(crate) build_number: Option<String>,
-    /// Release channel name (e.g. `stable`, `beta`).
-    #[arg(long, default_value = "stable")]
-    pub(crate) channel: String,
+    /// Release channel name (e.g. `stable`, `beta`; inherits from `package-artifacts.json` / `nativeview.toml` when omitted).
+    #[arg(long, value_name = "CHANNEL")]
+    pub(crate) channel: Option<String>,
     /// Public HTTPS base URL where artifacts and delta patches are hosted.
     #[arg(long, value_name = "URL")]
     pub(crate) base_url: Option<String>,
@@ -268,9 +268,9 @@ pub(crate) struct ReleaseOtaArgs {
     /// Monotonic anti-downgrade sequence number (`>= 1`).
     #[arg(long, default_value_t = 1)]
     pub(crate) sequence: u64,
-    /// Release channel name (e.g. `stable`, `beta`).
-    #[arg(long, default_value = "stable")]
-    pub(crate) channel: String,
+    /// Release channel name (e.g. `stable`, `beta`; inherits from `nativeview.toml` when omitted).
+    #[arg(long, value_name = "CHANNEL")]
+    pub(crate) channel: Option<String>,
     /// Public HTTPS base URL where the `.wasm` and asset manifest are hosted.
     #[arg(long, value_name = "URL")]
     pub(crate) base_url: String,

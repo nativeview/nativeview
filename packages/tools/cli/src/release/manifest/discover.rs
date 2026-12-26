@@ -150,22 +150,20 @@ pub(super) fn updater_format_priority(format: &str) -> u8 {
 }
 
 /// Format preference for Sparkle 2 macOS enclosures: Sparkle natively supports `.dmg`, `.zip`,
-/// `.tar.xz`, `.pkg`, and `.tar.gz`, so those always take precedence over `.tar.zst`.
-pub(super) fn sparkle_format_priority(format: &str) -> u8 {
+/// `.tar.xz`, `.pkg`, and `.tar.gz`. `.tar.zst` is explicitly excluded (`None`).
+pub(super) fn sparkle_format_priority(format: &str) -> Option<u8> {
     if format.eq_ignore_ascii_case("dmg") {
-        100
+        Some(100)
     } else if format.eq_ignore_ascii_case("zip") {
-        95
+        Some(95)
     } else if eq_any_ci(format, &["tar-xz", "tar.xz"]) {
-        90
+        Some(90)
     } else if format.eq_ignore_ascii_case("pkg") {
-        85
+        Some(85)
     } else if eq_any_ci(format, &["tar-gz", "tar.gz"]) {
-        80
-    } else if eq_any_ci(format, &["tar-zst", "tar.zst"]) {
-        10
+        Some(80)
     } else {
-        0
+        None
     }
 }
 
@@ -245,8 +243,57 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn is_directory_bundle_format(format: &str) -> bool {
-    eq_any_ci(format, &["app", "xcarchive", "pwa", "extension"])
+fn find_relocated_artifact(
+    manifest_dir: &Path,
+    stored_path: Option<&Path>,
+    filename: &str,
+    expect_dir: bool,
+) -> Result<Option<PathBuf>, String> {
+    let matches_kind = |p: &Path| if expect_dir { p.is_dir() } else { p.is_file() };
+    if let Some(p) = stored_path {
+        if matches_kind(p) {
+            return Ok(Some(p.to_path_buf()));
+        }
+        if !p.is_absolute() {
+            let rel = manifest_dir.join(p);
+            if matches_kind(&rel) {
+                return Ok(Some(rel));
+            }
+        }
+    }
+    let direct = manifest_dir.join(filename);
+    if matches_kind(&direct) {
+        return Ok(Some(direct));
+    }
+    if !manifest_dir.is_dir() {
+        return Ok(None);
+    }
+    let mut hits = Vec::new();
+    let mut stack = vec![manifest_dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
+            if name == filename && matches_kind(&p) {
+                hits.push(p);
+                continue;
+            }
+            if p.is_dir() && !ends_with_ci(name, ".app") && !ends_with_ci(name, ".xcarchive") {
+                stack.push(p);
+            }
+        }
+    }
+    hits.sort();
+    match hits.len() {
+        0 => Ok(None),
+        1 => Ok(Some(hits.remove(0))),
+        _ => Err(format!(
+            "ambiguous relocated artifact '{filename}' under '{}': found {}",
+            manifest_dir.display(),
+            hits.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+        )),
+    }
 }
 
 fn verify_and_merge_package_manifest(
@@ -312,13 +359,12 @@ fn verify_and_merge_package_manifest(
         }
         art.sha256 = norm_sha;
 
-        // Resolve file on disk (preferring sibling in the manifest's directory when `art.path`
-        // points to another machine/runner path).
-        let sibling = path.parent().map(|d| d.join(&art.filename));
-        let resolved_disk = match art.path.as_ref() {
-            Some(p) if p.is_file() || p.is_dir() => Some(p.clone()),
-            _ => sibling.filter(|c| c.is_file() || c.is_dir()),
-        };
+        // Resolve file on disk recursively/relocatably when an inventory moved from a build
+        // runner into `dist/<platform>/` (preserving nested paths like `export/*.ipa`).
+        let is_dir_fmt = eq_any_ci(&art.format, &["app", "xcarchive", "pwa", "extension"]);
+        let manifest_dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let resolved_disk =
+            find_relocated_artifact(manifest_dir, art.path.as_deref(), &art.filename, is_dir_fmt)?;
 
         if let Some(disk_path) = resolved_disk {
             if disk_path.is_file() {
@@ -340,7 +386,7 @@ fn verify_and_merge_package_manifest(
                 }
             }
             art.path = Some(disk_path);
-        } else if !is_directory_bundle_format(&art.format) {
+        } else if !is_dir_fmt {
             return Err(format!(
                 "artifact '{}' listed in '{}' was not found on disk",
                 art.filename,
@@ -436,41 +482,25 @@ pub(super) fn load_release_artifacts(
 }
 
 fn infer_artifact_metadata(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
-    if ends_with_ci(name, ".sig")
-        || ends_with_ci(name, ".nvdelta")
-        || ends_with_ci(name, ".json")
-        || ends_with_ci(name, ".xml")
-        || ends_with_ci(name, ".txt")
-        || ends_with_ci(name, ".appinstaller")
-    {
+    const IGNORED: &[&str] = &[".sig", ".nvdelta", ".json", ".xml", ".txt", ".appinstaller"];
+    if IGNORED.iter().any(|ext| ends_with_ci(name, ext)) {
         return None;
     }
-    let format = if ends_with_ci(name, ".tar.zst") {
-        "tar-zst"
-    } else if ends_with_ci(name, ".tar.xz") {
-        "tar-xz"
-    } else if ends_with_ci(name, ".tar.gz") || ends_with_ci(name, ".tgz") {
-        "tar-gz"
-    } else if ends_with_ci(name, ".dmg") {
-        "dmg"
-    } else if ends_with_ci(name, ".pkg") {
-        "pkg"
-    } else if ends_with_ci(name, ".msix") {
-        "msix"
-    } else if ends_with_ci(name, ".appimage") {
-        "appimage"
-    } else if ends_with_ci(name, ".deb") {
-        "deb"
-    } else if ends_with_ci(name, ".rpm") {
-        "rpm"
-    } else if ends_with_ci(name, ".zip") {
-        "zip"
-    } else if ends_with_ci(name, ".exe") {
-        "exe-installer"
-    } else {
-        return None;
-    };
-
+    const FORMATS: &[(&str, &str)] = &[
+        (".tar.zst", "tar-zst"),
+        (".tar.xz", "tar-xz"),
+        (".tar.gz", "tar-gz"),
+        (".tgz", "tar-gz"),
+        (".dmg", "dmg"),
+        (".pkg", "pkg"),
+        (".msix", "msix"),
+        (".appimage", "appimage"),
+        (".deb", "deb"),
+        (".rpm", "rpm"),
+        (".zip", "zip"),
+        (".exe", "exe-installer"),
+    ];
+    let format = FORMATS.iter().find_map(|(ext, fmt)| ends_with_ci(name, ext).then_some(*fmt))?;
     let target = if contains_ci(name, "macos")
         || contains_ci(name, "darwin")
         || matches!(format, "dmg" | "pkg")
@@ -486,7 +516,6 @@ fn infer_artifact_metadata(name: &str) -> Option<(&'static str, &'static str, &'
     } else {
         return None;
     };
-
     let arch = if contains_ci(name, "universal") {
         "universal"
     } else if contains_ci(name, "arm64") || contains_ci(name, "aarch64") {
@@ -531,21 +560,20 @@ pub(super) fn build_sparkle_items(
 ) -> Result<Vec<SparkleReleaseItem>, String> {
     let sparkle_version = resolve_sparkle_build_version(build_number, sequence)?;
 
-    // Select the best Sparkle-compatible macOS archive per canonical macOS platform key,
-    // prioritizing Sparkle-native formats (.dmg, .zip, .tar.xz, .pkg, .tar.gz) over .tar.zst.
+    // Select the best Sparkle-compatible macOS archive per canonical macOS platform key
+    // (.dmg, .zip, .tar.xz, .pkg, .tar.gz); `.tar.zst` is excluded outright.
     let mut sparkle_selected: BTreeMap<String, &ReleasePackageArtifact> = BTreeMap::new();
     for art in all_artifacts {
         let target_key = canonical_target_platform(&art.target, &art.arch);
         if !target_key.starts_with("macos-") {
             continue;
         }
-        let prio = sparkle_format_priority(&art.format);
-        if prio == 0 {
+        let Some(prio) = sparkle_format_priority(&art.format) else {
             continue;
-        }
+        };
         let replace = match sparkle_selected.get(&target_key) {
             None => true,
-            Some(prev) => prio > sparkle_format_priority(&prev.format),
+            Some(prev) => sparkle_format_priority(&prev.format).is_none_or(|p| prio > p),
         };
         if replace {
             sparkle_selected.insert(target_key, art);
@@ -580,7 +608,8 @@ pub(super) fn build_sparkle_items(
     }
     if items.is_empty() {
         return Err(
-            "Sparkle appcast requested, but no macOS release artifacts were found".to_owned(),
+            "Sparkle appcast requested, but no Sparkle-compatible macOS archive (.dmg, .zip, .pkg, .tar.xz, .tar.gz) was found (.tar.zst is not supported by Sparkle)"
+                .to_owned(),
         );
     }
     Ok(items)

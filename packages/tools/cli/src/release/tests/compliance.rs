@@ -40,10 +40,11 @@ fn ota_manifest_end_to_end_and_store_compliance_rejections() {
     let meta_path = guest_dir.join("wasm-guest-meta.json");
     fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap()).unwrap();
 
+    let logo_png = b"\x89PNG\r\n\x1a\nok";
     let entry = AssetManifestEntry::new(
         "icons/logo.png",
-        sha256_bytes(b"png-data"),
-        8,
+        sha256_bytes(logo_png),
+        logo_png.len() as u64,
         ASSET_FLAG_REMOTE,
     )
     .expect("asset entry");
@@ -55,7 +56,7 @@ fn ota_manifest_end_to_end_and_store_compliance_rejections() {
 
     let safe_assets_dir = tmp.path().join("assets-safe");
     fs::create_dir_all(safe_assets_dir.join("icons")).unwrap();
-    fs::write(safe_assets_dir.join("icons/logo.png"), b"\x89PNG\r\n\x1a\nok").unwrap();
+    fs::write(safe_assets_dir.join("icons/logo.png"), logo_png).unwrap();
 
     let ota_out = tmp.path().join("ota-manifest.json");
     let rep = run_ota_manifest(
@@ -92,7 +93,7 @@ fn ota_manifest_end_to_end_and_store_compliance_rejections() {
     .expect("run_ota_manifest");
 
     assert!(rep.signed && rep.has_brotli_sidecar);
-    assert_eq!(rep.audited_asset_count, 2);
+    assert_eq!(rep.audited_asset_count, 1);
 
     let raw_ota = fs::read(&ota_out).unwrap();
     let verified = verify_ota_manifest_bytes(
@@ -207,7 +208,7 @@ fn ota_manifest_end_to_end_and_store_compliance_rejections() {
     fs::write(&bad_nv_path, bad_nv).unwrap();
     let err_nv = run_ota_manifest(
         &OtaManifestOptions {
-            guest_meta_path: meta_path,
+            guest_meta_path: meta_path.clone(),
             wasm_path: None,
             assets_manifest_path: Some(bad_nv_path),
             assets_dir: None,
@@ -235,6 +236,48 @@ fn ota_manifest_end_to_end_and_store_compliance_rejections() {
     )
     .expect_err("must reject .dylib in NVAM0001");
     assert!(err_nv.contains(".dylib"));
+
+    // P1-3: assets_size_bytes must equal true aggregate (manifest + listed entries), and stray
+    // undeclared files in assets_dir must be rejected when assets_manifest_path is supplied.
+    assert_eq!(
+        rep.payload.assets_size_bytes,
+        nv_manifest_bytes.len() as u64 + logo_png.len() as u64,
+        "assets_size_bytes must include manifest + listed asset pack entries"
+    );
+    let stray_dir = tmp.path().join("assets-stray");
+    fs::create_dir_all(stray_dir.join("icons")).unwrap();
+    fs::write(stray_dir.join("icons/logo.png"), logo_png).unwrap();
+    fs::write(stray_dir.join("undeclared.txt"), b"stray").unwrap();
+    let stray_err = run_ota_manifest(
+        &OtaManifestOptions {
+            guest_meta_path: meta_path,
+            wasm_path: None,
+            assets_manifest_path: Some(guest_dir.join("assets.nvmanifest")),
+            assets_dir: Some(stray_dir),
+            version: "1.3.3".to_owned(),
+            sequence: 16,
+            channel: None,
+            base_url: "https://cdn.acme.invalid/ota/1.3.3".to_owned(),
+            min_native_version: "1.0.0".to_owned(),
+            max_native_version: None,
+            nv_abi_version: None,
+            guest_abi_version: None,
+            extra_required_modules: Vec::new(),
+            notes: None,
+            mandatory: false,
+            rollout_percent: 100,
+            expires_hours: 24,
+            published_at: Some(1_760_000_000),
+            fallback_store_url: None,
+            key_id: None,
+            private_key: None,
+            out: tmp.path().join("stray-ota.json"),
+            dry_run: true,
+        },
+        &env,
+    )
+    .expect_err("undeclared stray file in assets_dir must be rejected");
+    assert!(stray_err.contains("undeclared stray file"), "{stray_err}");
 }
 
 #[test]
@@ -359,8 +402,10 @@ fn dry_run_leaves_disk_clean_and_secrets_never_appear_in_debug() {
     fs::create_dir_all(&art_dir).unwrap();
     let f1 = art_dir.join("app-1.0.0-macos-universal.tar.zst");
     let f2 = art_dir.join("app-2.0.0-macos-universal.tar.zst");
+    let f2_dmg = art_dir.join("app-2.0.0-macos-universal.dmg");
     fs::write(&f1, synthetic_binary(10, 4096, &[])).unwrap();
     fs::write(&f2, synthetic_binary(10, 4096, &[(50, 99)])).unwrap();
+    fs::write(&f2_dmg, b"synthetic-dmg-payload").unwrap();
 
     let sign_opts = SignOptions {
         inputs: vec![f2.clone()],

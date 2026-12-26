@@ -113,10 +113,15 @@ fn required_secrets_doc(
     platforms: &[&str],
     channels: &[DeployChannel],
 ) -> Vec<(&'static str, &'static str)> {
-    let mut docs: Vec<(&'static str, &'static str)> = vec![(
-        "NV_RELEASE_SIGNING_KEY",
-        "Ed25519 PKCS#8 private key (PEM or base64) used by `nv release sign` & `nv release manifest`",
-    )];
+    let has_native_desktop =
+        platforms.iter().any(|p| matches!(*p, "macos" | "windows" | "linux"));
+    let signing_key_desc = if has_native_desktop {
+        "Ed25519 PKCS#8 private key (PEM or base64) used by `nv release sign` & `nv release manifest`"
+    } else {
+        "Ed25519 PKCS#8 private key (PEM or base64) used by `nv release sign`"
+    };
+    let mut docs: Vec<(&'static str, &'static str)> =
+        vec![("NV_RELEASE_SIGNING_KEY", signing_key_desc)];
 
     if platforms.contains(&"macos") || platforms.contains(&"ios") {
         docs.push((
@@ -351,9 +356,19 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
     let _ = writeln!(out, "          mkdir -p dist dist/publish");
     let _ = writeln!(out, "          for p in {platform_loop_list}; do");
     let _ = writeln!(out, "            mv \"dist-raw/dist-$p\" \"dist/$p\"");
+    let _ = writeln!(out, "            while IFS= read -r -d '' f; do");
+    let _ = writeln!(out, "              base=\"$(basename \"$f\")\"");
+    let _ = writeln!(out, "              if [ -e \"dist/publish/$base\" ]; then");
     let _ = writeln!(
         out,
-        "            find \"dist/$p\" -maxdepth 1 -type f ! -name 'package-artifacts.json' -exec cp -p {{}} dist/publish/ \\;"
+        "                echo \"error: duplicate artifact filename '$base' while staging dist/$p\" >&2"
+    );
+    let _ = writeln!(out, "                exit 1");
+    let _ = writeln!(out, "              fi");
+    let _ = writeln!(out, "              cp -p \"$f\" \"dist/publish/$base\"");
+    let _ = writeln!(
+        out,
+        "            done < <(find \"dist/$p\" -type f ! -name 'package-artifacts.json' ! -name 'nv-build-inventory.json' ! -path '*.app/*' ! -path '*.xcarchive/*' \\( ! -path '*/pwa/*' -o -name 'sw-manifest.json' \\) -print0)"
     );
     let _ = writeln!(out, "          done");
 
@@ -378,6 +393,10 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
         let _ = writeln!(out, "          echo \"NV_ASC_KEY_PATH=$key_path\" >> \"$GITHUB_ENV\"");
     }
 
+    let has_native_updater_platform = platforms
+        .iter()
+        .any(|p| matches!(*p, "macos" | "windows" | "linux"));
+
     let _ = writeln!(out, "      - name: Sign release artifacts and generate feeds");
     let _ = writeln!(out, "        shell: bash");
     let _ = writeln!(out, "        env:");
@@ -385,18 +404,22 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
         out,
         "          NV_RELEASE_SIGNING_KEY: ${{{{ secrets.NV_RELEASE_SIGNING_KEY }}}}"
     );
-    let _ = writeln!(out, "          INPUT_VERSION: ${{{{ inputs.version }}}}");
-    let _ = writeln!(out, "          GITHUB_REF_NAME: ${{{{ github.ref_name }}}}");
-    let _ = writeln!(out, "          GITHUB_RUN_NUMBER: ${{{{ github.run_number }}}}");
+    if has_native_updater_platform {
+        let _ = writeln!(out, "          INPUT_VERSION: ${{{{ inputs.version }}}}");
+        let _ = writeln!(out, "          GITHUB_REF_NAME: ${{{{ github.ref_name }}}}");
+        let _ = writeln!(out, "          GITHUB_RUN_NUMBER: ${{{{ github.run_number }}}}");
+    }
     let _ = writeln!(out, "        run: |");
     let _ = writeln!(out, "          set -euo pipefail");
-    let _ = writeln!(out, "          VERSION=\"${{INPUT_VERSION:-$GITHUB_REF_NAME}}\"");
-    let _ = writeln!(out, "          VERSION=\"${{VERSION#v}}\"");
     let _ = writeln!(out, "          nv release sign --dir dist/publish");
-    let _ = writeln!(
-        out,
-        "          nv release manifest {artifact_flags} --version \"$VERSION\" --sequence \"${{GITHUB_RUN_NUMBER:-1}}\" --out-dir dist/publish"
-    );
+    if has_native_updater_platform {
+        let _ = writeln!(out, "          VERSION=\"${{INPUT_VERSION:-$GITHUB_REF_NAME}}\"");
+        let _ = writeln!(out, "          VERSION=\"${{VERSION#v}}\"");
+        let _ = writeln!(
+            out,
+            "          nv release manifest {artifact_flags} --version \"$VERSION\" --sequence \"${{GITHUB_RUN_NUMBER:-1}}\" --out-dir dist/publish"
+        );
+    }
 
     let _ = writeln!(out, "      - name: Deploy to configured channels");
     let _ = writeln!(out, "        shell: bash");

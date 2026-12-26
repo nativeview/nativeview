@@ -54,6 +54,30 @@ impl PlayReleaseStatus {
     }
 }
 
+/// Validates and converts a CLI `--rollout` fraction in `(0.0, 1.0]` into basis points
+/// (`1..=10_000`), rejecting fractions that would silently round to `0` (`0%`) or `10_000`
+/// (`100%`, turning a staged rollout into `"status": "completed"`).
+pub(crate) fn parse_play_rollout_bps(frac: f64) -> Result<u16, String> {
+    if !(frac.is_finite() && frac > 0.0 && frac <= 1.0) {
+        return Err(format!("invalid --rollout {frac} (expected fraction in (0.0, 1.0])"));
+    }
+    if (frac - 1.0).abs() == 0.0 {
+        return Ok(10_000);
+    }
+    let rounded = (frac * 10_000.0).round();
+    if rounded <= 0.0 {
+        return Err(format!(
+            "invalid --rollout {frac}: rounds to 0 basis points (0%); minimum non-zero staged rollout is 0.0001"
+        ));
+    }
+    if rounded >= 10_000.0 {
+        return Err(format!(
+            "invalid --rollout {frac}: rounds to 10000 basis points (100%) and would silently promote a staged rollout to completed; pass --rollout 1.0 or omit --rollout for a full rollout"
+        ));
+    }
+    Ok(rounded as u16)
+}
+
 /// Resolves and validates the `(PlayReleaseStatus, Option<userFraction>)` combination from
 /// manifest config and explicit CLI overrides, rejecting every unsafe or contradictory pairing.
 pub(crate) fn resolve_play_release_status(

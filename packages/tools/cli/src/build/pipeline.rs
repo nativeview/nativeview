@@ -190,6 +190,7 @@ fn execute_build(
             let bundle = package_macos_app_bundle(&MacosBundleSpec {
                 out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest, info: &info,
                 shell, shell_binary: &host.binary_path, app_dylib: dylib.as_deref(),
+                runtime_libs: &host.runtime_libs, host_modules: &app.host_modules,
                 build_number: ios_opts.build_number.as_deref(), strip_symbols: plan.release,
                 signing: &apple_signing, auto_install_from_dmg, skip_notarize: plan.dmg,
             })?;
@@ -203,10 +204,15 @@ fn execute_build(
             } else {
                 None
             };
-            BuiltAppArtifact::MacosApp {
+            let built = BuiltAppArtifact::MacosApp {
                 app_bundle: bundle.app_bundle, executable: bundle.executable_path,
                 dylib: bundle.dylib_path, bundle_id: bundle.bundle_id, dmg_path,
-            }
+            };
+            super::package::inventory::emit_build_inventory(
+                &plan.out_dir, plan.target, manifest, &info, &built,
+                &bundle.runtime_lib_paths, None, &app.host_modules,
+            )?;
+            return Ok(built);
         }
         BuildTarget::Linux | BuildTarget::Windows => {
             ensure_matching_host_os(plan.target)?;
@@ -217,7 +223,7 @@ fn execute_build(
     };
     let info = app.manifest_app_info();
     super::package::inventory::emit_build_inventory(
-        &plan.out_dir, plan.target, manifest, &info, &built, &[], None,
+        &plan.out_dir, plan.target, manifest, &info, &built, &[], None, &app.host_modules,
     )?;
     Ok(built)
 }
@@ -273,14 +279,18 @@ fn stage_desktop_shell_bundle(
     };
     let mut runtime_libs = Vec::new();
     let mut staged_a11y_dll = None;
-    if let Some(a11y_dll) = &host.a11y_dll_path
-        && let Some(name) = a11y_dll.file_name()
-    {
-        let staged_a11y = plan.out_dir.join(name);
-        copy_file_ensuring_parent(a11y_dll, &staged_a11y)?;
-        staged_binaries.push(staged_a11y.clone());
-        runtime_libs.push(staged_a11y.clone());
-        staged_a11y_dll = Some(staged_a11y);
+    for rt_lib in host.a11y_dll_path.iter().chain(host.runtime_libs.iter()) {
+        if let Some(name) = rt_lib.file_name() {
+            let staged_rt = plan.out_dir.join(name);
+            if !runtime_libs.contains(&staged_rt) {
+                copy_file_ensuring_parent(rt_lib, &staged_rt)?;
+                staged_binaries.push(staged_rt.clone());
+                runtime_libs.push(staged_rt.clone());
+            }
+            if host.a11y_dll_path.as_ref() == Some(rt_lib) {
+                staged_a11y_dll = Some(staged_rt);
+            }
+        }
     }
     if plan.target == BuildTarget::Windows && shell != HostShell::Tui {
         stage_windows_package_manifest(manifest, app, shell_name, &plan.out_dir)?;
@@ -293,11 +303,14 @@ fn stage_desktop_shell_bundle(
         assets: &manifest.assets,
         bundle_is_assets_dir: false,
     })?;
+    let detected_arch = super::package::inventory::detect_native_binary_arch(&staged_shell)
+        .unwrap_or(env::consts::ARCH);
     super::package::updater_config::stage_updater_config_if_needed(
         manifest,
         &info,
         Some(plan.target.as_str()),
-        Some(env::consts::ARCH),
+        Some(detected_arch),
+        &app.host_modules,
         &plan.out_dir,
     )?;
     if let Some(ref cfg) = apple_signing {
@@ -322,6 +335,7 @@ fn stage_desktop_shell_bundle(
         &built,
         &runtime_libs,
         staged_a11y_dll.as_deref(),
+        &app.host_modules,
     )?;
     Ok(built)
 }

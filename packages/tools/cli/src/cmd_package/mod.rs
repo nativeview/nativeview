@@ -172,13 +172,15 @@ fn require_sdk(sdk_root: Option<&NvSdkRoot>, target: BuildTarget) -> Result<&NvS
     })
 }
 
+type DesktopShellArtifacts = (PathBuf, Option<PathBuf>, Option<PathBuf>, Vec<PathBuf>);
+
 fn build_desktop_shell_and_app(
     app: &AppContext,
     sdk: &NvSdkRoot,
     plan: &ResolvedBuildPlan,
     shell: HostShell,
     is_windows_msvc: bool,
-) -> Result<(PathBuf, Option<PathBuf>, Option<PathBuf>), String> {
+) -> Result<DesktopShellArtifacts, String> {
     let (dylib, static_lib) = if plan.static_link {
         let leaf_spec = StaticLeafSpec::for_app(
             app, sdk.path(), plan.wire_enabled, plan.feature_selection(),
@@ -195,151 +197,200 @@ fn build_desktop_shell_and_app(
         sdk, &app.target_directory, shell, plan.profile, plan.wire_enabled,
         &app.host_modules, static_lib.as_ref().map(BuiltStaticAppLib::as_cache_input),
     )?;
-    Ok((host.binary_path, dylib, host.a11y_dll_path))
+    Ok((host.binary_path, dylib, host.a11y_dll_path, host.runtime_libs))
 }
 
-fn run_companion_package(
+#[allow(clippy::too_many_arguments)]
+fn dispatch_desktop_package(
     args: &PackageArgs,
     target: BuildTarget,
     formats: &[PackageFormat],
-    release: bool,
-    cwd: &Path,
+    app: &AppContext,
+    sdk_root: Option<&NvSdkRoot>,
+    manifest: &NvManifest,
+    plan: &ResolvedBuildPlan,
+    companion: bool,
 ) -> Result<String, String> {
-    let selector = AppSelector { app_path: args.app_path.clone(), package: args.package.clone() };
-    let (app, sdk_root, manifest) = crate::build::companion::resolve_companion_context(
-        &selector,
-        args.sdk_root.as_deref(),
-        cwd,
-    )?;
     let info = app.manifest_app_info();
-    let shell = crate::build::companion::resolve_companion_shell(
-        target,
-        args.shell.as_deref(),
-        &manifest,
-    )?;
-
-    if let Some(ref from_build_raw) = args.from_build {
-        let from_build = absolutize_path_from(from_build_raw, cwd);
-        return from_build::run_from_build_package(
-            args,
-            target,
-            formats,
-            &from_build,
-            cwd,
-            Some((app.manifest_dir.clone(), manifest, info)),
-        );
-    }
-
-    let out_dir = crate::build::target::resolved_out_dir(
-        &app.target_directory,
-        &app.lib_name,
-        target,
-        shell,
-        args.out.as_deref(),
-        cwd,
-    );
     let channel = manifest.updater.channel.clone();
 
     match target {
         BuildTarget::Macos => {
             let mac_formats =
-                resolve_macos_formats(&manifest, (!formats.is_empty()).then_some(formats))?;
+                resolve_macos_formats(manifest, (!formats.is_empty()).then_some(formats))?;
+            let shell = plan.shell.unwrap_or(HostShell::Macos);
             let signing = resolve_apple_signing(
-                &manifest,
-                &args.signing,
-                args.team.as_deref(),
-                ApplePlatform::Macos,
-                release,
-                &app.manifest_dir,
-                &OsEnv,
+                manifest, &plan.signing, args.team.as_deref(), ApplePlatform::Macos,
+                plan.release, &app.manifest_dir, &OsEnv,
             )?;
-            let pkg_id = resolve_macos_pkg_signing_identity(&manifest, &OsEnv);
+            let pkg_id = resolve_macos_pkg_signing_identity(manifest, &OsEnv);
             let build_num = args.build_number.as_deref().map(validate_build_number).transpose()?;
             if args.dry_run {
-                let placeholder = out_dir.join(manifest.resolved_executable(&info));
+                let exe = manifest.resolved_executable(&info);
+                let placeholder = plan.out_dir.join(&exe);
+                let planned_slices: Option<Vec<PathBuf>> = args.universal.then(|| {
+                    MACOS_UNIVERSAL_SLICES
+                        .iter()
+                        .map(|(_, arch)| plan.out_dir.join(".slices").join(arch).join(&exe))
+                        .collect()
+                });
+                let planned_dylibs: Option<Vec<PathBuf>> =
+                    (args.universal && !companion && !plan.static_link).then(|| {
+                        MACOS_UNIVERSAL_SLICES
+                            .iter()
+                            .map(|(_, arch)| {
+                                plan.out_dir
+                                    .join(".slices")
+                                    .join(arch)
+                                    .join(format!("lib{}.dylib", info.lib_name))
+                            })
+                            .collect()
+                    });
                 return Ok(format_macos_package_plan(&MacosPackageSpec {
-                    out_dir: &out_dir, manifest_dir: &app.manifest_dir, manifest: &manifest,
-                    info: &info, shell: HostShell::Macos, shell_binary: &placeholder,
-                    universal_inputs: None, app_dylib: None, universal_dylib_inputs: None,
-                    build_number: build_num.as_deref(), strip_symbols: release,
-                    formats: &mac_formats, signing: &signing,
+                    out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest,
+                    info: &info, shell, shell_binary: &placeholder,
+                    universal_inputs: planned_slices.as_deref(), app_dylib: None,
+                    universal_dylib_inputs: planned_dylibs.as_deref(),
+                    runtime_libs: &[], universal_runtime_libs: None,
+                    host_modules: &app.host_modules, build_number: build_num.as_deref(),
+                    strip_symbols: plan.release, formats: &mac_formats, signing: &signing,
                     pkg_installer_identity: pkg_id.as_deref(), channel: &channel,
                 }));
             }
             ensure_matching_host_os(BuildTarget::Macos)?;
-            let (shell_bin, _) = crate::build::companion::desktop::build_desktop_companion_shell(
-                &sdk_root, &app.target_directory, HostShell::Macos, release, &app.host_modules,
-            )?;
-            let out = package_macos(&MacosPackageSpec {
-                out_dir: &out_dir, manifest_dir: &app.manifest_dir, manifest: &manifest,
-                info: &info, shell: HostShell::Macos, shell_binary: &shell_bin,
-                universal_inputs: None, app_dylib: None, universal_dylib_inputs: None,
-                build_number: build_num.as_deref(), strip_symbols: release,
-                formats: &mac_formats, signing: &signing,
-                pkg_installer_identity: pkg_id.as_deref(), channel: &channel,
-            })?;
+            let sdk = require_sdk(sdk_root, target)?;
+            let out = if args.universal {
+                let slices = build_macos_universal_slices(app, sdk, plan, shell)?;
+                package_macos(&MacosPackageSpec {
+                    out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest,
+                    info: &info, shell, shell_binary: &slices.shell_slices[0],
+                    universal_inputs: Some(&slices.shell_slices), app_dylib: None,
+                    universal_dylib_inputs: slices.dylib_slices.as_deref(),
+                    runtime_libs: &[],
+                    universal_runtime_libs: (!slices.runtime_lib_slices.is_empty())
+                        .then_some(&slices.runtime_lib_slices),
+                    host_modules: &app.host_modules, build_number: build_num.as_deref(),
+                    strip_symbols: plan.release, formats: &mac_formats, signing: &signing,
+                    pkg_installer_identity: pkg_id.as_deref(), channel: &channel,
+                })?
+            } else if companion {
+                let (shell_bin, _, rt_libs) =
+                    crate::build::companion::desktop::build_desktop_companion_shell(
+                        sdk, &app.target_directory, shell, plan.release, &app.host_modules,
+                    )?;
+                package_macos(&MacosPackageSpec {
+                    out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest,
+                    info: &info, shell, shell_binary: &shell_bin, universal_inputs: None,
+                    app_dylib: None, universal_dylib_inputs: None, runtime_libs: &rt_libs,
+                    universal_runtime_libs: None, host_modules: &app.host_modules,
+                    build_number: build_num.as_deref(), strip_symbols: plan.release,
+                    formats: &mac_formats, signing: &signing,
+                    pkg_installer_identity: pkg_id.as_deref(), channel: &channel,
+                })?
+            } else {
+                let (shell_bin, dylib, _, rt_libs) =
+                    build_desktop_shell_and_app(app, sdk, plan, shell, false)?;
+                package_macos(&MacosPackageSpec {
+                    out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest,
+                    info: &info, shell, shell_binary: &shell_bin, universal_inputs: None,
+                    app_dylib: dylib.as_deref(), universal_dylib_inputs: None,
+                    runtime_libs: &rt_libs, universal_runtime_libs: None,
+                    host_modules: &app.host_modules, build_number: build_num.as_deref(),
+                    strip_symbols: plan.release, formats: &mac_formats, signing: &signing,
+                    pkg_installer_identity: pkg_id.as_deref(), channel: &channel,
+                })?
+            };
             Ok(format_packaged_summary(&out.manifest_path, &out.artifacts))
         }
         BuildTarget::Linux => {
-            let lin_formats = resolve_linux_formats(&manifest, formats)?;
-            let signing = resolve_linux_signing(&manifest, &args.signing, &app.manifest_dir, &OsEnv)?;
-            let arch = env::consts::ARCH;
+            let lin_formats = resolve_linux_formats(manifest, formats)?;
+            let signing = resolve_linux_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv)?;
             if args.dry_run {
-                return format_linux_package_plan(&out_dir, &manifest, &info, arch, &lin_formats, &signing);
+                let mut plan_txt = format_linux_package_plan(
+                    &plan.out_dir, manifest, &info, env::consts::ARCH, &lin_formats, &signing,
+                )?;
+                plan_txt.push_str(&format!(
+                    "  manifest {}\n",
+                    plan.out_dir.join(PACKAGE_ARTIFACTS_FILENAME).display()
+                ));
+                return Ok(plan_txt);
             }
             ensure_matching_host_os(BuildTarget::Linux)?;
-            let (shell_bin, _) = crate::build::companion::desktop::build_desktop_companion_shell(
-                &sdk_root, &app.target_directory, HostShell::Gtk, release, &app.host_modules,
-            )?;
+            let sdk = require_sdk(sdk_root, target)?;
+            let shell = plan.shell.unwrap_or(HostShell::Gtk);
+            let (shell_bin, dylib, rt_libs) = if companion {
+                let (bin, _, libs) =
+                    crate::build::companion::desktop::build_desktop_companion_shell(
+                        sdk, &app.target_directory, shell, plan.release, &app.host_modules,
+                    )?;
+                (bin, None, libs)
+            } else {
+                let (bin, dylib, _, libs) =
+                    build_desktop_shell_and_app(app, sdk, plan, shell, false)?;
+                (bin, dylib, libs)
+            };
+            let arch = crate::build::package::inventory::detect_native_binary_arch(&shell_bin)
+                .unwrap_or(env::consts::ARCH);
             let out = package_linux_app(&LinuxPackageSpec {
-                out_dir: &out_dir, manifest_dir: &app.manifest_dir, manifest: &manifest,
-                info: &info, shell_binary: &shell_bin, app_dylib: None, extra_files: &[],
-                arch, formats: &lin_formats, signing: &signing, include_assets: false,
+                out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest, info: &info,
+                shell_binary: &shell_bin, app_dylib: dylib.as_deref(), runtime_libs: &rt_libs,
+                host_modules: &app.host_modules, extra_files: &[], arch, formats: &lin_formats,
+                signing: &signing,
+                include_assets: !companion && app.manifest_dir.join("assets").is_dir(),
             })?;
             let manifest_path = PackageManifest::upsert_and_write(
-                &out_dir, &manifest.resolved_name(&info), &manifest.resolved_id(&info),
+                &plan.out_dir, &manifest.resolved_name(&info), &manifest.resolved_id(&info),
                 &info.package_version, &channel, &out.artifacts,
             )?;
             Ok(format_packaged_summary(&manifest_path, &out.artifacts))
         }
         BuildTarget::Windows => {
-            let win_formats = resolve_windows_formats(&manifest, formats)?;
-            let signing = resolve_windows_signing(&manifest, &args.signing, &app.manifest_dir, &OsEnv)?;
-            let arch = WindowsArch::from_rust_arch(env::consts::ARCH).unwrap_or(WindowsArch::X64);
+            let win_formats = resolve_windows_formats(manifest, formats)?;
+            let signing = resolve_windows_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv)?;
             if args.dry_run {
-                return format_windows_package_plan(&out_dir, &manifest, &info, arch, &win_formats, &signing);
+                let arch = WindowsArch::from_rust_arch(env::consts::ARCH).unwrap_or(WindowsArch::X64);
+                let mut plan_txt = format_windows_package_plan(
+                    &plan.out_dir, manifest, &info, arch, &win_formats, &signing,
+                )?;
+                plan_txt.push_str(&format!(
+                    "  manifest {}\n",
+                    plan.out_dir.join(PACKAGE_ARTIFACTS_FILENAME).display()
+                ));
+                return Ok(plan_txt);
             }
             ensure_matching_host_os(BuildTarget::Windows)?;
-            let (shell_bin, a11y) = crate::build::companion::desktop::build_desktop_companion_shell(
-                &sdk_root, &app.target_directory, HostShell::Windows, release, &app.host_modules,
-            )?;
+            let sdk = require_sdk(sdk_root, target)?;
+            let shell = plan.shell.unwrap_or(HostShell::Windows);
+            let (shell_bin, dylib, a11y, rt_libs) = if companion {
+                let (bin, a11y, libs) =
+                    crate::build::companion::desktop::build_desktop_companion_shell(
+                        sdk, &app.target_directory, shell, plan.release, &app.host_modules,
+                    )?;
+                (bin, None, a11y, libs)
+            } else {
+                build_desktop_shell_and_app(
+                    app, sdk, plan, shell, cfg!(all(windows, target_env = "msvc")),
+                )?
+            };
+            let arch = crate::build::package::inventory::detect_native_binary_arch(&shell_bin)
+                .and_then(WindowsArch::from_rust_arch)
+                .or_else(|| WindowsArch::from_rust_arch(env::consts::ARCH))
+                .unwrap_or(WindowsArch::X64);
             let out = package_windows_app(&WindowsPackageSpec {
-                out_dir: &out_dir, manifest_dir: &app.manifest_dir, manifest: &manifest,
-                info: &info, shell_binary: &shell_bin, app_dylib: None,
-                a11y_dll: a11y.as_deref(), extra_files: &[], arch, formats: &win_formats,
-                signing: &signing, include_assets: false,
+                out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest, info: &info,
+                shell_binary: &shell_bin, app_dylib: dylib.as_deref(),
+                a11y_dll: a11y.as_deref(), runtime_libs: &rt_libs,
+                host_modules: &app.host_modules, extra_files: &[], arch, formats: &win_formats,
+                signing: &signing,
+                include_assets: !companion && app.manifest_dir.join("assets").is_dir(),
             })?;
             let manifest_path = PackageManifest::upsert_and_write(
-                &out_dir, &manifest.resolved_name(&info), &manifest.resolved_id(&info),
+                &plan.out_dir, &manifest.resolved_name(&info), &manifest.resolved_id(&info),
                 &info.package_version, &channel, &out.artifacts,
             )?;
             Ok(format_packaged_summary(&manifest_path, &out.artifacts))
         }
-        _ => {
-            let build_opts = AppBuildOptions {
-                app_path: args.app_path.clone(), package: args.package.clone(),
-                target: Some(target.as_str().to_owned()), shell: args.shell.clone(),
-                web_engine: None, kit: None, platforms: None, release,
-                out: Some(out_dir), sdk_root: args.sdk_root.clone(), team: args.team.clone(),
-                pair_only: false, xcode_only: false, open: false, dmg: true,
-                dry_run: args.dry_run, companion: true, app_clip: args.app_clip,
-                build_number: args.build_number.clone(), archive: false, export: None,
-                upload: false, submit: false, asc_key_path: None, asc_key_id: None,
-                asc_issuer_id: None, profile_args: args.profile_args.clone(),
-                signing: args.signing.clone(),
-            };
-            crate::build::companion::run_companion_build(build_opts, cwd)
-        }
+        _ => unreachable!("dispatch_desktop_package only handles desktop targets"),
     }
 }
 
@@ -358,7 +409,64 @@ pub(crate) fn run_package_command(args: PackageArgs, cwd: &Path) -> Result<Strin
     }
 
     if args.companion {
-        return run_companion_package(&args, target, &formats, release, cwd);
+        let selector = AppSelector { app_path: args.app_path.clone(), package: args.package.clone() };
+        let (app, sdk_root, manifest) = crate::build::companion::resolve_companion_context(
+            &selector,
+            args.sdk_root.as_deref(),
+            cwd,
+        )?;
+        let info = app.manifest_app_info();
+        let shell = crate::build::companion::resolve_companion_shell(
+            target,
+            args.shell.as_deref(),
+            &manifest,
+        )?;
+        if let Some(ref from_build_raw) = args.from_build {
+            let from_build = absolutize_path_from(from_build_raw, cwd);
+            return from_build::run_from_build_package(
+                &args, target, &formats, &from_build, cwd,
+                Some((app.manifest_dir.clone(), manifest, info, app.host_modules.clone())),
+            );
+        }
+        let out_dir = crate::build::target::resolved_out_dir(
+            &app.target_directory, &app.lib_name, target, shell, args.out.as_deref(), cwd,
+        );
+        if matches!(target, BuildTarget::Macos | BuildTarget::Linux | BuildTarget::Windows) {
+            let plan = ResolvedBuildPlan {
+                target,
+                shell,
+                web_engine: nativeview_cli::manifest::WebEngine::default(),
+                profile: crate::cargo_env::BuildProfile::from_release(release, false),
+                clip_profile: None,
+                release,
+                wire_enabled: true,
+                link_mode: nativeview_cli::manifest::LinkMode::Static,
+                static_link: true,
+                no_default_features: false,
+                features: Vec::new(),
+                out_dir,
+                companion: true,
+                dmg: false,
+                clip_crate: None,
+                signing: args.signing.clone(),
+            };
+            return dispatch_desktop_package(
+                &args, target, &formats, &app, Some(&sdk_root), &manifest, &plan, true,
+            );
+        }
+        let build_opts = AppBuildOptions {
+            app_path: args.app_path.clone(), package: args.package.clone(),
+            target: Some(target.as_str().to_owned()), shell: args.shell.clone(),
+            web_engine: None, kit: None, platforms: None, release,
+            out: Some(out_dir), sdk_root: args.sdk_root.clone(), team: args.team.clone(),
+            pair_only: false, xcode_only: false, open: false, dmg: true,
+            dry_run: args.dry_run, companion: true, app_clip: args.app_clip,
+            build_number: args.build_number.clone(), archive: false, export: None,
+            upload: false, submit: false, asc_key_path: None, asc_key_id: None,
+            asc_issuer_id: None, profile_args: args.profile_args.clone(),
+            signing: args.signing.clone(),
+        };
+        return crate::build::companion::run_companion_build(build_opts, cwd);
     }
 
     if let Some(ref from_build_raw) = args.from_build {
@@ -376,135 +484,10 @@ pub(crate) fn run_package_command(args: PackageArgs, cwd: &Path) -> Result<Strin
     let channel = manifest.updater.channel.clone();
 
     match plan.target {
-        BuildTarget::Macos => {
-            let mac_formats =
-                resolve_macos_formats(&manifest, (!formats.is_empty()).then_some(&formats))?;
-            let shell = plan.shell.unwrap_or(HostShell::Macos);
-            let signing = resolve_apple_signing(
-                &manifest, &plan.signing, args.team.as_deref(), ApplePlatform::Macos,
-                plan.release, &app.manifest_dir, &OsEnv,
-            )?;
-            let pkg_id = resolve_macos_pkg_signing_identity(&manifest, &OsEnv);
-            let build_num = args.build_number.as_deref().map(validate_build_number).transpose()?;
-            if args.dry_run {
-                let exe = manifest.resolved_executable(&info);
-                let placeholder = plan.out_dir.join(&exe);
-                let planned_slices: Option<Vec<PathBuf>> = args.universal.then(|| {
-                    MACOS_UNIVERSAL_SLICES
-                        .iter()
-                        .map(|(_, arch)| plan.out_dir.join(".slices").join(arch).join(&exe))
-                        .collect()
-                });
-                let planned_dylibs: Option<Vec<PathBuf>> = (args.universal && !plan.static_link)
-                    .then(|| {
-                        MACOS_UNIVERSAL_SLICES
-                            .iter()
-                            .map(|(_, arch)| {
-                                plan.out_dir
-                                    .join(".slices")
-                                    .join(arch)
-                                    .join(format!("lib{}.dylib", info.lib_name))
-                            })
-                            .collect()
-                    });
-                return Ok(format_macos_package_plan(&MacosPackageSpec {
-                    out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest: &manifest,
-                    info: &info, shell, shell_binary: &placeholder,
-                    universal_inputs: planned_slices.as_deref(), app_dylib: None,
-                    universal_dylib_inputs: planned_dylibs.as_deref(),
-                    build_number: build_num.as_deref(), strip_symbols: plan.release,
-                    formats: &mac_formats, signing: &signing,
-                    pkg_installer_identity: pkg_id.as_deref(), channel: &channel,
-                }));
-            }
-            ensure_matching_host_os(BuildTarget::Macos)?;
-            let sdk = require_sdk(sdk_root.as_ref(), plan.target)?;
-            let out = if args.universal {
-                let slices = build_macos_universal_slices(&app, sdk, &plan, shell)?;
-                package_macos(&MacosPackageSpec {
-                    out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest: &manifest,
-                    info: &info, shell, shell_binary: &slices.shell_slices[0],
-                    universal_inputs: Some(&slices.shell_slices), app_dylib: None,
-                    universal_dylib_inputs: slices.dylib_slices.as_deref(),
-                    build_number: build_num.as_deref(), strip_symbols: plan.release,
-                    formats: &mac_formats, signing: &signing,
-                    pkg_installer_identity: pkg_id.as_deref(), channel: &channel,
-                })?
-            } else {
-                let (shell_bin, dylib, _) =
-                    build_desktop_shell_and_app(&app, sdk, &plan, shell, false)?;
-                package_macos(&MacosPackageSpec {
-                    out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest: &manifest,
-                    info: &info, shell, shell_binary: &shell_bin, universal_inputs: None,
-                    app_dylib: dylib.as_deref(), universal_dylib_inputs: None,
-                    build_number: build_num.as_deref(), strip_symbols: plan.release,
-                    formats: &mac_formats, signing: &signing,
-                    pkg_installer_identity: pkg_id.as_deref(), channel: &channel,
-                })?
-            };
-            Ok(format_packaged_summary(&out.manifest_path, &out.artifacts))
-        }
-        BuildTarget::Linux => {
-            let lin_formats = resolve_linux_formats(&manifest, &formats)?;
-            let signing = resolve_linux_signing(&manifest, &plan.signing, &app.manifest_dir, &OsEnv)?;
-            let arch = env::consts::ARCH;
-            if args.dry_run {
-                let mut plan_txt = format_linux_package_plan(
-                    &plan.out_dir, &manifest, &info, arch, &lin_formats, &signing,
-                )?;
-                plan_txt.push_str(&format!(
-                    "  manifest {}\n",
-                    plan.out_dir.join(PACKAGE_ARTIFACTS_FILENAME).display()
-                ));
-                return Ok(plan_txt);
-            }
-            ensure_matching_host_os(BuildTarget::Linux)?;
-            let sdk = require_sdk(sdk_root.as_ref(), plan.target)?;
-            let shell = plan.shell.ok_or_else(|| "missing Linux host shell".to_owned())?;
-            let (shell_bin, dylib, _) = build_desktop_shell_and_app(&app, sdk, &plan, shell, false)?;
-            let out = package_linux_app(&LinuxPackageSpec {
-                out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest: &manifest,
-                info: &info, shell_binary: &shell_bin, app_dylib: dylib.as_deref(),
-                extra_files: &[], arch, formats: &lin_formats, signing: &signing,
-                include_assets: app.manifest_dir.join("assets").is_dir(),
-            })?;
-            let manifest_path = PackageManifest::upsert_and_write(
-                &plan.out_dir, &manifest.resolved_name(&info), &manifest.resolved_id(&info),
-                &info.package_version, &channel, &out.artifacts,
-            )?;
-            Ok(format_packaged_summary(&manifest_path, &out.artifacts))
-        }
-        BuildTarget::Windows => {
-            let win_formats = resolve_windows_formats(&manifest, &formats)?;
-            let signing = resolve_windows_signing(&manifest, &plan.signing, &app.manifest_dir, &OsEnv)?;
-            let arch = WindowsArch::from_rust_arch(env::consts::ARCH).unwrap_or(WindowsArch::X64);
-            if args.dry_run {
-                let mut plan_txt = format_windows_package_plan(
-                    &plan.out_dir, &manifest, &info, arch, &win_formats, &signing,
-                )?;
-                plan_txt.push_str(&format!(
-                    "  manifest {}\n",
-                    plan.out_dir.join(PACKAGE_ARTIFACTS_FILENAME).display()
-                ));
-                return Ok(plan_txt);
-            }
-            ensure_matching_host_os(BuildTarget::Windows)?;
-            let sdk = require_sdk(sdk_root.as_ref(), plan.target)?;
-            let shell = plan.shell.ok_or_else(|| "missing Windows host shell".to_owned())?;
-            let (shell_bin, dylib, a11y) = build_desktop_shell_and_app(
-                &app, sdk, &plan, shell, cfg!(all(windows, target_env = "msvc")),
-            )?;
-            let out = package_windows_app(&WindowsPackageSpec {
-                out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest: &manifest,
-                info: &info, shell_binary: &shell_bin, app_dylib: dylib.as_deref(),
-                a11y_dll: a11y.as_deref(), extra_files: &[], arch, formats: &win_formats,
-                signing: &signing, include_assets: app.manifest_dir.join("assets").is_dir(),
-            })?;
-            let manifest_path = PackageManifest::upsert_and_write(
-                &plan.out_dir, &manifest.resolved_name(&info), &manifest.resolved_id(&info),
-                &info.package_version, &channel, &out.artifacts,
-            )?;
-            Ok(format_packaged_summary(&manifest_path, &out.artifacts))
+        BuildTarget::Macos | BuildTarget::Linux | BuildTarget::Windows => {
+            dispatch_desktop_package(
+                &args, plan.target, &formats, &app, sdk_root.as_ref(), &manifest, &plan, false,
+            )
         }
         BuildTarget::Android | BuildTarget::AndroidSim => {
             let shell = match plan.shell {
@@ -554,7 +537,8 @@ pub(crate) fn run_package_command(args: PackageArgs, cwd: &Path) -> Result<Strin
                 plan.profile, plan.web_engine, &plan.features,
             )?;
             let out = package_web_app(&WebPackageSpec {
-                bundle: &bundle, out_dir: &plan.out_dir, manifest: &manifest, info: &info, formats: &formats,
+                bundle: &bundle, out_dir: &plan.out_dir, manifest: &manifest, info: &info,
+                host_modules: &app.host_modules, formats: &formats,
             })?;
             let manifest_path = PackageManifest::upsert_and_write(
                 &plan.out_dir, &manifest.resolved_name(&info), &manifest.resolved_id(&info),

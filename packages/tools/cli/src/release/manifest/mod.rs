@@ -19,14 +19,16 @@ use semver::Version;
 use crate::net::EnvLookup;
 
 use super::crypto::{
-    derive_ed25519_public_key, parse_ed25519_public_key_input, sign_domain_ed25519,
-    verify_domain_ed25519, NATIVE_MANIFEST_DOMAIN,
+    derive_ed25519_public_key, parse_ed25519_public_key_input, sha256_bytes_hex,
+    sign_domain_ed25519, verify_domain_ed25519, NATIVE_MANIFEST_DOMAIN,
 };
 use super::emitters::{
     build_sw_manifest_from_dir, normalize_msix_arch, render_appinstaller_xml,
     semver_to_msix_version, AppInstallerXmlOptions, DEFAULT_SW_STRATEGY,
 };
-use super::layout::ReleasePublicationLayout;
+use super::layout::{
+    ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
+};
 use super::sign::resolve_private_key_der;
 use super::sparkle::{write_appcast_xml, SparkleAppcastOptions};
 
@@ -188,22 +190,41 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
     let (app_name, app_id, inferred_ver, inferred_channel, all_artifacts) =
         discover::load_release_artifacts(&opts.package_manifests, &opts.artifact_dirs)?;
 
-    let version = opts
-        .version
-        .clone()
-        .or(inferred_ver)
-        .ok_or_else(|| {
-            "release version must be provided via --version or package-artifacts.json".to_owned()
-        })?;
+    let version = match (&opts.version, &inferred_ver) {
+        (Some(explicit), Some(inferred)) if explicit.trim() != inferred.trim() => {
+            return Err(format!(
+                "version mismatch: explicit --version '{explicit}' contradicts package-artifacts.json version '{inferred}'"
+            ));
+        }
+        (Some(explicit), _) => explicit.clone(),
+        (None, Some(inferred)) => inferred.clone(),
+        (None, None) => {
+            return Err(
+                "release version must be provided via --version or package-artifacts.json"
+                    .to_owned(),
+            );
+        }
+    };
     Version::parse(&version)
         .map_err(|e| format!("invalid SemVer version '{version}': {e}"))?;
-    let channel = opts
-        .channel
-        .clone()
-        .or(inferred_channel)
-        .unwrap_or_else(|| "stable".to_owned());
+    let channel = match (&opts.channel, &inferred_channel) {
+        (Some(explicit), Some(inferred)) if !explicit.eq_ignore_ascii_case(inferred) => {
+            return Err(format!(
+                "channel mismatch: explicit --channel '{explicit}' contradicts package-artifacts.json channel '{inferred}'"
+            ));
+        }
+        (Some(explicit), _) => explicit.clone(),
+        (None, Some(inferred)) => inferred.clone(),
+        (None, None) => "stable".to_owned(),
+    };
 
     let layout = ReleasePublicationLayout::from_base_url(&opts.base_url, &channel, &version)?;
+    let mut plan = ReleasePublicationPlan::new(
+        app_id.as_deref().unwrap_or_default(),
+        &channel,
+        &version,
+        &layout,
+    );
 
     let discovered_deltas = match &opts.delta_dir {
         Some(dir) => discover::discover_deltas(dir, &layout)?,
@@ -240,6 +261,15 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         let mut deltas = BTreeMap::new();
         for d in &discovered_deltas {
             if d.target_sha256 == art.sha256 {
+                let d_name = d.url.rsplit('/').next().unwrap_or(&d.from_version);
+                plan.upsert_entry(ReleasePublicationEntry {
+                    relative_path: d_name.to_owned(),
+                    object_key: layout.plan_artifact_object_key(d_name),
+                    public_url: d.url.clone(),
+                    sha256: d.delta_sha256.clone(),
+                    size_bytes: d.size_bytes,
+                    immutable: true,
+                })?;
                 deltas.insert(
                     d.from_version.clone(),
                     NativeDeltaEntry {
@@ -250,10 +280,19 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
                 );
             }
         }
+        let art_url = layout.artifact_url(&art.filename);
+        plan.upsert_entry(ReleasePublicationEntry {
+            relative_path: art.filename.clone(),
+            object_key: layout.plan_artifact_object_key(&art.filename),
+            public_url: art_url.clone(),
+            sha256: art.sha256.clone(),
+            size_bytes: art.size_bytes,
+            immutable: true,
+        })?;
         platforms.insert(
             platform_key.clone(),
             NativePlatformEntry {
-                url: layout.artifact_url(&art.filename),
+                url: art_url,
                 sha256: art.sha256.clone(),
                 size_bytes: art.size_bytes,
                 deltas,
@@ -300,6 +339,20 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         (pretty, false, None)
     };
 
+    let latest_filename = opts
+        .out
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("latest.json");
+    plan.upsert_entry(ReleasePublicationEntry {
+        relative_path: latest_filename.to_owned(),
+        object_key: layout.plan_feed_object_key(latest_filename),
+        public_url: layout.feed_url(latest_filename),
+        sha256: sha256_bytes_hex(manifest_json.as_bytes()),
+        size_bytes: manifest_json.len() as u64,
+        immutable: false,
+    })?;
+
     if !opts.dry_run {
         write_text_file(&opts.out, &manifest_json)?;
     }
@@ -317,6 +370,21 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
             sp.minimum_system_version.as_deref(),
             key_der.as_deref(),
         )?;
+        for item in &items {
+            if let Some(art) = all_artifacts
+                .iter()
+                .find(|a| layout.artifact_url(&a.filename) == item.url)
+            {
+                plan.upsert_entry(ReleasePublicationEntry {
+                    relative_path: art.filename.clone(),
+                    object_key: layout.plan_artifact_object_key(&art.filename),
+                    public_url: item.url.clone(),
+                    sha256: art.sha256.clone(),
+                    size_bytes: art.size_bytes,
+                    immutable: true,
+                })?;
+            }
+        }
         let title = sp.title.clone().unwrap_or_else(|| {
             format!("{} Releases", app_name.as_deref().unwrap_or("NativeView App"))
         });
@@ -331,6 +399,15 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
             &sp.out,
             opts.dry_run,
         )?;
+        let sp_name = sp.out.file_name().and_then(|n| n.to_str()).unwrap_or("appcast.xml");
+        plan.upsert_entry(ReleasePublicationEntry {
+            relative_path: sp_name.to_owned(),
+            object_key: layout.plan_feed_object_key(sp_name),
+            public_url: layout.feed_url(sp_name),
+            sha256: sha256_bytes_hex(report.xml.as_bytes()),
+            size_bytes: report.xml.len() as u64,
+            immutable: false,
+        })?;
         Some(report.path)
     } else {
         None
@@ -386,8 +463,8 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
                     .to_owned()
             })?;
         let xml = render_appinstaller_xml(&AppInstallerXmlOptions {
-            appinstaller_uri,
-            msix_uri,
+            appinstaller_uri: appinstaller_uri.clone(),
+            msix_uri: msix_uri.clone(),
             identity_name,
             publisher,
             version: msix_version,
@@ -395,6 +472,24 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
             hours_between_checks: ai.hours_between_checks,
             show_prompt: false,
             update_blocks_activation: opts.mandatory,
+        })?;
+        if let Some(msix) = msix_art {
+            plan.upsert_entry(ReleasePublicationEntry {
+                relative_path: msix.filename.clone(),
+                object_key: layout.plan_artifact_object_key(&msix.filename),
+                public_url: msix_uri,
+                sha256: msix.sha256.clone(),
+                size_bytes: msix.size_bytes,
+                immutable: true,
+            })?;
+        }
+        plan.upsert_entry(ReleasePublicationEntry {
+            relative_path: ai_filename.to_owned(),
+            object_key: layout.plan_feed_object_key(ai_filename),
+            public_url: appinstaller_uri,
+            sha256: sha256_bytes_hex(xml.as_bytes()),
+            size_bytes: xml.len() as u64,
+            immutable: false,
         })?;
         if !opts.dry_run {
             write_text_file(&ai.out, &xml)?;
@@ -419,6 +514,19 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         let mut json = serde_json::to_string_pretty(&sw_doc)
             .map_err(|e| format!("failed to serialize sw-manifest.json: {e}"))?;
         json.push('\n');
+        let sw_name = sw
+            .out
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("sw-manifest.json");
+        plan.upsert_entry(ReleasePublicationEntry {
+            relative_path: sw_name.to_owned(),
+            object_key: layout.plan_feed_object_key(sw_name),
+            public_url: layout.feed_url(sw_name),
+            sha256: sha256_bytes_hex(json.as_bytes()),
+            size_bytes: json.len() as u64,
+            immutable: false,
+        })?;
         if !opts.dry_run {
             write_text_file(&sw.out, &json)?;
         }
@@ -426,6 +534,13 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
     } else {
         None
     };
+
+    if !opts.dry_run
+        && let Some(out_dir) = opts.out.parent()
+    {
+        let plan_dir = if out_dir.as_os_str().is_empty() { Path::new(".") } else { out_dir };
+        plan.upsert_and_write(plan_dir)?;
+    }
 
     Ok(ManifestReport {
         manifest_path: opts.out.clone(),

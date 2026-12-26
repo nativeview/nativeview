@@ -499,3 +499,59 @@ fn release_manifest_and_ota_urls_match_uploaded_s3_object_keys_one_to_one() {
     assert!(uploaded_keys.contains("releases/beta/latest.json"));
     assert!(uploaded_keys.contains("releases/beta/ota-manifest.json"));
 }
+
+#[test]
+fn s3_separates_beta_channel_keys_even_when_prefix_omits_channel_placeholder() {
+    let dir = tempfile::tempdir().unwrap();
+    let dmg = dir.path().join("Acme-2.0.0.dmg");
+    let latest = dir.path().join("latest.json");
+    fs::write(&dmg, b"dmg-beta").unwrap();
+    fs::write(&latest, br#"{"version":"2.0.0"}"#).unwrap();
+
+    let manifest = NvManifest::parse_toml(
+        r#"
+        [deploy.s3]
+        region = "auto"
+        prefix = "releases/acme"
+        path_style = true
+        "#,
+    )
+    .unwrap();
+    let env = MapEnv::from_pairs(&[
+        ("NV_S3_BUCKET", "acme-cdn"),
+        ("NV_S3_ENDPOINT", "https://r2.example.com"),
+        ("NV_S3_ACCESS_KEY_ID", "AK"),
+        ("NV_S3_SECRET_ACCESS_KEY", "SK"),
+    ]);
+
+    let mut stable_opts = DeployOptions::new(manifest.clone(), "com.acme.app", "Acme", "2.0.0");
+    stable_opts.channel = "stable".to_owned();
+    stable_opts.artifacts = vec![
+        DeployArtifact::from_path(&dmg).unwrap(),
+        DeployArtifact::from_path(&latest).unwrap(),
+    ];
+    stable_opts.retry_policy = zero_delay_retry();
+
+    let mut beta_opts = DeployOptions::new(manifest, "com.acme.app", "Acme", "2.0.0");
+    beta_opts.channel = "beta".to_owned();
+    beta_opts.artifacts = vec![
+        DeployArtifact::from_path(&dmg).unwrap(),
+        DeployArtifact::from_path(&latest).unwrap(),
+    ];
+    beta_opts.retry_policy = zero_delay_retry();
+
+    let mut mock_stable = MockHttpTransport::new();
+    let mut mock_beta = MockHttpTransport::new();
+    for _ in 0..2 {
+        mock_stable.push_json(200, &json!(null), vec![]);
+        mock_beta.push_json(200, &json!(null), vec![]);
+    }
+    let out_stable = deploy_s3(&stable_opts, &env, &mut mock_stable, Some("20261225T120000Z")).unwrap();
+    let out_beta = deploy_s3(&beta_opts, &env, &mut mock_beta, Some("20261225T120000Z")).unwrap();
+
+    assert_eq!(out_stable.uploaded, vec!["releases/acme/2.0.0/Acme-2.0.0.dmg", "releases/acme/latest.json"]);
+    assert_eq!(
+        out_beta.uploaded,
+        vec!["releases/acme/beta/2.0.0/Acme-2.0.0.dmg", "releases/acme/beta/latest.json"]
+    );
+}

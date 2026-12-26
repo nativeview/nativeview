@@ -566,7 +566,7 @@ fn build_android_compose_apk(
     })?;
     let abi = manifest.android.abis.first().map(String::as_str).or(Some("arm64-v8a"));
     crate::build::package::updater_config::stage_updater_config_if_needed(
-        manifest, &info, Some("android"), abi, &compose_assets_dir,
+        manifest, &info, Some("android"), abi, &app.host_modules, &compose_assets_dir,
     )?;
 
     let (task, variant_dir) = if release { ("assembleRelease", "release") } else { ("assembleDebug", "debug") };

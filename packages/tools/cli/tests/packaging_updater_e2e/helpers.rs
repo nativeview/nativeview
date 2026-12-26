@@ -92,6 +92,7 @@ secret_access_key_env = "NV_S3_SECRET_ACCESS_KEY"
     fs::write(app_dir.join("nativeview.toml"), manifest_toml).expect("write nativeview.toml");
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn write_build_inventory(
     dir: &Path,
     target: &str,
@@ -100,12 +101,16 @@ pub fn write_build_inventory(
     version: &str,
     executable_path: &str,
     a11y_dll: Option<&str>,
+    extra_runtime_libs: &[&str],
+    host_modules: &[&str],
 ) {
     fs::create_dir_all(dir).expect("mkdir inventory dir");
-    let runtime_libs = match a11y_dll {
-        Some(dll) => serde_json::json!([dll]),
-        None => serde_json::json!([]),
-    };
+    let mut runtime_libs: Vec<&str> = extra_runtime_libs.to_vec();
+    if let Some(dll) = a11y_dll
+        && !runtime_libs.contains(&dll)
+    {
+        runtime_libs.push(dll);
+    }
     let inv = serde_json::json!({
         "schema_version": 1,
         "target": target,
@@ -117,6 +122,7 @@ pub fn write_build_inventory(
         "executable_name": "acme-studio",
         "executable_path": executable_path,
         "runtime_libs": runtime_libs,
+        "host_modules": host_modules,
         "a11y_dll": a11y_dll,
     });
     fs::write(
@@ -124,6 +130,243 @@ pub fn write_build_inventory(
         serde_json::to_vec_pretty(&inv).expect("serialize inventory"),
     )
     .expect("write nv-build-inventory.json");
+}
+
+#[cfg(target_os = "macos")]
+pub fn compile_test_dylib(work_dir: &Path, lib_name: &str) -> PathBuf {
+    fs::create_dir_all(work_dir).expect("mkdir dylib compile dir");
+    let src_path = work_dir.join(format!("{lib_name}.rs"));
+    let dylib_path = work_dir.join(format!("lib{lib_name}.dylib"));
+    fs::write(&src_path, "#[unsafe(no_mangle)] pub extern \"C\" fn nv_updater_e2e_stub() -> u32 { 1 }\n")
+        .expect("write dylib source");
+    let out = Command::new("rustc")
+        .args(["--crate-type", "cdylib", "-C", "opt-level=0", "-C", "debuginfo=0", "-o"])
+        .arg(&dylib_path)
+        .arg(&src_path)
+        .output()
+        .expect("invoke rustc cdylib");
+    assert!(
+        out.status.success(),
+        "rustc cdylib failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    dylib_path
+}
+
+pub fn has_sparkle_compatible_macos_archive(dirs: &[PathBuf]) -> bool {
+    dirs.iter().any(|dir| {
+        fs::read_dir(dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| {
+                let p = e.path();
+                p.is_file()
+                    && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                        n.contains("macos")
+                            && (n.ends_with(".dmg")
+                                || n.ends_with(".pkg")
+                                || n.ends_with(".zip")
+                                || n.ends_with(".tar.xz")
+                                || n.ends_with(".tar.gz"))
+                    })
+            })
+    })
+}
+
+pub fn zip_contains_entry_name(zip_path: &Path, needle: &str) -> bool {
+    let bytes = fs::read(zip_path).expect("read zip bytes");
+    bytes.windows(needle.len()).any(|w| w == needle.as_bytes())
+}
+
+pub fn verify_release_plan_s3_parity_for_stable_and_beta(
+    root: &Path,
+    app_v2: &Path,
+    pub_dir: &Path,
+    server_base_url: &str,
+    priv_key: &Path,
+) {
+    use nativeview_cli::release::{ReleasePublicationLayout, ReleasePublicationPlan, RELEASE_PLAN_FILENAME};
+
+    // 1. Verify `stable` release-plan.json exists and every entry resolves 1:1 with S3 keys.
+    let stable_plan_path = pub_dir.join(RELEASE_PLAN_FILENAME);
+    assert!(stable_plan_path.is_file(), "stable release-plan.json must be emitted");
+    let stable_plan: ReleasePublicationPlan = serde_json::from_str(
+        &fs::read_to_string(&stable_plan_path).expect("read stable release-plan.json"),
+    )
+    .expect("parse stable release-plan.json");
+    assert_eq!(stable_plan.channel, "stable");
+    assert_eq!(stable_plan.version, "2.0.0");
+    let stable_layout = ReleasePublicationLayout::from_base_url(server_base_url, "stable", "2.0.0")
+        .expect("stable publication layout")
+        .with_prefix(Some("releases/acme"))
+        .expect("stable S3 prefix");
+    for entry in &stable_plan.files {
+        let s3_key = stable_layout
+            .url_to_object_key(&entry.public_url)
+            .expect("stable URL must map to S3 key");
+        assert_eq!(
+            s3_key,
+            format!("releases/acme/{}", entry.object_key),
+            "stable release-plan.json entry '{}' must match S3 key 1:1",
+            entry.relative_path
+        );
+    }
+
+    // 2. Verify `beta` channel separation: emit beta manifest + release-plan.json and verify
+    //    `nv deploy s3 --dry-run` places beta feed under `releases/acme/beta/latest.json` (never colliding with stable).
+    let beta_art_dir = root.join("beta-artifacts");
+    fs::create_dir_all(&beta_art_dir).expect("mkdir beta-artifacts");
+    let beta_tar = beta_art_dir.join("acme-studio-2.0.0-linux-x86_64.tar.zst");
+    fs::write(&beta_tar, b"beta-tar-zst-bytes").expect("write beta tar");
+    let beta_pub_dir = root.join("published-beta");
+    fs::create_dir_all(&beta_pub_dir).expect("mkdir published-beta");
+    run_nv(
+        app_v2,
+        &[
+            "release", "manifest",
+            "--artifacts", beta_art_dir.to_str().expect("utf8 beta_art_dir"),
+            "--version", "2.0.0", "--sequence", "3", "--channel", "beta",
+            "--base-url", server_base_url,
+            "--key-id", "prod-e2e", "--private-key", priv_key.to_str().expect("utf8 priv_key"),
+            "--out-dir", beta_pub_dir.to_str().expect("utf8 beta_pub_dir"),
+        ],
+        &[],
+    );
+    let beta_plan: ReleasePublicationPlan = serde_json::from_str(
+        &fs::read_to_string(beta_pub_dir.join(RELEASE_PLAN_FILENAME))
+            .expect("read beta release-plan.json"),
+    )
+    .expect("parse beta release-plan.json");
+    assert_eq!(beta_plan.channel, "beta");
+    let beta_feed_entry = beta_plan
+        .files
+        .iter()
+        .find(|f| f.relative_path == "latest.json")
+        .expect("beta release-plan.json must list latest.json");
+    assert_eq!(beta_feed_entry.object_key, "beta/latest.json");
+    assert_ne!(beta_feed_entry.object_key, "latest.json", "beta must never overwrite stable latest.json");
+
+    // Stage beta artifact alongside beta feeds so `nv deploy s3 --dry-run` verifies every planned file!
+    fs::copy(
+        &beta_tar,
+        beta_pub_dir.join(beta_tar.file_name().expect("beta tar filename")),
+    )
+    .expect("copy beta tar into beta publish dir");
+    let beta_s3_out = run_nv(
+        app_v2,
+        &[
+            "deploy", "s3",
+            "--artifacts", beta_pub_dir.to_str().expect("utf8 beta_pub_dir"),
+            "--version", "2.0.0",
+            "--dry-run",
+        ],
+        &[
+            ("NV_S3_BUCKET", "acme-releases-bucket"),
+            ("NV_S3_ENDPOINT", "https://r2.acme.invalid"),
+            ("NV_S3_ACCESS_KEY_ID", "AKIA_BETA_TEST"),
+            ("NV_S3_SECRET_ACCESS_KEY", "SECRET_BETA_TEST"),
+        ],
+    );
+    assert!(
+        beta_s3_out.contains("releases/acme/beta/latest.json"),
+        "beta S3 deploy plan must target channel-separated feed key:\n{beta_s3_out}"
+    );
+    assert!(
+        beta_s3_out.contains("releases/acme/beta/2.0.0/acme-studio-2.0.0-linux-x86_64.tar.zst"),
+        "beta S3 deploy plan must target channel-separated artifact key:\n{beta_s3_out}"
+    );
+}
+
+pub fn exercise_real_process_swap_and_rollback(root: &Path) {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use nativeview_updater::native::swap::{
+        DesktopSwapper, NoopSwapVerifier, SwapPlan, SwapReconcileResult, SwapTargetKind,
+    };
+
+    let swap_dir = root.join("real-process-swap");
+    let compile_dir = swap_dir.join("compiled");
+    let exe_v1 = compile_test_executable(&compile_dir, "child_v1", "fn main() { println!(\"v1.0.0\"); }\n");
+    let exe_v2_good = compile_test_executable(
+        &compile_dir,
+        "child_v2_good",
+        "fn main() {\n\
+         \x20 if let Ok(p) = std::env::var(\"NV_HEALTHY_MARKER\") { std::fs::write(p, \"healthy\\n\").unwrap(); }\n\
+         \x20 println!(\"v2.0.0\");\n\
+         }\n",
+    );
+    let exe_v2_bad = compile_test_executable(
+        &compile_dir,
+        "child_v2_bad",
+        "fn main() { eprintln!(\"simulated startup crash\"); std::process::exit(42); }\n",
+    );
+    let v2_good_bytes = fs::read(&exe_v2_good).expect("read compiled v2_good");
+    let live_bin = swap_dir.join(format!("AcmeApp{}", std::env::consts::EXE_SUFFIX));
+    let backup_bin = swap_dir.join(format!("AcmeApp{}.bak", std::env::consts::EXE_SUFFIX));
+    fs::copy(&exe_v1, &live_bin).expect("stage live v1 binary");
+
+    let now_s = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let swapper = DesktopSwapper::new(swap_dir.join("state"), Box::new(NoopSwapVerifier));
+    let marker_path = swapper.healthy_marker_path();
+
+    let spawn_real_child = |target: &Path| {
+        let status = Command::new(target)
+            .env("NV_HEALTHY_MARKER", &marker_path)
+            .status()
+            .expect("spawn compiled swap target");
+        Ok(status.code().unwrap_or(-1))
+    };
+
+    let staged_good = swap_dir.join("staged-v2-good");
+    fs::copy(&exe_v2_good, &staged_good).expect("stage v2 good");
+    let promote = swapper
+        .swap_and_verify(
+            &SwapPlan {
+                target_path: live_bin.clone(),
+                staged_path: staged_good,
+                backup_path: backup_bin.clone(),
+                from_version: "1.0.0".into(),
+                to_version: "2.0.0".into(),
+                kind: SwapTargetKind::LinuxAppImageOrBinary,
+                created_unix_s: now_s,
+            },
+            spawn_real_child,
+        )
+        .expect("real child swap 1.0.0 -> 2.0.0");
+    assert_eq!(promote, SwapReconcileResult::ConfirmedHealthy { version: "2.0.0".into() });
+    assert!(!backup_bin.exists());
+    let live_out = Command::new(&live_bin).output().expect("exec live v2.0.0");
+    assert_eq!(String::from_utf8_lossy(&live_out.stdout).trim(), "v2.0.0");
+
+    let staged_bad = swap_dir.join("staged-v2-bad");
+    fs::copy(&exe_v2_bad, &staged_bad).expect("stage v2 bad");
+    let rolled_back = swapper
+        .swap_and_verify(
+            &SwapPlan {
+                target_path: live_bin.clone(),
+                staged_path: staged_bad,
+                backup_path: backup_bin,
+                from_version: "2.0.0".into(),
+                to_version: "2.0.1".into(),
+                kind: SwapTargetKind::LinuxAppImageOrBinary,
+                created_unix_s: now_s,
+            },
+            spawn_real_child,
+        )
+        .expect("real crashing child rollback");
+    assert_eq!(
+        rolled_back,
+        SwapReconcileResult::RolledBack {
+            restored_version: "2.0.0".into(),
+            failed_version: "2.0.1".into(),
+        }
+    );
+    assert_eq!(
+        fs::read(&live_bin).expect("read restored binary"),
+        v2_good_bytes,
+        "restored binary must match v2.0.0"
+    );
 }
 
 pub fn make_synthetic_payload(seed: u32, len: usize, edits: &[(usize, u8)]) -> Vec<u8> {

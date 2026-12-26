@@ -54,20 +54,21 @@ fn resolve_key_source(
     None
 }
 
-fn infer_base_url_from_manifest(cwd: &Path) -> Result<Option<String>, String> {
+type InferredManifestDefaults = (Option<String>, Option<String>, Option<String>);
+
+fn infer_manifest_defaults(cwd: &Path) -> Result<InferredManifestDefaults, String> {
     let manifest = NvManifest::load_for_dir(cwd)
         .map_err(|e| format!("failed to parse nativeview.toml: {e}"))?;
-    let Some(endpoint) = manifest.updater.endpoints.first() else {
-        return Ok(None);
-    };
-    let Some((parent, _)) = endpoint.rsplit_once('/') else {
-        return Ok(None);
-    };
-    if parent.starts_with("https://") || parent.starts_with("http://") {
-        Ok(Some(parent.to_owned()))
-    } else {
-        Ok(None)
-    }
+    let base_url = manifest.updater.endpoints.first().and_then(|endpoint| {
+        let (parent, _) = endpoint.rsplit_once('/')?;
+        (parent.starts_with("https://") || parent.starts_with("http://"))
+            .then(|| parent.to_owned())
+    });
+    let has_manifest_file = cwd.join("nativeview.toml").is_file();
+    let channel = has_manifest_file.then(|| manifest.updater.channel.clone());
+    let ota_channel = has_manifest_file
+        .then(|| manifest.updater.ota.channel.clone().unwrap_or_else(|| manifest.updater.channel.clone()));
+    Ok((base_url, channel, ota_channel))
 }
 
 fn find_web_pwa_dir(inputs: &[PathBuf]) -> Option<PathBuf> {
@@ -302,12 +303,22 @@ pub(crate) fn run_release_command(
                     return Err(format!("artifact input does not exist: '{}'", item.display()));
                 }
             }
+            let (inferred_base_url, manifest_channel, _) = infer_manifest_defaults(cwd)?;
             let resolved_base_url = match base_url {
                 Some(u) => u,
-                None => infer_base_url_from_manifest(cwd)?.ok_or_else(|| {
+                None => inferred_base_url.ok_or_else(|| {
                     "`nv release manifest` requires `--base-url <HTTPS_URL>` (or `[updater].endpoints` in nativeview.toml)"
                         .to_owned()
                 })?,
+            };
+            // When `package-artifacts.json` inputs are present, keep `channel` as `None` unless
+            // explicitly passed so `run_manifest` inherits the inventory channel and rejects any
+            // explicit flag contradiction. Only fall back to `nativeview.toml`'s channel when no
+            // package manifests are supplied.
+            let resolved_channel = match channel {
+                Some(explicit) => Some(explicit),
+                None if package_manifests.is_empty() => manifest_channel,
+                None => None,
             };
             let key_source = resolve_key_source(private_key.as_deref(), env, true);
 
@@ -363,7 +374,7 @@ pub(crate) fn run_release_command(
                     artifact_dirs,
                     version,
                     sequence,
-                    channel: Some(channel),
+                    channel: resolved_channel,
                     base_url: resolved_base_url,
                     notes,
                     rollout_percent,
@@ -421,6 +432,8 @@ pub(crate) fn run_release_command(
             out,
             dry_run,
         }) => {
+            let (_, _, manifest_ota_channel) = infer_manifest_defaults(cwd)?;
+            let resolved_ota_channel = channel.or(manifest_ota_channel);
             let key_source = resolve_key_source(private_key.as_deref(), env, true);
             let report = run_ota_manifest(
                 &OtaManifestOptions {
@@ -430,7 +443,7 @@ pub(crate) fn run_release_command(
                     assets_dir,
                     version,
                     sequence,
-                    channel: Some(channel),
+                    channel: resolved_ota_channel,
                     base_url,
                     min_native_version,
                     max_native_version,
