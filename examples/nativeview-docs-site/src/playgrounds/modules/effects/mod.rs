@@ -1,6 +1,7 @@
-//! Playgrounds of the effect modules (`glass`, `particles`, `shader`), in the `pg_effects` chunk.
+//! Playgrounds of the effect modules (`glass`, `paint-effects`, `particles`, `shader`), in the `pg_effects` chunk.
 
 mod glass;
+mod paint_effects;
 mod particles;
 mod shader;
 
@@ -10,6 +11,7 @@ use nativeview_view::{AnyView, define_split_view};
 const GLASS: u8 = 0;
 const PARTICLES: u8 = 1;
 const SHADER: u8 = 2;
+const PAINT_EFFECTS: u8 = 3;
 
 define_split_view!(
     pg_effects_split,
@@ -18,6 +20,7 @@ define_split_view!(
         GLASS => AnyView::new(glass::ModuleGlassDemo::new()),
         PARTICLES => AnyView::new(particles::ModuleParticlesDemo::new()),
         SHADER => AnyView::new(shader::ModuleShaderDemo::new()),
+        PAINT_EFFECTS => AnyView::new(paint_effects::ModulePaintEffectsDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -25,6 +28,8 @@ define_split_view!(
         nativeview_backend_web::register_lazy_web_systems(cx, "web:pg_effects", |reg| {
             nativeview_slider_web::register(reg);
             nativeview_progress_web::register(reg);
+            nativeview_checkbox_web::register(reg);
+            nativeview_paint_effects_web::register_paint_effects_web(reg);
             reg.register(nativeview_glass_web::GlassWebSystem::new())
                 .register(nativeview_particles_web::ParticlesWebSystem::new())
                 .register(nativeview_shader_web::ShaderWebSystem::new());
@@ -39,6 +44,12 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
             .with_description("Zoom the photo with the glass buttons and switch the kind of glass.")
             .with_default_height(400),
         || pg_effects_split(GLASS),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-paint-effects", "Paint Effects", paint_effects::source())
+            .with_description("Switch the pattern behind an empty page and its fade.")
+            .with_default_height(400),
+        || pg_effects_split(PAINT_EFFECTS),
     );
     reg.register_split(
         PlaygroundMeta::new("module-particles", "Particles", particles::source())

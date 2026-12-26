@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Demos for Icons, Media Fit, and Paint Effects; UI Text Follows the Reading Direction
+
+- **Three module pages** have a live demo: an icon search that forgives typos and turns around from right to left, a profile picture cut out of a photo, and the patterns behind an empty page.
+- **`nativeview-ui`** aligns text to the start edge. Labels, fields, menus, lists, dialogs, and table cells were pinned to the left, also in right-to-left layouts. Code stays left-aligned.
+
+---
+
 ## Animated Icons Page, Demo, and the Way to a Demo on Phones
 
 - **Animated Icons** has a docs page and a live demo: Like, Save, and Follow buttons whose icons play forward and back, in three ways of coloring. The page's code blocks are compiled and mounted by `tests/snippets.rs`.

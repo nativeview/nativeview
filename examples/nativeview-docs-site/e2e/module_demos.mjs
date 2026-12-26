@@ -70,6 +70,62 @@ const demos = {
     await sleep(1300);
     assert(!looks.has(await look()), "the icon goes back to off");
   },
+  icons: async (cdp, shot) => {
+    const shown = () => cdp.eval(`[...document.querySelectorAll('[data-testid="icon-results"] svg')].length`);
+    const type = async (text) => {
+      const field = `(${byId("find-icon")}.matches("input") ? ${byId("find-icon")} : ${byId("find-icon")}.querySelector("input"))`;
+      await cdp.eval(`(() => { const i = ${field}; i.focus(); i.select(); })()`);
+      await cdp.send("Input.insertText", { text });
+      await sleep(250);
+    };
+    assert((await shown()) === 12, `every icon of the pack is there: ${await shown()}`);
+    await type("arrow");
+    assert((await shown()) === 2, "two arrows");
+    await shot("arrow");
+    const left = () => cdp.eval(`${byId("icon-arrow-left")}.getBoundingClientRect().left`);
+    const before = await left();
+    await click(cdp, "pg-mod-icons-rtl");
+    await sleep(250);
+    assert((await left()) > before, "right to left starts at the right edge");
+    const align = await cdp.eval(`getComputedStyle(${byId("find-icon")}).textAlign`);
+    assert(["start", "right"].includes(align), `the search field follows the direction: ${align}`);
+    await shot("rtl");
+    await type("serch");
+    assert((await shown()) === 1 && (await cdp.eval(`!!${byId("icon-search")}`)), "a typo still finds it");
+    await type("zzzzzzzzzz");
+    await waitText(cdp, "icon-results", "No icon with this name.");
+  },
+  "media-fit": async (cdp, shot) => {
+    await loaded(cdp, "crop-picture");
+    const round = await cdp.eval(`(() => { const r = ${byId("crop-picture")}.getBoundingClientRect(); return [r.width, r.height]; })()`);
+    assert(Math.abs(round[0] - round[1]) < 1, `the picture is round: ${round}`);
+    const width = () => cdp.eval(`${byId("crop-frame")}.getBoundingClientRect().width`);
+    const before = await width();
+    const thumb = `(${byId("pg-mod-media-fit-zoom")}.matches("input") ? ${byId("pg-mod-media-fit-zoom")} : ${byId("pg-mod-media-fit-zoom")}.querySelector("input, [role=slider]"))`;
+    await cdp.eval(`${thumb}.focus()`);
+    for (let i = 0; i < 8; i++) {
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
+    }
+    await sleep(250);
+    assert((await width()) < before - 5, `zooming in makes the frame smaller: ${before} -> ${await width()}`);
+    await shot("zoomed");
+  },
+  "paint-effects": async (cdp, shot) => {
+    const css = () => cdp.eval(`(() => { const s = getComputedStyle(${byId("projects-background")}); return s.backgroundImage + "|" + s.maskImage; })()`);
+    const seen = new Set([await css()]);
+    for (const pattern of ["grid", "stripes", "rings"]) {
+      await click(cdp, `pg-mod-paint-effects-pattern-option-${pattern}`);
+      await sleep(200);
+      seen.add(await css());
+      await shot(pattern);
+    }
+    assert(seen.size === 4 && [...seen].every((s) => s.includes("gradient")), "four different patterns");
+    await click(cdp, "pg-mod-paint-effects-fade");
+    await sleep(200);
+    assert((await css()).endsWith("|none"), "without the fade there is no mask");
+    await shot("full");
+  },
   image: async (cdp, shot) => {
     await loaded(cdp, "profile-cover");
     await loaded(cdp, "profile-avatar");

@@ -1,9 +1,11 @@
-//! Playgrounds of the media modules (`animated-icons`, `image`, `lottie`, `video`), in the `pg_media` chunk, and the files
+//! Playgrounds of the media modules (`animated-icons`, `icons`, `image`, `lottie`, `media-fit`, `video`), in the `pg_media` chunk, and the files
 //! demos load (`assets/media/`, served as `/assets/docs/media/`).
 
 mod animated_icons;
+mod icons;
 mod image;
 mod lottie;
+mod media_fit;
 mod video;
 
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry, try_use_docs_state};
@@ -22,6 +24,8 @@ const IMAGE: u8 = 0;
 const LOTTIE: u8 = 1;
 const VIDEO: u8 = 2;
 const ANIMATED_ICONS: u8 = 3;
+const ICONS: u8 = 4;
+const MEDIA_FIT: u8 = 5;
 
 define_split_view!(
     pg_media_split,
@@ -31,12 +35,15 @@ define_split_view!(
         LOTTIE => AnyView::new(lottie::ModuleLottieDemo::new()),
         VIDEO => AnyView::new(video::ModuleVideoDemo::new()),
         ANIMATED_ICONS => AnyView::new(animated_icons::ModuleAnimatedIconsDemo::new()),
+        ICONS => AnyView::new(icons::ModuleIconsDemo::new()),
+        MEDIA_FIT => AnyView::new(media_fit::ModuleMediaFitDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
         #[cfg(all(target_arch = "wasm32", feature = "web"))]
         nativeview_backend_web::register_lazy_web_systems(cx, "web:pg_media", |reg| {
             nativeview_slider_web::register(reg);
+            nativeview_checkbox_web::register(reg);
             // Starts the page's player, which gives a connected `<video>` its source.
             let _ = nativeview_video_web::web_video();
             nativeview_video_web::register_video_web_tables(reg);
@@ -52,6 +59,18 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
             .with_description("Turn the actions of a post on and off, and change how their icons are colored.")
             .with_default_height(240),
         || pg_media_split(ANIMATED_ICONS),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-icons", "Icons", icons::source())
+            .with_description("Find an icon by name, also with a typo, and see the arrows turn around from right to left.")
+            .with_default_height(400),
+        || pg_media_split(ICONS),
+    );
+    reg.register_split(
+        PlaygroundMeta::new("module-media-fit", "Media Fit", media_fit::source())
+            .with_description("Choose the part of a photo that becomes the profile picture.")
+            .with_default_height(320),
+        || pg_media_split(MEDIA_FIT),
     );
     reg.register_split(
         PlaygroundMeta::new("module-image", "Image", image::source())

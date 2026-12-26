@@ -195,7 +195,7 @@ pub(super) fn caption(text: &'static str, m: Metrics, accent: BentoAccent) -> An
         TypedStyle::new()
             .font_size(m.caption)
             .font_weight(500)
-            .text_align(TextAlign::Left)
+            .text_align(TextAlign::Start)
             .color(p.ink_muted)
     }))
 }

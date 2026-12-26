@@ -30,11 +30,12 @@ fn ToggleIcon(
             accessibility_label: label,
             aria_pressed: move || Some(AriaTriState::from(on.get())),
             test_id: test_id,
+            nv_style: TypedStyle::new().width_px(64.0).height_px(64.0),
             on_press: move |()| on.set(!on.peek()),
         ) {
             AnimatedIcon(
                 icon: AnimatedIconSource::from(icon),
-                size: IconSize::Xl,
+                size: IconSize::Px(44.0),
                 rendering_mode: color,
                 trigger: move || AnimatedIconTrigger::Active(on.get()),
             )

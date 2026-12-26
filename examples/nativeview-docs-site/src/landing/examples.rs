@@ -512,7 +512,7 @@ pub fn ExamplesGalleryPage() -> impl View {
                                 .slots(TabsSlots {
                                     list: tw!("p-0 bg-transparent border-0 rounded-none"),
                                     trigger: tw!("min-h-0 p-0 border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"),
-                                    trigger_label: tw!("w-full flex flex-row items-center text-left"),
+                                    trigger_label: tw!("w-full flex flex-row items-center text-start"),
                                     panel: tw!("p-0 bg-transparent border-0 rounded-none"),
                                     ..Default::default()
                                 })
