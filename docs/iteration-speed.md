@@ -274,30 +274,58 @@ node packages/tools/web-dom-bench/run.mjs --check        # edge cases + 1 verifi
 node packages/tools/web-dom-bench/run.mjs                # 1k / 10k rows, `wasm-bench` profile; --out <json>
 ```
 
+## CMake binding generation
+
+On a source checkout, `nv_ensure_abi_codegen()` invokes `nativeview-abi-codegen --with-specs` when its inputs change or a required header is missing. The command runs both generators before CMake updates the build tree's stamp. The standalone generator still defaults to ABI files alone. Keep each worktree's own Cargo target and CMake build directory.
+
+To check the two passes independently of a shell build, run these from the checkout root after generating the bindings.
+
+```sh
+NV_CODEGEN_CHECK=1 heavy -- cargo run --locked -p nativeview-abi-codegen -- --with-specs --check
+heavy -- cmake -S packages/modules/button/cxx -B build/button-check -G Ninja -DNV_CODEGEN_CHECK=ON &&
+  heavy -- cmake --build build/button-check --target nv_codegen_abi
+```
+
+In check mode, both configure and the explicit target must fail on drift without repairing the file or advancing the stamp. For a warm comparison, run the same configure command after each generator has built once. Separate time in the queue from process elapsed time, and compare the build graphs with `cargo tree --locked -e normal,build -p <package>`.
+
 ## Native Windows loop (MSVC, Direct2D shell, Skia, Edge)
 
 Tested on Windows 11 with Visual Studio 18 Community (MSVC 14.51, its bundled CMake and Ninja), Windows SDK 10.0.26100, Rust 1.100 and Edge. Run the C++ steps from a shell that has called `vcvars64.bat` (`"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"`); serialize MSVC Ninja builds (see `docs/UPSTREAM.md`, `C1090`).
 
-```bash
-# Direct2D shell + its tests (Direct2D / DirectWrite / WIC suite runs only on Windows)
-cmake -S hosts/windows-shell -B build/windows-shell -G Ninja && cmake --build build/windows-shell
-ctest --test-dir build/windows-shell --output-on-failure
+In a Visual Studio developer command prompt, chain each step so a failed compile or link cannot run a stale executable. If `vcvars64.bat` cannot find `vswhere.exe`, prepend `%ProgramFiles(x86)%\Microsoft Visual Studio\Installer` to this prompt's `PATH` before calling it.
 
-# Kitchen sink in the Direct2D shell: live window, or one section to a BMP at scale 2
-cargo build -p nativeview-example-kitchen-sink
+```bat
+heavy --only msvc -- cmake -S hosts/windows-shell -B build/windows-shell -G Ninja -DCMAKE_BUILD_TYPE=Debug && ^
+heavy --only msvc -- cmake --build build/windows-shell --target nv_windows_shell_test nv_windows_hot_reload_test && ^
+heavy -- ctest --test-dir build/windows-shell -R "^windows_(shell_test|shell_selection|hot_reload_test)$" --no-tests=error --output-on-failure
+
+heavy -- build\windows-shell\nv_windows_shell_test.exe --list
+heavy -- build\windows-shell\nv_windows_shell_test.exe --only direct2d_corners
+```
+
+`--only` takes one exact suite name. With no arguments the runner calls all suites in order. Selecting `live_kitchen_sink` or `content_transition` requires `NV_TEST_KITCHEN_SINK_DYLIB`. The selection test passes a non-library file as the guest and checks that the load assertion reaches stderr and the process exits. To check for a leftover lock, run it before relinking the same target. Close only windows and processes you started.
+
+To measure the MSVC precompiled header, start a fresh Ninja Debug build with `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON` and build `nv_windows_shell_test` to warm the dependencies. Reconfigure with the switch `OFF`, rebuild that target, then repeat with the switch `ON`. Compare the two rebuilds. Check that Ninja compiled the same test sources and linked the executable both times. Include header creation in the first measurement and record peak committed memory alongside CPU and elapsed time. Leave the switch `OFF` for normal use.
+
+Before desktop automation, run `qwinsta.exe` and check the row marked `>`. A disconnected session cannot establish interactive coverage. Record that limitation and use offscreen suites such as `direct2d_corners` for pixels. Reconnect and unlock the session for pointer, focus and UI Automation checks.
+
+```bash
+# Kitchen sink in the Direct2D shell, live or captured to a BMP at scale 2
+heavy --only msvc -- cmake --build build/windows-shell --target nv_windows_shell &&
+heavy -- cargo build -p nativeview-example-kitchen-sink &&
 build/windows-shell/nv_windows_shell.exe --dylib target/debug/nativeview_example_kitchen_sink.dll
-build/windows-shell/nv_windows_shell.exe --dylib target/debug/nativeview_example_kitchen_sink.dll \
+heavy -- build/windows-shell/nv_windows_shell.exe --dylib target/debug/nativeview_example_kitchen_sink.dll \
   --prop demo=motion --screenshot out.bmp --scale 2
 
 # Same app in the Skia desktop shell
 cargo run -p nativeview-skia-shell -- target/debug/nativeview_example_kitchen_sink.dll --no-ws
 
 # Web build + browser e2e in Edge (no Chrome needed); `rustup target add wasm32-unknown-unknown` first
-bash hosts/web-shell/build.sh --dev kitchen-sink
+heavy -- bash hosts/web-shell/build.sh --dev kitchen-sink &&
 NV_CHROME_BIN="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" \
-  NV_E2E_ONLY=close-requests node hosts/web-shell/e2e/run.mjs --dev --no-screenshot
+  NV_E2E_ONLY=close-requests heavy -- node hosts/web-shell/e2e/run.mjs --dev --no-screenshot
 ```
 
-- A failed `NV_CHECK` in a debug C++ test opens the MSVC abort dialog; the test binaries turn it off with `_set_abort_behavior`, so keep that line when adding a new test `main`.
+- Both shell test runners call `configure_test_process()` before any `NV_CHECK` so debug CRT aborts cannot wait on a dialog.
 - With "Animation effects" off in Windows settings (`SPI_GETCLIENTAREAANIMATION`), the shell reports reduced motion and transitions jump to their end value; turn it on to watch animations live.
 

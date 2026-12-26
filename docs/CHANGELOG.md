@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## CMake binding checks and focused Windows test runs
+
+- CMake runs ABI and per-crate generation in one `nativeview-abi-codegen --with-specs` invocation. Check mode covers build scripts and the explicit `nv_codegen_abi` target. Failed checks leave the last successful stamp intact.
+- The Windows shell test runner accepts `--list` and `--only NAME`. A CTest regression exercises invalid requests, missing guests and an actual failed module load. The shell and hot-reload runners share the debug CRT setup. The Windows, GTK and Qt loopback tests handle fallible hot-patch encoding in the shared test server.
+- MSVC precompiles the shared fixture header for the Windows shell suite. See the [Windows iteration loop](./iteration-speed.md#native-windows-loop-msvc-direct2d-shell-skia-edge) for focused checks.
+
 ## A Body on an Elastic Strap, and One Frame Loop for Every Simulation
 
 - **`Tether` (`nativeview-physics`)** is a rigid body on an elastic strap: a badge on a lanyard, a lamp pull. It can be held at any point, thrown, turned over, and pulled without an end stop; the strap folds when it is slack and slings the body back when it is let go. It steps at a fixed 240 Hz, so the motion does not depend on the frame rate, and allocates nothing.
