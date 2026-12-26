@@ -8,9 +8,10 @@
 #[cfg(feature = "overlays")]
 use nativeview_abi::InteractionEvent;
 #[cfg(feature = "overlays")]
-use nativeview_primitives::hover_intent::{TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS};
-#[cfg(feature = "overlays")]
-use nativeview_primitives::use_hover_intent;
+use nativeview_primitives::hover_intent::{
+    HoverIntentGroupConfig, HoverIntentKind, TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS,
+    provide_hover_intent_group_for, use_hover_intent_group, use_hover_intent_with_kind,
+};
 #[cfg(feature = "overlays")]
 use nativeview_reactive::{create_effect, provide_context, untrack, Callback, LocalSignal, Signal};
 #[cfg(feature = "overlays")]
@@ -42,6 +43,34 @@ use crate::recipes::{
 #[cfg(feature = "overlays")]
 use crate::theme::{Layer, use_theme};
 
+/// Scoped provider for a group of sibling [`Tooltip`]s (e.g. a toolbar): shares warm-group
+/// handoff (0ms delay + skipped entrance animation when moving between neighboring triggers),
+/// immediate dismissal of the previous tooltip on switch, and optional default timing overrides.
+#[cfg(feature = "overlays")]
+#[component]
+pub fn TooltipGroup(
+    /// Default cold-hover open delay (ms) for tooltips in this group.
+    #[prop(optional, strip_option)]
+    open_delay_ms: Option<u32>,
+    /// Default hover-grace delay (ms) for tooltips in this group.
+    #[prop(optional, strip_option)]
+    hover_grace_ms: Option<u32>,
+    /// Warm-group window (ms) after a close during which siblings open instantly (`0` disables).
+    #[prop(optional, strip_option)]
+    warm_window_ms: Option<u32>,
+    children: AnyView,
+) -> impl View {
+    let _ = provide_hover_intent_group_for(
+        HoverIntentKind::Tooltip,
+        HoverIntentGroupConfig {
+            open_delay_ms,
+            close_delay_ms: hover_grace_ms,
+            warm_window_ms,
+        },
+    );
+    children
+}
+
 /// Accessible tooltip (`accessibilityRole="tooltip"`, `aria-describedby` on the real focusable
 /// control, hover open delay with warm-group skip & hover-grace bridge, keyboard focus + `Escape`
 /// dismiss) anchored in the top layer (`popover="hint"` + `OverlayLayer::Hint`).
@@ -56,12 +85,14 @@ pub fn Tooltip(
     /// [`TooltipTrigger::Wrapper`] for static content or a disabled control.
     #[prop(default)]
     trigger: Prop<TooltipTrigger>,
-    /// Hover open delay in ms (`350ms` default; `0ms` while the warm group is active).
-    #[prop(default = TOOLTIP_OPEN_DELAY_MS)]
-    open_delay_ms: Prop<u32>,
-    /// Hover-grace delay in ms (`100ms` default) for pointer travel onto the tooltip text.
-    #[prop(default = TOOLTIP_CLOSE_DELAY_MS)]
-    hover_grace_ms: Prop<u32>,
+    /// Hover open delay in ms (inherits from an enclosing [`TooltipGroup`] or `350ms` default;
+    /// `0ms` while the warm group is active).
+    #[prop(default)]
+    open_delay_ms: OptProp<u32>,
+    /// Hover-grace delay in ms (inherits from an enclosing [`TooltipGroup`] or `100ms` default)
+    /// for pointer travel onto the tooltip text.
+    #[prop(default)]
+    hover_grace_ms: OptProp<u32>,
     #[prop(default)] anchor_rect: OptProp<Rect>,
     #[prop(default)] overlay_size: OptProp<Size>,
     #[prop(default)] viewport: OptProp<Viewport>,
@@ -130,9 +161,19 @@ pub fn Tooltip(
         }
     });
 
-    let intent = use_hover_intent(
+    let active_group = use_hover_intent_group(HoverIntentKind::Tooltip);
+    let intent = use_hover_intent_with_kind(
+        HoverIntentKind::Tooltip,
         is_open,
-        move || (open_delay_copy.get(), hover_grace_copy.get()),
+        move || {
+            let (od, cd, _) = active_group.resolve_timings(
+                open_delay_copy.get(),
+                hover_grace_copy.get(),
+                TOOLTIP_OPEN_DELAY_MS,
+                TOOLTIP_CLOSE_DELAY_MS,
+            );
+            (od, cd)
+        },
         set_open,
     );
 
@@ -148,6 +189,7 @@ pub fn Tooltip(
     let resolve_tip = move || {
         let props = TooltipRecipeProps {
             wrapper_trigger: ctx_wrapper_trigger.get(),
+            instant: intent.is_instant(),
         };
         match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_tooltip(&props)),
@@ -185,6 +227,9 @@ pub fn Tooltip(
                 .map(|p| p.placement.to_string())
                 .unwrap_or_else(|| default_tip_opts.placement.to_string());
             let mut tip_data = vec![("placement".to_owned(), pos_placement)];
+            if intent.is_instant() {
+                tip_data.push(("instant".to_owned(), "true".to_owned()));
+            }
             if let Some(pos) = computed {
                 tip_data.push(("x".to_owned(), format!("{:.2}", pos.x)));
                 tip_data.push(("y".to_owned(), format!("{:.2}", pos.y)));

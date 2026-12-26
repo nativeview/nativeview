@@ -140,6 +140,39 @@ export async function runOverlaysSection({
     () => !document.querySelector('[data-testid="ks-tooltip-bubble"]')
   );
 
+  // TooltipGroup toolbar: cold hover delays + animates, moving to neighbor switches instantly
+  // (`data-instant="true"`) and dismisses the previous tooltip immediately.
+  const toolSelect = await getRect(evalJs, cdp, "ks-tool-select-trigger");
+  const toolFrame = await getRect(evalJs, cdp, "ks-tool-frame-trigger");
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: toolSelect.cx, y: toolSelect.cy, button: "none" });
+  await waitForCondition(
+    cdp,
+    "Toolbar cold tooltip (Select) appeared after open delay",
+    () => Boolean(document.querySelector('[data-testid="ks-tool-select-bubble"]')?.matches(":popover-open"))
+  );
+  const coldInstant = await evalJs(
+    cdp,
+    `document.querySelector('[data-testid="ks-tool-select-bubble"]')?.getAttribute('data-instant')`
+  );
+  if (coldInstant !== null) {
+    throw new Error(`Cold toolbar tooltip must not set data-instant, got ${JSON.stringify(coldInstant)}`);
+  }
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: toolFrame.cx, y: toolFrame.cy, button: "none" });
+  await waitForCondition(
+    cdp,
+    "Toolbar neighbor tooltip (Frame) opened instantly and dismissed Select",
+    () =>
+      !document.querySelector('[data-testid="ks-tool-select-bubble"]') &&
+      document.querySelector('[data-testid="ks-tool-frame-bubble"]')?.getAttribute("data-instant") === "true"
+  );
+  await capturePng(cdp, qaDir, "desktop-04d2-tooltip-group-handoff");
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 10, button: "none" });
+  await waitForCondition(
+    cdp,
+    "Toolbar tooltip dismissed on pointer leave",
+    () => !document.querySelector('[data-testid="ks-tool-frame-bubble"]')
+  );
+
   // Modal Dialog: :modal, centered in viewport, ARIA IDs valid, backdrop click & Esc both close cleanly!
   await clickElement(cdp, findByTestId("ks-open-dialog"), "Open Modal Dialog");
   await waitForCondition(

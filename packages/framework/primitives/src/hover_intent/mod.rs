@@ -1,22 +1,29 @@
 //! One hover-intent implementation for every hover-triggered overlay (tooltips, hover cards):
-//! open delay with warm-group skip, close grace, and the safe-polygon corridor that keeps the
-//! content open while the pointer crosses the gap to it.
+//! open delay with warm-group peer handoff and entrance-animation skipping, close grace, and the
+//! safe-polygon corridor that keeps the content open while the pointer crosses the gap to it.
 //!
-//! [`HoverIntent`] is the pure state machine; [`use_hover_intent`] wires it to a trigger node, a
-//! content node, cancellable `nativeview_timer` delays, and the root pointer stream, returning a
-//! `Copy` [`HoverIntentController`] whose `bind_*` methods attach the listeners.
+//! [`HoverIntent`] and [`HoverGroupState`] are the pure state machines; [`use_hover_intent`] and
+//! [`use_hover_intent_with_kind`] wire them to a trigger node, a content node, a shared
+//! [`HoverIntentGroup`], cancellable `nativeview_timer` delays, and the root pointer stream,
+//! returning a `Copy` [`HoverIntentController`] whose `bind_*` methods attach the listeners.
 
+mod group;
 mod state;
 
+pub use group::{
+    HoverIntentGroup, HoverIntentGroupConfig, default_hover_intent_group, last_close_ms,
+    provide_hover_intent_group, provide_hover_intent_group_for, record_close_ms, reset_warm_group,
+    use_hover_intent_group,
+};
 pub use state::{
-    HoverIntent, HoverIntentAction, HoverReasons, WARM_GROUP_WINDOW_MS, is_hover_pointer,
-    last_close_ms, record_close_ms, reset_warm_group,
+    HoverGroupState, HoverIntent, HoverIntentAction, HoverIntentKind, HoverOpenKind, HoverReasons,
+    WARM_GROUP_WINDOW_MS, WarmGroupSnapshot, is_hover_pointer,
 };
 
 use nativeview_abi::InteractionEvent;
 use nativeview_engine::LayoutRect;
 use nativeview_reactive::{
-    Callback, ReadSignal, StoredValue, Task, create_effect, on_cleanup, untrack,
+    Callback, ReadSignal, Signal, StoredValue, Task, create_effect, on_cleanup, untrack,
 };
 use nativeview_store::ValidatedEvent;
 use nativeview_view::{EventCx, Node, NodeRef, use_node_rect, use_node_ref, use_root_pointer_move};
@@ -37,14 +44,20 @@ pub const HOVER_CARD_CLOSE_DELAY_MS: u32 = 160;
 pub struct HoverIntentController {
     state: StoredValue<HoverIntent>,
     pending: StoredValue<Option<Task>>,
+    group: StoredValue<HoverIntentGroup>,
+    member_id: u64,
+    instant: Signal<bool>,
+    is_open_fn: Callback<(), bool>,
     set_open: Callback<bool>,
+    peer_close: Callback<()>,
     trigger_ref: NodeRef,
     trigger_rect: ReadSignal<Option<LayoutRect>>,
     content_ref: NodeRef,
     content_rect: ReadSignal<Option<LayoutRect>>,
 }
 
-/// Creates the hover intent of one trigger + content pair.
+/// Creates the hover intent of one trigger + content pair using the default [`HoverIntentKind::Tooltip`]
+/// group (or an enclosing [`HoverIntentGroup`] context if provided).
 ///
 /// `is_open` and `delays` (`(open_delay_ms, close_delay_ms)`) are read reactively; `set_open`
 /// receives every open/close decision (it owns controlled vs. uncontrolled state). While open,
@@ -54,34 +67,87 @@ pub fn use_hover_intent(
     delays: impl Fn() -> (u32, u32) + 'static,
     set_open: Callback<bool>,
 ) -> HoverIntentController {
+    use_hover_intent_with_kind(HoverIntentKind::Tooltip, is_open, delays, set_open)
+}
+
+/// Creates the hover intent of one trigger + content pair scoped to `kind` (or an enclosing
+/// matching [`HoverIntentGroup`] context).
+pub fn use_hover_intent_with_kind(
+    kind: HoverIntentKind,
+    is_open: impl Fn() -> bool + Copy + 'static,
+    delays: impl Fn() -> (u32, u32) + 'static,
+    set_open: Callback<bool>,
+) -> HoverIntentController {
+    let resolved_group = use_hover_intent_group(kind);
+    let member_id = group::next_member_id();
     let (od, cd) = untrack(&delays);
-    let state = StoredValue::new(HoverIntent::new(od, cd));
+    let ww = resolved_group
+        .config()
+        .warm_window_ms
+        .unwrap_or(WARM_GROUP_WINDOW_MS);
+    let mut initial = HoverIntent::new(od, cd);
+    initial.warm_window_ms = ww;
+    let state = StoredValue::new(initial);
     let pending = StoredValue::new(Option::<Task>::None);
-    on_cleanup(move || cancel(pending));
+    let instant = Signal::new(false);
+    let is_open_fn = Callback::new(move |()| untrack(is_open));
+
+    let group_cleanup = resolved_group.clone();
+    on_cleanup(move || {
+        cancel(pending);
+        group_cleanup.unregister(member_id);
+    });
+
+    // Sync reactive delay props independently so changing delays never cancels an in-flight timer.
     create_effect(move || {
-        let open = is_open();
         let (od, cd) = delays();
-        if !open {
-            cancel(pending);
-        }
-        state.with_mut(|st| {
+        let _ = state.try_write(|st| {
             st.open_delay_ms = od;
             st.close_delay_ms = cd;
-            st.sync_open(open);
+            st.warm_window_ms = ww;
         });
     });
-    let set_open = Callback::new(move |next: bool| {
-        if !next && untrack(is_open) {
-            record_close_ms(nativeview_timer::now_ms());
+
+    // Sync external/controlled `is_open` transitions cleanly without leaking stale `instant`.
+    let group_eff = resolved_group.clone();
+    create_effect(move || {
+        let open = is_open();
+        if !open {
+            cancel(pending);
+            group_eff.unregister(member_id);
+            let _ = state.try_write(|st| st.sync_open(false));
+        } else {
+            let was_open = state.try_with(|st| st.is_open).unwrap_or(false);
+            if !was_open {
+                let _ = instant.try_set(false);
+                let _ = state.try_write(|st| {
+                    st.open_kind = HoverOpenKind::Delayed;
+                    st.sync_open(true);
+                });
+            }
         }
-        let _ = set_open.try_call(next);
     });
+
+    let peer_close = Callback::new(move |()| {
+        cancel(pending);
+        let _ = state.try_write(|st| {
+            let _ = st.on_peer_handoff_close();
+        });
+        let _ = set_open.try_call(false);
+    });
+
+    let group = StoredValue::new(resolved_group);
     let trigger_ref = use_node_ref();
     let content_ref = use_node_ref();
     let hi = HoverIntentController {
         state,
         pending,
+        group,
+        member_id,
+        instant,
+        is_open_fn,
         set_open,
+        peer_close,
         trigger_ref,
         trigger_rect: use_node_rect(trigger_ref),
         content_ref,
@@ -90,7 +156,7 @@ pub fn use_hover_intent(
     use_root_pointer_move(is_open, move |cx| {
         let sample = PointerSample::from_event(cx.event());
         let (t, c) = hi.rects();
-        if let Some(act) = hi.state.with_mut(|st| st.on_pointer_move(sample, t, c)) {
+        if let Ok(Some(act)) = hi.state.try_write(|st| st.on_pointer_move(sample, t, c)) {
             hi.run(act);
         }
     });
@@ -103,11 +169,71 @@ fn cancel(pending: StoredValue<Option<Task>>) {
     }
 }
 
+fn commit_open(
+    state: StoredValue<HoverIntent>,
+    group: StoredValue<HoverIntentGroup>,
+    member_id: u64,
+    instant: Signal<bool>,
+    is_open_fn: Callback<(), bool>,
+    set_open: Callback<bool>,
+    peer_close: Callback<()>,
+) {
+    if let Ok(kind) = state.try_with(|st| st.open_kind) {
+        let _ = instant.try_set(kind.is_instant());
+    }
+    let group_handle = group.try_with(Clone::clone).ok();
+    if let Some(ref g) = group_handle {
+        g.activate(member_id, peer_close);
+    }
+    let _ = set_open.try_call(true);
+    // If a controlled `open` prop vetoed the open, roll back internal and group active state.
+    if is_open_fn.try_call(()) == Some(false) {
+        if let Some(ref g) = group_handle {
+            g.unregister(member_id);
+        }
+        let _ = instant.try_set(false);
+        let _ = state.try_write(|st| st.sync_open(false));
+    }
+}
+
+fn commit_close(
+    group: StoredValue<HoverIntentGroup>,
+    member_id: u64,
+    set_open: Callback<bool>,
+    explicit_dismiss: bool,
+) {
+    if let Ok(g) = group.try_with(Clone::clone) {
+        if explicit_dismiss {
+            g.dismiss(member_id);
+        } else {
+            g.deactivate(member_id, nativeview_timer::now_ms());
+        }
+    }
+    let _ = set_open.try_call(false);
+}
+
 impl HoverIntentController {
     /// Whether the content is currently open according to the hover intent.
     #[inline]
     pub fn is_open(&self) -> bool {
-        self.state.with(|st| st.is_open)
+        self.state.try_with(|st| st.is_open).unwrap_or(false)
+    }
+
+    /// Reactive classification of the current open transition (`Delayed` vs `Instant`).
+    #[inline]
+    pub fn open_kind(&self) -> HoverOpenKind {
+        if self.instant.get() {
+            HoverOpenKind::Instant
+        } else {
+            HoverOpenKind::Delayed
+        }
+    }
+
+    /// `true` when the current open skipped the delay via a warm-group handoff and should skip
+    /// entrance animations.
+    #[inline]
+    pub fn is_instant(&self) -> bool {
+        self.instant.get()
     }
 
     /// The node ref bound by [`Self::bind_trigger`].
@@ -136,30 +262,58 @@ impl HoverIntentController {
         })
     }
 
+    fn snapshot(&self) -> WarmGroupSnapshot {
+        self.group
+            .try_with(Clone::clone)
+            .map(|g| g.snapshot(self.member_id))
+            .unwrap_or_default()
+    }
+
     fn apply(&self, f: impl FnOnce(&mut HoverIntent) -> HoverIntentAction) {
         if let Ok(act) = self.state.try_write(f) {
-            self.run(act);
+            self.run_with_mode(act, false);
         }
     }
 
     /// Runs `action`: cancels any pending timer, then opens/closes now or schedules a timer whose
     /// expiry re-checks the state ([`HoverIntent::on_open_timer`] / `on_close_timer`).
     pub fn run(&self, action: HoverIntentAction) {
+        self.run_with_mode(action, false);
+    }
+
+    fn run_with_mode(&self, action: HoverIntentAction, explicit_dismiss: bool) {
         cancel(self.pending);
         let (delay_ms, opening) = match action {
             HoverIntentAction::OpenNow => {
-                let _ = self.set_open.try_call(true);
+                commit_open(
+                    self.state,
+                    self.group,
+                    self.member_id,
+                    self.instant,
+                    self.is_open_fn,
+                    self.set_open,
+                    self.peer_close,
+                );
                 return;
             }
             HoverIntentAction::CloseNow => {
-                let _ = self.set_open.try_call(false);
+                commit_close(self.group, self.member_id, self.set_open, explicit_dismiss);
                 return;
             }
             HoverIntentAction::CancelTimers => return,
             HoverIntentAction::ScheduleOpen(ms) => (ms, true),
             HoverIntentAction::ScheduleClose(ms) => (ms, false),
         };
-        let (state, pending, set_open) = (self.state, self.pending, self.set_open);
+        let (state, pending, group, member_id, instant, is_open_fn, set_open, peer_close) = (
+            self.state,
+            self.pending,
+            self.group,
+            self.member_id,
+            self.instant,
+            self.is_open_fn,
+            self.set_open,
+            self.peer_close,
+        );
         let task = nativeview_reactive::spawn(async move {
             nativeview_timer::sleep_ms(delay_ms).await;
             let _ = pending.try_write(|slot| slot.take());
@@ -172,10 +326,12 @@ impl HoverIntentController {
             });
             match fired {
                 Ok(HoverIntentAction::OpenNow) => {
-                    let _ = set_open.try_call(true);
+                    commit_open(
+                        state, group, member_id, instant, is_open_fn, set_open, peer_close,
+                    );
                 }
                 Ok(HoverIntentAction::CloseNow) => {
-                    let _ = set_open.try_call(false);
+                    commit_close(group, member_id, set_open, false);
                 }
                 _ => {}
             }
@@ -187,7 +343,8 @@ impl HoverIntentController {
     pub fn trigger_enter(&self, ev: &ValidatedEvent<'_>) {
         if is_hover_pointer(ev.pointer_type()) {
             let now = nativeview_timer::now_ms();
-            self.apply(|st| st.on_trigger_enter(now, last_close_ms()));
+            let snap = self.snapshot();
+            self.apply(|st| st.on_trigger_enter(now, snap));
         }
     }
 
@@ -214,9 +371,11 @@ impl HoverIntentController {
         }
     }
 
-    /// Keyboard focus reached the trigger: opens at once.
+    /// Keyboard focus reached the trigger: opens at once (instantly when warm).
     pub fn focus(&self) {
-        self.apply(HoverIntent::on_focus);
+        let now = nativeview_timer::now_ms();
+        let snap = self.snapshot();
+        self.apply(|st| st.on_focus(now, snap));
     }
 
     /// Keyboard focus left the trigger.
@@ -226,12 +385,17 @@ impl HoverIntentController {
 
     /// Opens or closes explicitly (press / activation key).
     pub fn toggle(&self) {
-        self.apply(HoverIntent::on_toggle);
+        let was_open = self.is_open();
+        if let Ok(act) = self.state.try_write(HoverIntent::on_toggle) {
+            self.run_with_mode(act, was_open);
+        }
     }
 
-    /// Closes at once (`Escape`, light dismiss, close request).
+    /// Closes at once (`Escape`, light dismiss, close request) and cools the warm group.
     pub fn dismiss(&self) {
-        self.apply(HoverIntent::on_dismiss);
+        if let Ok(act) = self.state.try_write(HoverIntent::on_dismiss) {
+            self.run_with_mode(act, true);
+        }
     }
 
     /// Handles a trigger `KeyDown`: a plain `Escape` dismisses (and stops propagation while open

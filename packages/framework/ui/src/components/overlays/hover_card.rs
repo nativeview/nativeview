@@ -3,8 +3,10 @@
 //! optional click toggle, keyboard focus, and `Escape` dismissal.
 
 use nativeview_abi::InteractionEvent;
-use nativeview_primitives::hover_intent::{HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS};
-use nativeview_primitives::use_hover_intent;
+use nativeview_primitives::hover_intent::{
+    HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, HoverIntentGroupConfig, HoverIntentKind,
+    provide_hover_intent_group_for, use_hover_intent_group, use_hover_intent_with_kind,
+};
 use nativeview_reactive::{Callback, Signal, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState, OverlayLayer};
@@ -25,6 +27,32 @@ use crate::recipes::{
     try_use_recipe_theme,
 };
 use crate::theme::{Layer, use_theme};
+
+/// Scoped provider for a group of sibling [`HoverCard`]s: shares warm-group handoff, immediate
+/// peer dismissal, and optional default timing overrides.
+#[component]
+pub fn HoverCardGroup(
+    /// Default cold-hover open delay (ms) for hover cards in this group.
+    #[prop(optional, strip_option)]
+    open_delay_ms: Option<u32>,
+    /// Default close grace (ms) for hover cards in this group.
+    #[prop(optional, strip_option)]
+    close_delay_ms: Option<u32>,
+    /// Warm-group window (ms) after a close during which siblings open instantly (`0` disables).
+    #[prop(optional, strip_option)]
+    warm_window_ms: Option<u32>,
+    children: AnyView,
+) -> impl View {
+    let _ = provide_hover_intent_group_for(
+        HoverIntentKind::HoverCard,
+        HoverIntentGroupConfig {
+            open_delay_ms,
+            close_delay_ms,
+            warm_window_ms,
+        },
+    );
+    children
+}
 
 /// Anchored rich hover/click card wrapping an arbitrary `trigger` view.
 ///
@@ -47,8 +75,8 @@ pub fn HoverCard(
     trigger: AnyView,
     #[prop(default)] open: OptProp<bool>,
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
-    #[prop(default = HOVER_CARD_OPEN_DELAY_MS)] open_delay_ms: Prop<u32>,
-    #[prop(default = HOVER_CARD_CLOSE_DELAY_MS)] close_delay_ms: Prop<u32>,
+    #[prop(default)] open_delay_ms: OptProp<u32>,
+    #[prop(default)] close_delay_ms: OptProp<u32>,
     #[prop(default = false)] open_on_click: Prop<bool>,
     #[prop(default = true)] close_on_escape: Prop<bool>,
     #[prop(default = false)] keep_mounted: bool,
@@ -91,14 +119,6 @@ pub fn HoverCard(
         content: slot_content,
     } = slots;
 
-    let resolve_hc = move || {
-        let props = HoverCardRecipeProps { inline };
-        match recipe_theme {
-            Some(sig) => sig.with(|rt| rt.resolve_hover_card(&props)),
-            None => HoverCardRecipe.resolve_slots(&props),
-        }
-    };
-
     let internal_open = Signal::new(false);
     let is_open = move || open_copy.get().unwrap_or_else(|| internal_open.get());
 
@@ -115,11 +135,32 @@ pub fn HoverCard(
             let _ = handler.try_call(next);
         }
     });
-    let intent = use_hover_intent(
+    let active_group = use_hover_intent_group(HoverIntentKind::HoverCard);
+    let intent = use_hover_intent_with_kind(
+        HoverIntentKind::HoverCard,
         is_open,
-        move || (open_delay_copy.get(), close_delay_copy.get()),
+        move || {
+            let (od, cd, _) = active_group.resolve_timings(
+                open_delay_copy.get(),
+                close_delay_copy.get(),
+                HOVER_CARD_OPEN_DELAY_MS,
+                HOVER_CARD_CLOSE_DELAY_MS,
+            );
+            (od, cd)
+        },
         set_open,
     );
+
+    let resolve_hc = move || {
+        let props = HoverCardRecipeProps {
+            inline,
+            instant: intent.is_instant(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| rt.resolve_hover_card(&props)),
+            None => HoverCardRecipe.resolve_slots(&props),
+        }
+    };
 
     let trigger_id_panel = trigger_id.clone();
     let content_id_panel = content_id.clone();
@@ -150,7 +191,10 @@ pub fn HoverCard(
             let card_mod = crate::parts::html_popover_mod(move || {
                 let open_now = is_open();
                 let (opts, computed) = compute_pos();
-                let data = anchored_position_data(opts.placement, computed);
+                let mut data = anchored_position_data(opts.placement, computed);
+                if intent.is_instant() {
+                    data.push(("instant".to_owned(), "true".to_owned()));
+                }
                 let effective_anchor = anchor_id_copy
                     .get()
                     .filter(|s| !s.is_empty())

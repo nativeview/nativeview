@@ -8,7 +8,7 @@ use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     use_theme, use_toast, Alignment, Button, ButtonSize, ButtonVariant, DropdownMenu, HoverCard,
     MenuItem, Placement, Popover, PositionOptions, Separator, Side, ToastOptions, ToastVariant,
-    Tooltip, TooltipTrigger,
+    Tooltip, TooltipGroup, TooltipTrigger,
 };
 use nativeview_view::{component, view, AnyView, ChildrenFn, View};
 
@@ -35,6 +35,7 @@ pub(super) fn PopoverMenuStage(handle: AppHandle) -> impl View {
     let placement_idx = LocalSignal::new(4usize);
     let menu_open = LocalSignal::new(false);
     let menu_selected = LocalSignal::new("None".to_owned());
+    let active_tool = LocalSignal::new(0usize);
     let menu_feedback = LocalSignal::new("Choose an action from DropdownMenu to run it live.".to_owned());
 
     let pseudo = move || handle.read_state().pseudo_locale;
@@ -267,6 +268,108 @@ pub(super) fn PopoverMenuStage(handle: AppHandle) -> impl View {
                                     .color(theme.text.primary)
                             },
                         )
+                    }
+                }
+
+                TooltipGroup(open_delay_ms: 500u32, warm_window_ms: 400u32) {
+                    Node(
+                        test_id: "ks-tooltip-toolbar",
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .flex_row()
+                                .align_items(FlexAlign::Center)
+                                .gap(4.0)
+                                .padding(4.0)
+                                .radius(theme.radius.lg)
+                                .bg(theme.surface.base)
+                                .border(1.0, theme.border.default)
+                        },
+                    ) {
+                        Tooltip(test_id: "ks-tool-select", content: "Select") {
+                            Button(
+                                test_id: "ks-tool-select-btn",
+                                accessibility_label: "Select",
+                                variant: move || if active_tool.get() == 0 { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                                size: ButtonSize::Sm,
+                                on_press: move |()| {
+                                    active_tool.set(0);
+                                    menu_feedback.set("Tool: Select".to_owned());
+                                },
+                            ) {
+                                "↖"
+                            }
+                        }
+                        Tooltip(test_id: "ks-tool-frame", content: "Frame") {
+                            Button(
+                                test_id: "ks-tool-frame-btn",
+                                accessibility_label: "Frame",
+                                variant: move || if active_tool.get() == 1 { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                                size: ButtonSize::Sm,
+                                on_press: move |()| {
+                                    active_tool.set(1);
+                                    menu_feedback.set("Tool: Frame".to_owned());
+                                },
+                            ) {
+                                "#"
+                            }
+                        }
+                        Tooltip(test_id: "ks-tool-rect", content: "Rectangle") {
+                            Button(
+                                test_id: "ks-tool-rect-btn",
+                                accessibility_label: "Rectangle",
+                                variant: move || if active_tool.get() == 2 { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                                size: ButtonSize::Sm,
+                                on_press: move |()| {
+                                    active_tool.set(2);
+                                    menu_feedback.set("Tool: Rectangle".to_owned());
+                                },
+                            ) {
+                                "□"
+                            }
+                        }
+                        Tooltip(test_id: "ks-tool-ellipse", content: "Ellipse") {
+                            Button(
+                                test_id: "ks-tool-ellipse-btn",
+                                accessibility_label: "Ellipse",
+                                variant: move || if active_tool.get() == 3 { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                                size: ButtonSize::Sm,
+                                on_press: move |()| {
+                                    active_tool.set(3);
+                                    menu_feedback.set("Tool: Ellipse".to_owned());
+                                },
+                            ) {
+                                "○"
+                            }
+                        }
+                        Tooltip(test_id: "ks-tool-text", content: "Text") {
+                            Button(
+                                test_id: "ks-tool-text-btn",
+                                accessibility_label: "Text",
+                                variant: move || if active_tool.get() == 4 { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                                size: ButtonSize::Sm,
+                                on_press: move |()| {
+                                    active_tool.set(4);
+                                    menu_feedback.set("Tool: Text".to_owned());
+                                },
+                            ) {
+                                "T"
+                            }
+                        }
+                        Tooltip(test_id: "ks-tool-pencil", content: "Pencil") {
+                            Button(
+                                test_id: "ks-tool-pencil-btn",
+                                accessibility_label: "Pencil",
+                                variant: move || if active_tool.get() == 5 { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                                size: ButtonSize::Sm,
+                                on_press: move |()| {
+                                    active_tool.set(5);
+                                    menu_feedback.set("Tool: Pencil".to_owned());
+                                },
+                            ) {
+                                "✎"
+                            }
+                        }
                     }
                 }
 

@@ -1,8 +1,7 @@
-//! Pure, deterministic hover-intent state machine: open delay, warm-group skip, close grace, and
-//! the safe-polygon [`HoverCorridor`] bridging pointer travel from a trigger to its floating
-//! content. Every timer decision is returned as a [`HoverIntentAction`] for the caller to run.
-
-use std::cell::Cell;
+//! Pure, deterministic hover-intent state machine: open delay, warm-group skip & peer handoff,
+//! instant vs. delayed entrance classification, close grace, and the safe-polygon
+//! [`HoverCorridor`] bridging pointer travel from a trigger to its floating content. Every timer
+//! decision is returned as a [`HoverIntentAction`] for the caller to run.
 
 use nativeview_abi::NV_POINTER_TYPE_TOUCH;
 
@@ -13,30 +12,164 @@ use crate::hover_corridor::{
 use crate::positioning::Rect;
 
 /// Window after the most recent hover-intent close during which another trigger opens with 0ms
-/// delay (moving along a toolbar of tooltips shows each one at once).
+/// delay and skips entrance animations (moving along a toolbar of tooltips shows each one at once).
 pub const WARM_GROUP_WINDOW_MS: u32 = 400;
 
-thread_local! {
-    /// Monotonic time (ms) at which any hover-intent overlay on this thread last closed.
-    static LAST_CLOSE_MS: Cell<Option<f64>> = const { Cell::new(None) };
+/// Kind of hover-triggered overlay used to isolate default warm groups (tooltips vs. hover cards).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum HoverIntentKind {
+    /// Plain tooltip (`Tooltip`, `tooltip::Root`).
+    #[default]
+    Tooltip,
+    /// Rich interactive hover card (`HoverCard`, `hover_card::Root`).
+    HoverCard,
 }
 
-/// When any hover-intent overlay on this thread last closed (ms, `nativeview_timer::now_ms`).
-#[inline]
-pub fn last_close_ms() -> Option<f64> {
-    LAST_CLOSE_MS.with(Cell::get)
+/// Whether the current open transition was cold (delayed, plays entrance animation) or warm
+/// (sibling handoff / within `warm_window_ms`, skips open delay and entrance animation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum HoverOpenKind {
+    /// Cold open: play the entrance animation.
+    #[default]
+    Delayed,
+    /// Warm-group handoff: skip open delay and entrance animation.
+    Instant,
 }
 
-/// Records that a hover-intent overlay closed at `now_ms` (starts the warm-group window).
-#[inline]
-pub fn record_close_ms(now_ms: f64) {
-    LAST_CLOSE_MS.with(|c| c.set(Some(now_ms)));
+impl HoverOpenKind {
+    /// `true` when the open should skip entrance animations.
+    #[inline]
+    pub const fn is_instant(self) -> bool {
+        matches!(self, Self::Instant)
+    }
 }
 
-/// Forgets the last close (tests that need a cold start).
-#[inline]
-pub fn reset_warm_group() {
-    LAST_CLOSE_MS.with(|c| c.set(None));
+/// Point-in-time warm-group state seen by a single member of a hover group.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct WarmGroupSnapshot {
+    /// Another member of the same hover group is currently open.
+    pub peer_open: bool,
+    /// Monotonic time (ms) at which a member of this group last closed naturally.
+    pub last_close_ms: Option<f64>,
+}
+
+impl WarmGroupSnapshot {
+    /// Cold group: no active peer and no recent close.
+    #[inline]
+    pub const fn cold() -> Self {
+        Self {
+            peer_open: false,
+            last_close_ms: None,
+        }
+    }
+
+    /// Another peer in the same group is currently open.
+    #[inline]
+    pub const fn peer_open() -> Self {
+        Self {
+            peer_open: true,
+            last_close_ms: None,
+        }
+    }
+
+    /// No peer is open, but a member closed naturally at `ms`.
+    #[inline]
+    pub const fn closed_at(ms: f64) -> Self {
+        Self {
+            peer_open: false,
+            last_close_ms: Some(ms),
+        }
+    }
+}
+
+/// Pure, deterministic coordinator state for a group of hover-intent overlays.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct HoverGroupState {
+    active_member: Option<u64>,
+    last_close_ms: Option<f64>,
+}
+
+impl HoverGroupState {
+    /// Creates a cold, empty group state.
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            active_member: None,
+            last_close_ms: None,
+        }
+    }
+
+    /// Currently active open member ID, if any.
+    #[inline]
+    pub const fn active_member(&self) -> Option<u64> {
+        self.active_member
+    }
+
+    /// Monotonic time (ms) of the last natural close in this group, if any.
+    #[inline]
+    pub const fn last_close_ms(&self) -> Option<f64> {
+        self.last_close_ms
+    }
+
+    /// Returns the warm-group snapshot from `member_id`'s perspective.
+    #[inline]
+    pub const fn snapshot_for(&self, member_id: u64) -> WarmGroupSnapshot {
+        WarmGroupSnapshot {
+            peer_open: match self.active_member {
+                Some(active) => active != member_id,
+                None => false,
+            },
+            last_close_ms: self.last_close_ms,
+        }
+    }
+
+    /// Marks `member_id` as the active open member and returns any *different* previously active
+    /// member ID that must be dismissed immediately for a clean handoff.
+    #[inline]
+    pub fn activate(&mut self, member_id: u64) -> Option<u64> {
+        let prev = self.active_member.filter(|&id| id != member_id);
+        self.active_member = Some(member_id);
+        prev
+    }
+
+    /// Records a natural close of `member_id` at `now_ms`, starting the warm-group window.
+    #[inline]
+    pub fn deactivate(&mut self, member_id: u64, now_ms: f64) {
+        if self.active_member == Some(member_id) {
+            self.active_member = None;
+        }
+        self.last_close_ms = Some(now_ms);
+    }
+
+    /// Records an explicit dismissal (`Escape` / light dismiss) of `member_id`, cooling the group.
+    #[inline]
+    pub fn dismiss(&mut self, member_id: u64) {
+        if self.active_member == Some(member_id) {
+            self.active_member = None;
+        }
+        self.last_close_ms = None;
+    }
+
+    /// Unregisters `member_id` without changing `last_close_ms` (unmount / external close).
+    #[inline]
+    pub fn unregister(&mut self, member_id: u64) {
+        if self.active_member == Some(member_id) {
+            self.active_member = None;
+        }
+    }
+
+    /// Records a close timestamp directly without changing `active_member`.
+    #[inline]
+    pub fn record_close_ms(&mut self, now_ms: f64) {
+        self.last_close_ms = Some(now_ms);
+    }
+
+    /// Resets both active member and warm-window timestamp.
+    #[inline]
+    pub fn reset(&mut self) {
+        self.active_member = None;
+        self.last_close_ms = None;
+    }
 }
 
 /// Why a hover-intent overlay currently wants to stay open.
@@ -84,6 +217,8 @@ pub enum HoverIntentAction {
 pub struct HoverIntent {
     /// Whether the content is visible.
     pub is_open: bool,
+    /// Whether the current (or most recent) open was cold (`Delayed`) or warm-group (`Instant`).
+    pub open_kind: HoverOpenKind,
     /// Cold-hover open delay in milliseconds.
     pub open_delay_ms: u32,
     /// Warm-group window in milliseconds (`0` disables the warm skip).
@@ -103,6 +238,7 @@ impl HoverIntent {
     pub const fn new(open_delay_ms: u32, close_delay_ms: u32) -> Self {
         Self {
             is_open: false,
+            open_kind: HoverOpenKind::Delayed,
             open_delay_ms,
             warm_window_ms: WARM_GROUP_WINDOW_MS,
             close_delay_ms,
@@ -116,8 +252,14 @@ impl HoverIntent {
     }
 
     #[inline]
-    fn is_warm(&self, now_ms: f64, last_close_ms: Option<f64>) -> bool {
-        let Some(prev) = last_close_ms else {
+    fn is_warm(&self, now_ms: f64, group: WarmGroupSnapshot) -> bool {
+        if self.warm_window_ms == 0 {
+            return false;
+        }
+        if group.peer_open {
+            return true;
+        }
+        let Some(prev) = group.last_close_ms else {
             return false;
         };
         let elapsed = now_ms - prev;
@@ -138,15 +280,20 @@ impl HoverIntent {
     pub fn on_trigger_enter(
         &mut self,
         now_ms: f64,
-        last_close_ms: Option<f64>,
+        group: WarmGroupSnapshot,
     ) -> HoverIntentAction {
         self.reasons.over_trigger = true;
         self.corridor.reset();
         if self.is_open {
             return HoverIntentAction::CancelTimers;
         }
-        if self.open_delay_ms == 0 || self.is_warm(now_ms, last_close_ms) {
+        if self.is_warm(now_ms, group) {
             self.is_open = true;
+            self.open_kind = HoverOpenKind::Instant;
+            HoverIntentAction::OpenNow
+        } else if self.open_delay_ms == 0 {
+            self.is_open = true;
+            self.open_kind = HoverOpenKind::Delayed;
             HoverIntentAction::OpenNow
         } else {
             HoverIntentAction::ScheduleOpen(self.open_delay_ms)
@@ -234,9 +381,18 @@ impl HoverIntent {
         }
     }
 
-    /// Keyboard focus entered the trigger: opens at once.
-    pub fn on_focus(&mut self) -> HoverIntentAction {
+    /// Keyboard focus entered the trigger: opens at once, skipping entrance animation when the
+    /// group is already warm (e.g. Tabbing across a toolbar).
+    pub fn on_focus(&mut self, now_ms: f64, group: WarmGroupSnapshot) -> HoverIntentAction {
         self.reasons.focus = true;
+        if self.is_open {
+            return HoverIntentAction::CancelTimers;
+        }
+        self.open_kind = if self.is_warm(now_ms, group) {
+            HoverOpenKind::Instant
+        } else {
+            HoverOpenKind::Delayed
+        };
         self.is_open = true;
         HoverIntentAction::OpenNow
     }
@@ -256,6 +412,7 @@ impl HoverIntent {
         if self.is_open {
             self.on_dismiss()
         } else {
+            self.open_kind = HoverOpenKind::Delayed;
             self.is_open = true;
             HoverIntentAction::OpenNow
         }
@@ -265,6 +422,15 @@ impl HoverIntent {
     pub fn on_dismiss(&mut self) -> HoverIntentAction {
         self.reasons = HoverReasons::default();
         self.corridor.reset();
+        self.open_kind = HoverOpenKind::Delayed;
+        self.is_open = false;
+        HoverIntentAction::CloseNow
+    }
+
+    /// Immediate close triggered because a sibling in the same hover group opened.
+    pub fn on_peer_handoff_close(&mut self) -> HoverIntentAction {
+        self.reasons = HoverReasons::default();
+        self.corridor.reset();
         self.is_open = false;
         HoverIntentAction::CloseNow
     }
@@ -272,6 +438,7 @@ impl HoverIntent {
     /// The scheduled open delay elapsed.
     pub fn on_open_timer(&mut self) -> HoverIntentAction {
         if self.reasons.over_trigger {
+            self.open_kind = HoverOpenKind::Delayed;
             self.is_open = true;
             HoverIntentAction::OpenNow
         } else {

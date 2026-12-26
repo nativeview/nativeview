@@ -1,11 +1,14 @@
-//! `HoverIntent`: open delay, warm-group skip, close grace, and the safe-polygon corridor shared
-//! by every hover-triggered overlay (tooltips, hover cards).
+//! `HoverIntent` & `HoverGroupState`: open delay, warm-group peer handoff, instant vs. delayed
+//! entrance classification, close grace, and the safe-polygon corridor shared by every
+//! hover-triggered overlay (tooltips, hover cards).
 
 use nativeview_abi::{NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH};
 use nativeview_primitives::hover_corridor::PointerSample;
 use nativeview_primitives::hover_intent::{
-    HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, HoverIntent, HoverIntentAction as A,
-    TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS, is_hover_pointer,
+    HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, HoverGroupState, HoverIntent,
+    HoverIntentAction as A, HoverIntentGroupConfig, HoverIntentKind, HoverOpenKind,
+    TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS, WarmGroupSnapshot, default_hover_intent_group,
+    is_hover_pointer, reset_warm_group,
 };
 use nativeview_primitives::positioning::Rect;
 
@@ -19,11 +22,12 @@ fn us(ms: u64) -> u64 {
 fn open_card() -> HoverIntent {
     let mut s = HoverIntent::new(HOVER_CARD_OPEN_DELAY_MS, HOVER_CARD_CLOSE_DELAY_MS);
     assert_eq!(
-        s.on_trigger_enter(1_000.0, None),
+        s.on_trigger_enter(1_000.0, WarmGroupSnapshot::cold()),
         A::ScheduleOpen(HOVER_CARD_OPEN_DELAY_MS)
     );
     assert_eq!(s.on_open_timer(), A::OpenNow);
     assert!(s.is_open);
+    assert_eq!(s.open_kind, HoverOpenKind::Delayed);
     s
 }
 
@@ -38,7 +42,10 @@ fn mv(s: &mut HoverIntent, x: f32, y: f32, t: u64) -> Option<A> {
 #[test]
 fn cold_hover_waits_for_open_delay_and_leaving_early_cancels() {
     let mut s = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
-    assert_eq!(s.on_trigger_enter(1_000.0, None), A::ScheduleOpen(350));
+    assert_eq!(
+        s.on_trigger_enter(1_000.0, WarmGroupSnapshot::cold()),
+        A::ScheduleOpen(350)
+    );
     assert_eq!(leave(&mut s, 200.0, 20.0, 10), A::CancelTimers);
     assert_eq!(
         s.on_open_timer(),
@@ -49,49 +56,167 @@ fn cold_hover_waits_for_open_delay_and_leaving_early_cancels() {
 }
 
 #[test]
-fn zero_open_delay_opens_immediately() {
+fn zero_open_delay_opens_immediately_as_delayed_when_cold() {
     let mut s = HoverIntent::new(0, 100);
-    assert_eq!(s.on_trigger_enter(0.0, None), A::OpenNow);
-    assert!(s.is_open);
     assert_eq!(
-        s.on_trigger_enter(5.0, None),
+        s.on_trigger_enter(0.0, WarmGroupSnapshot::cold()),
+        A::OpenNow
+    );
+    assert!(s.is_open);
+    assert_eq!(s.open_kind, HoverOpenKind::Delayed);
+    assert_eq!(
+        s.on_trigger_enter(5.0, WarmGroupSnapshot::cold()),
         A::CancelTimers,
         "re-entering an open trigger"
     );
 }
 
 #[test]
-fn warm_group_skips_the_delay_only_inside_the_window() {
+fn warm_group_skips_the_delay_and_marks_instant_only_inside_the_window() {
     let mut warm = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
-    assert_eq!(warm.on_trigger_enter(2_200.0, Some(2_000.0)), A::OpenNow);
+    assert_eq!(
+        warm.on_trigger_enter(2_200.0, WarmGroupSnapshot::closed_at(2_000.0)),
+        A::OpenNow
+    );
+    assert_eq!(warm.open_kind, HoverOpenKind::Instant);
+
     let mut edge = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
     assert_eq!(
-        edge.on_trigger_enter(2_400.0, Some(2_000.0)),
+        edge.on_trigger_enter(2_400.0, WarmGroupSnapshot::closed_at(2_000.0)),
         A::OpenNow,
         "window is inclusive"
     );
+    assert_eq!(edge.open_kind, HoverOpenKind::Instant);
+
     let mut cold = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
     assert_eq!(
-        cold.on_trigger_enter(2_401.0, Some(2_000.0)),
+        cold.on_trigger_enter(2_401.0, WarmGroupSnapshot::closed_at(2_000.0)),
         A::ScheduleOpen(350)
     );
     // A clock that went backwards (or a NaN) is never warm.
     let mut back = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
     assert_eq!(
-        back.on_trigger_enter(1_000.0, Some(2_000.0)),
+        back.on_trigger_enter(1_000.0, WarmGroupSnapshot::closed_at(2_000.0)),
         A::ScheduleOpen(350)
     );
     let mut nan = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
     assert_eq!(
-        nan.on_trigger_enter(f64::NAN, Some(2_000.0)),
+        nan.on_trigger_enter(f64::NAN, WarmGroupSnapshot::closed_at(2_000.0)),
         A::ScheduleOpen(350)
     );
     let mut off = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
     off.warm_window_ms = 0;
     assert_eq!(
-        off.on_trigger_enter(2_100.0, Some(2_000.0)),
+        off.on_trigger_enter(2_100.0, WarmGroupSnapshot::closed_at(2_000.0)),
         A::ScheduleOpen(350)
     );
+    assert_eq!(
+        off.on_trigger_enter(2_100.0, WarmGroupSnapshot::peer_open()),
+        A::ScheduleOpen(350),
+        "warm_window_ms == 0 also disables active-peer skip"
+    );
+}
+
+#[test]
+fn active_peer_handoff_opens_instantly_and_dismisses_previous_peer() {
+    let mut group = HoverGroupState::new();
+    let mut tip_a = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
+    let mut tip_b = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
+
+    // 1. Cold hover on A waits for open_delay_ms, then opens as Delayed (animated).
+    assert_eq!(
+        tip_a.on_trigger_enter(1_000.0, group.snapshot_for(1)),
+        A::ScheduleOpen(350)
+    );
+    assert_eq!(tip_a.on_open_timer(), A::OpenNow);
+    assert_eq!(tip_a.open_kind, HoverOpenKind::Delayed);
+    assert_eq!(group.activate(1), None);
+
+    // 2. Pointer leaves A (starts 100ms close grace; A is still open!) and enters B 5ms later.
+    assert_eq!(leave(&mut tip_a, 250.0, 40.0, 1_360), A::ScheduleClose(100));
+    assert!(tip_a.is_open, "A is still open during its close grace");
+    assert!(group.snapshot_for(2).peer_open);
+    assert!(!group.snapshot_for(1).peer_open, "self is not a peer");
+
+    assert_eq!(
+        tip_b.on_trigger_enter(1_365.0, group.snapshot_for(2)),
+        A::OpenNow,
+        "B skips delay while A is still open"
+    );
+    assert_eq!(
+        tip_b.open_kind,
+        HoverOpenKind::Instant,
+        "B skips entrance animation on peer handoff"
+    );
+    // Activating B immediately tells the coordinator to close A.
+    assert_eq!(group.activate(2), Some(1));
+    assert_eq!(tip_a.on_peer_handoff_close(), A::CloseNow);
+    assert!(!tip_a.is_open);
+
+    // 3. Natural leave from B starts the warm window; re-entering A within 400ms is Instant.
+    assert_eq!(leave(&mut tip_b, 250.0, 40.0, 1_500), A::ScheduleClose(100));
+    assert_eq!(tip_b.on_close_timer(), A::CloseNow);
+    group.deactivate(2, 1_600.0);
+
+    assert_eq!(
+        tip_a.on_trigger_enter(1_850.0, group.snapshot_for(1)),
+        A::OpenNow
+    );
+    assert_eq!(tip_a.open_kind, HoverOpenKind::Instant);
+    assert_eq!(group.activate(1), None);
+
+    // 4. Explicit Escape dismiss cools the group so the next hover starts cold again.
+    assert_eq!(tip_a.on_dismiss(), A::CloseNow);
+    group.dismiss(1);
+    assert_eq!(
+        tip_b.on_trigger_enter(1_900.0, group.snapshot_for(2)),
+        A::ScheduleOpen(350),
+        "Escape clears warm state"
+    );
+}
+
+#[test]
+fn rapid_cold_sweep_across_siblings_never_warms_or_flashes() {
+    let group = HoverGroupState::new();
+    let mut tip_a = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
+    let mut tip_b = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
+
+    assert_eq!(
+        tip_a.on_trigger_enter(100.0, group.snapshot_for(1)),
+        A::ScheduleOpen(350)
+    );
+    assert_eq!(leave(&mut tip_a, 200.0, 40.0, 150), A::CancelTimers);
+    assert_eq!(
+        tip_b.on_trigger_enter(155.0, group.snapshot_for(2)),
+        A::ScheduleOpen(350)
+    );
+    assert!(!tip_a.is_open && !tip_b.is_open);
+}
+
+#[test]
+fn default_tooltip_and_hover_card_groups_are_isolated() {
+    reset_warm_group();
+    let tips = default_hover_intent_group(HoverIntentKind::Tooltip);
+    let cards = default_hover_intent_group(HoverIntentKind::HoverCard);
+
+    tips.deactivate(1, 1_000.0);
+    assert_eq!(tips.snapshot(2).last_close_ms, Some(1_000.0));
+    assert_eq!(
+        cards.snapshot(3).last_close_ms,
+        None,
+        "closing a tooltip must not warm a hover card"
+    );
+
+    let cfg = HoverIntentGroupConfig::new()
+        .with_open_delay_ms(500)
+        .with_warm_window_ms(300);
+    let custom = nativeview_primitives::HoverIntentGroup::new(cfg);
+    assert_eq!(custom.resolve_timings(None, None, 350, 100), (500, 100, 300));
+    assert_eq!(
+        custom.resolve_timings(Some(120), Some(80), 350, 100),
+        (120, 80, 300)
+    );
+    reset_warm_group();
 }
 
 #[test]
@@ -147,7 +272,10 @@ fn dwelling_in_the_gap_closes_when_the_grace_expires() {
 #[test]
 fn zero_close_delay_closes_on_leave() {
     let mut s = HoverIntent::new(0, 0);
-    assert_eq!(s.on_trigger_enter(0.0, None), A::OpenNow);
+    assert_eq!(
+        s.on_trigger_enter(0.0, WarmGroupSnapshot::cold()),
+        A::OpenNow
+    );
     assert_eq!(leave(&mut s, 210.0, 58.0, 0), A::CloseNow);
     assert!(!s.is_open);
 }
@@ -158,7 +286,10 @@ fn leaving_the_content_schedules_the_grace_and_returning_to_the_trigger_keeps_it
     assert_eq!(leave(&mut s, 210.0, 58.0, 0), A::ScheduleClose(160));
     assert_eq!(s.on_content_enter(), A::CancelTimers);
     assert_eq!(s.on_content_leave(), A::ScheduleClose(160));
-    assert_eq!(s.on_trigger_enter(1_500.0, None), A::CancelTimers);
+    assert_eq!(
+        s.on_trigger_enter(1_500.0, WarmGroupSnapshot::cold()),
+        A::CancelTimers
+    );
     assert_eq!(s.on_close_timer(), A::CancelTimers);
     assert!(s.is_open);
 }
@@ -166,22 +297,37 @@ fn leaving_the_content_schedules_the_grace_and_returning_to_the_trigger_keeps_it
 #[test]
 fn keyboard_focus_opens_now_survives_pointer_leave_and_blur_closes() {
     let mut s = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
-    assert_eq!(s.on_focus(), A::OpenNow);
-    assert_eq!(s.on_trigger_enter(0.0, None), A::CancelTimers);
+    assert_eq!(s.on_focus(100.0, WarmGroupSnapshot::cold()), A::OpenNow);
+    assert_eq!(s.open_kind, HoverOpenKind::Delayed);
     assert_eq!(
-        leave(&mut s, 200.0, 20.0, 0),
+        s.on_trigger_enter(110.0, WarmGroupSnapshot::cold()),
+        A::CancelTimers
+    );
+    assert_eq!(
+        leave(&mut s, 200.0, 20.0, 120),
         A::CancelTimers,
         "focus keeps it open"
     );
     assert_eq!(s.on_close_timer(), A::CancelTimers);
     assert_eq!(s.on_blur(), A::CloseNow);
     assert!(!s.is_open);
+
+    // Tabbing immediately to a neighbor within the warm window opens Instant.
+    let mut sibling = HoverIntent::new(TOOLTIP_OPEN_DELAY_MS, TOOLTIP_CLOSE_DELAY_MS);
+    assert_eq!(
+        sibling.on_focus(150.0, WarmGroupSnapshot::closed_at(130.0)),
+        A::OpenNow
+    );
+    assert_eq!(sibling.open_kind, HoverOpenKind::Instant);
 }
 
 #[test]
 fn blur_while_hovered_keeps_the_content() {
     let mut s = open_card();
-    assert_eq!(s.on_focus(), A::OpenNow);
+    assert_eq!(
+        s.on_focus(1_100.0, WarmGroupSnapshot::cold()),
+        A::CancelTimers
+    );
     assert_eq!(s.on_blur(), A::CancelTimers);
     assert!(s.is_open);
 }
@@ -189,12 +335,15 @@ fn blur_while_hovered_keeps_the_content() {
 #[test]
 fn escape_closes_and_clears_every_reason() {
     let mut s = open_card();
-    let _ = s.on_focus();
+    let _ = s.on_focus(1_100.0, WarmGroupSnapshot::cold());
     let _ = s.on_content_enter();
     assert_eq!(s.on_dismiss(), A::CloseNow);
     assert!(!s.is_open && !s.reasons.any() && !s.corridor.is_active());
     // A hover after Escape starts cold again.
-    assert_eq!(s.on_trigger_enter(9_000.0, None), A::ScheduleOpen(220));
+    assert_eq!(
+        s.on_trigger_enter(9_000.0, WarmGroupSnapshot::cold()),
+        A::ScheduleOpen(220)
+    );
 }
 
 #[test]

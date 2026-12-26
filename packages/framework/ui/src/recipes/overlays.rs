@@ -520,9 +520,18 @@ recipe! {
                     root: "gap-0",
                 },
             },
+            instant: bool {
+                false => {
+                    content: "duration-150 ease-out starting:opacity-0 starting:scale-95",
+                },
+                true => {
+                    content: "transition-none",
+                },
+            },
         },
         default_variants: {
             inline: false,
+            instant: false,
         },
     }
 }
@@ -543,9 +552,18 @@ recipe! {
                     trigger: "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                 },
             },
+            instant: bool {
+                false => {
+                    bubble: "duration-150 ease-out starting:opacity-0 starting:scale-95",
+                },
+                true => {
+                    bubble: "transition-none",
+                },
+            },
         },
         default_variants: {
             wrapper_trigger: false,
+            instant: false,
         },
     }
 }

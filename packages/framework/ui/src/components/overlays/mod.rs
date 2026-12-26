@@ -28,7 +28,8 @@ pub use self::helpers::{
     anchored_position_data, apply_anchored_viewport_bounds, register_trap_cleanup,
     resolve_anchored_position, TrapCleanupState,
 };
-pub use self::hover_card::HoverCard;
+pub use self::hover_card::{HoverCard, HoverCardGroup};
+pub use crate::components::feedback::tooltip::TooltipGroup;
 pub use nativeview_primitives::hover_intent::{HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS};
 pub use crate::components::dropdown::{DropdownMenu, MenuItem};
 use crate::parts::{use_close_latch, OverlaySpec};

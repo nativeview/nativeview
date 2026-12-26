@@ -87,8 +87,8 @@ When using `UiProvider`, pass your root policy once with the `presentation` prop
 | **Overlays and menus** | `Sheet` (`sheet`) | Edge-anchored sheet (`Root`, `Trigger`, `Backdrop`, `Content`, `Handle`, `Title`, `Description`, `Close`, `Presenter`), RTL-aware `SheetEdge` (`Bottom`, `Top`, `Leading`, `Trailing`), `SheetDetent`, `SheetState` spring/drag/rubber-band/scroll-handoff engine, docked-sheet morphing (`SheetCloseKind`, `SheetDockRect`, `SheetMorphFrame`, `open_from_dock`, `dock`, `morph_frame`), and `SheetPresenter` / `SheetHost` |
 | **Overlays and menus** | `Menu` (`menu`) | Dropdown/action menu (`Root`, `Trigger`, `Content`, `Item`, `Separator`) with `RovingFocus` and typeahead |
 | **Overlays and menus** | `ContextMenu` (`context_menu`) | `nv.context_menu` + `PresentationPolicy` (`Root`, `Trigger`, `Content`, `Item`, `CheckboxItem`, `Sub`, `SubTrigger`, `SubContent`, `Group`, `Label`, `Separator`, `Preview`, `Accessory`, `Deferred`) |
-| **Overlays and menus** | `Tooltip` (`tooltip`) | Hover/focus tooltip (`Root`, `Trigger`, `Content`): 350 ms open delay, no delay right after another tooltip closed, 100 ms close grace so the pointer can move onto the text |
-| **Overlays and menus** | `HoverCard` (`hover_card`) | Hover/focus preview card (`Root`, `Trigger`, `Content`): 220 ms open delay; stays open while the pointer crosses from the trigger to the card; `Escape` or a press outside closes it; opening it leaves an open popover or menu open |
+| **Overlays and menus** | `Tooltip` (`tooltip`) | Hover/focus tooltip (`Group`, `Root`, `Trigger`, `Content`): 350 ms cold open delay with entrance animation, instant handoff (`0 ms` delay, no entrance animation, immediate peer dismissal) when moving between siblings in a group, and 100 ms close grace so the pointer can move onto the text |
+| **Overlays and menus** | `HoverCard` (`hover_card`) | Hover/focus preview card (`Group`, `Root`, `Trigger`, `Content`): 220 ms cold open delay with warm-group peer handoff; stays open while the pointer crosses from the trigger to the card; `Escape` or a press outside closes it; opening it leaves an open popover or menu open |
 | **Overlays and menus** | `Toast` (`toast`) | Polite/assertive live-region notification queue (`Provider`, `Viewport`, `Root`, `Title`, `Description`, `Close`) |
 | **Disclosure and navigation** | `Tabs` (`tabs`) | Horizontal/vertical `RovingFocus` tablist (`Root`, `List`, `Trigger`, `Content`) with `aria-controls` / `aria-selected` |
 | **Disclosure and navigation** | `Accordion` (`accordion`) | Single or multi-open disclosure sections (`Root`, `Item`, `Trigger`, `Content`) |
@@ -115,7 +115,7 @@ Tooltips and hover cards share one hover-intent implementation, `use_hover_inten
 
 </LangOnly>
 
-When the pointer leaves the trigger toward the content, a triangle from the exit point to the content's edges keeps the content open; moving away from it closes the content at once, and pausing longer than the close grace closes it too. Touch contacts never open or close the content by hover; keyboard focus opens it immediately.
+When the pointer leaves the trigger toward the content, a triangle from the exit point to the content's edges keeps the content open; moving away from it closes the content at once, and pausing longer than the close grace closes it too. Moving directly to a sibling trigger inside the same `HoverIntentGroup` (or `TooltipGroup` / `HoverCardGroup`) dismisses the previous peer immediately and opens the next one with `intent.is_instant() == true` (`data-instant="true"`) so entrance animations are skipped. Touch contacts never open or close the content by hover; keyboard focus opens it immediately, and `Escape` closes it and resets the group to cold.
 
 The crate root also re-exports shared utilities for focus management, overlay positioning, close latches, typeahead search, and instance IDs:
 

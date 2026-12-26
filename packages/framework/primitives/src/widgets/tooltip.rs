@@ -14,7 +14,9 @@ use nativeview_view::{
 };
 
 use crate::hover_intent::{
-    HoverIntentController, TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS, use_hover_intent,
+    HoverIntentController, HoverIntentGroupConfig, HoverIntentKind, TOOLTIP_CLOSE_DELAY_MS,
+    TOOLTIP_OPEN_DELAY_MS, provide_hover_intent_group_for, use_hover_intent_group,
+    use_hover_intent_with_kind,
 };
 use crate::id::use_instance_id;
 use crate::overlay::{overlay_modifiers, use_close_latch};
@@ -36,6 +38,26 @@ struct HoverOverlayContext {
     kind: HoverOverlayKind,
 }
 
+pub(super) fn group(
+    kind: HoverOverlayKind,
+    open_delay_ms: Option<u32>,
+    close_delay_ms: Option<u32>,
+    warm_window_ms: Option<u32>,
+    children: AnyView,
+) -> AnyView {
+    let intent_kind = match kind {
+        HoverOverlayKind::Tooltip => HoverIntentKind::Tooltip,
+        HoverOverlayKind::Card => HoverIntentKind::HoverCard,
+    };
+    let config = HoverIntentGroupConfig {
+        open_delay_ms,
+        close_delay_ms,
+        warm_window_ms,
+    };
+    let _ = provide_hover_intent_group_for(intent_kind, config);
+    children
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn root(
     kind: HoverOverlayKind,
@@ -43,8 +65,10 @@ pub(super) fn root(
     default_open: bool,
     on_open_change: Option<Callback<bool>>,
     id: OptTextProp,
-    open_delay_ms: Prop<u32>,
-    close_delay_ms: Prop<u32>,
+    open_delay_ms: OptProp<u32>,
+    close_delay_ms: OptProp<u32>,
+    default_open_delay_ms: u32,
+    default_close_delay_ms: u32,
     children: AnyView,
 ) -> AnyView {
     let open_sig = use_controlled_signal(open, default_open, on_open_change);
@@ -66,10 +90,24 @@ pub(super) fn root(
             }
         }
     });
+    let intent_kind = match kind {
+        HoverOverlayKind::Tooltip => HoverIntentKind::Tooltip,
+        HoverOverlayKind::Card => HoverIntentKind::HoverCard,
+    };
+    let active_group = use_hover_intent_group(intent_kind);
     let (od, cd) = (open_delay_ms.into_copy(), close_delay_ms.into_copy());
-    let intent = use_hover_intent(
+    let intent = use_hover_intent_with_kind(
+        intent_kind,
         move || open_copy.get(),
-        move || (od.get(), cd.get()),
+        move || {
+            let (open_ms, close_ms, _) = active_group.resolve_timings(
+                od.get(),
+                cd.get(),
+                default_open_delay_ms,
+                default_close_delay_ms,
+            );
+            (open_ms, close_ms)
+        },
         set_open,
     );
     let explicit_id = untrack(|| id.get()).map(Cow::into_owned);
@@ -181,6 +219,30 @@ pub(super) fn content(
     }))
 }
 
+/// Scoped group provider for sibling [`Root`] tooltips: shares warm-group handoff, immediate
+/// peer dismissal, and optional default timing overrides.
+#[component]
+pub fn Group(
+    /// Default cold-hover open delay (ms) for tooltips inside this group.
+    #[prop(optional, strip_option)]
+    open_delay_ms: Option<u32>,
+    /// Default close grace (ms) for tooltips inside this group.
+    #[prop(optional, strip_option)]
+    close_delay_ms: Option<u32>,
+    /// Warm-group window (ms) after a close during which siblings open instantly (`0` disables).
+    #[prop(optional, strip_option)]
+    warm_window_ms: Option<u32>,
+    children: AnyView,
+) -> impl View {
+    group(
+        HoverOverlayKind::Tooltip,
+        open_delay_ms,
+        close_delay_ms,
+        warm_window_ms,
+        children,
+    )
+}
+
 /// Root provider managing controlled or uncontrolled visibility and hover timing of a Tooltip.
 #[component]
 pub fn Root(
@@ -188,12 +250,12 @@ pub fn Root(
     #[prop(default = false)] default_open: bool,
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(default)] id: OptTextProp,
-    /// Hover open delay in ms.
-    #[prop(default = TOOLTIP_OPEN_DELAY_MS)]
-    open_delay_ms: Prop<u32>,
+    /// Hover open delay in ms (inherits from an enclosing [`Group`] or [`TOOLTIP_OPEN_DELAY_MS`]).
+    #[prop(default)]
+    open_delay_ms: OptProp<u32>,
     /// Close grace in ms while the pointer travels from the trigger to the content.
-    #[prop(default = TOOLTIP_CLOSE_DELAY_MS)]
-    close_delay_ms: Prop<u32>,
+    #[prop(default)]
+    close_delay_ms: OptProp<u32>,
     children: AnyView,
 ) -> impl View {
     root(
@@ -204,6 +266,8 @@ pub fn Root(
         id,
         open_delay_ms,
         close_delay_ms,
+        TOOLTIP_OPEN_DELAY_MS,
+        TOOLTIP_CLOSE_DELAY_MS,
         children,
     )
 }
@@ -219,6 +283,13 @@ pub fn Trigger(
     children: AnyView,
 ) -> impl View {
     trigger(test_id, class, nv_style, with, children)
+}
+
+/// Returns `true` when the enclosing [`Root`] opened via a warm-group handoff and should skip
+/// entrance animations.
+#[inline]
+pub fn use_is_instant() -> bool {
+    try_use_context::<HoverOverlayContext>().is_some_and(|c| c.intent.is_instant())
 }
 
 /// Floating tooltip content in the hint overlay layer (`OverlayLayer::Hint`) while [`Root`] is

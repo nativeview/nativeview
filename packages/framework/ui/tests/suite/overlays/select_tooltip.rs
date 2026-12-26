@@ -7,7 +7,8 @@ use common::UiHarness;
 use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_tables::tables::PointerEvents;
 use nativeview_ui::{
-    Button, Checkbox, Input, ListOption, Select, Theme, ThemeProvider, Tooltip, TooltipTrigger,
+    Button, Checkbox, HoverCardGroup, Input, ListOption, Select, Theme, ThemeProvider, Tooltip,
+    TooltipGroup, TooltipTrigger,
 };
 use nativeview_view::{component, view, Text, View};
 
@@ -308,4 +309,179 @@ fn tooltip_describes_the_focusable_control_and_handles_disabled_triggers() {
     h.keydown("copy", "Escape", false);
     assert!(!h.last_close_request, "plain Escape consumed by tooltip");
     assert!(h.maybe_find("tip-bubble").is_none());
+}
+
+#[component]
+fn TooltipToolbarApp() -> impl View {
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            TooltipGroup(open_delay_ms: 500u32, hover_grace_ms: 100u32, warm_window_ms: 400u32) {
+                Tooltip(test_id: "tb-select", content: "Select") {
+                    Button(test_id: "btn-select") { "Select" }
+                }
+                Tooltip(test_id: "tb-frame", content: "Frame") {
+                    Button(test_id: "btn-frame") { "Frame" }
+                }
+                Tooltip(test_id: "tb-rect", content: "Rectangle") {
+                    Button(test_id: "btn-rect") { "Rect" }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tooltip_group_handoff_skips_delay_and_marks_instant_while_dismissing_peer() {
+    nativeview_primitives::hover_intent::reset_warm_group();
+    let mut h = UiHarness::new(|| TooltipToolbarApp::builder().build());
+
+    // Cold hover on first tool: does NOT open immediately (inherits 500ms group delay).
+    h.pointer_event(
+        "tb-select-trigger",
+        nativeview_abi::InteractionEvent::PointerEnter,
+        0.0,
+        0.0,
+        0,
+        false,
+    );
+    assert!(
+        h.maybe_find("tb-select-bubble").is_none(),
+        "cold hover must wait for open_delay_ms"
+    );
+
+    // Open first tool via focus (cold -> Delayed, no data-instant).
+    h.focus("btn-select");
+    let first = h.find("tb-select-bubble");
+    assert_eq!(
+        h.raw_str(first, "data-instant"),
+        None,
+        "cold open must animate (no data-instant)"
+    );
+
+    // Leave Select trigger (still open in close grace / active peer) and enter Frame trigger:
+    // Frame must open immediately with data-instant="true" and Select must close immediately.
+    h.pointer_event(
+        "tb-select-trigger",
+        nativeview_abi::InteractionEvent::PointerLeave,
+        0.0,
+        0.0,
+        0,
+        false,
+    );
+    h.pointer_event(
+        "tb-frame-trigger",
+        nativeview_abi::InteractionEvent::PointerEnter,
+        0.0,
+        0.0,
+        0,
+        false,
+    );
+    assert!(
+        h.maybe_find("tb-select-bubble").is_none(),
+        "previous sibling tooltip must dismiss immediately on handoff"
+    );
+    let second = h.find("tb-frame-bubble");
+    assert_eq!(
+        h.raw_str(second, "data-instant"),
+        Some("true"),
+        "neighbor handoff must skip entrance animation (data-instant=true)"
+    );
+
+    // Move directly from Frame to Rectangle without leaving Frame first (enter-before-leave order):
+    h.pointer_event(
+        "tb-rect-trigger",
+        nativeview_abi::InteractionEvent::PointerEnter,
+        0.0,
+        0.0,
+        0,
+        false,
+    );
+    h.pointer_event(
+        "tb-frame-trigger",
+        nativeview_abi::InteractionEvent::PointerLeave,
+        0.0,
+        0.0,
+        0,
+        false,
+    );
+    assert!(h.maybe_find("tb-frame-bubble").is_none());
+    let third = h.find("tb-rect-bubble");
+    assert_eq!(h.raw_str(third, "data-instant"), Some("true"));
+
+    // Escape dismisses Rectangle AND cools the group so re-hovering Select waits for open_delay_ms.
+    h.keydown("tb-rect-trigger", "Escape", false);
+    assert!(h.maybe_find("tb-rect-bubble").is_none());
+    h.pointer_event(
+        "tb-select-trigger",
+        nativeview_abi::InteractionEvent::PointerEnter,
+        0.0,
+        0.0,
+        0,
+        false,
+    );
+    assert!(
+        h.maybe_find("tb-select-bubble").is_none(),
+        "hover after Escape must start cold again"
+    );
+}
+
+#[component]
+fn NestedGroupAndVetoApp() -> impl View {
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            TooltipGroup(open_delay_ms: 500u32, warm_window_ms: 400u32) {
+                Tooltip(test_id: "outer-tip", content: "Outer") {
+                    Button(test_id: "btn-outer") { "Outer" }
+                }
+                HoverCardGroup(open_delay_ms: 250u32) {
+                    Tooltip(test_id: "inner-tip", content: "Inner") {
+                        Button(test_id: "btn-inner") { "Inner" }
+                    }
+                }
+                Tooltip(test_id: "vetoed-tip", content: "Vetoed", open: false) {
+                    Button(test_id: "btn-vetoed") { "Vetoed" }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_hover_card_group_does_not_shadow_tooltip_group_and_vetoed_open_rolls_back() {
+    nativeview_primitives::hover_intent::reset_warm_group();
+    let mut h = UiHarness::new(|| NestedGroupAndVetoApp::builder().build());
+
+    // Vetoed controlled tooltip (`open: false`): focusing it must NOT leave it active in the group.
+    h.focus("btn-vetoed");
+    assert!(h.maybe_find("vetoed-tip-bubble").is_none());
+    h.pointer_event(
+        "outer-tip-trigger",
+        nativeview_abi::InteractionEvent::PointerEnter,
+        0.0,
+        0.0,
+        0,
+        false,
+    );
+    assert!(
+        h.maybe_find("outer-tip-bubble").is_none(),
+        "vetoed controlled open must not warm sibling triggers"
+    );
+
+    // Nested HoverCardGroup must not shadow the outer TooltipGroup: opening outer-tip warms inner-tip.
+    h.focus("btn-outer");
+    assert!(h.maybe_find("outer-tip-bubble").is_some());
+    h.pointer_event(
+        "inner-tip-trigger",
+        nativeview_abi::InteractionEvent::PointerEnter,
+        0.0,
+        0.0,
+        0,
+        false,
+    );
+    assert!(
+        h.maybe_find("outer-tip-bubble").is_none(),
+        "outer tooltip dismissed by nested-context sibling in same TooltipGroup"
+    );
+    let inner = h.find("inner-tip-bubble");
+    assert_eq!(h.raw_str(inner, "data-instant"), Some("true"));
 }
