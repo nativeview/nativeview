@@ -52,7 +52,9 @@
 //! - [`FlipFlight4D`], [`HeroRect`] & [`FlipTransform`] — 4-axis spring-driven shared-element /
 //!   FLIP flights with mid-flight retargeting, scroll shifting, and gesture scrubbing, plus
 //!   [`inverse_child_scale`], [`compensated_border_radius`], and [`alpha_compensated_crossfade`].
-//! - [`RubberBandSpec`] — Asymptotic overscroll resistance with exact forward/inverse mapping.
+//! - [`RubberBandSpec`] & [`StretchResistance`] — Resistance against a pull, with and without a
+//!   limit, with exact forward/inverse mapping.
+//! - [`Tether`] — A rigid body on an elastic strap that can be dragged, thrown and turned around.
 //! - [`SmoothWheelSpec`] — Step-size-invariant exponential smoothing for discrete wheel detents.
 //! - [`VelocityTracker`] & [`VelocityTrackerConfig`] — Zero-allocation EMA gesture velocity
 //!   estimator.
@@ -75,6 +77,7 @@ mod scroll_timeline;
 mod smooth_wheel;
 mod spring;
 mod stylus;
+mod tether;
 mod velocity;
 mod vrr;
 mod waapi;
@@ -88,7 +91,7 @@ pub use flip_4d::{
     alpha_compensated_crossfade, compensated_border_radius, inverse_child_scale, FlipFlight4D,
 };
 pub use hero_flip::{FlipTransform, HeroRect};
-pub use rubber_band::{RubberBandSpec, DEFAULT_MIN_RUBBER_VIEWPORT, DEFAULT_RUBBER_BAND_C};
+pub use rubber_band::{RubberBandSpec, StretchResistance, DEFAULT_MIN_RUBBER_VIEWPORT, DEFAULT_RUBBER_BAND_C};
 pub use scroll_timeline::{
     evaluate_keyframes, KeyframeStop, ScrollTimeline, ViewTimeline, ViewTimelineRange,
 };
@@ -100,6 +103,7 @@ pub use stylus::{
     pressure_to_stroke_width, tilt_to_azimuth_altitude, PalmRejectionConfig, PalmRejectionFilter,
     PredictedStylusSample, StylusPredictorConfig, StylusSample, StylusStrokePredictor,
 };
+pub use tether::{Tether, TetherPose, TetherSpec};
 pub use velocity::{VelocityMs, VelocityTracker, VelocityTrackerConfig};
 pub use vrr::{
     PredictedTouchSample, TouchInputPredictor, TouchInputPredictorConfig, VrrFramePacer,
