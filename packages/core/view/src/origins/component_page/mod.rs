@@ -330,7 +330,7 @@ fn resolve_target(
     });
 
     if let Some(frame) = frame {
-        let captured = trace.captured_use_for_frame(frame).cloned();
+        let captured = trace.captured_use(frame.id).cloned();
         let def_place = frame
             .places
             .as_ref()

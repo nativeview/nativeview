@@ -221,20 +221,6 @@ impl<'a> MountCx<'a> {
         crate::origins::enter(crate::origins::Writer::Component(defined))
     }
 
-    /// Returns `true` when this component call site still needs a repeatable input capture.
-    #[cfg(feature = "origins")]
-    #[doc(hidden)]
-    #[inline]
-    pub fn should_capture_component(
-        &self,
-        defined: crate::origins::Place,
-        used: Option<crate::origins::Place>,
-    ) -> bool {
-        self.component_trace
-            .as_deref()
-            .is_some_and(|trace| trace.should_capture(defined, used))
-    }
-
     /// Registers captured repeatable inputs for the mounting `#[component]` frame (`origins` only).
     #[cfg(feature = "origins")]
     #[doc(hidden)]

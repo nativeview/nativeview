@@ -333,25 +333,34 @@ impl EventRegistry {
                 && !self.global_key_targets.is_empty()
             {
                 // Prioritize open `OverlayLayer::Modal` global targets in LIFO order first so a
-                // topmost modal (such as the Component Page overlay) always receives Escape before
-                // earlier app-level global shortcut listeners.
+                // topmost modal (such as the Component Page overlay) receives Escape before
+                // earlier app-level global shortcut listeners, while preserving FIFO (oldest-first)
+                // dispatch order for all non-modal global listeners.
                 let mut globals: SmallVec<[NodeId; 8]> = SmallVec::new();
-                for pass_modal in [true, false] {
-                    for &gid in self.global_key_targets.iter().rev() {
-                        if !store.is_live(gid)
-                            || !store.is_connected(gid)
-                            || chain[..chain_len].contains(&gid)
-                        {
-                            continue;
-                        }
-                        let is_open_modal = nativeview_engine::semantics::is_open_modal(
+                for &gid in self.global_key_targets.iter().rev() {
+                    if store.is_live(gid)
+                        && store.is_connected(gid)
+                        && !chain[..chain_len].contains(&gid)
+                        && nativeview_engine::semantics::is_open_modal(
                             store,
                             &nativeview_engine::semantics::StaticSemanticOracle,
                             gid,
-                        );
-                        if is_open_modal == pass_modal {
-                            globals.push(gid);
-                        }
+                        )
+                    {
+                        globals.push(gid);
+                    }
+                }
+                for &gid in &self.global_key_targets {
+                    if store.is_live(gid)
+                        && store.is_connected(gid)
+                        && !chain[..chain_len].contains(&gid)
+                        && !nativeview_engine::semantics::is_open_modal(
+                            store,
+                            &nativeview_engine::semantics::StaticSemanticOracle,
+                            gid,
+                        )
+                    {
+                        globals.push(gid);
                     }
                 }
                 for gid in globals {

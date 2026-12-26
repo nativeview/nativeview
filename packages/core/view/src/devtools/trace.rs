@@ -159,20 +159,6 @@ impl ComponentTrace {
         }
     }
 
-    /// Returns `true` when no live capture already exists for `(defined, used)` so repeated
-    /// sibling instances at the same call site (e.g. a 100-row list) pay zero cloning cost.
-    #[cfg(feature = "origins")]
-    pub fn should_capture(
-        &self,
-        defined: crate::origins::Place,
-        used: Option<crate::origins::Place>,
-    ) -> bool {
-        !self
-            .captured
-            .values()
-            .any(|cap| cap.defined == defined && cap.used == used)
-    }
-
     /// Registers a repeatable input capture for the active mounting component frame.
     #[cfg(feature = "origins")]
     pub fn note_capture(&mut self, captured: crate::origins::capture::CapturedComponentUse) {
@@ -189,31 +175,6 @@ impl ComponentTrace {
         id: ComponentId,
     ) -> Option<&crate::origins::capture::CapturedComponentUse> {
         self.captured.get(&id)
-    }
-
-    /// Returns the captured repeatable inputs for `frame`, falling back to another live sibling
-    /// capture at the same `(defined, used)` call site (for 100-row list instances that skipped
-    /// duplicate cloning) or same `defined` place.
-    #[cfg(feature = "origins")]
-    pub fn captured_use_for_frame(
-        &self,
-        frame: &ComponentFrame,
-    ) -> Option<&crate::origins::capture::CapturedComponentUse> {
-        if let Some(cap) = self.captured.get(&frame.id) {
-            return Some(cap);
-        }
-        let places = frame.places.as_ref()?;
-        self.captured
-            .values()
-            .find(|c| c.defined == places.defined && c.used == places.used)
-            .or_else(|| self.captured.values().find(|c| c.defined == places.defined))
-    }
-
-    /// Number of captured repeatable input records currently retained (for tests/diagnostics).
-    #[cfg(feature = "origins")]
-    #[inline]
-    pub fn captured_count(&self) -> usize {
-        self.captured.len()
     }
 
     /// Forgets `id` when its owning reactive scope tears down.

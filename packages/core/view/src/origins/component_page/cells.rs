@@ -11,7 +11,8 @@ use nativeview_engine::devtools::{
 };
 use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
-    is_scope_alive, on_node_cleanup_in_scope, try_use_context, untrack, ReadSignal, ScopeId,
+    is_scope_alive, on_node_cleanup_in_scope, try_use_context, untrack, ErrorContext, ReadSignal,
+    ScopeId,
 };
 use nativeview_store::{FlatResource, NodeId, RowPatch, RowPatchView, Transaction};
 use nativeview_style::TypedStyle;
@@ -165,22 +166,56 @@ fn mount_managed_preview_cell(
     let initial_interactive = untrack(|| surroundings.get().interactive);
     let body_scope_slot: Rc<Cell<Option<ScopeId>>> = Rc::new(Cell::new(None));
     let last_interactive: Rc<Cell<bool>> = Rc::new(Cell::new(initial_interactive));
+    // Dedicated per-cell `ErrorContext` so panics / `throw_error` calls inside `Show`, effects,
+    // or event handlers are isolated to this cell and never trip the live app's `ErrorBoundary`.
+    let error_ctx = ErrorContext::provide_in_scope(wrapper_scope);
 
     remount_cell_body(
         cx,
         wrapper,
         wrapper_scope,
+        &error_ctx,
         &body_scope_slot,
         &factory,
         initial_interactive,
         pseudo_mask,
     );
 
+    // Observe `error_ctx` in `wrapper_scope` so reactive panics/errors (e.g. a `Show` arm or
+    // effect panicking after initial mount) swap only this cell to its error card.
+    let slot_err = Rc::clone(&body_scope_slot);
+    let err_ctx_eff = error_ctx.clone();
+    create_effect_with_payload_in_scope(wrapper_scope, move |payload| {
+        if !err_ctx_eff.is_tripped() {
+            return;
+        }
+        let Some(active_body) = slot_err.take() else {
+            return;
+        };
+        let msg = err_ctx_eff
+            .take_pending_error()
+            .map(|e| {
+                let raw = e.to_string();
+                raw.strip_prefix("Encountered panic: ").unwrap_or(&raw).to_owned()
+            })
+            .unwrap_or_else(|| "component errored during preview render".to_owned());
+        let _ = with_mount_cx(payload, |mcx| {
+            if is_scope_alive(active_body) {
+                mcx.dispose_scope(active_body);
+            }
+            if mcx.tx.store().is_live(wrapper) {
+                destroy_children(mcx, wrapper, &[]);
+                mount_cell_panic_card(mcx, wrapper, wrapper_scope, msg);
+            }
+        });
+    });
+
     // Remount ONLY when the `interactive` flag itself flips (so toggling Interactive ON restores
     // untouched focusability/Tab order/roles cleanly, while dark/contrast/text_scale/width changes
     // perform zero cell remounts).
     let slot_eff = Rc::clone(&body_scope_slot);
     let last_eff = Rc::clone(&last_interactive);
+    let err_ctx_remount = error_ctx;
     create_effect_with_payload_in_scope(wrapper_scope, move |payload| {
         let interactive = surroundings.get().interactive;
         if interactive == last_eff.get() {
@@ -193,6 +228,7 @@ fn mount_managed_preview_cell(
                     mcx,
                     wrapper,
                     wrapper_scope,
+                    &err_ctx_remount,
                     &slot_eff,
                     &factory,
                     interactive,
@@ -203,10 +239,12 @@ fn mount_managed_preview_cell(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn remount_cell_body(
     cx: &mut MountCx<'_>,
     wrapper: NodeId,
     wrapper_scope: ScopeId,
+    error_ctx: &ErrorContext,
     body_scope_slot: &Cell<Option<ScopeId>>,
     factory: &Rc<dyn Fn() -> AnyView>,
     interactive: bool,
@@ -217,6 +255,7 @@ fn remount_cell_body(
     {
         cx.dispose_scope(prev_scope);
     }
+    error_ctx.clear_errors();
     destroy_children(cx, wrapper, &[]);
     apply_wrapper_interactivity(&mut cx.tx, wrapper, interactive);
 
@@ -236,7 +275,7 @@ fn remount_cell_body(
     }));
 
     match outcome {
-        Ok(()) => {
+        Ok(()) if !error_ctx.is_tripped_untracked() => {
             finish_preview_children(cx, wrapper, &buf, promoted.is_some());
             let forced = pseudo_mask_to_interaction_state(pseudo_mask);
             cx.on_node_post_mount(wrapper, move |tx| {
@@ -245,6 +284,21 @@ fn remount_cell_body(
                     apply_forced_pseudo_subtree(tx, wrapper, pseudo_mask, forced);
                 }
             });
+        }
+        Ok(()) => {
+            let msg = error_ctx
+                .take_pending_error()
+                .map(|e| {
+                    let raw = e.to_string();
+                    raw.strip_prefix("Encountered panic: ").unwrap_or(&raw).to_owned()
+                })
+                .unwrap_or_else(|| "component errored during preview render".to_owned());
+            if is_scope_alive(body_scope) {
+                cx.dispose_scope(body_scope);
+            }
+            body_scope_slot.set(None);
+            destroy_children(cx, wrapper, &buf);
+            mount_cell_panic_card(cx, wrapper, wrapper_scope, msg);
         }
         Err(payload) => {
             let msg = extract_panic_message(&*payload);

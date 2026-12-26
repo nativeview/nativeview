@@ -1228,6 +1228,83 @@ mod with_origins {
         assert!(subtree_has_text(&surface, compact_cell, "Render panic: boom compact"));
     }
 
+    // --- H3: Per-cell ErrorContext isolates Show/effect panics from the live app's ErrorBoundary ---
+
+    #[component]
+    fn ShowPanickingCard(variant: MetricCardVariant, arm: LocalSignal<bool>) -> impl View {
+        Node::new()
+            .test_id("show-panic-card")
+            .child(Show::new(
+                move || arm.get(),
+                move || {
+                    if variant == MetricCardVariant::Compact {
+                        panic!("boom inside show compact");
+                    }
+                    view! { Node { Text("ShowOK") } }
+                },
+            ))
+    }
+
+    #[test]
+    fn per_cell_error_context_isolates_show_panic_from_app_error_boundary() {
+        let arm_slot: Rc<Cell<Option<LocalSignal<bool>>>> = Rc::new(Cell::new(None));
+        let arm_init = Rc::clone(&arm_slot);
+        let app_boundary_tripped = Rc::new(Cell::new(false));
+        let app_trip_c = Rc::clone(&app_boundary_tripped);
+
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let arm = LocalSignal::new(false);
+            arm_init.set(Some(arm));
+            let trip_flag = Rc::clone(&app_trip_c);
+            nativeview_view::ErrorBoundary::new(
+                move || {
+                    Node::new()
+                        .test_id("live-app-shell")
+                        .child(view! { ShowPanickingCard(variant: MetricCardVariant::Default, arm: arm) })
+                },
+                move |report, _reset| {
+                    trip_flag.set(true);
+                    Node::new()
+                        .test_id("app-error-fallback")
+                        .child(Text(format!("APP BOUNDARY: {}", report.message)))
+                },
+            )
+        });
+        surface.reconcile(FrameId(1));
+
+        let card = find_by_test_id(&surface, "show-panic-card").unwrap();
+        surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(card.raw()),
+                defined: None,
+                stack_index: None,
+                surroundings: ComponentPageSurroundings::default(),
+                meta: None,
+            })
+            .unwrap();
+        surface.reconcile(FrameId(2));
+
+        // Flip `arm = true` AFTER mount so `Show` mounts and panics in the Compact variant cell!
+        surface.run_in_runtime(|| arm_slot.get().unwrap().set(true));
+        surface.reconcile(FrameId(3));
+
+        // (a) Live app stays completely intact; app's ErrorBoundary is NOT triggered!
+        assert!(
+            !app_boundary_tripped.get(),
+            "H3: preview cell Show panic must NOT trigger the live app's ErrorBoundary"
+        );
+        assert!(find_by_test_id(&surface, "app-error-fallback").is_none());
+        assert!(find_by_test_id(&surface, "live-app-shell").is_some());
+        // (b) Component Page overlay stays open!
+        assert!(find_by_test_id(&surface, "nv-comp-page-overlay").is_some());
+        // (c) Compact cell renders its error card while Default cell renders ShowOK cleanly!
+        let default_cell = find_by_test_id(&surface, "nv-comp-page-variant-Default").unwrap();
+        let compact_cell = find_by_test_id(&surface, "nv-comp-page-variant-Compact").unwrap();
+        assert!(subtree_has_text(&surface, default_cell, "ShowOK"));
+        assert!(subtree_has_test_id(&surface, compact_cell, "nv-comp-page-cell-error"));
+        assert!(subtree_has_text(&surface, compact_cell, "Render panic: boom inside show compact"));
+    }
+
     // --- #7: Forced pseudo-state survives component's own reactive signal update ---
 
     #[component]
@@ -1406,45 +1483,18 @@ mod with_origins {
         let btn_interactive = find_by_test_id(&surface, "nv-comp-page-interactive").unwrap();
         let btn_close = find_by_test_id(&surface, "nv-comp-page-close").unwrap();
 
-        // #10: Tab / Shift+Tab wraps strictly inside the overlay (Interactive <-> Close) with prevent_default!
+        // H2: On native hosts (non-wasm32), overlay does NOT prevent_default() on Tab so
+        // Skia/native modal `traverse_focus` handles Tab cleanly (`component_page_tab.rs` verifies
+        // end-to-end `DesktopSession::handle_keyboard_input` cycling Interactive -> Close -> overlay).
         let mut tab1 = EventBatchBuf::new();
         tab1.push_key_down(KeyEventInput::new(SurfaceId::ROOT, btn_interactive, TimestampUs(1), "Tab"));
         surface.dispatch_events(tab1.as_validated());
-        assert_eq!(surface.take_key_outcome(), nativeview_abi::KeyOutcome::DefaultPrevented);
-        surface.reconcile(FrameId(3));
-        assert!(
-            surface
-                .store()
-                .try_row::<nativeview_tables::tables::Interaction>(btn_close)
-                .is_some_and(|i| i.autofocus()),
-            "Tab from Interactive must move focus to Close"
+        assert_eq!(
+            surface.take_key_outcome(),
+            nativeview_abi::KeyOutcome::Unconsumed,
+            "native Tab must remain Unconsumed so DesktopSession's modal traverse_focus runs"
         );
-
-        let mut tab2 = EventBatchBuf::new();
-        tab2.push_key_down(KeyEventInput::new(SurfaceId::ROOT, btn_close, TimestampUs(2), "Tab"));
-        surface.dispatch_events(tab2.as_validated());
-        surface.reconcile(FrameId(4));
-        assert!(
-            surface
-                .store()
-                .try_row::<nativeview_tables::tables::Interaction>(btn_interactive)
-                .is_some_and(|i| i.autofocus()),
-            "Tab from last focusable control (Close) must wrap back to first (Interactive)"
-        );
-
-        let mut shift_tab = EventBatchBuf::new();
-        let mut st_input = KeyEventInput::new(SurfaceId::ROOT, btn_interactive, TimestampUs(3), "Tab");
-        st_input.flags = nativeview_abi::EventFlags::MOD_SHIFT;
-        shift_tab.push_key_down(st_input);
-        surface.dispatch_events(shift_tab.as_validated());
-        surface.reconcile(FrameId(5));
-        assert!(
-            surface
-                .store()
-                .try_row::<nativeview_tables::tables::Interaction>(btn_close)
-                .is_some_and(|i| i.autofocus()),
-            "Shift+Tab from first control must wrap back to last (Close)"
-        );
+        let _ = (btn_interactive, btn_close);
 
         // #9a: Modal Escape priority — pressing Escape closes Component Page without firing app handler!
         let mut esc_batch = EventBatchBuf::new();
@@ -1481,7 +1531,7 @@ mod with_origins {
         let _ = overlay;
     }
 
-    // --- #11: Wrapper around Rc succeeds Rc::try_unwrap; 100-row list captures once ---
+    // --- H1: Per-instance capture (distinct list rows, wrapper props, sibling unmount safety) + WrapRc ---
 
     #[derive(Clone)]
     struct WrapRc(Rc<String>);
@@ -1493,24 +1543,62 @@ mod with_origins {
     }
 
     #[component]
-    fn ListRowCard(label: String, #[prop(default = false)] pinned: bool) -> impl View {
-        let _ = pinned;
+    fn ListRowCard(
+        label: TextProp,
+        variant: Prop<MetricCardVariant>,
+        #[prop(default)] tag: nativeview_view::OptTextProp,
+    ) -> impl View {
+        let _ = (variant, tag);
         view! { Node(test_id: "list-row") { Text(label) } }
     }
 
+    #[component]
+    fn ActionWrap(label: TextProp) -> impl View {
+        view! { ListRowCard(label: label, variant: MetricCardVariant::Default) }
+    }
+
     #[test]
-    fn wrapper_rc_try_unwrap_succeeds_and_list_captures_once_per_call_site() {
+    fn per_instance_capture_distinguishes_list_rows_wrappers_and_survives_sibling_unmount() {
         let unwrapped_ok = Rc::new(Cell::new(false));
         let ok_c = Rc::clone(&unwrapped_ok);
+        let show_row0_slot: Rc<Cell<Option<LocalSignal<bool>>>> = Rc::new(Cell::new(None));
+        let show_init = Rc::clone(&show_row0_slot);
+
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let show_row0 = LocalSignal::new(true);
+            show_init.set(Some(show_row0));
             let wrap = WrapRc(Rc::new("owned".to_owned()));
-            let mut rows = Vec::with_capacity(100);
-            for i in 0..100 {
-                rows.push(AnyView::new(view! { ListRowCard(label: format!("Row {i}")) }));
-            }
+            let rows: Vec<AnyView> = [(0usize, "Row 0", MetricCardVariant::Default), (1, "Row 1", MetricCardVariant::Compact)]
+                .into_iter()
+                .map(|(idx, lbl, var)| {
+                    if idx == 0 {
+                        AnyView::new(Show::new(
+                            move || show_row0.get(),
+                            move || {
+                                let row_sig = LocalSignal::new(lbl.to_owned());
+                                view! {
+                                    ListRowCard(
+                                        label: move || row_sig.get(),
+                                        variant: var,
+                                    )
+                                }
+                            },
+                        ))
+                    } else {
+                        AnyView::new(view! {
+                            ListRowCard(
+                                label: lbl,
+                                variant: var,
+                            )
+                        })
+                    }
+                })
+                .collect();
             Node::new()
                 .child(view! { WrappedRcConsumer(wrapped: wrap, ok: ok_c) })
                 .children(rows)
+                .child(view! { ActionWrap(label: "Save") })
+                .child(view! { ActionWrap(label: "Delete") })
         });
         surface.reconcile(FrameId(1));
 
@@ -1518,28 +1606,68 @@ mod with_origins {
             unwrapped_ok.get(),
             "arbitrary non-Copy user struct wrapping Rc must NOT be cloned during capture"
         );
-        // Only 2 captures total: 1 for WrappedRcConsumer + 1 for all 100 ListRowCard siblings!
-        let cap_count = surface.component_trace().expect("trace").captured_count();
-        assert_eq!(cap_count, 2, "100 list rows at one call site must capture only once");
 
-        // Opening Component Page on the 50th row still reuses the call-site capture cleanly!
-        let fiftieth = surface
-            .store()
-            .live_nodes()
-            .filter(|&id| surface.store().try_row::<DebugId>(id).is_some_and(|d| d.test_id() == "list-row"))
-            .nth(50)
-            .expect("50th row");
-        let st = surface
+        let find_row_with_text = |s: &ReactiveSurface, needle: &str| {
+            s.store()
+                .live_nodes()
+                .find(|&id| {
+                    s.store()
+                        .try_row::<DebugId>(id)
+                        .is_some_and(|d| d.test_id() == "list-row")
+                        && subtree_has_text(s, id, needle)
+                })
+                .unwrap_or_else(|| panic!("row with text {needle}"))
+        };
+
+        // 1. List Row 1 (Compact) -> opening Row 1 shows "Row 1" and `active_case == Some(1)`!
+        let row1 = find_row_with_text(&surface, "Row 1");
+        let st_row1 = surface
             .component_page(&ComponentPageRequest::Open {
-                node_id: Some(fiftieth.raw()),
+                node_id: Some(row1.raw()),
                 defined: None,
                 stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
                 meta: None,
             })
             .unwrap();
-        assert!(st.repeatable);
-        assert_eq!(st.active_uses, 100);
+        assert!(st_row1.repeatable);
+        assert_eq!(st_row1.axes[0].active_case, Some(1), "Row 1 must report Compact active_case");
+        surface.reconcile(FrameId(2));
+        let ov1 = find_by_test_id(&surface, "nv-comp-page-overlay").unwrap();
+        assert!(subtree_has_text(&surface, ov1, "Row 1"), "Row 1 page must render Row 1");
+        assert!(!subtree_has_text(&surface, ov1, "Row 0"), "Row 1 page must NOT show Row 0");
+
+        // 2. Unmount Row 0 (whose capture held a scoped LocalSignal!) while Row 1 is open, then
+        // toggle Interactive -> Row 1 remounts cleanly with ZERO panics!
+        surface.run_in_runtime(|| show_row0_slot.get().unwrap().set(false));
+        surface.reconcile(FrameId(3));
+        surface
+            .component_page(&ComponentPageRequest::UpdateSurroundings(
+                ComponentPageSurroundings {
+                    interactive: true,
+                    ..ComponentPageSurroundings::default()
+                },
+            ))
+            .unwrap();
+        surface.reconcile(FrameId(4));
+        let ov1_after = find_by_test_id(&surface, "nv-comp-page-overlay").unwrap();
+        assert!(subtree_has_text(&surface, ov1_after, "Row 1"));
+
+        // 3. Wrapper `ActionWrap("Save")` vs `ActionWrap("Delete")` -> opening "Delete" shows "Delete"!
+        let delete_row = find_row_with_text(&surface, "Delete");
+        surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(delete_row.raw()),
+                defined: None,
+                stack_index: None,
+                surroundings: ComponentPageSurroundings::default(),
+                meta: None,
+            })
+            .unwrap();
+        surface.reconcile(FrameId(5));
+        let ov_del = find_by_test_id(&surface, "nv-comp-page-overlay").unwrap();
+        assert!(subtree_has_text(&surface, ov_del, "Delete"), "Delete page must render Delete");
+        assert!(!subtree_has_text(&surface, ov_del, "Save"), "Delete page must NOT render Save");
     }
 
     // --- LOW #14: Stacked same-component frames (`Wrap > Wrap`) distinguish stack_index ---

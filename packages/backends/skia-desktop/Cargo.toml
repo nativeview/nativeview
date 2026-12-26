@@ -23,6 +23,7 @@ skia-vulkan = ["nativeview-backend-skia/skia-vulkan"]
 skia-d3d = ["nativeview-backend-skia/skia-d3d"]
 # Opt-in live DevTools protocol agent over the `nv dev` WebSocket (excluded from release builds).
 devtools = ["nativeview-store/devtools", "nativeview-engine/devtools", "nativeview-layout/devtools", "nativeview-view/devtools", "nativeview-app/devtools", "nativeview-backend-skia/devtools"]
+origins = ["devtools", "nativeview-view/origins"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -96,6 +97,10 @@ nativeview-workspace-hack = { workspace = true }
 [[bench]]
 name = "perf"
 harness = false
+
+[[test]]
+name = "component_page_tab"
+required-features = ["origins"]
 
 [lints]
 workspace = true

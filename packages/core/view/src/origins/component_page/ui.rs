@@ -19,7 +19,9 @@ use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Overflow, Positi
 use super::super::capture::{CapturedAxis, CapturedComponentUse};
 use super::cells::{ForcedPseudoCell, GuardedMount};
 use super::data::build_data_only_view;
-use super::focus::{handle_overlay_tab, FocusableTab0, OverlayFocusState};
+#[cfg(target_arch = "wasm32")]
+use super::focus::handle_overlay_tab;
+use super::focus::{track_wasm_focus, FocusableTab0, OverlayFocusState};
 use super::theme::{
     resolve_stage_theme, surroundings_to_traits, to_override, PageChrome, SurroundingsWrapper,
 };
@@ -68,7 +70,7 @@ pub(crate) fn build_component_page_view(spec: ComponentPageViewSpec) -> AnyView 
     let focus_state = Rc::clone(&spec.focus_state);
     let on_wake = Rc::clone(&spec.on_wake);
 
-    let header = build_header(&spec, surr_ro, pal, toggle_int, close_btn);
+    let header = build_header(&spec, surr_ro, pal, &focus_state, &on_wake, toggle_int, close_btn);
     let body = build_body(&spec, surr_ro, pal);
 
     // Wrap the preview body in `SurroundingsWrapper` (when inside `ThemeProvider`/`UiProvider`,
@@ -149,7 +151,9 @@ pub(crate) fn build_component_page_view(spec: ComponentPageViewSpec) -> AnyView 
                 .child(scoped_body),
         );
 
-    AnyView::passed_on(
+    let overlay_focus = Rc::clone(&focus_state);
+    let overlay_wake = Rc::clone(&on_wake);
+    AnyView::passed_on(track_wasm_focus(
         Node::new()
             .test_id("nv-comp-page-overlay")
             .with(FocusableTab0 {
@@ -170,11 +174,15 @@ pub(crate) fn build_component_page_view(spec: ComponentPageViewSpec) -> AnyView 
                         cx.stop_propagation();
                         (close_key)();
                     }
+                    #[cfg(target_arch = "wasm32")]
                     "Tab" => {
                         let overlay_root = cx.current_target();
                         handle_overlay_tab(cx, overlay_root, &focus_state, &*on_wake);
                     }
-                    _ => {}
+                    _ => {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let _ = (&focus_state, &on_wake);
+                    }
                 }
             })
             .style(move || {
@@ -193,13 +201,17 @@ pub(crate) fn build_component_page_view(spec: ComponentPageViewSpec) -> AnyView 
                     .bg(p.backdrop)
             })
             .child(sheet),
-    )
+        &overlay_focus,
+        &overlay_wake,
+    ))
 }
 
 fn build_header<P: Fn() -> PageChrome + Copy + 'static>(
     spec: &ComponentPageViewSpec,
     surr: ReadSignal<ComponentPageSurroundings>,
     pal: P,
+    focus_state: &Rc<OverlayFocusState>,
+    on_wake: &Rc<dyn Fn()>,
     on_toggle_interactive: Rc<dyn Fn()>,
     on_close: Rc<dyn Fn()>,
 ) -> impl View + use<P> {
@@ -276,7 +288,7 @@ fn build_header<P: Fn() -> PageChrome + Copy + 'static>(
                 })
                 .child(Text(uses_label)),
         )
-        .child(
+        .child(track_wasm_focus(
             Node::new()
                 .test_id("nv-comp-page-interactive")
                 .aria(AriaProps::new().role(AriaRole::Button).label("Toggle interactive previews"))
@@ -306,8 +318,10 @@ fn build_header<P: Fn() -> PageChrome + Copy + 'static>(
                         "Interactive: Off"
                     }
                 })),
-        )
-        .child(
+            focus_state,
+            on_wake,
+        ))
+        .child(track_wasm_focus(
             Node::new()
                 .test_id("nv-comp-page-close")
                 .aria(AriaProps::new().role(AriaRole::Button).label("Close Component Page"))
@@ -330,7 +344,9 @@ fn build_header<P: Fn() -> PageChrome + Copy + 'static>(
                         .text_color(p.text)
                 })
                 .child(Text("Close")),
-        )
+            focus_state,
+            on_wake,
+        ))
 }
 
 fn build_body<P: Fn() -> PageChrome + Copy + 'static>(
