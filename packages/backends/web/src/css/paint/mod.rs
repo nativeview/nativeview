@@ -416,6 +416,20 @@ pub(super) fn write_visual_and_typography_css(
         }
     }
 
+    // With the background and border colors, so a plugin can replace all three.
+    let text = store.try_row::<Typography>(id);
+    if let Some(t) = &text {
+        if let Some(tc_slot) = sem.map(|b| b.text_color).filter(|s| s.is_some()) {
+            out.push_str("color:");
+            write_semantic_color_var(tc_slot, out);
+            out.push(';');
+        } else if t.is_color_explicit() {
+            out.push_str("color:");
+            ColorRgba::from(t.color()).write_css(out);
+            out.push(';');
+        }
+    }
+
     write_plugin_decls(out);
 
     if nativeview_tables::usage::scroll_used()
@@ -469,16 +483,7 @@ pub(super) fn write_visual_and_typography_css(
         write_interaction_css(inter, out);
     }
 
-    if let Some(t) = store.try_row::<Typography>(id) {
-        if let Some(tc_slot) = sem.map(|b| b.text_color).filter(|s| s.is_some()) {
-            out.push_str("color:");
-            write_semantic_color_var(tc_slot, out);
-            out.push(';');
-        } else if t.is_color_explicit() {
-            out.push_str("color:");
-            ColorRgba::from(t.color()).write_css(out);
-            out.push(';');
-        }
+    if let Some(t) = text {
         if t.is_font_size_explicit() {
             out.push_str("font-size:");
             crate::css::write_px(t.font_size(), out);
