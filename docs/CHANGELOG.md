@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Benchmark history and event capture
+
+- The December 7 capture keeps its 168 active metrics in `benchmarks/history.jsonl`. Its 12 `view_diff` measurements and `reactive_view/tier1_hot_patch_apply` are in [retired.jsonl](../benchmarks/retired.jsonl) with the original commit, machine, and values. When retiring a benchmark, move its measurements there under the same capture and remove the corresponding baseline keys.
+- The ABI event benchmark uses a custom gesture for its four-byte payload. Round-trip tests cover both the 16-event and 256-event batches.
+
+---
+
 ## CMake binding checks and focused Windows test runs
 
 - CMake runs ABI and per-crate generation in one `nativeview-abi-codegen --with-specs` invocation. Check mode covers build scripts and the explicit `nv_codegen_abi` target. Failed checks leave the last successful stamp intact.
