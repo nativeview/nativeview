@@ -9,6 +9,7 @@
 
 use nativeview_abi::num::{write_f32, write_u64};
 use nativeview_abi::ColorRgba;
+use nativeview_backend_web::css::filter::{write_filter_decl, FilterProperty};
 use nativeview_backend_web::css::{format_plugin_class, write_px, write_transform_decls, CssClassNaming, WriteCss};
 use nativeview_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
 use nativeview_motion::{
@@ -16,6 +17,7 @@ use nativeview_motion::{
     EasingCurve, IterationCount, MotionChannel, MotionPose, ReducedMotionBehavior, TranslateUnit,
     TRANSFORM_CHANNEL_BITS,
 };
+use nativeview_tables::filter::{Filter, FilterList};
 use nativeview_tables::transform::{safe_skew_deg, Transform2D};
 
 use crate::{legacy_fallback, write_easing_css, REDUCED_MOTION_COND};
@@ -391,6 +393,11 @@ pub fn starting_style_decls(pose: &MotionPose) -> Option<String> {
     }
     if let Some(tf) = pose.transform {
         write_transform_decls(&tf, true, &mut d);
+    }
+    if let Some(px) = pose.blur {
+        let px = if px.is_finite() { px.max(0.0) } else { 0.0 };
+        let list = if px > 0.0 { FilterList::from_slice(&[Filter::Blur(px)]) } else { FilterList::NONE };
+        write_filter_decl(FilterProperty::Filter, &list, true, &mut d);
     }
     (!d.is_empty()).then_some(d)
 }

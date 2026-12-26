@@ -452,3 +452,114 @@ fn skia_driver_and_declarative_hook_filter_trajectories_match_frame_for_frame() 
     }
     assert!(frames > 30, "the lists animated");
 }
+
+#[test]
+fn skia_driver_and_declarative_hook_blur_enter_exit_trajectories_match() {
+    use nativeview_tables::filter::{Filter, FilterList};
+    use crate::{update_presence_motion, write_starting_pose, ExitToken, FadeIn, FadeOut};
+
+    let blur_of = |v: &ChannelValues| match v.filter.as_slice() {
+        [] => 0.0,
+        [Filter::Blur(px)] => *px,
+        other => panic!("expected blur or none, got {other:?}"),
+    };
+
+    register_core_tables();
+    let enter = FadeIn::new().blur(4.0).duration_ms(120).easing(EasingCurve::Linear);
+    let exit = FadeOut::new().blur(4.0).duration_ms(120).easing(EasingCurve::Linear);
+    let enter_pose = enter.as_pose().expect("enter pose");
+    let exit_pose = exit.as_pose().expect("exit pose");
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Visual>(n).opacity(1.0);
+        write_starting_pose(&mut tx, n, Some(enter_pose));
+        update_presence_motion(&mut tx, n, |p| {
+            p.enter = Some(enter.spec);
+            p.exit = Some((exit_pose, exit.spec));
+        });
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut driver = MotionDriver::new();
+    let mut hook = DeclarativeMotionTickHook::new();
+    driver.after_commit(&store, &changes, &targets(&store));
+    hook.on_commit(&store, &changes);
+
+    // Enter: starts at blur(4.0) on frame 0 and de-blurs smoothly to none with frame-for-frame parity.
+    let d0 = driver_values(&driver, &store, node);
+    let h0 = hook_frame(&mut hook, &mut store, node);
+    assert_eq!(h0, d0, "enter frame 0 parity");
+    assert!((blur_of(&d0) - 4.0).abs() < 1e-4, "enter starts at blur(4.0), got {:?}", d0.filter);
+
+    let mut prev_blur = blur_of(&d0);
+    let mut enter_frames = 0usize;
+    loop {
+        driver.advance(DT);
+        let h = hook_frame(&mut hook, &mut store, node);
+        let d = driver_values(&driver, &store, node);
+        assert_eq!(h, d, "enter frame {enter_frames} parity");
+        let cur = blur_of(&d);
+        assert!(cur <= prev_blur + 1e-5, "enter blur decreases: {prev_blur} -> {cur}");
+        prev_blur = cur;
+        enter_frames += 1;
+        let idle = hook.active_node_count() == 0;
+        assert_eq!(idle, !driver.needs_next_frame(), "enter settles together on frame {enter_frames}");
+        if idle {
+            break;
+        }
+        assert!(enter_frames < 200);
+    }
+    assert!(enter_frames >= 10);
+    assert_eq!(driver.resolve_filter(node, false), None, "settled enter clears filter override");
+    assert_eq!(driver_values(&driver, &store, node).filter, FilterList::NONE);
+
+    // Exit: none -> blur(4.0) with frame-for-frame parity, then holds blur(4.0) on both drivers!
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        update_presence_motion(&mut tx, node, |p| p.exiting = Some(ExitToken::next()));
+        tx.commit_into(&mut changes);
+    }
+    driver.after_commit(&store, &changes, &targets(&store));
+    hook.on_commit(&store, &changes);
+    let d_exit0 = driver_values(&driver, &store, node);
+    let h_exit0 = hook_frame(&mut hook, &mut store, node);
+    assert_eq!(h_exit0, d_exit0, "exit frame 0 parity");
+    assert_eq!(blur_of(&d_exit0), 0.0, "exit starts at blur(0)");
+
+    let mut prev_blur = 0.0f32;
+    let mut exit_frames = 0usize;
+    loop {
+        driver.advance(DT);
+        let h = hook_frame(&mut hook, &mut store, node);
+        let d = driver_values(&driver, &store, node);
+        assert_eq!(h, d, "exit frame {exit_frames} parity");
+        let cur = blur_of(&d);
+        assert!(cur >= prev_blur - 1e-5, "exit blur increases: {prev_blur} -> {cur}");
+        prev_blur = cur;
+        exit_frames += 1;
+        let idle = hook.active_node_count() == 0;
+        assert_eq!(idle, !driver.needs_next_frame(), "exit settles together on frame {exit_frames}");
+        if idle {
+            break;
+        }
+        assert!(exit_frames < 200);
+    }
+    assert!(exit_frames >= 10);
+    assert_eq!(
+        driver.resolve_filter(node, false),
+        Some(FilterList::from_slice(&[Filter::Blur(4.0)])),
+        "settled exit must hold blur(4.0) on MotionDriver"
+    );
+    assert_eq!(
+        hook_frame(&mut hook, &mut store, node),
+        driver_values(&driver, &store, node),
+        "held exit pose matches on both drivers"
+    );
+}

@@ -99,17 +99,21 @@ impl DeclarativeMotionTickHook {
         }
     }
 
-    pub(super) fn take_exit_hold(&mut self, idx: usize) -> Option<super::record::MotionOverride> {
-        let state = self.slots.get_mut(idx).and_then(Option::as_mut)?;
-        state.pending_exit_hold = None;
-        let hold = state.exit_hold.take()?;
+    pub(super) fn take_exit_hold(&mut self, idx: usize) -> crate::engine::SettledGroups {
+        let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
+            return crate::engine::SettledGroups::default();
+        };
+        let mut groups = super::state::hold_groups(state.exit_hold.take());
+        if let Some(pending) = state.pending_exit_hold.take() {
+            groups.merge(pending.channels().without(state.channels.active_mask()).groups());
+        }
         if state.in_exit_hold_list {
             state.in_exit_hold_list = false;
             if let Some(pos) = self.exit_hold_slots.iter().position(|&s| s == idx) {
                 self.exit_hold_slots.swap_remove(pos);
             }
         }
-        Some(hold)
+        groups
     }
 
     pub(super) fn emit_settled(&mut self, id: NodeId, groups: crate::engine::SettledGroups, rect: bool) {

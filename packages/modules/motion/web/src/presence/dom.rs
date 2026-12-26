@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use js_sys::{Array, Object, Promise, Reflect};
 use nativeview_abi::hash::HashMap;
-use nativeview_motion::{settle_exit, ExitToken};
+use nativeview_motion::{settle_exit, ExitToken, MotionValues};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -106,23 +106,36 @@ pub(super) fn animate(el: &web_sys::Element, segment: &PresenceSegment, fill: Pr
         PresenceFill::Forwards => "forwards",
     };
     set(&options, "fill", &JsValue::from_str(fill));
+    let scale = f64::from(MotionValues::global().time_scale().max(1e-4));
     let anim = element_animate(el, &keyframes, &options);
+    if (scale - 1.0).abs() > 1e-6
+        && let Some(a) = anim.as_ref()
+    {
+        set(a.unchecked_ref(), "playbackRate", &JsValue::from_f64(scale));
+    }
     if let Some(token) = settle {
         let finished = anim.as_ref().and_then(|a| a.finished().ok());
-        settle_after(token, finished, duration + delay + SAFETY_MARGIN_MS);
+        settle_after(token, finished, (duration + delay) / scale + SAFETY_MARGIN_MS);
     }
 }
 
 /// Reports `token` once `el`'s finite CSS animations (its keyframe exit) finish, at the latest
 /// after `timeout_ms`.
 pub(super) fn await_keyframes(el: &web_sys::Element, token: ExitToken, timeout_ms: f64) {
+    let scale = f64::from(MotionValues::global().time_scale().max(1e-4));
     let finished = Array::new();
     for anim in element_animations(el) {
         let is_css_animation = Reflect::has(&anim, &JsValue::from_str("animationName")).unwrap_or(false);
-        if is_css_animation && let Ok(p) = anim.finished() {
-            finished.push(&p);
+        if is_css_animation {
+            if (scale - 1.0).abs() > 1e-6 {
+                set(anim.unchecked_ref(), "playbackRate", &JsValue::from_f64(scale));
+            }
+            if let Ok(p) = anim.finished() {
+                finished.push(&p);
+            }
         }
     }
     let all = (finished.length() > 0).then(|| Promise::all(&finished));
-    settle_after(token, all, timeout_ms);
+    let scaled_timeout = ((timeout_ms - SAFETY_MARGIN_MS).max(0.0) / scale) + SAFETY_MARGIN_MS;
+    settle_after(token, all, scaled_timeout);
 }

@@ -366,6 +366,87 @@ fn presence_exit_ticks_are_zero_alloc() {
 }
 
 #[test]
+fn presence_blur_enter_and_exit_ticks_are_zero_alloc() {
+    use nativeview_compositor::{CompositorFrameHook, NodeTargets};
+    use nativeview_engine::snapshots::VisualSnapshot;
+    use nativeview_motion::{
+        update_presence_motion, write_starting_pose, ExitToken, FadeIn, FadeOut, SpringSpec,
+    };
+    use nativeview_tables::transform::Transform2D;
+
+    let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let enter = FadeIn::new().blur(4.0).spring(SpringSpec::gentle());
+    let exit = FadeOut::new().blur(4.0).spring(SpringSpec::gentle());
+    let (enter_pose, enter_spec) = (enter.as_pose().expect("enter pose"), enter.spec);
+    let (exit_pose, exit_spec) = (exit.as_pose().expect("exit pose"), exit.spec);
+    let nodes: Vec<NodeId> = {
+        let mut tx = store.tx();
+        let nodes: Vec<NodeId> = (0..8).map(|_| tx.create()).collect();
+        tx.set_children(NodeId::ROOT, &nodes);
+        for &n in &nodes {
+            tx.edit::<Visual>(n).opacity(1.0);
+            write_starting_pose(&mut tx, n, Some(enter_pose));
+            update_presence_motion(&mut tx, n, |p| {
+                p.enter = Some(enter_spec);
+                p.exit = Some((exit_pose, exit_spec));
+            });
+        }
+        tx.commit_into(&mut changes);
+        nodes
+    };
+    let targets = |id: NodeId| NodeTargets {
+        visual: VisualSnapshot { opacity: store.try_row::<Visual>(id).map_or(1.0, |v| v.opacity()), ..VisualSnapshot::default() },
+        transform: Transform2D::IDENTITY,
+        border_shape: nativeview_store::ResourceId::NONE,
+        filter: nativeview_store::ResourceId::NONE,
+        backdrop_filter: nativeview_store::ResourceId::NONE,
+    };
+    let mut driver = MotionDriver::new();
+    driver.after_commit(&store, &changes, &targets);
+    let mut composite = Vec::with_capacity(64);
+    let mut paint = Vec::with_capacity(64);
+    assert!(driver.advance_collecting(1.0 / 120.0, &mut composite, &mut paint));
+    let ((), enter_stats) = measure_allocs(|| {
+        for _ in 0..30 {
+            composite.clear();
+            paint.clear();
+            assert!(driver.advance_collecting(1.0 / 120.0, &mut composite, &mut paint));
+            black_box(driver.resolve_filter(black_box(nodes[3]), false));
+        }
+    });
+    assert_eq!(enter_stats.allocs, 0, "entering blur MotionDriver ticks must not allocate");
+
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        for &n in &nodes {
+            update_presence_motion(&mut tx, n, |p| p.exiting = Some(ExitToken::next()));
+        }
+        tx.commit_into(&mut changes);
+    }
+    let targets = |id: NodeId| NodeTargets {
+        visual: VisualSnapshot { opacity: store.try_row::<Visual>(id).map_or(1.0, |v| v.opacity()), ..VisualSnapshot::default() },
+        transform: Transform2D::IDENTITY,
+        border_shape: nativeview_store::ResourceId::NONE,
+        filter: nativeview_store::ResourceId::NONE,
+        backdrop_filter: nativeview_store::ResourceId::NONE,
+    };
+    driver.after_commit(&store, &changes, &targets);
+    assert!(driver.advance_collecting(1.0 / 120.0, &mut composite, &mut paint));
+    let ((), exit_stats) = measure_allocs(|| {
+        for _ in 0..30 {
+            composite.clear();
+            paint.clear();
+            assert!(driver.advance_collecting(1.0 / 120.0, &mut composite, &mut paint));
+            black_box(driver.resolve_filter(black_box(nodes[3]), false));
+        }
+    });
+    assert_eq!(exit_stats.allocs, 0, "exiting blur MotionDriver ticks must not allocate");
+}
+
+#[test]
 fn motion_style_cascade_resolve_table_and_fast_skip_are_zero_alloc() {
     use nativeview_engine::InteractionTracker;
     use nativeview_layout::{NoResponsivePatches, StyleCascade};

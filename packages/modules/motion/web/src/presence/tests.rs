@@ -243,3 +243,57 @@ fn exit_interrupting_a_spring_entry_keeps_its_velocity() {
     assert!(seg.velocity < 0.0, "still rising when the exit starts");
     assert!((seg.velocity - expected).abs() < 1e-4, "velocity {} vs {expected}", seg.velocity);
 }
+
+#[test]
+fn presence_blur_enter_and_exit_emit_interpolated_waapi_filter_keyframes() {
+    use nativeview_motion::engine::Channel;
+    use nativeview_tables::filter::{Filter, FilterList};
+
+    // Timed enter: blur(4px) -> blur(0) (padded from none) + opacity 0 -> 1.
+    let (enter_pose, enter_spec) = split(FadeIn::new().blur(4.0).duration_ms(200).easing(EasingCurve::Linear));
+    let mut inp = inputs(PresenceMotion { enter: Some(enter_spec), ..PresenceMotion::default() });
+    inp.starting_pose = Some(enter_pose);
+    let (seg, fill, settle) = animate(plan_presence(None, &inp).0);
+    assert_eq!((fill, settle), (PresenceFill::Backwards, None));
+    assert!(seg.mask.contains(Channel::Filter) && seg.mask.contains(Channel::Opacity));
+    let (frames, easing) = seg.keyframes();
+    assert_eq!(easing, "linear");
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].props, vec![("opacity", "0".to_owned()), ("filter", "blur(4px)".to_owned())]);
+    assert_eq!(frames[1].props, vec![("opacity", "1".to_owned()), ("filter", "blur(0)".to_owned())]);
+    assert_eq!(seg.values_at(100.0).filter, FilterList::from_slice(&[Filter::Blur(2.0)]));
+
+    // Timed exit: none -> blur(4px) holds blur(4px) with fill: forwards.
+    let (exit_pose, exit_spec) = split(FadeOut::new().blur(4.0).duration_ms(160).easing(EasingCurve::EaseIn));
+    let token = ExitToken::next();
+    let exit_inp = inputs(PresenceMotion { exit: Some((exit_pose, exit_spec)), exiting: Some(token), ..PresenceMotion::default() });
+    let (seg, fill, settle) = animate(plan_presence(Some(PresenceRecord::default()), &exit_inp).0);
+    assert_eq!((fill, settle), (PresenceFill::Forwards, Some(token)));
+    let (frames, easing) = seg.keyframes();
+    assert_eq!(easing, "ease-in");
+    assert_eq!(frames[0].props, vec![("opacity", "1".to_owned()), ("filter", "blur(0)".to_owned())]);
+    assert_eq!(frames[1].props, vec![("opacity", "0".to_owned()), ("filter", "blur(4px)".to_owned())]);
+
+    // Spring blur-only exit sampled into WAAPI stops and interrupted mid-flight keeps blur velocity.
+    let (blur_pose, blur_spec) = split(EnterExitPreset::from(MotionPose::new().blur(6.0)).spring(SpringSpec::gentle()));
+    let exiting = PresenceMotion { exit: Some((blur_pose, blur_spec)), exiting: Some(ExitToken::next()), ..PresenceMotion::default() };
+    let (_, record) = plan_presence(Some(PresenceRecord::default()), &inputs(exiting));
+    let exit = record.segment.expect("blur spring exit");
+    let (frames, easing) = exit.keyframes();
+    assert_eq!(easing, "linear");
+    assert!(frames.len() >= 24);
+    assert_eq!(frames.first().unwrap().props, vec![("filter", "blur(0)".to_owned())]);
+    assert_eq!(frames.last().unwrap().props, vec![("filter", "blur(6px)".to_owned())]);
+    let elapsed = 120.0;
+    let (progress, rate) = exit.progress_at(elapsed);
+    let mut back = inputs(PresenceMotion { exiting: None, ..exiting });
+    back.elapsed_ms = Some(elapsed);
+    let (ret, fill, _) = animate(plan_presence(Some(record), &back).0);
+    assert_eq!(fill, PresenceFill::Backwards);
+    assert!((ret.velocity + rate / progress).abs() < 1e-4, "blur spring velocity preserved: {}", ret.velocity);
+    // Reduced motion zeroes blur presence animation when reduced_motion_instant is true.
+    let mut rm_inp = exit_inp;
+    rm_inp.reduced = true;
+    let (rm_seg, _, _) = animate(plan_presence(None, &rm_inp).0);
+    assert_eq!((rm_seg.duration_ms(), rm_seg.delay_ms()), (0.0, 0.0));
+}

@@ -226,6 +226,19 @@ pub fn interrupt_at(active: &ActiveAnimation, elapsed_s: f32) -> (f32, f32) {
     active.eval_at(elapsed_s)
 }
 
+/// Wall-clock `setTimeout` delay (ms) until an unbound finite animation finishes (`None` when
+/// `total_ms` is non-finite or negative; `Some(0)` once `elapsed_ms >= total_ms`).
+pub fn unbound_timeout_delay_ms(total_ms: f64, elapsed_ms: f64, time_scale: f32) -> Option<i32> {
+    if !total_ms.is_finite() || total_ms < 0.0 {
+        return None;
+    }
+    let elapsed = if elapsed_ms.is_finite() { elapsed_ms.max(0.0) } else { 0.0 };
+    let remaining = (total_ms - elapsed).max(0.0);
+    let scale = if time_scale.is_finite() { f64::from(time_scale).max(1e-4) } else { 1.0 };
+    let delay = (remaining / scale).ceil();
+    Some(delay.clamp(0.0, f64::from(i32::MAX)) as i32)
+}
+
 /// CSS property and value formatting of a bound channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChannelCss {

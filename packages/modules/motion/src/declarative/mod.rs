@@ -39,7 +39,7 @@ use crate::spring::MotionPreference;
 use crate::table::Motion;
 use layout::read_rect_specs;
 pub(crate) use source::MotionSource;
-use state::{hold_groups, MotionCommand, NodeMotionState, SharedMotionControl};
+use state::{MotionCommand, NodeMotionState, SharedMotionControl};
 
 pub use state::DeclarativeMotionHandle;
 
@@ -295,7 +295,7 @@ impl DeclarativeMotionTickHook {
         let mut cancelled = if state.presence_exit.is_some() {
             SettledGroups::default()
         } else {
-            hold_groups(self.take_exit_hold(idx))
+            self.take_exit_hold(idx)
         };
         let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
             return;

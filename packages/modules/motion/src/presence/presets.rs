@@ -117,6 +117,16 @@ impl EnterExitPreset {
         self
     }
 
+    /// Adds a Gaussian blur channel (`radius_px >= 0.0` in logical pixels) to a pose preset
+    /// (e.g. `FadeIn::new().blur(4.0)` also de-blurs on entry). No effect on keyframe presets.
+    #[must_use]
+    pub fn blur(mut self, radius_px: f32) -> Self {
+        if let PresetMotion::Pose(pose) = &mut self.motion {
+            *pose = pose.blur(radius_px);
+        }
+        self
+    }
+
     /// The pose of a pose preset.
     #[inline]
     pub fn as_pose(&self) -> Option<MotionPose> {
@@ -219,6 +229,12 @@ macro_rules! preset_builders {
             #[must_use]
             pub fn opacity(self, opacity: f32) -> EnterExitPreset {
                 EnterExitPreset::from(self).opacity(opacity)
+            }
+
+            /// [`EnterExitPreset::blur`].
+            #[must_use]
+            pub fn blur(self, radius_px: f32) -> EnterExitPreset {
+                EnterExitPreset::from(self).blur(radius_px)
             }
         }
     )*};

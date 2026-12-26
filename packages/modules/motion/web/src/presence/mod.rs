@@ -23,6 +23,7 @@ use std::sync::Mutex;
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::num::write_f32;
 use nativeview_abi::ColorRgba;
+use nativeview_backend_web::css::filter::write_filter_value;
 use nativeview_backend_web::css::{write_px, WriteCss};
 use nativeview_backend_web::WebSystemCommitCtx;
 use nativeview_motion::engine::{Channel, ChannelMask, ChannelValues};
@@ -32,6 +33,7 @@ use nativeview_motion::{
 };
 use nativeview_physics::{sample_spring_waapi_stops, WaapiStop};
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::filter::Filter;
 
 use crate::write_easing_css;
 
@@ -48,7 +50,7 @@ pub struct PresenceKeyframe {
     /// Offset in `[0, 1]`.
     pub offset: f32,
     /// Animated properties (`opacity`, `backgroundColor`, `borderColor`, `color`,
-    /// `borderRadius`, `transform`).
+    /// `borderRadius`, `transform`, `filter`).
     pub props: Vec<(&'static str, String)>,
 }
 
@@ -148,8 +150,15 @@ fn lerp_values(from: &ChannelValues, to: &ChannelValues, mask: ChannelMask, p: f
             Channel::Opacity => v.opacity = lerp_f32(from.opacity, to.opacity, p).clamp(0.0, 1.0),
             Channel::TextColor => v.text_color = lerp_color_rgba(from.text_color, to.text_color, p),
             Channel::Transform => v.transform = lerp_transform_2d(&from.transform, &to.transform, p),
-            // Presence poses never set corners or filter lists.
-            Channel::Corners | Channel::Filter | Channel::BackdropFilter => {}
+            Channel::Filter => {
+                v.filter = from
+                    .filter
+                    .interpolate(&to.filter, p)
+                    .unwrap_or_else(|| if p < 0.5 { from.filter } else { to.filter })
+                    .sanitized();
+            }
+            // Presence poses never set corners or backdrop filter lists.
+            Channel::Corners | Channel::BackdropFilter => {}
         }
     }
     v
@@ -193,8 +202,13 @@ fn write_props(mask: ChannelMask, v: &ChannelValues) -> Vec<(&'static str, Strin
                 s.push_str("deg)");
                 ("transform", s)
             }
-            // Presence poses never set corners or filter lists.
-            Channel::Corners | Channel::Filter | Channel::BackdropFilter => return None,
+            Channel::Filter => {
+                let mut s = String::new();
+                write_filter_value(&v.filter, &mut s);
+                ("filter", s)
+            }
+            // Presence poses never set corners or backdrop filter lists.
+            Channel::Corners | Channel::BackdropFilter => return None,
         }))
         .collect()
 }
@@ -320,18 +334,28 @@ pub fn plan_presence(prev: Option<PresenceRecord>, inp: &PresenceInputs) -> (Opt
 }
 
 /// Scalar components of the `mask` channels of `v` (`0` for the others): background, border and
-/// text color RGBA, border radius, opacity, and the transform's translate / scale / rotate.
-fn components(v: &ChannelValues, mask: ChannelMask) -> [f32; 19] {
-    let mut out = [0.0; 19];
+/// text color RGBA, border radius, opacity, transform translate / scale / rotate, and blur radius.
+fn components(v: &ChannelValues, mask: ChannelMask) -> [f32; 20] {
+    let mut out = [0.0; 20];
     let rgba = |c: ColorRgba| [c.r, c.g, c.b, c.a].map(f32::from);
     let tf = v.transform;
-    let parts: [(Channel, usize, &[f32]); 6] = [
+    let blur = v
+        .filter
+        .as_slice()
+        .iter()
+        .find_map(|f| match *f {
+            Filter::Blur(px) => Some(px),
+            _ => None,
+        })
+        .unwrap_or(0.0);
+    let parts: [(Channel, usize, &[f32]); 7] = [
         (Channel::Background, 0, &rgba(v.background)),
         (Channel::BorderColor, 4, &rgba(v.border_color)),
         (Channel::TextColor, 8, &rgba(v.text_color)),
         (Channel::BorderRadius, 12, &[v.border_radius]),
         (Channel::Opacity, 13, &[v.opacity]),
         (Channel::Transform, 14, &[tf.translate_x, tf.translate_y, tf.scale_x, tf.scale_y, tf.rotate_deg]),
+        (Channel::Filter, 19, &[blur]),
     ];
     for (ch, at, values) in parts {
         if mask.contains(ch) {

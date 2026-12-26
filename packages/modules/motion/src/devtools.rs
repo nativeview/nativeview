@@ -125,4 +125,26 @@ pub(crate) fn collect_node_channels_animations(
             settled: false,
         });
     }
+    if let Some(a) = channels.filter {
+        let p = a.progress().progress();
+        out.push(ActiveAnimationInfo {
+            node_id: nid,
+            label: "filter".to_owned(),
+            progress: p,
+            current_value: p,
+            target_value: 1.0,
+            settled: false,
+        });
+    }
+    if let Some(a) = channels.backdrop_filter {
+        let p = a.progress().progress();
+        out.push(ActiveAnimationInfo {
+            node_id: nid,
+            label: "backdrop-filter".to_owned(),
+            progress: p,
+            current_value: p,
+            target_value: 1.0,
+            settled: false,
+        });
+    }
 }

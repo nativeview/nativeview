@@ -320,3 +320,71 @@ fn suppress_transitions_mid_exit_holds_pose_and_reports_token_on_both_drivers() 
     assert_eq!(ov.opacity, 0.0, "exit pose remains held in ScenePublishOverrides");
     assert!(!out.settled_visual.contains(&node), "held visual group must not be marked settled");
 }
+
+#[test]
+fn blur_presence_exit_holds_interrupts_and_respects_reduced_motion() {
+    use nativeview_tables::filter::{Filter, FilterList};
+
+    let blur_px = |driver: &MotionDriver, store: &NodeStore, node: NodeId| match driver_values(driver, store, node).filter.as_slice() {
+        [] => 0.0,
+        [Filter::Blur(px)] => *px,
+        other => panic!("unexpected filter {other:?}"),
+    };
+
+    // 1. Mid-flight exit blur interruption returns smoothly to none with zero jump.
+    let (mut store, node, mut driver) = setup(FadeOut::new().blur(4.0).duration_ms(120));
+    let token = ExitToken::next();
+    let done = listen(token);
+    set_exiting(&mut store, &mut driver, node, Some(token));
+    for _ in 0..3 {
+        assert!(driver.advance(DT));
+    }
+    let mid_blur = blur_px(&driver, &store, node);
+    assert!(mid_blur > 0.2 && mid_blur < 3.8, "mid-exit blur: {mid_blur}");
+    crate::forget_exit(token);
+    set_exiting(&mut store, &mut driver, node, None);
+    assert!((blur_px(&driver, &store, node) - mid_blur).abs() < 1e-4, "no jump on interruption");
+    for _ in 0..30 {
+        driver.advance(DT);
+    }
+    assert!(!driver.needs_next_frame());
+    assert_eq!(driver.resolve_filter(node, false), None);
+    assert_eq!(blur_px(&driver, &store, node), 0.0);
+    assert!(!done.load(Ordering::SeqCst));
+
+    // 2. Reduced motion (`reduced_motion_instant(true)` default) snaps blur exit immediately and holds it.
+    let (mut store, node, mut driver) = setup(FadeOut::new().blur(4.0).duration_ms(200));
+    driver.set_reduce_animations(true);
+    let token = ExitToken::next();
+    let done = listen(token);
+    set_exiting(&mut store, &mut driver, node, Some(token));
+    assert!(done.load(Ordering::SeqCst), "reduced-motion blur exit settles on commit");
+    assert!(!driver.needs_next_frame());
+    assert_eq!(
+        driver.resolve_filter(node, false),
+        Some(FilterList::from_slice(&[Filter::Blur(4.0)])),
+        "snapped blur exit holds blur(4.0)"
+    );
+
+    // 3. Reduced motion enter (`reduced_motion_instant(true)`) skips blur completely.
+    register_core_tables();
+    let enter = crate::FadeIn::new().blur(4.0).duration_ms(200);
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Visual>(n).opacity(1.0);
+        write_starting_pose(&mut tx, n, enter.as_pose());
+        update_presence_motion(&mut tx, n, |p| p.enter = Some(enter.spec));
+        tx.commit_into(&mut changes);
+        n
+    };
+    let mut driver = MotionDriver::new();
+    driver.set_reduce_animations(true);
+    driver.after_commit(&store, &changes, &targets(&store));
+    assert!(!driver.needs_next_frame(), "reduced-motion enter skips blur animation");
+    assert_eq!(driver.resolve_filter(node, false), None, "no blur applied under reduced motion");
+    assert_eq!(opacity(&driver, &store, node), 1.0);
+}

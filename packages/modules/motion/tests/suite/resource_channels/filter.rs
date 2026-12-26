@@ -240,3 +240,160 @@ fn c_abi_hook_publishes_filter_lists_through_resource_payload() {
     let list = rt.with_scene(|_| rt.resource_filter(id)).expect("override payload");
     assert_eq!(list.as_slice(), &[Filter::Invert(0.5)]);
 }
+
+#[test]
+fn steady_presence_blur_enter_exit_ticks_do_not_allocate() {
+    use nativeview_motion::{
+        update_presence_motion, write_starting_pose, ExitToken, FadeIn, FadeOut,
+    };
+
+    let mut rt = make_runtime();
+    let _ = attach_declarative_motion(&mut rt);
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (mut enc, mut buf) = (WireEncoder::default(), Vec::new());
+
+    let enter = FadeIn::new().blur(4.0).duration_ms(2000).easing(EasingCurve::Linear);
+    let exit = FadeOut::new().blur(4.0).duration_ms(2000).easing(EasingCurve::Linear);
+    let node = {
+        let mut tx = src.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n).width(Length::points(100.0)).height(Length::points(100.0));
+        tx.edit::<Visual>(n).opacity(1.0);
+        write_starting_pose(&mut tx, n, enter.as_pose());
+        update_presence_motion(&mut tx, n, |p| {
+            p.enter = Some(enter.spec);
+            p.exit = Some((exit.as_pose().expect("pose"), exit.spec));
+        });
+        tx.commit_into(&mut changes);
+        n
+    };
+    submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
+    for i in 0..5 {
+        let _ = rt.tick_ex(1.0 / 120.0, 8 * (i + 1)).expect("warm enter");
+    }
+
+    let (enter_frames, enter_allocs) = count_allocs(|| {
+        let mut frames = 0usize;
+        for i in 0..24 {
+            let o = rt.tick_ex(1.0 / 120.0, 48 + 8 * i).expect("enter frame");
+            frames += usize::from(o.changed);
+            let guard = rt.acquire_scene().expect("acquire");
+            let row = read_table_row::<Visual>(guard.view(), node).expect("row");
+            let id = ResourceId(row[usize::from(FILTER)]);
+            assert!(guard.resource_payload(id).is_some());
+        }
+        frames
+    });
+    assert_eq!(enter_frames, 24);
+    assert_eq!(enter_allocs, 0, "steady-state presence blur enter ticks must not allocate");
+
+    // Switch into exit and verify steady-state exit ticks also allocate 0 bytes.
+    {
+        let mut tx = src.tx();
+        update_presence_motion(&mut tx, node, |p| p.exiting = Some(ExitToken::next()));
+        tx.commit_into(&mut changes);
+    }
+    submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
+    for i in 0..5 {
+        let _ = rt.tick_ex(1.0 / 120.0, 400 + 8 * i).expect("warm exit");
+    }
+    let (exit_frames, exit_allocs) = count_allocs(|| {
+        let mut frames = 0usize;
+        for i in 0..24 {
+            let o = rt.tick_ex(1.0 / 120.0, 448 + 8 * i).expect("exit frame");
+            frames += usize::from(o.changed);
+            let guard = rt.acquire_scene().expect("acquire");
+            let row = read_table_row::<Visual>(guard.view(), node).expect("row");
+            let id = ResourceId(row[usize::from(FILTER)]);
+            assert!(guard.resource_payload(id).is_some());
+        }
+        frames
+    });
+    assert_eq!(exit_frames, 24);
+    assert_eq!(exit_allocs, 0, "steady-state presence blur exit ticks must not allocate");
+}
+
+#[test]
+fn c_abi_pending_exit_hold_preserves_blur_when_filter_settles_before_transform() {
+    use crate::common::read_prop;
+    use nativeview_abi::{NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME};
+    use nativeview_motion::{write_presence_motion, ExitToken, MotionPose, PresenceMotion};
+    use nativeview_tables::tables::Transform;
+    use nativeview_tables::transform::Transform2D;
+
+    let rt = CAbiRuntime::new();
+    let _hook = rt.install_motion();
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (mut enc, mut buf) = (WireEncoder::default(), Vec::new());
+
+    let node = {
+        let mut tx = src.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n).width(Length::points(100.0)).height(Length::points(100.0));
+        tx.edit::<Visual>(n).opacity(1.0);
+        tx.edit::<Transform>(n).translate_y(0.0);
+        tx.commit_into(&mut changes);
+        n
+    };
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+    assert_eq!(rt.tick_ex(1.0 / 60.0, 0).demand, NV_TICK_DEMAND_IDLE);
+
+    // Filter animates normalized 0..1 while Transform animates 0..600 px, so Filter settles
+    // several frames before Transform under a bouncy spring: pending_exit_hold must keep
+    // OVERRIDE_RES_FILTER published without dropping blur for any frame.
+    let token = ExitToken::next();
+    {
+        let mut tx = src.tx();
+        let pose = MotionPose::new()
+            .opacity(0.0)
+            .transform(Transform2D::translate(0.0, 600.0))
+            .blur(4.0);
+        let spec = TransitionSpec::spring(TransitionProperty::All, SpringSpec::bouncy());
+        write_presence_motion(
+            &mut tx,
+            node,
+            PresenceMotion { exit: Some((pose, spec)), exiting: Some(token), ..PresenceMotion::default() },
+        );
+        tx.commit_into(&mut changes);
+    }
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+
+    let mut held_while_moving_frames = 0usize;
+    let mut settled = false;
+    for frame in 1u64..=300 {
+        let out = rt.tick_ex(1.0 / 60.0, frame * 16);
+        let (id, ty) = rt.with_scene(|v| {
+            let row = read_table_row::<Visual>(v, node).expect("visual row");
+            let ty = read_prop(v, node, Transform::TRANSLATE_Y).expect("translate_y");
+            (ResourceId(row[usize::from(FILTER)]), ty)
+        });
+        assert_eq!(
+            id.generation(),
+            ResourceId::PUBLISHED_GENERATION,
+            "frame {frame}: filter override must stay published while pending_exit_hold is active"
+        );
+        let list = rt.with_scene(|_| rt.resource_filter(id)).expect("override filter payload");
+        let blur_px = match list.as_slice() {
+            [Filter::Blur(px)] => *px,
+            other => panic!("frame {frame}: unexpected filter list {other:?}"),
+        };
+        assert!(blur_px > 0.0, "frame {frame}: blur must never drop to 0 during exit");
+        if out.demand == NV_TICK_DEMAND_NEXT_FRAME && (blur_px - 4.0).abs() < 1e-4 && (ty - 600.0).abs() > 0.05 {
+            held_while_moving_frames += 1;
+        }
+        if out.demand == NV_TICK_DEMAND_IDLE {
+            assert!((blur_px - 4.0).abs() < 1e-4, "settled exit hold keeps 4px blur");
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "spring exit must settle");
+    assert!(
+        held_while_moving_frames >= 1,
+        "expected Filter to settle before Transform to exercise pending_exit_hold (got {held_while_moving_frames} frames)"
+    );
+}

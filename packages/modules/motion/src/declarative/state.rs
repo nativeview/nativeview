@@ -424,13 +424,20 @@ impl NodeMotionState {
     /// Settle groups whose overrides this node currently publishes (animations or exit hold).
     pub(super) fn published_groups(&self) -> SettledGroups {
         let mut groups = hold_groups(self.exit_hold);
+        if let Some(pending) = self.pending_exit_hold {
+            groups.merge(pending.channels().groups());
+        }
         groups.merge(self.channels.active_mask().union(self.keyframes.visible()).groups());
         groups
     }
 
-    /// Presented values: target, then the exit hold, then running animations.
+    /// Presented values: target, then the exit hold (or pending exit hold), then running animations.
     pub(super) fn current_values(&self) -> ChannelValues {
-        let base = self.exit_hold.map_or(self.target, |h| read_channels(&h, self.target));
+        let base = self
+            .exit_hold
+            .map(|h| read_channels(&h, self.target))
+            .or_else(|| self.pending_exit_hold.map(|p| p.split(self.target).1))
+            .unwrap_or(self.target);
         self.channels.overlay(base)
     }
 
@@ -440,18 +447,20 @@ impl NodeMotionState {
         Some(NvLayoutRect { x, y, width, height })
     }
 
-    /// The node's full publish override: exit hold, then non-offloaded transition channels, then
-    /// non-offloaded keyframe animations (`box_size` resolves percent translations), then the
-    /// anchored rect and scroll-driven values. `None` when nothing is overridden on CPU.
+    /// The node's full publish override: exit hold, then non-offloaded transition channels (plus
+    /// already-settled channels of a pending exit hold), then non-offloaded keyframe animations
+    /// (`box_size` resolves percent translations), then the anchored rect and scroll-driven
+    /// values. `None` when nothing is overridden on CPU.
     pub(super) fn compose_override(&self, box_size: [f32; 2], caps: u32) -> Option<MotionOverride> {
         let mut ov = self.exit_hold.unwrap_or_else(|| MotionOverride::new(self.id));
-        let cpu_tr_mask = self
-            .channels
-            .active_mask()
-            .without(super::compositor::offloaded_transition_mask(self, caps));
+        let active_tr = self.channels.active_mask();
+        let cpu_tr_mask = active_tr.without(super::compositor::offloaded_transition_mask(self, caps));
+        let pending_held_mask = self
+            .pending_exit_hold
+            .map_or(ChannelMask::NONE, |p| p.channels().without(active_tr));
         let cpu_kf_only = ChannelMask::ALL.without(super::compositor::offloaded_keyframe_channels(self, caps));
         let (values, kf_mask) = self.keyframes.apply(self.current_values(), box_size, cpu_kf_only);
-        write_channels(&mut ov, cpu_tr_mask.union(kf_mask), &values);
+        write_channels(&mut ov, cpu_tr_mask.union(pending_held_mask).union(kf_mask), &values);
         if self.rect.is_active()
             && let Some(cur) = self.current_rect()
         {
@@ -532,18 +541,24 @@ impl NodeMotionState {
         let rect_settled = rect_finished && !self.rect.is_active();
 
         // Hold the exit pose as soon as its own channels stop: an unrelated channel still moving
-        // must not let them fall back to their authored values.
-        if let Some(exit_pose) = self.pending_exit_hold
-            && self.channels.active_mask().and(exit_pose.channels()).is_empty()
-        {
-            let hold = pose_to_override(self.id, exit_pose);
-            self.exit_hold = Some(hold);
-            self.pending_exit_hold = None;
-            let held = hold_groups(Some(hold));
-            settled.visual &= !held.visual;
-            settled.text &= !held.text;
-            settled.transform &= !held.transform;
-            moved = true;
+        // must not let them fall back to their authored values. While some exit channels are still
+        // moving, keep already-settled exit channels held (suppressing premature settle notices).
+        if let Some(exit_pose) = self.pending_exit_hold {
+            if self.channels.active_mask().and(exit_pose.channels()).is_empty() {
+                let hold = pose_to_override(self.id, exit_pose);
+                self.exit_hold = Some(hold);
+                self.pending_exit_hold = None;
+                let held = hold_groups(Some(hold));
+                settled.visual &= !held.visual;
+                settled.text &= !held.text;
+                settled.transform &= !held.transform;
+                moved = true;
+            } else {
+                let held = exit_pose.channels().groups();
+                settled.visual &= !held.visual;
+                settled.text &= !held.text;
+                settled.transform &= !held.transform;
+            }
         }
 
         StepReport {

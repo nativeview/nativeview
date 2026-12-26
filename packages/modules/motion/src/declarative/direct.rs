@@ -406,8 +406,23 @@ impl DeclarativeMotionTickHook {
 
     #[inline]
     pub(crate) fn resolve_filter_direct(&self, node: NodeId, backdrop: bool) -> Option<FilterList> {
-        let c = &self.slot_of(node)?.channels;
-        if backdrop { c.backdrop_filter } else { c.filter }.map(|a| a.current())
+        let slot = self.slot_of(node)?;
+        if backdrop {
+            return slot
+                .channels
+                .backdrop_filter
+                .map(|a| a.current())
+                .or_else(|| slot.exit_hold.and_then(|h| h.backdrop_filter));
+        }
+        slot.channels
+            .filter
+            .map(|a| a.current())
+            .or_else(|| slot.exit_hold.and_then(|h| h.filter))
+            .or_else(|| {
+                slot.pending_exit_hold
+                    .filter(|p| p.blur.is_some())
+                    .map(|p| p.split(ChannelValues::default()).1.filter)
+            })
     }
 }
 

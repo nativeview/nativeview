@@ -20,7 +20,7 @@ const FLAG_MASK: u32 = HAS_ENTER | HAS_EXIT | EXITING;
 const ENTER: usize = 3;
 const EXIT_SPEC: usize = ENTER + TRANSITION_STRIDE;
 const EXIT_POSE: usize = EXIT_SPEC + TRANSITION_STRIDE;
-/// `[flags, token_lo, token_hi, enter_spec(7), exit_spec(7), exit_pose(13)]`.
+/// `[flags, token_lo, token_hi, enter_spec(7), exit_spec(7), exit_pose(23)]`.
 const PRESENCE_WORDS: usize = EXIT_POSE + POSE_WORDS;
 
 /// Identifier of one exit request.

@@ -226,15 +226,20 @@ fn starting_style_compiles_every_pose_channel() {
         .border_color(ColorRgba::BLACK)
         .border_radius(12.0)
         .text_color(ColorRgba::WHITE)
-        .transform(Transform2D::translate(0.0, 16.0).with_scale(0.95));
+        .transform(Transform2D::translate(0.0, 16.0).with_scale(0.95))
+        .blur(3.5);
     let (class, decls) = compile_starting_style(&pose, R).expect("pose");
     assert!(class.starts_with("nv-ss-"), "{class}");
     assert_eq!(
         decls,
-        "opacity:0;background-color:#010203;border-color:#000000;color:#ffffff;border-radius:12px;transform:translate(0,16px) scale(0.95);"
+        "opacity:0;background-color:#010203;border-color:#000000;color:#ffffff;border-radius:12px;transform:translate(0,16px) scale(0.95);filter:blur(3.5px);"
     );
     let identity = MotionPose::new().transform(Transform2D::IDENTITY);
     assert_eq!(compile_starting_style(&identity, R).expect("pose").1, "transform:none;");
+    assert_eq!(compile_starting_style(&MotionPose::new().blur(4.0), R).expect("blur").1, "filter:blur(4px);");
+    assert_eq!(compile_starting_style(&MotionPose::new().blur(0.0), R).expect("zero blur").1, "filter:none;");
+    assert_eq!(compile_starting_style(&MotionPose::new().blur(-2.0), R).expect("neg blur").1, "filter:none;");
+    assert_eq!(compile_starting_style(&MotionPose::new().blur(f32::NAN), R).expect("nan blur").1, "filter:none;");
     assert!(compile_starting_style(&MotionPose::new(), R).is_none());
 }
 

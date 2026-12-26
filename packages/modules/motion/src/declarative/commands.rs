@@ -12,7 +12,7 @@ use crate::table::{TransitionProperty, TransitionSpec};
 use super::source::MotionSource;
 use crate::pose::MotionPose;
 
-use super::state::{hold_groups, pose_to_override, MotionCommand};
+use super::state::{pose_to_override, MotionCommand};
 use super::DeclarativeMotionTickHook;
 
 impl DeclarativeMotionTickHook {
@@ -90,11 +90,8 @@ impl DeclarativeMotionTickHook {
         if !self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == node) {
             return;
         }
-        if let Some(hold) = self.take_exit_hold(idx) {
-            self.emit_settled(node, hold_groups(Some(hold)), false);
-        } else if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) {
-            state.pending_exit_hold = None;
-        }
+        let cancelled = self.take_exit_hold(idx);
+        self.emit_settled(node, cancelled, false);
     }
 
     /// Animates slot `idx` from `from` to its authored values under `resolve`.
@@ -109,7 +106,7 @@ impl DeclarativeMotionTickHook {
         let Some(id) = self.slots.get(idx).and_then(Option::as_ref).map(|s| s.id) else {
             return;
         };
-        let mut cancelled = hold_groups(self.take_exit_hold(idx));
+        let mut cancelled = self.take_exit_hold(idx);
         let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
             return;
         };

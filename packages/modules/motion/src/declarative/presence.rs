@@ -57,7 +57,7 @@ impl DeclarativeMotionTickHook {
         let Some((id, cur)) = self.slots.get(idx).and_then(Option::as_ref).map(|s| (s.id, s.current_values())) else {
             return;
         };
-        let mut cancelled = hold_groups(self.take_exit_hold(idx));
+        let mut cancelled = self.take_exit_hold(idx);
         let pref = self.shared.preference();
         let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
             return;

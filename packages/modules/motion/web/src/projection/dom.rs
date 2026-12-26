@@ -368,10 +368,14 @@ fn launch(inst: u64, serial: u64, r: &mut Running, el: &Element, a: &ProjectionA
     set(&options, "duration", &JsValue::from_f64(a.duration_ms.max(0.0)));
     set(&options, "easing", &JsValue::from_str("linear"));
     set(&options, "fill", &JsValue::from_str(if a.hold { "forwards" } else { "none" }));
+    let scale = f64::from(nativeview_motion::MotionValues::global().time_scale().max(1e-4));
     let Some(anim) = element_animate(el, &keyframes(a), &options) else {
         r.restore(a.node);
         return;
     };
+    if (scale - 1.0).abs() > 1e-6 {
+        set(anim.unchecked_ref(), "playbackRate", &JsValue::from_f64(scale));
+    }
     if a.hold {
         call0(&anim, "persist");
     }

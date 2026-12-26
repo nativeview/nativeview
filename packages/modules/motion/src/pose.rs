@@ -3,6 +3,7 @@
 
 use nativeview_abi::{ColorRgba, Key64};
 use nativeview_store::{FlatResource, ValidatedWords};
+use nativeview_tables::filter::{Filter, FilterList};
 use nativeview_tables::tables::{BackfaceVisibility, TransformStyle};
 use nativeview_tables::transform::Transform2D;
 
@@ -24,6 +25,8 @@ pub struct MotionPose {
     pub text_color: Option<ColorRgba>,
     /// Optional 2D transform override for the enter/exit endpoint.
     pub transform: Option<Transform2D>,
+    /// Optional Gaussian blur radius in logical pixels (`>= 0.0`) for the enter/exit endpoint.
+    pub blur: Option<f32>,
 }
 
 impl MotionPose {
@@ -37,6 +40,7 @@ impl MotionPose {
             opacity: None,
             text_color: None,
             transform: None,
+            blur: None,
         }
     }
 
@@ -82,6 +86,13 @@ impl MotionPose {
         self
     }
 
+    /// Sets the pose Gaussian blur radius in logical pixels (`>= 0.0`).
+    #[inline]
+    pub const fn blur(mut self, radius_px: f32) -> Self {
+        self.blur = Some(radius_px);
+        self
+    }
+
     /// The channels this pose sets.
     #[inline]
     pub fn channels(self) -> ChannelMask {
@@ -107,13 +118,22 @@ impl MotionPose {
             text_color => TextColor,
             transform => Transform
         );
+        if let Some(px) = self.blur {
+            let px = if px.is_finite() { px.max(0.0) } else { 0.0 };
+            base.filter = if px > 0.0 {
+                FilterList::from_slice(&[Filter::Blur(px)])
+            } else {
+                FilterList::NONE
+            };
+            mask = mask.with(Channel::Filter);
+        }
         (mask, base)
     }
 }
 
 /// Words of an encoded [`StartingPose`]:
-/// `[mask, background, border_color, border_radius, opacity, text_color, tx, ty, sx, sy, rot, ox, oy, rx, ry, tz, persp, pox, poy, tf_flags, skew_x, skew_y]`.
-pub(crate) const POSE_WORDS: usize = 22;
+/// `[mask, background, border_color, border_radius, opacity, text_color, tx, ty, sx, sy, rot, ox, oy, rx, ry, tz, persp, pox, poy, tf_flags, skew_x, skew_y, blur]`.
+pub(crate) const POSE_WORDS: usize = 23;
 
 /// A node's mount entry pose (`nv.res.starting_pose`, CSS `@starting-style`): when a node is
 /// created with this pose on [`crate::Motion`], its first frame shows the pose and every set
@@ -172,15 +192,20 @@ pub(crate) fn decode_pose(w: &[u32]) -> MotionPose {
                 BackfaceVisibility::Visible
             },
         }),
+        blur: has(Channel::Filter).then(|| f(22)),
     }
 }
 
-/// Encodes `pose` as 22 words (an empty pose has `mask == 0`).
+/// Encodes `pose` as 23 words (an empty pose has `mask == 0`).
 pub(crate) fn encode_pose(pose: &MotionPose) -> [u32; POSE_WORDS] {
     let (mask, v) = pose.split(ChannelValues::default());
     let tf = v.transform;
     let tf_flags = u32::from(tf.transform_style == TransformStyle::Preserve3d)
         | (u32::from(tf.backface_visibility == BackfaceVisibility::Hidden) << 1);
+    let blur = match v.filter.as_slice().first() {
+        Some(&Filter::Blur(px)) => px,
+        _ => 0.0,
+    };
     [
         u32::from(mask.0),
         v.background.to_u32(),
@@ -204,16 +229,21 @@ pub(crate) fn encode_pose(pose: &MotionPose) -> [u32; POSE_WORDS] {
         tf_flags,
         tf.skew_x.to_bits(),
         tf.skew_y.to_bits(),
+        blur.to_bits(),
     ]
 }
 
-/// Whether `words` encode a pose (possibly empty) with finite channel values.
+/// Whether `words` encode a pose (possibly empty) with finite channel values and non-negative blur.
 pub(crate) fn validate_pose_words(words: &[u32]) -> bool {
     if words.len() != POSE_WORDS || words[0] >= (1 << Channel::ALL.len()) || (words[19] & !3) != 0 {
         return false;
     }
     let finite = |i: usize| f32::from_bits(words[i]).is_finite();
-    (3..=4).chain(6..19).chain(20..22).all(finite)
+    if !(3..=4).chain(6..19).chain(20..23).all(finite) {
+        return false;
+    }
+    let has_filter = words[0] & u32::from(ChannelMask::of(Channel::Filter).0) != 0;
+    !has_filter || f32::from_bits(words[22]) >= 0.0
 }
 
 impl StartingPose {
@@ -250,5 +280,87 @@ impl FlatResource for StartingPose {
     #[inline(always)]
     fn view(words: ValidatedWords<'_, Self>) -> StartingPoseView<'_> {
         StartingPoseView(words.as_slice())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_store::FlatResource;
+    use nativeview_tables::filter::{Filter, FilterList};
+    use nativeview_tables::transform::Transform2D;
+
+    use super::*;
+
+    fn round_trip_bytes(pose: MotionPose) -> Option<MotionPose> {
+        let mut words = Vec::new();
+        assert!(StartingPose(pose).write_words(&mut words));
+        assert_eq!(words.len(), POSE_WORDS);
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_ne_bytes()).collect();
+        StartingPose::decode_bytes(&bytes)
+    }
+
+    #[test]
+    fn blur_pose_encode_decode_round_trips_zero_and_positive() {
+        let zero = MotionPose::new().blur(0.0);
+        let (mask0, vals0) = zero.split(ChannelValues::default());
+        assert_eq!(mask0, ChannelMask::of(Channel::Filter));
+        assert_eq!(vals0.filter, FilterList::NONE);
+        assert_eq!(round_trip_bytes(zero), Some(zero));
+
+        let mid = MotionPose::new().blur(3.5);
+        let (mask_m, vals_m) = mid.split(ChannelValues::default());
+        assert_eq!(mask_m, ChannelMask::of(Channel::Filter));
+        assert_eq!(vals_m.filter, FilterList::from_slice(&[Filter::Blur(3.5)]));
+        assert_eq!(round_trip_bytes(mid), Some(mid));
+
+        let combined = MotionPose::new()
+            .opacity(0.0)
+            .transform(Transform2D::translate(0.0, 12.0).with_scale(0.96))
+            .blur(4.0);
+        assert_eq!(round_trip_bytes(combined), Some(combined));
+
+        let no_blur = MotionPose::new().opacity(0.5);
+        assert_eq!(round_trip_bytes(no_blur), Some(no_blur));
+        assert_eq!(round_trip_bytes(no_blur).unwrap().blur, None);
+    }
+
+    #[test]
+    fn blur_pose_split_sanitizes_negative_and_non_finite() {
+        for bad in [-4.0, -0.001, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let (mask, vals) = MotionPose::new().blur(bad).split(ChannelValues::default());
+            assert_eq!(mask, ChannelMask::of(Channel::Filter));
+            assert_eq!(vals.filter, FilterList::NONE, "bad blur {bad:?} must sanitize to NONE");
+            // Encoding sanitizes cleanly so StartingPose / PresenceMotion never drop valid resources.
+            assert_eq!(round_trip_bytes(MotionPose::new().blur(bad)), Some(MotionPose::new().blur(0.0)));
+        }
+    }
+
+    #[test]
+    fn validate_pose_words_rejects_nan_infinity_and_negative_blur() {
+        let valid = encode_pose(&MotionPose::new().blur(3.5));
+        assert!(validate_pose_words(&valid));
+        assert!(StartingPose::validate(&valid));
+
+        for (label, bits) in [
+            ("NaN", f32::NAN.to_bits()),
+            ("+Inf", f32::INFINITY.to_bits()),
+            ("-Inf", f32::NEG_INFINITY.to_bits()),
+            ("negative", (-0.5f32).to_bits()),
+            ("tiny negative", (-1e-6f32).to_bits()),
+        ] {
+            let mut bad = valid;
+            bad[22] = bits;
+            assert!(!validate_pose_words(&bad), "{label} blur must fail validate_pose_words");
+            assert!(!StartingPose::validate(&bad), "{label} blur must fail StartingPose::validate");
+            let bytes: Vec<u8> = bad.iter().flat_map(|w| w.to_ne_bytes()).collect();
+            assert_eq!(StartingPose::decode_bytes(&bytes), None, "{label} blur must fail decode_bytes");
+        }
+
+        // Truncated words (old 22-word format) must also be rejected.
+        assert!(!validate_pose_words(&valid[..22]));
+        // Even without Channel::Filter in mask, non-finite word 22 is rejected.
+        let mut no_filter_nan = encode_pose(&MotionPose::new().opacity(0.0));
+        no_filter_nan[22] = f32::NAN.to_bits();
+        assert!(!validate_pose_words(&no_filter_nan));
     }
 }

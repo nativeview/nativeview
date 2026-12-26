@@ -374,9 +374,13 @@ impl MotionValueArena {
             }
         }
         let slot = &mut self.slots[id.index()];
+        let had_anim = slot.anim.is_some();
         slot.live = false;
         slot.anim = None;
         slot.generation = slot.generation.wrapping_add(1);
+        if had_anim {
+            self.notify.push(idx);
+        }
         self.override_epoch = self.override_epoch.wrapping_add(1);
         self.order.retain(|&o| o != idx);
         self.free.push(idx);

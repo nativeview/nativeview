@@ -532,3 +532,33 @@ fn exit_settled_by_the_hook_asks_the_surface_for_work() {
     }
     assert!(!h.store().is_live(card), "the settled exit's unmount reached the surface");
 }
+
+#[test]
+fn noop_reconcile_allocates_nothing_and_leaves_children_unchanged() {
+    let (cap, out) = slot();
+    let mut h = Harness::new(MotionPreference::Full, move || {
+        let tick = Signal::new(0u32);
+        cap.set(Some(tick));
+        container(Presence::show(
+            PresenceMode::Sync,
+            move || {
+                let _ = tick.get();
+                true
+            },
+            || Node::new().exiting(FadeOut::new().duration_ms(100)),
+        ))
+    });
+    let tick = out.get().expect("signal");
+    let before = h.items();
+    // Warm reactive & effect scratch buffers once before measuring.
+    h.set(tick, 1);
+    assert_eq!(h.items(), before);
+
+    let ((), allocs) = nativeview_test_support::count_allocs(|| {
+        h.surface.in_root_scope(|| tick.set(2));
+        let changes = h.surface.reconcile(FrameId(99));
+        assert!(changes.created.is_empty() && changes.removed.is_empty() && changes.touched.is_empty());
+    });
+    assert_eq!(allocs, 0, "no-op Presence reconcile must allocate 0 times (got {allocs})");
+    assert_eq!(h.items(), before);
+}

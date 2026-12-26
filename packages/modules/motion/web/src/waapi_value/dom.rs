@@ -26,8 +26,9 @@ use web_sys::{Animation, Element};
 use crate::waapi_dom::{element_animate, element_hold, set};
 
 use super::{
-    channel_css, compile_waapi_track, format_channel_value, transform_group, ValueChain, WaapiDirection,
-    WaapiFill, WaapiKeyframePlan, WaapiValue, TRANSFORM_PROPERTIES_CSS, TRANSFORM_STYLE,
+    channel_css, compile_waapi_track, format_channel_value, transform_group,
+    unbound_timeout_delay_ms, ValueChain, WaapiDirection, WaapiFill, WaapiKeyframePlan,
+    WaapiValue, TRANSFORM_PROPERTIES_CSS, TRANSFORM_STYLE,
 };
 
 /// Consecutive macrotasks that retry bindings whose element is missing; later retries wait for
@@ -68,6 +69,25 @@ impl Drop for Running {
     }
 }
 
+/// `setTimeout` completing an active finite `MotionValue` animation that has no live DOM tracks.
+struct UnboundTimer {
+    handle: i32,
+    _cb: Closure<dyn FnMut()>,
+    serial: u32,
+    total_ms: f64,
+    started_now_ms: f64,
+    started_elapsed_ms: f64,
+    time_scale: f32,
+}
+
+impl Drop for UnboundTimer {
+    fn drop(&mut self) {
+        if let Some(window) = web_sys::window() {
+            window.clear_timeout_with_handle(self.handle);
+        }
+    }
+}
+
 struct Driver {
     values: MotionValues,
     root: Option<Element>,
@@ -75,6 +95,8 @@ struct Driver {
     /// Held `translate` / `scale` / `rotate` composition per node and bound
     /// [`transform_group`].
     composers: HashMap<(NodeId, usize), Animation>,
+    /// Completion timers for finite animations with no live WAAPI tracks.
+    unbound_timers: HashMap<MotionValueId, UnboundTimer>,
     /// Bindings whose element was not in the DOM yet.
     pending: Vec<(NodeId, MotionChannel)>,
     retry_queued: bool,
@@ -92,6 +114,7 @@ impl Driver {
         for (_, composer) in self.composers.drain() {
             composer.cancel();
         }
+        self.unbound_timers.clear();
         self.pending.clear();
     }
 }
@@ -124,6 +147,7 @@ pub fn install_motion_value_driver(values: MotionValues, root: Option<Element>) 
         root,
         running: HashMap::default(),
         composers: HashMap::default(),
+        unbound_timers: HashMap::default(),
         pending: Vec::new(),
         retry_queued: false,
         retries_left: 0,
@@ -143,6 +167,9 @@ pub fn install_motion_value_driver(values: MotionValues, root: Option<Element>) 
         with_driver(values, |d| {
             for b in a.bindings() {
                 d.apply(a, b.node, b.channel);
+            }
+            for id in a.ids() {
+                d.sync_unbound(a, id);
             }
         });
     });
@@ -196,12 +223,32 @@ impl MotionValueObserver for WebObserver {
         .flatten()
     }
 
-    fn time_scale_changed(&mut self, _arena: &MotionValueArena, time_scale: f32) {
+    fn time_scale_changed(&mut self, arena: &MotionValueArena, time_scale: f32) {
         let rate = JsValue::from_f64(f64::from(time_scale));
+        let now_ms = nativeview_backend_web::performance_now_ms();
         with_driver(self.values, |d| {
             for running in d.running.values() {
                 for anim in &running.tracks {
                     set(anim.unchecked_ref(), "playbackRate", &rate);
+                }
+            }
+            let active: Vec<(MotionValueId, u32, f64, f64)> = d
+                .unbound_timers
+                .drain()
+                .map(|(root, t)| {
+                    let wall_elapsed = t.started_elapsed_ms
+                        + (now_ms - t.started_now_ms).max(0.0) * f64::from(t.time_scale);
+                    let elapsed_ms = arena
+                        .animation(root)
+                        .map_or(wall_elapsed, |a| (f64::from(a.elapsed_s()) * 1000.0).max(wall_elapsed));
+                    (root, t.serial, t.total_ms, elapsed_ms)
+                })
+                .collect();
+            for (root, serial, total_ms, elapsed_ms) in active {
+                if arena.animation(root).is_some_and(|a| !a.is_finished())
+                    && arena.animation_serial(root) == serial
+                {
+                    d.schedule_unbound(root, serial, total_ms, elapsed_ms, time_scale, now_ms);
                 }
             }
         });
@@ -217,6 +264,75 @@ impl Driver {
         }
     }
 
+    fn cancel_unbound(&mut self, root: MotionValueId) {
+        self.unbound_timers.remove(&root);
+    }
+
+    fn schedule_unbound(
+        &mut self,
+        root: MotionValueId,
+        serial: u32,
+        total_ms: f64,
+        elapsed_ms: f64,
+        time_scale: f32,
+        now_ms: f64,
+    ) {
+        self.cancel_unbound(root);
+        let Some(delay_ms) = unbound_timeout_delay_ms(total_ms, elapsed_ms, time_scale) else {
+            return;
+        };
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let values = self.values;
+        let cb: Closure<dyn FnMut()> = Closure::new(move || {
+            let fired = with_driver(values, |d| {
+                d.unbound_timers
+                    .get(&root)
+                    .is_some_and(|t| t.serial == serial)
+                    .then(|| d.unbound_timers.remove(&root))
+                    .flatten()
+            })
+            .flatten();
+            drop(fired);
+            values.with_arena(|a| a.finish_presented(root, serial));
+        });
+        if let Ok(handle) =
+            window.set_timeout_with_callback_and_timeout_and_arguments_0(cb.as_ref().unchecked_ref(), delay_ms)
+        {
+            self.unbound_timers.insert(
+                root,
+                UnboundTimer {
+                    handle,
+                    _cb: cb,
+                    serial,
+                    total_ms,
+                    started_now_ms: now_ms,
+                    started_elapsed_ms: elapsed_ms,
+                    time_scale,
+                },
+            );
+        }
+    }
+
+    fn sync_unbound(&mut self, arena: &MotionValueArena, root: MotionValueId) {
+        let Some(active) = arena.animation(root).filter(|a| !a.is_finished()) else {
+            self.cancel_unbound(root);
+            return;
+        };
+        let total_ms = f64::from(active.duration_s()) * 1000.0;
+        let has_live_tracks = self.running.values().any(|r| r.root == root && !r.tracks.is_empty());
+        if !total_ms.is_finite() || has_live_tracks {
+            self.cancel_unbound(root);
+            return;
+        }
+        let serial = arena.animation_serial(root);
+        let elapsed_ms = f64::from(active.elapsed_s()) * 1000.0;
+        let time_scale = arena.time_scale();
+        let now_ms = nativeview_backend_web::performance_now_ms();
+        self.schedule_unbound(root, serial, total_ms, elapsed_ms, time_scale, now_ms);
+    }
+
     /// Re-applies every binding fed by animated root `root` (and retries pending bindings).
     fn refresh_root(&mut self, arena: &MotionValueArena, root: MotionValueId) {
         for b in arena.bindings() {
@@ -225,6 +341,7 @@ impl Driver {
             }
         }
         self.retry_pending(arena);
+        self.sync_unbound(arena, root);
     }
 
     fn retry_pending(&mut self, arena: &MotionValueArena) {
@@ -236,15 +353,20 @@ impl Driver {
     }
 
     fn release(&mut self, arena: &MotionValueArena, node: NodeId, channel: MotionChannel) {
-        if let Some(running) = self.running.remove(&(node, channel)) {
+        let prev_root = self.running.remove(&(node, channel)).map(|running| {
+            let root = running.root;
             running.cancel();
-        }
+            root
+        });
         self.pending.retain(|&p| p != (node, channel));
         if let Some(group) = transform_group(channel)
             && !arena.bindings_of(node).iter().any(|b| transform_group(b.channel) == Some(group))
             && let Some(composer) = self.composers.remove(&(node, group))
         {
             composer.cancel();
+        }
+        if let Some(root) = prev_root {
+            self.sync_unbound(arena, root);
         }
     }
 
@@ -272,16 +394,32 @@ impl Driver {
 
     fn apply(&mut self, arena: &MotionValueArena, node: NodeId, channel: MotionChannel) {
         let previous = self.running.remove(&(node, channel));
+        let prev_root = previous.as_ref().map(|r| r.root);
         let Some(binding) = arena.bindings_of(node).iter().find(|b| b.channel == channel) else {
             if let Some(previous) = previous {
                 previous.cancel();
             }
+            if let Some(r) = prev_root {
+                self.sync_unbound(arena, r);
+            }
             return;
         };
         let Some((root, chain)) = ValueChain::resolve(arena, MotionValueId(binding.value)) else {
+            if let Some(previous) = previous {
+                previous.cancel();
+            }
+            if let Some(r) = prev_root {
+                self.sync_unbound(arena, r);
+            }
             return;
         };
         let Some(el) = self.element(node) else {
+            if let Some(previous) = previous {
+                previous.cancel();
+            }
+            if let Some(r) = prev_root {
+                self.sync_unbound(arena, r);
+            }
             self.defer(node, channel);
             return;
         };
@@ -329,7 +467,16 @@ impl Driver {
                 running.on_finish = Some(on_finish);
             }
         }
+        let has_tracks = !running.tracks.is_empty();
         self.running.insert((node, channel), running);
+        if has_tracks {
+            self.cancel_unbound(root);
+        } else {
+            self.sync_unbound(arena, root);
+        }
+        if let Some(r) = prev_root.filter(|&r| r != root) {
+            self.sync_unbound(arena, r);
+        }
     }
 
     /// Retries `(node, channel)` after the current task, once its element is committed. A newly

@@ -20,7 +20,10 @@ fn presence_motion_round_trips_every_field() {
     let token = ExitToken::next();
     let full = PresenceMotion {
         enter: Some(TransitionSpec::all(240).delay_ms(30)),
-        exit: Some((MotionPose::new().opacity(0.0).transform(Transform2D::scale(0.9)), TransitionSpec::spring(crate::TransitionProperty::All, SpringSpec::snappy()))),
+        exit: Some((
+            MotionPose::new().opacity(0.0).transform(Transform2D::scale(0.9)).blur(3.5),
+            TransitionSpec::spring(crate::TransitionProperty::All, SpringSpec::snappy()),
+        )),
         exiting: Some(token),
     };
     let w = words(&full);
@@ -48,7 +51,7 @@ fn presence_motion_rejects_malformed_words() {
     stray_spec[4] = 1;
     assert!(!PresenceMotion::validate(&stray_spec), "spec words without their flag");
     let mut stray_pose = w.clone();
-    let pose_at = w.len() - 13;
+    let pose_at = w.len() - crate::pose::POSE_WORDS;
     stray_pose[pose_at] = 1;
     assert!(!PresenceMotion::validate(&stray_pose), "exit pose words without HAS_EXIT");
     stray_pose[pose_at] = 0;
@@ -142,12 +145,24 @@ fn presets_carry_their_pose_and_timing() {
     assert_eq!(sprung.spec.duration_ms.0, (SpringSpec::bouncy().settle_duration_s() * 1000.0).round() as u32);
     let faded = SlideOutDown::new().opacity(0.0);
     assert_eq!(faded.as_pose().and_then(|p| p.opacity), Some(0.0));
+    let blurred = FadeIn::new().blur(3.0);
+    assert_eq!(blurred.as_pose(), Some(MotionPose::new().opacity(0.0).blur(3.0)));
+    assert!(blurred.spec.reduced_motion_instant);
+    let chained = SlideInUp::by(12.0).opacity(0.0).blur(2.5).duration_ms(260);
+    assert_eq!(chained.as_pose().and_then(|p| p.blur), Some(2.5));
+    assert_eq!(chained.as_pose().and_then(|p| p.opacity), Some(0.0));
+    let from_pose = EnterExitPreset::pose(MotionPose::new().opacity(0.0).blur(2.5), 200);
+    assert_eq!(from_pose.as_pose(), Some(MotionPose::new().opacity(0.0).blur(2.5)));
 }
 
 #[test]
 fn keyframe_presets_play_once_with_the_preset_timing() {
     let wiggle = AnimationSpec::new("wiggle", 600, [KeyframeStep::at(0.5).rotate_deg(8.0)]).infinite();
-    let preset = EnterExitPreset::keyframes(wiggle).duration_ms(300).delay_ms(20).easing(EasingCurve::Linear);
+    let preset = EnterExitPreset::keyframes(wiggle)
+        .blur(4.0)
+        .duration_ms(300)
+        .delay_ms(20)
+        .easing(EasingCurve::Linear);
     assert_eq!(preset.as_pose(), None);
     let anim = preset.animation().expect("keyframes");
     assert_eq!(anim.iteration_count, IterationCount::Finite(1.0), "infinite exits would never settle");

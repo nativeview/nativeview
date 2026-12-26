@@ -116,3 +116,19 @@ fn non_finite_spring_targets_compile_onto_the_sanitized_curve() {
     assert!(plan.tracks[0].keyframes.iter().all(|k| scalar(k.value).is_finite()));
     assert_eq!(plan.end, Some(WaapiValue::Scalar(0.0)));
 }
+
+#[test]
+fn unbound_timeout_delay_ms_scales_and_clamps_safely() {
+    assert_eq!(unbound_timeout_delay_ms(500.0, 0.0, 1.0), Some(500));
+    assert_eq!(unbound_timeout_delay_ms(500.0, 100.0, 1.0), Some(400));
+    assert_eq!(unbound_timeout_delay_ms(f64::INFINITY, 0.0, 1.0), None);
+    assert_eq!(unbound_timeout_delay_ms(f64::NAN, 0.0, 1.0), None);
+    assert_eq!(unbound_timeout_delay_ms(-10.0, 0.0, 1.0), None);
+    assert_eq!(unbound_timeout_delay_ms(500.0, 500.0, 1.0), Some(0));
+    assert_eq!(unbound_timeout_delay_ms(500.0, 750.0, 0.25), Some(0));
+    assert_eq!(unbound_timeout_delay_ms(500.0, 100.0, 0.25), Some(1600));
+    assert_eq!(unbound_timeout_delay_ms(500.0, 100.0, 2.0), Some(200));
+    assert_eq!(unbound_timeout_delay_ms(100.0, 0.0, 0.0), Some(1_000_000));
+    assert_eq!(unbound_timeout_delay_ms(100.0, 0.0, -2.0), Some(1_000_000));
+    assert_eq!(unbound_timeout_delay_ms(1e15, 0.0, 0.0), Some(i32::MAX));
+}

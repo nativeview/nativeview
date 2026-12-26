@@ -179,6 +179,16 @@ struct Core<K: 'static> {
 
 impl<K: Eq + Hash + Clone + 'static> Core<K> {
     fn reconcile(&mut self, cx: &mut MountCx<'_>, keys: &[K], render: &dyn Fn(usize, &K) -> AnyView) {
+        if self.entries.len() == keys.len()
+            && self.entries.iter().zip(keys).all(|(e, k)| !e.shared.is_exiting() && e.key == *k)
+        {
+            if self.mode == PresenceMode::PopLayout {
+                for i in 0..self.entries.len() {
+                    self.observe_roots(cx, i);
+                }
+            }
+            return;
+        }
         self.index.clear();
         self.index.extend(keys.iter().map(|k| (k.clone(), ())));
         let mut anchor: Option<K> = None;
