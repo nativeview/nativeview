@@ -386,13 +386,13 @@ fn nvdelta_round_trips_achieves_high_compression_and_rejects_wrong_base_and_tamp
     let mut wrong_base = base.clone();
     wrong_base[0] ^= 0x01;
     let err = decode_nvdelta(&wrong_base, &delta).expect_err("wrong base rejected");
-    assert!(err.contains("base SHA-256 mismatch"), "unexpected error: {err}");
+    assert!(err.contains("base sha256 mismatch"), "unexpected error: {err}");
 
     // Tampered target SHA-256 in header (bytes 64..96 of 96-byte NVDELTA1 header) must fail.
     let mut bad_sha_delta = delta.clone();
     bad_sha_delta[70] ^= 0xFF;
     let err = decode_nvdelta(&base, &bad_sha_delta).expect_err("tampered target sha rejected");
-    assert!(err.contains("target SHA-256 mismatch"), "unexpected error: {err}");
+    assert!(err.contains("target sha256 mismatch"), "unexpected error: {err}");
 
     // Tampered zstd payload bytes must fail.
     let mut bad_payload = delta.clone();

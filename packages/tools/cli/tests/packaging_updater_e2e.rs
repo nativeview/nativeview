@@ -99,8 +99,10 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     let (stage_lin_v1, stage_lin_v2) = (root.join("stage/linux-v1"), root.join("stage/linux-v2"));
     fs::create_dir_all(&stage_lin_v1).unwrap();
     fs::create_dir_all(&stage_lin_v2).unwrap();
-    let bin_v1 = make_synthetic_payload(7, 256 * 1024, &[]);
-    let bin_v2 = make_synthetic_payload(7, 256 * 1024, &[(1024, 0xAA), (8192, 0xBB), (65_536, 0xCC)]);
+    let mut bin_v1 = make_synthetic_payload(7, 256 * 1024, &[]);
+    let mut bin_v2 = make_synthetic_payload(7, 256 * 1024, &[(1024, 0xAA), (8192, 0xBB), (65_536, 0xCC)]);
+    bin_v1[..4].copy_from_slice(b"\x7fELF");
+    bin_v2[..4].copy_from_slice(b"\x7fELF");
     fs::write(stage_lin_v1.join("acme-studio"), &bin_v1).unwrap();
     fs::write(stage_lin_v2.join("acme-studio"), &bin_v2).unwrap();
     fs::write(stage_lin_v1.join("libnativeview_updater.so"), b"\x7fELF-updater-v1").unwrap();
@@ -467,12 +469,43 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     let expected_delta_url = layout.artifact_url(delta_file.file_name().unwrap().to_str().unwrap());
     assert_eq!(native_info.delta_url.as_deref(), Some(expected_delta_url.as_str()));
 
-    let staged_native_path = native_engine
-        .download_sync(&native_info.update_id)
-        .expect("production engine download + NVDELTA1 reconstruction over loopback HTTP");
-    let reconstructed_bytes = fs::read(&staged_native_path).expect("read reconstructed v2.0.0");
-    let expected_v2_bytes = fs::read(&v2_delta_dst).expect("read expected v2.0.0");
-    assert_eq!(reconstructed_bytes, expected_v2_bytes, "reconstructed v2.0.0 must match bit-for-bit");
+    let staged_native_path = PathBuf::from(
+        native_engine
+            .download_sync(&native_info.update_id)
+            .expect("production engine download + NVDELTA1 reconstruction + materialization over loopback HTTP"),
+    );
+    let expected_v2_bytes = fs::read(&v2_delta_dst).expect("read expected v2.0.0 archive");
+    let reconstructed_archive = nativeview_cli::release::apply_nvdelta(
+        &fs::read(&v1_delta_src).expect("read v1.0.0 archive"),
+        &fs::read(&delta_file).expect("read .nvdelta"),
+    )
+    .expect("single-sourced NVDELTA1 reconstruction");
+    assert_eq!(reconstructed_archive, expected_v2_bytes, "reconstructed v2.0.0 archive must match bit-for-bit");
+    #[cfg(target_os = "macos")]
+    {
+        assert!(
+            staged_native_path.is_dir()
+                && staged_native_path.extension().and_then(|e| e.to_str()) == Some("app"),
+            "macOS production stager must materialize extracted .app bundle, got {}",
+            staged_native_path.display()
+        );
+        assert!(staged_native_path.join("Contents/MacOS/acme-studio").is_file());
+        assert!(staged_native_path.join("Contents/Frameworks/libnativeview_updater.dylib").is_file());
+        let materialized_cfg = fs::read_to_string(
+            staged_native_path.join("Contents/Resources").join(UPDATER_CONFIG_FILENAME),
+        )
+        .expect("materialized v2.0.0 embedded config");
+        assert!(materialized_cfg.contains("\"2.0.0\""), "expected v2.0.0 in {materialized_cfg}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let materialized_bytes = fs::read(&staged_native_path).expect("read materialized executable");
+        assert!(
+            materialized_bytes.starts_with(b"\x7fELF"),
+            "Linux production stager must materialize ELF executable, never raw .tar.zst"
+        );
+        assert_eq!(materialized_bytes, bin_v2, "materialized v2.0.0 binary must match bit-for-bit");
+    }
 
     // 6. Real compiled child-process DesktopSwapper swap (1.0.0 -> 2.0.0) & crash rollback (2.0.0 -> 2.0.1-bad).
     exercise_real_process_swap_and_rollback(root);
@@ -495,16 +528,19 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     assert_eq!(fs::read(staged_ota_dir.join("app.wasm")).unwrap(), wasm_bytes);
     assert_eq!(fs::read(staged_ota_dir.join("assets/greeting.txt")).unwrap(), greeting_bytes);
 
+    let asset_manifest_bytes = fs::read(&assets_manifest_path).unwrap();
+    let asset_manifest_sha = sha256_hex(&asset_manifest_bytes);
     let mut slots = OtaSlotManager::open_scoped(
         root.join("ota-slot-test"), "com.acme.studio", "stable", "1.0.0", 1, None, "fp-e2e-1",
     )
     .expect("open scoped OtaSlotManager");
     let slot_a = slots
-        .stage_and_activate(
+        .stage_and_activate_with_assets_manifest(
             &ota_info.update_id, "2.0.0", 2, &wasm_bytes, &wasm_sha,
+            Some(&asset_manifest_bytes), Some(&asset_manifest_sha),
             &[("greeting.txt", &greeting_bytes)],
         )
-        .expect("stage slot A");
+        .expect("stage authenticated slot A");
     assert_eq!(slot_a, SlotId::A);
     let boot_a = slots.resolve_boot_slot().expect("resolve boot slot A");
     assert_eq!(boot_a.slot, Some(SlotId::A));
