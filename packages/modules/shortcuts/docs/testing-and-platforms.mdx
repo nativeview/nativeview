@@ -458,17 +458,17 @@ If your test runs against `SurfaceRuntime` (with `features = ["runtime"]`), inst
 
 ### Browser-Reserved Shortcuts (Web)
 
-On Web (`wasm32`), `nativeview-shortcuts-web` attaches a `WebTableSystem` and `InputInterceptor` that sets `prevent_default` synchronously during `keydown`. That intercepts page-level browser actions such as <Kbd>⌘S</Kbd> / <Kbd>Ctrl+S</Kbd> (Save Page), <Kbd>⌘K</Kbd> / <Kbd>Ctrl+K</Kbd> (address bar focus), <Kbd>⌘P</Kbd> / <Kbd>Ctrl+P</Kbd> (Print), and `/` (Firefox Quick Find).
+On Web (`wasm32`), `nativeview-shortcuts-web` attaches a `WebTableSystem` and `InputInterceptor` that sets `prevent_default` synchronously during `keydown`. That intercepts page-level browser actions such as <Kbd keys="⌘S" /> / <Kbd keys="Ctrl+S" /> (Save Page), <Kbd keys="⌘K" /> / <Kbd keys="Ctrl+K" /> (address bar focus), <Kbd keys="⌘P" /> / <Kbd keys="Ctrl+P" /> (Print), and `/` (Firefox Quick Find).
 
 <Callout kind="warning">
-Browsers reserve window- and tab-management chords such as <Kbd>⌘W</Kbd> / <Kbd>Ctrl+W</Kbd> (close tab), <Kbd>⌘T</Kbd> / <Kbd>Ctrl+T</Kbd> (new tab), <Kbd>⌘N</Kbd> / <Kbd>Ctrl+N</Kbd> (new window), and <Kbd>⌘Q</Kbd> / <Kbd>Ctrl+Shift+T</Kbd> at the browser chrome level. Those events either never reach JavaScript or cannot be cancelled with `preventDefault()`. Pick alternative chords for web-deployed apps.
+Browsers reserve window- and tab-management chords such as <Kbd keys="⌘W" /> / <Kbd keys="Ctrl+W" /> (close tab), <Kbd keys="⌘T" /> / <Kbd keys="Ctrl+T" /> (new tab), <Kbd keys="⌘N" /> / <Kbd keys="Ctrl+N" /> (new window), and <Kbd keys="⌘Q" /> / <Kbd keys="Ctrl+Shift+T" /> at the browser chrome level. Those events either never reach JavaScript or cannot be cancelled with `preventDefault()`. Pick alternative chords for web-deployed apps.
 </Callout>
 
 ### Text-Input Focus Suppression
 
 All `ShortcutSpec` constructors default to `ShortcutInputPolicy::BlockInTextInput`. When `ShortcutInput::in_text_input` is `true` (focus is inside a text input, textarea, or contenteditable element), shortcuts are skipped so single-key navigation (like `J`, `K`, `/`, or `?`) never steals typed characters.
 
-Opt in explicitly with `.allow_in_text_input()` only for chords that users expect to work inside text fields, such as <Kbd>⌘K</Kbd> / <Kbd>Ctrl+K</Kbd>, <Kbd>⌘S</Kbd> / <Kbd>Ctrl+S</Kbd>, and <Kbd>Esc</Kbd>.
+Opt in explicitly with `.allow_in_text_input()` only for chords that users expect to work inside text fields, such as <Kbd keys="⌘K" /> / <Kbd keys="Ctrl+K" />, <Kbd keys="⌘S" /> / <Kbd keys="Ctrl+S" />, and <Kbd keys="Esc" />.
 
 ### IME Composition
 
@@ -486,16 +486,16 @@ Both `ShortcutRegistry::resolve` and `ActiveShortcuts::matches_prevent_default` 
 
 | Modifier / Key | `PlatformKeyStyle::Apple` | `PlatformKeyStyle::Standard` |
 | :--- | :--- | :--- |
-| `ModFlags::PRIMARY` | <Kbd>⌘</Kbd> | <Kbd>Ctrl+</Kbd> |
-| `ModFlags::CTRL` | <Kbd>⌃</Kbd> | <Kbd>Ctrl+</Kbd> |
-| `ModFlags::ALT` | <Kbd>⌥</Kbd> | <Kbd>Alt+</Kbd> |
-| `ModFlags::SHIFT` | <Kbd>⇧</Kbd> | <Kbd>Shift+</Kbd> |
-| `ModFlags::META` | <Kbd>⌘</Kbd> | <Kbd>Meta+</Kbd> |
-| `NamedShortcutKey::Enter` | <Kbd>↩</Kbd> | <Kbd>Enter</Kbd> |
-| `NamedShortcutKey::Escape` | <Kbd>⎋</Kbd> | <Kbd>Esc</Kbd> |
-| `NamedShortcutKey::Tab` | <Kbd>⇥</Kbd> | <Kbd>Tab</Kbd> |
-| `NamedShortcutKey::Backspace` | <Kbd>⌫</Kbd> | <Kbd>Backspace</Kbd> |
-| `NamedShortcutKey::Delete` | <Kbd>⌦</Kbd> | <Kbd>Del</Kbd> |
+| `ModFlags::PRIMARY` | <Kbd keys="⌘" /> | <Kbd keys="Ctrl+" /> |
+| `ModFlags::CTRL` | <Kbd keys="⌃" /> | <Kbd keys="Ctrl+" /> |
+| `ModFlags::ALT` | <Kbd keys="⌥" /> | <Kbd keys="Alt+" /> |
+| `ModFlags::SHIFT` | <Kbd keys="⇧" /> | <Kbd keys="Shift+" /> |
+| `ModFlags::META` | <Kbd keys="⌘" /> | <Kbd keys="Meta+" /> |
+| `NamedShortcutKey::Enter` | <Kbd keys="↩" /> | <Kbd keys="Enter" /> |
+| `NamedShortcutKey::Escape` | <Kbd keys="⎋" /> | <Kbd keys="Esc" /> |
+| `NamedShortcutKey::Tab` | <Kbd keys="⇥" /> | <Kbd keys="Tab" /> |
+| `NamedShortcutKey::Backspace` | <Kbd keys="⌫" /> | <Kbd keys="Backspace" /> |
+| `NamedShortcutKey::Delete` | <Kbd keys="⌦" /> | <Kbd keys="Del" /> |
 
 On Apple platforms, modifiers are concatenated without `+` in Apple's standard order (`⌃⌥⇧⌘`), so `PRIMARY | SHIFT` + `KeyP` formats as `⇧⌘P`. On Standard platforms, modifiers are joined with `+` (`Ctrl+Shift+P`).
 
