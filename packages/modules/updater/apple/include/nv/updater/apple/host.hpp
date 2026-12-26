@@ -20,6 +20,9 @@ using StoreCheckHookFn = int32_t (*)(void) noexcept;
 /// Registers (or clears with `nullptr`) the Apple store update check callback queried by `Host.mm`.
 void register_store_check_hook(StoreCheckHookFn fn) noexcept;
 
+/// Invalidates the cached App Store version lookup (e.g. on forced checks).
+void invalidate_store_cache() noexcept;
+
 /// Registers the Apple `NvUpdatePlatformBridge` with `nativeview-updater`.
 int32_t register_bridge(std::string_view app_store_id = {}) noexcept;
 

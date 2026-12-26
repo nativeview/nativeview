@@ -174,8 +174,8 @@ pub fn verify_wave_d2_release_plan_and_channel_invariants(
         &[("GITHUB_TOKEN", "ghp_BETA_TAG_ISOLATION_TEST")],
     );
     assert!(
-        gh_beta_out.contains("v2.0.0-beta"),
-        "beta GitHub deploy must isolate tag as v2.0.0-beta:\n{gh_beta_out}"
+        gh_beta_out.contains("vbeta-2.0.0"),
+        "beta GitHub deploy must isolate tag as vbeta-2.0.0:\n{gh_beta_out}"
     );
 }
 

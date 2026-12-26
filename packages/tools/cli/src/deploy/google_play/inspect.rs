@@ -279,7 +279,7 @@ fn read_proto_bytes<'a>(buf: &'a [u8], pos: &mut usize) -> Result<&'a [u8], Stri
 }
 
 /// Parses `aapt.pb.XmlAttribute` matching official Android AAPT2 `Resources.proto`:
-/// `namespace_uri = 1`, `name = 2`, `value = 3`, `source = 4`, `compiled_item = 5`.
+/// `namespace_uri = 1`, `name = 2`, `value = 3`, `source = 4`, `resource_id = 5`, `compiled_item = 6`.
 fn parse_proto_xml_attribute(buf: &[u8]) -> Result<(Option<&str>, Option<&str>), String> {
     let mut pos = 0usize;
     let mut name = None;

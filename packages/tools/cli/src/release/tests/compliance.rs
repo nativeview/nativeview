@@ -49,7 +49,8 @@ fn ota_manifest_end_to_end_and_store_compliance_rejections() {
     )
     .expect("asset entry");
     let nv_manifest =
-        AssetManifest::new("https://cdn.acme.invalid/assets", vec![entry]).expect("asset manifest");
+        AssetManifest::new("https://cdn.acme.invalid/ota/1.3.0/assets", vec![entry])
+            .expect("asset manifest");
     let nv_manifest_bytes = nv_manifest.encode().expect("encode NVAM0001");
     let assets_manifest_path = guest_dir.join("assets.nvmanifest");
     fs::write(&assets_manifest_path, &nv_manifest_bytes).unwrap();
@@ -61,10 +62,12 @@ fn ota_manifest_end_to_end_and_store_compliance_rejections() {
     let ota_out = tmp.path().join("ota-manifest.json");
     let rep = run_ota_manifest(
         &OtaManifestOptions {
+            app_id: "com.acme.studio".to_owned(),
             guest_meta_path: meta_path.clone(),
             wasm_path: None,
             assets_manifest_path: Some(assets_manifest_path),
             assets_dir: Some(safe_assets_dir),
+            external_assets: false,
             version: "1.3.0".to_owned(),
             sequence: 13,
             channel: Some("stable".to_owned()),
@@ -167,10 +170,12 @@ fn ota_manifest_end_to_end_and_store_compliance_rejections() {
     fs::write(bad_assets_dir.join("innocent.png"), b"\x7fELF\x02\x01\x01\x00").unwrap();
     let err = run_ota_manifest(
         &OtaManifestOptions {
+            app_id: "com.acme.studio".to_owned(),
             guest_meta_path: meta_path.clone(),
             wasm_path: None,
             assets_manifest_path: None,
             assets_dir: Some(bad_assets_dir),
+            external_assets: false,
             version: "1.3.1".to_owned(),
             sequence: 14,
             channel: None,
@@ -208,10 +213,12 @@ fn ota_manifest_end_to_end_and_store_compliance_rejections() {
     fs::write(&bad_nv_path, bad_nv).unwrap();
     let err_nv = run_ota_manifest(
         &OtaManifestOptions {
+            app_id: "com.acme.studio".to_owned(),
             guest_meta_path: meta_path.clone(),
             wasm_path: None,
             assets_manifest_path: Some(bad_nv_path),
             assets_dir: None,
+            external_assets: false,
             version: "1.3.2".to_owned(),
             sequence: 15,
             channel: None,
@@ -250,10 +257,12 @@ fn ota_manifest_end_to_end_and_store_compliance_rejections() {
     fs::write(stray_dir.join("undeclared.txt"), b"stray").unwrap();
     let stray_err = run_ota_manifest(
         &OtaManifestOptions {
+            app_id: "com.acme.studio".to_owned(),
             guest_meta_path: meta_path,
             wasm_path: None,
             assets_manifest_path: Some(guest_dir.join("assets.nvmanifest")),
             assets_dir: Some(stray_dir),
+            external_assets: false,
             version: "1.3.3".to_owned(),
             sequence: 16,
             channel: None,
@@ -433,6 +442,7 @@ fn dry_run_leaves_disk_clean_and_secrets_never_appear_in_debug() {
         package_manifests: Vec::new(),
         artifact_dirs: vec![art_dir],
         version: Some("2.0.0".to_owned()),
+        app_id: Some("com.example.app".to_owned()),
         sequence: 2,
         channel: Some("beta".to_owned()),
         base_url: "https://cdn.example.invalid/v2".to_owned(),

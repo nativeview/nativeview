@@ -6,6 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::error::UpdaterError;
+use crate::native::install_root::{INSTALL_ROOT_MARKER_FILENAME, load_install_root_descriptor};
 use crate::native::materialize::{detect_archive_magic, has_native_executable_magic};
 use crate::native::swap::SwapTargetKind;
 
@@ -415,14 +416,43 @@ fn read_file_head(path: &Path) -> Result<Vec<u8>, UpdaterError> {
     Ok(buf)
 }
 
-/// Validates that a Linux multi-file installation directory is non-empty and contains at least
-/// one regular ELF (`\x7fELF`) executable or `#!` launcher script (never compressed archives).
+/// Returns `true` if `path`'s filename indicates a shared library (`.so`, `.so.<ver>`, `.dylib`,
+/// `.dll`) rather than a launchable executable entrypoint.
+#[must_use]
+pub fn is_shared_library_filename(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let bytes = name.as_bytes();
+    let ends_ci = |suffix: &[u8]| {
+        bytes.len() > suffix.len()
+            && bytes[bytes.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+    };
+    if ends_ci(b".so") || ends_ci(b".dylib") || ends_ci(b".dll") {
+        return true;
+    }
+    // Versioned ELF shared objects like `libfoo.so.1` or `libfoo.so.1.2.3`.
+    bytes.windows(4).any(|w| w.eq_ignore_ascii_case(b".so."))
+}
+
+/// Validates that a Linux multi-file installation directory is non-empty and has a valid
+/// executable entrypoint.
+///
+/// When `.nv-install-root` is present, parses its [`InstallRootDescriptor`](crate::native::InstallRootDescriptor)
+/// and verifies the EXACT declared `executable` is a valid `\x7fELF` or `#!` executable (never a
+/// shared library). When `.nv-install-root` is absent, recursively scans while excluding shared
+/// libraries (`.so`, `.so.*`, `.dylib`, `.dll`).
 pub fn verify_linux_install_dir(staged_path: &Path) -> Result<(), UpdaterError> {
     if !staged_path.is_dir() {
         return Err(UpdaterError::InvalidArg(format!(
             "Linux install directory `{}` must be a directory",
             staged_path.display()
         )));
+    }
+    if staged_path.join(INSTALL_ROOT_MARKER_FILENAME).is_file() {
+        let desc = load_install_root_descriptor(staged_path)?;
+        let declared_exe = staged_path.join(&desc.executable);
+        return verify_linux_executable_file(&declared_exe);
     }
     let mut file_count = 0usize;
     let mut found_exec = false;
@@ -462,7 +492,10 @@ fn scan_linux_install_dir(
             scan_linux_install_dir(&path, depth + 1, file_count, found_exec)?;
         } else if meta.is_file() {
             *file_count = file_count.saturating_add(1);
-            if !*found_exec && verify_linux_executable_file(&path).is_ok() {
+            if !*found_exec
+                && !is_shared_library_filename(&path)
+                && verify_linux_executable_file(&path).is_ok()
+            {
                 *found_exec = true;
             }
         }
@@ -470,12 +503,18 @@ fn scan_linux_install_dir(
     Ok(())
 }
 
-/// Validates that a Linux staged artifact is a regular ELF (`\x7fELF`) executable or `#!` script
-/// and rejects compressed archives (zstd, gzip, zip, tar).
+/// Validates that a Linux staged artifact is a regular ELF (`\x7fELF`) executable or `#!` script,
+/// excluding shared libraries (`.so`, `.so.*`, `.dylib`, `.dll`) and compressed archives.
 pub fn verify_linux_executable_file(staged_path: &Path) -> Result<(), UpdaterError> {
     if !staged_path.is_file() {
         return Err(UpdaterError::InvalidArg(format!(
             "Linux staged artifact `{}` must be a regular file",
+            staged_path.display()
+        )));
+    }
+    if is_shared_library_filename(staged_path) {
+        return Err(UpdaterError::InvalidArg(format!(
+            "Linux preflight rejected shared library `{}` as an executable entrypoint",
             staged_path.display()
         )));
     }

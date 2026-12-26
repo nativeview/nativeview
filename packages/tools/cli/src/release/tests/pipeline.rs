@@ -294,6 +294,7 @@ fn end_to_end_pipeline_keygen_delta_sign_manifest_sparkle_appinstaller_and_sw() 
             package_manifests: vec![v2_mac_json, v2_win_json, v2_lin_json],
             artifact_dirs: Vec::new(),
             version: None,
+            app_id: None,
             sequence: 20,
             channel: Some("stable".to_owned()),
             base_url: "https://cdn.acme.invalid/releases/v2.0.0/".to_owned(),
@@ -403,10 +404,19 @@ fn end_to_end_pipeline_keygen_delta_sign_manifest_sparkle_appinstaller_and_sw() 
     assert_eq!(sw_doc.assets_hash.as_deref(), Some(sha256_bytes_hex(web_nvmanifest).as_str()));
     assert_eq!(
         sw_doc.assets_manifest_url.as_deref(),
-        Some("https://cdn.acme.invalid/releases/v2.0.0/assets.nvmanifest")
+        Some("https://cdn.acme.invalid/releases/v2.0.0/pwa/assets.nvmanifest")
     );
     let urls: Vec<&str> = sw_doc.precache.iter().map(|e| e.url.as_str()).collect();
-    assert!(urls.contains(&"https://cdn.acme.invalid/releases/v2.0.0/index.html"), "{urls:?}");
-    assert!(urls.contains(&"https://cdn.acme.invalid/releases/v2.0.0/assets/app.js"), "{urls:?}");
+    assert!(urls.contains(&"https://cdn.acme.invalid/releases/v2.0.0/pwa/index.html"), "{urls:?}");
+    assert!(urls.contains(&"https://cdn.acme.invalid/releases/v2.0.0/pwa/assets/app.js"), "{urls:?}");
     assert!(!urls.iter().any(|u| u.ends_with("/sw.js")), "sw.js must not be precached");
+    // Every precache URL must match its planned release-plan.json destination 1:1.
+    let plan = ReleasePublicationPlan::read_file(&out_dir.join(RELEASE_PLAN_FILENAME)).unwrap();
+    for entry in &sw_doc.precache {
+        assert!(
+            plan.files.iter().any(|p| p.public_url == entry.url && !p.immutable),
+            "sw-manifest precache URL '{}' missing mutable release-plan entry",
+            entry.url
+        );
+    }
 }

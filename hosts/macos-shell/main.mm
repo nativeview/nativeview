@@ -197,21 +197,25 @@ void headless_runtime_wake_cb(void *ctx) {
 - (void)dealloc { [self _teardownAll]; }
 
 - (void)_resolvePendingModuleWithApi:(const NvRuntimeApi *)api {
-  if (_pendingModule.valid()) {
-    if (auto mod = _pendingModule.get()) _sharedModule = std::move(*mod);
-    else NSLog(@"Failed to load shared NV dylib %@", self.dylibPath);
-  } else if (self.dylibPath.length > 0 && self.pairConnect.length == 0 && !_sharedModule.valid()) {
-    if (auto mod = nv::host::AppModule::load(api, self.dylibPath.UTF8String ?: "")) _sharedModule = std::move(*mod);
-    else NSLog(@"Failed to load shared NV dylib %@", self.dylibPath);
-  }
 #ifdef NV_HAS_UPDATER
-  if (!_sharedModule.valid() && self.dylibPath.length == 0 && self.pairConnect.length == 0) {
+  if (!_sharedModule.valid() && self.pairConnect.length == 0) {
     if (NvGetInterfaceFn otaIface = nv::updater::load_ota_app_interface()) {
       if (auto mod = nv::host::AppModule::from_interface(api, otaIface)) _sharedModule = std::move(*mod);
-      else NSLog(@"Failed to initialize OTA guest module; falling back to embedded app");
+      else NSLog(@"Failed to initialize OTA guest module; falling back to bundled app");
     }
   }
 #endif
+  if (_sharedModule.valid()) {
+    if (_pendingModule.valid()) (void)_pendingModule.get();
+    return;
+  }
+  if (_pendingModule.valid()) {
+    if (auto mod = _pendingModule.get()) _sharedModule = std::move(*mod);
+    else NSLog(@"Failed to load shared NV dylib %@", self.dylibPath);
+  } else if (self.dylibPath.length > 0 && self.pairConnect.length == 0) {
+    if (auto mod = nv::host::AppModule::load(api, self.dylibPath.UTF8String ?: "")) _sharedModule = std::move(*mod);
+    else NSLog(@"Failed to load shared NV dylib %@", self.dylibPath);
+  }
 #if defined(NV_STATIC_APP) && NV_STATIC_APP
   if (!_sharedModule.valid() && self.dylibPath.length == 0 && self.pairConnect.length == 0) {
     if (auto mod = nv::host::AppModule::from_interface(api, &nv_get_interface)) _sharedModule = std::move(*mod);
@@ -596,7 +600,11 @@ int main(int argc, const char *argv[]) {
       return s.empty() ? nil : [NSString stringWithUTF8String:s.c_str()];
     };
     std::future<std::optional<nv::host::AppModule>> pendingModule;
-    if (!opts.dylib_path.empty() && opts.pair_uri.empty()) {
+    bool otaPrecedence = false;
+#ifdef NV_HAS_UPDATER
+    otaPrecedence = nv::updater::active_boot_slot().is_ota_slot;
+#endif
+    if (!otaPrecedence && !opts.dylib_path.empty() && opts.pair_uri.empty()) {
       const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
       std::string dylibCopy = opts.dylib_path;
       auto promise = std::make_shared<std::promise<std::optional<nv::host::AppModule>>>();

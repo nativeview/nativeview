@@ -49,25 +49,52 @@ pub fn apply_nvdelta(base: &[u8], delta: &[u8]) -> Result<Vec<u8>, String> {
     canonical::apply_delta(base, delta).map_err(|e| e.to_string())
 }
 
-/// Applies an on-disk `.nvdelta` patch against `base_path` and writes verified bytes to `out_path`.
-pub fn apply_nvdelta_file(
+fn run_nvdelta_file_op(
     base_path: &Path,
-    delta_path: &Path,
+    rhs_path: &Path,
+    rhs_label: &str,
     out_path: &Path,
+    op: impl FnOnce(&[u8], &[u8]) -> Result<(NvDeltaHeader, Vec<u8>), String>,
 ) -> Result<NvDeltaHeader, String> {
     let base = fs::read(base_path)
         .map_err(|e| format!("failed to read base '{}': {e}", base_path.display()))?;
-    let delta = fs::read(delta_path)
-        .map_err(|e| format!("failed to read delta '{}': {e}", delta_path.display()))?;
-    let header = parse_nvdelta_header(&delta)?;
-    let reconstructed = apply_nvdelta(&base, &delta)?;
+    let rhs = fs::read(rhs_path)
+        .map_err(|e| format!("failed to read {rhs_label} '{}': {e}", rhs_path.display()))?;
+    let (header, bytes) = op(&base, &rhs)?;
     if let Some(parent) = out_path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
     }
-    fs::write(out_path, &reconstructed)
+    fs::write(out_path, &bytes)
         .map_err(|e| format!("failed to write '{}': {e}", out_path.display()))?;
     Ok(header)
+}
+
+/// Encodes an on-disk `.nvdelta` patch from `base_path` to `target_path` and writes it to `out_path`.
+pub fn create_nvdelta_file(
+    base_path: &Path,
+    target_path: &Path,
+    out_path: &Path,
+    level: i32,
+) -> Result<NvDeltaHeader, String> {
+    run_nvdelta_file_op(base_path, target_path, "target", out_path, |base, target| {
+        let patch = create_nvdelta(base, target, level)?;
+        let header = parse_nvdelta_header(&patch)?;
+        Ok((header, patch))
+    })
+}
+
+/// Applies an on-disk `.nvdelta` patch against `base_path` and writes verified bytes to `out_path`.
+pub fn apply_nvdelta_file(
+    base_path: &Path,
+    delta_path: &Path,
+    out_path: &Path,
+) -> Result<NvDeltaHeader, String> {
+    run_nvdelta_file_op(base_path, delta_path, "delta", out_path, |base, delta| {
+        let header = parse_nvdelta_header(delta)?;
+        let reconstructed = apply_nvdelta(base, delta)?;
+        Ok((header, reconstructed))
+    })
 }

@@ -618,9 +618,9 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
     }
 }
 
-pub(crate) fn cmd_build(opts: AppBuildOptions) {
+pub(crate) fn run_cwd_report_command(run: impl FnOnce(&Path) -> Result<String, String>) {
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    match run_build_command(opts, &cwd) {
+    match run(&cwd) {
         Ok(report) => print!("{report}"),
         Err(err) => {
             eprintln!("error: {err}");
@@ -629,13 +629,10 @@ pub(crate) fn cmd_build(opts: AppBuildOptions) {
     }
 }
 
+pub(crate) fn cmd_build(opts: AppBuildOptions) {
+    run_cwd_report_command(|cwd| run_build_command(opts, cwd));
+}
+
 pub(crate) fn cmd_run(opts: AppRunOptions) {
-    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    match run_run_command(opts, &cwd) {
-        Ok(report) => print!("{report}"),
-        Err(err) => {
-            eprintln!("error: {err}");
-            std::process::exit(1);
-        }
-    }
+    run_cwd_report_command(|cwd| run_run_command(opts, cwd));
 }

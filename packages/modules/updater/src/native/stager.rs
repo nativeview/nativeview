@@ -16,9 +16,13 @@ use crate::error::UpdaterError;
 use crate::native::delta::{MAX_DELTA_TARGET_BYTES, apply_delta_files};
 use crate::native::materialize::materialize_native_payload;
 use crate::native::state::encode_native_archive_metadata;
+#[cfg(feature = "native")]
+use crate::native::state::{INSTALLED_ARCHIVE_FILENAME, NATIVE_BASE_SUBDIR, load_native_state};
 use crate::native::swap::SwapTargetKind;
 #[cfg(feature = "ota")]
 use crate::ota::compliance::{validate_ota_asset, validate_ota_rel_path, validate_ota_wasm};
+#[cfg(feature = "ota")]
+use crate::ota::resolve_ota_asset_url;
 #[cfg(feature = "ota")]
 use crate::policy::{MAX_OTA_ASSET_BYTES, MAX_WASM_BYTES};
 use crate::providers::tauri::verify_tauri_or_minisign_signature;
@@ -34,6 +38,7 @@ const MAX_NATIVE_STAGE_BYTES: u64 = MAX_DELTA_TARGET_BYTES;
 pub struct DefaultPayloadStager {
     fetcher: Arc<dyn FeedFetcher>,
     trusted_keys: Vec<TrustedPublicKey>,
+    data_dir: Option<PathBuf>,
     current_artifact_path: Option<PathBuf>,
     preferred_target_kind: Option<SwapTargetKind>,
     enable_delta: bool,
@@ -47,11 +52,21 @@ impl DefaultPayloadStager {
         Self {
             fetcher,
             trusted_keys,
+            data_dir: None,
             current_artifact_path: None,
             preferred_target_kind: None,
             enable_delta: true,
             max_native_bytes: MAX_NATIVE_STAGE_BYTES,
         }
+    }
+
+    /// Configures `<data_dir>` so `<data_dir>/native_base/installed.archive` is resolved
+    /// dynamically at `stage()` time (verified against `native_state.json`) even after in-process
+    /// confirmation promotes a new release archive.
+    #[must_use]
+    pub fn with_data_dir(mut self, data_dir: impl Into<PathBuf>) -> Self {
+        self.data_dir = Some(data_dir.into());
+        self
     }
 
     /// Sets the local base artifact path used as the reference prefix for `.nvdelta` patches.
@@ -153,7 +168,12 @@ impl DefaultPayloadStager {
                     });
                 }
 
-                let asset_url = resolve_asset_entry_url(manifest.base_url(), assets_url, entry)?;
+                let asset_url = resolve_ota_asset_url(
+                    assets_url,
+                    manifest.base_url(),
+                    &entry.path,
+                    &entry.sha256_hex(),
+                )?;
                 let dest = bundle_dir.join("assets").join(&entry.path);
                 self.fetcher.download_to_file(
                     &asset_url,
@@ -193,6 +213,34 @@ impl DefaultPayloadStager {
         })
     }
 
+    #[cfg(feature = "native")]
+    fn resolve_delta_base_for_stage(&self) -> Option<PathBuf> {
+        if let Some(ref data_dir) = self.data_dir {
+            let archive = data_dir
+                .join(NATIVE_BASE_SUBDIR)
+                .join(INSTALLED_ARCHIVE_FILENAME);
+            if archive.is_file() {
+                match load_native_state(data_dir) {
+                    Ok(Some(state)) => match state.native_artifact_sha256 {
+                        Some(ref expected_sha)
+                            if verify_sha256_file(&archive, expected_sha).is_ok() =>
+                        {
+                            return Some(archive);
+                        }
+                        None => return Some(archive),
+                        Some(_) => {}
+                    },
+                    Ok(None) => return Some(archive),
+                    Err(_) => {}
+                }
+            }
+        }
+        self.current_artifact_path
+            .as_ref()
+            .filter(|p| p.is_file())
+            .cloned()
+    }
+
     fn stage_native(
         &self,
         info: &UpdateInfo,
@@ -213,17 +261,16 @@ impl DefaultPayloadStager {
         let work_dir = staging_dir.join(format!("native_{id_hex}"));
         let dest_path = staging_dir.join(format!("native_{id_hex}.bin"));
 
-        // 1. Attempt `.nvdelta` reconstruction when enabled, advertised, and base artifact exists.
+        // 1. Attempt `.nvdelta` reconstruction when enabled, advertised, and a verified base exists.
         #[cfg(feature = "native")]
         if self.enable_delta
             && let Some(ref delta_url) = info.delta_url
-            && let Some(ref base_path) = self.current_artifact_path
-            && base_path.is_file()
+            && let Some(base_path) = self.resolve_delta_base_for_stage()
         {
             match self.try_stage_delta(
                 info,
                 delta_url,
-                base_path,
+                &base_path,
                 &dest_path,
                 &work_dir,
                 staging_dir,
@@ -432,32 +479,4 @@ impl PayloadStager for DefaultPayloadStager {
             }
         }
     }
-}
-
-#[cfg(feature = "ota")]
-fn resolve_asset_entry_url(
-    base_url: &str,
-    assets_manifest_url: &str,
-    entry: &nativeview_assets::AssetManifestEntry,
-) -> Result<String, UpdaterError> {
-    let url = if !base_url.is_empty() {
-        format!(
-            "{}/{}/{}",
-            base_url.trim_end_matches('/'),
-            entry.sha256_hex(),
-            entry.path
-        )
-    } else {
-        let parent = assets_manifest_url
-            .rsplit_once('/')
-            .map(|(prefix, _)| prefix)
-            .ok_or_else(|| {
-                UpdaterError::InvalidArg(format!(
-                    "cannot derive asset base URL from `{assets_manifest_url}`"
-                ))
-            })?;
-        format!("{parent}/assets/{}", entry.path)
-    };
-    validate_update_url("asset_entry_url", &url)?;
-    Ok(url)
 }

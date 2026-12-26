@@ -21,8 +21,26 @@ pub(crate) const UPDATER_CONFIG_FILENAME: &str = "nv_updater_config.json";
 /// Ownership marker file written inside packaged Linux `.tar.zst` and Windows portable `.zip`
 /// install roots so the runtime desktop swapper can verify app ownership before directory swap.
 pub(crate) const INSTALL_ROOT_MARKER_FILENAME: &str = ".nv-install-root";
+/// Canonical `target_kind` for packaged Linux directory install roots (`.tar.zst`).
+pub(crate) const INSTALL_ROOT_TARGET_LINUX_DIR: &str = "linux_install_dir";
+/// Canonical `target_kind` for packaged Windows directory install roots (portable `.zip`).
+pub(crate) const INSTALL_ROOT_TARGET_WINDOWS_DIR: &str = "windows_staged_dir";
 /// Environment variable overriding the embedded `native_sequence` when unset in `nativeview.toml`.
 pub(crate) const NATIVE_SEQUENCE_ENV: &str = "NV_NATIVE_SEQUENCE";
+
+/// Typed `.nv-install-root` descriptor written inside packaged Linux `.tar.zst` and Windows
+/// portable `.zip` install roots so `DesktopSwapper` verifies ownership and resolves the exact
+/// executable and optional library directory without heuristics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct InstallRootDescriptor {
+    pub schema_version: u32,
+    pub app_id: String,
+    pub version: String,
+    pub executable: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lib_dir: Option<String>,
+    pub target_kind: String,
+}
 
 /// Sparkle 2 feed configuration inside `nv_updater_config.json`, matching
 /// `nativeview_updater::config::SparkleRuntimeConfig`.
@@ -267,6 +285,20 @@ pub(crate) fn stage_updater_config_if_needed(
     Ok(Some(dest))
 }
 
+/// Applies an optional CLI `--sequence <N>` override onto `manifest.updater.native_sequence`.
+pub(crate) fn apply_sequence_override(
+    manifest: &mut NvManifest,
+    sequence: Option<u64>,
+) -> Result<(), String> {
+    if let Some(seq) = sequence {
+        if seq == 0 {
+            return Err("`--sequence` must be >= 1".to_owned());
+        }
+        manifest.updater.native_sequence = Some(seq);
+    }
+    Ok(())
+}
+
 fn resolve_native_sequence(manifest: &NvManifest) -> Result<u64, String> {
     if let Some(seq) = manifest.updater.native_sequence {
         if seq == 0 {
@@ -289,22 +321,52 @@ fn resolve_native_sequence(manifest: &NvManifest) -> Result<u64, String> {
     Ok(1)
 }
 
-/// Writes a deterministic `.nv-install-root` ownership marker inside a packaged directory install
-/// root (Linux `.tar.zst` / Windows portable `.zip`) so `DesktopSwapper` can verify ownership.
+fn validate_install_root_rel_path(label: &str, raw: &str) -> Result<(), String> {
+    if raw.is_empty()
+        || raw.starts_with('/')
+        || raw.ends_with('/')
+        || raw.contains('\\')
+        || raw.bytes().any(|b| b == 0)
+        || raw.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return Err(format!(
+            "invalid {INSTALL_ROOT_MARKER_FILENAME} {label} relative path '{raw}'"
+        ));
+    }
+    Ok(())
+}
+
+/// Writes a deterministic typed `.nv-install-root` descriptor inside a packaged directory install
+/// root (Linux `.tar.zst` / Windows portable `.zip`) so `DesktopSwapper` can verify ownership
+/// and launch the exact executable.
 pub(crate) fn write_install_root_marker(
     stage_dir: &Path,
-    app_id: &str,
-    version: &str,
+    descriptor: &InstallRootDescriptor,
 ) -> Result<PathBuf, String> {
+    if descriptor.schema_version != 1 {
+        return Err(format!(
+            "unsupported {INSTALL_ROOT_MARKER_FILENAME} schema_version {}",
+            descriptor.schema_version
+        ));
+    }
+    if descriptor.app_id.trim().is_empty() {
+        return Err(format!("{INSTALL_ROOT_MARKER_FILENAME} requires non-empty app_id"));
+    }
+    if descriptor.version.trim().is_empty() {
+        return Err(format!("{INSTALL_ROOT_MARKER_FILENAME} requires non-empty version"));
+    }
+    validate_install_root_rel_path("executable", &descriptor.executable)?;
+    if let Some(ref lib_dir) = descriptor.lib_dir {
+        validate_install_root_rel_path("lib_dir", lib_dir)?;
+    }
+    if descriptor.target_kind.trim().is_empty() {
+        return Err(format!("{INSTALL_ROOT_MARKER_FILENAME} requires non-empty target_kind"));
+    }
+
     fs::create_dir_all(stage_dir)
         .map_err(|e| format!("failed to create '{}': {e}", stage_dir.display()))?;
     let dest = stage_dir.join(INSTALL_ROOT_MARKER_FILENAME);
-    let payload = serde_json::json!({
-        "schema_version": 1,
-        "app_id": app_id,
-        "version": version,
-    });
-    let mut json = serde_json::to_string_pretty(&payload)
+    let mut json = serde_json::to_string_pretty(descriptor)
         .map_err(|e| format!("failed to serialize {INSTALL_ROOT_MARKER_FILENAME}: {e}"))?;
     json.push('\n');
     fs::write(&dest, json.as_bytes())
@@ -442,5 +504,65 @@ distribution = "play"
         )
         .unwrap()
         .is_none());
+    }
+
+    #[test]
+    fn install_root_marker_emits_typed_linux_and_windows_descriptors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lin_dir = tmp.path().join("linux");
+        let lin_path = write_install_root_marker(
+            &lin_dir,
+            &InstallRootDescriptor {
+                schema_version: 1,
+                app_id: "com.acme.studio".to_owned(),
+                version: "2.0.0".to_owned(),
+                executable: "acme-studio".to_owned(),
+                lib_dir: Some("usr/lib".to_owned()),
+                target_kind: INSTALL_ROOT_TARGET_LINUX_DIR.to_owned(),
+            },
+        )
+        .unwrap();
+        let lin_desc: InstallRootDescriptor =
+            serde_json::from_str(&fs::read_to_string(&lin_path).unwrap()).unwrap();
+        assert_eq!(lin_desc.schema_version, 1);
+        assert_eq!(lin_desc.app_id, "com.acme.studio");
+        assert_eq!(lin_desc.version, "2.0.0");
+        assert_eq!(lin_desc.executable, "acme-studio");
+        assert_eq!(lin_desc.lib_dir.as_deref(), Some("usr/lib"));
+        assert_eq!(lin_desc.target_kind, "linux_install_dir");
+
+        let win_dir = tmp.path().join("windows");
+        let win_path = write_install_root_marker(
+            &win_dir,
+            &InstallRootDescriptor {
+                schema_version: 1,
+                app_id: "com.acme.studio".to_owned(),
+                version: "2.0.0".to_owned(),
+                executable: "acme-studio.exe".to_owned(),
+                lib_dir: None,
+                target_kind: INSTALL_ROOT_TARGET_WINDOWS_DIR.to_owned(),
+            },
+        )
+        .unwrap();
+        let win_raw = fs::read_to_string(&win_path).unwrap();
+        assert!(!win_raw.contains("\"lib_dir\""), "{win_raw}");
+        let win_desc: InstallRootDescriptor = serde_json::from_str(&win_raw).unwrap();
+        assert_eq!(win_desc.executable, "acme-studio.exe");
+        assert_eq!(win_desc.lib_dir, None);
+        assert_eq!(win_desc.target_kind, "windows_staged_dir");
+
+        // Traversal executable paths are rejected.
+        assert!(write_install_root_marker(
+            &win_dir,
+            &InstallRootDescriptor {
+                schema_version: 1,
+                app_id: "com.acme.studio".to_owned(),
+                version: "2.0.0".to_owned(),
+                executable: "../escape".to_owned(),
+                lib_dir: None,
+                target_kind: INSTALL_ROOT_TARGET_LINUX_DIR.to_owned(),
+            },
+        )
+        .is_err());
     }
 }

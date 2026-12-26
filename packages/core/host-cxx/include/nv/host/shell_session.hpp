@@ -40,16 +40,16 @@ inline void set_launch_interface_override(LaunchInterfaceOverrideFn fn) noexcept
 [[nodiscard]] inline std::optional<AppModule> load_launch_module(
     const NvRuntimeApi* api, const LaunchOptions& o, std::string_view tag) {
   if (!o.pair_uri.empty()) return std::nullopt;
+  if (auto* fn = launch_interface_override_slot().load(std::memory_order_acquire)) {
+    if (NvGetInterfaceFn iface = fn()) {
+      if (auto mod = AppModule::from_interface(api, iface); mod.has_value() && mod->valid()) return mod;
+      std::cerr << "[" << tag << "] launch interface override failed; falling back to bundled app\n";
+    }
+  }
   if (!o.dylib_path.empty()) {
     if (auto mod = AppModule::load(api, o.dylib_path); mod.has_value() && mod->valid()) return mod;
     std::cerr << "[" << tag << "] loading '" << o.dylib_path << "' failed\n";
     return std::nullopt;
-  }
-  if (auto* fn = launch_interface_override_slot().load(std::memory_order_acquire)) {
-    if (NvGetInterfaceFn iface = fn()) {
-      if (auto mod = AppModule::from_interface(api, iface); mod.has_value() && mod->valid()) return mod;
-      std::cerr << "[" << tag << "] launch interface override failed; falling back to embedded app\n";
-    }
   }
 #if defined(NV_STATIC_APP) && NV_STATIC_APP
   return AppModule::from_interface(api, &nv_get_interface);

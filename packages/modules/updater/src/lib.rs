@@ -99,7 +99,7 @@ pub use native::{MAX_DELTA_TARGET_BYTES, encode_nvdelta};
 #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
 pub use ota::{
     BootToken, OtaSlotApplier, VerifiedSlotAssetSource, active_process_boot_token,
-    clear_process_boot_tokens,
+    clear_process_boot_tokens, resolve_ota_asset_url,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use providers::PlatformStoreProvider;
@@ -133,3 +133,21 @@ pub use spi::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::HttpFeedFetcher;
+
+/// Acquires an exclusive cross-process advisory lock on `<dir>/<filename>`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn open_exclusive_dir_lock(
+    dir: &std::path::Path,
+    filename: &str,
+) -> Result<std::fs::File, UpdaterError> {
+    std::fs::create_dir_all(dir)?;
+    let lock_path = dir.join(filename);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)?;
+    file.lock()?;
+    Ok(file)
+}

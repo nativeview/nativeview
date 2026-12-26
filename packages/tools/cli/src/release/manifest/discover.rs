@@ -575,9 +575,16 @@ fn infer_artifact_metadata(name: &str) -> Option<(&'static str, &'static str, &'
         (".rpm", "rpm"),
         (".zip", "zip"),
         (".exe", "exe-installer"),
+        (".ipa", "ipa"),
+        (".aab", "aab"),
+        (".apk", "apk"),
     ];
     let format = FORMATS.iter().find_map(|(ext, fmt)| ends_with_ci(name, ext).then_some(*fmt))?;
-    let target = if contains_ci(name, "macos")
+    let target = if format == "ipa" {
+        "ios"
+    } else if matches!(format, "aab" | "apk") {
+        "android"
+    } else if contains_ci(name, "macos")
         || contains_ci(name, "darwin")
         || matches!(format, "dmg" | "pkg")
     {
@@ -592,9 +599,9 @@ fn infer_artifact_metadata(name: &str) -> Option<(&'static str, &'static str, &'
     } else {
         return None;
     };
-    let arch = if contains_ci(name, "universal") {
+    let arch = if format == "aab" || contains_ci(name, "universal") {
         "universal"
-    } else if contains_ci(name, "arm64") || contains_ci(name, "aarch64") {
+    } else if format == "ipa" || contains_ci(name, "arm64") || contains_ci(name, "aarch64") {
         "arm64"
     } else {
         "x86_64"

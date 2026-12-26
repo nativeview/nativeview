@@ -159,7 +159,11 @@ fn production_engine_from_embedded_config_loopback_ota_and_install_id_persistenc
 
     routes.insert("/app.wasm".into(), (200, vec![], wasm.clone()));
     routes.insert("/assets.nvmanifest".into(), (200, vec![], manifest_no_base.clone()));
-    routes.insert("/assets/ui/theme.json".into(), (200, vec![], asset_bytes.to_vec()));
+    let asset_sha = sha256_hex_bytes(asset_bytes);
+    routes.insert(
+        format!("/assets/{asset_sha}/ui/theme.json"),
+        (200, vec![], asset_bytes.to_vec()),
+    );
     routes.insert(
         "/redirect-to-insecure".into(),
         (302, vec![("Location".into(), "http://example.com/evil.bin".into())], vec![]),

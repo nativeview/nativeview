@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 
 use crate::release::crypto::{sha256_bytes_hex, sha256_file_hex};
 use crate::release::emitters::{
-    build_sw_manifest_from_dir, normalize_msix_arch, render_appinstaller_xml,
-    semver_to_msix_version, AppInstallerXmlOptions, DEFAULT_SW_STRATEGY,
+    build_sw_manifest_from_dir, is_immutable_pwa_asset, normalize_msix_arch,
+    render_appinstaller_xml, semver_to_msix_version, AppInstallerXmlOptions, DEFAULT_SW_STRATEGY,
 };
 use crate::release::layout::{
-    ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
+    ReleaseArtifactRole, ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
 };
 use crate::release::sign::{sig_path_for, sign_artifact_file_base64};
 use crate::release::sparkle::{write_appcast_xml, SparkleAppcastOptions, SparkleReleaseItem};
@@ -149,6 +149,9 @@ pub(super) fn emit_sparkle_feed(
             sha256: art.sha256.clone(),
             size_bytes: art.size_bytes,
             immutable: true,
+            target: Some(art.target.clone()),
+            arch: Some(art.arch.clone()),
+            role: ReleaseArtifactRole::ReleaseAsset,
         })?;
     }
     if items.is_empty() {
@@ -182,6 +185,9 @@ pub(super) fn emit_sparkle_feed(
         sha256: sha256_bytes_hex(report.xml.as_bytes()),
         size_bytes: report.xml.len() as u64,
         immutable: false,
+        target: Some("macos".to_owned()),
+        arch: None,
+        role: ReleaseArtifactRole::ReleaseAsset,
     })?;
     Ok(Some(report.path))
 }
@@ -266,6 +272,9 @@ pub(super) fn emit_appinstaller_feed(
             sha256: msix.sha256.clone(),
             size_bytes: msix.size_bytes,
             immutable: true,
+            target: Some(msix.target.clone()),
+            arch: Some(msix.arch.clone()),
+            role: ReleaseArtifactRole::ReleaseAsset,
         })?;
     }
     plan.upsert_entry(ReleasePublicationEntry {
@@ -276,6 +285,9 @@ pub(super) fn emit_appinstaller_feed(
         sha256: sha256_bytes_hex(xml.as_bytes()),
         size_bytes: xml.len() as u64,
         immutable: false,
+        target: Some("windows".to_owned()),
+        arch: None,
+        role: ReleaseArtifactRole::ReleaseAsset,
     })?;
     if !opts.dry_run {
         write_text_file(&ai.out, &xml)?;
@@ -291,8 +303,20 @@ pub(super) fn emit_sw_manifest_feed(
     channel: &str,
     version: &str,
 ) -> Result<PathBuf, String> {
+    let mut pwa_files = Vec::new();
+    collect_pwa_files_recursive(&sw.web_dir, &sw.web_dir, &mut pwa_files)?;
+    let has_pwa_files = !pwa_files.is_empty();
+
     let sw_base_owned = match sw.base_url.as_deref() {
-        Some(raw) => ReleasePublicationLayout::from_base_url(raw, channel, version)?.base_url,
+        Some(raw) => {
+            let custom = ReleasePublicationLayout::from_base_url(raw, channel, version)?;
+            if custom.include_channel_segment {
+                format!("{}/{}", custom.base_url, custom.channel)
+            } else {
+                custom.base_url
+            }
+        }
+        None if has_pwa_files => layout.feed_url("pwa"),
         None => layout.base_url.clone(),
     };
     let sw_doc = build_sw_manifest_from_dir(
@@ -310,33 +334,23 @@ pub(super) fn emit_sw_manifest_feed(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("sw-manifest.json");
-    plan.upsert_entry(ReleasePublicationEntry {
-        relative_path: sw_name.to_owned(),
-        local_path: Some(sw_name.to_owned()),
-        object_key: layout.plan_feed_object_key(sw_name),
-        public_url: layout.feed_url(sw_name),
-        sha256: sha256_bytes_hex(json.as_bytes()),
-        size_bytes: json.len() as u64,
-        immutable: false,
-    })?;
 
-    // Register every operational PWA asset from `sw.web_dir` (immutable resources first, `sw.js`
-    // last) so closed `release-plan.json` S3 deploys preserve the full `pwa/` tree.
+    // Register every operational PWA asset from `sw.web_dir` (content-addressed/hashed files
+    // immutable; mutable web entrypoints like `index.html`, unhashed `*.js`/`*.wasm`, `sw.js`,
+    // and `sw-manifest.json` strictly `immutable = false`) so closed `release-plan.json` S3
+    // deploys match `sw-manifest.json` precache URLs 1:1 without duplicate `sw-manifest.json`
+    // collisions in GitHub's flat namespace.
     let plan_dir = opts
         .out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let mut pwa_files = Vec::new();
-    collect_pwa_files_recursive(&sw.web_dir, &sw.web_dir, &mut pwa_files)?;
-    let has_pwa_files = !pwa_files.is_empty();
     for (rel, src_path) in pwa_files {
         if rel == sw_name {
             continue;
         }
         let (sha, size) = sha256_file_hex(&src_path).map_err(|e| e.to_string())?;
         let local_rel = format!("pwa/{rel}");
-        let is_sw_script = rel.eq_ignore_ascii_case("sw.js");
         plan.upsert_entry(ReleasePublicationEntry {
             relative_path: local_rel.clone(),
             local_path: Some(local_rel.clone()),
@@ -344,7 +358,10 @@ pub(super) fn emit_sw_manifest_feed(
             public_url: layout.feed_url(&local_rel),
             sha256: sha,
             size_bytes: size,
-            immutable: !is_sw_script,
+            immutable: is_immutable_pwa_asset(&rel),
+            target: Some("web".to_owned()),
+            arch: Some("wasm32".to_owned()),
+            role: ReleaseArtifactRole::PwaAsset,
         })?;
         if !opts.dry_run {
             let dst = plan_dir.join(&local_rel);
@@ -377,10 +394,26 @@ pub(super) fn emit_sw_manifest_feed(
             sha256: sha256_bytes_hex(json.as_bytes()),
             size_bytes: json.len() as u64,
             immutable: false,
+            target: Some("web".to_owned()),
+            arch: Some("wasm32".to_owned()),
+            role: ReleaseArtifactRole::PwaAsset,
         })?;
         if !opts.dry_run {
             write_text_file(&plan_dir.join(&pwa_sw_rel), &json)?;
         }
+    } else {
+        plan.upsert_entry(ReleasePublicationEntry {
+            relative_path: sw_name.to_owned(),
+            local_path: Some(sw_name.to_owned()),
+            object_key: layout.plan_feed_object_key(sw_name),
+            public_url: layout.feed_url(sw_name),
+            sha256: sha256_bytes_hex(json.as_bytes()),
+            size_bytes: json.len() as u64,
+            immutable: false,
+            target: Some("web".to_owned()),
+            arch: Some("wasm32".to_owned()),
+            role: ReleaseArtifactRole::ReleaseAsset,
+        })?;
     }
 
     if !opts.dry_run {

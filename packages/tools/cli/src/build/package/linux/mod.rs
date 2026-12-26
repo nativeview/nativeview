@@ -371,8 +371,15 @@ pub(crate) fn package_linux_tar_zst(
     )?;
     crate::build::package::updater_config::write_install_root_marker(
         &stage,
-        &app_id,
-        &spec.info.package_version,
+        &crate::build::package::updater_config::InstallRootDescriptor {
+            schema_version: 1,
+            app_id: app_id.clone(),
+            version: spec.info.package_version.clone(),
+            executable: executable.clone(),
+            lib_dir: Some("usr/lib".to_owned()),
+            target_kind: crate::build::package::updater_config::INSTALL_ROOT_TARGET_LINUX_DIR
+                .to_owned(),
+        },
     )?;
     fs::write(
         stage.join(format!("{app_id}.desktop")),

@@ -5,6 +5,7 @@
 //! (`OTA_MANIFEST_DOMAIN = b"nativeview-ota-manifest-v1\0"`) match
 //! `nativeview_updater::ota::{manifest, compliance}` byte-for-byte.
 
+mod assets;
 mod compliance;
 
 use std::collections::BTreeSet;
@@ -13,15 +14,16 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nativeview_abi::{NV_ABI_VERSION, NV_GUEST_ABI_VERSION};
-use nativeview_assets::AssetManifest;
-use nativeview_hash::{hex_lower, is_sha256_hex};
+use nativeview_hash::is_sha256_hex;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
 use crate::net::EnvLookup;
 
 use super::crypto::{sha256_bytes_hex, sha256_file_hex, OTA_MANIFEST_DOMAIN};
-use super::layout::{ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan};
+use super::layout::{
+    ReleaseArtifactRole, ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
+};
 use super::manifest::{
     build_signed_envelope_json, normalize_base_url, resolve_notes_input,
     verify_signed_envelope_bytes, DEFAULT_EXPIRES_HOURS, MAX_MANIFEST_BYTES,
@@ -118,6 +120,8 @@ pub struct OtaManifestPayload {
 /// Options for [`run_ota_manifest`].
 #[derive(Debug, Clone)]
 pub struct OtaManifestOptions {
+    /// Non-empty reverse-DNS application identifier recorded in `release-plan.json`.
+    pub app_id: String,
     /// Path to `wasm-guest-meta.json` produced by `nv build -t wasm-guest`.
     pub guest_meta_path: PathBuf,
     /// Optional explicit path to `.wasm` (defaults to sibling `<meta.wasm>`).
@@ -126,6 +130,9 @@ pub struct OtaManifestOptions {
     pub assets_manifest_path: Option<PathBuf>,
     /// Optional directory containing static OTA assets to audit for store compliance.
     pub assets_dir: Option<PathBuf>,
+    /// Explicitly allow a non-empty `assets.nvmanifest` whose blobs are hosted externally
+    /// (without `--assets-dir` or outside `base_url`).
+    pub external_assets: bool,
     /// OTA SemVer version string.
     pub version: String,
     /// Monotonic anti-downgrade sequence number (`> 0`).
@@ -223,6 +230,13 @@ pub fn run_ota_manifest(
     opts: &OtaManifestOptions,
     env: &dyn EnvLookup,
 ) -> Result<OtaManifestReport, String> {
+    let app_id = opts.app_id.trim();
+    if app_id.is_empty() {
+        return Err(
+            "OTA manifest requires a non-empty `app_id` (set `[app].id` in nativeview.toml or pass `--app-id`)"
+                .to_owned(),
+        );
+    }
     if opts.sequence == 0 {
         return Err("OTA manifest `sequence` must be >= 1".to_owned());
     }
@@ -238,6 +252,14 @@ pub fn run_ota_manifest(
     let layout = ReleasePublicationLayout::from_base_url(&opts.base_url, &channel, &opts.version)?;
     Version::parse(&opts.version)
         .map_err(|e| format!("invalid OTA SemVer version '{}': {e}", opts.version))?;
+    let plan_dir = opts
+        .out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !opts.dry_run {
+        ReleasePublicationPlan::validate_dir_compatible(plan_dir, app_id, &channel, &opts.version)?;
+    }
     let min_ver = Version::parse(&opts.min_native_version)
         .map_err(|e| format!("invalid min_native_version '{}': {e}", opts.min_native_version))?;
     if let Some(max_raw) = &opts.max_native_version {
@@ -303,9 +325,7 @@ pub fn run_ota_manifest(
             PathBuf::from(os).is_file()
         });
 
-    let mut audited_asset_count = 0usize;
-    let mut staged_asset_copies: Vec<(PathBuf, String, String, u64)> = Vec::new();
-    let mut plan = ReleasePublicationPlan::new("", &channel, &opts.version, &layout);
+    let mut plan = ReleasePublicationPlan::new(app_id, &channel, &opts.version, &layout);
     let wasm_url = layout.artifact_url(wasm_filename);
     plan.upsert_entry(ReleasePublicationEntry {
         relative_path: wasm_filename.to_owned(),
@@ -315,111 +335,16 @@ pub fn run_ota_manifest(
         sha256: actual_wasm_sha.clone(),
         size_bytes: actual_wasm_size,
         immutable: true,
+        target: None,
+        arch: None,
+        role: ReleaseArtifactRole::ReleaseAsset,
     })?;
 
-    let (assets_url, assets_sha256, assets_size_bytes) =
-        if let Some(assets_manifest_path) = &opts.assets_manifest_path {
-            if !assets_manifest_path.is_file() {
-                return Err(format!(
-                    "assets.nvmanifest not found: '{}'",
-                    assets_manifest_path.display()
-                ));
-            }
-            let manifest_bytes = fs::read(assets_manifest_path).map_err(|e| {
-                format!("failed to read '{}': {e}", assets_manifest_path.display())
-            })?;
-            if manifest_bytes.len() as u64 > MAX_OTA_ASSET_BYTES {
-                return Err(format!(
-                    "assets.nvmanifest ({} bytes) exceeds MAX_OTA_ASSET_BYTES ({MAX_OTA_ASSET_BYTES} bytes)",
-                    manifest_bytes.len()
-                ));
-            }
-            let decoded = AssetManifest::decode(&manifest_bytes).map_err(|e| {
-                format!(
-                    "invalid NVAM0001 assets.nvmanifest '{}': {e}",
-                    assets_manifest_path.display()
-                )
-            })?;
-            let mut total_asset_bytes = manifest_bytes.len() as u64;
-            for entry in decoded.entries() {
-                validate_ota_rel_path(&entry.path)?;
-                total_asset_bytes = total_asset_bytes.saturating_add(entry.size);
-            }
-            if total_asset_bytes > MAX_OTA_ASSET_BYTES {
-                return Err(format!(
-                    "OTA asset pack total size ({total_asset_bytes} bytes) exceeds MAX_OTA_ASSET_BYTES ({MAX_OTA_ASSET_BYTES} bytes)"
-                ));
-            }
-            if let Some(assets_dir) = &opts.assets_dir {
-                let audited =
-                    compliance::audit_ota_assets_dir_against_manifest(assets_dir, &decoded)?;
-                audited_asset_count = audited.len();
-                for asset in audited {
-                    let asset_subpath = format!("assets/{}/{}", asset.sha256, asset.rel_path);
-                    let local_rel = format!("{}/{asset_subpath}", opts.version);
-                    let object_key = layout.plan_artifact_object_key(&asset_subpath);
-                    let public_url = layout.artifact_url(&asset_subpath);
-                    plan.upsert_entry(ReleasePublicationEntry {
-                        relative_path: asset_subpath.clone(),
-                        local_path: Some(local_rel.clone()),
-                        object_key,
-                        public_url,
-                        sha256: asset.sha256.clone(),
-                        size_bytes: asset.size_bytes,
-                        immutable: true,
-                    })?;
-                    staged_asset_copies.push((
-                        asset.source_path,
-                        local_rel,
-                        asset.sha256,
-                        asset.size_bytes,
-                    ));
-                }
-                // Verify 100% of `assets.nvmanifest` entries are accounted for in `plan` BEFORE
-                // emitting mutable `ota-manifest.json`.
-                for entry in decoded.entries() {
-                    let expected_sha = hex_lower(&entry.sha256);
-                    let expected_rel =
-                        format!("{}/assets/{expected_sha}/{}", opts.version, entry.path);
-                    let accounted = plan.files.iter().any(|p| {
-                        p.resolved_local_path() == expected_rel
-                            && p.sha256 == expected_sha
-                            && p.size_bytes == entry.size
-                            && p.immutable
-                    });
-                    if !accounted {
-                        return Err(format!(
-                            "OTA asset '{}' ({expected_rel}) from assets.nvmanifest is missing from release publication plan",
-                            entry.path
-                        ));
-                    }
-                }
-            } else {
-                audited_asset_count = decoded.entries().len();
-            }
-            let (sha, manifest_file_size) =
-                sha256_file_hex(assets_manifest_path).map_err(|e| e.to_string())?;
-            let fname = assets_manifest_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("assets.nvmanifest");
-            let a_url = layout.artifact_url(fname);
-            plan.upsert_entry(ReleasePublicationEntry {
-                relative_path: fname.to_owned(),
-                local_path: None,
-                object_key: layout.plan_artifact_object_key(fname),
-                public_url: a_url.clone(),
-                sha256: sha.clone(),
-                size_bytes: manifest_file_size,
-                immutable: true,
-            })?;
-            (Some(a_url), Some(sha), total_asset_bytes)
-        } else {
-            if let Some(assets_dir) = &opts.assets_dir {
-                audited_asset_count = compliance::audit_ota_assets_dir(assets_dir)?;
-            }
-            (None, None, 0)
-        };
+    let planned_assets = assets::plan_ota_assets(opts, &layout, &mut plan)?;
+    let audited_asset_count = planned_assets.audited_asset_count;
+    let assets_url = planned_assets.assets_url;
+    let assets_sha256 = planned_assets.assets_sha256;
+    let assets_size_bytes = planned_assets.assets_size_bytes;
 
     let mut modules: BTreeSet<String> = meta.required_modules.into_iter().collect();
     for m in &opts.extra_required_modules {
@@ -439,7 +364,7 @@ pub fn run_ota_manifest(
         sequence: opts.sequence,
         expires_at,
         published_at: Some(published_at),
-        channel: Some(channel),
+        channel: Some(channel.clone()),
         notes,
         mandatory: opts.mandatory,
         rollout_percent: opts.rollout_percent,
@@ -503,47 +428,16 @@ pub fn run_ota_manifest(
         sha256: sha256_bytes_hex(manifest_json.as_bytes()),
         size_bytes: manifest_json.len() as u64,
         immutable: false,
+        target: None,
+        arch: None,
+        role: ReleaseArtifactRole::ReleaseAsset,
     })?;
 
     if !opts.dry_run {
-        let plan_dir = opts
-            .out
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
+        ReleasePublicationPlan::validate_dir_compatible(plan_dir, app_id, &channel, &opts.version)?;
         fs::create_dir_all(plan_dir)
             .map_err(|e| format!("failed to create '{}': {e}", plan_dir.display()))?;
-        // Stage ALL immutable OTA asset blobs into `<plan_dir>/<version>/assets/<sha256>/<rel_path>`
-        // and verify them BEFORE writing mutable `ota-manifest.json`.
-        for (src_path, local_rel, expected_sha, expected_size) in &staged_asset_copies {
-            let dst_path = plan_dir.join(local_rel);
-            if let Some(parent) = dst_path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-            }
-            let same_file = matches!(
-                (fs::canonicalize(src_path), fs::canonicalize(&dst_path)),
-                (Ok(a), Ok(b)) if a == b
-            );
-            if !same_file {
-                fs::copy(src_path, &dst_path).map_err(|e| {
-                    format!(
-                        "failed to stage OTA asset '{}' -> '{}': {e}",
-                        src_path.display(),
-                        dst_path.display()
-                    )
-                })?;
-            }
-            let (actual_sha, actual_size) = sha256_file_hex(&dst_path).map_err(|e| {
-                format!("failed verifying staged OTA asset '{}': {e}", dst_path.display())
-            })?;
-            if &actual_sha != expected_sha || actual_size != *expected_size {
-                return Err(format!(
-                    "staged OTA asset '{}' verification failed (expected size={expected_size} sha256={expected_sha}, actual size={actual_size} sha256={actual_sha})",
-                    dst_path.display()
-                ));
-            }
-        }
+        assets::stage_planned_ota_assets(plan_dir, &planned_assets.staged_copies)?;
         plan.upsert_and_write(plan_dir)?;
         fs::write(&opts.out, manifest_json.as_bytes())
             .map_err(|e| format!("failed to write '{}': {e}", opts.out.display()))?;

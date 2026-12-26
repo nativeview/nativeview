@@ -9,6 +9,8 @@
 mod helpers;
 #[path = "packaging_updater_e2e/wave_d2.rs"]
 mod wave_d2;
+#[path = "packaging_updater_e2e/wave_e2.rs"]
+mod wave_e2;
 
 use std::fs;
 use std::path::PathBuf;

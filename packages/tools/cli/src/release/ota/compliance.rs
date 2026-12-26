@@ -84,35 +84,7 @@ pub fn validate_ota_rel_path(rel_path: &str) -> Result<(), String> {
 }
 
 /// Detects native executable magic bytes (Mach-O 32/64/Fat, ELF, PE/MZ, DEX/ODEX).
-#[must_use]
-pub fn detect_native_binary_magic(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.len() >= 4 {
-        match [bytes[0], bytes[1], bytes[2], bytes[3]] {
-            [0xFE, 0xED, 0xFA, 0xCE]
-            | [0xCE, 0xFA, 0xED, 0xFE]
-            | [0xFE, 0xED, 0xFA, 0xCF]
-            | [0xCF, 0xFA, 0xED, 0xFE]
-            | [0xCA, 0xFE, 0xBA, 0xBE]
-            | [0xBE, 0xBA, 0xFE, 0xCA]
-            | [0xCA, 0xFE, 0xBA, 0xBF]
-            | [0xBF, 0xBA, 0xFE, 0xCA] => return Some("Mach-O"),
-            [0x7F, b'E', b'L', b'F'] => return Some("ELF"),
-            [b'd', b'e', b'x', b'\n'] | [b'd', b'e', b'y', b'\n'] => return Some("DEX"),
-            [b'P', b'E', 0x00, 0x00] | [b'M', b'Z', 0x90, 0x00] => return Some("PE"),
-            _ => {}
-        }
-    }
-    if bytes.len() >= 0x40 && bytes[0] == b'M' && bytes[1] == b'Z' {
-        let pe_offset =
-            u32::from_le_bytes([bytes[0x3C], bytes[0x3D], bytes[0x3E], bytes[0x3F]]) as usize;
-        if let Some(sig) = bytes.get(pe_offset..pe_offset.saturating_add(4))
-            && sig == b"PE\0\0"
-        {
-            return Some("PE");
-        }
-    }
-    None
-}
+pub use nativeview_updater::ota::detect_native_binary_magic;
 
 /// Validates a WASM guest binary against size limits, WebAssembly v1 header, and native magic bytes.
 pub fn validate_ota_wasm(bytes: &[u8]) -> Result<(), String> {

@@ -230,7 +230,7 @@ fn deploy_init_renders_multi_os_workflow_with_exact_secrets_and_respects_force()
     assert!(yaml.contains("package-windows:"), "{yaml}");
     assert!(yaml.contains("package-android:"), "{yaml}");
     assert!(!yaml.contains("package-linux:"), "unselected platform must not appear");
-    assert!(yaml.contains("nv package --target macos --release --out dist/macos"));
+    assert!(yaml.contains("nv package --target macos --release --out dist/macos --sequence \"${GITHUB_RUN_NUMBER:-1}\""));
     assert!(yaml.contains("name: dist-macos"));
     assert!(yaml.contains("merge-multiple: false"));
     assert!(yaml.contains("cargo install --locked nativeview-cli --version"));
@@ -440,6 +440,7 @@ fn invalid_nativeview_toml_surfaces_parse_error_in_deploy_and_release_commands()
         crate::args_release::ReleaseAction::Manifest(crate::args_release::ReleaseManifestArgs {
             artifacts: vec![dist],
             version: Some("1.0.0".to_owned()),
+            app_id: None,
             sequence: 1,
             build_number: None,
             channel: Some("stable".to_owned()),
@@ -580,36 +581,33 @@ fn collect_deploy_artifacts_treats_release_plan_as_closed_and_preserves_nested_a
     )
     .unwrap();
     let mut plan = ReleasePublicationPlan::new("com.acme.app", "stable", "2.0.0", &layout);
-    plan.upsert_entry(ReleasePublicationEntry {
-        relative_path: "assets/aaa/icons/logo.png".to_owned(),
-        local_path: Some("2.0.0/assets/aaa/icons/logo.png".to_owned()),
-        object_key: "2.0.0/assets/aaa/icons/logo.png".to_owned(),
-        public_url: "https://cdn.acme.invalid/2.0.0/assets/aaa/icons/logo.png".to_owned(),
-        sha256: sha256_bytes_hex(b"icon-png"),
-        size_bytes: 8,
-        immutable: true,
-    })
-    .unwrap();
-    plan.upsert_entry(ReleasePublicationEntry {
-        relative_path: "assets/bbb/media/logo.png".to_owned(),
-        local_path: Some("2.0.0/assets/bbb/media/logo.png".to_owned()),
-        object_key: "2.0.0/assets/bbb/media/logo.png".to_owned(),
-        public_url: "https://cdn.acme.invalid/2.0.0/assets/bbb/media/logo.png".to_owned(),
-        sha256: sha256_bytes_hex(b"media-png"),
-        size_bytes: 9,
-        immutable: true,
-    })
-    .unwrap();
-    plan.upsert_entry(ReleasePublicationEntry {
-        relative_path: "latest.json".to_owned(),
-        local_path: None,
-        object_key: "latest.json".to_owned(),
-        public_url: "https://cdn.acme.invalid/latest.json".to_owned(),
-        sha256: sha256_bytes_hex(b"{}"),
-        size_bytes: 2,
-        immutable: false,
-    })
-    .unwrap();
+    let entry = |rel: &str, local: Option<&str>, key: &str, url: &str, data: &[u8], imm: bool| {
+        ReleasePublicationEntry {
+            relative_path: rel.to_owned(),
+            local_path: local.map(str::to_owned),
+            object_key: key.to_owned(),
+            public_url: url.to_owned(),
+            sha256: sha256_bytes_hex(data),
+            size_bytes: data.len() as u64,
+            immutable: imm,
+            target: None,
+            arch: None,
+            role: crate::release::ReleaseArtifactRole::ReleaseAsset,
+        }
+    };
+    plan.upsert_entry(entry(
+        "assets/aaa/icons/logo.png", Some("2.0.0/assets/aaa/icons/logo.png"),
+        "2.0.0/assets/aaa/icons/logo.png", "https://cdn.acme.invalid/2.0.0/assets/aaa/icons/logo.png",
+        b"icon-png", true,
+    )).unwrap();
+    plan.upsert_entry(entry(
+        "assets/bbb/media/logo.png", Some("2.0.0/assets/bbb/media/logo.png"),
+        "2.0.0/assets/bbb/media/logo.png", "https://cdn.acme.invalid/2.0.0/assets/bbb/media/logo.png",
+        b"media-png", true,
+    )).unwrap();
+    plan.upsert_entry(entry(
+        "latest.json", None, "latest.json", "https://cdn.acme.invalid/latest.json", b"{}", false,
+    )).unwrap();
     plan.upsert_and_write(&pub_dir).unwrap();
     assert!(pub_dir.join(RELEASE_PLAN_FILENAME).is_file());
 
@@ -628,19 +626,21 @@ fn collect_deploy_artifacts_treats_release_plan_as_closed_and_preserves_nested_a
         "closed release-plan.json must never sweep unplanned stray files"
     );
 
-    // Web PWA tree discovery without release-plan.json preserves relative paths & marks sw.js mutable.
+    // Web PWA tree discovery marks mutable web entrypoints mutable and hashed assets immutable.
     let pwa_dir = dir.path().join("pwa-dist");
     fs::create_dir_all(pwa_dir.join("pwa/assets")).unwrap();
     fs::write(pwa_dir.join("pwa/index.html"), b"<html></html>").unwrap();
     fs::write(pwa_dir.join("pwa/app.wasm"), b"\0asm\x01\x00\x00\x00").unwrap();
     fs::write(pwa_dir.join("pwa/sw.js"), b"self.addEventListener('fetch',()=>{});").unwrap();
     fs::write(pwa_dir.join("pwa/sw-manifest.json"), b"{}").unwrap();
-    fs::write(pwa_dir.join("pwa/assets/logo.png"), b"logo").unwrap();
+    fs::write(pwa_dir.join("pwa/assets/app.0123456789abcdef.wasm"), b"hashed").unwrap();
     let pwa_arts = collect_deploy_artifacts(&pwa_dir).unwrap();
     assert_eq!(pwa_arts.len(), 5);
     assert!(pwa_arts.iter().find(|a| a.object_key.as_deref() == Some("pwa/sw.js")).unwrap().is_mutable_feed);
     assert!(pwa_arts.iter().find(|a| a.object_key.as_deref() == Some("pwa/sw-manifest.json")).unwrap().is_mutable_feed);
-    assert!(!pwa_arts.iter().find(|a| a.object_key.as_deref() == Some("pwa/app.wasm")).unwrap().is_mutable_feed);
+    assert!(pwa_arts.iter().find(|a| a.object_key.as_deref() == Some("pwa/index.html")).unwrap().is_mutable_feed);
+    assert!(pwa_arts.iter().find(|a| a.object_key.as_deref() == Some("pwa/app.wasm")).unwrap().is_mutable_feed);
+    assert!(!pwa_arts.iter().find(|a| a.object_key.as_deref() == Some("pwa/assets/app.0123456789abcdef.wasm")).unwrap().is_mutable_feed);
     assert!(is_mutable_feed_filename("sw.js"));
     assert_eq!(infer_content_type("pwa/sw.js"), "application/javascript; charset=utf-8");
     assert_eq!(infer_content_type("pwa/index.html"), "text/html; charset=utf-8");

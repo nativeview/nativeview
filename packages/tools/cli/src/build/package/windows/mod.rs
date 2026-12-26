@@ -459,8 +459,16 @@ pub(crate) fn package_windows_app(
     if wants_zip {
         crate::build::package::updater_config::write_install_root_marker(
             &stage_dir,
-            &spec.manifest.resolved_id(spec.info),
-            &spec.info.package_version,
+            &crate::build::package::updater_config::InstallRootDescriptor {
+                schema_version: 1,
+                app_id: spec.manifest.resolved_id(spec.info),
+                version: spec.info.package_version.clone(),
+                executable: exe_filename.clone(),
+                lib_dir: None,
+                target_kind:
+                    crate::build::package::updater_config::INSTALL_ROOT_TARGET_WINDOWS_DIR
+                        .to_owned(),
+            },
         )?;
         let zip_path =
             windows_portable_zip_path(spec.out_dir, &stem, &spec.info.package_version, spec.arch);

@@ -346,3 +346,62 @@ fn microsoft_store_fails_closed_on_corrupt_bundle_and_never_deletes_uncovered_ar
     assert_eq!(sub2["applicationPackages"][1]["fileStatus"], json!("Uploaded"));
     assert_eq!(sub2["applicationPackages"][2]["fileStatus"], json!("Uploaded"));
 }
+
+#[test]
+fn microsoft_store_refuses_same_filename_partial_arch_bundle_and_unrecognized_bundle_arches() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. Incoming `Acme.msixbundle` (x64 ONLY) has the EXACT SAME filename as existing
+    //    `Acme.msixbundle` (x64 + arm64) -> MUST fail closed and NOT mark PendingDelete!
+    let x64_only_bundle = dir.path().join("Acme.msixbundle");
+    write_test_msixbundle(&x64_only_bundle, &["x64"]);
+    let x64_art = DeployArtifact::from_path(&x64_only_bundle).unwrap();
+    let mut sub = json!({
+        "id": "sub-same-name-partial",
+        "applicationPackages": [
+            {"fileName": "Acme.msixbundle", "architectures": ["x64", "arm64"], "fileStatus": "Uploaded"}
+        ]
+    });
+    let err = update_submission_packages(&mut sub, false, &[&x64_art], None).unwrap_err();
+    assert!(err.contains("same-filename") && err.contains("fail-closed"), "{err}");
+    assert_eq!(
+        sub["applicationPackages"][0]["fileStatus"],
+        json!("Uploaded"),
+        "failed same-filename check must NEVER mark existing package PendingDelete"
+    );
+
+    // 2. Same filename against an existing bundle whose architecture set is unknown -> MUST fail closed!
+    let mut opaque_sub = json!({
+        "id": "sub-same-name-opaque",
+        "applicationPackages": [
+            {"fileName": "Acme.msixbundle", "fileStatus": "Uploaded"}
+        ]
+    });
+    let opaque_err =
+        update_submission_packages(&mut opaque_sub, false, &[&x64_art], None).unwrap_err();
+    assert!(opaque_err.contains("unknown") && opaque_err.contains("fail-closed"), "{opaque_err}");
+    assert_eq!(opaque_sub["applicationPackages"][0]["fileStatus"], json!("Uploaded"));
+
+    // 3. Same filename WITH full superset coverage (x64 + arm64 >= x64 + arm64) succeeds cleanly!
+    let full_bundle = dir.path().join("AcmeFull.msixbundle");
+    write_test_msixbundle(&full_bundle, &["x64", "arm64"]);
+    let mut full_art = DeployArtifact::from_path(&full_bundle).unwrap();
+    full_art.filename = "Acme.msixbundle".to_owned();
+    let mut full_sub = json!({
+        "id": "sub-same-name-full",
+        "applicationPackages": [
+            {"fileName": "Acme.msixbundle", "architectures": ["x64", "arm64"], "fileStatus": "Uploaded"}
+        ]
+    });
+    let diff = update_submission_packages(&mut full_sub, false, &[&full_art], None).unwrap();
+    assert_eq!(diff.replaced, vec!["Acme.msixbundle (bundle)"]);
+    assert_eq!(full_sub["applicationPackages"][0]["fileStatus"], json!("PendingDelete"));
+
+    // 4. AppxBundleManifest.xml containing ANY unrecognized application Architecture MUST fail closed!
+    let bad_arch_bundle = dir.path().join("Acme-unknown-arch.msixbundle");
+    write_test_msixbundle(&bad_arch_bundle, &["x64", "riscv64"]);
+    let bad_err =
+        inspect_msix_arch_coverage(&DeployArtifact::from_path(&bad_arch_bundle).unwrap())
+            .unwrap_err();
+    assert!(bad_err.contains("riscv64") && bad_err.contains("fail-closed"), "{bad_err}");
+}

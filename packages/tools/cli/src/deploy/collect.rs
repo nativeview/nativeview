@@ -6,7 +6,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::build::package::{PackageFormat, PackageManifest, PACKAGE_ARTIFACTS_FILENAME};
-use crate::release::{sha256_file_hex, ReleasePublicationPlan, RELEASE_PLAN_FILENAME};
+use crate::release::{
+    is_immutable_pwa_asset, sha256_file_hex, ReleaseArtifactRole, ReleasePublicationPlan,
+    RELEASE_PLAN_FILENAME,
+};
 
 use super::DeployArtifact;
 
@@ -69,6 +72,12 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
             };
             verify_planned_file(&found, entry, &plan_path)?;
             let mut art = DeployArtifact::from_path(&found)?;
+            if let Some(ref t) = entry.target {
+                art.target = Some(t.clone());
+            }
+            if let Some(ref a) = entry.arch {
+                art.arch = Some(a.clone());
+            }
             if let Some(ref pkg) = pkg_hints
                 && let Some(meta) = pkg
                     .artifacts
@@ -83,6 +92,7 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
             }
             art.object_key = Some(entry.object_key.clone());
             art.is_mutable_feed = !entry.immutable;
+            art.role = entry.role;
             out.push(art);
         }
 
@@ -151,6 +161,11 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
             let content_type = art
                 .content_type
                 .unwrap_or_else(|| infer_content_type(&art.filename).to_owned());
+            let role = if matches!(art.format, PackageFormat::Ipa | PackageFormat::Aab | PackageFormat::Apk) {
+                ReleaseArtifactRole::StorePackage
+            } else {
+                ReleaseArtifactRole::ReleaseAsset
+            };
             out.push(DeployArtifact {
                 path,
                 filename: art.filename,
@@ -159,6 +174,7 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
                 content_type,
                 is_mutable_feed,
                 object_key: None,
+                role,
             });
             if let Some(sig_path) = art.signature_path {
                 let resolved_sig = if sig_path.is_file() {
@@ -211,6 +227,10 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
                 ));
             }
             let mut art = DeployArtifact::from_path(&file_path)?;
+            if let Some(pwa_rel) = rel_path.strip_prefix("pwa/") {
+                art.role = ReleaseArtifactRole::PwaAsset;
+                art.is_mutable_feed = !is_immutable_pwa_asset(pwa_rel);
+            }
             if rel_path.contains('/') {
                 art.object_key = Some(rel_path);
             }

@@ -35,6 +35,10 @@ OBJECT:/tmp/a/OsModules.mm.o
 OBJECT:/tmp/a/main.mm.o
 LIB:/tmp/a/libnv_runtime.a
 LIB:/tmp/a/libnv_runtime.a
+LIB:/tmp/a/libnativeview_updater.dylib
+SHARED_LIB:/tmp/a/libnativeview_updater.dylib
+SHARED_LIBS:/tmp/a/libnv_audio.dylib;/tmp/a/libnv_camera.dylib
+DYLIB:/tmp/a/libnv_camera.dylib
 FRAMEWORK:UIKit
 FRAMEWORK:Foundation
 FRAMEWORK:UIKit
@@ -49,6 +53,14 @@ LINKFLAG:-liconv
             PathBuf::from("/tmp/a/main.mm.o"),
             PathBuf::from("/tmp/a/OsModules.mm.o"),
             PathBuf::from("/tmp/a/libnv_runtime.a"),
+        ]
+    );
+    assert_eq!(
+        m.runtime_libs,
+        vec![
+            PathBuf::from("/tmp/a/libnativeview_updater.dylib"),
+            PathBuf::from("/tmp/a/libnv_audio.dylib"),
+            PathBuf::from("/tmp/a/libnv_camera.dylib"),
         ]
     );
     assert_eq!(m.frameworks, vec!["UIKit", "Foundation", "Security"]);

@@ -64,6 +64,8 @@ pub(crate) struct DeployArtifact {
     pub is_mutable_feed: bool,
     /// Optional explicit S3/R2 object key override (relative to bucket prefix).
     pub object_key: Option<String>,
+    /// Publication role (release asset, store-only package, or unpacked PWA tree file).
+    pub role: crate::release::ReleaseArtifactRole,
 }
 
 impl DeployArtifact {
@@ -87,6 +89,7 @@ impl DeployArtifact {
             content_type,
             is_mutable_feed,
             object_key: None,
+            role: crate::release::ReleaseArtifactRole::ReleaseAsset,
         })
     }
 

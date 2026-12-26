@@ -4,6 +4,8 @@ pub mod applier;
 pub mod bridge;
 #[cfg(feature = "native")]
 pub mod delta;
+pub mod install_root;
+pub mod launch;
 pub mod materialize;
 pub mod origin;
 pub mod stager;
@@ -33,6 +35,10 @@ pub use delta::{
     apply_delta, apply_delta_files, apply_delta_with_fallback, create_delta, encode_nvdelta,
     generate_delta, parse_delta_header, validate_delta_sizes,
 };
+pub use launch::{
+    build_launch_command, compute_expected_exe_sha256, resolve_macos_bundle_executable,
+    resolve_target_executable,
+};
 pub use materialize::{
     MAX_EXTRACTED_FILES, MAX_EXTRACTED_TOTAL_BYTES, MAX_SINGLE_FILE_BYTES, MaterializedPayload,
     detect_archive_magic, has_native_executable_magic, materialize_native_payload,
@@ -44,12 +50,13 @@ pub use origin::{
 };
 pub use stager::DefaultPayloadStager;
 pub use state::{
-    DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS, INSTALL_ROOT_MARKER_FILENAME, INSTALLED_ARCHIVE_FILENAME,
-    NATIVE_BASE_SUBDIR, NATIVE_STATE_FILENAME, NativeStateRecord, PENDING_ARCHIVE_FILENAME,
-    active_native_swap_generation, bind_active_native_swap_generation,
-    clear_active_native_swap_generation, clear_all_active_native_swap_generations,
-    encode_native_archive_metadata, extract_native_archive_path, is_shared_or_system_dir,
-    is_verified_app_owned_install_root, load_native_state, next_swap_generation,
+    DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS, INSTALL_ROOT_MARKER_FILENAME, INSTALL_ROOT_SCHEMA_VERSION,
+    INSTALLED_ARCHIVE_FILENAME, InstallRootDescriptor, NATIVE_BASE_SUBDIR, NATIVE_STATE_FILENAME,
+    NativeStateRecord, PENDING_ARCHIVE_FILENAME, SwapFileLock, active_native_swap_generation,
+    bind_active_native_swap_generation, clear_active_native_swap_generation,
+    clear_all_active_native_swap_generations, encode_native_archive_metadata,
+    extract_native_archive_path, is_shared_or_system_dir, is_verified_app_owned_install_root,
+    load_install_root_descriptor, load_native_state, next_swap_generation,
     persist_native_state_atomic, validate_app_owned_install_root,
 };
 pub use swap::{
@@ -58,4 +65,4 @@ pub use swap::{
     extract_required_designated_requirement, parse_codesign_designated_requirement,
     parse_codesign_team_id, verify_macos_bundle_pinned,
 };
-pub use verify::{verify_linux_executable_file, verify_linux_install_dir};
+pub use verify::{is_shared_library_filename, verify_linux_executable_file, verify_linux_install_dir};

@@ -20,13 +20,13 @@ use semver::Version;
 use crate::net::EnvLookup;
 
 use super::crypto::{
-    derive_ed25519_public_key, parse_ed25519_public_key_input, sha256_bytes_hex,
+    derive_ed25519_public_key, parse_ed25519_public_key_input, sha256_bytes_hex, sha256_file_hex,
     sign_domain_ed25519, verify_domain_ed25519, NATIVE_MANIFEST_DOMAIN,
 };
 use super::layout::{
-    ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
+    ReleaseArtifactRole, ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
 };
-use super::sign::resolve_private_key_der;
+use super::sign::{resolve_private_key_der, sig_path_for, SHA256SUMS_FILENAME};
 
 pub use discover::canonical_target_platform;
 pub use types::{
@@ -183,8 +183,27 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         None => None,
     };
 
-    let (app_name, app_id, inferred_ver, inferred_channel, all_artifacts) =
+    let (app_name, inferred_app_id, inferred_ver, inferred_channel, all_artifacts) =
         discover::load_release_artifacts(&opts.package_manifests, &opts.artifact_dirs)?;
+
+    let resolved_app_id = match (
+        opts.app_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        inferred_app_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(explicit), Some(inferred)) if explicit != inferred => {
+            return Err(format!(
+                "app_id mismatch: explicit --app-id '{explicit}' contradicts package-artifacts.json app_id '{inferred}'"
+            ));
+        }
+        (Some(explicit), _) => explicit.to_owned(),
+        (None, Some(inferred)) => inferred.to_owned(),
+        (None, None) => {
+            return Err(
+                "release manifest requires a non-empty `app_id` (via package-artifacts.json, `[app].id` in nativeview.toml, or `--app-id`)"
+                    .to_owned(),
+            );
+        }
+    };
 
     let version = match (&opts.version, &inferred_ver) {
         (Some(explicit), Some(inferred)) if explicit.trim() != inferred.trim() => {
@@ -214,18 +233,38 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         (None, None) => "stable".to_owned(),
     };
 
+    let plan_dir = opts
+        .out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !opts.dry_run {
+        // Validate BEFORE writing ANY feed or output file so a conflicting release directory
+        // fails cleanly without corrupting existing files on disk.
+        ReleasePublicationPlan::validate_dir_compatible(plan_dir, &resolved_app_id, &channel, &version)?;
+    }
+
     let layout = ReleasePublicationLayout::from_base_url(&opts.base_url, &channel, &version)?;
-    let mut plan = ReleasePublicationPlan::new(
-        app_id.as_deref().unwrap_or_default(),
-        &channel,
-        &version,
-        &layout,
-    );
+    let mut plan = ReleasePublicationPlan::new(&resolved_app_id, &channel, &version, &layout);
 
     let discovered_deltas = match &opts.delta_dir {
         Some(dir) => discover::discover_deltas(dir, &layout)?,
         None => Vec::new(),
     };
+
+    // Register ALL packaged file deliverables from `all_artifacts` (including mobile store
+    // packages `.ipa`/`.aab`/`.apk`, desktop installers `.dmg`/`.pkg`/`.msix`/`.exe`/`.deb`/`.rpm`/
+    // `.AppImage`, web archives, detached `.sig` sidecars, and `SHA256SUMS.txt`) so the closed
+    // `release-plan.json` carries the COMPLETE multi-provider inventory while `latest.json` only
+    // advertises updater-eligible payloads.
+    register_all_packaged_artifacts_and_sidecars(
+        opts,
+        plan_dir,
+        &version,
+        &all_artifacts,
+        &layout,
+        &mut plan,
+    )?;
 
     let mut platforms: BTreeMap<String, NativePlatformEntry> = BTreeMap::new();
     let selected_artifacts = discover::select_native_platform_artifacts(&all_artifacts);
@@ -243,7 +282,21 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
                     sha256: d.delta_sha256.clone(),
                     size_bytes: d.size_bytes,
                     immutable: true,
+                    target: Some(art.target.clone()),
+                    arch: Some(art.arch.clone()),
+                    role: ReleaseArtifactRole::ReleaseAsset,
                 })?;
+                register_sibling_sig_if_present(
+                    plan_dir,
+                    &version,
+                    d_name,
+                    opts.delta_dir.as_deref().map(|dd| dd.join(format!("{d_name}.sig"))).as_deref(),
+                    &layout,
+                    &mut plan,
+                    Some(art.target.clone()),
+                    Some(art.arch.clone()),
+                    ReleaseArtifactRole::ReleaseAsset,
+                )?;
                 deltas.insert(
                     d.from_version.clone(),
                     NativeDeltaEntry {
@@ -263,6 +316,9 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
             sha256: art.sha256.clone(),
             size_bytes: art.size_bytes,
             immutable: true,
+            target: Some(art.target.clone()),
+            arch: Some(art.arch.clone()),
+            role: ReleaseArtifactRole::ReleaseAsset,
         })?;
         platforms.insert(
             platform_key.clone(),
@@ -328,6 +384,9 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         sha256: sha256_bytes_hex(manifest_json.as_bytes()),
         size_bytes: manifest_json.len() as u64,
         immutable: false,
+        target: None,
+        arch: None,
+        role: ReleaseArtifactRole::ReleaseAsset,
     })?;
 
     let sparkle_path = feeds::emit_sparkle_feed(
@@ -348,7 +407,7 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         &all_artifacts,
         &layout,
         &mut plan,
-        app_id.as_deref(),
+        Some(resolved_app_id.as_str()),
         &version,
     )?;
 
@@ -360,10 +419,7 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
     };
 
     if !opts.dry_run {
-        if let Some(out_dir) = opts.out.parent() {
-            let plan_dir = if out_dir.as_os_str().is_empty() { Path::new(".") } else { out_dir };
-            plan.upsert_and_write(plan_dir)?;
-        }
+        plan.upsert_and_write(plan_dir)?;
         feeds::write_text_file(&opts.out, &manifest_json)?;
     }
 
@@ -378,6 +434,148 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         sw_manifest_path,
         dry_run: opts.dry_run,
     })
+}
+
+fn register_all_packaged_artifacts_and_sidecars(
+    opts: &ManifestOptions,
+    plan_dir: &Path,
+    version: &str,
+    all_artifacts: &[ReleasePackageArtifact],
+    layout: &ReleasePublicationLayout,
+    plan: &mut ReleasePublicationPlan,
+) -> Result<(), String> {
+    for art in all_artifacts {
+        let is_dir_fmt = art.format.eq_ignore_ascii_case("app")
+            || art.format.eq_ignore_ascii_case("xcarchive")
+            || art.format.eq_ignore_ascii_case("pwa")
+            || art.format.eq_ignore_ascii_case("extension");
+        if is_dir_fmt {
+            continue;
+        }
+        if opts.appinstaller.is_some() && art.format.eq_ignore_ascii_case("appinstaller") {
+            continue;
+        }
+        if opts.sw_manifest.is_some() && art.format.eq_ignore_ascii_case("sw-manifest") {
+            continue;
+        }
+        let is_store_pkg = art.format.eq_ignore_ascii_case("ipa")
+            || art.format.eq_ignore_ascii_case("aab")
+            || art.format.eq_ignore_ascii_case("apk");
+        let role = if is_store_pkg {
+            ReleaseArtifactRole::StorePackage
+        } else {
+            ReleaseArtifactRole::ReleaseAsset
+        };
+        let is_feed = art.format.eq_ignore_ascii_case("appinstaller")
+            || art.format.eq_ignore_ascii_case("sw-manifest");
+        let object_key = if is_feed {
+            layout.plan_feed_object_key(&art.filename)
+        } else {
+            layout.plan_artifact_object_key(&art.filename)
+        };
+        let public_url = if is_feed {
+            layout.feed_url(&art.filename)
+        } else {
+            layout.artifact_url(&art.filename)
+        };
+        plan.upsert_entry(ReleasePublicationEntry {
+            relative_path: art.filename.clone(),
+            local_path: Some(art.filename.clone()),
+            object_key,
+            public_url,
+            sha256: art.sha256.clone(),
+            size_bytes: art.size_bytes,
+            immutable: !is_feed,
+            target: Some(art.target.clone()),
+            arch: Some(art.arch.clone()),
+            role,
+        })?;
+        let hint_sig = art
+            .signature_path
+            .clone()
+            .or_else(|| art.path.as_deref().map(sig_path_for));
+        register_sibling_sig_if_present(
+            plan_dir,
+            version,
+            &art.filename,
+            hint_sig.as_deref(),
+            layout,
+            plan,
+            Some(art.target.clone()),
+            Some(art.arch.clone()),
+            role,
+        )?;
+    }
+
+    // Register `SHA256SUMS.txt` and `SHA256SUMS.txt.sig` when already staged in `plan_dir` or
+    // `<plan_dir>/<version>` (e.g. `nv release sign --dir dist/publish` before `nv release manifest`).
+    for name in [SHA256SUMS_FILENAME, "SHA256SUMS.txt.sig"] {
+        if let Some((path, local_rel)) = locate_plan_dir_sidecar(plan_dir, version, name) {
+            let (sha256, size_bytes) = sha256_file_hex(&path).map_err(|e| e.to_string())?;
+            plan.upsert_entry(ReleasePublicationEntry {
+                relative_path: name.to_owned(),
+                local_path: Some(local_rel),
+                object_key: layout.plan_artifact_object_key(name),
+                public_url: layout.artifact_url(name),
+                sha256,
+                size_bytes,
+                immutable: true,
+                target: None,
+                arch: None,
+                role: ReleaseArtifactRole::ReleaseAsset,
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn register_sibling_sig_if_present(
+    plan_dir: &Path,
+    version: &str,
+    artifact_filename: &str,
+    hint_sig: Option<&Path>,
+    layout: &ReleasePublicationLayout,
+    plan: &mut ReleasePublicationPlan,
+    target: Option<String>,
+    arch: Option<String>,
+    role: ReleaseArtifactRole,
+) -> Result<(), String> {
+    let sig_name = format!("{artifact_filename}.sig");
+    let located = locate_plan_dir_sidecar(plan_dir, version, &sig_name)
+        .or_else(|| hint_sig.filter(|p| p.is_file()).map(|p| (p.to_path_buf(), sig_name.clone())));
+    let Some((sig_path, local_rel)) = located else {
+        return Ok(());
+    };
+    let (sha256, size_bytes) = sha256_file_hex(&sig_path).map_err(|e| e.to_string())?;
+    plan.upsert_entry(ReleasePublicationEntry {
+        relative_path: sig_name.clone(),
+        local_path: Some(local_rel),
+        object_key: layout.plan_artifact_object_key(&sig_name),
+        public_url: layout.artifact_url(&sig_name),
+        sha256,
+        size_bytes,
+        immutable: true,
+        target,
+        arch,
+        role,
+    })
+}
+
+fn locate_plan_dir_sidecar(
+    plan_dir: &Path,
+    version: &str,
+    filename: &str,
+) -> Option<(std::path::PathBuf, String)> {
+    let versioned = plan_dir.join(version).join(filename);
+    if versioned.is_file() {
+        return Some((versioned, format!("{version}/{filename}")));
+    }
+    let direct = plan_dir.join(filename);
+    if direct.is_file() {
+        return Some((direct, filename.to_owned()));
+    }
+    None
 }
 
 fn current_unix_secs() -> u64 {

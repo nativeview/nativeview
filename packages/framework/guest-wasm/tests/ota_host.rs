@@ -461,6 +461,10 @@ fn ota_app_interface_bridge_and_c_abi_open_interface_render_real_nv02_and_fail_c
     fs::write(&ok_path, &wasm_ok).unwrap();
     fs::write(&trap_path, &wasm_trap).unwrap();
 
+    let ok_sha = sha256_hex_bytes(&wasm_ok);
+    let trap_sha = sha256_hex_bytes(&wasm_trap);
+    let wrong_sha = sha256_hex_bytes(b"tampered-wasm");
+
     // Trapping guest fails closed -> returns None (NULL) so native shell falls back to embedded app.
     let trap_s = trap_path.to_string_lossy().into_owned();
     let tag_s = "a:ota-trap:1";
@@ -473,15 +477,19 @@ fn ota_app_interface_bridge_and_c_abi_open_interface_render_real_nv02_and_fail_c
             0,
             tag_s.as_ptr(),
             tag_s.len(),
+            trap_sha.as_ptr(),
+            trap_sha.len(),
+            core::ptr::null(),
+            0,
         )
     };
     assert!(trap_iface.is_none());
 
-    // Valid guest opens cleanly and exposes a real NV_IFACE_SURFACE vtable!
+    // Tampered wasm digest OR missing expected_wasm_sha256 MUST fail closed!
     let ok_s = ok_path.to_string_lossy().into_owned();
     let ok_tag = "a:ota-ok:2";
     // SAFETY: Valid UTF-8 slices for synchronous FFI call.
-    let get_iface = unsafe {
+    let bad_sha_iface = unsafe {
         nv_ota_guest_open_interface(
             ok_s.as_ptr(),
             ok_s.len(),
@@ -489,6 +497,72 @@ fn ota_app_interface_bridge_and_c_abi_open_interface_render_real_nv02_and_fail_c
             0,
             ok_tag.as_ptr(),
             ok_tag.len(),
+            wrong_sha.as_ptr(),
+            wrong_sha.len(),
+            core::ptr::null(),
+            0,
+        )
+    };
+    assert!(bad_sha_iface.is_none(), "mismatched wasm sha256 must fail closed");
+    // SAFETY: Valid UTF-8 slices for synchronous FFI call.
+    let empty_sha_iface = unsafe {
+        nv_ota_guest_open_interface(
+            ok_s.as_ptr(),
+            ok_s.len(),
+            core::ptr::null(),
+            0,
+            ok_tag.as_ptr(),
+            ok_tag.len(),
+            core::ptr::null(),
+            0,
+            core::ptr::null(),
+            0,
+        )
+    };
+    assert!(empty_sha_iface.is_none(), "empty wasm sha256 must fail closed");
+
+    // Valid guest with verified assets.nvmanifest digest opens cleanly, while wrong manifest digest fails!
+    let slot_dir = tmp.path().join("slot_a");
+    let assets_dir = slot_dir.join("assets");
+    fs::create_dir_all(&assets_dir).unwrap();
+    fs::write(assets_dir.join("copy.txt"), b"hello-verified").unwrap();
+    let (m_bytes, m_sha) = build_nvam_manifest(&[("copy.txt", b"hello-verified")]);
+    fs::write(slot_dir.join("assets.nvmanifest"), &m_bytes).unwrap();
+    let assets_s = assets_dir.to_string_lossy().into_owned();
+    // SAFETY: Valid UTF-8 slices for synchronous FFI call.
+    let bad_manifest_iface = unsafe {
+        nv_ota_guest_open_interface(
+            ok_s.as_ptr(),
+            ok_s.len(),
+            assets_s.as_ptr(),
+            assets_s.len(),
+            ok_tag.as_ptr(),
+            ok_tag.len(),
+            ok_sha.as_ptr(),
+            ok_sha.len(),
+            wrong_sha.as_ptr(),
+            wrong_sha.len(),
+        )
+    };
+    assert!(
+        bad_manifest_iface.is_none(),
+        "mismatched assets.nvmanifest sha256 must fail closed"
+    );
+
+    // Valid guest opens cleanly and exposes a real NV_IFACE_SURFACE vtable!
+    // SAFETY: Valid UTF-8 slices for synchronous FFI call.
+    let get_iface = unsafe {
+        nv_ota_guest_open_interface(
+            ok_s.as_ptr(),
+            ok_s.len(),
+            assets_s.as_ptr(),
+            assets_s.len(),
+            ok_tag.as_ptr(),
+            ok_tag.len(),
+            ok_sha.as_ptr(),
+            ok_sha.len(),
+            m_sha.as_ptr(),
+            m_sha.len(),
         )
     }
     .expect("valid OTA guest interface");
@@ -518,4 +592,19 @@ fn ota_app_interface_bridge_and_c_abi_open_interface_render_real_nv02_and_fail_c
         (surface.destroy)(handle);
     }
     OtaAppInterfaceBridge::clear();
+
+    // OtaBootSession::boot rolls back with exact BootToken when a staged guest traps during create!
+    let rb_dir = tmp.path().join("boot_rb");
+    let mut mgr_rb = OtaSlotManager::open(&rb_dir, "1.0.0", "fp-rb").unwrap();
+    mgr_rb
+        .stage_and_activate("ota-create-trap", "1.1.0", 1, &wasm_trap, &trap_sha, &[])
+        .unwrap();
+    let chain_rb = Arc::new(AssetSourceChain::new());
+    assert!(
+        OtaBootSession::boot(mgr_rb, &wasm_ok, guest_config(), Arc::clone(&chain_rb)).is_err(),
+        "trapping create guest must fail OtaBootSession::boot"
+    );
+    let mgr_after = OtaSlotManager::open(&rb_dir, "1.0.0", "fp-rb").unwrap();
+    assert_eq!(mgr_after.state().pending_slot, None);
+    assert!(mgr_after.state().is_blacklisted("ota-create-trap"));
 }

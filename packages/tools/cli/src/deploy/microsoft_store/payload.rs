@@ -245,7 +245,7 @@ fn parse_appx_manifest_arch(xml: &str) -> Option<MsixArchKey> {
     None
 }
 
-fn parse_appx_bundle_manifest_arches(xml: &str) -> BTreeSet<MsixArchKey> {
+fn parse_appx_bundle_manifest_arches(xml: &str) -> Result<BTreeSet<MsixArchKey>, String> {
     let mut arches = BTreeSet::new();
     let mut rest = xml;
     while let Some(lt) = rest.find('<') {
@@ -262,19 +262,30 @@ fn parse_appx_bundle_manifest_arches(xml: &str) -> BTreeSet<MsixArchKey> {
         if !tag_name.eq_ignore_ascii_case("Package") {
             continue;
         }
-        if let Some(pkg_type) = extract_xml_attr_ci(tag, "Type")
-            && pkg_type.eq_ignore_ascii_case("resource")
-        {
+        let pkg_type = extract_xml_attr_ci(tag, "Type");
+        if pkg_type.is_some_and(|t| t.eq_ignore_ascii_case("resource")) {
             continue;
         }
-        if let Some(raw_arch) = extract_xml_attr_ci(tag, "Architecture")
-            && let Some(parsed) = parse_arch_token(raw_arch)
-            && !matches!(parsed, MsixArchKey::Bundle | MsixArchKey::Unknown)
-        {
+        if let Some(raw_arch) = extract_xml_attr_ci(tag, "Architecture") {
+            let Some(parsed) = parse_arch_token(raw_arch) else {
+                return Err(format!(
+                    "AppxBundleManifest.xml declares unrecognized application package Architecture '{raw_arch}' (fail-closed)"
+                ));
+            };
+            if matches!(parsed, MsixArchKey::Bundle | MsixArchKey::Unknown) {
+                return Err(format!(
+                    "AppxBundleManifest.xml declares unsupported application package Architecture '{raw_arch}' (fail-closed)"
+                ));
+            }
             arches.insert(parsed);
+        } else if pkg_type.is_some_and(|t| t.eq_ignore_ascii_case("application")) {
+            return Err(
+                "AppxBundleManifest.xml application <Package> is missing required Architecture attribute (fail-closed)"
+                    .to_owned(),
+            );
         }
     }
-    arches
+    Ok(arches)
 }
 
 fn file_looks_like_zip(path: &std::path::Path) -> bool {
@@ -350,7 +361,9 @@ pub(crate) fn inspect_msix_arch_coverage(
                 artifact.filename
             )
         })?;
-        let arches = parse_appx_bundle_manifest_arches(xml);
+        let arches = parse_appx_bundle_manifest_arches(xml).map_err(|e| {
+            format!("MSIX bundle '{}' manifest rejected: {e}", artifact.filename)
+        })?;
         if arches.is_empty() {
             return Err(format!(
                 "MSIX bundle '{}' manifest declares no application package architectures; refusing unverified package replacement",
@@ -435,14 +448,20 @@ impl StorePackageDiff {
     }
 }
 
-/// Updates `applicationPackages` / `flightPackages` in `submission` using fail-closed
-/// manifest-inspected architecture coverage:
+fn format_arch_set(set: &BTreeSet<MsixArchKey>) -> String {
+    set.iter().map(|k| k.as_str()).collect::<Vec<_>>().join("+")
+}
+
+/// Updates `applicationPackages` / `flightPackages` in `submission` using strict fail-closed
+/// manifest-inspected architecture containment:
 /// - Fails closed (`Err`) if any incoming `.msix`/`.msixbundle` cannot be inspected to establish
-///   its exact architecture set.
-/// - Marks an existing package or bundle `PendingDelete` ONLY when incoming packages provably
-///   cover every architecture of that existing package/bundle (or replace the exact same filename).
-/// - Completely independent of `--replace-pending` (pending submission deletion never widens
-///   architecture removal).
+///   its exact known architecture set.
+/// - Marks an existing package or bundle `PendingDelete` ONLY when incoming packages have a
+///   non-empty known architecture set that is a proven superset of the existing package/bundle's
+///   non-empty known architecture set (`incoming_arches.is_superset(existing_arches)`).
+/// - Filename equality NEVER bypasses architecture containment: if an incoming file shares a
+///   filename with an existing package/bundle whose architecture set is unknown or not fully
+///   covered by incoming, returns `Err(...)` (fail-closed) without marking anything `PendingDelete`.
 pub(crate) fn update_submission_packages(
     submission: &mut Value,
     is_flight: bool,
@@ -468,6 +487,12 @@ pub(crate) fn update_submission_packages(
         }
         incoming.push((cov, art));
     }
+    if covered_arches.is_empty() {
+        return Err(
+            "cannot update Microsoft Store submission with empty incoming architecture coverage (fail-closed)"
+                .to_owned(),
+        );
+    }
 
     let packages = obj
         .entry(packages_key.to_owned())
@@ -476,10 +501,11 @@ pub(crate) fn update_submission_packages(
         .as_array_mut()
         .ok_or_else(|| format!("submission field '{packages_key}' is not a JSON array"))?;
 
-    let mut diff = StorePackageDiff::default();
-
-    for existing in arr.iter_mut() {
-        let Some(pkg_obj) = existing.as_object_mut() else {
+    // First pass: evaluate containment & reject same-filename conflicts BEFORE mutating any
+    // `fileStatus` entry in `submission` so failures leave `submission` untouched.
+    let mut decisions: Vec<(usize, String, MsixArchKey, bool)> = Vec::with_capacity(arr.len());
+    for (idx, existing) in arr.iter().enumerate() {
+        let Some(pkg_obj) = existing.as_object() else {
             continue;
         };
         let existing_name = pkg_obj
@@ -491,27 +517,50 @@ pub(crate) fn update_submission_packages(
             pkg_obj.get("architecture").and_then(Value::as_str),
             &existing_name,
         );
+        let existing_arches: Option<BTreeSet<MsixArchKey>> = if existing_arch == MsixArchKey::Bundle
+        {
+            existing_bundle_arches(pkg_obj)
+        } else if existing_arch != MsixArchKey::Unknown {
+            let mut s = BTreeSet::new();
+            s.insert(existing_arch);
+            Some(s)
+        } else {
+            None
+        };
+        let is_fully_covered = existing_arches
+            .as_ref()
+            .is_some_and(|ex| !ex.is_empty() && covered_arches.is_superset(ex));
         let same_filename = incoming
             .iter()
             .any(|(_, inc_art)| existing_name.eq_ignore_ascii_case(&inc_art.filename));
 
-        let should_replace = if existing_arch == MsixArchKey::Bundle {
-            // Only replace an existing `.msixbundle` when replacing the exact filename or when
-            // its known architecture set is provably covered in full by the incoming upload.
-            same_filename
-                || existing_bundle_arches(pkg_obj)
-                    .is_some_and(|bundle_arches| bundle_arches.is_subset(&covered_arches))
-        } else if existing_arch != MsixArchKey::Unknown {
-            same_filename || covered_arches.contains(&existing_arch)
-        } else {
-            same_filename
-        };
+        if same_filename && !is_fully_covered {
+            let reason = match existing_arches {
+                Some(ref ex) => format!(
+                    "existing package covers [{}], which is not covered by incoming [{}]",
+                    format_arch_set(ex),
+                    format_arch_set(&covered_arches)
+                ),
+                None => "existing package architecture coverage is unknown".to_owned(),
+            };
+            return Err(format!(
+                "refusing to delete or overwrite existing Microsoft Store package '{existing_name}' \
+                 on same-filename upload: {reason} (fail-closed)"
+            ));
+        }
 
-        if should_replace {
-            pkg_obj.insert("fileStatus".to_owned(), Value::String("PendingDelete".to_owned()));
-            diff.replaced.push(format!("{existing_name} ({})", existing_arch.as_str()));
-        } else {
-            diff.kept.push(format!("{existing_name} ({})", existing_arch.as_str()));
+        decisions.push((idx, existing_name, existing_arch, is_fully_covered));
+    }
+
+    let mut diff = StorePackageDiff::default();
+    for (idx, existing_name, existing_arch, should_replace) in decisions {
+        if let Some(pkg_obj) = arr[idx].as_object_mut() {
+            if should_replace {
+                pkg_obj.insert("fileStatus".to_owned(), Value::String("PendingDelete".to_owned()));
+                diff.replaced.push(format!("{existing_name} ({})", existing_arch.as_str()));
+            } else {
+                diff.kept.push(format!("{existing_name} ({})", existing_arch.as_str()));
+            }
         }
     }
 

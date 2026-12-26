@@ -20,6 +20,7 @@ use crate::build::package::macos::{
     format_macos_package_plan, is_macho_universal_binary, package_macos, resolve_macos_formats,
     resolve_macos_pkg_signing_identity, MacosPackageSpec,
 };
+use crate::build::package::updater_config::apply_sequence_override;
 use crate::build::package::web::{format_web_package_plan, package_web_app, WebPackageSpec};
 use crate::build::package::windows::{
     format_windows_package_plan, package_windows_app, WindowsPackageSpec,
@@ -60,7 +61,7 @@ pub(super) fn run_from_build_package(
         ));
     }
 
-    let (manifest_dir, manifest, mut info, fallback_modules) = if let Some(ctx) = companion_override {
+    let (manifest_dir, mut manifest, mut info, fallback_modules) = if let Some(ctx) = companion_override {
         ctx
     } else {
         let app_dir = args
@@ -74,6 +75,7 @@ pub(super) fn run_from_build_package(
         )?;
         (dir, m, i, Vec::new())
     };
+    apply_sequence_override(&mut manifest, args.sequence)?;
     let host_modules: Vec<String> = inventory_opt
         .as_ref()
         .map(|(_, inv)| inv.host_modules.clone())

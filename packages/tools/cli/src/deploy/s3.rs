@@ -14,21 +14,24 @@ use nativeview_cli::manifest::{DeployChannel, NvManifest, S3DeploySection};
 
 use crate::net::{EnvLookup, HttpMethod, HttpRequest, HttpTransport, SecretValue};
 use crate::release::{
-    format_amz_date, path_has_channel_segment, sha256_file_hex, sign_aws_sigv4,
-    AwsSigV4Params, ReleasePublicationLayout,
+    format_amz_date, path_has_channel_segment, sha256_file_hex, sign_aws_sigv4, AwsSigV4Params,
+    ReleaseArtifactRole, ReleasePublicationLayout,
 };
 
 use super::{
-    resolve_non_secret_env, resolve_optional_non_secret_env, resolve_optional_secret_env,
-    resolve_secret_env, sanitize_secrets, send_deploy_request, url_encode_component,
-    url_encode_path_segments, DeployArtifact, DeployOptions, DeployOutcome, DeployPlan,
-    DeployProvider,
+    ends_with_ignore_ascii_case, resolve_non_secret_env, resolve_optional_non_secret_env,
+    resolve_optional_secret_env, resolve_secret_env, sanitize_secrets, send_deploy_request,
+    url_encode_component, url_encode_path_segments, DeployArtifact, DeployOptions, DeployOutcome,
+    DeployPlan, DeployProvider,
 };
 
 /// Default `Cache-Control` header for immutable versioned binaries and deltas.
 pub(crate) const DEFAULT_IMMUTABLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
-/// Default `Cache-Control` header for mutable release feed manifests.
+/// Default `Cache-Control` header for mutable native release feed manifests.
 pub(crate) const DEFAULT_MANIFEST_CACHE_CONTROL: &str = "public, max-age=60, must-revalidate";
+/// Default `Cache-Control` header for mutable Web/PWA entrypoints (`index.html`, unhashed
+/// `*.js`/`*.wasm`, `sw.js`, `sw-manifest.json`).
+pub(crate) const DEFAULT_WEB_MUTABLE_CACHE_CONTROL: &str = "no-cache";
 
 /// S3 / Cloudflare R2 / MinIO deployment provider.
 #[derive(Debug, Default, Clone)]
@@ -56,6 +59,7 @@ struct ResolvedS3Config {
     path_style: bool,
     immutable_cache_control: String,
     manifest_cache_control: String,
+    explicit_manifest_cache_control: bool,
 }
 
 fn resolve_s3_config(opts: &DeployOptions, env: &dyn EnvLookup) -> Result<ResolvedS3Config, String> {
@@ -121,6 +125,7 @@ fn resolve_s3_config(opts: &DeployOptions, env: &dyn EnvLookup) -> Result<Resolv
         .map(|p| p.trim_matches('/').to_owned())
         .filter(|p| !p.is_empty());
 
+    let explicit_manifest_cache_control = cfg.cache_control_manifest.is_some();
     Ok(ResolvedS3Config {
         bucket,
         endpoint,
@@ -136,7 +141,35 @@ fn resolve_s3_config(opts: &DeployOptions, env: &dyn EnvLookup) -> Result<Resolv
         manifest_cache_control: cfg
             .cache_control_manifest
             .unwrap_or_else(|| DEFAULT_MANIFEST_CACHE_CONTROL.to_owned()),
+        explicit_manifest_cache_control,
     })
+}
+
+fn is_mutable_web_entrypoint(art: &DeployArtifact) -> bool {
+    art.role == ReleaseArtifactRole::PwaAsset
+        || art
+            .object_key
+            .as_deref()
+            .is_some_and(|k| k.starts_with("pwa/") || k.contains("/pwa/"))
+        || art.filename.eq_ignore_ascii_case("sw.js")
+        || art.filename.eq_ignore_ascii_case("sw-manifest.json")
+        || art.filename.eq_ignore_ascii_case("index.html")
+        || ends_with_ignore_ascii_case(&art.filename, ".html")
+        || ends_with_ignore_ascii_case(&art.filename, ".htm")
+        || (art.is_mutable_feed
+            && (ends_with_ignore_ascii_case(&art.filename, ".js")
+                || ends_with_ignore_ascii_case(&art.filename, ".mjs")
+                || ends_with_ignore_ascii_case(&art.filename, ".wasm")))
+}
+
+fn cache_control_for_mutable<'a>(cfg: &'a ResolvedS3Config, art: &DeployArtifact) -> &'a str {
+    if cfg.explicit_manifest_cache_control {
+        &cfg.manifest_cache_control
+    } else if is_mutable_web_entrypoint(art) {
+        DEFAULT_WEB_MUTABLE_CACHE_CONTROL
+    } else {
+        &cfg.manifest_cache_control
+    }
 }
 
 /// Returns `true` when S3 object keys must include `<channel>/` below `prefix` so distinct
@@ -418,14 +451,14 @@ where
         uploaded.push(key);
     }
 
-    // Phase 2: Upload all mutable release feeds (latest.json, ota-manifest.json, appcast.xml,
-    // .appinstaller, sw-manifest.json) LAST for atomic cutover.
+    // Phase 2: Upload all mutable release feeds and web entrypoints LAST for atomic cutover.
     for art in &mutable_batch {
+        let cc = cache_control_for_mutable(&cfg, art);
         let (key, _url) = upload_s3_object(
             &cfg,
             opts,
             art,
-            &cfg.manifest_cache_control,
+            cc,
             &mut now_fn,
             transport,
             &secret_refs,
@@ -490,9 +523,10 @@ impl DeployProvider for S3DeployProvider {
                 &opts.manifest,
                 art,
             )?;
+            let cc = cache_control_for_mutable(&cfg, art);
             actions.push(format!(
-                "PUT [manifest-last] s3://{}/{key} (Cache-Control: {})",
-                cfg.bucket, cfg.manifest_cache_control
+                "PUT [manifest-last] s3://{}/{key} (Cache-Control: {cc})",
+                cfg.bucket
             ));
         }
         Ok(DeployPlan {

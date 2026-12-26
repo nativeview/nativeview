@@ -186,14 +186,52 @@ pub(crate) fn ios_static_host_cmake_configure_args(
     args
 }
 
+fn is_dylib_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed
+        .len()
+        .checked_sub(6)
+        .is_some_and(|s| trimmed.is_char_boundary(s) && trimmed[s..].eq_ignore_ascii_case(".dylib"))
+}
+
+fn push_unique_runtime_lib(runtime_libs: &mut Vec<PathBuf>, pb: PathBuf) {
+    if pb.as_os_str().is_empty() {
+        return;
+    }
+    let dup = runtime_libs
+        .iter()
+        .any(|existing| existing == &pb || existing.file_name() == pb.file_name());
+    if !dup {
+        runtime_libs.push(pb);
+    }
+}
+
 /// Parses `nv_ios_link_manifest.txt` produced by `nv_write_ios_link_manifest`.
 pub(crate) fn parse_ios_link_manifest(text: &str) -> IosLinkManifest {
     let mut out = IosLinkManifest::default();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if let Some(p) = line.strip_prefix("OBJECT:").or_else(|| line.strip_prefix("LIB:")) {
+        if let Some(p) = line.strip_prefix("OBJECT:") {
             let pb = PathBuf::from(p.trim());
             if !pb.as_os_str().is_empty() && !out.archive_inputs.contains(&pb) {
                 out.archive_inputs.push(pb);
+            }
+        } else if let Some(p) = line.strip_prefix("LIB:") {
+            let trimmed = p.trim();
+            if is_dylib_path(trimmed) {
+                push_unique_runtime_lib(&mut out.runtime_libs, PathBuf::from(trimmed));
+            } else {
+                let pb = PathBuf::from(trimmed);
+                if !pb.as_os_str().is_empty() && !out.archive_inputs.contains(&pb) {
+                    out.archive_inputs.push(pb);
+                }
+            }
+        } else if let Some(shared) = line
+            .strip_prefix("SHARED_LIBS:")
+            .or_else(|| line.strip_prefix("SHARED_LIB:"))
+            .or_else(|| line.strip_prefix("DYLIB:"))
+        {
+            for item in shared.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+                push_unique_runtime_lib(&mut out.runtime_libs, PathBuf::from(item));
             }
         } else if let Some(fw) = line.strip_prefix("FRAMEWORK:") {
             let fw = fw.trim().to_owned();
@@ -377,7 +415,8 @@ pub(crate) fn ensure_ios_static_host(
     let merged_lib = build_dir.join("libnv_ios_host.a");
     println!("==> Assembling iOS host archive ({} inputs)...", link_manifest.archive_inputs.len());
     build_host_archive(&link_manifest.archive_inputs, &merged_lib)?;
-    link_manifest.runtime_libs =
-        crate::build::package::inventory::collect_staged_runtime_libs(&merged_lib, &[]);
+    for lib in crate::build::package::inventory::collect_staged_runtime_libs(&merged_lib, &[]) {
+        push_unique_runtime_lib(&mut link_manifest.runtime_libs, lib);
+    }
     Ok((merged_lib, link_manifest))
 }

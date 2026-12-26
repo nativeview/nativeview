@@ -15,6 +15,20 @@ pub const RELEASE_PLAN_FILENAME: &str = "release-plan.json";
 /// Current schema version of [`ReleasePublicationPlan`].
 pub const RELEASE_PLAN_SCHEMA_VERSION: u32 = 1;
 
+/// Publication role of a file entry inside `release-plan.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReleaseArtifactRole {
+    /// Updater-eligible payload, desktop installer, delta, checksum, signature, or release feed.
+    #[default]
+    ReleaseAsset,
+    /// Store-only mobile deliverable (`.ipa`, `.aab`, `.apk`) preserved in closed inventories for
+    /// Apple ASC / Google Play while excluded from `latest.json`.
+    StorePackage,
+    /// Unpacked Web PWA file staged under `pwa/` for CDN/S3 hosting (skipped on flat asset hosts).
+    PwaAsset,
+}
+
 /// One planned file entry inside `release-plan.json` binding local staging path, S3/CDN object
 /// key, public URL, content digest, and cache immutability 1:1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,9 +50,32 @@ pub struct ReleasePublicationEntry {
     pub size_bytes: u64,
     /// `true` for immutable versioned payloads uploaded first; `false` for mutable feeds uploaded last.
     pub immutable: bool,
+    /// Optional target platform label (`"macos"`, `"windows"`, `"linux"`, `"android"`, `"ios"`, `"web"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// Optional architecture label (`"arm64"`, `"x86_64"`, `"universal"`, `"arm64-v8a"`, `"wasm32"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arch: Option<String>,
+    /// Publication role distinguishing release/CDN assets, store-only packages, and PWA tree files.
+    #[serde(default)]
+    pub role: ReleaseArtifactRole,
 }
 
 impl ReleasePublicationEntry {
+    /// Attaches optional `(target, arch)` metadata and a [`ReleaseArtifactRole`].
+    #[must_use]
+    pub fn with_meta(
+        mut self,
+        target: Option<String>,
+        arch: Option<String>,
+        role: ReleaseArtifactRole,
+    ) -> Self {
+        self.target = target;
+        self.arch = arch;
+        self.role = role;
+        self
+    }
+
     /// Returns the local staging relative path (`local_path` when explicitly set, else
     /// `relative_path`).
     #[must_use]
@@ -158,6 +195,9 @@ impl ReleasePublicationPlan {
                 plan.schema_version, RELEASE_PLAN_SCHEMA_VERSION
             ));
         }
+        if plan.app_id.trim().is_empty() {
+            return Err(format!("{RELEASE_PLAN_FILENAME} missing non-empty `app_id`"));
+        }
         if plan.channel.trim().is_empty() {
             return Err(format!("{RELEASE_PLAN_FILENAME} missing non-empty `channel`"));
         }
@@ -175,32 +215,36 @@ impl ReleasePublicationPlan {
         Ok(plan)
     }
 
-    /// Merges with an existing `<dir>/release-plan.json` ONLY when `(app_id, channel, version)`
-    /// match; strictly rejects conflicting existing plans instead of silently overwriting and
-    /// leaving stale files from another release in `dir`.
-    pub fn upsert_and_write(&self, dir: &Path) -> Result<PathBuf, String> {
-        fs::create_dir_all(dir)
-            .map_err(|e| format!("failed to create '{}': {e}", dir.display()))?;
+    /// Validates BEFORE writing any output files that `(app_id, channel, version)` is non-empty
+    /// and does not conflict with an existing `<dir>/release-plan.json`. Never allows empty
+    /// wildcard `app_id` matching.
+    pub fn validate_dir_compatible(
+        dir: &Path,
+        app_id: &str,
+        channel: &str,
+        version: &str,
+    ) -> Result<(), String> {
+        let app_id = app_id.trim();
+        let channel = channel.trim();
+        let version = version.trim();
+        if app_id.is_empty() {
+            return Err(format!(
+                "{RELEASE_PLAN_FILENAME} requires a non-empty `app_id` (wildcard empty app_id is forbidden)"
+            ));
+        }
+        if channel.is_empty() {
+            return Err(format!("{RELEASE_PLAN_FILENAME} requires a non-empty `channel`"));
+        }
+        if version.is_empty() {
+            return Err(format!("{RELEASE_PLAN_FILENAME} requires a non-empty `version`"));
+        }
         let dest = dir.join(RELEASE_PLAN_FILENAME);
-        let mut merged = if dest.is_file() {
+        if dest.is_file() {
             let prev = Self::read_file(&dest)?;
-            let same_app = prev.app_id.is_empty()
-                || self.app_id.is_empty()
-                || prev.app_id == self.app_id;
-            if prev.channel.eq_ignore_ascii_case(&self.channel)
-                && prev.version == self.version
-                && same_app
+            if prev.app_id != app_id
+                || !prev.channel.eq_ignore_ascii_case(channel)
+                || prev.version != version
             {
-                let mut m = prev;
-                if m.app_id.is_empty() {
-                    m.app_id = self.app_id.clone();
-                }
-                m.include_channel_segment |= self.include_channel_segment;
-                for entry in &self.files {
-                    m.upsert_entry(entry.clone())?;
-                }
-                m
-            } else {
                 return Err(format!(
                     "conflicting existing {RELEASE_PLAN_FILENAME} in '{}': \
                      existing=(app_id='{}', channel='{}', version='{}') vs \
@@ -210,11 +254,29 @@ impl ReleasePublicationPlan {
                     prev.app_id,
                     prev.channel,
                     prev.version,
-                    self.app_id,
-                    self.channel,
-                    self.version,
+                    app_id,
+                    channel,
+                    version,
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// Merges with an existing `<dir>/release-plan.json` ONLY when non-empty `(app_id, channel,
+    /// version)` match exactly; strictly rejects conflicting existing plans or empty `app_id`.
+    pub fn upsert_and_write(&self, dir: &Path) -> Result<PathBuf, String> {
+        Self::validate_dir_compatible(dir, &self.app_id, &self.channel, &self.version)?;
+        fs::create_dir_all(dir)
+            .map_err(|e| format!("failed to create '{}': {e}", dir.display()))?;
+        let dest = dir.join(RELEASE_PLAN_FILENAME);
+        let mut merged = if dest.is_file() {
+            let mut m = Self::read_file(&dest)?;
+            m.include_channel_segment |= self.include_channel_segment;
+            for entry in &self.files {
+                m.upsert_entry(entry.clone())?;
+            }
+            m
         } else {
             self.clone()
         };

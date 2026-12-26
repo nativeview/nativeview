@@ -181,6 +181,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
 
     let mut fw_group_children = String::new();
     let mut embed_fw_files = String::new();
+    let mut link_fw_files = String::new();
     if has_app_fw {
         sec.build_files.push_str(&format!(
             "\t\t{fw_embed_build_id} /* NvApp.framework in Embed Frameworks */ = {{isa = PBXBuildFile; fileRef = {fw_ref_id} /* NvApp.framework */; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}; }};\n"
@@ -195,15 +196,18 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
     }
     for dylib in &runtime_dylibs {
         let ref_id = pbx_id(&format!("fileref:framework:{dylib}:{exe}"));
+        let link_id = pbx_id(&format!("buildfile:link:{dylib}:{exe}"));
         let embed_id = pbx_id(&format!("buildfile:embed:{dylib}:{exe}"));
         let q = pbx_quote(dylib);
         sec.build_files.push_str(&format!(
-            "\t\t{embed_id} /* {dylib} in Embed Frameworks */ = {{isa = PBXBuildFile; fileRef = {ref_id} /* {dylib} */; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}; }};\n"
+            "\t\t{link_id} /* {dylib} in Frameworks */ = {{isa = PBXBuildFile; fileRef = {ref_id} /* {dylib} */; }};\n\
+             \t\t{embed_id} /* {dylib} in Embed Frameworks */ = {{isa = PBXBuildFile; fileRef = {ref_id} /* {dylib} */; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}; }};\n"
         ));
         sec.file_refs.push_str(&format!(
             "\t\t{ref_id} /* {dylib} */ = {{isa = PBXFileReference; lastKnownFileType = \"compiled.mach-o.dylib\"; path = {q}; sourceTree = \"<group>\"; }};\n"
         ));
         fw_group_children.push_str(&format!("\t\t\t\t{ref_id} /* {dylib} */,\n"));
+        link_fw_files.push_str(&format!("\t\t\t\t{link_id} /* {dylib} in Frameworks */,\n"));
         embed_fw_files.push_str(&format!(
             "\t\t\t\t{embed_id} /* {dylib} in Embed Frameworks */,\n"
         ));
@@ -310,6 +314,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
          \t\t\tisa = PBXFrameworksBuildPhase;\n\
          \t\t\tbuildActionMask = 2147483647;\n\
          \t\t\tfiles = (\n\
+         {link_fw_files}\
          \t\t\t);\n\
          \t\t\trunOnlyForDeploymentPostprocessing = 0;\n\
          \t\t}};\n"
@@ -371,6 +376,14 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
         } else {
             ""
         };
+        let lib_search_lines = if !runtime_dylibs.is_empty() {
+            "\t\t\t\tLIBRARY_SEARCH_PATHS = (\n\
+             \t\t\t\t\t\"$(inherited)\",\n\
+             \t\t\t\t\t\"$(PROJECT_DIR)/Frameworks\",\n\
+             \t\t\t\t);\n"
+        } else {
+            ""
+        };
         format!(
             "{icon_setting}\t\t\t\tASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;\n\
              \t\t\t\tCLANG_ENABLE_MODULES = YES;\n\
@@ -390,6 +403,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
              \t\t\t\t\t\"$(inherited)\",\n\
              \t\t\t\t\t\"@executable_path/Frameworks\",\n\
              \t\t\t\t);\n\
+             {lib_search_lines}\
              \t\t\t\tMARKETING_VERSION = {ver};\n\
              \t\t\t\tOTHER_LDFLAGS = (\n\
              {ldflags_pbx}\

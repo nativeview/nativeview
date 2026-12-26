@@ -29,6 +29,9 @@ fn release_plan_rejects_conflicting_release_identity_and_preserves_existing_file
         sha256: "a".repeat(64),
         size_bytes: 12,
         immutable: false,
+        target: None,
+        arch: None,
+        role: ReleaseArtifactRole::ReleaseAsset,
     })
     .unwrap();
     let plan_path = plan_v1.upsert_and_write(&dir).unwrap();
@@ -44,6 +47,9 @@ fn release_plan_rejects_conflicting_release_identity_and_preserves_existing_file
         sha256: "b".repeat(64),
         size_bytes: 16,
         immutable: false,
+        target: None,
+        arch: None,
+        role: ReleaseArtifactRole::ReleaseAsset,
     })
     .unwrap();
     plan_v1_ota.upsert_and_write(&dir).unwrap();
@@ -61,6 +67,9 @@ fn release_plan_rejects_conflicting_release_identity_and_preserves_existing_file
         sha256: "c".repeat(64),
         size_bytes: 12,
         immutable: false,
+        target: None,
+        arch: None,
+        role: ReleaseArtifactRole::ReleaseAsset,
     })
     .unwrap();
     let ver_err = plan_v2.upsert_and_write(&dir).unwrap_err();
@@ -150,6 +159,7 @@ fn linux_manifest_emits_dual_tar_zst_and_appimage_entries_with_exact_format_meta
             package_manifests: vec![dual_pm],
             artifact_dirs: Vec::new(),
             version: None,
+            app_id: None,
             sequence: 2,
             channel: None,
             base_url: "https://cdn.acme.invalid/releases".to_owned(),
@@ -199,6 +209,7 @@ fn linux_manifest_emits_dual_tar_zst_and_appimage_entries_with_exact_format_meta
             package_manifests: vec![sole_pm],
             artifact_dirs: Vec::new(),
             version: None,
+            app_id: None,
             sequence: 2,
             channel: None,
             base_url: "https://cdn.acme.invalid/releases".to_owned(),
@@ -263,7 +274,7 @@ fn ota_manifest_stages_and_registers_all_nested_same_basename_assets_in_release_
     let media_sha = sha256_bytes_hex(&media_logo);
 
     let nv_manifest = AssetManifest::new(
-        "https://cdn.acme.invalid/releases/2.0.0/assets",
+        "https://cdn.acme.invalid/releases/beta/2.0.0/assets",
         vec![
             AssetManifestEntry::new("icons/logo.png", sha256_bytes(&icon_logo), icon_logo.len() as u64, ASSET_FLAG_BUNDLED).unwrap(),
             AssetManifestEntry::new("media/logo.png", sha256_bytes(&media_logo), media_logo.len() as u64, ASSET_FLAG_BUNDLED).unwrap(),
@@ -276,10 +287,12 @@ fn ota_manifest_stages_and_registers_all_nested_same_basename_assets_in_release_
     let ota_out = pub_dir.join("ota-manifest.json");
     run_ota_manifest(
         &OtaManifestOptions {
+            app_id: "com.acme.studio".to_owned(),
             guest_meta_path: meta_path,
             wasm_path: Some(wasm_path),
             assets_manifest_path: Some(assets_manifest_path),
             assets_dir: Some(assets_dir),
+            external_assets: false,
             version: "2.0.0".to_owned(),
             sequence: 4,
             channel: Some("beta".to_owned()),

@@ -169,10 +169,17 @@ if(NOT TARGET nv_updater_cabi)
     elseif(UNIX AND NOT ANDROID)
       set_target_properties(nv_updater_cabi PROPERTIES
         IMPORTED_SONAME "libnativeview_updater.so"
-        INTERFACE_LINK_OPTIONS "LINKER:-rpath,$ORIGIN")
+        INTERFACE_LINK_OPTIONS "LINKER:-rpath,$ORIGIN:$ORIGIN/usr/lib")
     endif()
     if(TARGET nv_updater_cargo_build)
       add_dependencies(nv_updater_cabi nv_updater_cargo_build)
     endif()
   endif()
+
+  function(nv_updater_apply_linux_rpath target)
+    if(UNIX AND NOT APPLE AND NOT ANDROID AND TARGET "${target}")
+      set_property(TARGET "${target}" APPEND PROPERTY BUILD_RPATH "$ORIGIN:$ORIGIN/usr/lib")
+      set_property(TARGET "${target}" APPEND PROPERTY INSTALL_RPATH "$ORIGIN:$ORIGIN/usr/lib")
+    endif()
+  endfunction()
 endif()

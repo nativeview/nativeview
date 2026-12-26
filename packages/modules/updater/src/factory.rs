@@ -28,7 +28,7 @@ use crate::native::state::{
     INSTALLED_ARCHIVE_FILENAME, NATIVE_BASE_SUBDIR, is_verified_app_owned_install_root,
     load_native_state,
 };
-use crate::native::swap::{DesktopSwapper, OsSwapVerifier, SwapTargetKind};
+use crate::native::swap::{DesktopSwapper, OsSwapVerifier, SwapReconcileResult, SwapTargetKind};
 #[cfg(feature = "ota")]
 use crate::ota::applier::OtaSlotApplier;
 #[cfg(feature = "ota")]
@@ -116,21 +116,33 @@ pub fn default_native_build_fingerprint() -> String {
 /// or `std::env::current_exe()`:
 /// - `$APPIMAGE` env var (on Linux) -> [`SwapTargetKind::LinuxAppImage`]
 /// - Enclosing macOS `*.app` bundle -> [`SwapTargetKind::MacOsAppBundle`]
-/// - App-owned directory containing `.nv-install-root` or `nv_updater_config.json` (and NOT a
-///   shared/system directory) -> [`SwapTargetKind::LinuxInstallDir`] (Unix) /
+/// - App-owned directory containing a valid `.nv-install-root` [`InstallRootDescriptor`](crate::native::InstallRootDescriptor)
+///   (and NOT a shared/system directory) -> [`SwapTargetKind::LinuxInstallDir`] (Unix) /
 ///   [`SwapTargetKind::WindowsStagedDir`] (Windows)
 /// - Standalone executable file -> [`SwapTargetKind::SingleBinary`]
 #[must_use]
 pub fn resolve_installed_target(explicit_target: Option<&Path>) -> Option<(PathBuf, SwapTargetKind)> {
+    resolve_installed_target_for_app(explicit_target, None)
+}
+
+/// Like [`resolve_installed_target`], verifying `.nv-install-root`'s `app_id` against
+/// `expected_app_id` when resolving whole-directory install roots.
+#[must_use]
+pub fn resolve_installed_target_for_app(
+    explicit_target: Option<&Path>,
+    expected_app_id: Option<&str>,
+) -> Option<(PathBuf, SwapTargetKind)> {
     #[cfg(target_os = "linux")]
     let appimage_env = std::env::var("APPIMAGE").ok();
     #[cfg(not(target_os = "linux"))]
     let appimage_env: Option<String> = None;
 
-    resolve_installed_target_with(
+    resolve_installed_target_for_os_and_app(
         explicit_target,
         std::env::current_exe().ok().as_deref(),
         appimage_env.as_deref(),
+        cfg!(target_os = "windows"),
+        expected_app_id,
     )
 }
 
@@ -157,6 +169,24 @@ pub fn resolve_installed_target_for_os(
     current_exe: Option<&Path>,
     appimage_env: Option<&str>,
     is_windows: bool,
+) -> Option<(PathBuf, SwapTargetKind)> {
+    resolve_installed_target_for_os_and_app(
+        explicit_target,
+        current_exe,
+        appimage_env,
+        is_windows,
+        None,
+    )
+}
+
+/// Pure OS + `expected_app_id` target resolver.
+#[must_use]
+pub fn resolve_installed_target_for_os_and_app(
+    explicit_target: Option<&Path>,
+    current_exe: Option<&Path>,
+    appimage_env: Option<&str>,
+    is_windows: bool,
+    expected_app_id: Option<&str>,
 ) -> Option<(PathBuf, SwapTargetKind)> {
     let dir_kind = if is_windows {
         SwapTargetKind::WindowsStagedDir
@@ -197,7 +227,7 @@ pub fn resolve_installed_target_for_os(
         return Some((exe.to_path_buf(), SwapTargetKind::LinuxAppImage));
     }
     if let Some(parent) = exe.parent()
-        && is_verified_app_owned_install_root(parent)
+        && is_verified_app_owned_install_root(parent, expected_app_id)
     {
         let inferred_windows = is_windows
             || exe
@@ -314,10 +344,57 @@ pub fn build_production_engine_for_origin(
     let staging_dir = scope.data_dir.join("staging");
     let swap_state_dir = scope.data_dir.join("swap");
 
+    let mut effective_native_version = config.native_version.clone();
     let mut effective_native_sequence = config.native_sequence;
     let mut effective_native_sha = config.native_artifact_sha256.clone();
+
+    let resolved_target =
+        resolve_installed_target_for_app(config.target_path.as_deref(), Some(&config.app_id));
+
+    let mut desktop_applier_opt = None;
+    if let Some((ref target_path, target_kind)) = resolved_target {
+        let swapper = DesktopSwapper::new(&swap_state_dir, Box::new(OsSwapVerifier));
+        let desktop_applier = DesktopSwapApplier::new(
+            swapper,
+            target_path,
+            target_kind,
+            effective_native_version.clone(),
+        )
+        .with_data_dir(&scope.data_dir)
+        .with_expected_app_id(&config.app_id);
+
+        // Reconcile any pending native swap journal BEFORE initializing OTA slots or engine
+        // identity, and reload config from the restored installation on rollback!
+        match desktop_applier.reconcile_startup()? {
+            SwapReconcileResult::RolledBack {
+                restored_version, ..
+            } => {
+                if let Some(restored_cfg) =
+                    load_restored_install_config(target_path, target_kind)
+                {
+                    effective_native_version = restored_cfg.native_version;
+                    effective_native_sequence = restored_cfg.native_sequence;
+                    effective_native_sha = restored_cfg.native_artifact_sha256;
+                } else {
+                    effective_native_version = restored_version;
+                    effective_native_sequence = 0;
+                    effective_native_sha = None;
+                }
+                desktop_applier.set_current_version(&effective_native_version);
+            }
+            SwapReconcileResult::ConfirmedHealthy { version } => {
+                effective_native_version = version;
+                desktop_applier.set_current_version(&effective_native_version);
+            }
+            SwapReconcileResult::Clean
+            | SwapReconcileResult::NotReplacementProcess
+            | SwapReconcileResult::AwaitingHealth { .. } => {}
+        }
+        desktop_applier_opt = Some(Arc::new(desktop_applier));
+    }
+
     if let Some(saved) = load_native_state(&scope.data_dir)?
-        && saved.native_version == config.native_version
+        && saved.native_version == effective_native_version
     {
         if saved.native_sequence > effective_native_sequence {
             effective_native_sequence = saved.native_sequence;
@@ -329,7 +406,6 @@ pub fn build_production_engine_for_origin(
 
     let install_id = load_or_create_install_id(&scope.data_dir)?;
     let abi_info = production_host_abi_info(config.effective_host_modules());
-    let resolved_target = resolve_installed_target(config.target_path.as_deref());
     let preferred_native_format = resolved_target.as_ref().and_then(|(_, kind)| {
         matches!(
             kind,
@@ -392,6 +468,7 @@ pub fn build_production_engine_for_origin(
 
     let delta_base_path = resolve_delta_base_path(&scope.data_dir, resolved_target.as_ref());
     let stager = DefaultPayloadStager::new(Arc::clone(&fetcher), config.pubkeys.clone())
+        .with_data_dir(&scope.data_dir)
         .with_delta_base_path(delta_base_path)
         .with_target_kind(resolved_target.as_ref().map(|(_, k)| *k))
         .with_delta_enabled(config.delta);
@@ -403,7 +480,7 @@ pub fn build_production_engine_for_origin(
             &scope.data_dir,
             &scope.app_id,
             &scope.ota_channel,
-            &scope.native_version,
+            &effective_native_version,
             effective_native_sequence,
             effective_native_sha.clone(),
             &scope.native_fingerprint,
@@ -413,29 +490,19 @@ pub fn build_production_engine_for_origin(
         shared
     };
 
-    if let Some((target_path, target_kind)) = resolved_target {
-        let swapper = DesktopSwapper::new(swap_state_dir, Box::new(OsSwapVerifier));
-        let desktop_applier = DesktopSwapApplier::new(
-            swapper,
-            target_path,
-            target_kind,
-            config.native_version.clone(),
-        )
-        .with_data_dir(&scope.data_dir);
-        // Reconcile any pending native swap journal on startup and propagate errors cleanly.
-        let _reconciled = desktop_applier.reconcile_startup()?;
-        builder = builder.with_applier(Arc::new(desktop_applier));
+    if let Some(desktop_applier) = desktop_applier_opt {
+        builder = builder.with_applier(desktop_applier);
     }
     builder = builder.with_applier(Arc::new(PlatformBridgeApplier));
 
     let router = Arc::new(builder.build());
-    let engine = DirectUpdaterEngine::new(router, staging_dir, config.native_version.clone())
+    let engine = DirectUpdaterEngine::new(router, staging_dir, effective_native_version.clone())
         .with_data_dir(&scope.data_dir)
         .with_native_identity(NativeReleaseIdentity {
             app_id: config.app_id,
             channel: config.channel,
             ota_channel: Some(scope.ota_channel),
-            native_version: config.native_version,
+            native_version: effective_native_version,
             native_sequence: effective_native_sequence,
             native_artifact_sha256: effective_native_sha,
         });
@@ -443,6 +510,38 @@ pub fn build_production_engine_for_origin(
     let engine = engine.with_shared_ota_slot_manager(shared_ota_manager);
 
     Ok(Arc::new(engine))
+}
+
+fn load_restored_install_config(
+    target_path: &Path,
+    target_kind: SwapTargetKind,
+) -> Option<UpdaterRuntimeConfig> {
+    let candidates: Vec<PathBuf> = match target_kind {
+        SwapTargetKind::MacOsAppBundle => vec![
+            target_path
+                .join("Contents")
+                .join("Resources")
+                .join(UPDATER_CONFIG_FILENAME),
+            target_path.join(UPDATER_CONFIG_FILENAME),
+        ],
+        SwapTargetKind::LinuxInstallDir | SwapTargetKind::WindowsStagedDir => {
+            vec![target_path.join(UPDATER_CONFIG_FILENAME)]
+        }
+        SwapTargetKind::LinuxAppImage
+        | SwapTargetKind::LinuxAppImageOrBinary
+        | SwapTargetKind::SingleBinary => target_path
+            .parent()
+            .map(|p| vec![p.join(UPDATER_CONFIG_FILENAME)])
+            .unwrap_or_default(),
+    };
+    for candidate in candidates {
+        if candidate.is_file()
+            && let Ok(cfg) = UpdaterRuntimeConfig::from_file(&candidate)
+        {
+            return Some(cfg);
+        }
+    }
+    None
 }
 
 /// Infallible wrapper around [`build_production_engine`] for C-ABI/runtime registration entry

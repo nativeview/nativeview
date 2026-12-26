@@ -42,6 +42,9 @@ pub(crate) struct PackageArgs {
     /// Monotonically increasing Apple build number (`CFBundleVersion` / `CURRENT_PROJECT_VERSION`).
     #[arg(long, value_name = "BUILD_NUMBER")]
     pub(crate) build_number: Option<String>,
+    /// Monotonic native updater sequence number (`>= 1`) embedded into `nv_updater_config.json`.
+    #[arg(long, value_name = "N")]
+    pub(crate) sequence: Option<u64>,
     /// Package using the release profile (enabled by default; pass `--debug` to opt out).
     #[arg(long, default_value_t = false, conflicts_with = "debug")]
     pub(crate) release: bool,
@@ -195,6 +198,9 @@ pub(crate) struct ReleaseManifestArgs {
     /// Release SemVer version (inferred from `package-artifacts.json` when omitted).
     #[arg(long, value_name = "VERSION")]
     pub(crate) version: Option<String>,
+    /// Application reverse-DNS identifier (inferred from `package-artifacts.json` or `nativeview.toml` when omitted).
+    #[arg(long, value_name = "APP_ID")]
+    pub(crate) app_id: Option<String>,
     /// Monotonic anti-downgrade sequence number (`>= 1`).
     #[arg(long, default_value_t = 1)]
     pub(crate) sequence: u64,
@@ -262,6 +268,12 @@ pub(crate) struct ReleaseOtaArgs {
     /// Optional directory of static OTA assets to audit for App Store / Play compliance.
     #[arg(long, value_name = "DIR")]
     pub(crate) assets_dir: Option<PathBuf>,
+    /// Acknowledge that blobs referenced by a non-empty `assets.nvmanifest` are hosted externally (skipping local staging).
+    #[arg(long, default_value_t = false)]
+    pub(crate) external_assets: bool,
+    /// Application reverse-DNS identifier (inferred from `nativeview.toml` when omitted; must be non-empty).
+    #[arg(long, value_name = "APP_ID")]
+    pub(crate) app_id: Option<String>,
     /// OTA SemVer version string.
     #[arg(long, value_name = "VERSION")]
     pub(crate) version: String,

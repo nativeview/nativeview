@@ -271,45 +271,44 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
         write_platform_signing_setup(&mut out, platform);
         let _ = writeln!(out, "      - name: Package {platform} artifacts");
         let _ = writeln!(out, "        shell: bash");
-        if matches!(platform, "macos" | "ios" | "windows" | "android") {
-            let _ = writeln!(out, "        env:");
-            match platform {
-                "macos" | "ios" => {
-                    let _ = writeln!(
-                        out,
-                        "          NV_SIGN_APPLE_IDENTITY: ${{{{ secrets.NV_SIGN_APPLE_IDENTITY }}}}"
-                    );
-                    let _ = writeln!(
-                        out,
-                        "          NV_SIGN_APPLE_TEAM_ID: ${{{{ secrets.NV_SIGN_APPLE_TEAM_ID }}}}"
-                    );
-                }
-                "windows" => {
-                    let _ = writeln!(
-                        out,
-                        "          NV_SIGN_WINDOWS_PFX_PASS: ${{{{ secrets.NV_SIGN_WINDOWS_PFX_PASS }}}}"
-                    );
-                }
-                "android" => {
-                    let _ = writeln!(
-                        out,
-                        "          NV_SIGN_ANDROID_KEY_ALIAS: ${{{{ secrets.NV_SIGN_ANDROID_KEY_ALIAS }}}}"
-                    );
-                    let _ = writeln!(
-                        out,
-                        "          NV_SIGN_ANDROID_STORE_PASS: ${{{{ secrets.NV_SIGN_ANDROID_STORE_PASS }}}}"
-                    );
-                    let _ = writeln!(
-                        out,
-                        "          NV_SIGN_ANDROID_KEY_PASS: ${{{{ secrets.NV_SIGN_ANDROID_KEY_PASS }}}}"
-                    );
-                }
-                _ => {}
+        let _ = writeln!(out, "        env:");
+        let _ = writeln!(out, "          GITHUB_RUN_NUMBER: ${{{{ github.run_number }}}}");
+        match platform {
+            "macos" | "ios" => {
+                let _ = writeln!(
+                    out,
+                    "          NV_SIGN_APPLE_IDENTITY: ${{{{ secrets.NV_SIGN_APPLE_IDENTITY }}}}"
+                );
+                let _ = writeln!(
+                    out,
+                    "          NV_SIGN_APPLE_TEAM_ID: ${{{{ secrets.NV_SIGN_APPLE_TEAM_ID }}}}"
+                );
             }
+            "windows" => {
+                let _ = writeln!(
+                    out,
+                    "          NV_SIGN_WINDOWS_PFX_PASS: ${{{{ secrets.NV_SIGN_WINDOWS_PFX_PASS }}}}"
+                );
+            }
+            "android" => {
+                let _ = writeln!(
+                    out,
+                    "          NV_SIGN_ANDROID_KEY_ALIAS: ${{{{ secrets.NV_SIGN_ANDROID_KEY_ALIAS }}}}"
+                );
+                let _ = writeln!(
+                    out,
+                    "          NV_SIGN_ANDROID_STORE_PASS: ${{{{ secrets.NV_SIGN_ANDROID_STORE_PASS }}}}"
+                );
+                let _ = writeln!(
+                    out,
+                    "          NV_SIGN_ANDROID_KEY_PASS: ${{{{ secrets.NV_SIGN_ANDROID_KEY_PASS }}}}"
+                );
+            }
+            _ => {}
         }
         let _ = writeln!(
             out,
-            "        run: nv package --target {platform} --release --out dist/{platform}"
+            "        run: nv package --target {platform} --release --out dist/{platform} --sequence \"${{GITHUB_RUN_NUMBER:-1}}\""
         );
         let _ = writeln!(out, "      - name: Upload {platform} artifacts");
         let _ = writeln!(out, "        uses: actions/upload-artifact@v4");

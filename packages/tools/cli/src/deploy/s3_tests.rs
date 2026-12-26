@@ -11,6 +11,7 @@ use crate::net::{HttpBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
 use super::s3::{
     build_s3_object_url, deploy_s3, deploy_s3_with_clock, S3DeployProvider,
     DEFAULT_IMMUTABLE_CACHE_CONTROL, DEFAULT_MANIFEST_CACHE_CONTROL,
+    DEFAULT_WEB_MUTABLE_CACHE_CONTROL,
 };
 use super::{DeployArtifact, DeployOptions, DeployProvider};
 
@@ -117,18 +118,19 @@ fn s3_atomic_cutover_uploads_immutable_payloads_first_and_mutable_feeds_last() {
         assert!(req.secret_headers.iter().any(|(k, _)| k == "x-amz-security-token"));
     }
 
-    // Last 5 uploads MUST be mutable feeds at prefix root with must-revalidate Cache-Control.
+    // Last 5 uploads MUST be mutable feeds at prefix root (native feeds must-revalidate, web
+    // sw-manifest.json no-cache).
     let expected_mutable = [
-        "releases/acme/Acme.appinstaller",
-        "releases/acme/appcast.xml",
-        "releases/acme/latest.json",
-        "releases/acme/ota-manifest.json",
-        "releases/acme/sw-manifest.json",
+        ("releases/acme/Acme.appinstaller", DEFAULT_MANIFEST_CACHE_CONTROL),
+        ("releases/acme/appcast.xml", DEFAULT_MANIFEST_CACHE_CONTROL),
+        ("releases/acme/latest.json", DEFAULT_MANIFEST_CACHE_CONTROL),
+        ("releases/acme/ota-manifest.json", DEFAULT_MANIFEST_CACHE_CONTROL),
+        ("releases/acme/sw-manifest.json", DEFAULT_WEB_MUTABLE_CACHE_CONTROL),
     ];
-    for (offset, expected_key) in expected_mutable.iter().enumerate() {
+    for (offset, (expected_key, expected_cc)) in expected_mutable.iter().enumerate() {
         let req = &mock.requests()[4 + offset];
         assert_eq!(req.url, format!("https://r2.example.com/acme-cdn/{expected_key}"));
-        assert_eq!(header_value(&req.headers, "Cache-Control"), Some(DEFAULT_MANIFEST_CACHE_CONTROL));
+        assert_eq!(header_value(&req.headers, "Cache-Control"), Some(*expected_cc));
     }
 }
 
@@ -352,6 +354,7 @@ fn release_manifest_and_ota_urls_match_uploaded_s3_object_keys_one_to_one() {
             package_manifests: vec![pkg_json],
             artifact_dirs: Vec::new(),
             version: Some("2.0.0".to_owned()),
+            app_id: None,
             sequence: 5,
             channel: Some("beta".to_owned()),
             base_url: "https://cdn.acme.invalid/releases/{{channel}}".to_owned(),
@@ -407,10 +410,12 @@ fn release_manifest_and_ota_urls_match_uploaded_s3_object_keys_one_to_one() {
     let ota_out = publish_dir.join("ota-manifest.json");
     let ota_rep = run_ota_manifest(
         &OtaManifestOptions {
+            app_id: "com.acme.app".to_owned(),
             guest_meta_path: meta_path,
             wasm_path: Some(wasm_path.clone()),
             assets_manifest_path: Some(assets_manifest_path.clone()),
             assets_dir: None,
+            external_assets: true,
             version: "2.0.0".to_owned(),
             sequence: 5,
             channel: Some("beta".to_owned()),
@@ -554,4 +559,61 @@ fn s3_separates_beta_channel_keys_even_when_prefix_omits_channel_placeholder() {
         out_beta.uploaded,
         vec!["releases/acme/beta/2.0.0/Acme-2.0.0.dmg", "releases/acme/beta/latest.json"]
     );
+}
+
+#[test]
+fn s3_sets_no_cache_on_mutable_pwa_entrypoints_and_immutable_on_hashed_assets() {
+    let dir = tempfile::tempdir().unwrap();
+    let pwa = dir.path().join("pwa");
+    fs::create_dir_all(pwa.join("assets")).unwrap();
+    let index = pwa.join("index.html");
+    let app_js = pwa.join("app.js");
+    let app_wasm = pwa.join("app.wasm");
+    let sw_js = pwa.join("sw.js");
+    let sw_manifest = pwa.join("sw-manifest.json");
+    let hashed_wasm = pwa.join("assets/app.0123456789abcdef.wasm");
+    for p in [&index, &app_js, &app_wasm, &sw_js, &sw_manifest, &hashed_wasm] {
+        fs::write(p, b"web-bytes").unwrap();
+    }
+
+    let manifest = NvManifest::parse_toml(
+        r#"
+        [deploy.s3]
+        region = "auto"
+        prefix = "releases/acme"
+        path_style = true
+        "#,
+    )
+    .unwrap();
+    let mut opts = DeployOptions::new(manifest, "com.acme.app", "Acme", "2.0.0");
+    opts.artifacts = crate::deploy::collect_deploy_artifacts(dir.path()).unwrap();
+    opts.retry_policy = zero_delay_retry();
+
+    let env = MapEnv::from_pairs(&[
+        ("NV_S3_BUCKET", "acme-cdn"),
+        ("NV_S3_ENDPOINT", "https://r2.example.com"),
+        ("NV_S3_ACCESS_KEY_ID", "AK"),
+        ("NV_S3_SECRET_ACCESS_KEY", "SK"),
+    ]);
+    let mut mock = MockHttpTransport::new();
+    for _ in 0..opts.artifacts.len() {
+        mock.push_json(200, &json!(null), vec![]);
+    }
+    deploy_s3(&opts, &env, &mut mock, Some("20261225T120000Z")).unwrap();
+
+    // First upload MUST be the sole content-hashed immutable asset.
+    assert!(mock.requests()[0].url.ends_with("/releases/acme/pwa/assets/app.0123456789abcdef.wasm"));
+    assert_eq!(
+        header_value(&mock.requests()[0].headers, "Cache-Control"),
+        Some(DEFAULT_IMMUTABLE_CACHE_CONTROL)
+    );
+    // Remaining 5 mutable PWA entrypoints MUST all carry `Cache-Control: no-cache`!
+    for req in &mock.requests()[1..] {
+        assert_eq!(
+            header_value(&req.headers, "Cache-Control"),
+            Some(DEFAULT_WEB_MUTABLE_CACHE_CONTROL),
+            "expected no-cache for {}",
+            req.url
+        );
+    }
 }

@@ -64,6 +64,7 @@ if(NV_ENABLE_OS_MODULES)
   target_link_libraries(${_nv_ios_target} PRIVATE ${NV_APPLE_OS_MODULE_TARGETS})
 endif()
 nv_configure_host_modules(TARGET ${_nv_ios_target} HOST ios SCOPE PRIVATE)
+option(NV_ENABLE_OTA_GUEST "Link nativeview-guest-wasm OTA guest runner when updater is enabled" ON)
 nv_module_enabled(_nv_has_updater updater)
 if(_nv_has_updater AND TARGET nv_updater_cabi)
   target_compile_definitions(${_nv_ios_target} PRIVATE NV_HAS_UPDATER=1)
@@ -75,6 +76,22 @@ if(_nv_has_updater AND TARGET nv_updater_cabi)
         "$<TARGET_FILE:nv::updater_cabi>"
         "$<TARGET_FILE_DIR:${_nv_ios_target}>"
       COMMENT "Staging libnativeview_updater alongside nv_ios_shell")
+  endif()
+  set(_nv_ota_guest_cmake "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/guest-wasm/cxx/NvOtaGuest.cmake")
+  if(NV_ENABLE_OTA_GUEST AND EXISTS "${_nv_ota_guest_cmake}")
+    include("${_nv_ota_guest_cmake}")
+    if(TARGET nv_ota_guest_cabi)
+      target_compile_definitions(${_nv_ios_target} PRIVATE NV_HAS_OTA_GUEST=1)
+      target_link_libraries(${_nv_ios_target} PRIVATE nv::ota_guest_cabi)
+      get_target_property(_nv_ota_type nv_ota_guest_cabi TYPE)
+      if(_nv_ota_type STREQUAL "SHARED_LIBRARY" AND NOT NV_IOS_BUILD_STATIC_HOST)
+        add_custom_command(TARGET ${_nv_ios_target} POST_BUILD
+          COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:nv::ota_guest_cabi>"
+            "$<TARGET_FILE_DIR:${_nv_ios_target}>"
+          COMMENT "Staging libnativeview_guest_wasm alongside nv_ios_shell")
+      endif()
+    endif()
   endif()
 endif()
 if(NV_STATIC_APP_LIB)

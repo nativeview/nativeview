@@ -2,7 +2,7 @@
 //! native release identity, and atomic `state.json` / `state.json.bak` JSON codec.
 
 use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 
@@ -254,16 +254,9 @@ pub(crate) struct StateFileLock {
 
 impl StateFileLock {
     pub(crate) fn acquire(root: &Path) -> Result<Self, UpdaterError> {
-        fs::create_dir_all(root)?;
-        let lock_path = root.join(LOCK_FILENAME);
-        let file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(&lock_path)?;
-        file.lock()?;
-        Ok(Self { file })
+        Ok(Self {
+            file: crate::open_exclusive_dir_lock(root, LOCK_FILENAME)?,
+        })
     }
 }
 

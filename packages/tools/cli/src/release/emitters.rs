@@ -286,6 +286,50 @@ fn ends_with_ci(haystack: &str, suffix: &str) -> bool {
     haystack.is_char_boundary(start) && haystack[start..].eq_ignore_ascii_case(suffix)
 }
 
+/// Returns `true` ONLY for content-addressed or content-hashed PWA assets that are safe to serve
+/// with long-lived `Cache-Control: public, max-age=31536000, immutable`.
+///
+/// Mutable web entrypoints (`index.html`, `sw.js`, `sw-manifest.json`, `nv_updater_config.json`,
+/// `assets.nvmanifest`, unhashed `*.js`/`*.wasm`, etc.) ALWAYS return `false` so CDNs/S3 serve
+/// `Cache-Control: no-cache`.
+#[must_use]
+pub fn is_immutable_pwa_asset(rel_path: &str) -> bool {
+    let clean = rel_path.trim().trim_start_matches('/');
+    if clean.is_empty() {
+        return false;
+    }
+    let filename = clean.rsplit('/').next().unwrap_or(clean);
+    if filename.eq_ignore_ascii_case(SW_SCRIPT_FILENAME)
+        || filename.eq_ignore_ascii_case(SW_MANIFEST_FILENAME)
+        || filename.eq_ignore_ascii_case("index.html")
+        || ends_with_ci(filename, ".html")
+        || ends_with_ci(filename, ".htm")
+        || filename.eq_ignore_ascii_case("manifest.webmanifest")
+        || filename.eq_ignore_ascii_case("manifest.json")
+        || filename.eq_ignore_ascii_case("nv_updater_config.json")
+        || filename.eq_ignore_ascii_case("assets.nvmanifest")
+        || filename.eq_ignore_ascii_case("assets.manifest.json")
+        || filename.eq_ignore_ascii_case("_headers")
+        || filename.eq_ignore_ascii_case("_redirects")
+        || filename.eq_ignore_ascii_case("robots.txt")
+    {
+        return false;
+    }
+    // 1. Content-addressed SHA-256 directory segment (e.g. `assets/<64-hex>/logo.png`).
+    if clean.split('/').any(nativeview_hash::is_sha256_hex) {
+        return true;
+    }
+    // 2. Content-hashed filename stem (e.g. `app.a1b2c3d4.wasm`, `bundle-0123456789abcdef.js`).
+    let stem = filename.rsplit_once('.').map(|(s, _)| s).unwrap_or(filename);
+    stem.split(['.', '-'])
+        .skip(1)
+        .any(|tok| {
+            (8..=64).contains(&tok.len())
+                && tok.bytes().all(|b| b.is_ascii_hexdigit())
+                && tok.bytes().any(|b| b.is_ascii_digit())
+        })
+}
+
 /// Builds a unified [`SwManifest`] from a sorted or unsorted list of [`SwPrecacheEntry`] items,
 /// computing deterministic `revision`, `cache_name`, `wasm_hash`, `assets_hash`, and
 /// `assets_manifest_url` matching `packages/modules/updater/web/js/host.js`.

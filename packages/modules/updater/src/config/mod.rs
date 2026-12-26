@@ -410,20 +410,8 @@ pub fn default_os_data_dir(app_id: &str) -> Result<PathBuf, UpdaterError> {
 }
 
 fn find_macos_bundle_resources_config(exe_path: &Path) -> Option<PathBuf> {
-    let mut cur = exe_path.parent();
-    while let Some(dir) = cur {
-        if dir.file_name().and_then(|n| n.to_str()) == Some("Contents")
-            && dir
-                .parent()
-                .and_then(|p| p.extension())
-                .and_then(|e| e.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
-        {
-            return Some(dir.join("Resources").join(UPDATER_CONFIG_FILENAME));
-        }
-        cur = dir.parent();
-    }
-    None
+    crate::native::origin::find_macos_bundle_contents(exe_path)
+        .map(|dir| dir.join("Resources").join(UPDATER_CONFIG_FILENAME))
 }
 
 fn validate_safe_app_id(app_id: &str) -> Result<(), UpdaterError> {

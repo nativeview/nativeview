@@ -32,6 +32,7 @@ static inline uint32_t nv_updater_min_check_interval_ms(void) { return (uint32_t
 #endif
 
 int32_t nv_updater_boot_resolve_from_config(uint8_t* out_wasm_path_buf, size_t out_wasm_path_cap, size_t* out_wasm_path_len, uint8_t* out_assets_dir_buf, size_t out_assets_dir_cap, size_t* out_assets_dir_len, uint8_t* out_release_tag_buf, size_t out_release_tag_cap, size_t* out_release_tag_len, uint8_t* out_slot_buf, size_t out_slot_cap, size_t* out_slot_len, uint8_t* out_update_id_buf, size_t out_update_id_cap, size_t* out_update_id_len, uint64_t* out_generation, uint32_t* out_flags);
+int32_t nv_updater_boot_expected_digests(uint8_t* out_wasm_sha_buf, size_t out_wasm_sha_cap, size_t* out_wasm_sha_len, uint8_t* out_assets_sha_buf, size_t out_assets_sha_cap, size_t* out_assets_sha_len);
 int32_t nv_updater_boot_mark_healthy(void);
 int32_t nv_updater_boot_rollback(void);
 int32_t nv_updater_set_default_data_dir(const uint8_t* ptr, size_t len);

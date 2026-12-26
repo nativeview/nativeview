@@ -26,3 +26,39 @@ pub use hot_swap::{
 };
 pub use manifest::{OtaManifest, parse_and_verify_ota_payload, parse_signed_ota_manifest};
 pub use slots::{BootToken, OtaSlotManager, ResolvedBootSlot, SlotId, SlotMetadata, SlotState};
+
+/// Canonical content-addressed URL derivation for OTA assets declared in `assets.nvmanifest`.
+///
+/// - When `manifest_base_url` is non-empty: `<trimmed_base>/<sha256_hex>/<rel_path>`.
+/// - When `manifest_base_url` is empty: `<parent_of_assets_manifest_url>/assets/<sha256_hex>/<rel_path>`.
+pub fn resolve_ota_asset_url(
+    assets_manifest_url: &str,
+    manifest_base_url: &str,
+    rel_path: &str,
+    sha256_hex: &str,
+) -> Result<String, crate::error::UpdaterError> {
+    compliance::validate_ota_rel_path(rel_path)?;
+    let sha = crate::crypto::normalize_hex_lower(sha256_hex);
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(crate::error::UpdaterError::InvalidArg(format!(
+            "invalid OTA asset sha256 `{sha256_hex}`"
+        )));
+    }
+    let base = manifest_base_url.trim().trim_end_matches('/');
+    let url = if !base.is_empty() {
+        format!("{base}/{sha}/{rel_path}")
+    } else {
+        let parent = assets_manifest_url
+            .rsplit_once('/')
+            .map(|(prefix, _)| prefix)
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| {
+                crate::error::UpdaterError::InvalidArg(format!(
+                    "cannot derive asset base URL from `{assets_manifest_url}`"
+                ))
+            })?;
+        format!("{parent}/assets/{sha}/{rel_path}")
+    };
+    crate::crypto::validate_update_url("asset_entry_url", &url)?;
+    Ok(url)
+}

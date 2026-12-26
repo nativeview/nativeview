@@ -22,11 +22,11 @@ use nativeview_updater::factory::{
     build_production_engine_for_origin, resolve_installed_target_for_os,
 };
 use nativeview_updater::native::{
-    DesktopSwapApplier, DesktopSwapper, INSTALL_ROOT_MARKER_FILENAME, NoopSwapVerifier,
-    OsSwapVerifier, PendingSwapRecord, SwapPhase, SwapPlan, SwapReconcileResult, SwapTargetKind,
-    SwapVerifier, clear_all_active_native_swap_generations, is_shared_or_system_dir,
-    load_native_state, materialize_native_payload, validate_app_owned_install_root,
-    verify_linux_install_dir,
+    DesktopSwapApplier, DesktopSwapper, INSTALL_ROOT_MARKER_FILENAME, INSTALL_ROOT_SCHEMA_VERSION,
+    InstallRootDescriptor, NoopSwapVerifier, OsSwapVerifier, PendingSwapRecord, SwapPhase,
+    SwapPlan, SwapReconcileResult, SwapTargetKind, SwapVerifier,
+    clear_all_active_native_swap_generations, is_shared_or_system_dir, load_native_state,
+    materialize_native_payload, validate_app_owned_install_root, verify_linux_install_dir,
 };
 use nativeview_updater::providers::{NvManifestMode, NvManifestProvider};
 use nativeview_updater::{
@@ -119,18 +119,34 @@ fn p0_a_linux_install_dir_materialization_verification_layout_and_appimage_prefe
 
     let linux_owned = tmp.path().join("acme-linux");
     fs::create_dir_all(&linux_owned).unwrap();
-    fs::write(linux_owned.join(INSTALL_ROOT_MARKER_FILENAME), b"1").unwrap();
     let linux_exe = linux_owned.join("acme");
     fs::write(&linux_exe, b"\x7fELF").unwrap();
+    let linux_desc = InstallRootDescriptor {
+        schema_version: INSTALL_ROOT_SCHEMA_VERSION,
+        app_id: "com.acme.linux".into(),
+        version: "1.0.0".into(),
+        executable: "acme".into(),
+        lib_dir: Some("usr/lib".into()),
+        target_kind: Some("linux_dir".into()),
+    };
+    fs::write(linux_owned.join(INSTALL_ROOT_MARKER_FILENAME), linux_desc.to_json()).unwrap();
     let (lp, lk) = resolve_installed_target_for_os(None, Some(&linux_exe), None, false).unwrap();
     assert_eq!(lp, linux_owned);
     assert_eq!(lk, SwapTargetKind::LinuxInstallDir);
 
     let win_owned = tmp.path().join("acme-win");
     fs::create_dir_all(&win_owned).unwrap();
-    fs::write(win_owned.join("nv_updater_config.json"), b"{}").unwrap();
     let win_exe = win_owned.join("acme.exe");
     fs::write(&win_exe, b"MZ").unwrap();
+    let win_desc = InstallRootDescriptor {
+        schema_version: INSTALL_ROOT_SCHEMA_VERSION,
+        app_id: "com.acme.win".into(),
+        version: "1.0.0".into(),
+        executable: "acme.exe".into(),
+        lib_dir: None,
+        target_kind: Some("windows_dir".into()),
+    };
+    fs::write(win_owned.join(INSTALL_ROOT_MARKER_FILENAME), win_desc.to_json()).unwrap();
     let (wp, wk) = resolve_installed_target_for_os(None, Some(&win_exe), None, true).unwrap();
     assert_eq!(wp, win_owned);
     assert_eq!(wk, SwapTargetKind::WindowsStagedDir);
@@ -213,8 +229,9 @@ fn p0_b_first_launch_awaits_health_blocks_v1_confirm_rolls_back_on_crash_and_pre
     assert!(matches!(swapper.confirm_health(), Err(UpdaterError::StateError(_))));
     assert_eq!(fs::read(&live).unwrap(), b"\x7fELF-v2");
 
-    // 2. Boot 1 of v2: reconcile_on_boot MUST return AwaitingHealth (NOT roll back!) and increment boot_attempts=1.
-    let r1 = swapper.reconcile_on_boot().unwrap();
+    // 2. Boot 1 of v2: reconcile_on_boot_for_exe(v2) MUST return AwaitingHealth (NOT roll back!)
+    //    and increment boot_attempts=1.
+    let r1 = swapper.reconcile_on_boot_for_exe(Some(&live)).unwrap();
     assert_eq!(
         r1,
         SwapReconcileResult::AwaitingHealth {
@@ -225,7 +242,7 @@ fn p0_b_first_launch_awaits_health_blocks_v1_confirm_rolls_back_on_crash_and_pre
     assert_eq!(swapper.read_pending().unwrap().unwrap().boot_attempts, 1);
 
     // 3. Boot 2 (simulated crash without confirm): boot_attempts -> 2, still AwaitingHealth.
-    let r2 = swapper.reconcile_on_boot().unwrap();
+    let r2 = swapper.reconcile_on_boot_for_exe(Some(&live)).unwrap();
     assert_eq!(
         r2,
         SwapReconcileResult::AwaitingHealth {
@@ -235,7 +252,7 @@ fn p0_b_first_launch_awaits_health_blocks_v1_confirm_rolls_back_on_crash_and_pre
     assert_eq!(swapper.read_pending().unwrap().unwrap().boot_attempts, 2);
 
     // 4. Boot 3 (boot_attempts >= max_boot_attempts): MUST restore backup to v1!
-    let r3 = swapper.reconcile_on_boot().unwrap();
+    let r3 = swapper.reconcile_on_boot_for_exe(Some(&live)).unwrap();
     assert_eq!(
         r3,
         SwapReconcileResult::RolledBack {
@@ -347,6 +364,7 @@ fn p0_b_first_launch_awaits_health_blocks_v1_confirm_rolls_back_on_crash_and_pre
             target_version: "2.0.0".into(),
             to_sequence: 2,
             to_sha256: None,
+            expected_exe_sha256: None,
             kind: SwapTargetKind::SingleBinary,
             phase: SwapPhase::RollingBack,
             healthy_marker_path: broken_swap.healthy_marker_path(),
@@ -397,7 +415,7 @@ fn p0_c_install_root_ownership_rejects_shared_system_and_unmarked_portable_dirs(
             "expected `{bad}` to be classified as shared/system"
         );
         assert!(matches!(
-            validate_app_owned_install_root(Path::new(bad)),
+            validate_app_owned_install_root(Path::new(bad), None),
             Err(UpdaterError::Unsupported(_))
         ));
     }
@@ -409,7 +427,7 @@ fn p0_c_install_root_ownership_rejects_shared_system_and_unmarked_portable_dirs(
     let exe = unmarked.join("app");
     fs::write(&exe, b"\x7fELF").unwrap();
     assert!(matches!(
-        validate_app_owned_install_root(&unmarked),
+        validate_app_owned_install_root(&unmarked, None),
         Err(UpdaterError::Unsupported(_))
     ));
 
@@ -421,7 +439,8 @@ fn p0_c_install_root_ownership_rejects_shared_system_and_unmarked_portable_dirs(
         &exe,
         SwapTargetKind::SingleBinary,
         "1.0.0",
-    );
+    )
+    .with_expected_app_id("com.acme.portable");
     let staged_payload = StagedPayload {
         update_id: "dir-upd".into(),
         kind: UpdateKind::NativeFull,
@@ -442,8 +461,16 @@ fn p0_c_install_root_ownership_rejects_shared_system_and_unmarked_portable_dirs(
         Err(UpdaterError::Unsupported(_))
     ));
 
-    // Adding `.nv-install-root` makes the app-owned directory valid!
-    fs::write(unmarked.join(INSTALL_ROOT_MARKER_FILENAME), b"owned").unwrap();
-    assert!(validate_app_owned_install_root(&unmarked).is_ok());
+    // Adding a valid typed `.nv-install-root` makes the app-owned directory valid!
+    let desc = InstallRootDescriptor {
+        schema_version: INSTALL_ROOT_SCHEMA_VERSION,
+        app_id: "com.acme.portable".into(),
+        version: "1.0.0".into(),
+        executable: "app".into(),
+        lib_dir: None,
+        target_kind: Some("linux_dir".into()),
+    };
+    fs::write(unmarked.join(INSTALL_ROOT_MARKER_FILENAME), desc.to_json()).unwrap();
+    assert!(validate_app_owned_install_root(&unmarked, Some("com.acme.portable")).is_ok());
     assert!(applier.preflight_verify(&staged_payload).is_ok());
 }

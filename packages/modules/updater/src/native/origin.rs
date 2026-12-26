@@ -175,7 +175,7 @@ fn detect_macos_origin(probe: &dyn OriginProbe) -> InstallOrigin {
     InstallOrigin::Standalone
 }
 
-fn find_macos_bundle_contents(exe_path: &Path) -> Option<PathBuf> {
+pub(crate) fn find_macos_bundle_contents(exe_path: &Path) -> Option<PathBuf> {
     // Typical path: `/Applications/Foo.app/Contents/MacOS/Foo`
     let mut cur = exe_path.parent();
     while let Some(dir) = cur {

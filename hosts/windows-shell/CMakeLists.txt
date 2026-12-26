@@ -150,6 +150,7 @@ if(WIN32)
     nativeview_accessibility_windows
   )
   nv_link_windows_os_modules(nv_windows_shell)
+  option(NV_ENABLE_OTA_GUEST "Link nativeview-guest-wasm OTA guest runner when updater is enabled" ON)
   nv_module_enabled(_nv_has_updater updater)
   if(_nv_has_updater AND TARGET nv_updater_cabi)
     target_compile_definitions(nv_windows_shell PRIVATE NV_HAS_UPDATER=1)
@@ -162,6 +163,23 @@ if(WIN32)
           "$<TARGET_FILE_DIR:nv_windows_shell>"
         COMMENT "Staging nativeview_updater.dll next to nv_windows_shell"
       )
+    endif()
+    set(_nv_ota_guest_cmake "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/guest-wasm/cxx/NvOtaGuest.cmake")
+    if(NV_ENABLE_OTA_GUEST AND EXISTS "${_nv_ota_guest_cmake}")
+      include("${_nv_ota_guest_cmake}")
+      if(TARGET nv_ota_guest_cabi)
+        target_compile_definitions(nv_windows_shell PRIVATE NV_HAS_OTA_GUEST=1)
+        target_link_libraries(nv_windows_shell PRIVATE nv::ota_guest_cabi)
+        get_target_property(_nv_ota_type nv_ota_guest_cabi TYPE)
+        if(_nv_ota_type STREQUAL "SHARED_LIBRARY")
+          add_custom_command(TARGET nv_windows_shell POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+              "$<TARGET_FILE:nv::ota_guest_cabi>"
+              "$<TARGET_FILE_DIR:nv_windows_shell>"
+            COMMENT "Staging nativeview_guest_wasm.dll next to nv_windows_shell"
+          )
+        endif()
+      endif()
     endif()
   endif()
   nv_link_app_scene_module(nv_windows_shell win)

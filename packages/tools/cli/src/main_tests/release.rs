@@ -29,7 +29,7 @@ fn cli_parses_package_defaults_and_flags() {
         "nv", "package", "examples/my-app", "-p", "my-app", "-t", "macos",
         "--shell", "skia", "--format", "app,dmg", "--format", "pkg,tar.zst",
         "--universal", "--abis", "arm64-v8a,x86_64", "--app-clip", "--companion",
-        "--build-number", "42", "--debug", "--from-build", "target/staged",
+        "--build-number", "42", "--sequence", "99", "--debug", "--from-build", "target/staged",
         "--out", "dist/macos", "--sdk-root", "/opt/nv-sdk", "--team", "ABCDE12345",
         "--dry-run",
     ])
@@ -38,7 +38,7 @@ fn cli_parses_package_defaults_and_flags() {
     {
         Commands::Package(PackageArgs {
             app_path, package, target, shell, formats, universal, abis, app_clip,
-            companion, build_number, debug, from_build, out, sdk_root, team, dry_run, ..
+            companion, build_number, sequence, debug, from_build, out, sdk_root, team, dry_run, ..
         }) => {
             assert_eq!(app_path, Some(PathBuf::from("examples/my-app")));
             assert_eq!(package.as_deref(), Some("my-app"));
@@ -50,6 +50,7 @@ fn cli_parses_package_defaults_and_flags() {
             assert!(app_clip);
             assert!(companion);
             assert_eq!(build_number.as_deref(), Some("42"));
+            assert_eq!(sequence, Some(99));
             assert!(debug);
             assert_eq!(from_build, Some(PathBuf::from("target/staged")));
             assert_eq!(out, Some(PathBuf::from("dist/macos")));
@@ -168,7 +169,7 @@ fn cli_parses_release_subcommands() {
     {
         Commands::Release {
             action: ReleaseAction::Manifest(ReleaseManifestArgs {
-                artifacts, version, sequence, build_number, channel, base_url, notes, rollout_percent,
+                artifacts, version, app_id, sequence, build_number, channel, base_url, notes, rollout_percent,
                 mandatory, expires_hours, key_id, private_key, delta_dir, sparkle,
                 appinstaller, appinstaller_arch, sw_manifest, out_dir, dry_run,
             }),
@@ -178,6 +179,7 @@ fn cli_parses_release_subcommands() {
                 vec![PathBuf::from("dist/macos/package-artifacts.json"), PathBuf::from("dist/linux")]
             );
             assert_eq!(version.as_deref(), Some("2.0.0"));
+            assert_eq!(app_id, None);
             assert_eq!(sequence, 4);
             assert_eq!(build_number.as_deref(), Some("402"));
             assert_eq!(channel.as_deref(), Some("beta"));
@@ -202,7 +204,8 @@ fn cli_parses_release_subcommands() {
     match Cli::try_parse_from([
         "nv", "release", "ota", "--wasm-meta", "dist/wasm-guest-meta.json",
         "--wasm", "dist/app.wasm", "--assets-manifest", "dist/assets.nvmanifest",
-        "--assets-dir", "dist/assets", "--version", "2.0.1", "--sequence", "5",
+        "--assets-dir", "dist/assets", "--external-assets", "--app-id", "com.acme.studio",
+        "--version", "2.0.1", "--sequence", "5",
         "--channel", "stable", "--base-url", "https://cdn.example.com/ota/2.0.1",
         "--min-native-version", "2.0.0", "--max-native-version", "2.9.9",
         "--key-id", "prod-2026", "--private-key", "keys/rel.pem",
@@ -213,7 +216,8 @@ fn cli_parses_release_subcommands() {
     {
         Commands::Release {
             action: ReleaseAction::Ota(ReleaseOtaArgs {
-                wasm_meta, wasm, assets_manifest, assets_dir, version, sequence, channel,
+                wasm_meta, wasm, assets_manifest, assets_dir, external_assets, app_id,
+                version, sequence, channel,
                 base_url, min_native_version, max_native_version, key_id, private_key,
                 out, dry_run, ..
             }),
@@ -222,6 +226,8 @@ fn cli_parses_release_subcommands() {
             assert_eq!(wasm, Some(PathBuf::from("dist/app.wasm")));
             assert_eq!(assets_manifest, Some(PathBuf::from("dist/assets.nvmanifest")));
             assert_eq!(assets_dir, Some(PathBuf::from("dist/assets")));
+            assert!(external_assets);
+            assert_eq!(app_id.as_deref(), Some("com.acme.studio"));
             assert_eq!(version, "2.0.1");
             assert_eq!(sequence, 5);
             assert_eq!(channel.as_deref(), Some("stable"));

@@ -25,10 +25,12 @@ add_executable(nv_qt_shell main.cpp)
 nv_set_desktop_warnings(nv_qt_shell QT_MSVC)
 target_link_libraries(nv_qt_shell PRIVATE nv::backend_qt)
 nv_link_qt_os_modules(nv_qt_shell)
+option(NV_ENABLE_OTA_GUEST "Link nativeview-guest-wasm OTA guest runner when updater is enabled" ON)
 nv_module_enabled(_nv_has_updater updater)
 if(_nv_has_updater AND TARGET nv_updater_cabi)
   target_compile_definitions(nv_qt_shell PRIVATE NV_HAS_UPDATER=1)
   target_link_libraries(nv_qt_shell PRIVATE nv::updater_cabi)
+  nv_updater_apply_linux_rpath(nv_qt_shell)
   get_target_property(_nv_upd_type nv_updater_cabi TYPE)
   if(_nv_upd_type STREQUAL "SHARED_LIBRARY")
     add_custom_command(TARGET nv_qt_shell POST_BUILD
@@ -36,6 +38,22 @@ if(_nv_has_updater AND TARGET nv_updater_cabi)
         "$<TARGET_FILE:nv::updater_cabi>"
         "$<TARGET_FILE_DIR:nv_qt_shell>"
       COMMENT "Staging libnativeview_updater alongside nv_qt_shell")
+  endif()
+  set(_nv_ota_guest_cmake "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/guest-wasm/cxx/NvOtaGuest.cmake")
+  if(NV_ENABLE_OTA_GUEST AND EXISTS "${_nv_ota_guest_cmake}")
+    include("${_nv_ota_guest_cmake}")
+    if(TARGET nv_ota_guest_cabi)
+      target_compile_definitions(nv_qt_shell PRIVATE NV_HAS_OTA_GUEST=1)
+      target_link_libraries(nv_qt_shell PRIVATE nv::ota_guest_cabi)
+      get_target_property(_nv_ota_type nv_ota_guest_cabi TYPE)
+      if(_nv_ota_type STREQUAL "SHARED_LIBRARY")
+        add_custom_command(TARGET nv_qt_shell POST_BUILD
+          COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:nv::ota_guest_cabi>"
+            "$<TARGET_FILE_DIR:nv_qt_shell>"
+          COMMENT "Staging libnativeview_guest_wasm alongside nv_qt_shell")
+      endif()
+    endif()
   endif()
 endif()
 nv_link_app_scene_module(nv_qt_shell qt)

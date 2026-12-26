@@ -332,9 +332,14 @@ fn github_isolates_non_stable_channel_tags_and_rejects_duplicate_asset_basenames
     use super::github::derive_github_release_tag;
 
     assert_eq!(derive_github_release_tag("v", "2.0.0", "stable"), "v2.0.0");
-    assert_eq!(derive_github_release_tag("v", "2.0.0", "beta"), "v2.0.0-beta");
-    assert_eq!(derive_github_release_tag("v", "2.0.0-beta.1", "beta"), "v2.0.0-beta.1");
-    assert_eq!(derive_github_release_tag("beta-v", "2.0.0", "beta"), "beta-v2.0.0");
+    assert_eq!(derive_github_release_tag("v", "2.0.0", "beta"), "vbeta-2.0.0");
+    assert_eq!(derive_github_release_tag("v", "2.0.0-beta.1", "stable"), "v2.0.0-beta.1");
+    assert_eq!(derive_github_release_tag("v", "2.0.0-beta.1", "beta"), "vbeta-2.0.0-beta.1");
+    assert_ne!(
+        derive_github_release_tag("v", "2.0.0-beta.1", "stable"),
+        derive_github_release_tag("v", "2.0.0-beta.1", "beta"),
+        "stable and beta tags for prerelease SemVer must NEVER collide"
+    );
 
     let dir = tempfile::tempdir().unwrap();
     let dmg = dir.path().join("Acme-2.0.0.dmg");
@@ -352,10 +357,26 @@ fn github_isolates_non_stable_channel_tags_and_rejects_duplicate_asset_basenames
     let env = MapEnv::from_pairs(&[("GITHUB_TOKEN", "ghp_beta")]);
 
     let plan = GithubDeployProvider.plan(&opts, &env).unwrap();
-    assert!(plan.summary.contains("v2.0.0-beta"), "{plan:?}");
+    assert!(plan.summary.contains("vbeta-2.0.0"), "{plan:?}");
     assert!(plan.actions.iter().any(|a| a.contains("prerelease=true")), "{plan:?}");
 
-    // Two nested assets with the same basename MUST fail loudly on flat GitHub release uploads.
+    // Unpacked `pwa/` tree assets (such as `pwa/sw-manifest.json`) are skipped on flat GitHub
+    // Releases so they never collide with root release assets.
+    let pwa_dir = dir.path().join("pwa");
+    fs::create_dir_all(&pwa_dir).unwrap();
+    let root_sw = dir.path().join("sw-manifest.json");
+    let nested_sw = pwa_dir.join("sw-manifest.json");
+    fs::write(&root_sw, b"{}").unwrap();
+    fs::write(&nested_sw, b"{}").unwrap();
+    let mut pwa_art = DeployArtifact::from_path(&nested_sw).unwrap();
+    pwa_art.object_key = Some("pwa/sw-manifest.json".to_owned());
+    pwa_art.role = crate::release::ReleaseArtifactRole::PwaAsset;
+    let mut pwa_opts = DeployOptions::new(manifest.clone(), "com.acme.app", "Acme", "2.0.0");
+    pwa_opts.artifacts = vec![DeployArtifact::from_path(&root_sw).unwrap(), pwa_art];
+    let pwa_plan = GithubDeployProvider.plan(&pwa_opts, &env).unwrap();
+    assert!(pwa_plan.summary.contains("1 artifacts"), "{pwa_plan:?}");
+
+    // Two nested non-PWA assets with the same basename MUST still fail loudly on GitHub uploads.
     let icons = dir.path().join("icons");
     let media = dir.path().join("media");
     fs::create_dir_all(&icons).unwrap();

@@ -14,6 +14,9 @@ pub mod error;
 /// Origin manifest discovery, `JsonScanner` parsing, streaming bounded decompression, Ed25519
 /// verification, and content-addressed `.wasm` caching.
 pub mod manifest;
+/// Digest-revalidated native host shell bridge (`nv_ota_guest_open_interface`).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ota_bridge;
 /// Real OTA WASM guest boot session, authenticated [`ota_host::VerifiedSlotAssetSource`], and
 /// transactional [`ota_host::WasmGuestHotSwapHooks`].
 #[cfg(not(target_arch = "wasm32"))]

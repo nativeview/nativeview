@@ -419,22 +419,16 @@ fn publish_files_atomically(writes: &[(PathBuf, Vec<u8>)], force: bool) -> Resul
             ));
         }
         let mut created: Vec<&Path> = Vec::with_capacity(temps.len());
-        for (idx, (tmp, dest)) in temps.iter().enumerate() {
-            let publish_res = match fs::hard_link(tmp, dest) {
-                Ok(()) => Ok(()),
-                Err(e) if e.kind() == std::io::ErrorKind::Unsupported => OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(dest)
-                    .and_then(|mut f| f.write_all(&writes[idx].1)),
-                Err(e) => Err(e),
-            };
-            if let Err(e) = publish_res {
+        for (tmp, dest) in &temps {
+            if let Err(e) = fs::hard_link(tmp, dest) {
                 for path in created.into_iter().rev() {
                     let _ = fs::remove_file(path);
                 }
                 cleanup_temp_pairs(&temps);
-                return Err(format!("failed publishing '{}': {e}", dest.display()));
+                return Err(format!(
+                    "failed atomically publishing '{}' (strict atomic publish refuses non-atomic direct writes): {e}",
+                    dest.display()
+                ));
             }
             created.push(*dest);
         }
@@ -449,7 +443,7 @@ fn publish_files_atomically(writes: &[(PathBuf, Vec<u8>)], force: bool) -> Resul
             let bak_res = fs::hard_link(dest, &bak).or_else(|_| fs::copy(dest, &bak).map(|_| ()));
             if let Err(e) = bak_res {
                 let _ = fs::remove_file(&bak);
-                cleanup_backups(&backups);
+                cleanup_backups(&backups, &BTreeSet::new());
                 cleanup_temp_pairs(&temps);
                 return Err(format!(
                     "failed backing up existing '{}' before overwrite: {e}",
@@ -465,24 +459,38 @@ fn publish_files_atomically(writes: &[(PathBuf, Vec<u8>)], force: bool) -> Resul
     let mut committed: Vec<(&Path, Option<&Path>)> = Vec::with_capacity(temps.len());
     for (idx, (tmp, dest)) in temps.iter().enumerate() {
         if let Err(e) = fs::rename(tmp, dest) {
+            let mut preserved_backups = BTreeSet::new();
+            let mut restore_errors = Vec::new();
             for (c_dest, c_bak) in committed.into_iter().rev() {
                 if let Some(bak) = c_bak {
-                    let _ = fs::rename(bak, c_dest);
+                    if let Err(re) = fs::rename(bak, c_dest) {
+                        preserved_backups.insert(bak.to_path_buf());
+                        restore_errors.push(format!(
+                            "'{}' -> '{}' ({re}; backup preserved)",
+                            bak.display(),
+                            c_dest.display()
+                        ));
+                    }
                 } else {
                     let _ = fs::remove_file(c_dest);
                 }
             }
             cleanup_temp_pairs(&temps[idx..]);
-            cleanup_backups(&backups);
+            cleanup_backups(&backups, &preserved_backups);
+            let restore_note = if restore_errors.is_empty() {
+                String::new()
+            } else {
+                format!("; rollback restore failed for: {}", restore_errors.join(", "))
+            };
             return Err(format!(
-                "failed publishing '{}' -> '{}': {e}",
+                "failed publishing '{}' -> '{}': {e}{restore_note}",
                 tmp.display(),
                 dest.display()
             ));
         }
         committed.push((*dest, backups[idx].as_deref()));
     }
-    cleanup_backups(&backups);
+    cleanup_backups(&backups, &BTreeSet::new());
     Ok(())
 }
 
@@ -492,9 +500,11 @@ fn cleanup_temp_pairs(temps: &[(PathBuf, &Path)]) {
     }
 }
 
-fn cleanup_backups(backups: &[Option<PathBuf>]) {
+fn cleanup_backups(backups: &[Option<PathBuf>], preserve: &BTreeSet<PathBuf>) {
     for bak in backups.iter().flatten() {
-        let _ = fs::remove_file(bak);
+        if !preserve.contains(bak) {
+            let _ = fs::remove_file(bak);
+        }
     }
 }
 

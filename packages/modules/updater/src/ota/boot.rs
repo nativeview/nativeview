@@ -24,6 +24,8 @@ pub struct ProcessBootBinding {
     pub native_version: String,
     /// Native host build fingerprint recorded for this boot scope.
     pub native_fingerprint: String,
+    /// Authenticated SHA-256 hex digest of the booted slot's `app.wasm`, if an OTA slot booted.
+    pub wasm_sha256: Option<String>,
     /// Authenticated SHA-256 hex digest of the booted slot's `assets.nvmanifest`, if present.
     pub assets_manifest_sha256: Option<String>,
     /// Exact generation-bound [`BootToken`] minted for this process boot.
@@ -196,6 +198,7 @@ impl OtaSlotManager {
         let resolved = self.resolve_boot_slot()?;
         self.bind_token_to_process(
             &resolved.boot_token,
+            resolved.metadata.as_ref().map(|m| m.wasm_sha256.clone()),
             resolved
                 .metadata
                 .as_ref()
@@ -226,6 +229,7 @@ impl OtaSlotManager {
         let resolved = self.resolve_boot_slot_locked()?;
         self.bind_token_to_process(
             &resolved.boot_token,
+            resolved.metadata.as_ref().map(|m| m.wasm_sha256.clone()),
             resolved
                 .metadata
                 .as_ref()
@@ -237,6 +241,7 @@ impl OtaSlotManager {
     pub(crate) fn bind_token_to_process(
         &self,
         token: &BootToken,
+        wasm_sha256: Option<String>,
         assets_manifest_sha256: Option<String>,
     ) {
         bind_process_boot_token(ProcessBootBinding {
@@ -245,6 +250,7 @@ impl OtaSlotManager {
             channel: self.state.channel.clone(),
             native_version: self.state.native_version.clone(),
             native_fingerprint: self.state.native_build_fingerprint.clone(),
+            wasm_sha256,
             assets_manifest_sha256,
             token: token.clone(),
         });
@@ -414,12 +420,13 @@ impl OtaSlotManager {
             update_id,
             generation: self.state.generation,
         };
+        let wasm_sha = self.state.slot_meta(pending).map(|m| m.wasm_sha256.clone());
         let assets_sha = self
             .state
             .slot_meta(pending)
             .and_then(|m| m.assets_manifest_sha256.clone());
         self.bound_boot_token = Some(token.clone());
-        self.bind_token_to_process(&token, assets_sha);
+        self.bind_token_to_process(&token, wasm_sha, assets_sha);
         Ok(token)
     }
 
@@ -564,12 +571,13 @@ impl OtaSlotManager {
                 update_id: token.update_id.clone(),
                 generation: self.state.generation,
             };
+            let wasm_sha = self.state.slot_meta(pending).map(|m| m.wasm_sha256.clone());
             let assets_sha = self
                 .state
                 .slot_meta(pending)
                 .and_then(|m| m.assets_manifest_sha256.clone());
             self.bound_boot_token = Some(promoted_token.clone());
-            self.bind_token_to_process(&promoted_token, assets_sha);
+            self.bind_token_to_process(&promoted_token, wasm_sha, assets_sha);
             return Ok(self.state.active_slot_info());
         }
 

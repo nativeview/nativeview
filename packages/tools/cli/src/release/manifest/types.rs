@@ -188,6 +188,8 @@ pub struct ManifestOptions {
     pub artifact_dirs: Vec<PathBuf>,
     /// Release SemVer version (inferred from `package-artifacts.json` if omitted).
     pub version: Option<String>,
+    /// Optional reverse-DNS application ID (inferred from `package-artifacts.json` when omitted).
+    pub app_id: Option<String>,
     /// Monotonic anti-downgrade sequence number (`> 0`).
     pub sequence: u64,
     /// Release channel (defaults to `"stable"`).

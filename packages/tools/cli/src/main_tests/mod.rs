@@ -1,5 +1,5 @@
 mod deploy;
-mod package_release;
+mod release;
 mod subcommands;
 
 use std::path::PathBuf;

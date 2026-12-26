@@ -6,23 +6,23 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use nativeview_codec::json::{JsonLimits, JsonScanner, JsonValueKind, push_string};
 
-use crate::config::UPDATER_CONFIG_FILENAME;
 use crate::error::UpdaterError;
+pub use crate::native::install_root::{
+    INSTALL_ROOT_MARKER_FILENAME, INSTALL_ROOT_SCHEMA_VERSION, InstallRootDescriptor,
+    is_shared_or_system_dir, is_verified_app_owned_install_root, load_install_root_descriptor,
+    validate_app_owned_install_root,
+};
 use crate::native::swap::{PendingSwapRecord, SwapPhase, SwapTargetKind};
 use crate::policy::MAX_STATE_FILE_BYTES;
 
 /// Default maximum boot attempts allowed for a newly swapped native binary before automatic
 /// rollback restores the backup.
 pub const DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS: u32 = 2;
-
-/// Marker file denoting an app-owned multi-file native installation directory.
-pub const INSTALL_ROOT_MARKER_FILENAME: &str = ".nv-install-root";
 
 /// Filename of the independent confirmed native release identity record (`<data_dir>/native_state.json`).
 pub const NATIVE_STATE_FILENAME: &str = "native_state.json";
@@ -36,12 +36,52 @@ pub const INSTALLED_ARCHIVE_FILENAME: &str = "installed.archive";
 /// Pending release archive path inside [`NATIVE_BASE_SUBDIR`] awaiting native health confirmation.
 pub const PENDING_ARCHIVE_FILENAME: &str = "pending.archive";
 
-static NEXT_SWAP_GEN: AtomicU64 = AtomicU64::new(1);
+const SWAP_LOCK_FILENAME: &str = "swap.lock";
+const SWAP_GEN_FILENAME: &str = "swap_gen.txt";
 
-/// Allocates a strictly positive monotonic swap generation identifier.
-#[must_use]
-pub fn next_swap_generation() -> u64 {
-    NEXT_SWAP_GEN.fetch_add(1, Ordering::Relaxed)
+/// Cross-process advisory lock on `<state_dir>/swap.lock` serializing swap journal updates,
+/// monotonic `swap_gen.txt` increments, boot reconciliation, and health confirmation.
+pub struct SwapFileLock {
+    file: File,
+}
+
+impl SwapFileLock {
+    /// Acquires an exclusive cross-process lock on `<state_dir>/swap.lock`.
+    pub fn acquire(state_dir: &Path) -> Result<Self, UpdaterError> {
+        Ok(Self {
+            file: crate::open_exclusive_dir_lock(state_dir, SWAP_LOCK_FILENAME)?,
+        })
+    }
+}
+
+impl Drop for SwapFileLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+/// Allocates and durably persists the next strictly positive monotonic swap generation inside
+/// `<state_dir>/swap_gen.txt` while acquiring `<state_dir>/swap.lock`.
+pub fn next_swap_generation(state_dir: &Path) -> Result<u64, UpdaterError> {
+    let _lock = SwapFileLock::acquire(state_dir)?;
+    next_swap_generation_locked(state_dir)
+}
+
+/// Allocates and durably persists the next swap generation inside `<state_dir>/swap_gen.txt`.
+///
+/// Caller must hold [`SwapFileLock`] for `state_dir`.
+pub(crate) fn next_swap_generation_locked(state_dir: &Path) -> Result<u64, UpdaterError> {
+    fs::create_dir_all(state_dir)?;
+    let path = state_dir.join(SWAP_GEN_FILENAME);
+    let prev = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let next = prev.saturating_add(1).max(1);
+    let tmp = state_dir.join(format!("{SWAP_GEN_FILENAME}.tmp"));
+    write_synced(&tmp, format!("{next}\n").as_bytes())?;
+    fs::rename(&tmp, &path)?;
+    Ok(next)
 }
 
 fn active_native_swap_registry() -> &'static Mutex<HashMap<PathBuf, u64>> {
@@ -204,136 +244,6 @@ pub fn extract_native_archive_path(metadata_json: Option<&str>) -> Option<PathBu
     None
 }
 
-/// Returns `true` when `dir` is a shared/system path that MUST NEVER be swapped as a whole
-/// directory (`C:\`, `/`, `Windows`, `System32`, `Program Files`, `Program Files (x86)`, `Users`,
-/// `Desktop`, `Downloads`, `Temp`, `/usr`, `/usr/bin`, `/bin`, `/tmp`, etc.).
-#[must_use]
-pub fn is_shared_or_system_dir(dir: &Path) -> bool {
-    let raw = dir.to_string_lossy();
-    if raw.trim().is_empty() {
-        return true;
-    }
-
-    // Parse path segments across BOTH `/` and `\` separators so Windows paths are also checked
-    // accurately on Unix hosts during cross-platform tests!
-    let mut segs: Vec<&str> = Vec::new();
-    for comp in dir.components() {
-        if let Component::Normal(os) = comp
-            && let Some(s) = os.to_str()
-        {
-            for part in s.split(['/', '\\']) {
-                if !part.is_empty() && !(part.len() == 2 && part.as_bytes()[1] == b':') {
-                    segs.push(part);
-                }
-            }
-        }
-    }
-    if segs.is_empty() {
-        return true;
-    }
-
-    let first = segs[0];
-    let last = *segs.last().unwrap_or(&"");
-
-    // Any path inside Windows system root (e.g. C:\Windows or C:\Windows\System32).
-    if first.eq_ignore_ascii_case("windows") {
-        return true;
-    }
-
-    // Direct user home directory (/home/<user>, /Users/<user>, C:\Users\<user>).
-    if segs.len() <= 2 && (first.eq_ignore_ascii_case("users") || first.eq_ignore_ascii_case("home")) {
-        return true;
-    }
-
-    // Exact shared system directories.
-    let exact_shared: &[&[&str]] = &[
-        &["usr"],
-        &["usr", "bin"],
-        &["usr", "local"],
-        &["usr", "local", "bin"],
-        &["bin"],
-        &["sbin"],
-        &["lib"],
-        &["lib64"],
-        &["etc"],
-        &["opt"],
-        &["var"],
-        &["var", "tmp"],
-        &["tmp"],
-        &["applications"],
-        &["program files"],
-        &["program files (x86)"],
-        &["programdata"],
-    ];
-    for pattern in exact_shared {
-        if segs.len() == pattern.len()
-            && segs
-                .iter()
-                .zip(pattern.iter())
-                .all(|(a, b)| a.eq_ignore_ascii_case(b))
-        {
-            return true;
-        }
-    }
-
-    // Shared / ambiguous leaf directory names.
-    let shared_leaves = [
-        "windows",
-        "system32",
-        "syswow64",
-        "program files",
-        "program files (x86)",
-        "programdata",
-        "users",
-        "desktop",
-        "downloads",
-        "documents",
-        "temp",
-        "tmp",
-        "bin",
-        "sbin",
-        "usr",
-    ];
-    shared_leaves.iter().any(|s| last.eq_ignore_ascii_case(s))
-}
-
-/// Returns `true` when `dir` is a verified app-owned installation root: a non-shared directory
-/// containing `.nv-install-root` or `nv_updater_config.json`.
-#[must_use]
-pub fn is_verified_app_owned_install_root(dir: &Path) -> bool {
-    dir.is_dir()
-        && !is_shared_or_system_dir(dir)
-        && (dir.join(INSTALL_ROOT_MARKER_FILENAME).is_file()
-            || dir.join(UPDATER_CONFIG_FILENAME).is_file())
-}
-
-/// Verifies that `dir` is an app-owned installation root suitable for whole-directory replacement
-/// (`WindowsStagedDir` / `LinuxInstallDir`), refusing shared/system or unmarked portable paths
-/// with [`UpdaterError::Unsupported`].
-pub fn validate_app_owned_install_root(dir: &Path) -> Result<(), UpdaterError> {
-    if is_shared_or_system_dir(dir) {
-        return Err(UpdaterError::Unsupported(format!(
-            "refusing to replace shared or system directory `{}`",
-            dir.display()
-        )));
-    }
-    if !dir.is_dir() {
-        return Err(UpdaterError::Unsupported(format!(
-            "install root `{}` is not a directory",
-            dir.display()
-        )));
-    }
-    if !dir.join(INSTALL_ROOT_MARKER_FILENAME).is_file()
-        && !dir.join(UPDATER_CONFIG_FILENAME).is_file()
-    {
-        return Err(UpdaterError::Unsupported(format!(
-            "refusing to replace ambiguous directory `{}` lacking `{INSTALL_ROOT_MARKER_FILENAME}` or `{UPDATER_CONFIG_FILENAME}`",
-            dir.display()
-        )));
-    }
-    Ok(())
-}
-
 pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), UpdaterError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -364,6 +274,10 @@ pub(crate) fn write_pending_record(
     if let Some(ref sha) = rec.to_sha256 {
         json.push_str(",\"to_sha256\":");
         push_string(&mut json, sha);
+    }
+    if let Some(ref exe_sha) = rec.expected_exe_sha256 {
+        json.push_str(",\"expected_exe_sha256\":");
+        push_string(&mut json, exe_sha);
     }
     json.push_str(",\"kind\":");
     push_string(&mut json, rec.kind.as_str());
@@ -406,6 +320,7 @@ pub(crate) fn read_pending_record(path: &Path) -> Result<PendingSwapRecord, Upda
     let mut target_version = None;
     let mut to_sequence = 0u64;
     let mut to_sha256 = None;
+    let mut expected_exe_sha256 = None;
     let mut kind = None;
     let mut phase = None;
     let mut healthy_marker_path = None;
@@ -427,6 +342,13 @@ pub(crate) fn read_pending_record(path: &Path) -> Result<PendingSwapRecord, Upda
                     s.parse_null()?;
                 } else {
                     to_sha256 = Some(s.parse_str()?.into_owned());
+                }
+            }
+            "expected_exe_sha256" => {
+                if s.peek_kind()? == JsonValueKind::Null {
+                    s.parse_null()?;
+                } else {
+                    expected_exe_sha256 = Some(s.parse_str()?.into_owned());
                 }
             }
             "kind" => kind = Some(SwapTargetKind::parse(&s.parse_str()?)?),
@@ -466,6 +388,7 @@ pub(crate) fn read_pending_record(path: &Path) -> Result<PendingSwapRecord, Upda
         target_version: target_ver,
         to_sequence,
         to_sha256,
+        expected_exe_sha256,
         kind: kind
             .ok_or_else(|| UpdaterError::InvalidArg("pending.json missing `kind`".into()))?,
         phase: phase.unwrap_or(SwapPhase::Swapping),

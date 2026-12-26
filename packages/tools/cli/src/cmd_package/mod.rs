@@ -34,6 +34,7 @@ use crate::build::package::macos::{
 use crate::build::package::macos_universal::{
     build_macos_companion_universal_slices, build_macos_universal_slices, MACOS_UNIVERSAL_SLICES,
 };
+use crate::build::package::updater_config::apply_sequence_override;
 use crate::build::package::web::{format_web_package_plan, package_web_app, WebPackageSpec};
 use crate::build::package::windows::{
     format_windows_package_plan, package_windows_app, WindowsPackageSpec,
@@ -54,14 +55,7 @@ use crate::build::web_bundle::build_web_app;
 use crate::cargo_env::{absolutize_path_from, build_artifact, AppContext, AppSelector, NvSdkRoot};
 
 pub(crate) fn cmd_package(args: PackageArgs) {
-    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    match run_package_command(args, &cwd) {
-        Ok(report) => print!("{report}"),
-        Err(err) => {
-            eprintln!("error: {err}");
-            std::process::exit(1);
-        }
-    }
+    crate::build::pipeline::run_cwd_report_command(|cwd| run_package_command(args, cwd));
 }
 
 fn parse_formats(raw: &[String]) -> Result<Vec<PackageFormat>, String> {
@@ -426,11 +420,12 @@ pub(crate) fn run_package_command(args: PackageArgs, cwd: &Path) -> Result<Strin
 
     if args.companion {
         let selector = AppSelector { app_path: args.app_path.clone(), package: args.package.clone() };
-        let (app, sdk_root, manifest) = crate::build::companion::resolve_companion_context(
+        let (app, sdk_root, mut manifest) = crate::build::companion::resolve_companion_context(
             &selector,
             args.sdk_root.as_deref(),
             cwd,
         )?;
+        apply_sequence_override(&mut manifest, args.sequence)?;
         let info = app.manifest_app_info();
         let shell = crate::build::companion::resolve_companion_shell(
             target,
@@ -491,11 +486,12 @@ pub(crate) fn run_package_command(args: PackageArgs, cwd: &Path) -> Result<Strin
     }
 
     let selector = AppSelector { app_path: args.app_path.clone(), package: args.package.clone() };
-    let (app, sdk_root, manifest, plan) = prepare_build_plan(
+    let (app, sdk_root, mut manifest, plan) = prepare_build_plan(
         &selector, Some(target.as_str()), args.shell.as_deref(), None,
         args.sdk_root.as_deref(), args.out.as_deref(), release, false, args.app_clip,
         &args.profile_args, args.signing.clone(), cwd,
     )?;
+    apply_sequence_override(&mut manifest, args.sequence)?;
     let info = app.manifest_app_info();
     let channel = manifest.updater.channel.clone();
 

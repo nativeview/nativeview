@@ -6,8 +6,9 @@ use std::path::Path;
 
 pub(crate) use crate::release::delta::{
     apply_nvdelta as decode_nvdelta, apply_nvdelta_file as decode_nvdelta_file,
-    compute_delta_window_log, create_nvdelta as encode_nvdelta, parse_nvdelta_header,
-    NvDeltaHeader, NVDELTA_HEADER_LEN, NVDELTA_MAGIC, NVDELTA_VERSION,
+    compute_delta_window_log, create_nvdelta as encode_nvdelta,
+    create_nvdelta_file as encode_nvdelta_file, parse_nvdelta_header, NvDeltaHeader,
+    NVDELTA_HEADER_LEN, NVDELTA_MAGIC, NVDELTA_VERSION,
 };
 
 /// Entry for a pure-Rust Unix `ar` archive (used for cross-platform `.deb` packaging).
@@ -114,29 +115,4 @@ pub(crate) fn read_unix_ar(bytes: &[u8]) -> Result<Vec<(String, u32, Vec<u8>)>, 
         out.push((name, mode, data));
     }
     Ok(out)
-}
-
-/// Encodes a `.nvdelta` patch file on disk from `base_path` to `target_path` via the canonical
-/// 96-byte `NVDELTA1` codec in [`crate::release::delta`].
-pub(crate) fn encode_nvdelta_file(
-    base_path: &Path,
-    target_path: &Path,
-    out_path: &Path,
-    level: i32,
-) -> Result<NvDeltaHeader, String> {
-    let base = fs::read(base_path)
-        .map_err(|e| format!("failed to read base '{}': {e}", base_path.display()))?;
-    let target = fs::read(target_path)
-        .map_err(|e| format!("failed to read target '{}': {e}", target_path.display()))?;
-    let patch = encode_nvdelta(&base, &target, level)?;
-    let hdr = parse_nvdelta_header(&patch)?;
-    if let Some(parent) = out_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-    }
-    fs::write(out_path, &patch)
-        .map_err(|e| format!("failed to write '{}': {e}", out_path.display()))?;
-    Ok(hdr)
 }

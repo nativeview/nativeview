@@ -39,23 +39,15 @@ impl OutBuf {
     const fn optional(ptr: *mut u8, cap: usize, len_out: *mut usize) -> Self {
         Self { ptr, cap, len_out, always_required: false }
     }
-    fn requested(&self) -> bool {
-        self.always_required || !self.ptr.is_null() || !self.len_out.is_null()
-    }
+    fn requested(&self) -> bool { self.always_required || !self.ptr.is_null() || !self.len_out.is_null() }
     unsafe fn preflight(&self, src: &[u8]) -> bool {
-        if !self.requested() {
-            return true;
-        }
-        if !self.len_out.is_null() {
-            // SAFETY: Non-null caller output length pointer.
-            unsafe { *self.len_out = src.len(); }
-        }
+        if !self.requested() { return true; }
+        // SAFETY: Non-null caller output length pointer.
+        if !self.len_out.is_null() { unsafe { *self.len_out = src.len(); } }
         src.is_empty() || (!self.ptr.is_null() && self.cap >= src.len())
     }
     unsafe fn write(&self, src: &[u8]) -> Result<(), ()> {
-        if !self.requested() {
-            return Ok(());
-        }
+        if !self.requested() { return Ok(()); }
         // SAFETY: Caller output buffer and length pointer contract.
         unsafe { write_out_bytes(src, self.ptr, self.cap, self.len_out) }
     }
@@ -330,6 +322,36 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_slot_token(
     unsafe { resolve_into_c_buffers(&mut mgr, &out) }
 }
 
+/// Exports the authenticated `wasm_sha256` and `assets_manifest_sha256` hex digests recorded by
+/// the latest boot resolution so native host shells can pass them directly to
+/// `nv_ota_guest_open_interface` for pre-instantiation digest revalidation.
+///
+/// # Safety
+/// Non-null output buffers and length pointers must be valid for writes up to their capacities.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_updater_boot_expected_digests(
+    out_wasm_sha_buf: *mut u8,
+    out_wasm_sha_cap: usize,
+    out_wasm_sha_len: *mut usize,
+    out_assets_sha_buf: *mut u8,
+    out_assets_sha_cap: usize,
+    out_assets_sha_len: *mut usize,
+) -> i32 {
+    let Some(binding) = latest_process_boot_binding() else {
+        return NvModStatus::NotFound as i32;
+    };
+    let wasm_sha = binding.wasm_sha256.as_deref().unwrap_or("");
+    let assets_sha = binding.assets_manifest_sha256.as_deref().unwrap_or("");
+    // SAFETY: Caller output buffer contracts checked inside `write_out_bytes`.
+    let w_ok = unsafe { write_out_bytes(wasm_sha.as_bytes(), out_wasm_sha_buf, out_wasm_sha_cap, out_wasm_sha_len) };
+    // SAFETY: Caller output buffer contracts checked inside `write_out_bytes`.
+    let a_ok = unsafe { write_out_bytes(assets_sha.as_bytes(), out_assets_sha_buf, out_assets_sha_cap, out_assets_sha_len) };
+    if w_ok.is_err() || a_ok.is_err() {
+        return NvHostStatus::BufferTooSmall as i32;
+    }
+    NvModStatus::Ok as i32
+}
+
 /// Transactionally rolls back the process's booted OTA slot (e.g. when guest initialization
 /// fails on startup) using the exact generation-bound [`ProcessBootBinding`].
 #[unsafe(no_mangle)]
@@ -557,7 +579,11 @@ pub unsafe extern "C" fn nv_updater_activate_boot_assets(
         chain.unregister(OTA_ASSET_SOURCE_NAME);
         return NvModStatus::Ok as i32;
     }
-    match VerifiedSlotAssetSource::from_slot_dir(slot_dir, expected_manifest_sha.as_deref()) {
+    let Some(expected_sha) = expected_manifest_sha.as_deref() else {
+        chain.unregister(OTA_ASSET_SOURCE_NAME);
+        return NvModStatus::PermissionDenied as i32;
+    };
+    match VerifiedSlotAssetSource::from_slot_dir(slot_dir, Some(expected_sha)) {
         Ok(src) => {
             chain.register(Arc::new(src));
             NvModStatus::Ok as i32
@@ -570,49 +596,22 @@ pub unsafe extern "C" fn nv_updater_activate_boot_assets(
 }
 
 fn dir_has_any_file(dir: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            if dir_has_any_file(&p) {
-                return true;
-            }
-        } else {
-            return true;
-        }
-    }
-    false
+    let Ok(entries) = std::fs::read_dir(dir) else { return false; };
+    entries.flatten().any(|e| { let p = e.path(); if p.is_dir() { dir_has_any_file(&p) } else { true } })
 }
 
 unsafe fn read_utf8<'a>(ptr: *const u8, len: usize) -> Result<&'a str, ()> {
-    if len == 0 {
-        return Ok("");
-    }
-    if ptr.is_null() {
-        return Err(());
-    }
+    if len == 0 { return Ok(""); }
+    if ptr.is_null() { return Err(()); }
     // SAFETY: Caller guarantees `ptr..len` is valid for reads.
     core::str::from_utf8(unsafe { slice::from_raw_parts(ptr, len) }).map_err(|_| ())
 }
 
-unsafe fn write_out_bytes(
-    src: &[u8],
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_len: *mut usize,
-) -> Result<(), ()> {
-    if !out_len.is_null() {
-        // SAFETY: Non-null caller output pointer.
-        unsafe { *out_len = src.len(); }
-    }
-    if src.is_empty() {
-        return Ok(());
-    }
-    if out_buf.is_null() || out_cap < src.len() {
-        return Err(());
-    }
+unsafe fn write_out_bytes(src: &[u8], out_buf: *mut u8, out_cap: usize, out_len: *mut usize) -> Result<(), ()> {
+    // SAFETY: Non-null caller output pointer.
+    if !out_len.is_null() { unsafe { *out_len = src.len(); } }
+    if src.is_empty() { return Ok(()); }
+    if out_buf.is_null() || out_cap < src.len() { return Err(()); }
     // SAFETY: Caller guarantees `out_buf` has at least `out_cap >= src.len()` writable bytes.
     unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), out_buf, src.len()); }
     Ok(())

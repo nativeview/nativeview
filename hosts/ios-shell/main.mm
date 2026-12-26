@@ -280,22 +280,22 @@ bool NvShouldUseCompanionForLaunch(void) {
   }
 
   NSString *dylibPath = NvResolveAppDylibPath();
+  id<UIApplicationDelegate> appDelegate = UIApplication.sharedApplication.delegate;
+  NvModuleHandle sharedHandle = [appDelegate isKindOfClass:[NvIosAppDelegate class]]
+                                    ? [(NvIosAppDelegate *)appDelegate resolvePreloadedModule]
+                                    : nullptr;
   NSError *err = nil;
   BOOL loaded = NO;
   NSString *loadedLabel = nil;
-  if (dylibPath.length > 0) {
-    [self _bootFrame0IfAvailableForDylibPath:dylibPath];
-    id<UIApplicationDelegate> appDelegate = UIApplication.sharedApplication.delegate;
-    NvModuleHandle sharedHandle = [appDelegate isKindOfClass:[NvIosAppDelegate class]]
-                                      ? [(NvIosAppDelegate *)appDelegate resolvePreloadedModule]
-                                      : nullptr;
+  if (sharedHandle != nullptr && self.componentView.nvHost != nil) {
+    [self _bootFrame0IfAvailableForDylibPath:dylibPath.length > 0 ? dylibPath : nil];
     NvAppleComponentHost *host = self.componentView.nvHost;
-    if (sharedHandle != nullptr && host != nil) {
-      if (!host.hasReplayedFrame0) [self.componentView propagateBoundsToNvHost];
-      loaded = [host attachModule:sharedHandle surfaceId:self.surfaceId surfaceKey:@"main" initialProps:nil error:&err];
-    } else {
-      loaded = [self.componentView loadNvDylibAtPath:dylibPath surfaceId:self.surfaceId error:&err];
-    }
+    if (!host.hasReplayedFrame0) [self.componentView propagateBoundsToNvHost];
+    loaded = [host attachModule:sharedHandle surfaceId:self.surfaceId surfaceKey:@"main" initialProps:nil error:&err];
+    loadedLabel = dylibPath.length > 0 ? [NSString stringWithFormat:@"app module (%@)", dylibPath] : @"OTA/shared module";
+  } else if (dylibPath.length > 0) {
+    [self _bootFrame0IfAvailableForDylibPath:dylibPath];
+    loaded = [self.componentView loadNvDylibAtPath:dylibPath surfaceId:self.surfaceId error:&err];
     loadedLabel = [NSString stringWithFormat:@"app dylib %@", dylibPath];
 #if defined(NV_STATIC_APP) && NV_STATIC_APP
   } else {
@@ -424,18 +424,19 @@ bool NvShouldUseCompanionForLaunch(void) {
   (void)nv::ios::register_os_modules(api);
 #endif
   if (!NvIsE2EProbeEnabled() && NvResolveLaunchPairConfig().endpoint.length == 0) {
+#ifdef NV_HAS_UPDATER
+    if (NvGetInterfaceFn otaIface = nv::updater::load_ota_app_interface()) {
+      if (auto mod = nv::host::AppModule::from_interface(api, otaIface)) _sharedModule = std::move(*mod);
+    }
+#endif
     NSString *dylibPath = NvResolveAppDylibPath();
-    if (dylibPath.length > 0 && dylibPath.UTF8String != nullptr) {
+    if (!_sharedModule.valid() && dylibPath.length > 0 && dylibPath.UTF8String != nullptr) {
       std::string pathCopy(dylibPath.UTF8String);
       auto promise = std::make_shared<std::promise<std::optional<nv::host::AppModule>>>();
       _pendingModule = promise->get_future();
       dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         promise->set_value(nv::host::AppModule::load(api, pathCopy));
       });
-#ifdef NV_HAS_UPDATER
-    } else if (NvGetInterfaceFn otaIface = nv::updater::load_ota_app_interface()) {
-      if (auto mod = nv::host::AppModule::from_interface(api, otaIface)) _sharedModule = std::move(*mod);
-#endif
     }
   }
   return YES;

@@ -138,7 +138,10 @@ fn embeds_updater_config_and_runtime_dylibs_in_static_and_dynamic_xcodeproj() {
     let pbx = fs::read_to_string(&out.pbxproj_path).unwrap();
     assert!(pbx.contains("nv_updater_config.json in Resources"));
     assert!(pbx.contains("isa = PBXResourcesBuildPhase;"));
+    assert!(pbx.contains("libnativeview_updater.dylib in Frameworks"));
     assert!(pbx.contains("libnativeview_updater.dylib in Embed Frameworks"));
+    assert!(pbx.contains("LIBRARY_SEARCH_PATHS = ("));
+    assert!(pbx.contains("\"$(PROJECT_DIR)/Frameworks\""));
     assert!(pbx.contains("lastKnownFileType = \"compiled.mach-o.dylib\";"));
     assert!(pbx.contains("ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, );"));
     assert!(pbx.contains("dstSubfolderSpec = 10;"));

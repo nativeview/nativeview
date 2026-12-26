@@ -5,13 +5,16 @@ use core::ffi::c_void;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::crypto::{normalize_hex_lower, sha256_hex_file};
 use crate::error::UpdaterError;
-use crate::native::state::{
-    DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS, active_native_swap_generation,
-    bind_active_native_swap_generation, clear_active_native_swap_generation,
-    next_swap_generation, read_pending_record, write_pending_record, write_synced,
+use crate::native::launch::{
+    build_windows_detached_swap_script_impl, compute_expected_exe_sha256,
 };
-use crate::policy::DEFAULT_HEALTH_WATCHDOG_MS;
+use crate::native::state::{
+    DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS, SwapFileLock, active_native_swap_generation,
+    bind_active_native_swap_generation, clear_active_native_swap_generation,
+    next_swap_generation_locked, read_pending_record, write_pending_record, write_synced,
+};
 
 const PENDING_FILENAME: &str = "pending.json";
 const HEALTHY_MARKER_FILENAME: &str = "healthy.marker";
@@ -79,6 +82,8 @@ impl SwapTargetKind {
 pub enum SwapPhase {
     /// Preparing staged bundle prior to moving the live target.
     Staging,
+    /// Staged and handed off to a detached swapper (e.g. Windows PowerShell) before any rename.
+    Staged,
     /// About to rename live `target_path` to `backup_path`.
     BackingUp,
     /// `target_path` was moved to `backup_path`; promoting `staged_path` to `target_path`.
@@ -95,6 +100,7 @@ impl SwapPhase {
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Staging => "staging",
+            Self::Staged => "staged",
             Self::BackingUp => "backing_up",
             Self::Swapping => "swapping",
             Self::Launching => "launching",
@@ -106,6 +112,7 @@ impl SwapPhase {
     pub(crate) fn parse(raw: &str) -> Result<Self, UpdaterError> {
         match raw {
             "staging" => Ok(Self::Staging),
+            "staged" => Ok(Self::Staged),
             "backing_up" => Ok(Self::BackingUp),
             "swapping" => Ok(Self::Swapping),
             "launching" => Ok(Self::Launching),
@@ -154,6 +161,9 @@ pub struct PendingSwapRecord {
     pub to_sequence: u64,
     /// Optional SHA-256 hex digest of the pending native target artifact.
     pub to_sha256: Option<String>,
+    /// Optional SHA-256 hex digest of the replacement executable inside the staged bundle/dir/file
+    /// used to verify that `reconcile_on_boot` is actually running in the replacement process.
+    pub expected_exe_sha256: Option<String>,
     /// Platform target layout.
     pub kind: SwapTargetKind,
     /// Durable swap phase reached before the last sync.
@@ -175,6 +185,10 @@ pub struct PendingSwapRecord {
 pub enum SwapReconcileResult {
     /// No pending swap was active (or a pre-rename crash recovered cleanly with intact live target).
     Clean,
+    /// A pending swap exists, but the calling process's executable SHA-256 does NOT match
+    /// `pending.expected_exe_sha256` (e.g. old v1 process still running); `boot_attempts` was not
+    /// incremented and this process is NOT bound or permitted to confirm health.
+    NotReplacementProcess,
     /// Replacement booted within `max_boot_attempts` and is now bound to `generation`, awaiting
     /// explicit `confirm_health` from THIS process (backup intentionally preserved).
     AwaitingHealth {
@@ -273,6 +287,7 @@ impl DesktopSwapper {
         to_sha256: Option<String>,
     ) -> Result<PendingSwapRecord, UpdaterError> {
         fs::create_dir_all(&self.state_dir)?;
+        let _lock = SwapFileLock::acquire(&self.state_dir)?;
         self.verifier.verify_bundle(&plan.staged_path, plan.kind)?;
         self.verifier
             .strip_quarantine(&plan.staged_path, plan.kind)?;
@@ -304,6 +319,8 @@ impl DesktopSwapper {
             )));
         }
 
+        let expected_exe_sha256 = compute_expected_exe_sha256(&plan.staged_path, plan.kind)?;
+
         // Remove any stale unreferenced backup or healthy marker (safe because no pending journal exists).
         remove_path_if_exists(&plan.backup_path)?;
         remove_path_if_exists(&self.healthy_marker_path())?;
@@ -317,10 +334,11 @@ impl DesktopSwapper {
             target_version: plan.to_version.clone(),
             to_sequence,
             to_sha256,
+            expected_exe_sha256,
             kind: plan.kind,
             phase: SwapPhase::BackingUp,
             healthy_marker_path: self.healthy_marker_path(),
-            swap_generation: next_swap_generation(),
+            swap_generation: next_swap_generation_locked(&self.state_dir)?,
             boot_attempts: 0,
             max_boot_attempts: DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS,
             created_unix_s: plan.created_unix_s,
@@ -372,6 +390,7 @@ impl DesktopSwapper {
     ///
     /// Prevents the old v1 process from confirming an unbooted v2 replacement.
     pub fn confirm_health(&self) -> Result<PendingSwapRecord, UpdaterError> {
+        let _lock = SwapFileLock::acquire(&self.state_dir)?;
         let Some(record) = self.read_pending()? else {
             return Err(UpdaterError::Unsupported(
                 "no pending desktop native swap to confirm healthy".into(),
@@ -398,19 +417,33 @@ impl DesktopSwapper {
         Ok(())
     }
 
-    /// Reconciles `pending.json` and `healthy.marker` on process startup:
-    /// - `Staging`/`BackingUp` with intact live target and no backup: pre-rename crash -> cleans
-    ///   journal and returns [`SwapReconcileResult::Clean`].
+    /// Reconciles `pending.json` and `healthy.marker` on process startup using
+    /// `std::env::current_exe()`.
+    pub fn reconcile_on_boot(&self) -> Result<SwapReconcileResult, UpdaterError> {
+        let cur = std::env::current_exe().ok();
+        self.reconcile_on_boot_for_exe(cur.as_deref())
+    }
+
+    /// Reconciles `pending.json` and `healthy.marker` under `swap.lock` for `running_exe_path`:
+    /// - `Staging`/`Staged`/`BackingUp` with intact live target and no backup: pre-rename crash ->
+    ///   cleans journal and returns [`SwapReconcileResult::Clean`].
     /// - `Launching`/`Verifying` with `healthy.marker` present: deletes backup + `pending.json`
     ///   and returns [`SwapReconcileResult::ConfirmedHealthy`].
     /// - `Launching`/`Verifying` WITHOUT `healthy.marker` and `boot_attempts < max_boot_attempts`:
-    ///   increments `boot_attempts` durably in `pending.json`, binds `ACTIVE_NATIVE_SWAP_GENERATION`
-    ///   for THIS process to `swap_generation`, and returns [`SwapReconcileResult::AwaitingHealth`]
-    ///   WITHOUT restoring backup!
+    ///   - When `pending.expected_exe_sha256` is present, verifies `running_exe_path`'s SHA-256
+    ///     matches BEFORE incrementing `boot_attempts` or binding `ACTIVE_NATIVE_SWAP_GENERATION`;
+    ///     returns [`SwapReconcileResult::NotReplacementProcess`] on mismatch!
+    ///   - On match, increments `boot_attempts` durably in `pending.json`, binds
+    ///     `ACTIVE_NATIVE_SWAP_GENERATION` for THIS process to `swap_generation`, and returns
+    ///     [`SwapReconcileResult::AwaitingHealth`] WITHOUT restoring backup!
     /// - Otherwise (`boot_attempts >= max_boot_attempts`, interrupted mid-rename `BackingUp`/`Swapping`,
     ///   or `RollingBack`): atomically restores `backup_path` -> `target_path` and ONLY deletes
     ///   `pending.json` AFTER restoration succeeds!
-    pub fn reconcile_on_boot(&self) -> Result<SwapReconcileResult, UpdaterError> {
+    pub fn reconcile_on_boot_for_exe(
+        &self,
+        running_exe_path: Option<&Path>,
+    ) -> Result<SwapReconcileResult, UpdaterError> {
+        let _lock = SwapFileLock::acquire(&self.state_dir)?;
         let pending_file = self.pending_path();
         if !pending_file.is_file() {
             clear_active_native_swap_generation(&self.state_dir);
@@ -428,6 +461,16 @@ impl DesktopSwapper {
                 });
             }
             if record.boot_attempts < record.max_boot_attempts {
+                if let Some(ref expected_sha) = record.expected_exe_sha256 {
+                    let actual_sha = running_exe_path
+                        .filter(|p| p.is_file())
+                        .and_then(|p| sha256_hex_file(p).ok());
+                    let expected_norm = normalize_hex_lower(expected_sha);
+                    if actual_sha.as_deref() != Some(expected_norm.as_str()) {
+                        clear_active_native_swap_generation(&self.state_dir);
+                        return Ok(SwapReconcileResult::NotReplacementProcess);
+                    }
+                }
                 record.boot_attempts = record.boot_attempts.saturating_add(1);
                 record.phase = SwapPhase::Verifying;
                 write_pending_record(&pending_file, &record)?;
@@ -439,8 +482,10 @@ impl DesktopSwapper {
         }
 
         // Crash between journal creation and first rename (`target -> backup` never happened).
-        if matches!(record.phase, SwapPhase::Staging | SwapPhase::BackingUp)
-            && !record.backup_path.exists()
+        if matches!(
+            record.phase,
+            SwapPhase::Staging | SwapPhase::Staged | SwapPhase::BackingUp
+        ) && !record.backup_path.exists()
             && record.target_path.exists()
         {
             remove_path_if_exists(&pending_file)?;
@@ -541,80 +586,35 @@ impl DesktopSwapper {
     }
 
     /// Builds a detached Windows PowerShell PID-wait swapper script that waits for `wait_pid`
-    /// to exit, moves `target_path` to `backup_path`, and wraps BOTH `Move-Item` (staged ->
-    /// target) AND `Start-Process` (explicit `relaunch_exe`) + health-marker watchdog inside a
-    /// single recovery `try/catch` so any swap, launch, crash, or watchdog-timeout failure
-    /// restores the backup and relaunches the previous version.
+    /// to exit, updates `pending.json` phases (`backing_up`, `swapping`, `launching`,
+    /// `rolling_back`) as each rename executes, and relaunches + watchdogs `relaunch_exe`.
     pub fn build_windows_detached_swap_script(
         &self,
         plan: &SwapPlan,
         wait_pid: u32,
         relaunch_exe: &Path,
     ) -> Result<String, UpdaterError> {
-        let target = ps_quote(&plan.target_path.to_string_lossy())?;
-        let staged = ps_quote(&plan.staged_path.to_string_lossy())?;
-        let backup = ps_quote(&plan.backup_path.to_string_lossy())?;
-        let relaunch = ps_quote(&relaunch_exe.to_string_lossy())?;
-        let marker = ps_quote(&self.healthy_marker_path().to_string_lossy())?;
-        let pending = ps_quote(&self.pending_path().to_string_lossy())?;
-        let watchdog_ms = DEFAULT_HEALTH_WATCHDOG_MS;
-        Ok(format!(
-            "$ErrorActionPreference = 'Stop'; \
-             Wait-Process -Id {wait_pid} -ErrorAction SilentlyContinue; \
-             if (Test-Path -LiteralPath {marker}) {{ Remove-Item -LiteralPath {marker} -Force }}; \
-             if (Test-Path -LiteralPath {backup}) {{ Remove-Item -LiteralPath {backup} -Recurse -Force }}; \
-             Move-Item -LiteralPath {target} -Destination {backup} -Force; \
-             $proc = $null; \
-             try {{ \
-               Move-Item -LiteralPath {staged} -Destination {target} -Force; \
-               $proc = Start-Process -FilePath {relaunch} -PassThru; \
-               $deadline = [DateTime]::UtcNow.AddMilliseconds({watchdog_ms}); \
-               $healthy = $false; \
-               while ([DateTime]::UtcNow -lt $deadline) {{ \
-                 if (Test-Path -LiteralPath {marker}) {{ $healthy = $true; break }}; \
-                 if ($proc.HasExited) {{ break }}; \
-                 Start-Sleep -Milliseconds 100 \
-               }}; \
-               if ($healthy -or (Test-Path -LiteralPath {marker})) {{ \
-                 if (Test-Path -LiteralPath {backup}) {{ Remove-Item -LiteralPath {backup} -Recurse -Force }}; \
-                 if (Test-Path -LiteralPath {pending}) {{ Remove-Item -LiteralPath {pending} -Force }}; \
-                 exit 0 \
-               }}; \
-               throw 'updated process failed health verification' \
-             }} catch {{ \
-               if ($null -ne $proc -and -not $proc.HasExited) {{ Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Wait-Process -Id $proc.Id -ErrorAction SilentlyContinue }}; \
-               if (Test-Path -LiteralPath {backup}) {{ \
-                 if (Test-Path -LiteralPath {target}) {{ Remove-Item -LiteralPath {target} -Recurse -Force }}; \
-                 Move-Item -LiteralPath {backup} -Destination {target} -Force; \
-                 if ((Test-Path -LiteralPath {target}) -and -not (Test-Path -LiteralPath {backup})) {{ \
-                   if (Test-Path -LiteralPath {pending}) {{ Remove-Item -LiteralPath {pending} -Force }} \
-                 }}; \
-                 Start-Process -FilePath {relaunch} \
-               }} \
-             }}"
-        ))
+        self.build_windows_detached_swap_script_with_mode(plan, wait_pid, relaunch_exe, false)
     }
-}
 
-fn ps_quote(s: &str) -> Result<String, UpdaterError> {
-    if s.is_empty() || s.bytes().any(|b| b < 0x20 || b == 0x7f) {
-        return Err(UpdaterError::InvalidArg(
-            "PowerShell swap path cannot be empty or contain control/NUL/CR/LF characters".into(),
-        ));
+    /// Like [`Self::build_windows_detached_swap_script`], optionally passing `-NoRelaunch`
+    /// (`no_relaunch == true`) for `ApplyMode::OnNextRestart`.
+    pub fn build_windows_detached_swap_script_with_mode(
+        &self,
+        plan: &SwapPlan,
+        wait_pid: u32,
+        relaunch_exe: &Path,
+        no_relaunch: bool,
+    ) -> Result<String, UpdaterError> {
+        build_windows_detached_swap_script_impl(
+            plan,
+            wait_pid,
+            relaunch_exe,
+            &self.healthy_marker_path(),
+            &self.pending_path(),
+            no_relaunch,
+        )
     }
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('\'');
-    for ch in s.chars() {
-        match ch {
-            '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => {
-                out.push(ch);
-                out.push(ch);
-            }
-            _ => out.push(ch),
-        }
-    }
-    out.push('\'');
-    Ok(out)
 }
 
 fn remove_path_if_exists(path: &Path) -> Result<(), UpdaterError> {

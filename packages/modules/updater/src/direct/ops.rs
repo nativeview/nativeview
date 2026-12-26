@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::error::UpdaterError;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::native::state::{NativeStateRecord, persist_native_state_atomic};
+use crate::native::state::{NativeStateRecord, load_native_state, persist_native_state_atomic};
 #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
 use crate::ota::slots::BootToken;
 use crate::spec::{
@@ -411,17 +411,27 @@ impl DirectUpdaterEngine {
             return Err(err);
         }
 
+        let mut confirmed_native_sha: Option<String> = None;
         if let Some(ref ns) = native_slot {
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(ref data_dir) = self.inner.data_dir {
-                let sha = self
-                    .inner
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .native_identity
-                    .native_artifact_sha256
-                    .clone();
+                // Preserve the confirmed `to_sha256` already persisted by `DesktopSwapApplier::confirm_healthy`
+                // instead of overwriting it with the old engine's `native_artifact_sha256`!
+                let preserved_sha = load_native_state(data_dir)
+                    .ok()
+                    .flatten()
+                    .filter(|saved| saved.native_version == ns.native_version)
+                    .and_then(|saved| saved.native_artifact_sha256);
+                let sha = preserved_sha.or_else(|| {
+                    self.inner
+                        .state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .native_identity
+                        .native_artifact_sha256
+                        .clone()
+                });
+                confirmed_native_sha = sha.clone();
                 let _ = persist_native_state_atomic(
                     data_dir,
                     &NativeStateRecord {
@@ -434,7 +444,9 @@ impl DirectUpdaterEngine {
             #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
             if let Some(ref mgr) = self.inner.slot_manager {
                 let mut m = mgr.lock().unwrap_or_else(|e| e.into_inner());
-                let sha = m.state().native_artifact_sha256.clone();
+                let sha = confirmed_native_sha
+                    .clone()
+                    .or_else(|| m.state().native_artifact_sha256.clone());
                 let _ = m.record_native_identity(&ns.native_version, ns.sequence, sha);
             }
         }
@@ -445,6 +457,9 @@ impl DirectUpdaterEngine {
                 st.native_identity.native_version = ns.native_version.clone();
                 if ns.sequence > 0 {
                     st.native_identity.native_sequence = ns.sequence;
+                }
+                if confirmed_native_sha.is_some() {
+                    st.native_identity.native_artifact_sha256 = confirmed_native_sha;
                 }
             }
             if let Some(s) = ota_slot {

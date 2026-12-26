@@ -38,10 +38,11 @@ pub use delta::{
     MAX_DELTA_TARGET_BYTES, NVDELTA_HEADER_LEN, NVDELTA_MAGIC, NVDELTA_VERSION,
 };
 pub use emitters::{
-    build_sw_manifest_from_dir, build_sw_manifest_from_precache, normalize_msix_arch,
-    render_appinstaller_xml, semver_to_msix_version, should_exclude_from_sw_precache,
-    AppInstallerXmlOptions, MsixPackageIdentity, SwManifest, SwPrecacheEntry, DEFAULT_SW_STRATEGY,
-    SW_MANIFEST_FILENAME, SW_MANIFEST_SCHEMA_VERSION, SW_SCRIPT_FILENAME,
+    build_sw_manifest_from_dir, build_sw_manifest_from_precache, is_immutable_pwa_asset,
+    normalize_msix_arch, render_appinstaller_xml, semver_to_msix_version,
+    should_exclude_from_sw_precache, AppInstallerXmlOptions, MsixPackageIdentity, SwManifest,
+    SwPrecacheEntry, DEFAULT_SW_STRATEGY, SW_MANIFEST_FILENAME, SW_MANIFEST_SCHEMA_VERSION,
+    SW_SCRIPT_FILENAME,
 };
 pub use keygen::{
     run_keygen, run_keygen_with_material, update_manifest_updater_pubkey, KeygenOptions,
@@ -49,7 +50,7 @@ pub use keygen::{
 };
 pub use layout::{
     expand_layout_template, path_ends_with_channel_segment, path_has_channel_segment, LayoutVars,
-    ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
+    ReleaseArtifactRole, ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
     RELEASE_PLAN_FILENAME, RELEASE_PLAN_SCHEMA_VERSION,
 };
 pub use manifest::{

@@ -378,6 +378,7 @@ fn c_abi_layout_and_policy_header_parity() {
         "NV_UPDATER_BOOT_FLAG_ROLLED_BACK (1u << 1)",
         "typedef struct NvUpdatePlatformBridge",
         "nv_updater_boot_resolve_from_config(",
+        "nv_updater_boot_expected_digests(",
         "nv_updater_boot_mark_healthy(",
         "nv_updater_boot_rollback(",
         "nv_updater_set_default_data_dir(",
@@ -435,23 +436,68 @@ _Static_assert(offsetof(NvUpdatePlatformBridge, verify_os_signature) == {off_sig
 _Static_assert(NV_UPDATER_BOOT_FLAG_OTA_SLOT == {ota_flag}u, "NV_UPDATER_BOOT_FLAG_OTA_SLOT mismatch");
 _Static_assert(NV_UPDATER_BOOT_FLAG_ROLLED_BACK == {rb_flag}u, "NV_UPDATER_BOOT_FLAG_ROLLED_BACK mismatch");
 
+typedef int32_t (*fn_boot_resolve_cfg)(uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint64_t*, uint32_t*);
+typedef int32_t (*fn_boot_digests)(uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*);
 typedef int32_t (*fn_boot_mark)(void);
 typedef int32_t (*fn_boot_rb)(void);
 typedef int32_t (*fn_set_dir)(const uint8_t*, size_t);
 typedef int32_t (*fn_set_cfg)(const uint8_t*, size_t);
+typedef int32_t (*fn_get_str)(uint8_t*, size_t, size_t*);
+typedef int32_t (*fn_boot_resolve_slot)(const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*, size_t, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint32_t*);
+typedef int32_t (*fn_boot_resolve_slot_tok)(const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*, size_t, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint32_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint64_t*);
+typedef int32_t (*fn_mark_healthy)(const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*, size_t);
+typedef int32_t (*fn_mark_healthy_tok)(const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*, size_t, uint64_t);
+typedef int32_t (*fn_active_tag)(const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*, size_t, uint8_t*, size_t, size_t*);
 typedef int32_t (*fn_act_assets)(const uint8_t*, size_t);
+typedef uint64_t (*fn_reg_bridge_plain)(const NvUpdatePlatformBridge*);
 typedef uint64_t (*fn_reg_bridge)(const NvUpdatePlatformBridge*, NvUpdaterDestroyCtxFn);
 typedef bool (*fn_unreg_gen)(uint64_t);
+typedef int32_t (*fn_unreg_all)(void);
+typedef uint8_t (*fn_detect_origin)(void);
+typedef int32_t (*fn_store_probe)(void);
+typedef int32_t (*fn_verify_sig)(const uint8_t*, size_t);
+typedef int32_t (*fn_report_prog)(const uint8_t*, size_t, uint64_t, uint64_t, uint8_t, uint8_t);
+
+typedef int32_t (*cb_store_fn)(void*);
+typedef int32_t (*cb_verify_fn)(void*, const uint8_t*, size_t);
 
 int nv_updater_abi_conformance_anchor(void) {{
-    fn_boot_mark f1 = &nv_updater_boot_mark_healthy;
-    fn_boot_rb f2 = &nv_updater_boot_rollback;
-    fn_set_dir f3 = &nv_updater_set_default_data_dir;
-    fn_set_cfg f4 = &nv_updater_set_embedded_config_json;
-    fn_act_assets f5 = &nv_updater_activate_boot_assets;
-    fn_reg_bridge f6 = &nv_updater_register_platform_bridge_with_destructor;
-    fn_unreg_gen f7 = &nv_updater_unregister_platform_bridge_gen;
-    return (f1 != 0) + (f2 != 0) + (f3 != 0) + (f4 != 0) + (f5 != 0) + (f6 != 0) + (f7 != 0);
+    NvUpdatePlatformBridge b = {{0, 0, 0, 0}};
+    void* f_ctx = b.ctx;
+    cb_store_fn f_cb1 = b.check_store_update;
+    cb_store_fn f_cb2 = b.present_store_sheet;
+    cb_verify_fn f_cb3 = b.verify_os_signature;
+
+    fn_boot_resolve_cfg f1 = &nv_updater_boot_resolve_from_config;
+    fn_boot_digests f2 = &nv_updater_boot_expected_digests;
+    fn_boot_mark f3 = &nv_updater_boot_mark_healthy;
+    fn_boot_rb f4 = &nv_updater_boot_rollback;
+    fn_set_dir f5 = &nv_updater_set_default_data_dir;
+    fn_set_cfg f6 = &nv_updater_set_embedded_config_json;
+    fn_get_str f7 = &nv_updater_get_app_store_id;
+    fn_get_str f8 = &nv_updater_get_msix_appinstaller_uri;
+    fn_boot_resolve_slot f9 = &nv_updater_boot_resolve_slot;
+    fn_boot_resolve_slot_tok f10 = &nv_updater_boot_resolve_slot_token;
+    fn_mark_healthy f11 = &nv_updater_mark_healthy;
+    fn_mark_healthy_tok f12 = &nv_updater_mark_healthy_token;
+    fn_active_tag f13 = &nv_updater_active_ota_release_tag;
+    fn_act_assets f14 = &nv_updater_activate_boot_assets;
+    fn_reg_bridge_plain f15 = &nv_updater_register_platform_bridge;
+    fn_reg_bridge f16 = &nv_updater_register_platform_bridge_with_destructor;
+    fn_unreg_gen f17 = &nv_updater_unregister_platform_bridge_gen;
+    fn_unreg_all f18 = &nv_updater_unregister_platform_bridge;
+    fn_detect_origin f19 = &nv_updater_detect_install_origin;
+    fn_store_probe f20 = &nv_updater_check_store_update;
+    fn_store_probe f21 = &nv_updater_present_store_sheet;
+    fn_verify_sig f22 = &nv_updater_verify_os_signature;
+    fn_report_prog f23 = &nv_updater_report_platform_progress;
+
+    return (f_ctx == 0) + (f_cb1 == 0) + (f_cb2 == 0) + (f_cb3 == 0)
+        + (f1 != 0) + (f2 != 0) + (f3 != 0) + (f4 != 0) + (f5 != 0)
+        + (f6 != 0) + (f7 != 0) + (f8 != 0) + (f9 != 0) + (f10 != 0)
+        + (f11 != 0) + (f12 != 0) + (f13 != 0) + (f14 != 0) + (f15 != 0)
+        + (f16 != 0) + (f17 != 0) + (f18 != 0) + (f19 != 0) + (f20 != 0)
+        + (f21 != 0) + (f22 != 0) + (f23 != 0);
 }}
 "#,
         ota_flag = NV_UPDATER_BOOT_FLAG_OTA_SLOT,
