@@ -32,6 +32,9 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) is_paragraph: bool,
     pub(crate) measure_attached: bool,
     pub(crate) shrink_preserved: bool,
+    /// Whether this box establishes a containing block for `position: absolute` descendants via
+    /// non-position CSS properties (`AriaRole::ListItem` or non-identity `Transform`).
+    pub(crate) forms_cb: bool,
     /// Effective `display` under live pseudo-state, for nodes whose `StateRules` patch it.
     pub(crate) state_display: Option<nativeview_tables::tables::Display>,
     pub(crate) synced_epoch: u32,
@@ -49,6 +52,7 @@ impl YogaNodeEntry {
             is_paragraph: false,
             measure_attached: false,
             shrink_preserved: false,
+            forms_cb: false,
             state_display: None,
             synced_epoch: 0,
             children_synced_epoch: 0,

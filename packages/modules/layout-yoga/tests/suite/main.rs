@@ -6,6 +6,7 @@ mod rect_parity;
 mod require;
 
 mod box_kinds_parity;
+mod containing_block;
 mod leaf_measure_hooks;
 mod measure_root;
 mod paragraph;

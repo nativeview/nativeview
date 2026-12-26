@@ -279,6 +279,20 @@ static void apply_position_edge(YGNodeRef node, YGEdge edge, uint8_t tag, float 
   }
 }
 
+static inline void set_always_forms_cb(YGNodeRef node, bool want) noexcept {
+  if (YGNodeGetAlwaysFormsContainingBlock(node) != want) {
+    YGNodeSetAlwaysFormsContainingBlock(node, want);
+    // Yoga's `YGNodeSetAlwaysFormsContainingBlock` updates the bitfield without calling
+    // `markDirtyAndPropagate()`. Bounce `positionType` once so Yoga propagates dirtiness up to
+    // the enclosing containing block.
+    const YGPositionType cur = YGNodeStyleGetPositionType(node);
+    YGNodeStyleSetPositionType(
+        node,
+        cur == YGPositionTypeStatic ? YGPositionTypeRelative : YGPositionTypeStatic);
+    YGNodeStyleSetPositionType(node, cur);
+  }
+}
+
 void nv_yg_node_apply_layout_ext(YGNodeRef node, const NvYogaLayoutExt* ext) noexcept {
   if (!node) {
     return;
@@ -287,7 +301,8 @@ void nv_yg_node_apply_layout_ext(YGNodeRef node, const NvYogaLayoutExt* ext) noe
     YGNodeStyleSetDisplay(node, YGDisplayFlex);
     YGNodeStyleSetFlexBasisAuto(node);
     YGNodeStyleSetAspectRatio(node, YGUndefined);
-    YGNodeStyleSetPositionType(node, YGPositionTypeRelative);
+    YGNodeStyleSetPositionType(node, YGPositionTypeStatic);
+    set_always_forms_cb(node, false);
     YGNodeStyleSetPosition(node, YGEdgeTop, YGUndefined);
     YGNodeStyleSetPosition(node, YGEdgeRight, YGUndefined);
     YGNodeStyleSetPosition(node, YGEdgeBottom, YGUndefined);
@@ -313,8 +328,26 @@ void nv_yg_node_apply_layout_ext(YGNodeRef node, const NvYogaLayoutExt* ext) noe
   } else {
     YGNodeStyleSetAspectRatio(node, YGUndefined);
   }
-  YGNodeStyleSetPositionType(node, ext->position_mode == 1 ? YGPositionTypeAbsolute : YGPositionTypeRelative);
-  if (ext->position_mode != 2) {
+  switch (ext->position_mode) {
+    case 1:
+      YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
+      set_always_forms_cb(node, false);
+      break;
+    case 2:
+    case 3:
+      YGNodeStyleSetPositionType(node, YGPositionTypeRelative);
+      set_always_forms_cb(node, false);
+      break;
+    case 4:
+      YGNodeStyleSetPositionType(node, YGPositionTypeStatic);
+      set_always_forms_cb(node, true);
+      break;
+    default:
+      YGNodeStyleSetPositionType(node, YGPositionTypeStatic);
+      set_always_forms_cb(node, false);
+      break;
+  }
+  if (ext->position_mode == 1 || ext->position_mode == 3) {
     apply_position_edge(node, YGEdgeTop, ext->top_tag, ext->top_val);
     apply_position_edge(node, YGEdgeRight, ext->right_tag, ext->right_val);
     apply_position_edge(node, YGEdgeBottom, ext->bottom_tag, ext->bottom_val);

@@ -7,7 +7,11 @@ use nativeview_engine::InteractionTracker;
 use nativeview_layout::{MAX_TREE_DEPTH, ResolvedTextStyle, resolve_inherited_text};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::list_marker::{is_list_marker, resolve_inherited_list_style};
-use nativeview_tables::tables::{Direction, Display, Layout, ListStylePosition, Scroll, Visual};
+use nativeview_tables::tables::{
+    Accessibility, AriaRole, Direction, Display, Layout, ListStylePosition, Scroll, Transform,
+    Visual,
+};
+use nativeview_tables::transform::Transform2D;
 
 use crate::ffi::{
     encode_display, NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_node_apply_layout,
@@ -17,6 +21,20 @@ use crate::ffi::{
 use crate::measure::{YogaNodeEntry, preserve_scroll_child_intrinsic_size};
 use crate::overlay_sync::has_yoga_box_children;
 use crate::real::YogaLayoutEngine;
+
+/// Returns `true` when a `Position::Static` box establishes a containing block for
+/// `Position::Absolute` descendants under CSS (matching `TaffyStoreLayout`'s
+/// `StyleView::is_containing_block`: `AriaRole::ListItem` for outside `::marker`s, or any
+/// non-identity `Transform`).
+#[inline]
+pub(super) fn static_node_forms_containing_block(store: &NodeStore, id: NodeId) -> bool {
+    store
+        .try_row::<Accessibility>(id)
+        .is_some_and(|a| a.role() == Some(AriaRole::ListItem))
+        || store
+            .try_row::<Transform>(id)
+            .is_some_and(|t| Transform2D::from_ref(t).establishes_containing_block())
+}
 
 impl YogaLayoutEngine {
     pub(crate) fn ensure_node(&mut self, store: &NodeStore, id: NodeId, epoch: u32) -> bool {
@@ -86,9 +104,15 @@ impl YogaLayoutEngine {
                 l.padding_phys_right(),
             );
         }
+        let forms_cb = static_node_forms_containing_block(store, id);
+        entry.forms_cb = forms_cb;
         ext.display = encode_display(eff_display);
-        if !hidden_node && !is_contents && hoisted_overlay {
-            ext.position_mode = 1;
+        if !hidden_node && !is_contents {
+            if hoisted_overlay {
+                ext.position_mode = 1;
+            } else if ext.position_mode == 0 && forms_cb {
+                ext.position_mode = 4;
+            }
         }
         if !hidden_node
             && is_list_marker(store, id)

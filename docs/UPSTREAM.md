@@ -13,6 +13,9 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Detached `YGNodeRef` returns `NaN` layout metrics**
   - **Observed**: Reading `YGNodeLayoutGet{Left,Top,Width,Height}` on a node that was never laid out or was detached returns `NaN`, which triggers AppKit's `_NSViewValidateGeometry` `SIGTRAP` if forwarded into `NSView.frame`.
   - **Mitigation**: `packages/modules/layout-yoga/c_api/shim.cpp` (`sanitize_finite`) maps non-finite `YGNodeLayoutGet*` results to `0.0f` before they become `NvLayoutRect`s, so hosts never see `NaN` frames.
+- **Percentage widths resolve against `FitContent` upper bound during flex-basis measurement**
+  - **Observed**: In `CalculateLayout.cpp` (`computeFlexBasisForChildren` / `computeFlexBasisForChild`), Yoga passes finite `availableInnerWidth` as `ownerWidth` even when `widthSizingMode == SizingMode::FitContent` (indefinite auto width), so a descendant with `width: 100%` inside an auto-sized (`flex-basis: auto`) flex item of a wrapping row resolves to the outer row's full width instead of behaving as `auto` per CSS Sizing Level 3 §5.2.1.
+  - **Mitigation**: Give wrapping responsive flex columns that contain percentage-sized descendants an explicit `flex_basis` (e.g. `flex_basis_px(200.0)` alongside `min_width_px(200.0).flex_grow(1.0)`) so both Taffy and Yoga resolve a definite column basis symmetrically.
 
 ### `web-transport-quinn 0.14.0` vs `rind-rustls 0.23.4`
 

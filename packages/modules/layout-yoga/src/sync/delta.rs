@@ -4,7 +4,7 @@ use nativeview_engine::InteractionTracker;
 use nativeview_layout::{InheritedText, MAX_TREE_DEPTH};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{
-    DebugId, Interaction, Layout, Overlay, Responsive, Scroll, Typography, Visual,
+    Accessibility, DebugId, Layout, Overlay, Responsive, Scroll, Transform, Typography, Visual,
 };
 
 use crate::measure::{node_depth_within_limit, preserve_scroll_child_intrinsic_size};
@@ -191,11 +191,14 @@ impl YogaLayoutEngine {
             self.mark_paragraph_dirty(pid);
         }
 
+        let cb_tables_touched = changes.table(Transform::slot()).is_some()
+            || changes.table(Accessibility::slot()).is_some();
         if changes.removed.is_empty()
             && !box_topology_changed
             && !any_box_layout_touch
             && !para_layout_dirty
             && !para_status_changed
+            && !cb_tables_touched
             && self.paragraphs.box_to_inline_transitions().is_empty()
             && self.paragraphs.inline_to_box_transitions().is_empty()
         {
@@ -300,6 +303,22 @@ impl YogaLayoutEngine {
                     && node_depth_within_limit(store, id).is_some()
                 {
                     let _ = self.ensure_node(store, id, epoch);
+                }
+            }
+        }
+        // Re-sync `alwaysFormsContainingBlock` only when `ListItem` or non-identity `Transform`
+        // actually flips so continuous 120 Hz transform animations never dirty Yoga layout.
+        for slot in [Transform::slot(), Accessibility::slot()] {
+            if let Some(td) = changes.table(slot) {
+                for &id in td.nodes.iter().chain(&td.detached) {
+                    if !store.is_live(id) || store.is_inline(id) {
+                        continue;
+                    }
+                    let next_cb = super::static_node_forms_containing_block(store, id);
+                    if self.nodes.get(&id).is_some_and(|e| e.forms_cb != next_cb) {
+                        self.sync_node_props(store, id, epoch);
+                        self.layout_dirty = true;
+                    }
                 }
             }
         }

@@ -146,7 +146,7 @@ pub struct NvYogaLayoutExt {
     pub has_aspect_ratio: u8,
     #[nativeview_abi(offset = 12)]
     pub aspect_ratio: f32,
-    /// `0=relative`, `1=absolute`, `2=sticky(normal flow)`.
+    /// `0=static`, `1=absolute`, `2=sticky(normal flow, forms CB)`, `3=relative`, `4=static(forms CB)`.
     #[nativeview_abi(offset = 16)]
     pub position_mode: u8,
     #[nativeview_abi(offset = 17)]
@@ -376,12 +376,13 @@ impl NvYogaLayoutExt {
             has_aspect_ratio: u8::from(ar.is_some()),
             aspect_ratio: ar.unwrap_or(0.0),
             position_mode: match l.position() {
-                Position::Static | Position::Relative => 0,
+                Position::Static => 0,
                 // Yoga has no `position: fixed` and this adapter does not hoist: a fixed box is
-                // laid out as absolute against its parent, which matches CSS only when that
-                // parent is the layout root (known gap, see `docs/progress.json`).
+                // laid out as absolute against its containing block (which matches CSS when that
+                // containing block is the layout root; known gap, see `docs/progress.json`).
                 Position::Absolute | Position::Fixed => 1,
                 Position::Sticky => 2,
+                Position::Relative => 3,
             },
             top_tag,
             top_val,
