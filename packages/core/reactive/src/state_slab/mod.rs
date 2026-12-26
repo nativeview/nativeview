@@ -50,7 +50,9 @@ pub(crate) struct Callsite<'a> {
     pub(crate) file: &'a str,
     pub(crate) line: u32,
     pub(crate) col: u32,
+    pub(crate) cs_hash: u64,
     pub(crate) path_hash: u64,
+    pub(crate) old_path_hash: Option<u64>,
     pub(crate) ord: u32,
 }
 
@@ -243,6 +245,17 @@ impl StateSlab {
         self.pending_hot_reload.is_some()
             || self.pending_snapshot.is_some()
             || !self.scoped_snapshots.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn active_place_remap(&self) -> Option<&nativeview_abi::PlaceRemap> {
+        if let Some(hr) = self.pending_hot_reload.as_ref() {
+            hr.archived.place_remap.as_ref()
+        } else if let Some(snap) = self.pending_snapshot.as_ref() {
+            snap.place_remap.as_ref()
+        } else {
+            None
+        }
     }
 
     /// Allocates a new flat slot for `T`, adopting from an active scoped snapshot,

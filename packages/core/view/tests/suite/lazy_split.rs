@@ -531,3 +531,117 @@ fn mark_split_chunk_loaded_and_prefetch_split_chunk_contract() {
     clear_split_chunk_prefetcher();
     reset_wasm_chunk_cache();
 }
+
+type KeptSignal = Rc<RefCell<Option<Signal<i32>>>>;
+
+struct StatefulLazyLeaf(KeptSignal);
+
+impl View for StatefulLazyLeaf {
+    fn mount(self, cx: &mut nativeview_view::MountCx<'_>, target: &mut nativeview_view::ChildTarget<'_>) {
+        let sig = Signal::new(0i32);
+        self.0.borrow_mut().replace(sig);
+        Text(move || sig.get().to_string()).mount(cx, target);
+    }
+}
+
+#[test]
+fn direct_split_chunk_siblings_preserve_distinct_callsite_state() {
+    use nativeview_view::{define_split_view, SplitChunk};
+
+    define_split_view!(macro_chunk_panel, "macro_panel", |out: KeptSignal| {
+        StatefulLazyLeaf(out)
+    });
+
+    fn make_direct(out: KeptSignal) -> AnyView {
+        AnyView::new(StatefulLazyLeaf(out))
+    }
+
+    fn mount_chunks(show_lead: bool, slots: &[KeptSignal; 5]) -> AnyView {
+        let mut root = Node::new();
+        if show_lead {
+            let ld = Rc::clone(&slots[0]);
+            root = root.child(SplitChunk::new("lead_chunk", move || make_direct(Rc::clone(&ld))));
+        }
+        let d = Rc::clone(&slots[1]);
+        root = root.child(SplitChunk::new("direct_chunk", move || make_direct(Rc::clone(&d))));
+        if show_lead {
+            root = root.child(macro_chunk_panel(Rc::clone(&slots[2])));
+        }
+        root = root
+            .child(macro_chunk_panel(Rc::clone(&slots[3])))
+            .child(macro_chunk_panel(Rc::clone(&slots[4])));
+        AnyView::new(root)
+    }
+
+    let s1_slots: [KeptSignal; 5] = Default::default();
+    let s1_mount = s1_slots.clone();
+    let mut s1 = ReactiveSurface::new(SurfaceId::new(1, 0), move || mount_chunks(false, &s1_mount));
+    let _ = s1.reconcile(FrameId(1));
+    let snap = s1.runtime().run(|| {
+        s1_slots[1].borrow().unwrap().set(41);
+        s1_slots[3].borrow().unwrap().set(82);
+        s1_slots[4].borrow().unwrap().set(93);
+        s1.runtime().dump_all_state()
+    });
+
+    // Rebuild with stateful lead SplitChunk::new and stateful lead define_split_view! inserted
+    // BEFORE surviving direct and dual macro_chunk_panel siblings.
+    let s2_slots: [KeptSignal; 5] = Default::default();
+    let s2_mount = s2_slots.clone();
+    let mut s2 = ReactiveSurface::with_state_snapshot(SurfaceId::new(1, 0), &snap, move || {
+        mount_chunks(true, &s2_mount)
+    })
+    .expect("snapshot");
+    let _ = s2.reconcile(FrameId(1));
+    s2.runtime().run(|| {
+        assert_eq!(s2_slots[0].borrow().unwrap().get(), 0, "inserted SplitChunk::new must start fresh");
+        assert_eq!(s2_slots[1].borrow().unwrap().get(), 41, "surviving direct SplitChunk::new must keep state");
+        assert_eq!(s2_slots[2].borrow().unwrap().get(), 0, "inserted define_split_view! must start fresh");
+        assert_eq!(s2_slots[3].borrow().unwrap().get(), 82, "first define_split_view! sibling must keep state");
+        assert_eq!(s2_slots[4].borrow().unwrap().get(), 93, "second define_split_view! sibling must keep state");
+    });
+}
+
+#[test]
+fn lazy_cache_cold_async_snapshot_restores_on_warm_sync_remount() {
+    let (fut, resolver) = manual_future::<()>();
+    let out_slot: Rc<RefCell<KeptSignal>> = Rc::new(RefCell::new(Rc::default()));
+    let out_for_cache = Rc::clone(&out_slot);
+    let cache = LazyCache::new(move || async move {
+        fut.await;
+        let out_fn = Rc::clone(&out_for_cache);
+        move || StatefulLazyLeaf(Rc::clone(&out_fn.borrow()))
+    });
+    fn mount_cached(cache: LazyCache) -> AnyView {
+        AnyView::new(Node::new().child(LazyView::from_cached(cache).fallback(|| Text("loading"))))
+    }
+
+    let cold_out: KeptSignal = Rc::default();
+    *out_slot.borrow_mut() = Rc::clone(&cold_out);
+    let cache_cold = cache.clone();
+    let mut s1 = ReactiveSurface::new(SurfaceId::new(1, 0), move || mount_cached(cache_cold));
+    let _ = s1.reconcile(FrameId(1));
+    resolver.resolve(());
+    assert!(s1.poll_work(&noop_waker()));
+    let _ = s1.reconcile(FrameId(2));
+    let snap = s1.runtime().run(|| {
+        cold_out.borrow().unwrap().set(777);
+        s1.runtime().dump_all_state()
+    });
+
+    // Warm/loaded cache takes the synchronous fast path and must match cold-async path_hash.
+    let warm_out: KeptSignal = Rc::default();
+    *out_slot.borrow_mut() = Rc::clone(&warm_out);
+    let mut s2 = ReactiveSurface::with_state_snapshot(SurfaceId::new(1, 0), &snap, move || {
+        mount_cached(cache)
+    })
+    .expect("snapshot");
+    let _ = s2.reconcile(FrameId(1));
+    s2.runtime().run(|| {
+        assert_eq!(
+            warm_out.borrow().unwrap().get(),
+            777,
+            "warm synchronous LazyCache remount must match cold async content-scope path_hash"
+        );
+    });
+}

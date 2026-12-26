@@ -8,13 +8,14 @@ pub use child_target::ChildTarget;
 pub(crate) use side_tables::{NodeRectRegistry, PendingExtension, PostMountEntry};
 
 use core::any::Any;
+use core::panic::Location;
 use core::ptr::NonNull;
 use std::collections::BTreeSet;
 
 use nativeview_abi::{EventSet, ScrollEvent};
 use nativeview_engine::{BackendExtensionRegistrar, LayoutRect};
 use nativeview_reactive::{
-    catch_boundary_panic, create_child_scope, current_scope_id, current_scope_is_faulted,
+    catch_boundary_panic, create_child_scope_at, current_scope_id, current_scope_is_faulted,
     dispose_scope_with_payload, in_scope, is_scope_alive, is_scope_faulted,
     on_node_cleanup_in_scope, throw_error, with_component_mount, ScopeId, WriteSignal,
 };
@@ -144,9 +145,20 @@ impl<'a> MountCx<'a> {
 
     /// Executes `f` inside a fresh child [`ScopeId`] of the currently active scope with
     /// [`nativeview_reactive::with_component_mount`] active (used by `#[component]`).
+    #[track_caller]
     #[inline]
     pub fn in_child_scope(&mut self, f: impl FnOnce(&mut MountCx<'_>)) {
-        if let Some(child_scope) = create_child_scope(current_scope_id()) {
+        self.in_child_scope_at(Location::caller(), f);
+    }
+
+    /// Executes `f` inside a fresh child [`ScopeId`] keyed by explicit source [`Location`] `loc`.
+    #[inline]
+    pub fn in_child_scope_at(
+        &mut self,
+        loc: &'static Location<'static>,
+        f: impl FnOnce(&mut MountCx<'_>),
+    ) {
+        if let Some(child_scope) = create_child_scope_at(current_scope_id(), loc) {
             in_scope(child_scope, || {
                 with_component_mount(|| f(self));
             });
@@ -155,17 +167,31 @@ impl<'a> MountCx<'a> {
 
     /// Executes `f` inside a fresh child [`ScopeId`] while recording a [`ComponentTrace`] frame
     /// when the `devtools` feature is enabled. Zero-cost inline pass-through otherwise.
+    #[track_caller]
     #[inline]
     pub fn in_component_scope(
         &mut self,
+        name: &'static str,
+        parent_node: NodeId,
+        f: impl FnOnce(&mut MountCx<'_>),
+    ) {
+        self.in_component_scope_at(name, parent_node, Location::caller(), f);
+    }
+
+    /// Executes `f` inside a fresh child [`ScopeId`] keyed by explicit source [`Location`] `loc`,
+    /// recording a [`ComponentTrace`] frame when the `devtools` feature is enabled.
+    #[inline]
+    pub fn in_component_scope_at(
+        &mut self,
         _name: &'static str,
         _parent_node: NodeId,
+        loc: &'static Location<'static>,
         f: impl FnOnce(&mut MountCx<'_>),
     ) {
         #[cfg(feature = "devtools")]
         {
             let parent_scope = current_scope_id();
-            if let Some(child_scope) = create_child_scope(parent_scope) {
+            if let Some(child_scope) = create_child_scope_at(parent_scope, loc) {
                 let frame_id = self
                     .component_trace
                     .as_deref_mut()
@@ -196,7 +222,7 @@ impl<'a> MountCx<'a> {
         }
         #[cfg(not(feature = "devtools"))]
         {
-            self.in_child_scope(f);
+            self.in_child_scope_at(loc, f);
         }
     }
 

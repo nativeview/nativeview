@@ -114,7 +114,8 @@ pub use runtime::{
     ScopeGuard, UntrackGuard, UntrackedReadWarning,
 };
 pub use scope::{
-    create_child_scope, create_keyed_child_scope, current_scope_id, current_scope_is_faulted, dispose_scope,
+    create_child_scope, create_child_scope_at, create_keyed_child_scope, current_scope_id,
+    current_scope_is_faulted, dispose_scope,
     dispose_scope_with_payload, dump_scope_subtree, is_scope_active, is_scope_alive,
     is_scope_faulted, on_activate, on_activate_in_scope, on_cleanup, on_cleanup_in_scope,
     on_deactivate, on_deactivate_in_scope, on_node_cleanup, on_node_cleanup_in_scope,

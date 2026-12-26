@@ -229,6 +229,7 @@ pub(super) fn generate_typestate_builder(
                     #note_input
                     #builder_name {
                         #(#move_fields,)*
+                        __nv_place: self.__nv_place,
                         #origin_moved
                     }
                 }
@@ -270,6 +271,8 @@ pub(super) fn generate_typestate_builder(
             #where_clause
         {
             #(#builder_fields,)*
+            #[doc(hidden)]
+            __nv_place: &'static ::core::panic::Location<'static>,
             #origin_def
             #phantom_field_def
         }
@@ -277,11 +280,12 @@ pub(super) fn generate_typestate_builder(
         #(#shared_attrs)*
         impl #orig_impl_generics #struct_name #orig_ty_generics #where_clause {
             /// Creates a typestate builder for this component.
-            #track_caller
+            #[track_caller]
             pub fn builder(
             ) -> #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#unset_args,)* #(#consts_arg,)*> {
                 #builder_name {
                     #(#builder_init_fields,)*
+                    __nv_place: ::core::panic::Location::caller(),
                     #origin_init
                     #phantom_field_init
                 }
@@ -307,6 +311,7 @@ pub(super) fn generate_typestate_builder(
             pub fn build(self) -> #struct_name #orig_ty_generics {
                 #struct_name {
                     #(#build_fields,)*
+                    __nv_place: self.__nv_place,
                     #origin_moved
                     #build_phantom_init
                 }

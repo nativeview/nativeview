@@ -2,7 +2,7 @@
 
 use nativeview_view_syntax::{expr_has_reactive_read_call, ForNode, IfCond, IfNode, MatchNode};
 use proc_macro2::TokenStream;
-use quote::quote;
+use quote::{quote, quote_spanned};
 
 use super::{lower_block, FlatTokens};
 
@@ -25,8 +25,12 @@ pub(crate) fn lower_if(node: &IfNode, flat: &FlatTokens) -> syn::Result<TokenStr
         };
         let then_body = lower_block(&branch.body, flat, None)?;
         let view = &flat.view_root;
-        return Ok(quote! {
-            #view::Show::new(move || #cond_ts, move || #then_body)
+        let at = flat.first_span(node.span);
+        return Ok(quote_spanned! { at =>
+            {
+                use #view::Show as __NvShow;
+                __NvShow::new(move || #cond_ts, move || #then_body)
+            }
         });
     }
     lower_if_switch(node, flat)
@@ -70,13 +74,17 @@ fn lower_if_switch(node: &IfNode, flat: &FlatTokens) -> syn::Result<TokenStream>
     chain.extend(quote! { else { #else_arm } });
 
     let view = &flat.view_root;
-    Ok(quote! {
-        #view::MatchSwitch::new({
-            let mut __nv_prev_arm: ::core::option::Option<usize> = ::core::option::Option::None;
-            move || {
-                #chain
-            }
-        })
+    let at = flat.first_span(node.span);
+    Ok(quote_spanned! { at =>
+        {
+            use #view::MatchSwitch as __NvMatchSwitch;
+            __NvMatchSwitch::new({
+                let mut __nv_prev_arm: ::core::option::Option<usize> = ::core::option::Option::None;
+                move || {
+                    #chain
+                }
+            })
+        }
     })
 }
 
@@ -104,15 +112,19 @@ pub(crate) fn lower_match(node: &MatchNode, flat: &FlatTokens) -> syn::Result<To
     }
 
     let view = &flat.view_root;
-    Ok(quote! {
-        #view::MatchSwitch::new({
-            let mut __nv_prev_arm: ::core::option::Option<usize> = ::core::option::Option::None;
-            move || {
-                match #scrutinee {
-                    #(#arms_ts)*
+    let at = flat.first_span(node.span);
+    Ok(quote_spanned! { at =>
+        {
+            use #view::MatchSwitch as __NvMatchSwitch;
+            __NvMatchSwitch::new({
+                let mut __nv_prev_arm: ::core::option::Option<usize> = ::core::option::Option::None;
+                move || {
+                    match #scrutinee {
+                        #(#arms_ts)*
+                    }
                 }
-            }
-        })
+            })
+        }
     })
 }
 

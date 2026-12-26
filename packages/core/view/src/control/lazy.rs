@@ -8,12 +8,13 @@
 use core::cell::RefCell;
 use core::fmt::Display;
 use core::future::Future;
+use core::panic::Location;
 use core::pin::Pin;
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    ChildPlace, create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
-    spawn_in_scope, throw_ui_error, try_use_context, untrack, ScopeId, SuspendGuard,
+    ChildPlace, create_child_scope_at, create_effect_with_payload_in_scope, current_scope_id,
+    in_scope, spawn_in_scope, throw_ui_error, try_use_context, untrack, ScopeId, SuspendGuard,
     SuspenseContext, Trigger,
 };
 
@@ -198,10 +199,12 @@ pub struct LazyView {
     fallback: Option<FallbackFn>,
     error_fallback: Option<ErrorFallbackFn>,
     suspend_enclosing: Option<bool>,
+    place: &'static Location<'static>,
 }
 
 impl LazyView {
     /// Creates a [`LazyView`] from an infallible async loader producing any [`View`].
+    #[track_caller]
     pub fn new<F, Fut, V>(loader: F) -> Self
     where
         F: FnOnce() -> Fut + 'static,
@@ -215,6 +218,7 @@ impl LazyView {
     }
 
     /// Creates a [`LazyView`] from a fallible async loader producing `Result<V, E>`.
+    #[track_caller]
     pub fn try_new<F, Fut, V, E>(loader: F) -> Self
     where
         F: FnOnce() -> Fut + 'static,
@@ -234,10 +238,12 @@ impl LazyView {
             fallback: None,
             error_fallback: None,
             suspend_enclosing: None,
+            place: Location::caller(),
         }
     }
 
     /// Creates a [`LazyView`] with an infallible async loader and a local loading `fallback`.
+    #[track_caller]
     #[inline]
     pub fn with_fallback<F, Fut, V, FB, FV>(loader: F, fallback: FB) -> Self
     where
@@ -251,6 +257,7 @@ impl LazyView {
     }
 
     /// Creates a [`LazyView`] with a fallible async loader and a local loading `fallback`.
+    #[track_caller]
     #[inline]
     pub fn try_with_fallback<F, Fut, V, E, FB, FV>(loader: F, fallback: FB) -> Self
     where
@@ -266,6 +273,7 @@ impl LazyView {
 
     /// Creates a synchronous [`LazyView`] that mounts `build()` immediately on Frame 0 with zero
     /// async overhead.
+    #[track_caller]
     #[inline]
     pub fn sync<V: View + 'static>(build: impl FnOnce() -> V + 'static) -> Self {
         Self {
@@ -273,16 +281,21 @@ impl LazyView {
             fallback: None,
             error_fallback: None,
             suspend_enclosing: None,
+            place: Location::caller(),
         }
     }
 
     /// Wraps a [`SplitChunk`] into a [`LazyView`] (synchronous on native; async chunk load on `wasm32`).
+    #[track_caller]
     #[inline]
     pub fn from_split(chunk: SplitChunk) -> Self {
-        chunk.into_lazy_view()
+        let mut view = chunk.into_lazy_view();
+        view.place = Location::caller();
+        view
     }
 
     /// Creates a [`LazyView`] backed by a reusable [`LazyCache`].
+    #[track_caller]
     #[inline]
     pub fn from_cached(cache: LazyCache) -> Self {
         Self {
@@ -290,6 +303,7 @@ impl LazyView {
             fallback: None,
             error_fallback: None,
             suspend_enclosing: None,
+            place: Location::caller(),
         }
     }
 
@@ -313,6 +327,13 @@ impl LazyView {
         self
     }
 
+    /// Overrides the callsite location used to key this [`LazyView`]'s child scope.
+    #[inline]
+    pub(crate) fn with_place(mut self, place: &'static Location<'static>) -> Self {
+        self.place = place;
+        self
+    }
+
     /// Explicitly enables or disables suspending an enclosing [`crate::SuspenseBoundary`] while
     /// loading.
     ///
@@ -329,15 +350,22 @@ impl View for LazyView {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         match self.source {
             LazySource::Sync(build) => {
-                (build)().mount(cx, target);
+                // Mirror the async `lazy_scope(place) -> ChildPlace(0)` hierarchy so sync/preloaded
+                // `SplitChunk`s and `LazyView::sync` preserve distinct callsite scopes and match
+                // unloaded-then-resolved scope `path_hash` identically.
+                mount_in_lazy_place(self.place, cx, target, |cx, sub| (build)().mount(cx, sub));
             }
             LazySource::Cached(cache) => {
                 if let Some(children) = cache.loaded_children() {
-                    children.call().mount(cx, target);
+                    mount_in_lazy_place(self.place, cx, target, |cx, sub| {
+                        children.call().mount(cx, sub);
+                    });
                     return;
                 }
                 if let Some(err) = cache.error_message() {
-                    mount_error_outcome(err, self.error_fallback.as_deref(), cx, target);
+                    mount_in_lazy_place(self.place, cx, target, |cx, sub| {
+                        mount_error_outcome(err, self.error_fallback.as_deref(), cx, sub);
+                    });
                     return;
                 }
                 mount_cached_async(
@@ -345,6 +373,7 @@ impl View for LazyView {
                     self.fallback,
                     self.error_fallback,
                     self.suspend_enclosing,
+                    self.place,
                     cx,
                     target,
                 );
@@ -355,12 +384,37 @@ impl View for LazyView {
                     self.fallback,
                     self.error_fallback,
                     self.suspend_enclosing,
+                    self.place,
                     cx,
                     target,
                 );
             }
         }
     }
+}
+
+/// Opens `lazy_scope` at the caller's `place` and reserves its single shared content
+/// [`ChildPlace`] at one fixed internal callsite so cold-async, warm-cached, and synchronous
+/// mounts all produce the exact same content-scope `path_hash`.
+fn open_lazy_place(place: &'static Location<'static>) -> Option<(ScopeId, ChildPlace)> {
+    let parent_scope = current_scope_id();
+    let lazy_scope = create_child_scope_at(parent_scope, place)?;
+    Some((lazy_scope, ChildPlace::reserve(lazy_scope)))
+}
+
+fn mount_in_lazy_place(
+    place: &'static Location<'static>,
+    cx: &mut MountCx<'_>,
+    target: &mut ChildTarget<'_>,
+    f: impl FnOnce(&mut MountCx<'_>, &mut ChildTarget<'_>),
+) {
+    let Some((_, content_place)) = open_lazy_place(place) else {
+        return;
+    };
+    let Some(content_scope) = content_place.create_scope() else {
+        return;
+    };
+    in_scope(content_scope, || f(cx, target));
 }
 
 fn mount_error_outcome(
@@ -392,14 +446,14 @@ fn mount_oneshot_async(
     fallback: Option<FallbackFn>,
     error_fallback: Option<ErrorFallbackFn>,
     suspend_enclosing: Option<bool>,
+    place: &'static Location<'static>,
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
 ) {
     let parent = target.parent();
     let palette = target.token_palette();
     let group = target.push_group(cx);
-    let parent_scope = current_scope_id();
-    let Some(lazy_scope) = create_child_scope(parent_scope) else {
+    let Some((lazy_scope, place)) = open_lazy_place(place) else {
         return;
     };
 
@@ -424,7 +478,6 @@ fn mount_oneshot_async(
         // content in the same reconcile flush where `LazyView` mounts the resolved view.
     });
 
-    let place = ChildPlace::reserve(lazy_scope);
     let mut mounted_phase: u8 = 0; // 0 = none, 1 = pending/fallback, 2 = resolved/error
     let mut branch_scope: Option<ScopeId> = None;
 
@@ -493,18 +546,17 @@ fn mount_cached_async(
     fallback: Option<FallbackFn>,
     error_fallback: Option<ErrorFallbackFn>,
     suspend_enclosing: Option<bool>,
+    place: &'static Location<'static>,
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
 ) {
     let parent = target.parent();
     let palette = target.token_palette();
     let group = target.push_group(cx);
-    let parent_scope = current_scope_id();
-    let Some(lazy_scope) = create_child_scope(parent_scope) else {
+    let Some((lazy_scope, place)) = open_lazy_place(place) else {
         return;
     };
 
-    let place = ChildPlace::reserve(lazy_scope);
     let trigger = Trigger::new_in_scope(lazy_scope);
     let mut suspend_guard = acquire_suspend_guard(fallback.is_some(), suspend_enclosing);
     if let Some(immediate) = cache.subscribe_and_start(lazy_scope, trigger) {

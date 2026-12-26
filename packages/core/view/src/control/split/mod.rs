@@ -16,6 +16,7 @@
 mod loader;
 
 use core::fmt;
+use core::panic::Location;
 
 use crate::context::{ChildTarget, MountCx};
 use crate::control::lazy::LazyView;
@@ -135,10 +136,12 @@ pub fn split_export_symbol(chunk_id: &str) -> Result<String, SplitChunkError> {
 pub struct SplitChunk {
     chunk_id: &'static str,
     build: Box<dyn FnOnce() -> AnyView>,
+    place: &'static Location<'static>,
 }
 
 impl SplitChunk {
     /// Creates a [`SplitChunk`] for `chunk_id` wrapping view constructor `build`.
+    #[track_caller]
     #[inline]
     pub fn new(chunk_id: &'static str, build: impl FnOnce() -> AnyView + 'static) -> Self {
         debug_assert!(
@@ -148,6 +151,7 @@ impl SplitChunk {
         Self {
             chunk_id,
             build: Box::new(build),
+            place: Location::caller(),
         }
     }
 
@@ -164,28 +168,42 @@ impl SplitChunk {
         split_export_symbol(self.chunk_id)
     }
 
+    /// Converts this split boundary into a [`LazyView`] anchored at `place`.
+    pub(crate) fn into_lazy_view_at(self, place: &'static Location<'static>) -> LazyView {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            LazyView::sync(self.build).with_place(place)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let (chunk_id, build) = (self.chunk_id, self.build);
+            if is_wasm_chunk_loaded(chunk_id) {
+                LazyView::sync(build).with_place(place)
+            } else {
+                LazyView::try_new(move || async move {
+                    load_wasm_chunk(chunk_id).await?;
+                    // Defer invoking `build()` until `View::mount` runs inside `content_scope` so
+                    // split-chunk state allocates in the exact same scope whether loaded async or
+                    // resolved synchronously when preloaded.
+                    Ok::<SplitMountView<_>, String>(SplitMountView(
+                        move |cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>| {
+                            (build)().mount(cx, target);
+                        },
+                    ))
+                })
+                .with_place(place)
+            }
+        }
+    }
+
     /// Converts this split boundary into a [`LazyView`].
     ///
     /// - On native targets (`not(target_arch = "wasm32")`), resolves synchronously on Frame 0.
     /// - On `wasm32`, resolves synchronously if `chunk_id` is already loaded; otherwise loads
     ///   the chunk asynchronously via [`load_wasm_chunk`].
     pub fn into_lazy_view(self) -> LazyView {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            LazyView::sync(self.build)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let (chunk_id, build) = (self.chunk_id, self.build);
-            if is_wasm_chunk_loaded(chunk_id) {
-                LazyView::sync(build)
-            } else {
-                LazyView::try_new(move || async move {
-                    load_wasm_chunk(chunk_id).await?;
-                    Ok::<AnyView, String>((build)())
-                })
-            }
-        }
+        let place = self.place;
+        self.into_lazy_view_at(place)
     }
 
     /// Converts this split boundary into a [`LazyView`] with a loading `fallback`.
@@ -194,14 +212,16 @@ impl SplitChunk {
         self,
         fallback: impl Fn() -> FV + 'static,
     ) -> LazyView {
-        self.into_lazy_view().fallback(fallback)
+        let place = self.place;
+        self.into_lazy_view_at(place).fallback(fallback)
     }
 }
 
 impl View for SplitChunk {
     #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        self.into_lazy_view().mount(cx, target);
+        let place = self.place;
+        self.into_lazy_view_at(place).mount(cx, target);
     }
 }
 
@@ -252,6 +272,7 @@ macro_rules! define_split_view {
     };
     // 0-arg with setup after body (canonical)
     ($vis:vis $name:ident, $chunk_id:literal, || $body:expr, setup: |$cx:ident| $setup:expr $(,)?) => {
+        #[track_caller]
         $vis fn $name() -> $crate::control::SplitChunk {
             const _: () = assert!(
                 $crate::control::split::is_valid_chunk_id($chunk_id),
@@ -301,6 +322,7 @@ macro_rules! define_split_view {
     };
     // N-arg with setup after body (canonical)
     ($vis:vis $name:ident, $chunk_id:literal, |$($arg:ident : $arg_ty:ty),+ $(,)?| $body:expr, setup: |$cx:ident| $setup:expr $(,)?) => {
+        #[track_caller]
         $vis fn $name($($arg: $arg_ty),+) -> $crate::control::SplitChunk {
             const _: () = assert!(
                 $crate::control::split::is_valid_chunk_id($chunk_id),

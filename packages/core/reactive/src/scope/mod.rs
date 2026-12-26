@@ -2,9 +2,11 @@
 //! stack-local 3-phase panic-isolated `dispose_scope`.
 
 mod activity;
+mod api;
 mod dispose;
 mod place;
 
+use core::panic::Location;
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -17,15 +19,20 @@ use crate::ids::{
     CallbackId, DerivedPropId, DrainHookSlotId, EffectSlotId, FieldId, InlineVec, LocalId, MemoId,
     RuntimeId, ScopeId, SlotId, StoredId, TaskSlotId, TriggerId,
 };
-use crate::runtime::{with_pinned_runtime, with_runtime, RuntimeCore};
+use crate::runtime::with_runtime;
 use crate::signal::Signal;
 
 pub use activity::{
     is_scope_active, on_activate, on_activate_in_scope, on_deactivate, on_deactivate_in_scope,
     set_scope_activity, use_is_active, ScopeActivity,
 };
+pub use api::{
+    dispose_scope, dispose_scope_with_payload, dump_scope_subtree, on_cleanup,
+    on_cleanup_in_scope, on_node_cleanup, on_node_cleanup_in_scope, provide_context,
+    provide_context_in_scope, try_use_context, with_context, with_scope_snapshot,
+};
 pub(crate) use dispose::dispose_scope_inner;
-pub use place::{create_keyed_child_scope, ChildPlace};
+pub use place::{create_child_scope_at, create_keyed_child_scope, ChildPlace};
 pub(crate) use place::CallsiteOrdinals;
 
 /// Lifecycle state of a scope.
@@ -57,8 +64,9 @@ pub(crate) struct ScopeRecord {
     pub(crate) parent: Option<ScopeId>,
     pub(crate) depth: u32,
     pub(crate) path_hash: u64,
+    pub(crate) old_path_hash: Option<u64>,
     pub(crate) signal_callsites: CallsiteOrdinals,
-    pub(crate) next_child_ordinal: u32,
+    pub(crate) child_callsites: CallsiteOrdinals,
     pub(crate) children: Vec<ScopeId>,
     pub(crate) state: ScopeState,
     pub(crate) self_suspended: bool,
@@ -86,13 +94,15 @@ pub(crate) struct ScopeRecord {
 
 impl ScopeRecord {
     pub(crate) fn new_root() -> Self {
+        let path_hash = xxh64(b"nv.scope.root", 0);
         Self {
             generation: 1,
             parent: None,
             depth: 0,
-            path_hash: xxh64(b"nv.scope.root", 0),
+            path_hash,
+            old_path_hash: Some(path_hash),
             signal_callsites: CallsiteOrdinals::default(),
-            next_child_ordinal: 0,
+            child_callsites: CallsiteOrdinals::default(),
             children: Vec::new(),
             state: ScopeState::Alive,
             self_suspended: false,
@@ -124,13 +134,15 @@ impl ScopeRecord {
         parent: ScopeId,
         depth: u32,
         path_hash: u64,
+        old_path_hash: Option<u64>,
         suspended_depth: u32,
     ) {
         self.parent = Some(parent);
         self.depth = depth;
         self.path_hash = path_hash;
+        self.old_path_hash = old_path_hash;
         self.signal_callsites.clear();
-        self.next_child_ordinal = 0;
+        self.child_callsites.clear();
         self.children.clear();
         self.state = ScopeState::Alive;
         self.self_suspended = false;
@@ -257,28 +269,42 @@ impl ScopeTree {
             .map_or(0, |n| n.depth)
     }
 
-    /// Creates a child whose place in the tree is `place` (an ordinal: 4 bytes, a key: 8 bytes).
-    pub(crate) fn create_child_at(&mut self, parent: ScopeId, place: &[u8]) -> Option<ScopeId> {
+    /// Creates a child whose place in the tree is `place` (a keyed child: 8 bytes, a
+    /// callsite-derived unkeyed child: 12 bytes). `old_place` carries the pre-`PlaceRemap` place
+    /// during Tier-2 Frame-0 hydration (`None` when the callsite falls inside a replaced hunk).
+    pub(crate) fn create_child_at(
+        &mut self,
+        parent: ScopeId,
+        place: &[u8],
+        old_place: Option<&[u8]>,
+    ) -> Option<ScopeId> {
         if !self.is_alive(parent) {
             return None;
         }
         let p = &self.records[parent.index as usize];
         let depth = p.depth.saturating_add(1);
         let parent_suspended_depth = p.suspended_depth;
-        let mut hbuf = [0u8; 16];
-        hbuf[0..8].copy_from_slice(&p.path_hash.to_le_bytes());
-        hbuf[8..8 + place.len()].copy_from_slice(place);
-        let path_hash = xxh64(&hbuf[..8 + place.len()], 0);
+        let path_hash = hash_child_path(p.path_hash, place);
+        let old_path_hash = match (p.old_path_hash, old_place) {
+            (Some(parent_old), Some(op)) => {
+                if parent_old == p.path_hash && op == place {
+                    Some(path_hash)
+                } else {
+                    Some(hash_child_path(parent_old, op))
+                }
+            }
+            _ => None,
+        };
 
         let id = if let Some(idx) = self.free_list.pop_front() {
             let node = &mut self.records[idx as usize];
             let generation = node.generation;
-            node.reset_as_child(parent, depth, path_hash, parent_suspended_depth);
+            node.reset_as_child(parent, depth, path_hash, old_path_hash, parent_suspended_depth);
             ScopeId::new_owned(idx, generation, self.runtime_id)
         } else {
             let idx = u32::try_from(self.records.len()).expect("ScopeTree limit exceeded");
             let mut node = ScopeRecord::new_root();
-            node.reset_as_child(parent, depth, path_hash, parent_suspended_depth);
+            node.reset_as_child(parent, depth, path_hash, old_path_hash, parent_suspended_depth);
             self.records.push(node);
             ScopeId::new_owned(idx, 1, self.runtime_id)
         };
@@ -336,8 +362,19 @@ impl ScopeTree {
             return;
         }
         let node = &mut self.records[scope.index as usize];
-        if node.signal_callsites.is_empty() && node.next_child_ordinal == 0 {
+        if node.signal_callsites.is_empty() && node.child_callsites.is_empty() {
             node.path_hash = path_hash;
+            node.old_path_hash = Some(path_hash);
+        }
+    }
+
+    /// Resets any Frame-0 `PlaceRemap` `old_path_hash` overrides on live scopes back to their
+    /// current-generation `path_hash` once Frame-0 hydration completes.
+    pub(crate) fn clear_stale_old_path_hashes(&mut self) {
+        for node in &mut self.records {
+            if node.state == ScopeState::Alive {
+                node.old_path_hash = Some(node.path_hash);
+            }
         }
     }
 
@@ -345,7 +382,7 @@ impl ScopeTree {
         &mut self,
         scope: ScopeId,
         callsite_hash: Option<u64>,
-    ) -> Option<(u64, u32)> {
+    ) -> Option<(u64, Option<u64>, u32)> {
         if !self.is_alive(scope) {
             return None;
         }
@@ -354,7 +391,7 @@ impl ScopeTree {
             Some(hash) => n.signal_callsites.next_for(hash),
             None => 0,
         };
-        Some((n.path_hash, ord))
+        Some((n.path_hash, n.old_path_hash, ord))
     }
 
     pub(crate) fn provide_context<T: 'static>(
@@ -459,188 +496,20 @@ pub fn current_scope_is_faulted() -> bool {
     })
 }
 
-/// Creates a new child [`ScopeId`] owned by `parent` (or `None` if `parent` is not alive).
+/// Creates a new child [`ScopeId`] owned by `parent` (or `None` if `parent` is not alive),
+/// keyed by the caller's source location so inserting, deleting, or reordering sibling child
+/// scopes never shifts surviving scopes' `path_hash`.
+#[track_caller]
 #[inline]
 pub fn create_child_scope(parent: ScopeId) -> Option<ScopeId> {
-    with_runtime(|rt| rt.core.borrow_mut().scopes.create_child(parent))
+    create_child_scope_at(parent, Location::caller())
 }
 
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn push_cleanup_boxed(scope: Option<ScopeId>, f: Box<dyn FnOnce()>) {
-    let rejected = with_runtime(|rt| {
-        let sid = scope.unwrap_or_else(|| rt.current_scope.get());
-        let mut core = rt.core.borrow_mut();
-        if core.scopes.is_alive(sid) {
-            core.scopes.records[sid.index as usize].cleanups.push(f);
-            None
-        } else {
-            Some(f)
-        }
-    });
-    drop(rejected);
-}
-
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn push_node_cleanup_boxed(scope: Option<ScopeId>, node_scope: ScopeId, f: NodeCleanupFn) {
-    #[cfg(feature = "origins")]
-    let f = crate::origins::keep_writer_of_cleanup(f);
-    let rejected = with_runtime(|rt| {
-        let sid = scope.unwrap_or_else(|| rt.current_scope.get());
-        let mut core = rt.core.borrow_mut();
-        if core.scopes.is_alive(sid) {
-            core.scopes.records[sid.index as usize]
-                .node_cleanups
-                .push(NodeCleanupEntry { node_scope, func: f });
-            None
-        } else {
-            Some(f)
-        }
-    });
-    drop(rejected);
-}
-
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn find_context_any_current(tid: TypeId) -> Option<Rc<dyn Any>> {
-    crate::runtime::try_with_runtime(|rt| {
-        let mut scope = rt.current_scope.get();
-        let core = rt.core.borrow();
-        if !scope.belongs_to(core.scopes.runtime_id) {
-            return None;
-        }
-        loop {
-            let node = core.scopes.records.get(scope.index as usize)?;
-            if node.generation != scope.generation || node.state == ScopeState::Dead {
-                return None;
-            }
-            if let Some((_, rc)) = node.contexts.iter().find(|(t, _)| *t == tid) {
-                return Some(Rc::clone(rc));
-            }
-            scope = node.parent?;
-        }
-    })
-    .ok()
-    .flatten()
-}
-
-/// Provides a typed context value on the current scope (shadowing any ancestor context of type `T`).
 #[inline]
-pub fn provide_context<T: 'static>(value: T) {
-    let displaced = with_runtime(|rt| {
-        let sid = rt.current_scope.get();
-        rt.core.borrow_mut().scopes.provide_context(sid, value)
-    });
-    drop(displaced);
-}
-
-/// Provides a typed context value on an explicit `scope`.
-#[inline]
-pub fn provide_context_in_scope<T: 'static>(scope: ScopeId, value: T) {
-    let displaced = with_runtime(|rt| rt.core.borrow_mut().scopes.provide_context(scope, value));
-    drop(displaced);
-}
-
-/// Looks up a `Clone` context of type `T` walking up from the current scope.
-///
-/// Returns `None` if no context of type `T` is provided or if no reactive runtime is active.
-#[inline(always)]
-pub fn try_use_context<T: Clone + 'static>() -> Option<T> {
-    let rc = find_context_any_current(TypeId::of::<T>())?;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "find_context_any_current matched TypeId::of::<T>() against ScopeRecord::contexts"
-    )]
-    rc.downcast_ref::<T>().cloned()
-}
-
-/// Borrows a context of type `T` from the nearest ancestor scope without requiring `T: Clone`.
-///
-/// Returns `None` if no context of type `T` is provided or if no reactive runtime is active.
-#[inline(always)]
-pub fn with_context<T: 'static, R>(f: impl FnOnce(&T) -> R) -> Option<R> {
-    let rc = find_context_any_current(TypeId::of::<T>())?;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "find_context_any_current matched TypeId::of::<T>() against ScopeRecord::contexts"
-    )]
-    let val = rc.downcast_ref::<T>()?;
-    Some(f(val))
-}
-
-/// Registers a cleanup closure to run LIFO when the current scope is disposed.
-#[inline(always)]
-pub fn on_cleanup(f: impl FnOnce() + 'static) {
-    push_cleanup_boxed(None, Box::new(f));
-}
-
-/// Registers a cleanup closure to run LIFO when an explicit `scope` is disposed.
-#[inline(always)]
-pub fn on_cleanup_in_scope(scope: ScopeId, f: impl FnOnce() + 'static) {
-    push_cleanup_boxed(Some(scope), Box::new(f));
-}
-
-/// Registers a type-erased node cleanup callback on the current scope, receiving `&mut dyn Any`
-/// (e.g. `&mut Transaction` passed by `core/view`) and `node_scope_disposing: bool`.
-#[inline(always)]
-pub fn on_node_cleanup(node_scope: ScopeId, f: impl FnOnce(&mut dyn Any, bool) + 'static) {
-    push_node_cleanup_boxed(None, node_scope, Box::new(f));
-}
-
-/// Registers a type-erased node cleanup callback on an explicit `scope`.
-#[inline(always)]
-pub fn on_node_cleanup_in_scope(
-    scope: ScopeId,
-    node_scope: ScopeId,
-    f: impl FnOnce(&mut dyn Any, bool) + 'static,
-) {
-    push_node_cleanup_boxed(Some(scope), node_scope, Box::new(f));
-}
-
-/// Disposes `scope` and all its descendants using 3-phase stack-local panic-isolated teardown.
-#[inline]
-pub fn dispose_scope(scope: ScopeId) {
-    with_pinned_runtime(|rt| dispose_scope_inner(rt, scope, None));
-}
-
-/// Disposes `scope` and all its descendants, forwarding `payload` to registered `on_node_cleanup`
-/// callbacks.
-#[inline]
-pub fn dispose_scope_with_payload(scope: ScopeId, payload: &mut dyn Any) {
-    with_pinned_runtime(|rt| dispose_scope_inner(rt, scope, Some(payload)));
-}
-
-/// Captures all live, non-volatile [`crate::StateSlab`] slots owned by `scope` and its alive
-/// descendant scopes into an `NVSS` v2 binary snapshot.
-///
-/// The snapshot preserves the subtree root's deterministic `path_hash` so remounting the subtree
-/// later via [`with_scope_snapshot`] restores every call-site-keyed [`crate::Signal`] and
-/// [`crate::use_local_from`] / [`crate::Rehydrate`] handle inside it.
-pub fn dump_scope_subtree(scope: ScopeId) -> Vec<u8> {
-    with_runtime(|rt| crate::state_slab::scoped::dump_scope_subtree_inner(rt, scope))
-}
-
-/// Executes `f` inside `scope` with `bytes` (produced by [`dump_scope_subtree`]) staged for
-/// mount-time rehydration of matching [`crate::StateSlab`] slots within `scope`'s subtree.
-///
-/// Nested calls compose cleanly on a stack, and an RAII guard guarantees the staged snapshot is
-/// always popped even if `f` panics.
-pub fn with_scope_snapshot<R>(
-    scope: ScopeId,
-    bytes: &[u8],
-    f: impl FnOnce() -> R,
-) -> Result<R, crate::state_slab::SnapshotError> {
-    with_pinned_runtime(|rt| crate::state_slab::scoped::with_scope_snapshot_inner(rt, scope, bytes, f))
-}
-
-impl RuntimeCore {
-    pub(crate) fn mark_scope_faulted(&mut self, scope: ScopeId) {
-        if !scope.belongs_to(self.scopes.runtime_id) {
-            return;
-        }
-        if let Some(node) = self.scopes.records.get_mut(scope.index as usize)
-            && node.generation == scope.generation
-        {
-            node.faulted = true;
-            self.scopes.ever_faulted = true;
-        }
-    }
+fn hash_child_path(parent_path_hash: u64, place: &[u8]) -> u64 {
+    debug_assert!(place.len() <= 12);
+    let mut hbuf = [0u8; 20];
+    hbuf[0..8].copy_from_slice(&parent_path_hash.to_le_bytes());
+    hbuf[8..8 + place.len()].copy_from_slice(place);
+    xxh64(&hbuf[..8 + place.len()], 0)
 }

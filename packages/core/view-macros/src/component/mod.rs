@@ -221,7 +221,7 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
             impl #impl_generics #struct_name #ty_generics #where_clause {
                 /// Creates a component builder initialized with default prop values.
                 #[inline]
-                #track_caller
+                #[track_caller]
                 pub fn builder() -> Self {
                     Self::new()
                 }
@@ -261,6 +261,8 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
         #[allow(non_camel_case_types)]
         #vis struct #struct_name #generics #where_clause {
             #(#field_defs,)*
+            #[doc(hidden)]
+            __nv_place: &'static ::core::panic::Location<'static>,
             #origin_def
             #struct_phantom_def
         }
@@ -270,10 +272,11 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
             /// Creates a new component instance.
             #[inline]
             #[allow(clippy::too_many_arguments, missing_docs)]
-            #track_caller
+            #[track_caller]
             pub fn new #new_gen_tokens(#(#new_params),*) -> Self {
                 Self {
                     #(#new_field_inits,)*
+                    __nv_place: ::core::panic::Location::caller(),
                     #origin_init
                     #struct_phantom_init
                 }
@@ -294,16 +297,16 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
                 __nv_cx: &mut #view::MountCx<'_>,
                 __nv_target: &mut #view::ChildTarget<'_>,
             ) {
-                let Self { #(#field_idents,)* #origin_pat #struct_phantom_pat } = self;
+                let Self { #(#field_idents,)* __nv_place, #origin_pat #struct_phantom_pat } = self;
                 if #view::DEVTOOLS_ENABLED {
                     let __nv_parent = __nv_target.parent();
-                    __nv_cx.in_component_scope(stringify!(#struct_name), __nv_parent, move |__nv_cx| {
+                    __nv_cx.in_component_scope_at(stringify!(#struct_name), __nv_parent, __nv_place, move |__nv_cx| {
                         #note_origin
                         let __nv_view = Self::__nv_render(#(#field_idents),*);
                         #view::View::mount(__nv_view, __nv_cx, __nv_target);
                     });
                 } else {
-                    __nv_cx.in_child_scope(move |__nv_cx| {
+                    __nv_cx.in_child_scope_at(__nv_place, move |__nv_cx| {
                         #note_origin
                         let __nv_view = Self::__nv_render(#(#field_idents),*);
                         #view::View::mount(__nv_view, __nv_cx, __nv_target);

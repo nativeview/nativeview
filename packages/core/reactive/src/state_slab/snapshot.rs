@@ -168,11 +168,22 @@ impl ParsedSnapshot {
         let (Some(remap), Some(cs)) = (self.place_remap.as_ref(), callsite) else {
             return lookup(new_key);
         };
+        let old_path_hash = cs.old_path_hash?;
         match remap.map_to_old(cs.file, cs.line, cs.col) {
-            RemappedPlace::Unchanged => lookup(new_key),
+            RemappedPlace::Unchanged => {
+                if old_path_hash == cs.path_hash {
+                    lookup(new_key)
+                } else {
+                    lookup(super::slot_key_from_fingerprint(
+                        cs.cs_hash,
+                        old_path_hash,
+                        cs.ord,
+                    ))
+                }
+            }
             RemappedPlace::Moved(old_line, old_col) => {
                 let old_key =
-                    super::callsite_slot_key(cs.file, old_line, old_col, cs.path_hash, cs.ord);
+                    super::callsite_slot_key(cs.file, old_line, old_col, old_path_hash, cs.ord);
                 lookup(old_key)
             }
             RemappedPlace::Replaced => None,

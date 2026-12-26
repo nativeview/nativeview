@@ -14,9 +14,9 @@ use std::task::Waker;
 
 use nativeview_abi::SurfaceId;
 use nativeview_reactive::{
-    create_child_scope, create_effect, create_effect_in_scope, flush, register_drain_hook,
-    use_shared_signal, CopyProp, FlushMode, Memo, ReactiveRuntime, ScopeId, SharedAtomBridge,
-    SharedSignal, Signal, Trigger,
+    create_child_scope, create_effect, create_effect_in_scope, dispose_scope, flush,
+    register_drain_hook, use_shared_signal, ChildPlace, CopyProp, FlushMode, Memo, ReactiveRuntime,
+    ScopeId, SharedAtomBridge, SharedSignal, Signal, Trigger,
 };
 use nativeview_test_support::measure_allocs;
 
@@ -375,5 +375,38 @@ fn signal_get_set_memo_get_and_effect_flush_1k_is_zero_alloc() {
     assert_eq!(
         stats.allocs, 0,
         "1,000x Signal::set + flush + Signal::get + Memo::get must perform 0 allocs, got {stats:?}"
+    );
+}
+
+#[test]
+fn callsite_child_scope_and_child_place_steady_state_is_zero_alloc() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    // Pre-warm parent `children` capacity, scope `free_list`, and inline `CallsiteOrdinals`
+    // (2 distinct callsites <= 4 inline slots).
+    let (parent, place) = rt.run(|| {
+        let parent = create_child_scope(ScopeId::ROOT).expect("parent");
+        let warm_a = create_child_scope(parent).expect("warm_a");
+        let warm_b = create_child_scope(parent).expect("warm_b");
+        let place = ChildPlace::reserve(parent);
+        let warm_p = place.create_scope().expect("warm_p");
+        dispose_scope(warm_a);
+        dispose_scope(warm_b);
+        dispose_scope(warm_p);
+        (parent, place)
+    });
+
+    let (_, stats) = measure_allocs(|| {
+        rt.run(|| {
+            for _ in 0..50 {
+                let s = create_child_scope(parent).expect("child");
+                dispose_scope(s);
+                let b = place.create_scope().expect("branch");
+                dispose_scope(b);
+            }
+        })
+    });
+    assert_eq!(
+        stats.allocs, 0,
+        "steady-state create_child_scope + ChildPlace::create_scope + dispose_scope must perform 0 heap allocations, got {stats:?}"
     );
 }

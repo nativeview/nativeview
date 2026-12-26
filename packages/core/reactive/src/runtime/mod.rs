@@ -478,7 +478,14 @@ impl ReactiveRuntime {
 
     /// Finalizes Frame-0 hydration explicitly (also runs automatically at the end of `flush()`).
     pub fn finish_frame_zero(&self) -> HydrationReport {
-        self.with_state_slab_mut(StateSlab::finish_frame_zero)
+        let (report, had_remap) = self.with_state_slab_mut(|slab| {
+            let had_remap = slab.active_place_remap().is_some();
+            (slab.finish_frame_zero(), had_remap)
+        });
+        if had_remap {
+            self.inner.core.borrow_mut().scopes.clear_stale_old_path_hashes();
+        }
+        report
     }
 
     /// Installs or clears an end-of-wave callback (used by `core/view` to flush `dirty_parents`).

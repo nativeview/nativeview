@@ -598,9 +598,17 @@ pub(crate) fn flush_inner(
             .state_slab
             .try_borrow()
             .is_ok_and(|s| s.has_pending_hydration())
-        && let Ok(mut slab) = rt.state_slab.try_borrow_mut()
     {
-        slab.finish_frame_zero();
+        let had_remap = if let Ok(mut slab) = rt.state_slab.try_borrow_mut() {
+            let remap = slab.active_place_remap().is_some();
+            slab.finish_frame_zero();
+            remap
+        } else {
+            false
+        };
+        if had_remap {
+            rt.core.borrow_mut().scopes.clear_stale_old_path_hashes();
+        }
     }
 
     result
