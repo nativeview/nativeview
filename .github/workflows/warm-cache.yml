@@ -2,7 +2,9 @@ name: Warm Cargo CDN Cache
 
 on:
   schedule:
-    - cron: "0 3 * * *"
+    # Warm every day. Only Sunday's run also lists every version in GHCR.
+    - cron: "0 3 * * 1-6"
+    - cron: "0 3 * * 0"
   workflow_dispatch:
 
 concurrency:
@@ -185,7 +187,9 @@ jobs:
     name: Prune stale GHCR OCI cache versions (>30d)
     runs-on: ubuntu-latest
     needs: [warm]
-    if: always() && vars.KACHE_S3_BUCKET == '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    # Keep manual cleanup available. A version past the 30-day cutoff waits for
+    # the next successful scan (up to seven days on the regular schedule).
+    if: always() && vars.KACHE_S3_BUCKET == '' && (github.event.schedule == '0 3 * * 0' || github.event_name == 'workflow_dispatch')
     permissions:
       packages: write
     steps:

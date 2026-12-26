@@ -5,7 +5,120 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::common::{repo_root, SETUP_RUST};
+use crate::common::{SETUP_RUST, get, job, repo_root, run_text, steps};
+
+fn workflow(path: &str) -> Value {
+    serde_yaml_ng::from_str(&get(&repo_root(), path)).expect("workflow YAML")
+}
+
+#[test]
+fn cache_warms_daily_but_only_scans_ghcr_on_sunday_or_dispatch() {
+    let wf = workflow(".github/workflows/warm-cache.yml");
+    let events = &wf["on"];
+    let schedule = events["schedule"].as_array().expect("warm schedule");
+    let mut crons: Vec<_> = schedule
+        .iter()
+        .map(|s| s["cron"].as_str().expect("cron"))
+        .collect();
+    crons.sort_unstable();
+    assert_eq!(crons, ["0 3 * * 0", "0 3 * * 1-6"]);
+    assert!(events.get("workflow_dispatch").is_some());
+    assert!(job(&wf, "warm").get("if").is_none());
+
+    let prune = job(&wf, "prune-stale-oci-tags");
+    assert_eq!(prune["needs"], serde_json::json!(["warm"]));
+    assert_eq!(
+        prune["if"],
+        "always() && vars.KACHE_S3_BUCKET == '' && (github.event.schedule == '0 3 * * 0' || github.event_name == 'workflow_dispatch')"
+    );
+    assert!(run_text(prune).contains("30 days ago"));
+}
+
+#[test]
+fn android_generates_and_checks_bindings_without_building_skia() {
+    let wf = workflow(".github/workflows/ci.yml");
+    let android = job(&wf, "android-compose");
+    let commands = run_text(android);
+    let cargo: Vec<_> = commands
+        .lines()
+        .map(str::trim)
+        .filter(|s| s.starts_with("cargo "))
+        .collect();
+    assert_eq!(
+        cargo,
+        [
+            "cargo run --locked -p nativeview-abi-codegen -- --quiet",
+            "cargo run --locked -p nativeview-abi-codegen -- --check --quiet",
+        ]
+    );
+    let (_, after_check) = commands.split_once(cargo[1]).expect("check bindings");
+    assert!(after_check.contains("./scripts/test-android.sh"));
+}
+
+#[test]
+fn web_bundles_reuse_bindings_generated_in_the_same_job() {
+    let shell = "./hosts/web-shell/build.sh";
+    for (file, name, consumer) in [
+        (".github/workflows/ci.yml", "linux", shell),
+        (
+            ".github/workflows/ci.yml",
+            "linux",
+            "cargo run --locked -p nativeview-cli -- docs build",
+        ),
+        (
+            ".github/workflows/benchmarks.yml",
+            "deterministic-history",
+            shell,
+        ),
+    ] {
+        let wf = workflow(file);
+        let steps = steps(job(&wf, name));
+        let command = |needle: &str| {
+            steps
+                .iter()
+                .position(|s| {
+                    s["run"]
+                        .as_str()
+                        .is_some_and(|r| r.lines().any(|line| line.trim().starts_with(needle)))
+                })
+                .expect(needle)
+        };
+        let build = command(consumer);
+        let generate = command("cargo run --locked -p nativeview-xtask -- codegen abi");
+        assert!(generate < build, "{name}");
+        assert_eq!(steps[generate]["if"], steps[build]["if"]);
+        assert_eq!(steps[build]["env"]["NV_SKIP_CODEGEN"], "1", "{name}");
+    }
+}
+
+#[test]
+fn ci_stops_on_the_first_failed_lint_or_native_command() {
+    let wf = workflow(".github/workflows/ci.yml");
+    let linux = run_text(job(&wf, "linux"));
+    // Bash's errexit does not apply to the left side of an && list.
+    for lint in ["ast-grep test", "ast-grep scan"] {
+        assert!(linux.lines().any(|line| line.trim() == lint));
+    }
+
+    // GitHub sets ErrorActionPreference to Stop, but pwsh otherwise only returns
+    // the last external process's exit code to the runner.
+    let windows = steps(job(&wf, "windows"));
+    for tool in ["cargo", "cmake"] {
+        let script = windows
+            .iter()
+            .filter_map(|s| s["run"].as_str())
+            .find(|r| r.lines().any(|line| line.starts_with(tool)))
+            .expect(tool);
+        let first = script
+            .lines()
+            .map(str::trim)
+            .find(|s| !s.is_empty() && !s.starts_with('#'));
+        assert_eq!(
+            first,
+            Some("$PSNativeCommandUseErrorActionPreference = $true")
+        );
+    }
+}
 
 /// [`SETUP_RUST`]'s definition: the only file that may install Rust directly.
 const SETUP_RUST_ACTION_FILE: &str = ".github/actions/setup-rust/action.yml";

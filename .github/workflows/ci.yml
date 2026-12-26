@@ -80,7 +80,8 @@ jobs:
         run: |
           cargo test --locked -p nativeview-arch-invariants
           npm install -g @ast-grep/cli@0.51.3
-          ast-grep test && ast-grep scan
+          ast-grep test
+          ast-grep scan
           cargo deny check
           cargo hakari generate --diff
 
@@ -114,7 +115,8 @@ jobs:
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
           cargo run --locked -p nativeview-xtask -- codegen abi
           cargo run --locked -p nativeview-xtask -- codegen abi --check
-          export RN_REACT_COMMON_DIR="$(bash scripts/fetch-yoga.sh)"
+          RN_REACT_COMMON_DIR="$(bash scripts/fetch-yoga.sh)"
+          export RN_REACT_COMMON_DIR
           export NV_REQUIRE_YOGA=1
           cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
           # Also runs every golden suite (nativeview-golden, nativeview-backend-skia, nativeview-skia-shell are members;
@@ -169,6 +171,8 @@ jobs:
           done
 
       - name: Build Web WASM bundle and run headless Chrome CDP E2E
+        env:
+          NV_SKIP_CODEGEN: "1"
         run: |
           CHROME_PATH=""
           for candidate in \
@@ -200,6 +204,8 @@ jobs:
           NV_CHROME_BIN="$CHROME_PATH" node hosts/web-shell/e2e/run.mjs --no-screenshot
 
       - name: Verify docs content, static SSR build & headless Chrome E2E
+        env:
+          NV_SKIP_CODEGEN: "1"
         run: |
           cargo run --locked -p nativeview-cli -- docs check
           cargo run --locked -p nativeview-cli -- docs build \
@@ -315,8 +321,9 @@ jobs:
 
       - name: Generate NV ABI bindings
         run: |
-          cargo run --locked -p nativeview-xtask -- codegen abi
-          cargo run --locked -p nativeview-xtask -- codegen abi --check
+          # Same generator as xtask, without linking the desktop Skia backend on Android CI.
+          cargo run --locked -p nativeview-abi-codegen -- --quiet
+          cargo run --locked -p nativeview-abi-codegen -- --check --quiet
 
       - name: Ensure Android SDK platform 36 is available
         run: |
@@ -394,7 +401,8 @@ jobs:
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
           cargo run --locked -p nativeview-xtask -- codegen abi
           cargo run --locked -p nativeview-xtask -- codegen abi --check
-          export RN_REACT_COMMON_DIR="$(bash scripts/fetch-yoga.sh)"
+          RN_REACT_COMMON_DIR="$(bash scripts/fetch-yoga.sh)"
+          export RN_REACT_COMMON_DIR
           export NV_REQUIRE_YOGA=1
           cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace -p nativeview-runtime-cdylib -p nativeview-host-fixtures
           # Shallow clone: the placement growth guard runs in the Linux job and the push workflow.
@@ -605,6 +613,7 @@ jobs:
       - name: Build and test Rust workspace + Skia shell
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
           cargo run --locked -p nativeview-xtask -- codegen abi
           cargo run --locked -p nativeview-xtask -- codegen abi --check
@@ -628,6 +637,7 @@ jobs:
       - name: Build and test Windows backend & host shell
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           cmake -S packages/backends/windows -B build/backend-windows-standalone -G Ninja -DNV_MODULES=""
           cmake --build build/backend-windows-standalone
           cmake -S hosts/windows-shell -B build/windows-shell -G Ninja
