@@ -114,6 +114,18 @@ impl Project {
         def_path: &Path,
         def_offset: usize,
     ) -> Result<ComponentSummary, EditError> {
+        self.inspect_component_with_library_recipes(def_path, def_offset, &[])
+    }
+
+    /// Like [`Self::inspect_component`], also searching `library_recipe_sources` (e.g.
+    /// `nativeview_ui::source::RECIPE_FILES`) when resolving `for Target` / `extends Target`
+    /// base recipes defined outside the project without any hand-copied recipe tables.
+    pub fn inspect_component_with_library_recipes(
+        &self,
+        def_path: &Path,
+        def_offset: usize,
+        library_recipe_sources: &[&str],
+    ) -> Result<ComponentSummary, EditError> {
         let def_doc = self
             .document(def_path)
             .ok_or_else(|| EditError::MissingFile(def_path.to_path_buf()))?;
@@ -140,8 +152,15 @@ impl Project {
             })
             .collect();
 
-        let recipe = find_component_recipe(self, def_path, &lex, &comp)
-            .map(|found| summarize_recipe(self, &found.path, &found.recipe, 0));
+        let recipe = find_component_recipe(self, def_path, &lex, &comp).map(|found| {
+            summarize_recipe(
+                self,
+                Some(&found.path),
+                &found.recipe,
+                library_recipe_sources,
+                0,
+            )
+        });
 
         let uses = uses::collect_component_uses(
             self,
@@ -168,8 +187,9 @@ impl Project {
 
 fn summarize_recipe(
     project: &Project,
-    recipe_path: &Path,
+    recipe_path: Option<&Path>,
     recipe: &ParsedRecipe,
+    library_sources: &[&str],
     depth: u8,
 ) -> ComponentRecipeSummary {
     let mut slots = Vec::new();
@@ -177,7 +197,8 @@ fn summarize_recipe(
 
     if depth < 4
         && let Some(target_path) = recipe.override_for.as_deref().or(recipe.extends.as_deref())
-        && let Some(inherited) = resolve_target_recipe(project, recipe_path, target_path, depth + 1)
+        && let Some(inherited) =
+            resolve_target_recipe(project, recipe_path, target_path, library_sources, depth + 1)
     {
         slots = inherited.slots;
         axes = inherited.axes;
@@ -198,9 +219,11 @@ fn summarize_recipe(
         }
     }
 
-    let recipe_lex_tables = project
-        .document(recipe_path)
-        .and_then(|d| LexTables::tokenize(d.text()).ok().map(|t| (d.text(), t)));
+    let recipe_lex_tables = recipe_path.and_then(|rp| {
+        project
+            .document(rp)
+            .and_then(|d| LexTables::tokenize(d.text()).ok().map(|t| (rp, d.text(), t)))
+    });
 
     if let Some(ref vs) = recipe.variants_section {
         for ax in &vs.axes {
@@ -218,9 +241,9 @@ fn summarize_recipe(
                 let arm_keys: Vec<&str> = ax.arms.iter().map(|a| a.key.as_str()).collect();
                 recipe_lex_tables
                     .as_ref()
-                    .and_then(|(src, tbl)| {
+                    .and_then(|(rp, src, tbl)| {
                         let rlex = tbl.lex(src);
-                        resolve_project_enum(project, recipe_path, &rlex, explicit, &arm_keys)
+                        resolve_project_enum(project, rp, &rlex, explicit, &arm_keys)
                             .ok()
                             .flatten()
                             .map(|loc| loc.variants)
@@ -231,11 +254,34 @@ fn summarize_recipe(
                 ax.arms.iter().map(|a| a.key.clone()).collect()
             };
 
-            let default = recipe
-                .default_variants
-                .as_ref()
-                .and_then(|dv| dv.pairs.iter().find(|(k, _)| k == &ax.name).map(|(_, v)| v.clone()))
-                .or_else(|| {
+            let explicit_default = recipe.default_variants.as_ref().and_then(|dv| {
+                dv.pairs
+                    .iter()
+                    .find(|(k, _)| k == &ax.name)
+                    .map(|(_, v)| v.clone())
+            });
+
+            if let Some(existing) = axes.iter_mut().find(|a| a.name == ax.name) {
+                // `for Target` overrides reuse `Target`'s generated enum & props struct and
+                // preserve `Target`'s default variant unless explicitly overridden in
+                // `default_variants: { ... }`.
+                if recipe.override_for.is_none() && ax.explicit_ty.is_some() {
+                    existing.enum_name = enum_name;
+                }
+                if existing.cases.is_empty() {
+                    existing.cases = cases;
+                } else {
+                    for c in cases {
+                        if !existing.cases.contains(&c) {
+                            existing.cases.push(c);
+                        }
+                    }
+                }
+                if let Some(def) = explicit_default {
+                    existing.default = Some(def);
+                }
+            } else {
+                let default = explicit_default.or_else(|| {
                     if ax.is_bool {
                         Some("false".to_owned())
                     } else if ax.explicit_ty.is_none() {
@@ -244,21 +290,12 @@ fn summarize_recipe(
                         None
                     }
                 });
-
-            let summary = ComponentAxisSummary {
-                name: ax.name.clone(),
-                enum_name,
-                cases,
-                default,
-            };
-            if let Some(existing) = axes.iter_mut().find(|a| a.name == ax.name) {
-                if summary.cases.len() >= existing.cases.len() {
-                    *existing = summary;
-                } else if summary.default.is_some() {
-                    existing.default = summary.default;
-                }
-            } else {
-                axes.push(summary);
+                axes.push(ComponentAxisSummary {
+                    name: ax.name.clone(),
+                    enum_name,
+                    cases,
+                    default,
+                });
             }
         }
     }
@@ -272,8 +309,9 @@ fn summarize_recipe(
 
 fn resolve_target_recipe(
     project: &Project,
-    from_path: &Path,
+    from_path: Option<&Path>,
     target_path: &str,
+    library_sources: &[&str],
     depth: u8,
 ) -> Option<ComponentRecipeSummary> {
     let segs: Vec<&str> = target_path
@@ -284,12 +322,14 @@ fn resolve_target_recipe(
         .collect();
     let target_name = *segs.last()?;
     let qualifier = &segs[..segs.len() - 1];
-    let from_crate = crate_name_of(from_path);
-    let from_mods = file_module_segments(from_path);
+    let from_crate = from_path.and_then(crate_name_of);
+    let from_mods = from_path.map(file_module_segments).unwrap_or_default();
 
-    let from_tables = project
-        .document(from_path)
-        .and_then(|d| LexTables::tokenize(d.text()).ok().map(|t| (d.text(), t)));
+    let from_tables = from_path.and_then(|fp| {
+        project
+            .document(fp)
+            .and_then(|d| LexTables::tokenize(d.text()).ok().map(|t| (d.text(), t)))
+    });
     let qual_paths: Vec<Vec<String>> = if !qualifier.is_empty() {
         from_tables
             .as_ref()
@@ -312,7 +352,7 @@ fn resolve_target_recipe(
             if rec.name != target_name {
                 continue;
             }
-            let rank = if path == from_path && qualifier.is_empty() {
+            let rank = if from_path == Some(path.as_path()) && qualifier.is_empty() {
                 4
             } else if !qual_paths.is_empty() {
                 match qual_paths
@@ -340,42 +380,28 @@ fn resolve_target_recipe(
         }
     }
     if let Some((_, path, rec)) = best {
-        return Some(summarize_recipe(project, &path, &rec, depth));
+        return Some(summarize_recipe(
+            project,
+            Some(&path),
+            &rec,
+            library_sources,
+            depth,
+        ));
     }
-    builtin_ui_recipe_summary(target_name)
-}
 
-fn builtin_ui_recipe_summary(name: &str) -> Option<ComponentRecipeSummary> {
-    let mk_ax = |n: &str, e: &str, cases: &[&str], def: &str| ComponentAxisSummary {
-        name: n.to_owned(),
-        enum_name: e.to_owned(),
-        cases: cases.iter().map(|&s| s.to_owned()).collect(),
-        default: Some(def.to_owned()),
-    };
-    match name {
-        "ButtonRecipe" => Some(ComponentRecipeSummary {
-            name: name.to_owned(),
-            slots: vec!["root".into(), "label".into(), "icon".into()],
-            axes: vec![
-                mk_ax("variant", "ButtonVariant", &["Primary", "Secondary", "Ghost", "Destructive", "Outline", "Glass"], "Primary"),
-                mk_ax("size", "ButtonSize", &["Sm", "Md", "Lg"], "Md"),
-                mk_ax("disabled", "bool", &["false", "true"], "false"),
-                mk_ax("loading", "bool", &["false", "true"], "false"),
-            ],
-        }),
-        "BadgeRecipe" => Some(ComponentRecipeSummary {
-            name: name.to_owned(),
-            slots: vec!["root".into(), "label".into()],
-            axes: vec![
-                mk_ax("variant", "BadgeVariant", &["Neutral", "Accent", "Success", "Warning", "Danger", "Hairline"], "Neutral"),
-                mk_ax("subtle", "bool", &["false", "true"], "false"),
-            ],
-        }),
-        "CardRecipe" => Some(ComponentRecipeSummary {
-            name: name.to_owned(),
-            slots: vec!["root".into()],
-            axes: vec![mk_ax("variant", "CardVariant", &["Elevated", "Outlined", "Subtle"], "Elevated")],
-        }),
-        _ => None,
+    // Parse real library `recipe!` definitions directly from caller-provided source catalog
+    // slices (e.g. `nativeview_ui::source::RECIPE_FILES`), with zero hand-copied tables.
+    for &src in library_sources {
+        if !src.contains(target_name) {
+            continue;
+        }
+        let Ok(tables) = LexTables::tokenize(src) else { continue };
+        let lex = tables.lex(src);
+        for rec in parse_recipes(&lex) {
+            if rec.name == target_name {
+                return Some(summarize_recipe(project, None, &rec, library_sources, depth));
+            }
+        }
     }
+    None
 }

@@ -31,7 +31,11 @@ impl Sources {
         };
         let summary = self
             .project
-            .inspect_component(&def_path, def_offset)
+            .inspect_component_with_library_recipes(
+                &def_path,
+                def_offset,
+                nativeview_ui::source::RECIPE_FILES,
+            )
             .map_err(|e| e.to_string())?;
         let def_file = relative_display_path(&summary.path);
         let shared = summary

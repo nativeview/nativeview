@@ -33,6 +33,8 @@ fn devtools_component_page_toggle_and_surroundings_controls_drive_protocol() {
     let card_place = place("src/card.rs", 10, 8);
     let card_place_t = card_place.clone();
 
+    let mock_surr = Rc::new(Cell::new(ComponentPageSurroundings::default()));
+    let mock_surr_t = Rc::clone(&mock_surr);
     let transport = Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| {
         sent_t.borrow_mut().push(req.clone());
         match req {
@@ -121,22 +123,27 @@ fn devtools_component_page_toggle_and_surroundings_controls_drive_protocol() {
             }
             DevToolsRequest::SetComponentPage(ComponentPageRequest::Open {
                 surroundings, ..
-            }) => DevToolsResponse::ComponentPage(ComponentPageStatus {
-                open: true,
-                component: Some("KpiCard".into()),
-                defined: Some(card_place_t.clone()),
-                active_uses: 2,
-                repeatable: true,
-                missing_inputs: vec![],
-                axes: vec![ComponentPageAxisInfo {
-                    name: "variant".into(),
-                    is_bool: false,
-                    cases: vec!["Default".into(), "Compact".into()],
-                    active_case: Some(0),
-                }],
-                surroundings: *surroundings,
-            }),
+            }) => {
+                mock_surr_t.set(*surroundings);
+                DevToolsResponse::ComponentPage(ComponentPageStatus {
+                    open: true,
+                    component: Some("KpiCard".into()),
+                    defined: Some(card_place_t.clone()),
+                    active_uses: 2,
+                    repeatable: true,
+                    missing_inputs: vec![],
+                    axes: vec![ComponentPageAxisInfo {
+                        name: "variant".into(),
+                        is_bool: false,
+                        cases: vec!["Default".into(), "Compact".into()],
+                        active_case: Some(0),
+                    }],
+                    surroundings: *surroundings,
+                    overlay_root: Some(900),
+                })
+            }
             DevToolsRequest::SetComponentPage(ComponentPageRequest::UpdateSurroundings(surr)) => {
+                mock_surr_t.set(*surr);
                 DevToolsResponse::ComponentPage(ComponentPageStatus {
                     open: true,
                     component: Some("KpiCard".into()),
@@ -146,6 +153,7 @@ fn devtools_component_page_toggle_and_surroundings_controls_drive_protocol() {
                     missing_inputs: vec![],
                     axes: vec![],
                     surroundings: *surr,
+                    overlay_root: Some(900),
                 })
             }
             DevToolsRequest::SetComponentPage(ComponentPageRequest::Status) => {
@@ -157,7 +165,8 @@ fn devtools_component_page_toggle_and_surroundings_controls_drive_protocol() {
                     repeatable: true,
                     missing_inputs: vec![],
                     axes: vec![],
-                    surroundings: ComponentPageSurroundings::default(),
+                    surroundings: mock_surr_t.get(),
+                    overlay_root: Some(900),
                 })
             }
             DevToolsRequest::SetComponentPage(ComponentPageRequest::Close) => {
@@ -349,11 +358,13 @@ fn devtools_component_page_ancestor_picker_and_in_app_close_and_selection_sync()
                 missing_inputs: vec![],
                 axes: vec![],
                 surroundings: *surroundings,
+                overlay_root: Some(900),
             })
         }
         DevToolsRequest::SetComponentPage(ComponentPageRequest::Status) => {
             DevToolsResponse::ComponentPage(ComponentPageStatus {
                 open: app_open_t.get(),
+                overlay_root: app_open_t.get().then_some(900),
                 ..ComponentPageStatus::default()
             })
         }
@@ -412,4 +423,178 @@ fn devtools_component_page_ancestor_picker_and_in_app_close_and_selection_sync()
     panel.run_in_runtime(|| state.select_node(4));
     assert!(!panel.run_in_runtime(|| state.component_page_open()));
     assert_eq!(close_count.get(), 1);
+}
+
+/// #4, #12, LOW #14:
+/// - Selecting a node INSIDE the open Component Page overlay keeps the page alive (zero Close/re-Open);
+/// - Toggling `interactive` in-app then clicking Dark in DevTools preserves `interactive == true`;
+/// - Open/Status errors leave `component_page_open() == false` and populate `status_error`;
+/// - Stacked `Pressable > Pressable` pills send distinct `stack_index: Some(2)` vs `Some(3)`.
+#[test]
+fn devtools_overlay_selection_preserves_page_syncs_interactive_errors_and_stack_index() {
+    let app_surr = Rc::new(Cell::new(ComponentPageSurroundings::default()));
+    let open_calls: Rc<RefCell<Vec<(Option<u32>, Option<u16>)>>> = Rc::new(RefCell::new(Vec::new()));
+    let close_calls = Rc::new(Cell::new(0u32));
+    let fail_next_open = Rc::new(Cell::new(false));
+
+    let surr_t = Rc::clone(&app_surr);
+    let opens_t = Rc::clone(&open_calls);
+    let closes_t = Rc::clone(&close_calls);
+    let fail_t = Rc::clone(&fail_next_open);
+
+    let press_place = place("src/pressable.rs", 12, 8);
+    let btn_place = place("src/button.rs", 40, 8);
+
+    let transport = Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| match req {
+        DevToolsRequest::GetTree { .. } => DevToolsResponse::Tree(TreeSnapshot {
+            viewport_w: 800.0,
+            viewport_h: 600.0,
+            scale_factor: 1.0,
+            total_live_nodes: 4,
+            overlay_flags: 0,
+            selected_node: Some(2),
+            hovered_node: None,
+            nodes: vec![
+                TreeNodeInfo {
+                    node_id: 1, parent_id: 0, depth: 0, child_count: 2,
+                    primary_table: "container".into(), component: None, test_id: None,
+                    text_preview: None, place: None, rect: None, warnings: 0, dirty_commits: 0, has_overrides: false,
+                },
+                TreeNodeInfo {
+                    node_id: 2, parent_id: 1, depth: 1, child_count: 0,
+                    primary_table: "container".into(), component: Some("Button".into()), test_id: Some("app-btn".into()),
+                    text_preview: None, place: Some(btn_place.clone()), rect: None, warnings: 0, dirty_commits: 0, has_overrides: false,
+                },
+                TreeNodeInfo {
+                    node_id: 900, parent_id: 1, depth: 1, child_count: 1,
+                    primary_table: "container".into(), component: None, test_id: Some("nv-comp-page-overlay".into()),
+                    text_preview: None, place: None, rect: None, warnings: 0, dirty_commits: 0, has_overrides: false,
+                },
+                TreeNodeInfo {
+                    node_id: 905, parent_id: 900, depth: 2, child_count: 0,
+                    primary_table: "container".into(), component: None, test_id: Some("nv-comp-page-preview::app-btn".into()),
+                    text_preview: None, place: Some(btn_place.clone()), rect: None, warnings: 0, dirty_commits: 0, has_overrides: false,
+                },
+            ],
+        }),
+        DevToolsRequest::GetNodeDetail { node_id: 2, .. } => DevToolsResponse::NodeDetail(NodeDetailInfo {
+            node_id: 2, parent_id: 1, children: vec![], primary_table: "container".into(),
+            test_id: Some("app-btn".into()),
+            components: vec![
+                ComponentUse { name: "Button".into(), defined: Some(btn_place.clone()), used: None, inputs: vec![] },
+                ComponentUse { name: "Pressable".into(), defined: Some(press_place.clone()), used: None, inputs: vec![] },
+                ComponentUse { name: "Pressable".into(), defined: Some(press_place.clone()), used: None, inputs: vec![] },
+            ],
+            place: Some(btn_place.clone()), rect: None, box_edges: None, warnings: 0,
+            stacking_reasons: 0, z_index: None, dirty_commits: 0, paint_reemits: 0,
+            layout_commits: 0, forced_pseudo: 0, overridden_fields: vec![], tables: vec![],
+        }),
+        DevToolsRequest::GetNodeDetail { node_id: 905, .. } => DevToolsResponse::NodeDetail(NodeDetailInfo {
+            node_id: 905, parent_id: 900, children: vec![], primary_table: "container".into(),
+            test_id: Some("nv-comp-page-preview::app-btn".into()),
+            components: vec![],
+            place: Some(btn_place.clone()), rect: None, box_edges: None, warnings: 0,
+            stacking_reasons: 0, z_index: None, dirty_commits: 0, paint_reemits: 0,
+            layout_commits: 0, forced_pseudo: 0, overridden_fields: vec![], tables: vec![],
+        }),
+        DevToolsRequest::SetComponentPage(ComponentPageRequest::Open {
+            node_id,
+            stack_index,
+            surroundings,
+            ..
+        }) => {
+            if fail_t.replace(false) {
+                return DevToolsResponse::Error {
+                    code: 500,
+                    message: "scope died during open".into(),
+                };
+            }
+            opens_t.borrow_mut().push((*node_id, *stack_index));
+            surr_t.set(*surroundings);
+            DevToolsResponse::ComponentPage(ComponentPageStatus {
+                open: true,
+                component: Some("Button".into()),
+                overlay_root: Some(900),
+                surroundings: *surroundings,
+                ..ComponentPageStatus::default()
+            })
+        }
+        DevToolsRequest::SetComponentPage(ComponentPageRequest::UpdateSurroundings(surr)) => {
+            surr_t.set(*surr);
+            DevToolsResponse::ComponentPage(ComponentPageStatus {
+                open: true,
+                component: Some("Button".into()),
+                overlay_root: Some(900),
+                surroundings: *surr,
+                ..ComponentPageStatus::default()
+            })
+        }
+        DevToolsRequest::SetComponentPage(ComponentPageRequest::Status) => {
+            DevToolsResponse::ComponentPage(ComponentPageStatus {
+                open: true,
+                component: Some("Button".into()),
+                overlay_root: Some(900),
+                surroundings: surr_t.get(),
+                ..ComponentPageStatus::default()
+            })
+        }
+        DevToolsRequest::SetComponentPage(ComponentPageRequest::Close) => {
+            closes_t.set(closes_t.get() + 1);
+            DevToolsResponse::ComponentPage(ComponentPageStatus::default())
+        }
+        _ => DevToolsResponse::Ack { ok: true, message: "ok".into() },
+    })));
+
+    let state_slot: Rc<RefCell<Option<DevToolsState>>> = Rc::new(RefCell::new(None));
+    let state_init = Rc::clone(&state_slot);
+    let mut panel = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let state = DevToolsState::new(transport, DevToolsDockMode::Right, DevToolsCallbacks::default());
+        *state_init.borrow_mut() = Some(state.clone());
+        Node::new().child(devtools_view(state))
+    });
+    panel.reconcile(FrameId(1));
+    let state = state_slot.borrow().clone().unwrap();
+
+    // Open Component Page on `Button` (index 0).
+    panel.run_in_runtime(|| state.open_component_page());
+    assert!(panel.run_in_runtime(|| state.component_page_open()));
+    assert_eq!(open_calls.borrow().as_slice(), [(Some(2), Some(0))]);
+
+    // LOW #14: Selecting stacked Pressable index 1 vs index 2 sends distinct `stack_index`!
+    panel.run_in_runtime(|| state.select_component_page_target(1));
+    panel.run_in_runtime(|| state.select_component_page_target(2));
+    assert_eq!(
+        open_calls.borrow().as_slice(),
+        [(Some(2), Some(0)), (Some(2), Some(1)), (Some(2), Some(2))]
+    );
+
+    // #4: Selecting preview node 905 INSIDE overlay 900 keeps the Component Page open untouched!
+    let opens_before = open_calls.borrow().len();
+    panel.run_in_runtime(|| state.select_node(905));
+    assert!(panel.run_in_runtime(|| state.component_page_open()));
+    assert_eq!(open_calls.borrow().len(), opens_before, "selecting inside overlay must not re-open");
+    assert_eq!(close_calls.get(), 0, "selecting inside overlay must not close the Component Page");
+    assert_eq!(panel.run_in_runtime(|| state.selected_id.get()), Some(905));
+
+    // #12a: Simulate user toggling Interactive ON in-app, then clicking Dark in DevTools ->
+    // DevTools syncs `interactive: true` before sending Dark!
+    let mut in_app = app_surr.get();
+    in_app.interactive = true;
+    app_surr.set(in_app);
+    panel.run_in_runtime(|| state.set_component_page_dark(Some(true)));
+    assert_eq!(app_surr.get().dark, Some(true));
+    assert!(
+        app_surr.get().interactive,
+        "clicking Dark in DevTools must preserve in-app interactive=true"
+    );
+
+    // #12b: Open returning an Error sets open = false and preserves status_error!
+    panel.run_in_runtime(|| state.select_node(2));
+    fail_next_open.set(true);
+    panel.run_in_runtime(|| state.open_component_page());
+    assert!(!panel.run_in_runtime(|| state.component_page_open()));
+    assert_eq!(
+        panel.run_in_runtime(|| state.status_error.get()).as_deref(),
+        Some("scope died during open")
+    );
 }

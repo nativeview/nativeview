@@ -304,13 +304,15 @@ pub(crate) fn module_match_rank(
     }
 }
 
-/// Collects every `use` item inside `[start..end)` returning:
+/// Collects every `use` (or `pub use` when `pub_only` is `true`) item directly inside
+/// `[start..end)` returning:
 /// - `named`: `(module_prefix, original_ident, local_alias)` tuples
 /// - `globs`: `module_prefix` lists from `use foo::bar::*;`
 pub(crate) fn collect_all_use_imports(
     lex: &Lex<'_>,
     start: usize,
     end: usize,
+    pub_only: bool,
 ) -> (Vec<(Vec<String>, String, String)>, Vec<Vec<String>>) {
     let mut named = Vec::new();
     let mut globs = Vec::new();
@@ -321,11 +323,12 @@ pub(crate) fn collect_all_use_imports(
             continue;
         }
         if lex.is_ident(i, "use") {
+            let is_pub = is_pub_before(lex, start, i);
             let mut semi = i + 1;
             while semi < end && !lex.is_punct(semi, b';') {
                 semi = lex.step_over(semi);
             }
-            if semi < end {
+            if semi < end && (!pub_only || is_pub) {
                 collect_all_use_tree(lex, i + 1, semi, &mut Vec::new(), &mut named, &mut globs);
             }
             i = semi + 1;

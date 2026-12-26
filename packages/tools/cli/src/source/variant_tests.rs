@@ -399,4 +399,35 @@ pub fn StatCard(
     assert_eq!(info.uses.len(), 1);
     assert_eq!(info.uses[0].args.len(), 2);
     assert_eq!(info.shared.len(), 1);
+
+    // Verify `for nativeview_ui::recipes::ButtonRecipe` resolves directly from
+    // `nativeview_ui::source::RECIPE_FILES` (including `spinner`, `skin`, `terminal`, zero hand-copied table!).
+    let btn_path = app_dir.join("pill_button.rs");
+    let btn_src = r#"recipe! {
+    pub struct PillButtonRecipe for nativeview_ui::recipes::ButtonRecipe {
+        base: { root: "rounded-full" },
+    }
+}
+
+#[component]
+pub fn PillButton() -> impl View {
+    let look = PillButtonRecipeProps::default();
+    view! { Node(class: PillButtonRecipe.root(look)) }
+}
+"#;
+    fs::write(&btn_path, btn_src).unwrap();
+    files.insert(btn_path, btn_src.to_owned());
+    sources.lock().adopt_build(&files);
+
+    let resp_btn = sources.serve(
+        SourceRequest::Component(ComponentQuery::Name("PillButton".into())),
+        &triggers,
+    );
+    let DevToolsResponse::Component(btn_info) = resp_btn else {
+        panic!("expected Component response, got {resp_btn:?}");
+    };
+    let btn_rec = btn_info.recipe.expect("PillButtonRecipe");
+    assert!(btn_rec.slots.contains(&"spinner".to_owned()), "missing spinner slot: {:?}", btn_rec.slots);
+    assert!(btn_rec.axes.iter().any(|a| a.name == "skin"), "missing skin axis: {:?}", btn_rec.axes);
+    assert!(btn_rec.axes.iter().any(|a| a.name == "terminal"), "missing terminal axis: {:?}", btn_rec.axes);
 }

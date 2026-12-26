@@ -378,3 +378,192 @@ pub fn ExtendedPanel() -> impl View {
     assert_eq!(ext_rec.slots, vec!["root", "title", "footer"]);
     assert_eq!(ext_rec.axes.len(), 2);
 }
+
+#[test]
+fn inspect_component_reexports_local_imports_inline_mods_for_target_and_library_sources() {
+    // 1. Re-exports (`pub use`), local `use` inside fn body, and same-file inline `mod` separation!
+    let mut project = Project::new();
+    let ui_inner = Path::new("app/src/ui/inner.rs");
+    let ui_mod = Path::new("app/src/ui/mod.rs");
+    let page = Path::new("app/src/page.rs");
+    let dual_inline = Path::new("app/src/dual.rs");
+
+    project.insert(
+        ui_inner,
+        r#"
+use nativeview_view::{component, view, View};
+#[component]
+pub fn Card(title: &'static str) -> impl View {
+    view! { Node { Text(title) } }
+}
+"#,
+    );
+    project.insert(
+        ui_mod,
+        r#"
+pub mod inner;
+pub use inner::Card;
+"#,
+    );
+    project.insert(
+        page,
+        r#"
+use nativeview_view::view;
+
+fn uses_reexport_locally() {
+    use crate::ui::Card;
+    let _ = view! { Card(title: "local-use") };
+}
+
+fn uses_reexport_qualified() {
+    let _ = view! { crate::ui::Card(title: "qualified-reexport") };
+}
+"#,
+    );
+    project.insert(
+        dual_inline,
+        r#"
+mod alpha {
+    use nativeview_view::{component, view, View};
+    #[component]
+    pub fn Card(title: &'static str) -> impl View {
+        view! { Node { Text(title) } }
+    }
+    pub fn demo() {
+        let _ = view! { Card(title: "alpha-only") };
+    }
+}
+
+mod beta {
+    use nativeview_view::{component, view, View};
+    #[component]
+    pub fn Card(title: &'static str) -> impl View {
+        view! { Node { Text(title) } }
+    }
+    pub fn demo() {
+        let _ = view! { Card(title: "beta-only") };
+    }
+}
+"#,
+    );
+
+    let inner_off = project.document(ui_inner).unwrap().text().find("fn Card").unwrap() + 3;
+    let ui_info = project.inspect_component(ui_inner, inner_off).unwrap();
+    assert_eq!(
+        ui_info.uses.len(),
+        2,
+        "must find both local `use crate::ui::Card` and qualified `crate::ui::Card` through `pub use`: {:?}",
+        ui_info.uses
+    );
+    assert!(ui_info.uses.iter().all(|u| u.path == page));
+
+    let dual_text = project.document(dual_inline).unwrap().text();
+    let alpha_off = dual_text.find("fn Card").unwrap() + 3;
+    let alpha_info = project.inspect_component(dual_inline, alpha_off).unwrap();
+    assert_eq!(alpha_info.uses.len(), 1, "alpha::Card must not include beta::Card uses: {:?}", alpha_info.uses);
+    assert_eq!(alpha_info.uses[0].args, vec![("title".into(), "\"alpha-only\"".into())]);
+
+    // 2. `for Target` override preserves `Target`'s `default` AND `enum_name` even on full override!
+    let mut rec_proj = Project::new();
+    let base = Path::new("app/src/base_rec.rs");
+    let over = Path::new("app/src/over_rec.rs");
+    rec_proj.insert(
+        base,
+        r#"
+use nativeview_style::recipe;
+recipe! {
+    pub struct BaseRecipe {
+        slots: { root, icon },
+        base: { root: "p-2" },
+        variants: {
+            variant: {
+                Primary => { root: "bg-primary" },
+                Secondary => { root: "bg-secondary" },
+            },
+        },
+        default_variants: {
+            variant: Secondary,
+        },
+    }
+}
+"#,
+    );
+    rec_proj.insert(
+        over,
+        r#"
+use nativeview_style::recipe;
+use nativeview_view::{component, view, View};
+use crate::base_rec::BaseRecipe;
+
+recipe! {
+    pub struct FullRecipe for BaseRecipe {
+        variants: {
+            variant: {
+                Primary => { root: "bg-primary/90" },
+                Secondary => { root: "bg-secondary/90" },
+            },
+        },
+    }
+}
+
+#[component]
+pub fn FullChip() -> impl View {
+    let look = FullRecipeProps::default();
+    view! { Node(class: FullRecipe.root(look)) }
+}
+"#,
+    );
+    let (fp, foff) = rec_proj.find_component_by_name("FullChip").unwrap();
+    let full_info = rec_proj.inspect_component(&fp, foff).unwrap();
+    let full_rec = full_info.recipe.expect("FullRecipe");
+    assert_eq!(full_rec.axes[0].enum_name, "BaseVariant", "for Target must preserve Target's enum_name");
+    assert_eq!(
+        full_rec.axes[0].default.as_deref(),
+        Some("Secondary"),
+        "for Target must preserve Target's default variant"
+    );
+
+    // 3. Single-source library recipe resolution via caller-provided source slices (zero hand-copied tables!).
+    let mut lib_proj = Project::new();
+    let app_btn = Path::new("app/src/my_btn.rs");
+    lib_proj.insert(
+        app_btn,
+        r#"
+use nativeview_style::recipe;
+use nativeview_view::{component, view, View};
+recipe! {
+    pub struct MyButtonRecipe for nativeview_ui::recipes::ButtonRecipe {
+        base: { root: "rounded-full" },
+    }
+}
+#[component]
+pub fn MyButton() -> impl View {
+    let look = MyButtonRecipeProps::default();
+    view! { Node(class: MyButtonRecipe.root(look)) }
+}
+"#,
+    );
+    let lib_src = r#"
+use nativeview_style::recipe;
+recipe! {
+    pub struct ButtonRecipe {
+        slots: { root, label, icon, spinner },
+        base: { root: "flex" },
+        variants: {
+            variant: crate::ButtonVariant { Primary => {}, Ghost => {} },
+            skin: crate::Skin { Shadcn => {}, Soft => {} },
+            terminal: bool { false => {}, true => {} },
+        },
+        default_variants: { variant: Primary, terminal: false },
+    }
+}
+"#;
+    let (bp, boff) = lib_proj.find_component_by_name("MyButton").unwrap();
+    let lib_info = lib_proj
+        .inspect_component_with_library_recipes(&bp, boff, &[lib_src])
+        .unwrap();
+    let lib_rec = lib_info.recipe.expect("MyButtonRecipe");
+    assert_eq!(lib_rec.slots, vec!["root", "label", "icon", "spinner"]);
+    assert!(lib_rec.axes.iter().any(|a| a.name == "skin"));
+    assert!(lib_rec.axes.iter().any(|a| a.name == "terminal"));
+}
