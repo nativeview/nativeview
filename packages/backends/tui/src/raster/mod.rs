@@ -326,12 +326,9 @@ impl PixelPresenter {
 
         match self.protocol {
             RasterProtocol::Unicode(mode) => paint_blocks(grid, world, clip, pixels, mode, opacity),
-            RasterProtocol::KittyShm => {
-                self.present_kitty(grid, world, clip, pixels, opacity, stable_key, KittyTransport::Shm)
+            RasterProtocol::KittyShm | RasterProtocol::KittyDirect => {
+                self.present_kitty(grid, world, clip, pixels, opacity, stable_key)
             }
-            RasterProtocol::KittyDirect => self.present_kitty(
-                grid, world, clip, pixels, opacity, stable_key, KittyTransport::DirectZlib,
-            ),
             RasterProtocol::Iterm2 => {
                 self.present_direct(grid, world, clip, pixels, opacity, stable_key, false)
             }
@@ -363,7 +360,6 @@ impl PixelPresenter {
                     > self.config.max_upload_bytes_per_frame)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn present_kitty(
         &mut self,
         grid: &mut CellGrid,
@@ -372,7 +368,6 @@ impl PixelPresenter {
         pixels: &PixelBuffer<'_>,
         opacity: f32,
         stable_key: u64,
-        transport: KittyTransport,
     ) -> bool {
         if world.width > MAX_PLACEHOLDER_DIM
             || world.height > MAX_PLACEHOLDER_DIM
@@ -411,7 +406,12 @@ impl PixelPresenter {
             id,
             world.width,
             world.height,
-            transport,
+            #[cfg(unix)]
+            if self.protocol == RasterProtocol::KittyShm {
+                KittyTransport::Shm
+            } else {
+                KittyTransport::DirectZlib
+            },
             self.tmux_passthrough,
             &mut self.kitty_scratch,
             #[cfg(unix)]
