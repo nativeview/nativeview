@@ -9,7 +9,7 @@ pub use http::{
     HttpError, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MockHttpTransport,
     RecordedRequest, RetryPolicy,
 };
-pub use secret::{sanitize_secrets, EnvLookup, MapEnv, OsEnv, SecretValue};
+pub use secret::{redact_signed_url, sanitize_secrets, EnvLookup, MapEnv, OsEnv, SecretValue};
 
 /// Percent-encodes a single URI query value or path segment per RFC 3986 unreserved characters.
 #[must_use]

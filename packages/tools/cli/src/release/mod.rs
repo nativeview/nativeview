@@ -12,6 +12,7 @@ pub mod crypto;
 pub mod delta;
 pub mod emitters;
 pub mod keygen;
+pub mod layout;
 pub mod manifest;
 pub mod ota;
 mod sigv4;
@@ -32,20 +33,21 @@ pub use crypto::{
 };
 pub use delta::{
     apply_nvdelta, apply_nvdelta_file, create_nvdelta, parse_nvdelta_header, run_delta,
-    DeltaArtifactReport, DeltaIndex, DeltaIndexEntry, DeltaMode, DeltaOptions, DeltaSummary,
-    NvDeltaHeader, DEFAULT_DELTA_ZSTD_LEVEL, DELTA_INDEX_FILENAME, NVDELTA_HEADER_LEN,
-    NVDELTA_MAGIC, NVDELTA_VERSION,
+    validate_delta_target_len, DeltaArtifactReport, DeltaIndex, DeltaIndexEntry, DeltaMode,
+    DeltaOptions, DeltaSummary, NvDeltaHeader, DEFAULT_DELTA_ZSTD_LEVEL, DELTA_INDEX_FILENAME,
+    MAX_DELTA_TARGET_BYTES, NVDELTA_HEADER_LEN, NVDELTA_MAGIC, NVDELTA_VERSION,
 };
 pub use emitters::{
     build_sw_manifest_from_dir, build_sw_manifest_from_precache, normalize_msix_arch,
     render_appinstaller_xml, semver_to_msix_version, should_exclude_from_sw_precache,
-    AppInstallerXmlOptions, SwManifest, SwPrecacheEntry, DEFAULT_SW_STRATEGY,
+    AppInstallerXmlOptions, MsixPackageIdentity, SwManifest, SwPrecacheEntry, DEFAULT_SW_STRATEGY,
     SW_MANIFEST_FILENAME, SW_MANIFEST_SCHEMA_VERSION, SW_SCRIPT_FILENAME,
 };
 pub use keygen::{
     run_keygen, run_keygen_with_material, update_manifest_updater_pubkey, KeygenOptions,
     KeygenReport,
 };
+pub use layout::{expand_layout_template, LayoutVars, ReleasePublicationLayout};
 pub use manifest::{
     build_signed_envelope_json, canonical_target_platform, run_manifest,
     verify_native_manifest_bytes, verify_signed_envelope_bytes, AppInstallerEmitConfig,

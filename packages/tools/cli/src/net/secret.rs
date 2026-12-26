@@ -95,3 +95,13 @@ pub fn sanitize_secrets(text: &str, secrets: &[&SecretValue]) -> String {
     }
     out
 }
+
+/// Redacts query parameters from signed/credential-bearing URLs (such as Azure SAS `fileUploadUrl`,
+/// Google Play resumable upload `Location` URIs, or pre-signed S3 URLs) before logging or `Debug`.
+#[must_use]
+pub fn redact_signed_url(url: &str) -> String {
+    match url.split_once('?') {
+        Some((base, _)) => format!("{base}?<redacted-query>"),
+        None => url.to_owned(),
+    }
+}

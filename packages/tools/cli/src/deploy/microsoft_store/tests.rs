@@ -1,0 +1,222 @@
+//! Unit tests for Microsoft Store safe pending-submission preservation, architecture-scoped
+//! package replacement, writable payload sanitization, and dry-run plan reporting.
+
+use std::fs;
+use std::time::Duration;
+
+use nativeview_cli::manifest::NvManifest;
+use serde_json::{json, Value};
+
+use crate::net::{HttpBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
+
+use super::payload::{
+    classify_msix_arch, update_submission_packages, MsixArchKey, WritableStoreSubmission,
+    READ_ONLY_SUBMISSION_FIELDS,
+};
+use super::MicrosoftStoreDeployProvider;
+use super::super::{DeployArtifact, DeployOptions, DeployProvider};
+
+fn ms_env() -> MapEnv {
+    MapEnv::from_pairs(&[
+        ("NV_MS_STORE_TENANT_ID", "tenant-1"),
+        ("NV_MS_STORE_CLIENT_ID", "client-1"),
+        ("NV_MS_STORE_CLIENT_SECRET", "SECRET_MS_CRED"),
+        ("NV_MS_STORE_APP_ID", "9NBLGGH4R315"),
+    ])
+}
+
+fn zero_retry() -> RetryPolicy {
+    RetryPolicy { max_attempts: 3, base_delay: Duration::ZERO, max_delay: Duration::ZERO }
+}
+
+fn body_json(body: &HttpBody) -> Value {
+    match body {
+        HttpBody::Bytes(b) => serde_json::from_slice(b).expect("valid JSON body"),
+        other => panic!("expected HttpBody::Bytes, got {other:?}"),
+    }
+}
+
+#[test]
+fn microsoft_store_preserves_pending_submission_by_default_and_replaces_only_with_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let msix = dir.path().join("Acme_2.0.0_x64.msix");
+    fs::write(&msix, b"MSIX-X64").unwrap();
+
+    let mut opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "2.0.0");
+    opts.artifacts = vec![DeployArtifact::from_path(&msix).unwrap()];
+    opts.retry_policy = zero_retry();
+    assert!(!opts.replace_pending, "replace_pending MUST default to false");
+
+    let provider = MicrosoftStoreDeployProvider::new();
+
+    // 1. Default (replace_pending=false): fails cleanly with pending submission ID, ZERO DELETEs!
+    let mut mock = MockHttpTransport::new();
+    mock.push_json(200, &json!({"access_token": "tok"}), vec![])
+        .push_json(
+            200,
+            &json!({"id": "9NBLGGH4R315", "pendingApplicationSubmission": {"id": "sub-pending-99"}}),
+            vec![],
+        );
+
+    let err = provider.deploy(&opts, &ms_env(), &mut mock).unwrap_err();
+    assert!(err.contains("sub-pending-99"), "{err}");
+    assert!(err.contains("--replace-pending"), "{err}");
+    assert!(
+        mock.requests().iter().all(|r| r.method != HttpMethod::Delete),
+        "must NEVER DELETE pending submission when replace_pending=false"
+    );
+
+    // 2. Dry-run plan reports pending submission preservation policy and arch replacement scope.
+    let plan = provider.plan(&opts, &ms_env()).unwrap();
+    let plan_txt = format!("{} | {}", plan.summary, plan.actions.join(" | "));
+    assert!(plan_txt.contains("replace_pending=false"), "{plan_txt}");
+    assert!(plan_txt.contains("preserve existing pending submission"), "{plan_txt}");
+    assert!(plan_txt.contains("Acme_2.0.0_x64.msix (x64)"), "{plan_txt}");
+    assert!(plan_txt.contains("replace only existing packages matching arch [x64]"), "{plan_txt}");
+    assert!(plan_txt.contains("keep all other architectures"), "{plan_txt}");
+}
+
+#[test]
+fn microsoft_store_replaces_only_matching_arch_and_strips_readonly_fields_on_put() {
+    assert_eq!(classify_msix_arch(Some("x86_64"), "App.msix"), MsixArchKey::X64);
+    assert_eq!(classify_msix_arch(Some("aarch64"), "App.msix"), MsixArchKey::Arm64);
+    assert_eq!(classify_msix_arch(None, "App_1.0.0_arm64.msix"), MsixArchKey::Arm64);
+    assert_eq!(classify_msix_arch(None, "App_1.0.0.msixbundle"), MsixArchKey::Bundle);
+
+    let dir = tempfile::tempdir().unwrap();
+    let x64_msix = dir.path().join("Acme_2.0.0_x64.msix");
+    fs::write(&x64_msix, b"MSIX-V2-X64").unwrap();
+
+    let mut x64_art = DeployArtifact::from_path(&x64_msix).unwrap();
+    x64_art.arch = Some("x86_64".to_owned());
+
+    let mut opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "2.0.0");
+    opts.artifacts = vec![x64_art];
+    opts.retry_policy = zero_retry();
+
+    let mut mock = MockHttpTransport::new();
+    mock.push_json(200, &json!({"access_token": "tok"}), vec![])
+        .push_json(200, &json!({"id": "9NBLGGH4R315"}), vec![])
+        .push_json(
+            201,
+            &json!({
+                "id": "sub-202",
+                "fileUploadUrl": "https://blob.core.windows.net/uploads/sub.zip?sig=SECRET_SAS_XYZ",
+                "status": "PendingCommit",
+                "statusDetails": {"errors": [], "warnings": []},
+                "applicationId": "9NBLGGH4R315",
+                "createdDate": "2026-12-25T00:00:00Z",
+                "pricing": {"priceId": "Free"},
+                "listings": {"en-us": {"baseListing": {"title": "Acme"}}},
+                "applicationPackages": [
+                    {"fileName": "Acme_1.0.0_x64.msix", "architecture": "x64", "fileStatus": "Uploaded"},
+                    {"fileName": "Acme_1.0.0_arm64.msix", "architecture": "arm64", "fileStatus": "Uploaded"}
+                ]
+            }),
+            vec![],
+        )
+        .push_json(201, &Value::Null, vec![])
+        .push_json(200, &json!({"id": "sub-202"}), vec![])
+        .push_json(202, &json!({"status": "CommitStarted"}), vec![]);
+
+    let out = MicrosoftStoreDeployProvider::new()
+        .deploy(&opts, &ms_env(), &mut mock)
+        .unwrap();
+    assert_eq!(mock.remaining(), 0);
+    assert!(
+        out.notes.iter().any(|n| n.contains("kept=[Acme_1.0.0_arm64.msix (arm64)]")),
+        "outcome notes should record kept arm64 package: {:?}",
+        out.notes
+    );
+
+    let put_body = body_json(&mock.requests()[4].body);
+    // Read-only & credential-bearing fields MUST be stripped before PUT!
+    for ro in READ_ONLY_SUBMISSION_FIELDS {
+        assert!(
+            put_body.get(*ro).is_none(),
+            "read-only field '{ro}' leaked into PUT submission body: {put_body}"
+        );
+    }
+    // Pricing & listings preserved verbatim.
+    assert_eq!(put_body["pricing"]["priceId"], json!("Free"));
+    assert_eq!(put_body["listings"]["en-us"]["baseListing"]["title"], json!("Acme"));
+
+    // Existing x64 -> PendingDelete; existing arm64 -> KEPT as Uploaded; new x64 -> PendingUpload!
+    let pkgs = put_body["applicationPackages"].as_array().unwrap();
+    assert_eq!(pkgs.len(), 3);
+    assert_eq!(pkgs[0]["fileName"], json!("Acme_1.0.0_x64.msix"));
+    assert_eq!(pkgs[0]["fileStatus"], json!("PendingDelete"));
+    assert_eq!(pkgs[1]["fileName"], json!("Acme_1.0.0_arm64.msix"));
+    assert_eq!(pkgs[1]["fileStatus"], json!("Uploaded"));
+    assert_eq!(pkgs[2]["fileName"], json!("Acme_2.0.0_x64.msix"));
+    assert_eq!(pkgs[2]["fileStatus"], json!("PendingUpload"));
+}
+
+#[test]
+fn msixbundle_replaces_all_per_arch_packages_and_writable_wrapper_strips_sas() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("Acme_2.0.0.msixbundle");
+    fs::write(&bundle, b"BUNDLE").unwrap();
+    let art = DeployArtifact::from_path(&bundle).unwrap();
+
+    let mut sub = json!({
+        "id": "sub-1",
+        "fileUploadUrl": "https://blob.core.windows.net/x.zip?sig=TOPSECRET",
+        "status": "PendingCommit",
+        "applicationPackages": [
+            {"fileName": "Acme_1.0.0_x64.msix", "architecture": "x64", "fileStatus": "Uploaded"},
+            {"fileName": "Acme_1.0.0_arm64.msix", "architecture": "arm64", "fileStatus": "Uploaded"}
+        ]
+    });
+    let diff = update_submission_packages(&mut sub, false, &[&art], None).unwrap();
+    assert_eq!(diff.replaced.len(), 2);
+    assert!(diff.kept.is_empty());
+    assert_eq!(diff.added, vec!["Acme_2.0.0.msixbundle (bundle)"]);
+
+    let writable = WritableStoreSubmission::from_cloned_submission(&sub)
+        .unwrap()
+        .into_value();
+    assert!(writable.get("fileUploadUrl").is_none());
+    assert!(writable.get("status").is_none());
+    assert!(writable.get("id").is_none());
+    assert!(writable.get("applicationPackages").is_some());
+}
+
+#[test]
+fn microsoft_store_redacts_sas_signature_and_client_secret_on_blob_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let msix = dir.path().join("Acme.msix");
+    fs::write(&msix, b"MSIX").unwrap();
+
+    let mut opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "1.0.0");
+    opts.artifacts = vec![DeployArtifact::from_path(&msix).unwrap()];
+    opts.retry_policy = zero_retry();
+
+    let env = MapEnv::from_pairs(&[
+        ("AZURE_TENANT_ID", "t1"),
+        ("AZURE_CLIENT_ID", "c1"),
+        ("AZURE_CLIENT_SECRET", "SUPER_SECRET_AZURE_CRED"),
+        ("MS_STORE_APP_ID", "APP123"),
+    ]);
+
+    let sas_url = "https://blob.core.windows.net/uploads/sub.zip?sv=2022&sig=SECRET_SAS_TOKEN_999";
+    let mut mock = MockHttpTransport::new();
+    mock.push_json(200, &json!({"access_token": "BEARER_SECRET_XYZ"}), vec![])
+        .push_json(200, &json!({"id": "APP123"}), vec![])
+        .push_json(
+            201,
+            &json!({
+                "id": "sub-err",
+                "fileUploadUrl": sas_url,
+                "applicationPackages": []
+            }),
+            vec![],
+        )
+        .push_json(403, &json!({"message": format!("AuthFailed for {sas_url}")}), vec![]);
+
+    let err = MicrosoftStoreDeployProvider::new().deploy(&opts, &env, &mut mock).unwrap_err();
+    assert!(!err.contains("SECRET_SAS_TOKEN_999"), "SAS signature leaked: {err}");
+    assert!(!err.contains("SUPER_SECRET_AZURE_CRED"), "client secret leaked: {err}");
+    assert!(!err.contains("BEARER_SECRET_XYZ"), "bearer token leaked: {err}");
+    assert!(err.contains("<redacted-query>"), "{err}");
+}

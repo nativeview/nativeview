@@ -1,17 +1,26 @@
 //! Pure-Rust Google Play Android Publisher API v3 deployment provider (`nv deploy google-play`).
 //!
-//! Flow:
-//! 1. Parse Google Service Account JSON from raw JSON, base64-encoded JSON, or file path via
-//!    [`EnvLookup`] + [`SecretValue`].
-//! 2. Mint an `RS256` OAuth2 JWT assertion via [`crate::release::mint_google_service_account_jwt`]
-//!    (`scope = "https://www.googleapis.com/auth/androidpublisher"`) and exchange for a Bearer token.
-//! 3. Execute a transactional Edit:
-//!    - `POST .../edits`
-//!    - Upload `.aab` (`.../bundles?uploadType=media`) or `.apk` (`.../apks?uploadType=media`)
-//!      via streaming [`crate::net::HttpBody::File`]
-//!    - `PUT .../edits/{editId}/tracks/{track}` (with `status`, `versionCodes`, optional
-//!      `userFraction` when `inProgress`, and localized `releaseNotes`)
-//!    - `POST .../edits/{editId}:commit` (deleting the open edit on mid-flight error).
+//! Safety & compliance guarantees:
+//! 1. Typed [`PlayReleaseStatus`] (`Completed`, `Draft`, `InProgress`, `Halted`) with strict
+//!    validation of every `(status, rollout_fraction)` pair — never collapsing `inProgress` or
+//!    `halted` into a boolean `draft` flag or silently emitting `"completed"`.
+//! 2. Pre-upload inspection of merged `AndroidManifest.xml` inside `.aab` / `.apk` archives
+//!    rejecting `android.permission.REQUEST_INSTALL_PACKAGES` BEFORE calling the Google Play API.
+//! 3. Transactional Edits supporting both `uploadType=media` and chunked `uploadType=resumable`
+//!    sessions (`POST ?uploadType=resumable` -> `Location` -> `PUT` chunks with `Content-Range`
+//!    and `308`/`200` `Range` offset handling), deleting uncommitted edits on mid-flight error.
+
+pub(crate) mod inspect;
+pub(crate) mod track;
+pub(crate) mod upload;
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) use track::{
+    build_track_release_payload, resolve_play_release_status,
+    validate_explicit_halt_version_codes, PlayReleaseStatus,
+};
 
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -29,6 +38,11 @@ use super::{
     ends_with_ignore_ascii_case, resolve_optional_non_secret_env, resolve_optional_secret_env,
     sanitize_secrets, send_deploy_request, url_encode_component, DeployArtifact, DeployOptions,
     DeployOutcome, DeployPlan, DeployProvider,
+};
+
+use inspect::{inspect_play_artifact_manifest, PlayArtifactKind};
+use upload::{
+    upload_play_artifact, DEFAULT_RESUMABLE_CHUNK_BYTES, DEFAULT_RESUMABLE_THRESHOLD_BYTES,
 };
 
 const PLAY_OAUTH_SCOPE: &str = "https://www.googleapis.com/auth/androidpublisher";
@@ -147,13 +161,9 @@ fn resolve_service_account(
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PlayArtifactKind {
-    Bundle,
-    Apk,
-}
-
-fn select_play_artifacts(artifacts: &[DeployArtifact]) -> Result<Vec<(PlayArtifactKind, &DeployArtifact)>, String> {
+fn select_play_artifacts(
+    artifacts: &[DeployArtifact],
+) -> Result<Vec<(PlayArtifactKind, &DeployArtifact)>, String> {
     let mut aabs: Vec<(PlayArtifactKind, &DeployArtifact)> = artifacts
         .iter()
         .filter(|a| ends_with_ignore_ascii_case(&a.filename, ".aab"))
@@ -175,7 +185,7 @@ fn select_play_artifacts(artifacts: &[DeployArtifact]) -> Result<Vec<(PlayArtifa
     Err("no Android .aab or .apk artifact found for Google Play deployment".to_owned())
 }
 
-fn format_play_error(
+pub(crate) fn format_play_error(
     action: &str,
     status: u16,
     body: &[u8],
@@ -196,7 +206,7 @@ fn format_play_error(
     sanitize_secrets(&msg, secrets)
 }
 
-fn play_authed_request(
+pub(crate) fn play_authed_request(
     method: HttpMethod,
     url: &str,
     access_token: &SecretValue,
@@ -224,6 +234,10 @@ pub(crate) struct GooglePlayDeployProvider {
     pub api_base: String,
     /// Upload base URL (defaults to `https://androidpublisher.googleapis.com/upload`).
     pub upload_base: String,
+    /// Size threshold (bytes) above which uploads use `uploadType=resumable` sessions.
+    pub resumable_threshold_bytes: u64,
+    /// Chunk size (bytes) for resumable upload `PUT` requests.
+    pub resumable_chunk_size_bytes: usize,
 }
 
 impl GooglePlayDeployProvider {
@@ -234,6 +248,8 @@ impl GooglePlayDeployProvider {
             now_epoch_override: None,
             api_base: DEFAULT_PLAY_API_BASE.to_owned(),
             upload_base: DEFAULT_PLAY_UPLOAD_BASE.to_owned(),
+            resumable_threshold_bytes: DEFAULT_RESUMABLE_THRESHOLD_BYTES,
+            resumable_chunk_size_bytes: DEFAULT_RESUMABLE_CHUNK_BYTES,
         }
     }
 }
@@ -294,53 +310,6 @@ fn exchange_service_account_token(
     Ok(SecretValue::new("GOOGLE_PLAY_ACCESS_TOKEN", access_token))
 }
 
-fn build_track_release_payload(
-    cfg: &GooglePlayDeploySection,
-    opts: &DeployOptions,
-    version_codes: &[String],
-) -> Value {
-    let draft = opts.draft_override.unwrap_or(cfg.draft);
-    let rollout_fraction = cfg.rollout_fraction();
-    let (status, user_fraction) = if draft {
-        ("draft", None)
-    } else if let Some(frac) = rollout_fraction
-        && frac < 1.0
-    {
-        ("inProgress", Some(frac))
-    } else {
-        ("completed", None)
-    };
-
-    let mut release = json!({
-        "name": opts.version,
-        "status": status,
-        "versionCodes": version_codes,
-    });
-    if let Some(obj) = release.as_object_mut() {
-        if let Some(frac) = user_fraction {
-            obj.insert("userFraction".to_owned(), json!(frac));
-        }
-        if !opts.localized_release_notes.is_empty() {
-            let notes: Vec<Value> = opts
-                .localized_release_notes
-                .iter()
-                .map(|(lang, text)| json!({"language": lang, "text": text}))
-                .collect();
-            obj.insert("releaseNotes".to_owned(), Value::Array(notes));
-        } else if let Some(note) = opts.release_notes.as_deref().filter(|s| !s.trim().is_empty()) {
-            obj.insert(
-                "releaseNotes".to_owned(),
-                json!([{"language": "en-US", "text": note}]),
-            );
-        }
-    }
-
-    json!({
-        "track": cfg.track,
-        "releases": [release],
-    })
-}
-
 fn deploy_google_play_inner(
     provider: &GooglePlayDeployProvider,
     opts: &DeployOptions,
@@ -351,8 +320,21 @@ fn deploy_google_play_inner(
         return Err("Google Play deploy requires a non-empty Android package name (app_id)".to_owned());
     }
     let cfg: GooglePlayDeploySection = opts.manifest.deploy.google_play.clone().unwrap_or_default();
+    let (status, _user_fraction) = resolve_play_release_status(&cfg, opts)?;
+
+    let (artifacts, halt_version_codes) = if status == PlayReleaseStatus::Halted {
+        let codes = validate_explicit_halt_version_codes(&opts.play_version_codes)?;
+        (Vec::new(), Some(codes))
+    } else {
+        let selected = select_play_artifacts(&opts.artifacts)?;
+        // Inspect every merged APK/AAB manifest BEFORE calling the Google Play API.
+        for (kind, art) in &selected {
+            inspect_play_artifact_manifest(&art.path, *kind)?;
+        }
+        (selected, None)
+    };
+
     let sa = resolve_service_account(&cfg, env)?;
-    let artifacts = select_play_artifacts(&opts.artifacts)?;
     let now_secs = provider.now_epoch_override.unwrap_or_else(|| {
         SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
     });
@@ -390,64 +372,37 @@ fn deploy_google_play_inner(
     let edit_enc = url_encode_component(&edit_id);
 
     let result = (|| -> Result<DeployOutcome, String> {
-        let mut version_codes = Vec::with_capacity(artifacts.len());
-        let mut uploaded = Vec::with_capacity(artifacts.len());
+        let mut version_codes = Vec::new();
+        let mut uploaded = Vec::new();
 
-        // 2. Upload each .aab bundle or .apk via streaming HttpBody::File.
-        for (kind, art) in &artifacts {
-            if !art.path.is_file() {
-                return Err(format!(
-                    "Google Play deploy artifact not found on disk: '{}'",
-                    art.path.display()
-                ));
-            }
-            let (endpoint_suffix, content_type) = match kind {
-                PlayArtifactKind::Bundle => ("bundles?uploadType=media", "application/octet-stream"),
-                PlayArtifactKind::Apk => {
-                    ("apks?uploadType=media", "application/vnd.android.package-archive")
-                }
-            };
-            let upload_url = format!("{upload_edits_base}/{edit_enc}/{endpoint_suffix}");
-            let upload_req =
-                play_authed_request(HttpMethod::Post, &upload_url, &access_token, opts)
-                    .header("Content-Type", content_type)
-                    .body_file(&art.path);
-            let upload_resp =
-                send_deploy_request(transport, &upload_req, &opts.retry_policy, &secrets)?;
-            if !upload_resp.is_success() {
-                return Err(format_play_error(
-                    &format!("upload '{}'", art.filename),
-                    upload_resp.status,
-                    &upload_resp.body,
+        if let Some(codes) = halt_version_codes {
+            version_codes = codes;
+        } else {
+            // 2. Upload each .aab bundle or .apk via media or chunked resumable upload.
+            for (kind, art) in &artifacts {
+                let vc = upload_play_artifact(
+                    &upload_edits_base,
+                    &edit_enc,
+                    *kind,
+                    art,
+                    &access_token,
+                    opts,
+                    provider.resumable_threshold_bytes,
+                    provider.resumable_chunk_size_bytes,
+                    transport,
                     &secrets,
-                ));
+                )?;
+                version_codes.push(vc.clone());
+                uploaded.push(format!("{} (versionCode={vc})", art.filename));
             }
-            let up_val: Value = upload_resp.json().map_err(|e| {
-                sanitize_secrets(&format!("invalid Play upload response JSON: {e}"), &secrets)
-            })?;
-            let vc = up_val
-                .get("versionCode")
-                .and_then(|v| {
-                    v.as_i64()
-                        .map(|n| n.to_string())
-                        .or_else(|| v.as_str().map(str::to_owned))
-                })
-                .ok_or_else(|| {
-                    format!(
-                        "Google Play upload response for '{}' missing 'versionCode'",
-                        art.filename
-                    )
-                })?;
-            version_codes.push(vc.clone());
-            uploaded.push(format!("{} (versionCode={vc})", art.filename));
         }
 
-        // 3. Assign uploaded version codes to target track.
+        // 3. Assign version codes to target track with validated typed status.
         let track_url = format!(
             "{edits_base}/{edit_enc}/tracks/{}",
             url_encode_component(&cfg.track)
         );
-        let track_payload = build_track_release_payload(&cfg, opts, &version_codes);
+        let track_payload = build_track_release_payload(&cfg, opts, &version_codes)?;
         let track_req = play_authed_request(HttpMethod::Put, &track_url, &access_token, opts)
             .body_json(&track_payload)
             .map_err(|e| format!("failed to serialize Play track payload: {e}"))?;
@@ -488,15 +443,15 @@ fn deploy_google_play_inner(
             )),
             external_id: Some(edit_id.clone()),
             notes: vec![format!(
-                "committed Google Play edit '{edit_id}' to track '{}' (versionCodes={})",
+                "committed Google Play edit '{edit_id}' to track '{}' (status={}, versionCodes={})",
                 cfg.track,
+                status.as_api_str(),
                 version_codes.join(",")
             )],
         })
     })();
 
     if result.is_err() {
-        // Best-effort cleanup of the uncommitted edit on mid-flight error.
         let del_url = format!("{edits_base}/{edit_enc}");
         let del_req = play_authed_request(HttpMethod::Delete, &del_url, &access_token, opts);
         let _ = transport.send(&del_req);
@@ -512,9 +467,9 @@ impl DeployProvider for GooglePlayDeployProvider {
 
     fn plan(&self, opts: &DeployOptions, env: &dyn EnvLookup) -> Result<DeployPlan, String> {
         let cfg: GooglePlayDeploySection = opts.manifest.deploy.google_play.clone().unwrap_or_default();
+        let (status, user_fraction) = resolve_play_release_status(&cfg, opts)?;
         let sa = resolve_service_account(&cfg, env)?;
-        let artifacts = select_play_artifacts(&opts.artifacts)?;
-        let draft = opts.draft_override.unwrap_or(cfg.draft);
+
         let mut actions = vec![
             format!(
                 "Mint RS256 OAuth2 JWT for '{}' via {} and exchange at {}",
@@ -522,27 +477,51 @@ impl DeployProvider for GooglePlayDeployProvider {
             ),
             format!("POST Android Publisher edit for package '{}'", opts.app_id),
         ];
-        for (kind, art) in &artifacts {
-            let endpoint = match kind {
-                PlayArtifactKind::Bundle => "bundles",
-                PlayArtifactKind::Apk => "apks",
-            };
-            actions.push(format!("Upload '{}' to {endpoint}?uploadType=media", art.filename));
-        }
-        actions.push(format!(
-            "PUT track '{}' (draft={}, rollout={:?}) and commit edit (changesNotSentForReview={})",
-            cfg.track,
-            draft,
-            cfg.rollout_fraction(),
-            cfg.changes_not_sent_for_review
-        ));
+
+        let summary_detail = if status == PlayReleaseStatus::Halted {
+            let codes = validate_explicit_halt_version_codes(&opts.play_version_codes)?;
+            actions.push(format!(
+                "PUT track '{}' (status=halted, versionCodes=[{}]) and commit edit (changesNotSentForReview={})",
+                cfg.track,
+                codes.join(", "),
+                cfg.changes_not_sent_for_review
+            ));
+            format!("halt versionCodes=[{}]", codes.join(", "))
+        } else {
+            let artifacts = select_play_artifacts(&opts.artifacts)?;
+            for (kind, art) in &artifacts {
+                if art.path.is_file() {
+                    inspect_play_artifact_manifest(&art.path, *kind)?;
+                }
+                let endpoint = match kind {
+                    PlayArtifactKind::Bundle => "bundles",
+                    PlayArtifactKind::Apk => "apks",
+                };
+                let mode = fs::metadata(&art.path)
+                    .map(|m| {
+                        if m.len() > self.resumable_threshold_bytes {
+                            "resumable"
+                        } else {
+                            "media"
+                        }
+                    })
+                    .unwrap_or("media");
+                actions.push(format!("Upload '{}' to {endpoint}?uploadType={mode}", art.filename));
+            }
+            actions.push(format!(
+                "PUT track '{}' (status={}, userFraction={user_fraction:?}) and commit edit (changesNotSentForReview={})",
+                cfg.track,
+                status.as_api_str(),
+                cfg.changes_not_sent_for_review
+            ));
+            format!("{} artifact(s), status={}", artifacts.len(), status.as_api_str())
+        };
+
         Ok(DeployPlan {
             channel: DeployChannel::GooglePlay,
             summary: format!(
-                "Google Play '{}' track '{}' ({} artifact(s))",
-                opts.app_id,
-                cfg.track,
-                artifacts.len()
+                "Google Play '{}' track '{}' ({summary_detail})",
+                opts.app_id, cfg.track
             ),
             actions,
         })

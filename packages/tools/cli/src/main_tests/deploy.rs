@@ -94,20 +94,22 @@ fn cli_parses_deploy_subcommands() {
     match Cli::try_parse_from([
         "nv", "deploy", "google-play", "--artifact", "dist/Acme.aab",
         "--package-name", "com.acme.studio", "--track", "production",
-        "--status", "inProgress", "--rollout", "0.25", "--notes", "Bug fixes", "--dry-run",
+        "--status", "inProgress", "--version-code", "101", "--version-code", "102",
+        "--rollout", "0.25", "--notes", "Bug fixes", "--dry-run",
     ])
     .unwrap()
     .command
     {
         Commands::Deploy {
             action: DeployAction::GooglePlay(DeployGooglePlayArgs {
-                artifact, package_name, track, status, rollout, notes, dry_run, ..
+                artifact, package_name, track, status, version_codes, rollout, notes, dry_run, ..
             }),
         } => {
             assert_eq!(artifact, Some(PathBuf::from("dist/Acme.aab")));
             assert_eq!(package_name.as_deref(), Some("com.acme.studio"));
             assert_eq!(track.as_deref(), Some("production"));
             assert_eq!(status.as_deref(), Some("inProgress"));
+            assert_eq!(version_codes, vec![101, 102]);
             assert_eq!(rollout, Some(0.25));
             assert_eq!(notes.as_deref(), Some("Bug fixes"));
             assert!(dry_run);
@@ -117,20 +119,22 @@ fn cli_parses_deploy_subcommands() {
 
     match Cli::try_parse_from([
         "nv", "deploy", "microsoft-store", "--artifact", "dist/Acme.msix",
-        "--app-id", "9NBLGGH42THS", "--flight-id", "flight-1", "--no-commit", "--dry-run",
+        "--app-id", "9NBLGGH42THS", "--flight-id", "flight-1", "--no-commit",
+        "--replace-pending", "--dry-run",
     ])
     .unwrap()
     .command
     {
         Commands::Deploy {
             action: DeployAction::MicrosoftStore(DeployMicrosoftStoreArgs {
-                artifact, app_id, flight_id, no_commit, dry_run, ..
+                artifact, app_id, flight_id, no_commit, replace_pending, dry_run, ..
             }),
         } => {
             assert_eq!(artifact, Some(PathBuf::from("dist/Acme.msix")));
             assert_eq!(app_id.as_deref(), Some("9NBLGGH42THS"));
             assert_eq!(flight_id.as_deref(), Some("flight-1"));
             assert!(no_commit);
+            assert!(replace_pending);
             assert!(dry_run);
         }
         _ => panic!("expected Deploy::MicrosoftStore"),

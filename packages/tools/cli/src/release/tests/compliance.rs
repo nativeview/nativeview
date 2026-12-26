@@ -256,6 +256,7 @@ fn tamper_rejection_across_sign_delta_and_manifests() {
                 "KEY",
                 kp.pkcs8_pem.clone(),
             ))),
+            force: false,
             dry_run: false,
         },
         &env,
@@ -368,6 +369,7 @@ fn dry_run_leaves_disk_clean_and_secrets_never_appear_in_debug() {
             "RELEASE_KEY",
             kp.pkcs8_pem.clone(),
         ))),
+        force: false,
         dry_run: true,
     };
     assert!(!format!("{sign_opts:?}").contains(&kp.pkcs8_pem));
@@ -406,6 +408,7 @@ fn dry_run_leaves_disk_clean_and_secrets_never_appear_in_debug() {
             title: Some("App & Friends <Beta>".to_owned()),
             link: None,
             minimum_system_version: Some("14.0".to_owned()),
+            build_number: None,
         }),
         appinstaller: None,
         sw_manifest: None,

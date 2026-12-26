@@ -1,15 +1,21 @@
 //! Reusable multi-OS GitHub Actions release workflow generator (`nv deploy init`).
 //!
 //! Scaffolds `.github/workflows/release.yml` calling `nv package` + `nv release` + `nv deploy`
-//! tailored to the selected platforms and deployment channels, with complete GitHub Secrets
-//! documentation, `v*.*.*` tag triggers, `NV_SIGN_*` signing alignment, and zero shell-expression
-//! injection from untrusted workflow inputs or git refs.
+//! tailored to the selected platforms and deployment channels, with pinned `nv` CLI bootstrap,
+//! required platform packaging tools, non-colliding per-platform `dist-<platform>` artifact
+//! downloads (`merge-multiple: false`), monotonic `--sequence "${GITHUB_RUN_NUMBER:-1}"`,
+//! unified `dist/publish` staging, complete GitHub Secrets documentation, and zero shell
+//! expression injection from untrusted workflow inputs or git refs.
+
+mod steps;
 
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::DeployChannel;
+
+use steps::{write_nv_cli_bootstrap, write_platform_signing_setup, write_platform_toolchain_setup};
 
 /// Default relative path written by `nv deploy init`.
 pub(crate) const DEFAULT_WORKFLOW_REL_PATH: &str = ".github/workflows/release.yml";
@@ -189,97 +195,6 @@ fn runner_for_platform(platform: &str) -> &'static str {
     }
 }
 
-fn write_platform_signing_setup(out: &mut String, platform: &str) {
-    match platform {
-        "macos" | "ios" => {
-            let _ = writeln!(out, "      - name: Import Apple signing certificate");
-            let _ = writeln!(out, "        shell: bash");
-            let _ = writeln!(out, "        env:");
-            let _ = writeln!(
-                out,
-                "          NV_APPLE_CERT_P12_BASE64: ${{{{ secrets.NV_APPLE_CERT_P12_BASE64 }}}}"
-            );
-            let _ = writeln!(
-                out,
-                "          NV_APPLE_CERT_PASSWORD: ${{{{ secrets.NV_APPLE_CERT_PASSWORD }}}}"
-            );
-            let _ = writeln!(out, "        run: |");
-            let _ = writeln!(out, "          set -euo pipefail");
-            let _ = writeln!(out, "          if [ -n \"${{NV_APPLE_CERT_P12_BASE64:-}}\" ]; then");
-            let _ = writeln!(out, "            umask 077");
-            let _ = writeln!(out, "            p12_path=\"$RUNNER_TEMP/apple-cert.p12\"");
-            let _ = writeln!(out, "            kc_path=\"$RUNNER_TEMP/nv-signing.keychain-db\"");
-            let _ = writeln!(out, "            kc_pass=\"$(openssl rand -hex 24)\"");
-            let _ = writeln!(
-                out,
-                "            printf '%s' \"$NV_APPLE_CERT_P12_BASE64\" | base64 --decode > \"$p12_path\""
-            );
-            let _ = writeln!(out, "            chmod 0600 \"$p12_path\"");
-            let _ = writeln!(out, "            security create-keychain -p \"$kc_pass\" \"$kc_path\"");
-            let _ = writeln!(out, "            security set-keychain-settings -lut 21600 \"$kc_path\"");
-            let _ = writeln!(out, "            security unlock-keychain -p \"$kc_pass\" \"$kc_path\"");
-            let _ = writeln!(
-                out,
-                "            security import \"$p12_path\" -P \"$NV_APPLE_CERT_PASSWORD\" -A -t cert -f pkcs12 -k \"$kc_path\""
-            );
-            let _ = writeln!(
-                out,
-                "            security set-key-partition-list -S apple-tool:,apple: -k \"$kc_pass\" \"$kc_path\""
-            );
-            let _ = writeln!(out, "            security list-keychains -d user -s \"$kc_path\" login.keychain-db");
-            let _ = writeln!(out, "            rm -f \"$p12_path\"");
-            let _ = writeln!(out, "            echo \"NV_SIGN_APPLE_KEYCHAIN=$kc_path\" >> \"$GITHUB_ENV\"");
-            let _ = writeln!(out, "          fi");
-        }
-        "windows" => {
-            let _ = writeln!(out, "      - name: Decode Windows Authenticode certificate");
-            let _ = writeln!(out, "        shell: bash");
-            let _ = writeln!(out, "        env:");
-            let _ = writeln!(
-                out,
-                "          NV_WINDOWS_PFX_BASE64: ${{{{ secrets.NV_WINDOWS_PFX_BASE64 }}}}"
-            );
-            let _ = writeln!(out, "        run: |");
-            let _ = writeln!(out, "          set -euo pipefail");
-            let _ = writeln!(out, "          if [ -n \"${{NV_WINDOWS_PFX_BASE64:-}}\" ]; then");
-            let _ = writeln!(out, "            umask 077");
-            let _ = writeln!(out, "            pfx_path=\"$RUNNER_TEMP/windows-cert.pfx\"");
-            let _ = writeln!(
-                out,
-                "            printf '%s' \"$NV_WINDOWS_PFX_BASE64\" | base64 --decode > \"$pfx_path\""
-            );
-            let _ = writeln!(out, "            chmod 0600 \"$pfx_path\"");
-            let _ = writeln!(out, "            echo \"NV_SIGN_WINDOWS_PFX=$pfx_path\" >> \"$GITHUB_ENV\"");
-            let _ = writeln!(out, "          fi");
-        }
-        "android" => {
-            let _ = writeln!(out, "      - name: Decode Android release keystore");
-            let _ = writeln!(out, "        shell: bash");
-            let _ = writeln!(out, "        env:");
-            let _ = writeln!(
-                out,
-                "          NV_ANDROID_KEYSTORE_BASE64: ${{{{ secrets.NV_ANDROID_KEYSTORE_BASE64 }}}}"
-            );
-            let _ = writeln!(out, "        run: |");
-            let _ = writeln!(out, "          set -euo pipefail");
-            let _ = writeln!(out, "          if [ -n \"${{NV_ANDROID_KEYSTORE_BASE64:-}}\" ]; then");
-            let _ = writeln!(out, "            umask 077");
-            let _ = writeln!(out, "            ks_path=\"$RUNNER_TEMP/android-release.keystore\"");
-            let _ = writeln!(
-                out,
-                "            printf '%s' \"$NV_ANDROID_KEYSTORE_BASE64\" | base64 --decode > \"$ks_path\""
-            );
-            let _ = writeln!(out, "            chmod 0600 \"$ks_path\"");
-            let _ = writeln!(
-                out,
-                "            echo \"NV_SIGN_ANDROID_KEYSTORE=$ks_path\" >> \"$GITHUB_ENV\""
-            );
-            let _ = writeln!(out, "          fi");
-        }
-        _ => {}
-    }
-}
-
 /// Renders a production-ready multi-OS `.github/workflows/release.yml` document.
 pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String, String> {
     let platforms = normalize_platforms(&opts.platforms)?;
@@ -287,7 +202,7 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
     let secrets_doc = required_secrets_doc(&platforms, &channels);
     let workflow_name = format_yaml_workflow_name(opts.app_name.as_deref());
 
-    let mut out = String::with_capacity(4096);
+    let mut out = String::with_capacity(6144);
     let _ = writeln!(out, "# Generated by `nv deploy init` (Native View Engine).");
     let _ = writeln!(out, "#");
     let _ = writeln!(out, "# Platforms: {}", platforms.join(", "));
@@ -346,6 +261,8 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
         let _ = writeln!(out, "        uses: actions/checkout@v4");
         let _ = writeln!(out, "      - name: Install Rust toolchain");
         let _ = writeln!(out, "        uses: dtolnay/rust-toolchain@stable");
+        write_platform_toolchain_setup(&mut out, platform);
+        write_nv_cli_bootstrap(&mut out);
         write_platform_signing_setup(&mut out, platform);
         let _ = writeln!(out, "      - name: Package {platform} artifacts");
         let _ = writeln!(out, "        shell: bash");
@@ -392,7 +309,7 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
         let _ = writeln!(out, "      - name: Upload {platform} artifacts");
         let _ = writeln!(out, "        uses: actions/upload-artifact@v4");
         let _ = writeln!(out, "        with:");
-        let _ = writeln!(out, "          name: nv-dist-{platform}");
+        let _ = writeln!(out, "          name: dist-{platform}");
         let _ = writeln!(out, "          path: dist/{platform}");
         let _ = writeln!(out, "          if-no-files-found: error");
         let _ = writeln!(out);
@@ -404,6 +321,12 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
         "ubuntu-latest"
     };
     let needs_list = package_job_ids.join(", ");
+    let artifact_flags = platforms
+        .iter()
+        .map(|p| format!("--artifacts dist/{p}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let platform_loop_list = platforms.join(" ");
 
     let _ = writeln!(out, "  release-and-deploy:");
     let _ = writeln!(out, "    name: Release & Deploy");
@@ -414,12 +337,25 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
     let _ = writeln!(out, "        uses: actions/checkout@v4");
     let _ = writeln!(out, "      - name: Install Rust toolchain");
     let _ = writeln!(out, "        uses: dtolnay/rust-toolchain@stable");
+    write_nv_cli_bootstrap(&mut out);
     let _ = writeln!(out, "      - name: Download packaged artifacts");
     let _ = writeln!(out, "        uses: actions/download-artifact@v4");
     let _ = writeln!(out, "        with:");
-    let _ = writeln!(out, "          pattern: nv-dist-*");
-    let _ = writeln!(out, "          path: dist");
-    let _ = writeln!(out, "          merge-multiple: true");
+    let _ = writeln!(out, "          pattern: dist-*");
+    let _ = writeln!(out, "          path: dist-raw");
+    let _ = writeln!(out, "          merge-multiple: false");
+    let _ = writeln!(out, "      - name: Stage per-platform directories and publish staging dir");
+    let _ = writeln!(out, "        shell: bash");
+    let _ = writeln!(out, "        run: |");
+    let _ = writeln!(out, "          set -euo pipefail");
+    let _ = writeln!(out, "          mkdir -p dist dist/publish");
+    let _ = writeln!(out, "          for p in {platform_loop_list}; do");
+    let _ = writeln!(out, "            mv \"dist-raw/dist-$p\" \"dist/$p\"");
+    let _ = writeln!(
+        out,
+        "            find \"dist/$p\" -maxdepth 1 -type f ! -name 'package-artifacts.json' -exec cp -p {{}} dist/publish/ \\;"
+    );
+    let _ = writeln!(out, "          done");
 
     if channels.contains(&DeployChannel::Apple) {
         let _ = writeln!(out, "      - name: Decode App Store Connect API key");
@@ -451,12 +387,16 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
     );
     let _ = writeln!(out, "          INPUT_VERSION: ${{{{ inputs.version }}}}");
     let _ = writeln!(out, "          GITHUB_REF_NAME: ${{{{ github.ref_name }}}}");
+    let _ = writeln!(out, "          GITHUB_RUN_NUMBER: ${{{{ github.run_number }}}}");
     let _ = writeln!(out, "        run: |");
     let _ = writeln!(out, "          set -euo pipefail");
     let _ = writeln!(out, "          VERSION=\"${{INPUT_VERSION:-$GITHUB_REF_NAME}}\"");
     let _ = writeln!(out, "          VERSION=\"${{VERSION#v}}\"");
-    let _ = writeln!(out, "          nv release sign --dir dist");
-    let _ = writeln!(out, "          nv release manifest --dir dist --version \"$VERSION\"");
+    let _ = writeln!(out, "          nv release sign --dir dist/publish");
+    let _ = writeln!(
+        out,
+        "          nv release manifest {artifact_flags} --version \"$VERSION\" --sequence \"${{GITHUB_RUN_NUMBER:-1}}\" --out-dir dist/publish"
+    );
 
     let _ = writeln!(out, "      - name: Deploy to configured channels");
     let _ = writeln!(out, "        shell: bash");
@@ -517,7 +457,7 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
     for ch in &channels {
         let _ = writeln!(
             out,
-            "          nv deploy {} --artifacts dist --version \"$VERSION\" \"${{EXTRA_ARGS[@]}}\"",
+            "          nv deploy {} --artifacts dist/publish --version \"$VERSION\" \"${{EXTRA_ARGS[@]}}\"",
             ch.as_str()
         );
     }

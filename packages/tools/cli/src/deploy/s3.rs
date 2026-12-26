@@ -12,7 +12,9 @@ use std::time::SystemTime;
 use nativeview_cli::manifest::{DeployChannel, S3DeploySection};
 
 use crate::net::{EnvLookup, HttpMethod, HttpRequest, HttpTransport, SecretValue};
-use crate::release::{format_amz_date, sha256_file_hex, sign_aws_sigv4, AwsSigV4Params};
+use crate::release::{
+    format_amz_date, sha256_file_hex, sign_aws_sigv4, AwsSigV4Params, ReleasePublicationLayout,
+};
 
 use super::{
     resolve_non_secret_env, resolve_optional_non_secret_env, resolve_optional_secret_env,
@@ -135,26 +137,24 @@ fn resolve_s3_config(opts: &DeployOptions, env: &dyn EnvLookup) -> Result<Resolv
     })
 }
 
-/// Computes the destination S3 object key for `artifact`.
+/// Computes the destination S3 object key for `artifact` via [`ReleasePublicationLayout`],
+/// guaranteeing 1:1 parity with URLs emitted by `nv release manifest` and `nv release ota`.
 ///
-/// Immutable artifacts live under `[prefix/]<version>/<filename>`; mutable feed manifests live
-/// at `[prefix/]<filename>` unless `artifact.object_key` explicitly overrides the relative path.
-#[must_use]
+/// Supports `{{channel}}` and `{{version}}` template expansion inside `prefix`.
 pub(crate) fn compute_s3_object_key(
     prefix: Option<&str>,
+    channel: &str,
     version: &str,
     artifact: &DeployArtifact,
-) -> String {
-    let rel = if let Some(explicit) = artifact.object_key.as_deref() {
-        explicit.trim_start_matches('/').to_owned()
-    } else if artifact.is_mutable_feed {
-        artifact.filename.clone()
+) -> Result<String, String> {
+    let layout = ReleasePublicationLayout::for_s3(prefix, channel, version, false)?;
+    if let Some(explicit) = artifact.object_key.as_deref() {
+        return Ok(layout.join_prefix(explicit));
+    }
+    if artifact.is_mutable_feed {
+        Ok(layout.feed_object_key(&artifact.filename))
     } else {
-        format!("{}/{}", version.trim(), artifact.filename)
-    };
-    match prefix.map(|p| p.trim_matches('/')).filter(|p| !p.is_empty()) {
-        Some(p) => format!("{p}/{rel}"),
-        None => rel,
+        Ok(layout.artifact_object_key(&artifact.filename))
     }
 }
 
@@ -230,7 +230,8 @@ where
             artifact.path.display()
         ));
     }
-    let object_key = compute_s3_object_key(cfg.prefix.as_deref(), &opts.version, artifact);
+    let object_key =
+        compute_s3_object_key(cfg.prefix.as_deref(), &opts.channel, &opts.version, artifact)?;
     let url = build_s3_object_url(&cfg.endpoint, &cfg.bucket, &object_key, cfg.path_style)?;
     let (content_sha256, _size) = sha256_file_hex(&artifact.path)
         .map_err(|e| format!("failed hashing '{}' for S3 upload: {e}", artifact.path.display()))?;
@@ -387,14 +388,16 @@ impl DeployProvider for S3DeployProvider {
             cfg.secret_access_key.redacted_placeholder(),
         )];
         for art in immutable_batch {
-            let key = compute_s3_object_key(cfg.prefix.as_deref(), &opts.version, art);
+            let key =
+                compute_s3_object_key(cfg.prefix.as_deref(), &opts.channel, &opts.version, art)?;
             actions.push(format!(
                 "PUT [immutable] s3://{}/{key} (Cache-Control: {})",
                 cfg.bucket, cfg.immutable_cache_control
             ));
         }
         for art in mutable_batch {
-            let key = compute_s3_object_key(cfg.prefix.as_deref(), &opts.version, art);
+            let key =
+                compute_s3_object_key(cfg.prefix.as_deref(), &opts.channel, &opts.version, art)?;
             actions.push(format!(
                 "PUT [manifest-last] s3://{}/{key} (Cache-Control: {})",
                 cfg.bucket, cfg.manifest_cache_control

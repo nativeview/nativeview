@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use crate::build::apple::asc_api::AscPlatform;
 use crate::build::apple::ios_device::AscAuthKey;
 use crate::build::package::archive::read_zip_entries;
+use crate::build::package::zip::{write_zip_entries, ZipCompression, ZipEntryInput};
 use crate::net::{HttpBody, HttpError, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MapEnv, MockHttpTransport, RetryPolicy};
 use crate::release::encode_pem_block;
 
@@ -180,7 +181,16 @@ fn apple_deploy_uploads_ios_ipa_and_macos_pkg_and_submits_both_platforms() {
 fn google_play_transactional_edit_supports_base64_sa_rollout_and_notes() {
     let dir = tempfile::tempdir().unwrap();
     let aab = dir.path().join("acme-release.aab");
-    fs::write(&aab, b"fake-aab-bundle").unwrap();
+    write_zip_entries(
+        &[ZipEntryInput {
+            path: "base/manifest/AndroidManifest.xml".to_owned(),
+            data: b"android.permission.INTERNET".to_vec(),
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Deflate,
+        }],
+        &aab,
+    )
+    .unwrap();
 
     let sa_json = json!({
         "client_email": "deploy-bot@acme.iam.gserviceaccount.com",
@@ -271,7 +281,16 @@ fn google_play_transactional_edit_supports_base64_sa_rollout_and_notes() {
 fn google_play_deletes_uncommitted_edit_and_redacts_token_on_upload_failure() {
     let dir = tempfile::tempdir().unwrap();
     let apk = dir.path().join("acme.apk");
-    fs::write(&apk, b"apk-bytes").unwrap();
+    write_zip_entries(
+        &[ZipEntryInput {
+            path: "AndroidManifest.xml".to_owned(),
+            data: b"android.permission.INTERNET".to_vec(),
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Deflate,
+        }],
+        &apk,
+    )
+    .unwrap();
 
     let sa_path = dir.path().join("sa.json");
     fs::write(
@@ -429,7 +448,7 @@ fn microsoft_store_flight_clobbers_pending_and_respects_no_commit() {
     let mut opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "1.1.0-beta.1");
     opts.artifacts = vec![DeployArtifact::from_path(&msix).unwrap()];
     opts.no_commit = true;
-    opts.clobber = true;
+    opts.replace_pending = true;
     opts.retry_policy = zero_delay_retry();
 
     let env = MapEnv::from_pairs(&[
@@ -522,45 +541,6 @@ fn apple_testflight_only_polls_processing_without_submitting_for_review() {
     assert_eq!(out.external_id.as_deref(), Some("b-tf"));
     assert_eq!(mock.requests().len(), 2);
     assert_eq!(mock.remaining(), 0);
-}
-
-#[test]
-fn microsoft_store_redacts_sas_signature_and_client_secret_on_blob_failure() {
-    let dir = tempfile::tempdir().unwrap();
-    let msix = dir.path().join("Acme.msix");
-    fs::write(&msix, b"MSIX").unwrap();
-
-    let mut opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "1.0.0");
-    opts.artifacts = vec![DeployArtifact::from_path(&msix).unwrap()];
-    opts.retry_policy = zero_delay_retry();
-
-    let env = MapEnv::from_pairs(&[
-        ("AZURE_TENANT_ID", "t1"),
-        ("AZURE_CLIENT_ID", "c1"),
-        ("AZURE_CLIENT_SECRET", "SUPER_SECRET_AZURE_CRED"),
-        ("MS_STORE_APP_ID", "APP123"),
-    ]);
-
-    let sas_url = "https://blob.core.windows.net/uploads/sub.zip?sv=2022&sig=SECRET_SAS_TOKEN_999";
-    let mut mock = MockHttpTransport::new();
-    mock.push_json(200, &json!({"access_token": "BEARER_SECRET_XYZ"}), vec![])
-        .push_json(200, &json!({"id": "APP123"}), vec![])
-        .push_json(
-            201,
-            &json!({
-                "id": "sub-err",
-                "fileUploadUrl": sas_url,
-                "applicationPackages": []
-            }),
-            vec![],
-        )
-        .push_json(403, &json!({"message": format!("AuthFailed for {sas_url}")}), vec![]);
-
-    let err = MicrosoftStoreDeployProvider::new().deploy(&opts, &env, &mut mock).unwrap_err();
-    assert!(!err.contains("SECRET_SAS_TOKEN_999"), "SAS signature leaked: {err}");
-    assert!(!err.contains("SUPER_SECRET_AZURE_CRED"), "client secret leaked: {err}");
-    assert!(!err.contains("BEARER_SECRET_XYZ"), "bearer token leaked: {err}");
-    assert!(err.contains("<redacted-query>"), "{err}");
 }
 
 #[test]

@@ -39,6 +39,9 @@ use crate::build::package::{PackageManifest, PACKAGE_ARTIFACTS_FILENAME};
 use crate::net::{
     send_with_retry, EnvLookup, HttpRequest, HttpResponse, HttpTransport, RetryPolicy, SecretValue,
 };
+use crate::release::sha256_file_hex;
+
+pub(crate) use google_play::PlayReleaseStatus;
 
 /// Single packaged or release-feed artifact ready to deploy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,9 +123,16 @@ pub(crate) struct DeployOptions {
     pub dry_run: bool,
     /// Optional CLI `--draft` override (GitHub Releases / Google Play).
     pub draft_override: Option<bool>,
+    /// Explicit typed Google Play release status override (`completed`, `draft`, `inProgress`, `halted`).
+    pub play_status_override: Option<PlayReleaseStatus>,
+    /// Explicit existing Google Play version codes targeted when halting (`--status halted`).
+    pub play_version_codes: Vec<i64>,
     /// When `true`, upload Microsoft Store submission packages without committing.
     pub no_commit: bool,
-    /// When `true` (default), replace colliding assets or pending submissions idempotently.
+    /// When `true`, delete an existing pending Microsoft Store submission before creating a new one
+    /// (default `false`: preserve existing pending submissions).
+    pub replace_pending: bool,
+    /// When `true` (default), replace colliding GitHub release assets idempotently.
     pub clobber: bool,
     /// Optional plain release notes text.
     pub release_notes: Option<String>,
@@ -153,7 +163,10 @@ impl DeployOptions {
             artifacts: Vec::new(),
             dry_run: false,
             draft_override: None,
+            play_status_override: None,
+            play_version_codes: Vec::new(),
             no_commit: false,
+            replace_pending: false,
             clobber: true,
             release_notes: None,
             localized_release_notes: BTreeMap::new(),
@@ -270,8 +283,13 @@ pub(crate) fn run_deploy_all_default(
     run_deploy_all(opts, env, transport, &providers)
 }
 
-/// Discovers deployable artifacts from `artifacts_dir` (`package-artifacts.json` plus any
-/// release feed/checksum/signature files present in the directory) in deterministic order.
+/// Discovers deployable artifacts from `artifacts_dir` in deterministic order.
+///
+/// When `package-artifacts.json` is present, it is treated as the authoritative inventory:
+/// every registered file artifact's size and SHA-256 digest is verified on disk, and only
+/// registered artifacts plus explicitly known release sidecars (`latest.json`,
+/// `ota-manifest.json`, `appcast.xml`, `*.appinstaller`, `sw-manifest.json`, `SHA256SUMS.txt`,
+/// `*.sig`, `*.nvdelta`) are deployed — never sweeping unrelated loose files or duplicate copies.
 pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<DeployArtifact>, String> {
     if !artifacts_dir.is_dir() {
         return Err(format!(
@@ -283,15 +301,32 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     let manifest_path = artifacts_dir.join(PACKAGE_ARTIFACTS_FILENAME);
-    if manifest_path.is_file() {
+    let has_authoritative_manifest = manifest_path.is_file();
+
+    if has_authoritative_manifest {
         let pkg = PackageManifest::read_file(&manifest_path)?;
         for art in pkg.artifacts {
-            let path = if art.path.is_absolute() || art.path.is_file() {
+            let path = if art.path.is_file() {
                 art.path
             } else {
                 artifacts_dir.join(&art.filename)
             };
             if path.is_file() && seen.insert(art.filename.clone()) {
+                let (actual_sha, actual_size) = sha256_file_hex(&path).map_err(|e| {
+                    format!("failed verifying deploy artifact '{}': {e}", path.display())
+                })?;
+                if actual_size != art.size_bytes || !actual_sha.eq_ignore_ascii_case(&art.sha256) {
+                    return Err(format!(
+                        "deploy artifact '{}' on disk does not match '{}' \
+                         (expected size={} sha256={}, actual size={} sha256={})",
+                        art.filename,
+                        manifest_path.display(),
+                        art.size_bytes,
+                        art.sha256,
+                        actual_size,
+                        actual_sha
+                    ));
+                }
                 let is_mutable_feed = is_mutable_feed_filename(&art.filename);
                 let content_type = art
                     .content_type
@@ -328,7 +363,14 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
         let Some(name) = file_path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if name == PACKAGE_ARTIFACTS_FILENAME {
+        if name == PACKAGE_ARTIFACTS_FILENAME
+            || name.starts_with('.')
+            || ends_with_ignore_ascii_case(name, ".tmp")
+            || ends_with_ignore_ascii_case(name, ".nvtmp")
+        {
+            continue;
+        }
+        if has_authoritative_manifest && !is_known_release_sidecar(name) {
             continue;
         }
         if seen.insert(name.to_owned()) {
@@ -338,6 +380,16 @@ pub(crate) fn collect_deploy_artifacts(artifacts_dir: &Path) -> Result<Vec<Deplo
 
     out.sort_by(|a, b| a.filename.cmp(&b.filename));
     Ok(out)
+}
+
+/// Returns `true` for explicitly recognized release sidecar files allowed alongside an
+/// authoritative `package-artifacts.json` inventory during deployment.
+#[must_use]
+pub(crate) fn is_known_release_sidecar(filename: &str) -> bool {
+    is_mutable_feed_filename(filename)
+        || filename.eq_ignore_ascii_case("SHA256SUMS.txt")
+        || ends_with_ignore_ascii_case(filename, ".sig")
+        || ends_with_ignore_ascii_case(filename, ".nvdelta")
 }
 
 /// Zero-allocation ASCII case-insensitive suffix check (avoids allocating via `to_ascii_lowercase`).
@@ -513,16 +565,9 @@ fn format_env_candidates(primary: Option<&str>, fallbacks: &[&str]) -> String {
     names.join(" (or ") + &")".repeat(names.len().saturating_sub(1))
 }
 
-pub(crate) use crate::net::{sanitize_secrets, url_encode_component, url_encode_path_segments};
-
-/// Redacts query parameters from signed URLs (such as Azure SAS `fileUploadUrl`) before logging.
-#[must_use]
-pub(crate) fn redact_signed_url(url: &str) -> String {
-    match url.split_once('?') {
-        Some((base, _)) => format!("{base}?<redacted-query>"),
-        None => url.to_owned(),
-    }
-}
+pub(crate) use crate::net::{
+    redact_signed_url, sanitize_secrets, url_encode_component, url_encode_path_segments,
+};
 
 /// Sends `request` over `transport` with retries on 429/5xx (for idempotent requests) and scrubs
 /// every provided secret from any transport error message.

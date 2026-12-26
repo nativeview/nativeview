@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::release::emitters::MsixPackageIdentity;
 use crate::release::sign::PrivateKeySource;
 
 /// Maximum serialized manifest byte length matching `nativeview_updater::policy::MAX_MANIFEST_BYTES`.
@@ -103,6 +104,9 @@ pub struct ReleasePackageArtifact {
     /// Optional MIME content type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_type: Option<String>,
+    /// Optional resolved Windows MSIX `<Identity>` metadata persisted by `nv package`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msix_identity: Option<MsixPackageIdentity>,
 }
 
 /// Deserialized `package-artifacts.json` produced by `nv package`.
@@ -133,6 +137,9 @@ pub struct SparkleEmitConfig {
     pub link: Option<String>,
     /// Optional minimum macOS version (`<sparkle:minimumSystemVersion>`, e.g. `"13.0"`).
     pub minimum_system_version: Option<String>,
+    /// Optional explicit Apple build number (`CFBundleVersion`) emitted in `<sparkle:version>`
+    /// (falls back to `sequence` when omitted).
+    pub build_number: Option<String>,
 }
 
 /// Optional configuration for emitting a Windows MSIX `.appinstaller` XML alongside `latest.json`.
@@ -144,10 +151,13 @@ pub struct AppInstallerEmitConfig {
     pub appinstaller_uri: Option<String>,
     /// Optional explicit MSIX download URI (defaults to `<base_url>/<msix_filename>`).
     pub msix_uri: Option<String>,
-    /// MSIX `<Identity Name="...">` (defaults to `app_id`).
+    /// MSIX `<Identity Name="...">` (defaults to persisted `msix_identity.name` or `app_id`).
     pub identity_name: Option<String>,
-    /// MSIX `<Identity Publisher="...">` (defaults to `CN=<app_name>`).
+    /// MSIX `<Identity Publisher="...">` (defaults to persisted `msix_identity.publisher`).
     pub publisher: Option<String>,
+    /// Optional processor architecture selector (`x64`, `arm64`, `x86`, `neutral`) to disambiguate
+    /// multi-architecture MSIX inventories.
+    pub processor_architecture: Option<String>,
     /// Hours between update checks (`0..=255`, default `24`).
     pub hours_between_checks: u32,
 }

@@ -198,6 +198,9 @@ pub(crate) struct ReleaseManifestArgs {
     /// Monotonic anti-downgrade sequence number (`>= 1`).
     #[arg(long, default_value_t = 1)]
     pub(crate) sequence: u64,
+    /// Optional Apple build number (`CFBundleVersion`) emitted in Sparkle `<sparkle:version>`.
+    #[arg(long, value_name = "BUILD_NUMBER")]
+    pub(crate) build_number: Option<String>,
     /// Release channel name (e.g. `stable`, `beta`).
     #[arg(long, default_value = "stable")]
     pub(crate) channel: String,
@@ -231,6 +234,9 @@ pub(crate) struct ReleaseManifestArgs {
     /// Also emit a Windows MSIX `.appinstaller` XML descriptor (optional output path; defaults to `<out-dir>/<app>.appinstaller`).
     #[arg(long, value_name = "PATH", num_args = 0..=1, default_missing_value = "auto")]
     pub(crate) appinstaller: Option<PathBuf>,
+    /// Explicit MSIX architecture (`x64`, `arm64`, `x86`, `neutral`) when disambiguating multi-MSIX `.appinstaller` feeds.
+    #[arg(long, value_name = "ARCH")]
+    pub(crate) appinstaller_arch: Option<String>,
     /// Also emit a Web `sw-manifest.json` from a built web directory (optional web dir; auto-detects `pwa/` when omitted).
     #[arg(long, value_name = "WEB_DIR", num_args = 0..=1, default_missing_value = "auto")]
     pub(crate) sw_manifest: Option<PathBuf>,
@@ -428,6 +434,9 @@ pub(crate) struct DeployGooglePlayArgs {
     /// Release status (`completed`, `draft`, `inProgress`, `halted`).
     #[arg(long, value_name = "STATUS")]
     pub(crate) status: Option<String>,
+    /// Existing Play version code(s) to target when halting a release (`--status halted`).
+    #[arg(long = "version-code", value_name = "CODE")]
+    pub(crate) version_codes: Vec<i64>,
     /// Staged user rollout fraction in `(0.0, 1.0]` (e.g. `0.1` for 10%).
     #[arg(long, value_name = "FRACTION")]
     pub(crate) rollout: Option<f64>,
@@ -459,6 +468,9 @@ pub(crate) struct DeployMicrosoftStoreArgs {
     /// Upload packages into the submission without committing for certification.
     #[arg(long, default_value_t = false)]
     pub(crate) no_commit: bool,
+    /// Delete an existing pending Partner Center submission before creating a new one (preserved by default).
+    #[arg(long, default_value_t = false)]
+    pub(crate) replace_pending: bool,
     /// Application SemVer version (inferred from `package-artifacts.json` when omitted).
     #[arg(long, value_name = "VERSION")]
     pub(crate) version: Option<String>,

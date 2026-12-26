@@ -157,20 +157,20 @@ fn cli_parses_release_subcommands() {
     match Cli::try_parse_from([
         "nv", "release", "manifest", "--artifacts", "dist/macos/package-artifacts.json",
         "--artifacts", "dist/linux", "--version", "2.0.0", "--sequence", "4",
-        "--channel", "beta", "--base-url", "https://releases.example.com/v2.0.0",
+        "--build-number", "402", "--channel", "beta", "--base-url", "https://releases.example.com/v2.0.0",
         "--notes", "Release notes", "--rollout-percent", "25", "--mandatory",
         "--expires-hours", "72", "--key-id", "prod-2026", "--private-key", "keys/rel.pem",
-        "--delta-dir", "deltas", "--sparkle", "--appinstaller", "--sw-manifest", "dist/web/pwa",
-        "--out-dir", "release-out", "--dry-run",
+        "--delta-dir", "deltas", "--sparkle", "--appinstaller", "--appinstaller-arch", "arm64",
+        "--sw-manifest", "dist/web/pwa", "--out-dir", "release-out", "--dry-run",
     ])
     .unwrap()
     .command
     {
         Commands::Release {
             action: ReleaseAction::Manifest(ReleaseManifestArgs {
-                artifacts, version, sequence, channel, base_url, notes, rollout_percent,
+                artifacts, version, sequence, build_number, channel, base_url, notes, rollout_percent,
                 mandatory, expires_hours, key_id, private_key, delta_dir, sparkle,
-                appinstaller, sw_manifest, out_dir, dry_run,
+                appinstaller, appinstaller_arch, sw_manifest, out_dir, dry_run,
             }),
         } => {
             assert_eq!(
@@ -179,6 +179,7 @@ fn cli_parses_release_subcommands() {
             );
             assert_eq!(version.as_deref(), Some("2.0.0"));
             assert_eq!(sequence, 4);
+            assert_eq!(build_number.as_deref(), Some("402"));
             assert_eq!(channel, "beta");
             assert_eq!(base_url.as_deref(), Some("https://releases.example.com/v2.0.0"));
             assert_eq!(notes.as_deref(), Some("Release notes"));
@@ -190,6 +191,7 @@ fn cli_parses_release_subcommands() {
             assert_eq!(delta_dir, Some(PathBuf::from("deltas")));
             assert_eq!(sparkle, Some(PathBuf::from("auto")));
             assert_eq!(appinstaller, Some(PathBuf::from("auto")));
+            assert_eq!(appinstaller_arch.as_deref(), Some("arm64"));
             assert_eq!(sw_manifest, Some(PathBuf::from("dist/web/pwa")));
             assert_eq!(out_dir, PathBuf::from("release-out"));
             assert!(dry_run);

@@ -138,6 +138,9 @@ fn collect_deploy_artifacts_combines_package_manifest_and_release_feeds() {
     let latest = dir.path().join("latest.json");
     let appcast = dir.path().join("appcast.xml");
     let appinstaller = dir.path().join("MyApp.appinstaller");
+    // Unrelated loose files and duplicate copies MUST NOT be swept when package-artifacts.json exists!
+    let stray_notes = dir.path().join("scratch-notes.txt");
+    let dup_apk = dir.path().join("duplicate-unsigned.apk");
 
     for (p, data) in [
         (&dmg, b"dmg".as_slice()),
@@ -146,6 +149,8 @@ fn collect_deploy_artifacts_combines_package_manifest_and_release_feeds() {
         (&latest, b"{}"),
         (&appcast, b"<rss/>"),
         (&appinstaller, b"<AppInstaller/>"),
+        (&stray_notes, b"do-not-upload"),
+        (&dup_apk, b"stale-apk-copy"),
     ] {
         fs::write(p, data).unwrap();
     }
@@ -157,11 +162,12 @@ fn collect_deploy_artifacts_combines_package_manifest_and_release_feeds() {
         arch: "aarch64".to_owned(),
         path: dmg.clone(),
         filename: "MyApp-1.0.0.dmg".to_owned(),
-        sha256: "0".repeat(64),
+        sha256: crate::release::sha256_bytes_hex(b"dmg"),
         size_bytes: 3,
         signed: true,
         signature_path: Some(sig.clone()),
         content_type: Some("application/x-apple-diskimage".to_owned()),
+        msix_identity: None,
     });
     pkg.write_file(&dir.path().join(PACKAGE_ARTIFACTS_FILENAME)).unwrap();
 
@@ -178,6 +184,12 @@ fn collect_deploy_artifacts_combines_package_manifest_and_release_feeds() {
             "latest.json",
         ]
     );
+
+    // Tampering with a registered artifact on disk MUST be rejected!
+    fs::write(&dmg, b"tampered-dmg").unwrap();
+    let tamper_err = collect_deploy_artifacts(dir.path()).unwrap_err();
+    assert!(tamper_err.contains("does not match"), "{tamper_err}");
+    fs::write(&dmg, b"dmg").unwrap();
 
     let dmg_art = collected.iter().find(|a| a.filename == "MyApp-1.0.0.dmg").unwrap();
     assert_eq!(dmg_art.target.as_deref(), Some("macos"));
@@ -219,13 +231,21 @@ fn deploy_init_renders_multi_os_workflow_with_exact_secrets_and_respects_force()
     assert!(yaml.contains("package-android:"), "{yaml}");
     assert!(!yaml.contains("package-linux:"), "unselected platform must not appear");
     assert!(yaml.contains("nv package --target macos --release --out dist/macos"));
-    assert!(yaml.contains("nv release sign --dir dist"));
-    assert!(yaml.contains("nv release manifest --dir dist --version \"$VERSION\""));
-    assert!(yaml.contains("nv deploy github --artifacts dist"));
-    assert!(yaml.contains("nv deploy s3 --artifacts dist"));
-    assert!(yaml.contains("nv deploy apple --artifacts dist"));
-    assert!(yaml.contains("nv deploy google-play --artifacts dist"));
-    assert!(yaml.contains("nv deploy microsoft-store --artifacts dist"));
+    assert!(yaml.contains("name: dist-macos"));
+    assert!(yaml.contains("merge-multiple: false"));
+    assert!(yaml.contains("cargo install --locked nativeview-cli --version"));
+    assert!(yaml.contains("MakeAppx.exe"));
+    assert!(yaml.contains("hdiutil pkgbuild"));
+    assert!(yaml.contains("GITHUB_RUN_NUMBER: ${{ github.run_number }}"));
+    assert!(yaml.contains("nv release sign --dir dist/publish"));
+    assert!(yaml.contains(
+        "nv release manifest --artifacts dist/macos --artifacts dist/windows --artifacts dist/android --version \"$VERSION\" --sequence \"${GITHUB_RUN_NUMBER:-1}\" --out-dir dist/publish"
+    ));
+    assert!(yaml.contains("nv deploy github --artifacts dist/publish"));
+    assert!(yaml.contains("nv deploy s3 --artifacts dist/publish"));
+    assert!(yaml.contains("nv deploy apple --artifacts dist/publish"));
+    assert!(yaml.contains("nv deploy google-play --artifacts dist/publish"));
+    assert!(yaml.contains("nv deploy microsoft-store --artifacts dist/publish"));
     assert!(yaml.contains("NV_RELEASE_SIGNING_KEY"));
     assert!(yaml.contains("NV_S3_SECRET_ACCESS_KEY"));
     assert!(yaml.contains("NV_ASC_KEY_P8_BASE64"));
@@ -313,4 +333,134 @@ fn deploy_init_renders_multi_os_workflow_with_exact_secrets_and_respects_force()
     let mut force_opts = opts.clone();
     force_opts.force = true;
     write_release_workflow(dir.path(), &force_opts).unwrap();
+}
+
+#[test]
+fn deploy_init_emitted_nv_commands_all_parse_against_live_cli() {
+    use clap::Parser;
+
+    let opts = DeployInitOptions {
+        platforms: vec![
+            "macos".to_owned(),
+            "windows".to_owned(),
+            "linux".to_owned(),
+            "android".to_owned(),
+            "ios".to_owned(),
+            "web".to_owned(),
+        ],
+        channels: vec![
+            DeployChannel::Github,
+            DeployChannel::S3,
+            DeployChannel::Apple,
+            DeployChannel::GooglePlay,
+            DeployChannel::MicrosoftStore,
+        ],
+        force: false,
+        app_name: Some("AcmeApp".to_owned()),
+        output_path: None,
+    };
+
+    let yaml = render_release_workflow(&opts).unwrap();
+    assert!(yaml.contains("appimagetool"), "Linux workflow must bootstrap appimagetool");
+    assert!(yaml.contains("MakeAppx.exe"), "Windows workflow must locate MakeAppx.exe");
+    assert!(yaml.contains("ANDROID_NDK_HOME"), "Android workflow must verify NDK");
+
+    let mut checked_commands = 0usize;
+    for raw_line in yaml.lines() {
+        let trimmed = raw_line.trim();
+        let cmd = trimmed.strip_prefix("run:").map(str::trim).unwrap_or(trimmed);
+        if !(cmd.starts_with("nv package ")
+            || cmd.starts_with("nv release ")
+            || cmd.starts_with("nv deploy "))
+        {
+            continue;
+        }
+        let expanded = cmd
+            .replace("\"$VERSION\"", "1.2.3")
+            .replace("\"${GITHUB_RUN_NUMBER:-1}\"", "42")
+            .replace("\"${EXTRA_ARGS[@]}\"", "--dry-run");
+        let argv: Vec<&str> = expanded.split_whitespace().collect();
+        crate::Cli::try_parse_from(&argv).unwrap_or_else(|e| {
+            panic!("generated workflow command failed CLI parsing (`{expanded}`): {e}")
+        });
+        checked_commands += 1;
+    }
+    // 6 package + 1 release sign + 1 release manifest + 5 deploy = 13 invocations.
+    assert_eq!(checked_commands, 13, "expected all 13 nv CLI invocations to be parsed and verified");
+}
+
+#[test]
+fn invalid_nativeview_toml_surfaces_parse_error_in_deploy_and_release_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("nativeview.toml"), "[deploy]\nunknown_bad_key = true\n").unwrap();
+    let dist = dir.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("app.tar.zst"), b"bin").unwrap();
+
+    let env = MapEnv::default();
+    let mut mock = MockHttpTransport::new();
+
+    // `nv deploy github` must NOT silently swallow broken nativeview.toml!
+    let deploy_err = crate::cmd_deploy::run_deploy_command(
+        crate::args_release::DeployAction::Github(crate::args_release::DeployGithubArgs {
+            tag: Some("v1.0.0".to_owned()),
+            artifacts: dist.clone(),
+            repo: Some("acme/app".to_owned()),
+            draft: false,
+            prerelease: false,
+            notes: None,
+            no_clobber: false,
+            version: Some("1.0.0".to_owned()),
+            dry_run: true,
+        }),
+        dir.path(),
+        &env,
+        &mut mock,
+    )
+    .unwrap_err();
+    assert!(deploy_err.contains("failed to parse nativeview.toml"), "{deploy_err}");
+
+    // `nv deploy init` must also surface parse errors.
+    let init_err = crate::cmd_deploy::run_deploy_command(
+        crate::args_release::DeployAction::Init(crate::args_release::DeployInitArgs {
+            out: Some(dir.path().join("out.yml")),
+            platforms: vec!["linux".to_owned()],
+            channels: vec!["github".to_owned()],
+            force: true,
+        }),
+        dir.path(),
+        &env,
+        &mut mock,
+    )
+    .unwrap_err();
+    assert!(init_err.contains("failed to parse nativeview.toml"), "{init_err}");
+
+    // `nv release manifest` inferring base_url must also surface parse errors!
+    let rel_err = crate::cmd_release::run_release_command(
+        crate::args_release::ReleaseAction::Manifest(crate::args_release::ReleaseManifestArgs {
+            artifacts: vec![dist],
+            version: Some("1.0.0".to_owned()),
+            sequence: 1,
+            build_number: None,
+            channel: "stable".to_owned(),
+            base_url: None,
+            notes: None,
+            rollout_percent: 100,
+            mandatory: false,
+            expires_hours: 24,
+            key_id: None,
+            private_key: None,
+            delta_dir: None,
+            sparkle: None,
+            appinstaller: None,
+            appinstaller_arch: None,
+            sw_manifest: None,
+            out_dir: dir.path().to_path_buf(),
+            dry_run: true,
+        }),
+        dir.path(),
+        &env,
+    )
+    .unwrap_err();
+    assert!(rel_err.contains("failed to parse nativeview.toml"), "{rel_err}");
 }

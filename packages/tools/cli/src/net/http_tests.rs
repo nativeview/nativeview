@@ -21,6 +21,21 @@ fn secret_headers_never_appear_in_debug_or_curl_argv() {
     assert!(!debug_str.contains("ghp_super_secret_token_987654321"));
     assert!(debug_str.contains("<redacted:GITHUB_TOKEN>"));
 
+    // Signed URL query strings and in-memory byte payloads must also be redacted in Debug.
+    let signed_req = HttpRequest::new(
+        HttpMethod::Post,
+        "https://blob.core.windows.net/uploads/sub.zip?sig=TOP_SECRET_SAS&se=2026-12-31&token=JWT999",
+    )
+    .secret_header("Authorization", SecretValue::new("API_TOK", "Bearer MY_SECRET_BEARER"))
+    .body_bytes(b"client_secret=SUPER_SECRET_BODY_PAYLOAD".to_vec());
+    let signed_debug = format!("{signed_req:?}");
+    assert!(!signed_debug.contains("TOP_SECRET_SAS"), "SAS query leaked: {signed_debug}");
+    assert!(!signed_debug.contains("JWT999"), "token query leaked: {signed_debug}");
+    assert!(!signed_debug.contains("MY_SECRET_BEARER"), "secret header leaked: {signed_debug}");
+    assert!(!signed_debug.contains("SUPER_SECRET_BODY_PAYLOAD"), "body bytes leaked: {signed_debug}");
+    assert!(signed_debug.contains("<redacted-query>"), "{signed_debug}");
+    assert!(signed_debug.contains("<redacted 39 bytes>"), "{signed_debug}");
+
     let (argv, config) =
         build_curl_invocation(&req, Path::new("/tmp/hdrs.txt"), None, Some(Duration::from_secs(60)))
             .expect("curl invocation builds");

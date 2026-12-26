@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::net::EnvLookup;
 
 use super::crypto::{sha256_file_hex, OTA_MANIFEST_DOMAIN};
+use super::layout::ReleasePublicationLayout;
 use super::manifest::{
     build_signed_envelope_json, normalize_base_url, resolve_notes_input,
     verify_signed_envelope_bytes, DEFAULT_EXPIRES_HOURS, MAX_MANIFEST_BYTES,
@@ -233,7 +234,8 @@ pub fn run_ota_manifest(
     }
     let expires_hours =
         if opts.expires_hours == 0 { DEFAULT_EXPIRES_HOURS } else { opts.expires_hours };
-    let base_url = normalize_base_url(&opts.base_url)?;
+    let channel = opts.channel.clone().unwrap_or_else(|| "stable".to_owned());
+    let layout = ReleasePublicationLayout::from_base_url(&opts.base_url, &channel, &opts.version)?;
     Version::parse(&opts.version)
         .map_err(|e| format!("invalid OTA SemVer version '{}': {e}", opts.version))?;
     let min_ver = Version::parse(&opts.min_native_version)
@@ -279,7 +281,7 @@ pub fn run_ota_manifest(
     validate_ota_wasm(&wasm_bytes)?;
     let (actual_wasm_sha, actual_wasm_size) =
         sha256_file_hex(&wasm_path).map_err(|e| e.to_string())?;
-    let meta_sha = meta.sha256.to_ascii_lowercase();
+    let meta_sha: String = meta.sha256.chars().map(|c| c.to_ascii_lowercase()).collect();
     if !is_sha256_hex(&meta_sha)
         || actual_wasm_sha != meta_sha
         || actual_wasm_size != meta.size_bytes
@@ -341,7 +343,7 @@ pub fn run_ota_manifest(
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("assets.nvmanifest");
-            (Some(format!("{base_url}/{fname}")), Some(sha), size)
+            (Some(layout.artifact_url(fname)), Some(sha), size)
         } else {
             (None, None, 0)
         };
@@ -368,7 +370,7 @@ pub fn run_ota_manifest(
         sequence: opts.sequence,
         expires_at,
         published_at: Some(published_at),
-        channel: Some(opts.channel.clone().unwrap_or_else(|| "stable".to_owned())),
+        channel: Some(channel),
         notes,
         mandatory: opts.mandatory,
         rollout_percent: opts.rollout_percent,
@@ -382,7 +384,7 @@ pub fn run_ota_manifest(
         min_native_version: opts.min_native_version.clone(),
         max_native_version: opts.max_native_version.clone(),
         required_modules: modules.into_iter().collect(),
-        wasm_url: format!("{base_url}/{wasm_filename}"),
+        wasm_url: layout.artifact_url(wasm_filename),
         wasm_sha256: actual_wasm_sha,
         wasm_size_bytes: actual_wasm_size,
         assets_url,

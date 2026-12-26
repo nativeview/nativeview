@@ -18,6 +18,20 @@ pub const SW_MANIFEST_SCHEMA_VERSION: u32 = 1;
 /// Default Service Worker caching strategy when unspecified.
 pub const DEFAULT_SW_STRATEGY: &str = "stale-while-revalidate";
 
+/// Resolved Windows MSIX `<Identity>` metadata persisted in `package-artifacts.json` so
+/// `.appinstaller` XML generation uses the exact packaged identity without guessing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MsixPackageIdentity {
+    /// Exact MSIX `<Identity Name="...">` (e.g. `"Contoso.MyApp"`).
+    pub name: String,
+    /// Exact MSIX `<Identity Publisher="...">` (e.g. `"CN=Contoso Ltd"`).
+    pub publisher: String,
+    /// Exact 4-part MSIX `<Identity Version="...">` (e.g. `"1.2.3.0"`).
+    pub version: String,
+    /// Exact MSIX `<Identity ProcessorArchitecture="...">` (`"x64"`, `"arm64"`, `"x86"`, `"neutral"`).
+    pub processor_arch: String,
+}
+
 /// Inputs for rendering a Windows MSIX `.appinstaller` XML auto-update descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppInstallerXmlOptions {

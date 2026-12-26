@@ -242,6 +242,7 @@ fn end_to_end_pipeline_keygen_delta_sign_manifest_sparkle_appinstaller_and_sw() 
             inputs: vec![v2_combined.clone()],
             sums_out: None,
             private_key: Some(PrivateKeySource::File(key_path)),
+            force: false,
             dry_run: false,
         },
         &env,
@@ -301,6 +302,7 @@ fn end_to_end_pipeline_keygen_delta_sign_manifest_sparkle_appinstaller_and_sw() 
                 title: Some("Acme Studio & Co Changelog".to_owned()),
                 link: Some("https://acme.invalid/releases".to_owned()),
                 minimum_system_version: Some("13.0".to_owned()),
+                build_number: Some("200".to_owned()),
             }),
             appinstaller: Some(AppInstallerEmitConfig {
                 out: appinstaller_out.clone(),
@@ -308,6 +310,7 @@ fn end_to_end_pipeline_keygen_delta_sign_manifest_sparkle_appinstaller_and_sw() 
                 msix_uri: None,
                 identity_name: None,
                 publisher: Some("CN=Acme Studio Inc".to_owned()),
+                processor_architecture: None,
                 hours_between_checks: 12,
             }),
             sw_manifest: Some(SwManifestEmitConfig {
@@ -367,7 +370,8 @@ fn end_to_end_pipeline_keygen_delta_sign_manifest_sparkle_appinstaller_and_sw() 
     let ed_sig = STANDARD.decode(enclosure.attribute((sparkle_ns, "edSignature")).unwrap()).unwrap();
     verify_ed25519(&keygen_rep.public_key_base64, &mac_v2_bytes, &ed_sig).unwrap();
     assert!(appcast_xml.contains("<sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>"));
-    assert!(appcast_xml.contains("sparkle:deltaFrom=\"1.0.0\""));
+    assert!(appcast_xml.contains("<sparkle:version>200</sparkle:version>"));
+    assert!(!appcast_xml.contains(".nvdelta"), "Sparkle must never advertise NVDELTA1 patches");
 
     // Verify Windows .appinstaller XML.
     let ai_xml = fs::read_to_string(&appinstaller_out).unwrap();

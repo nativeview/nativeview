@@ -21,8 +21,8 @@ use super::sign::{
 pub use batch::normalize_versionless_stem;
 pub use codec::{
     apply_nvdelta, apply_nvdelta_file, compute_delta_window_log, create_nvdelta,
-    parse_nvdelta_header, NvDeltaHeader, DEFAULT_DELTA_ZSTD_LEVEL, NVDELTA_HEADER_LEN,
-    NVDELTA_MAGIC, NVDELTA_VERSION,
+    parse_nvdelta_header, validate_delta_target_len, NvDeltaHeader, DEFAULT_DELTA_ZSTD_LEVEL,
+    MAX_DELTA_TARGET_BYTES, NVDELTA_HEADER_LEN, NVDELTA_MAGIC, NVDELTA_VERSION,
 };
 
 /// Canonical batch delta inventory sidecar emitted into `--out-dir`.

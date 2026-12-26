@@ -23,9 +23,10 @@ use super::crypto::{
     verify_domain_ed25519, NATIVE_MANIFEST_DOMAIN,
 };
 use super::emitters::{
-    build_sw_manifest_from_dir, render_appinstaller_xml, semver_to_msix_version,
-    AppInstallerXmlOptions, DEFAULT_SW_STRATEGY,
+    build_sw_manifest_from_dir, normalize_msix_arch, render_appinstaller_xml,
+    semver_to_msix_version, AppInstallerXmlOptions, DEFAULT_SW_STRATEGY,
 };
+use super::layout::ReleasePublicationLayout;
 use super::sign::resolve_private_key_der;
 use super::sparkle::{write_appcast_xml, SparkleAppcastOptions};
 
@@ -175,7 +176,6 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
     if opts.expires_hours == 0 {
         return Err("expires_hours must be >= 1".to_owned());
     }
-    let base_url = normalize_base_url(&opts.base_url)?;
     let notes = resolve_notes_input(opts.notes.as_deref())?;
     let published_at = opts.published_at.unwrap_or_else(current_unix_secs);
     let expires_at = published_at.saturating_add(opts.expires_hours.saturating_mul(3_600));
@@ -203,8 +203,10 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         .or(inferred_channel)
         .unwrap_or_else(|| "stable".to_owned());
 
+    let layout = ReleasePublicationLayout::from_base_url(&opts.base_url, &channel, &version)?;
+
     let discovered_deltas = match &opts.delta_dir {
-        Some(dir) => discover::discover_deltas(dir, &base_url)?,
+        Some(dir) => discover::discover_deltas(dir, &layout)?,
         None => Vec::new(),
     };
 
@@ -251,7 +253,7 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         platforms.insert(
             platform_key.clone(),
             NativePlatformEntry {
-                url: format!("{base_url}/{}", art.filename),
+                url: layout.artifact_url(&art.filename),
                 sha256: art.sha256.clone(),
                 size_bytes: art.size_bytes,
                 deltas,
@@ -304,11 +306,11 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
 
     let sparkle_path = if let Some(sp) = &opts.sparkle {
         let items = discover::build_sparkle_items(
-            &selected_artifacts,
-            &discovered_deltas,
-            &base_url,
+            &all_artifacts,
+            &layout,
             &version,
             opts.sequence,
+            sp.build_number.as_deref(),
             published_at,
             notes.as_deref(),
             &channel,
@@ -335,11 +337,11 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
     };
 
     let appinstaller_path = if let Some(ai) = &opts.appinstaller {
-        let msix_art = all_artifacts.iter().find(|a| a.format.eq_ignore_ascii_case("msix"));
+        let msix_art = select_appinstaller_msix(ai, &all_artifacts)?;
         let msix_uri = ai
             .msix_uri
             .clone()
-            .or_else(|| msix_art.map(|a| format!("{base_url}/{}", a.filename)))
+            .or_else(|| msix_art.map(|a| layout.artifact_url(&a.filename)))
             .ok_or_else(|| {
                 "appinstaller enabled but no `.msix` artifact found and no `msix_uri` provided"
                     .to_owned()
@@ -352,22 +354,43 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         let appinstaller_uri = ai
             .appinstaller_uri
             .clone()
-            .unwrap_or_else(|| format!("{base_url}/{ai_filename}"));
+            .unwrap_or_else(|| layout.feed_url(ai_filename));
+        let persisted_id = msix_art.and_then(|a| a.msix_identity.as_ref());
         let identity_name = ai
             .identity_name
             .clone()
+            .or_else(|| persisted_id.map(|id| id.name.clone()))
             .or_else(|| app_id.clone())
-            .unwrap_or_else(|| "NativeView.App".to_owned());
-        let publisher = ai.publisher.clone().unwrap_or_else(|| {
-            format!("CN={}", app_name.as_deref().unwrap_or("NativeView"))
-        });
-        let arch = msix_art.map(|a| a.arch.as_str()).unwrap_or("x86_64");
+            .ok_or_else(|| {
+                "appinstaller requires MSIX identity name (persist `msix_identity` in package-artifacts.json or pass explicit `identity_name`)"
+                    .to_owned()
+            })?;
+        let publisher = ai
+            .publisher
+            .clone()
+            .or_else(|| persisted_id.map(|id| id.publisher.clone()))
+            .ok_or_else(|| {
+                "appinstaller requires MSIX publisher DN (persist `msix_identity.publisher` in package-artifacts.json or pass explicit `publisher`; refusing to synthesize `CN=<app_name>`)"
+                    .to_owned()
+            })?;
+        let msix_version = persisted_id
+            .map(|id| id.version.clone())
+            .unwrap_or_else(|| semver_to_msix_version(&version));
+        let arch = ai
+            .processor_architecture
+            .as_deref()
+            .or_else(|| persisted_id.map(|id| id.processor_arch.as_str()))
+            .or_else(|| msix_art.map(|a| a.arch.as_str()))
+            .ok_or_else(|| {
+                "appinstaller requires MSIX processor architecture (persist `msix_identity.processor_arch` or pass `--appinstaller-arch`)"
+                    .to_owned()
+            })?;
         let xml = render_appinstaller_xml(&AppInstallerXmlOptions {
             appinstaller_uri,
             msix_uri,
             identity_name,
             publisher,
-            version: semver_to_msix_version(&version),
+            version: msix_version,
             processor_architecture: arch.to_owned(),
             hours_between_checks: ai.hours_between_checks,
             show_prompt: false,
@@ -382,12 +405,15 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
     };
 
     let sw_manifest_path = if let Some(sw) = &opts.sw_manifest {
-        let sw_base = sw.base_url.as_deref().unwrap_or(&base_url);
+        let sw_base_owned = match sw.base_url.as_deref() {
+            Some(raw) => ReleasePublicationLayout::from_base_url(raw, &channel, &version)?.base_url,
+            None => layout.base_url.clone(),
+        };
         let sw_doc = build_sw_manifest_from_dir(
             &sw.web_dir,
             &version,
             DEFAULT_SW_STRATEGY,
-            sw_base,
+            &sw_base_owned,
             sw.cache_prefix.as_deref().unwrap_or("nv-sw"),
         )?;
         let mut json = serde_json::to_string_pretty(&sw_doc)
@@ -412,6 +438,67 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         sw_manifest_path,
         dry_run: opts.dry_run,
     })
+}
+
+fn select_appinstaller_msix<'a>(
+    ai: &AppInstallerEmitConfig,
+    all_artifacts: &'a [ReleasePackageArtifact],
+) -> Result<Option<&'a ReleasePackageArtifact>, String> {
+    let candidates: Vec<&ReleasePackageArtifact> = all_artifacts
+        .iter()
+        .filter(|a| a.format.eq_ignore_ascii_case("msix"))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let filtered: Vec<&ReleasePackageArtifact> =
+        if let Some(wanted_arch) = ai.processor_architecture.as_deref() {
+            let norm_wanted = normalize_msix_arch(wanted_arch);
+            candidates
+                .into_iter()
+                .filter(|a| {
+                    let art_arch = a
+                        .msix_identity
+                        .as_ref()
+                        .map(|id| normalize_msix_arch(&id.processor_arch))
+                        .unwrap_or_else(|| normalize_msix_arch(&a.arch));
+                    art_arch == norm_wanted
+                })
+                .collect()
+        } else {
+            candidates
+        };
+
+    match filtered.as_slice() {
+        [] => {
+            if let Some(wanted_arch) = ai.processor_architecture.as_deref() {
+                Err(format!(
+                    "no `.msix` artifact matched `--appinstaller-arch '{wanted_arch}'`"
+                ))
+            } else {
+                Ok(None)
+            }
+        }
+        [single] => Ok(Some(*single)),
+        many => {
+            if ai.msix_uri.is_some()
+                && ai.identity_name.is_some()
+                && ai.publisher.is_some()
+                && ai.processor_architecture.is_some()
+            {
+                return Ok(None);
+            }
+            let listing: Vec<String> = many
+                .iter()
+                .map(|a| format!("{} (arch={})", a.filename, normalize_msix_arch(&a.arch)))
+                .collect();
+            Err(format!(
+                "ambiguous multi-MSIX selection for .appinstaller (found: {}); \
+                 specify `--appinstaller-arch <x64|arm64|x86|neutral>` or explicit `msix_uri`",
+                listing.join(", ")
+            ))
+        }
+    }
 }
 
 fn current_unix_secs() -> u64 {

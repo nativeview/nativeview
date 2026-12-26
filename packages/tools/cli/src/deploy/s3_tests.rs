@@ -275,3 +275,227 @@ fn s3_computes_fresh_amz_date_per_uploaded_object() {
     assert_eq!(header_value(&mock.requests()[0].headers, "x-amz-date"), Some("20261225T120000Z"));
     assert_eq!(header_value(&mock.requests()[1].headers, "x-amz-date"), Some("20261225T121530Z"));
 }
+
+#[test]
+fn release_manifest_and_ota_urls_match_uploaded_s3_object_keys_one_to_one() {
+    use std::collections::BTreeSet;
+    use nativeview_assets::{AssetManifest, AssetManifestEntry, ASSET_FLAG_REMOTE};
+    use nativeview_hash::sha256_bytes;
+    use crate::release::{
+        run_delta, run_manifest, run_ota_manifest, sha256_bytes_hex, sha256_file_hex, DeltaOptions,
+        ManifestOptions, OtaManifestOptions, ReleasePackageArtifact, ReleasePackageManifest,
+        ReleasePublicationLayout, WasmGuestMeta,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let env = MapEnv::from_pairs(&[
+        ("R2_BUCKET", "acme-cdn"),
+        ("R2_ENDPOINT", "https://r2.example.com"),
+        ("R2_AK", "AK_TEST"),
+        ("R2_SK", "SK_TEST"),
+    ]);
+
+    let v1_dir = tmp.path().join("v1");
+    let v2_dir = tmp.path().join("v2");
+    let delta_dir = tmp.path().join("deltas");
+    let publish_dir = tmp.path().join("publish");
+    fs::create_dir_all(&v1_dir).unwrap();
+    fs::create_dir_all(&v2_dir).unwrap();
+    fs::create_dir_all(&publish_dir).unwrap();
+
+    let v1_bin = vec![0x42u8; 4096];
+    let mut v2_bin = v1_bin.clone();
+    v2_bin[100] = 0x99;
+    let v1_path = v1_dir.join("Acme-1.0.0-macos-arm64.tar.zst");
+    let v2_path = v2_dir.join("Acme-2.0.0-macos-arm64.tar.zst");
+    fs::write(&v1_path, &v1_bin).unwrap();
+    fs::write(&v2_path, &v2_bin).unwrap();
+    let (v2_sha, v2_size) = sha256_file_hex(&v2_path).unwrap();
+
+    let pkg_json = v2_dir.join("package-artifacts.json");
+    fs::write(
+        &pkg_json,
+        serde_json::to_string_pretty(&ReleasePackageManifest {
+            schema_version: 1,
+            app_name: "Acme".to_owned(),
+            app_id: "com.acme.app".to_owned(),
+            version: "2.0.0".to_owned(),
+            channel: "beta".to_owned(),
+            artifacts: vec![ReleasePackageArtifact {
+                format: "tar-zst".to_owned(),
+                target: "macos".to_owned(),
+                arch: "aarch64".to_owned(),
+                path: Some(v2_path.clone()),
+                filename: "Acme-2.0.0-macos-arm64.tar.zst".to_owned(),
+                sha256: v2_sha,
+                size_bytes: v2_size,
+                signed: false,
+                signature_path: None,
+                content_type: Some("application/zstd".to_owned()),
+                msix_identity: None,
+            }],
+        })
+        .unwrap(),
+    )
+    .unwrap();
+
+    let mut dopts = DeltaOptions::batch(&v1_dir, &v2_dir, &delta_dir);
+    dopts.verify = true;
+    let delta_summary = run_delta(&dopts, &env).unwrap();
+    let delta_path = &delta_summary.patches[0].delta_path;
+    let delta_name = delta_path.file_name().unwrap().to_str().unwrap();
+
+    // Emit latest.json with {{channel}} template URL!
+    let latest_out = publish_dir.join("latest.json");
+    let manifest_rep = run_manifest(
+        &ManifestOptions {
+            package_manifests: vec![pkg_json],
+            artifact_dirs: Vec::new(),
+            version: Some("2.0.0".to_owned()),
+            sequence: 5,
+            channel: Some("beta".to_owned()),
+            base_url: "https://cdn.acme.invalid/releases/{{channel}}".to_owned(),
+            notes: None,
+            rollout_percent: 100,
+            mandatory: false,
+            expires_hours: 24,
+            published_at: Some(1_750_000_000),
+            key_id: None,
+            delta_dir: Some(delta_dir),
+            private_key: None,
+            out: latest_out.clone(),
+            sparkle: None,
+            appinstaller: None,
+            sw_manifest: None,
+            dry_run: false,
+        },
+        &env,
+    )
+    .unwrap();
+
+    // Emit ota-manifest.json with the same {{channel}} template URL!
+    let wasm_bytes = b"\x00asm\x01\x00\x00\x00\x00\x04\x02nv1";
+    let wasm_path = publish_dir.join("acme_guest.wasm");
+    fs::write(&wasm_path, wasm_bytes).unwrap();
+    let meta_path = tmp.path().join("wasm-guest-meta.json");
+    fs::write(
+        &meta_path,
+        serde_json::to_string_pretty(&WasmGuestMeta {
+            schema_version: 1,
+            guest_abi_version: 1,
+            table_schema_hash: "0x1234".to_owned(),
+            wasm: "acme_guest.wasm".to_owned(),
+            sha256: sha256_bytes_hex(wasm_bytes),
+            size_bytes: wasm_bytes.len() as u64,
+            wasm_br: None,
+            brotli_size_bytes: None,
+            required_modules: Vec::new(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let nv_manifest_bytes = AssetManifest::new(
+        "https://cdn.acme.invalid/assets",
+        vec![AssetManifestEntry::new("logo.png", sha256_bytes(b"png"), 3, ASSET_FLAG_REMOTE).unwrap()],
+    )
+    .unwrap()
+    .encode()
+    .unwrap();
+    let assets_manifest_path = publish_dir.join("assets.nvmanifest");
+    fs::write(&assets_manifest_path, &nv_manifest_bytes).unwrap();
+
+    let ota_out = publish_dir.join("ota-manifest.json");
+    let ota_rep = run_ota_manifest(
+        &OtaManifestOptions {
+            guest_meta_path: meta_path,
+            wasm_path: Some(wasm_path.clone()),
+            assets_manifest_path: Some(assets_manifest_path.clone()),
+            assets_dir: None,
+            version: "2.0.0".to_owned(),
+            sequence: 5,
+            channel: Some("beta".to_owned()),
+            base_url: "https://cdn.acme.invalid/releases/{{channel}}".to_owned(),
+            min_native_version: "1.0.0".to_owned(),
+            max_native_version: None,
+            nv_abi_version: None,
+            guest_abi_version: None,
+            extra_required_modules: Vec::new(),
+            notes: None,
+            mandatory: false,
+            rollout_percent: 100,
+            expires_hours: 24,
+            published_at: Some(1_750_000_000),
+            fallback_store_url: None,
+            key_id: None,
+            private_key: None,
+            out: ota_out.clone(),
+            dry_run: false,
+        },
+        &env,
+    )
+    .unwrap();
+
+    // Stage immutable binaries + mutable feeds and upload to S3 with matching prefix!
+    let staged_bin = publish_dir.join("Acme-2.0.0-macos-arm64.tar.zst");
+    let staged_delta = publish_dir.join(delta_name);
+    fs::copy(&v2_path, &staged_bin).unwrap();
+    fs::copy(delta_path, &staged_delta).unwrap();
+
+    let manifest = NvManifest::parse_toml(
+        r#"
+        [deploy.s3]
+        bucket_env = "R2_BUCKET"
+        endpoint_env = "R2_ENDPOINT"
+        region = "auto"
+        prefix = "releases/{{channel}}"
+        path_style = true
+        access_key_id_env = "R2_AK"
+        secret_access_key_env = "R2_SK"
+        "#,
+    )
+    .unwrap();
+    let mut opts = DeployOptions::new(manifest, "com.acme.app", "Acme", "2.0.0");
+    opts.channel = "beta".to_owned();
+    opts.artifacts = vec![
+        DeployArtifact::from_path(&staged_bin).unwrap(),
+        DeployArtifact::from_path(&staged_delta).unwrap(),
+        DeployArtifact::from_path(&wasm_path).unwrap(),
+        DeployArtifact::from_path(&assets_manifest_path).unwrap(),
+        DeployArtifact::from_path(&latest_out).unwrap(),
+        DeployArtifact::from_path(&ota_out).unwrap(),
+    ];
+    opts.retry_policy = zero_delay_retry();
+
+    let mut mock = MockHttpTransport::new();
+    for _ in 0..opts.artifacts.len() {
+        mock.push_json(200, &json!(null), vec![]);
+    }
+    let s3_out = deploy_s3(&opts, &env, &mut mock, Some("20261225T120000Z")).unwrap();
+    let uploaded_keys: BTreeSet<&str> = s3_out.uploaded.iter().map(String::as_str).collect();
+
+    // Verify 1:1 resolution from EVERY URL in latest.json and ota-manifest.json to an uploaded S3 key!
+    let layout = ReleasePublicationLayout::from_base_url(
+        "https://cdn.acme.invalid/releases/{{channel}}",
+        "beta",
+        "2.0.0",
+    )
+    .unwrap()
+    .with_prefix(Some("releases/{{channel}}"))
+    .unwrap();
+
+    for entry in manifest_rep.payload.platforms.values() {
+        let key = layout.url_to_object_key(&entry.url).expect("platform url maps to S3 key");
+        assert!(uploaded_keys.contains(key.as_str()), "missing S3 key '{key}' for URL '{}'", entry.url);
+        for d in entry.deltas.values() {
+            let dkey = layout.url_to_object_key(&d.url).expect("delta url maps to S3 key");
+            assert!(uploaded_keys.contains(dkey.as_str()), "missing S3 key '{dkey}' for delta URL '{}'", d.url);
+        }
+    }
+    let wasm_key = layout.url_to_object_key(&ota_rep.payload.wasm_url).expect("wasm url maps");
+    assert!(uploaded_keys.contains(wasm_key.as_str()), "missing S3 key '{wasm_key}'");
+    let assets_url = ota_rep.payload.assets_url.as_deref().unwrap();
+    let assets_key = layout.url_to_object_key(assets_url).expect("assets url maps");
+    assert!(uploaded_keys.contains(assets_key.as_str()), "missing S3 key '{assets_key}'");
+    assert!(uploaded_keys.contains("releases/beta/latest.json"));
+    assert!(uploaded_keys.contains("releases/beta/ota-manifest.json"));
+}

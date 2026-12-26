@@ -20,6 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
+use nativeview_cli::release::MsixPackageIdentity;
 use nativeview_hash::hex_lower;
 use ring::digest::{Context as Sha256Context, SHA256};
 use serde::{Deserialize, Serialize};
@@ -264,6 +265,9 @@ pub(crate) struct PackageArtifact {
     /// Optional MIME content type for HTTP uploads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_type: Option<String>,
+    /// Optional resolved Windows MSIX `<Identity>` metadata for `.msix`/`.msixbundle` artifacts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msix_identity: Option<MsixPackageIdentity>,
 }
 
 impl PackageArtifact {
@@ -300,7 +304,15 @@ impl PackageArtifact {
             signed,
             signature_path,
             content_type: format.content_type().map(str::to_owned),
+            msix_identity: None,
         })
+    }
+
+    /// Attaches resolved Windows MSIX `<Identity>` metadata to this artifact record.
+    #[must_use]
+    pub(crate) fn with_msix_identity(mut self, identity: MsixPackageIdentity) -> Self {
+        self.msix_identity = Some(identity);
+        self
     }
 
     /// Constructs a [`PackageArtifact`] from a packaged file on disk with an explicit optional

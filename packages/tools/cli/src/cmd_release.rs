@@ -54,14 +54,19 @@ fn resolve_key_source(
     None
 }
 
-fn infer_base_url_from_manifest(cwd: &Path) -> Option<String> {
-    let manifest = NvManifest::load_for_dir(cwd).ok()?;
-    let endpoint = manifest.updater.endpoints.first()?;
-    let (parent, _) = endpoint.rsplit_once('/')?;
+fn infer_base_url_from_manifest(cwd: &Path) -> Result<Option<String>, String> {
+    let manifest = NvManifest::load_for_dir(cwd)
+        .map_err(|e| format!("failed to parse nativeview.toml: {e}"))?;
+    let Some(endpoint) = manifest.updater.endpoints.first() else {
+        return Ok(None);
+    };
+    let Some((parent, _)) = endpoint.rsplit_once('/') else {
+        return Ok(None);
+    };
     if parent.starts_with("https://") || parent.starts_with("http://") {
-        Some(parent.to_owned())
+        Ok(Some(parent.to_owned()))
     } else {
-        None
+        Ok(None)
     }
 }
 
@@ -145,22 +150,13 @@ pub(crate) fn run_release_command(
             if files.is_empty() {
                 return Err("`nv release sign` requires at least one file/directory (or `--dir <DIR>`)".to_owned());
             }
-            if !force
-                && !dry_run
-                && let Some(ref sums) = checksums
-                && sums.exists()
-            {
-                return Err(format!(
-                    "refusing to overwrite existing '{}' (pass --force to overwrite)",
-                    sums.display()
-                ));
-            }
             let key_source = resolve_key_source(private_key.as_deref(), env, true);
             let report = run_sign(
                 &SignOptions {
                     inputs: files,
                     sums_out: checksums,
                     private_key: key_source,
+                    force,
                     dry_run,
                 },
                 env,
@@ -267,6 +263,7 @@ pub(crate) fn run_release_command(
             artifacts,
             version,
             sequence,
+            build_number,
             channel,
             base_url,
             notes,
@@ -278,6 +275,7 @@ pub(crate) fn run_release_command(
             delta_dir,
             sparkle,
             appinstaller,
+            appinstaller_arch,
             sw_manifest,
             out_dir,
             dry_run,
@@ -297,18 +295,20 @@ pub(crate) fn run_release_command(
                     let pkg_json = item.join("package-artifacts.json");
                     if pkg_json.is_file() {
                         package_manifests.push(pkg_json);
+                    } else {
+                        artifact_dirs.push(item.clone());
                     }
-                    artifact_dirs.push(item.clone());
                 } else {
                     return Err(format!("artifact input does not exist: '{}'", item.display()));
                 }
             }
-            let resolved_base_url = base_url
-                .or_else(|| infer_base_url_from_manifest(cwd))
-                .ok_or_else(|| {
+            let resolved_base_url = match base_url {
+                Some(u) => u,
+                None => infer_base_url_from_manifest(cwd)?.ok_or_else(|| {
                     "`nv release manifest` requires `--base-url <HTTPS_URL>` (or `[updater].endpoints` in nativeview.toml)"
                         .to_owned()
-                })?;
+                })?,
+            };
             let key_source = resolve_key_source(private_key.as_deref(), env, true);
 
             let sparkle_cfg = sparkle.map(|p| {
@@ -318,6 +318,7 @@ pub(crate) fn run_release_command(
                     title: None,
                     link: None,
                     minimum_system_version: None,
+                    build_number: build_number.clone(),
                 }
             });
             let appinstaller_cfg = appinstaller.map(|p| {
@@ -332,6 +333,7 @@ pub(crate) fn run_release_command(
                     msix_uri: None,
                     identity_name: None,
                     publisher: None,
+                    processor_architecture: appinstaller_arch.clone(),
                     hours_between_checks: 24,
                 }
             });

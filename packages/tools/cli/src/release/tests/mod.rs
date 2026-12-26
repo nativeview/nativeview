@@ -2,6 +2,7 @@
 
 mod compliance;
 mod pipeline;
+mod remediation;
 
 use std::fs;
 use std::path::Path;
@@ -52,5 +53,6 @@ pub(super) fn write_artifact(
         signed: false,
         signature_path: None,
         content_type: Some("application/octet-stream".to_owned()),
+        msix_identity: None,
     }
 }

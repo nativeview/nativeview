@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 
 pub use super::curl::{build_curl_invocation, parse_curl_header_dump, CurlHttpTransport};
-use super::SecretValue;
+use super::{redact_signed_url, SecretValue};
 
 /// Supported HTTP request methods.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,9 +64,10 @@ pub enum HttpBody {
 
 /// Outbound HTTP request with separated non-secret and redacted secret headers.
 ///
-/// Values in [`HttpRequest::secret_headers`] are never printed by `Debug`, never passed on `curl`
-/// command-line arguments, and only delivered over `curl --config -` stdin.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Values in [`HttpRequest::secret_headers`], URL query strings, and in-memory byte bodies are
+/// redacted in `Debug` output; secret headers are never passed on `curl` command-line arguments
+/// and are only delivered over `curl --config -` stdin.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     /// HTTP method (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`).
     pub method: HttpMethod,
@@ -84,6 +85,33 @@ pub struct HttpRequest {
     pub follow_redirects: bool,
     /// Optional explicit idempotency override for retry decisions.
     pub idempotent_override: Option<bool>,
+}
+
+struct RedactedBodyDebug<'a>(&'a HttpBody);
+
+impl fmt::Debug for RedactedBodyDebug<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            HttpBody::Empty => f.write_str("Empty"),
+            HttpBody::Bytes(bytes) => write!(f, "<redacted {} bytes>", bytes.len()),
+            HttpBody::File(path) => f.debug_tuple("File").field(path).finish(),
+        }
+    }
+}
+
+impl fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &redact_signed_url(&self.url))
+            .field("headers", &self.headers)
+            .field("secret_headers", &self.secret_headers)
+            .field("body", &RedactedBodyDebug(&self.body))
+            .field("timeout", &self.timeout)
+            .field("follow_redirects", &self.follow_redirects)
+            .field("idempotent_override", &self.idempotent_override)
+            .finish()
+    }
 }
 
 impl HttpRequest {

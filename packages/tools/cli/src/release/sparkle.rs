@@ -182,6 +182,18 @@ pub fn render_appcast_xml(opts: &SparkleAppcastOptions) -> Result<String, String
         if !item.deltas.is_empty() {
             xml.push_str("      <sparkle:deltas>\n");
             for delta in &item.deltas {
+                let path_no_query = delta.url.split(['?', '#']).next().unwrap_or(&delta.url);
+                let is_nvdelta = path_no_query
+                    .len()
+                    .checked_sub(8)
+                    .filter(|&start| path_no_query.is_char_boundary(start))
+                    .is_some_and(|start| path_no_query[start..].eq_ignore_ascii_case(".nvdelta"));
+                if is_nvdelta {
+                    return Err(format!(
+                        "Sparkle <sparkle:deltas> must not advertise NVDELTA1 patch '{}' (Sparkle uses its own binary delta format)",
+                        delta.url
+                    ));
+                }
                 xml.push_str(&format!(
                     "        <enclosure url=\"{}\" sparkle:deltaFrom=\"{}\"",
                     xml_escape(&delta.url),

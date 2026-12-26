@@ -85,6 +85,8 @@ pub struct SignOptions {
     pub sums_out: Option<PathBuf>,
     /// Ed25519 private key source for emitting `.sig` files (and `SHA256SUMS.txt.sig`).
     pub private_key: Option<PrivateKeySource>,
+    /// Allow overwriting existing `SHA256SUMS.txt`, `SHA256SUMS.txt.sig`, and `<artifact>.sig` files.
+    pub force: bool,
     /// Preview checksums and signatures without writing files to disk.
     pub dry_run: bool,
 }
@@ -297,6 +299,27 @@ pub fn run_sign(opts: &SignOptions, env: &dyn EnvLookup) -> Result<SignReport, S
             }
         }
     };
+
+    if !opts.dry_run && !opts.force {
+        let mut planned_outputs = vec![sums_path.clone()];
+        if key_der.is_some() {
+            planned_outputs.push(sig_path_for(&sums_path));
+            for (_, art_path) in &collected {
+                planned_outputs.push(sig_path_for(art_path));
+            }
+        }
+        let collisions: Vec<String> = planned_outputs
+            .iter()
+            .filter(|p| p.exists())
+            .map(|p| format!("'{}'", p.display()))
+            .collect();
+        if !collisions.is_empty() {
+            return Err(format!(
+                "refusing to overwrite existing output file(s): {} (pass --force to overwrite)",
+                collisions.join(", ")
+            ));
+        }
+    }
 
     let mut sums_content = String::new();
     let mut artifacts = Vec::with_capacity(collected.len());

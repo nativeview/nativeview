@@ -16,9 +16,21 @@ pub const NVDELTA_HEADER_LEN: usize = 96;
 /// Default zstd compression level for `.nvdelta` patches.
 pub const DEFAULT_DELTA_ZSTD_LEVEL: i32 = 9;
 
+/// Maximum supported reconstructed target artifact size for `NVDELTA1` patches (512 MiB).
+pub const MAX_DELTA_TARGET_BYTES: u64 = 512 * 1024 * 1024;
+
 const MIN_WINDOW_LOG: u32 = 10;
 const MAX_WINDOW_LOG: u32 = 30;
-const MAX_RECONSTRUCTED_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Validates that a delta target length fits within [`MAX_DELTA_TARGET_BYTES`].
+pub fn validate_delta_target_len(target_len: u64) -> Result<(), String> {
+    if target_len > MAX_DELTA_TARGET_BYTES {
+        return Err(format!(
+            "nvdelta target_len {target_len} exceeds safety cap {MAX_DELTA_TARGET_BYTES}"
+        ));
+    }
+    Ok(())
+}
 
 /// Parsed 96-byte `NVDELTA1` binary delta header (wire-identical to `nativeview-updater`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,11 +86,7 @@ pub fn parse_nvdelta_header(delta: &[u8]) -> Result<NvDeltaHeader, String> {
     let target_len = u64::from_le_bytes([
         delta[24], delta[25], delta[26], delta[27], delta[28], delta[29], delta[30], delta[31],
     ]);
-    if target_len > MAX_RECONSTRUCTED_BYTES {
-        return Err(format!(
-            "nvdelta target_len {target_len} exceeds safety cap {MAX_RECONSTRUCTED_BYTES}"
-        ));
-    }
+    validate_delta_target_len(target_len)?;
     let mut base_sha256 = [0u8; 32];
     base_sha256.copy_from_slice(&delta[32..64]);
     let mut target_sha256 = [0u8; 32];
@@ -96,6 +104,7 @@ pub fn parse_nvdelta_header(delta: &[u8]) -> Result<NvDeltaHeader, String> {
 
 /// Creates a verifiable `NVDELTA1` binary patch transforming `base` into `target`.
 pub fn create_nvdelta(base: &[u8], target: &[u8], level: i32) -> Result<Vec<u8>, String> {
+    validate_delta_target_len(target.len() as u64)?;
     let window_log = compute_delta_window_log(base.len(), target.len());
     let base_sha256 = sha256_bytes(base);
     let target_sha256 = sha256_bytes(target);

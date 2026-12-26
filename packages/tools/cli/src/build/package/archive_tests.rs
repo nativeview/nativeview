@@ -43,6 +43,16 @@ fn package_manifest_round_trips_all_formats() {
             signed: true,
             signature_path: None,
             content_type: Some("application/octet-stream".to_owned()),
+            msix_identity: if fmt == PackageFormat::Msix {
+                Some(nativeview_cli::release::MsixPackageIdentity {
+                    name: "Acme.Studio".to_owned(),
+                    publisher: "CN=Acme Studio Inc".to_owned(),
+                    version: "1.4.0.0".to_owned(),
+                    processor_arch: "x64".to_owned(),
+                })
+            } else {
+                None
+            },
         });
     }
 

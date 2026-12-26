@@ -1,17 +1,18 @@
 //! Pure-Rust Microsoft Store Partner Center Submission API deployment provider
 //! (`nv deploy microsoft-store`).
 //!
-//! Flow:
-//! 1. Authenticate via Entra ID v2 OAuth2 `client_credentials`
-//!    (`scope = "https://manage.devcenter.microsoft.com/.default"`).
-//! 2. Support both public submissions (`/v1.0/my/applications/{appId}/submissions`) and package
-//!    flights (`/v1.0/my/applications/{appId}/flights/{flightId}/submissions`), deleting any
-//!    existing pending submission first when `clobber = true`.
-//! 3. Clone the latest submission, bundle `.msix`/`.msixbundle`/`.appx` into a submission `.zip`
-//!    via [`crate::build::package::archive::write_zip_entries`], and stream-upload to Azure Blob
-//!    Storage SAS `fileUploadUrl` (`PUT`, `x-ms-blob-type: BlockBlob`, `HttpBody::File`).
-//! 4. Update `applicationPackages` (or `flightPackages`) while preserving `pricing`, `listings`,
-//!    and all other cloned submission fields, then commit (`POST .../commit`) unless `--no-commit`.
+//! Safety guarantees:
+//! 1. Existing pending submissions are **preserved by default** (`opts.replace_pending == false`):
+//!    deploy fails cleanly with the pending submission ID unless `--replace-pending` is passed.
+//! 2. `applicationPackages` / `flightPackages` replacement is computed **by architecture / bundle
+//!    identity** rather than blindly marking every existing package `PendingDelete`.
+//! 3. Read-only and credential-bearing fields (`fileUploadUrl`, `status`, `statusDetails`, `id`,
+//!    etc.) are stripped via [`payload::WritableStoreSubmission`] before `PUT .../submissions/{id}`.
+
+pub(crate) mod payload;
+
+#[cfg(test)]
+mod tests;
 
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -20,7 +21,7 @@ use std::path::PathBuf;
 use nativeview_cli::manifest::{DeployChannel, MicrosoftStoreDeploySection};
 use nativeview_hash::hex_lower;
 use ring::rand::{SecureRandom, SystemRandom};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::build::package::zip::{write_zip_entries_to_writer, ZipCompression, ZipEntryInput};
 use crate::net::{EnvLookup, HttpMethod, HttpRequest, HttpTransport, SecretValue};
@@ -29,6 +30,10 @@ use super::{
     ends_with_ignore_ascii_case, redact_signed_url, resolve_non_secret_env,
     resolve_optional_non_secret_env, resolve_secret_env, sanitize_secrets, send_deploy_request,
     url_encode_component, DeployArtifact, DeployOptions, DeployOutcome, DeployPlan, DeployProvider,
+};
+
+use payload::{
+    classify_msix_arch, update_submission_packages, MsixArchKey, WritableStoreSubmission,
 };
 
 const DEFAULT_LOGIN_BASE: &str = "https://login.microsoftonline.com";
@@ -280,7 +285,12 @@ fn fetch_entra_access_token(
     let secrets = [&cfg.client_secret, &encoded_secret];
     let resp = send_deploy_request(transport, &req, &opts.retry_policy, &secrets)?;
     if !resp.is_success() {
-        return Err(format_ms_error("Entra ID OAuth2 token exchange", resp.status, &resp.body, &secrets));
+        return Err(format_ms_error(
+            "Entra ID OAuth2 token exchange",
+            resp.status,
+            &resp.body,
+            &secrets,
+        ));
     }
     let parsed: Value = resp.json().map_err(|e| {
         sanitize_secrets(&format!("invalid Entra ID OAuth2 response JSON: {e}"), &secrets)
@@ -291,60 +301,6 @@ fn fetch_entra_access_token(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "Entra ID OAuth2 response missing 'access_token'".to_owned())?;
     Ok(SecretValue::new("MS_STORE_ACCESS_TOKEN", token))
-}
-
-/// Updates the cloned Partner Center submission JSON in place, marking previous packages
-/// `PendingDelete`, appending newly uploaded packages as `PendingUpload`, and preserving all
-/// existing `pricing`, `listings`, and metadata fields verbatim.
-pub(crate) fn update_submission_packages(
-    submission: &mut Value,
-    is_flight: bool,
-    artifacts: &[&DeployArtifact],
-    rollout_bps: Option<u16>,
-) -> Result<(), String> {
-    let packages_key = if is_flight { "flightPackages" } else { "applicationPackages" };
-    let obj = submission
-        .as_object_mut()
-        .ok_or_else(|| "Microsoft Store submission payload is not a JSON object".to_owned())?;
-
-    let packages = obj
-        .entry(packages_key.to_owned())
-        .or_insert_with(|| Value::Array(Vec::new()));
-    let arr = packages
-        .as_array_mut()
-        .ok_or_else(|| format!("submission field '{packages_key}' is not a JSON array"))?;
-
-    for existing in arr.iter_mut() {
-        if let Some(pkg_obj) = existing.as_object_mut() {
-            pkg_obj.insert("fileStatus".to_owned(), Value::String("PendingDelete".to_owned()));
-        }
-    }
-    for art in artifacts {
-        arr.push(json!({
-            "fileName": art.filename,
-            "fileStatus": "PendingUpload",
-        }));
-    }
-
-    if !is_flight
-        && let Some(bps) = rollout_bps
-    {
-        let pct = f64::from(bps) / 100.0;
-        let delivery = obj
-            .entry("packageDeliveryOptions".to_owned())
-            .or_insert_with(|| json!({}));
-        if let Some(delivery_obj) = delivery.as_object_mut() {
-            delivery_obj.insert(
-                "packageRollout".to_owned(),
-                json!({
-                    "isPackageRollout": true,
-                    "packageRolloutPercentage": pct,
-                }),
-            );
-        }
-    }
-
-    Ok(())
 }
 
 fn deploy_microsoft_store_inner(
@@ -380,7 +336,7 @@ fn deploy_microsoft_store_inner(
 
     let mut notes = Vec::new();
 
-    // 1. Check for an existing pending submission and delete if clobber=true.
+    // 1. Inspect pending submission: preserve by default; delete only if --replace-pending is set.
     let get_app_req = ms_authed_request(HttpMethod::Get, &resource_url, &access_token, opts);
     let get_app_resp = send_deploy_request(transport, &get_app_req, &opts.retry_policy, &secrets)?;
     if !get_app_resp.is_success() {
@@ -400,9 +356,10 @@ fn deploy_microsoft_store_inner(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     {
-        if !opts.clobber {
+        if !opts.replace_pending {
             return Err(format!(
-                "existing pending Microsoft Store submission '{pending_id}' found and clobber=false"
+                "existing pending Microsoft Store submission '{pending_id}' is preserved by default; \
+                 complete or cancel it in Partner Center, or re-run with `--replace-pending` to delete and replace it"
             ));
         }
         let del_url = format!("{submissions_base}/{}", url_encode_component(pending_id));
@@ -416,7 +373,9 @@ fn deploy_microsoft_store_inner(
                 &secrets,
             ));
         }
-        notes.push(format!("deleted existing pending submission '{pending_id}'"));
+        notes.push(format!(
+            "deleted existing pending submission '{pending_id}' (--replace-pending)"
+        ));
     }
 
     // 2. Create/clone a new submission.
@@ -467,11 +426,14 @@ fn deploy_microsoft_store_inner(
         ));
     }
 
-    // 4. Update applicationPackages / flightPackages while preserving pricing & listings.
-    update_submission_packages(&mut submission, is_flight, &artifacts, cfg.rollout_bps)?;
+    // 4. Compute architecture-scoped package diff and strip read-only/SAS fields before PUT.
+    let diff = update_submission_packages(&mut submission, is_flight, &artifacts, cfg.rollout_bps)?;
+    notes.push(diff.summary_line());
+    let writable_payload = WritableStoreSubmission::from_cloned_submission(&submission)?.into_value();
+
     let sub_url = format!("{submissions_base}/{}", url_encode_component(&submission_id));
     let mut put_req = ms_authed_request(HttpMethod::Put, &sub_url, &access_token, opts)
-        .body_json(&submission)
+        .body_json(&writable_payload)
         .map_err(|e| format!("failed to serialize Partner Center submission update: {e}"))?;
     put_req.idempotent_override = Some(true);
     let put_resp = send_deploy_request(transport, &put_req, &opts.retry_policy, &secrets)?;
@@ -530,6 +492,30 @@ impl DeployProvider for MicrosoftStoreDeployProvider {
             Some(fid) => format!("flight '{fid}'"),
             None => "public submission".to_owned(),
         };
+        let pending_policy = if opts.replace_pending {
+            "replace existing pending submission (--replace-pending=true)"
+        } else {
+            "preserve existing pending submission and abort if one exists (--replace-pending=false)"
+        };
+
+        let incoming: Vec<(MsixArchKey, &DeployArtifact)> = artifacts
+            .iter()
+            .map(|a| (classify_msix_arch(a.arch.as_deref(), &a.filename), *a))
+            .collect();
+        let added_desc: Vec<String> = incoming
+            .iter()
+            .map(|(k, a)| format!("{} ({})", a.filename, k.as_str()))
+            .collect();
+        let replace_scope = if incoming.iter().any(|(k, _)| *k == MsixArchKey::Bundle) {
+            "replace all existing packages (multi-arch bundle), keep none".to_owned()
+        } else {
+            let arches: Vec<&str> = incoming.iter().map(|(k, _)| k.as_str()).collect();
+            format!(
+                "replace only existing packages matching arch [{}]; keep all other architectures",
+                arches.join(", ")
+            )
+        };
+
         let mut actions = vec![
             format!(
                 "Authenticate Entra ID v2 tenant '{}' client '{}' (secret={})",
@@ -537,16 +523,14 @@ impl DeployProvider for MicrosoftStoreDeployProvider {
                 cfg.client_id,
                 cfg.client_secret.redacted_placeholder(),
             ),
+            format!("Check pending {target_kind} for app '{}': {pending_policy}", cfg.app_id),
             format!(
-                "Clone {target_kind} for app '{}' (clobber={})",
-                cfg.app_id, opts.clobber
+                "Bundle {} MSIX package(s) into submission .zip and PUT BlockBlob to Azure SAS: added=[{}]",
+                artifacts.len(),
+                added_desc.join(", ")
             ),
             format!(
-                "Bundle {} MSIX package(s) into submission .zip and PUT BlockBlob to Azure SAS",
-                artifacts.len()
-            ),
-            format!(
-                "PUT updated submission preserving pricing/listings (commit={})",
+                "PUT writable submission (stripping fileUploadUrl/status/statusDetails; {replace_scope}; commit={})",
                 cfg.commit
             ),
         ];
@@ -556,9 +540,10 @@ impl DeployProvider for MicrosoftStoreDeployProvider {
         Ok(DeployPlan {
             channel: DeployChannel::MicrosoftStore,
             summary: format!(
-                "Microsoft Store app '{}' ({target_kind}, {} package(s))",
+                "Microsoft Store app '{}' ({target_kind}, {} package(s), replace_pending={})",
                 cfg.app_id,
-                artifacts.len()
+                artifacts.len(),
+                opts.replace_pending
             ),
             actions,
         })

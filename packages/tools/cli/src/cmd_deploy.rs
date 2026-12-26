@@ -20,7 +20,7 @@ use crate::deploy::microsoft_store::MicrosoftStoreDeployProvider;
 use crate::deploy::s3::S3DeployProvider;
 use crate::deploy::{
     collect_deploy_artifacts, run_deploy_all_default, DeployArtifact, DeployOptions, DeployOutcome,
-    DeployProvider,
+    DeployProvider, PlayReleaseStatus,
 };
 
 struct OverlayEnv<'a> {
@@ -65,7 +65,8 @@ fn load_base_deploy_options(
     single_artifact: Option<&Path>,
     version_override: Option<&str>,
 ) -> Result<DeployOptions, String> {
-    let manifest = NvManifest::load_for_dir(cwd).unwrap_or_default();
+    let manifest = NvManifest::load_for_dir(cwd)
+        .map_err(|e| format!("failed to parse nativeview.toml: {e}"))?;
     let pkg_manifest = artifacts_dir
         .map(|d| d.join(PACKAGE_ARTIFACTS_FILENAME))
         .filter(|p| p.is_file())
@@ -319,12 +320,20 @@ pub(crate) fn run_deploy_command(
             package_name,
             track,
             status,
+            version_codes,
             rollout,
             notes,
             version,
             dry_run,
         }) => {
-            let dir_fallback = if artifact.is_none() && artifacts.is_none() {
+            let parsed_status = status
+                .as_deref()
+                .map(PlayReleaseStatus::parse)
+                .transpose()?;
+            let dir_fallback = if artifact.is_none()
+                && artifacts.is_none()
+                && parsed_status != Some(PlayReleaseStatus::Halted)
+            {
                 Some(PathBuf::from("dist"))
             } else {
                 artifacts
@@ -342,19 +351,8 @@ pub(crate) fn run_deploy_command(
             if let Some(t) = track {
                 gp.track = t;
             }
-            if let Some(st) = status {
-                if st.eq_ignore_ascii_case("draft") {
-                    gp.draft = true;
-                    opts.draft_override = Some(true);
-                } else if !(st.eq_ignore_ascii_case("completed")
-                    || st.eq_ignore_ascii_case("inProgress")
-                    || st.eq_ignore_ascii_case("halted"))
-                {
-                    return Err(format!(
-                        "invalid Google Play --status '{st}' (expected completed, draft, inProgress, or halted)"
-                    ));
-                }
-            }
+            opts.play_status_override = parsed_status;
+            opts.play_version_codes = version_codes;
             if let Some(frac) = rollout {
                 if !(frac.is_finite() && frac > 0.0 && frac <= 1.0) {
                     return Err(format!("invalid --rollout {frac} (expected fraction in (0.0, 1.0])"));
@@ -374,6 +372,7 @@ pub(crate) fn run_deploy_command(
             app_id,
             flight_id,
             no_commit,
+            replace_pending,
             version,
             dry_run,
         }) => {
@@ -399,6 +398,7 @@ pub(crate) fn run_deploy_command(
                 ov.set(key, fid);
             }
             opts.no_commit = no_commit;
+            opts.replace_pending = replace_pending;
             opts.dry_run = dry_run;
             let provider = MicrosoftStoreDeployProvider::new();
             let outcome = run_single_provider(&provider, &opts, &ov, transport)?;
@@ -435,12 +435,10 @@ pub(crate) fn run_deploy_command(
             channels,
             force,
         }) => {
-            let manifest = NvManifest::load_for_dir(cwd).ok();
+            let manifest = NvManifest::load_for_dir(cwd)
+                .map_err(|e| format!("failed to parse nativeview.toml: {e}"))?;
             let parsed_channels = if channels.is_empty() {
-                manifest
-                    .as_ref()
-                    .map(|m| m.deploy.channels.clone())
-                    .unwrap_or_default()
+                manifest.deploy.channels.clone()
             } else {
                 channels
                     .iter()
@@ -453,7 +451,7 @@ pub(crate) fn run_deploy_command(
                     platforms,
                     channels: parsed_channels,
                     force,
-                    app_name: manifest.and_then(|m| m.app.name),
+                    app_name: manifest.app.name,
                     output_path: out,
                 },
             )?;
