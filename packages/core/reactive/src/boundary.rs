@@ -244,6 +244,16 @@ impl ErrorContext {
         self.inner.borrow().tripped
     }
 
+    /// Returns `true` while this boundary can absorb errors: either not yet tripped, or tripped
+    /// during the current flush before its fallback has called [`Self::take_pending_error`].
+    /// Once `take_pending_error()` has run (`tripped && pending_error.is_none()`), any subsequent
+    /// error (such as a fault thrown by the fallback itself) escalates to an enclosing boundary.
+    #[inline]
+    pub fn can_absorb_error_untracked(&self) -> bool {
+        let g = self.inner.borrow();
+        !g.tripped || g.pending_error.is_some()
+    }
+
     /// Returns the currently captured error (tracks reactive trigger).
     pub fn error(&self) -> Option<CapturedError> {
         let (err, trigger) = {
@@ -265,14 +275,23 @@ impl ErrorContext {
     }
 
     /// Records `error`, marks this boundary tripped, and notifies subscribers.
+    ///
+    /// If another error was already queued before [`Self::take_pending_error`] ran (e.g. a second
+    /// child component faulting in the same reactive flush), the first error is preserved without
+    /// triggering a redundant notification.
     pub fn record_error(&self, error: CapturedError) {
-        let trigger = {
+        let notify = {
             let mut g = self.inner.borrow_mut();
-            g.pending_error = Some(error);
+            let first = !g.tripped;
+            if g.pending_error.is_none() {
+                g.pending_error = Some(error);
+            }
             g.tripped = true;
-            g.trigger
+            first.then_some(g.trigger)
         };
-        trigger.notify();
+        if let Some(trigger) = notify {
+            trigger.notify();
+        }
     }
 
     /// Clears captured errors, resets `tripped = false`, clears fault state across this boundary's
@@ -358,7 +377,7 @@ pub(crate) fn report_error_in_scope(rt: &Rc<RuntimeInner>, scope: ScopeId, error
         let mut core = rt.core.borrow_mut();
         let ctx = core.scopes.find_context_matching::<ErrorContext, ErrorContext>(
             scope,
-            |_sid, ctx| (!ctx.is_tripped_untracked()).then(|| ctx.clone()),
+            |_sid, ctx| ctx.can_absorb_error_untracked().then(|| ctx.clone()),
         );
         // Never mark `target_ctx.boundary_scope()` itself faulted so the boundary's own
         // fallback/recovery effects remain live!

@@ -328,6 +328,19 @@ fn resolve_site_scope(
                 unqualified_targets.insert(exported);
             }
         }
+        if g.iter().all(|s| s == "super") && from_mods.len() >= g.len() {
+            let parent_mods = &from_mods[..from_mods.len() - g.len()];
+            if let Some(ptm) = fctx.modules.iter().find(|m| m.mods.as_slice() == parent_mods) {
+                let (p_named, _) = collect_all_use_imports(lex, ptm.start, ptm.end, false);
+                for (prefix, orig, local) in p_named {
+                    if def.matches_path(ptm.crate_name.as_deref(), &ptm.mods, &prefix, &orig)
+                        && !named_by_local.contains_key(&local)
+                    {
+                        unqualified_targets.insert(local);
+                    }
+                }
+            }
+        }
     }
 
     let in_def_module = fctx.path == def.path && from_mods == def.mods;

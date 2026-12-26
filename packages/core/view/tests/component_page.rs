@@ -1728,6 +1728,133 @@ mod with_origins {
         assert!(subtree_has_text(&surface, ov1, "INNER_TAG"));
         assert!(!subtree_has_text(&surface, ov1, "OUTER_TAG"));
     }
+
+    // --- H3: Two child components faulting in the same reactive flush stay isolated in cell ---
+
+    #[component]
+    fn FaultingBindingChild(boom: LocalSignal<bool>, label: &'static str) -> impl View {
+        Node::new().child(Text(move || {
+            if boom.get() {
+                panic!("binding fault in {label}");
+            }
+            label.to_owned()
+        }))
+    }
+
+    #[component]
+    fn DualBindingFaultHost(variant: MetricCardVariant) -> impl View {
+        let boom = LocalSignal::new(false);
+        Node::new()
+            .test_id("dual-binding-host")
+            .child(
+                Node::new()
+                    .test_id("dual-binding-trigger")
+                    .on_press(move |_| boom.set(true))
+                    .child(Text(variant.as_str())),
+            )
+            .child(view! { FaultingBindingChild(boom: boom, label: "child-a") })
+            .child(view! { FaultingBindingChild(boom: boom, label: "child-b") })
+    }
+
+    #[component]
+    fn FaultingShowChild(boom: LocalSignal<bool>, label: &'static str) -> impl View {
+        Show::new(move || boom.get(), move || {
+            panic!("show fault in {label}");
+            #[allow(unreachable_code)]
+            Node::new()
+        })
+    }
+
+    #[component]
+    fn DualShowFaultHost(variant: MetricCardVariant) -> impl View {
+        let boom = LocalSignal::new(false);
+        Node::new()
+            .test_id("dual-show-host")
+            .child(
+                Node::new()
+                    .test_id("dual-show-trigger")
+                    .on_press(move |_| boom.set(true))
+                    .child(Text(variant.as_str())),
+            )
+            .child(view! { FaultingShowChild(boom: boom, label: "show-a") })
+            .child(view! { FaultingShowChild(boom: boom, label: "show-b") })
+    }
+
+    #[test]
+    fn two_child_components_faulting_in_same_flush_stay_isolated_in_preview_cell() {
+        for (case_name, use_show) in [("binding", false), ("show", true)] {
+            let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+                nativeview_view::ErrorBoundary::new(
+                    move || {
+                        if use_show {
+                            AnyView::new(view! { DualShowFaultHost(variant: MetricCardVariant::Default) })
+                        } else {
+                            AnyView::new(view! { DualBindingFaultHost(variant: MetricCardVariant::Default) })
+                        }
+                    },
+                    |_err, _reset| Node::new().test_id("app-error-fallback").child(Text("APP CRASHED")),
+                )
+            });
+            surface.reconcile(FrameId(1));
+
+            let host_tid = if use_show { "dual-show-host" } else { "dual-binding-host" };
+            let trig_tid = if use_show {
+                "nv-comp-page-preview::dual-show-trigger"
+            } else {
+                "nv-comp-page-preview::dual-binding-trigger"
+            };
+            let host = find_by_test_id(&surface, host_tid).unwrap();
+            surface
+                .component_page(&ComponentPageRequest::Open {
+                    node_id: Some(host.raw()),
+                    defined: None,
+                    stack_index: None,
+                    surroundings: ComponentPageSurroundings {
+                        interactive: true,
+                        ..ComponentPageSurroundings::default()
+                    },
+                    meta: None,
+                })
+                .unwrap();
+            surface.reconcile(FrameId(2));
+
+            let compact_cell = find_by_test_id(&surface, "nv-comp-page-variant-Compact").unwrap();
+            let trigger = collect_descendants(&surface, compact_cell)
+                .into_iter()
+                .find(|&id| {
+                    surface
+                        .store()
+                        .try_row::<DebugId>(id)
+                        .is_some_and(|d| d.test_id() == trig_tid)
+                })
+                .expect("preview trigger button");
+
+            // Clicking the preview button flips `boom` inside ONLY the Compact cell, causing BOTH
+            // child components to panic in the SAME reactive flush!
+            let mut batch = EventBatchBuf::new();
+            batch.push_press(SurfaceId::ROOT, trigger, TimestampUs(10), 0.0, 0.0);
+            surface.dispatch_events(batch.as_validated());
+            surface.reconcile(FrameId(3));
+
+            assert!(
+                find_by_test_id(&surface, "app-error-fallback").is_none(),
+                "case `{case_name}`: second child fault must NOT escape to app ErrorBoundary"
+            );
+            assert!(
+                find_by_test_id(&surface, "nv-comp-page-overlay").is_some(),
+                "case `{case_name}`: Component Page overlay must remain open"
+            );
+            assert!(
+                subtree_has_test_id(&surface, compact_cell, "nv-comp-page-cell-error"),
+                "case `{case_name}`: Compact cell must show inline error card"
+            );
+            let default_cell = find_by_test_id(&surface, "nv-comp-page-variant-Default").unwrap();
+            assert!(
+                !subtree_has_test_id(&surface, default_cell, "nv-comp-page-cell-error"),
+                "case `{case_name}`: healthy Default cell must stay unaffected"
+            );
+        }
+    }
 }
 
 #[cfg(not(feature = "origins"))]

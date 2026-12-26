@@ -618,4 +618,23 @@ pub fn own_page() {
         info.uses
     );
     assert_eq!(info.uses[0].path, own_file);
+
+    // Inline child module with `use super::*;` inheriting outer file's `use crate::card::Card;`
+    let super_file = Path::new("app/src/with_inner.rs");
+    project.insert(
+        super_file,
+        r#"
+use crate::card::Card;
+mod inner {
+    use super::*;
+    use nativeview_view::view;
+    pub fn panel() {
+        let _ = view! { Card(title: "via-super-glob") };
+    }
+}
+"#,
+    );
+    let info2 = project.inspect_component(card_file, off).unwrap();
+    assert_eq!(info2.uses.len(), 2, "expected own.rs + inner super::* use: {:?}", info2.uses);
+    assert!(info2.uses.iter().any(|u| u.path == super_file));
 }
