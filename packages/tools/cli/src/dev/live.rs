@@ -323,32 +323,20 @@ impl Live {
         self.has_failed
     }
 
-    /// Restores `seen` and live Tier-1 `saved` edits after an automatic rollback of a failed
-    /// variant build.
+    /// Restores `seen` (and `saved` if native had already adopted the rolled-back build) after an
+    /// automatic rollback of a failed variant build.
     ///
     /// - When `native_succeeded` is `false` (the native build failed), restores `seen` back to the
-    ///   last successful `clean_seen` snapshot (so pre-existing unbuilt saves still trigger a
-    ///   follow-up rebuild) AND recomputes live Tier-1 edits against the running build for every
-    ///   restored file so prior Tier-1 edits in the same file (e.g. `p-4` -> `p-6`) are preserved.
+    ///   last successful `clean_seen` snapshot and leaves `saved` untouched. A failed Tier-2 build
+    ///   never modified `saved`, so `saved` still matches what the running app shows: prior Tier-1
+    ///   edits stay intact, while any new class edit saved during the failing build differs from
+    ///   `saved` and is broadcast by the follow-up scan.
     /// - When `native_succeeded` is `true` (e.g. web failed while native adopted the variant),
-    ///   leaves `seen` at the adopted native hash so the rolled-back files immediately rebuild
-    ///   native + web back into sync.
+    ///   leaves `seen` at the adopted native hash and clears `saved` for the rolled-back paths so
+    ///   native + web rebuild back into sync.
     pub(crate) fn mark_rolled_back(&mut self, paths: &[PathBuf], native_succeeded: bool) {
         if !native_succeeded {
             self.seen = self.clean_seen.clone();
-            for path in paths {
-                let key = canonicalize_preserving_missing(path);
-                let restored_edits = (key.extension().and_then(|e| e.to_str()) == Some("rs"))
-                    .then(|| std::fs::read_to_string(&key).ok())
-                    .flatten()
-                    .and_then(|text| self.edits_of(&key, &text).ok())
-                    .filter(|edits| !edits.is_empty());
-                if let Some(edits) = restored_edits {
-                    self.saved.insert(key, edits);
-                } else {
-                    self.saved.remove(&key);
-                }
-            }
         } else {
             for path in paths {
                 let key = canonicalize_preserving_missing(path);

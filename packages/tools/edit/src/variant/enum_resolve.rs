@@ -1,6 +1,8 @@
-//! Project-wide app-defined enum resolution (disambiguating same-named enums across modules) and
-//! variant insertion preserving enum discriminants.
+//! Project-wide app-defined enum resolution (disambiguating same-named enums across modules,
+//! inline `mod` blocks, `pub use` re-exports, and workspace crates) and variant insertion
+//! preserving enum discriminants.
 
+use std::collections::{HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 
 use nativeview_view_syntax::{is_macro_rules_at, Lex, LexTables};
@@ -13,20 +15,36 @@ use crate::project::Project;
 pub(crate) struct EnumLocation {
     pub(crate) path: PathBuf,
     pub(crate) variants: Vec<String>,
+    inline_mods: Vec<String>,
     insert_offset: usize,
     needs_comma: bool,
     indent: String,
     nl: &'static str,
 }
 
+impl EnumLocation {
+    fn full_module_segments(&self) -> Vec<String> {
+        let mut segs = file_module_segments(&self.path);
+        segs.extend(self.inline_mods.iter().cloned());
+        segs
+    }
+}
+
 /// Resolves an explicit axis enum type (`Tone`, `tag::Tone`, `crate::tag::Tone`, etc.) referenced
 /// from `recipe_path` to its app-defined [`EnumLocation`].
 ///
 /// Resolution order:
-/// 1. Same file (`recipe_path`) when `explicit_ty` has no module qualifier.
-/// 2. Explicit module qualifier (`tag::Tone`, `crate::tag::Tone`, `super::tag::Tone`) or a `use`
-///    import of `simple_name` in `recipe_lex` matched against tracked project module paths.
-/// 3. Single matching definition in `project` when no conflicting candidates exist.
+/// 1. Filter project enum definitions matching `simple_name` to those whose variants cover every
+///    arm key in `required_arms` (so an unrelated local enum with the same name can never be
+///    mistaken for a library enum).
+/// 2. Same file (`recipe_path`, top-level) when `explicit_ty` has no module qualifier.
+/// 3. Explicit module qualifier (`tag::Tone`, `crate::tag::Tone`, `super::tag::Tone`,
+///    `app_ui::tag::Tone`) or a `use` import of `simple_name` in `recipe_lex`, matched against
+///    tracked project module paths and inline `mod` blocks (preferring exact matches over suffix
+///    matches) and following `pub use` re-exports up to depth 4.
+/// 4. When no direct/re-export path resolved a tracked file, fall back to a unique compatible
+///    in-project candidate only if the import/qualifier points inside the workspace (e.g.
+///    `crate::`/`self::`/`super::`, a glob import, a tracked workspace crate name, or no import).
 ///
 /// Returns `Ok(None)` when the enum is external (not defined in `project`), and `Err` if multiple
 /// distinct tracked enums match without an unambiguous path.
@@ -35,6 +53,7 @@ pub(crate) fn resolve_project_enum(
     recipe_path: &Path,
     recipe_lex: &Lex<'_>,
     explicit_ty: &str,
+    required_arms: &[&str],
 ) -> Result<Option<EnumLocation>, EditError> {
     let raw_segs: Vec<&str> = explicit_ty
         .split("::")
@@ -50,52 +69,142 @@ pub(crate) fn resolve_project_enum(
     for (path, doc) in project.documents() {
         let Ok(tables) = LexTables::tokenize(doc.text()) else { continue };
         let lex = tables.lex(doc.text());
-        if let Some(loc) = find_enum_in_lex(path, &lex, simple_name) {
-            candidates.push(loc);
+        for loc in find_enums_in_lex(path, &lex, simple_name) {
+            if arms_compatible(&loc.variants, required_arms) {
+                candidates.push(loc);
+            }
         }
     }
     if candidates.is_empty() {
         return Ok(None);
     }
 
-    // 1. Unqualified name defined directly in the recipe's own file wins.
+    // 1. Unqualified name defined directly at top-level of the recipe's own file wins.
     if qualifier.is_empty()
-        && let Some(idx) = candidates.iter().position(|c| c.path == recipe_path)
+        && let Some(idx) = candidates
+            .iter()
+            .position(|c| c.path == recipe_path && c.inline_mods.is_empty())
     {
         return Ok(Some(candidates.swap_remove(idx)));
     }
 
     // 2. Determine target module path segments from either an explicit qualifier or a `use` import.
     let imported_paths = if qualifier.is_empty() {
-        find_imported_module_paths(recipe_lex, simple_name)
+        find_imported_module_paths(recipe_lex, simple_name, false)
     } else {
         vec![qualifier.iter().map(|s| (*s).to_owned()).collect()]
     };
 
     if !imported_paths.is_empty() {
-        let mut matched: Vec<EnumLocation> = candidates
-            .into_iter()
-            .filter(|cand| {
-                imported_paths
-                    .iter()
-                    .any(|segs| path_matches_module_segments(recipe_path, &cand.path, segs))
-            })
+        // 3. Direct match + bounded `pub use` re-export BFS across tracked project files.
+        let mut best_rank: u8 = 0;
+        let mut best_indices: Vec<usize> = Vec::new();
+        let mut visited: HashSet<(PathBuf, Vec<String>)> = HashSet::new();
+        let mut queue: VecDeque<(PathBuf, Vec<String>, u8)> = VecDeque::new();
+
+        for segs in &imported_paths {
+            let key = (recipe_path.to_path_buf(), segs.clone());
+            if visited.insert(key) {
+                queue.push_back((recipe_path.to_path_buf(), segs.clone(), 0));
+            }
+        }
+
+        while let Some((from_file, segs, depth)) = queue.pop_front() {
+            for (idx, cand) in candidates.iter().enumerate() {
+                if let Some(rank) = candidate_match_rank(&from_file, cand, &segs) {
+                    if rank > best_rank {
+                        best_rank = rank;
+                        best_indices.clear();
+                        best_indices.push(idx);
+                    } else if rank == best_rank && !best_indices.contains(&idx) {
+                        best_indices.push(idx);
+                    }
+                }
+            }
+            if depth >= 4 {
+                continue;
+            }
+            // Follow `pub use` re-exports in any tracked file whose module matches `segs`.
+            for (mod_path, doc) in project.documents() {
+                if file_match_rank(&from_file, mod_path, &segs).is_none() {
+                    continue;
+                }
+                let Ok(tables) = LexTables::tokenize(doc.text()) else { continue };
+                let mod_lex = tables.lex(doc.text());
+                for next_segs in find_imported_module_paths(&mod_lex, simple_name, true) {
+                    let key = (mod_path.to_path_buf(), next_segs.clone());
+                    if visited.insert(key) {
+                        queue.push_back((mod_path.to_path_buf(), next_segs, depth + 1));
+                    }
+                }
+            }
+        }
+
+        if best_indices.len() == 1 {
+            return Ok(Some(candidates.swap_remove(best_indices[0])));
+        }
+        if best_indices.len() > 1 {
+            let matched: Vec<&EnumLocation> =
+                best_indices.iter().map(|&idx| &candidates[idx]).collect();
+            return Err(ambiguous_enum_error(explicit_ty, &matched));
+        }
+
+        // 4. No direct or `pub use` path resolved (e.g. an untracked re-export/prelude file).
+        //    Check whether the import points at a tracked workspace crate or in-crate path.
+        let tracked_crates: HashSet<String> = candidates
+            .iter()
+            .filter_map(|c| crate_name_of(&c.path))
             .collect();
-        return match matched.len() {
-            0 => Ok(None),
-            1 => Ok(Some(matched.remove(0))),
-            _ => Err(ambiguous_enum_error(explicit_ty, &matched)),
-        };
+        let crate_scoped: Vec<usize> = candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, cand)| {
+                crate_name_of(&cand.path).is_some_and(|cname| {
+                    imported_paths
+                        .iter()
+                        .any(|segs| segs.first().is_some_and(|s| s == &cname))
+                })
+            })
+            .map(|(idx, _)| idx)
+            .collect();
+        if crate_scoped.len() == 1 {
+            return Ok(Some(candidates.swap_remove(crate_scoped[0])));
+        }
+        if crate_scoped.len() > 1 {
+            let matched: Vec<&EnumLocation> =
+                crate_scoped.iter().map(|&idx| &candidates[idx]).collect();
+            return Err(ambiguous_enum_error(explicit_ty, &matched));
+        }
+
+        let in_project_import = imported_paths.iter().any(|segs| {
+            matches!(segs.first().map(String::as_str), Some("crate" | "self" | "super"))
+                || segs.first().is_some_and(|s| tracked_crates.contains(s))
+        });
+        if !in_project_import {
+            return Ok(None);
+        }
+        if candidates.len() == 1 {
+            return Ok(Some(candidates.remove(0)));
+        }
+        let refs: Vec<&EnumLocation> = candidates.iter().collect();
+        return Err(ambiguous_enum_error(explicit_ty, &refs));
     }
 
     if candidates.len() == 1 {
         return Ok(Some(candidates.remove(0)));
     }
 
-    Err(ambiguous_enum_error(explicit_ty, &candidates))
+    let refs: Vec<&EnumLocation> = candidates.iter().collect();
+    Err(ambiguous_enum_error(explicit_ty, &refs))
 }
 
-fn ambiguous_enum_error(explicit_ty: &str, matches: &[EnumLocation]) -> EditError {
+fn arms_compatible(variants: &[String], required_arms: &[&str]) -> bool {
+    required_arms
+        .iter()
+        .all(|arm| variants.iter().any(|v| v == arm))
+}
+
+fn ambiguous_enum_error(explicit_ty: &str, matches: &[&EnumLocation]) -> EditError {
     let files: Vec<String> = matches.iter().map(|m| m.path.display().to_string()).collect();
     EditError::Variant(format!(
         "ambiguous enum `{explicit_ty}`: multiple definitions found ({}); qualify the axis enum path or import it explicitly",
@@ -104,9 +213,9 @@ fn ambiguous_enum_error(explicit_ty: &str, matches: &[EnumLocation]) -> EditErro
 }
 
 /// Extracts module path segments (excluding the final item name) from `use` statements in `lex`
-/// that import `item_name` directly (e.g. `use crate::tag::Tone;` -> `["crate", "tag"]`,
-/// `use super::tag::{Other, Tone};` -> `["super", "tag"]`).
-fn find_imported_module_paths(lex: &Lex<'_>, item_name: &str) -> Vec<Vec<String>> {
+/// that import `item_name` directly or via glob (`*`). When `pub_only` is `true`, only `pub use`
+/// (including `pub(...) use`) re-exports are scanned.
+fn find_imported_module_paths(lex: &Lex<'_>, item_name: &str, pub_only: bool) -> Vec<Vec<String>> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i < lex.len() {
@@ -115,11 +224,12 @@ fn find_imported_module_paths(lex: &Lex<'_>, item_name: &str) -> Vec<Vec<String>
             continue;
         }
         if lex.is_ident(i, "use") {
+            let is_pub = is_pub_before(lex, i);
             let mut semi = i + 1;
             while semi < lex.len() && !lex.is_punct(semi, b';') {
                 semi = lex.step_over(semi);
             }
-            if semi < lex.len() {
+            if semi < lex.len() && (!pub_only || is_pub) {
                 collect_use_tree_paths(lex, i + 1, semi, &mut Vec::new(), item_name, &mut out);
             }
             i = semi + 1;
@@ -132,6 +242,34 @@ fn find_imported_module_paths(lex: &Lex<'_>, item_name: &str) -> Vec<Vec<String>
         }
     }
     out
+}
+
+fn is_pub_before(lex: &Lex<'_>, use_tok: usize) -> bool {
+    if use_tok == 0 {
+        return false;
+    }
+    if lex.is_ident(use_tok - 1, "pub") {
+        return true;
+    }
+    if lex.is_punct(use_tok - 1, b')') {
+        // Handle `pub(crate) use`, `pub(super) use`, `pub(in ...) use`.
+        let mut depth = 1usize;
+        let mut cur = use_tok - 1;
+        while cur > 0 {
+            cur -= 1;
+            match lex.punct_byte(cur) {
+                Some(b')') => depth += 1,
+                Some(b'(') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return cur > 0 && lex.is_ident(cur - 1, "pub");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 fn collect_use_tree_paths(
@@ -160,7 +298,6 @@ fn collect_use_tree_paths(
                 break;
             }
             if lex.is_punct(k, b'*') {
-                // Glob import `use crate::tag::*;` could provide `target`.
                 if !prefix.is_empty() {
                     out.push(prefix.clone());
                 }
@@ -172,7 +309,6 @@ fn collect_use_tree_paths(
                     k += 3;
                     continue;
                 }
-                // Leaf `id` (possibly `id as alias`).
                 let effective = if k + 2 < item_end && lex.is_ident(k + 1, "as") {
                     lex.ident(k + 2).unwrap_or(id)
                 } else {
@@ -190,42 +326,107 @@ fn collect_use_tree_paths(
     }
 }
 
-/// Checks whether tracked file `candidate` corresponds to Rust module `segments` resolved relative
-/// to `from_file`.
-fn path_matches_module_segments(from_file: &Path, candidate: &Path, segments: &[String]) -> bool {
+/// Ranks how well `cand` (including inline `mod` nesting) matches module `segments` referenced
+/// from `from_file`: `Some(2)` = exact module match, `Some(1)` = suffix match, `None` = no match.
+fn candidate_match_rank(from_file: &Path, cand: &EnumLocation, segments: &[String]) -> Option<u8> {
+    let cand_mods = cand.full_module_segments();
+    module_match_rank(from_file, &cand.path, &cand_mods, segments)
+}
+
+fn file_match_rank(from_file: &Path, mod_path: &Path, segments: &[String]) -> Option<u8> {
+    let cand_mods = file_module_segments(mod_path);
+    module_match_rank(from_file, mod_path, &cand_mods, segments)
+}
+
+fn module_match_rank(
+    from_file: &Path,
+    cand_path: &Path,
+    cand_mods: &[String],
+    segments: &[String],
+) -> Option<u8> {
     if segments.is_empty() {
-        return false;
+        return None;
     }
-    let cand_mods = file_module_segments(candidate);
     let from_mods = file_module_segments(from_file);
-    let expected: Vec<String> = match segments[0].as_str() {
-        "crate" => segments[1..].to_vec(),
+    let from_crate = crate_name_of(from_file);
+    let cand_crate = crate_name_of(cand_path);
+    let same_crate = from_crate.is_none() || cand_crate.is_none() || from_crate == cand_crate;
+
+    match segments[0].as_str() {
+        "crate" => {
+            if !same_crate {
+                return None;
+            }
+            let expected = &segments[1..];
+            (cand_mods == expected).then_some(3)
+        }
         "self" => {
-            let mut v = from_mods;
-            v.extend(segments[1..].iter().cloned());
-            v
+            if !same_crate {
+                return None;
+            }
+            let mut expected = from_mods;
+            expected.extend(segments[1..].iter().cloned());
+            (cand_mods == expected.as_slice()).then_some(3)
         }
         "super" => {
-            let mut v = from_mods;
+            if !same_crate {
+                return None;
+            }
+            let mut expected = from_mods;
             let mut idx = 0usize;
             while idx < segments.len() && segments[idx] == "super" {
-                v.pop();
+                expected.pop();
                 idx += 1;
             }
-            v.extend(segments[idx..].iter().cloned());
-            v
+            expected.extend(segments[idx..].iter().cloned());
+            (cand_mods == expected.as_slice()).then_some(3)
         }
-        _ => {
-            // Bare path `tag` or `ui::tag`: may be relative to current module or crate root.
-            if cand_mods.ends_with(segments) {
-                return true;
+        first => {
+            // 1. Exact relative match (e.g. inline `mod tag` or sibling submodule `tag.rs`).
+            if same_crate {
+                let mut rel = from_mods;
+                rel.extend(segments.iter().cloned());
+                if cand_mods == rel.as_slice() {
+                    return Some(3);
+                }
+                // 2. Exact crate-root match (`tag::Tone` or `ui::tag::Tone`).
+                if cand_mods == segments {
+                    return Some(2);
+                }
             }
-            let mut rel = from_mods;
-            rel.extend(segments.iter().cloned());
-            return cand_mods == rel;
+            // 3. Exact workspace crate match (`app_ui::Tone` -> `app-ui/src/lib.rs`, or
+            //    `app_ui::tag::Tone` -> `app-ui/src/tag.rs`).
+            if cand_crate.as_deref() == Some(first) && cand_mods == &segments[1..] {
+                return Some(3);
+            }
+            // 4. Suffix fallback for relative paths without leading `crate::`/`self::`/`super::`.
+            if same_crate && cand_mods.ends_with(segments) {
+                return Some(1);
+            }
+            None
         }
-    };
-    cand_mods == expected || (!expected.is_empty() && cand_mods.ends_with(&expected))
+    }
+}
+
+/// Extracts the normalized Rust crate identifier from the directory directly preceding `src/`
+/// (e.g. `packages/app-ui/src/tag.rs` -> `Some("app_ui")`, `src/tag.rs` -> `None`).
+fn crate_name_of(path: &Path) -> Option<String> {
+    let comps: Vec<&str> = path
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(os) => os.to_str(),
+            _ => None,
+        })
+        .collect();
+    let src_idx = comps.iter().rposition(|&c| c == "src")?;
+    if src_idx == 0 {
+        return None;
+    }
+    let dir = comps[src_idx - 1];
+    if dir.is_empty() || dir == "." || dir == ".." {
+        return None;
+    }
+    Some(dir.replace('-', "_"))
 }
 
 /// Extracts crate-relative module segments for a `.rs` path (e.g. `src/ui/tag.rs` -> `["ui", "tag"]`,
@@ -254,75 +455,120 @@ fn file_module_segments(path: &Path) -> Vec<String> {
     segs
 }
 
-fn find_enum_in_lex(path: &Path, lex: &Lex<'_>, enum_name: &str) -> Option<EnumLocation> {
-    let mut i = 0usize;
-    while i + 2 < lex.len() {
-        if let Some(behind) = is_macro_rules_at(lex, i, lex.len()) {
+fn find_enums_in_lex(path: &Path, lex: &Lex<'_>, enum_name: &str) -> Vec<EnumLocation> {
+    let mut out = Vec::new();
+    let mut mods = Vec::new();
+    scan_enums_range(path, lex, 0, lex.len(), enum_name, &mut mods, &mut out);
+    out
+}
+
+fn scan_enums_range(
+    path: &Path,
+    lex: &Lex<'_>,
+    start: usize,
+    end: usize,
+    enum_name: &str,
+    inline_mods: &mut Vec<String>,
+    out: &mut Vec<EnumLocation>,
+) {
+    let mut i = start;
+    while i < end {
+        if let Some(behind) = is_macro_rules_at(lex, i, end) {
             i = behind;
             continue;
         }
-        if lex.is_ident(i, "enum") && lex.is_ident(i + 1, enum_name) {
+        // Recurse into inline `mod name { ... }` blocks while recording the module path.
+        if lex.is_ident(i, "mod")
+            && i + 2 < end
+            && let Some(mod_name) = lex.ident(i + 1)
+            && lex.is_punct(i + 2, b'{')
+        {
+            let close = lex.close(i + 2);
+            inline_mods.push(mod_name.to_owned());
+            scan_enums_range(path, lex, i + 3, close, enum_name, inline_mods, out);
+            inline_mods.pop();
+            i = close + 1;
+            continue;
+        }
+        if i + 2 < end && lex.is_ident(i, "enum") && lex.is_ident(i + 1, enum_name) {
             let mut cur = i + 2;
-            while cur < lex.len() && !lex.is_punct(cur, b'{') {
+            while cur < end && !lex.is_punct(cur, b'{') {
                 if lex.is_punct(cur, b';') {
                     break;
                 }
                 cur = lex.step_over(cur);
             }
-            if cur < lex.len() && lex.is_punct(cur, b'{') {
+            if cur < end && lex.is_punct(cur, b'{') {
                 let open = cur;
                 let close = lex.close(open);
-                let mut variants = Vec::new();
-                let mut last_variant_start_tok = None;
-                let mut last_variant_end_tok = None;
-                let mut k = open + 1;
-                while k < close {
-                    if lex.is_punct(k, b'#') && lex.is_punct(k + 1, b'[') {
-                        k = lex.close(k + 1) + 1;
-                        continue;
-                    }
-                    if let Some(v) = lex.ident(k) {
-                        variants.push(v.to_owned());
-                        last_variant_start_tok = Some(k);
-                        k += 1;
-                        while k < close && !lex.is_punct(k, b',') {
-                            k = lex.step_over(k);
-                        }
-                        last_variant_end_tok = Some(k - 1);
-                        if k < close && lex.is_punct(k, b',') {
-                            k += 1;
-                        }
-                    } else {
-                        k += 1;
-                    }
-                }
-                let src = lex.src;
-                let nl = detect_newline(src);
-                let prev_tok = close - 1;
-                let has_trailing_comma = prev_tok > open && lex.is_punct(prev_tok, b',');
-                let insert_offset = if has_trailing_comma {
-                    lex.tokens[prev_tok].end
-                } else if let Some(last_end) = last_variant_end_tok {
-                    lex.tokens[last_end].end
-                } else {
-                    lex.tokens[open].end
-                };
-                let indent = last_variant_start_tok
-                    .map(|t| line_indent(src, lex.tokens[t].start).to_owned())
-                    .unwrap_or_else(|| format!("{}    ", line_indent(src, lex.tokens[i].start)));
-                return Some(EnumLocation {
-                    path: path.to_path_buf(),
-                    variants,
-                    insert_offset,
-                    needs_comma: !has_trailing_comma && last_variant_end_tok.is_some(),
-                    indent,
-                    nl,
-                });
+                out.push(parse_enum_location(path, lex, i, open, close, inline_mods));
+                i = close + 1;
+                continue;
             }
         }
-        i += 1;
+        if matches!(lex.punct_byte(i), Some(b'(' | b'[' | b'{')) {
+            i = lex.close(i) + 1;
+        } else {
+            i += 1;
+        }
     }
-    None
+}
+
+fn parse_enum_location(
+    path: &Path,
+    lex: &Lex<'_>,
+    enum_tok: usize,
+    open: usize,
+    close: usize,
+    inline_mods: &[String],
+) -> EnumLocation {
+    let mut variants = Vec::new();
+    let mut last_variant_start_tok = None;
+    let mut last_variant_end_tok = None;
+    let mut k = open + 1;
+    while k < close {
+        if lex.is_punct(k, b'#') && lex.is_punct(k + 1, b'[') {
+            k = lex.close(k + 1) + 1;
+            continue;
+        }
+        if let Some(v) = lex.ident(k) {
+            variants.push(v.to_owned());
+            last_variant_start_tok = Some(k);
+            k += 1;
+            while k < close && !lex.is_punct(k, b',') {
+                k = lex.step_over(k);
+            }
+            last_variant_end_tok = Some(k - 1);
+            if k < close && lex.is_punct(k, b',') {
+                k += 1;
+            }
+        } else {
+            k += 1;
+        }
+    }
+    let src = lex.src;
+    let nl = detect_newline(src);
+    let prev_tok = close - 1;
+    let has_trailing_comma = prev_tok > open && lex.is_punct(prev_tok, b',');
+    let insert_offset = if has_trailing_comma {
+        lex.tokens[prev_tok].end
+    } else if let Some(last_end) = last_variant_end_tok {
+        lex.tokens[last_end].end
+    } else {
+        lex.tokens[open].end
+    };
+    let indent = last_variant_start_tok
+        .map(|t| line_indent(src, lex.tokens[t].start).to_owned())
+        .unwrap_or_else(|| format!("{}    ", line_indent(src, lex.tokens[enum_tok].start)));
+    EnumLocation {
+        path: path.to_path_buf(),
+        variants,
+        inline_mods: inline_mods.to_vec(),
+        insert_offset,
+        needs_comma: !has_trailing_comma && last_variant_end_tok.is_some(),
+        indent,
+        nl,
+    }
 }
 
 pub(crate) fn insert_enum_variant_change(loc: &EnumLocation, variant_name: &str) -> Change {

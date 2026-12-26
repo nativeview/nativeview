@@ -107,8 +107,9 @@ pub(crate) fn update_props_usages_in_lex(
 
         if lex.is_punct(i + 1, b'{') {
             let pstart = path_start_tok(lex, i);
+            let tstart = skip_leading_type_modifiers(lex, pstart);
             let preceded_by_arrow =
-                pstart >= 2 && lex.is_punct(pstart - 2, b'-') && lex.is_punct(pstart - 1, b'>');
+                tstart >= 2 && lex.is_punct(tstart - 2, b'-') && lex.is_punct(tstart - 1, b'>');
             let open = i + 1;
             let close = lex.close(open);
             let is_for_loop_pat = pstart > 0
@@ -116,9 +117,9 @@ pub(crate) fn update_props_usages_in_lex(
                 && close + 1 < lex.len()
                 && lex.is_ident(close + 1, "in");
             let preceded_by_type_kw = !is_for_loop_pat
-                && pstart > 0
+                && tstart > 0
                 && matches!(
-                    lex.ident(pstart - 1),
+                    lex.ident(tstart - 1),
                     Some("struct" | "impl" | "trait" | "for" | "where" | "type" | "enum" | "union" | "as")
                 );
             if preceded_by_arrow || preceded_by_type_kw {
@@ -192,6 +193,28 @@ fn path_start_tok(lex: &Lex<'_>, ident_tok: usize) -> usize {
             cur -= 3;
         } else {
             cur -= 2;
+            break;
+        }
+    }
+    cur
+}
+
+/// Walks backwards from `pstart` past leading type modifiers (`&`, `*`, `mut`, `const`, `dyn`,
+/// `'lifetime`) so return types such as `-> &'static ChipRecipeProps {` are recognized as types,
+/// not struct literals.
+fn skip_leading_type_modifiers(lex: &Lex<'_>, pstart: usize) -> usize {
+    let mut cur = pstart;
+    while cur > 0 {
+        let prev = cur - 1;
+        if lex.is_punct(prev, b'&')
+            || lex.is_punct(prev, b'*')
+            || matches!(lex.ident(prev), Some("mut" | "const" | "dyn"))
+            || lex.text(prev).starts_with('\'')
+        {
+            cur = prev;
+        } else if prev >= 1 && lex.ident(prev).is_some() && lex.is_punct(prev - 1, b'\'') {
+            cur = prev - 1;
+        } else {
             break;
         }
     }

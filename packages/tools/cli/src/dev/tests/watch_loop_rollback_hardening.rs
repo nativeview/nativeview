@@ -478,3 +478,143 @@ fn low_queued_force_rebuild_with_web_failure_still_rolls_back_variant() {
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn h1_h2_class_edit_saved_during_failing_variant_build_is_broadcast() {
+    const CARD_WITH_SIBLING: &str = r#"use nativeview_style::StyleSpec;
+use nativeview_view::{component, view, View};
+
+#[component]
+pub fn Card(title: &'static str) -> impl View {
+    view! { Node(class: "p-4 bg-card") { Text(title, class: "text-sm") } }
+}
+
+fn footer() -> impl View {
+    view! { Text("note", class: "text-xs") }
+}
+"#;
+
+    let (dir, src) = setup_workspace("h1-h2-class-broadcast");
+    std::fs::write(src.join("card.rs"), CARD_WITH_SIBLING).unwrap();
+    std::fs::write(src.join("page.rs"), PAGE_SRC).unwrap();
+
+    let files = Arc::new(DevSessionFiles::create(&dir.join("target"), &dir, "app").unwrap());
+    let (triggers, trigger_rx) = unbounded();
+    let coord = DevCoordinator::new("app".into(), vec![src.clone()], files, triggers.clone());
+    let (ev_tx, _ev_rx) = unbounded();
+    let hub = Arc::new(DevWsHub::bind("127.0.0.1:0", ev_tx).unwrap());
+    let state = WatchLoopState {
+        workspace_root: dir.clone(),
+        watch_roots: vec![src.clone()],
+        web_asset_paths: Vec::new(),
+        excluded_dirs: vec![dir.join("target")],
+        force_tier2_for_web: false,
+        sync_standalone_web_on_tier1: false,
+        initial_outcome: BuildOutcome::ok(true, None),
+        initial_snapshot: Live::snapshot(std::slice::from_ref(&src), &[], &[], &[]),
+        ws_hub: Arc::clone(&hub),
+        pair_tx_slot: Arc::new(Mutex::new(None)),
+        coord: Arc::clone(&coord),
+        trigger_rx,
+        skia_ready_tx: bounded(1).0,
+        dev_log: DevLogSink::console(),
+    };
+
+    let (in_build_tx, in_build_rx) = bounded::<()>(1);
+    let (release_tx, release_rx) = bounded::<()>(1);
+    let handle = std::thread::spawn(move || {
+        run_watch_loop(
+            state,
+            move |_gen, _files, _tier, _why, _remap: &BuildRemap| {
+                let _ = in_build_tx.send(());
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                BuildOutcome::failed("error[E0425]: variant failed")
+            },
+            || {},
+            || None,
+        );
+    });
+
+    wait_watch_ready(&triggers);
+
+    let stream = MaybeTlsStream::Plain(TcpStream::connect(hub.local_addr()).unwrap());
+    let (mut sock, _) = tungstenite::client(format!("ws://{}", hub.local_addr()), stream).unwrap();
+    if let MaybeTlsStream::Plain(s) = sock.get_mut() {
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    }
+    let _ = sock.read().unwrap(); // initial DevStatus
+    let hello = HotPatchMsg::ClientHello {
+        client_kind: "skia".into(),
+        bundle_hash: String::new(),
+        reloaded_generation: 0,
+    };
+    sock.send(tungstenite::Message::Binary(hello.to_bytes().unwrap().into())).unwrap();
+
+    let sources = coord.sources();
+    let trig_clone = triggers.clone();
+    let variant_thread = std::thread::spawn(move || {
+        sources.serve(
+            SourceRequest::Edit(SourceEdit {
+                place: SourcePlace {
+                    file: "app/src/page.rs".into(),
+                    line: 0,
+                    col: 0,
+                    now: Some((4, 13)),
+                    ..SourcePlace::default()
+                },
+                change: SourceChange::AddVariant { name: "Compact".into() },
+                component: Some(SourcePlace {
+                    file: "app/src/card.rs".into(),
+                    line: 0,
+                    col: 0,
+                    now: Some((5, 8)),
+                    ..SourcePlace::default()
+                }),
+            }),
+            &trig_clone,
+        )
+    });
+
+    // While the variant build is in flight, save a Tier-1 class edit (`text-xs` -> `text-lg`)
+    // elsewhere in `card.rs`, then let the native build fail and roll back.
+    in_build_rx.recv_timeout(Duration::from_secs(5)).expect("build started");
+    let during_card = std::fs::read_to_string(src.join("card.rs")).unwrap();
+    assert!(during_card.contains("CardRecipe"));
+    std::fs::write(
+        src.join("card.rs"),
+        during_card.replace("class: \"text-xs\"", "class: \"text-lg\""),
+    )
+    .unwrap();
+    release_tx.send(()).unwrap();
+
+    let resp = variant_thread.join().unwrap();
+    assert!(matches!(resp, DevToolsResponse::Error { code: 422, .. }), "{resp:?}");
+
+    // The follow-up scan after rollback MUST broadcast `SourceEdits` with `text-lg`!
+    let expected_code = Code::Style(class_program("text-lg").unwrap());
+    let mut saw_broadcast = false;
+    for _ in 0..10 {
+        let Ok(frame) = sock.read() else { break };
+        if let Ok(HotPatchMsg::SourceEdits { edits, .. }) =
+            HotPatchMsg::from_bytes(&frame.into_data())
+        {
+            let decoded: Vec<Edit> = NvDecode::decode_exact(&edits).unwrap();
+            if decoded.iter().any(|e| e.file == "app/src/card.rs" && e.code == expected_code) {
+                saw_broadcast = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        saw_broadcast,
+        "expected class edit saved during failing variant build to be broadcast via SourceEdits"
+    );
+
+    let _ = triggers.send(WatchTrigger::Shutdown);
+    handle.join().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(src.join("card.rs")).unwrap(),
+        CARD_WITH_SIBLING.replace("class: \"text-xs\"", "class: \"text-lg\"")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

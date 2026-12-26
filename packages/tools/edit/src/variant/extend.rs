@@ -207,7 +207,9 @@ fn extend_existing_axis(
     let mut file_changes: BTreeMap<PathBuf, Vec<Change>> = BTreeMap::new();
     let enum_name = if let Some(ref explicit_ty) = axis.explicit_ty {
         let simple_name = explicit_ty.rsplit("::").next().unwrap_or(explicit_ty).trim().to_owned();
-        let enum_loc = resolve_project_enum(project, recipe_path, recipe_lex, explicit_ty)?
+        let required_arms: Vec<&str> = axis.arms.iter().map(|arm| arm.key.as_str()).collect();
+        let enum_loc =
+            resolve_project_enum(project, recipe_path, recipe_lex, explicit_ty, &required_arms)?
             .ok_or_else(|| {
                 EditError::Variant(format!(
                     "variant axis `{}` uses external enum `{explicit_ty}` from a library; copy the component into the app to add variants",

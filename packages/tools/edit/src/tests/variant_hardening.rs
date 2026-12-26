@@ -374,9 +374,9 @@ pub fn Badge(tone: Tone) -> impl View {
     assert_eq!(project.document(&audio).unwrap().text(), audio_src);
     assert!(project.document(&tag).unwrap().text().contains("Warning,"));
 
-    // Without an import or qualifier, two `Tone` enums must produce an ambiguity refusal.
+    // Without an import or qualifier, two compatible `Tone` enums must produce an ambiguity refusal.
     let mut ambig = Project::new();
-    ambig.insert(&audio, audio_src);
+    ambig.insert(&p("src/alt_tag.rs"), tag_src);
     ambig.insert(&tag, tag_src);
     let badge_no_use = badge_src.replace("use crate::tag::Tone;\n", "");
     ambig.insert(&badge, badge_no_use.as_str());
@@ -466,4 +466,177 @@ pub fn Badge(tone: Tone) -> impl View {
             "case `{label}` should have been refused, got: {err:?}"
         );
     }
+}
+
+#[test]
+fn m3_enum_resolution_handles_reexports_prelude_workspace_inline_mod_and_exact_path() {
+    let tone_def = "pub enum Tone {\n    Info,\n    Success,\n}\n";
+    let make_badge = |import_line: &str, ty: &str| {
+        format!(
+            r#"{import_line}
+use nativeview_style::recipe;
+use nativeview_view::{{component, view, View}};
+
+recipe! {{
+    struct BadgeRecipe {{
+        slots: {{ root }},
+        variants: {{
+            tone: {ty} {{
+                Info => {{ root: "bg-blue-500" }},
+                Success => {{ root: "bg-green-500" }},
+            }},
+        }},
+    }}
+}}
+
+#[component]
+pub fn Badge(tone: {ty}) -> impl View {{
+    let look = BadgeRecipeProps {{ tone }};
+    view! {{ Node(style: BadgeRecipe.root(look)) {{}} }}
+}}
+"#
+        )
+    };
+
+    // 1. Re-exported from `ui/mod.rs`: `use crate::ui::Tone;` -> `src/ui/tag.rs`
+    {
+        let mut project = Project::new();
+        let ui_mod = p("src/ui/mod.rs");
+        let ui_tag = p("src/ui/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use crate::ui::Tone;", "Tone");
+        project.insert(&ui_mod, "pub mod tag;\npub use tag::Tone;\n");
+        project.insert(&ui_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .expect("re-exported `crate::ui::Tone` must resolve");
+        assert!(project.document(&ui_tag).unwrap().text().contains("Warning,"));
+    }
+
+    // 2. Glob prelude: `use crate::prelude::*;` -> `src/tag.rs`
+    {
+        let mut project = Project::new();
+        let prelude = p("src/prelude.rs");
+        let tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use crate::prelude::*;", "Tone");
+        project.insert(&prelude, "pub use crate::tag::Tone;\n");
+        project.insert(&tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .expect("`crate::prelude::*` must resolve");
+        assert!(project.document(&tag).unwrap().text().contains("Warning,"));
+    }
+
+    // 3. Workspace crate (`use app_ui::Tone;` and `use app_ui::tag::Tone;`)
+    for import_line in ["use app_ui::Tone;", "use app_ui::tag::Tone;"] {
+        let mut project = Project::new();
+        let lib = p("packages/app-ui/src/lib.rs");
+        let tag = p("packages/app-ui/src/tag.rs");
+        let badge = p("app/src/badge.rs");
+        let badge_src = make_badge(import_line, "Tone");
+        project.insert(&lib, "pub mod tag;\npub use tag::Tone;\n");
+        project.insert(&tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .unwrap_or_else(|e| panic!("workspace import `{import_line}` failed: {e:?}"));
+        assert!(project.document(&tag).unwrap().text().contains("Warning,"));
+    }
+
+    // 4. Inline `mod tag { pub enum Tone { ... } }` in the same file (`tag::Tone`)
+    {
+        let mut project = Project::new();
+        let badge = p("src/badge.rs");
+        let badge_src = format!(
+            "mod tag {{\n    pub enum Tone {{\n        Info,\n        Success,\n    }}\n}}\n{}",
+            make_badge("", "tag::Tone")
+        );
+        project.insert(&badge, badge_src.as_str());
+        project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .expect("inline `mod tag` `tag::Tone` must resolve");
+        assert!(project.document(&badge).unwrap().text().contains("Warning,"));
+    }
+
+    // 5. Exact module match beats suffix match: `use crate::tag::Tone;` when `src/ui/tag.rs`
+    //    also defines `Tone`.
+    {
+        let mut project = Project::new();
+        let root_tag = p("src/tag.rs");
+        let ui_tag = p("src/ui/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use crate::tag::Tone;", "Tone");
+        project.insert(&root_tag, tone_def);
+        project.insert(&ui_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .expect("exact `crate::tag::Tone` must beat `src/ui/tag.rs`");
+        assert!(project.document(&root_tag).unwrap().text().contains("Warning,"));
+        assert!(!project.document(&ui_tag).unwrap().text().contains("Warning"));
+    }
+
+    // 6. External library enum (`use nativeview_ui::Tone;`) is STILL refused even when an app
+    //    file defines an unrelated `enum Tone`.
+    {
+        let mut project = Project::new();
+        let local_tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use nativeview_ui::Tone;", "Tone");
+        project.insert(&local_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        let err = project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .unwrap_err();
+        assert!(
+            matches!(err, EditError::Variant(ref m) if m.contains("external enum")),
+            "external library enum must be refused, got: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn props_wire_skips_borrowed_static_return_type() {
+    let mut project = Project::new();
+    let chip = p("src/chip.rs");
+    let chip_src = r#"use nativeview_style::recipe;
+use nativeview_view::{component, view, View};
+
+recipe! {
+    struct ChipRecipe {
+        base: "px-2 py-1",
+        slots: { root },
+        variants: {
+            active: {
+                true => { root: "bg-primary" },
+                false => { root: "bg-muted" },
+            },
+        },
+    }
+}
+
+#[component]
+pub fn Chip(active: bool) -> impl View {
+    let look = ChipRecipeProps { active };
+    view! { Node(style: ChipRecipe.root(look)) {} }
+}
+
+static DEFAULT_PROPS: ChipRecipeProps = ChipRecipeProps { active: false };
+
+fn borrowed_props() -> &'static ChipRecipeProps {
+    &DEFAULT_PROPS
+}
+"#;
+    project.insert(&chip, chip_src);
+    project
+        .add_variant(&chip, chip_src.find("Chip(").unwrap(), None, "Soft")
+        .expect("borrowed static return type must not be mistaken for struct literal");
+    let after = project.document(&chip).unwrap().text();
+    assert!(
+        after.contains("fn borrowed_props() -> &'static ChipRecipeProps {"),
+        "return type corrupted:\n{after}"
+    );
 }
