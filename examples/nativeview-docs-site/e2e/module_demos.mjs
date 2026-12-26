@@ -83,6 +83,24 @@ const demos = {
     await sleep(1300);
     assert(!looks.has(await look()), "the icon goes back to off");
   },
+  "graph-layout": async (cdp, shot) => {
+    const shown = () => cdp.eval(`Object.fromEntries([...document.querySelectorAll('button[data-testid^="service-"]')].map((b) => [b.dataset.testid.slice(8), b.getBoundingClientRect()]).filter(([, r]) => r.width > 0).map(([n, r]) => [n, Math.round(r.left)]))`);
+    let map = await shown();
+    assert(Object.keys(map).sort().join() === "accounts,app,catalog,gateway,orders,website", `around the gateway: ${Object.keys(map)}`);
+    assert((await painted(cdp, "service-lines")) > 0.005, "lines join the services");
+    const before = await fingerprint(cdp, "service-lines");
+    await click(cdp, "service-orders");
+    await sleep(300);
+    map = await shown();
+    assert(Object.keys(map).sort().join() === "email,gateway,orders,payments,shipping", `around the orders: ${Object.keys(map)}`);
+    assert(map.gateway < map.orders && map.orders < map.payments, "callers left, callees right");
+    assert(before !== (await fingerprint(cdp, "service-lines")), "the lines follow");
+    assert(await cdp.eval(`document.activeElement?.dataset.testid === "service-orders"`), "the chosen service keeps the focus");
+    await shot("orders");
+    await click(cdp, "service-email");
+    await sleep(300);
+    assert(Object.keys(await shown()).sort().join() === "accounts,email,orders", "email is called by two services");
+  },
   icons: async (cdp, shot) => {
     const shown = () => cdp.eval(`[...document.querySelectorAll('[data-testid="icon-results"] svg')].length`);
     const type = async (text) => {

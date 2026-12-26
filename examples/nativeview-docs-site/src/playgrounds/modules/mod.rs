@@ -4,6 +4,7 @@
 
 pub mod ai;
 pub mod controls;
+mod diagrams;
 mod effects;
 pub mod indicators;
 pub(crate) mod media;
@@ -44,7 +45,7 @@ use crate::playgrounds::motion_stage::{MODULE_MOTION_SOURCE, MotionStageDemo};
 use crate::playgrounds::native_controls::NativeControlsDemo;
 
 /// All interactive module playground IDs registered in [`PlaygroundRegistry`].
-pub const MODULE_PLAYGROUND_IDS: [&str; 31] = [
+pub const MODULE_PLAYGROUND_IDS: [&str; 32] = [
     "module-button",
     "module-checkbox",
     "module-toggle",
@@ -70,6 +71,7 @@ pub const MODULE_PLAYGROUND_IDS: [&str; 31] = [
     "module-shader",
     "module-adaptive-paint",
     "module-animated-icons",
+    "module-graph-layout",
     "module-icons",
     "module-image",
     "module-media-fit",
@@ -178,6 +180,7 @@ define_split_view!(
 /// Registers every interactive module playground in [`MODULE_PLAYGROUND_IDS`] into `reg`.
 pub fn register_all(reg: &mut PlaygroundRegistry) {
     super::camera_stage::register(reg);
+    diagrams::register(reg);
     effects::register(reg);
     media::register(reg);
 

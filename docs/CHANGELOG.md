@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Demo for Graph Layout
+
+- **Graph Layout** has a live demo: a map of services that shows who calls the chosen one and what it calls.
+
+---
+
 ## Adaptive Paint in the Browser
 
 - **`nativeview-adaptive-paint-web`** writes adaptive backgrounds, text, and borders as CSS `light-dark()`. Before, the browser always showed the light color. The `web` preset includes it.

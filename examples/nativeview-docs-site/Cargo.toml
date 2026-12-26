@@ -114,6 +114,7 @@ nativeview-charts-web = { workspace = true, optional = true }
 nativeview-gauge-web = { workspace = true, optional = true }
 nativeview-gestures-web = { workspace = true, optional = true }
 nativeview-glass-web = { workspace = true, optional = true }
+nativeview-graph-layout = { workspace = true }
 nativeview-icons = { workspace = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-adaptive-paint = { workspace = true, features = ["style"] }
