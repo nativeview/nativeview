@@ -151,6 +151,7 @@ pub fn ThemeProvider(
     });
     let ctx = LocalSignal::new(initial);
     provide_context(ctx);
+    #[cfg(feature = "origins")]
     provide_ui_surroundings_wrapper(ctx, None, None);
     let has_explicit_recipe = crate::recipes::has_explicit_recipe_theme();
     let needs_recipe_ctx = !has_explicit_recipe
@@ -225,22 +226,31 @@ pub fn use_theme_signal() -> Option<LocalSignal<Theme>> {
 
 /// Registers the Component Page [`nativeview_view::origins::SurroundingsWrapper`] hook inside
 /// [`ThemeProvider`] and [`crate::UiProvider`] so toggling polarity or high contrast on the
-/// Component Page updates `use_theme()`, `RecipeTheme`, and `ScopedTheme` together with zero
-/// remounts while preserving the app's active skin, brand accent, tenant, and custom tokens.
-/// Compiles to a zero-cost no-op in release builds (`not(feature = "origins")`).
+/// Component Page updates `use_theme()` and `ScopedTheme` together with zero remounts while
+/// preserving custom `RecipeTheme`, nested `ScopedTheme` brand tokens, and already-matching
+/// custom dark/light themes. Compiled strictly under `feature = "origins"`.
+#[cfg(feature = "origins")]
 pub(crate) fn provide_ui_surroundings_wrapper(
     base_theme: LocalSignal<Theme>,
     tenant: Option<std::rc::Rc<dyn Fn() -> Option<TenantBrand>>>,
     theme_override: Option<std::rc::Rc<dyn Fn() -> Option<nativeview_style::ThemeOverride>>>,
 ) {
     nativeview_view::provide_surroundings_wrapper(move |surr_sig, children| {
+        let inherited_theme = try_use_context::<LocalSignal<Theme>>().unwrap_or(base_theme);
+        let inherited_tv =
+            try_use_context::<nativeview_view::ThemeScope>().map(|ts| ts.theme_signal());
         let tenant = tenant.clone();
         let theme_override = theme_override.clone();
-        let resolve_next = move || {
-            let base = base_theme.get();
+
+        // Returns `Some(overridden_theme)` ONLY when the user requested a polarity or contrast
+        // level that differs from the nearest inherited `Theme`; returns `None` when inheriting
+        // or when the requested polarity/contrast already matches the inherited theme (preserving
+        // custom dark/light `Theme` colors and nested brand `ScopedTheme` tokens verbatim).
+        let resolve_override = move || -> Option<Theme> {
+            let base = inherited_theme.get();
             let surr = surr_sig.get();
             if surr.dark.is_none() && surr.high_contrast.is_none() {
-                return base;
+                return None;
             }
             let scheme = surr.dark.map_or(base.polarity.scheme(), |d| {
                 if d {
@@ -256,42 +266,45 @@ pub(crate) fn provide_ui_surroundings_wrapper(
                     nativeview_abi::ContrastLevel::Standard
                 }
             });
-            let mut next = Theme::preset(Polarity::new(scheme, contrast), base.skin);
+            let target_pol = Polarity::new(scheme, contrast);
+            if target_pol == base.polarity {
+                return None;
+            }
+            let mut next = Theme::preset(target_pol, base.skin);
             if let Some(t) = tenant.as_ref().and_then(|f| f()) {
                 next = next.with_tenant(t);
             }
-            next.with_accent(base.accent)
-                .with_density(base.density)
-                .with_platform_look(base.look)
-                .with_chrome_material(base.chrome_material)
+            Some(
+                next.with_accent(base.accent)
+                    .with_density(base.density)
+                    .with_platform_look(base.look)
+                    .with_chrome_material(base.chrome_material),
+            )
         };
-        let initial = untrack(&resolve_next);
+
+        let resolve_override_eff = resolve_override.clone();
+        let initial = untrack(|| resolve_override().unwrap_or_else(|| inherited_theme.get()));
         let stage_theme = LocalSignal::new(initial);
         provide_context(stage_theme);
-        let stage_recipe = LocalSignal::new(crate::recipes::RecipeTheme::for_skin_and_look(
-            initial.skin,
-            initial.look,
-        ));
-        provide_context(stage_recipe);
-        let prev_key = core::cell::Cell::new((initial.skin, initial.look));
+        // Never overwrite `RecipeTheme`: switching light/dark or high-contrast never changes
+        // `(skin, look)`, so custom recipes passed to `UiProvider(recipes: ...)` or
+        // `RecipeThemeProvider` remain 100% intact.
         create_effect(move || {
-            let next = resolve_next();
+            let next = resolve_override_eff().unwrap_or_else(|| inherited_theme.get());
             stage_theme.set_if_changed(next);
-            let next_key = (next.skin, next.look);
-            if next_key != prev_key.get() {
-                prev_key.set(next_key);
-                stage_recipe.set(crate::recipes::RecipeTheme::for_skin_and_look(
-                    next.skin,
-                    next.look,
-                ));
-            }
         });
         let scoped = ScopedTheme::new(move || {
-            let mut tv = normalized_theme_values(stage_theme.get());
-            if let Some(ov) = theme_override.as_ref().and_then(|f| f()) {
-                tv = tv.with_override(&ov);
+            if let Some(overridden) = resolve_override() {
+                let mut tv = normalized_theme_values(overridden);
+                if let Some(ov) = theme_override.as_ref().and_then(|f| f()) {
+                    tv = tv.with_override(&ov);
+                }
+                tv
+            } else if let Some(tv_sig) = inherited_tv {
+                tv_sig.get()
+            } else {
+                normalized_theme_values(stage_theme.get())
             }
-            tv
         })
         .children(wrap_color_scheme_node(stage_theme, children));
         AnyView::new(scoped)

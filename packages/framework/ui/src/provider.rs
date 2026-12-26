@@ -107,16 +107,6 @@ pub fn UiProvider(
     });
     let theme_sig = LocalSignal::new(initial_theme);
     provide_context(theme_sig);
-    let theme_override_fn: std::rc::Rc<dyn Fn() -> Option<ThemeOverride>> =
-        std::rc::Rc::new(move || theme_override.get());
-    let theme_override_for_stage = std::rc::Rc::clone(&theme_override_fn);
-    let tenant_for_stage: std::rc::Rc<dyn Fn() -> Option<TenantBrand>> =
-        std::rc::Rc::new(move || tenant.get());
-    crate::theme::provide_ui_surroundings_wrapper(
-        theme_sig,
-        Some(tenant_for_stage),
-        Some(theme_override_for_stage),
-    );
 
     create_effect(move || {
         let next = resolve_ui_theme(
@@ -130,9 +120,30 @@ pub fn UiProvider(
         theme_sig.set_if_changed(next);
     });
 
+    #[cfg(feature = "origins")]
+    let scoped_values = {
+        let theme_override_fn: std::rc::Rc<dyn Fn() -> Option<ThemeOverride>> =
+            std::rc::Rc::new(move || theme_override.get());
+        let theme_override_for_stage = std::rc::Rc::clone(&theme_override_fn);
+        let tenant_for_stage: std::rc::Rc<dyn Fn() -> Option<TenantBrand>> =
+            std::rc::Rc::new(move || tenant.get());
+        crate::theme::provide_ui_surroundings_wrapper(
+            theme_sig,
+            Some(tenant_for_stage),
+            Some(theme_override_for_stage),
+        );
+        Prop::Derived(Box::new(move || {
+            let mut tv = normalized_theme_values(theme_sig.get());
+            if let Some(ov) = (theme_override_fn)() {
+                tv = tv.with_override(&ov);
+            }
+            tv
+        }))
+    };
+    #[cfg(not(feature = "origins"))]
     let scoped_values = Prop::Derived(Box::new(move || {
         let mut tv = normalized_theme_values(theme_sig.get());
-        if let Some(ov) = (theme_override_fn)() {
+        if let Some(ov) = theme_override.get() {
             tv = tv.with_override(&ov);
         }
         tv
