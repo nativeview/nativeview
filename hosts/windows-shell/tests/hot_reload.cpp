@@ -79,8 +79,7 @@ void test_loopback_ws_hot_reload() {
     const auto* hello = std::get_if<ClientHelloMsg>(&hello_msg);
     if (hello == nullptr || hello->client_kind != "windows") return;
 
-    const auto edits = nv::host::encode_source_edits(1u, {});
-    if (!edits || !server.send_binary(*edits)) return;
+    if (!server.send_binary(nv::host::encode_source_edits(1u, {}))) return;
     LoopbackWsServer::ClientFrame ack1_f;
     if (!server.recv_frame(ack1_f) || ack1_f.opcode != 0x2u) return;
     HotPatchMsg ack1_msg;

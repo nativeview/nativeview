@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
-#include <span>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -98,7 +98,10 @@ class LoopbackWsServer {
     return send_all(reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
   }
 
-  bool send_binary(std::span<const uint8_t> payload) {
+  // Both hot-patch encoders are fallible. Never send an empty frame on failure.
+  bool send_binary(const std::optional<std::vector<uint8_t>>& encoded) {
+    if (!encoded) return false;
+    const auto& payload = *encoded;
     std::vector<uint8_t> frame;
     frame.push_back(0x82u);
     if (payload.size() <= 125u) {
