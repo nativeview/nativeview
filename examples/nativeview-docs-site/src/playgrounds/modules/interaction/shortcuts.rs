@@ -8,7 +8,6 @@ use crate::playgrounds::source::region;
 use nativeview_abi::{ColorRgba, FlexAlign};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction};
 use nativeview_ui::{
     Button, ButtonSize, ButtonVariant, ModFlags, PhysicalKeyCode, ShortcutHint, ShortcutScope, ShortcutSpec, use_shortcut,
@@ -125,8 +124,7 @@ fn MailList(focused: LocalSignal<bool>) -> impl View {
                     .padding(4.0)
                     .gap(2.0)
                     .radius(12.0)
-                    .border(1.0, use_theme().border.default)
-                    .on_focus_with(|style| style.border(1.0, use_theme().status.accent.solid)),
+                    .border(1.0, use_theme().border.default),
             ) {
                 {rows}
             }
