@@ -63,7 +63,7 @@ pub use crate::components::{
     DatePickerAction, DatePickerState, DateRange, DateRangeAction, DateRangePicker,
     DateRangePickerState, DateSegment, DateSegmentInput, DateSegmentOrder, Dialog,
     DisabledDatePredicate, DragHandoff, DropdownMenu, HeroTransitionMode, HourCycle, HoverCard,
-    MenuItem, Modal, Popover, PresenterEffectConfig, PresenterTransform, RangeEndpoint,
+    HoverCardGroup, MenuItem, Modal, Popover, PresenterEffectConfig, PresenterTransform, RangeEndpoint,
     SegmentKeyOutcome, Select, SelectAction, SelectState, Sheet, SheetCloseKind, SheetConfig,
     SheetDetent, SheetDock, SheetDockHandle, SheetDockMetrics, SheetDockRect, IslandToastViewport,
     SheetEdge,
@@ -71,7 +71,7 @@ pub use crate::components::{
     SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken, SheetVariant, TimeOfDay,
     ToastAction, ToastController, ToastItem, ToastLive, ToastMeta,
     ToastOptions, ToastPresentation, ToastProvider, ToastQueue, ToastSurface, ToastVariant,
-    ToastViewport, Tooltip, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
+    ToastViewport, Tooltip, TooltipGroup, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
 };
 pub use crate::components::{
     active_bg, compute_safe_panes, effective_bottom_inset, estimate_text_width,

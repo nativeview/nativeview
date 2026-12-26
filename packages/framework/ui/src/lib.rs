@@ -266,7 +266,7 @@ pub use components::{
     ComboboxState, ContextMenu, DateConstraints, DatePicker, DatePickerAction, DatePickerState,
     DateRange, DateRangeAction, DateRangePicker, DateRangePickerState, DateSegment,
     DateSegmentInput, DateSegmentOrder, Dialog, DisabledDatePredicate, DragHandoff, DropdownMenu,
-    HeroTransitionMode, HourCycle, HoverCard, MenuItem, Modal, Popover, PresenterEffectConfig,
+    HeroTransitionMode, HourCycle, HoverCard, HoverCardGroup, MenuItem, Modal, Popover, PresenterEffectConfig,
     PresenterTransform, RangeEndpoint, SegmentKeyOutcome, Select, SelectAction, SelectState, Sheet,
     SheetCloseKind, SheetConfig, SheetDetent, SheetDock, SheetDockHandle, SheetDockMetrics,
     SheetDockRect, SheetEdge,
@@ -274,7 +274,7 @@ pub use components::{
     SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken, IslandToastViewport,
     SheetVariant, TimeOfDay, ToastAction, ToastController, ToastItem,
     ToastLive, ToastMeta, ToastOptions, ToastPresentation, ToastProvider, ToastQueue, ToastSurface,
-    ToastVariant, ToastViewport, Tooltip, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
+    ToastVariant, ToastViewport, Tooltip, TooltipGroup, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
     SELECT_PAGE_STEP,
     TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS, WARM_GROUP_WINDOW_MS,
 };

@@ -253,7 +253,8 @@ pub use layout::{
 pub use listbox::{first_enabled_index, last_enabled_index, step_enabled_index, ListOption};
 #[cfg(feature = "overlays")]
 pub use overlays::{
-    ContextMenu, Dialog, HoverCard, Modal, Popover, Tooltip, HOVER_CARD_CLOSE_DELAY_MS,
+    ContextMenu, Dialog, HoverCard, HoverCardGroup, Modal, Popover, Tooltip, TooltipGroup,
+    HOVER_CARD_CLOSE_DELAY_MS,
     HOVER_CARD_OPEN_DELAY_MS,
 };
 pub use pan::{PanEvent, PanNodeExt, PanPhase};

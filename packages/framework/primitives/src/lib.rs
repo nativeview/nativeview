@@ -37,7 +37,12 @@ pub use hover_corridor::{
     DEFAULT_CORRIDOR_PEN_SLOP_PX, DEFAULT_CORRIDOR_SLOP_PX,
 };
 #[cfg(feature = "overlays")]
-pub use hover_intent::{use_hover_intent, HoverIntent, HoverIntentAction, HoverIntentController};
+pub use hover_intent::{
+    provide_hover_intent_group, provide_hover_intent_group_for, use_hover_intent,
+    use_hover_intent_group, use_hover_intent_with_kind, HoverGroupState, HoverIntent,
+    HoverIntentAction, HoverIntentController, HoverIntentGroup, HoverIntentGroupConfig,
+    HoverIntentKind, HoverOpenKind, WarmGroupSnapshot,
+};
 pub use id::use_instance_id;
 pub use overlay::{overlay_modifiers, use_close_latch, use_close_latch_with, CloseLatch};
 #[cfg(feature = "overlays")]
