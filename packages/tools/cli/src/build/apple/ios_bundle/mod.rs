@@ -185,7 +185,9 @@ fn ensure_ios_sim_host_shell(
     Ok((shell_bin, runtime_libs))
 }
 
-/// Packages `shell_binary` and optional `app_dylib` into a signed iOS Simulator `<Executable>.app`.
+/// Test convenience wrapper packaging `shell_binary` and optional `app_dylib` with no extra
+/// runtime libraries or host modules into a signed iOS Simulator `<Executable>.app`.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn package_ios_sim_app_bundle(
     out_dir: &Path,

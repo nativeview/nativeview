@@ -346,15 +346,23 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     let parsed_delta_hdr = parse_nvdelta_header(&delta_bytes).expect("96-byte NVDELTA1 header");
     assert_eq!(parsed_delta_hdr.target_len, fs::metadata(&v2_delta_dst).unwrap().len());
 
-    // Stage immutable v2.0.0 artifacts under `<pub_dir>/2.0.0/` matching `ReleasePublicationLayout`.
-    for src in [&v2_delta_dst, &delta_file, &deb_v2] {
-        fs::copy(src, version_dir.join(src.file_name().unwrap())).unwrap();
+    // Stage ALL immutable v2.0.0 artifacts under `<pub_dir>/2.0.0/` matching `ReleasePublicationLayout`.
+    for dir in &manifest_artifact_dirs {
+        for entry in fs::read_dir(dir).expect("read artifact dir").flatten() {
+            let p = entry.path();
+            let name = entry.file_name();
+            let name_s = name.to_string_lossy();
+            if p.is_file()
+                && name_s != "package-artifacts.json"
+                && name_s != "nv-build-inventory.json"
+                && !name_s.ends_with(".appinstaller")
+            {
+                fs::copy(&p, version_dir.join(&name)).expect("stage immutable artifact");
+            }
+        }
     }
-    #[cfg(unix)]
-    {
-        let msix_file = find_file_with_ext(&dist_v2_win, ".msix");
-        fs::copy(&msix_file, version_dir.join(msix_file.file_name().unwrap())).unwrap();
-    }
+    fs::copy(&delta_file, version_dir.join(delta_file.file_name().expect("delta filename")))
+        .expect("stage delta artifact");
 
     run_nv(
         &app_v2,
