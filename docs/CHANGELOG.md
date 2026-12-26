@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## First layout of nested native views
+
+- Taffy stops looking for individual inheritance roots once a full walk is scheduled. Before the first viewport, it also skips clearing ancestor caches that are still empty.
+- On Windows x64, the median time to sync 1,000 cards with nested flex containers (10,001 nodes) fell from 13.67 ms to 7.11 ms. Including the first layout, it fell from 41.11 ms to 34.48 ms. These local medians cover 30 Criterion samples per case. Timing starts with a committed store and excludes painting.
+- Run the two fixture sizes with `cargo bench --locked -p nativeview-layout --bench flex -- --sample-size 30 --warm-up-time 1 --measurement-time 3 flex_mount`.
+
+---
+
 ## Benchmark history and event capture
 
 - The December 7 capture keeps its 168 active metrics in `benchmarks/history.jsonl`. Its 12 `view_diff` measurements and `reactive_view/tier1_hot_patch_apply` are in [retired.jsonl](../benchmarks/retired.jsonl) with the original commit, machine, and values. When retiring a benchmark, move its measurements there under the same capture and remove the corresponding baseline keys.
