@@ -44,6 +44,8 @@ pub enum HttpError {
     Cancelled,
     /// Underlying socket, DNS, or TLS I/O error.
     Io(String),
+    /// Server returned an unexpected HTTP status code (e.g. `401`, `403`, `503` on an SSE stream).
+    HttpStatus(u16),
     /// Server returned an invalid or truncated HTTP/1.1 response.
     MalformedResponse(String),
     /// Backend is unavailable in the current environment or saturated.
@@ -79,6 +81,7 @@ impl fmt::Display for HttpError {
             Self::Timeout(msg) => write!(f, "HTTP request timed out: {msg}"),
             Self::Cancelled => f.write_str("HTTP request cancelled"),
             Self::Io(msg) => write!(f, "HTTP I/O error: {msg}"),
+            Self::HttpStatus(status) => write!(f, "unexpected HTTP status {status}"),
             Self::MalformedResponse(msg) => write!(f, "malformed HTTP response: {msg}"),
             Self::Unavailable(msg) => write!(f, "HTTP backend unavailable: {msg}"),
         }
@@ -95,15 +98,16 @@ pub fn http_error_to_status(err: &HttpError) -> NvModStatus {
         HttpError::InvalidUrl(_) | HttpError::InvalidHeader(_) | HttpError::InvalidRequest(_) => {
             NvModStatus::InvalidArg
         }
-        HttpError::SsrfBlocked { .. } | HttpError::SchemeBlocked(_) => {
-            NvModStatus::PermissionDenied
-        }
+        HttpError::SsrfBlocked { .. }
+        | HttpError::SchemeBlocked(_)
+        | HttpError::HttpStatus(401 | 403) => NvModStatus::PermissionDenied,
         HttpError::UnsupportedHttps | HttpError::Unavailable(_) => NvModStatus::Unsupported,
         HttpError::Cancelled => NvModStatus::Cancelled,
         HttpError::Decompression(_) | HttpError::MalformedResponse(_) => NvModStatus::Codec,
         HttpError::TooManyRedirects { .. }
         | HttpError::ResponseTooLarge { .. }
         | HttpError::Timeout(_)
-        | HttpError::Io(_) => NvModStatus::IoError,
+        | HttpError::Io(_)
+        | HttpError::HttpStatus(_) => NvModStatus::IoError,
     }
 }

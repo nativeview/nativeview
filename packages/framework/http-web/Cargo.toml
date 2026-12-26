@@ -22,6 +22,7 @@ default = ["web-dom"]
 web-dom = ["dep:wasm-bindgen", "dep:js-sys", "dep:base64"]
 
 [dependencies]
+nativeview-http = { workspace = true }
 nativeview-rpc = { workspace = true }
 nativeview-query = { workspace = true }
 bytes = { workspace = true }

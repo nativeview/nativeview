@@ -58,6 +58,8 @@ pub mod runtime_service;
 /// Isolated HTTP sessions, capabilities, W3C trace propagation, and transaction metrics (non-`wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod session;
+/// Target-independent sans-I/O WHATWG EventSource (SSE) parser, reconnect policy, and state types.
+pub mod sse;
 /// SSRF IPv4/IPv6 CIDR deny-lists and scheme policies.
 pub mod ssrf;
 /// Credit-gated streaming, zero-RAM request body streaming, SSE, and NDJSON adapters (non-`wasm32`).
@@ -129,6 +131,10 @@ pub use spec::{
     TransferStateEvent, UploadRequest, WebCredentialsMode, WebFetchMode, WebFetchOptions,
     WebFetchPriority,
 };
+pub use sse::{
+    DEFAULT_MAX_SSE_EVENT_BYTES, MAX_SSE_RETRY_DELAY_MS, SseConnectionState, SseEvent, SseParser,
+    SseReconnectConfig, SseStreamError, is_event_stream_content_type, is_retryable_sse_status,
+};
 pub use ssrf::{
     SchemePolicy, SsrfPolicy, extract_embedded_ipv4, is_ip_allowed, is_loopback_host,
     is_loopback_ip, is_non_global_ipv4, is_non_global_ipv6, validate_ip, validate_resolved_addrs,
@@ -136,8 +142,8 @@ pub use ssrf::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use streaming::{
-    DEFAULT_MAX_NDJSON_LINE_BYTES, DEFAULT_MAX_SSE_EVENT_BYTES, HttpResponseStream, NdjsonParser,
-    NdjsonStream, ReconnectingSseStream, SseEvent, SseParser, SseReconnectConfig, SseStream,
+    DEFAULT_MAX_NDJSON_LINE_BYTES, HttpResponseStream, NdjsonParser, NdjsonStream,
+    ReconnectingSseStream, SseCloseHandle, SseStream, SseStreamOptions,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use transfer::ResumeToken;

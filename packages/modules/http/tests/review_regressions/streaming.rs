@@ -353,6 +353,7 @@ fn p1_6_reconnecting_sse_live_cancel_retry_overflow_and_whatwg_204_mime() {
             enabled: true,
             max_reconnects: 3,
             default_retry_ms: 5,
+            max_retry_ms: 50,
         },
         Arc::new(AtomicBool::new(false)),
     )
@@ -368,6 +369,7 @@ fn p1_6_reconnecting_sse_live_cancel_retry_overflow_and_whatwg_204_mime() {
             enabled: true,
             max_reconnects: 3,
             default_retry_ms: 5,
+            max_retry_ms: 50,
         },
         Arc::new(AtomicBool::new(false)),
     )
@@ -385,6 +387,7 @@ fn p1_6_reconnecting_sse_live_cancel_retry_overflow_and_whatwg_204_mime() {
             enabled: true,
             max_reconnects: 2,
             default_retry_ms: 10,
+            max_retry_ms: 100,
         },
         Arc::clone(&cancel_max),
     )
@@ -407,6 +410,7 @@ fn p1_6_reconnecting_sse_live_cancel_retry_overflow_and_whatwg_204_mime() {
             enabled: false,
             max_reconnects: 0,
             default_retry_ms: 10,
+            max_retry_ms: 100,
         },
         Arc::clone(&cancel_quiet),
     )

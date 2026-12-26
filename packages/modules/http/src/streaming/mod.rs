@@ -26,8 +26,9 @@ use crate::spec::{
 pub use ndjson::{DEFAULT_MAX_NDJSON_LINE_BYTES, NdjsonParser, NdjsonStream};
 pub use reader::HttpResponseStream;
 pub use sse::{
-    DEFAULT_MAX_SSE_EVENT_BYTES, ReconnectingSseStream, SseEvent, SseParser, SseReconnectConfig,
-    SseStream,
+    DEFAULT_MAX_SSE_EVENT_BYTES, MAX_SSE_RETRY_DELAY_MS, ReconnectingSseStream, SseCloseHandle,
+    SseConnectionState, SseEvent, SseParser, SseReconnectConfig, SseStream, SseStreamError,
+    SseStreamOptions, is_event_stream_content_type, is_retryable_sse_status,
 };
 
 use body::UploadChunkChannel;

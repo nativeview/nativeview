@@ -494,6 +494,7 @@ fn sse_parser_covers_bom_split_utf8_crlf_comments_retry_id_and_reconnect() {
             enabled: true,
             max_reconnects: 1,
             default_retry_ms: 10,
+            max_retry_ms: 1_000,
         },
         cancel,
     )

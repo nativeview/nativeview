@@ -1,4 +1,4 @@
-//! [`SseStream`] and [`ReconnectingSseStream`] adapters over [`super::SseParser`].
+//! [`SseStream`] and [`ReconnectingSseStream`] adapters over [`crate::sse::SseParser`].
 
 use std::io::Read;
 use std::sync::Arc;
@@ -8,32 +8,12 @@ use std::time::{Duration, Instant};
 use crate::error::HttpError;
 use crate::framing::downcast_http_io_err;
 use crate::spec::{HttpHeader, HttpRequest};
+use crate::sse::{
+    DEFAULT_MAX_SSE_EVENT_BYTES, MAX_SSE_RETRY_DELAY_MS, SseConnectionState, SseEvent, SseParser,
+    SseReconnectConfig, SseStreamError, is_event_stream_content_type,
+};
 
-use super::{DEFAULT_MAX_SSE_EVENT_BYTES, SseEvent, SseParser};
-
-/// Maximum retry delay clamped during `sleep_cancellable` (`24 hours`).
-const MAX_SSE_RETRY_DELAY_MS: u64 = 24 * 60 * 60 * 1_000;
-
-/// Configuration for [`ReconnectingSseStream`] automatic `Last-Event-ID` reconnection.
-#[derive(Debug, Clone)]
-pub struct SseReconnectConfig {
-    /// Whether to reconnect automatically when the underlying stream ends cleanly or errors.
-    pub enabled: bool,
-    /// Maximum number of reconnect attempts (`0` = never reconnect).
-    pub max_reconnects: u32,
-    /// Default delay between reconnects when the server has not sent a `retry:` field.
-    pub default_retry_ms: u64,
-}
-
-impl Default for SseReconnectConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            max_reconnects: 5,
-            default_retry_ms: 1_000,
-        }
-    }
-}
+use super::options::{SseCloseHandle, SseStreamOptions};
 
 /// Streaming Server-Sent Events (`EventSource`) reader over any [`Read`] source.
 pub struct SseStream<R: Read> {
@@ -93,20 +73,34 @@ impl<R: Read> SseStream<R> {
             }
         }
     }
+
+    /// Reads and parses the next [`SseEvent`], mapping errors into [`SseStreamError`].
+    pub fn next_sse_event(&mut self) -> Result<Option<SseEvent>, SseStreamError> {
+        self.next_event()
+            .map_err(|err| SseStreamError::from_http_error(&err))
+    }
 }
 
 /// Reconnecting EventSource client built over [`crate::HttpClient::open_response_stream_cancellable`]
-/// that automatically sends `Accept: text/event-stream`, `Cache-Control: no-cache`, and
-/// `Last-Event-ID` on reconnect, honoring WHATWG EventSource §9.2 termination rules.
+/// that automatically sends `Accept: text/event-stream`, `Cache-Control: no-cache`, custom
+/// headers (`Cookie`, `Authorization`, etc.), and `Last-Event-ID` on reconnect, honoring WHATWG
+/// EventSource §9.2 termination rules, `401`/`403` non-retryable auth errors, exponential
+/// backoff on transient failures (`503`/EOF/I/O), and [`SseConnectionState`] observation.
 pub struct ReconnectingSseStream<'a> {
     client: &'a crate::HttpClient,
     base_request: HttpRequest,
+    extra_headers: Vec<HttpHeader>,
     reconnect: SseReconnectConfig,
     cancel: Arc<AtomicBool>,
     parser: SseParser,
     current: Option<crate::streaming::HttpResponseStream>,
+    state: SseConnectionState,
+    last_error: Option<SseStreamError>,
     closed: bool,
     reconnect_count: u32,
+    backoff_attempt: u32,
+    on_state_change: Option<Box<dyn FnMut(SseConnectionState) + Send>>,
+    on_error: Option<Box<dyn FnMut(&SseStreamError) + Send>>,
     scratch: [u8; 4096],
 }
 
@@ -135,19 +129,77 @@ impl<'a> ReconnectingSseStream<'a> {
         cancel: Arc<AtomicBool>,
         max_event_bytes: usize,
     ) -> Result<Self, HttpError> {
+        let options = SseStreamOptions {
+            reconnect,
+            max_event_bytes: max_event_bytes.max(1),
+            ..SseStreamOptions::default()
+        };
+        Self::connect_with_options(client, base_request, options, cancel)
+    }
+
+    /// Connects a new [`ReconnectingSseStream`] with full [`SseStreamOptions`] (custom headers,
+    /// initial `Last-Event-ID`, state/error observers, and reconnect policy).
+    pub fn connect_with_options(
+        client: &'a crate::HttpClient,
+        base_request: HttpRequest,
+        options: SseStreamOptions,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Self, HttpError> {
+        let parser = match options.last_event_id {
+            Some(id) => SseParser::with_last_event_id_and_cap(id, options.max_event_bytes),
+            None => SseParser::with_max_event_bytes(options.max_event_bytes),
+        };
         let mut this = Self {
             client,
             base_request,
-            reconnect,
+            extra_headers: options.headers,
+            reconnect: options.reconnect,
             cancel,
-            parser: SseParser::with_max_event_bytes(max_event_bytes),
+            parser,
             current: None,
+            state: SseConnectionState::Closed,
+            last_error: None,
             closed: false,
             reconnect_count: 0,
+            backoff_attempt: 0,
+            on_state_change: options.on_state_change,
+            on_error: options.on_error,
             scratch: [0u8; 4096],
         };
-        this.open_next()?;
+        this.transition_state(SseConnectionState::Connecting);
+        this.open_with_retry()?;
         Ok(this)
+    }
+
+    /// Convenience constructor connecting to `url` with [`SseStreamOptions`], returning both the
+    /// live [`ReconnectingSseStream`] and a cooperative [`SseCloseHandle`].
+    pub fn connect_url(
+        client: &'a crate::HttpClient,
+        url: impl Into<String>,
+        options: SseStreamOptions,
+    ) -> Result<(Self, SseCloseHandle), HttpError> {
+        let handle = SseCloseHandle::new();
+        let stream = Self::connect_with_options(
+            client,
+            HttpRequest::get(url),
+            options,
+            handle.cancel_flag(),
+        )?;
+        Ok((stream, handle))
+    }
+
+    /// Returns the current [`SseConnectionState`].
+    #[must_use]
+    #[inline]
+    pub const fn state(&self) -> SseConnectionState {
+        self.state
+    }
+
+    /// Returns the most recent [`SseStreamError`] recorded by this stream, if any.
+    #[must_use]
+    #[inline]
+    pub fn last_error(&self) -> Option<&SseStreamError> {
+        self.last_error.as_ref()
     }
 
     /// Returns the latest `Last-Event-ID` tracked across reconnects.
@@ -162,8 +214,50 @@ impl<'a> ReconnectingSseStream<'a> {
         self.parser.retry_ms()
     }
 
-    fn open_next(&mut self) -> Result<(), HttpError> {
+    /// Returns a cloneable, thread-safe [`SseCloseHandle`] bound to this stream.
+    #[must_use]
+    pub fn close_handle(&self) -> SseCloseHandle {
+        SseCloseHandle::from_cancel_flag(Arc::clone(&self.cancel))
+    }
+
+    /// Closes this stream cooperatively, aborting any active socket and marking state `Closed`.
+    pub fn close(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+        self.closed = true;
+        self.current = None;
+        self.transition_state(SseConnectionState::Closed);
+    }
+
+    fn transition_state(&mut self, next: SseConnectionState) {
+        if self.state == next {
+            return;
+        }
+        self.state = next;
+        if let Some(cb) = self.on_state_change.as_mut() {
+            cb(next);
+        }
+    }
+
+    fn record_error(&mut self, err: SseStreamError) {
+        if let Some(cb) = self.on_error.as_mut() {
+            cb(&err);
+        }
+        self.last_error = Some(err);
+    }
+
+    fn build_request(&self) -> HttpRequest {
         let mut req = self.base_request.clone();
+        for extra in &self.extra_headers {
+            if let Some(existing) = req
+                .headers
+                .iter_mut()
+                .find(|h| h.name.eq_ignore_ascii_case(&extra.name))
+            {
+                existing.value.clone_from(&extra.value);
+            } else {
+                req.headers.push(extra.clone());
+            }
+        }
         if !req
             .headers
             .iter()
@@ -192,64 +286,122 @@ impl<'a> ReconnectingSseStream<'a> {
                 value: self.parser.last_event_id().to_owned(),
             });
         }
-        let stream = self
-            .client
-            .open_response_stream_cancellable(&req, Arc::clone(&self.cancel))?;
+        req
+    }
 
-        // WHATWG EventSource §9.2:
-        // - HTTP 204 terminates cleanly without reconnecting.
-        // - Any non-200 status or non-`text/event-stream` Content-Type fails permanently.
+    fn schedule_reconnect(&mut self) -> Result<bool, HttpError> {
+        if self.cancel.load(Ordering::Acquire) {
+            self.closed = true;
+            self.transition_state(SseConnectionState::Closed);
+            return Err(HttpError::Cancelled);
+        }
+        if !self.reconnect.enabled || self.reconnect_count >= self.reconnect.max_reconnects {
+            self.closed = true;
+            self.transition_state(SseConnectionState::Closed);
+            return Ok(false);
+        }
+        self.reconnect_count += 1;
+        self.backoff_attempt = self.backoff_attempt.saturating_add(1);
+        let delay_ms = self
+            .reconnect
+            .delay_ms_for_attempt(self.backoff_attempt, self.parser.retry_ms());
+        self.transition_state(SseConnectionState::Reconnecting {
+            attempt: self.backoff_attempt,
+            delay_ms,
+        });
+        if !sleep_cancellable(delay_ms, &self.cancel) {
+            self.closed = true;
+            self.transition_state(SseConnectionState::Closed);
+            return Err(HttpError::Cancelled);
+        }
+        Ok(true)
+    }
+
+    fn open_with_retry(&mut self) -> Result<(), HttpError> {
+        loop {
+            match self.open_once() {
+                Ok(()) => return Ok(()),
+                Err((err, retryable)) => {
+                    if !retryable {
+                        self.closed = true;
+                        self.current = None;
+                        self.transition_state(SseConnectionState::Closed);
+                        return Err(err);
+                    }
+                    if !self.schedule_reconnect()? {
+                        return Err(err);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Attempts a single HTTP SSE handshake. On failure, returns `(HttpError, is_retryable)`.
+    fn open_once(&mut self) -> Result<(), (HttpError, bool)> {
+        let req = self.build_request();
+        let stream = match self
+            .client
+            .open_response_stream_cancellable(&req, Arc::clone(&self.cancel))
+        {
+            Ok(stream) => stream,
+            Err(HttpError::Cancelled) => return Err((HttpError::Cancelled, false)),
+            Err(err) => {
+                let retryable = is_retryable_http_error(&err);
+                self.record_error(SseStreamError::from_http_error(&err));
+                return Err((err, retryable));
+            }
+        };
+
         let status = stream.head().status;
         if status == 204 {
             self.closed = true;
             self.current = None;
+            self.transition_state(SseConnectionState::Closed);
             return Ok(());
         }
         if status != 200 {
-            self.closed = true;
-            self.current = None;
-            return Err(HttpError::MalformedResponse(format!(
-                "SSE endpoint returned non-200 status {status}"
-            )));
-        }
-        let is_event_stream = stream
-            .head()
-            .headers
-            .iter()
-            .find(|h| h.name.eq_ignore_ascii_case("content-type"))
-            .and_then(|h| h.value.split(';').next())
-            .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/event-stream"));
-        if !is_event_stream {
-            self.closed = true;
-            self.current = None;
-            return Err(HttpError::MalformedResponse(
-                "SSE response missing Content-Type: text/event-stream".into(),
-            ));
+            let sse_err = SseStreamError::from_http_status(status);
+            let retryable = sse_err.is_retryable();
+            self.record_error(sse_err);
+            return Err((HttpError::HttpStatus(status), retryable));
         }
 
-        let saved_id = self.parser.last_event_id().to_owned();
-        let saved_retry = self.parser.retry_ms();
-        let cap = self.parser.max_event_bytes();
-        self.parser = SseParser::with_last_event_id_and_cap(saved_id, cap);
-        self.parser.set_retry_ms(saved_retry);
+        let is_event_stream = stream
+            .head()
+            .header("content-type")
+            .is_some_and(is_event_stream_content_type);
+        if !is_event_stream {
+            let msg = "SSE response missing Content-Type: text/event-stream".to_owned();
+            self.record_error(SseStreamError::Transport(msg.clone()));
+            return Err((HttpError::MalformedResponse(msg), false));
+        }
+
+        self.parser.reset_for_reconnect();
+        self.backoff_attempt = 0;
         self.current = Some(stream);
+        self.transition_state(SseConnectionState::Connected);
         Ok(())
     }
 
-    /// Reads the next [`SseEvent`], reconnecting with `Last-Event-ID` if the server closes the
-    /// stream and reconnect attempts remain.
+    /// Reads the next [`SseEvent`], reconnecting with `Last-Event-ID` and exponential backoff if
+    /// the server closes the stream or encounters a transient error while attempts remain.
     pub fn next_event(&mut self) -> Result<Option<SseEvent>, HttpError> {
         loop {
             if let Some(ev) = self.parser.next_event() {
                 return Ok(Some(ev));
             }
             if self.cancel.load(Ordering::Acquire) {
+                self.closed = true;
+                self.current = None;
+                self.transition_state(SseConnectionState::Closed);
                 return Err(HttpError::Cancelled);
             }
             if self.closed {
                 return Ok(None);
             }
             let Some(stream) = self.current.as_mut() else {
+                self.closed = true;
+                self.transition_state(SseConnectionState::Closed);
                 return Ok(None);
             };
             match stream.read_chunk(&mut self.scratch) {
@@ -259,46 +411,67 @@ impl<'a> ReconnectingSseStream<'a> {
                         return Ok(Some(ev));
                     }
                     self.current = None;
-                    if !self.reconnect.enabled
-                        || self.reconnect_count >= self.reconnect.max_reconnects
-                    {
-                        self.closed = true;
+                    if !self.schedule_reconnect()? {
                         return Ok(None);
                     }
-                    self.reconnect_count += 1;
-                    let delay_ms = self
-                        .parser
-                        .retry_ms()
-                        .unwrap_or(self.reconnect.default_retry_ms);
-                    if !sleep_cancellable(delay_ms, &self.cancel) {
-                        return Err(HttpError::Cancelled);
-                    }
-                    self.open_next()?;
+                    self.open_with_retry()?;
                 }
                 Ok(n) => {
-                    self.parser.try_push_bytes(&self.scratch[..n])?;
-                }
-                Err(HttpError::Cancelled) => return Err(HttpError::Cancelled),
-                Err(err) => {
-                    self.current = None;
-                    if !self.reconnect.enabled
-                        || self.reconnect_count >= self.reconnect.max_reconnects
-                    {
+                    if let Err(err) = self.parser.try_push_bytes(&self.scratch[..n]) {
+                        self.record_error(SseStreamError::from_http_error(&err));
                         self.closed = true;
+                        self.current = None;
+                        self.transition_state(SseConnectionState::Closed);
                         return Err(err);
                     }
-                    self.reconnect_count += 1;
-                    let delay_ms = self
-                        .parser
-                        .retry_ms()
-                        .unwrap_or(self.reconnect.default_retry_ms);
-                    if !sleep_cancellable(delay_ms, &self.cancel) {
-                        return Err(HttpError::Cancelled);
+                }
+                Err(HttpError::Cancelled) => {
+                    self.closed = true;
+                    self.current = None;
+                    self.transition_state(SseConnectionState::Closed);
+                    return Err(HttpError::Cancelled);
+                }
+                Err(err) => {
+                    self.current = None;
+                    let retryable = is_retryable_http_error(&err);
+                    self.record_error(SseStreamError::from_http_error(&err));
+                    if !retryable || !self.schedule_reconnect()? {
+                        self.closed = true;
+                        self.transition_state(SseConnectionState::Closed);
+                        return Err(err);
                     }
-                    self.open_next()?;
+                    self.open_with_retry()?;
                 }
             }
         }
+    }
+
+    /// Reads the next [`SseEvent`], returning [`SseStreamError`] directly so native applications
+    /// handle `Unauthorized`, `Forbidden`, `HttpStatus`, `Transport`, and `FrameTooLarge` with
+    /// the exact same error taxonomy as browser applications.
+    pub fn next_sse_event(&mut self) -> Result<Option<SseEvent>, SseStreamError> {
+        self.next_event()
+            .map_err(|err| SseStreamError::from_http_error(&err))
+    }
+}
+
+fn is_retryable_http_error(err: &HttpError) -> bool {
+    match err {
+        HttpError::Io(_)
+        | HttpError::Timeout(_)
+        | HttpError::Unavailable(_)
+        | HttpError::MalformedResponse(_) => true,
+        HttpError::HttpStatus(code) => crate::sse::is_retryable_sse_status(*code),
+        HttpError::InvalidUrl(_)
+        | HttpError::InvalidHeader(_)
+        | HttpError::InvalidRequest(_)
+        | HttpError::SsrfBlocked { .. }
+        | HttpError::SchemeBlocked(_)
+        | HttpError::UnsupportedHttps
+        | HttpError::TooManyRedirects { .. }
+        | HttpError::ResponseTooLarge { .. }
+        | HttpError::Decompression(_)
+        | HttpError::Cancelled => false,
     }
 }
 

@@ -66,7 +66,10 @@ pub mod config;
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 mod js_fetch;
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
+mod js_sse;
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 pub mod persist;
+pub mod sse;
 pub mod transport;
 
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
@@ -74,6 +77,13 @@ pub use broadcast::{attach_browser_sync, random_browser_sender_id, WebBroadcastT
 pub use config::{CredentialsMode, FetchCacheMode, FetchConfig, DEFAULT_FETCH_TIMEOUT_MS};
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 pub use persist::WebStoragePersister;
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
+pub use sse::{connect_sse, SseHandle, WebSseClient};
+pub use sse::{
+    is_event_stream_content_type, is_retryable_sse_status, SseCallbacks, SseConfig,
+    SseConnectionState, SseEvent, SseParser, SseReconnectConfig, SseStreamError,
+    DEFAULT_MAX_SSE_EVENT_BYTES, MAX_SSE_RETRY_DELAY_MS,
+};
 pub use transport::{
     attach_browser_lifecycle, BrowserClock, BrowserWallClock, FetchTransport, LifecycleGuard,
 };
