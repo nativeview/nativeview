@@ -136,7 +136,7 @@ impl TaffyStoreLayout {
         let box_topology_changed = changes.created.iter().any(|&id| !store.is_inline(id))
             || changes.removed.iter().any(|&id| self.paragraphs.owner_paragraph(id).is_none())
             || changes.children.iter().any(|&id| store.child_edit_reaches_boxes(id));
-        if box_topology_changed {
+        if box_topology_changed && !self.inherit_full {
             for &id in &changes.children {
                 // An overlay card mounted or reparented under a link restarts from its paragraph
                 // root, which descends its runs to the card (`enqueue_inherit_root`).
@@ -145,6 +145,11 @@ impl TaffyStoreLayout {
                 }
             }
             for &id in &changes.created {
+                // Once the walk covers the whole tree, searching changed parents for each
+                // new box cannot add a root. On a nested mount that search is quadratic.
+                if self.inherit_full {
+                    break;
+                }
                 if store.is_live(id) && !store.is_inline(id) {
                     if id == root_id {
                         self.mark_inherit_full();
