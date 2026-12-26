@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Search and Filters over Data an App Holds
+
+- **`nativeview-search`** (`packages/framework/search`) is a full-text index with weighted fields. It ignores case and accents, completes the last word while somebody types, looks inside compound words, and tolerates typing errors in words it does not know. It has no dependencies and no I/O.
+- **`Matcher`** says which parts of any text a query matched, for highlighting. **`excerpt`** cuts the passage around them out of a long text.
+- **`Facets`** narrows documents by several groups of values and counts what each further value would leave.
+
+---
+
 ## Demos for Document Extract, Storage, System Environment, and Web HTML
 
 - **`nativeview_codec::html_entity`** is the one decoder of HTML character references for Markdown, the editor's paste, and Document Extract, which had three tables of different size. Document Extract knew 25 names and could panic on an `&` before letters like `ä`; both are fixed.

@@ -8056,6 +8056,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-search"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-secure-store"
 version = "0.2.0"
 dependencies = [
