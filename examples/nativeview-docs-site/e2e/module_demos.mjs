@@ -41,6 +41,34 @@ const loaded = (cdp, id) =>
 
 /** What a reader does with each demo; `shot(name)` saves the state in between. */
 const demos = {
+  "gpu-canvas": async (cdp, shot) => {
+    const seats = () => cdp.eval(`${byId("seat-names")}.textContent`);
+    const box = () => cdp.eval(`(() => { const r = ${byId("seat-map")}.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+    const mouse = (type, x, y, buttons = 1) => cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
+    const tap = async (x, y) => { await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y, 0); await sleep(120); };
+    assert((await painted(cdp, "seat-map")) > 0.15, "the seats are drawn");
+    const map = await box();
+    // Across a row until two free seats are taken: some seats are sold.
+    for (let i = 0; i < 24 && !(await seats()).includes(","); i++) {
+      await tap(map.x + map.w * (0.2 + i * 0.025), map.y + map.h / 2);
+    }
+    const chosen = await seats();
+    assert(/^Your seats: [A-L]\d+, [A-L]\d+$/.test(chosen), `two seats: ${chosen}`);
+    await shot("chosen");
+    const before = await fingerprint(cdp, "seat-map");
+    await click(cdp, "seat-zoom-in");
+    await click(cdp, "seat-zoom-in");
+    await sleep(200);
+    const zoomed = await fingerprint(cdp, "seat-map");
+    assert(zoomed !== before, "zooming in redraws");
+    await mouse("mousePressed", map.x + 150, map.y + 100);
+    for (let i = 1; i <= 8; i++) await mouse("mouseMoved", map.x + 150 + i * 8, map.y + 100 + i * 3);
+    await mouse("mouseReleased", map.x + 214, map.y + 124, 0);
+    await sleep(200);
+    assert((await fingerprint(cdp, "seat-map")) !== zoomed, "dragging moves the hall");
+    assert((await seats()) === chosen, "dragging chooses no seat");
+    await shot("moved");
+  },
   "adaptive-paint": async (cdp, shot) => {
     const colors = () => cdp.eval(`[["parcel-notice", "backgroundColor"], ["parcel-notice", "borderTopColor"], ["parcel-status", "backgroundColor"], ["parcel-title", "color"]].map(([id, key]) => getComputedStyle(document.querySelector('[data-testid="' + id + '"]'))[key]).join(" ")`);
     const page = await colors();

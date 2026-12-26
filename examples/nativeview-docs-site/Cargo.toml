@@ -114,6 +114,7 @@ nativeview-charts-web = { workspace = true, optional = true }
 nativeview-gauge-web = { workspace = true, optional = true }
 nativeview-gestures-web = { workspace = true, optional = true }
 nativeview-glass-web = { workspace = true, optional = true }
+nativeview-gpu-canvas = { version = "=0.2.0", path = "../../packages/modules/gpu-canvas", default-features = false }
 nativeview-graph-layout = { workspace = true }
 nativeview-icons = { workspace = true }
 nativeview-image-web = { workspace = true, optional = true }

@@ -5907,6 +5907,7 @@ dependencies = [
  "nativeview-gestures-web",
  "nativeview-glass-web",
  "nativeview-golden",
+ "nativeview-gpu-canvas",
  "nativeview-graph-layout",
  "nativeview-hash",
  "nativeview-host-services",

@@ -2,6 +2,7 @@
 title: "GPU Canvas"
 description: "Retained instanced 2D GPU canvas for Native View Engine: anti-aliased SDF primitives, O(1) Camera2D pan/zoom, spatial picking, glyph labels, and declarative GpuSurface external textures."
 order: 0
+stage: module-gpu-canvas
 ---
 
 # GPU Canvas (`nativeview-gpu-canvas`)
@@ -89,6 +90,8 @@ When rendering inside a Native View scene, `NvGpuSurfaceComposeComponent` delega
 - **Deterministic spatial index**: `SpatialGrid2D` builds a flat CSR grid lazily on `pick_world`, `pick_screen`, or `cull_visible` using analytical SDF distance checks.
 - **Level-of-detail and non-overlapping labels**: `LodPolicy` filters sub-pixel primitives and fades thin edges; `GlyphAtlas` + `place_labels` packs glyphs on demand with either `BuiltinSdfFont` or system fonts via `CosmicGlyphRasterizer`.
 - **Declarative `GpuSurface` presentation**: attach `GpuSurfaceModifier` (or `gpu_surface_view`) to a `view!` node and publish GPU or CPU frames through `GpuSurfaceFrameHub` with automatic CPU fallback when GPU import is unavailable.
+
+The live demo keeps its seats in a scene, which finds the seat under your finger and the seats in view. In the browser it draws them with the 2D canvas of [Canvas](/modules/canvas); the wgpu renderer draws the same scene on the graphics card.
 
 ## Supported Platforms
 

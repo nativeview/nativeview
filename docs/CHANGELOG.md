@@ -4,9 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
-## Demo for Graph Layout
+## Demos for Graph Layout and GPU Canvas
 
 - **Graph Layout** has a live demo: a map of services that shows who calls the chosen one and what it calls.
+- **GPU Canvas** has a live demo: the seat map of a hall that moves, zooms, and picks the seat under the finger.
 
 ---
 

@@ -55,7 +55,6 @@ const MODULES_WITHOUT_A_DEMO: &[&str] = &[
     "document-extract",
     "filesystem",
     "gestures",
-    "gpu-canvas",
     "haptics",
     "http",
     "inspector",
