@@ -292,7 +292,7 @@ pub const DEMOS: &[DemoSpec] = &[
             },
         ],
         source: include_str!("demos/shader_field.rs"),
-        web_systems: &["shader", "glass", "gestures", "motion"],
+        web_systems: &["shader", "glass", "gestures", "haptics", "motion"],
     },
 ];
 
