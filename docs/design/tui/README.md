@@ -1,6 +1,6 @@
 # TUI Render Target Design
 
-**Status:** Approved plan v2 (2026-12-11)
+**Status:** M1–M5 and M6a shipped (`nativeview-backend-tui`, `nativeview-tui-app`, `hosts/tui-shell`, 26 module leaves); M6b verification open in `docs/BACKLOG.md`
 **ADR:** [ADR-020](../../architecture.md#adr-020-tui-render-target)
 **Backlog:** [docs/BACKLOG.md](../../BACKLOG.md) — *TUI Render Target*
 **Research:** [core](./research/core.md) · [graphics](./research/graphics.md) · [frameworks](./research/frameworks.md) · [testing](./research/testing.md) · [codebase](./research/codebase.md)

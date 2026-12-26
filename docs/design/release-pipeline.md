@@ -1,7 +1,7 @@
 # NativeView `v0.1.0` Unified Multi-Registry Release Pipeline Specification
 
-- **Status:** Implementation-Ready Design Specification
-- **Target Release:** `v0.1.0` (synchronized lockstep across all 7 distribution channels)
+- **Status:** Shipped (`v0.1.0` and `v0.2.0` full-catalog release launched; rate-limited `crates.io` / `pub.dev` batches & OIDC cleanup tracked in `docs/BACKLOG.md`)
+- **Target Release:** `v0.1.0` baseline spec (expanded in `v0.2.0` to full 265 crates / 118 SwiftPM / 97 Maven / 61 npm / 100 pub.dev / 63 CMake SDK catalog)
 - **Repository:** `https://github.com/nativeview/nativeview`
 - **License:** MIT
 - **Architecture Alignment:** `docs/architecture.md`, `docs/design/archive/backend-slimming.md`, `docs/progress.json`

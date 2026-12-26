@@ -1,6 +1,6 @@
 # Studio: designing and editing an app in its own source
 
-> **Status:** Direction approved (2026-12-24). Slices 1 and 2 are shipped (§ 12). The prototype for slice 4 is on the branch `feat/design-studio` (§ 5.3).
+> **Status:** Direction approved (2026-12-24). Slices 1, 2, and 3A–3C are shipped (§ 12); Slices 3D/3E are in flight. The prototype for slice 4 is on the branch `feat/design-studio` (§ 5.3).
 > **Scope:** `packages/core/{style,view,view-macros,style-macros,reactive}` (origins, live structure), new `packages/tools/edit` (edit engine), new `packages/tools/studio` (the app), `packages/tools/cli` (project service, MCP), new `packages/modules/graphic` (drawing)
 > **Backlog:** Studio
 

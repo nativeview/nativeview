@@ -1,6 +1,6 @@
 # `nativeview-http` v2 — Full Platform Networking, Streaming & Background Transfers
 
-> **Status:** Proposed ([ADR-021](../architecture.md#adr-021-dual-transport-nativeview-http-v2-os-native-leaves--streaming--background-transfers))
+> **Status:** Phases 0–4 core shipped (Web, Apple 5-OS, Android, Linux, opt-in Windows WinHTTP); Phase 5 & Windows live verification open in `docs/BACKLOG.md` ([ADR-021](../architecture.md#adr-021-dual-transport-nativeview-http-v2-os-native-leaves--streaming--background-transfers))
 > **Scope:** `packages/modules/http` (Rust core + Apple / Android / Windows / Linux / Web / Dart / C++ leaves)
 
 ---

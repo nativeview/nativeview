@@ -1,6 +1,6 @@
 # Native View Companion Shell — Architecture & Design
 
-**Status:** Approved Architecture Design (adversarially reviewed; ready for Phase 0 implementation)
+**Status:** Phases 0–3 shipped (all 5 OS shells, `nv dev --companion`, `nv build --companion`, release CI); 5-OS live release QA open in `docs/BACKLOG.md`
 **Backlog Item:** [docs/BACKLOG.md](../BACKLOG.md) — *Native View Companion Shell*
 **Related Docs:** [docs/architecture.md](../architecture.md), [docs/design/release-pipeline.md](./release-pipeline.md), [docs/iteration-speed.md](../iteration-speed.md), [docs/research/wasm-size/boundary.md](../research/wasm-size/boundary.md)
 
