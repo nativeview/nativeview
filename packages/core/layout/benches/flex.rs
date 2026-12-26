@@ -1,7 +1,8 @@
-//! Criterion benchmark for steady-state dirty 1,001-node / 301-container 1D flex layout
+//! Criterion benchmarks for initial and steady-state dirty 1D flex layout
 //! (`SIMPLE_FLEX_1D`).
 //!
 //! Measures:
+//! - `flex_mount`: sync and sync through first layout of 100 and 1,000 nested cards.
 //! - `flex_1k/dirty_leaf_size`: single dirty leaf size edit propagating up to root.
 //! - `flex_1k/dirty_flex_grow`: single dirty `flex_grow` edit inside a nested row.
 //! - `flex_1k/dirty_full_tree_width`: root `padding_left` edit invalidating `CacheTree` across
@@ -21,14 +22,42 @@ mod flex_tree;
 mod native {
     use std::hint::black_box;
 
-    use criterion::{Criterion, criterion_group};
+    use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group};
+    use nativeview_layout::TaffyStoreLayout;
     use nativeview_store::{Length, NodeId};
     use nativeview_tables::tables::Layout;
 
-    use super::flex_tree::{FlexUi1k, TOTAL_NODES, VP};
+    use super::flex_tree::{FlexUi, TOTAL_NODES, VP};
+
+    fn bench_flex_mount(c: &mut Criterion) {
+        let mut group = c.benchmark_group("flex_mount");
+        for cards in [100, 1_000] {
+            let tree = FlexUi::with_cards(cards);
+            assert_eq!(tree.changes.created.len(), 1 + cards * 10);
+            assert_eq!(tree.changes.children.len(), 1 + cards * 3);
+            // Replay the real initial commit into a fresh layout. Exclude store construction
+            // and layout destruction so both timings start at the same public boundary.
+            for (name, compute) in [("sync", false), ("sync_and_layout", true)] {
+                group.bench_function(BenchmarkId::new(name, cards), |b| {
+                    b.iter_batched_ref(
+                        TaffyStoreLayout::new,
+                        |layout| {
+                            layout.sync_changes(&tree.store, &tree.changes);
+                            if compute {
+                                assert!(layout.compute_layout(&tree.store, NodeId::ROOT, VP));
+                            }
+                            black_box(layout);
+                        },
+                        BatchSize::PerIteration,
+                    )
+                });
+            }
+        }
+        group.finish();
+    }
 
     fn bench_flex_layout(c: &mut Criterion) {
-        let mut tree = FlexUi1k::new();
+        let mut tree = FlexUi::new();
         let target_size = tree.size_leaves[50];
         let target_grow = tree.grow_leaves[50];
 
@@ -86,7 +115,7 @@ mod native {
         group.finish();
     }
 
-    criterion_group!(benches, bench_flex_layout);
+    criterion_group!(benches, bench_flex_mount, bench_flex_layout);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
