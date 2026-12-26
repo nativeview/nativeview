@@ -12,7 +12,7 @@ use nativeview_view::{
     AnyView, AriaProps, ForKeyed, IntoAnyView, ModifierList, Node, table_effect,
 };
 
-use crate::layout::{CellCoord, CellPin};
+use crate::layout::{CellCoord, CellPin, InlineDirection};
 use crate::recycle::SlotId;
 use crate::view::aria::AriaConfig;
 use crate::view::grid2d::controller::VirtualGrid2DController;
@@ -164,6 +164,7 @@ pub(crate) fn build_frozen_overlays(
     let signals = ctx.ctrl.signals();
     let pad_t = ctx.ctrl.padding_top_px();
     let pad_l = ctx.ctrl.padding_left_px();
+    let is_rtl = ctx.ctrl.direction() == InlineDirection::Rtl;
 
     let fr_cells = build_cell_band(
         CellBand::FrozenRow,
@@ -184,8 +185,8 @@ pub(crate) fn build_frozen_overlays(
         base_id.clone(),
     );
 
-    // Frozen row overlay: pinned vertically at top, clipped right of frozen columns so scrolled
-    // headers never bleed behind the corner, translated horizontally by `-(scroll_x + clip_left)`.
+    // Frozen row overlay: pinned vertically at top, clipped past frozen columns so scrolled
+    // headers never bleed behind the corner.
     let fr_inner = Node::new()
         .style(
             TypedStyle::new()
@@ -197,13 +198,23 @@ pub(crate) fn build_frozen_overlays(
         .with(table_effect(
             move || {
                 let sx = signals.scroll_x.get() as f32;
-                let fc_ext = signals.frozen_cols_extent.get();
-                let clip_left = if fc_ext > 0.0 {
-                    (pad_l - sx).max(0.0) + fc_ext
+                if is_rtl {
+                    let vp_w = signals.viewport_width.get();
+                    if vp_w > 0.0 {
+                        (signals.scroll_x.get() - signals.total_width.get() + f64::from(vp_w))
+                            as f32
+                    } else {
+                        0.0
+                    }
                 } else {
-                    0.0
-                };
-                -(sx + clip_left)
+                    let fc_ext = signals.frozen_cols_extent.get();
+                    let clip_left = if fc_ext > 0.0 {
+                        (pad_l - sx).max(0.0) + fc_ext
+                    } else {
+                        0.0
+                    };
+                    -(sx + clip_left)
+                }
             },
             |tx, node, &tx_px| {
                 tx.edit::<Transform>(node).translate_x(tx_px);
@@ -223,7 +234,7 @@ pub(crate) fn build_frozen_overlays(
             let vp_w = signals.viewport_width.get();
             let has_fr = signals.occupied[CellBand::FrozenRow as usize].get();
             let band_top = (pad_t - sy).max(0.0);
-            let clip_left = if fc_ext > 0.0 {
+            let clip_start = if fc_ext > 0.0 {
                 (pad_l - sx).max(0.0) + fc_ext
             } else {
                 0.0
@@ -231,13 +242,13 @@ pub(crate) fn build_frozen_overlays(
             let base = TypedStyle::new()
                 .position(Position::Absolute)
                 .inset_top_px(band_top)
-                .inset_left_px(clip_left)
-                .inset_right_px(0.0)
+                .inset_left_px(if is_rtl { 0.0 } else { clip_start })
+                .inset_right_px(if is_rtl { clip_start } else { 0.0 })
                 .height_px(h)
                 .overflow(Overflow::Clip)
                 .z_index(2)
                 .pointer_events(PointerEvents::None);
-            if h > 0.0 && has_fr && (vp_w <= 0.0 || clip_left < vp_w) {
+            if h > 0.0 && has_fr && (vp_w <= 0.0 || clip_start < vp_w) {
                 base
             } else {
                 base.display(Display::None)
@@ -245,8 +256,9 @@ pub(crate) fn build_frozen_overlays(
         })
         .child(fr_inner);
 
-    // Frozen column overlay: pinned horizontally at left, clipped below frozen rows so scrolled
-    // columns never bleed behind the corner, translated vertically by `-(scroll_y + clip_top)`.
+    // Frozen column overlay: pinned horizontally at inline-start (left in LTR, right in RTL),
+    // clipped below frozen rows so scrolled columns never bleed behind the corner, translated
+    // vertically by `-(scroll_y + clip_top)`.
     let fc_inner = Node::new()
         .style(
             TypedStyle::new()
@@ -283,7 +295,7 @@ pub(crate) fn build_frozen_overlays(
             let sy = signals.scroll_y.get() as f32;
             let vp_h = signals.viewport_height.get();
             let has_fc = signals.occupied[CellBand::FrozenCol as usize].get();
-            let band_left = (pad_l - sx).max(0.0);
+            let band_start = (pad_l - sx).max(0.0);
             let clip_top = if fr_ext > 0.0 {
                 (pad_t - sy).max(0.0) + fr_ext
             } else {
@@ -293,11 +305,15 @@ pub(crate) fn build_frozen_overlays(
                 .position(Position::Absolute)
                 .inset_top_px(clip_top)
                 .inset_bottom_px(0.0)
-                .inset_left_px(band_left)
                 .width_px(w)
                 .overflow(Overflow::Clip)
                 .z_index(2)
                 .pointer_events(PointerEvents::None);
+            let base = if is_rtl {
+                base.inset_right_px(band_start)
+            } else {
+                base.inset_left_px(band_start)
+            };
             if w > 0.0 && has_fc && (vp_h <= 0.0 || clip_top < vp_h) {
                 base
             } else {
@@ -319,16 +335,20 @@ pub(crate) fn build_frozen_overlays(
             let sy = signals.scroll_y.get() as f32;
             let has_corner = signals.occupied[CellBand::FrozenCorner as usize].get();
             let band_top = (pad_t - sy).max(0.0);
-            let band_left = (pad_l - sx).max(0.0);
+            let band_start = (pad_l - sx).max(0.0);
             let base = TypedStyle::new()
                 .position(Position::Absolute)
                 .inset_top_px(band_top)
-                .inset_left_px(band_left)
                 .width_px(w)
                 .height_px(h)
                 .overflow(Overflow::Clip)
                 .z_index(3)
                 .pointer_events(PointerEvents::None);
+            let base = if is_rtl {
+                base.inset_right_px(band_start)
+            } else {
+                base.inset_left_px(band_start)
+            };
             if w > 0.0 && h > 0.0 && has_corner {
                 base
             } else {

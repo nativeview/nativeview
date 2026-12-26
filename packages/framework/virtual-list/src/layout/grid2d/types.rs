@@ -41,11 +41,13 @@ pub struct PlacedCell {
     pub coord: CellCoord,
     /// Pinning band for this cell.
     pub pin: CellPin,
-    /// Natural unpinned logical X offset from content start.
+    /// Natural unpinned X offset in content space (mirrored from the right edge when
+    /// `direction == InlineDirection::Rtl`).
     pub x_px16: Px16Sum,
-    /// Natural unpinned logical Y offset from content start.
+    /// Natural unpinned Y offset from content top.
     pub y_px16: Px16Sum,
-    /// Effective X offset in content space after applying column pinning.
+    /// Effective X offset in content space after applying column pinning (mirrored when
+    /// `direction == InlineDirection::Rtl`).
     pub pinned_x_px16: Px16Sum,
     /// Effective Y offset in content space after applying row pinning.
     pub pinned_y_px16: Px16Sum,
@@ -60,7 +62,7 @@ pub struct PlacedCell {
 }
 
 impl PlacedCell {
-    /// Natural logical right edge (`x_px16 + width_px16`).
+    /// Physical right edge in content space (`x_px16 + width_px16`).
     #[inline(always)]
     pub const fn right_px16(&self) -> Px16Sum {
         self.x_px16.saturating_add_px16(self.width_px16)

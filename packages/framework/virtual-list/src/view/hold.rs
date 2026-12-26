@@ -87,6 +87,10 @@ impl HoldAxis {
             return Some((start, viewport - start - size));
         }
         let covered = self.frozen.map_or(0.0, |band| band.covers.get()).min(viewport);
+        if self.axis == Axis::Horizontal && self.direction == InlineDirection::Rtl {
+            let last = covered.max((span.view + viewport) - span.end);
+            return Some((viewport - last - size, viewport - size));
+        }
         // Rows start below a frozen band only once padding before it has scrolled away.
         let first = covered.max(span.start - span.view);
         Some((viewport - size, viewport - first - size))

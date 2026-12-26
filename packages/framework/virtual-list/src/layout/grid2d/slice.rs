@@ -1,11 +1,30 @@
 //! Dual-axis O(log R + log C) visibility slicing for [`super::Grid2DLayout`].
 
 use crate::fenwick::FenwickSizeTree;
+use crate::layout::InlineDirection;
 use crate::layout::grid2d::Grid2DLayout;
 use crate::layout::grid2d::types::{
     AxisSlice, CellCoord, CellPin, Grid2DWindow, PlacedCell, Viewport2D, VisibleWindow2D,
 };
 use crate::px::{Px16, Px16Sum};
+
+/// Maps a logical inline-start X offset (`logical_x`, width `width`) into physical canvas X
+/// coordinates inside `0..total_width`, mirroring from the right edge in [`InlineDirection::Rtl`]
+/// to match [`crate::layout::PlacedItem::visual_main_offset`].
+#[inline(always)]
+pub(super) const fn physical_x(
+    direction: InlineDirection,
+    total_width: Px16Sum,
+    logical_x: Px16Sum,
+    width: Px16,
+) -> Px16Sum {
+    match direction {
+        InlineDirection::Ltr => logical_x,
+        InlineDirection::Rtl => total_width
+            .saturating_sub(logical_x)
+            .saturating_sub_px16(width),
+    }
+}
 
 impl Grid2DLayout {
     /// Computes the dual-axis visible row/column ranges, frozen extents, and conserved spacers in
@@ -76,6 +95,8 @@ impl Grid2DLayout {
         let pad_l = Px16Sum::from_px16(self.config.padding_left_px16);
         let row_gap = self.config.row_gap_px16;
         let col_gap = self.config.col_gap_px16;
+        let dir = self.config.direction;
+        let total_w = col_slice.total_extent_px16;
 
         // 1. Frozen corner cells (0..fr × 0..fc).
         if fr > 0 && fc > 0 {
@@ -92,17 +113,19 @@ impl Grid2DLayout {
                 for c in 0..fc {
                     let cw = self.col_width(c);
                     let cm = self.col_tree.is_measured(c);
-                    let px = if viewport.scroll_x_px16 > pad_l {
+                    let logical_px = if viewport.scroll_x_px16 > pad_l {
                         viewport.scroll_x_px16.saturating_add(x.saturating_sub(pad_l))
                     } else {
                         x
                     };
+                    let phys_x = physical_x(dir, total_w, x, cw);
+                    let phys_px = physical_x(dir, total_w, logical_px, cw);
                     out_frozen.push(PlacedCell {
                         coord: CellCoord::new(r, c),
                         pin: CellPin::FrozenCorner,
-                        x_px16: x,
+                        x_px16: phys_x,
                         y_px16: y,
-                        pinned_x_px16: px,
+                        pinned_x_px16: phys_px,
                         pinned_y_px16: py,
                         width_px16: cw,
                         height_px16: rh,
@@ -130,12 +153,13 @@ impl Grid2DLayout {
                 for c in col_slice.start_index..col_slice.end_index {
                     let cw = self.col_width(c);
                     let cm = self.col_tree.is_measured(c);
+                    let phys_x = physical_x(dir, total_w, x, cw);
                     out_frozen.push(PlacedCell {
                         coord: CellCoord::new(r, c),
                         pin: CellPin::FrozenRow,
-                        x_px16: x,
+                        x_px16: phys_x,
                         y_px16: y,
-                        pinned_x_px16: x,
+                        pinned_x_px16: phys_x,
                         pinned_y_px16: py,
                         width_px16: cw,
                         height_px16: rh,
@@ -158,17 +182,19 @@ impl Grid2DLayout {
                 for c in 0..fc {
                     let cw = self.col_width(c);
                     let cm = self.col_tree.is_measured(c);
-                    let px = if viewport.scroll_x_px16 > pad_l {
+                    let logical_px = if viewport.scroll_x_px16 > pad_l {
                         viewport.scroll_x_px16.saturating_add(x.saturating_sub(pad_l))
                     } else {
                         x
                     };
+                    let phys_x = physical_x(dir, total_w, x, cw);
+                    let phys_px = physical_x(dir, total_w, logical_px, cw);
                     out_frozen.push(PlacedCell {
                         coord: CellCoord::new(r, c),
                         pin: CellPin::FrozenCol,
-                        x_px16: x,
+                        x_px16: phys_x,
                         y_px16: y,
-                        pinned_x_px16: px,
+                        pinned_x_px16: phys_px,
                         pinned_y_px16: y,
                         width_px16: cw,
                         height_px16: rh,
@@ -193,12 +219,13 @@ impl Grid2DLayout {
                 for c in col_slice.start_index..col_slice.end_index {
                     let cw = self.col_width(c);
                     let cm = self.col_tree.is_measured(c);
+                    let phys_x = physical_x(dir, total_w, x, cw);
                     out_cells.push(PlacedCell {
                         coord: CellCoord::new(r, c),
                         pin: CellPin::Scrollable,
-                        x_px16: x,
+                        x_px16: phys_x,
                         y_px16: y,
-                        pinned_x_px16: x,
+                        pinned_x_px16: phys_x,
                         pinned_y_px16: y,
                         width_px16: cw,
                         height_px16: rh,

@@ -357,3 +357,59 @@ fn only_the_web_and_only_hold_add_a_layer() {
         assert_eq!(host.slots(canvas).len(), 10, "rows are children of the canvas");
     }
 }
+
+#[test]
+fn a_right_to_left_grid_holds_from_the_other_side() {
+    let _web = scoped_runtime_platform_kind(PlatformKind::Web);
+    for frozen_cols in [0usize, 1] {
+        let mut host = Host::new(move || {
+            let ctrl = VirtualGrid2DController::new(Grid2DControllerConfig {
+                row_count: 1_000,
+                col_count: 200,
+                default_row_height: 40.0,
+                default_col_width: 100.0,
+                frozen_cols,
+                overscan_rows: 1,
+                overscan_cols: 1,
+                direction: InlineDirection::Rtl,
+                row_content: RowContent::Exact,
+                scroll_edge: ScrollEdge::Hold,
+                ..Grid2DControllerConfig::default()
+            });
+            VirtualGrid2D::builder()
+                .controller(ctrl)
+                .viewport_width_override(400.0)
+                .viewport_height_override(400.0)
+                .test_id("rtl-grid-hold")
+                .render_cell(|(c, _): (CellCoord, CellPin)| {
+                    Text(format!("{}:{}", c.row, c.col)).into_any_view()
+                })
+                .build()
+        });
+        let scroller = host.find("rtl-grid-hold");
+        let canvas = host.find("rtl-grid-hold-canvas");
+        for (x, y) in GRID_SCROLLS {
+            host.scroll(scroller, -x, y);
+            let store = host.surface.store();
+            let (r_spacer, r_layer) = layer_in(store, canvas);
+            let rows = Layer::read(store, r_layer, r_spacer, Axis::Vertical, None);
+            let (c_spacer, c_layer) = layer_in(store, r_layer);
+            let cols = Layer::read(store, c_layer, c_spacer, Axis::Horizontal, Some(20_000.0));
+            assert_eq!(shift(store, store.children(c_layer)[0]), (-cols.at, -rows.at));
+            let view_x = 20_000.0 - 400.0 - x;
+            cols.assert_rests(view_x, 400.0, 20_000.0);
+            if frozen_cols == 0 {
+                rows.assert_holds(400.0, 40_000.0, 0.0);
+                cols.assert_holds(400.0, 20_000.0, 0.0);
+            } else {
+                assert_locked(rows, y, 40_000.0);
+                // RTL frozen column covers the right 100px of the 400px viewport:
+                // inset_left = viewport - last - size, inset_right = viewport - size.
+                let last = 100.0_f32.max((view_x + 400.0) - (cols.at + cols.size));
+                let expected = Some((400.0 - last - cols.size, 400.0 - cols.size));
+                assert_eq!(cols.insets, expected, "exact RTL frozen-col sticky insets: {cols:?}");
+                assert!(cols.size >= 300.0, "RTL frozen-col hold layer must cover non-frozen viewport: {cols:?}");
+            }
+        }
+    }
+}

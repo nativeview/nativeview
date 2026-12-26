@@ -186,6 +186,14 @@ impl Grid2DEngine {
         let cfg = self.layout.config();
         let pad_t = Px16Sum::from_px16(cfg.padding_top_px16);
         let pad_l = Px16Sum::from_px16(cfg.padding_left_px16);
+        let frozen_band_origin_x = match cfg.direction {
+            InlineDirection::Ltr => pad_l,
+            InlineDirection::Rtl => self
+                .layout
+                .total_width()
+                .saturating_sub(pad_l)
+                .saturating_sub(self.layout.frozen_cols_extent()),
+        };
         match cell.pin {
             CellPin::Scrollable => (cell.x_px16.to_f32(), cell.y_px16.to_f32()),
             CellPin::FrozenRow => (
@@ -193,11 +201,11 @@ impl Grid2DEngine {
                 cell.y_px16.saturating_sub(pad_t).to_f32(),
             ),
             CellPin::FrozenCol => (
-                cell.x_px16.saturating_sub(pad_l).to_f32(),
+                cell.x_px16.saturating_sub(frozen_band_origin_x).to_f32(),
                 cell.y_px16.to_f32(),
             ),
             CellPin::FrozenCorner => (
-                cell.x_px16.saturating_sub(pad_l).to_f32(),
+                cell.x_px16.saturating_sub(frozen_band_origin_x).to_f32(),
                 cell.y_px16.saturating_sub(pad_t).to_f32(),
             ),
         }
@@ -492,7 +500,16 @@ impl Grid2DEngine {
 
     /// Moves every mounted slot of `band` to the cell it is assigned to.
     fn sync_band(&self, band: &Band) {
-        let view_end_x = self.scroll_x_px16.saturating_add_px16(self.viewport_width_px16);
+        let (view_start_x, view_end_x) = match self.layout.config().direction {
+            InlineDirection::Ltr => (
+                self.scroll_x_px16,
+                self.scroll_x_px16.saturating_add_px16(self.viewport_width_px16),
+            ),
+            InlineDirection::Rtl => {
+                let end = self.layout.total_width().saturating_sub(self.scroll_x_px16);
+                (end.saturating_sub_px16(self.viewport_width_px16), end)
+            }
+        };
         let view_end_y = self.scroll_y_px16.saturating_add_px16(self.viewport_height_px16);
         for (assigned, cell) in band.slots.active().iter().zip(&band.cells) {
             let Some(slot) = band.slots.get(assigned.slot_id) else {
@@ -503,7 +520,7 @@ impl Grid2DEngine {
                 *on = cell.pin != CellPin::Scrollable
                     || (cell.x_px16 < view_end_x
                         && cell.y_px16 < view_end_y
-                        && cell.x_px16.saturating_add_px16(cell.width_px16) > self.scroll_x_px16
+                        && cell.x_px16.saturating_add_px16(cell.width_px16) > view_start_x
                         && cell.y_px16.saturating_add_px16(cell.height_px16) > self.scroll_y_px16);
             });
             set_if_changed(slot.stale, slot.binding.is_stale());

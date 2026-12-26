@@ -11,7 +11,7 @@ pub use types::{
 };
 
 use crate::fenwick::FenwickSizeTree;
-use crate::layout::grid2d::slice::axis_total_extent;
+use crate::layout::grid2d::slice::{axis_total_extent, physical_x};
 use crate::layout::{InlineDirection, NavDirection, ScrollAlign, align_range_target};
 use crate::px::{MIN_ITEM_PX16, Px16, Px16Sum};
 
@@ -272,15 +272,19 @@ impl Grid2DLayout {
             (false, true) => CellPin::FrozenCol,
             (false, false) => CellPin::Scrollable,
         };
-        let x = self.col_offset(coord.col);
+        let logical_x = self.col_offset(coord.col);
         let y = self.row_offset(coord.row);
+        let cw = self.col_width(coord.col);
         let pad_l = Px16Sum::from_px16(self.config.padding_left_px16);
         let pad_t = Px16Sum::from_px16(self.config.padding_top_px16);
-        let pinned_x = if is_fc && scroll_x_px16 > pad_l {
-            scroll_x_px16.saturating_add(x.saturating_sub(pad_l))
+        let logical_px = if is_fc && scroll_x_px16 > pad_l {
+            scroll_x_px16.saturating_add(logical_x.saturating_sub(pad_l))
         } else {
-            x
+            logical_x
         };
+        let total_w = self.total_width();
+        let x = physical_x(self.config.direction, total_w, logical_x, cw);
+        let pinned_x = physical_x(self.config.direction, total_w, logical_px, cw);
         let pinned_y = if is_fr && scroll_y_px16 > pad_t {
             scroll_y_px16.saturating_add(y.saturating_sub(pad_t))
         } else {
@@ -293,7 +297,7 @@ impl Grid2DLayout {
             y_px16: y,
             pinned_x_px16: pinned_x,
             pinned_y_px16: pinned_y,
-            width_px16: self.col_width(coord.col),
+            width_px16: cw,
             height_px16: self.row_height(coord.row),
             row_measured: self.row_tree.is_measured(coord.row),
             col_measured: self.col_tree.is_measured(coord.col),
