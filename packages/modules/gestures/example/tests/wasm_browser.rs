@@ -167,6 +167,30 @@ async fn mouse_drag_pans_and_ctrl_wheel_pinches_the_canvas() {
     assert!((0..8).any(|i| text(&format!("lab-log-row-{i}")).starts_with("Canvas · Pinch · End")), "the wheel stream ended on the timer");
 }
 
+/// The browser asks to drag an image inside `test_id`; returns whether the gestures refused.
+fn browser_drag_is_prevented(test_id: &str, draggable: Option<&str>) -> bool {
+    let image = document().create_element("img").expect("img");
+    if let Some(value) = draggable {
+        image.set_attribute("draggable", value).expect("draggable");
+    }
+    el(test_id).append_child(&image).expect("append");
+    let init = web_sys::EventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let ev = web_sys::Event::new_with_event_init_dict("dragstart", &init).expect("Event");
+    let _ = image.dispatch_event(&ev);
+    image.remove();
+    ev.default_prevented()
+}
+
+async fn the_browser_does_not_drag_images_away_from_a_gesture() {
+    let _m = mount("gestures-image-drag").await;
+    assert!(browser_drag_is_prevented("transform-stage", None), "a pan follows the mouse");
+    assert!(browser_drag_is_prevented("swipe-card-1", None), "so does a swipe");
+    assert!(!browser_drag_is_prevented("transform-stage", Some("true")), "the app wants this drag");
+    assert!(!browser_drag_is_prevented("panel-transform", None), "no gesture, no change");
+}
+
 async fn single_tap_waits_for_the_double_tap_window_and_double_tap_resets() {
     let _m = mount("gestures-taps").await;
     let c = center("transform-stage");
@@ -228,6 +252,12 @@ async fn long_press_lifts_a_row_and_the_same_pointer_reorders_it() {
     pointer("down", 1, "touch", p);
     sleep(450).await;
     assert_eq!(text("reorder-status"), "lifted Inbox · moves 0", "the long press activated on the timer");
+    let init = web_sys::EventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let menu = web_sys::Event::new_with_event_init_dict("contextmenu", &init).expect("Event");
+    let _ = el("reorder-row-0").dispatch_event(&menu);
+    assert!(menu.default_prevented(), "the browser's long-press menu stays closed");
     let end = drag(1, "touch", p, (0.0, 2.0 * f64::from(REORDER_PITCH) + 6.0), 10, 16).await;
     pointer("up", 1, "touch", end);
     sleep(30).await;
@@ -259,6 +289,7 @@ async fn manual_pad_and_edge_strip_report_into_the_log() {
 async fn every_panel_recognizes_dom_input() {
     gesture_nodes_get_the_touch_action_their_gestures_need().await;
     mouse_drag_pans_and_ctrl_wheel_pinches_the_canvas().await;
+    the_browser_does_not_drag_images_away_from_a_gesture().await;
     single_tap_waits_for_the_double_tap_window_and_double_tap_resets().await;
     horizontal_drag_dismisses_a_card_and_reset_restores_the_list().await;
     long_press_lifts_a_row_and_the_same_pointer_reorders_it().await;

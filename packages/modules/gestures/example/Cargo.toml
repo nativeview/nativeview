@@ -53,7 +53,7 @@ nativeview-backend-headless = { path = "../../../backends/headless" }
 js-sys = "0.3.107"
 wasm-bindgen-futures = "0.4.80"
 wasm-bindgen-test = "0.3.80"
-web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "DomRect", "Element", "HtmlElement", "PointerEvent", "PointerEventInit", "WheelEvent", "WheelEventInit", "Window"] }
+web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventInit", "HtmlElement", "PointerEvent", "PointerEventInit", "WheelEvent", "WheelEventInit", "Window"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

@@ -279,6 +279,15 @@ impl GestureCore {
             .intersects(GestureNodeFlags::HAS_PINCH.union(GestureNodeFlags::HAS_ROTATE))
     }
 
+    /// Whether a mouse drag that starts over `chain` belongs to the gestures. The browser drags
+    /// images and links by itself and cancels the pointer, which would end the gesture.
+    pub fn claims_mouse_drag(chain: &GestureChain) -> bool {
+        type F = GestureNodeFlags;
+        let pan = F::HAS_PAN_X.union(F::HAS_PAN_Y);
+        let swipe = F::HAS_SWIPE_X.union(F::HAS_SWIPE_Y);
+        chain.flags().intersects(pan.union(swipe).union(F::HAS_MANUAL))
+    }
+
     /// A recognizer cancelled the browser's long-press / secondary-click menu for a contact
     /// that is still down.
     #[inline]

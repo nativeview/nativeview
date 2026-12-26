@@ -5,8 +5,8 @@
 //!
 //! Listeners (all removed when the surface has no gesture rows and no gesture is running):
 //! `pointerdown` (capture phase, so it runs before the backend's own pointer handling),
-//! `wheel` (`passive: false`), `gesturestart` (`passive: false`) and `contextmenu` on the mount
-//! root; `pointermove` / `pointerup` / `pointercancel` on the document in the capture phase (a
+//! `wheel` (`passive: false`), `gesturestart` (`passive: false`), `dragstart` and `contextmenu` on the
+//! mount root; `pointermove` / `pointerup` / `pointercancel` on the document in the capture phase (a
 //! mouse drag that leaves the surface keeps reporting; only contacts that went down on this
 //! surface are fed); `gesturechange` / `gestureend` (`passive: false`, capture) and `scroll`
 //! (capture) on the document; `visibilitychange` on the document; `blur` and `resize` on the
@@ -314,6 +314,16 @@ impl Driver {
         self.run(|c, sid, q| c.pointer(sid, &s, &chain, q));
     }
 
+    /// Keeps the browser from dragging an image or a link away while a gesture follows the mouse.
+    /// Nodes the app made draggable stay draggable.
+    fn drag_start(&self, ev: &web_sys::Event) {
+        let app_drag = target_to_element(ev.target())
+            .is_some_and(|el| el.matches("[draggable=true]").unwrap_or(false));
+        if !app_drag && self.chain(ev.target()).is_some_and(|chain| GestureCore::claims_mouse_drag(&chain)) {
+            ev.prevent_default();
+        }
+    }
+
     fn wheel(&self, ev: &web_sys::Event) {
         let Some(we) = ev.dyn_ref::<web_sys::WheelEvent>() else {
             return;
@@ -462,11 +472,12 @@ fn attach(driver: &Rc<Driver>, ctx: &mut WebRootEventsCtx<'_>) {
     own(driver, root.clone(), "pointerdown", CAPTURE, |d, ev| {
         d.pointer(ev, PointerPhase::Down)
     });
-    own(driver, root.clone(), "contextmenu", BUBBLE, |d, ev| {
+    own(driver, root.clone(), "contextmenu", ACTIVE, |d, ev| {
         if d.core.lock().blocks_context_menu() {
             ev.prevent_default();
         }
     });
+    own(driver, root.clone(), "dragstart", ACTIVE, Driver::drag_start);
     own(driver, root.clone(), "wheel", ACTIVE, Driver::wheel);
     own(driver, root, "gesturestart", ACTIVE, |d, ev| {
         d.safari(ev, SafariKind::Start)
