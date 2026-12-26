@@ -7,7 +7,7 @@
 
 use core::num::NonZeroU32;
 
-use nativeview_reactive::ScopeId;
+use nativeview_reactive::{parent_scope_of, ScopeId};
 use nativeview_store::{NodeId, NodeSlotTable};
 use rustc_hash::FxHashMap;
 
@@ -87,6 +87,18 @@ impl ComponentTrace {
         Self::default()
     }
 
+    fn component_in_scope_chain(&self, scope: ScopeId) -> Option<ComponentId> {
+        let mut cur = Some(scope);
+        for _ in 0..MAX_COMPONENT_DEPTH {
+            let sid = cur?;
+            if let Some(&cid) = self.scope_to_component.get(&sid) {
+                return Some(cid);
+            }
+            cur = parent_scope_of(sid);
+        }
+        None
+    }
+
     /// Pushes a new component mount frame onto the active stack and returns its [`ComponentId`].
     ///
     /// Resolves the enclosing parent component from the synchronous mount stack first, then from
@@ -105,7 +117,7 @@ impl ComponentTrace {
             .active_stack
             .last()
             .copied()
-            .or_else(|| self.scope_to_component.get(&parent_scope).copied())
+            .or_else(|| self.component_in_scope_chain(parent_scope))
             .or_else(|| {
                 if parent_node.is_null() {
                     None
@@ -185,7 +197,7 @@ impl ComponentTrace {
             .active_stack
             .last()
             .copied()
-            .or_else(|| self.scope_to_component.get(&scope).copied())
+            .or_else(|| self.component_in_scope_chain(scope))
             .or_else(|| {
                 if parent_node.is_null() {
                     None

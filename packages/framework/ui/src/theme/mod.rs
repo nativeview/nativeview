@@ -151,6 +151,7 @@ pub fn ThemeProvider(
     });
     let ctx = LocalSignal::new(initial);
     provide_context(ctx);
+    provide_ui_surroundings_wrapper(ctx, None, None);
     let has_explicit_recipe = crate::recipes::has_explicit_recipe_theme();
     let needs_recipe_ctx = !has_explicit_recipe
         && (initial.look == PlatformLook::Terminal
@@ -220,4 +221,79 @@ pub fn use_theme() -> Theme {
 /// The backing `LocalSignal<Theme>` of the nearest [`ThemeProvider`], if mounted.
 pub fn use_theme_signal() -> Option<LocalSignal<Theme>> {
     try_use_context::<LocalSignal<Theme>>()
+}
+
+/// Registers the Component Page [`nativeview_view::origins::SurroundingsWrapper`] hook inside
+/// [`ThemeProvider`] and [`crate::UiProvider`] so toggling polarity or high contrast on the
+/// Component Page updates `use_theme()`, `RecipeTheme`, and `ScopedTheme` together with zero
+/// remounts while preserving the app's active skin, brand accent, tenant, and custom tokens.
+/// Compiles to a zero-cost no-op in release builds (`not(feature = "origins")`).
+pub(crate) fn provide_ui_surroundings_wrapper(
+    base_theme: LocalSignal<Theme>,
+    tenant: Option<std::rc::Rc<dyn Fn() -> Option<TenantBrand>>>,
+    theme_override: Option<std::rc::Rc<dyn Fn() -> Option<nativeview_style::ThemeOverride>>>,
+) {
+    nativeview_view::provide_surroundings_wrapper(move |surr_sig, children| {
+        let tenant = tenant.clone();
+        let theme_override = theme_override.clone();
+        let resolve_next = move || {
+            let base = base_theme.get();
+            let surr = surr_sig.get();
+            if surr.dark.is_none() && surr.high_contrast.is_none() {
+                return base;
+            }
+            let scheme = surr.dark.map_or(base.polarity.scheme(), |d| {
+                if d {
+                    nativeview_abi::ColorScheme::Dark
+                } else {
+                    nativeview_abi::ColorScheme::Light
+                }
+            });
+            let contrast = surr.high_contrast.map_or(base.polarity.contrast(), |hc| {
+                if hc {
+                    nativeview_abi::ContrastLevel::High
+                } else {
+                    nativeview_abi::ContrastLevel::Standard
+                }
+            });
+            let mut next = Theme::preset(Polarity::new(scheme, contrast), base.skin);
+            if let Some(t) = tenant.as_ref().and_then(|f| f()) {
+                next = next.with_tenant(t);
+            }
+            next.with_accent(base.accent)
+                .with_density(base.density)
+                .with_platform_look(base.look)
+                .with_chrome_material(base.chrome_material)
+        };
+        let initial = untrack(&resolve_next);
+        let stage_theme = LocalSignal::new(initial);
+        provide_context(stage_theme);
+        let stage_recipe = LocalSignal::new(crate::recipes::RecipeTheme::for_skin_and_look(
+            initial.skin,
+            initial.look,
+        ));
+        provide_context(stage_recipe);
+        let prev_key = core::cell::Cell::new((initial.skin, initial.look));
+        create_effect(move || {
+            let next = resolve_next();
+            stage_theme.set_if_changed(next);
+            let next_key = (next.skin, next.look);
+            if next_key != prev_key.get() {
+                prev_key.set(next_key);
+                stage_recipe.set(crate::recipes::RecipeTheme::for_skin_and_look(
+                    next.skin,
+                    next.look,
+                ));
+            }
+        });
+        let scoped = ScopedTheme::new(move || {
+            let mut tv = normalized_theme_values(stage_theme.get());
+            if let Some(ov) = theme_override.as_ref().and_then(|f| f()) {
+                tv = tv.with_override(&ov);
+            }
+            tv
+        })
+        .children(wrap_color_scheme_node(stage_theme, children));
+        AnyView::new(scoped)
+    });
 }

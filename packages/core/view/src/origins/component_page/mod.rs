@@ -6,6 +6,7 @@
 //! reactively without remounting.
 
 mod cells;
+mod theme;
 mod ui;
 
 use core::cell::RefCell;
@@ -23,13 +24,14 @@ use nativeview_store::NodeId;
 use smallvec::SmallVec;
 
 use super::capture::CapturedComponentUse;
-use ui::{build_component_page_view, ComponentPageViewSpec};
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
-use crate::devtools::{ComponentFrame, ComponentId, ComponentTrace};
+use crate::devtools::{ComponentFrame, ComponentTrace};
 use crate::region::RegionId;
 use crate::view::View;
+use ui::{build_component_page_view, ComponentPageViewSpec};
 
-pub use ui::SurroundingsWrapper;
+pub(crate) use cells::INERT_PREVIEW_TEST_ID;
+pub use theme::SurroundingsWrapper;
 
 /// Live mounted Component Page overlay state owned by [`ComponentTrace`].
 pub(crate) struct ActiveComponentPage {
@@ -39,6 +41,8 @@ pub(crate) struct ActiveComponentPage {
     overlay_node: NodeId,
     /// Reactive surroundings signal updated in place with zero remounts.
     surroundings: LocalSignal<ComponentPageSurroundings>,
+    /// Captured component use (kept for live `active_case` refresh on `Status` queries).
+    captured: Option<CapturedComponentUse>,
     /// Current status reported back to DevTools.
     status: ComponentPageStatus,
 }
@@ -54,6 +58,7 @@ pub(crate) enum PendingPageCmd {
         meta: Option<ComponentInfo>,
     },
     UpdateSurroundings(ComponentPageSurroundings),
+    ToggleInteractive,
     Close,
 }
 
@@ -63,9 +68,13 @@ pub(crate) struct ComponentPageHost {
     active: Option<ActiveComponentPage>,
     pending: RefCell<Vec<PendingPageCmd>>,
     close_flag: Rc<core::cell::Cell<bool>>,
+    toggle_interactive_flag: Rc<core::cell::Cell<bool>>,
     /// Cached latest status so `&self` queries (`NvApp::inspect`) return an immediate accurate
     /// snapshot even before the next `reconcile` tick drains `pending`.
     cached_status: RefCell<ComponentPageStatus>,
+    /// Last mount error from `open_overlay`, surfaced on the next `Status` query if an open
+    /// failed during reconcile.
+    last_error: RefCell<Option<String>>,
 }
 
 impl core::fmt::Debug for ComponentPageHost {
@@ -76,15 +85,34 @@ impl core::fmt::Debug for ComponentPageHost {
     }
 }
 
+fn clear_status(st: &mut ComponentPageStatus) {
+    st.open = false;
+    st.component = None;
+    st.defined = None;
+    st.active_uses = 0;
+    st.repeatable = false;
+    st.missing_inputs.clear();
+    st.axes.clear();
+}
+
 impl ComponentPageHost {
-    /// Returns `true` when there is a pending open/close/surroundings command or user close click.
+    /// Returns `true` when there is a pending open/close/surroundings command or user header click.
     pub(crate) fn has_pending(&self) -> bool {
-        self.close_flag.get() || !self.pending.borrow().is_empty()
+        self.close_flag.get()
+            || self.toggle_interactive_flag.get()
+            || !self.pending.borrow().is_empty()
     }
 
-    /// Returns the latest status snapshot.
+    /// Returns the latest status snapshot, refreshing live `active_case` readings if open.
     pub(crate) fn status(&self) -> ComponentPageStatus {
-        self.cached_status.borrow().clone()
+        let mut st = self.cached_status.borrow().clone();
+        if st.open
+            && let Some(active) = self.active.as_ref()
+            && let Some(cap) = active.captured.as_ref()
+        {
+            st.axes = cap.axes.iter().map(|a| a.to_wire()).collect();
+        }
+        st
     }
 
     /// Handles a [`ComponentPageRequest`] from `&self` (e.g. `NvApp::inspect` or DevTools RPC),
@@ -96,17 +124,17 @@ impl ComponentPageHost {
         req: &ComponentPageRequest,
     ) -> Result<ComponentPageStatus, String> {
         match req {
-            ComponentPageRequest::Status => Ok(self.status()),
+            ComponentPageRequest::Status => {
+                if let Some(err) = self.last_error.borrow_mut().take() {
+                    return Err(err);
+                }
+                Ok(self.status())
+            }
             ComponentPageRequest::Close => {
+                *self.last_error.borrow_mut() = None;
                 self.pending.borrow_mut().push(PendingPageCmd::Close);
                 let mut st = self.cached_status.borrow_mut();
-                st.open = false;
-                st.component = None;
-                st.defined = None;
-                st.active_uses = 0;
-                st.repeatable = false;
-                st.missing_inputs.clear();
-                st.axes.clear();
+                clear_status(&mut st);
                 Ok(st.clone())
             }
             ComponentPageRequest::UpdateSurroundings(surr) => {
@@ -124,9 +152,13 @@ impl ComponentPageHost {
                 surroundings,
                 meta,
             } => {
+                *self.last_error.borrow_mut() = None;
                 let node = node_id.and_then(NodeId::from_raw);
                 let sanitized = surroundings.sanitized();
                 let resolved = resolve_target(trace, node, defined.as_ref(), meta.as_ref())?;
+                if !is_scope_alive(resolved.parent_scope) && !is_scope_alive(ScopeId::ROOT) {
+                    return Err("target reactive scope is no longer alive".to_owned());
+                }
                 let status = build_status(&resolved, sanitized);
                 *self.cached_status.borrow_mut() = status.clone();
                 self.pending.borrow_mut().push(PendingPageCmd::Open {
@@ -146,11 +178,18 @@ impl ComponentPageHost {
             .component_trace
             .as_deref()
             .is_some_and(|t| t.component_page.close_flag.replace(false));
+        let should_toggle_int = cx
+            .component_trace
+            .as_deref()
+            .is_some_and(|t| t.component_page.toggle_interactive_flag.replace(false));
         let mut cmds: Vec<PendingPageCmd> = cx
             .component_trace
             .as_deref()
             .map(|t| core::mem::take(&mut *t.component_page.pending.borrow_mut()))
             .unwrap_or_default();
+        if should_toggle_int {
+            cmds.push(PendingPageCmd::ToggleInteractive);
+        }
         if should_close_click {
             cmds.push(PendingPageCmd::Close);
         }
@@ -161,13 +200,28 @@ impl ComponentPageHost {
             match cmd {
                 PendingPageCmd::Close => close_overlay(cx),
                 PendingPageCmd::UpdateSurroundings(surr) => update_overlay_surroundings(cx, surr),
+                PendingPageCmd::ToggleInteractive => {
+                    let next = cx.component_trace.as_deref().map(|t| {
+                        let mut s = t.component_page.cached_status.borrow().surroundings;
+                        s.interactive = !s.interactive;
+                        s
+                    });
+                    if let Some(next) = next {
+                        update_overlay_surroundings(cx, next);
+                    }
+                }
                 PendingPageCmd::Open {
                     node,
                     defined,
                     surroundings,
                     meta,
                 } => {
-                    let _ = open_overlay(cx, node, defined.as_ref(), surroundings, meta);
+                    if let Err(err) = open_overlay(cx, node, defined.as_ref(), surroundings, meta)
+                        && let Some(trace) = cx.component_trace.as_deref_mut()
+                    {
+                        clear_status(&mut trace.component_page.cached_status.borrow_mut());
+                        *trace.component_page.last_error.borrow_mut() = Some(err);
+                    }
                 }
             }
         }
@@ -200,7 +254,6 @@ impl ComponentPageHost {
 }
 
 struct ResolvedTarget {
-    frame_id: Option<ComponentId>,
     parent_scope: ScopeId,
     name: String,
     defined: Option<SourcePlace>,
@@ -215,7 +268,6 @@ fn resolve_target(
     defined: Option<&SourcePlace>,
     meta: Option<&ComponentInfo>,
 ) -> Result<ResolvedTarget, String> {
-    // 1. Try matching from the selected node's component stack.
     let frame: Option<&ComponentFrame> = if let Some(nid) = node {
         let stack = trace.frames_of(nid);
         if let Some(def) = defined {
@@ -231,7 +283,6 @@ fn resolve_target(
     } else {
         None
     }
-    // 2. Fall back to any live mounted frame matching `defined` or `meta.name`.
     .or_else(|| {
         if let Some(def) = defined {
             trace
@@ -256,7 +307,6 @@ fn resolve_target(
             .or_else(|| defined.cloned());
         let active_uses = count_active_uses(trace, frame.name, def_place.as_ref());
         return Ok(ResolvedTarget {
-            frame_id: Some(frame.id),
             parent_scope: frame.scope,
             name: frame.name.to_owned(),
             defined: def_place,
@@ -266,7 +316,6 @@ fn resolve_target(
         });
     }
 
-    // 3. Unmounted component with static metadata -> clean data-only Component Page.
     if let Some(info) = meta {
         let def_place = SourcePlace {
             file: info.file.clone(),
@@ -275,7 +324,6 @@ fn resolve_target(
             ..SourcePlace::default()
         };
         return Ok(ResolvedTarget {
-            frame_id: None,
             parent_scope: ScopeId::ROOT,
             name: info.name.clone(),
             defined: Some(def_place),
@@ -364,13 +412,25 @@ fn open_overlay(
         return Err("failed to allocate Component Page reactive scope".to_owned());
     };
 
-    let close_flag = cx
+    let (close_flag, toggle_int_flag) = cx
         .component_trace
         .as_deref()
-        .map(|t| Rc::clone(&t.component_page.close_flag))
-        .unwrap_or_else(|| Rc::new(core::cell::Cell::new(false)));
+        .map(|t| {
+            (
+                Rc::clone(&t.component_page.close_flag),
+                Rc::clone(&t.component_page.toggle_interactive_flag),
+            )
+        })
+        .unwrap_or_else(|| {
+            (
+                Rc::new(core::cell::Cell::new(false)),
+                Rc::new(core::cell::Cell::new(false)),
+            )
+        });
     close_flag.set(false);
+    toggle_int_flag.set(false);
     let close_for_cb = Rc::clone(&close_flag);
+    let toggle_for_cb = Rc::clone(&toggle_int_flag);
 
     let status = build_status(&resolved, surroundings);
     let surr_sig = in_scope(overlay_scope, || LocalSignal::new(surroundings));
@@ -387,10 +447,13 @@ fn open_overlay(
                 close_for_cb.set(true);
                 let _ = wake_sig.try_set(wake_sig.with_untracked(|n| n.wrapping_add(1)));
             }),
+            on_toggle_interactive: Rc::new(move || {
+                toggle_for_cb.set(true);
+                let _ = wake_sig.try_set(wake_sig.with_untracked(|n| n.wrapping_add(1)));
+            }),
         })
     });
 
-    // Mount overlay root node as a direct child appended to `NodeId::ROOT`.
     let mut mounted_nodes: SmallVec<[NodeId; 8]> = SmallVec::new();
     let mut promoted: Option<RegionId> = None;
     in_scope(overlay_scope, || {
@@ -402,15 +465,14 @@ fn open_overlay(
         return Err("Component Page overlay produced no root node".to_owned());
     };
 
-    // Append `overlay_node` to `NodeId::ROOT` without disturbing existing app children.
     let mut root_children: Vec<NodeId> = cx.tx.store().children(NodeId::ROOT).to_vec();
     if !root_children.contains(&overlay_node) {
         root_children.push(overlay_node);
         cx.tx.set_children(NodeId::ROOT, &root_children);
     }
 
-    // Ensure disposing `overlay_scope` (either via Close or if the selected component use unmounts!)
-    // cleanly removes `overlay_node` from `NodeId::ROOT` and destroys its subtree.
+    // Disposing `overlay_scope` (on Close or when the selected use unmounts) tears down the
+    // overlay and clears all stale status fields.
     on_node_cleanup_in_scope(overlay_scope, overlay_scope, move |payload, _| {
         let _ = with_mount_cx(payload, |mcx| {
             detach_and_destroy_overlay(mcx, overlay_node);
@@ -422,19 +484,18 @@ fn open_overlay(
                     .is_some_and(|a| a.overlay_node == overlay_node)
             {
                 trace.component_page.active = None;
-                let mut st = trace.component_page.cached_status.borrow_mut();
-                st.open = false;
+                clear_status(&mut trace.component_page.cached_status.borrow_mut());
             }
         });
     });
 
-    let _ = resolved.frame_id;
     if let Some(trace) = cx.component_trace.as_deref_mut() {
         *trace.component_page.cached_status.borrow_mut() = status.clone();
         trace.component_page.active = Some(ActiveComponentPage {
             overlay_scope,
             overlay_node,
             surroundings: surr_sig,
+            captured: resolved.captured,
             status,
         });
     }
@@ -461,14 +522,7 @@ fn close_overlay(cx: &mut MountCx<'_>) {
         .as_deref_mut()
         .and_then(|t| t.component_page.active.take());
     if let Some(trace) = cx.component_trace.as_deref() {
-        let mut st = trace.component_page.cached_status.borrow_mut();
-        st.open = false;
-        st.component = None;
-        st.defined = None;
-        st.active_uses = 0;
-        st.repeatable = false;
-        st.missing_inputs.clear();
-        st.axes.clear();
+        clear_status(&mut trace.component_page.cached_status.borrow_mut());
     }
     if let Some(active) = active {
         if is_scope_alive(active.overlay_scope) {

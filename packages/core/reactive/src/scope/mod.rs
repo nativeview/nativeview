@@ -440,8 +440,12 @@ pub fn current_scope_id() -> ScopeId {
 
 /// Returns `true` if `scope` is currently alive in the active [`crate::ReactiveRuntime`].
 #[inline]
-pub fn is_scope_alive(scope: ScopeId) -> bool {
-    with_runtime(|rt| rt.core.borrow().scopes.is_alive(scope))
+pub fn is_scope_alive(scope: ScopeId) -> bool { with_runtime(|rt| rt.core.borrow().scopes.is_alive(scope)) }
+
+/// Returns the parent [`ScopeId`] of `scope`, if `scope` is alive and has one.
+#[inline]
+pub fn parent_scope_of(scope: ScopeId) -> Option<ScopeId> {
+    with_runtime(|rt| { let c = rt.core.borrow(); c.scopes.is_alive(scope).then(|| c.scopes.records[scope.index as usize].parent).flatten() })
 }
 
 /// Returns `true` if `scope` (or any ancestor up to the nearest `ErrorContext` boundary) is faulted.

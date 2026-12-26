@@ -95,6 +95,7 @@ pub mod node;
 pub mod origins;
 #[cfg(not(feature = "origins"))]
 mod origins;
+pub use origins::{provide_surroundings_wrapper, SurroundingsOverride};
 /// Put `#[origins(callers)]` on the `impl` of a trait that adds builder methods to [`Node`],
 /// [`LeafNode`] or [`TextView`], so what they set leads to the call and not into the trait.
 #[cfg(feature = "origins")]

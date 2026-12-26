@@ -1,28 +1,43 @@
-//! Data-only fallback view, recursion-guarded preview mounts, and forced pseudo-state cells
-//! for [`super::component_page_ui`].
+//! Data-only fallback view, isolated per-cell preview mounts, forced pseudo-state cells, and
+//! preview `id`/`test_id` sanitization for the Component Page overlay.
 
 use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_engine::devtools::{
-    PSEUDO_ACTIVE, PSEUDO_DISABLED, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE, PSEUDO_HOVER,
+    ComponentPageSurroundings, PSEUDO_ACTIVE, PSEUDO_DISABLED, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE,
+    PSEUDO_HOVER,
 };
-use nativeview_reactive::{create_effect_with_payload_in_scope, current_scope_id};
+use nativeview_reactive::{
+    create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
+    try_use_context, untrack, ReadSignal,
+};
 use nativeview_store::{FlatResource, NodeId, RowPatch, RowPatchView, Transaction};
 use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::{
     style_rules_of, visit_state_style_rules_in_cascade, InteractionState,
 };
-use nativeview_tables::tables::Interaction;
+use nativeview_tables::tables::{DebugId, Interaction, PointerEvents};
 
 use super::super::capture::ComponentPageMountGuard;
 use super::super::edits::watch_edits;
-use super::ui::{ComponentPageViewSpec, PagePalette, MONO_FONT};
+use super::theme::PageChrome;
+use super::ui::{ComponentPageViewSpec, MONO_FONT};
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
 use crate::node::{Node, Text};
+use crate::theme::{use_style_env, ThemeScope};
 use crate::view::{AnyView, View};
 
-pub(super) fn build_data_only_view<P: Fn() -> PagePalette + Copy + 'static>(
+/// Marker `test_id` on an inert preview cell wrapper so [`crate::events::EventRegistry`]
+/// suppresses pointer/press events targeting nodes inside non-interactive preview cells even
+/// if an inner widget explicitly sets `PointerEvents::Auto`.
+pub(crate) const INERT_PREVIEW_TEST_ID: &str = "nv-comp-page-preview-inert";
+
+/// Prefix applied to any user `test_id` inside a Component Page preview cell so real-app
+/// `find_by_test_id` lookups and DOM queries never collide with preview clones.
+pub(crate) const PREVIEW_TEST_ID_PREFIX: &str = "nv-comp-page-preview::";
+
+pub(super) fn build_data_only_view<P: Fn() -> PageChrome + Copy + 'static>(
     spec: &ComponentPageViewSpec,
     missing_inputs: &[&'static str],
     pal: P,
@@ -124,7 +139,7 @@ pub(super) fn build_data_only_view<P: Fn() -> PagePalette + Copy + 'static>(
     )
 }
 
-fn data_section<P: Fn() -> PagePalette + Copy + 'static>(
+fn data_section<P: Fn() -> PageChrome + Copy + 'static>(
     test_id: &'static str,
     title: &'static str,
     rows: Vec<AnyView>,
@@ -158,7 +173,7 @@ fn data_section<P: Fn() -> PagePalette + Copy + 'static>(
     )
 }
 
-fn data_row<P: Fn() -> PagePalette + Copy + 'static>(
+fn data_row<P: Fn() -> PageChrome + Copy + 'static>(
     left: String,
     right: String,
     pal: P,
@@ -195,68 +210,185 @@ fn data_row<P: Fn() -> PagePalette + Copy + 'static>(
     )
 }
 
-/// Mounts a component factory output inside [`ComponentPageMountGuard`] so preview instances never
-/// re-register themselves in `ComponentTrace`.
-pub(super) struct GuardedMount<F>(F);
+/// Mounts a component factory output inside its own dedicated child reactive scope
+/// (preventing `provide_context(...)` from leaking into sibling cells), guarded by
+/// [`ComponentPageMountGuard`], with inert-by-default pointer gating and preview `id`/`test_id`
+/// sanitization.
+pub(super) struct GuardedMount<F> {
+    factory: F,
+    surroundings: ReadSignal<ComponentPageSurroundings>,
+}
 
 impl<F: FnOnce() -> AnyView> GuardedMount<F> {
-    pub(super) fn new(f: F) -> Self {
-        Self(f)
+    pub(super) fn new(
+        surroundings: ReadSignal<ComponentPageSurroundings>,
+        factory: F,
+    ) -> Self {
+        Self {
+            factory,
+            surroundings,
+        }
     }
 }
 
 impl<F: FnOnce() -> AnyView> View for GuardedMount<F> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let _guard = ComponentPageMountGuard::enter();
-        (self.0)().mount(cx, target);
+        let Some(cell_scope) = create_child_scope(current_scope_id()) else {
+            return;
+        };
+        let wrapper = mount_preview_wrapper(cx, target, cell_scope, self.surroundings);
+        let mut buf = smallvec::SmallVec::<[NodeId; 8]>::new();
+        let mut promoted = None;
+        in_scope(cell_scope, || {
+            let _guard = ComponentPageMountGuard::enter();
+            let mut child_target = ChildTarget::direct(wrapper, &mut buf, &mut promoted);
+            (self.factory)().mount(cx, &mut child_target);
+        });
+        finish_preview_children(cx, wrapper, &buf, promoted.is_some());
+        cx.on_node_post_mount(wrapper, move |tx| {
+            sanitize_preview_subtree(tx, wrapper);
+        });
     }
 }
 
-/// Mounts a component instance under a forced pseudo-state (`PSEUDO_HOVER`, `PSEUDO_ACTIVE`,
-/// `PSEUDO_FOCUS`, `PSEUDO_DISABLED`) and re-applies the matching `StyleRules` patches after
-/// initial mount and after every Tier-1 live `SourceEdits` wave.
+/// Mounts a component instance in its own isolated child scope under a forced pseudo-state
+/// (`PSEUDO_HOVER`, `PSEUDO_ACTIVE`, `PSEUDO_FOCUS`, `PSEUDO_DISABLED`) and re-applies matching
+/// `StyleRules` patches after initial mount, Tier-1 live `SourceEdits`, and theme/surroundings
+/// changes so forced states stay intact across light/dark and contrast toggles.
 pub(super) struct ForcedPseudoCell {
     pub(super) pseudo_mask: u8,
+    pub(super) surroundings: ReadSignal<ComponentPageSurroundings>,
     pub(super) factory: Rc<dyn Fn(&[(usize, usize)]) -> AnyView>,
 }
 
 impl View for ForcedPseudoCell {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let scope = current_scope_id();
-        let wrapper = cx.tx.create();
-        cx.set_node_scope(wrapper, scope);
-        TypedStyle::new().flex_col().apply_to_tx(&mut cx.tx, wrapper);
-        target.push_node(cx, wrapper);
+        let Some(cell_scope) = create_child_scope(current_scope_id()) else {
+            return;
+        };
+        let wrapper = mount_preview_wrapper(cx, target, cell_scope, self.surroundings);
 
         let mut buf = smallvec::SmallVec::<[NodeId; 8]>::new();
         let mut promoted = None;
-        {
+        in_scope(cell_scope, || {
             let _guard = ComponentPageMountGuard::enter();
             let mut child_target = ChildTarget::direct(wrapper, &mut buf, &mut promoted);
             (self.factory)(&[]).mount(cx, &mut child_target);
-        }
-        if promoted.is_some() {
-            cx.regions_mut().mark_parent_dirty(wrapper);
-        } else if !buf.is_empty() {
-            cx.tx.set_children(wrapper, &buf);
-        }
+        });
+        finish_preview_children(cx, wrapper, &buf, promoted.is_some());
 
         let mask = self.pseudo_mask;
+        let forced = pseudo_mask_to_interaction_state(mask);
+        cx.on_node_post_mount(wrapper, move |tx| {
+            sanitize_preview_subtree(tx, wrapper);
+            if mask != 0 {
+                apply_forced_pseudo_subtree(tx, wrapper, mask, forced);
+            }
+        });
+
         if mask == 0 {
             return;
         }
-        let forced = pseudo_mask_to_interaction_state(mask);
-        cx.on_node_post_mount(wrapper, move |tx| {
-            apply_forced_pseudo_subtree(tx, wrapper, mask, forced);
-        });
-        create_effect_with_payload_in_scope(scope, move |payload| {
+        let surr = self.surroundings;
+        let theme_scope = in_scope(cell_scope, try_use_context::<ThemeScope>);
+        create_effect_with_payload_in_scope(cell_scope, move |payload| {
             watch_edits();
+            let _ = surr.get();
+            if let Some(ref ts) = theme_scope {
+                ts.with_theme(|_| {});
+            }
+            let _ = use_style_env();
             let _ = with_mount_cx(payload, |mcx| {
                 mcx.on_node_post_mount(wrapper, move |tx| {
+                    sanitize_preview_subtree(tx, wrapper);
                     apply_forced_pseudo_subtree(tx, wrapper, mask, forced);
                 });
             });
         });
+    }
+}
+
+fn mount_preview_wrapper(
+    cx: &mut MountCx<'_>,
+    target: &mut ChildTarget<'_>,
+    cell_scope: nativeview_reactive::ScopeId,
+    surroundings: ReadSignal<ComponentPageSurroundings>,
+) -> NodeId {
+    let wrapper = cx.tx.create();
+    cx.set_node_scope(wrapper, cell_scope);
+    TypedStyle::new().flex_col().apply_to_tx(&mut cx.tx, wrapper);
+    let initial_interactive = untrack(|| surroundings.get().interactive);
+    apply_wrapper_interactivity(&mut cx.tx, wrapper, initial_interactive);
+    create_effect_with_payload_in_scope(cell_scope, move |payload| {
+        let interactive = surroundings.get().interactive;
+        let _ = with_mount_cx(payload, |mcx| {
+            apply_wrapper_interactivity(&mut mcx.tx, wrapper, interactive);
+        });
+    });
+    target.push_node(cx, wrapper);
+    wrapper
+}
+
+fn apply_wrapper_interactivity(tx: &mut Transaction<'_>, wrapper: NodeId, interactive: bool) {
+    tx.edit::<Interaction>(wrapper).pointer_events(Some(if interactive {
+        PointerEvents::Auto
+    } else {
+        PointerEvents::None
+    }));
+    tx.edit::<DebugId>(wrapper).test_id(if interactive {
+        "nv-comp-page-preview-live"
+    } else {
+        INERT_PREVIEW_TEST_ID
+    });
+}
+
+fn finish_preview_children(
+    cx: &mut MountCx<'_>,
+    wrapper: NodeId,
+    buf: &[NodeId],
+    promoted: bool,
+) {
+    if promoted {
+        cx.regions_mut().mark_parent_dirty(wrapper);
+    } else if !buf.is_empty() {
+        cx.tx.set_children(wrapper, buf);
+    }
+}
+
+/// Strips `DebugId::id` and prefixes non-empty user `DebugId::test_id` on every node mounted
+/// inside a preview cell so ARIA `aria-labelledby`/`aria-controls`, popover anchors, and
+/// `find_by_test_id` lookups on the live application never collide with preview clones.
+fn sanitize_preview_subtree(tx: &mut Transaction<'_>, wrapper: NodeId) {
+    let mut stack: Vec<NodeId> = tx.store().children(wrapper).to_vec();
+    let mut nodes: Vec<NodeId> = Vec::new();
+    while let Some(id) = stack.pop() {
+        if !tx.store().is_live(id) {
+            continue;
+        }
+        nodes.push(id);
+        for &child in tx.store().children(id) {
+            stack.push(child);
+        }
+    }
+    for id in nodes {
+        let Some(dbg) = tx.store().try_row::<DebugId>(id) else {
+            continue;
+        };
+        let has_dom_id = !dbg.id().is_empty();
+        let tid = dbg.test_id();
+        let needs_tid_prefix = !tid.is_empty()
+            && !tid.starts_with(PREVIEW_TEST_ID_PREFIX)
+            && !tid.starts_with("nv-comp-page-");
+        if has_dom_id || needs_tid_prefix {
+            let next_tid = needs_tid_prefix.then(|| format!("{PREVIEW_TEST_ID_PREFIX}{tid}"));
+            let mut ed = tx.edit::<DebugId>(id);
+            if has_dom_id {
+                ed = ed.id("");
+            }
+            if let Some(ref prefixed) = next_tid {
+                let _ = ed.test_id(prefixed.as_str());
+            }
+        }
     }
 }
 

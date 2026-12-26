@@ -262,6 +262,7 @@ impl WebAppSession {
             let mut ro = ReadOnlyStore(app_ref.store());
             self.devtools.handle(&req, &mut ro, &ctx)
         };
+        if effects.component_page_changed { let _ = self.render_and_submit(); }
         if let Some(tc) = effects.time_control {
             #[cfg(target_arch = "wasm32")]
             apply_browser_waapi_time_control(tc, effects.step_ms);

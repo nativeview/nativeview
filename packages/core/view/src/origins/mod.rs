@@ -21,6 +21,37 @@ use nativeview_style::TypedStyle;
 
 #[cfg(feature = "origins")]
 pub use component_page::SurroundingsWrapper;
+
+/// Optional dev-only surroundings override passed from the Component Page overlay to framework
+/// theme providers (such as `nativeview-ui`'s `ThemeProvider` and `UiProvider`) so polarity and
+/// contrast switches update both `ScopedTheme` and `use_theme()` / `RecipeTheme` without remounts.
+///
+/// Every field is `None` when inheriting the application's active theme and traits.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SurroundingsOverride {
+    /// `None` inherits app polarity; `Some(true)` forces dark, `Some(false)` forces light.
+    pub dark: Option<bool>,
+    /// `None` inherits app contrast; `Some(true)` forces WCAG high contrast.
+    pub high_contrast: Option<bool>,
+    /// `None` inherits app Dynamic Type text scale.
+    pub text_scale: Option<f32>,
+    /// `None` inherits/auto-fits sheet width.
+    pub preview_width: Option<f32>,
+}
+
+/// Registers a framework theme surroundings wrapper in the current reactive scope (`origins`
+/// feature). Compiles to a zero-cost no-op in release builds (`not(feature = "origins")`).
+#[inline(always)]
+pub fn provide_surroundings_wrapper<F>(f: F)
+where
+    F: Fn(nativeview_reactive::ReadSignal<SurroundingsOverride>, crate::view::AnyView) -> crate::view::AnyView
+        + 'static,
+{
+    #[cfg(feature = "origins")]
+    nativeview_reactive::provide_context(SurroundingsWrapper(std::rc::Rc::new(f)));
+    #[cfg(not(feature = "origins"))]
+    let _ = f;
+}
 #[cfg(feature = "origins")]
 pub(crate) use edits::{edited_now, edited_style_now, edits_so_far, follow_edits, follow_later, receive_edits, ShownOps};
 #[cfg(feature = "origins")]

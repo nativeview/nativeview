@@ -4,12 +4,14 @@
 //! Zero bounds (`Clone`, `'static`) are added to user component signatures: concrete repeatable
 //! props (`VariantCases` enums/bools, `Prop<T>`, `OptProp<T>`, `TextProp`, `OptTextProp`,
 //! `AnyView`, `Option<AnyView>`, `Clone + 'static` values, signals, `Callback`, `ChildrenFn`)
-//! are captured losslessly, while non-repeatable inputs (`FnOnce`, non-`Clone` structs) fall
-//! back to [`FieldCapture::Missing`] so the Component Page shows an honest data-only view.
+//! are captured losslessly without eagerly evaluating `Prop::Derived` closures or bumping
+//! `Rc`/`Arc` strong reference counts, while non-repeatable inputs (`FnOnce`, `Rc`/`Arc`,
+//! non-`Clone` structs) fall back to [`FieldCapture::Missing`] for an honest data-only view.
 
 use core::cell::Cell;
 use std::borrow::Cow;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, FlexAlign};
 use nativeview_engine::devtools::ComponentPageAxisInfo;
@@ -60,7 +62,7 @@ pub fn wrap_rendered_view<V: crate::view::View + 'static>(view: V) -> AnyView {
 }
 
 /// One overrideable enum or boolean axis captured from a live `#[component]` mount.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CapturedAxis {
     /// Zero-based index of the prop in the component's parameter list.
     pub prop_index: usize,
@@ -70,18 +72,36 @@ pub struct CapturedAxis {
     pub is_bool: bool,
     /// Canonical case names in declaration order.
     pub cases: Vec<&'static str>,
-    /// Case index currently active on the selected use.
-    pub active_case: usize,
+    /// Lazy reactive reader returning the currently active case index (`None` for unset `OptProp`).
+    active_case_fn: Rc<dyn Fn() -> Option<usize>>,
+}
+
+impl core::fmt::Debug for CapturedAxis {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("CapturedAxis")
+            .field("prop_index", &self.prop_index)
+            .field("prop_name", &self.prop_name)
+            .field("is_bool", &self.is_bool)
+            .field("cases", &self.cases)
+            .finish()
+    }
 }
 
 impl CapturedAxis {
-    /// Converts this axis into its DevTools wire summary.
+    /// Reads the currently active case index (subscribing reactively if backed by a signal,
+    /// and returning `None` when an `OptProp` is unset).
+    #[inline]
+    pub fn active_case(&self) -> Option<usize> {
+        (self.active_case_fn)()
+    }
+
+    /// Converts this axis into its DevTools wire summary without subscribing to signals.
     pub fn to_wire(&self) -> ComponentPageAxisInfo {
         ComponentPageAxisInfo {
             name: self.prop_name.to_owned(),
             is_bool: self.is_bool,
             cases: self.cases.iter().map(|&c| c.to_owned()).collect(),
-            active_case: self.active_case as u32,
+            active_case: untrack(|| self.active_case()).map(|i| i as u32),
         }
     }
 }
@@ -130,7 +150,7 @@ pub enum FieldCapture<T> {
         /// Produces a fresh `T` given an optional override case index for `axis`.
         make: Rc<dyn Fn(Option<usize>) -> T>,
     },
-    /// Input is not repeatable (e.g. `FnOnce`, non-`Clone` struct).
+    /// Input is not repeatable (e.g. `FnOnce`, `Rc`/`Arc`, non-`Clone` struct).
     Missing(&'static str),
 }
 
@@ -163,13 +183,13 @@ impl<T: VariantCases> CapL6Variant for &&&&&Cap<T> {
 
     fn nv_capture(&self, prop_index: usize, name: &'static str) -> (T, FieldCapture<T>) {
         let val = self.take();
-        let active_case = T::ALL.iter().position(|c| *c == val).unwrap_or(0);
+        let active_case = T::ALL.iter().position(|c| *c == val);
         let axis = CapturedAxis {
             prop_index,
             prop_name: name,
             is_bool: T::IS_BOOL,
             cases: T::ALL.iter().map(|c| c.case_name()).collect(),
-            active_case,
+            active_case_fn: Rc::new(move || active_case),
         };
         let make: Rc<dyn Fn(Option<usize>) -> T> =
             Rc::new(move |ov| ov.and_then(|idx| T::ALL.get(idx).copied()).unwrap_or(val));
@@ -178,6 +198,9 @@ impl<T: VariantCases> CapL6Variant for &&&&&Cap<T> {
 }
 
 /// Level 5: reactive `Prop<T>` or `OptProp<T>` where `T: VariantCases`.
+///
+/// Never evaluates `Prop::Derived` / `OptProp::Derived` closures eagerly during capture; instead
+/// exposes a lazy reactive reader evaluated only when the Component Page inspects or renders.
 #[doc(hidden)]
 pub trait CapL5PropVariant {
     type Inner;
@@ -188,15 +211,16 @@ impl<T: VariantCases> CapL5PropVariant for &&&&Cap<Prop<T>> {
     type Inner = Prop<T>;
 
     fn nv_capture(&self, prop_index: usize, name: &'static str) -> (Prop<T>, FieldCapture<Prop<T>>) {
-        let (orig, repeater) = split_prop_clone(self.take());
-        let cur = untrack(|| orig.get());
-        let active_case = T::ALL.iter().position(|c| *c == cur).unwrap_or(0);
+        let (orig, repeater, reader) = split_prop_with_reader(self.take());
         let axis = CapturedAxis {
             prop_index,
             prop_name: name,
             is_bool: T::IS_BOOL,
             cases: T::ALL.iter().map(|c| c.case_name()).collect(),
-            active_case,
+            active_case_fn: Rc::new(move || {
+                let cur = reader();
+                T::ALL.iter().position(|c| *c == cur)
+            }),
         };
         let make: Rc<dyn Fn(Option<usize>) -> Prop<T>> = Rc::new(move |ov| match ov
             .and_then(|idx| T::ALL.get(idx).copied())
@@ -216,17 +240,16 @@ impl<T: VariantCases> CapL5PropVariant for &&&&Cap<OptProp<T>> {
         prop_index: usize,
         name: &'static str,
     ) -> (OptProp<T>, FieldCapture<OptProp<T>>) {
-        let (orig, repeater) = split_opt_prop_clone(self.take());
-        let cur = untrack(|| orig.get());
-        let active_case = cur
-            .and_then(|v| T::ALL.iter().position(|c| *c == v))
-            .unwrap_or(0);
+        let (orig, repeater, reader) = split_opt_prop_with_reader(self.take());
         let axis = CapturedAxis {
             prop_index,
             prop_name: name,
             is_bool: T::IS_BOOL,
             cases: T::ALL.iter().map(|c| c.case_name()).collect(),
-            active_case,
+            active_case_fn: Rc::new(move || {
+                let cur = reader()?;
+                T::ALL.iter().position(|c| *c == cur)
+            }),
         };
         let make: Rc<dyn Fn(Option<usize>) -> OptProp<T>> = Rc::new(move |ov| match ov
             .and_then(|idx| T::ALL.get(idx).copied())
@@ -239,7 +262,8 @@ impl<T: VariantCases> CapL5PropVariant for &&&&Cap<OptProp<T>> {
 }
 
 /// Level 4: built-in non-`Clone` view/prop types (`TextProp`, `OptTextProp`, `AnyView`,
-/// `Option<AnyView>`, `ModifierList`).
+/// `Option<AnyView>`, `ModifierList`) and reference-counted handles (`Rc`/`Arc`) whose strong
+/// counts must never be perturbed by dev recording (preserving `Rc::try_unwrap` semantics).
 #[doc(hidden)]
 pub trait CapL4Special {
     type Inner;
@@ -325,6 +349,31 @@ impl CapL4Special for &&&Cap<ModifierList> {
     }
 }
 
+macro_rules! impl_non_repeatable_ref {
+    ($ty:ty) => {
+        impl<T: ?Sized + 'static> CapL4Special for &&&Cap<$ty> {
+            type Inner = $ty;
+            fn nv_capture(&self, _: usize, name: &'static str) -> ($ty, FieldCapture<$ty>) {
+                (self.take(), FieldCapture::Missing(name))
+            }
+        }
+        impl<T: ?Sized + 'static> CapL4Special for &&&Cap<Option<$ty>> {
+            type Inner = Option<$ty>;
+            fn nv_capture(&self, _: usize, name: &'static str) -> (Option<$ty>, FieldCapture<Option<$ty>>) {
+                let orig = self.take();
+                if orig.is_none() {
+                    (orig, FieldCapture::Repeatable { axis: None, make: Rc::new(|_| None) })
+                } else {
+                    (orig, FieldCapture::Missing(name))
+                }
+            }
+        }
+    };
+}
+
+impl_non_repeatable_ref!(Rc<T>);
+impl_non_repeatable_ref!(Arc<T>);
+
 /// Level 3: reactive `Prop<T>` / `OptProp<T>` where `T: Clone + 'static`.
 #[doc(hidden)]
 pub trait CapL3PropClone {
@@ -336,7 +385,7 @@ impl<T: Clone + 'static> CapL3PropClone for &&Cap<Prop<T>> {
     type Inner = Prop<T>;
 
     fn nv_capture(&self, _prop_index: usize, _name: &'static str) -> (Prop<T>, FieldCapture<Prop<T>>) {
-        let (orig, repeater) = split_prop_clone(self.take());
+        let (orig, repeater, _) = split_prop_with_reader(self.take());
         (orig, FieldCapture::Repeatable { axis: None, make: Rc::new(move |_| repeater()) })
     }
 }
@@ -349,13 +398,13 @@ impl<T: Clone + 'static> CapL3PropClone for &&Cap<OptProp<T>> {
         _prop_index: usize,
         _name: &'static str,
     ) -> (OptProp<T>, FieldCapture<OptProp<T>>) {
-        let (orig, repeater) = split_opt_prop_clone(self.take());
+        let (orig, repeater, _) = split_opt_prop_with_reader(self.take());
         (orig, FieldCapture::Repeatable { axis: None, make: Rc::new(move |_| repeater()) })
     }
 }
 
-/// Level 2: any `Clone + 'static` type (signals, memos, callbacks, `ChildrenFn`, scalars, strings,
-/// `Arc`/`Rc`, owned structs/enums).
+/// Level 2: any `Clone + 'static` value (signals, memos, callbacks, `ChildrenFn`, scalars,
+/// strings, owned structs/enums).
 #[doc(hidden)]
 pub trait CapL2Clone {
     type Inner;
@@ -388,7 +437,7 @@ pub trait CapL1Fallback {
 impl<T> CapL1Fallback for Cap<T> {
     type Inner = T;
 
-    fn nv_capture(&self, _prop_index: usize, name: &'static str) -> (T, FieldCapture<T>) {
+    fn nv_capture(&self, _prop_index: usize, name: &'static str) -> (T, FieldCapture<Self::Inner>) {
         (self.take(), FieldCapture::Missing(name))
     }
 }
@@ -417,47 +466,73 @@ pub fn placeholder_slot_view(slot_name: &'static str) -> AnyView {
     )
 }
 
-fn split_prop_clone<T: Clone + 'static>(prop: Prop<T>) -> (Prop<T>, Rc<dyn Fn() -> Prop<T>>) {
+#[allow(clippy::type_complexity)]
+fn split_prop_with_reader<T: Clone + 'static>(
+    prop: Prop<T>,
+) -> (Prop<T>, Rc<dyn Fn() -> Prop<T>>, Rc<dyn Fn() -> T>) {
     match prop {
         Prop::Static(v) => {
-            let copy = v.clone();
-            (Prop::Static(v), Rc::new(move || Prop::Static(copy.clone())))
+            let copy_rep = v.clone();
+            let copy_read = v.clone();
+            (
+                Prop::Static(v),
+                Rc::new(move || Prop::Static(copy_rep.clone())),
+                Rc::new(move || copy_read.clone()),
+            )
         }
-        Prop::Signal(sig) => (Prop::Signal(sig), Rc::new(move || Prop::Signal(sig))),
+        Prop::Signal(sig) => (
+            Prop::Signal(sig),
+            Rc::new(move || Prop::Signal(sig)),
+            Rc::new(move || sig.get()),
+        ),
         Prop::Derived(f) => {
             let shared: Rc<dyn Fn() -> T> = Rc::from(f);
             let f1 = Rc::clone(&shared);
             let orig = Prop::Derived(Box::new(move || f1()));
+            let shared_rep = Rc::clone(&shared);
             let repeater: Rc<dyn Fn() -> Prop<T>> = Rc::new(move || {
-                let f2 = Rc::clone(&shared);
+                let f2 = Rc::clone(&shared_rep);
                 Prop::Derived(Box::new(move || f2()))
             });
-            (orig, repeater)
+            (orig, repeater, shared)
         }
     }
 }
 
-fn split_opt_prop_clone<T: Clone + 'static>(
+#[allow(clippy::type_complexity)]
+fn split_opt_prop_with_reader<T: Clone + 'static>(
     prop: OptProp<T>,
-) -> (OptProp<T>, Rc<dyn Fn() -> OptProp<T>>) {
+) -> (OptProp<T>, Rc<dyn Fn() -> OptProp<T>>, Rc<dyn Fn() -> Option<T>>) {
     match prop {
         OptProp::Static(v) => {
-            let copy = v.clone();
-            (OptProp::Static(v), Rc::new(move || OptProp::Static(copy.clone())))
+            let copy_rep = v.clone();
+            let copy_read = v.clone();
+            (
+                OptProp::Static(v),
+                Rc::new(move || OptProp::Static(copy_rep.clone())),
+                Rc::new(move || copy_read.clone()),
+            )
         }
-        OptProp::Signal(sig) => (OptProp::Signal(sig), Rc::new(move || OptProp::Signal(sig))),
-        OptProp::SignalSome(sig) => {
-            (OptProp::SignalSome(sig), Rc::new(move || OptProp::SignalSome(sig)))
-        }
+        OptProp::Signal(sig) => (
+            OptProp::Signal(sig),
+            Rc::new(move || OptProp::Signal(sig)),
+            Rc::new(move || sig.get()),
+        ),
+        OptProp::SignalSome(sig) => (
+            OptProp::SignalSome(sig),
+            Rc::new(move || OptProp::SignalSome(sig)),
+            Rc::new(move || Some(sig.get())),
+        ),
         OptProp::Derived(f) => {
             let shared: Rc<dyn Fn() -> Option<T>> = Rc::from(f);
             let f1 = Rc::clone(&shared);
             let orig = OptProp::Derived(Box::new(move || f1()));
+            let shared_rep = Rc::clone(&shared);
             let repeater: Rc<dyn Fn() -> OptProp<T>> = Rc::new(move || {
-                let f2 = Rc::clone(&shared);
+                let f2 = Rc::clone(&shared_rep);
                 OptProp::Derived(Box::new(move || f2()))
             });
-            (orig, repeater)
+            (orig, repeater, shared)
         }
     }
 }

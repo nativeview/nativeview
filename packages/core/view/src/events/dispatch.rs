@@ -62,6 +62,26 @@ fn event_bubbles(ev: ValidatedEvent<'_>) -> bool {
     }
 }
 
+#[cfg(feature = "origins")]
+fn is_in_inert_component_preview(store: &NodeStore, mut id: NodeId) -> bool {
+    for _ in 0..MAX_TREE_DEPTH {
+        if !store.is_live(id) {
+            return false;
+        }
+        if store
+            .try_row::<nativeview_tables::tables::DebugId>(id)
+            .is_some_and(|d| d.test_id() == crate::origins::component_page::INERT_PREVIEW_TEST_ID)
+        {
+            return true;
+        }
+        match store.parent(id) {
+            Some(p) if p != id => id = p,
+            _ => return false,
+        }
+    }
+    false
+}
+
 impl EventRegistry {
     /// Dispatches a validated event batch against `store` with **0 heap allocations** on steady
     /// state bubbling and automatic re-entrant buffering via `EventBatchBuf`.
@@ -226,6 +246,29 @@ impl EventRegistry {
                 continue;
             }
 
+            // Suppress pointer/press events targeting nodes inside an inert Component Page
+            // preview cell unless the user opted into Interactive mode.
+            #[cfg(feature = "origins")]
+            if ev.table() == NV_TABLE_INTERACTION
+                && matches!(
+                    ev.interaction(),
+                    Some(
+                        InteractionEvent::Press
+                            | InteractionEvent::ContextMenu
+                            | InteractionEvent::PointerDown
+                            | InteractionEvent::PointerMove
+                            | InteractionEvent::PointerUp
+                            | InteractionEvent::PointerEnter
+                            | InteractionEvent::PointerLeave
+                            | InteractionEvent::Wheel
+                    )
+                )
+                && !target.is_null()
+                && is_in_inert_component_preview(store, target)
+            {
+                continue;
+            }
+
             // Snapshot ancestor chain strictly on stack (0 heap allocations!).
             let mut chain = [NodeId::NULL; MAX_TREE_DEPTH];
             let mut chain_len = 0usize;
@@ -262,7 +305,7 @@ impl EventRegistry {
                     continue;
                 }
                 let (ran_any, stopped, prevented) =
-                    self.invoke_matched(store, target, nid, ev, &matched);
+                    self.invoke_matched(store, target, nid, ev, &matched, default_prevented);
                 if ran_any {
                     invoked = true;
                     propagation_stopped |= stopped;
@@ -299,7 +342,7 @@ impl EventRegistry {
                         continue;
                     }
                     let (ran_any, stopped, prevented) =
-                        self.invoke_matched(store, target, gid, ev, &matched);
+                        self.invoke_matched(store, target, gid, ev, &matched, default_prevented);
                     if ran_any {
                         invoked = true;
                         propagation_stopped |= stopped;
@@ -373,8 +416,12 @@ impl EventRegistry {
         current_target: NodeId,
         ev: ValidatedEvent<'_>,
         matched: &[(ScopeId, EventListener)],
+        already_default_prevented: bool,
     ) -> (bool, bool, bool) {
         let mut cx = EventCx::new(ev, target, current_target, store, self);
+        if already_default_prevented {
+            cx.prevent_default();
+        }
         let mut ran_any = false;
         for (scope, handler) in matched {
             if !is_scope_alive(*scope) || is_scope_faulted(*scope) {

@@ -49,6 +49,7 @@ impl ReactiveSurface {
     pub fn component_page(&self, req: &ComponentPageRequest) -> Result<ComponentPageStatus, String> {
         #[cfg(feature = "origins")]
         {
+            let _enter = self.runtime.enter();
             let trace = self
                 .component_trace
                 .as_deref()
