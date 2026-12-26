@@ -5,7 +5,7 @@ use nativeview_docs::DemoPanel;
 use crate::playgrounds::source::region;
 
 // region: demo
-use nativeview_canvas::{CanvasPaintSize, CanvasPainter, DirectCanvasRegistry, write_canvas};
+use nativeview_canvas::{CanvasPaintSize, DirectCanvasRegistry, write_canvas};
 use nativeview_graph_layout::{Adjacency, EdgeKind, FocusLayout, FocusParams, Graph, NodeIndex, focus};
 use nativeview_reactive::{LocalSignal, Memo, try_use_context};
 use nativeview_style::TypedStyle;

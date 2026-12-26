@@ -80,9 +80,13 @@ pub(super) fn source() -> &'static str {
 }
 
 fn now() -> i64 {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
     {
         (js_sys::Date::now() / 1_000.0) as i64
+    }
+    #[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+    {
+        (nativeview_abi::wasm_host_clock_ms(nativeview_abi::NV_HOST_CLOCK_WALL_UTC) / 1_000) as i64
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

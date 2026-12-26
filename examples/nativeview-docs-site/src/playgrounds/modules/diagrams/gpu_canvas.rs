@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_canvas::{CanvasPaintSize, CanvasPainter, DirectCanvasRegistry, write_canvas};
+use nativeview_canvas::{CanvasPaintSize, DirectCanvasRegistry, write_canvas};
 use nativeview_gpu_canvas::{Camera2D, ColorRgba32, GpuScene2D, PrimitiveId, RoundedRectInstance};
 use nativeview_reactive::{LocalSignal, try_use_context};
 use nativeview_style::TypedStyle;
