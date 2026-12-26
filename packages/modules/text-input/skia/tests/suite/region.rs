@@ -193,7 +193,7 @@ impl DesktopApp for Editor {
         false
     }
 
-    fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+    fn reload(&mut self, _: &Path, _: SurfaceId, _: u64, _: u64, _: &[u8]) -> Result<u64, DesktopHostError> {
         Ok(1)
     }
 }
