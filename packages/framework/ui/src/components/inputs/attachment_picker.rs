@@ -290,7 +290,7 @@ fn render_attachment_row(
                     color: theme.text.secondary,
                     font_size: theme.typography.caption.size,
                     font_weight: 400,
-                    text_align: TextAlign::Left,
+                    text_align: TextAlign::Start,
                     opacity: 1.0,
                 })
         })
@@ -313,7 +313,7 @@ fn render_attachment_row(
                     color: theme.status.danger.text,
                     font_size: theme.typography.caption.size,
                     font_weight: 500,
-                    text_align: TextAlign::Left,
+                    text_align: TextAlign::Start,
                     opacity: 1.0,
                 })
         })
@@ -351,7 +351,7 @@ fn render_attachment_row(
                             color: theme.text.primary,
                             font_size: theme.typography.body.size,
                             font_weight: 600,
-                            text_align: TextAlign::Left,
+                            text_align: TextAlign::Start,
                             opacity: 1.0,
                         })
                 })}
@@ -536,7 +536,7 @@ pub fn AttachmentPicker(
                             color: theme.text.primary,
                             font_size: theme.typography.ui.size,
                             font_weight: 600,
-                            text_align: TextAlign::Left,
+                            text_align: TextAlign::Start,
                             opacity: 1.0,
                         })
                 })}

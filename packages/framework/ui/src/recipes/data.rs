@@ -11,10 +11,10 @@ recipe! {
             root: "flex flex-col gap-1 w-full",
             item: "flex flex-col w-full min-w-0 rounded-md bg-surface border hc:border-2 border-border",
             trigger: "flex flex-row min-w-0 min-h-9 gap-2 items-center justify-between px-3 py-2 rounded-md border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            trigger_label: "shrink min-w-0 text-base font-semibold text-left text-foreground",
+            trigger_label: "shrink min-w-0 text-base font-semibold text-start text-foreground",
             chevron: "shrink-0 text-xs font-semibold text-center text-muted-foreground",
             content: "flex flex-col px-3 py-2 gap-1",
-            body_text: "min-w-0 text-sm font-normal text-left text-muted-foreground",
+            body_text: "min-w-0 text-sm font-normal text-start text-muted-foreground",
         },
         variants: {
             disabled: bool {
@@ -61,7 +61,7 @@ recipe! {
         base: {
             wrapper: "w-full min-w-0 rounded-md bg-surface border hc:border-2 border-border",
             table: "w-full",
-            caption: "px-3 py-2 bg-subtle text-muted-foreground text-xs font-medium text-left",
+            caption: "px-3 py-2 bg-subtle text-muted-foreground text-xs font-medium text-start",
             head: "bg-subtle",
             body: "min-w-0",
             foot: "bg-subtle font-semibold",
@@ -108,9 +108,9 @@ recipe! {
         slots: { root, label, trigger, value, dialog },
         base: {
             root: "flex flex-col gap-1 w-full min-w-0",
-            label: "min-w-0 text-sm font-semibold text-left text-foreground",
+            label: "min-w-0 text-sm font-semibold text-start text-foreground",
             trigger: "w-full min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-between gap-2 rounded-md border hc:border-2 border-input bg-surface cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            value: "shrink min-w-0 break-words text-base font-normal text-left text-foreground",
+            value: "shrink min-w-0 break-words text-base font-normal text-start text-foreground",
             dialog: "flex flex-col p-3 gap-2 rounded-lg bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
         },
         variants: {

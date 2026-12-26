@@ -22,16 +22,16 @@ recipe! {
         },
         base: {
             root: "flex flex-col gap-1 w-full min-w-0",
-            label: "min-w-0 text-sm font-semibold text-left text-foreground",
+            label: "min-w-0 text-sm font-semibold text-start text-foreground",
             trigger: "w-full min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-between gap-2 rounded-md border hc:border-2 border-input bg-surface cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            value: "shrink min-w-0 break-words text-base font-normal text-left text-foreground",
+            value: "shrink min-w-0 break-words text-base font-normal text-start text-foreground",
             chevron: "shrink-0 leading-none text-sm font-semibold text-center text-muted-foreground",
             popover: "flex flex-col min-w-[180px] max-w-full max-h-[280px] overflow-y-auto p-1 gap-0.5 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
             option: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-between gap-2 rounded-sm border border-transparent bg-transparent cursor-pointer hover:bg-accent",
-            option_label: "shrink min-w-0 break-words text-sm font-normal text-left text-foreground",
+            option_label: "shrink min-w-0 break-words text-sm font-normal text-start text-foreground",
             indicator: "shrink-0 leading-none text-sm font-semibold text-center text-muted-foreground",
-            helper: "min-w-0 text-xs font-normal text-left text-muted-foreground",
-            error: "min-w-0 text-xs font-medium text-left text-destructive-text",
+            helper: "min-w-0 text-xs font-normal text-start text-muted-foreground",
+            error: "min-w-0 text-xs font-medium text-start text-destructive-text",
         },
         variants: {
             open: bool {
@@ -128,15 +128,15 @@ recipe! {
         slots: { root, label, tags, tag, tag_label, input, popover, option, option_label, empty },
         base: {
             root: "flex flex-col gap-1 w-full min-w-0",
-            label: "min-w-0 text-sm font-semibold text-left text-foreground",
+            label: "min-w-0 text-sm font-semibold text-start text-foreground",
             tags: "flex flex-row flex-wrap gap-1 w-full min-w-0",
             tag: "flex flex-row items-center gap-1 px-2 py-0.5 rounded-sm bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            tag_label: "text-xs font-medium text-left text-foreground",
-            input: "w-full min-w-0 min-h-9 px-3 py-2 rounded-md border hc:border-2 border-input bg-surface text-foreground text-base font-normal text-left cursor-text hover:border-ring focus:ring-2 focus:ring-ring focus:ring-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            tag_label: "text-xs font-medium text-start text-foreground",
+            input: "w-full min-w-0 min-h-9 px-3 py-2 rounded-md border hc:border-2 border-input bg-surface text-foreground text-base font-normal text-start cursor-text hover:border-ring focus:ring-2 focus:ring-ring focus:ring-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             popover: "flex flex-col min-w-[180px] max-w-full max-h-[280px] overflow-y-auto p-1 gap-0.5 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
             option: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-between gap-2 rounded-sm border border-transparent bg-transparent cursor-pointer hover:bg-accent",
-            option_label: "shrink min-w-0 break-words text-sm font-normal text-left text-foreground",
-            empty: "min-w-0 px-3 py-2 text-sm font-normal text-left text-muted-foreground",
+            option_label: "shrink min-w-0 break-words text-sm font-normal text-start text-foreground",
+            empty: "min-w-0 px-3 py-2 text-sm font-normal text-start text-muted-foreground",
         },
         variants: {
             disabled: bool {
@@ -202,7 +202,7 @@ recipe! {
             handle: "shrink-0 flex items-center justify-center rounded-sm cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             handle_bar: "rounded-full bg-border-strong opacity-65",
             header: "w-full shrink-0 flex flex-row flex-wrap items-center justify-between gap-1 px-4 py-3",
-            title: "shrink min-w-0 break-words text-sm font-bold text-left text-foreground",
+            title: "shrink min-w-0 break-words text-sm font-bold text-start text-foreground",
             close: "shrink-0 min-h-[30px] px-2 py-1 flex flex-row items-center justify-center rounded-md bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             close_label: "text-xs font-semibold text-center text-muted-foreground",
             content: "flex-1 shrink min-h-0 w-full flex flex-col",
@@ -308,7 +308,7 @@ recipe! {
             root: "fixed bottom-0 left-0 right-0 w-full flex flex-col p-4 gap-3 rounded-lg bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
             handle: "w-full py-1 flex flex-row items-center justify-center rounded-sm cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             handle_bar: "w-[44px] h-1 rounded-full bg-border-strong",
-            title: "min-w-0 break-words text-lg font-bold text-left text-foreground",
+            title: "min-w-0 break-words text-lg font-bold text-start text-foreground",
             content: "flex-1 shrink min-h-0 w-full overflow-y-scroll",
         },
         variants: {
@@ -380,7 +380,7 @@ recipe! {
             trigger_label: "shrink min-w-0 text-base font-medium text-center text-foreground",
             content: "flex flex-col min-w-[180px] max-w-full max-h-[85%] overflow-y-auto break-words p-1 gap-0.5 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
             item: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-start rounded-sm border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            item_label: "shrink min-w-0 break-words text-sm font-normal text-left text-foreground",
+            item_label: "shrink min-w-0 break-words text-sm font-normal text-start text-foreground",
         },
         variants: {
             open: bool {
@@ -454,7 +454,7 @@ recipe! {
             trigger: "min-w-0",
             content: "flex flex-col min-w-[180px] max-w-full max-h-[85%] overflow-y-auto break-words p-1 gap-0.5 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md focus-visible:outline-none",
             item: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-start rounded-sm border border-transparent bg-transparent cursor-pointer focus-visible:outline-none hover:bg-accent",
-            item_label: "shrink min-w-0 break-words text-sm font-normal text-left text-foreground",
+            item_label: "shrink min-w-0 break-words text-sm font-normal text-start text-foreground",
         },
         variants: {
             active: bool {
@@ -535,7 +535,7 @@ recipe! {
             root: "flex flex-col gap-1",
             trigger: "rounded-md",
             bubble: "max-w-[320px] break-words px-2 py-1 rounded-sm bg-foreground border border-transparent hc:border-border shadow-md",
-            label: "min-w-0 break-words text-xs font-medium text-left text-surface",
+            label: "min-w-0 break-words text-xs font-medium text-start text-surface",
         },
         variants: {
             wrapper_trigger: bool {
@@ -558,8 +558,8 @@ recipe! {
             viewport: "fixed bottom-4 right-4 flex flex-col gap-2 break-words",
             item: "min-w-0 p-3 gap-2 flex flex-row flex-wrap items-center justify-between rounded-md bg-popover border-2 border-ring shadow-md",
             body: "flex flex-col flex-1 shrink min-w-0 gap-0.5",
-            title: "min-w-0 break-words text-sm font-semibold text-left text-foreground",
-            description: "min-w-0 break-words text-xs font-normal text-left text-muted-foreground",
+            title: "min-w-0 break-words text-sm font-semibold text-start text-foreground",
+            description: "min-w-0 break-words text-xs font-normal text-start text-muted-foreground",
             dismiss: "shrink-0 min-h-7 px-2 py-1 flex flex-row items-center justify-center rounded-sm bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             dismiss_label: "text-xs font-semibold text-center text-foreground",
         },

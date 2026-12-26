@@ -21,19 +21,19 @@ use crate::theme::Theme;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TableAlign {
-    /// Align cell content to the leading/left edge.
+    /// Align cell content to the leading edge (left in left-to-right layouts).
     #[default]
     Left = 0,
     /// Center cell content horizontally.
     Center = 1,
-    /// Align cell content to the trailing/right edge (recommended for numeric columns).
+    /// Align cell content to the trailing edge (right in left-to-right layouts; recommended for numeric columns).
     Right = 2,
 }
 
 impl TableAlign {
     #[inline]
     pub(super) const fn text_align(self) -> TextAlign {
-        [TextAlign::Left, TextAlign::Center, TextAlign::Right][self as usize]
+        [TextAlign::Start, TextAlign::Center, TextAlign::End][self as usize]
     }
 
     #[inline]

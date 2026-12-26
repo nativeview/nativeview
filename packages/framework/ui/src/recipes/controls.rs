@@ -401,10 +401,10 @@ recipe! {
         slots: { root, label, field, helper, error },
         base: {
             root: "flex flex-col gap-1 w-full min-w-0",
-            label: "min-w-0 text-sm font-semibold text-left text-foreground",
-            field: "w-full min-w-0 min-h-9 px-3 py-2 rounded-md border hc:border-2 border-input bg-surface text-foreground text-base font-normal text-left cursor-text hover:border-ring focus:ring-2 focus:ring-ring focus:ring-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed",
-            helper: "min-w-0 text-xs font-normal text-left text-muted-foreground",
-            error: "min-w-0 text-xs font-medium text-left text-destructive-text",
+            label: "min-w-0 text-sm font-semibold text-start text-foreground",
+            field: "w-full min-w-0 min-h-9 px-3 py-2 rounded-md border hc:border-2 border-input bg-surface text-foreground text-base font-normal text-start cursor-text hover:border-ring focus:ring-2 focus:ring-ring focus:ring-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed",
+            helper: "min-w-0 text-xs font-normal text-start text-muted-foreground",
+            error: "min-w-0 text-xs font-medium text-start text-destructive-text",
         },
         variants: {
             invalid: bool {
@@ -471,8 +471,8 @@ recipe! {
             root: "flex flex-col max-w-[520px] max-h-[90%] min-w-[260px] overflow-y-auto break-words p-6 gap-3 rounded-lg bg-popover text-popover-foreground border hc:border-2 border-border shadow-lg",
             trigger: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-md bg-surface border border-border text-foreground text-base font-medium cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             header: "flex flex-col gap-1 min-w-0",
-            title: "min-w-0 break-words text-lg font-bold text-left text-foreground",
-            description: "min-w-0 break-words text-sm font-normal text-left text-muted-foreground",
+            title: "min-w-0 break-words text-lg font-bold text-start text-foreground",
+            description: "min-w-0 break-words text-sm font-normal text-start text-muted-foreground",
             content: "flex flex-col gap-3 min-w-0",
             footer: "flex flex-row items-center justify-end gap-2 min-w-0 pt-2",
             close: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-md bg-surface border border-border text-foreground text-base font-medium cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
@@ -543,7 +543,7 @@ recipe! {
             root: "flex flex-row items-center min-w-0 min-h-7 gap-2 px-1 py-0.5 rounded-sm bg-transparent cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             track: "w-11 min-h-6 p-[3px] shrink-0 flex flex-row items-center justify-start rounded-full border bg-border-strong border-border-strong",
             thumb: "w-[18px] min-h-[18px] rounded-full border-2 bg-surface border-surface",
-            label: "shrink min-w-0 text-base font-normal text-left text-foreground",
+            label: "shrink min-w-0 text-base font-normal text-start text-foreground",
         },
         variants: {
             checked: bool {
@@ -575,7 +575,7 @@ recipe! {
             root: "flex flex-row items-center min-w-0 min-h-7 gap-2 px-1 py-0.5 rounded-sm bg-transparent cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             box_el: "min-w-5 min-h-5 shrink-0 flex flex-row items-center justify-center rounded-sm border hc:border-2 bg-surface border-border-strong",
             indicator: "text-sm font-bold leading-none text-center text-primary-foreground",
-            label: "shrink min-w-0 text-base font-normal text-left text-foreground",
+            label: "shrink min-w-0 text-base font-normal text-start text-foreground",
         },
         variants: {
             checked: bool {

@@ -69,7 +69,7 @@ pub fn DateText(
                         color: theme.text.primary,
                         font_size: theme.typography.body.size,
                         font_weight: 400,
-                        text_align: TextAlign::Left,
+                        text_align: TextAlign::Start,
                         opacity: 1.0,
                     })
             })

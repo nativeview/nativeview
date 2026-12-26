@@ -202,7 +202,7 @@ pub fn Form(
                         color: error_text(&theme),
                         font_size: theme.typography.ui.size,
                         font_weight: 500,
-                        text_align: TextAlign::Left,
+                        text_align: TextAlign::Start,
                         opacity: 1.0,
                     })
             })

@@ -9,14 +9,14 @@ recipe! {
         slots: { root, label, value, track, rail, fill, thumb, helper, error },
         base: {
             root: "flex flex-col gap-1 w-full min-w-0",
-            label: "min-w-0 text-sm font-semibold text-left text-foreground",
+            label: "min-w-0 text-sm font-semibold text-start text-foreground",
             value: "shrink-0 text-sm font-medium text-right text-muted-foreground",
             track: "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             rail: "rounded-full bg-border",
             fill: "rounded-full bg-primary",
             thumb: "rounded-full bg-surface border-2 border-primary shadow-xs",
-            helper: "shrink-0 min-w-0 text-xs font-normal text-left text-muted-foreground",
-            error: "shrink-0 min-w-0 text-xs font-medium text-left text-destructive-text",
+            helper: "shrink-0 min-w-0 text-xs font-normal text-start text-muted-foreground",
+            error: "shrink-0 min-w-0 text-xs font-medium text-start text-destructive-text",
         },
         variants: {
             vertical: bool {
@@ -45,14 +45,14 @@ recipe! {
         slots: { root, label, list, option, ring, dot, option_label, helper, error },
         base: {
             root: "flex flex-col gap-1 min-w-0",
-            label: "min-w-0 text-sm font-semibold text-left text-foreground",
+            label: "min-w-0 text-sm font-semibold text-start text-foreground",
             list: "flex flex-col gap-1 min-w-0",
             option: "flex flex-row items-center min-w-0 min-h-7 gap-2 px-1 py-0.5 rounded-sm bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             ring: "min-w-5 min-h-5 shrink-0 flex flex-row items-center justify-center rounded-full border hc:border-2 bg-surface border-border-strong",
             dot: "min-w-2 min-h-2 shrink-0 rounded-full bg-primary-foreground",
-            option_label: "shrink min-w-0 text-base font-normal text-left text-foreground",
-            helper: "min-w-0 text-xs font-normal text-left text-muted-foreground",
-            error: "min-w-0 text-xs font-medium text-left text-destructive-text",
+            option_label: "shrink min-w-0 text-base font-normal text-start text-foreground",
+            helper: "min-w-0 text-xs font-normal text-start text-muted-foreground",
+            error: "min-w-0 text-xs font-medium text-start text-destructive-text",
         },
         variants: {
             horizontal: bool {

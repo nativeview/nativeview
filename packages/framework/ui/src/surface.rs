@@ -169,7 +169,7 @@ impl TypedTextStyle<ColorRgba> {
 
 #[cfg(feature = "adaptive-paint")]
 impl TypedTextStyle<AdaptiveColor> {
-    /// Creates an [`AdaptiveColor`] text specification with default weight (`400`), left alignment,
+    /// Creates an [`AdaptiveColor`] text specification with default weight (`400`), start alignment,
     /// and full opacity.
     #[inline]
     pub fn adaptive(color: impl Into<AdaptiveColor>, font_size: f32) -> Self {
@@ -177,7 +177,7 @@ impl TypedTextStyle<AdaptiveColor> {
             color: color.into(),
             font_size,
             font_weight: 400,
-            text_align: TextAlign::Left,
+            text_align: TextAlign::Start,
             opacity: 1.0,
         }
     }

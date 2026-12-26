@@ -349,3 +349,25 @@ mod indicator_masking {
         assert_eq!(violating(&store), [ctl], "painting nothing fails at 1:1");
     }
 }
+
+/// `Left` and `Right` stay where they are in right-to-left languages; `Start` and `End` follow.
+#[test]
+fn no_component_pins_its_text_to_one_side() {
+    use nativeview_tables::tables::{TextAlign, TextContent, Typography};
+
+    let h = UiHarness::new(|| Root::builder().build());
+    let store = h.surface.store();
+    let pinned: Vec<String> = store
+        .live_nodes()
+        .filter(|&id| {
+            store
+                .try_row::<Typography>(id)
+                .is_some_and(|t| matches!(t.text_align(), TextAlign::Left | TextAlign::Right))
+        })
+        .map(|id| {
+            let text = store.try_row::<TextContent>(id).map(|t| t.text().to_owned());
+            format!("#{} {text:?}", id.raw())
+        })
+        .collect();
+    assert!(pinned.is_empty(), "text pinned to one side:\n{}", pinned.join("\n"));
+}

@@ -146,7 +146,7 @@ pub fn listbox_option_text_style(
             },
             font_size: theme.typography.ui.size,
             font_weight: if selected || highlighted { 600 } else { 400 },
-            text_align: TextAlign::Left,
+            text_align: TextAlign::Start,
             opacity: 1.0,
         })
 }
