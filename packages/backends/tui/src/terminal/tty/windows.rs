@@ -1,11 +1,12 @@
 //! Windows ConPTY / VT console driver with lock-free panic restoration and UTF-16 input buffering.
 
 use std::io::{self, Write};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_BROKEN_PIPE, ERROR_INVALID_HANDLE, HANDLE, INVALID_HANDLE_VALUE,
+    ERROR_BROKEN_PIPE, ERROR_INVALID_HANDLE, HANDLE, INVALID_HANDLE_VALUE,
     WAIT_FAILED, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
@@ -15,7 +16,7 @@ use windows_sys::Win32::System::Console::{
     CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT, ENABLE_ECHO_INPUT, ENABLE_EXTENDED_FLAGS,
     ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT, ENABLE_QUICK_EDIT_MODE,
     ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT,
-    INPUT_RECORD, KEY_EVENT, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, WINDOW_BUFFER_SIZE_EVENT,
+    INPUT_RECORD, KEY_EVENT, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, WINDOW_BUFFER_SIZE_EVENT,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE,
@@ -32,41 +33,52 @@ fn is_valid_handle(h: HANDLE) -> bool {
     !h.is_null() && h != INVALID_HANDLE_VALUE
 }
 
-struct OwnedEventHandle(HANDLE);
-// SAFETY: Win32 Event handles are safe to signal (`SetEvent`) across threads.
-unsafe impl Send for OwnedEventHandle {}
-// SAFETY: Win32 Event handles are safe to share across threads.
-unsafe impl Sync for OwnedEventHandle {}
-
-impl Drop for OwnedEventHandle {
-    fn drop(&mut self) {
-        if is_valid_handle(self.0) {
-            // SAFETY: closes owned Win32 Event handle once.
-            unsafe {
-                CloseHandle(self.0);
-            }
-        }
+fn standard_handle(kind: STD_HANDLE) -> io::Result<HANDLE> {
+    // SAFETY: GetStdHandle borrows a process handle. The caller must not close it.
+    let handle = unsafe { GetStdHandle(kind) };
+    if handle == INVALID_HANDLE_VALUE {
+        Err(io::Error::last_os_error())
+    } else if handle.is_null() {
+        Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "missing standard console handle",
+        ))
+    } else {
+        Ok(handle)
     }
 }
 
 /// Thread-safe handle that wakes a blocked [`TtyDriver::read_input`] call immediately.
 #[derive(Clone)]
 pub struct TtyWakeHandle {
-    event: Arc<OwnedEventHandle>,
+    event: Arc<OwnedHandle>,
 }
 
 impl TtyWakeHandle {
+    fn new() -> io::Result<Self> {
+        // SAFETY: No name or security attributes. The event auto-resets after one wait.
+        let raw = unsafe { CreateEventW(core::ptr::null(), 0, 0, core::ptr::null()) };
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: CreateEventW transferred a fresh handle that must be closed once with CloseHandle.
+        let event = unsafe { OwnedHandle::from_raw_handle(raw) };
+        Ok(Self {
+            event: Arc::new(event),
+        })
+    }
+
     /// Signals the TTY wait loop to wake up immediately.
     pub fn wake(&self) {
-        // SAFETY: `self.event.0` is a valid owned Win32 Event handle.
+        // SAFETY: The shared owner keeps the event alive through SetEvent.
         unsafe {
-            let _ = SetEvent(self.event.0);
+            let _ = SetEvent(self.event.as_raw_handle());
         }
     }
 }
 
 static SAVED_MODES: Mutex<Option<(u32, u32)>> = Mutex::new(None);
-static ACTIVE_WAKE_EVENT: Mutex<Option<Arc<OwnedEventHandle>>> = Mutex::new(None);
+static ACTIVE_WAKE_EVENT: Mutex<Option<TtyWakeHandle>> = Mutex::new(None);
 
 unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> i32 {
     if matches!(ctrl_type, CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT) {
@@ -76,10 +88,7 @@ unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> i32 {
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
         {
-            // SAFETY: `ev.0` is a valid owned Win32 Event handle kept alive while held by the guard.
-            unsafe {
-                let _ = SetEvent(ev.0);
-            }
+            ev.wake();
         }
         return 1;
     }
@@ -190,11 +199,10 @@ pub(super) fn restore_terminal_global() {
     }
 }
 
-/// RAII Windows ConPTY / VT console driver.
+/// RAII Windows ConPTY / VT console driver. Only the wake event belongs to the driver.
+/// Borrow the process standard handles for each operation, as in panic restoration.
 pub struct TtyDriver {
-    h_in: HANDLE,
-    h_out: HANDLE,
-    wake_event: Arc<OwnedEventHandle>,
+    wake: TtyWakeHandle,
     pending_high_surrogate: Option<u16>,
     pending_bytes: Vec<u8>,
     pending_off: usize,
@@ -217,25 +225,12 @@ impl TtyDriver {
         SIG_EXIT.store(false, Ordering::Relaxed);
         SIG_RESIZE.store(false, Ordering::Relaxed);
 
-        // SAFETY: Creates an auto-reset unnamed Win32 event for loop wakeups.
-        let wake_raw = unsafe { CreateEventW(core::ptr::null(), 0, 0, core::ptr::null()) };
-        if !is_valid_handle(wake_raw) {
-            return Err(io::Error::last_os_error());
-        }
-        let wake_event = Arc::new(OwnedEventHandle(wake_raw));
+        let wake = TtyWakeHandle::new()?;
 
         // SAFETY: Standard Win32 console mode setup for raw VT I/O with rollback on partial failure.
-        let (h_in, h_out, orig_in, orig_out) = unsafe {
-            let h_in = GetStdHandle(STD_INPUT_HANDLE);
-            let h_out = GetStdHandle(STD_OUTPUT_HANDLE);
-            if !is_valid_handle(h_in) || !is_valid_handle(h_out) {
-                let err = io::Error::last_os_error();
-                return Err(if err.raw_os_error().unwrap_or(0) != 0 {
-                    err
-                } else {
-                    io::Error::new(io::ErrorKind::NotConnected, "missing standard console handle")
-                });
-            }
+        unsafe {
+            let h_in = standard_handle(STD_INPUT_HANDLE)?;
+            let h_out = standard_handle(STD_OUTPUT_HANDLE)?;
             let mut orig_in = 0u32;
             let mut orig_out = 0u32;
             if GetConsoleMode(h_in, &mut orig_in) == 0 || GetConsoleMode(h_out, &mut orig_out) == 0
@@ -260,12 +255,9 @@ impl TtyDriver {
                 *SAVED_MODES.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 return Err(err);
             }
-            *ACTIVE_WAKE_EVENT.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(Arc::clone(&wake_event));
+            *ACTIVE_WAKE_EVENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake.clone());
             SetConsoleCtrlHandler(Some(ctrl_handler), 1);
-            (h_in, h_out, orig_in, orig_out)
-        };
-        let _ = (orig_in, orig_out);
+        }
 
         ALT_SCREEN_ACTIVE.store(alt_screen, Ordering::Release);
         GUARD_ACTIVE.store(true, Ordering::Release);
@@ -286,9 +278,7 @@ impl TtyDriver {
         }
 
         Ok(Self {
-            h_in,
-            h_out,
-            wake_event,
+            wake,
             pending_high_surrogate: None,
             pending_bytes: Vec::new(),
             pending_off: 0,
@@ -307,18 +297,14 @@ impl TtyDriver {
         // SAFETY: restoring previously captured console modes (without consuming `SAVED_MODES`)
         // with rollback of `h_in` if `h_out` fails, then unregistering `ctrl_handler` while parked.
         unsafe {
-            let mut restored_in = false;
-            if is_valid_handle(self.h_in) {
-                if SetConsoleMode(self.h_in, orig_in) == 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                restored_in = true;
+            let h_in = standard_handle(STD_INPUT_HANDLE)?;
+            let h_out = standard_handle(STD_OUTPUT_HANDLE)?;
+            if SetConsoleMode(h_in, orig_in) == 0 {
+                return Err(io::Error::last_os_error());
             }
-            if is_valid_handle(self.h_out) && SetConsoleMode(self.h_out, orig_out) == 0 {
+            if SetConsoleMode(h_out, orig_out) == 0 {
                 let err = io::Error::last_os_error();
-                if restored_in {
-                    SetConsoleMode(self.h_in, raw_in);
-                }
+                SetConsoleMode(h_in, raw_in);
                 return Err(err);
             }
             SetConsoleCtrlHandler(Some(ctrl_handler), 0);
@@ -338,16 +324,8 @@ impl TtyDriver {
         // SAFETY: re-fetching standard console handles, re-applying raw VT console modes before
         // emitting escapes, and re-registering our ctrl handler.
         unsafe {
-            let h_in = GetStdHandle(STD_INPUT_HANDLE);
-            let h_out = GetStdHandle(STD_OUTPUT_HANDLE);
-            if !is_valid_handle(h_in) || !is_valid_handle(h_out) {
-                let err = io::Error::last_os_error();
-                return Err(if err.raw_os_error().unwrap_or(0) != 0 {
-                    err
-                } else {
-                    io::Error::new(io::ErrorKind::NotConnected, "missing standard console handle")
-                });
-            }
+            let h_in = standard_handle(STD_INPUT_HANDLE)?;
+            let h_out = standard_handle(STD_OUTPUT_HANDLE)?;
             if SetConsoleMode(h_in, raw_in) == 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -356,8 +334,6 @@ impl TtyDriver {
                 SetConsoleMode(h_in, orig_in);
                 return Err(err);
             }
-            self.h_in = h_in;
-            self.h_out = h_out;
             SetConsoleCtrlHandler(Some(ctrl_handler), 1);
         }
         Ok(())
@@ -365,9 +341,7 @@ impl TtyDriver {
 
     /// Returns a cloneable [`TtyWakeHandle`] that interrupts [`Self::read_input`] immediately.
     pub fn wake_handle(&self) -> TtyWakeHandle {
-        TtyWakeHandle {
-            event: Arc::clone(&self.wake_event),
-        }
+        self.wake.clone()
     }
 
     /// Queries current console screen buffer columns and rows, clamped to plausible bounds.
@@ -375,7 +349,7 @@ impl TtyDriver {
         // SAFETY: Queries active screen buffer window dimensions.
         unsafe {
             let mut info: CONSOLE_SCREEN_BUFFER_INFO = core::mem::zeroed();
-            if GetConsoleScreenBufferInfo(self.h_out, &mut info) == 0 {
+            if GetConsoleScreenBufferInfo(standard_handle(STD_OUTPUT_HANDLE)?, &mut info) == 0 {
                 return Err(io::Error::last_os_error());
             }
             let cols = (i32::from(info.srWindow.Right) - i32::from(info.srWindow.Left) + 1)
@@ -426,7 +400,8 @@ impl TtyDriver {
         };
         // SAFETY: Win32 console wait + non-blocking Peek/ReadConsoleInputW (with ReadFile fallback for pipes).
         unsafe {
-            let handles = [self.h_in, self.wake_event.0];
+            let h_in = standard_handle(STD_INPUT_HANDLE)?;
+            let handles = [h_in, self.wake.event.as_raw_handle()];
             let wait_res = WaitForMultipleObjects(2, handles.as_ptr(), 0, wait_ms);
             if wait_res == WAIT_FAILED {
                 return Err(io::Error::last_os_error());
@@ -437,7 +412,7 @@ impl TtyDriver {
 
             let mut records: [INPUT_RECORD; 64] = core::mem::zeroed();
             let mut avail = 0u32;
-            if PeekConsoleInputW(self.h_in, records.as_mut_ptr(), records.len() as u32, &mut avail)
+            if PeekConsoleInputW(h_in, records.as_mut_ptr(), records.len() as u32, &mut avail)
                 == 0
             {
                 let err = io::Error::last_os_error();
@@ -449,7 +424,7 @@ impl TtyDriver {
                     // Pipe/redirected stdin fallback.
                     let mut read = 0u32;
                     if ReadFile(
-                        self.h_in,
+                        h_in,
                         buf.as_mut_ptr(),
                         buf.len().min(u32::MAX as usize) as u32,
                         &mut read,
@@ -476,7 +451,7 @@ impl TtyDriver {
 
             let max_recs = avail.min(records.len() as u32);
             let mut count = 0u32;
-            if ReadConsoleInputW(self.h_in, records.as_mut_ptr(), max_recs, &mut count) == 0 {
+            if ReadConsoleInputW(h_in, records.as_mut_ptr(), max_recs, &mut count) == 0 {
                 return Err(io::Error::last_os_error());
             }
 
@@ -565,5 +540,26 @@ impl Drop for TtyDriver {
         } else {
             restore_terminal_global();
         }
+    }
+}
+
+#[test]
+fn clipboard_can_share_the_driver_and_wake_one_wait_from_another_thread() {
+    use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+    fn assert_send<T: Send>() {}
+    assert_send::<TtyDriver>();
+
+    let receiver = TtyWakeHandle::new().expect("create wake event");
+    let sender = receiver.clone();
+    std::thread::spawn(move || sender.wake())
+        .join()
+        .expect("wake thread");
+    // SAFETY: The receiver owns the event through both nonblocking waits.
+    unsafe {
+        let event = receiver.event.as_raw_handle();
+        assert_eq!(WaitForSingleObject(event, 0), WAIT_OBJECT_0);
+        assert_eq!(WaitForSingleObject(event, 0), WAIT_TIMEOUT);
     }
 }
