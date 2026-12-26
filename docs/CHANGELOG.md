@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A Body on an Elastic Strap, and One Frame Loop for Every Simulation
+
+- **`Tether` (`nativeview-physics`)** is a rigid body on an elastic strap: a badge on a lanyard, a lamp pull. It can be held at any point, thrown, turned over, and pulled without an end stop; the strap folds when it is slack and slings the body back when it is let go. It steps at a fixed 240 Hz, so the motion does not depend on the frame rate, and allocates nothing.
+- **`StretchResistance` (`nativeview-physics`)** is resistance that keeps rising and never reaches a limit, next to `RubberBandSpec`, which approaches one.
+- **`use_frame_loop` (`nativeview-view`)** runs a step with the seconds since the last frame until it returns `false`. `use_animated_signal` had this loop to itself; it now runs on the shared one.
+- **Math and Markdown** wrap inline formulas inside a paragraph and know the TeX symbols that were missing on `main`.
+
+---
+
 ## Daily Cargo Cache Warming and Weekly GHCR Cleanup
 
 - The cache still warms on all three platforms every day. The full GHCR version scan runs on Sundays and manual dispatches. The same 30-day cutoff and tag checks apply. On a regular schedule, eligible versions can wait up to six additional days for cleanup.

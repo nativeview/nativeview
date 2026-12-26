@@ -7,6 +7,7 @@ mod control_flow;
 mod effect_batching;
 mod events_and_surface;
 mod for_lis_zero_alloc;
+mod frame_loop;
 mod lazy_split;
 mod retain;
 mod review_fixes_api;
