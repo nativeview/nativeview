@@ -43,18 +43,24 @@ fn every_module_page_names_its_crate_and_prose_pages_stay_a_reading_column() {
     assert!(!guide.contains("docs-module-crate") && !guide.contains("docs-api-reference-link"));
 }
 
+/// `Kbd` takes its keys as a property; `<Kbd>K</Kbd>` would show up as text.
+#[test]
+fn no_page_shows_a_component_tag_as_text() {
+    for page in &embedded_compiled_site().pages {
+        let markdown = page_markdown(page, &nv_docs_site_config(""), &playground_registry());
+        assert!(!markdown.contains("<Kbd>"), "{}: write <Kbd keys=\"K\" />", page.route);
+    }
+}
+
 /// Modules whose page has no live demo yet. A new module ships with one; delete a line here when
 /// its demo lands.
 const MODULES_WITHOUT_A_DEMO: &[&str] = &[
     "accessibility",
     "app-scene",
     "assets",
-    "clipboard",
-    "date-text",
     "desktop-menu",
     "document-extract",
     "filesystem",
-    "gestures",
     "haptics",
     "http",
     "inspector",
@@ -67,7 +73,6 @@ const MODULES_WITHOUT_A_DEMO: &[&str] = &[
     "scroll-physics",
     "secure-store",
     "share",
-    "shortcuts",
     "splash",
     "storage",
     "system-env",

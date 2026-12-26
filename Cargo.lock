@@ -5756,6 +5756,8 @@ dependencies = [
  "nativeview-engine",
  "nativeview-store",
  "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -5898,12 +5900,15 @@ dependencies = [
  "nativeview-crdt",
  "nativeview-date-picker-skia",
  "nativeview-date-picker-web",
+ "nativeview-date-text",
+ "nativeview-date-text-web",
  "nativeview-devtools",
  "nativeview-docs",
  "nativeview-engine",
  "nativeview-example-kitchen-sink-app",
  "nativeview-export-fonts",
  "nativeview-gauge-web",
+ "nativeview-gestures",
  "nativeview-gestures-web",
  "nativeview-glass-web",
  "nativeview-golden",

@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Date Text Follows the Clock in the Browser; Demos for Clipboard, Date Text, Gestures, and Shortcuts
+
+- **`nativeview-date-text-web`** updates countdowns, timers, and relative times on its own. Before, a page showed the time of the last render until the app attached `DateTextTickHook` to its session. One timer serves the page, waits for the next text that changes, and stops when none can change anymore.
+- **`DateTextTickHook`** is no longer needed in the browser. `DateTextWebSystem::new()` and `with_fixed_now()` are no longer `const`.
+- **`nativeview-gestures-web`** keeps the browser from dragging an image or a link away while a pan or swipe follows the mouse. Before, dragging a photo with the mouse cancelled the gesture. Nodes the app made draggable are unchanged. A long press also blocks the browser's own menu now; its listener was passive, so browsers ignored the request.
+- **Clipboard** has a live demo: a voucher code copied into a checkout, also when the browser refuses to read the clipboard.
+- **Date Text** has a live demo: an auction that runs out and the age of its last bid.
+- **Gestures** has a live demo: photos to swipe through, pinch, and like with a double tap.
+- **Shortcuts** has a live demo: an inbox that works with the keyboard while it has the focus.
+
+---
+
 ## Demos for Graph Layout and GPU Canvas
 
 - **Graph Layout** has a live demo: a map of services that shows who calls the chosen one and what it calls.

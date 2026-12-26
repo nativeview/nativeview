@@ -41,6 +41,128 @@ const loaded = (cdp, id) =>
 
 /** What a reader does with each demo; `shot(name)` saves the state in between. */
 const demos = {
+  clipboard: async (cdp, shot) => {
+    const text = (id) => cdp.eval(`${byId(id)}.textContent`);
+    const field = `${byId("pg-mod-clipboard-root")}.querySelector("input")`;
+    const allow = (setting) =>
+      cdp.send("Browser.setPermission", { origin: cdp.origin, permission: { name: "clipboard-read" }, setting });
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await click(cdp, "voucher-copy");
+    await waitText(cdp, "voucher-copy", "Copied");
+    await allow("denied");
+    await click(cdp, "voucher-paste");
+    await waitText(cdp, "voucher-status", "Paste the code into the field");
+    assert((await text("voucher-total")) === "$60.00", "no code, full price");
+    await allow("granted");
+    await click(cdp, "voucher-paste");
+    await waitText(cdp, "voucher-status", "Voucher used");
+    assert((await cdp.eval(`${field}.value`)) === "SUMMER-20", "the copied code is in the field");
+    assert((await text("voucher-total")) === "$48.00", "20% off");
+    await shot("pasted");
+    await cdp.eval(`(${field}.focus(), ${field}.select())`);
+    await cdp.send("Input.insertText", { text: "WINTER" });
+    await waitText(cdp, "voucher-status", "This code is not valid");
+    assert((await text("voucher-total")) === "$60.00", "another code changes nothing");
+  },
+  "date-text": async (cdp, shot) => {
+    const text = (id) => cdp.eval(`${byId(id)}.textContent`);
+    const seconds = async () => (await text("auction-ends")).split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
+    const start = await seconds();
+    assert(start > 8000 && start <= 8100, `about 2:15:00 left: ${await text("auction-ends")}`);
+    const age = parseInt(await text("auction-last-bid"));
+    assert(age >= 48, `the last bid is ${age} s old`);
+    await sleep(2200);
+    const later = await seconds();
+    assert(start - later >= 2 && start - later <= 4, `the clock runs: ${start} to ${later}`);
+    assert(parseInt(await text("auction-last-bid")) >= age + 2, "the age of the bid runs too");
+    await click(cdp, "auction-bid");
+    await waitText(cdp, "auction-bid", "Bid $190");
+    assert(parseInt(await text("auction-last-bid")) <= 1, "a new bid starts again");
+    assert((await seconds()) <= later, "a bid does not move the end");
+    await sleep(1100);
+    assert(parseInt(await text("auction-last-bid")) >= 1, "the new time runs");
+    assert(await cdp.eval(`${byId("auction-ends")}.tagName === "TIME" && !!${byId("auction-ends")}.dateTime`), "a <time> with a date");
+    await shot("bid");
+  },
+  gestures: async (cdp, shot) => {
+    const position = (text) => waitText(cdp, "album-position", text);
+    const offset = () => cdp.eval(`${byId("album-photos")}.getBoundingClientRect().left - ${byId("album")}.getBoundingClientRect().left`);
+    const rests = (x) => cdp.waitFor(`Math.abs(${byId("album-photos")}.getBoundingClientRect().left - ${byId("album")}.getBoundingClientRect().left - ${x}) < 1`, 3000, `photos rest at ${x}`);
+    const liked = () => cdp.eval(`${byId("album-like")}.getAttribute("aria-pressed") === "true"`);
+    const box = await cdp.eval(`(() => { const r = ${byId("album")}.getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2 }; })()`);
+    const finger = (type, x) => cdp.touch
+      ? cdp.send("Input.dispatchTouchEvent", { type: { down: "touchStart", move: "touchMove", up: "touchEnd" }[type], touchPoints: type === "up" ? [] : [{ x: box.x + x, y: box.y }] })
+      : cdp.send("Input.dispatchMouseEvent", { type: { down: "mousePressed", move: "mouseMoved", up: "mouseReleased" }[type], x: box.x + x, y: box.y, button: "left", buttons: type === "up" ? 0 : 1, clickCount: 1 });
+    const drag = async (from, to, wait) => {
+      await finger("down", from);
+      for (let i = 1; i <= 8; i++) { await finger("move", from + ((to - from) * i) / 8); await sleep(wait); }
+    };
+    await drag(260, 80, 16);
+    const during = await offset();
+    assert(during < -100 && during > -200, `the photo follows the finger: ${during}`);
+    await shot("dragging");
+    await finger("up", 80);
+    await position("2 of 3");
+    await rests(-300);
+    await drag(200, 160, 40);
+    await sleep(400);
+    await finger("up", 160);
+    await rests(-300);
+    await position("2 of 3");
+    assert(!(await liked()), "not liked yet");
+    for (let i = 0; i < 2; i++) { await finger("down", 150); await finger("up", 150); await sleep(60); }
+    await cdp.waitFor(`${byId("album-like")}.getAttribute("aria-pressed") === "true"`, 2000, "a double tap likes the photo");
+    await sleep(200);
+    await shot("liked");
+    await click(cdp, "album-next");
+    await position("3 of 3");
+    await rests(-600);
+    assert(!(await liked()), "each photo has its own heart");
+    await drag(260, 60, 16);
+    const resisted = await offset();
+    assert(resisted > -680 && resisted < -601, `the last photo resists: ${resisted}`);
+    await finger("up", 60);
+    await rests(-600);
+    if (!cdp.touch) {
+      const width = () => cdp.eval(`${byId("album")}.querySelectorAll("img")[2].getBoundingClientRect().width`);
+      for (let i = 0; i < 6; i++) await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.x + 150, y: box.y, deltaX: 0, deltaY: -12, modifiers: 2 });
+      const zoomed = await width();
+      assert(zoomed > 320, `a pinch on the trackpad zooms: ${zoomed}`);
+      await cdp.waitFor(`${byId("album")}.querySelectorAll("img")[2].getBoundingClientRect().width < 301`, 3000, "and lets go");
+    }
+  },
+  shortcuts: async (cdp, shot) => {
+    const selected = () => cdp.eval(`${byId("mails")}.querySelector('[aria-selected="true"]')?.dataset.testid`);
+    const count = () => cdp.eval(`${byId("mails")}.querySelectorAll('[role="option"]').length`);
+    const undo = (await cdp.eval(`${byId("mail-undo-keys")}.textContent`)).startsWith("⌘") ? 4 : 2;
+    const press = async (key, code, modifiers = 0) => {
+      const keyCode = { ArrowDown: 40, ArrowUp: 38, e: 69, z: 90 }[key];
+      for (const type of ["rawKeyDown", "keyUp"]) await cdp.send("Input.dispatchKeyEvent", { type, key, code, modifiers, windowsVirtualKeyCode: keyCode });
+      await sleep(120);
+    };
+    await press("e", "KeyE");
+    assert((await count()) === 4, "the keys do nothing before the inbox has the focus");
+    await click(cdp, "mail-1");
+    assert((await selected()) === "mail-1", "a click selects");
+    const active = () => cdp.eval(`document.getElementById(${byId("mails")}.getAttribute("aria-activedescendant"))?.dataset.testid`);
+    assert((await active()) === "mail-1", `screen readers hear the selected mail: ${await active()}`);
+    const scrolled = await cdp.eval("scrollY");
+    await press("ArrowDown", "ArrowDown");
+    assert((await selected()) === "mail-2", "the arrow goes to the next mail");
+    assert((await cdp.eval("scrollY")) === scrolled, "and does not scroll the page");
+    await press("e", "KeyE");
+    assert((await count()) === 3 && (await selected()) === "mail-3", `E archives: ${await selected()}`);
+    await press("e", "KeyE");
+    assert((await count()) === 2 && (await selected()) === "mail-1", `the last mail is gone: ${await selected()}`);
+    await shot("archived");
+    await press("z", "KeyZ", undo);
+    assert((await count()) === 3 && (await selected()) === "mail-3", "undo brings the mail back");
+    await click(cdp, "mail-undo");
+    assert((await count()) === 4 && (await selected()) === "mail-2", "the button does the same");
+    await click(cdp, "mail-2");
+    await press("ArrowUp", "ArrowUp");
+    assert((await selected()) === "mail-1", "the keys work again");
+  },
   "gpu-canvas": async (cdp, shot) => {
     const seats = () => cdp.eval(`${byId("seat-names")}.textContent`);
     const box = () => cdp.eval(`(() => { const r = ${byId("seat-map")}.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
@@ -275,7 +397,7 @@ const views = [
 async function checkDemo({ debugPort, origin, shotsDir }, slug, view) {
   const { cdp } = await createPageCdp(debugPort);
   try {
-    cdp.scheme = view.scheme;
+    Object.assign(cdp, { scheme: view.scheme, origin, touch: view.size[2] });
     await cdp.setViewport(...view.size);
     await media(cdp, view.scheme);
     await cdp.navigate(`${origin}/docs/modules/${slug}/`);

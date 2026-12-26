@@ -7,6 +7,7 @@ pub mod controls;
 mod diagrams;
 mod effects;
 pub mod indicators;
+mod interaction;
 pub(crate) mod media;
 pub mod visuals;
 
@@ -45,7 +46,7 @@ use crate::playgrounds::motion_stage::{MODULE_MOTION_SOURCE, MotionStageDemo};
 use crate::playgrounds::native_controls::NativeControlsDemo;
 
 /// All interactive module playground IDs registered in [`PlaygroundRegistry`].
-pub const MODULE_PLAYGROUND_IDS: [&str; 33] = [
+pub const MODULE_PLAYGROUND_IDS: [&str; 37] = [
     "module-button",
     "module-checkbox",
     "module-toggle",
@@ -79,6 +80,10 @@ pub const MODULE_PLAYGROUND_IDS: [&str; 33] = [
     "module-paint-effects",
     "module-lottie",
     "module-video",
+    "module-clipboard",
+    "module-date-text",
+    "module-gestures",
+    "module-shortcuts",
 ];
 
 pub(crate) const PG_CTRL_NATIVE_CONTROLS: u8 = 0;
@@ -183,6 +188,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     super::camera_stage::register(reg);
     diagrams::register(reg);
     effects::register(reg);
+    interaction::register(reg);
     media::register(reg);
 
     reg.register_split(

@@ -25,13 +25,14 @@ pub const LAZY_REALIZED_TABLE_KEYS: &[u64] = &[
     Key64::of("nv.canvas").0,
     Key64::of("nv.camera.preview").0,
     Key64::of("nv.gesture").0,
+    Key64::of("nv.date_text").0,
 ];
 
 /// Minimal Frame-0 `WebTableRegistry` plugins needed by `DocsShell`, articles, and API pages.
 ///
 /// Capability-specific web systems (`charts`, `gauge`, `progress`, `slider`, `checkbox`,
 /// `date-picker`, `time-picker`, `stepper`, `color-picker`, `context-menu`, `canvas`, `camera`,
-/// `gestures`) register lazily inside their split chunks' `setup: |cx|` hooks.
+/// `gestures`, `date-text`) register lazily inside their split chunks' `setup: |cx|` hooks.
 pub fn register_shell_web_systems(registry: &mut WebTableRegistry) {
     register_shell_web_systems_with_island(registry, nativeview_island_web::IslandWebSystem::new());
 }
@@ -84,6 +85,7 @@ pub fn register_web_systems_with_island(
         .register(nativeview_camera_web::CameraWebSystem::new())
         .register(nativeview_canvas_web::CanvasWebSystem::new())
         .register(nativeview_charts_web::ChartWebSystem)
+        .register(nativeview_date_text_web::DateTextWebSystem::new())
         .register(nativeview_gauge_web::GaugeWebSystem)
         .register(nativeview_glass_web::GlassWebSystem::new())
         .register(nativeview_lottie_web::LottieWebSystem::new())

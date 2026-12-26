@@ -155,7 +155,7 @@ fn prune_dir_matching(
 }
 
 /// Files of `assets/media/` that demos fetch; the rest is compiled into them.
-const DEMO_MEDIA: [&str; 2] = ["lake.jpg", "sunset.mp4"];
+const DEMO_MEDIA: [&str; 4] = ["dunes.jpg", "lake.jpg", "night.jpg", "sunset.mp4"];
 
 pub(crate) fn stage_web_fonts(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
     let fonts_out = out_dir.join("assets/fonts");

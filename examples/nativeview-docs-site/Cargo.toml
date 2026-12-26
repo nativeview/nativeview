@@ -54,6 +54,7 @@ web = [
     "dep:nativeview-color-picker-web",
     "dep:nativeview-context-menu-web",
     "dep:nativeview-date-picker-web",
+    "dep:nativeview-date-text-web",
     "dep:nativeview-gauge-web",
     "dep:nativeview-gestures-web",
     "dep:nativeview-glass-web",
@@ -111,7 +112,10 @@ nativeview-inspector = { workspace = true }
 nativeview-inspector-web = { workspace = true, optional = true }
 nativeview-canvas-web = { workspace = true, optional = true }
 nativeview-charts-web = { workspace = true, optional = true }
+nativeview-date-text = { workspace = true }
+nativeview-date-text-web = { workspace = true, optional = true }
 nativeview-gauge-web = { workspace = true, optional = true }
+nativeview-gestures = { workspace = true, features = ["view"] }
 nativeview-gestures-web = { workspace = true, optional = true }
 nativeview-glass-web = { workspace = true, optional = true }
 nativeview-gpu-canvas = { version = "=0.2.0", path = "../../packages/modules/gpu-canvas", default-features = false }
