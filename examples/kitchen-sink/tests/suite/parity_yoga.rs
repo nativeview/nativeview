@@ -182,6 +182,11 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
 
     let mut desktop_over_1px = 0usize;
     for &id in &node_ids {
+        if store.is_inline(id) {
+            assert_eq!(taffy_backend.layout_of(id), None, "inline node #{} must have no Taffy box", id.raw());
+            assert_eq!(yoga_backend.layout_of(id), None, "inline node #{} must have no Yoga box", id.raw());
+            continue;
+        }
         let tr = taffy_backend.layout_of(id).unwrap();
         let yr = yoga_backend.layout_of(id).unwrap();
         let max_d = (tr.x - yr.x)
@@ -222,6 +227,10 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
     taffy_backend.commit(store, &empty).unwrap();
     yoga_backend.commit(store, &empty).unwrap();
     for &id in &node_ids {
+        if store.is_inline(id) {
+            assert_eq!(yoga_backend.layout_of(id), None);
+            continue;
+        }
         let yr = yoga_backend.layout_of(id).unwrap();
         assert!(
             yr.x.is_finite()
@@ -253,6 +262,10 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
         .unwrap();
     assert_eq!(swapped_to_yoga.layout_engine().name(), "yoga");
     for &id in &node_ids {
+        if store.is_inline(id) {
+            assert_eq!(swapped_to_yoga.layout_of(id), None);
+            continue;
+        }
         let sr = swapped_to_yoga.layout_of(id).unwrap();
         let yr = yoga_backend.layout_of(id).unwrap();
         assert_rect_parity("kitchen_sink_after_incremental_swap_to_yoga", id, sr, yr);
@@ -264,6 +277,10 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
     swapped_to_dyn.commit(store, &empty).unwrap();
     assert_eq!(swapped_to_dyn.layout_engine().name(), "yoga");
     for &id in &node_ids {
+        if store.is_inline(id) {
+            assert_eq!(swapped_to_dyn.layout_of(id), None);
+            continue;
+        }
         let dr = swapped_to_dyn.layout_of(id).unwrap();
         let yr = yoga_backend.layout_of(id).unwrap();
         assert_rect_parity("kitchen_sink_after_empty_swap_to_dyn_yoga", id, dr, yr);
@@ -276,6 +293,11 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
     fresh_taffy.set_viewport(SurfaceId::ROOT, viewport);
     fresh_taffy.commit(store, changes).unwrap();
     for &id in &node_ids {
+        if store.is_inline(id) {
+            assert_eq!(swapped_back_taffy.layout_of(id), None);
+            assert_eq!(fresh_taffy.layout_of(id), None);
+            continue;
+        }
         let tr = swapped_back_taffy.layout_of(id).unwrap();
         let fr = fresh_taffy.layout_of(id).unwrap();
         assert_rect_parity("kitchen_sink_after_swap_back_to_taffy", id, tr, fr);
@@ -310,6 +332,11 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
     // any horizontal CSS §9.7 shrink divergence stays `<= 6.0px` on at most a few flex items.
     let mut mobile_resp_over_1px = 0usize;
     for &id in &m_full.created {
+        if m_store.is_inline(id) {
+            assert_eq!(m_taffy.layout_of(id), None);
+            assert_eq!(m_yoga.layout_of(id), None);
+            continue;
+        }
         let tr = m_taffy.layout_of(id).unwrap();
         let yr = m_yoga.layout_of(id).unwrap();
         let dx = (tr.x - yr.x).abs();
@@ -384,6 +411,11 @@ fn parity_kitchen_sink_forms_overlays_layout_and_vertical_slider() {
 
             full_changes.created.sort_unstable();
             for &id in &full_changes.created {
+                if store.is_inline(id) {
+                    assert_eq!(taffy.layout_of(id), None);
+                    assert_eq!(yoga.layout_of(id), None);
+                    continue;
+                }
                 let tr = taffy.layout_of(id).unwrap();
                 let yr = yoga.layout_of(id).unwrap();
                 let max_d = (tr.x - yr.x)
@@ -452,6 +484,11 @@ fn parity_kitchen_sink_forms_overlays_layout_and_vertical_slider() {
     taffy.commit(store, &full).unwrap();
     yoga.commit(store, &full).unwrap();
     for &id in &full.created {
+        if store.is_inline(id) {
+            assert_eq!(taffy.layout_of(id), None);
+            assert_eq!(yoga.layout_of(id), None);
+            continue;
+        }
         let tr = taffy.layout_of(id).unwrap();
         let yr = yoga.layout_of(id).unwrap();
         assert_rect_parity("vertical_slider_explicit_height_parity", id, tr, yr);

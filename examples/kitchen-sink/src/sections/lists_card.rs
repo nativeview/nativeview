@@ -40,6 +40,7 @@ fn column() -> TypedStyle {
         .gap(6.0)
         .padding_left(28.0)
         .min_width_px(200.0)
+        .flex_basis_px(200.0)
         .flex_grow(1.0)
         .font_size(theme.typography.ui.size)
         .color(theme.text.primary)
