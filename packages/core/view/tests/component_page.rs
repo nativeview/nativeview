@@ -26,7 +26,7 @@ mod with_origins {
     use nativeview_interop::traits::{use_trait, ColorScheme, HighContrast, TextScale, UiDensity};
     use nativeview_reactive::{provide_context, try_use_context, Callback, LocalSignal};
     use nativeview_store::NodeId;
-    use nativeview_style::{recipe, SemanticColor, ThemeOverride, ThemeValues};
+    use nativeview_style::{recipe, tw, SemanticColor, ThemeOverride, ThemeValues};
     use nativeview_style_live::{class_program, Code, Edit};
     use nativeview_tables::tables::{
         Accessibility, AriaRole, DebugId, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer,
@@ -171,6 +171,7 @@ mod with_origins {
             .component_page(&ComponentPageRequest::Open {
                 node_id: Some(first_metric.raw()),
                 defined: None,
+                stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
                 meta: None,
             })
@@ -378,6 +379,7 @@ mod with_origins {
             .component_page(&ComponentPageRequest::Open {
                 node_id: Some(oneshot.raw()),
                 defined: None,
+                stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
                 meta: Some(ComponentInfo {
                     name: "OneShotAction".into(),
@@ -424,6 +426,7 @@ mod with_origins {
             .component_page(&ComponentPageRequest::Open {
                 node_id: Some(generic.raw()),
                 defined: None,
+                stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
                 meta: None,
             })
@@ -439,6 +442,7 @@ mod with_origins {
             .component_page(&ComponentPageRequest::Open {
                 node_id: None,
                 defined: None,
+                stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
                 meta: Some(ComponentInfo {
                     name: "UnmountedDrawer".into(),
@@ -501,6 +505,7 @@ mod with_origins {
             .component_page(&ComponentPageRequest::Open {
                 node_id: Some(probe.raw()),
                 defined: None,
+                stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
                 meta: None,
             })
@@ -569,6 +574,7 @@ mod with_origins {
             .component_page(&ComponentPageRequest::Open {
                 node_id: Some(card.raw()),
                 defined: None,
+                stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
                 meta: None,
             })
@@ -625,6 +631,7 @@ mod with_origins {
             .component_page(&ComponentPageRequest::Open {
                 node_id: Some(app_btn.raw()),
                 defined: None,
+                stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
                 meta: None,
             })
@@ -721,6 +728,7 @@ mod with_origins {
             .component_page(&ComponentPageRequest::Open {
                 node_id: Some(app_btn.raw()),
                 defined: None,
+                stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
                 meta: None,
             })
@@ -759,8 +767,10 @@ mod with_origins {
             ))
             .unwrap();
         surface.reconcile(FrameId(3));
+        let preview_btn_live = find_by_test_id(&surface, "nv-comp-page-preview::danger-btn")
+            .expect("live preview button after interactive=true remount");
         let mut press_batch2 = EventBatchBuf::new();
-        press_batch2.push_press(SurfaceId::ROOT, preview_btn, TimestampUs(2), 0.0, 0.0);
+        press_batch2.push_press(SurfaceId::ROOT, preview_btn_live, TimestampUs(2), 0.0, 0.0);
         surface.dispatch_events(press_batch2.as_validated());
         assert_eq!(deleted.get(), 1, "interactive=true should allow clicking preview");
 
@@ -779,7 +789,7 @@ mod with_origins {
             "H6: Escape when focus is elsewhere must close the Component Page"
         );
 
-        // H6b: Escape handled with `prevent_default()` inside a preview cell must NOT close!
+        // H6b: Escape handled with `prevent_default()` inside an interactive preview cell must NOT close!
         let mut surface_swallow = ReactiveSurface::new(SurfaceId::ROOT, move || {
             let cb = Callback::new(|()| {});
             view! { DangerActionButton(on_delete: cb, swallow_esc: true) }
@@ -790,7 +800,11 @@ mod with_origins {
             .component_page(&ComponentPageRequest::Open {
                 node_id: Some(btn2.raw()),
                 defined: None,
-                surroundings: ComponentPageSurroundings::default(),
+                stack_index: None,
+                surroundings: ComponentPageSurroundings {
+                    interactive: true,
+                    ..ComponentPageSurroundings::default()
+                },
                 meta: None,
             })
             .unwrap();
@@ -894,6 +908,7 @@ mod with_origins {
             .component_page(&ComponentPageRequest::Open {
                 node_id: Some(rc_node.raw()),
                 defined: None,
+                stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
                 meta: None,
             })
@@ -907,6 +922,7 @@ mod with_origins {
             .component_page(&ComponentPageRequest::Open {
                 node_id: Some(card.raw()),
                 defined: None,
+                stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
                 meta: None,
             })
@@ -946,6 +962,643 @@ mod with_origins {
         assert_eq!(after_unmount.component, None);
         assert_eq!(after_unmount.active_uses, 0);
         assert!(after_unmount.axes.is_empty());
+    }
+
+    // --- #1: Inert preview suppresses Enter/typing/focus & Tab order; Interactive restores ---
+
+    #[component]
+    fn InteractiveFormItem(
+        on_press: Callback<()>,
+        on_change: Callback<()>,
+    ) -> impl View {
+        let on_key_press = on_press;
+        let on_focus_change = on_change;
+        Node::new()
+            .test_id("form-item")
+            .child(
+                Node::new()
+                    .test_id("form-btn")
+                    .aria(nativeview_view::AriaProps::new().role(nativeview_tables::tables::AriaRole::Button))
+                    .on_press(move |_| on_press.call(()))
+                    .on_key(InteractionEvent::KeyDown, move |cx| {
+                        if cx.event().key() == "Enter" {
+                            on_key_press.call(());
+                        }
+                    })
+                    .child(Text("Delete")),
+            )
+            .child(
+                Node::new()
+                    .test_id("form-input")
+                    .on_key(InteractionEvent::KeyDown, move |_| on_change.call(()))
+                    .on_focus(move |_| on_focus_change.call(()))
+                    .child(Text("Input")),
+            )
+    }
+
+    #[test]
+    fn inert_preview_blocks_keyboard_input_focus_and_tab_order_until_interactive() {
+        let pressed = Rc::new(Cell::new(0u32));
+        let changed = Rc::new(Cell::new(0u32));
+        let p_c = Rc::clone(&pressed);
+        let c_c = Rc::clone(&changed);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let on_p = Callback::new(move |()| p_c.set(p_c.get() + 1));
+            let on_c = Callback::new(move |()| c_c.set(c_c.get() + 1));
+            view! { InteractiveFormItem(on_press: on_p, on_change: on_c) }
+        });
+        surface.reconcile(FrameId(1));
+        let item = find_by_test_id(&surface, "form-item").unwrap();
+        surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(item.raw()),
+                defined: None,
+                stack_index: None,
+                surroundings: ComponentPageSurroundings::default(),
+                meta: None,
+            })
+            .unwrap();
+        surface.reconcile(FrameId(2));
+
+        let cell = find_by_test_id(&surface, "nv-comp-page-variant-Default").unwrap();
+        let preview_btn = collect_descendants(&surface, cell)
+            .into_iter()
+            .find(|&id| {
+                surface
+                    .store()
+                    .try_row::<DebugId>(id)
+                    .is_some_and(|d| d.test_id() == "nv-comp-page-preview::form-btn")
+            })
+            .expect("preview form-btn");
+        let preview_input = collect_descendants(&surface, cell)
+            .into_iter()
+            .find(|&id| {
+                surface
+                    .store()
+                    .try_row::<DebugId>(id)
+                    .is_some_and(|d| d.test_id() == "nv-comp-page-preview::form-input")
+            })
+            .expect("preview form-input");
+
+        // Inert preview nodes are completely non-focusable and non-tabbable!
+        assert!(!nativeview_engine::is_focusable_self(surface.store(), preview_btn));
+        assert!(!nativeview_engine::is_tabbable_self(surface.store(), preview_btn));
+        assert!(!nativeview_engine::is_focusable_self(surface.store(), preview_input));
+        assert!(!nativeview_engine::is_tabbable_self(surface.store(), preview_input));
+
+        // Enter on inert button + typing/focus on inert input MUST NOT fire app callbacks!
+        let mut batch = EventBatchBuf::new();
+        batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, preview_btn, TimestampUs(1), "Enter"));
+        batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, preview_input, TimestampUs(2), "a"));
+        surface.dispatch_events(batch.as_validated());
+        assert_eq!(pressed.get(), 0, "Enter on inert preview button must not fire on_press");
+        assert_eq!(changed.get(), 0, "typing on inert preview input must not fire on_change");
+
+        // Toggling interactive = true remounts preview cleanly with focusability & callbacks restored!
+        surface
+            .component_page(&ComponentPageRequest::UpdateSurroundings(
+                ComponentPageSurroundings {
+                    interactive: true,
+                    ..ComponentPageSurroundings::default()
+                },
+            ))
+            .unwrap();
+        surface.reconcile(FrameId(3));
+
+        let preview_btn_live = collect_descendants(&surface, cell)
+            .into_iter()
+            .find(|&id| {
+                surface
+                    .store()
+                    .try_row::<DebugId>(id)
+                    .is_some_and(|d| d.test_id() == "nv-comp-page-preview::form-btn")
+            })
+            .expect("live preview form-btn");
+        assert!(nativeview_engine::is_focusable_self(surface.store(), preview_btn_live));
+        assert!(nativeview_engine::is_tabbable_self(surface.store(), preview_btn_live));
+
+        let mut batch2 = EventBatchBuf::new();
+        batch2.push_key_down(KeyEventInput::new(
+            SurfaceId::ROOT,
+            preview_btn_live,
+            TimestampUs(3),
+            "Enter",
+        ));
+        surface.dispatch_events(batch2.as_validated());
+        assert_eq!(pressed.get(), 1, "interactive=true must re-enable Enter callback");
+    }
+
+    // --- #3: Non-ThemeProvider already-dark + HC-dark -> Light preservation ---
+
+    #[component]
+    fn TokenSample() -> impl View {
+        view! {
+            Node(test_id: "tok-card", class: "bg-card") {
+                Node(test_id: "tok-primary", class: "bg-primary") { Text("P") }
+            }
+        }
+    }
+
+    #[test]
+    fn non_theme_provider_preserves_already_dark_and_hc_dark_to_light_switch() {
+        let mut headless = HeadlessBackend::new();
+        headless.set_viewport(
+            SurfaceId::ROOT,
+            Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 },
+        );
+
+        // 3a: Custom dark card + clicking "Dark" (`dark: Some(true)`) preserves custom card color!
+        let custom_card = ColorRgba::rgb(24, 34, 52);
+        let mut ov = ThemeOverride::new();
+        ov.colors[SemanticColor::Card.index()] = Some(custom_card);
+        let custom_dark = ThemeValues::dark().with_override(&ov);
+
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            ScopedTheme::new(custom_dark.clone()).children(view! { TokenSample() })
+        });
+        let c1 = surface.reconcile(FrameId(1)).clone();
+        headless.commit(surface.store(), &c1).unwrap();
+        let app_card = find_by_test_id(&surface, "tok-card").unwrap();
+        let expected_card_bg = headless.effective_visual(surface.store(), app_card).background;
+
+        surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(app_card.raw()),
+                defined: None,
+                stack_index: None,
+                surroundings: ComponentPageSurroundings {
+                    dark: Some(true),
+                    ..ComponentPageSurroundings::default()
+                },
+                meta: None,
+            })
+            .unwrap();
+        let c2 = surface.reconcile(FrameId(2)).clone();
+        headless.commit(surface.store(), &c2).unwrap();
+        let overlay = find_by_test_id(&surface, "nv-comp-page-overlay").unwrap();
+        let prev_card = collect_descendants(&surface, overlay)
+            .into_iter()
+            .find(|&id| {
+                surface
+                    .store()
+                    .try_row::<DebugId>(id)
+                    .is_some_and(|d| d.test_id() == "nv-comp-page-preview::tok-card")
+            })
+            .unwrap();
+        assert_eq!(
+            headless.effective_visual(surface.store(), prev_card).background,
+            expected_card_bg,
+            "clicking Dark on an already-dark app must preserve its custom card color verbatim"
+        );
+
+        // 3b & 3c: HC-dark app + clicking "Light" (`dark: Some(false), high_contrast: None`)
+        // preserves high contrast AND switches pale HC-dark primary to HC-light primary!
+        let mut surface_hc = ReactiveSurface::new(SurfaceId::ROOT, || {
+            ScopedTheme::new(ThemeValues::high_contrast_dark()).children(view! { TokenSample() })
+        });
+        let c3 = surface_hc.reconcile(FrameId(1)).clone();
+        headless.commit(surface_hc.store(), &c3).unwrap();
+        let hc_card = find_by_test_id(&surface_hc, "tok-card").unwrap();
+        surface_hc
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(hc_card.raw()),
+                defined: None,
+                stack_index: None,
+                surroundings: ComponentPageSurroundings {
+                    dark: Some(false),
+                    high_contrast: None,
+                    ..ComponentPageSurroundings::default()
+                },
+                meta: None,
+            })
+            .unwrap();
+        let c4 = surface_hc.reconcile(FrameId(2)).clone();
+        headless.commit(surface_hc.store(), &c4).unwrap();
+        let ov_hc = find_by_test_id(&surface_hc, "nv-comp-page-overlay").unwrap();
+        let prev_prim = collect_descendants(&surface_hc, ov_hc)
+            .into_iter()
+            .find(|&id| {
+                surface_hc
+                    .store()
+                    .try_row::<DebugId>(id)
+                    .is_some_and(|d| d.test_id() == "nv-comp-page-preview::tok-primary")
+            })
+            .unwrap();
+        let hc_light_prim = ThemeValues::high_contrast_light().color(SemanticColor::Primary);
+        let actual_prim = headless.effective_visual(surface_hc.store(), prev_prim).background;
+        assert_eq!(
+            actual_prim,
+            hc_light_prim,
+            "HC-dark switched to Light must preserve HC and use HC-light primary (not pale dark primary)"
+        );
+    }
+
+    // --- #5: Per-cell panic containment ---
+
+    #[component]
+    fn PanickingCompactCard(variant: MetricCardVariant) -> impl View {
+        if variant == MetricCardVariant::Compact {
+            panic!("boom compact");
+        }
+        view! { Node(test_id: "safe-card") { Text("OK") } }
+    }
+
+    #[test]
+    fn per_cell_panic_containment_renders_error_card_without_crashing_overlay() {
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+            view! { PanickingCompactCard(variant: MetricCardVariant::Default) }
+        });
+        surface.reconcile(FrameId(1));
+        let app_node = find_by_test_id(&surface, "safe-card").unwrap();
+        surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(app_node.raw()),
+                defined: None,
+                stack_index: None,
+                surroundings: ComponentPageSurroundings::default(),
+                meta: None,
+            })
+            .unwrap();
+        surface.reconcile(FrameId(2));
+
+        let default_cell = find_by_test_id(&surface, "nv-comp-page-variant-Default").unwrap();
+        let compact_cell = find_by_test_id(&surface, "nv-comp-page-variant-Compact").unwrap();
+        assert!(subtree_has_text(&surface, default_cell, "OK"));
+        assert!(subtree_has_test_id(&surface, compact_cell, "nv-comp-page-cell-error"));
+        assert!(subtree_has_text(&surface, compact_cell, "Render panic: boom compact"));
+    }
+
+    // --- #7: Forced pseudo-state survives component's own reactive signal update ---
+
+    #[component]
+    fn ReactiveHoverChip(urgent: LocalSignal<bool>) -> impl View {
+        let cls = move || {
+            if urgent.get() {
+                tw!("bg-destructive hover:bg-primary text-foreground px-3 py-1")
+            } else {
+                tw!("bg-card hover:bg-primary text-foreground px-3 py-1")
+            }
+        };
+        view! {
+            Node(test_id: "reactive-hover-chip", class: cls) { Text("Chip") }
+        }
+    }
+
+    #[test]
+    fn forced_pseudo_state_survives_component_own_signal_updates() {
+        let urgent_slot: Rc<Cell<Option<LocalSignal<bool>>>> = Rc::new(Cell::new(None));
+        let u_init = Rc::clone(&urgent_slot);
+        let mut headless = HeadlessBackend::new();
+        headless.set_viewport(
+            SurfaceId::ROOT,
+            Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 },
+        );
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let sig = LocalSignal::new(false);
+            u_init.set(Some(sig));
+            ScopedTheme::new(ThemeValues::light()).children(view! { ReactiveHoverChip(urgent: sig) })
+        });
+        let c1 = surface.reconcile(FrameId(1)).clone();
+        headless.commit(surface.store(), &c1).unwrap();
+        let chip = find_by_test_id(&surface, "reactive-hover-chip").unwrap();
+        surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(chip.raw()),
+                defined: None,
+                stack_index: None,
+                surroundings: ComponentPageSurroundings::default(),
+                meta: None,
+            })
+            .unwrap();
+        let c2 = surface.reconcile(FrameId(2)).clone();
+        headless.commit(surface.store(), &c2).unwrap();
+
+        // Toggle component's own signal so its reactive class rewrites `bg-destructive`!
+        surface.run_in_runtime(|| urgent_slot.get().unwrap().set(true));
+        let c3 = surface.reconcile(FrameId(3)).clone();
+        headless.commit(surface.store(), &c3).unwrap();
+
+        let def_cell = find_by_test_id(&surface, "nv-comp-page-pseudo-default").unwrap();
+        let hov_cell = find_by_test_id(&surface, "nv-comp-page-pseudo-hover").unwrap();
+        let find_chip = |root| {
+            collect_descendants(&surface, root)
+                .into_iter()
+                .find(|&id| {
+                    surface
+                        .store()
+                        .try_row::<DebugId>(id)
+                        .is_some_and(|d| d.test_id() == "nv-comp-page-preview::reactive-hover-chip")
+                })
+                .unwrap()
+        };
+        assert_ne!(
+            headless.effective_visual(surface.store(), find_chip(def_cell)).background,
+            headless.effective_visual(surface.store(), find_chip(hov_cell)).background,
+            "Hover forced pseudo-state must remain distinct from Default after component signal update"
+        );
+    }
+
+    // --- #8: Dynamic `Show` children mounted later inside preview stay excluded from active_uses & sanitized ---
+
+    #[component]
+    fn InnerBadge() -> impl View {
+        Node::new()
+            .debug_id("late-dom-id")
+            .test_id("late-badge")
+            .child(Text("Late"))
+    }
+
+    #[component]
+    fn DynamicShowCard(show: LocalSignal<bool>) -> impl View {
+        Node::new()
+            .test_id("dyn-card")
+            .child(Show::new(move || show.get(), || view! { InnerBadge() }))
+    }
+
+    #[test]
+    fn dynamic_show_children_mounted_later_in_preview_stay_sanitized_and_uncounted() {
+        let show_slot: Rc<Cell<Option<LocalSignal<bool>>>> = Rc::new(Cell::new(None));
+        let s_init = Rc::clone(&show_slot);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let show = LocalSignal::new(false);
+            s_init.set(Some(show));
+            view! { DynamicShowCard(show: show) }
+        });
+        surface.reconcile(FrameId(1));
+        let card = find_by_test_id(&surface, "dyn-card").unwrap();
+        surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(card.raw()),
+                defined: None,
+                stack_index: None,
+                surroundings: ComponentPageSurroundings::default(),
+                meta: None,
+            })
+            .unwrap();
+        surface.reconcile(FrameId(2));
+
+        // Now flip `show = true` AFTER the Component Page is open!
+        surface.run_in_runtime(|| show_slot.get().unwrap().set(true));
+        surface.reconcile(FrameId(3));
+
+        // 1. Only ONE raw `id == "late-dom-id"` and ONE raw `test_id == "late-badge"` (the real app's!).
+        let raw_dom_ids = surface
+            .store()
+            .live_nodes()
+            .filter(|&id| surface.store().try_row::<DebugId>(id).is_some_and(|d| d.id() == "late-dom-id"))
+            .count();
+        let raw_tids = surface
+            .store()
+            .live_nodes()
+            .filter(|&id| surface.store().try_row::<DebugId>(id).is_some_and(|d| d.test_id() == "late-badge"))
+            .count();
+        assert_eq!(raw_dom_ids, 1, "preview Show children must have DebugId::id stripped");
+        assert_eq!(raw_tids, 1, "preview Show children must have DebugId::test_id prefixed");
+
+        // 2. Opening Component Page on `InnerBadge` reports `active_uses == 1`, NOT inflated by preview clones!
+        let app_badge = find_by_test_id(&surface, "late-badge").unwrap();
+        let st = surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(app_badge.raw()),
+                defined: None,
+                stack_index: None,
+                surroundings: ComponentPageSurroundings::default(),
+                meta: None,
+            })
+            .unwrap();
+        assert_eq!(st.component.as_deref(), Some("InnerBadge"));
+        assert_eq!(st.active_uses, 1, "preview Show children must not pollute active_uses");
+    }
+
+    // --- #9 & #10: Custom `"close"` event, modal Escape priority over app global handler, and Tab trap ---
+
+    #[test]
+    fn overlay_handles_custom_close_modal_escape_priority_and_tab_focus_trap() {
+        let app_esc_hits = Rc::new(Cell::new(0u32));
+        let esc_c = Rc::clone(&app_esc_hits);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            Node::new()
+                .test_id("app-global-esc")
+                .global_key_target(true)
+                .on_key(InteractionEvent::KeyDown, move |cx| {
+                    if cx.event().key() == "Escape" {
+                        esc_c.set(esc_c.get() + 1);
+                        cx.prevent_default();
+                    }
+                })
+                .child(view! { TokenSample() })
+        });
+        surface.reconcile(FrameId(1));
+        let card = find_by_test_id(&surface, "tok-card").unwrap();
+
+        // Open Component Page AFTER app registered its global Escape listener.
+        surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(card.raw()),
+                defined: None,
+                stack_index: None,
+                surroundings: ComponentPageSurroundings::default(),
+                meta: None,
+            })
+            .unwrap();
+        surface.reconcile(FrameId(2));
+        let overlay = find_by_test_id(&surface, "nv-comp-page-overlay").unwrap();
+        let btn_interactive = find_by_test_id(&surface, "nv-comp-page-interactive").unwrap();
+        let btn_close = find_by_test_id(&surface, "nv-comp-page-close").unwrap();
+
+        // #10: Tab / Shift+Tab wraps strictly inside the overlay (Interactive <-> Close) with prevent_default!
+        let mut tab1 = EventBatchBuf::new();
+        tab1.push_key_down(KeyEventInput::new(SurfaceId::ROOT, btn_interactive, TimestampUs(1), "Tab"));
+        surface.dispatch_events(tab1.as_validated());
+        assert_eq!(surface.take_key_outcome(), nativeview_abi::KeyOutcome::DefaultPrevented);
+        surface.reconcile(FrameId(3));
+        assert!(
+            surface
+                .store()
+                .try_row::<nativeview_tables::tables::Interaction>(btn_close)
+                .is_some_and(|i| i.autofocus()),
+            "Tab from Interactive must move focus to Close"
+        );
+
+        let mut tab2 = EventBatchBuf::new();
+        tab2.push_key_down(KeyEventInput::new(SurfaceId::ROOT, btn_close, TimestampUs(2), "Tab"));
+        surface.dispatch_events(tab2.as_validated());
+        surface.reconcile(FrameId(4));
+        assert!(
+            surface
+                .store()
+                .try_row::<nativeview_tables::tables::Interaction>(btn_interactive)
+                .is_some_and(|i| i.autofocus()),
+            "Tab from last focusable control (Close) must wrap back to first (Interactive)"
+        );
+
+        let mut shift_tab = EventBatchBuf::new();
+        let mut st_input = KeyEventInput::new(SurfaceId::ROOT, btn_interactive, TimestampUs(3), "Tab");
+        st_input.flags = nativeview_abi::EventFlags::MOD_SHIFT;
+        shift_tab.push_key_down(st_input);
+        surface.dispatch_events(shift_tab.as_validated());
+        surface.reconcile(FrameId(5));
+        assert!(
+            surface
+                .store()
+                .try_row::<nativeview_tables::tables::Interaction>(btn_close)
+                .is_some_and(|i| i.autofocus()),
+            "Shift+Tab from first control must wrap back to last (Close)"
+        );
+
+        // #9a: Modal Escape priority — pressing Escape closes Component Page without firing app handler!
+        let mut esc_batch = EventBatchBuf::new();
+        esc_batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, NodeId::NULL, TimestampUs(4), "Escape"));
+        surface.dispatch_events(esc_batch.as_validated());
+        surface.reconcile(FrameId(6));
+        assert!(find_by_test_id(&surface, "nv-comp-page-overlay").is_none());
+        assert_eq!(
+            app_esc_hits.get(),
+            0,
+            "modal Component Page must consume Escape before earlier app-level global Escape handlers"
+        );
+
+        // #9b: Re-open and dispatch host custom `"close"` event -> closes cleanly!
+        surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(card.raw()),
+                defined: None,
+                stack_index: None,
+                surroundings: ComponentPageSurroundings::default(),
+                meta: None,
+            })
+            .unwrap();
+        surface.reconcile(FrameId(7));
+        let overlay2 = find_by_test_id(&surface, "nv-comp-page-overlay").unwrap();
+        let mut close_ev = EventBatchBuf::new();
+        close_ev.push_custom(SurfaceId::ROOT, overlay2, TimestampUs(5), "close", &[]);
+        surface.dispatch_events(close_ev.as_validated());
+        surface.reconcile(FrameId(8));
+        assert!(
+            find_by_test_id(&surface, "nv-comp-page-overlay").is_none(),
+            "custom `close` event must close the Component Page overlay"
+        );
+        let _ = overlay;
+    }
+
+    // --- #11: Wrapper around Rc succeeds Rc::try_unwrap; 100-row list captures once ---
+
+    #[derive(Clone)]
+    struct WrapRc(Rc<String>);
+
+    #[component]
+    fn WrappedRcConsumer(wrapped: WrapRc, ok: Rc<Cell<bool>>) -> impl View {
+        ok.set(Rc::try_unwrap(wrapped.0).is_ok());
+        view! { Node(test_id: "wrap-rc-node") { Text("WrapRc") } }
+    }
+
+    #[component]
+    fn ListRowCard(label: String, #[prop(default = false)] pinned: bool) -> impl View {
+        let _ = pinned;
+        view! { Node(test_id: "list-row") { Text(label) } }
+    }
+
+    #[test]
+    fn wrapper_rc_try_unwrap_succeeds_and_list_captures_once_per_call_site() {
+        let unwrapped_ok = Rc::new(Cell::new(false));
+        let ok_c = Rc::clone(&unwrapped_ok);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let wrap = WrapRc(Rc::new("owned".to_owned()));
+            let mut rows = Vec::with_capacity(100);
+            for i in 0..100 {
+                rows.push(AnyView::new(view! { ListRowCard(label: format!("Row {i}")) }));
+            }
+            Node::new()
+                .child(view! { WrappedRcConsumer(wrapped: wrap, ok: ok_c) })
+                .children(rows)
+        });
+        surface.reconcile(FrameId(1));
+
+        assert!(
+            unwrapped_ok.get(),
+            "arbitrary non-Copy user struct wrapping Rc must NOT be cloned during capture"
+        );
+        // Only 2 captures total: 1 for WrappedRcConsumer + 1 for all 100 ListRowCard siblings!
+        let cap_count = surface.component_trace().expect("trace").captured_count();
+        assert_eq!(cap_count, 2, "100 list rows at one call site must capture only once");
+
+        // Opening Component Page on the 50th row still reuses the call-site capture cleanly!
+        let fiftieth = surface
+            .store()
+            .live_nodes()
+            .filter(|&id| surface.store().try_row::<DebugId>(id).is_some_and(|d| d.test_id() == "list-row"))
+            .nth(50)
+            .expect("50th row");
+        let st = surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(fiftieth.raw()),
+                defined: None,
+                stack_index: None,
+                surroundings: ComponentPageSurroundings::default(),
+                meta: None,
+            })
+            .unwrap();
+        assert!(st.repeatable);
+        assert_eq!(st.active_uses, 100);
+    }
+
+    // --- LOW #14: Stacked same-component frames (`Wrap > Wrap`) distinguish stack_index ---
+
+    #[component]
+    fn NestedBox(tag: TextProp, children: AnyView) -> impl View {
+        Node::new()
+            .test_id("nested-box")
+            .child(Text(tag))
+            .child(children)
+    }
+
+    #[test]
+    fn stacked_same_component_frames_select_distinct_frame_by_stack_index() {
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+            view! {
+                NestedBox(tag: "OUTER_TAG") {
+                    NestedBox(tag: "INNER_TAG") {
+                        Node(test_id: "deep-leaf") { Text("Leaf") }
+                    }
+                }
+            }
+        });
+        surface.reconcile(FrameId(1));
+        let leaf = find_by_test_id(&surface, "deep-leaf").unwrap();
+        let stack = surface.origin_of(leaf, false).components;
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[0].name, "NestedBox");
+        assert_eq!(stack[1].name, "NestedBox");
+
+        // stack_index: Some(0) -> OUTER_TAG
+        surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(leaf.raw()),
+                defined: stack[0].defined.clone(),
+                stack_index: Some(0),
+                surroundings: ComponentPageSurroundings::default(),
+                meta: None,
+            })
+            .unwrap();
+        surface.reconcile(FrameId(2));
+        let ov0 = find_by_test_id(&surface, "nv-comp-page-overlay").unwrap();
+        assert!(subtree_has_text(&surface, ov0, "OUTER_TAG"));
+        assert!(!subtree_has_text(&surface, ov0, "INNER_TAG"));
+
+        // stack_index: Some(1) -> INNER_TAG
+        surface
+            .component_page(&ComponentPageRequest::Open {
+                node_id: Some(leaf.raw()),
+                defined: stack[1].defined.clone(),
+                stack_index: Some(1),
+                surroundings: ComponentPageSurroundings::default(),
+                meta: None,
+            })
+            .unwrap();
+        surface.reconcile(FrameId(3));
+        let ov1 = find_by_test_id(&surface, "nv-comp-page-overlay").unwrap();
+        assert!(subtree_has_text(&surface, ov1, "INNER_TAG"));
+        assert!(!subtree_has_text(&surface, ov1, "OUTER_TAG"));
     }
 }
 

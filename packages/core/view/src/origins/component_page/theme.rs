@@ -79,9 +79,16 @@ pub(super) fn resolve_stage_theme(
         return base_inherited;
     }
 
-    let inherited_dark = is_theme_dark(&base_inherited);
+    let inherited_dark = base_inherited.is_dark || is_theme_dark(&base_inherited);
+    let inherited_hc = base_inherited.high_contrast;
     let target_dark = s.dark.unwrap_or(inherited_dark);
-    let target_hc = s.high_contrast.unwrap_or(false);
+    let target_hc = s.high_contrast.unwrap_or(inherited_hc);
+
+    // If the requested polarity and contrast already match the inherited theme (e.g. clicking
+    // "Dark" on an already-dark app with custom card/brand tokens), preserve it verbatim.
+    if target_dark == inherited_dark && target_hc == inherited_hc {
+        return base_inherited;
+    }
 
     let mut target = match (target_dark, target_hc) {
         (true, true) => ThemeValues::high_contrast_dark(),
@@ -90,12 +97,14 @@ pub(super) fn resolve_stage_theme(
         (false, false) => ThemeValues::light(),
     };
 
-    // Preserve app-customized brand accent tokens when switching polarity if the app customized
-    // them away from the stock palette of its own polarity.
-    let stock_inherited = if inherited_dark {
-        ThemeValues::dark()
-    } else {
-        ThemeValues::light()
+    // Compare against the matching inherited baseline `(inherited_dark, inherited_hc)` so
+    // non-customized HC-dark tokens (e.g. pale primary) switch cleanly to HC-light tokens while
+    // genuinely app-customized brand tokens carry over when not in forced high contrast.
+    let stock_inherited = match (inherited_dark, inherited_hc) {
+        (true, true) => ThemeValues::high_contrast_dark(),
+        (true, false) => ThemeValues::dark(),
+        (false, true) => ThemeValues::high_contrast_light(),
+        (false, false) => ThemeValues::light(),
     };
     let mut ov = ThemeOverride::new();
     let mut has_brand_override = false;

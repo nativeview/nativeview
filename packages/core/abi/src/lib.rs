@@ -449,6 +449,18 @@ impl VariantCases for bool {
     }
 }
 
+/// Marker trait for owned non-`Copy` input types that are safe to clone when Studio's Component
+/// Page repeats a mounted `#[component]` (`String`, `Cow<'static, str>`, `StyleSpec`,
+/// `TypedStyle`, `ChildrenFn`, and `recipe!`-generated `*Slots` structs).
+///
+/// Arbitrary unknown non-`Copy` user structs intentionally do NOT implement this trait so dev
+/// recording never clones wrappers around `Rc`/`Arc` or perturbs `Rc::try_unwrap`.
+pub trait RepeatableInput: Clone + 'static {}
+
+impl RepeatableInput for std::string::String {}
+impl RepeatableInput for std::borrow::Cow<'static, str> {}
+impl<T: RepeatableInput> RepeatableInput for Option<T> {}
+
 /// Implements [`VariantCases`] for a unit-variant `Copy + PartialEq + 'static` enum.
 #[macro_export]
 macro_rules! impl_variant_cases {

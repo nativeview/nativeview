@@ -1,32 +1,84 @@
-//! Data-only fallback view, isolated per-cell preview mounts, forced pseudo-state cells, and
-//! preview `id`/`test_id` sanitization for the Component Page overlay.
+//! Isolated per-cell preview mounts, per-cell panic containment, forced pseudo-state cells,
+//! inert focus/Tab stripping, and preview `id`/`test_id` sanitization for the Component Page.
 
+use core::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_engine::devtools::{
     ComponentPageSurroundings, PSEUDO_ACTIVE, PSEUDO_DISABLED, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE,
     PSEUDO_HOVER,
 };
 use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
-    try_use_context, untrack, ReadSignal,
+    is_scope_alive, on_node_cleanup_in_scope, try_use_context, untrack, ReadSignal, ScopeId,
 };
 use nativeview_store::{FlatResource, NodeId, RowPatch, RowPatchView, Transaction};
 use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::{
     style_rules_of, visit_state_style_rules_in_cascade, InteractionState,
 };
-use nativeview_tables::tables::{DebugId, Interaction, PointerEvents};
+use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Interaction, PointerEvents};
 
 use super::super::capture::ComponentPageMountGuard;
-use super::super::edits::watch_edits;
-use super::theme::PageChrome;
-use super::ui::{ComponentPageViewSpec, MONO_FONT};
+use super::ui::MONO_FONT;
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
 use crate::node::{Node, Text};
-use crate::theme::{use_style_env, ThemeScope};
 use crate::view::{AnyView, View};
+
+#[derive(Default)]
+struct CellRegistryInner {
+    wrappers: Vec<NodeId>,
+    forced: Vec<(NodeId, u8)>,
+}
+
+/// Per-overlay registry of mounted preview wrappers and forced pseudo-state cells, synced at the
+/// end of every `reconcile` pass so dynamic `Show` children get sanitized and reactive signal
+/// updates inside previewed components never wipe forced pseudo-states.
+#[derive(Clone, Default)]
+pub(super) struct ComponentPageCellRegistry(Rc<RefCell<CellRegistryInner>>);
+
+impl ComponentPageCellRegistry {
+    fn register(&self, wrapper: NodeId, pseudo_mask: u8) {
+        let mut inner = self.0.borrow_mut();
+        if !inner.wrappers.contains(&wrapper) {
+            inner.wrappers.push(wrapper);
+        }
+        if pseudo_mask != 0 && !inner.forced.iter().any(|&(w, _)| w == wrapper) {
+            inner.forced.push((wrapper, pseudo_mask));
+        }
+    }
+
+    fn unregister(&self, wrapper: NodeId) {
+        let mut inner = self.0.borrow_mut();
+        inner.wrappers.retain(|&w| w != wrapper);
+        inner.forced.retain(|&(w, _)| w != wrapper);
+    }
+}
+
+/// Re-sanitizes all active preview wrappers (catching dynamically mounted `Show`/`For` children)
+/// and re-applies forced pseudo-states on top of any signal/theme/edit style rewrites from the
+/// current reconcile pass.
+pub(super) fn sync_active_cells(
+    tx: &mut Transaction<'_>,
+    registry: &ComponentPageCellRegistry,
+    interactive: bool,
+) {
+    let (wrappers, forced) = {
+        let inner = registry.0.borrow();
+        (inner.wrappers.clone(), inner.forced.clone())
+    };
+    for wrapper in wrappers {
+        if tx.store().is_live(wrapper) {
+            sanitize_preview_subtree(tx, wrapper, interactive);
+        }
+    }
+    for (wrapper, mask) in forced {
+        if tx.store().is_live(wrapper) {
+            apply_forced_pseudo_subtree(tx, wrapper, mask, pseudo_mask_to_interaction_state(mask));
+        }
+    }
+}
 
 /// Marker `test_id` on an inert preview cell wrapper so [`crate::events::EventRegistry`]
 /// suppresses pointer/press events targeting nodes inside non-interactive preview cells even
@@ -37,224 +89,37 @@ pub(crate) const INERT_PREVIEW_TEST_ID: &str = "nv-comp-page-preview-inert";
 /// `find_by_test_id` lookups and DOM queries never collide with preview clones.
 pub(crate) const PREVIEW_TEST_ID_PREFIX: &str = "nv-comp-page-preview::";
 
-pub(super) fn build_data_only_view<P: Fn() -> PageChrome + Copy + 'static>(
-    spec: &ComponentPageViewSpec,
-    missing_inputs: &[&'static str],
-    pal: P,
-) -> AnyView {
-    let mut blocks: Vec<AnyView> = Vec::new();
-
-    let banner_msg = if !missing_inputs.is_empty() {
-        format!(
-            "Data-only view — non-repeatable inputs: {}",
-            missing_inputs.join(", ")
-        )
-    } else {
-        "Data-only view — component is not currently mounted on screen.".to_owned()
-    };
-    blocks.push(AnyView::passed_on(
-        Node::new()
-            .test_id("nv-comp-page-missing-inputs")
-            .style(move || {
-                let p = pal();
-                TypedStyle::new()
-                    .padding_xy(12.0, 10.0)
-                    .border_radius(8.0)
-                    .border_width(1.0)
-                    .border_color(p.warn_border)
-                    .bg(p.warn_bg)
-                    .font_size(12.0)
-                    .text_color(p.warn_text)
-            })
-            .child(Text(banner_msg)),
-    ));
-
-    if let Some(meta) = spec.meta.as_ref() {
-        if !meta.props.is_empty() {
-            let rows: Vec<AnyView> = meta
-                .props
-                .iter()
-                .map(|prop| {
-                    let req = if prop.required {
-                        "required".to_owned()
-                    } else if let Some(ref def) = prop.default {
-                        format!("default = {def}")
-                    } else {
-                        "optional".to_owned()
-                    };
-                    data_row(format!("{}: {}", prop.name, prop.ty), req, pal)
-                })
-                .collect();
-            blocks.push(data_section("nv-comp-page-meta-props", "Props", rows, pal));
-        }
-
-        if let Some(ref recipe) = meta.recipe {
-            let mut rows = vec![data_row(
-                format!("Recipe {}", recipe.name),
-                format!("slots: {}", recipe.slots.join(", ")),
-                pal,
-            )];
-            for ax in &recipe.axes {
-                rows.push(data_row(
-                    format!("{}: {}", ax.name, ax.enum_name),
-                    ax.cases.join(" | "),
-                    pal,
-                ));
-            }
-            blocks.push(data_section("nv-comp-page-meta-recipe", "Recipe & Axes", rows, pal));
-        }
-
-        if !meta.uses.is_empty() {
-            let rows: Vec<AnyView> = meta
-                .uses
-                .iter()
-                .map(|u| {
-                    let args_str = u
-                        .args
-                        .iter()
-                        .map(|(k, v)| format!("{k}: {v}"))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    data_row(format!("{}:{}:{}", u.file, u.line, u.col), args_str, pal)
-                })
-                .collect();
-            blocks.push(data_section("nv-comp-page-meta-uses", "Uses", rows, pal));
-        }
-
-        if !meta.shared.is_empty() {
-            let rows: Vec<AnyView> = meta
-                .shared
-                .iter()
-                .map(|s| data_row(s.to_string(), s.code.clone().unwrap_or_default(), pal))
-                .collect();
-            blocks.push(data_section("nv-comp-page-meta-shared", "Shared Styles", rows, pal));
-        }
-    }
-
-    AnyView::passed_on(
-        Node::new()
-            .test_id("nv-comp-page-data-only")
-            .style(TypedStyle::new().flex_col().gap(14.0).width_pct(100.0))
-            .children(blocks),
-    )
-}
-
-fn data_section<P: Fn() -> PageChrome + Copy + 'static>(
-    test_id: &'static str,
-    title: &'static str,
-    rows: Vec<AnyView>,
-    pal: P,
-) -> AnyView {
-    AnyView::passed_on(
-        Node::new()
-            .test_id(test_id)
-            .style(move || {
-                let p = pal();
-                TypedStyle::new()
-                    .flex_col()
-                    .gap(6.0)
-                    .padding(12.0)
-                    .border_radius(8.0)
-                    .border_width(1.0)
-                    .border_color(p.border)
-                    .bg(p.card_bg)
-            })
-            .child(
-                Node::new()
-                    .style(move || {
-                        TypedStyle::new()
-                            .font_size(11.5)
-                            .font_weight(600)
-                            .text_color(pal().text_muted)
-                    })
-                    .child(Text(title)),
-            )
-            .children(rows),
-    )
-}
-
-fn data_row<P: Fn() -> PageChrome + Copy + 'static>(
-    left: String,
-    right: String,
-    pal: P,
-) -> AnyView {
-    AnyView::passed_on(
-        Node::new()
-            .style(
-                TypedStyle::new()
-                    .flex_row()
-                    .align_items(FlexAlign::Center)
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .gap(12.0),
-            )
-            .child(
-                Node::new()
-                    .style(move || {
-                        TypedStyle::new()
-                            .font_family(MONO_FONT)
-                            .font_size(11.0)
-                            .text_color(pal().text)
-                    })
-                    .child(Text(left)),
-            )
-            .child(
-                Node::new()
-                    .style(move || {
-                        TypedStyle::new()
-                            .font_family(MONO_FONT)
-                            .font_size(10.5)
-                            .text_color(pal().text_muted)
-                    })
-                    .child(Text(right)),
-            ),
-    )
-}
-
 /// Mounts a component factory output inside its own dedicated child reactive scope
 /// (preventing `provide_context(...)` from leaking into sibling cells), guarded by
-/// [`ComponentPageMountGuard`], with inert-by-default pointer gating and preview `id`/`test_id`
-/// sanitization.
-pub(super) struct GuardedMount<F> {
-    factory: F,
+/// [`ComponentPageMountGuard`] and per-cell `catch_unwind` panic containment, with inert-by-default
+/// pointer/keyboard/Tab gating and preview `id`/`test_id` sanitization.
+pub(super) struct GuardedMount {
+    factory: Rc<dyn Fn() -> AnyView>,
     surroundings: ReadSignal<ComponentPageSurroundings>,
 }
 
-impl<F: FnOnce() -> AnyView> GuardedMount<F> {
+impl GuardedMount {
     pub(super) fn new(
         surroundings: ReadSignal<ComponentPageSurroundings>,
-        factory: F,
+        factory: impl Fn() -> AnyView + 'static,
     ) -> Self {
         Self {
-            factory,
+            factory: Rc::new(factory),
             surroundings,
         }
     }
 }
 
-impl<F: FnOnce() -> AnyView> View for GuardedMount<F> {
+impl View for GuardedMount {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let Some(cell_scope) = create_child_scope(current_scope_id()) else {
-            return;
-        };
-        let wrapper = mount_preview_wrapper(cx, target, cell_scope, self.surroundings);
-        let mut buf = smallvec::SmallVec::<[NodeId; 8]>::new();
-        let mut promoted = None;
-        in_scope(cell_scope, || {
-            let _guard = ComponentPageMountGuard::enter();
-            let mut child_target = ChildTarget::direct(wrapper, &mut buf, &mut promoted);
-            (self.factory)().mount(cx, &mut child_target);
-        });
-        finish_preview_children(cx, wrapper, &buf, promoted.is_some());
-        cx.on_node_post_mount(wrapper, move |tx| {
-            sanitize_preview_subtree(tx, wrapper);
-        });
+        mount_managed_preview_cell(cx, target, self.surroundings, self.factory, 0);
     }
 }
 
 /// Mounts a component instance in its own isolated child scope under a forced pseudo-state
-/// (`PSEUDO_HOVER`, `PSEUDO_ACTIVE`, `PSEUDO_FOCUS`, `PSEUDO_DISABLED`) and re-applies matching
-/// `StyleRules` patches after initial mount, Tier-1 live `SourceEdits`, and theme/surroundings
-/// changes so forced states stay intact across light/dark and contrast toggles.
+/// (`PSEUDO_HOVER`, `PSEUDO_ACTIVE`, `PSEUDO_FOCUS`, `PSEUDO_DISABLED`) with per-cell panic
+/// containment and end-of-reconcile re-application so forced states survive theme switches, live
+/// edits, and the component's own reactive signal updates.
 pub(super) struct ForcedPseudoCell {
     pub(super) pseudo_mask: u8,
     pub(super) surroundings: ReadSignal<ComponentPageSurroundings>,
@@ -263,70 +128,207 @@ pub(super) struct ForcedPseudoCell {
 
 impl View for ForcedPseudoCell {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let Some(cell_scope) = create_child_scope(current_scope_id()) else {
-            return;
-        };
-        let wrapper = mount_preview_wrapper(cx, target, cell_scope, self.surroundings);
-
-        let mut buf = smallvec::SmallVec::<[NodeId; 8]>::new();
-        let mut promoted = None;
-        in_scope(cell_scope, || {
-            let _guard = ComponentPageMountGuard::enter();
-            let mut child_target = ChildTarget::direct(wrapper, &mut buf, &mut promoted);
-            (self.factory)(&[]).mount(cx, &mut child_target);
-        });
-        finish_preview_children(cx, wrapper, &buf, promoted.is_some());
-
-        let mask = self.pseudo_mask;
-        let forced = pseudo_mask_to_interaction_state(mask);
-        cx.on_node_post_mount(wrapper, move |tx| {
-            sanitize_preview_subtree(tx, wrapper);
-            if mask != 0 {
-                apply_forced_pseudo_subtree(tx, wrapper, mask, forced);
-            }
-        });
-
-        if mask == 0 {
-            return;
-        }
-        let surr = self.surroundings;
-        let theme_scope = in_scope(cell_scope, try_use_context::<ThemeScope>);
-        create_effect_with_payload_in_scope(cell_scope, move |payload| {
-            watch_edits();
-            let _ = surr.get();
-            if let Some(ref ts) = theme_scope {
-                ts.with_theme(|_| {});
-            }
-            let _ = use_style_env();
-            let _ = with_mount_cx(payload, |mcx| {
-                mcx.on_node_post_mount(wrapper, move |tx| {
-                    sanitize_preview_subtree(tx, wrapper);
-                    apply_forced_pseudo_subtree(tx, wrapper, mask, forced);
-                });
-            });
-        });
+        let f = self.factory;
+        mount_managed_preview_cell(
+            cx,
+            target,
+            self.surroundings,
+            Rc::new(move || (f)(&[])),
+            self.pseudo_mask,
+        );
     }
 }
 
-fn mount_preview_wrapper(
+fn mount_managed_preview_cell(
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
-    cell_scope: nativeview_reactive::ScopeId,
     surroundings: ReadSignal<ComponentPageSurroundings>,
-) -> NodeId {
+    factory: Rc<dyn Fn() -> AnyView>,
+    pseudo_mask: u8,
+) {
+    let Some(wrapper_scope) = create_child_scope(current_scope_id()) else {
+        return;
+    };
     let wrapper = cx.tx.create();
-    cx.set_node_scope(wrapper, cell_scope);
+    cx.set_node_scope(wrapper, wrapper_scope);
     TypedStyle::new().flex_col().apply_to_tx(&mut cx.tx, wrapper);
+    target.push_node(cx, wrapper);
+
+    if let Some(reg) = in_scope(wrapper_scope, try_use_context::<ComponentPageCellRegistry>) {
+        reg.register(wrapper, pseudo_mask);
+        let reg_cleanup = reg.clone();
+        on_node_cleanup_in_scope(wrapper_scope, wrapper_scope, move |_, _| {
+            reg_cleanup.unregister(wrapper);
+        });
+    }
+
     let initial_interactive = untrack(|| surroundings.get().interactive);
-    apply_wrapper_interactivity(&mut cx.tx, wrapper, initial_interactive);
-    create_effect_with_payload_in_scope(cell_scope, move |payload| {
+    let body_scope_slot: Rc<Cell<Option<ScopeId>>> = Rc::new(Cell::new(None));
+    let last_interactive: Rc<Cell<bool>> = Rc::new(Cell::new(initial_interactive));
+
+    remount_cell_body(
+        cx,
+        wrapper,
+        wrapper_scope,
+        &body_scope_slot,
+        &factory,
+        initial_interactive,
+        pseudo_mask,
+    );
+
+    // Remount ONLY when the `interactive` flag itself flips (so toggling Interactive ON restores
+    // untouched focusability/Tab order/roles cleanly, while dark/contrast/text_scale/width changes
+    // perform zero cell remounts).
+    let slot_eff = Rc::clone(&body_scope_slot);
+    let last_eff = Rc::clone(&last_interactive);
+    create_effect_with_payload_in_scope(wrapper_scope, move |payload| {
         let interactive = surroundings.get().interactive;
+        if interactive == last_eff.get() {
+            return;
+        }
+        last_eff.set(interactive);
         let _ = with_mount_cx(payload, |mcx| {
-            apply_wrapper_interactivity(&mut mcx.tx, wrapper, interactive);
+            if mcx.tx.store().is_live(wrapper) {
+                remount_cell_body(
+                    mcx,
+                    wrapper,
+                    wrapper_scope,
+                    &slot_eff,
+                    &factory,
+                    interactive,
+                    pseudo_mask,
+                );
+            }
         });
     });
-    target.push_node(cx, wrapper);
-    wrapper
+}
+
+fn remount_cell_body(
+    cx: &mut MountCx<'_>,
+    wrapper: NodeId,
+    wrapper_scope: ScopeId,
+    body_scope_slot: &Cell<Option<ScopeId>>,
+    factory: &Rc<dyn Fn() -> AnyView>,
+    interactive: bool,
+    pseudo_mask: u8,
+) {
+    if let Some(prev_scope) = body_scope_slot.take()
+        && is_scope_alive(prev_scope)
+    {
+        cx.dispose_scope(prev_scope);
+    }
+    destroy_children(cx, wrapper, &[]);
+    apply_wrapper_interactivity(&mut cx.tx, wrapper, interactive);
+
+    let Some(body_scope) = create_child_scope(wrapper_scope) else {
+        return;
+    };
+    body_scope_slot.set(Some(body_scope));
+
+    let mut buf = smallvec::SmallVec::<[NodeId; 8]>::new();
+    let mut promoted = None;
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        in_scope(body_scope, || {
+            let _guard = ComponentPageMountGuard::enter();
+            let mut child_target = ChildTarget::direct(wrapper, &mut buf, &mut promoted);
+            (factory)().mount(cx, &mut child_target);
+        });
+    }));
+
+    match outcome {
+        Ok(()) => {
+            finish_preview_children(cx, wrapper, &buf, promoted.is_some());
+            let forced = pseudo_mask_to_interaction_state(pseudo_mask);
+            cx.on_node_post_mount(wrapper, move |tx| {
+                sanitize_preview_subtree(tx, wrapper, interactive);
+                if pseudo_mask != 0 {
+                    apply_forced_pseudo_subtree(tx, wrapper, pseudo_mask, forced);
+                }
+            });
+        }
+        Err(payload) => {
+            let msg = extract_panic_message(&*payload);
+            if is_scope_alive(body_scope) {
+                cx.dispose_scope(body_scope);
+            }
+            body_scope_slot.set(None);
+            destroy_children(cx, wrapper, &buf);
+            mount_cell_panic_card(cx, wrapper, wrapper_scope, msg);
+        }
+    }
+}
+
+fn extract_panic_message(payload: &(dyn core::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_owned()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "component panicked during preview render".to_owned()
+    }
+}
+
+fn mount_cell_panic_card(
+    cx: &mut MountCx<'_>,
+    wrapper: NodeId,
+    wrapper_scope: ScopeId,
+    message: String,
+) {
+    let mut buf = smallvec::SmallVec::<[NodeId; 8]>::new();
+    let mut promoted = None;
+    in_scope(wrapper_scope, || {
+        let mut child_target = ChildTarget::direct(wrapper, &mut buf, &mut promoted);
+        Node::new()
+            .test_id("nv-comp-page-cell-error")
+            .style(
+                TypedStyle::new()
+                    .flex_col()
+                    .gap(4.0)
+                    .padding_xy(10.0, 8.0)
+                    .border_radius(6.0)
+                    .border_width(1.0)
+                    .border_color(ColorRgba::rgb(220, 38, 38))
+                    .bg(ColorRgba::rgba(220, 38, 38, 24))
+                    .font_family(MONO_FONT)
+                    .font_size(11.0)
+                    .text_color(ColorRgba::rgb(220, 38, 38)),
+            )
+            .child(Text(format!("Render panic: {message}")))
+            .mount(cx, &mut child_target);
+    });
+    finish_preview_children(cx, wrapper, &buf, promoted.is_some());
+}
+
+fn destroy_children(cx: &mut MountCx<'_>, wrapper: NodeId, extra: &[NodeId]) {
+    let mut roots: Vec<NodeId> = if cx.tx.store().is_live(wrapper) {
+        let existing = cx.tx.store().children(wrapper).to_vec();
+        if !existing.is_empty() {
+            cx.tx.set_children(wrapper, &[]);
+        }
+        existing
+    } else {
+        Vec::new()
+    };
+    for &id in extra {
+        if !roots.contains(&id) {
+            roots.push(id);
+        }
+    }
+    let mut to_destroy = Vec::new();
+    while let Some(id) = roots.pop() {
+        if !cx.tx.store().is_live(id) {
+            continue;
+        }
+        for &ch in cx.tx.store().children(id) {
+            roots.push(ch);
+        }
+        to_destroy.push(id);
+    }
+    for id in to_destroy.into_iter().rev() {
+        if cx.tx.store().is_live(id) {
+            cx.destroy_node(id);
+        }
+    }
 }
 
 fn apply_wrapper_interactivity(tx: &mut Transaction<'_>, wrapper: NodeId, interactive: bool) {
@@ -355,10 +357,10 @@ fn finish_preview_children(
     }
 }
 
-/// Strips `DebugId::id` and prefixes non-empty user `DebugId::test_id` on every node mounted
-/// inside a preview cell so ARIA `aria-labelledby`/`aria-controls`, popover anchors, and
-/// `find_by_test_id` lookups on the live application never collide with preview clones.
-fn sanitize_preview_subtree(tx: &mut Transaction<'_>, wrapper: NodeId) {
+/// Strips `DebugId::id`, prefixes non-empty user `DebugId::test_id`, and (when `!interactive`)
+/// takes every descendant out of focus / Tab order so inert previews can never collide with app
+/// DOM IDs or be activated via keyboard navigation.
+fn sanitize_preview_subtree(tx: &mut Transaction<'_>, wrapper: NodeId, interactive: bool) {
     let mut stack: Vec<NodeId> = tx.store().children(wrapper).to_vec();
     let mut nodes: Vec<NodeId> = Vec::new();
     while let Some(id) = stack.pop() {
@@ -371,22 +373,63 @@ fn sanitize_preview_subtree(tx: &mut Transaction<'_>, wrapper: NodeId) {
         }
     }
     for id in nodes {
-        let Some(dbg) = tx.store().try_row::<DebugId>(id) else {
+        let is_error_card = tx
+            .store()
+            .try_row::<DebugId>(id)
+            .is_some_and(|d| d.test_id() == "nv-comp-page-cell-error");
+        if is_error_card {
             continue;
-        };
-        let has_dom_id = !dbg.id().is_empty();
-        let tid = dbg.test_id();
-        let needs_tid_prefix = !tid.is_empty()
-            && !tid.starts_with(PREVIEW_TEST_ID_PREFIX)
-            && !tid.starts_with("nv-comp-page-");
-        if has_dom_id || needs_tid_prefix {
-            let next_tid = needs_tid_prefix.then(|| format!("{PREVIEW_TEST_ID_PREFIX}{tid}"));
-            let mut ed = tx.edit::<DebugId>(id);
-            if has_dom_id {
-                ed = ed.id("");
+        }
+        if let Some(dbg) = tx.store().try_row::<DebugId>(id) {
+            let has_dom_id = !dbg.id().is_empty();
+            let tid = dbg.test_id();
+            let needs_tid_prefix = !tid.is_empty()
+                && !tid.starts_with(PREVIEW_TEST_ID_PREFIX)
+                && !tid.starts_with("nv-comp-page-");
+            if has_dom_id || needs_tid_prefix {
+                let next_tid = needs_tid_prefix.then(|| format!("{PREVIEW_TEST_ID_PREFIX}{tid}"));
+                let mut ed = tx.edit::<DebugId>(id);
+                if has_dom_id {
+                    ed = ed.id("");
+                }
+                if let Some(ref prefixed) = next_tid {
+                    let _ = ed.test_id(prefixed.as_str());
+                }
             }
-            if let Some(ref prefixed) = next_tid {
-                let _ = ed.test_id(prefixed.as_str());
+        }
+        if !interactive {
+            if let Some(inter) = tx.store().try_row::<Interaction>(id) {
+                let listeners = inter.listeners();
+                let had_focus = listeners.contains(InteractionEvent::Focus);
+                let had_blur = listeners.contains(InteractionEvent::Blur);
+                if inter.focusable()
+                    || inter.tab_index().is_some()
+                    || inter.autofocus()
+                    || inter.captures_text_keys()
+                    || had_focus
+                    || had_blur
+                {
+                    let mut ed = tx
+                        .edit::<Interaction>(id)
+                        .focusable(false)
+                        .tab_index(None)
+                        .autofocus(false)
+                        .captures_text_keys(false);
+                    if had_focus {
+                        ed = ed.unlisten(InteractionEvent::Focus);
+                    }
+                    if had_blur {
+                        ed = ed.unlisten(InteractionEvent::Blur);
+                    }
+                    let _ = ed;
+                }
+            }
+            if tx
+                .store()
+                .try_row::<Accessibility>(id)
+                .is_some_and(|a| a.role() == Some(AriaRole::Button))
+            {
+                tx.edit::<Accessibility>(id).role(None);
             }
         }
     }

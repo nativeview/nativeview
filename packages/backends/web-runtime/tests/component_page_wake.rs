@@ -65,6 +65,7 @@ fn web_session_commits_component_page_open_update_and_close_immediately() {
     let open_bytes = DevToolsRequest::SetComponentPage(ComponentPageRequest::Open {
         node_id: Some(badge_id.raw()),
         defined: None,
+        stack_index: None,
         surroundings: ComponentPageSurroundings::default(),
         meta: None,
     })

@@ -370,6 +370,8 @@ pub(crate) fn emit_slots_struct(
                 }
             )*
         }
+
+        impl ::nativeview_style::RepeatableInput for #slots_name {}
     }
 }
 

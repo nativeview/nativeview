@@ -14,24 +14,21 @@ use nativeview_engine::devtools::{
 };
 use nativeview_reactive::{create_effect, try_use_context, untrack, LocalSignal, ReadSignal};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{
-    AriaRole, CursorKind, FlexWrap, Interaction, Overflow, Overlay, OverlayFlags, OverlayLayer,
-    Position,
-};
+use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Overflow, Position};
 
 use super::super::capture::{CapturedAxis, CapturedComponentUse};
-use super::cells::{build_data_only_view, ForcedPseudoCell, GuardedMount};
+use super::cells::{ForcedPseudoCell, GuardedMount};
+use super::data::build_data_only_view;
+use super::focus::{handle_overlay_tab, FocusableTab0, OverlayFocusState};
 use super::theme::{
     resolve_stage_theme, surroundings_to_traits, to_override, PageChrome, SurroundingsWrapper,
 };
-use crate::context::MountCx;
 use crate::control::Show;
-use crate::modifier::{AriaProps, Modifier};
+use crate::modifier::AriaProps;
 use crate::node::{Node, Text};
 use crate::theme::{ScopedTheme, ThemeScope};
 use crate::traits::TraitScope;
 use crate::view::{AnyView, View};
-use nativeview_store::NodeId;
 
 pub(super) const MONO_FONT: &str = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 
@@ -43,29 +40,6 @@ const PSEUDO_CASES: [(&str, &str, u8); 5] = [
     ("nv-comp-page-pseudo-disabled", "Disabled", PSEUDO_DISABLED),
 ];
 
-struct FocusableTab0 {
-    autofocus: bool,
-    modal_overlay: bool,
-}
-
-impl Modifier for FocusableTab0 {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let ia = cx.tx.edit::<Interaction>(node).focusable(true).tab_index(Some(0));
-        if self.autofocus {
-            let _ = ia.autofocus(true);
-        }
-        if self.modal_overlay {
-            cx.tx
-                .edit::<Overlay>(node)
-                .layer(OverlayLayer::Modal)
-                .options(
-                    OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM | OverlayFlags::CLOSE_ON_ESCAPE,
-                );
-            cx.events.add_global_key_target(node);
-        }
-    }
-}
-
 /// Inputs needed to render the Component Page overlay.
 pub(crate) struct ComponentPageViewSpec {
     pub(crate) name: String,
@@ -74,6 +48,8 @@ pub(crate) struct ComponentPageViewSpec {
     pub(crate) captured: Option<CapturedComponentUse>,
     pub(crate) meta: Option<ComponentInfo>,
     pub(crate) surroundings: LocalSignal<ComponentPageSurroundings>,
+    pub(crate) focus_state: Rc<OverlayFocusState>,
+    pub(crate) on_wake: Rc<dyn Fn()>,
     pub(crate) on_close: Rc<dyn Fn()>,
     pub(crate) on_toggle_interactive: Rc<dyn Fn()>,
 }
@@ -86,8 +62,11 @@ pub(crate) fn build_component_page_view(spec: ComponentPageViewSpec) -> AnyView 
     let pal = move || PageChrome::from_theme(&resolve_stage_theme(surr.get(), inherited_theme));
 
     let close_key = Rc::clone(&spec.on_close);
+    let close_custom = Rc::clone(&spec.on_close);
     let close_btn = Rc::clone(&spec.on_close);
     let toggle_int = Rc::clone(&spec.on_toggle_interactive);
+    let focus_state = Rc::clone(&spec.focus_state);
+    let on_wake = Rc::clone(&spec.on_wake);
 
     let header = build_header(&spec, surr_ro, pal, toggle_int, close_btn);
     let body = build_body(&spec, surr_ro, pal);
@@ -177,10 +156,25 @@ pub(crate) fn build_component_page_view(spec: ComponentPageViewSpec) -> AnyView 
                 autofocus: true,
                 modal_overlay: true,
             })
+            .on_custom("close", move |cx| {
+                cx.prevent_default();
+                (close_custom)();
+            })
             .on_key(InteractionEvent::KeyDown, move |cx| {
-                if cx.event().key() == "Escape" && !cx.is_default_prevented() {
-                    cx.prevent_default();
-                    (close_key)();
+                if cx.is_default_prevented() {
+                    return;
+                }
+                match cx.event().key() {
+                    "Escape" => {
+                        cx.prevent_default();
+                        cx.stop_propagation();
+                        (close_key)();
+                    }
+                    "Tab" => {
+                        let overlay_root = cx.current_target();
+                        handle_overlay_tab(cx, overlay_root, &focus_state, &*on_wake);
+                    }
+                    _ => {}
                 }
             })
             .style(move || {

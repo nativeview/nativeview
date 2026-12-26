@@ -8,21 +8,33 @@
 //! `Rc`/`Arc` strong reference counts, while non-repeatable inputs (`FnOnce`, `Rc`/`Arc`,
 //! non-`Clone` structs) fall back to [`FieldCapture::Missing`] for an honest data-only view.
 
+mod split;
+
 use core::cell::Cell;
-use std::borrow::Cow;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, FlexAlign};
 use nativeview_engine::devtools::ComponentPageAxisInfo;
-use nativeview_reactive::untrack;
-use nativeview_style::{BorderStyle, TypedStyle, VariantCases};
+use nativeview_reactive::{try_use_context, untrack};
+use nativeview_style::{BorderStyle, RepeatableInput, TypedStyle, VariantCases};
 
-use crate::modifier::ModifierList;
+use split::{
+    split_opt_prop_with_reader, split_opt_text_prop, split_prop_with_reader, split_text_prop,
+};
+use crate::modifier::{ModifierFn, ModifierList};
 use crate::node::{Node, Text};
 use crate::origins::Place;
 use crate::prop::{OptProp, OptTextProp, Prop, TextProp};
-use crate::view::AnyView;
+use crate::view::{AnyView, ChildrenFn};
+
+impl RepeatableInput for ChildrenFn {}
+impl RepeatableInput for ModifierFn {}
+
+/// Ambient marker context installed on the Component Page overlay scope so dynamic children
+/// mounted later (e.g. via `Show` / `For` / `Match` effects inside preview cells) are recognized
+/// as preview mounts and never pollute the live app's `ComponentTrace` (`active_uses`).
+#[derive(Clone, Copy)]
+pub(crate) struct InComponentPagePreview;
 
 thread_local! {
     static COMPONENT_PAGE_MOUNT_DEPTH: Cell<u32> = const { Cell::new(0) };
@@ -47,11 +59,13 @@ impl Drop for ComponentPageMountGuard {
     }
 }
 
-/// Returns `true` while mounting preview instances inside the Component Page overlay.
+/// Returns `true` while mounting preview instances (or their dynamic `Show`/`For` descendants)
+/// inside the Component Page overlay.
 #[doc(hidden)]
 #[inline]
 pub fn in_component_page_mount() -> bool {
     COMPONENT_PAGE_MOUNT_DEPTH.with(|d| d.get() > 0)
+        || try_use_context::<InComponentPagePreview>().is_some()
 }
 
 /// Wraps a rendered component view into [`AnyView`] without overwriting its recorded source places.
@@ -154,12 +168,12 @@ pub enum FieldCapture<T> {
     Missing(&'static str),
 }
 
-/// Single-slot wrapper enabling 6-level autoref specialization without requiring `&mut self`.
+/// Single-slot wrapper enabling 9-level autoref specialization without requiring `&mut self`.
 #[doc(hidden)]
 pub struct Cap<T>(Cell<Option<T>>);
 
 impl<T> Cap<T> {
-    /// Wraps `value` for one-shot capture via `(&&&&&Cap::new(value)).nv_capture(idx, name)`.
+    /// Wraps `value` for one-shot capture via `(&&&&&&&&Cap::new(value)).nv_capture(idx, name)`.
     #[inline]
     pub fn new(value: T) -> Self {
         Self(Cell::new(Some(value)))
@@ -171,14 +185,14 @@ impl<T> Cap<T> {
     }
 }
 
-/// Level 6 (highest priority): direct [`VariantCases`] enum or `bool` prop.
+/// Level 9 (highest priority): direct [`VariantCases`] enum or `bool` prop.
 #[doc(hidden)]
-pub trait CapL6Variant {
+pub trait CapL9Variant {
     type Inner;
     fn nv_capture(&self, prop_index: usize, name: &'static str) -> (Self::Inner, FieldCapture<Self::Inner>);
 }
 
-impl<T: VariantCases> CapL6Variant for &&&&&Cap<T> {
+impl<T: VariantCases> CapL9Variant for &&&&&&&&Cap<T> {
     type Inner = T;
 
     fn nv_capture(&self, prop_index: usize, name: &'static str) -> (T, FieldCapture<T>) {
@@ -197,17 +211,17 @@ impl<T: VariantCases> CapL6Variant for &&&&&Cap<T> {
     }
 }
 
-/// Level 5: reactive `Prop<T>` or `OptProp<T>` where `T: VariantCases`.
+/// Level 8: reactive `Prop<T>` or `OptProp<T>` where `T: VariantCases`.
 ///
 /// Never evaluates `Prop::Derived` / `OptProp::Derived` closures eagerly during capture; instead
 /// exposes a lazy reactive reader evaluated only when the Component Page inspects or renders.
 #[doc(hidden)]
-pub trait CapL5PropVariant {
+pub trait CapL8PropVariant {
     type Inner;
     fn nv_capture(&self, prop_index: usize, name: &'static str) -> (Self::Inner, FieldCapture<Self::Inner>);
 }
 
-impl<T: VariantCases> CapL5PropVariant for &&&&Cap<Prop<T>> {
+impl<T: VariantCases> CapL8PropVariant for &&&&&&&Cap<Prop<T>> {
     type Inner = Prop<T>;
 
     fn nv_capture(&self, prop_index: usize, name: &'static str) -> (Prop<T>, FieldCapture<Prop<T>>) {
@@ -232,7 +246,7 @@ impl<T: VariantCases> CapL5PropVariant for &&&&Cap<Prop<T>> {
     }
 }
 
-impl<T: VariantCases> CapL5PropVariant for &&&&Cap<OptProp<T>> {
+impl<T: VariantCases> CapL8PropVariant for &&&&&&&Cap<OptProp<T>> {
     type Inner = OptProp<T>;
 
     fn nv_capture(
@@ -261,16 +275,15 @@ impl<T: VariantCases> CapL5PropVariant for &&&&Cap<OptProp<T>> {
     }
 }
 
-/// Level 4: built-in non-`Clone` view/prop types (`TextProp`, `OptTextProp`, `AnyView`,
-/// `Option<AnyView>`, `ModifierList`) and reference-counted handles (`Rc`/`Arc`) whose strong
-/// counts must never be perturbed by dev recording (preserving `Rc::try_unwrap` semantics).
+/// Level 7: concrete built-in non-`Copy` view/prop types (`TextProp`, `OptTextProp`, `AnyView`,
+/// `Option<AnyView>`, `ModifierList`).
 #[doc(hidden)]
-pub trait CapL4Special {
+pub trait CapL7Special {
     type Inner;
     fn nv_capture(&self, prop_index: usize, name: &'static str) -> (Self::Inner, FieldCapture<Self::Inner>);
 }
 
-impl CapL4Special for &&&Cap<TextProp> {
+impl CapL7Special for &&&&&&Cap<TextProp> {
     type Inner = TextProp;
 
     fn nv_capture(&self, _prop_index: usize, _name: &'static str) -> (TextProp, FieldCapture<TextProp>) {
@@ -279,7 +292,7 @@ impl CapL4Special for &&&Cap<TextProp> {
     }
 }
 
-impl CapL4Special for &&&Cap<OptTextProp> {
+impl CapL7Special for &&&&&&Cap<OptTextProp> {
     type Inner = OptTextProp;
 
     fn nv_capture(
@@ -292,7 +305,7 @@ impl CapL4Special for &&&Cap<OptTextProp> {
     }
 }
 
-impl CapL4Special for &&&Cap<AnyView> {
+impl CapL7Special for &&&&&&Cap<AnyView> {
     type Inner = AnyView;
 
     fn nv_capture(&self, _prop_index: usize, name: &'static str) -> (AnyView, FieldCapture<AnyView>) {
@@ -309,7 +322,7 @@ impl CapL4Special for &&&Cap<AnyView> {
     }
 }
 
-impl CapL4Special for &&&Cap<Option<AnyView>> {
+impl CapL7Special for &&&&&&Cap<Option<AnyView>> {
     type Inner = Option<AnyView>;
 
     fn nv_capture(
@@ -326,7 +339,7 @@ impl CapL4Special for &&&Cap<Option<AnyView>> {
     }
 }
 
-impl CapL4Special for &&&Cap<ModifierList> {
+impl CapL7Special for &&&&&&Cap<ModifierList> {
     type Inner = ModifierList;
 
     fn nv_capture(
@@ -349,39 +362,14 @@ impl CapL4Special for &&&Cap<ModifierList> {
     }
 }
 
-macro_rules! impl_non_repeatable_ref {
-    ($ty:ty) => {
-        impl<T: ?Sized + 'static> CapL4Special for &&&Cap<$ty> {
-            type Inner = $ty;
-            fn nv_capture(&self, _: usize, name: &'static str) -> ($ty, FieldCapture<$ty>) {
-                (self.take(), FieldCapture::Missing(name))
-            }
-        }
-        impl<T: ?Sized + 'static> CapL4Special for &&&Cap<Option<$ty>> {
-            type Inner = Option<$ty>;
-            fn nv_capture(&self, _: usize, name: &'static str) -> (Option<$ty>, FieldCapture<Option<$ty>>) {
-                let orig = self.take();
-                if orig.is_none() {
-                    (orig, FieldCapture::Repeatable { axis: None, make: Rc::new(|_| None) })
-                } else {
-                    (orig, FieldCapture::Missing(name))
-                }
-            }
-        }
-    };
-}
-
-impl_non_repeatable_ref!(Rc<T>);
-impl_non_repeatable_ref!(Arc<T>);
-
-/// Level 3: reactive `Prop<T>` / `OptProp<T>` where `T: Clone + 'static`.
+/// Level 6: reactive `Prop<T>` / `OptProp<T>` where `T: RepeatableInput`.
 #[doc(hidden)]
-pub trait CapL3PropClone {
+pub trait CapL6RepeatableProp {
     type Inner;
     fn nv_capture(&self, prop_index: usize, name: &'static str) -> (Self::Inner, FieldCapture<Self::Inner>);
 }
 
-impl<T: Clone + 'static> CapL3PropClone for &&Cap<Prop<T>> {
+impl<T: RepeatableInput> CapL6RepeatableProp for &&&&&Cap<Prop<T>> {
     type Inner = Prop<T>;
 
     fn nv_capture(&self, _prop_index: usize, _name: &'static str) -> (Prop<T>, FieldCapture<Prop<T>>) {
@@ -390,7 +378,7 @@ impl<T: Clone + 'static> CapL3PropClone for &&Cap<Prop<T>> {
     }
 }
 
-impl<T: Clone + 'static> CapL3PropClone for &&Cap<OptProp<T>> {
+impl<T: RepeatableInput> CapL6RepeatableProp for &&&&&Cap<OptProp<T>> {
     type Inner = OptProp<T>;
 
     fn nv_capture(
@@ -403,15 +391,15 @@ impl<T: Clone + 'static> CapL3PropClone for &&Cap<OptProp<T>> {
     }
 }
 
-/// Level 2: any `Clone + 'static` value (signals, memos, callbacks, `ChildrenFn`, scalars,
-/// strings, owned structs/enums).
+/// Level 5: explicitly opted-in [`RepeatableInput`] values (`String`, `Cow<'static, str>`,
+/// `StyleSpec`, `TypedStyle`, `ChildrenFn`, `recipe!` `*Slots`, and `Option<T>` thereof).
 #[doc(hidden)]
-pub trait CapL2Clone {
+pub trait CapL5Repeatable {
     type Inner;
     fn nv_capture(&self, prop_index: usize, name: &'static str) -> (Self::Inner, FieldCapture<Self::Inner>);
 }
 
-impl<T: Clone + 'static> CapL2Clone for &Cap<T> {
+impl<T: RepeatableInput> CapL5Repeatable for &&&&Cap<T> {
     type Inner = T;
 
     fn nv_capture(&self, _prop_index: usize, _name: &'static str) -> (T, FieldCapture<T>) {
@@ -427,7 +415,109 @@ impl<T: Clone + 'static> CapL2Clone for &Cap<T> {
     }
 }
 
-/// Level 1 (blanket fallback): any non-repeatable type (e.g. `FnOnce`, non-`Clone` struct).
+/// Level 4: reactive `Prop<T>` / `OptProp<T>` where `T: Copy + 'static` (zero heap clones).
+#[doc(hidden)]
+pub trait CapL4PropCopy {
+    type Inner;
+    fn nv_capture(&self, prop_index: usize, name: &'static str) -> (Self::Inner, FieldCapture<Self::Inner>);
+}
+
+impl<T: Copy + 'static> CapL4PropCopy for &&&Cap<Prop<T>> {
+    type Inner = Prop<T>;
+
+    fn nv_capture(&self, _prop_index: usize, _name: &'static str) -> (Prop<T>, FieldCapture<Prop<T>>) {
+        let (orig, repeater, _) = split_prop_with_reader(self.take());
+        (orig, FieldCapture::Repeatable { axis: None, make: Rc::new(move |_| repeater()) })
+    }
+}
+
+impl<T: Copy + 'static> CapL4PropCopy for &&&Cap<OptProp<T>> {
+    type Inner = OptProp<T>;
+
+    fn nv_capture(
+        &self,
+        _prop_index: usize,
+        _name: &'static str,
+    ) -> (OptProp<T>, FieldCapture<OptProp<T>>) {
+        let (orig, repeater, _) = split_opt_prop_with_reader(self.take());
+        (orig, FieldCapture::Repeatable { axis: None, make: Rc::new(move |_| repeater()) })
+    }
+}
+
+/// Level 3: any `Copy + 'static` value (signals, memos, callbacks, scalars, handles, `Copy`
+/// enums/structs — zero heap clones and never perturbs `Rc`/`Arc` strong counts).
+#[doc(hidden)]
+pub trait CapL3Copy {
+    type Inner;
+    fn nv_capture(&self, prop_index: usize, name: &'static str) -> (Self::Inner, FieldCapture<Self::Inner>);
+}
+
+impl<T: Copy + 'static> CapL3Copy for &&Cap<T> {
+    type Inner = T;
+
+    fn nv_capture(&self, _prop_index: usize, _name: &'static str) -> (T, FieldCapture<T>) {
+        let val = self.take();
+        (
+            val,
+            FieldCapture::Repeatable {
+                axis: None,
+                make: Rc::new(move |_| val),
+            },
+        )
+    }
+}
+
+/// Level 2: unset `Option<T>::None` or `OptProp<T>::Static(None)` for any `T: 'static`
+/// (repeatable with zero cloning when unset; marks `Missing` when `Some(...)` so unknown
+/// non-`Copy` wrappers around `Rc`/`Arc` are never cloned).
+#[doc(hidden)]
+pub trait CapL2OptNone {
+    type Inner;
+    fn nv_capture(&self, prop_index: usize, name: &'static str) -> (Self::Inner, FieldCapture<Self::Inner>);
+}
+
+impl<T: 'static> CapL2OptNone for &Cap<Option<T>> {
+    type Inner = Option<T>;
+
+    fn nv_capture(
+        &self,
+        _prop_index: usize,
+        name: &'static str,
+    ) -> (Option<T>, FieldCapture<Option<T>>) {
+        let orig = self.take();
+        if orig.is_none() {
+            (orig, FieldCapture::Repeatable { axis: None, make: Rc::new(|_| None) })
+        } else {
+            (orig, FieldCapture::Missing(name))
+        }
+    }
+}
+
+impl<T: 'static> CapL2OptNone for &Cap<OptProp<T>> {
+    type Inner = OptProp<T>;
+
+    fn nv_capture(
+        &self,
+        _prop_index: usize,
+        name: &'static str,
+    ) -> (OptProp<T>, FieldCapture<OptProp<T>>) {
+        let orig = self.take();
+        if matches!(orig, OptProp::Static(None)) {
+            (
+                orig,
+                FieldCapture::Repeatable {
+                    axis: None,
+                    make: Rc::new(|_| OptProp::Static(None)),
+                },
+            )
+        } else {
+            (orig, FieldCapture::Missing(name))
+        }
+    }
+}
+
+/// Level 1 (blanket fallback): any non-repeatable type (`FnOnce`, `Rc`/`Arc`, arbitrary non-`Copy`
+/// structs that may wrap `Rc`/`Arc`, `Vec`, etc.).
 #[doc(hidden)]
 pub trait CapL1Fallback {
     type Inner;
@@ -464,169 +554,4 @@ pub fn placeholder_slot_view(slot_name: &'static str) -> AnyView {
             )
             .child(Text(slot_name)),
     )
-}
-
-#[allow(clippy::type_complexity)]
-fn split_prop_with_reader<T: Clone + 'static>(
-    prop: Prop<T>,
-) -> (Prop<T>, Rc<dyn Fn() -> Prop<T>>, Rc<dyn Fn() -> T>) {
-    match prop {
-        Prop::Static(v) => {
-            let copy_rep = v.clone();
-            let copy_read = v.clone();
-            (
-                Prop::Static(v),
-                Rc::new(move || Prop::Static(copy_rep.clone())),
-                Rc::new(move || copy_read.clone()),
-            )
-        }
-        Prop::Signal(sig) => (
-            Prop::Signal(sig),
-            Rc::new(move || Prop::Signal(sig)),
-            Rc::new(move || sig.get()),
-        ),
-        Prop::Derived(f) => {
-            let shared: Rc<dyn Fn() -> T> = Rc::from(f);
-            let f1 = Rc::clone(&shared);
-            let orig = Prop::Derived(Box::new(move || f1()));
-            let shared_rep = Rc::clone(&shared);
-            let repeater: Rc<dyn Fn() -> Prop<T>> = Rc::new(move || {
-                let f2 = Rc::clone(&shared_rep);
-                Prop::Derived(Box::new(move || f2()))
-            });
-            (orig, repeater, shared)
-        }
-    }
-}
-
-#[allow(clippy::type_complexity)]
-fn split_opt_prop_with_reader<T: Clone + 'static>(
-    prop: OptProp<T>,
-) -> (OptProp<T>, Rc<dyn Fn() -> OptProp<T>>, Rc<dyn Fn() -> Option<T>>) {
-    match prop {
-        OptProp::Static(v) => {
-            let copy_rep = v.clone();
-            let copy_read = v.clone();
-            (
-                OptProp::Static(v),
-                Rc::new(move || OptProp::Static(copy_rep.clone())),
-                Rc::new(move || copy_read.clone()),
-            )
-        }
-        OptProp::Signal(sig) => (
-            OptProp::Signal(sig),
-            Rc::new(move || OptProp::Signal(sig)),
-            Rc::new(move || sig.get()),
-        ),
-        OptProp::SignalSome(sig) => (
-            OptProp::SignalSome(sig),
-            Rc::new(move || OptProp::SignalSome(sig)),
-            Rc::new(move || Some(sig.get())),
-        ),
-        OptProp::Derived(f) => {
-            let shared: Rc<dyn Fn() -> Option<T>> = Rc::from(f);
-            let f1 = Rc::clone(&shared);
-            let orig = OptProp::Derived(Box::new(move || f1()));
-            let shared_rep = Rc::clone(&shared);
-            let repeater: Rc<dyn Fn() -> OptProp<T>> = Rc::new(move || {
-                let f2 = Rc::clone(&shared_rep);
-                OptProp::Derived(Box::new(move || f2()))
-            });
-            (orig, repeater, shared)
-        }
-    }
-}
-
-fn split_text_prop(prop: TextProp) -> (TextProp, Rc<dyn Fn() -> TextProp>) {
-    match prop {
-        TextProp::Static(c) => {
-            let copy = c.clone();
-            (TextProp::Static(c), Rc::new(move || TextProp::Static(copy.clone())))
-        }
-        TextProp::SignalFlat(s) => (TextProp::SignalFlat(s), Rc::new(move || TextProp::SignalFlat(s))),
-        TextProp::SignalString(s) => {
-            (TextProp::SignalString(s), Rc::new(move || TextProp::SignalString(s)))
-        }
-        TextProp::SignalCow(s) => (TextProp::SignalCow(s), Rc::new(move || TextProp::SignalCow(s))),
-        TextProp::SignalStaticStr(s) => {
-            (TextProp::SignalStaticStr(s), Rc::new(move || TextProp::SignalStaticStr(s)))
-        }
-        TextProp::MemoString(m) => {
-            (TextProp::MemoString(m), Rc::new(move || TextProp::MemoString(m)))
-        }
-        TextProp::MemoCow(m) => (TextProp::MemoCow(m), Rc::new(move || TextProp::MemoCow(m))),
-        TextProp::MemoStaticStr(m) => {
-            (TextProp::MemoStaticStr(m), Rc::new(move || TextProp::MemoStaticStr(m)))
-        }
-        TextProp::Derived(f) => {
-            let shared: Rc<dyn Fn() -> Cow<'static, str>> = Rc::from(f);
-            let f1 = Rc::clone(&shared);
-            let orig = TextProp::Derived(Box::new(move || f1()));
-            let repeater: Rc<dyn Fn() -> TextProp> = Rc::new(move || {
-                let f2 = Rc::clone(&shared);
-                TextProp::Derived(Box::new(move || f2()))
-            });
-            (orig, repeater)
-        }
-    }
-}
-
-fn split_opt_text_prop(prop: OptTextProp) -> (OptTextProp, Rc<dyn Fn() -> OptTextProp>) {
-    match prop {
-        OptTextProp::Static(c) => {
-            let copy = c.clone();
-            (OptTextProp::Static(c), Rc::new(move || OptTextProp::Static(copy.clone())))
-        }
-        OptTextProp::SignalFlat(s) => {
-            (OptTextProp::SignalFlat(s), Rc::new(move || OptTextProp::SignalFlat(s)))
-        }
-        OptTextProp::SignalString(s) => {
-            (OptTextProp::SignalString(s), Rc::new(move || OptTextProp::SignalString(s)))
-        }
-        OptTextProp::SignalOptString(s) => {
-            (OptTextProp::SignalOptString(s), Rc::new(move || OptTextProp::SignalOptString(s)))
-        }
-        OptTextProp::SignalCow(s) => {
-            (OptTextProp::SignalCow(s), Rc::new(move || OptTextProp::SignalCow(s)))
-        }
-        OptTextProp::SignalOptCow(s) => {
-            (OptTextProp::SignalOptCow(s), Rc::new(move || OptTextProp::SignalOptCow(s)))
-        }
-        OptTextProp::SignalStaticStr(s) => {
-            (OptTextProp::SignalStaticStr(s), Rc::new(move || OptTextProp::SignalStaticStr(s)))
-        }
-        OptTextProp::SignalOptStaticStr(s) => (
-            OptTextProp::SignalOptStaticStr(s),
-            Rc::new(move || OptTextProp::SignalOptStaticStr(s)),
-        ),
-        OptTextProp::MemoString(m) => {
-            (OptTextProp::MemoString(m), Rc::new(move || OptTextProp::MemoString(m)))
-        }
-        OptTextProp::MemoOptString(m) => {
-            (OptTextProp::MemoOptString(m), Rc::new(move || OptTextProp::MemoOptString(m)))
-        }
-        OptTextProp::MemoCow(m) => {
-            (OptTextProp::MemoCow(m), Rc::new(move || OptTextProp::MemoCow(m)))
-        }
-        OptTextProp::MemoOptCow(m) => {
-            (OptTextProp::MemoOptCow(m), Rc::new(move || OptTextProp::MemoOptCow(m)))
-        }
-        OptTextProp::MemoStaticStr(m) => {
-            (OptTextProp::MemoStaticStr(m), Rc::new(move || OptTextProp::MemoStaticStr(m)))
-        }
-        OptTextProp::MemoOptStaticStr(m) => (
-            OptTextProp::MemoOptStaticStr(m),
-            Rc::new(move || OptTextProp::MemoOptStaticStr(m)),
-        ),
-        OptTextProp::Derived(f) => {
-            let shared: Rc<dyn Fn() -> Option<Cow<'static, str>>> = Rc::from(f);
-            let f1 = Rc::clone(&shared);
-            let orig = OptTextProp::Derived(Box::new(move || f1()));
-            let repeater: Rc<dyn Fn() -> OptTextProp> = Rc::new(move || {
-                let f2 = Rc::clone(&shared);
-                OptTextProp::Derived(Box::new(move || f2()))
-            });
-            (orig, repeater)
-        }
-    }
 }

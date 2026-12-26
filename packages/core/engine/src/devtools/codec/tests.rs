@@ -85,6 +85,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
         DevToolsRequest::SetComponentPage(ComponentPageRequest::Open {
             node_id: Some(7),
             defined: Some(place(1, None)),
+            stack_index: Some(1),
             surroundings: ComponentPageSurroundings {
                 dark: Some(true),
                 high_contrast: Some(false),
@@ -216,6 +217,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
                 active_case: Some(1),
             }],
             surroundings: ComponentPageSurroundings::default(),
+            overlay_root: Some(42),
         }),
         DevToolsResponse::Component(ComponentInfo {
             name: "Card".into(),

@@ -6,6 +6,8 @@
 //! reactively without remounting.
 
 mod cells;
+mod data;
+mod focus;
 mod theme;
 mod ui;
 
@@ -17,17 +19,19 @@ use nativeview_engine::devtools::{
     SourcePlace,
 };
 use nativeview_reactive::{
-    create_child_scope, in_scope, is_scope_alive, on_node_cleanup_in_scope, untrack, LocalSignal,
-    ScopeId,
+    create_child_scope, in_scope, is_scope_alive, on_node_cleanup_in_scope, provide_context,
+    untrack, LocalSignal, ScopeId,
 };
 use nativeview_store::NodeId;
 use smallvec::SmallVec;
 
-use super::capture::CapturedComponentUse;
+use super::capture::{CapturedComponentUse, InComponentPagePreview};
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
 use crate::devtools::{ComponentFrame, ComponentTrace};
 use crate::region::RegionId;
 use crate::view::View;
+use cells::{sync_active_cells, ComponentPageCellRegistry};
+use focus::{apply_pending_overlay_focus, OverlayFocusState};
 use ui::{build_component_page_view, ComponentPageViewSpec};
 
 pub(crate) use cells::INERT_PREVIEW_TEST_ID;
@@ -41,6 +45,10 @@ pub(crate) struct ActiveComponentPage {
     overlay_node: NodeId,
     /// Reactive surroundings signal updated in place with zero remounts.
     surroundings: LocalSignal<ComponentPageSurroundings>,
+    /// Registry of active preview wrappers & forced pseudo-state cells for end-of-reconcile sync.
+    cell_registry: ComponentPageCellRegistry,
+    /// Shared Tab focus-trap state for programmatic focus moves inside the overlay.
+    focus_state: Rc<OverlayFocusState>,
     /// Captured component use (kept for live `active_case` refresh on `Status` queries).
     captured: Option<CapturedComponentUse>,
     /// Current status reported back to DevTools.
@@ -54,6 +62,7 @@ pub(crate) enum PendingPageCmd {
     Open {
         node: Option<NodeId>,
         defined: Option<SourcePlace>,
+        stack_index: Option<u16>,
         surroundings: ComponentPageSurroundings,
         meta: Option<ComponentInfo>,
     },
@@ -93,6 +102,7 @@ fn clear_status(st: &mut ComponentPageStatus) {
     st.repeatable = false;
     st.missing_inputs.clear();
     st.axes.clear();
+    st.overlay_root = None;
 }
 
 impl ComponentPageHost {
@@ -149,21 +159,24 @@ impl ComponentPageHost {
             ComponentPageRequest::Open {
                 node_id,
                 defined,
+                stack_index,
                 surroundings,
                 meta,
             } => {
                 *self.last_error.borrow_mut() = None;
                 let node = node_id.and_then(NodeId::from_raw);
                 let sanitized = surroundings.sanitized();
-                let resolved = resolve_target(trace, node, defined.as_ref(), meta.as_ref())?;
+                let resolved =
+                    resolve_target(trace, node, defined.as_ref(), *stack_index, meta.as_ref())?;
                 if !is_scope_alive(resolved.parent_scope) && !is_scope_alive(ScopeId::ROOT) {
                     return Err("target reactive scope is no longer alive".to_owned());
                 }
-                let status = build_status(&resolved, sanitized);
+                let status = build_status(&resolved, sanitized, None);
                 *self.cached_status.borrow_mut() = status.clone();
                 self.pending.borrow_mut().push(PendingPageCmd::Open {
                     node,
                     defined: defined.clone(),
+                    stack_index: *stack_index,
                     surroundings: sanitized,
                     meta: meta.clone(),
                 });
@@ -213,10 +226,12 @@ impl ComponentPageHost {
                 PendingPageCmd::Open {
                     node,
                     defined,
+                    stack_index,
                     surroundings,
                     meta,
                 } => {
-                    if let Err(err) = open_overlay(cx, node, defined.as_ref(), surroundings, meta)
+                    if let Err(err) =
+                        open_overlay(cx, node, defined.as_ref(), stack_index, surroundings, meta)
                         && let Some(trace) = cx.component_trace.as_deref_mut()
                     {
                         clear_status(&mut trace.component_page.cached_status.borrow_mut());
@@ -228,13 +243,21 @@ impl ComponentPageHost {
     }
 
     /// Re-attaches the active overlay node as the last child of `NodeId::ROOT` in case dynamic
-    /// root regions (`Show`/`Match`/`For`) committed `NodeId::ROOT`'s children during reconcile.
+    /// root regions (`Show`/`Match`/`For`) committed `NodeId::ROOT`'s children during reconcile,
+    /// applies pending Tab focus-trap moves, re-sanitizes dynamic preview children, and re-applies
+    /// forced pseudo-states on top of any reactive style writes from this pass.
     pub(crate) fn ensure_overlay_attached(cx: &mut MountCx<'_>) {
-        let overlay_node = cx
-            .component_trace
-            .as_deref()
-            .and_then(|t| t.component_page.active.as_ref().map(|a| a.overlay_node));
-        let Some(overlay_node) = overlay_node else {
+        let active_info = cx.component_trace.as_deref().and_then(|t| {
+            let a = t.component_page.active.as_ref()?;
+            let interactive = t.component_page.cached_status.borrow().surroundings.interactive;
+            Some((
+                a.overlay_node,
+                a.cell_registry.clone(),
+                Rc::clone(&a.focus_state),
+                interactive,
+            ))
+        });
+        let Some((overlay_node, cell_registry, focus_state, interactive)) = active_info else {
             return;
         };
         if !cx.tx.store().is_live(overlay_node) {
@@ -250,6 +273,8 @@ impl ComponentPageHost {
             next.push(overlay_node);
             cx.tx.set_children(NodeId::ROOT, &next);
         }
+        apply_pending_overlay_focus(&mut cx.tx, overlay_node, &focus_state);
+        sync_active_cells(&mut cx.tx, &cell_registry, interactive);
     }
 }
 
@@ -266,11 +291,17 @@ fn resolve_target(
     trace: &ComponentTrace,
     node: Option<NodeId>,
     defined: Option<&SourcePlace>,
+    stack_index: Option<u16>,
     meta: Option<&ComponentInfo>,
 ) -> Result<ResolvedTarget, String> {
     let frame: Option<&ComponentFrame> = if let Some(nid) = node {
         let stack = trace.frames_of(nid);
-        if let Some(def) = defined {
+        if let Some(idx) = stack_index
+            && let Some(&f) = stack.get(idx as usize)
+            && defined.is_none_or(|def| frame_matches_defined(f, def))
+        {
+            Some(f)
+        } else if let Some(def) = defined {
             stack
                 .iter()
                 .rev()
@@ -299,7 +330,7 @@ fn resolve_target(
     });
 
     if let Some(frame) = frame {
-        let captured = trace.captured_use(frame.id).cloned();
+        let captured = trace.captured_use_for_frame(frame).cloned();
         let def_place = frame
             .places
             .as_ref()
@@ -366,7 +397,11 @@ fn count_active_uses(
         .count() as u32
 }
 
-fn build_status(resolved: &ResolvedTarget, surroundings: ComponentPageSurroundings) -> ComponentPageStatus {
+fn build_status(
+    resolved: &ResolvedTarget,
+    surroundings: ComponentPageSurroundings,
+    overlay_root: Option<u32>,
+) -> ComponentPageStatus {
     let (repeatable, missing_inputs, axes) = match resolved.captured.as_ref() {
         Some(cap) => (
             cap.factory.is_some(),
@@ -384,6 +419,7 @@ fn build_status(resolved: &ResolvedTarget, surroundings: ComponentPageSurroundin
         missing_inputs,
         axes,
         surroundings,
+        overlay_root,
     }
 }
 
@@ -391,6 +427,7 @@ fn open_overlay(
     cx: &mut MountCx<'_>,
     node: Option<NodeId>,
     defined: Option<&SourcePlace>,
+    stack_index: Option<u16>,
     surroundings: ComponentPageSurroundings,
     meta: Option<ComponentInfo>,
 ) -> Result<(), String> {
@@ -400,7 +437,7 @@ fn open_overlay(
         let Some(trace) = cx.component_trace.as_deref() else {
             return Err("component tracing is disabled on this surface".to_owned());
         };
-        resolve_target(trace, node, defined, meta.as_ref())?
+        resolve_target(trace, node, defined, stack_index, meta.as_ref())?
     };
 
     let parent_scope = if is_scope_alive(resolved.parent_scope) {
@@ -432,9 +469,19 @@ fn open_overlay(
     let close_for_cb = Rc::clone(&close_flag);
     let toggle_for_cb = Rc::clone(&toggle_int_flag);
 
-    let status = build_status(&resolved, surroundings);
-    let surr_sig = in_scope(overlay_scope, || LocalSignal::new(surroundings));
+    let cell_registry = ComponentPageCellRegistry::default();
+    let focus_state = Rc::new(OverlayFocusState::default());
+    let surr_sig = in_scope(overlay_scope, || {
+        provide_context(InComponentPagePreview);
+        provide_context(cell_registry.clone());
+        LocalSignal::new(surroundings)
+    });
     let wake_sig = in_scope(overlay_scope, || LocalSignal::new(0u32));
+    let on_wake: Rc<dyn Fn()> = Rc::new(move || {
+        let _ = wake_sig.try_set(wake_sig.with_untracked(|n| n.wrapping_add(1)));
+    });
+    let wake_close = Rc::clone(&on_wake);
+    let wake_toggle = Rc::clone(&on_wake);
     let view = in_scope(overlay_scope, || {
         build_component_page_view(ComponentPageViewSpec {
             name: resolved.name.clone(),
@@ -443,13 +490,15 @@ fn open_overlay(
             captured: resolved.captured.clone(),
             meta: resolved.meta.clone(),
             surroundings: surr_sig,
+            focus_state: Rc::clone(&focus_state),
+            on_wake: Rc::clone(&on_wake),
             on_close: Rc::new(move || {
                 close_for_cb.set(true);
-                let _ = wake_sig.try_set(wake_sig.with_untracked(|n| n.wrapping_add(1)));
+                (wake_close)();
             }),
             on_toggle_interactive: Rc::new(move || {
                 toggle_for_cb.set(true);
-                let _ = wake_sig.try_set(wake_sig.with_untracked(|n| n.wrapping_add(1)));
+                (wake_toggle)();
             }),
         })
     });
@@ -464,6 +513,7 @@ fn open_overlay(
         cx.dispose_scope(overlay_scope);
         return Err("Component Page overlay produced no root node".to_owned());
     };
+    let status = build_status(&resolved, surroundings, Some(overlay_node.raw()));
 
     let mut root_children: Vec<NodeId> = cx.tx.store().children(NodeId::ROOT).to_vec();
     if !root_children.contains(&overlay_node) {
@@ -495,6 +545,8 @@ fn open_overlay(
             overlay_scope,
             overlay_node,
             surroundings: surr_sig,
+            cell_registry,
+            focus_state,
             captured: resolved.captured,
             status,
         });

@@ -20,7 +20,7 @@ use crate::LayoutRect;
 pub const DEVTOOLS_WIRE_MAGIC: [u8; 16] = *b"NV_DEVTOOLS\0\0\0\0\0";
 
 /// Binary protocol version immediately following [`DEVTOOLS_WIRE_MAGIC`].
-pub const DEVTOOLS_WIRE_VERSION: u8 = 5;
+pub const DEVTOOLS_WIRE_VERSION: u8 = 6;
 
 pub(super) const MAX_LIST: usize = 65_536;
 /// Least size of an encoded [`SourcePlace`].

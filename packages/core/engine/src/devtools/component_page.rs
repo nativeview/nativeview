@@ -152,6 +152,10 @@ pub enum ComponentPageRequest {
         node_id: Option<u32>,
         /// Optional component definition place to pick a specific ancestor component when nested.
         defined: Option<SourcePlace>,
+        /// Optional outermost-first index into the selected node's component stack (disambiguates
+        /// stacked same-component frames such as `Pressable > Pressable`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stack_index: Option<u16>,
         /// Initial surroundings environment.
         surroundings: ComponentPageSurroundings,
         /// Optional static component metadata (props, recipe, uses, shared) for header/data-only display.
@@ -200,4 +204,7 @@ pub struct ComponentPageStatus {
     pub axes: Vec<ComponentPageAxisInfo>,
     /// Current surroundings applied to the Component Page.
     pub surroundings: ComponentPageSurroundings,
+    /// Raw `NodeId` of the mounted Component Page overlay root (`None` when closed or pending).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_root: Option<u32>,
 }

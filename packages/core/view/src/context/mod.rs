@@ -164,6 +164,11 @@ impl<'a> MountCx<'a> {
     ) {
         #[cfg(feature = "devtools")]
         {
+            #[cfg(feature = "origins")]
+            if crate::origins::capture::in_component_page_mount() {
+                self.in_child_scope(f);
+                return;
+            }
             let parent_scope = current_scope_id();
             if let Some(child_scope) = create_child_scope(parent_scope) {
                 let frame_id = self
@@ -214,6 +219,20 @@ impl<'a> MountCx<'a> {
             trace.note_places(crate::origins::ComponentPlaces::new(defined, origin, inputs));
         }
         crate::origins::enter(crate::origins::Writer::Component(defined))
+    }
+
+    /// Returns `true` when this component call site still needs a repeatable input capture.
+    #[cfg(feature = "origins")]
+    #[doc(hidden)]
+    #[inline]
+    pub fn should_capture_component(
+        &self,
+        defined: crate::origins::Place,
+        used: Option<crate::origins::Place>,
+    ) -> bool {
+        self.component_trace
+            .as_deref()
+            .is_some_and(|trace| trace.should_capture(defined, used))
     }
 
     /// Registers captured repeatable inputs for the mounting `#[component]` frame (`origins` only).

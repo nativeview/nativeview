@@ -83,7 +83,9 @@ fn emit_capture_stmt(
             quote! { ::std::vec![#(stringify!(#field_idents)),*] }
         };
         return quote! {
-            if !#view::origins::capture::in_component_page_mount() {
+            if !#view::origins::capture::in_component_page_mount()
+                && __nv_cx.should_capture_component(#defined, __nv_origin.used())
+            {
                 __nv_cx.note_component_capture(#view::origins::capture::CapturedComponentUse {
                     name: stringify!(#struct_name),
                     defined: #defined,
@@ -98,7 +100,9 @@ fn emit_capture_stmt(
 
     if field_idents.is_empty() {
         return quote! {
-            if !#view::origins::capture::in_component_page_mount() {
+            if !#view::origins::capture::in_component_page_mount()
+                && __nv_cx.should_capture_component(#defined, __nv_origin.used())
+            {
                 let __nv_factory: #view::origins::capture::RepeatableComponentFactory =
                     ::std::rc::Rc::new(move |__nv_ov: &[(usize, usize)]| -> #view::AnyView {
                         let _ = __nv_ov;
@@ -122,16 +126,19 @@ fn emit_capture_stmt(
     let ov_vars: Vec<Ident> = indices.iter().map(|i| format_ident!("__nv_ov_arg_{i}")).collect();
 
     quote! {
-        let (#(#field_idents,)*) = if !#view::origins::capture::in_component_page_mount() {
+        let (#(#field_idents,)*) = if !#view::origins::capture::in_component_page_mount()
+            && __nv_cx.should_capture_component(#defined, __nv_origin.used())
+        {
             let __nv_used = __nv_origin.used();
             #(
                 let (#field_idents, #cap_vars) = {
                     #[allow(unused_imports)]
                     use #view::origins::capture::{
-                        Cap, CapL1Fallback, CapL2Clone, CapL3PropClone, CapL4Special,
-                        CapL5PropVariant, CapL6Variant,
+                        Cap, CapL1Fallback, CapL2OptNone, CapL3Copy, CapL4PropCopy,
+                        CapL5Repeatable, CapL6RepeatableProp, CapL7Special, CapL8PropVariant,
+                        CapL9Variant,
                     };
-                    (&&&&&Cap::new(#field_idents))
+                    (&&&&&&&&Cap::new(#field_idents))
                         .nv_capture(#indices, stringify!(#field_idents))
                 };
             )*
