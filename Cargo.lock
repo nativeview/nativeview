@@ -5761,6 +5761,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-demos"
+version = "0.2.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-blocks",
+ "nativeview-gestures",
+ "nativeview-glass",
+ "nativeview-haptics",
+ "nativeview-icons",
+ "nativeview-motion",
+ "nativeview-physics",
+ "nativeview-primitives",
+ "nativeview-reactive",
+ "nativeview-shader",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-text-input",
+ "nativeview-ui",
+ "nativeview-view",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-desktop-menu"
 version = "0.2.0"
 dependencies = [

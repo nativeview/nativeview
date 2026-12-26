@@ -1,0 +1,357 @@
+//! Static metadata catalog and query helpers for interactive NativeView demos.
+
+/// Top-level functional grouping for filtering demos in the gallery and navigation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DemoCategory {
+    /// Search bars, autocomplete inputs, and selection portals.
+    Search,
+    /// Draggable sheets, capsules, and overlay transitions.
+    SheetsAndOverlays,
+    /// Card stacks, decks, and shared-element transitions.
+    CardsAndDeck,
+    /// Tactile controls, rotary dials, and detent pickers.
+    ControlsAndDials,
+    /// Fragment shaders, procedural surfaces, and custom canvas demos.
+    ShadersAndCanvas,
+}
+
+impl DemoCategory {
+    /// Every demo category in canonical display order.
+    pub const ALL: &'static [DemoCategory] = &[
+        Self::Search,
+        Self::SheetsAndOverlays,
+        Self::CardsAndDeck,
+        Self::ControlsAndDials,
+        Self::ShadersAndCanvas,
+    ];
+
+    /// Stable URL-safe identifier for this category.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Search => "search",
+            Self::SheetsAndOverlays => "sheets-and-overlays",
+            Self::CardsAndDeck => "cards-and-deck",
+            Self::ControlsAndDials => "controls-and-dials",
+            Self::ShadersAndCanvas => "shaders-and-canvas",
+        }
+    }
+
+    /// Human-readable display label for this category.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Search => "Search",
+            Self::SheetsAndOverlays => "Sheets & Overlays",
+            Self::CardsAndDeck => "Cards & Deck",
+            Self::ControlsAndDials => "Controls & Dials",
+            Self::ShadersAndCanvas => "Shaders & Canvas",
+        }
+    }
+
+    /// Resolves a category from its URL slug.
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|c| c.slug() == slug)
+    }
+}
+
+/// Preferred stage viewport framing for presenting a demo on desktop and web hosts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DemoFrame {
+    /// Adapts to the surrounding stage container without fixed dimensions.
+    Auto,
+    /// Portrait handset viewport (`390 × 844` logical points).
+    Phone,
+    /// Balanced square canvas (`520 × 520` logical points).
+    Square,
+    /// Wide desktop stage (`920 × 560` logical points).
+    Wide,
+}
+
+impl DemoFrame {
+    /// Every frame preset in canonical display order.
+    pub const ALL: &'static [DemoFrame] = &[Self::Auto, Self::Phone, Self::Square, Self::Wide];
+
+    /// Stable URL-safe identifier for this frame preset.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Phone => "phone",
+            Self::Square => "square",
+            Self::Wide => "wide",
+        }
+    }
+
+    /// Human-readable display label for this frame preset.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Phone => "Phone",
+            Self::Square => "Square",
+            Self::Wide => "Wide",
+        }
+    }
+
+    /// Fixed `(width, height)` in logical points, or `None` for [`Self::Auto`].
+    #[must_use]
+    pub const fn dimensions(self) -> Option<(f32, f32)> {
+        match self {
+            Self::Auto => None,
+            Self::Phone => Some((390.0, 844.0)),
+            Self::Square => Some((520.0, 520.0)),
+            Self::Wide => Some((920.0, 560.0)),
+        }
+    }
+
+    /// Resolves a frame preset from its URL slug.
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|f| f.slug() == slug)
+    }
+}
+
+/// Cross-reference from a demo to one of the NativeView documentation pages it exercises.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DemoPrimitiveRef {
+    /// Concise display label shown on the demo badge or sidebar.
+    pub label: &'static str,
+    /// Site-relative route to an existing `/docs/...` page.
+    pub docs_route: &'static str,
+}
+
+/// Complete declarative descriptor for a single interactive demo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DemoSpec {
+    /// Stable URL slug (e.g. `"flight-search"`).
+    pub slug: &'static str,
+    /// Canonical route on `nativeview.org` (e.g. `"/demos/flight-search"`).
+    pub route: &'static str,
+    /// Concise display title.
+    pub title: &'static str,
+    /// One-sentence factual summary of the interaction and primitives shown.
+    pub tagline: &'static str,
+    /// Functional category used for filtering.
+    pub category: DemoCategory,
+    /// Recommended default viewport frame.
+    pub default_frame: DemoFrame,
+    /// Six-digit hex accent color (e.g. `"#1838D8"`).
+    pub accent_hex: &'static str,
+    /// NativeView primitives and capability modules linked to documentation.
+    pub primitives: &'static [DemoPrimitiveRef],
+    /// Complete Rust source of the demo file for inline inspection and `llms.txt` export.
+    pub source: &'static str,
+    /// Web host system identifiers required when registering lazy browser modules.
+    pub web_systems: &'static [&'static str],
+}
+
+/// Ordered registry of all shipped interactive demos.
+pub const DEMOS: &[DemoSpec] = &[
+    DemoSpec {
+        slug: "flight-search",
+        route: "/demos/flight-search",
+        title: "Aligned Flight Search",
+        tagline: "Inline autocomplete field with a sliding contrast-inverted pill and keyboard selection.",
+        category: DemoCategory::Search,
+        default_frame: DemoFrame::Square,
+        accent_hex: "#1838D8",
+        primitives: &[
+            DemoPrimitiveRef {
+                label: "BoxShape::inset",
+                docs_route: "/docs/guides/shapes",
+            },
+            DemoPrimitiveRef {
+                label: "Motion",
+                docs_route: "/docs/modules/motion",
+            },
+            DemoPrimitiveRef {
+                label: "Text Input",
+                docs_route: "/docs/modules/text-input",
+            },
+            DemoPrimitiveRef {
+                label: "View & Signals",
+                docs_route: "/docs/guides/view-signals",
+            },
+        ],
+        source: include_str!("demos/flight_search.rs"),
+        web_systems: &["motion", "text-input"],
+    },
+    DemoSpec {
+        slug: "fluid-sheet",
+        route: "/demos/fluid-sheet",
+        title: "Fluid Sheet & Island",
+        tagline: "Draggable detent sheet paired with a morphing top capsule and spring velocity handoff.",
+        category: DemoCategory::SheetsAndOverlays,
+        default_frame: DemoFrame::Phone,
+        accent_hex: "#0F172A",
+        primitives: &[
+            DemoPrimitiveRef {
+                label: "Motion",
+                docs_route: "/docs/modules/motion",
+            },
+            DemoPrimitiveRef {
+                label: "Gestures",
+                docs_route: "/docs/modules/gestures",
+            },
+            DemoPrimitiveRef {
+                label: "Liquid Glass",
+                docs_route: "/docs/modules/glass",
+            },
+            DemoPrimitiveRef {
+                label: "Primitives",
+                docs_route: "/docs/guides/primitives",
+            },
+        ],
+        source: include_str!("demos/fluid_sheet.rs"),
+        web_systems: &["motion", "gestures", "glass", "haptics"],
+    },
+    DemoSpec {
+        slug: "shared-deck",
+        route: "/demos/shared-deck",
+        title: "Shared-Element Deck",
+        tagline: "Swipeable card stack with shared-element expansion, drag scrubbing, and spring return.",
+        category: DemoCategory::CardsAndDeck,
+        default_frame: DemoFrame::Phone,
+        accent_hex: "#EA580C",
+        primitives: &[
+            DemoPrimitiveRef {
+                label: "Motion",
+                docs_route: "/docs/modules/motion",
+            },
+            DemoPrimitiveRef {
+                label: "Gestures",
+                docs_route: "/docs/modules/gestures",
+            },
+            DemoPrimitiveRef {
+                label: "Haptics",
+                docs_route: "/docs/modules/haptics",
+            },
+            DemoPrimitiveRef {
+                label: "Styling",
+                docs_route: "/docs/guides/styling",
+            },
+        ],
+        source: include_str!("demos/shared_deck.rs"),
+        web_systems: &["motion", "gestures", "haptics"],
+    },
+    DemoSpec {
+        slug: "tactile-dial",
+        route: "/demos/tactile-dial",
+        title: "Tactile Elastic Dial",
+        tagline: "Rotary dial with magnetic detents, elastic overscroll, keyboard stepping, and haptic ticks.",
+        category: DemoCategory::ControlsAndDials,
+        default_frame: DemoFrame::Square,
+        accent_hex: "#059669",
+        primitives: &[
+            DemoPrimitiveRef {
+                label: "Primitives",
+                docs_route: "/docs/guides/primitives",
+            },
+            DemoPrimitiveRef {
+                label: "Gestures",
+                docs_route: "/docs/modules/gestures",
+            },
+            DemoPrimitiveRef {
+                label: "Haptics",
+                docs_route: "/docs/modules/haptics",
+            },
+            DemoPrimitiveRef {
+                label: "Motion",
+                docs_route: "/docs/modules/motion",
+            },
+        ],
+        source: include_str!("demos/tactile_dial.rs"),
+        web_systems: &["motion", "gestures", "haptics"],
+    },
+    DemoSpec {
+        slug: "shader-field",
+        route: "/demos/shader-field",
+        title: "Interactive Shader Field",
+        tagline: "Pointer-reactive fragment shader surface with live uniform controls and glass overlay.",
+        category: DemoCategory::ShadersAndCanvas,
+        default_frame: DemoFrame::Square,
+        accent_hex: "#6366F1",
+        primitives: &[
+            DemoPrimitiveRef {
+                label: "Shader",
+                docs_route: "/docs/modules/shader",
+            },
+            DemoPrimitiveRef {
+                label: "Liquid Glass",
+                docs_route: "/docs/modules/glass",
+            },
+            DemoPrimitiveRef {
+                label: "Gestures",
+                docs_route: "/docs/modules/gestures",
+            },
+            DemoPrimitiveRef {
+                label: "UI Components",
+                docs_route: "/docs/guides/ui-components",
+            },
+        ],
+        source: include_str!("demos/shader_field.rs"),
+        web_systems: &["shader", "glass", "gestures", "motion"],
+    },
+];
+
+/// Looks up a demo descriptor by its exact URL slug.
+#[must_use]
+pub fn demo_by_slug(slug: &str) -> Option<&'static DemoSpec> {
+    DEMOS.iter().find(|spec| spec.slug == slug)
+}
+
+/// Returns every demo belonging to `category` in catalog order.
+#[must_use]
+pub fn demos_in_category(category: DemoCategory) -> Vec<&'static DemoSpec> {
+    DEMOS
+        .iter()
+        .filter(|spec| spec.category == category)
+        .collect()
+}
+
+/// Case-insensitive substring search across demo slugs, titles, taglines, categories,
+/// and referenced primitive labels.
+///
+/// An empty or whitespace-only query returns all demos in catalog order.
+#[must_use]
+pub fn search_demos(query: &str) -> Vec<&'static DemoSpec> {
+    let needle = query.trim();
+    if needle.is_empty() {
+        return DEMOS.iter().collect();
+    }
+    DEMOS
+        .iter()
+        .filter(|spec| matches_query(spec, needle))
+        .collect()
+}
+
+fn matches_query(spec: &DemoSpec, needle: &str) -> bool {
+    contains_ignore_ascii_case(spec.slug, needle)
+        || contains_ignore_ascii_case(spec.title, needle)
+        || contains_ignore_ascii_case(spec.tagline, needle)
+        || contains_ignore_ascii_case(spec.category.label(), needle)
+        || contains_ignore_ascii_case(spec.category.slug(), needle)
+        || spec
+            .primitives
+            .iter()
+            .any(|p| contains_ignore_ascii_case(p.label, needle))
+}
+
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|window| {
+        window
+            .iter()
+            .zip(n.iter())
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+    })
+}
