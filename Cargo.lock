@@ -7467,6 +7467,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-backend-web",
+ "nativeview-hybrid-web",
  "nativeview-media-picker",
  "nativeview-store",
  "nativeview-test-support",

@@ -145,11 +145,14 @@ class MemoryMediaPickerTransport implements NvServiceTransport {
 
 test('MediaPickerClient default registry and in-process browser provider', async () => {
   const tx = new MemoryMediaPickerTransport();
-  const host = createMediaPickerHost({
-    doc: null,
-    onSelectionChanged: (_s, pid, items) => tx.emitSelection(pid, items),
-    onEmbeddedClosed: (_s, pid, reason) => tx.emitClosed(pid, reason),
-  });
+  const host = createMediaPickerHost(
+    {
+      selectionChanged: (_s, pid, items) => (tx.emitSelection(pid, items), _nv.ModStatus.Ok),
+      embeddedClosed: (_s, pid, reason) => (tx.emitClosed(pid, reason), _nv.ModStatus.Ok),
+      error: () => _nv.ModStatus.Ok,
+    },
+    _nv.createHybridHostRuntime(),
+  );
 
   _nv.NvServiceRegistry.registerProvider(MediaPickerClient.SERVICE_ID, host);
   _nv.NvServiceRegistry.setDefaultTransport(tx);

@@ -496,6 +496,7 @@ nativeview-linking = { version = "=0.2.0", path = "packages/modules/linking" }
 nativeview-linking-web = { version = "=0.2.0", path = "packages/modules/linking/web" }
 nativeview-media-fit = { version = "=0.2.0", path = "packages/modules/media-fit" }
 nativeview-media-picker = { version = "=0.2.0", path = "packages/modules/media-picker" }
+nativeview-media-picker-web = { version = "=0.2.0", path = "packages/modules/media-picker/web" }
 nativeview-motion = { version = "=0.2.0", path = "packages/modules/motion" }
 nativeview-motion-web = { version = "=0.2.0", path = "packages/modules/motion/web" }
 nativeview-native-component = { version = "=0.2.0", path = "packages/modules/native-component" }

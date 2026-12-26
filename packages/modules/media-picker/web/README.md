@@ -10,9 +10,16 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-media-picker-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/media-picker/web)
 
-Web leaf of `nativeview-media-picker`: renders the `nv.media_picker` table through
-[`WebTableSystem`](https://docs.rs/nativeview-media-picker-web/latest/nativeview_media_picker_web/?search=WebTableSystem), emitting SSR attributes and bubbling [`MEDIA_PICKER_BIND_EVENT`](https://docs.rs/nativeview-media-picker-web/latest/nativeview_media_picker_web/?search=MEDIA_PICKER_BIND_EVENT) on
-connect so `js/host.js` binds the interactive inline dropzone / embedded picker grid.
+Browser leaf of `nativeview-media-picker`:
+- Generated `export_media_picker_web_host!` binding (ADR-018) over `js/host.js`, which opens the
+  browser's file dialog and takes dropped files.
+- [`MediaPickerWebSystem`](https://docs.rs/nativeview-media-picker-web/latest/nativeview_media_picker_web/?search=MediaPickerWebSystem), which renders the `nv.media_picker` table and bubbles
+  [`MEDIA_PICKER_BIND_EVENT`](https://docs.rs/nativeview-media-picker-web/latest/nativeview_media_picker_web/?search=MEDIA_PICKER_BIND_EVENT) on connect, so that host binds the element as a drop and click area.
+
+[`WebMediaPicker`](https://docs.rs/nativeview-media-picker-web/latest/nativeview_media_picker_web/?search=WebMediaPicker) is `WebMediaPickerHost` on `wasm32` and
+[`nativeview_media_picker::MemoryMediaPicker`](https://docs.rs/nativeview-media-picker/latest/nativeview_media_picker/?search=MemoryMediaPicker) elsewhere: hosts create it with
+[`web_media_picker`](https://docs.rs/nativeview-media-picker-web/latest/nativeview_media_picker_web/?search=web_media_picker), box it with [`web_media_picker_host_ops`](https://docs.rs/nativeview-media-picker-web/latest/nativeview_media_picker_web/?search=web_media_picker_host_ops), and route its events with
+`subscribe_web_media_picker`.
 
 ## Registration
 
