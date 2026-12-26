@@ -1,6 +1,8 @@
 //! HTML as it comes from a clipboard, cut into tags and text. It never fails: what is no tag is text,
 //! what is not closed ends with the input.
 
+use nativeview_codec::html_entity::named_or_numeric;
+
 /// A piece of HTML.
 #[derive(Debug, PartialEq)]
 pub(super) enum Token<'a> {
@@ -183,82 +185,6 @@ impl<'a> Iterator for Tokens<'a> {
     }
 }
 
-/// The names that word processors and browsers write. They send other letters as they are.
-const NAMED: [(&str, &str); 59] = [
-    ("amp", "&"),
-    ("lt", "<"),
-    ("gt", ">"),
-    ("quot", "\""),
-    ("apos", "'"),
-    ("nbsp", "\u{a0}"),
-    ("shy", "\u{ad}"),
-    ("ndash", "–"),
-    ("mdash", "—"),
-    ("hellip", "…"),
-    ("bull", "•"),
-    ("middot", "·"),
-    ("laquo", "«"),
-    ("raquo", "»"),
-    ("lsquo", "‘"),
-    ("rsquo", "’"),
-    ("sbquo", "‚"),
-    ("ldquo", "“"),
-    ("rdquo", "”"),
-    ("bdquo", "„"),
-    ("sect", "§"),
-    ("euro", "€"),
-    ("copy", "©"),
-    ("reg", "®"),
-    ("trade", "™"),
-    ("deg", "°"),
-    ("auml", "ä"),
-    ("ouml", "ö"),
-    ("uuml", "ü"),
-    ("Auml", "Ä"),
-    ("Ouml", "Ö"),
-    ("Uuml", "Ü"),
-    ("szlig", "ß"),
-    ("eacute", "é"),
-    ("Eacute", "É"),
-    ("egrave", "è"),
-    ("ecirc", "ê"),
-    ("agrave", "à"),
-    ("aacute", "á"),
-    ("acirc", "â"),
-    ("aring", "å"),
-    ("ccedil", "ç"),
-    ("iacute", "í"),
-    ("icirc", "î"),
-    ("ntilde", "ñ"),
-    ("oacute", "ó"),
-    ("ocirc", "ô"),
-    ("oslash", "ø"),
-    ("uacute", "ú"),
-    ("ugrave", "ù"),
-    ("aelig", "æ"),
-    ("frac12", "½"),
-    ("times", "×"),
-    ("para", "¶"),
-    ("ensp", "\u{2002}"),
-    ("emsp", "\u{2003}"),
-    ("thinsp", "\u{2009}"),
-    ("zwnj", "\u{200c}"),
-    ("zwj", "\u{200d}"),
-];
-fn entity(name: &str) -> Option<String> {
-    if let Some(number) = name.strip_prefix('#') {
-        let code = match number.strip_prefix(['x', 'X']) {
-            Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-            None => number.parse().ok()?,
-        };
-        return char::from_u32(code)
-            .filter(|&c| c != '\0')
-            .map(String::from);
-    }
-    let (_, text) = NAMED.iter().find(|(known, _)| *known == name)?;
-    Some((*text).to_owned())
-}
-
 /// Text with its entities replaced. What is none stays as it is.
 pub(super) fn unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -268,9 +194,9 @@ pub(super) fn unescape(text: &str) -> String {
         rest = &rest[at..];
         let end = rest[1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'));
         let end = end.map_or(rest.len(), |end| end + 1);
-        match entity(&rest[1..end]) {
-            Some(text) => {
-                out.push_str(&text);
+        match named_or_numeric(&rest[1..end]) {
+            Some(char) => {
+                out.push(char);
                 rest = rest[end..].strip_prefix(';').unwrap_or(&rest[end..]);
             }
             None => {

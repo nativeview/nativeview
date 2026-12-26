@@ -67,6 +67,7 @@
 
 mod flat;
 pub mod base64;
+pub mod html_entity;
 pub mod json;
 pub mod media_type;
 mod reader;

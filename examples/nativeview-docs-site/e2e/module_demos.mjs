@@ -41,6 +41,75 @@ const loaded = (cdp, id) =>
 
 /** What a reader does with each demo; `shot(name)` saves the state in between. */
 const demos = {
+  "document-extract": async (cdp, shot) => {
+    const field = `${byId("pg-mod-document-extract-root")}.querySelector("input")`;
+    const search = async (text) => {
+      await cdp.eval(`(${field}.focus(), ${field}.select())`);
+      await cdp.send("Input.insertText", { text });
+      await sleep(200);
+      return cdp.eval(`${byId("file-search-results")}.textContent`);
+    };
+    assert((await cdp.eval(`${byId("file-search-results")}.textContent`)).includes("1,450 dollars.Lease.pdf"), "the PDF is read");
+    assert((await search("budget")).includes("Notes.docx"), "the Word file is read");
+    assert((await search("½ l milk")).includes("Pancakes.html"), "the page is read, with its symbols");
+    await shot("found");
+    assert((await search("umbrella")) === "Nothing found.", "a word that is in no file");
+  },
+  storage: async (cdp, shot) => {
+    const left = (text) => waitText(cdp, "pack-left", text);
+    await left("5 things to pack");
+    for (const row of [0, 2, 4]) await click(cdp, `pack-${row}`);
+    await left("2 things to pack");
+    await click(cdp, "pack-4");
+    await left("3 things to pack");
+    await cdp.send("Page.reload");
+    await sleep(500);
+    await cdp.waitFor(`!!window.__NV_DOCS__ && !!${byId("pack-left")}`, 15000, "the demo is back");
+    await left("3 things to pack");
+    const state = await cdp.eval(`window.__NV_DOCS__.mismatches`);
+    assert(state === 0, `hydration with a stored list: ${state}`);
+    await cdp.eval(`${byId("docs-stage-module-storage")}.scrollIntoView({ block: "center" })`);
+    await sleep(300);
+    await shot("reloaded");
+    await click(cdp, "pack-reset");
+    await left("5 things to pack");
+  },
+  "system-env": async (cdp, shot) => {
+    const text = (id) => cdp.eval(`${byId(id)}.textContent`);
+    const zone = await cdp.eval(`Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll("_", " ")`);
+    assert((await text("invitation-zone")) === zone, `the time zone of this device: ${await text("invitation-zone")}`);
+    for (const scheme of ["dark", "light"]) {
+      await media(cdp, scheme);
+      await cdp.waitFor(`${byId("invitation-picture")}.currentSrc.includes("${scheme === "dark" ? "night" : "dunes"}")`, 3000, `the picture for ${scheme}`);
+    }
+    await media(cdp, cdp.scheme);
+    await click(cdp, "pg-mod-system-env-device-option-berlin");
+    await waitText(cdp, "invitation-time", "Freitag · 20:30");
+    await cdp.waitFor(`${byId("invitation-picture")}.currentSrc.includes("dunes")`, 3000, "a light device");
+    await click(cdp, "pg-mod-system-env-device-option-cairo");
+    await waitText(cdp, "invitation-time", "8:30 م");
+    assert(await cdp.eval(`getComputedStyle(${byId("invitation-title")}).direction === "rtl"`), "right to left");
+    await cdp.waitFor(`${byId("invitation-picture")}.complete`, 3000, "picture loaded");
+    await sleep(200);
+    await shot("cairo");
+  },
+  "web-html": async (cdp, shot) => {
+    const open = (id) => cdp.eval(`${byId(id)}.tagName === "DETAILS" && ${byId(id)}.open`);
+    const height = (id) => cdp.eval(`${byId(id)}.getBoundingClientRect().height`);
+    for (const id of ["question-ship", "question-name", "question-return"]) {
+      assert(!(await open(id)), `${id} starts closed`);
+      const closed = await height(id);
+      await click(cdp, `${id}-title`);
+      await sleep(150);
+      assert(await open(id), `${id} opens`);
+      assert((await height(id)) > closed + 15, `${id} shows its answer`);
+    }
+    assert(await cdp.eval(`!!${byId("question-name")}.querySelector("ruby rt")`), "the reading is above the word");
+    await shot("open");
+    await click(cdp, "question-ship-title");
+    await sleep(150);
+    assert(!(await open("question-ship")), "and closes again");
+  },
   clipboard: async (cdp, shot) => {
     const text = (id) => cdp.eval(`${byId(id)}.textContent`);
     const field = `${byId("pg-mod-clipboard-root")}.querySelector("input")`;

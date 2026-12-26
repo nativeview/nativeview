@@ -1,6 +1,8 @@
 //! Text decoding (UTF-8, UTF-16 BOM, Windows-1252/Latin-1), HTML stripping, RTF decoding,
 //! and bounded UTF-8 truncation.
 
+use nativeview_codec::html_entity;
+
 /// Decodes arbitrary text bytes into UTF-8, handling UTF-8 BOM, UTF-16LE/BE BOM, and
 /// Windows-1252 / Latin-1 fallback while stripping embedded NUL bytes.
 pub fn decode_text_bytes(bytes: &[u8], warnings: &mut Vec<String>) -> String {
@@ -180,9 +182,10 @@ pub fn extract_html_text(html: &str) -> String {
         }
 
         if bytes[i] == b'&'
-            && let Some((decoded, consumed)) = decode_html_entity(&html[i..])
+            && let Some((decoded, consumed)) = html_entity::decode(&html[i..])
         {
-            out.push_str(&decoded);
+            // A no-break space separates words like any other space.
+            out.push(if decoded == '\u{a0}' { ' ' } else { decoded });
             i += consumed;
             continue;
         }
@@ -233,50 +236,6 @@ fn is_html_block_tag(tag: &str) -> bool {
             | "pre"
             | "hr"
     )
-}
-
-fn decode_html_entity(s: &str) -> Option<(String, usize)> {
-    let semi = s[1..s.len().min(16)].find(';')?;
-    let entity = &s[1..1 + semi];
-    let consumed = semi + 2;
-    if let Some(num) = entity.strip_prefix('#') {
-        let code = if let Some(hex) = num.strip_prefix(['x', 'X']) {
-            u32::from_str_radix(hex, 16).ok()?
-        } else {
-            num.parse::<u32>().ok()?
-        };
-        let ch = char::from_u32(code)?;
-        return Some((ch.to_string(), consumed));
-    }
-    let mapped = match entity {
-        "amp" => "&",
-        "lt" => "<",
-        "gt" => ">",
-        "quot" => "\"",
-        "apos" => "'",
-        "nbsp" => " ",
-        "sect" => "§",
-        "euro" => "€",
-        "ndash" => "–",
-        "mdash" => "—",
-        "hellip" => "…",
-        "laquo" => "«",
-        "raquo" => "»",
-        "bdquo" => "„",
-        "ldquo" => "“",
-        "rdquo" => "”",
-        "auml" => "ä",
-        "ouml" => "ö",
-        "uuml" => "ü",
-        "Auml" => "Ä",
-        "Ouml" => "Ö",
-        "Uuml" => "Ü",
-        "szlig" => "ß",
-        "copy" => "©",
-        "reg" => "®",
-        _ => return None,
-    };
-    Some((mapped.to_owned(), consumed))
 }
 
 /// Converts Rich Text Format (RTF) into readable plain text, skipping metadata/font/color

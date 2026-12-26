@@ -9,6 +9,7 @@ mod effects;
 pub mod indicators;
 mod interaction;
 pub(crate) mod media;
+mod platform;
 pub mod visuals;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -46,7 +47,7 @@ use crate::playgrounds::motion_stage::{MODULE_MOTION_SOURCE, MotionStageDemo};
 use crate::playgrounds::native_controls::NativeControlsDemo;
 
 /// All interactive module playground IDs registered in [`PlaygroundRegistry`].
-pub const MODULE_PLAYGROUND_IDS: [&str; 37] = [
+pub const MODULE_PLAYGROUND_IDS: [&str; 41] = [
     "module-button",
     "module-checkbox",
     "module-toggle",
@@ -84,6 +85,10 @@ pub const MODULE_PLAYGROUND_IDS: [&str; 37] = [
     "module-date-text",
     "module-gestures",
     "module-shortcuts",
+    "module-document-extract",
+    "module-storage",
+    "module-system-env",
+    "module-web-html",
 ];
 
 pub(crate) const PG_CTRL_NATIVE_CONTROLS: u8 = 0;
@@ -190,6 +195,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     effects::register(reg);
     interaction::register(reg);
     media::register(reg);
+    platform::register(reg);
 
     reg.register_split(
         PlaygroundMeta::new("module-button", "Button", MODULE_BUTTON_SOURCE)

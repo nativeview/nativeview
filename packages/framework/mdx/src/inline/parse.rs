@@ -3,7 +3,7 @@
 use crate::ast::{Frontmatter, Inline, SourcePos};
 use crate::tag::parse_inline_component;
 
-use super::entities::decode_html_entity;
+use nativeview_codec::html_entity;
 use super::inline_plain_text;
 use super::links::{
     LinkDefMap, parse_angle_autolink, parse_bare_email_autolink, parse_bare_url_autolink,
@@ -184,7 +184,7 @@ fn parse_inlines_depth(
         }
 
         if b == b'&'
-            && let Some((ch, consumed)) = decode_html_entity(rest)
+            && let Some((ch, consumed)) = html_entity::decode(rest)
         {
             text_buf.push(ch);
             advance_pos(rest, consumed, &mut line, &mut col);

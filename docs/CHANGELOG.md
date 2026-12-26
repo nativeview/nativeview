@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Demos for Document Extract, Storage, System Environment, and Web HTML
+
+- **`nativeview_codec::html_entity`** is the one decoder of HTML character references for Markdown, the editor's paste, and Document Extract, which had three tables of different size. Document Extract knew 25 names and could panic on an `&` before letters like `ä`; both are fixed.
+- **Document Extract** has a live demo: one search over a PDF, a Word file, and a web page.
+- **Storage** has a live demo: a packing list that is still there after a reload.
+- **System Environment** has a live demo: an invitation in the language, clock, direction, and appearance of the device.
+- **Web HTML** has a live demo: questions in native `<details>` elements and a word with its reading above it.
+
+---
+
 ## Date Text Follows the Clock in the Browser; Demos for Clipboard, Date Text, Gestures, and Shortcuts
 
 - **`nativeview-date-text-web`** updates countdowns, timers, and relative times on its own. Before, a page showed the time of the last render until the app attached `DateTextTickHook` to its session. One timer serves the page, waits for the next text that changes, and stops when none can change anymore.

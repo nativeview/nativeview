@@ -211,6 +211,10 @@ fn extracts_html_and_rtf_with_german_entities_and_escapes() {
     assert!(!hdoc.text.contains("color:"));
     assert!(!hdoc.text.contains("hidden comment"));
 
+    let page = "<p>&frac12; l Milch&nbsp;&oslash;</p><p>R&D &ääääääää; &unknown; &#x1F600;</p>";
+    let page = extract_bytes_with_ocr("page.html", page.as_bytes(), &opts, &noop).expect("html");
+    assert_eq!(page.text, "½ l Milch ø\nR&D &ääääääää; &unknown; 😀");
+
     let rtf = br#"{\rtf1\ansi\deff0 {\fonttbl {\f0 Times New Roman;}} {\*\generator TestApp;}
 \par M\u228?ngelr\u252?ge nach \'a7 437 BGB\par Betrag:\tab 250 \'80 \{netto\}}"#;
     let rdoc = extract_bytes_with_ocr("claim.rtf", rtf, &opts, &noop).expect("rtf");

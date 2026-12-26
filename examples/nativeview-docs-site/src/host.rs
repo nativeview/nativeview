@@ -304,7 +304,7 @@ impl DocsHost {
 
     /// A browser `wasm32` host backed by `ServiceSlots`, `WebClipboard`, `WebSystemEnv`, and a
     /// [`nativeview_system_env_web::observe`] subscription forwarding live theme / contrast
-    /// changes onto the `TypedEventBus`.
+    /// / locale changes onto the `TypedEventBus`.
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
     pub fn web(mode: ThemeMode, default_dark: bool) -> Self {
         let web_env = Arc::new(nativeview_system_env_web::WebSystemEnv::default());
@@ -320,16 +320,24 @@ impl DocsHost {
         let events_weak = Arc::downgrade(&typed_events);
         let notify_slot = Arc::clone(&on_theme_change);
         let watcher = nativeview_system_env_web::observe(move |ev| {
-                if let SystemEnvEvent::ThemeChanged(snapshot) = ev {
-                    if let Some(bus) = events_weak.upgrade() {
-                        SystemEnvBridge::publish_theme(&bus, snapshot);
+                let bus = events_weak.upgrade();
+                match ev {
+                    SystemEnvEvent::LocaleChanged(locale) => {
+                        if let Some(bus) = bus {
+                            SystemEnvBridge::publish_locale(&bus, locale);
+                        }
                     }
-                    let cb = notify_slot
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone();
-                    if let Some(cb) = cb {
-                        cb();
+                    SystemEnvEvent::ThemeChanged(snapshot) => {
+                        if let Some(bus) = bus {
+                            SystemEnvBridge::publish_theme(&bus, snapshot);
+                        }
+                        let cb = notify_slot
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone();
+                        if let Some(cb) = cb {
+                            cb();
+                        }
                     }
                 }
             })
