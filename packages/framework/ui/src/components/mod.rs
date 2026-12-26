@@ -7,12 +7,15 @@ pub(crate) mod control_chrome;
 #[cfg(feature = "virtual-list")]
 pub mod data_grid;
 pub mod date;
+pub mod diff_view;
 pub mod document;
 pub mod feedback;
+pub mod filter_bar;
 pub(crate) mod html_tables;
 pub mod inputs;
 pub mod interactive;
 pub mod layout;
+pub mod live_feed;
 #[cfg(feature = "overlays")]
 pub mod overlays;
 pub mod pan;
@@ -20,6 +23,8 @@ pub mod passage_links;
 pub mod primitives;
 pub mod roles;
 pub mod selection;
+pub mod stage_board;
+pub mod status_strip;
 pub mod stylus;
 pub mod table;
 #[cfg(all(feature = "button", feature = "toggle"))]
@@ -334,3 +339,23 @@ pub use toast::{
 #[cfg(feature = "virtual-list")]
 pub use tree_view::TreeView;
 pub use tree_view::{TreeKeyAction, TreeNode, TreeViewState, VisibleTreeRow};
+pub use diff_view::{
+    compute_inline_diff, compute_line_diff, use_diff_view, CollapsedRange, DiffBlock, DiffDocument,
+    DiffHunk, DiffRow, DiffRowKind, DiffStats, DiffView, DiffViewHandle, DiffViewMode,
+    DiffViewState, InlineDiffSegment,
+};
+pub use status_strip::{
+    normalize_sparkline_values, Sparkline, SparklineTone, StatusBucket, StatusLevel, StatusStrip,
+    StatusStripSummary,
+};
+pub use filter_bar::{
+    parse_filter_query, serialize_filter_query, use_filter_bar, FilterBar, FilterBarHandle,
+    FilterBarState, FilterPreset, FilterToken,
+};
+pub use stage_board::{
+    use_stage_board, StageBoard, StageBoardAction, StageBoardHandle, StageBoardState, StageCard,
+    StageCardRenderContext, StageColumn, StageCoord, StageTone,
+};
+pub use live_feed::{
+    use_feed_navigation, FeedNavAction, FeedNavigationHandle, FeedNavigationState, LiveFeedBanner,
+};

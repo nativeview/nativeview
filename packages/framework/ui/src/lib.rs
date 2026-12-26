@@ -195,6 +195,16 @@ pub use ai::{
 pub use components::{
     SuggestionBar, SuggestionDisplayMode, SuggestionItem, SuggestionRenderContext,
 };
+pub use components::{
+    compute_inline_diff, compute_line_diff, normalize_sparkline_values, parse_filter_query,
+    serialize_filter_query, use_diff_view, use_feed_navigation, use_filter_bar, use_stage_board,
+    CollapsedRange, DiffBlock, DiffDocument, DiffHunk, DiffRow, DiffRowKind, DiffStats, DiffView,
+    DiffViewHandle, DiffViewMode, DiffViewState, FeedNavAction, FeedNavigationHandle,
+    FeedNavigationState, FilterBar, FilterBarHandle, FilterBarState, FilterPreset, FilterToken,
+    InlineDiffSegment, LiveFeedBanner, Sparkline, SparklineTone, StageBoard, StageBoardAction,
+    StageBoardHandle, StageBoardState, StageCard, StageCardRenderContext, StageColumn, StageCoord,
+    StageTone, StatusBucket, StatusLevel, StatusStrip, StatusStripSummary,
+};
 
 pub use components::{
     use_infinite_canvas, CanvasCamera, CanvasItem, CanvasItemRenderer, CanvasKeyAction,

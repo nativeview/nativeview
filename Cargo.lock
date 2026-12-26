@@ -6913,6 +6913,7 @@ dependencies = [
  "criterion",
  "js-sys",
  "minicbor",
+ "nativeview-http",
  "nativeview-query",
  "nativeview-rpc",
  "nativeview-test-support",
