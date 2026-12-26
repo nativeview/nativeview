@@ -1,0 +1,28 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<style>
+  body { margin: 0; padding: 12px; font: 15px system-ui, sans-serif; background: #fff; color: #1c1c1f }
+  button { display: block; width: 100%; margin: 0 0 8px; padding: 11px 14px; font: inherit; text-align: start;
+    color: inherit; background: none; border: 1px solid #8886; border-radius: 10px; cursor: pointer }
+  button[aria-pressed=true] { border-color: #3b6cf6; background: #3b6cf622 }
+  small { display: block; opacity: .7 }
+  body.dark { background: #16161a; color: #f2f2f4 }
+</style>
+<button>Harbor kiosk<small>Pier 4, open until 22:00</small></button>
+<button>Central station<small>Locker hall, always open</small></button>
+<button>Book corner<small>Mill Lane 12, open until 18:00</small></button>
+<script>
+  // Every platform has its own way from a page to the app; in a browser it is the parent window.
+  const kit = window.webkit?.messageHandlers;
+  const app = kit?.nv ?? kit?.nativeview ?? window.nvWebView ?? window.chrome?.webview ?? window.nvBridge;
+  const send = (text) => (app ? app.postMessage(text) : window.parent.postMessage(text, "*"));
+  const buttons = [...document.querySelectorAll("button")];
+  for (const button of buttons) {
+    button.onclick = () => {
+      buttons.forEach((other) => other.setAttribute("aria-pressed", other === button));
+      send(button.firstChild.data);
+    };
+  }
+  const inbox = window.chrome?.webview ?? window;
+  inbox.addEventListener("message", (event) => document.body.classList.toggle("dark", event.data === "dark"));
+</script>

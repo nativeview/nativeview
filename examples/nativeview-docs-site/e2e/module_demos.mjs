@@ -41,6 +41,173 @@ const loaded = (cdp, id) =>
 
 /** What a reader does with each demo; `shot(name)` saves the state in between. */
 const demos = {
+  webview: async (cdp, shot) => {
+    const frame = `${byId("pickup-page")}`;
+    assert(await cdp.eval(`${frame}.tagName === "IFRAME" && !${frame}.sandbox.contains("allow-same-origin")`), "a sandboxed frame");
+    const press = async (y) => {
+      const box = await cdp.eval(`(() => { const r = ${frame}.getBoundingClientRect(); return { x: r.left + 100, y: r.top }; })()`);
+      const at = { x: box.x, y: box.y + y };
+      if (cdp.touch) {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        return;
+      }
+      for (const [type, buttons] of [["mousePressed", 1], ["mouseReleased", 0]])
+        await cdp.send("Input.dispatchMouseEvent", { type, ...at, button: "left", buttons, clickCount: 1 });
+    };
+    assert(await cdp.eval(`${byId("pickup-order")}.disabled`), "nothing chosen yet");
+    await press(110);
+    await waitText(cdp, "pickup-chosen", "Central station");
+    await press(40);
+    await waitText(cdp, "pickup-chosen", "Harbor kiosk");
+    await shot("chosen");
+    await click(cdp, "pickup-order");
+    await waitText(cdp, "pickup-chosen", "Ordered to Harbor kiosk");
+  },
+  filesystem: async (cdp, shot) => {
+    const note = `${byId("note-text")}`;
+    const field = `(${note}.matches("textarea, input") ? ${note} : ${note}.querySelector("textarea, input"))`;
+    const type = async (text) => {
+      await cdp.eval(`(${field}.focus(), ${field}.select())`);
+      await cdp.send("Input.insertText", { text });
+      await waitText(cdp, "note-status", "Edited");
+    };
+    const holds = (text) => cdp.waitFor(`${field}.value === ${JSON.stringify(text)}`, 3000, `the note reads "${text}"`);
+
+    // Chrome's own dialogs, answered with real files of the page's private folder.
+    await cdp.eval(`(() => {
+      const file = async (name, create) => (await navigator.storage.getDirectory()).getFileHandle(name, { create });
+      window.showSaveFilePicker = () => file("Trip ✈.txt", true);
+      window.showOpenFilePicker = async () => [await file("Trip ✈.txt", false)];
+    })()`);
+    await type("Zürich 8:15 ✈");
+    await click(cdp, "note-save");
+    await waitText(cdp, "note-status", "Saved");
+    await type("something else");
+    await click(cdp, "note-open");
+    await holds("Zürich 8:15 ✈");
+    await waitText(cdp, "note-status", "Opened");
+    await waitText(cdp, "pg-mod-filesystem-root", "Trip ✈.txt");
+    await shot("opened");
+
+    await cdp.eval(`window.showOpenFilePicker = async () => { throw new DOMException("closed", "AbortError"); }`);
+    await click(cdp, "note-open");
+    await sleep(200);
+    await holds("Zürich 8:15 ✈");
+
+    // Safari and Firefox have no such dialogs: a file field and a download take their place.
+    await cdp.send("Page.setInterceptFileChooserDialog", { enabled: true });
+    await cdp.eval(`(() => {
+      window.showSaveFilePicker = window.showOpenFilePicker = undefined;
+      const create = URL.createObjectURL;
+      URL.createObjectURL = (blob) => (blob.text().then((text) => (window.__saved = text)), create.call(URL, blob));
+      HTMLAnchorElement.prototype.click = function () { window.__name = this.download; };
+    })()`);
+    await type("Lunch at 1");
+    await click(cdp, "note-save");
+    await cdp.waitFor(`window.__saved === "Lunch at 1" && window.__name === "Trip ✈.txt"`, 3000, "the note is downloaded");
+    const choose = async (name, bytes) => {
+      const file = path.join(shotsDir, name);
+      fs.writeFileSync(file, bytes);
+      await click(cdp, "note-open");
+      await cdp.waitFor(`!!document.querySelector("body > input[type=file]")`, 3000, "a file field");
+      const { root } = await cdp.send("DOM.getDocument");
+      const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: "body > input[type=file]" });
+      await cdp.send("DOM.setFileInputFiles", { nodeId, files: [file] });
+    };
+    await choose("list.md", "- milk");
+    await holds("- milk");
+    await waitText(cdp, "pg-mod-filesystem-root", "list.md");
+    await choose("photo.txt", Buffer.from([0xff, 0xd8, 0xff]));
+    await waitText(cdp, "note-status", "This file is not text");
+    await holds("- milk");
+  },
+  linking: async (cdp, shot) => {
+    const rows = await cdp.eval(`[0, 1, 2, 3].map((i) => document.querySelector(\`[data-testid="contact-\${i}"]\`))
+      .map((a) => ({ tag: a.tagName, scheme: a.protocol, target: a.target, rel: a.rel, line: getComputedStyle(a).textDecorationLine }))`);
+    assert(rows.map((row) => row.scheme).join(" ") === "https: tel: mailto: https:", `schemes: ${JSON.stringify(rows)}`);
+    for (const row of rows) {
+      assert(row.tag === "A" && row.target === "_blank" && row.rel.includes("noopener"), `a real link: ${JSON.stringify(row)}`);
+    }
+    await cdp.eval(`${byId("contact-0")}.focus({ focusVisible: true })`);
+    for (const type of ["rawKeyDown", "keyUp"]) {
+      await cdp.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    }
+    const focused = await cdp.eval(`(() => { const row = ${byId("contact-1")}; const { outlineStyle, outlineWidth } = getComputedStyle(row);
+      return { active: document.activeElement === row, visible: row.matches(":focus-visible"), ring: outlineStyle !== "none" && parseFloat(outlineWidth) > 0 }; })()`);
+    assert(focused.active && focused.visible && focused.ring, `Tab reaches the next row and shows a ring: ${JSON.stringify(focused)}`);
+    await shot("focused");
+  },
+  "media-picker": async (cdp, shot) => {
+    await cdp.send("Page.setInterceptFileChooserDialog", { enabled: true });
+    const media = path.join(import.meta.dirname, "../assets/media");
+    const dialog = async () => {
+      await click(cdp, "photo-add");
+      await cdp.waitFor(`!!document.querySelector("body > input[type=file]")`, 3000, "a file field");
+      const { root } = await cdp.send("DOM.getDocument");
+      return cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: "body > input[type=file]" });
+    };
+    const add = async (...names) => {
+      const { nodeId } = await dialog();
+      await cdp.send("DOM.setFileInputFiles", { nodeId, files: names.map((name) => path.join(media, name)) });
+    };
+    const shown = (place) => {
+      const el = byId(`photo-web-${place}`);
+      const img = `(${el}?.matches("img") ? ${el} : ${el}?.querySelector("img"))`;
+      return cdp.waitFor(`${img}?.naturalWidth > 0 && ${img}.src.startsWith("blob:")`, 3000, `photo ${place} is shown`);
+    };
+    await waitText(cdp, "photo-count", "No photos yet");
+    await dialog();
+    await cdp.eval(`document.querySelector("body > input[type=file]").dispatchEvent(new Event("cancel"))`);
+    await waitText(cdp, "photo-count", "No photos yet");
+    await add("lake.jpg", "dunes.jpg");
+    await waitText(cdp, "photo-count", "2 of 4 photos");
+    await shown(1);
+    await shown(2);
+    await shot("added");
+    await add("night.jpg", "lake.jpg", "dunes.jpg");
+    await waitText(cdp, "photo-count", "4 of 4 photos");
+    assert(await cdp.eval(`${byId("photo-add")}.disabled`), "no room for a fifth");
+    await shown(4);
+    await shot("full");
+    await click(cdp, "photo-web-1-remove");
+    await waitText(cdp, "photo-count", "3 of 4 photos");
+    assert(!(await cdp.eval(`${byId("photo-add")}.disabled`)), "room again");
+  },
+  share: async (cdp, shot) => {
+    const reload = async (script) => {
+      await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: script });
+      await cdp.send("Page.reload");
+      await sleep(500);
+      await cdp.waitFor(`!!window.__NV_DOCS__ && !!${byId("event-share")}`, 15000, "the demo is back");
+      await cdp.eval(`${byId("event-share")}.scrollIntoView({ block: "center" })`);
+    };
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await reload(`Navigator.prototype.share = Navigator.prototype.canShare = undefined;
+      navigator.clipboard.writeText = async (text) => { window.__copied = text; };`);
+    await waitText(cdp, "event-share", "Copy link");
+    await click(cdp, "event-share");
+    await waitText(cdp, "event-status", "Link copied");
+    await shot("copied");
+
+    await reload(`Navigator.prototype.canShare = () => true;
+      Navigator.prototype.share = async (data) => {
+        window.__shared = data;
+        if (window.__close) throw new DOMException("closed", "AbortError");
+      };`);
+    await waitText(cdp, "event-share", "Share");
+    await cdp.eval(`window.__close = true`);
+    await click(cdp, "event-share");
+    await cdp.waitFor(`!!window.__shared`, 3000, "the sheet opens");
+    await sleep(100);
+    assert((await cdp.eval(`${byId("event-status")}.textContent`)) === "", "a closed sheet shared nothing");
+    await cdp.eval(`window.__close = false`);
+    await click(cdp, "event-share");
+    await waitText(cdp, "event-status", "Shared");
+    const shared = await cdp.eval(`window.__shared`);
+    assert(shared.title === "Jazz in the Park" && shared.url.endsWith("/jazz-in-the-park"), `shared: ${JSON.stringify(shared)}`);
+    await shot("shared");
+  },
   "document-extract": async (cdp, shot) => {
     const field = `${byId("pg-mod-document-extract-root")}.querySelector("input")`;
     const search = async (text) => {
@@ -463,8 +630,8 @@ const views = [
   { name: "phone-dark", scheme: "dark", size: [390, 844, true, 2] },
 ];
 
-async function checkDemo({ debugPort, origin, shotsDir }, slug, view) {
-  const { cdp } = await createPageCdp(debugPort);
+async function checkDemo({ browsers, origin, shotsDir }, slug, view) {
+  const { cdp } = await createPageCdp(browsers.get(view.size[3]).debugPort);
   try {
     Object.assign(cdp, { scheme: view.scheme, origin, touch: view.size[2] });
     await cdp.setViewport(...view.size);
@@ -511,10 +678,15 @@ const { distDir, shotsDir } = parseArgs(process.argv.slice(2).filter((a, i, all)
 const only = option("--only")?.split(",") ?? Object.keys(demos);
 fs.mkdirSync(shotsDir, { recursive: true });
 const { server, port } = await startStaticServer(distDir, "");
-const chrome = await launchHeadlessChrome(findChromeBinary());
+// One browser per screen density: emulating a density other than the browser's own leaves embedded
+// pages (WebView) at the browser's density, drawn at the wrong size and out of reach of touches.
+const browsers = new Map();
+for (const density of new Set(views.map((view) => view.size[3]))) {
+  browsers.set(density, await launchHeadlessChrome(findChromeBinary(), [`--force-device-scale-factor=${density}`]));
+}
 const failures = [];
 try {
-  const ctx = { debugPort: chrome.debugPort, origin: option("--origin") ?? `http://127.0.0.1:${port}`, shotsDir };
+  const ctx = { browsers, origin: option("--origin") ?? `http://127.0.0.1:${port}`, shotsDir };
   for (const slug of only) {
     for (const view of views) {
       try {
@@ -527,8 +699,10 @@ try {
     }
   }
 } finally {
-  try { chrome.proc.kill("SIGTERM"); } catch {}
-  try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}
+  for (const { proc, userDataDir } of browsers.values()) {
+    try { proc.kill("SIGTERM"); } catch {}
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+  }
   server.close();
 }
 process.exit(failures.length ? 1 : 0);

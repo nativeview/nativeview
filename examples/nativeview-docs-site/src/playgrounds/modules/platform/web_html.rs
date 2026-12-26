@@ -22,7 +22,7 @@ pub fn Questions() -> impl View {
     let text = move || TypedStyle::new().font_size(15.0).color(use_theme().text.secondary);
 
     view! {
-        Node(style: TypedStyle::col().width_px(320.0).gap(10.0)) {
+        Node(style: TypedStyle::col().width_px(320.0).max_width_pct(100.0).gap(10.0)) {
             Question(title: "Do you ship abroad?", test_id: "question-ship") {
                 Text("Yes, to every country in Europe. A parcel takes three to five days.", style: text)
             }

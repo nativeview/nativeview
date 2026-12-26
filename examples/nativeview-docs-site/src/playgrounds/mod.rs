@@ -39,6 +39,23 @@ use theme_studio::{THEME_STUDIO_SOURCE, ThemeStudioDemo};
 use ui::{UI_COMPONENTS_SOURCE, UiComponentsDemo};
 use virtual_list::{VIRTUAL_LIST_SOURCE, VirtualList100kDemo};
 
+/// Gives the page's direct host a service that only a lazy chunk needs, once per mounted surface.
+/// `on` remembers the surface.
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+pub(crate) fn provide_host_service(
+    on: &std::sync::atomic::AtomicU32,
+    provide: impl FnOnce(&nativeview_backend_web_runtime::WebDirectState),
+) {
+    if let Some(env) = nativeview_app::use_direct_host().peek_env()
+        && let Some(state) = nativeview_backend_web_runtime::WebDirectState::from_env(env)
+    {
+        let surface = state.surface().reload_gen;
+        if on.swap(surface, std::sync::atomic::Ordering::AcqRel) != surface {
+            provide(&state);
+        }
+    }
+}
+
 define_split_view!(
     pg_theme_studio_split,
     "pg_theme_studio",

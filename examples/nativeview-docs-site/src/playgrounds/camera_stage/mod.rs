@@ -69,30 +69,18 @@ define_split_view!(
         #[cfg(all(target_arch = "wasm32", feature = "web"))]
         {
             use std::sync::Arc;
-            use std::sync::atomic::{AtomicU32, Ordering};
-            static REGISTERED_GEN: AtomicU32 = AtomicU32::new(0);
+            static ON: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
             nativeview_backend_web::register_lazy_web_systems(cx, "web:pg_camera_stage", |reg| {
                 reg.register(nativeview_camera_web::CameraWebSystem::new());
             });
-            if let Some(env) = use_direct_host().peek_env()
-                && let Some(state) = nativeview_backend_web_runtime::WebDirectState::from_env(env)
-            {
-                let surface_gen = state.surface().reload_gen;
-                if REGISTERED_GEN.swap(surface_gen, Ordering::AcqRel) != surface_gen {
-                    let camera = nativeview_camera_web::web_camera();
-                    state.register_op(Box::new(nativeview_camera_web::web_camera_host_ops(
-                        Arc::clone(&camera),
-                    )));
-                    if let Ok(events) = nativeview_camera_web::subscribe_web_camera(
-                        &camera,
-                        state.event_sink(),
-                        state.surface(),
-                    ) {
-                        state.retain_guard(Box::new(events));
-                    }
+            super::provide_host_service(&ON, |state| {
+                let camera = nativeview_camera_web::web_camera();
+                state.register_op(Box::new(nativeview_camera_web::web_camera_host_ops(Arc::clone(&camera))));
+                if let Ok(events) = nativeview_camera_web::subscribe_web_camera(&camera, state.event_sink(), state.surface()) {
+                    state.retain_guard(Box::new(events));
                 }
-            }
+            });
         }
         let _ = cx;
     }

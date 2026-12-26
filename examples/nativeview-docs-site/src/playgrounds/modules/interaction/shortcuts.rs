@@ -107,7 +107,7 @@ fn MailList(focused: LocalSignal<bool>) -> impl View {
     );
 
     view! {
-        Node(style: TypedStyle::col().width_px(320.0).gap(10.0)) {
+        Node(style: TypedStyle::col().width_px(320.0).max_width_pct(100.0).gap(10.0)) {
             Node(
                 test_id: "mails",
                 on_focus: move |_| focused.set(true),

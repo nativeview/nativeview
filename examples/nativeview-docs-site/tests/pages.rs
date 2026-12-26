@@ -1020,6 +1020,7 @@ fn all_rendered_internal_hrefs_resolve_to_valid_routes() {
                 || href.starts_with("http://")
                 || href.starts_with("https://")
                 || href.starts_with("mailto:")
+                || href.starts_with("tel:")
             {
                 continue;
             }

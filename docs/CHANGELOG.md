@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Focus Stays in an Embedded Page; Media Picker from Rust in the Browser; Demos for WebView, Filesystem, Linking, Media Picker, and Share
+
+- **An embedded page keeps the keyboard on the web.** After every update of the UI around it, the browser backend took an `<iframe>` with focus for an element that had lost it and moved focus to the nearest button. Typing in a WebView, or tabbing through it, ended with the next change in the app.
+- **`nativeview-media-picker-web`** opens the browser's photo picker from Rust (`web_media_picker()`); before, only TypeScript apps could. Picked files now have their width, height, and duration. A call without a click fails with `PermissionDenied` instead of never answering.
+- **Embedded picker areas** (`nv.media_picker`) take clicks and dropped files on the web. Nothing listened for them before. Dropped files must match the filter.
+- **`createMediaPickerHost(events, rt)`** has the signature of every other module; the `env` object with `doc`, `urlApi`, `bindElement`, and `addFilesToEmbedded` is gone.
+- **WebView** has a live demo: a web page inside an app that tells the app which pickup point was chosen, and follows the app's appearance.
+- **Filesystem** has a live demo: a note that is opened from and saved to a file of the device.
+- **Linking** has a live demo: a contact card whose rows open the browser, the phone, and the mail app.
+- **Media Picker** has a live demo: photos for something that is for sale.
+- **Share** has a live demo: an event for the share sheet, or a copied link where the system has none.
+
+---
+
 ## Demos for Document Extract, Storage, System Environment, and Web HTML
 
 - **`nativeview_codec::html_entity`** is the one decoder of HTML character references for Markdown, the editor's paste, and Document Extract, which had three tables of different size. Document Extract knew 25 names and could panic on an `&` before letters like `ä`; both are fixed.
