@@ -276,8 +276,8 @@ class D3D11HlslRenderer {
     } unmap_guard{context_, staging_tex_};
     if (mapped.pData == nullptr) return false;
 
-    shader_cxx::premultiply_bgra_strided(static_cast<const uint8_t*>(mapped.pData),
-                                         static_cast<size_t>(mapped.RowPitch), w, h, out_bgra.data(), dst_stride);
+    shader_cxx::copy_premultiplied_bgra_strided(static_cast<const uint8_t*>(mapped.pData),
+                                                static_cast<size_t>(mapped.RowPitch), w, h, out_bgra.data(), dst_stride);
     return true;
   }
 

@@ -144,8 +144,8 @@ class QtGlShaderRenderer {
 
     QImage img(static_cast<int>(w), static_cast<int>(h), QImage::Format_RGBA8888_Premultiplied);
     if (img.isNull() || img.bits() == nullptr || img.bytesPerLine() <= 0) return {};
-    shader_cxx::premultiply_flip_rgba_to_rgba_strided(readback_.data(), w, h, img.bits(),
-                                                      static_cast<size_t>(img.bytesPerLine()));
+    shader_cxx::flip_premultiplied_rgba_to_rgba_strided(readback_.data(), w, h, img.bits(),
+                                                        static_cast<size_t>(img.bytesPerLine()));
     return img;
   }
 

@@ -1,5 +1,7 @@
 #import <nv/shader/apple/plugin.h>
 
+#include "metal.hpp"
+
 #include <nv/host/clock.hpp>
 #include <nv/paint_helpers.hpp>
 #include <nv/shader/paint_state.hpp>
@@ -12,7 +14,6 @@
 #include <cstdint>
 #include <mutex>
 #include <span>
-#include <vector>
 
 namespace nv::shader::apple {
 
@@ -77,12 +78,11 @@ void clip_cg_bounds(CGContextRef ctx, CGRect bounds, float radius, uint8_t corne
   CGContextClipToRect(ctx, bounds);
 }
 
-CGImageRef rasterize_cgimage(const nv::shader_cxx::ShaderPaintState::Entry &entry, uint32_t w,
-                             uint32_t h, float time_s) noexcept {
+CGImageRef rasterize_cpu_cgimage(const nv::shader_cxx::ShaderPaintState::Entry &entry, uint32_t w,
+                                 uint32_t h, float time_s) noexcept {
   const size_t row_bytes = static_cast<size_t>(w) * 4u;
   const size_t total_bytes = row_bytes * static_cast<size_t>(h);
   if (total_bytes == 0u || row_bytes / 4u != w || total_bytes / row_bytes != h) return nullptr;
-
   NSMutableData *pixels = [NSMutableData dataWithLength:total_bytes];
   if (pixels == nil) return nullptr;
   auto *dst = static_cast<uint8_t *>(pixels.mutableBytes);
@@ -92,22 +92,7 @@ CGImageRef rasterize_cgimage(const nv::shader_cxx::ShaderPaintState::Entry &entr
                                                   row_bytes)) {
     return nullptr;
   }
-
-  CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
-  if (provider == nullptr) return nullptr;
-  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  if (cs == nullptr) cs = CGColorSpaceCreateDeviceRGB();
-  if (cs == nullptr) {
-    CGDataProviderRelease(provider);
-    return nullptr;
-  }
-  const CGBitmapInfo bitmap_info =
-      static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big;
-  CGImageRef img = CGImageCreate(w, h, 8u, 32u, row_bytes, cs, bitmap_info, provider, nullptr,
-                                 true, kCGRenderingIntentDefault);
-  CGColorSpaceRelease(cs);
-  CGDataProviderRelease(provider);
-  return img;
+  return make_cgimage_from_rgba(pixels, w, h, row_bytes);
 }
 
 class AppleShaderPaintComponent final : public nv::apple::PaintComponent {
@@ -141,19 +126,20 @@ class AppleShaderPaintComponent final : public nv::apple::PaintComponent {
     if (entry == nullptr) return;
 
     const CGAffineTransform ctm = CGContextGetCTM(paint.ctx);
-    const float sx = static_cast<float>(std::hypot(ctm.a, ctm.b));
-    const float sy = static_cast<float>(std::hypot(ctm.c, ctm.d));
-    const float scale = std::max(sx, sy);
+    const float scale = std::max(static_cast<float>(std::hypot(ctm.a, ctm.b)),
+                                 static_cast<float>(std::hypot(ctm.c, ctm.d)));
     const auto [rw, rh] = nv::shader_cxx::resolve_raster_dimensions(
         static_cast<float>(paint.bounds.size.width), static_cast<float>(paint.bounds.size.height),
         scale);
     if (rw == 0u || rh == 0u) return;
+    const float effective_scale =
+        static_cast<float>(static_cast<double>(rw) / paint.bounds.size.width);
 
     const float raw_time_s = entry->resolved_time_s(nv::host::steady_now_ms());
     const int64_t qtime = nv::shader_cxx::quantize_time_s(raw_time_s);
     const nv::shader_cxx::ShaderSurfaceKey key{
         static_cast<uint8_t>(entry->row.preset), entry->uniforms_hash, qtime, rw, rh,
-        entry->source_hash, nv::shader_cxx::quantize_scale(scale)};
+        entry->source_hash, nv::shader_cxx::quantize_scale(effective_scale)};
 
     CGImageRef retained = nullptr;
     {
@@ -163,8 +149,19 @@ class AppleShaderPaintComponent final : public nv::apple::PaintComponent {
       }
     }
     if (retained == nullptr) {
-      CGImageRef rendered =
-          rasterize_cgimage(*entry, rw, rh, nv::shader_cxx::dequantize_time_s(qtime));
+      const float t_s = nv::shader_cxx::dequantize_time_s(qtime);
+      CGImageRef rendered = nullptr;
+      if (entry->row.preset == nv::shader_cxx::ShaderPreset::Custom) {
+        if (!entry->source_view.has_value()) return;
+        const auto msl = entry->source_view->msl();
+        if (!msl.has_value() || msl->empty()) return;
+        const auto *u = entry->uniforms_view ? &*entry->uniforms_view : nullptr;
+        const auto [status, img] = metal_.render_custom(entry->source_hash, *msl, rw, rh, t_s, effective_scale, u);
+        if (status != MetalStatus::Rendered || img == nullptr) return;
+        rendered = img;
+      } else {
+        rendered = rasterize_cpu_cgimage(*entry, rw, rh, t_s);
+      }
       if (rendered == nullptr) return;
       const size_t byte_cost = static_cast<size_t>(rw) * static_cast<size_t>(rh) * 4u;
       std::lock_guard<std::mutex> lock(cache_mu_);
@@ -189,8 +186,8 @@ class AppleShaderPaintComponent final : public nv::apple::PaintComponent {
     CGContextTranslateCTM(paint.ctx, paint.bounds.origin.x,
                           paint.bounds.origin.y + paint.bounds.size.height);
     CGContextScaleCTM(paint.ctx, 1.0, -1.0);
-    const CGRect local_rect = CGRectMake(0.0, 0.0, paint.bounds.size.width, paint.bounds.size.height);
-    CGContextDrawImage(paint.ctx, local_rect, retained);
+    CGContextDrawImage(paint.ctx, CGRectMake(0.0, 0.0, paint.bounds.size.width, paint.bounds.size.height),
+                       retained);
     CGContextRestoreGState(paint.ctx);
     CGImageRelease(retained);
   }
@@ -199,11 +196,13 @@ class AppleShaderPaintComponent final : public nv::apple::PaintComponent {
     state_.clear();
     std::lock_guard<std::mutex> lock(cache_mu_);
     cache_.clear();
+    metal_.clear();
   }
 
   void on_memory_pressure(NvMemoryPressureLevel level) noexcept override {
     std::lock_guard<std::mutex> lock(cache_mu_);
     cache_.trim_memory(level);
+    metal_.trim_memory(level);
   }
 
   bool has_payload(uint32_t node_id) const noexcept override {
@@ -212,14 +211,14 @@ class AppleShaderPaintComponent final : public nv::apple::PaintComponent {
 
   size_t payload_byte_length(uint32_t node_id) const noexcept override {
     const auto *entry = state_.find(node_id);
-    if (entry == nullptr) return 0u;
-    return entry->uniforms_bytes.size() + entry->source_bytes.size();
+    return entry == nullptr ? 0u : (entry->uniforms_bytes.size() + entry->source_bytes.size());
   }
 
  private:
   nv::shader_cxx::ShaderPaintState state_;
   mutable std::mutex cache_mu_;
   mutable nv::shader_cxx::ShaderSurfaceCache<CGImageRef, CgImageDestroy> cache_;
+  mutable AppleMetalRenderer metal_;
 };
 
 }  // namespace

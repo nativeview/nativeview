@@ -61,65 +61,26 @@ public enum NvShaderUniformValue: Equatable, Sendable {
     @inline(__always)
     public var sanitized: NvShaderUniformValue {
         switch self {
-        case let .float(v):
-            return .float(Self.sanitizeFloat(v))
-        case let .vec2(v):
-            return .vec2(SIMD2<Float>(Self.sanitizeFloat(v.x), Self.sanitizeFloat(v.y)))
-        case let .vec3(v):
-            return .vec3(SIMD3<Float>(Self.sanitizeFloat(v.x), Self.sanitizeFloat(v.y), Self.sanitizeFloat(v.z)))
-        case let .vec4(v):
-            return .vec4(SIMD4<Float>(
-                Self.sanitizeFloat(v.x), Self.sanitizeFloat(v.y),
-                Self.sanitizeFloat(v.z), Self.sanitizeFloat(v.w)
-            ))
-        case .color, .int:
-            return self
+        case let .float(v): return .float(Self.sanitizeFloat(v))
+        case let .vec2(v): return .vec2(SIMD2<Float>(Self.sanitizeFloat(v.x), Self.sanitizeFloat(v.y)))
+        case let .vec3(v): return .vec3(SIMD3<Float>(Self.sanitizeFloat(v.x), Self.sanitizeFloat(v.y), Self.sanitizeFloat(v.z)))
+        case let .vec4(v): return .vec4(SIMD4<Float>(Self.sanitizeFloat(v.x), Self.sanitizeFloat(v.y), Self.sanitizeFloat(v.z), Self.sanitizeFloat(v.w)))
+        case .color, .int: return self
         }
     }
 
-    @inline(__always)
-    public var asFloat: Float? {
-        if case let .float(v) = self { return v }
-        return nil
-    }
-
-    @inline(__always)
-    public var asVec2: SIMD2<Float>? {
-        if case let .vec2(v) = self { return v }
-        return nil
-    }
-
-    @inline(__always)
-    public var asVec3: SIMD3<Float>? {
-        if case let .vec3(v) = self { return v }
-        return nil
-    }
-
-    @inline(__always)
-    public var asVec4: SIMD4<Float>? {
-        if case let .vec4(v) = self { return v }
-        return nil
-    }
-
-    @inline(__always)
-    public var asColor: Rgba? {
-        if case let .color(c) = self { return c }
-        return nil
-    }
-
-    @inline(__always)
-    public var asRgbaFloat4: SIMD4<Float>? {
+    @inline(__always) public var asFloat: Float? { if case let .float(v) = self { return v }; return nil }
+    @inline(__always) public var asVec2: SIMD2<Float>? { if case let .vec2(v) = self { return v }; return nil }
+    @inline(__always) public var asVec3: SIMD3<Float>? { if case let .vec3(v) = self { return v }; return nil }
+    @inline(__always) public var asVec4: SIMD4<Float>? { if case let .vec4(v) = self { return v }; return nil }
+    @inline(__always) public var asColor: Rgba? { if case let .color(c) = self { return c }; return nil }
+    @inline(__always) public var asInt: Int32? { if case let .int(v) = self { return v }; return nil }
+    @inline(__always) public var asRgbaFloat4: SIMD4<Float>? {
         switch self {
         case let .color(c): return Self.colorToFloat4(c)
         case let .vec4(v): return v
         default: return nil
         }
-    }
-
-    @inline(__always)
-    public var asInt: Int32? {
-        if case let .int(v) = self { return v }
-        return nil
     }
 
     internal var tag: UInt32 {
@@ -296,82 +257,60 @@ public struct NvShaderUniformsView {
     @inline(__always) public var isEmpty: Bool { count == 0 }
 
     /// Zero-allocation lookup by canonical `Key64` (`xxh64(name, 0)`).
-    public func lookup(key: Key64) -> NvShaderUniformValue? {
-        lookup(hash: key.value)
+    public func lookup(key: Key64) -> NvShaderUniformValue? { lookup(hash: key.value) }
+
+    @inline(__always)
+    private func scanEntries(_ body: (UInt64, UInt32, Int, UnsafeRawBufferPointer) -> Bool) {
+        var pos = 3
+        for _ in 0..<count {
+            let entryHash = UInt64(Self.loadWord(rawBytes, pos)) | (UInt64(Self.loadWord(rawBytes, pos + 1)) << 32)
+            let tag = Self.loadWord(rawBytes, pos + 2)
+            let valPos = pos + 3
+            pos = valPos + (Self.valueWordCount(forTag: tag) ?? 0)
+            let nameLen = Int(Self.loadWord(rawBytes, pos))
+            let nameStart = (pos + 1) << 2
+            pos += 1 + ((nameLen + 3) >> 2)
+            let slice = UnsafeRawBufferPointer(rebasing: rawBytes[nameStart..<(nameStart + nameLen)])
+            if !body(entryHash, tag, valPos, slice) { return }
+        }
     }
 
     /// Zero-allocation lookup by precomputed `UInt64` XXH64 hash.
     public func lookup(hash target: UInt64) -> NvShaderUniformValue? {
-        var pos = 3
-        for _ in 0..<count {
-            let lo = Self.loadWord(rawBytes, pos)
-            let hi = Self.loadWord(rawBytes, pos + 1)
-            let tag = Self.loadWord(rawBytes, pos + 2)
-            let entryHash = UInt64(lo) | (UInt64(hi) << 32)
-            pos += 3
-            if entryHash > target { return nil }
-            let valWords = Self.valueWordCount(forTag: tag) ?? 0
-            if entryHash == target {
-                return Self.decodeValue(rawBytes, tag: tag, wordOffset: pos)
+        var found: NvShaderUniformValue?
+        scanEntries { entryHash, tag, valPos, _ in
+            if entryHash >= target {
+                if entryHash == target { found = Self.decodeValue(rawBytes, tag: tag, wordOffset: valPos) }
+                return false
             }
-            pos += valWords
-            let nameLen = Int(Self.loadWord(rawBytes, pos))
-            pos += 1 + ((nameLen + 3) >> 2)
+            return true
         }
-        return nil
+        return found
     }
 
     /// Zero-allocation hash-collision-safe lookup matching both `key` and exact UTF-8 `name`.
     public func lookup(key: Key64, name: String) -> NvShaderUniformValue? {
         let target = key.value
-        var pos = 3
-        for _ in 0..<count {
-            let lo = Self.loadWord(rawBytes, pos)
-            let hi = Self.loadWord(rawBytes, pos + 1)
-            let tag = Self.loadWord(rawBytes, pos + 2)
-            let entryHash = UInt64(lo) | (UInt64(hi) << 32)
-            pos += 3
-            if entryHash > target { return nil }
-            let valWords = Self.valueWordCount(forTag: tag) ?? 0
-            let valPos = pos
-            pos += valWords
-            let nameLen = Int(Self.loadWord(rawBytes, pos))
-            let nameStart = (pos + 1) << 2
-            pos += 1 + ((nameLen + 3) >> 2)
-            if entryHash == target, name.utf8.count == nameLen {
-                let slice = UnsafeRawBufferPointer(rebasing: rawBytes[nameStart..<(nameStart + nameLen)])
-                if name.utf8.elementsEqual(slice) {
-                    return Self.decodeValue(rawBytes, tag: tag, wordOffset: valPos)
-                }
+        var found: NvShaderUniformValue?
+        scanEntries { entryHash, tag, valPos, slice in
+            if entryHash > target { return false }
+            if entryHash == target, name.utf8.count == slice.count, name.utf8.elementsEqual(slice) {
+                found = Self.decodeValue(rawBytes, tag: tag, wordOffset: valPos)
+                return false
             }
+            return true
         }
-        return nil
+        return found
     }
 
     /// Zero-allocation lookup by exact uniform name.
-    public func lookup(name: String) -> NvShaderUniformValue? {
-        lookup(key: Key64.of(name), name: name)
-    }
+    public func lookup(name: String) -> NvShaderUniformValue? { lookup(key: Key64.of(name), name: name) }
 
     /// Iterates every `(hash, nameBytes, value)` entry with zero heap allocations.
     public func forEachEntry(_ body: (UInt64, UnsafeRawBufferPointer, NvShaderUniformValue) -> Void) {
-        var pos = 3
-        for _ in 0..<count {
-            let lo = Self.loadWord(rawBytes, pos)
-            let hi = Self.loadWord(rawBytes, pos + 1)
-            let tag = Self.loadWord(rawBytes, pos + 2)
-            let hash = UInt64(lo) | (UInt64(hi) << 32)
-            pos += 3
-            let valWords = Self.valueWordCount(forTag: tag) ?? 0
-            let value = Self.decodeValue(rawBytes, tag: tag, wordOffset: pos)
-            pos += valWords
-            let nameLen = Int(Self.loadWord(rawBytes, pos))
-            let nameStart = (pos + 1) << 2
-            let nameSlice = UnsafeRawBufferPointer(rebasing: rawBytes[nameStart..<(nameStart + nameLen)])
-            pos += 1 + ((nameLen + 3) >> 2)
-            if let value {
-                body(hash, nameSlice, value)
-            }
+        scanEntries { hash, tag, valPos, slice in
+            if let value = Self.decodeValue(rawBytes, tag: tag, wordOffset: valPos) { body(hash, slice, value) }
+            return true
         }
     }
 
@@ -392,33 +331,15 @@ public struct NvShaderUniformsView {
 
     @inline(__always)
     private static func decodeValue(_ raw: UnsafeRawBufferPointer, tag: UInt32, wordOffset pos: Int) -> NvShaderUniformValue? {
+        @inline(__always) func f(_ i: Int) -> Float { Float(bitPattern: loadWord(raw, pos + i)) }
         switch tag {
-        case tagFloat:
-            return .float(Float(bitPattern: loadWord(raw, pos)))
-        case tagVec2:
-            return .vec2(SIMD2<Float>(
-                Float(bitPattern: loadWord(raw, pos)),
-                Float(bitPattern: loadWord(raw, pos + 1))
-            ))
-        case tagVec3:
-            return .vec3(SIMD3<Float>(
-                Float(bitPattern: loadWord(raw, pos)),
-                Float(bitPattern: loadWord(raw, pos + 1)),
-                Float(bitPattern: loadWord(raw, pos + 2))
-            ))
-        case tagVec4:
-            return .vec4(SIMD4<Float>(
-                Float(bitPattern: loadWord(raw, pos)),
-                Float(bitPattern: loadWord(raw, pos + 1)),
-                Float(bitPattern: loadWord(raw, pos + 2)),
-                Float(bitPattern: loadWord(raw, pos + 3))
-            ))
-        case tagColor:
-            return .color(Rgba(packed: loadWord(raw, pos)))
-        case tagInt:
-            return .int(Int32(bitPattern: loadWord(raw, pos)))
-        default:
-            return nil
+        case tagFloat: return .float(f(0))
+        case tagVec2: return .vec2(SIMD2<Float>(f(0), f(1)))
+        case tagVec3: return .vec3(SIMD3<Float>(f(0), f(1), f(2)))
+        case tagVec4: return .vec4(SIMD4<Float>(f(0), f(1), f(2), f(3)))
+        case tagColor: return .color(Rgba(packed: loadWord(raw, pos)))
+        case tagInt: return .int(Int32(bitPattern: loadWord(raw, pos)))
+        default: return nil
         }
     }
 
@@ -429,78 +350,42 @@ public struct NvShaderUniformsView {
         canonical.reserveCapacity(entries.count)
         for (name, val) in entries {
             let utf8 = Array(name.utf8)
-            let valid = utf8.withUnsafeBytes { isValidUniformName($0) }
-            guard valid else { return nil }
-            let hash = Xxh64.constId(name)
-            let sanitized = val.sanitized
+            guard utf8.withUnsafeBytes({ isValidUniformName($0) }) else { return nil }
+            let hash = Xxh64.constId(name), sanitized = val.sanitized
             if let existing = canonical.firstIndex(where: { $0.hash == hash && $0.name == name }) {
                 canonical[existing].value = sanitized
-            } else {
-                canonical.append((hash, name, sanitized))
-            }
+            } else { canonical.append((hash, name, sanitized)) }
         }
         guard canonical.count <= maxUniforms else { return nil }
-        canonical.sort { lhs, rhs in
-            if lhs.hash != rhs.hash { return lhs.hash < rhs.hash }
-            return lhs.name.utf8.lexicographicallyPrecedes(rhs.name.utf8)
-        }
+        canonical.sort { $0.hash != $1.hash ? $0.hash < $1.hash : $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }
 
         var words: [UInt32] = [0, 0, UInt32(canonical.count)]
         for entry in canonical {
-            words.append(UInt32(truncatingIfNeeded: entry.hash))
-            words.append(UInt32(truncatingIfNeeded: entry.hash >> 32))
-            words.append(entry.value.tag)
+            words.append(contentsOf: [UInt32(truncatingIfNeeded: entry.hash), UInt32(truncatingIfNeeded: entry.hash >> 32), entry.value.tag])
             switch entry.value {
-            case let .float(v):
-                words.append(v.bitPattern)
-            case let .vec2(v):
-                words.append(v.x.bitPattern)
-                words.append(v.y.bitPattern)
-            case let .vec3(v):
-                words.append(v.x.bitPattern)
-                words.append(v.y.bitPattern)
-                words.append(v.z.bitPattern)
-            case let .vec4(v):
-                words.append(v.x.bitPattern)
-                words.append(v.y.bitPattern)
-                words.append(v.z.bitPattern)
-                words.append(v.w.bitPattern)
-            case let .color(c):
-                words.append(c.packed)
-            case let .int(i):
-                words.append(UInt32(bitPattern: i))
+            case let .float(v): words.append(v.bitPattern)
+            case let .vec2(v): words.append(contentsOf: [v.x.bitPattern, v.y.bitPattern])
+            case let .vec3(v): words.append(contentsOf: [v.x.bitPattern, v.y.bitPattern, v.z.bitPattern])
+            case let .vec4(v): words.append(contentsOf: [v.x.bitPattern, v.y.bitPattern, v.z.bitPattern, v.w.bitPattern])
+            case let .color(c): words.append(c.packed)
+            case let .int(i): words.append(UInt32(bitPattern: i))
             }
             let utf8 = Array(entry.name.utf8)
             words.append(UInt32(utf8.count))
-            var i = 0
-            while i < utf8.count {
-                let b0 = UInt32(utf8[i])
-                let b1 = i + 1 < utf8.count ? UInt32(utf8[i + 1]) : 0
-                let b2 = i + 2 < utf8.count ? UInt32(utf8[i + 2]) : 0
-                let b3 = i + 3 < utf8.count ? UInt32(utf8[i + 3]) : 0
-                words.append(b0 | (b1 << 8) | (b2 << 16) | (b3 << 24))
-                i += 4
+            for i in stride(from: 0, to: utf8.count, by: 4) {
+                let b = { (k: Int) -> UInt32 in i + k < utf8.count ? UInt32(utf8[i + k]) << UInt32(k * 8) : 0 }
+                words.append(b(0) | b(1) | b(2) | b(3))
             }
         }
-
         var bytes: [UInt8] = []
         bytes.reserveCapacity(words.count * 4)
-        for w in words {
-            withUnsafeBytes(of: w.littleEndian) { bytes.append(contentsOf: $0) }
-        }
+        for w in words { withUnsafeBytes(of: w.littleEndian) { bytes.append(contentsOf: $0) } }
         let digest: UInt64 = bytes.withUnsafeBytes { raw in
             var hasher = Xxh64Hasher(seed: NvShaderTables.Shader.uniformsResourceKind.value)
             hasher.update(UnsafeRawBufferPointer(rebasing: raw[8..<raw.count]))
             return hasher.digest()
         }
-        let lo = UInt32(truncatingIfNeeded: digest).littleEndian
-        let hi = UInt32(truncatingIfNeeded: digest >> 32).littleEndian
-        withUnsafeBytes(of: lo) { src in
-            for idx in 0..<4 { bytes[idx] = src[idx] }
-        }
-        withUnsafeBytes(of: hi) { src in
-            for idx in 0..<4 { bytes[4 + idx] = src[idx] }
-        }
+        withUnsafeBytes(of: digest.littleEndian) { for idx in 0..<8 { bytes[idx] = $0[idx] } }
         return bytes
     }
 }

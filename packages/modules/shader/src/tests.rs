@@ -502,3 +502,19 @@ fn shader_table_and_view_builder_roundtrip_in_node_store() {
     assert_eq!(uview.len(), 2);
     assert_eq!(uview.get("uIntensity"), Some(ShaderUniformValue::Float(1.1)));
 }
+
+#[test]
+fn css_fallback_is_transparent_for_custom_and_gradient_for_builtins() {
+    let mut custom_css = String::new();
+    ShaderPreset::Custom.write_css_fallback(None, &mut custom_css);
+    assert_eq!(custom_css, "transparent");
+
+    for preset in ShaderPreset::BUILTINS {
+        let mut css = String::new();
+        preset.write_css_fallback(None, &mut css);
+        assert!(
+            css.contains("gradient("),
+            "expected gradient CSS fallback for {preset:?}, got: {css}"
+        );
+    }
+}

@@ -85,10 +85,51 @@ fn ssr_emits_canvas_attributes_and_css_fallback_for_every_preset_and_custom() {
         custom_ssr.html
     );
     assert!(
-        custom_ssr.style_css.contains("linear-gradient("),
-        "custom shader SSR fallback gradient missing: {}",
+        !custom_ssr.style_css.contains("background:")
+            && !custom_ssr.style_css.contains("linear-gradient(")
+            && !custom_ssr.style_css.contains("#0f172a"),
+        "custom shader must not emit an opaque CSS background behind transparent canvases: {}",
         custom_ssr.style_css
     );
+}
+
+#[test]
+fn transparent_custom_shader_emits_no_opaque_background() {
+    let mut web = WebBackend::new();
+    web.register_table_system(ShaderWebSystem::new());
+
+    // 1. Unclipped custom shader emits no `nv-shader-*` background rule at all.
+    let mut unclipped = NodeStore::new();
+    {
+        let mut tx = unclipped.tx();
+        let n = ShaderView::custom(ShaderSource::glsl_es300(
+            "#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main() { fragColor = vec4(0.0); }",
+        ))
+        .clip_to_bounds(false)
+        .create(&mut tx);
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut ChangeSet::default());
+    }
+    let unclipped_ssr = web.render_ssr(&unclipped);
+    assert!(!unclipped_ssr.style_css.contains("background:"), "{}", unclipped_ssr.style_css);
+    assert!(!unclipped_ssr.style_css.contains("nv-shader-"), "{}", unclipped_ssr.style_css);
+
+    // 2. Clipped custom shader still emits `overflow:hidden;` without any opaque CSS background.
+    let mut clipped = NodeStore::new();
+    {
+        let mut tx = clipped.tx();
+        let n = ShaderView::custom(ShaderSource::glsl_es300(
+            "#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main() { fragColor = vec4(0.5, 0.25, 0.125, 0.5); }",
+        ))
+        .clip_to_bounds(true)
+        .create(&mut tx);
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut ChangeSet::default());
+    }
+    let clipped_ssr = web.render_ssr(&clipped);
+    assert!(clipped_ssr.style_css.contains("overflow:hidden;"), "{}", clipped_ssr.style_css);
+    assert!(!clipped_ssr.style_css.contains("background:"), "{}", clipped_ssr.style_css);
+    assert!(!clipped_ssr.style_css.contains("#0f172a"), "{}", clipped_ssr.style_css);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -7,6 +7,7 @@
 #import <nv/apple/component_host.h>
 #import <nv/date_text/apple/plugin.h>
 #import <nv/gauge/apple/plugin.h>
+#import <nv/shader/apple/plugin.h>
 #import <nv/apple/paint_host_view.h>
 #import <nv/macos_shell/component_view.h>
 
@@ -14,6 +15,8 @@
 #include <nv/charts/testing/parity.hpp>
 #include <nv/date_text/nv_date_text_tables.generated.h>
 #include <nv/gauge/nv_gauge_tables.generated.h>
+#include <nv/shader/source.hpp>
+#include <nv/shader/uniforms.hpp>
 #include <nv/host/nv02_builder.hpp>
 #include <nv/host/xxh64.hpp>
 
@@ -442,6 +445,179 @@ void test_charts_all_seven_kinds_log10_dirty_palette_and_malformed() {
   }
 }
 
+std::vector<uint8_t> build_msl_source_bytes(std::string_view msl) {
+  std::vector<uint8_t> out;
+  auto push_u32 = [&](uint32_t v) {
+    const size_t off = out.size();
+    out.resize(off + 4u);
+    nv_store_u32_le(out.data() + off, v);
+  };
+  push_u32(0u);
+  push_u32(0u);
+  push_u32(nv::shader_cxx::kLangBitMsl);
+  push_u32(0u);  // spirv_word_count
+  push_u32(0u);  // sksl
+  push_u32(0u);  // glsl
+  push_u32(0u);  // wgsl
+  push_u32(static_cast<uint32_t>(msl.size()));  // msl
+  push_u32(0u);  // hlsl
+  out.insert(out.end(), msl.begin(), msl.end());
+  while ((out.size() & 3u) != 0u) out.push_back(0u);
+  const uint64_t digest =
+      nv::host::xxh64(std::span<const uint8_t>(out).subspan(8u), nv::shader_cxx::kSourceKind.value);
+  nv_store_u32_le(out.data() + 0u, static_cast<uint32_t>(digest & 0xFFFFFFFFu));
+  nv_store_u32_le(out.data() + 4u, static_cast<uint32_t>(digest >> 32u));
+  return out;
+}
+
+std::vector<uint8_t> build_color_uniform_bytes(std::string_view name, nv::shader_cxx::ColorRgba c) {
+  std::vector<uint8_t> out;
+  auto push_u32 = [&](uint32_t v) {
+    const size_t off = out.size();
+    out.resize(off + 4u);
+    nv_store_u32_le(out.data() + off, v);
+  };
+  push_u32(0u);
+  push_u32(0u);
+  push_u32(1u);
+  const auto h = nv::shader_cxx::uniform_name_hash(name);
+  push_u32(h.lo());
+  push_u32(h.hi());
+  push_u32(static_cast<uint32_t>(nv::shader_cxx::UniformType::Color));
+  push_u32(c.pack_le());
+  push_u32(static_cast<uint32_t>(name.size()));
+  out.insert(out.end(), name.begin(), name.end());
+  while ((out.size() & 3u) != 0u) out.push_back(0u);
+  const uint64_t digest =
+      nv::host::xxh64(std::span<const uint8_t>(out).subspan(8u), nv::shader_cxx::kUniformsKind.value);
+  nv_store_u32_le(out.data() + 0u, static_cast<uint32_t>(digest & 0xFFFFFFFFu));
+  nv_store_u32_le(out.data() + 4u, static_cast<uint32_t>(digest >> 32u));
+  return out;
+}
+
+void test_shader_custom_metal_transparent_and_stitchable() {
+  constexpr uint8_t kSlot = 35u;
+  constexpr uint32_t kSrcRes = 80u;
+  constexpr uint32_t kUniRes = 81u;
+  constexpr uint32_t kStitchRes = 82u;
+
+  // Transparent premultiplied custom MSL fragment shader:
+  // - Left third: fully transparent (0, 0, 0, 0)
+  // - Middle third: 50% premultiplied uColor
+  // - Right third: top half opaque uColor, bottom half (0, clamp(iTime, 0, 1), 0.9, 1.0)
+  constexpr std::string_view kCustomMsl = R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Uniforms {
+  float2 iResolution;
+  float iTime;
+  float iScale;
+  float4 uColor;
+};
+fragment float4 fs_main(float4 pos [[position]], constant Uniforms& u [[buffer(0)]]) {
+  float2 uv = pos.xy / max(u.iResolution, float2(1.0));
+  if (uv.x < 0.33) return float4(0.0, 0.0, 0.0, 0.0);
+  if (uv.x < 0.66) return float4(u.uColor.rgb * 0.5, 0.5);
+  if (uv.y < 0.5) return float4(u.uColor.rgb, 1.0);
+  return float4(0.0, clamp(u.iTime, 0.0, 1.0), 0.9, 1.0);
+}
+)";
+  constexpr std::string_view kStitchableMsl = R"(
+#include <metal_stdlib>
+using namespace metal;
+[[stitchable]] half4 custom_pill(float2 position, float2 iResolution, half4 uColor) {
+  float2 uv = position / max(iResolution, float2(1.0));
+  return (uv.x < 0.5) ? half4(0.0h) : half4(uColor.rgb, 1.0h);
+}
+)";
+
+  const auto src_bytes = build_msl_source_bytes(kCustomMsl);
+  const auto stitch_bytes = build_msl_source_bytes(kStitchableMsl);
+  const auto uni_red = build_color_uniform_bytes("uColor", nv::shader_cxx::ColorRgba::rgb(240u, 80u, 40u));
+  const auto uni_cyan = build_color_uniform_bytes("uColor", nv::shader_cxx::ColorRgba::rgb(20u, 220u, 240u));
+
+  Nv02FrameBuilder f1(1u);
+  f1.declare_core_tables();
+  declare_mod_table(f1, kSlot, NV_TABLE_SHADER_DESC, NV_TABLE_SHADER_DEFAULTS, NV_TABLE_SHADER_WORD_EFFECTS);
+  f1.create_nodes({1u, 2u, 3u});
+  set_layout(f1, 2u, 64.0f, 64.0f);
+  set_layout(f1, 3u, 64.0f, 64.0f);
+  f1.define_resource(kSrcRes, nv::shader_cxx::kSourceKind, src_bytes);
+  f1.define_resource(kUniRes, nv::shader_cxx::kUniformsKind, uni_red);
+  f1.define_resource(kStitchRes, nv::shader_cxx::kSourceKind, stitch_bytes);
+
+  std::array<uint32_t, NV_TABLE_SHADER_WORDS> row{};
+  std::copy(std::begin(NV_TABLE_SHADER_DEFAULTS), std::end(NV_TABLE_SHADER_DEFAULTS), row.begin());
+  f1.patch(kSlot, 2u,
+           set_field(row, NV_TABLE_SHADER_PRESET, NV_SHADER_PRESET_CUSTOM) |
+               set_field(row, NV_TABLE_SHADER_SOURCE, kSrcRes) |
+               set_field(row, NV_TABLE_SHADER_UNIFORMS, kUniRes) |
+               set_field(row, NV_TABLE_SHADER_TIME_S, f32_bits(0.5f)),
+           row);
+  f1.patch(kSlot, 3u,
+           set_field(row, NV_TABLE_SHADER_PRESET, NV_SHADER_PRESET_CUSTOM) |
+               set_field(row, NV_TABLE_SHADER_SOURCE, kStitchRes) |
+               set_field(row, NV_TABLE_SHADER_UNIFORMS, kUniRes),
+           row);
+  f1.set_children(1u, {2u, 3u});
+
+  RCTNvMacComponentView *host = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 160, 80)];
+  [host registerTablePlugin:nv::shader::apple::make_shader_paint_component()];
+  CHECK(submit(host, f1.finish()));
+
+  NvApplePaintHostView *vFrag = (NvApplePaintHostView *)[host nativeViewForNodeId:2u];
+  NvApplePaintHostView *vStitch = (NvApplePaintHostView *)[host nativeViewForNodeId:3u];
+  CHECK(vFrag != nil && vStitch != nil);
+  if (vFrag == nil || vStitch == nil) return;
+
+  NSBitmapImageRep *rep = render_view(vFrag);
+  const Rgba8 left = rep_at(rep, 8, 32);
+  const Rgba8 mid = rep_at(rep, 32, 32);
+  const Rgba8 top_right = rep_at(rep, 54, 12);
+  const Rgba8 bot_right = rep_at(rep, 54, 52);
+  // Left third must be truly transparent (alpha == 0), never opaque slate (15, 23, 42, 255).
+  CHECK(left.a == 0u);
+  // Middle third must preserve 50% premultiplied alpha without double-premultiplication or slate fallback.
+  CHECK(std::abs(int(mid.a) - 128) <= 3);
+  CHECK(std::abs(int(mid.r) - 240) <= 6 && std::abs(int(mid.g) - 80) <= 6 && std::abs(int(mid.b) - 40) <= 6);
+  // Top-right must render uColor (240, 80, 40, 255); bottom-right must render iTime=0.5 (0, 128, 230, 255).
+  CHECK(std::abs(int(top_right.r) - 240) <= 4 && std::abs(int(top_right.g) - 80) <= 4 &&
+        std::abs(int(top_right.b) - 40) <= 4 && top_right.a == 255u);
+  CHECK(bot_right.r <= 4u && std::abs(int(bot_right.g) - 128) <= 4 &&
+        std::abs(int(bot_right.b) - 230) <= 4 && bot_right.a == 255u);
+
+  // `[[stitchable]]` custom MSL with half4 uniforms also renders with transparent left half.
+  NSBitmapImageRep *srep = render_view(vStitch);
+  const Rgba8 sleft = rep_at(srep, 10, 32);
+  const Rgba8 sright = rep_at(srep, 52, 32);
+  CHECK(sleft.a == 0u);
+  CHECK(std::abs(int(sright.r) - 240) <= 4 && std::abs(int(sright.g) - 80) <= 4 &&
+        std::abs(int(sright.b) - 40) <= 4 && sright.a == 255u);
+
+  // Dirty uniform update swaps red -> cyan on both Metal custom shaders.
+  Nv02FrameBuilder f2(2u);
+  f2.define_resource(kUniRes, nv::shader_cxx::kUniformsKind, uni_cyan);
+  CHECK(submit(host, f2.finish()));
+  const Rgba8 updated = rep_at(render_view(vFrag), 54, 12);
+  CHECK(std::abs(int(updated.r) - 20) <= 4 && std::abs(int(updated.g) - 220) <= 4 &&
+        std::abs(int(updated.b) - 240) <= 4 && updated.a == 255u);
+
+  // Broken MSL must negative-cache and paint transparent (never opaque slate).
+  constexpr uint32_t kBrokenRes = 83u;
+  const auto broken_bytes = build_msl_source_bytes("fragment float4 broken( { invalid syntax");
+  Nv02FrameBuilder f3(3u);
+  f3.define_resource(kBrokenRes, nv::shader_cxx::kSourceKind, broken_bytes);
+  std::array<uint32_t, NV_TABLE_SHADER_WORDS> broken_row{};
+  std::copy(std::begin(NV_TABLE_SHADER_DEFAULTS), std::end(NV_TABLE_SHADER_DEFAULTS), broken_row.begin());
+  f3.patch(kSlot, 2u,
+           set_field(broken_row, NV_TABLE_SHADER_PRESET, NV_SHADER_PRESET_CUSTOM) |
+               set_field(broken_row, NV_TABLE_SHADER_SOURCE, kBrokenRes),
+           broken_row);
+  CHECK(submit(host, f3.finish()));
+  CHECK(rep_at(render_view(vFrag), 32, 32).a == 0u);
+  CHECK(rep_at(render_view(vFrag), 32, 32).a == 0u);
+}
+
 }  // namespace
 
 int main() {
@@ -450,6 +626,7 @@ int main() {
     test_gauge_value_text_narrow_bar_and_ancestor_typography();
     test_date_text_ancestor_typography_extremes_and_live_timer();
     test_charts_all_seven_kinds_log10_dirty_palette_and_malformed();
+    test_shader_custom_metal_transparent_and_stitchable();
   }
   if (g_failures != 0) {
     std::fprintf(stderr, "macos_paint_components_test: %d failure(s)\n", g_failures);

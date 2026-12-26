@@ -540,74 +540,66 @@ struct SpirvHeaderInfo {
   };
 }
 
-/// Premultiplies one 8-bit color channel by alpha with rounded division.
-[[nodiscard]] constexpr uint8_t premultiply_channel(uint8_t c, uint8_t a) noexcept {
-  if (a == 255u) return c;
-  if (a == 0u) return 0u;
-  return static_cast<uint8_t>((static_cast<uint32_t>(c) * static_cast<uint32_t>(a) + 127u) / 255u);
+/// Clamps one premultiplied 8-bit color channel so malformed shaders never emit invalid `c > a`
+/// pixels into Cairo / Qt / Direct2D / CoreGraphics premultiplied surfaces.
+[[nodiscard]] constexpr uint8_t clamp_premultiplied_channel(uint8_t c, uint8_t a) noexcept {
+  return c <= a ? c : a;
 }
 
-/// Converts OpenGL bottom-up straight RGBA8 (`glReadPixels`) into top-down premultiplied RGBA8888
-/// (for Qt `QImage::Format_RGBA8888_Premultiplied`).
-inline void premultiply_flip_rgba_to_rgba_strided(const uint8_t* src_bottom_up_rgba, uint32_t w, uint32_t h,
-                                                  uint8_t* dst_top_down, size_t dst_stride) noexcept {
-  if (src_bottom_up_rgba == nullptr || dst_top_down == nullptr || w == 0u || h == 0u) return;
-  const size_t src_row_bytes = static_cast<size_t>(w) * 4u;
-  if (dst_stride < src_row_bytes) return;
-  for (uint32_t y = 0u; y < h; ++y) {
-    const uint8_t* src = src_bottom_up_rgba + static_cast<size_t>(h - 1u - y) * src_row_bytes;
-    uint8_t* dst = dst_top_down + static_cast<size_t>(y) * dst_stride;
-    for (uint32_t x = 0u; x < w; ++x) {
-      const size_t o = static_cast<size_t>(x) * 4u;
-      const uint8_t a = src[o + 3u];
-      dst[o + 0u] = premultiply_channel(src[o + 0u], a);
-      dst[o + 1u] = premultiply_channel(src[o + 1u], a);
-      dst[o + 2u] = premultiply_channel(src[o + 2u], a);
-      dst[o + 3u] = a;
-    }
-  }
-}
-
-/// Converts OpenGL bottom-up straight RGBA8 (`glReadPixels`) into top-down premultiplied
-/// `CAIRO_FORMAT_ARGB32` (little-endian BGRA8 bytes).
-inline void premultiply_flip_rgba_to_argb32_strided(const uint8_t* src_bottom_up_rgba, uint32_t w, uint32_t h,
-                                                    uint8_t* dst_top_down, size_t dst_stride) noexcept {
-  if (src_bottom_up_rgba == nullptr || dst_top_down == nullptr || w == 0u || h == 0u) return;
-  const size_t src_row_bytes = static_cast<size_t>(w) * 4u;
-  if (dst_stride < src_row_bytes) return;
-  for (uint32_t y = 0u; y < h; ++y) {
-    const uint8_t* src = src_bottom_up_rgba + static_cast<size_t>(h - 1u - y) * src_row_bytes;
-    uint8_t* dst = dst_top_down + static_cast<size_t>(y) * dst_stride;
-    for (uint32_t x = 0u; x < w; ++x) {
-      const size_t o = static_cast<size_t>(x) * 4u;
-      const uint8_t a = src[o + 3u];
-      dst[o + 0u] = premultiply_channel(src[o + 2u], a);  // B
-      dst[o + 1u] = premultiply_channel(src[o + 1u], a);  // G
-      dst[o + 2u] = premultiply_channel(src[o + 0u], a);  // R
-      dst[o + 3u] = a;                                    // A
-    }
-  }
-}
-
-/// Converts top-down straight BGRA8 (`DXGI_FORMAT_B8G8R8A8_UNORM`) into top-down premultiplied
-/// BGRA8 (`D2D1_ALPHA_MODE_PREMULTIPLIED`).
-inline void premultiply_bgra_strided(const uint8_t* src_bgra, size_t src_stride, uint32_t w, uint32_t h,
-                                     uint8_t* dst_bgra, size_t dst_stride) noexcept {
-  if (src_bgra == nullptr || dst_bgra == nullptr || w == 0u || h == 0u) return;
+/// Shared strided premultiplied 8-bit pixel conversion (optional vertical flip and R/B swizzle).
+/// Preserves premultiplied fragment output (`ShaderSource` contract: `rgb <= a`) without
+/// double-premultiplying, defensively clamping any channel exceeding alpha.
+template <bool FlipY, bool SwapRB>
+inline void convert_premultiplied_strided(const uint8_t* src, size_t src_stride, uint32_t w, uint32_t h,
+                                          uint8_t* dst, size_t dst_stride) noexcept {
+  if (src == nullptr || dst == nullptr || w == 0u || h == 0u) return;
   const size_t row_bytes = static_cast<size_t>(w) * 4u;
   if (src_stride < row_bytes || dst_stride < row_bytes) return;
   for (uint32_t y = 0u; y < h; ++y) {
-    const uint8_t* src = src_bgra + static_cast<size_t>(y) * src_stride;
-    uint8_t* dst = dst_bgra + static_cast<size_t>(y) * dst_stride;
+    const uint32_t src_y = FlipY ? (h - 1u - y) : y;
+    const uint8_t* srow = src + static_cast<size_t>(src_y) * src_stride;
+    uint8_t* drow = dst + static_cast<size_t>(y) * dst_stride;
     for (uint32_t x = 0u; x < w; ++x) {
       const size_t o = static_cast<size_t>(x) * 4u;
-      const uint8_t a = src[o + 3u];
-      dst[o + 0u] = premultiply_channel(src[o + 0u], a);
-      dst[o + 1u] = premultiply_channel(src[o + 1u], a);
-      dst[o + 2u] = premultiply_channel(src[o + 2u], a);
-      dst[o + 3u] = a;
+      const uint8_t a = srow[o + 3u];
+      const uint8_t c0 = clamp_premultiplied_channel(srow[o + (SwapRB ? 2u : 0u)], a);
+      const uint8_t c1 = clamp_premultiplied_channel(srow[o + 1u], a);
+      const uint8_t c2 = clamp_premultiplied_channel(srow[o + (SwapRB ? 0u : 2u)], a);
+      drow[o + 0u] = c0;
+      drow[o + 1u] = c1;
+      drow[o + 2u] = c2;
+      drow[o + 3u] = a;
     }
   }
+}
+
+/// Flips OpenGL bottom-up premultiplied RGBA8 (`glReadPixels`) into top-down premultiplied
+/// RGBA8888 (for Qt `QImage::Format_RGBA8888_Premultiplied`), defensively clamping `r, g, b <= a`.
+inline void flip_premultiplied_rgba_to_rgba_strided(const uint8_t* src_bottom_up_rgba, uint32_t w, uint32_t h,
+                                                    uint8_t* dst_top_down, size_t dst_stride) noexcept {
+  convert_premultiplied_strided<true, false>(src_bottom_up_rgba, static_cast<size_t>(w) * 4u, w, h, dst_top_down,
+                                             dst_stride);
+}
+
+/// Flips and swizzles OpenGL bottom-up premultiplied RGBA8 (`glReadPixels`) into top-down
+/// premultiplied `CAIRO_FORMAT_ARGB32` (little-endian BGRA8 bytes), defensively clamping `r, g, b <= a`.
+inline void flip_premultiplied_rgba_to_argb32_strided(const uint8_t* src_bottom_up_rgba, uint32_t w, uint32_t h,
+                                                      uint8_t* dst_top_down, size_t dst_stride) noexcept {
+  convert_premultiplied_strided<true, true>(src_bottom_up_rgba, static_cast<size_t>(w) * 4u, w, h, dst_top_down,
+                                            dst_stride);
+}
+
+/// Copies top-down premultiplied BGRA8 (`DXGI_FORMAT_B8G8R8A8_UNORM`) into top-down premultiplied
+/// BGRA8 (`D2D1_ALPHA_MODE_PREMULTIPLIED`), defensively clamping `b, g, r <= a`.
+inline void copy_premultiplied_bgra_strided(const uint8_t* src_bgra, size_t src_stride, uint32_t w, uint32_t h,
+                                            uint8_t* dst_bgra, size_t dst_stride) noexcept {
+  convert_premultiplied_strided<false, false>(src_bgra, src_stride, w, h, dst_bgra, dst_stride);
+}
+
+/// Defensively clamps premultiplied RGBA8/BGRA8 pixels in place (`c <= a`) so malformed shaders
+/// cannot produce out-of-range premultiplied channels for CoreGraphics / Direct2D compositing.
+inline void clamp_premultiplied_rgba_in_place(uint8_t* pixels, size_t stride, uint32_t w, uint32_t h) noexcept {
+  convert_premultiplied_strided<false, false>(pixels, stride, w, h, pixels, stride);
 }
 
 }  // namespace nv::shader_cxx

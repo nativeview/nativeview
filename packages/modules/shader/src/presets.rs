@@ -124,7 +124,7 @@ impl ShaderPreset {
                 );
             }
             Self::Custom => {
-                out.push_str("linear-gradient(135deg,#0f172a,#1e293b)");
+                out.push_str("transparent");
             }
         }
     }

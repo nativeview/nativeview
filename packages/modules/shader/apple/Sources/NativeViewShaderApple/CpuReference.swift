@@ -224,95 +224,52 @@ public enum NvShaderCpuReference {
         let invH: Float = 1.0 / Float(height)
         let dst = out.bindMemory(to: UInt8.self)
 
-        switch preset {
-        case .custom:
-            var off = 0
-            while off < byteLen {
-                dst[off] = 15
-                dst[off + 1] = 23
-                dst[off + 2] = 42
-                dst[off + 3] = 255
-                off += 4
-            }
-        case .meshGradient:
-            let ca = rgbOr(uniforms, uColorA, defaultMeshA)
-            let cb = rgbOr(uniforms, uColorB, defaultMeshB)
-            let cc = rgbOr(uniforms, uColorC, defaultMeshC)
-            let cd = rgbOr(uniforms, uColorD, defaultMeshD)
-            let t = time * floatOr(uniforms, uSpeed, 1.0)
+        @inline(__always)
+        func fillOpaque(_ eval: (Float, Float) -> SIMD3<Float>) {
             var off = 0
             for y in 0..<height {
                 let v = (Float(y) + 0.5) * invH
                 for x in 0..<width {
-                    let u = (Float(x) + 0.5) * invW
-                    let rgb = evalMesh(u: u, v: v, t: t, ca: ca, cb: cb, cc: cc, cd: cd)
+                    let rgb = eval((Float(x) + 0.5) * invW, v)
                     dst[off] = toU8(rgb.x); dst[off + 1] = toU8(rgb.y); dst[off + 2] = toU8(rgb.z); dst[off + 3] = 255
                     off += 4
                 }
             }
+        }
+
+        switch preset {
+        case .custom:
+            var off = 0
+            while off < byteLen {
+                dst[off] = 15; dst[off + 1] = 23; dst[off + 2] = 42; dst[off + 3] = 255
+                off += 4
+            }
+        case .meshGradient:
+            let ca = rgbOr(uniforms, uColorA, defaultMeshA), cb = rgbOr(uniforms, uColorB, defaultMeshB)
+            let cc = rgbOr(uniforms, uColorC, defaultMeshC), cd = rgbOr(uniforms, uColorD, defaultMeshD)
+            let t = time * floatOr(uniforms, uSpeed, 1.0)
+            fillOpaque { evalMesh(u: $0, v: $1, t: t, ca: ca, cb: cb, cc: cc, cd: cd) }
         case .auroraGlow:
             let primary = rgbOr(uniforms, uPrimary, defaultAuroraPrimary)
             let secondary = rgbOr(uniforms, uSecondary, defaultAuroraSecondary)
             let bg = rgbOr(uniforms, uBackground, defaultAuroraBg)
             let intensity = min(max(floatOr(uniforms, uIntensity, 0.85), 0), 2.0)
             let t = time * floatOr(uniforms, uSpeed, 1.0)
-            var off = 0
-            for y in 0..<height {
-                let v = (Float(y) + 0.5) * invH
-                for x in 0..<width {
-                    let u = (Float(x) + 0.5) * invW
-                    let rgb = evalAurora(u: u, v: v, t: t, primary: primary, secondary: secondary, bg: bg, intensity: intensity)
-                    dst[off] = toU8(rgb.x); dst[off + 1] = toU8(rgb.y); dst[off + 2] = toU8(rgb.z); dst[off + 3] = 255
-                    off += 4
-                }
-            }
+            fillOpaque { evalAurora(u: $0, v: $1, t: t, primary: primary, secondary: secondary, bg: bg, intensity: intensity) }
         case .rippleWave:
-            let ca = rgbOr(uniforms, uColorA, defaultRippleA)
-            let cb = rgbOr(uniforms, uColorB, defaultRippleB)
+            let ca = rgbOr(uniforms, uColorA, defaultRippleA), cb = rgbOr(uniforms, uColorB, defaultRippleB)
             let center = vec2Or(uniforms, uCenter, SIMD2<Float>(0.5, 0.5))
-            let freq = floatOr(uniforms, uFrequency, 18.0)
-            let amp = floatOr(uniforms, uAmplitude, 0.65)
-            let speed = floatOr(uniforms, uSpeed, 2.5)
-            var off = 0
-            for y in 0..<height {
-                let v = (Float(y) + 0.5) * invH
-                for x in 0..<width {
-                    let u = (Float(x) + 0.5) * invW
-                    let rgb = evalRipple(u: u, v: v, time: time, ca: ca, cb: cb, center: center, freq: freq, amp: amp, speed: speed)
-                    dst[off] = toU8(rgb.x); dst[off + 1] = toU8(rgb.y); dst[off + 2] = toU8(rgb.z); dst[off + 3] = 255
-                    off += 4
-                }
-            }
+            let freq = floatOr(uniforms, uFrequency, 18.0), amp = floatOr(uniforms, uAmplitude, 0.65), speed = floatOr(uniforms, uSpeed, 2.5)
+            fillOpaque { evalRipple(u: $0, v: $1, time: time, ca: ca, cb: cb, center: center, freq: freq, amp: amp, speed: speed) }
         case .noiseGrain:
-            let tint = rgbOr(uniforms, uTint, defaultNoiseTint)
-            let bg = rgbOr(uniforms, uBackground, defaultNoiseBg)
-            let amount = clamp01(floatOr(uniforms, uAmount, 0.28))
-            let scale = max(floatOr(uniforms, uScale, 64.0), 1.0)
-            var off = 0
-            for y in 0..<height {
-                let v = (Float(y) + 0.5) * invH
-                for x in 0..<width {
-                    let u = (Float(x) + 0.5) * invW
-                    let rgb = evalNoise(u: u, v: v, time: time, tint: tint, bg: bg, amount: amount, scale: scale)
-                    dst[off] = toU8(rgb.x); dst[off + 1] = toU8(rgb.y); dst[off + 2] = toU8(rgb.z); dst[off + 3] = 255
-                    off += 4
-                }
-            }
+            let tint = rgbOr(uniforms, uTint, defaultNoiseTint), bg = rgbOr(uniforms, uBackground, defaultNoiseBg)
+            let amount = clamp01(floatOr(uniforms, uAmount, 0.28)), scale = max(floatOr(uniforms, uScale, 64.0), 1.0)
+            fillOpaque { evalNoise(u: $0, v: $1, time: time, tint: tint, bg: bg, amount: amount, scale: scale) }
         case .chromaticGlass:
             let tint = rgbOr(uniforms, uTint, defaultGlassTint)
-            let dispersion = floatOr(uniforms, uDispersion, 0.25)
-            let intensity = clamp01(floatOr(uniforms, uIntensity, 0.75))
+            let dispersion = floatOr(uniforms, uDispersion, 0.25), intensity = clamp01(floatOr(uniforms, uIntensity, 0.75))
             let t = time * floatOr(uniforms, uSpeed, 1.0)
-            var off = 0
-            for y in 0..<height {
-                let v = (Float(y) + 0.5) * invH
-                for x in 0..<width {
-                    let u = (Float(x) + 0.5) * invW
-                    let rgb = evalChromatic(u: u, v: v, t: t, tint: tint, dispersion: dispersion, intensity: intensity)
-                    dst[off] = toU8(rgb.x); dst[off + 1] = toU8(rgb.y); dst[off + 2] = toU8(rgb.z); dst[off + 3] = 255
-                    off += 4
-                }
-            }
+            fillOpaque { evalChromatic(u: $0, v: $1, t: t, tint: tint, dispersion: dispersion, intensity: intensity) }
         }
         return true
     }

@@ -674,6 +674,39 @@ final class ShaderAppleCoreTests: XCTestCase {
         }
         """
         XCTAssertNil(renderer.renderRgbaBytes(preset: .custom, customMsl: unboundTexMsl, width: 8, height: 8, timeS: 0))
+
+        // 7. Premultiplied RGBA clamping: RGB channels exceeding alpha are clamped to `<= alpha`
+        // before wrapping into `CGImageAlphaInfo.premultipliedLast` (matching Metal.mm / uniform_packer.hpp).
+        let unpremulMsl = """
+        #include <metal_stdlib>
+        using namespace metal;
+        fragment float4 unpremul_frag(float4 pos [[position]]) {
+            if (pos.x < 4.0) {
+                return float4(1.0, 0.25, 0.8, 0.5);
+            }
+            return float4(1.0, 0.9, 0.7, 0.0);
+        }
+        """
+        let clamped = try XCTUnwrap(renderer.renderRgbaBytes(
+            preset: .custom,
+            customMsl: unpremulMsl,
+            width: 8,
+            height: 2,
+            timeS: 0
+        ))
+        // Left pixel (x=1, y=0): a ≈ 128 -> r clamped to a, g ≈ 64 (<= a), b clamped to a.
+        let leftOff = 1 * 4
+        let leftA = clamped[leftOff + 3]
+        XCTAssertLessThanOrEqual(abs(Int(leftA) - 128), 1)
+        XCTAssertEqual(clamped[leftOff], leftA)
+        XCTAssertLessThanOrEqual(abs(Int(clamped[leftOff + 1]) - 64), 2)
+        XCTAssertEqual(clamped[leftOff + 2], leftA)
+        // Right pixel (x=6, y=0): a == 0 -> r, g, b all clamped to 0.
+        let rightOff = 6 * 4
+        XCTAssertEqual(clamped[rightOff], 0)
+        XCTAssertEqual(clamped[rightOff + 1], 0)
+        XCTAssertEqual(clamped[rightOff + 2], 0)
+        XCTAssertEqual(clamped[rightOff + 3], 0)
     }
 
     func testMetalNagaEmittedMslWithPaddingReflectsAndRenders() throws {

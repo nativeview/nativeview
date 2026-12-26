@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use nativeview_hash::xxh64;
 use nativeview_shader::{
-    MAX_SHADER_UNIFORMS, ShaderPreset, ShaderUniformValue, ShaderUniformsView,
+    ShaderPreset, ShaderUniformValue, ShaderUniformsView, UniformNameHash,
     WEBGL2_FULLSCREEN_VERT, color_to_f32, render_preset_rgba_buffer, sanitize_f32,
 };
 use nativeview_store::NodeId;
@@ -30,6 +30,13 @@ pub(crate) struct CanvasMetrics {
     pub(crate) dpr: f64,
 }
 
+pub(crate) struct ActiveGlUniform {
+    pub(crate) name_hash: UniformNameHash,
+    pub(crate) name: Box<str>,
+    pub(crate) location: WebGlUniformLocation,
+    pub(crate) gl_type: u32,
+}
+
 pub(crate) struct CachedGlProgram {
     pub(crate) source: Arc<str>,
     pub(crate) program: WebGlProgram,
@@ -37,7 +44,7 @@ pub(crate) struct CachedGlProgram {
     pub(crate) loc_time: Option<WebGlUniformLocation>,
     pub(crate) loc_scale: Option<WebGlUniformLocation>,
     pub(crate) preset_locs: Vec<Option<WebGlUniformLocation>>,
-    pub(crate) custom_locs: HashMap<Box<str>, Option<WebGlUniformLocation>>,
+    pub(crate) active_custom_uniforms: Vec<ActiveGlUniform>,
 }
 
 pub(crate) enum GlProgramEntry {
@@ -160,6 +167,39 @@ fn compile_shader(gl: &Gl, ty: u32, src: &str) -> Option<WebGlShader> {
     }
 }
 
+#[inline]
+fn is_builtin_uniform(name: &str) -> bool {
+    matches!(name, "iResolution" | "iTime" | "iScale")
+}
+
+fn reflect_custom_uniforms(gl: &Gl, program: &WebGlProgram) -> Vec<ActiveGlUniform> {
+    let count = gl
+        .get_program_parameter(program, Gl::ACTIVE_UNIFORMS)
+        .as_f64()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map_or(0u32, |v| v as u32);
+    let mut out = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let Some(info) = gl.get_active_uniform(program, i) else {
+            continue;
+        };
+        let name = info.name();
+        if name.is_empty() || is_builtin_uniform(&name) {
+            continue;
+        }
+        let Some(location) = gl.get_uniform_location(program, &name) else {
+            continue;
+        };
+        out.push(ActiveGlUniform {
+            name_hash: UniformNameHash::of(&name),
+            name: name.into_boxed_str(),
+            location,
+            gl_type: info.type_(),
+        });
+    }
+    out
+}
+
 fn link_program(gl: &Gl, frag_src: &str, preset: ShaderPreset) -> Option<CachedGlProgram> {
     let vert = compile_shader(gl, Gl::VERTEX_SHADER, WEBGL2_FULLSCREEN_VERT)?;
     let frag = match compile_shader(gl, Gl::FRAGMENT_SHADER, frag_src) {
@@ -198,6 +238,11 @@ fn link_program(gl: &Gl, frag_src: &str, preset: ShaderPreset) -> Option<CachedG
         .iter()
         .map(|def| gl.get_uniform_location(&program, def.name))
         .collect();
+    let active_custom_uniforms = if preset.is_builtin() {
+        Vec::new()
+    } else {
+        reflect_custom_uniforms(gl, &program)
+    };
     Some(CachedGlProgram {
         source: Arc::from(frag_src),
         program,
@@ -205,8 +250,69 @@ fn link_program(gl: &Gl, frag_src: &str, preset: ShaderPreset) -> Option<CachedG
         loc_time,
         loc_scale,
         preset_locs,
-        custom_locs: HashMap::new(),
+        active_custom_uniforms,
     })
+}
+
+fn zero_uniform(gl: &Gl, loc: &WebGlUniformLocation, gl_type: u32) {
+    match gl_type {
+        Gl::FLOAT => gl.uniform1f(Some(loc), 0.0),
+        Gl::FLOAT_VEC2 => gl.uniform2f(Some(loc), 0.0, 0.0),
+        Gl::FLOAT_VEC3 => gl.uniform3f(Some(loc), 0.0, 0.0, 0.0),
+        Gl::FLOAT_VEC4 => gl.uniform4f(Some(loc), 0.0, 0.0, 0.0, 0.0),
+        Gl::INT | Gl::BOOL => gl.uniform1i(Some(loc), 0),
+        Gl::INT_VEC2 | Gl::BOOL_VEC2 => gl.uniform2i(Some(loc), 0, 0),
+        Gl::INT_VEC3 | Gl::BOOL_VEC3 => gl.uniform3i(Some(loc), 0, 0, 0),
+        Gl::INT_VEC4 | Gl::BOOL_VEC4 => gl.uniform4i(Some(loc), 0, 0, 0, 0),
+        Gl::UNSIGNED_INT => gl.uniform1ui(Some(loc), 0),
+        Gl::UNSIGNED_INT_VEC2 => gl.uniform2ui(Some(loc), 0, 0),
+        Gl::UNSIGNED_INT_VEC3 => gl.uniform3ui(Some(loc), 0, 0, 0),
+        Gl::UNSIGNED_INT_VEC4 => gl.uniform4ui(Some(loc), 0, 0, 0, 0),
+        Gl::FLOAT_MAT2 => gl.uniform_matrix2fv_with_f32_array(Some(loc), false, &[0.0; 4]),
+        Gl::FLOAT_MAT3 => gl.uniform_matrix3fv_with_f32_array(Some(loc), false, &[0.0; 9]),
+        Gl::FLOAT_MAT4 => gl.uniform_matrix4fv_with_f32_array(Some(loc), false, &[0.0; 16]),
+        _ => {}
+    }
+}
+
+fn upload_typed_uniform(
+    gl: &Gl,
+    loc: &WebGlUniformLocation,
+    gl_type: u32,
+    value: ShaderUniformValue,
+) -> bool {
+    match value.sanitized() {
+        ShaderUniformValue::Float(v) if gl_type == Gl::FLOAT => {
+            gl.uniform1f(Some(loc), v);
+            true
+        }
+        ShaderUniformValue::Vec2([x, y]) if gl_type == Gl::FLOAT_VEC2 => {
+            gl.uniform2f(Some(loc), x, y);
+            true
+        }
+        ShaderUniformValue::Vec3([x, y, z]) if gl_type == Gl::FLOAT_VEC3 => {
+            gl.uniform3f(Some(loc), x, y, z);
+            true
+        }
+        ShaderUniformValue::Vec4([x, y, z, w]) if gl_type == Gl::FLOAT_VEC4 => {
+            gl.uniform4f(Some(loc), x, y, z, w);
+            true
+        }
+        ShaderUniformValue::Color(c) if gl_type == Gl::FLOAT_VEC4 => {
+            let [r, g, b, a] = color_to_f32(c);
+            gl.uniform4f(Some(loc), r, g, b, a);
+            true
+        }
+        ShaderUniformValue::Int(i) if gl_type == Gl::INT || gl_type == Gl::BOOL => {
+            gl.uniform1i(Some(loc), i);
+            true
+        }
+        ShaderUniformValue::Int(i) if gl_type == Gl::UNSIGNED_INT => {
+            gl.uniform1ui(Some(loc), i as u32);
+            true
+        }
+        _ => false,
+    }
 }
 
 fn upload_uniform(gl: &Gl, loc: &WebGlUniformLocation, value: ShaderUniformValue) {
@@ -361,21 +467,14 @@ pub(crate) fn render_offscreen_webgl2_and_blit(
                 .unwrap_or(def.value);
             upload_uniform(gl, loc, val);
         }
-    } else if let Some(uview) = input.uniforms {
-        for item in uview.iter() {
-            let loc_opt = if let Some(cached) = prog.custom_locs.get(item.name) {
-                cached.as_ref()
-            } else if prog.custom_locs.len() < MAX_SHADER_UNIFORMS {
-                let queried = gl.get_uniform_location(&prog.program, item.name);
-                prog.custom_locs
-                    .entry(Box::<str>::from(item.name))
-                    .or_insert(queried)
-                    .as_ref()
-            } else {
-                None
-            };
-            if let Some(loc) = loc_opt {
-                upload_uniform(gl, loc, item.value);
+    } else {
+        for u in &prog.active_custom_uniforms {
+            let uploaded = input
+                .uniforms
+                .and_then(|uview| uview.get_by_hash_and_name(u.name_hash, &u.name))
+                .is_some_and(|val| upload_typed_uniform(gl, &u.location, u.gl_type, val));
+            if !uploaded {
+                zero_uniform(gl, &u.location, u.gl_type);
             }
         }
     }

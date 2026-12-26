@@ -49,6 +49,7 @@ target_link_options(nv_macos_shell PRIVATE
   $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,-dead_strip>
 )
 nv_configure_host_modules(TARGET nv_macos_shell HOST macos SCOPE PRIVATE)
+option(NV_ENABLE_OTA_GUEST "Link nativeview-guest-wasm OTA guest runner when updater is enabled" ON)
 nv_module_enabled(_nv_has_updater updater)
 if(_nv_has_updater AND TARGET nv_updater_cabi)
   target_compile_definitions(nv_macos_shell PRIVATE NV_HAS_UPDATER=1)
@@ -60,6 +61,22 @@ if(_nv_has_updater AND TARGET nv_updater_cabi)
         "$<TARGET_FILE:nv::updater_cabi>"
         "$<TARGET_FILE_DIR:nv_macos_shell>"
       COMMENT "Staging libnativeview_updater alongside nv_macos_shell")
+  endif()
+  set(_nv_ota_guest_cmake "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/guest-wasm/cxx/NvOtaGuest.cmake")
+  if(NV_ENABLE_OTA_GUEST AND EXISTS "${_nv_ota_guest_cmake}")
+    include("${_nv_ota_guest_cmake}")
+    if(TARGET nv_ota_guest_cabi)
+      target_compile_definitions(nv_macos_shell PRIVATE NV_HAS_OTA_GUEST=1)
+      target_link_libraries(nv_macos_shell PRIVATE nv::ota_guest_cabi)
+      get_target_property(_nv_ota_type nv_ota_guest_cabi TYPE)
+      if(_nv_ota_type STREQUAL "SHARED_LIBRARY")
+        add_custom_command(TARGET nv_macos_shell POST_BUILD
+          COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:nv::ota_guest_cabi>"
+            "$<TARGET_FILE_DIR:nv_macos_shell>"
+          COMMENT "Staging libnativeview_guest_wasm alongside nv_macos_shell")
+      endif()
+    endif()
   endif()
 endif()
 if(NV_STATIC_APP_LIB)
@@ -183,7 +200,7 @@ target_link_libraries(nv_macos_text_selection_test PRIVATE nv::host_test_support
 target_link_libraries(nv_macos_text_selection_edge_test PRIVATE nv::host_test_support)
 target_link_libraries(nv_macos_text_selection_matrix_test PRIVATE nv::host_test_support)
 target_link_libraries(nv_macos_paint_components_test PRIVATE
-  nv::gauge_apple nv::date_text_apple nv::charts_apple)
+  nv::gauge_apple nv::date_text_apple nv::charts_apple nv::shader_apple)
 
 add_executable(nv_macos_screenshot_hot_reload_test
   tests/screenshot_hot_reload.mm
@@ -453,6 +470,7 @@ nv_host_sanitize(
   nv_context_menu_apple
   nv_date_text_apple
   nv_charts_apple
+  nv_shader_apple
   nv_glass_apple
   nv_lottie_apple
   nv_particles_apple

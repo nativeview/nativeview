@@ -135,7 +135,7 @@ class GtkGlShaderRenderer {
         cairo_surface_destroy(surface);
         return nullptr;
       }
-      shader_cxx::premultiply_flip_rgba_to_argb32_strided(readback_.data(), w, h, dst, static_cast<size_t>(stride));
+      shader_cxx::flip_premultiplied_rgba_to_argb32_strided(readback_.data(), w, h, dst, static_cast<size_t>(stride));
       cairo_surface_mark_dirty(surface);
       return surface;
     } catch (...) {

@@ -80,21 +80,15 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
     private var gpuRenders: UInt64 = 0
     private var cpuFallbackRenders: UInt64 = 0
 
-    public init(
-        maxCachedPipelines: Int = defaultMaxCachedPipelines,
-        maxPooledTextures: Int = defaultMaxPooledTextures,
-        forceCpuFallback: Bool = false
-    ) {
+    public init(maxCachedPipelines: Int = defaultMaxCachedPipelines, maxPooledTextures: Int = defaultMaxPooledTextures, forceCpuFallback: Bool = false) {
         self.maxCachedPipelines = max(1, maxCachedPipelines)
         self.maxPooledTextures = max(1, maxPooledTextures)
         self.forceCpuFallback = forceCpuFallback
         #if canImport(Metal)
         if !forceCpuFallback, let dev = MTLCreateSystemDefaultDevice(), let queue = dev.makeCommandQueue() {
-            self.device = dev
-            self.commandQueue = queue
+            self.device = dev; self.commandQueue = queue
         } else {
-            self.device = nil
-            self.commandQueue = nil
+            self.device = nil; self.commandQueue = nil
         }
         #endif
     }
@@ -102,49 +96,34 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
     /// `true` when backed by a live Metal GPU device and command queue.
     public var isMetalAvailable: Bool {
         #if canImport(Metal)
-        return device != nil && commandQueue != nil
+        device != nil && commandQueue != nil
         #else
-        return false
+        false
         #endif
     }
 
     /// Current cache occupancy and render counters.
     public var stats: Stats {
-        lock.lock()
-        defer { lock.unlock() }
+        lock.lock(); defer { lock.unlock() }
         #if canImport(Metal)
-        let pipes = pipelineCache.count
-        let tex = pooledTextureCount
+        let pipes = pipelineCache.count, tex = pooledTextureCount
         #else
-        let pipes = 0
-        let tex = 0
+        let pipes = 0, tex = 0
         #endif
-        return Stats(
-            cachedPipelines: pipes,
-            pooledTextures: tex,
-            compileAttempts: compileAttempts,
-            pipelineHits: pipelineHits,
-            negativeHits: negativeHits,
-            gpuRenders: gpuRenders,
-            cpuFallbackRenders: cpuFallbackRenders
-        )
+        return Stats(cachedPipelines: pipes, pooledTextures: tex, compileAttempts: compileAttempts,
+                     pipelineHits: pipelineHits, negativeHits: negativeHits, gpuRenders: gpuRenders, cpuFallbackRenders: cpuFallbackRenders)
     }
 
     /// Responds to OS memory pressure (`NV_MEMORY_PRESSURE_*`).
-    /// - Moderate: releases pooled offscreen textures and evicts the oldest half of cached pipelines.
-    /// - Background / Critical: releases all pooled textures and clears all cached pipelines.
     public func trimMemory(_ level: NvMemoryPressureLevel) {
-        lock.lock()
-        defer { lock.unlock() }
+        lock.lock(); defer { lock.unlock() }
         trimGeneration &+= 1
         #if canImport(Metal)
         texturePool.removeAll(keepingCapacity: false)
         pooledTextureCount = 0
         if level == NV_MEMORY_PRESSURE_MODERATE {
             let target = pipelineCache.count / 2
-            while pipelineCache.count > target,
-                  let victim = pipelineCache.min(by: { $0.value.stamp < $1.value.stamp })?.key
-            {
+            while pipelineCache.count > target, let victim = pipelineCache.min(by: { $0.value.stamp < $1.value.stamp })?.key {
                 pipelineCache.removeValue(forKey: victim)
             }
         } else {
@@ -155,86 +134,39 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
 
     /// Renders `preset` (or custom MSL from `customMsl`) into tightly packed sRGB RGBA8 bytes.
     public func renderRgbaBytes(
-        preset: NvShaderPreset,
-        customMsl: String? = nil,
-        uniforms: NvShaderUniformsView? = nil,
-        width: Int,
-        height: Int,
-        timeS: Float,
-        displayScale: Float = 1.0
+        preset: NvShaderPreset, customMsl: String? = nil, uniforms: NvShaderUniformsView? = nil,
+        width: Int, height: Int, timeS: Float, displayScale: Float = 1.0
     ) -> Data? {
-        guard width > 0, height > 0, width <= Self.maxRenderDimension, height <= Self.maxRenderDimension else {
-            return nil
-        }
-
+        guard width > 0, height > 0, width <= Self.maxRenderDimension, height <= Self.maxRenderDimension else { return nil }
         #if canImport(Metal)
         if let dev = device, let queue = commandQueue {
-            let resolvedMsl: String? = preset.isBuiltin
-                ? NvShaderMetalPresets.mslSource(for: preset)
-                : customMsl
+            let resolvedMsl: String? = preset.isBuiltin ? NvShaderMetalPresets.mslSource(for: preset) : customMsl
             if let msl = resolvedMsl, !msl.isEmpty {
                 if let compiled = getOrCompilePipeline(device: dev, msl: msl, preset: preset) {
-                    if let gpuBytes = executeMetalRender(
-                        device: dev,
-                        queue: queue,
-                        pipeline: compiled,
-                        uniforms: uniforms,
-                        width: width,
-                        height: height,
-                        timeS: timeS,
-                        displayScale: displayScale
-                    ) {
-                        lock.lock()
-                        gpuRenders &+= 1
-                        lock.unlock()
+                    if let gpuBytes = executeMetalRender(device: dev, queue: queue, pipeline: compiled, uniforms: uniforms,
+                                                         width: width, height: height, timeS: timeS, displayScale: displayScale) {
+                        lock.lock(); gpuRenders &+= 1; lock.unlock()
                         return gpuBytes
                     }
                 } else if !preset.isBuiltin {
-                    // Custom MSL failed compilation or reflection (negative-cached); do not silently paint wrong pixels.
                     return nil
                 }
             }
-            // Missing MSL target (e.g. non-MSL custom source bundle) or unexpected GPU execution
-            // failure: fall through to deterministic CPU reference (`(15, 23, 42, 255)` for `.custom`).
         }
         #endif
-
-        lock.lock()
-        cpuFallbackRenders &+= 1
-        lock.unlock()
+        lock.lock(); cpuFallbackRenders &+= 1; lock.unlock()
         var out = Data(count: width * height * 4)
-        let ok = out.withUnsafeMutableBytes { buf in
-            NvShaderCpuReference.renderPresetRgbaBuffer(
-                preset: preset,
-                width: width,
-                height: height,
-                timeS: timeS,
-                uniforms: uniforms,
-                into: buf
-            )
-        }
+        let ok = out.withUnsafeMutableBytes { NvShaderCpuReference.renderPresetRgbaBuffer(preset: preset, width: width, height: height, timeS: timeS, uniforms: uniforms, into: $0) }
         return ok ? out : nil
     }
 
     /// Renders `preset` (or custom MSL) into an sRGB `CGImage`.
     public func renderCGImage(
-        preset: NvShaderPreset,
-        customMsl: String? = nil,
-        uniforms: NvShaderUniformsView? = nil,
-        width: Int,
-        height: Int,
-        timeS: Float,
-        displayScale: Float = 1.0
+        preset: NvShaderPreset, customMsl: String? = nil, uniforms: NvShaderUniformsView? = nil,
+        width: Int, height: Int, timeS: Float, displayScale: Float = 1.0
     ) -> CGImage? {
-        guard let bytes = renderRgbaBytes(
-            preset: preset,
-            customMsl: customMsl,
-            uniforms: uniforms,
-            width: width,
-            height: height,
-            timeS: timeS,
-            displayScale: displayScale
-        ) else { return nil }
+        guard let bytes = renderRgbaBytes(preset: preset, customMsl: customMsl, uniforms: uniforms,
+                                          width: width, height: height, timeS: timeS, displayScale: displayScale) else { return nil }
         return NvShaderCpuReference.makeCGImage(rgbaBytes: bytes, width: width, height: height)
     }
 
@@ -293,71 +225,35 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
         return compiled
     }
 
-    private func compilePipeline(
-        device: any MTLDevice,
-        msl: String,
-        preset: NvShaderPreset
-    ) -> CompiledPipeline? {
+    private func compilePipeline(device: any MTLDevice, msl: String, preset: NvShaderPreset) -> CompiledPipeline? {
         let prepared = NvShaderMetalPresets.prepareMslForPipeline(msl)
-        let options = MTLCompileOptions()
-        guard let library = try? device.makeLibrary(source: prepared.source, options: options) else {
-            return nil
+        guard let library = try? device.makeLibrary(source: prepared.source, options: MTLCompileOptions()) else { return nil }
+        func resolveFn(_ preferred: String?, _ type: MTLFunctionType) -> (any MTLFunction)? {
+            if let name = preferred, let fn = library.makeFunction(name: name) { return fn }
+            return library.functionNames.compactMap { library.makeFunction(name: $0) }.first { $0.functionType == type }
         }
-
-        let vertexFn: (any MTLFunction)?
-        if let preferred = prepared.preferredVertexName, let fn = library.makeFunction(name: preferred) {
-            vertexFn = fn
-        } else {
-            vertexFn = library.functionNames
-                .compactMap { library.makeFunction(name: $0) }
-                .first { $0.functionType == .vertex }
-        }
-
-        let fragmentFn: (any MTLFunction)?
-        if let preferred = prepared.preferredFragmentName, let fn = library.makeFunction(name: preferred) {
-            fragmentFn = fn
-        } else {
-            fragmentFn = library.functionNames
-                .compactMap { library.makeFunction(name: $0) }
-                .first { $0.functionType == .fragment }
-        }
-
-        guard let vert = vertexFn, let frag = fragmentFn else { return nil }
+        guard let vert = resolveFn(prepared.preferredVertexName, .vertex),
+              let frag = resolveFn(prepared.preferredFragmentName, .fragment) else { return nil }
 
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = vert
         desc.fragmentFunction = frag
         desc.colorAttachments[0].pixelFormat = .rgba8Unorm
-
         var reflection: MTLRenderPipelineReflection?
-        guard let pso = try? device.makeRenderPipelineState(
-            descriptor: desc,
-            options: [.bindingInfo],
-            reflection: &reflection
-        ) else {
+        guard let pso = try? device.makeRenderPipelineState(descriptor: desc, options: [.bindingInfo], reflection: &reflection) else {
             return nil
         }
-
         let defaults = NvShaderMetalPresets.defaultUniforms(for: preset)
         let uniformBindings: [NvMetalUniformPacker.BufferBinding]
         if let bindings = reflection?.fragmentBindings {
-            guard let reflected = NvMetalUniformPacker.reflectBindings(
-                bindings,
-                maxBytes: Self.maxPackedUniformBytes,
-                defaults: defaults
-            ) else {
+            guard let reflected = NvMetalUniformPacker.reflectBindings(bindings, maxBytes: Self.maxPackedUniformBytes, defaults: defaults) else {
                 return nil
             }
             uniformBindings = reflected
         } else {
             uniformBindings = []
         }
-
-        return CompiledPipeline(
-            source: msl,
-            pipelineState: pso,
-            uniformBindings: uniformBindings
-        )
+        return CompiledPipeline(source: msl, pipelineState: pso, uniformBindings: uniformBindings)
     }
 
     private func checkoutTexture(device: any MTLDevice, width: Int, height: Int) -> (texture: any MTLTexture, gen: UInt64, managed: Bool)? {
@@ -367,7 +263,6 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
         #else
         let useManaged = false
         #endif
-
         lock.lock()
         let gen = trimGeneration
         if var bucket = texturePool[key], let tex = bucket.popLast() {
@@ -377,13 +272,7 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
             return (tex, gen, useManaged)
         }
         lock.unlock()
-
-        let desc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba8Unorm,
-            width: width,
-            height: height,
-            mipmapped: false
-        )
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
         desc.usage = [.renderTarget]
         #if os(macOS)
         desc.storageMode = useManaged ? .managed : .shared
@@ -396,63 +285,37 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
 
     private func returnTexture(_ texture: any MTLTexture, gen: UInt64) {
         let key = TextureSizeKey(width: texture.width, height: texture.height)
-        lock.lock()
-        defer { lock.unlock() }
+        lock.lock(); defer { lock.unlock() }
         guard trimGeneration == gen, pooledTextureCount < maxPooledTextures else { return }
         texturePool[key, default: []].append(texture)
         pooledTextureCount += 1
     }
 
     private func executeMetalRender(
-        device: any MTLDevice,
-        queue: any MTLCommandQueue,
-        pipeline: CompiledPipeline,
-        uniforms: NvShaderUniformsView?,
-        width: Int,
-        height: Int,
-        timeS: Float,
-        displayScale: Float
+        device: any MTLDevice, queue: any MTLCommandQueue, pipeline: CompiledPipeline,
+        uniforms: NvShaderUniformsView?, width: Int, height: Int, timeS: Float, displayScale: Float
     ) -> Data? {
-        guard let checked = checkoutTexture(device: device, width: width, height: height) else {
-            return nil
-        }
+        guard let checked = checkoutTexture(device: device, width: width, height: height) else { return nil }
         defer { returnTexture(checked.texture, gen: checked.gen) }
-
         guard let cmdBuf = queue.makeCommandBuffer() else { return nil }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = checked.texture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
-
         guard let encoder = cmdBuf.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         encoder.setRenderPipelineState(pipeline.pipelineState)
         encoder.setCullMode(.none)
-        encoder.setViewport(MTLViewport(
-            originX: 0, originY: 0,
-            width: Double(width), height: Double(height),
-            znear: 0, zfar: 1
-        ))
-
+        encoder.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(width), height: Double(height), znear: 0, zfar: 1))
         for binding in pipeline.uniformBindings {
             withUnsafeTemporaryAllocation(byteCount: binding.size, alignment: 16) { tmp in
-                NvMetalUniformPacker.pack(
-                    slots: binding.slots,
-                    totalSize: binding.size,
-                    width: Float(width),
-                    height: Float(height),
-                    timeS: timeS,
-                    displayScale: displayScale,
-                    uniforms: uniforms,
-                    into: tmp
-                )
+                NvMetalUniformPacker.pack(slots: binding.slots, totalSize: binding.size, width: Float(width), height: Float(height),
+                                          timeS: timeS, displayScale: displayScale, uniforms: uniforms, into: tmp)
                 encoder.setFragmentBytes(tmp.baseAddress!, length: binding.size, index: binding.index)
             }
         }
-
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
-
         #if os(macOS)
         if checked.managed {
             guard let blit = cmdBuf.makeBlitCommandEncoder() else { return nil }
@@ -460,20 +323,18 @@ public final class NvShaderMetalRenderer: @unchecked Sendable {
             blit.endEncoding()
         }
         #endif
-
         cmdBuf.commit()
         cmdBuf.waitUntilCompleted()
         guard cmdBuf.status == .completed else { return nil }
-
         let bytesPerRow = width * 4
         var out = Data(count: bytesPerRow * height)
-        out.withUnsafeMutableBytes { dst in
-            checked.texture.getBytes(
-                dst.baseAddress!,
-                bytesPerRow: bytesPerRow,
-                from: MTLRegionMake2D(0, 0, width, height),
-                mipmapLevel: 0
-            )
+        out.withUnsafeMutableBytes { raw in
+            checked.texture.getBytes(raw.baseAddress!, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+            let px = raw.bindMemory(to: UInt8.self)
+            for i in stride(from: 0, to: px.count, by: 4) {
+                let a = px[i + 3]
+                if px[i] > a { px[i] = a }; if px[i + 1] > a { px[i + 1] = a }; if px[i + 2] > a { px[i + 2] = a }
+            }
         }
         return out
     }

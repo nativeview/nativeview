@@ -190,49 +190,28 @@ internal enum NvMetalUniformPacker {
     }
 
     private static func encodeDefault(_ value: NvShaderUniformValue, kind: Kind, size: Int, into out: inout [UInt8]) {
-        func writeF32(_ f: Float, at off: Int) {
-            let bits = NvShaderUniformValue.sanitizeFloat(f).bitPattern.littleEndian
-            withUnsafeBytes(of: bits) { src in
-                for i in 0..<4 { out[off + i] = src[i] }
-            }
-        }
-        func writeF16(_ f: Float, at off: Int) {
-            let bits = floatToHalfBits(f).littleEndian
-            withUnsafeBytes(of: bits) { src in
-                for i in 0..<2 { out[off + i] = src[i] }
-            }
-        }
         let isHalf = (kind == .half || kind == .half2 || kind == .half3 || kind == .half4)
-        func writeScalar(_ f: Float, at off: Int) {
-            if isHalf { writeF16(f, at: off) } else { writeF32(f, at: off) }
-        }
         let stride = isHalf ? 2 : 4
-
+        func writeFloats(_ vals: [Float]) {
+            guard size >= stride * vals.count else { return }
+            for i in 0..<vals.count {
+                let off = i * stride
+                if isHalf {
+                    withUnsafeBytes(of: floatToHalfBits(vals[i]).littleEndian) { for k in 0..<2 { out[off + k] = $0[k] } }
+                } else {
+                    withUnsafeBytes(of: NvShaderUniformValue.sanitizeFloat(vals[i]).bitPattern.littleEndian) { for k in 0..<4 { out[off + k] = $0[k] } }
+                }
+            }
+        }
         switch value.sanitized {
-        case let .float(v):
-            guard size >= stride else { return }
-            writeScalar(v, at: 0)
-        case let .vec2(v):
-            guard size >= stride * 2 else { return }
-            writeScalar(v.x, at: 0); writeScalar(v.y, at: stride)
-        case let .vec3(v):
-            guard size >= stride * 3 else { return }
-            writeScalar(v.x, at: 0); writeScalar(v.y, at: stride); writeScalar(v.z, at: stride * 2)
-        case let .vec4(v):
-            guard size >= stride * 4 else { return }
-            writeScalar(v.x, at: 0); writeScalar(v.y, at: stride)
-            writeScalar(v.z, at: stride * 2); writeScalar(v.w, at: stride * 3)
-        case let .color(c):
-            guard size >= stride * 4 else { return }
-            let f = NvShaderUniformValue.colorToFloat4(c)
-            writeScalar(f.x, at: 0); writeScalar(f.y, at: stride)
-            writeScalar(f.z, at: stride * 2); writeScalar(f.w, at: stride * 3)
+        case let .float(v): writeFloats([v])
+        case let .vec2(v): writeFloats([v.x, v.y])
+        case let .vec3(v): writeFloats([v.x, v.y, v.z])
+        case let .vec4(v): writeFloats([v.x, v.y, v.z, v.w])
+        case let .color(c): let f = NvShaderUniformValue.colorToFloat4(c); writeFloats([f.x, f.y, f.z, f.w])
         case let .int(i):
             guard size >= 4 else { return }
-            let raw = UInt32(bitPattern: i).littleEndian
-            withUnsafeBytes(of: raw) { src in
-                for k in 0..<4 { out[k] = src[k] }
-            }
+            withUnsafeBytes(of: UInt32(bitPattern: i).littleEndian) { for k in 0..<4 { out[k] = $0[k] } }
         }
     }
 
@@ -281,6 +260,13 @@ internal enum NvMetalUniformPacker {
             storeU16LE(floatToHalfBits(f), at: off)
         }
         @inline(__always)
+        func storeFloats(_ vals: [Float], half: Bool, at off: Int) {
+            let stride = half ? 2 : 4
+            for i in 0..<vals.count {
+                if half { storeF16(vals[i], at: off + i * stride) } else { storeF32(vals[i], at: off + i * stride) }
+            }
+        }
+        @inline(__always)
         func copyDefault(_ src: [UInt8], count: Int, at off: Int) {
             for i in 0..<count { dst[off + i] = src[i] }
         }
@@ -289,78 +275,34 @@ internal enum NvMetalUniformPacker {
             guard slot.offset >= 0, slot.offset + slot.size <= totalSize else { continue }
             switch slot.kind {
             case .resolution:
-                if slot.size == 4 {
-                    storeF16(w, at: slot.offset); storeF16(h, at: slot.offset + 2)
-                } else {
-                    storeF32(w, at: slot.offset); storeF32(h, at: slot.offset + 4)
-                }
+                storeFloats([w, h], half: slot.size == 4, at: slot.offset)
             case .time:
-                if slot.size == 2 { storeF16(t, at: slot.offset) } else { storeF32(t, at: slot.offset) }
+                storeFloats([t], half: slot.size == 2, at: slot.offset)
             case .scale:
-                if slot.size == 2 { storeF16(sc, at: slot.offset) } else { storeF32(sc, at: slot.offset) }
-            case .float:
+                storeFloats([sc], half: slot.size == 2, at: slot.offset)
+            case .float, .half:
                 if let val = uniforms?.lookup(key: slot.key, name: slot.name)?.asFloat {
-                    storeF32(val, at: slot.offset)
-                } else {
-                    copyDefault(slot.defaultBytes, count: 4, at: slot.offset)
-                }
-            case .float2:
+                    storeFloats([val], half: slot.kind == .half, at: slot.offset)
+                } else { copyDefault(slot.defaultBytes, count: slot.size, at: slot.offset) }
+            case .float2, .half2:
                 if let v = uniforms?.lookup(key: slot.key, name: slot.name)?.asVec2 {
-                    storeF32(v.x, at: slot.offset); storeF32(v.y, at: slot.offset + 4)
-                } else {
-                    copyDefault(slot.defaultBytes, count: 8, at: slot.offset)
-                }
-            case .float3:
+                    storeFloats([v.x, v.y], half: slot.kind == .half2, at: slot.offset)
+                } else { copyDefault(slot.defaultBytes, count: slot.size, at: slot.offset) }
+            case .float3, .half3:
                 if let v = uniforms?.lookup(key: slot.key, name: slot.name)?.asVec3 {
-                    storeF32(v.x, at: slot.offset); storeF32(v.y, at: slot.offset + 4); storeF32(v.z, at: slot.offset + 8)
-                } else {
-                    copyDefault(slot.defaultBytes, count: 12, at: slot.offset)
-                }
-            case .float4:
+                    storeFloats([v.x, v.y, v.z], half: slot.kind == .half3, at: slot.offset)
+                } else { copyDefault(slot.defaultBytes, count: slot.size, at: slot.offset) }
+            case .float4, .half4:
                 if let v = uniforms?.lookup(key: slot.key, name: slot.name)?.asRgbaFloat4 {
-                    storeF32(v.x, at: slot.offset); storeF32(v.y, at: slot.offset + 4)
-                    storeF32(v.z, at: slot.offset + 8); storeF32(v.w, at: slot.offset + 12)
-                } else {
-                    copyDefault(slot.defaultBytes, count: 16, at: slot.offset)
-                }
-            case .half:
-                if let val = uniforms?.lookup(key: slot.key, name: slot.name)?.asFloat {
-                    storeF16(val, at: slot.offset)
-                } else {
-                    copyDefault(slot.defaultBytes, count: 2, at: slot.offset)
-                }
-            case .half2:
-                if let v = uniforms?.lookup(key: slot.key, name: slot.name)?.asVec2 {
-                    storeF16(v.x, at: slot.offset); storeF16(v.y, at: slot.offset + 2)
-                } else {
-                    copyDefault(slot.defaultBytes, count: 4, at: slot.offset)
-                }
-            case .half3:
-                if let v = uniforms?.lookup(key: slot.key, name: slot.name)?.asVec3 {
-                    storeF16(v.x, at: slot.offset); storeF16(v.y, at: slot.offset + 2); storeF16(v.z, at: slot.offset + 4)
-                } else {
-                    copyDefault(slot.defaultBytes, count: 6, at: slot.offset)
-                }
-            case .half4:
-                if let v = uniforms?.lookup(key: slot.key, name: slot.name)?.asRgbaFloat4 {
-                    storeF16(v.x, at: slot.offset); storeF16(v.y, at: slot.offset + 2)
-                    storeF16(v.z, at: slot.offset + 4); storeF16(v.w, at: slot.offset + 6)
-                } else {
-                    copyDefault(slot.defaultBytes, count: 8, at: slot.offset)
-                }
+                    storeFloats([v.x, v.y, v.z, v.w], half: slot.kind == .half4, at: slot.offset)
+                } else { copyDefault(slot.defaultBytes, count: slot.size, at: slot.offset) }
             case .int:
                 if let iv = uniforms?.lookup(key: slot.key, name: slot.name)?.asInt {
                     let raw = UInt32(bitPattern: iv)
-                    if slot.size == 1 {
-                        dst[slot.offset] = UInt8(truncatingIfNeeded: raw)
-                    } else if slot.size == 2 {
-                        storeU16LE(UInt16(truncatingIfNeeded: raw), at: slot.offset)
-                    } else {
-                        storeU32LE(raw, at: slot.offset)
-                    }
-                } else {
-                    copyDefault(slot.defaultBytes, count: slot.size, at: slot.offset)
-                }
+                    if slot.size == 1 { dst[slot.offset] = UInt8(truncatingIfNeeded: raw) }
+                    else if slot.size == 2 { storeU16LE(UInt16(truncatingIfNeeded: raw), at: slot.offset) }
+                    else { storeU32LE(raw, at: slot.offset) }
+                } else { copyDefault(slot.defaultBytes, count: slot.size, at: slot.offset) }
             }
         }
     }

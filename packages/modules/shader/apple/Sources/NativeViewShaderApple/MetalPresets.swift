@@ -32,48 +32,33 @@ public enum NvShaderMetalPresets {
 
     /// Default uniform values for `preset` matching `packages/modules/shader/src/presets.rs`.
     public static func defaultUniforms(for preset: NvShaderPreset) -> [PresetUniformDefault] {
+        typealias R = NvShaderCpuReference
         switch preset {
-        case .custom:
-            return []
-        case .meshGradient:
-            return [
-                PresetUniformDefault("uColorA", NvShaderCpuReference.uColorA, .color(NvShaderCpuReference.defaultMeshA)),
-                PresetUniformDefault("uColorB", NvShaderCpuReference.uColorB, .color(NvShaderCpuReference.defaultMeshB)),
-                PresetUniformDefault("uColorC", NvShaderCpuReference.uColorC, .color(NvShaderCpuReference.defaultMeshC)),
-                PresetUniformDefault("uColorD", NvShaderCpuReference.uColorD, .color(NvShaderCpuReference.defaultMeshD)),
-                PresetUniformDefault("uSpeed", NvShaderCpuReference.uSpeed, .float(1.0)),
-            ]
-        case .auroraGlow:
-            return [
-                PresetUniformDefault("uPrimary", NvShaderCpuReference.uPrimary, .color(NvShaderCpuReference.defaultAuroraPrimary)),
-                PresetUniformDefault("uSecondary", NvShaderCpuReference.uSecondary, .color(NvShaderCpuReference.defaultAuroraSecondary)),
-                PresetUniformDefault("uBackground", NvShaderCpuReference.uBackground, .color(NvShaderCpuReference.defaultAuroraBg)),
-                PresetUniformDefault("uIntensity", NvShaderCpuReference.uIntensity, .float(0.85)),
-                PresetUniformDefault("uSpeed", NvShaderCpuReference.uSpeed, .float(1.0)),
-            ]
-        case .rippleWave:
-            return [
-                PresetUniformDefault("uColorA", NvShaderCpuReference.uColorA, .color(NvShaderCpuReference.defaultRippleA)),
-                PresetUniformDefault("uColorB", NvShaderCpuReference.uColorB, .color(NvShaderCpuReference.defaultRippleB)),
-                PresetUniformDefault("uCenter", NvShaderCpuReference.uCenter, .vec2(SIMD2<Float>(0.5, 0.5))),
-                PresetUniformDefault("uFrequency", NvShaderCpuReference.uFrequency, .float(18.0)),
-                PresetUniformDefault("uAmplitude", NvShaderCpuReference.uAmplitude, .float(0.65)),
-                PresetUniformDefault("uSpeed", NvShaderCpuReference.uSpeed, .float(2.5)),
-            ]
-        case .noiseGrain:
-            return [
-                PresetUniformDefault("uTint", NvShaderCpuReference.uTint, .color(NvShaderCpuReference.defaultNoiseTint)),
-                PresetUniformDefault("uBackground", NvShaderCpuReference.uBackground, .color(NvShaderCpuReference.defaultNoiseBg)),
-                PresetUniformDefault("uAmount", NvShaderCpuReference.uAmount, .float(0.28)),
-                PresetUniformDefault("uScale", NvShaderCpuReference.uScale, .float(64.0)),
-            ]
-        case .chromaticGlass:
-            return [
-                PresetUniformDefault("uTint", NvShaderCpuReference.uTint, .color(NvShaderCpuReference.defaultGlassTint)),
-                PresetUniformDefault("uDispersion", NvShaderCpuReference.uDispersion, .float(0.25)),
-                PresetUniformDefault("uIntensity", NvShaderCpuReference.uIntensity, .float(0.75)),
-                PresetUniformDefault("uSpeed", NvShaderCpuReference.uSpeed, .float(1.0)),
-            ]
+        case .custom: return []
+        case .meshGradient: return [
+            .init("uColorA", R.uColorA, .color(R.defaultMeshA)), .init("uColorB", R.uColorB, .color(R.defaultMeshB)),
+            .init("uColorC", R.uColorC, .color(R.defaultMeshC)), .init("uColorD", R.uColorD, .color(R.defaultMeshD)),
+            .init("uSpeed", R.uSpeed, .float(1.0)),
+        ]
+        case .auroraGlow: return [
+            .init("uPrimary", R.uPrimary, .color(R.defaultAuroraPrimary)),
+            .init("uSecondary", R.uSecondary, .color(R.defaultAuroraSecondary)),
+            .init("uBackground", R.uBackground, .color(R.defaultAuroraBg)),
+            .init("uIntensity", R.uIntensity, .float(0.85)), .init("uSpeed", R.uSpeed, .float(1.0)),
+        ]
+        case .rippleWave: return [
+            .init("uColorA", R.uColorA, .color(R.defaultRippleA)), .init("uColorB", R.uColorB, .color(R.defaultRippleB)),
+            .init("uCenter", R.uCenter, .vec2(SIMD2<Float>(0.5, 0.5))), .init("uFrequency", R.uFrequency, .float(18.0)),
+            .init("uAmplitude", R.uAmplitude, .float(0.65)), .init("uSpeed", R.uSpeed, .float(2.5)),
+        ]
+        case .noiseGrain: return [
+            .init("uTint", R.uTint, .color(R.defaultNoiseTint)), .init("uBackground", R.uBackground, .color(R.defaultNoiseBg)),
+            .init("uAmount", R.uAmount, .float(0.28)), .init("uScale", R.uScale, .float(64.0)),
+        ]
+        case .chromaticGlass: return [
+            .init("uTint", R.uTint, .color(R.defaultGlassTint)), .init("uDispersion", R.uDispersion, .float(0.25)),
+            .init("uIntensity", R.uIntensity, .float(0.75)), .init("uSpeed", R.uSpeed, .float(1.0)),
+        ]
         }
     }
 
@@ -193,39 +178,18 @@ public enum NvShaderMetalPresets {
     }
 
     private static func stripComments(_ src: String) -> String {
-        let bytes = Array(src.utf8)
-        var out: [UInt8] = []
-        out.reserveCapacity(bytes.count)
-        var i = 0
-        let n = bytes.count
-        var inLine = false
-        var inBlock = false
+        let bytes = Array(src.utf8), n = bytes.count
+        var out: [UInt8] = [], i = 0, inLine = false, inBlock = false
+        out.reserveCapacity(n)
         while i < n {
             let b = bytes[i]
-            if inLine {
-                if b == 0x0A {
-                    inLine = false
-                    out.append(b)
-                }
-                i += 1
-            } else if inBlock {
-                if b == 0x2A, i + 1 < n, bytes[i + 1] == 0x2F {
-                    inBlock = false
-                    out.append(0x20)
-                    i += 2
-                } else {
-                    i += 1
-                }
-            } else if b == 0x2F, i + 1 < n, bytes[i + 1] == 0x2F {
-                inLine = true
-                i += 2
-            } else if b == 0x2F, i + 1 < n, bytes[i + 1] == 0x2A {
-                inBlock = true
-                i += 2
-            } else {
-                out.append(b)
-                i += 1
-            }
+            if inLine { if b == 0x0A { inLine = false; out.append(b) }; i += 1 }
+            else if inBlock {
+                if b == 0x2A, i + 1 < n, bytes[i + 1] == 0x2F { inBlock = false; out.append(0x20); i += 2 }
+                else { i += 1 }
+            } else if b == 0x2F, i + 1 < n, bytes[i + 1] == 0x2F { inLine = true; i += 2 }
+            else if b == 0x2F, i + 1 < n, bytes[i + 1] == 0x2A { inBlock = true; i += 2 }
+            else { out.append(b); i += 1 }
         }
         return String(decoding: out, as: UTF8.self)
     }

@@ -9,8 +9,8 @@ endif()
 
 nv_define_apple_view_module(
   NAME shader
-  SOURCES Plugin.mm
-  FRAMEWORKS CoreGraphics QuartzCore
+  SOURCES Plugin.mm Metal.mm
+  FRAMEWORKS CoreGraphics QuartzCore Metal
 )
 
 if(TARGET nv_shader_apple)

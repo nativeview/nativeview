@@ -115,15 +115,19 @@ impl WebTableSystem for ShaderWebSystem {
         let Some(row) = store.try_row::<Shader>(node) else {
             return;
         };
-        let uniforms = store.resource::<ShaderUniforms>(row.uniforms());
         let mut decls = String::with_capacity(128);
-        decls.push_str("background:");
-        row.preset().write_css_fallback(uniforms, &mut decls);
-        decls.push(';');
+        if row.preset().is_builtin() {
+            let uniforms = store.resource::<ShaderUniforms>(row.uniforms());
+            decls.push_str("background:");
+            row.preset().write_css_fallback(uniforms, &mut decls);
+            decls.push(';');
+        }
         if ShaderFlags(row.shader_flags()).clip_to_bounds() {
             decls.push_str("overflow:hidden;");
         }
-        out.push_hashed_class_rule("nv-shader-", decls);
+        if !decls.is_empty() {
+            out.push_hashed_class_rule("nv-shader-", decls);
+        }
     }
 
     fn write_ssr_attrs(

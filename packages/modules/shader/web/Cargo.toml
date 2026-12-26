@@ -33,6 +33,7 @@ web-sys = { workspace = true, features = [
     "ImageData",
     "Performance",
     "WebGl2RenderingContext",
+    "WebGlActiveInfo",
     "WebGlProgram",
     "WebGlShader",
     "WebGlUniformLocation",

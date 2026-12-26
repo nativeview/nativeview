@@ -856,19 +856,48 @@ void test_source_hash_uniform_packer_and_program_cache() {
           hdr->word_count == 7u);
   }
 
-  // 6. Premultiplied vertical-flip conversions (bottom-up straight RGBA -> top-down premul RGBA / ARGB32).
-  // 1x2 image: bottom row (y=0 in GL) = semi-transparent red (200, 100, 50, 128), top row (y=1 in GL) = opaque blue (10, 20, 240, 255).
-  const std::array<uint8_t, 8> gl_pixels = {200u, 100u, 50u, 128u, 10u, 20u, 240u, 255u};
-  std::array<uint8_t, 8> qt_rgba{};
-  std::array<uint8_t, 8> cairo_bgra{};
-  premultiply_flip_rgba_to_rgba_strided(gl_pixels.data(), 1u, 2u, qt_rgba.data(), 4u);
-  premultiply_flip_rgba_to_argb32_strided(gl_pixels.data(), 1u, 2u, cairo_bgra.data(), 4u);
-  // Top row (y=0) must be opaque blue.
+  // 6. Premultiplied readback conversions preserve premultiplied shader output without
+  //    double-premultiplying, while defensively clamping malformed channels (`rgb <= a`).
+  //    2x2 GL bottom-up image:
+  //      y_gl=0 (bottom): valid premul (128, 64, 32, 128), malformed out-of-range (200, 100, 50, 128)
+  //      y_gl=1 (top):    opaque blue  (10, 20, 240, 255), malformed transparent  (99, 88, 77, 0)
+  const std::array<uint8_t, 16> gl_pixels = {
+      128u, 64u, 32u, 128u,  200u, 100u, 50u, 128u,
+      10u,  20u, 240u, 255u, 99u,  88u,  77u, 0u,
+  };
+  std::array<uint8_t, 24> qt_rgba{};    // stride 12 > 2*4
+  std::array<uint8_t, 24> cairo_bgra{}; // stride 12 > 2*4
+  flip_premultiplied_rgba_to_rgba_strided(gl_pixels.data(), 2u, 2u, qt_rgba.data(), 12u);
+  flip_premultiplied_rgba_to_argb32_strided(gl_pixels.data(), 2u, 2u, cairo_bgra.data(), 12u);
+  // Top row (y=0): opaque blue + clamped transparent (0,0,0,0).
   CHECK(qt_rgba[0] == 10u && qt_rgba[1] == 20u && qt_rgba[2] == 240u && qt_rgba[3] == 255u);
+  CHECK(qt_rgba[4] == 0u && qt_rgba[5] == 0u && qt_rgba[6] == 0u && qt_rgba[7] == 0u);
   CHECK(cairo_bgra[0] == 240u && cairo_bgra[1] == 20u && cairo_bgra[2] == 10u && cairo_bgra[3] == 255u);
-  // Bottom row (y=1) must be premultiplied red: (200*128+127)/255=100, (100*128+127)/255=50, (50*128+127)/255=25.
-  CHECK(qt_rgba[4] == 100u && qt_rgba[5] == 50u && qt_rgba[6] == 25u && qt_rgba[7] == 128u);
-  CHECK(cairo_bgra[4] == 25u && cairo_bgra[5] == 50u && cairo_bgra[6] == 100u && cairo_bgra[7] == 128u);
+  CHECK(cairo_bgra[4] == 0u && cairo_bgra[5] == 0u && cairo_bgra[6] == 0u && cairo_bgra[7] == 0u);
+  // Bottom row (y=1): semi-transparent premul (128, 64, 32, 128) survives intact (NOT 64, 32, 16!),
+  // and malformed (200, 100, 50, 128) clamps R to 128 while preserving G=100, B=50.
+  CHECK(qt_rgba[12] == 128u && qt_rgba[13] == 64u && qt_rgba[14] == 32u && qt_rgba[15] == 128u);
+  CHECK(qt_rgba[16] == 128u && qt_rgba[17] == 100u && qt_rgba[18] == 50u && qt_rgba[19] == 128u);
+  CHECK(cairo_bgra[12] == 32u && cairo_bgra[13] == 64u && cairo_bgra[14] == 128u && cairo_bgra[15] == 128u);
+  CHECK(cairo_bgra[16] == 50u && cairo_bgra[17] == 100u && cairo_bgra[18] == 128u && cairo_bgra[19] == 128u);
+
+  // Direct3D11 top-down strided BGRA copy preserves premultiplied pixels and clamps `b, g, r <= a`.
+  const std::array<uint8_t, 24> d3d_src = {
+      32u,  64u,  128u, 128u, 50u, 100u, 200u, 128u, 0xFFu, 0xFFu, 0xFFu, 0xFFu,
+      240u, 20u,  10u,  255u, 77u, 88u,  99u,  0u,   0xFFu, 0xFFu, 0xFFu, 0xFFu,
+  };
+  std::array<uint8_t, 16> d2d_dst{};
+  copy_premultiplied_bgra_strided(d3d_src.data(), 12u, 2u, 2u, d2d_dst.data(), 8u);
+  CHECK(d2d_dst[0] == 32u && d2d_dst[1] == 64u && d2d_dst[2] == 128u && d2d_dst[3] == 128u);
+  CHECK(d2d_dst[4] == 50u && d2d_dst[5] == 100u && d2d_dst[6] == 128u && d2d_dst[7] == 128u);
+  CHECK(d2d_dst[8] == 240u && d2d_dst[9] == 20u && d2d_dst[10] == 10u && d2d_dst[11] == 255u);
+  CHECK(d2d_dst[12] == 0u && d2d_dst[13] == 0u && d2d_dst[14] == 0u && d2d_dst[15] == 0u);
+
+  // In-place premultiplied RGBA clamp (used on Metal readback) preserves valid premul & clamps overflow.
+  std::array<uint8_t, 8> metal_rgba = {128u, 64u, 32u, 128u, 250u, 90u, 130u, 128u};
+  clamp_premultiplied_rgba_in_place(metal_rgba.data(), 8u, 2u, 1u);
+  CHECK(metal_rgba[0] == 128u && metal_rgba[1] == 64u && metal_rgba[2] == 32u && metal_rgba[3] == 128u);
+  CHECK(metal_rgba[4] == 128u && metal_rgba[5] == 90u && metal_rgba[6] == 128u && metal_rgba[7] == 128u);
 }
 
 }  // namespace

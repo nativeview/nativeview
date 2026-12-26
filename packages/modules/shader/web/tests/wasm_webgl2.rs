@@ -606,3 +606,144 @@ async fn animation_follows_the_reduced_motion_preference() {
 
     backend.reset();
 }
+
+/// Premultiplied transparent SDF-style shader:
+/// - Left third: fully transparent `(0, 0, 0, 0)`
+/// - Middle third: 50% premultiplied warm amber `(128/255, 64/255, 32/255, 128/255)`
+/// - Right third: opaque emerald `(30/255, 220/255, 90/255, 1.0)`
+const TRANSPARENT_PREMUL_FRAG_GLSL: &str = r#"#version 300 es
+precision highp float;
+uniform vec2 iResolution;
+out vec4 fragColor;
+void main() {
+    float u = gl_FragCoord.x / max(iResolution.x, 1.0);
+    if (u < 0.33) {
+        fragColor = vec4(0.0, 0.0, 0.0, 0.0);
+    } else if (u < 0.66) {
+        fragColor = vec4(128.0 / 255.0, 64.0 / 255.0, 32.0 / 255.0, 128.0 / 255.0);
+    } else {
+        fragColor = vec4(30.0 / 255.0, 220.0 / 255.0, 90.0 / 255.0, 1.0);
+    }
+}
+"#;
+
+#[wasm_bindgen_test]
+fn transparent_custom_shader_has_transparent_canvas_background_and_premultiplied_pixels() {
+    let guard = BrowserMountGuard::new("nv-shader-webgl2-transparent");
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = mount_backend(&guard.container);
+
+    let node = {
+        let mut tx = store.tx();
+        let n = ShaderView::custom(ShaderSource::glsl_es300(TRANSPARENT_PREMUL_FRAG_GLSL))
+            .clip_to_bounds(true)
+            .create(&mut tx);
+        tx.edit::<Layout>(n)
+            .width(Length::points(120.0))
+            .height(Length::points(60.0));
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    backend.commit(&store, &changes).expect("transparent custom shader commit");
+
+    let canvas = query_canvas(&guard.container, node);
+    let win = web_sys::window().expect("window");
+    let computed = win
+        .get_computed_style(&canvas)
+        .expect("getComputedStyle")
+        .expect("computed style");
+    assert_eq!(
+        computed.get_property_value("background-image").unwrap_or_default(),
+        "none",
+        "custom shader canvas must not paint an opaque CSS background gradient"
+    );
+    assert_eq!(
+        computed.get_property_value("background-color").unwrap_or_default(),
+        "rgba(0, 0, 0, 0)",
+        "custom shader canvas background-color must stay transparent"
+    );
+
+    // Canvas2D `getImageData` returns unpremultiplied RGBA; verify transparent, semi-transparent,
+    // and opaque regions all roundtrip cleanly without an opaque slate backdrop.
+    assert_eq!(read_canvas_pixel(&canvas, 0.15, 0.5), [0, 0, 0, 0]);
+    assert_rgba_near(
+        read_canvas_pixel(&canvas, 0.5, 0.5),
+        [255, 128, 64, 128],
+        4,
+        "semi-transparent premultiplied custom shader pixel",
+    );
+    assert_rgba_near(
+        read_canvas_pixel(&canvas, 0.85, 0.5),
+        [30, 220, 90, 255],
+        2,
+        "opaque custom shader pixel",
+    );
+
+    backend.reset();
+}
+
+#[wasm_bindgen_test]
+fn shared_custom_program_zeroes_omitted_uniforms_across_nodes() {
+    let guard = BrowserMountGuard::new("nv-shader-webgl2-shared-uniform-zero");
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = mount_backend(&guard.container);
+
+    let source = ShaderSource::glsl_es300(SOLID_UNIFORM_FRAG_GLSL);
+    let (node_a, node_b, node_c) = {
+        let mut tx = store.tx();
+        let a = ShaderView::custom(source.clone())
+            .uniform_color("uColor", ColorRgba::rgb(240, 60, 20))
+            .uniform_float("uGain", 1.0)
+            .uniform_int("uSwap", 1)
+            .create(&mut tx);
+        tx.edit::<Layout>(a)
+            .width(Length::points(64.0))
+            .height(Length::points(48.0));
+
+        // Shares the same compiled `WebGlProgram` as `a`, but omits `uSwap`: must zero `uSwap` to 0.
+        let b = ShaderView::custom(source.clone())
+            .uniform_color("uColor", ColorRgba::rgb(200, 100, 40))
+            .uniform_float("uGain", 1.0)
+            .create(&mut tx);
+        tx.edit::<Layout>(b)
+            .width(Length::points(64.0))
+            .height(Length::points(48.0));
+
+        // Shares the same compiled `WebGlProgram` with no uniforms at all: must zero every custom uniform.
+        let c = ShaderView::custom(source).create(&mut tx);
+        tx.edit::<Layout>(c)
+            .width(Length::points(64.0))
+            .height(Length::points(48.0));
+
+        tx.set_children(NodeId::ROOT, &[a, b, c]);
+        tx.commit_into(&mut changes);
+        (a, b, c)
+    };
+    backend
+        .commit(&store, &changes)
+        .expect("shared custom shader program commit");
+
+    assert_rgba_near(
+        read_canvas_pixel(&query_canvas(&guard.container, node_a), 0.5, 0.5),
+        [60, 20, 240, 255],
+        2,
+        "node A with uSwap=1 renders GBR",
+    );
+    assert_rgba_near(
+        read_canvas_pixel(&query_canvas(&guard.container, node_b), 0.5, 0.5),
+        [200, 100, 40, 255],
+        2,
+        "node B omitting uSwap must not inherit node A's uSwap=1",
+    );
+    assert_rgba_near(
+        read_canvas_pixel(&query_canvas(&guard.container, node_c), 0.5, 0.5),
+        [0, 0, 0, 255],
+        2,
+        "node C with no uniforms must zero uColor and uGain",
+    );
+
+    backend.reset();
+}

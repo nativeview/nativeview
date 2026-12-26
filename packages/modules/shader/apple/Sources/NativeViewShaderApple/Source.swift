@@ -215,28 +215,19 @@ public struct NvShaderSourceView {
         let n = bytes.count
         while i < n {
             let b0 = bytes[i]
-            if b0 < 0x80 {
-                i += 1
-            } else if b0 >= 0xC2 && b0 <= 0xDF {
+            if b0 < 0x80 { i += 1 }
+            else if b0 >= 0xC2 && b0 <= 0xDF {
                 guard i + 1 < n, (bytes[i + 1] & 0xC0) == 0x80 else { return false }
                 i += 2
             } else if b0 >= 0xE0 && b0 <= 0xEF {
-                guard i + 2 < n else { return false }
-                let b1 = bytes[i + 1], b2 = bytes[i + 2]
-                guard (b1 & 0xC0) == 0x80, (b2 & 0xC0) == 0x80 else { return false }
-                if b0 == 0xE0 && b1 < 0xA0 { return false }
-                if b0 == 0xED && b1 >= 0xA0 { return false }
+                guard i + 2 < n, (bytes[i + 1] & 0xC0) == 0x80, (bytes[i + 2] & 0xC0) == 0x80,
+                      !(b0 == 0xE0 && bytes[i + 1] < 0xA0), !(b0 == 0xED && bytes[i + 1] >= 0xA0) else { return false }
                 i += 3
             } else if b0 >= 0xF0 && b0 <= 0xF4 {
-                guard i + 3 < n else { return false }
-                let b1 = bytes[i + 1], b2 = bytes[i + 2], b3 = bytes[i + 3]
-                guard (b1 & 0xC0) == 0x80, (b2 & 0xC0) == 0x80, (b3 & 0xC0) == 0x80 else { return false }
-                if b0 == 0xF0 && b1 < 0x90 { return false }
-                if b0 == 0xF4 && b1 >= 0x90 { return false }
+                guard i + 3 < n, (bytes[i + 1] & 0xC0) == 0x80, (bytes[i + 2] & 0xC0) == 0x80, (bytes[i + 3] & 0xC0) == 0x80,
+                      !(b0 == 0xF0 && bytes[i + 1] < 0x90), !(b0 == 0xF4 && bytes[i + 1] >= 0x90) else { return false }
                 i += 4
-            } else {
-                return false
-            }
+            } else { return false }
         }
         return true
     }
@@ -266,52 +257,28 @@ public struct NvShaderSourceView {
         }
 
         let maxSourceU32 = UInt32(Self.maxSourceBytes)
-        let w0 = Self.loadWord(bytes, packWordOffset + 0)
-        let w1 = Self.loadWord(bytes, packWordOffset + 1)
-        let w2 = Self.loadWord(bytes, packWordOffset + 2)
-        let w3 = Self.loadWord(bytes, packWordOffset + 3)
+        let w0 = Self.loadWord(bytes, packWordOffset + 0), w1 = Self.loadWord(bytes, packWordOffset + 1)
+        let w2 = Self.loadWord(bytes, packWordOffset + 2), w3 = Self.loadWord(bytes, packWordOffset + 3)
         let w4 = Self.loadWord(bytes, packWordOffset + 4)
-        guard w0 <= maxSourceU32, w1 <= maxSourceU32, w2 <= maxSourceU32, w3 <= maxSourceU32, w4 <= maxSourceU32 else {
-            return nil
-        }
-        let l0 = Int(w0)
-        let l1 = Int(w1)
-        let l2 = Int(w2)
-        let l3 = Int(w3)
-        let l4 = Int(w4)
-
+        guard w0 <= maxSourceU32, w1 <= maxSourceU32, w2 <= maxSourceU32, w3 <= maxSourceU32, w4 <= maxSourceU32 else { return nil }
+        let l0 = Int(w0), l1 = Int(w1), l2 = Int(w2), l3 = Int(w3), l4 = Int(w4)
         let totalBytes = l0 + l1 + l2 + l3 + l4
         let payloadWords = (totalBytes + 3) >> 2
         guard wordCount == packWordOffset + Self.textTargets + payloadWords else { return nil }
-
         let rem = totalBytes & 3
-        if rem != 0 {
-            let padMask = ~((UInt32(1) << UInt32(rem * 8)) - 1)
-            if (Self.loadWord(bytes, wordCount - 1) & padMask) != 0 { return nil }
-        }
+        if rem != 0, (Self.loadWord(bytes, wordCount - 1) & ~((UInt32(1) << UInt32(rem * 8)) - 1)) != 0 { return nil }
 
         let base = (packWordOffset + Self.textTargets) * 4
-        let r0 = base..<(base + l0)
-        let r1 = r0.upperBound..<(r0.upperBound + l1)
-        let r2 = r1.upperBound..<(r1.upperBound + l2)
-        let r3 = r2.upperBound..<(r2.upperBound + l3)
-        let r4 = r3.upperBound..<(r3.upperBound + l4)
+        let r0 = base..<(base + l0), r1 = r0.upperBound..<(r0.upperBound + l1)
+        let r2 = r1.upperBound..<(r1.upperBound + l2), r3 = r2.upperBound..<(r2.upperBound + l3), r4 = r3.upperBound..<(r3.upperBound + l4)
 
         func validateSlot(_ bit: UInt32, _ lang: NvShaderLanguage, _ range: Range<Int>) -> Bool {
             let slice = UnsafeRawBufferPointer(rebasing: bytes[range])
-            if (langMask & bit) != 0 {
-                return Self.validateShaderBytes(slice, language: lang)
-            }
-            return slice.isEmpty
+            return (langMask & bit) != 0 ? Self.validateShaderBytes(slice, language: lang) : slice.isEmpty
         }
-        guard validateSlot(Self.bitSksl, .sksl, r0),
-              validateSlot(Self.bitGlslEs300, .glslEs300, r1),
-              validateSlot(Self.bitWgsl, .wgsl, r2),
-              validateSlot(Self.bitMsl, .msl, r3),
-              validateSlot(Self.bitHlsl, .hlsl, r4)
-        else {
-            return nil
-        }
+        guard validateSlot(Self.bitSksl, .sksl, r0), validateSlot(Self.bitGlslEs300, .glslEs300, r1),
+              validateSlot(Self.bitWgsl, .wgsl, r2), validateSlot(Self.bitMsl, .msl, r3),
+              validateSlot(Self.bitHlsl, .hlsl, r4) else { return nil }
 
         let storedHash = UInt64(Self.loadWord(bytes, 0)) | (UInt64(Self.loadWord(bytes, 1)) << 32)
         var hasher = Xxh64Hasher(seed: NvShaderTables.Shader.sourceResourceKind.value)
@@ -418,53 +385,32 @@ public struct NvShaderSourceView {
         }
         guard mask != 0 else { return nil }
 
-        var words: [UInt32] = []
+        var words: [UInt32] = [0, 0, mask, UInt32(spirvWordsToWrite.count)]
         words.reserveCapacity(Self.headerWords + Self.textTargets + spirvWordsToWrite.count + (utf8Parts.reduce(0) { $0 + $1.count } + 3) / 4)
-        words.append(0)
-        words.append(0)
-        words.append(mask)
-        words.append(UInt32(spirvWordsToWrite.count))
         words.append(contentsOf: spirvWordsToWrite)
-        words.append(UInt32(utf8Parts[0].count))
-        words.append(UInt32(utf8Parts[1].count))
-        words.append(UInt32(utf8Parts[2].count))
-        words.append(UInt32(utf8Parts[3].count))
-        words.append(UInt32(utf8Parts[4].count))
+        for part in utf8Parts { words.append(UInt32(part.count)) }
 
-        var acc: [UInt8] = [0, 0, 0, 0]
-        var fill = 0
+        var acc: UInt32 = 0
+        var shift: UInt32 = 0
         for part in utf8Parts {
             for b in part {
-                acc[fill] = b
-                fill += 1
-                if fill == 4 {
-                    words.append(UInt32(acc[0]) | (UInt32(acc[1]) << 8) | (UInt32(acc[2]) << 16) | (UInt32(acc[3]) << 24))
-                    acc = [0, 0, 0, 0]
-                    fill = 0
-                }
+                acc |= UInt32(b) << shift
+                shift += 8
+                if shift == 32 { words.append(acc); acc = 0; shift = 0 }
             }
         }
-        if fill != 0 {
-            words.append(UInt32(acc[0]) | (UInt32(acc[1]) << 8) | (UInt32(acc[2]) << 16) | (UInt32(acc[3]) << 24))
-        }
+        if shift != 0 { words.append(acc) }
 
-        var bytes: [UInt8] = []
+        var bytes = [UInt8]()
         bytes.reserveCapacity(words.count * 4)
-        for w in words {
-            withUnsafeBytes(of: w.littleEndian) { bytes.append(contentsOf: $0) }
-        }
+        for w in words { withUnsafeBytes(of: w.littleEndian) { bytes.append(contentsOf: $0) } }
         let digest: UInt64 = bytes.withUnsafeBytes { raw in
             var hasher = Xxh64Hasher(seed: NvShaderTables.Shader.sourceResourceKind.value)
             hasher.update(UnsafeRawBufferPointer(rebasing: raw[8..<raw.count]))
             return hasher.digest()
         }
-        let lo = UInt32(truncatingIfNeeded: digest).littleEndian
-        let hi = UInt32(truncatingIfNeeded: digest >> 32).littleEndian
-        withUnsafeBytes(of: lo) { src in
-            for idx in 0..<4 { bytes[idx] = src[idx] }
-        }
-        withUnsafeBytes(of: hi) { src in
-            for idx in 0..<4 { bytes[4 + idx] = src[idx] }
+        withUnsafeBytes(of: digest.littleEndian) { src in
+            for idx in 0..<8 { bytes[idx] = src[idx] }
         }
         return bytes
     }
