@@ -222,4 +222,13 @@ pub trait RuntimeApp {
     fn reactivity_graph(&self) -> crate::devtools::ReactiveGraphWire {
         crate::devtools::ReactiveGraphWire::default()
     }
+
+    /// Opens, updates surroundings of, queries, or closes the in-app Component Page overlay.
+    #[cfg(feature = "devtools")]
+    fn component_page(
+        &self,
+        _req: &crate::devtools::ComponentPageRequest,
+    ) -> Result<crate::devtools::ComponentPageStatus, String> {
+        Err("component page requires a live app built with `origins`".to_owned())
+    }
 }

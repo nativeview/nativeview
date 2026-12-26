@@ -165,6 +165,7 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
                     out.extend(self.replica.backend().frame_hooks().collect_active_animations());
                     out
                 },
+                component_page: &|cp_req| self.app.component_page(cp_req),
             };
             let mut ro = ReadOnlyStore(self.replica.store());
             self.devtools.handle(&req, &mut ro, &ctx)
@@ -178,6 +179,10 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
             && step_ms > 0.0
         {
             let _ = self.scrub_animations_dt(step_ms * 1e-3);
+            redraw = true;
+        }
+        if effects.component_page_changed {
+            let _ = self.render_and_rasterize();
             redraw = true;
         }
         if redraw {

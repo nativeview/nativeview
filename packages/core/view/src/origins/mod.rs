@@ -6,6 +6,11 @@
 //! made. [`WrittenBy`] is that writer. It is nothing at all in builds that do not record.
 
 #[cfg(feature = "origins")]
+#[doc(hidden)]
+pub mod capture;
+#[cfg(feature = "origins")]
+pub(crate) mod component_page;
+#[cfg(feature = "origins")]
 mod edits;
 #[cfg(feature = "origins")]
 mod recorded;
@@ -14,6 +19,8 @@ mod text;
 
 use nativeview_style::TypedStyle;
 
+#[cfg(feature = "origins")]
+pub use component_page::SurroundingsWrapper;
 #[cfg(feature = "origins")]
 pub(crate) use edits::{edited_now, edited_style_now, edits_so_far, follow_edits, follow_later, receive_edits, ShownOps};
 #[cfg(feature = "origins")]

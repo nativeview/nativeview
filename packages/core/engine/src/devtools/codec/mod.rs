@@ -3,6 +3,8 @@
 pub(super) mod diagnostics;
 mod plugin;
 mod response;
+#[cfg(test)]
+mod tests;
 
 use core::fmt;
 
@@ -18,7 +20,7 @@ use crate::LayoutRect;
 pub const DEVTOOLS_WIRE_MAGIC: [u8; 16] = *b"NV_DEVTOOLS\0\0\0\0\0";
 
 /// Binary protocol version immediately following [`DEVTOOLS_WIRE_MAGIC`].
-pub const DEVTOOLS_WIRE_VERSION: u8 = 4;
+pub const DEVTOOLS_WIRE_VERSION: u8 = 5;
 
 pub(super) const MAX_LIST: usize = 65_536;
 /// Least size of an encoded [`SourcePlace`].
@@ -398,6 +400,10 @@ impl DevToolsRequest {
                 w.write_u8(20);
                 request.encode(&mut w)?;
             }
+            Self::SetComponentPage(request) => {
+                w.write_u8(21);
+                request.encode(&mut w)?;
+            }
         }
         Ok(w.into_bytes())
     }
@@ -486,6 +492,7 @@ impl DevToolsRequest {
                 dark_mode: r.read_bool()?,
             },
             20 => Self::Source(NvDecode::decode(&mut r)?),
+            21 => Self::SetComponentPage(NvDecode::decode(&mut r)?),
             other => return Err(DevToolsDecodeError::UnknownVariant(other)),
         };
         r.finish()?;

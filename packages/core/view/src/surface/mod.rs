@@ -308,6 +308,7 @@ impl ReactiveSurface {
             || self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
             || self.has_new_edits()
+            || self.has_pending_component_page()
             || self.memory_pressure_bridge.has_pending()
             || self.has_ready_frame_jobs()
             || self.runtime.has_dirty_work()
@@ -392,6 +393,7 @@ impl ReactiveSurface {
             || self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
             || self.has_new_edits()
+            || self.has_pending_component_page()
             || self.has_ready_frame_jobs()
             || drained_pressure;
         self.runtime.set_external_dirty(external);
@@ -416,6 +418,18 @@ impl ReactiveSurface {
     fn has_new_edits(&self) -> bool {
         #[cfg(feature = "origins")]
         return self.component_trace.as_ref().is_some_and(|trace| trace.has_new_edits());
+        #[cfg(not(feature = "origins"))]
+        false
+    }
+
+    /// Whether a Component Page open/update/close command is pending for the next reconcile.
+    #[inline]
+    fn has_pending_component_page(&self) -> bool {
+        #[cfg(feature = "origins")]
+        return self
+            .component_trace
+            .as_ref()
+            .is_some_and(|trace| trace.component_page.has_pending());
         #[cfg(not(feature = "origins"))]
         false
     }
@@ -484,6 +498,9 @@ impl ReactiveSurface {
         }
 
         #[cfg(feature = "origins")]
+        crate::origins::component_page::ComponentPageHost::flush(&mut mount_cx);
+
+        #[cfg(feature = "origins")]
         crate::origins::follow_edits(&mut mount_cx);
 
         // Flush reactive waves with `&mut MountCx` payload and end-of-wave `dirty_parents` commits.
@@ -535,11 +552,15 @@ impl ReactiveSurface {
             }
         }
 
+        #[cfg(feature = "origins")]
+        crate::origins::component_page::ComponentPageHost::ensure_overlay_attached(&mut mount_cx);
+
         mount_cx.tx.commit_into(&mut self.last_changes);
         let remaining_external = self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
             || self.has_ready_frame_jobs()
-            || self.has_new_edits();
+            || self.has_new_edits()
+            || self.has_pending_component_page();
         self.runtime.set_external_dirty(remaining_external);
         &self.last_changes
     }

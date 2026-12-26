@@ -3,7 +3,8 @@
 
 use nativeview_abi::NodeId;
 use nativeview_engine::devtools::{
-    ComponentUse, FlushTraceWire, NodeOrigin, ReactiveDepRefWire, ReactiveEffectWire, ReactiveGraphWire, ReactiveMemoWire,
+    ComponentPageRequest, ComponentPageStatus, ComponentUse, FlushTraceWire, NodeOrigin,
+    ReactiveDepRefWire, ReactiveEffectWire, ReactiveGraphWire, ReactiveMemoWire,
     ReactiveSignalWire, ReactiveSubRefWire,
 };
 
@@ -39,6 +40,30 @@ impl ReactiveSurface {
         crate::origins::receive_edits(edits)?;
         self.runtime.set_external_dirty(true);
         Ok(())
+    }
+
+    /// Opens, updates surroundings of, queries, or closes the in-app Component Page overlay.
+    ///
+    /// Mounting/updating/closing applies on the next [`Self::reconcile`] pass (marking the runtime
+    /// dirty immediately). Requires the `origins` feature.
+    pub fn component_page(&self, req: &ComponentPageRequest) -> Result<ComponentPageStatus, String> {
+        #[cfg(feature = "origins")]
+        {
+            let trace = self
+                .component_trace
+                .as_deref()
+                .ok_or_else(|| "component tracing is disabled on this surface".to_owned())?;
+            let status = trace.component_page.enqueue_request(trace, req)?;
+            if !matches!(req, ComponentPageRequest::Status) {
+                self.runtime.set_external_dirty(true);
+            }
+            Ok(status)
+        }
+        #[cfg(not(feature = "origins"))]
+        {
+            let _ = req;
+            Err("Component Page requires building the app with the `origins` feature".to_owned())
+        }
     }
 
     /// Where each of `nodes` comes from, see [`Self::origin_of`].

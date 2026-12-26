@@ -216,6 +216,18 @@ impl<'a> MountCx<'a> {
         crate::origins::enter(crate::origins::Writer::Component(defined))
     }
 
+    /// Registers captured repeatable inputs for the mounting `#[component]` frame (`origins` only).
+    #[cfg(feature = "origins")]
+    #[doc(hidden)]
+    pub fn note_component_capture(
+        &mut self,
+        captured: crate::origins::capture::CapturedComponentUse,
+    ) {
+        if let Some(trace) = self.component_trace.as_deref_mut() {
+            trace.note_capture(captured);
+        }
+    }
+
     /// Records the owning component frame for a newly created `node` (no-op without `devtools`).
     #[inline]
     pub(crate) fn bind_component_node(

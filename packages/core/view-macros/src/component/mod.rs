@@ -94,7 +94,8 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
         }
     }
 
-    let origin = OriginTokens::new(records, &view, struct_name, &props);
+    let generics = &func.sig.generics;
+    let origin = OriginTokens::new(records, &view, struct_name, generics, &props);
     let OriginTokens {
         track_caller,
         field: origin_def,
@@ -104,7 +105,6 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
         ..
     } = &origin;
 
-    let generics = &func.sig.generics;
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
     let mut lifetimes_arg = Vec::new();
@@ -441,5 +441,44 @@ mod tests {
             badge_docs >= 4,
             "expected optional param doc on struct field, direct setter, builder field, and builder setter; got {badge_docs} in:\n{rendered}"
         );
+    }
+
+    #[test]
+    fn release_mode_emits_zero_capture_or_registration_code() {
+        let release = expand_component(
+            quote! {},
+            quote! {
+                pub fn Badge(label: TextProp, #[prop(default)] active: bool) -> impl View {
+                    Text(label)
+                }
+            },
+            false,
+        )
+        .to_string();
+        for forbidden in [
+            "nv_capture",
+            "CapturedComponentUse",
+            "note_component_capture",
+            "in_component_page_mount",
+            "__nv_origin",
+        ] {
+            assert!(
+                !release.contains(forbidden),
+                "release expansion must not emit `{forbidden}`:\n{release}"
+            );
+        }
+
+        let dev = expand_component(
+            quote! {},
+            quote! {
+                pub fn Badge(label: TextProp, #[prop(default)] active: bool) -> impl View {
+                    Text(label)
+                }
+            },
+            true,
+        )
+        .to_string();
+        assert!(dev.contains("nv_capture"));
+        assert!(dev.contains("note_component_capture"));
     }
 }

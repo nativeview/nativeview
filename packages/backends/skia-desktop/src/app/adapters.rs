@@ -120,6 +120,8 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
     fn origins_of(&self, n: &[nativeview_abi::NodeId], fields: bool) -> Vec<nativeview_engine::devtools::NodeOrigin> { self.app().origins_of(n, fields) }
     #[cfg(feature = "devtools")]
     fn reactivity_graph(&self) -> nativeview_engine::devtools::ReactiveGraphWire { self.app().reactivity_graph() }
+    #[cfg(feature = "devtools")]
+    fn component_page(&self, req: &nativeview_engine::devtools::ComponentPageRequest) -> Result<nativeview_engine::devtools::ComponentPageStatus, String> { self.app().component_page(req) }
 }
 
 impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {

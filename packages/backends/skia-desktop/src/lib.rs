@@ -468,6 +468,14 @@ pub trait DesktopApp {
     fn reactivity_graph(&self) -> nativeview_engine::devtools::ReactiveGraphWire {
         nativeview_engine::devtools::ReactiveGraphWire::default()
     }
+    /// Opens, updates surroundings of, queries, or closes the in-app Component Page overlay.
+    #[cfg(feature = "devtools")]
+    fn component_page(
+        &self,
+        _req: &nativeview_engine::devtools::ComponentPageRequest,
+    ) -> Result<nativeview_engine::devtools::ComponentPageStatus, String> {
+        Err("component page requires a live app built with `origins`".to_owned())
+    }
 }
 
 /// Writes a [`PixelBuffer`] to disk as a binary `P6` PPM image.
