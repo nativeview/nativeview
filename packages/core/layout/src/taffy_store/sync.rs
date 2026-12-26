@@ -574,7 +574,8 @@ impl TaffyStoreLayout {
         allow_self_boundary: bool,
     ) {
         self.layout_dirty = true;
-        let root = self.last_viewport.map_or(NodeId::ROOT, |(r, _, _)| r);
+        // Before the first viewport (also after reset), committed caches are empty.
+        let Some((root, _, _)) = self.last_viewport else { return };
         let mut steps = 0usize;
         while store.is_live(id) {
             steps += 1;
