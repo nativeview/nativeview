@@ -2,6 +2,7 @@ import * as _nv from '@nativeview/host';
 import {
   ApplyMode,
   InstallOrigin,
+  PayloadFormat,
   UpdateKind,
   UpdatePhase,
   UpdaterClient,
@@ -115,6 +116,7 @@ export class UpdaterManager {
           assetsUrl: m?.assets_manifest_url ?? null,
           assetsSha256Hex: m?.assets_hash ?? null,
           providerId: webRes.assetsOnly ? 'web-assets' : 'web-service-worker',
+          format: PayloadFormat.Unknown,
         };
         this.webCandidates.set(updateId, { info, result: webRes });
         return info;

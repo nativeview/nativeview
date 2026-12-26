@@ -1,7 +1,7 @@
 //! OTA slot integrity verification and `NVAM0001` (`nativeview_assets::AssetManifest`)
 //! asset validation helpers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -40,6 +40,7 @@ pub(super) fn verify_slot_dir_integrity(
     validate_ota_wasm(&wasm_bytes)?;
     verify_sha256_bytes(&wasm_bytes, &meta.wasm_sha256)?;
 
+    let assets_root = dir.join(ASSETS_SUBDIR);
     if let Some(ref expected_manifest_sha) = meta.assets_manifest_sha256 {
         let manifest_bytes = fs::read(dir.join(ASSETS_MANIFEST_FILENAME))?;
         verify_sha256_bytes(&manifest_bytes, expected_manifest_sha)?;
@@ -49,10 +50,11 @@ pub(super) fn verify_slot_dir_integrity(
                 slot.as_str()
             ))
         })?;
-        let assets_root = dir.join(ASSETS_SUBDIR);
+        let mut declared: HashSet<&str> = HashSet::with_capacity(manifest.entries().len());
         let mut total_bytes = 0u64;
         for entry in manifest.entries() {
             validate_ota_rel_path(&entry.path)?;
+            declared.insert(entry.path.as_str());
             total_bytes = total_bytes
                 .checked_add(entry.size)
                 .ok_or_else(|| UpdaterError::PayloadTooLarge {
@@ -77,6 +79,43 @@ pub(super) fn verify_slot_dir_integrity(
             }
             validate_ota_asset(&entry.path, &bytes)?;
             verify_sha256_bytes(&bytes, &entry.sha256_hex())?;
+        }
+        if assets_root.is_dir() {
+            reject_undeclared_files_on_disk(&assets_root, &assets_root, &declared, slot)?;
+        }
+    } else if assets_root.is_dir() {
+        let empty = HashSet::new();
+        reject_undeclared_files_on_disk(&assets_root, &assets_root, &empty, slot)?;
+    }
+    Ok(())
+}
+
+fn reject_undeclared_files_on_disk(
+    root: &Path,
+    dir: &Path,
+    declared: &HashSet<&str>,
+    slot: SlotId,
+) -> Result<(), UpdaterError> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            reject_undeclared_files_on_disk(root, &path, declared, slot)?;
+        } else {
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|e| UpdaterError::StateError(format!("strip_prefix failed: {e}")))?;
+            let rel_str = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            if !declared.contains(rel_str.as_str()) {
+                return Err(UpdaterError::StateError(format!(
+                    "slot `{}` contains unauthenticated asset file `{rel_str}` not declared in assets.nvmanifest",
+                    slot.as_str()
+                )));
+            }
         }
     }
     Ok(())

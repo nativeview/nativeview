@@ -13,7 +13,7 @@ use crate::error::UpdaterError;
 use crate::policy::MAX_MANIFEST_BYTES;
 use crate::semver::SemVer;
 use crate::spi::{CheckContext, FeedFetcher, ProviderCapabilities, UpdateProvider};
-use crate::spec::{UpdateInfo, UpdateKind};
+use crate::spec::{PayloadFormat, UpdateInfo, UpdateKind};
 
 /// One platform entry inside a Tauri `latest.json` feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,6 +215,7 @@ impl TauriJsonProvider {
             .as_deref()
             .and_then(parse_rfc3339_unix_s);
 
+        let format = PayloadFormat::infer_from_url(&platform.url);
         Ok(Some(UpdateInfo {
             update_id: format!("tauri-{}", manifest.version),
             kind: UpdateKind::NativeFull,
@@ -234,6 +235,7 @@ impl TauriJsonProvider {
             assets_url: None,
             assets_sha256_hex: None,
             provider_id: self.id.clone(),
+            format,
         }))
     }
 }

@@ -24,8 +24,8 @@ use nativeview_updater::native::swap::{
 use nativeview_updater::providers::TauriJsonProvider;
 use nativeview_updater::{
     ActiveSlotInfo, ApplyMode, ApplyOutcome, DirectUpdaterEngine, FeedFetcher, InstallOrigin,
-    PayloadStager, StageProgressFn, StagedPayload, UpdateApplier, UpdateCheckOptions, UpdateInfo,
-    UpdateKind, UpdatePhase, UpdaterRouter,
+    PayloadStager, StageProgressFn, StagedPayload, UpdateApplier,
+    UpdateCheckOptions, UpdateInfo, UpdateKind, UpdatePhase, UpdaterRouter,
 };
 
 struct StaticFetcher(Vec<u8>);
@@ -461,6 +461,7 @@ impl PayloadStager for MockStager {
         Ok(StagedPayload {
             update_id: info.update_id.clone(),
             kind: info.kind,
+            format: info.format,
             version: info.version.clone(),
             sequence: info.sequence,
             staged_path: dest,

@@ -184,11 +184,12 @@ impl<'a> OtaHotSwapCoordinator<'a> {
 
     /// Executes a transactional live hot-swap into the currently pending OTA slot.
     ///
-    /// - When `hooks.supports_transactional_prepare()` is `true`, prepares, restores state, and
-    ///   validates the replacement guest BEFORE publishing it or touching `asset_chain`.
-    /// - For legacy non-transactional guests, keeps `asset_chain` untouched until BOTH `load_wasm`
-    ///   and `restore_state` succeed, and surfaces any guest restore or slot rollback errors
-    ///   explicitly instead of swallowing them.
+    /// - Binds the transition strictly to `(slot, update_id, generation)` under `state.lock`.
+    /// - For non-transactional guests, fails closed up front if neither a previous healthy slot
+    ///   nor `embedded_wasm_fallback` exists to recover on trap.
+    /// - Persists `record_hot_swap_boot_checked` BEFORE publishing the live guest swap (and rolls
+    ///   back state if publish/commit fails), guaranteeing a crash during publish still counts
+    ///   against `MAX_BOOT_ATTEMPTS`!
     pub fn perform_hot_swap(
         &mut self,
         hooks: &mut dyn HotSwapGuestHooks,
@@ -196,15 +197,32 @@ impl<'a> OtaHotSwapCoordinator<'a> {
         let pending = self.slots.state().pending_slot.ok_or_else(|| {
             UpdaterError::StateError("no pending OTA slot available for hot-swap".into())
         })?;
+        let expected_generation = self.slots.state().generation;
+        let expected_update_id = self
+            .slots
+            .state()
+            .slot_meta(pending)
+            .map(|m| m.update_id.clone())
+            .ok_or_else(|| {
+                UpdaterError::StateError(format!(
+                    "pending OTA slot `{}` missing metadata",
+                    pending.as_str()
+                ))
+            })?;
         let previous_slot = self.slots.state().active_slot;
         let previous_assets_dir = previous_slot.map(|prev| self.slots.slot_assets_dir(prev));
 
-        // Read previous WASM fallibly up front so a non-transactional rollback can never fail
-        // silently because the previous slot bytes were missing.
+        // Read previous WASM fallibly up front; for non-transactional guests, fail closed if no
+        // recoverable fallback guest exists!
         let previous_wasm = match previous_slot {
             Some(prev) => Some(fs::read(self.slots.slot_wasm_path(prev))?),
             None => self.embedded_wasm_fallback.map(|b| b.to_vec()),
         };
+        if !hooks.supports_transactional_prepare() && previous_wasm.is_none() {
+            return Err(UpdaterError::StateError(
+                "refusing non-transactional hot-swap without a recoverable fallback guest (provide previous healthy slot or embedded_wasm_fallback)".into(),
+            ));
+        }
 
         self.slots.verify_slot_integrity(pending)?;
         let next_wasm = fs::read(self.slots.slot_wasm_path(pending))?;
@@ -213,7 +231,7 @@ impl<'a> OtaHotSwapCoordinator<'a> {
         let snapshot = hooks.snapshot_state()?;
         let snapshot_len = snapshot.len();
 
-        if hooks.supports_transactional_prepare() {
+        let boot_token = if hooks.supports_transactional_prepare() {
             // Phase 1: Prepare & validate replacement while original guest & AssetSourceChain stay alive.
             if let Err(prepare_err) = hooks.prepare_replacement(&next_wasm, &snapshot) {
                 let mut secondary_errs = Vec::new();
@@ -229,7 +247,23 @@ impl<'a> OtaHotSwapCoordinator<'a> {
                 return Err(combine_swap_errors(prepare_err, &secondary_errs));
             }
 
-            // Phase 2: Commit replacement guest, then publish new AssetSourceChain (or revert on commit error).
+            // Phase 2: Persist boot transition under `state.lock` BEFORE publishing live swap!
+            let boot_token = match self.slots.record_hot_swap_boot_checked(
+                pending,
+                &expected_update_id,
+                expected_generation,
+            ) {
+                Ok(tok) => tok,
+                Err(state_err) => {
+                    let mut secondary_errs = Vec::new();
+                    if let Err(abort_err) = hooks.abort_replacement() {
+                        secondary_errs.push(format!("abort_replacement failed: {abort_err}"));
+                    }
+                    return Err(combine_swap_errors(state_err, &secondary_errs));
+                }
+            };
+
+            // Phase 3: Publish replacement guest; roll back persisted boot state on commit error.
             if let Err(commit_err) = hooks.commit_replacement() {
                 let mut secondary_errs = Vec::new();
                 if let Err(abort_err) = hooks.abort_replacement() {
@@ -237,7 +271,7 @@ impl<'a> OtaHotSwapCoordinator<'a> {
                 }
                 if let Err(rb_err) = self
                     .slots
-                    .rollback(Some("hot-swap commit failed prior to mark_healthy"))
+                    .rollback(Some("hot-swap commit failed after boot record"))
                 {
                     secondary_errs.push(format!("slot rollback failed: {rb_err}"));
                 }
@@ -248,27 +282,29 @@ impl<'a> OtaHotSwapCoordinator<'a> {
                 self.asset_chain
                     .register(Arc::new(OtaSlotAssetSource::new(&next_assets_dir)));
             }
+            boot_token
         } else {
-            // Legacy hooks path: keep AssetSourceChain untouched until BOTH load_wasm and
-            // restore_state succeed; surface any restore or rollback failure explicitly!
+            // Legacy hooks path: persist boot transition BEFORE mutating the live guest, keep
+            // AssetSourceChain untouched until BOTH load_wasm and restore_state succeed, and
+            // surface any restore or rollback failure explicitly!
+            let boot_token = self.slots.record_hot_swap_boot_checked(
+                pending,
+                &expected_update_id,
+                expected_generation,
+            )?;
+            let prev_bytes = previous_wasm
+                .expect("verified non-transactional fallback guest exists before swap");
             let swap_outcome = hooks
                 .load_wasm(&next_wasm)
                 .and_then(|()| hooks.restore_state(&snapshot));
 
             if let Err(swap_err) = swap_outcome {
                 let mut secondary_errs = Vec::new();
-                if let Some(prev_bytes) = previous_wasm {
-                    if let Err(load_err) = hooks.load_wasm(&prev_bytes) {
-                        secondary_errs.push(format!("restore previous wasm failed: {load_err}"));
-                    } else if let Err(restore_err) = hooks.restore_state(&snapshot) {
-                        secondary_errs
-                            .push(format!("restore previous state failed: {restore_err}"));
-                    }
-                } else {
-                    secondary_errs.push(
-                        "no previous slot or embedded_wasm_fallback available to restore guest"
-                            .to_owned(),
-                    );
+                if let Err(load_err) = hooks.load_wasm(&prev_bytes) {
+                    secondary_errs.push(format!("restore previous wasm failed: {load_err}"));
+                } else if let Err(restore_err) = hooks.restore_state(&snapshot) {
+                    secondary_errs
+                        .push(format!("restore previous state failed: {restore_err}"));
                 }
                 if let Err(rb_err) = self
                     .slots
@@ -276,19 +312,17 @@ impl<'a> OtaHotSwapCoordinator<'a> {
                 {
                     secondary_errs.push(format!("slot rollback failed: {rb_err}"));
                 }
-                // AssetSourceChain was never mutated, but ensure previous slot assets stay intact.
                 restore_asset_chain(self.asset_chain, previous_assets_dir.as_deref());
                 return Err(combine_swap_errors(swap_err, &secondary_errs));
             }
 
-            // Replacement guest is validated & live: now publish the new slot assets.
             if next_assets_dir.is_dir() {
                 self.asset_chain
                     .register(Arc::new(OtaSlotAssetSource::new(&next_assets_dir)));
             }
-        }
+            boot_token
+        };
 
-        let boot_token = self.slots.record_hot_swap_boot(pending)?;
         Ok(HotSwapResult {
             slot: pending,
             slot_info: self.slots.active_slot_info(),

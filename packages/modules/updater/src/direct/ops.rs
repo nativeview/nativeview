@@ -62,9 +62,14 @@ impl DirectUpdaterEngine {
 
         let (ota_version, ota_sequence, native_id) = {
             let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            let ota_ver = st.ota_version.clone().unwrap_or_default();
             (
-                st.active_slot.version.clone(),
-                st.active_slot.sequence,
+                ota_ver,
+                if st.active_slot.slot_name == "embedded" {
+                    0
+                } else {
+                    st.active_slot.sequence
+                },
                 st.native_identity.clone(),
             )
         };
@@ -85,12 +90,19 @@ impl DirectUpdaterEngine {
         #[cfg(not(all(feature = "ota", not(target_arch = "wasm32"))))]
         let blacklisted_ids = Vec::new();
 
-        let channel = options.channel.clone().unwrap_or_else(|| {
+        let native_channel = options.channel.clone().unwrap_or_else(|| {
             if !native_id.channel.is_empty() {
                 native_id.channel.clone()
             } else {
                 self.inner.router.default_channel().to_owned()
             }
+        });
+        let ota_channel = options.channel.clone().unwrap_or_else(|| {
+            native_id
+                .ota_channel
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| native_channel.clone())
         });
 
         let ota_ctx = CheckContext {
@@ -98,7 +110,7 @@ impl DirectUpdaterEngine {
             current_sequence: ota_sequence,
             native_version: native_id.native_version.clone(),
             target_platform: self.inner.router.target_platform().to_owned(),
-            channel: channel.clone(),
+            channel: ota_channel,
             install_id: self.inner.router.install_id().to_owned(),
             origin: self.inner.router.origin(),
             now_unix_s,
@@ -112,7 +124,7 @@ impl DirectUpdaterEngine {
             current_sequence: native_id.native_sequence,
             native_version: native_id.native_version,
             target_platform: self.inner.router.target_platform().to_owned(),
-            channel,
+            channel: native_channel,
             install_id: self.inner.router.install_id().to_owned(),
             origin: self.inner.router.origin(),
             now_unix_s,
@@ -312,11 +324,13 @@ impl DirectUpdaterEngine {
                     if !staged.sha256_hex.is_empty() {
                         st.native_identity.native_artifact_sha256 = Some(staged.sha256_hex.clone());
                     }
-                    if let Some(slot) = outcome.active_slot {
-                        st.active_slot = slot;
-                    }
+                    // Never overwrite `active_slot` on native apply: the currently running binary
+                    // and any active OTA slot remain unchanged until the new native binary boots.
                 } else if let Some(slot) = outcome.active_slot {
                     let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if slot.slot_name != "embedded" {
+                        st.ota_version = Some(slot.version.clone());
+                    }
                     st.active_slot = slot;
                 }
                 self.set_phase_for_gen(op_gen, outcome.phase, outcome.message);
@@ -329,42 +343,75 @@ impl DirectUpdaterEngine {
         }
     }
 
-    /// Promotes the pending OTA slot or native swap to healthy.
+    /// Promotes BOTH any booted pending OTA slot (strictly via its bound `BootToken`) AND any
+    /// pending desktop native swap (`healthy.marker`) independently — never early-returning after
+    /// OTA confirmation skips native confirmation.
     ///
     /// Never holds the engine state mutex across `OtaSlotManager` or `UpdaterRouter::confirm_healthy`
     /// calls, eliminating reentrancy deadlocks.
     pub fn mark_healthy_sync(&self) -> Result<ActiveSlotInfo, UpdaterError> {
+        let mut ota_slot: Option<ActiveSlotInfo> = None;
+        let mut ota_err: Option<UpdaterError> = None;
+
         #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
         if let Some(ref mgr) = self.inner.slot_manager {
-            let slot = {
+            let res = {
                 let mut m = mgr.lock().unwrap_or_else(|e| e.into_inner());
-                m.mark_healthy()?
+                m.mark_healthy()
             };
-            {
-                let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-                st.active_slot = slot.clone();
+            match res {
+                Ok(slot) => {
+                    ota_slot = Some(slot);
+                }
+                Err(err) => {
+                    ota_err = Some(err);
+                }
             }
-            self.set_phase(UpdatePhase::Idle, None);
-            return Ok(slot);
         }
 
-        let slot = match self.inner.router.confirm_healthy() {
-            Ok(s) => {
-                let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-                st.active_slot = s.clone();
-                s
-            }
-            Err(UpdaterError::Unsupported(_)) => {
-                let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        // Always confirm non-OTA appliers (e.g. DesktopSwapApplier) independently so a healthy
+        // or absent OTA slot never masks a pending native swap health marker!
+        let router_res = if ota_slot.is_some() || ota_err.is_some() {
+            self.inner
+                .router
+                .confirm_healthy_filtered(|applier| applier.id() != "ota-slot-applier")
+        } else {
+            self.inner.router.confirm_healthy()
+        };
+
+        let native_slot = match router_res {
+            Ok(s) => Some(s),
+            Err(UpdaterError::Unsupported(_)) => None,
+            Err(err) => return Err(err),
+        };
+
+        if let Some(err) = ota_err {
+            return Err(err);
+        }
+
+        let final_slot = {
+            let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(s) = ota_slot {
+                st.ota_version = if s.slot_name == "embedded" {
+                    None
+                } else {
+                    Some(s.version.clone())
+                };
+                st.active_slot = s;
+                if let Some(ns) = native_slot {
+                    st.active_slot.native_version = ns.native_version;
+                }
+            } else if let Some(ns) = native_slot {
+                st.active_slot = ns;
+            } else {
                 st.active_slot.healthy = true;
                 st.active_slot.boot_attempts = 0;
                 st.active_slot.pending_slot = None;
-                st.active_slot.clone()
             }
-            Err(err) => return Err(err),
+            st.active_slot.clone()
         };
         self.set_phase(UpdatePhase::Idle, None);
-        Ok(slot)
+        Ok(final_slot)
     }
 
     /// Promotes the pending OTA slot strictly when `token` matches `(slot, update_id, generation)`

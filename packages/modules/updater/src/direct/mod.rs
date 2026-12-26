@@ -36,6 +36,8 @@ pub(super) struct EngineState {
     pub staged: HashMap<String, StagedPayload>,
     pub active_downloads: HashMap<String, ActiveDownload>,
     pub active_slot: ActiveSlotInfo,
+    /// Active OTA semantic version (`None` before first OTA — never inherited from `native_version`).
+    pub ota_version: Option<String>,
     pub native_identity: NativeReleaseIdentity,
     pub error_message: Option<String>,
 }
@@ -97,6 +99,7 @@ impl DirectUpdaterEngine {
         let native_identity = NativeReleaseIdentity {
             app_id: String::new(),
             channel,
+            ota_channel: None,
             native_version,
             native_sequence: 0,
             native_artifact_sha256: None,
@@ -121,6 +124,7 @@ impl DirectUpdaterEngine {
                     staged: HashMap::new(),
                     active_downloads: HashMap::new(),
                     active_slot,
+                    ota_version: None,
                     native_identity,
                     error_message: None,
                 }),
@@ -146,6 +150,7 @@ impl DirectUpdaterEngine {
         let native_identity = NativeReleaseIdentity {
             app_id: String::new(),
             channel,
+            ota_channel: None,
             native_version: "0.0.0".to_owned(),
             native_sequence: 0,
             native_artifact_sha256: None,
@@ -170,6 +175,7 @@ impl DirectUpdaterEngine {
                     staged: HashMap::new(),
                     active_downloads: HashMap::new(),
                     active_slot,
+                    ota_version: None,
                     native_identity,
                     error_message: Some(msg),
                 }),
@@ -222,14 +228,33 @@ impl DirectUpdaterEngine {
     #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
     #[must_use]
     pub fn with_shared_ota_slot_manager(self, manager: Arc<Mutex<OtaSlotManager>>) -> Self {
-        let (slot_info, native_id) = {
+        let (slot_info, ota_ver, native_id) = {
             let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
             let st = mgr.state();
+            let prev_native_channel = self
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .native_identity
+                .channel
+                .clone();
+            let ota_ch = if !st.channel.is_empty() {
+                Some(st.channel.clone())
+            } else {
+                None
+            };
             (
                 mgr.active_slot_info(),
+                st.active_ota_version().map(str::to_owned),
                 NativeReleaseIdentity {
                     app_id: st.app_id.clone(),
-                    channel: st.channel.clone(),
+                    channel: if !prev_native_channel.is_empty() {
+                        prev_native_channel
+                    } else {
+                        st.channel.clone()
+                    },
+                    ota_channel: ota_ch,
                     native_version: st.native_version.clone(),
                     native_sequence: st.native_sequence,
                     native_artifact_sha256: st.native_artifact_sha256.clone(),
@@ -258,6 +283,7 @@ impl DirectUpdaterEngine {
                     staged: st.staged.clone(),
                     active_downloads: HashMap::new(),
                     active_slot: st.active_slot.clone(),
+                    ota_version: st.ota_version.clone(),
                     native_identity: st.native_identity.clone(),
                     error_message: st.error_message.clone(),
                 }),
@@ -266,6 +292,7 @@ impl DirectUpdaterEngine {
         {
             let mut st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
             st.active_slot = slot_info;
+            st.ota_version = ota_ver;
             st.native_identity = native_id;
         }
         inner.slot_manager = Some(manager);

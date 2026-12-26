@@ -20,10 +20,13 @@ use nativeview_updater::native::{
     register_owned_platform_bridge, unregister_platform_bridge_gen,
 };
 use nativeview_updater::ota::OtaSlotManager;
-use nativeview_updater::ota::boot_c_api::nv_updater_active_ota_release_tag;
+use nativeview_updater::ota::boot_c_api::{
+    NV_UPDATER_BOOT_FLAG_OTA_SLOT, NV_UPDATER_BOOT_FLAG_ROLLED_BACK,
+    nv_updater_active_ota_release_tag,
+};
 use nativeview_updater::{
-    ApplyMode, InstallOrigin, StagedPayload, UpdateKind, UpdatePhase, UpdaterError, UpdaterRouter,
-    sha256_hex_bytes,
+    ApplyMode, InstallOrigin, PayloadFormat, StagedPayload, UpdateKind, UpdatePhase, UpdaterError,
+    UpdaterRouter, sha256_hex_bytes,
 };
 
 static BRIDGE_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -117,6 +120,7 @@ fn platform_bridge_c_abi_and_router_store_apply() {
     let staged = StagedPayload {
         update_id: "play-42".into(),
         kind: UpdateKind::StoreNative,
+        format: PayloadFormat::Unknown,
         version: "2.0.0".into(),
         sequence: 42,
         staged_path: PathBuf::from("play://store"),
@@ -346,4 +350,57 @@ fn active_ota_release_tag_tracks_slot_lifecycle_for_frame0_invalidation() {
 
     mgr.rollback(Some("test")).expect("rollback");
     assert_eq!(read_tag(), "");
+}
+
+#[test]
+fn c_abi_layout_and_policy_header_parity() {
+    use core::mem::{align_of, offset_of, size_of};
+    use nativeview_updater::native::NvUpdatePlatformBridge;
+
+    // Compile-time & runtime layout parity with `typedef struct NvUpdatePlatformBridge` in policy.h.
+    const PTR: usize = size_of::<*mut c_void>();
+    const _: () = assert!(size_of::<NvUpdatePlatformBridge>() == 4 * PTR);
+    const _: () = assert!(align_of::<NvUpdatePlatformBridge>() == align_of::<*mut c_void>());
+    const _: () = assert!(offset_of!(NvUpdatePlatformBridge, ctx) == 0);
+    const _: () = assert!(offset_of!(NvUpdatePlatformBridge, check_store_update) == PTR);
+    const _: () = assert!(offset_of!(NvUpdatePlatformBridge, present_store_sheet) == 2 * PTR);
+    const _: () = assert!(offset_of!(NvUpdatePlatformBridge, verify_os_signature) == 3 * PTR);
+    const _: () = assert!(NV_UPDATER_BOOT_FLAG_OTA_SLOT == (1u32 << 0));
+    const _: () = assert!(NV_UPDATER_BOOT_FLAG_ROLLED_BACK == (1u32 << 1));
+
+    let header = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("cxx/include/nv/updater/policy.h"),
+    )
+    .expect("read policy.h");
+
+    for required in [
+        "NV_UPDATER_BOOT_FLAG_OTA_SLOT    (1u << 0)",
+        "NV_UPDATER_BOOT_FLAG_ROLLED_BACK (1u << 1)",
+        "typedef struct NvUpdatePlatformBridge",
+        "nv_updater_boot_resolve_from_config(",
+        "nv_updater_boot_mark_healthy(",
+        "nv_updater_set_embedded_config_json(",
+        "nv_updater_get_app_store_id(",
+        "nv_updater_get_msix_appinstaller_uri(",
+        "nv_updater_boot_resolve_slot(",
+        "nv_updater_boot_resolve_slot_token(",
+        "nv_updater_mark_healthy(",
+        "nv_updater_mark_healthy_token(",
+        "nv_updater_active_ota_release_tag(",
+        "nv_updater_activate_boot_assets(",
+        "nv_updater_register_platform_bridge(",
+        "nv_updater_register_platform_bridge_with_destructor(",
+        "nv_updater_unregister_platform_bridge_gen(",
+        "nv_updater_unregister_platform_bridge(",
+        "nv_updater_detect_install_origin(",
+        "nv_updater_check_store_update(",
+        "nv_updater_present_store_sheet(",
+        "nv_updater_verify_os_signature(",
+        "nv_updater_report_platform_progress(",
+    ] {
+        assert!(
+            header.contains(required),
+            "policy.h missing expected C ABI declaration `{required}`"
+        );
+    }
 }

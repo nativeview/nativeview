@@ -35,26 +35,32 @@ pub struct UpdatePlatformBridge {
 pub enum SwapTargetKind {
     /// macOS `.app` bundle (codesign verify + quarantine strip + same-volume atomic swap).
     MacOsAppBundle,
-    /// Linux `.AppImage` or standalone executable/tarball (atomic rename + `chmod +x`).
+    /// Linux `.AppImage` bundle (atomic rename + `chmod +x`).
+    LinuxAppImage,
+    /// Legacy alias for Linux `.AppImage` or standalone binary.
     LinuxAppImageOrBinary,
     /// Windows staged directory replaced by a detached PID-wait swapper script.
     WindowsStagedDir,
+    /// Standalone single executable binary (ELF / Mach-O / PE).
+    SingleBinary,
 }
 
 impl SwapTargetKind {
     const fn as_str(self) -> &'static str {
         match self {
             Self::MacOsAppBundle => "macos_app",
-            Self::LinuxAppImageOrBinary => "linux_appimage",
+            Self::LinuxAppImage | Self::LinuxAppImageOrBinary => "linux_appimage",
             Self::WindowsStagedDir => "windows_dir",
+            Self::SingleBinary => "single_binary",
         }
     }
 
     fn parse(raw: &str) -> Result<Self, UpdaterError> {
         match raw {
             "macos_app" => Ok(Self::MacOsAppBundle),
-            "linux_appimage" => Ok(Self::LinuxAppImageOrBinary),
+            "linux_appimage" => Ok(Self::LinuxAppImage),
             "windows_dir" => Ok(Self::WindowsStagedDir),
+            "single_binary" => Ok(Self::SingleBinary),
             other => Err(UpdaterError::InvalidArg(format!(
                 "unknown swap target kind `{other}`"
             ))),
@@ -232,11 +238,23 @@ impl DesktopSwapper {
             .strip_quarantine(&plan.staged_path, plan.kind)?;
 
         #[cfg(unix)]
-        if plan.kind == SwapTargetKind::LinuxAppImageOrBinary {
+        if matches!(
+            plan.kind,
+            SwapTargetKind::LinuxAppImage
+                | SwapTargetKind::LinuxAppImageOrBinary
+                | SwapTargetKind::SingleBinary
+        ) {
             use std::os::unix::fs::PermissionsExt;
             let mut perms = fs::metadata(&plan.staged_path)?.permissions();
             perms.set_mode(0o755);
             fs::set_permissions(&plan.staged_path, perms)?;
+        }
+
+        if self.pending_path().is_file() {
+            return Err(UpdaterError::StateError(format!(
+                "unresolved pending swap journal exists at `{}`; reconcile or mark healthy before starting a new swap",
+                self.pending_path().display()
+            )));
         }
 
         if !plan.target_path.exists() {
@@ -246,7 +264,7 @@ impl DesktopSwapper {
             )));
         }
 
-        // Remove any stale backup or healthy marker from an earlier cycle.
+        // Remove any stale unreferenced backup or healthy marker (safe because no pending journal exists).
         remove_path_if_exists(&plan.backup_path)?;
         remove_path_if_exists(&self.healthy_marker_path())?;
 

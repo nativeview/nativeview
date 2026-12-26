@@ -7,7 +7,7 @@ use std::sync::Arc;
 use nativeview_updater::crypto::sha256_hex_bytes;
 use nativeview_updater::ota::slots::OtaSlotManager;
 use nativeview_updater::{
-    DirectUpdaterEngine, UpdateInfo, UpdateKind, UpdatePhase, UpdaterRouter,
+    DirectUpdaterEngine, PayloadFormat, UpdateInfo, UpdateKind, UpdatePhase, UpdaterRouter,
 };
 
 mod quickstart {
@@ -208,6 +208,7 @@ mod custom_spi {
             Ok(StagedPayload {
                 update_id: info.update_id.clone(),
                 kind: info.kind,
+                format: info.format,
                 version: info.version.clone(),
                 sequence: info.sequence,
                 staged_path: path,
@@ -240,6 +241,7 @@ fn sample_update_info(bytes: &[u8]) -> UpdateInfo {
         assets_url: None,
         assets_sha256_hex: None,
         provider_id: "custom-server".into(),
+        format: PayloadFormat::TarZst,
     }
 }
 

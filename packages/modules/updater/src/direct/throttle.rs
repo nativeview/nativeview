@@ -68,8 +68,10 @@ impl ProgressThrottle {
 pub struct NativeReleaseIdentity {
     /// Application identifier scoping native & OTA update state.
     pub app_id: String,
-    /// Release channel scoping native & OTA update state.
+    /// Release channel scoping native update checks.
     pub channel: String,
+    /// Optional independent release channel for OTA update checks (defaults to `channel`).
+    pub ota_channel: Option<String>,
     /// Installed native host semantic version (e.g. `"1.0.0"`).
     pub native_version: String,
     /// Installed native host monotonic sequence floor (independent from OTA sequence).

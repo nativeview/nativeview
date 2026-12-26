@@ -99,6 +99,9 @@ pub struct SlotState {
     pub native_build_fingerprint: String,
     /// Native host binary semantic version string (tracked independently from OTA version).
     pub native_version: String,
+    /// Active/pending OTA bundle semantic version (`None` before the first OTA — never inherited
+    /// from `native_version`).
+    pub ota_version: Option<String>,
     /// Native host monotonic release sequence number (tracked independently from OTA sequence).
     pub native_sequence: u64,
     /// Optional verified SHA-256 of the installed native binary/artifact (for native deltas).
@@ -134,6 +137,7 @@ impl SlotState {
             channel: channel.to_owned(),
             native_build_fingerprint: native_build_fingerprint.to_owned(),
             native_version: native_version.to_owned(),
+            ota_version: None,
             native_sequence,
             native_artifact_sha256,
             generation: 1,
@@ -184,6 +188,35 @@ impl SlotState {
     #[must_use]
     pub fn is_blacklisted(&self, update_id: &str) -> bool {
         self.blacklisted_releases.iter().any(|id| id == update_id)
+    }
+
+    /// Returns the active or pending OTA semantic version, or `None` when running the embedded
+    /// bundle before any OTA has been staged/activated (NEVER inherited from `native_version`).
+    #[must_use]
+    pub fn active_ota_version(&self) -> Option<&str> {
+        let current_slot = self.pending_slot.or(self.active_slot);
+        current_slot
+            .and_then(|s| self.slot_meta(s))
+            .map(|m| m.version.as_str())
+            .or(self.ota_version.as_deref())
+    }
+
+    /// Returns the active or pending OTA release sequence (`0` when running embedded).
+    #[must_use]
+    pub fn active_ota_sequence(&self) -> u64 {
+        self.pending_slot
+            .or(self.active_slot)
+            .and_then(|s| self.slot_meta(s))
+            .map_or(0, |m| m.sequence)
+    }
+
+    /// Synchronizes cached `ota_version` from the currently active/pending OTA slot metadata.
+    pub(crate) fn sync_ota_version(&mut self) {
+        self.ota_version = self
+            .pending_slot
+            .or(self.active_slot)
+            .and_then(|s| self.slot_meta(s))
+            .map(|m| m.version.clone());
     }
 
     /// Converts current state into the Direct-FFI [`ActiveSlotInfo`] snapshot.
@@ -306,6 +339,10 @@ fn serialize_state_json(state: &SlotState) -> String {
     push_string(&mut out, &state.native_build_fingerprint);
     out.push_str(",\"native_version\":");
     push_string(&mut out, &state.native_version);
+    if let Some(ref ota_ver) = state.ota_version {
+        out.push_str(",\"ota_version\":");
+        push_string(&mut out, ota_ver);
+    }
     let _ = write!(out, ",\"native_sequence\":{}", state.native_sequence);
     if let Some(ref native_sha) = state.native_artifact_sha256 {
         out.push_str(",\"native_artifact_sha256\":");
@@ -378,6 +415,7 @@ fn parse_state_json(raw: &[u8]) -> Result<SlotState, UpdaterError> {
     let mut channel = "stable".to_owned();
     let mut native_build_fingerprint = None;
     let mut native_version = None;
+    let mut ota_version = None;
     let mut native_sequence = 0u64;
     let mut native_artifact_sha256 = None;
     let mut generation = 1u64;
@@ -401,6 +439,13 @@ fn parse_state_json(raw: &[u8]) -> Result<SlotState, UpdaterError> {
                 native_build_fingerprint = Some(s.parse_str()?.into_owned());
             }
             "native_version" => native_version = Some(s.parse_str()?.into_owned()),
+            "ota_version" => {
+                if s.peek_kind()? == JsonValueKind::Null {
+                    s.parse_null()?;
+                } else {
+                    ota_version = Some(s.parse_str()?.into_owned());
+                }
+            }
             "native_sequence" => native_sequence = s.parse_u64()?,
             "native_artifact_sha256" => {
                 if s.peek_kind()? == JsonValueKind::Null {
@@ -433,7 +478,7 @@ fn parse_state_json(raw: &[u8]) -> Result<SlotState, UpdaterError> {
     }
     s.finish()?;
 
-    Ok(SlotState {
+    let mut state = SlotState {
         schema_version,
         app_id,
         channel,
@@ -442,6 +487,7 @@ fn parse_state_json(raw: &[u8]) -> Result<SlotState, UpdaterError> {
         })?,
         native_version: native_version
             .ok_or_else(|| UpdaterError::InvalidArg("state.json missing `native_version`".into()))?,
+        ota_version,
         native_sequence,
         native_artifact_sha256,
         generation,
@@ -451,7 +497,9 @@ fn parse_state_json(raw: &[u8]) -> Result<SlotState, UpdaterError> {
         slot_a,
         slot_b,
         blacklisted_releases,
-    })
+    };
+    state.sync_ota_version();
+    Ok(state)
 }
 
 fn parse_opt_slot(s: &mut JsonScanner<'_>) -> Result<Option<SlotId>, UpdaterError> {

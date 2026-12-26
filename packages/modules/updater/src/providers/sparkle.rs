@@ -13,7 +13,7 @@ use crate::error::UpdaterError;
 use crate::policy::MAX_MANIFEST_BYTES;
 use crate::semver::SemVer;
 use crate::spi::{CheckContext, FeedFetcher, ProviderCapabilities, UpdateProvider};
-use crate::spec::{UpdateInfo, UpdateKind};
+use crate::spec::{PayloadFormat, UpdateInfo, UpdateKind};
 
 /// Parsed `<enclosure .../>` element from a Sparkle 2 appcast.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -413,6 +413,7 @@ impl SparkleAppcastProvider {
             UpdateKind::NativeFull
         };
 
+        let format = PayloadFormat::infer_from_url(&item.enclosure.url);
         Ok(Some(UpdateInfo {
             update_id: format!("sparkle-{}-{}", item.short_version, item.version),
             kind,
@@ -435,6 +436,7 @@ impl SparkleAppcastProvider {
             assets_url: None,
             assets_sha256_hex: None,
             provider_id: self.id.clone(),
+            format,
         }))
     }
 }

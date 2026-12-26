@@ -14,12 +14,14 @@ use crate::crypto::{
 use crate::error::UpdaterError;
 #[cfg(feature = "native")]
 use crate::native::delta::{MAX_DELTA_TARGET_BYTES, apply_delta_files};
+use crate::native::materialize::materialize_native_payload;
+use crate::native::swap::SwapTargetKind;
 #[cfg(feature = "ota")]
 use crate::ota::compliance::{validate_ota_asset, validate_ota_rel_path, validate_ota_wasm};
 #[cfg(feature = "ota")]
 use crate::policy::{MAX_OTA_ASSET_BYTES, MAX_WASM_BYTES};
 use crate::providers::tauri::verify_tauri_or_minisign_signature;
-use crate::spec::{UpdateInfo, UpdateKind};
+use crate::spec::{PayloadFormat, UpdateInfo, UpdateKind};
 use crate::spi::{FeedFetcher, PayloadStager, StageProgressFn, StagedPayload};
 
 #[cfg(not(feature = "native"))]
@@ -32,6 +34,7 @@ pub struct DefaultPayloadStager {
     fetcher: Arc<dyn FeedFetcher>,
     trusted_keys: Vec<TrustedPublicKey>,
     current_artifact_path: Option<PathBuf>,
+    preferred_target_kind: Option<SwapTargetKind>,
     enable_delta: bool,
     max_native_bytes: u64,
 }
@@ -44,6 +47,7 @@ impl DefaultPayloadStager {
             fetcher,
             trusted_keys,
             current_artifact_path: None,
+            preferred_target_kind: None,
             enable_delta: true,
             max_native_bytes: MAX_NATIVE_STAGE_BYTES,
         }
@@ -53,6 +57,13 @@ impl DefaultPayloadStager {
     #[must_use]
     pub fn with_current_artifact_path(mut self, path: Option<PathBuf>) -> Self {
         self.current_artifact_path = path;
+        self
+    }
+
+    /// Sets the expected desktop swap layout used when materializing archives.
+    #[must_use]
+    pub fn with_target_kind(mut self, kind: Option<SwapTargetKind>) -> Self {
+        self.preferred_target_kind = kind;
         self
     }
 
@@ -165,6 +176,7 @@ impl DefaultPayloadStager {
         Ok(StagedPayload {
             update_id: info.update_id.clone(),
             kind: UpdateKind::Ota,
+            format: PayloadFormat::RawBinary,
             version: info.version.clone(),
             sequence: info.sequence,
             staged_path: bundle_dir,
@@ -182,9 +194,17 @@ impl DefaultPayloadStager {
         on_progress: &StageProgressFn<'_>,
     ) -> Result<StagedPayload, UpdaterError> {
         validate_update_url("download_url", &info.download_url)?;
+        if info.format.is_installer_only() {
+            return Err(UpdaterError::Unsupported(format!(
+                "native update `{}` uses installer-only format `{:?}` which cannot be staged for raw desktop swap",
+                info.update_id, info.format
+            )));
+        }
         fs::create_dir_all(staging_dir)?;
 
-        let dest_path = staging_dir.join(format!("native_{}.bin", stable_id_hex(&info.update_id)));
+        let id_hex = stable_id_hex(&info.update_id);
+        let work_dir = staging_dir.join(format!("native_{id_hex}"));
+        let dest_path = staging_dir.join(format!("native_{id_hex}.bin"));
 
         // 1. Attempt `.nvdelta` reconstruction when enabled, advertised, and base artifact exists.
         #[cfg(feature = "native")]
@@ -193,12 +213,22 @@ impl DefaultPayloadStager {
             && let Some(ref base_path) = self.current_artifact_path
             && base_path.is_file()
         {
-            match self.try_stage_delta(info, delta_url, base_path, &dest_path, staging_dir, cancel, on_progress) {
+            match self.try_stage_delta(
+                info,
+                delta_url,
+                base_path,
+                &dest_path,
+                &work_dir,
+                staging_dir,
+                cancel,
+                on_progress,
+            ) {
                 Ok(staged) => return Ok(staged),
                 Err(UpdaterError::Cancelled) => return Err(UpdaterError::Cancelled),
                 Err(_) => {
                     // Clean fallback to full payload download.
                     let _ = fs::remove_file(&dest_path);
+                    let _ = fs::remove_dir_all(&work_dir);
                 }
             }
         }
@@ -231,13 +261,31 @@ impl DefaultPayloadStager {
             verify_tauri_or_minisign_signature(&self.trusted_keys, &bytes, sig)?;
         }
 
+        let effective_format = if info.format == PayloadFormat::Unknown {
+            PayloadFormat::infer_from_url(&info.download_url)
+        } else {
+            info.format
+        };
+        let materialized = materialize_native_payload(
+            &dest_path,
+            effective_format,
+            &work_dir,
+            self.preferred_target_kind,
+        )?;
+        let staged_sha = if materialized.path != dest_path && materialized.path.is_file() {
+            sha256_hex_file(&materialized.path)?
+        } else {
+            actual_sha
+        };
+
         Ok(StagedPayload {
             update_id: info.update_id.clone(),
             kind: info.kind,
+            format: effective_format,
             version: info.version.clone(),
             sequence: info.sequence,
-            staged_path: dest_path,
-            sha256_hex: actual_sha,
+            staged_path: materialized.path,
+            sha256_hex: staged_sha,
             used_delta: false,
             metadata_json: None,
         })
@@ -251,6 +299,7 @@ impl DefaultPayloadStager {
         delta_url: &str,
         base_path: &Path,
         dest_path: &Path,
+        work_dir: &Path,
         staging_dir: &Path,
         cancel: &AtomicBool,
         on_progress: &StageProgressFn<'_>,
@@ -297,13 +346,31 @@ impl DefaultPayloadStager {
                 verify_tauri_or_minisign_signature(&self.trusted_keys, &bytes, sig)?;
             }
 
+            let effective_format = if info.format == PayloadFormat::Unknown {
+                PayloadFormat::infer_from_url(&info.download_url)
+            } else {
+                info.format
+            };
+            let materialized = materialize_native_payload(
+                dest_path,
+                effective_format,
+                work_dir,
+                self.preferred_target_kind,
+            )?;
+            let staged_sha = if materialized.path != dest_path && materialized.path.is_file() {
+                sha256_hex_file(&materialized.path)?
+            } else {
+                actual_sha
+            };
+
             Ok(StagedPayload {
                 update_id: info.update_id.clone(),
                 kind: info.kind,
+                format: effective_format,
                 version: info.version.clone(),
                 sequence: info.sequence,
-                staged_path: dest_path.to_path_buf(),
-                sha256_hex: actual_sha,
+                staged_path: materialized.path,
+                sha256_hex: staged_sha,
                 used_delta: true,
                 metadata_json: None,
             })
@@ -334,6 +401,7 @@ impl PayloadStager for DefaultPayloadStager {
                 Ok(StagedPayload {
                     update_id: info.update_id.clone(),
                     kind: info.kind,
+                    format: info.format,
                     version: info.version.clone(),
                     sequence: info.sequence,
                     staged_path: PathBuf::from(&info.download_url),

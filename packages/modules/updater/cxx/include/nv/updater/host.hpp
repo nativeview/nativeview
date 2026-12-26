@@ -20,10 +20,11 @@ namespace nv::updater {
 
 struct BootToken { std::string slot, update_id; uint64_t generation = 0u; };
 struct BootSlotResult {
-  bool ok = false, is_ota_slot = false, rolled_back = false, activated = false;
+  bool ok = false, is_ota_slot = false, rolled_back = false, activated = false, from_config = false;
   std::string app_data_dir, native_version, native_fingerprint, wasm_path, assets_dir, release_tag;
   BootToken boot_token{};
 };
+using OtaAppInterfaceLoaderFn = const void* (*)(std::string_view wasm_path, std::string_view assets_dir, std::string_view release_tag);
 
 namespace detail {
 inline const uint8_t* u8(std::string_view s) noexcept { return reinterpret_cast<const uint8_t*>(s.data()); }
@@ -53,7 +54,25 @@ inline bool is_safe_app_id(std::string_view id) noexcept {
 }
 inline std::mutex& slot_mu() noexcept { static std::mutex mu; return mu; }
 inline BootSlotResult& slot_store() noexcept { static BootSlotResult slot; return slot; }
+inline OtaAppInterfaceLoaderFn& loader_store() noexcept { static OtaAppInterfaceLoaderFn fn = nullptr; return fn; }
 }  // namespace detail
+
+inline void register_ota_app_interface_loader(OtaAppInterfaceLoaderFn loader) noexcept {
+  std::lock_guard<std::mutex> lk(detail::slot_mu());
+  detail::loader_store() = loader;
+}
+
+inline const void* load_ota_app_interface() {
+  BootSlotResult s;
+  OtaAppInterfaceLoaderFn loader = nullptr;
+  {
+    std::lock_guard<std::mutex> lk(detail::slot_mu());
+    s = detail::slot_store();
+    loader = detail::loader_store();
+  }
+  if (!loader || !s.activated || s.wasm_path.empty()) return nullptr;
+  return loader(s.wasm_path, s.assets_dir, s.release_tag);
+}
 
 inline void sync_frame0_ota_release_env(std::string_view tag) noexcept { detail::set_env_var("NV_ACTIVE_OTA_RELEASE", tag); }
 
@@ -166,21 +185,47 @@ inline bool activate_boot_slot(BootSlotResult slot) {
 
 inline BootSlotResult active_boot_slot() { std::lock_guard<std::mutex> lk(detail::slot_mu()); return detail::slot_store(); }
 
+inline BootSlotResult resolve_boot_from_config() {
+  BootSlotResult out{};
+  char wb[2048]{}, ab[2048]{}, tb[512]{}, sb[32]{}, ub[256]{};
+  size_t wl = 0u, al = 0u, tl = 0u, sl = 0u, ul = 0u; uint32_t flags = 0u; uint64_t gen = 0u;
+  if (nv_updater_boot_resolve_from_config(
+          reinterpret_cast<uint8_t*>(wb), sizeof(wb), &wl,
+          reinterpret_cast<uint8_t*>(ab), sizeof(ab), &al,
+          reinterpret_cast<uint8_t*>(tb), sizeof(tb), &tl,
+          reinterpret_cast<uint8_t*>(sb), sizeof(sb), &sl,
+          reinterpret_cast<uint8_t*>(ub), sizeof(ub), &ul,
+          &gen, &flags) != 0) return out;
+  out.ok = true; out.from_config = true;
+  out.is_ota_slot = (flags & NV_UPDATER_BOOT_FLAG_OTA_SLOT) != 0u;
+  out.rolled_back = (flags & NV_UPDATER_BOOT_FLAG_ROLLED_BACK) != 0u;
+  if (wl > 0u && wl <= sizeof(wb)) out.wasm_path.assign(wb, wl);
+  if (al > 0u && al <= sizeof(ab)) out.assets_dir.assign(ab, al);
+  if (tl > 0u && tl <= sizeof(tb)) out.release_tag.assign(tb, tl);
+  if (sl > 0u && sl <= sizeof(sb)) out.boot_token.slot.assign(sb, sl);
+  if (ul > 0u && ul <= sizeof(ub)) out.boot_token.update_id.assign(ub, ul);
+  out.boot_token.generation = gen;
+  return out;
+}
+
 inline BootSlotResult boot_resolve_from_env(std::string_view extra_bin = {}, std::string_view ver_in = {}, std::string_view app_id = {}) {
   static std::once_flag once; static BootSlotResult cached{};
   std::call_once(once, [&]() {
-    const std::string dir = default_app_data_dir(app_id);
-    if (dir.empty()) return;
-    std::string ver(ver_in);
-    if (ver.empty()) ver = detail::env_var("NV_APP_VERSION");
+    cached = resolve_boot_from_config();
+    if (!cached.ok) {
+      const std::string dir = default_app_data_dir(app_id);
+      if (dir.empty()) return;
+      std::string ver(ver_in);
+      if (ver.empty()) ver = detail::env_var("NV_APP_VERSION");
 #if defined(__OBJC__)
-    if (ver.empty()) {
-      NSDictionary* i = NSBundle.mainBundle.infoDictionary;
-      NSString* s = [NSString stringWithFormat:@"%@+%@", i[@"CFBundleShortVersionString"] ?: @"0.0.0", i[@"CFBundleVersion"] ?: @"0"];
-      if (const char* u = s.UTF8String; u != nullptr) ver = u;
-    }
+      if (ver.empty()) {
+        NSDictionary* i = NSBundle.mainBundle.infoDictionary;
+        NSString* s = [NSString stringWithFormat:@"%@+%@", i[@"CFBundleShortVersionString"] ?: @"0.0.0", i[@"CFBundleVersion"] ?: @"0"];
+        if (const char* u = s.UTF8String; u != nullptr) ver = u;
+      }
 #endif
-    cached = resolve_boot_slot(dir, ver, native_binary_fingerprint(extra_bin));
+      cached = resolve_boot_slot(dir, ver, native_binary_fingerprint(extra_bin));
+    }
     cached.activated = activate_boot_slot(cached);
   });
   return cached;
@@ -194,7 +239,9 @@ inline void boot_and_log(std::string_view extra_bin, const char* shell_tag) {
 
 inline bool mark_active_boot_healthy() noexcept {
   const BootSlotResult s = active_boot_slot();
-  return s.ok && !s.app_data_dir.empty() && nv_updater_mark_healthy_token(
+  if (!s.ok) return false;
+  if (s.from_config) return nv_updater_boot_mark_healthy() == 0;
+  return !s.app_data_dir.empty() && nv_updater_mark_healthy_token(
       detail::u8(s.app_data_dir), s.app_data_dir.size(), detail::u8(s.native_version), s.native_version.size(),
       detail::u8(s.native_fingerprint), s.native_fingerprint.size(), detail::u8(s.boot_token.slot), s.boot_token.slot.size(),
       detail::u8(s.boot_token.update_id), s.boot_token.update_id.size(), s.boot_token.generation) == 0;

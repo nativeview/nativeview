@@ -51,6 +51,7 @@ pub struct OtaSlotManager {
     pub(super) root: PathBuf,
     pub(super) state: SlotState,
     invalidated_on_open: bool,
+    pub(super) bound_boot_token: Option<BootToken>,
 }
 
 impl OtaSlotManager {
@@ -76,7 +77,7 @@ impl OtaSlotManager {
         Self::open_scoped(
             root_dir,
             "",
-            "stable",
+            "",
             native_version,
             0,
             None,
@@ -99,6 +100,7 @@ impl OtaSlotManager {
         let root = root_dir.as_ref().to_path_buf();
         ensure_layout(&root)?;
         let _lock = StateFileLock::acquire(&root)?;
+        let default_channel = if channel.is_empty() { "stable" } else { channel };
 
         let loaded = load_state_with_backup(&root)?;
         let (state, invalidated) = match loaded {
@@ -108,14 +110,17 @@ impl OtaSlotManager {
                     && (app_id.is_empty()
                         || existing.app_id.is_empty()
                         || existing.app_id == app_id)
-                    && (existing.channel == channel || existing.app_id.is_empty()) =>
+                    && (channel.is_empty()
+                        || existing.channel.is_empty()
+                        || existing.channel == channel
+                        || existing.app_id.is_empty()) =>
             {
                 let mut changed = false;
                 if existing.app_id.is_empty() && !app_id.is_empty() {
                     existing.app_id = app_id.to_owned();
                     changed = true;
                 }
-                if existing.channel != channel {
+                if !channel.is_empty() && existing.channel != channel {
                     existing.channel = channel.to_owned();
                     changed = true;
                 }
@@ -141,7 +146,7 @@ impl OtaSlotManager {
                 clear_dir_contents(&root.join("cwasm"))?;
                 let fresh = SlotState::fresh(
                     app_id,
-                    channel,
+                    default_channel,
                     native_version,
                     native_sequence,
                     native_artifact_sha256,
@@ -153,7 +158,7 @@ impl OtaSlotManager {
             None => {
                 let fresh = SlotState::fresh(
                     app_id,
-                    channel,
+                    default_channel,
                     native_version,
                     native_sequence,
                     native_artifact_sha256,
@@ -168,7 +173,15 @@ impl OtaSlotManager {
             root,
             state,
             invalidated_on_open: invalidated,
+            bound_boot_token: None,
         })
+    }
+
+    /// Returns the in-memory [`BootToken`] bound to this manager by the most recent boot or
+    /// hot-swap resolution, if any.
+    #[must_use]
+    pub fn bound_boot_token(&self) -> Option<&BootToken> {
+        self.bound_boot_token.as_ref()
     }
 
     /// Returns `true` if stale OTA slots were invalidated due to a native build upgrade on `open`.
@@ -368,6 +381,7 @@ impl OtaSlotManager {
         next_state.pending_slot = Some(target);
         next_state.boot_attempts = 0;
         next_state.generation = next_state.generation.saturating_add(1);
+        next_state.sync_ota_version();
         let _ = serialize_state_json_checked(&next_state)?;
 
         let stage_dir = self

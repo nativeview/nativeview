@@ -15,9 +15,12 @@ import { NvUpdaterPolicy } from './nv_updater_policy.generated.js';
  * @property {number} [schema_version]
  * @property {string} version
  * @property {string} [revision]
+ * @property {string} [code_revision]
  * @property {string} [cache_name]
  * @property {string} [strategy]
  * @property {string} [wasm_hash]
+ * @property {string} [js_hash]
+ * @property {string} [html_hash]
  * @property {string} [sw_hash]
  * @property {string} [assets_hash]
  * @property {string} [assets_manifest_url]
@@ -197,10 +200,15 @@ export class WebUpdaterHost {
       return noChange(next);
     }
 
-    const swChanged = prev.sw_hash !== next.sw_hash;
-    const wasmChanged = (prev.wasm_hash ?? prev.revision ?? null) !== (next.wasm_hash ?? next.revision ?? null);
+    const swChanged = (prev.sw_hash ?? null) !== (next.sw_hash ?? null);
+    const hasCodeRev = prev.code_revision !== undefined || next.code_revision !== undefined;
+    const codeRevChanged = hasCodeRev && (prev.code_revision ?? null) !== (next.code_revision ?? null);
+    const wasmChanged = hasCodeRev
+      ? (prev.wasm_hash ?? null) !== (next.wasm_hash ?? null)
+      : (prev.wasm_hash ?? prev.revision ?? null) !== (next.wasm_hash ?? next.revision ?? null);
+    const jsOrHtmlChanged = (prev.js_hash ?? null) !== (next.js_hash ?? null) || (prev.html_hash ?? null) !== (next.html_hash ?? null);
     const assetsChanged = prev.assets_hash !== next.assets_hash || prev.assets_manifest_url !== next.assets_manifest_url;
-    const codeChanged = swChanged || wasmChanged;
+    const codeChanged = codeRevChanged || swChanged || wasmChanged || jsOrHtmlChanged;
 
     if (!codeChanged && assetsChanged) {
       // Commit `_lastEtag` / `_lastManifest` ONLY after `_refreshAssetsLive` succeeds so failures retry.
@@ -219,7 +227,7 @@ export class WebUpdaterHost {
     this._lastManifest = next;
     const changed = codeChanged || prev.version !== next.version;
     /** @type {WebUpdateResult['kind']} */
-    const kind = swChanged ? 'service_worker' : (wasmChanged ? 'wasm' : (changed ? 'manifest' : 'none'));
+    const kind = (swChanged || codeRevChanged || jsOrHtmlChanged) ? 'service_worker' : (wasmChanged ? 'wasm' : (changed ? 'manifest' : 'none'));
     if (changed) this.onStateChange?.({ kind: 'manifest_changed', waiting: this.updateWaiting, manifest: next, assetOnly: false });
     return {
       available: changed, changed, kind,

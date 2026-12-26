@@ -14,10 +14,25 @@
 
 namespace nv::updater_apple {
 namespace {
-std::mutex g_mu; std::string g_id; std::atomic<uint64_t> g_bridge_gen{0u};
-int32_t on_check(void*) { const uint8_t o = detect_origin(); return (o == 1u || o == 2u) ? 0 : -1; }
-int32_t on_sheet(void*) { std::lock_guard<std::mutex> l(g_mu); return present_store_sheet(g_id); }
+std::mutex g_mu; std::string g_id; std::atomic<uint64_t> g_bridge_gen{0u}; std::atomic<StoreCheckHookFn> g_store_check_hook{nullptr};
+std::string resolve_app_store_id() {
+  { std::lock_guard<std::mutex> l(g_mu); if (!g_id.empty()) return g_id; }
+  if (auto* fn = reinterpret_cast<int32_t (*)(uint8_t*, size_t, size_t*)>(dlsym(RTLD_DEFAULT, "nv_updater_get_app_store_id"))) {
+    char buf[64]{}; size_t len = 0u;
+    if (fn(reinterpret_cast<uint8_t*>(buf), sizeof(buf), &len) == 0 && len > 0u && len <= sizeof(buf)) return std::string(buf, len);
+  }
+  return {};
+}
+int32_t on_check(void*) {
+  if (auto* hook = g_store_check_hook.load(std::memory_order_acquire)) return hook();
+  const uint8_t o = detect_origin(); if (o != 1u && o != 2u) return -1;
+  if (auto* sym = reinterpret_cast<int32_t (*)()>(dlsym(RTLD_DEFAULT, "nv_updater_apple_swift_check_store_update"))) return sym();
+  return -1;
+}
+int32_t on_sheet(void*) { return present_store_sheet(resolve_app_store_id()); }
 }  // namespace
+
+void register_store_check_hook(StoreCheckHookFn fn) noexcept { g_store_check_hook.store(fn, std::memory_order_release); }
 
 uint8_t detect_origin() noexcept {
   @autoreleasepool {
@@ -54,8 +69,7 @@ int32_t present_store_sheet(std::string_view app_store_id) noexcept {
 
 int32_t register_bridge(std::string_view app_store_id) noexcept {
   { std::lock_guard<std::mutex> l(g_mu); g_id.assign(app_store_id); }
-  auto* fn = reinterpret_cast<uint64_t (*)(const NvUpdatePlatformBridge*)>(dlsym(RTLD_DEFAULT, "nv_updater_register_platform_bridge"));
-  if (!fn) return 0;
+  auto* fn = reinterpret_cast<uint64_t (*)(const NvUpdatePlatformBridge*)>(dlsym(RTLD_DEFAULT, "nv_updater_register_platform_bridge")); if (!fn) return 0;
   NvUpdatePlatformBridge b{nullptr, &on_check, &on_sheet, nullptr};
   const uint64_t gen = fn(&b); if (gen == 0u) return -1;
   g_bridge_gen.store(gen, std::memory_order_release); return 0;

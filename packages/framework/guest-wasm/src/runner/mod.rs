@@ -249,6 +249,12 @@ impl WasmGuestApp {
         }
     }
 
+    /// Borrows the most recently rendered `NV02` wire buffer (zero-copy).
+    #[inline]
+    pub(crate) fn last_render_wire(&self) -> &[u8] {
+        &self.last_render_wire
+    }
+
     /// Delivers optional initial props (e.g. `route`) and eagerly renders + sanitizes the first
     /// `NV02` keyframe (`FrameId(1)`) off the UI thread so the first [`RuntimeApp::render_frame`]
     /// on the UI thread returns in O(1) with zero WASM crossings.

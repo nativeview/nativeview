@@ -10,16 +10,13 @@
 #endif
 
 namespace {
-
 struct JniBridgeCtx { JavaVM* vm; jclass cls; jmethodID check_mid; jmethodID present_mid; };
-std::mutex g_reg_mu;
-std::atomic<uint64_t> g_bridge_gen{0u};
+std::mutex g_reg_mu; std::atomic<uint64_t> g_bridge_gen{0u};
 
 template <typename Fn> Fn resolve_sym(const char* name) noexcept {
 #if defined(_WIN32)
   if (auto* p = reinterpret_cast<Fn>(::GetProcAddress(::GetModuleHandleW(nullptr), name))) return p;
-  HMODULE dll = ::GetModuleHandleW(L"nativeview_updater.dll");
-  return dll ? reinterpret_cast<Fn>(::GetProcAddress(dll, name)) : nullptr;
+  HMODULE dll = ::GetModuleHandleW(L"nativeview_updater.dll"); return dll ? reinterpret_cast<Fn>(::GetProcAddress(dll, name)) : nullptr;
 #else
   if (void* p = dlsym(RTLD_DEFAULT, name)) return reinterpret_cast<Fn>(p);
 #if defined(__APPLE__)
@@ -55,10 +52,8 @@ void destroy_jni_ctx(void* raw) noexcept {
 }
 
 int32_t call_kotlin_int(void* raw, jmethodID JniBridgeCtx::*mid_ptr) noexcept {
-  auto* ctx = static_cast<JniBridgeCtx*>(raw);
-  if (!ctx || !ctx->vm || !ctx->cls || !(ctx->*mid_ptr)) return -1;
-  JNIEnv* env = nullptr; bool attached = false;
-  if (!attach_env(ctx->vm, env, attached)) return -1;
+  auto* ctx = static_cast<JniBridgeCtx*>(raw); if (!ctx || !ctx->vm || !ctx->cls || !(ctx->*mid_ptr)) return -1;
+  JNIEnv* env = nullptr; bool attached = false; if (!attach_env(ctx->vm, env, attached)) return -1;
   const jint rc = env->CallStaticIntMethod(ctx->cls, ctx->*mid_ptr);
   if (env->ExceptionCheck()) env->ExceptionClear();
   if (attached) ctx->vm->DetachCurrentThread();
@@ -67,7 +62,6 @@ int32_t call_kotlin_int(void* raw, jmethodID JniBridgeCtx::*mid_ptr) noexcept {
 
 int32_t jni_check(void* ctx) { return call_kotlin_int(ctx, &JniBridgeCtx::check_mid); }
 int32_t jni_present(void* ctx) { return call_kotlin_int(ctx, &JniBridgeCtx::present_mid); }
-
 }  // namespace
 
 extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeRegisterBridge(JNIEnv* env, jobject) {
@@ -98,11 +92,19 @@ extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativ
 
 extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeReportProgress(
     JNIEnv* env, jobject, jstring update_id, jlong downloaded, jlong total, jboolean has_total, jboolean is_delta) {
-  auto* rep_fn = resolve_sym<int32_t (*)(const uint8_t*, size_t, uint64_t, uint64_t, uint8_t, uint8_t)>("nv_updater_report_platform_progress");
-  if (!rep_fn) return -2;
+  auto* rep_fn = resolve_sym<int32_t (*)(const uint8_t*, size_t, uint64_t, uint64_t, uint8_t, uint8_t)>("nv_updater_report_platform_progress"); if (!rep_fn) return -2;
   const char* utf = update_id ? env->GetStringUTFChars(update_id, nullptr) : nullptr;
   const size_t len = update_id ? static_cast<size_t>(env->GetStringUTFLength(update_id)) : 0u;
   const int32_t rc = rep_fn(reinterpret_cast<const uint8_t*>(utf), len, static_cast<uint64_t>(downloaded), static_cast<uint64_t>(total), has_total ? 1u : 0u, is_delta ? 1u : 0u);
-  if (utf) env->ReleaseStringUTFChars(update_id, utf);
-  return rc;
+  if (utf) env->ReleaseStringUTFChars(update_id, utf); return rc;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeSetEmbeddedConfigJson(
+    JNIEnv* env, jobject, jbyteArray json_bytes) {
+  auto* set_fn = resolve_sym<int32_t (*)(const uint8_t*, size_t)>("nv_updater_set_embedded_config_json"); if (!set_fn) return -2;
+  if (!json_bytes) return set_fn(nullptr, 0u);
+  const jsize len = env->GetArrayLength(json_bytes);
+  jbyte* ptr = len > 0 ? env->GetByteArrayElements(json_bytes, nullptr) : nullptr;
+  const int32_t rc = set_fn(reinterpret_cast<const uint8_t*>(ptr), len > 0 ? static_cast<size_t>(len) : 0u);
+  if (ptr) env->ReleaseByteArrayElements(json_bytes, ptr, JNI_ABORT); return rc;
 }

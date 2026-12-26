@@ -11,8 +11,8 @@ use std::sync::atomic::AtomicBool;
 use crate::error::UpdaterError;
 use crate::semver::SemVer;
 use crate::spec::{
-    ActiveSlotInfo, ApplyMode, InstallOrigin, UpdateCheckOptions, UpdateInfo, UpdateKind,
-    UpdatePhase,
+    ActiveSlotInfo, ApplyMode, InstallOrigin, PayloadFormat, UpdateCheckOptions, UpdateInfo,
+    UpdateKind, UpdatePhase,
 };
 
 /// Capability flags advertised by an [`UpdateProvider`].
@@ -146,6 +146,8 @@ pub struct StagedPayload {
     pub update_id: String,
     /// Update kind being applied.
     pub kind: UpdateKind,
+    /// Verified payload format of the update artifact.
+    pub format: PayloadFormat,
     /// Target semantic version.
     pub version: String,
     /// Monotonic sequence number.
@@ -287,12 +289,18 @@ impl UpdaterRouter {
     /// Evaluates eligible providers using independent OTA (`ota_ctx`) and native (`native_ctx`)
     /// release identity contexts so an app running OTA `2.0.0` (seq `100`) on native `1.0.0`
     /// (seq `1`) evaluates native updates and deltas against its native identity.
+    ///
+    /// Native and OTA candidates are ranked strictly within their own kind family (never comparing
+    /// SemVer or sequence numbers across native vs OTA namespaces) and reconciled by explicit
+    /// kind-aware policy (mandatory takes priority, otherwise native supersedes OTA so an
+    /// imminent native upgrade does not immediately invalidate a freshly downloaded OTA slot).
     pub fn check_with_native(
         &self,
         ota_ctx: &CheckContext,
         native_ctx: &CheckContext,
     ) -> Result<Option<UpdateInfo>, UpdaterError> {
-        let mut best: Option<UpdateInfo> = None;
+        let mut best_native: Option<UpdateInfo> = None;
+        let mut best_ota: Option<UpdateInfo> = None;
         let mut last_err: Option<UpdaterError> = None;
 
         for provider in &self.providers {
@@ -312,8 +320,12 @@ impl UpdaterRouter {
                     if ctx.is_blacklisted(&candidate.update_id) {
                         continue;
                     }
-                    if is_better_candidate(&candidate, best.as_ref()) {
-                        best = Some(candidate);
+                    if is_ota_kind(candidate.kind) {
+                        if is_better_same_family_candidate(&candidate, best_ota.as_ref()) {
+                            best_ota = Some(candidate);
+                        }
+                    } else if is_better_same_family_candidate(&candidate, best_native.as_ref()) {
+                        best_native = Some(candidate);
                     }
                 }
                 Ok(None) => {}
@@ -323,8 +335,9 @@ impl UpdaterRouter {
             }
         }
 
-        if best.is_some() {
-            Ok(best)
+        let selected = select_across_kinds(best_native, best_ota);
+        if selected.is_some() {
+            Ok(selected)
         } else if let Some(err) = last_err {
             Err(err)
         } else {
@@ -378,19 +391,43 @@ impl UpdaterRouter {
         Ok(None)
     }
 
-    /// Calls `confirm_healthy` on the first applier that accepts it.
+    /// Calls `confirm_healthy` across ALL registered appliers so OTA and native desktop swap
+    /// health markers are confirmed independently (never early-returning after the first applier).
     pub fn confirm_healthy(&self) -> Result<ActiveSlotInfo, UpdaterError> {
-        let mut last_err = None;
+        self.confirm_healthy_filtered(|_| true)
+    }
+
+    /// Calls `confirm_healthy` across all registered appliers matching `predicate`.
+    pub fn confirm_healthy_filtered(
+        &self,
+        mut predicate: impl FnMut(&dyn UpdateApplier) -> bool,
+    ) -> Result<ActiveSlotInfo, UpdaterError> {
+        let mut confirmed: Option<ActiveSlotInfo> = None;
+        let mut first_err: Option<UpdaterError> = None;
         for applier in &self.appliers {
+            if !predicate(&**applier) {
+                continue;
+            }
             match applier.confirm_healthy() {
-                Ok(slot) => return Ok(slot),
+                Ok(slot) => {
+                    if confirmed.is_none() {
+                        confirmed = Some(slot);
+                    }
+                }
                 Err(UpdaterError::Unsupported(_)) => {}
-                Err(err) => last_err = Some(err),
+                Err(err) => {
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                }
             }
         }
-        Err(last_err.unwrap_or_else(|| {
+        if let Some(err) = first_err {
+            return Err(err);
+        }
+        confirmed.ok_or_else(|| {
             UpdaterError::Unsupported("no UpdateApplier handles confirm_healthy".into())
-        }))
+        })
     }
 }
 
@@ -408,7 +445,11 @@ fn kind_matches_options(kind: UpdateKind, opts: &UpdateCheckOptions) -> bool {
     }
 }
 
-fn is_better_candidate(candidate: &UpdateInfo, current_best: Option<&UpdateInfo>) -> bool {
+const fn is_ota_kind(kind: UpdateKind) -> bool {
+    matches!(kind, UpdateKind::Ota | UpdateKind::WebServiceWorker)
+}
+
+fn is_better_same_family_candidate(candidate: &UpdateInfo, current_best: Option<&UpdateInfo>) -> bool {
     let Some(best) = current_best else {
         return true;
     };
@@ -421,6 +462,28 @@ fn is_better_candidate(candidate: &UpdateInfo, current_best: Option<&UpdateInfo>
     ) {
         (Ok(cv), Ok(bv)) if cv != bv => cv > bv,
         _ => candidate.sequence > best.sequence,
+    }
+}
+
+/// Kind-aware selection between the best native/store candidate and the best OTA candidate.
+/// Never compares SemVer or sequence numbers across native vs OTA release namespaces.
+fn select_across_kinds(
+    native: Option<UpdateInfo>,
+    ota: Option<UpdateInfo>,
+) -> Option<UpdateInfo> {
+    match (native, ota) {
+        (Some(n), None) => Some(n),
+        (None, Some(o)) => Some(o),
+        (None, None) => None,
+        (Some(n), Some(o)) => {
+            if n.mandatory != o.mandatory {
+                if n.mandatory { Some(n) } else { Some(o) }
+            } else {
+                // Both are equally mandatory/optional: native host upgrades supersede OTA slots
+                // (invalidating them on launch), so apply native first.
+                Some(n)
+            }
+        }
     }
 }
 

@@ -5,10 +5,12 @@
 
 pub mod manifest;
 pub mod sparkle;
+pub mod store;
 pub mod tauri;
 
 pub use manifest::{NvManifestMode, NvManifestProvider, SignedEnvelope, parse_signed_envelope};
 pub use sparkle::{SparkleAppcastProvider, SparkleEnclosure, SparkleItem, parse_appcast_xml};
+pub use store::{PlatformStoreProvider, StoreProbeFn, is_store_origin};
 pub use tauri::{
     ParsedTauriSignature, TauriJsonProvider, TauriManifest, TauriPlatformEntry,
     parse_tauri_manifest, parse_tauri_or_minisign_signature, sign_minisign_prehashed_from_seed,

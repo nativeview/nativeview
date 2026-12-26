@@ -14,7 +14,11 @@ public enum AppleDistributionOrigin: UInt8, Sendable, Equatable {
     case standalone = 0, macAppStore = 1, iosAppStore = 2, homebrew = 6, appTranslocation = 7, testFlight = 100, enterprise = 101
 }
 public protocol NvSparkleAdapter: AnyObject, Sendable { func checkForUpdates() -> Bool; func presentUpdateSheet() -> Bool }
-private final class SyncLookupBox: @unchecked Sendable { var version: String? }
+private final class SyncLookupBox: @unchecked Sendable {
+    private let lock = NSLock(); private var timedOut = false; private var version: String?
+    func complete(_ v: String?) { lock.withLock { if !timedOut { version = v } } }
+    func finishOrTimeout() -> String? { lock.withLock { timedOut = true; return version } }
+}
 
 public final class AppleUpdaterHost: @unchecked Sendable {
     public static let shared = AppleUpdaterHost()
@@ -24,63 +28,49 @@ public final class AppleUpdaterHost: @unchecked Sendable {
     private let lock = NSLock(), registrationLock = NSLock()
     private var appStoreId = "", bundleId = Bundle.main.bundleIdentifier ?? "", currentVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
     private var discoveredVersion: String?, sparkleAdapter: (any NvSparkleAdapter)?, urlSession: URLSession = .shared, bridgeGeneration: UInt64 = 0
-    var registerBridgeOverride: RegisterFn?; var unregisterBridgeGenOverride: UnregisterGenFn?
+    var registerBridgeOverride: RegisterFn?; var unregisterBridgeGenOverride: UnregisterGenFn?; var lookupTimeoutSeconds: TimeInterval = 5
 
     public init() {}
     public var latestStoreVersion: String? { lock.withLock { discoveredVersion } }
     public func registerSparkleBridge(_ adapter: (any NvSparkleAdapter)?) { lock.withLock { sparkleAdapter = adapter } }
     public func configure(appStoreId: String, bundleId: String? = nil, currentVersion: String? = nil, session: URLSession? = nil) {
-        lock.withLock {
-            self.appStoreId = appStoreId; self.discoveredVersion = nil
-            if let bundleId { self.bundleId = bundleId }; if let currentVersion { self.currentVersion = currentVersion }; if let session { self.urlSession = session }
-        }
+        lock.withLock { self.appStoreId = appStoreId; self.discoveredVersion = nil; if let bundleId { self.bundleId = bundleId }; if let currentVersion { self.currentVersion = currentVersion }; if let session { self.urlSession = session } }
     }
     public static func isValidAppStoreId(_ id: String) -> Bool { !id.isEmpty && id.utf8.allSatisfy { $0 >= 48 && $0 <= 57 } }
 
     public static func classifyOrigin(isIOS: Bool, bundlePath: String, receiptLastComponent: String?, hasMasReceipt: Bool, hasEmbeddedProvision: Bool) -> AppleDistributionOrigin {
         if isIOS { return receiptLastComponent == "sandboxReceipt" ? .testFlight : (hasEmbeddedProvision ? .enterprise : .iosAppStore) }
         if bundlePath.contains("/AppTranslocation/") { return .appTranslocation }
-        if hasMasReceipt { return .macAppStore }
-        return (bundlePath.contains("/Caskroom/") || bundlePath.contains("/Cellar/")) ? .homebrew : .standalone
+        return hasMasReceipt ? .macAppStore : ((bundlePath.contains("/Caskroom/") || bundlePath.contains("/Cellar/")) ? .homebrew : .standalone)
     }
 
     public func detectOrigin(bundle: Bundle = .main) -> AppleDistributionOrigin {
         let p = bundle.bundlePath, mas = FileManager.default.fileExists(atPath: (p as NSString).appendingPathComponent("Contents/_MASReceipt/receipt")), prov = bundle.path(forResource: "embedded", ofType: "mobileprovision") != nil
         #if os(iOS)
-        let isIOS = true
+        return Self.classifyOrigin(isIOS: true, bundlePath: p, receiptLastComponent: bundle.appStoreReceiptURL?.lastPathComponent, hasMasReceipt: mas, hasEmbeddedProvision: prov)
         #else
-        let isIOS = false
+        return Self.classifyOrigin(isIOS: false, bundlePath: p, receiptLastComponent: bundle.appStoreReceiptURL?.lastPathComponent, hasMasReceipt: mas, hasEmbeddedProvision: prov)
         #endif
-        return Self.classifyOrigin(isIOS: isIOS, bundlePath: p, receiptLastComponent: bundle.appStoreReceiptURL?.lastPathComponent, hasMasReceipt: mas, hasEmbeddedProvision: prov)
     }
 
     public static func storeURL(appStoreId: String, isIOS: Bool) -> URL? { isValidAppStoreId(appStoreId) ? URL(string: "\(isIOS ? "itms-apps" : "macappstore")://itunes.apple.com/app/id\(appStoreId)") : nil }
-    public static func lookupURL(bundleId: String) -> URL? {
-        guard !bundleId.isEmpty else { return nil }
-        var c = URLComponents(); c.scheme = "https"; c.host = "itunes.apple.com"; c.path = "/lookup"; c.queryItems = [URLQueryItem(name: "bundleId", value: bundleId)]; return c.url
-    }
+    public static func lookupURL(bundleId: String) -> URL? { guard !bundleId.isEmpty else { return nil }; var c = URLComponents(); c.scheme = "https"; c.host = "itunes.apple.com"; c.path = "/lookup"; c.queryItems = [URLQueryItem(name: "bundleId", value: bundleId)]; return c.url }
 
     public static func isNewerSemVer(_ candidate: String, than current: String) -> Bool {
         func parse(_ raw: String) -> ([UInt64], [String])? {
             let t = raw.trimmingCharacters(in: .whitespacesAndNewlines), noV = (t.first == "v" || t.first == "V") ? String(t.dropFirst()) : t
             let split = noV.split(separator: "+", maxSplits: 1)[0].split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
-            let parts = split[0].split(separator: "."), nums = parts.compactMap { UInt64($0) }
-            guard !nums.isEmpty, nums.count == parts.count, nums.count <= 3 else { return nil }
+            let parts = split[0].split(separator: "."), nums = parts.compactMap { UInt64($0) }; guard !nums.isEmpty, nums.count == parts.count, nums.count <= 3 else { return nil }
             return ([nums[0], nums.count > 1 ? nums[1] : 0, nums.count > 2 ? nums[2] : 0], split.count > 1 ? split[1].split(separator: ".").map(String.init) : [])
         }
         guard let (aCore, aPre) = parse(candidate), let (bCore, bPre) = parse(current) else { return false }
         for i in 0..<3 where aCore[i] != bCore[i] { return aCore[i] > bCore[i] }
         if aPre.isEmpty != bPre.isEmpty { return aPre.isEmpty }
-        for (x, y) in zip(aPre, bPre) where x != y {
-            switch (UInt64(x), UInt64(y)) { case let (nx?, ny?): return nx > ny; case (_?, nil): return false; case (nil, _?): return true; case (nil, nil): return x > y }
-        }
+        for (x, y) in zip(aPre, bPre) where x != y { switch (UInt64(x), UInt64(y)) { case let (nx?, ny?): return nx > ny; case (_?, nil): return false; case (nil, _?): return true; case (nil, nil): return x > y } }
         return aPre.count > bPre.count
     }
 
-    private static func parseLookupVersion(_ data: Data, currentVersion: String) -> String? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let v = (obj["results"] as? [[String: Any]])?.first?["version"] as? String else { return nil }
-        return isNewerSemVer(v, than: currentVersion) ? v : nil
-    }
+    private static func parseLookupVersion(_ data: Data, currentVersion: String) -> String? { guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let v = (obj["results"] as? [[String: Any]])?.first?["version"] as? String else { return nil }; return isNewerSemVer(v, than: currentVersion) ? v : nil }
 
     public func lookupAppStoreVersion(bundleId: String, currentVersion: String, session: URLSession? = nil) async throws -> String? {
         guard let url = Self.lookupURL(bundleId: bundleId) else { return nil }
@@ -95,8 +85,9 @@ public final class AppleUpdaterHost: @unchecked Sendable {
         guard !bid.isEmpty, !cur.isEmpty, let url = Self.lookupURL(bundleId: bid) else { return false }
         if Thread.isMainThread { Task { _ = try? await self.lookupAppStoreVersion(bundleId: bid, currentVersion: cur, session: sess) }; return false }
         let sem = DispatchSemaphore(value: 0), box = SyncLookupBox()
-        sess.dataTask(with: url) { data, _, _ in if let data { box.version = Self.parseLookupVersion(data, currentVersion: cur) }; sem.signal() }.resume()
-        _ = sem.wait(timeout: .now() + .seconds(5)); lock.withLock { discoveredVersion = box.version }; return box.version != nil
+        let task = sess.dataTask(with: url) { data, _, _ in box.complete(data.flatMap { Self.parseLookupVersion($0, currentVersion: cur) }); sem.signal() }
+        task.resume(); let waitRes = sem.wait(timeout: .now() + lookupTimeoutSeconds); let found = box.finishOrTimeout()
+        if waitRes == .timedOut { task.cancel() }; lock.withLock { discoveredVersion = found }; return found != nil
     }
 
     @discardableResult public func presentStoreSheet() -> Bool {

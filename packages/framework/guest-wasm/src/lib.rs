@@ -14,6 +14,10 @@ pub mod error;
 /// Origin manifest discovery, `JsonScanner` parsing, streaming bounded decompression, Ed25519
 /// verification, and content-addressed `.wasm` caching.
 pub mod manifest;
+/// Real OTA WASM guest boot session, authenticated [`ota_host::VerifiedSlotAssetSource`], and
+/// transactional [`ota_host::WasmGuestHotSwapHooks`].
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ota_host;
 /// Cryptographic `OriginId`, explicit Direct-FFI policy matrix, [`policy::PermissionStore`],
 /// and [`policy::OriginPolicyProxy`].
 pub mod policy;
@@ -32,6 +36,8 @@ pub use manifest::{
     ManifestPermissions, NormalizedTargetUrl, OriginCacheEviction, RouteEntry, TrustTier,
     WasmAssetSpec, WasmCache,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use ota_host::{OtaBootSession, VerifiedSlotAssetSource, WasmGuestHotSwapHooks};
 pub use policy::{
     lookup_module_policy, Capability, ClearOriginReport, ModulePolicyEntry, OriginId,
     OriginPolicyConfig, OriginPolicyProxy, PermissionDecision, PermissionStore, PolicyTier,

@@ -127,12 +127,12 @@ pub fn compute_window_log(base_len: usize, target_len: usize) -> u32 {
     bits.clamp(20, MAX_WINDOW_LOG)
 }
 
-/// Generates a verifiable `NVDELTA1` binary patch transforming `base` into `target` using zstd
+/// Encodes a verifiable `NVDELTA1` binary patch transforming `base` into `target` using zstd
 /// `CCtx::ref_prefix` + Long Distance Matching (`level` defaults cleanly to `9`).
 ///
 /// Enforces [`MAX_DELTA_BASE_BYTES`] and [`MAX_DELTA_TARGET_BYTES`] identically to [`apply_delta`]
 /// so the encoder can never emit a delta its decoder rejects.
-pub fn create_delta(base: &[u8], target: &[u8], level: i32) -> Result<Vec<u8>, UpdaterError> {
+pub fn encode_nvdelta(base: &[u8], target: &[u8], level: i32) -> Result<Vec<u8>, UpdaterError> {
     validate_delta_sizes(base.len() as u64, target.len() as u64)?;
     let window_log = compute_window_log(base.len(), target.len());
     let base_sha256 = sha256_bytes(base);
@@ -166,9 +166,14 @@ pub fn create_delta(base: &[u8], target: &[u8], level: i32) -> Result<Vec<u8>, U
     Ok(out)
 }
 
-/// Alias for [`create_delta`] preserving backwards-compatible call sites.
+/// Alias for [`encode_nvdelta`].
+pub fn create_delta(base: &[u8], target: &[u8], level: i32) -> Result<Vec<u8>, UpdaterError> {
+    encode_nvdelta(base, target, level)
+}
+
+/// Alias for [`encode_nvdelta`].
 pub fn generate_delta(base: &[u8], target: &[u8], level: i32) -> Result<Vec<u8>, UpdaterError> {
-    create_delta(base, target, level)
+    encode_nvdelta(base, target, level)
 }
 
 /// Reconstructs the target bytes from `base` and an `NVDELTA1` `delta` buffer, verifying both

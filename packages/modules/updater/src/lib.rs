@@ -48,6 +48,7 @@ pub mod native;
 pub mod ota;
 /// Single-source [`UPDATER_POLICY`](policy::UPDATER_POLICY) limits.
 pub mod policy;
+mod payload_format;
 /// Built-in [`UpdateProvider`](spi::UpdateProvider) feed adapters.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod providers;
@@ -64,11 +65,14 @@ pub mod transport;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use config::{
-    SparkleRuntimeConfig, UPDATER_CONFIG_FILENAME, UPDATER_CONFIG_PATH_ENV, UpdaterRuntimeConfig,
-    build_production_engine, build_production_engine_from_config,
+    CanonicalOtaScope, SparkleRuntimeConfig, UPDATER_CONFIG_FILENAME, UPDATER_CONFIG_PATH_ENV,
+    UpdaterRuntimeConfig, build_production_engine, build_production_engine_from_config,
     build_production_engine_from_config_with_fetcher, build_production_engine_or_failed,
     default_native_build_fingerprint, default_os_data_dir, generate_random_uuid_v4,
-    load_or_create_install_id, production_host_abi_info,
+    load_or_create_install_id, nv_updater_get_app_store_id, nv_updater_get_msix_appinstaller_uri,
+    nv_updater_set_embedded_config_json, production_host_abi_info, publish_runtime_store_hints,
+    resolve_canonical_ota_scope, resolve_installed_target, runtime_app_store_id,
+    runtime_msix_appinstaller_uri, set_embedded_config_json,
 };
 pub use crypto::{
     NATIVE_MANIFEST_DOMAIN, OTA_MANIFEST_DOMAIN, TrustedPublicKey, in_rollout, rollout_bucket,
@@ -89,8 +93,14 @@ pub use native::{
     register_platform_bridge_with_destructor, unregister_platform_bridge,
     unregister_platform_bridge_gen,
 };
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+pub use native::{MAX_DELTA_TARGET_BYTES, encode_nvdelta};
 #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
-pub use ota::{BootToken, OtaSlotApplier};
+pub use ota::{
+    BootToken, OtaSlotApplier, active_process_boot_token, clear_process_boot_tokens,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use providers::PlatformStoreProvider;
 pub use policy::{
     DEFAULT_HEALTH_WATCHDOG_MS, MAX_BLACKLIST_ENTRIES, MAX_BOOT_ATTEMPTS, MAX_MANIFEST_BYTES,
     MAX_OTA_ASSET_BYTES, MAX_STATE_FILE_BYTES, MAX_WASM_BYTES, MIN_CHECK_INTERVAL_MS,
@@ -111,8 +121,8 @@ pub use spec::{
     NV_MOD_UPDATER_METHOD_CHECK, NV_MOD_UPDATER_METHOD_CURRENT_STATE,
     NV_MOD_UPDATER_METHOD_DOWNLOAD, NV_MOD_UPDATER_METHOD_MARK_HEALTHY,
     NV_MOD_UPDATER_METHOD_ROLLBACK, NV_MOD_UPDATER_SCHEMA_HASH, NV_MOD_UPDATER_SERVICE_ID,
-    UpdateCheckOptions, UpdateInfo, UpdateKind, UpdatePhase, UpdateProgress, UpdateStateEvent,
-    UpdaterHybrid,
+    PayloadFormat, UpdateCheckOptions, UpdateInfo, UpdateKind, UpdatePhase, UpdateProgress,
+    UpdateStateEvent, UpdaterHybrid,
 };
 pub use spi::{
     ApplyOutcome, CheckContext, FeedFetcher, HostAbiInfo, PayloadStager, ProviderCapabilities,

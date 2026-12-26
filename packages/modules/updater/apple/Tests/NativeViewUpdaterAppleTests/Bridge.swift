@@ -228,6 +228,45 @@ final class UpdaterAppleBridgeTests: XCTestCase {
         let upToDate = await Task.detached { host.checkStoreUpdate() }.value
         XCTAssertFalse(upToDate)
     }
+
+    func testSyncStoreCheckTimeoutDoesNotRaceWithLateCompletion() async {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [DelayedLookupURLProtocol.self]
+        let session = URLSession(configuration: cfg)
+
+        DelayedLookupURLProtocol.delaySeconds = 0.25
+        DelayedLookupURLProtocol.payload = #"{"resultCount":1,"results":[{"version":"9.9.9"}]}"#.data(using: .utf8)!
+        let host = AppleUpdaterHost()
+        host.lookupTimeoutSeconds = 0.05
+        host.configure(appStoreId: "123456789", bundleId: "com.acme.timeout", currentVersion: "1.0.0", session: session)
+
+        let timedOutResult = await Task.detached { host.checkStoreUpdate() }.value
+        XCTAssertFalse(timedOutResult)
+        XCTAssertNil(host.latestStoreVersion)
+
+        // Wait past the delayed completion so the late callback executes and verifies no race/mutation.
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        XCTAssertNil(host.latestStoreVersion)
+    }
+}
+
+private final class DelayedLookupURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var delaySeconds: TimeInterval = 0.2
+    nonisolated(unsafe) static var payload = Data()
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let reqUrl = request.url!
+        let body = Self.payload
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.delaySeconds) { [weak self] in
+            guard let self else { return }
+            let resp = HTTPURLResponse(url: reqUrl, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            self.client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocol(self, didLoad: body)
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+    override func stopLoading() {}
 }
 
 private enum FakeRegistry {

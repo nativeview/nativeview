@@ -11,6 +11,11 @@ pub mod state;
 mod verify;
 
 pub use applier::OtaSlotApplier;
+pub use boot::{
+    PreviewBootSlot, ProcessBootBinding, active_process_boot_token,
+    active_process_boot_token_for_root, bind_process_boot_token, clear_process_boot_tokens,
+    latest_process_boot_binding,
+};
 pub use compliance::{
     BANNED_NATIVE_EXTENSIONS, detect_native_binary_magic, validate_ota_asset,
     validate_ota_rel_path, validate_ota_wasm,

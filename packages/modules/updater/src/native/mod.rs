@@ -4,10 +4,14 @@ pub mod applier;
 pub mod bridge;
 #[cfg(feature = "native")]
 pub mod delta;
+pub mod materialize;
 pub mod origin;
 pub mod stager;
 pub mod swap;
+#[cfg(feature = "native")]
+mod tar_extract;
 pub mod verify;
+mod zip_extract;
 
 pub use applier::{DesktopSwapApplier, default_swap_target_kind};
 pub use bridge::{
@@ -25,8 +29,13 @@ pub use bridge::{
 #[cfg(feature = "native")]
 pub use delta::{
     DeltaHeader, MAX_DELTA_BASE_BYTES, MAX_DELTA_TARGET_BYTES, NVDELTA_MAGIC, NVDELTA_VERSION,
-    apply_delta, apply_delta_files, apply_delta_with_fallback, create_delta, generate_delta,
-    parse_delta_header, validate_delta_sizes,
+    apply_delta, apply_delta_files, apply_delta_with_fallback, create_delta, encode_nvdelta,
+    generate_delta, parse_delta_header, validate_delta_sizes,
+};
+pub use materialize::{
+    MAX_EXTRACTED_FILES, MAX_EXTRACTED_TOTAL_BYTES, MAX_SINGLE_FILE_BYTES, MaterializedPayload,
+    detect_archive_magic, has_native_executable_magic, materialize_native_payload,
+    validate_raw_executable_file,
 };
 pub use origin::{
     HostOsKind, OriginProbe, SystemOriginProbe, detect_current_origin, detect_install_origin,

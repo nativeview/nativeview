@@ -20,7 +20,7 @@ use crate::ota::manifest::{OtaManifest, parse_and_verify_ota_payload};
 use crate::policy::MAX_MANIFEST_BYTES;
 use crate::semver::SemVer;
 use crate::spi::{CheckContext, FeedFetcher, ProviderCapabilities, UpdateProvider};
-use crate::spec::{UpdateInfo, UpdateKind};
+use crate::spec::{PayloadFormat, UpdateInfo, UpdateKind};
 
 /// Selects whether [`NvManifestProvider`] parses a native release manifest or an OTA manifest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,6 +238,7 @@ impl NvManifestProvider {
             None => (None, None, None),
         };
 
+        let format = PayloadFormat::resolve(platform.format.as_deref(), &platform.url);
         Ok(Some(UpdateInfo {
             update_id: format!("native-{}-{}", manifest.version, manifest.sequence),
             kind,
@@ -257,6 +258,7 @@ impl NvManifestProvider {
             assets_url: None,
             assets_sha256_hex: None,
             provider_id: self.id.clone(),
+            format,
         }))
     }
 
@@ -273,19 +275,29 @@ impl NvManifestProvider {
             return Ok(None);
         }
 
-        let current_ver = SemVer::parse(&ctx.current_version)?;
         let candidate_ver = SemVer::parse(&ota.version)?;
         if candidate_ver.is_prerelease() && !ctx.options.allow_prerelease {
             return Ok(None);
         }
-        if ota.sequence < ctx.current_sequence || candidate_ver < current_ver {
+        // Only compare against an existing OTA version when an OTA slot has actually been
+        // installed (`!ctx.current_version.is_empty()`). Before the first OTA, `ota_version` is
+        // `None` (empty) and must NEVER be compared against `native_version`.
+        if !ctx.current_version.trim().is_empty() {
+            let current_ver = SemVer::parse(&ctx.current_version)?;
+            if ota.sequence < ctx.current_sequence || candidate_ver < current_ver {
+                return Err(UpdaterError::DowngradeRejected {
+                    candidate: format!("{} (seq {})", ota.version, ota.sequence),
+                    current: format!("{} (seq {})", ctx.current_version, ctx.current_sequence),
+                });
+            }
+            if ota.sequence == ctx.current_sequence && candidate_ver == current_ver {
+                return Ok(None);
+            }
+        } else if ota.sequence < ctx.current_sequence {
             return Err(UpdaterError::DowngradeRejected {
                 candidate: format!("{} (seq {})", ota.version, ota.sequence),
-                current: format!("{} (seq {})", ctx.current_version, ctx.current_sequence),
+                current: format!("seq {}", ctx.current_sequence),
             });
-        }
-        if ota.sequence == ctx.current_sequence && candidate_ver == current_ver {
-            return Ok(None);
         }
 
         let release_key = format!("ota:{}:{}", ota.version, ota.sequence);
@@ -314,6 +326,7 @@ impl NvManifestProvider {
                     assets_url: None,
                     assets_sha256_hex: None,
                     provider_id: self.id.clone(),
+                    format: PayloadFormat::Unknown,
                 }));
             }
             return Err(abi_err);
@@ -338,6 +351,7 @@ impl NvManifestProvider {
             assets_url: ota.assets_url,
             assets_sha256_hex: ota.assets_sha256,
             provider_id: self.id.clone(),
+            format: PayloadFormat::RawBinary,
         }))
     }
 }
@@ -384,6 +398,7 @@ struct NativePlatformEntry {
     url: String,
     sha256: String,
     size_bytes: u64,
+    format: Option<String>,
     deltas: Vec<NativeDeltaEntry>,
 }
 
@@ -490,6 +505,7 @@ fn parse_platform_entry(
     let mut url = None;
     let mut sha256 = None;
     let mut size_bytes = 0u64;
+    let mut format = None;
     let mut deltas = Vec::new();
 
     while let Some(key) = s.next_key()? {
@@ -497,6 +513,13 @@ fn parse_platform_entry(
             "url" => url = Some(s.parse_str()?.into_owned()),
             "sha256" => sha256 = Some(s.parse_str()?.into_owned()),
             "size_bytes" | "size" => size_bytes = s.parse_u64()?,
+            "format" => {
+                if s.peek_kind()? == JsonValueKind::Null {
+                    s.parse_null()?;
+                } else {
+                    format = Some(s.parse_str()?.into_owned());
+                }
+            }
             "deltas" => {
                 s.begin_object()?;
                 while let Some(from_version) = s.next_key()? {
@@ -517,6 +540,7 @@ fn parse_platform_entry(
         sha256: sha256
             .ok_or_else(|| UpdaterError::InvalidArg("platform entry missing `sha256`".into()))?,
         size_bytes,
+        format,
         deltas,
     })
 }

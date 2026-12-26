@@ -1,10 +1,12 @@
 //! OS-native bundle signature verification (`codesign` Team ID / designated requirement pinning on
 //! macOS, fail-closed Authenticode PE verification across `.exe`/`.dll` files on Windows).
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::error::UpdaterError;
+use crate::native::materialize::{detect_archive_magic, has_native_executable_magic};
 use crate::native::swap::SwapTargetKind;
 
 /// Injectable verification & quarantine hook so live tests and unit tests can verify code
@@ -316,14 +318,41 @@ impl SwapVerifier for OsSwapVerifier {
             SwapTargetKind::MacOsAppBundle => {
                 verify_macos_bundle_pinned(staged_path, current_macos_bundle_path().as_deref(), false)
             }
-            SwapTargetKind::LinuxAppImageOrBinary => {
+            SwapTargetKind::LinuxAppImage | SwapTargetKind::LinuxAppImageOrBinary => {
+                verify_linux_executable_file(staged_path)
+            }
+            SwapTargetKind::SingleBinary => {
                 if !staged_path.is_file() {
                     return Err(UpdaterError::InvalidArg(format!(
-                        "Linux staged artifact `{}` must be a regular file",
+                        "staged single binary `{}` must be a regular file",
                         staged_path.display()
                     )));
                 }
-                Ok(())
+                #[cfg(target_os = "linux")]
+                {
+                    verify_linux_executable_file(staged_path)
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    verify_windows_pe_file(staged_path)
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+                {
+                    let head = read_file_head(staged_path)?;
+                    if let Some(kind) = detect_archive_magic(&head) {
+                        return Err(UpdaterError::InvalidArg(format!(
+                            "staged single binary `{}` is a compressed {kind}",
+                            staged_path.display()
+                        )));
+                    }
+                    if !has_native_executable_magic(&head) && !head.starts_with(b"#!") {
+                        return Err(UpdaterError::InvalidArg(format!(
+                            "staged single binary `{}` lacks valid executable magic",
+                            staged_path.display()
+                        )));
+                    }
+                    Ok(())
+                }
             }
             SwapTargetKind::WindowsStagedDir => {
                 let targets = if staged_path.is_dir() {
@@ -374,5 +403,64 @@ impl SwapVerifier for OsSwapVerifier {
         }
         let _ = staged_path;
         Ok(())
+    }
+}
+
+fn read_file_head(path: &Path) -> Result<Vec<u8>, UpdaterError> {
+    let mut f = File::open(path)?;
+    let mut buf = vec![0u8; 512];
+    let n = f.read(&mut buf)?;
+    buf.truncate(n);
+    Ok(buf)
+}
+
+/// Validates that a Linux staged artifact is a regular ELF (`\x7fELF`) executable or `#!` script
+/// and rejects compressed archives (zstd, gzip, zip, tar).
+pub fn verify_linux_executable_file(staged_path: &Path) -> Result<(), UpdaterError> {
+    if !staged_path.is_file() {
+        return Err(UpdaterError::InvalidArg(format!(
+            "Linux staged artifact `{}` must be a regular file",
+            staged_path.display()
+        )));
+    }
+    let head = read_file_head(staged_path)?;
+    if let Some(kind) = detect_archive_magic(&head) {
+        return Err(UpdaterError::InvalidArg(format!(
+            "Linux preflight rejected compressed {kind} at `{}` (extract archive before swap)",
+            staged_path.display()
+        )));
+    }
+    let is_elf = head.len() >= 4 && &head[0..4] == b"\x7fELF";
+    let is_shebang = head.len() >= 2 && &head[0..2] == b"#!";
+    if !is_elf && !is_shebang {
+        return Err(UpdaterError::InvalidArg(format!(
+            "Linux staged artifact `{}` must have valid ELF (`\\x7fELF`) or `#!` magic",
+            staged_path.display()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn verify_windows_pe_file(staged_path: &Path) -> Result<(), UpdaterError> {
+    let head = read_file_head(staged_path)?;
+    if let Some(kind) = detect_archive_magic(&head) {
+        return Err(UpdaterError::InvalidArg(format!(
+            "Windows preflight rejected compressed {kind} at `{}`",
+            staged_path.display()
+        )));
+    }
+    if !has_native_executable_magic(&head) {
+        return Err(UpdaterError::InvalidArg(format!(
+            "Windows staged binary `{}` lacks valid PE (`MZ`) magic",
+            staged_path.display()
+        )));
+    }
+    match crate::native::bridge::platform_bridge_verify_os_signature(staged_path)? {
+        Some(()) => Ok(()),
+        None => Err(UpdaterError::InvalidSignature(format!(
+            "no OS signature verifier bridge registered for `{}`",
+            staged_path.display()
+        ))),
     }
 }

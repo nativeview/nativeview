@@ -1,8 +1,9 @@
 //! Minimal C ABI boot-resolution and health-confirmation entry points for native hosts.
 //!
-//! Lets Swift, Kotlin, and C++ hosts resolve the active/pending OTA slot and confirm boot health
-//! (including generation-bound [`BootToken`] verification via `nv_updater_mark_healthy_token`)
-//! without duplicating any slot logic (`HOST_PROD_LOC`).
+//! Lets Swift, Kotlin, and C++ hosts resolve the active/pending OTA slot using the single-sourced
+//! Rust config scope (`nv_updater_boot_resolve_from_config`), preflights ALL caller output buffers
+//! BEFORE mutating `boot_attempts`, and enforces exact [`BootToken`] confirmation on
+//! `nv_updater_boot_mark_healthy` / `nv_updater_mark_healthy_token`.
 
 use core::slice;
 use std::path::Path;
@@ -11,9 +12,64 @@ use std::sync::Arc;
 use nativeview_abi::{NvHostStatus, NvModStatus};
 use nativeview_resources::AssetSourceChain;
 
+use crate::config::{UpdaterRuntimeConfig, resolve_canonical_ota_scope};
 use crate::error::updater_error_to_status;
+use crate::ota::boot::{
+    PreviewBootSlot, active_process_boot_token_for_root, latest_process_boot_binding,
+};
 use crate::ota::hot_swap::{OTA_ASSET_SOURCE_NAME, OtaSlotAssetSource};
 use crate::ota::slots::{BootToken, OtaSlotManager, SlotId};
+
+/// Flag bit set in `out_flags` when the resolved boot slot is an OTA slot (rather than embedded).
+pub const NV_UPDATER_BOOT_FLAG_OTA_SLOT: u32 = 1 << 0;
+/// Flag bit set in `out_flags` when boot resolution automatically rolled back a failed slot.
+pub const NV_UPDATER_BOOT_FLAG_ROLLED_BACK: u32 = 1 << 1;
+
+struct OutBuf {
+    ptr: *mut u8,
+    cap: usize,
+    len_out: *mut usize,
+    always_required: bool,
+}
+
+impl OutBuf {
+    const fn required(ptr: *mut u8, cap: usize, len_out: *mut usize) -> Self {
+        Self { ptr, cap, len_out, always_required: true }
+    }
+    const fn optional(ptr: *mut u8, cap: usize, len_out: *mut usize) -> Self {
+        Self { ptr, cap, len_out, always_required: false }
+    }
+    fn requested(&self) -> bool {
+        self.always_required || !self.ptr.is_null() || !self.len_out.is_null()
+    }
+    unsafe fn preflight(&self, src: &[u8]) -> bool {
+        if !self.requested() {
+            return true;
+        }
+        if !self.len_out.is_null() {
+            // SAFETY: Non-null caller output length pointer.
+            unsafe { *self.len_out = src.len(); }
+        }
+        src.is_empty() || (!self.ptr.is_null() && self.cap >= src.len())
+    }
+    unsafe fn write(&self, src: &[u8]) -> Result<(), ()> {
+        if !self.requested() {
+            return Ok(());
+        }
+        // SAFETY: Caller output buffer and length pointer contract.
+        unsafe { write_out_bytes(src, self.ptr, self.cap, self.len_out) }
+    }
+}
+
+struct BootOutBuffers {
+    wasm: OutBuf,
+    assets: OutBuf,
+    release_tag: OutBuf,
+    slot: OutBuf,
+    update_id: OutBuf,
+    generation: *mut u64,
+    flags: *mut u32,
+}
 
 fn open_boot_manager(
     app_data_dir: &str,
@@ -28,10 +84,148 @@ fn open_boot_manager(
     }
 }
 
-/// Flag bit set in `out_flags` when the resolved boot slot is an OTA slot (rather than embedded).
-pub const NV_UPDATER_BOOT_FLAG_OTA_SLOT: u32 = 1 << 0;
-/// Flag bit set in `out_flags` when boot resolution automatically rolled back a failed slot.
-pub const NV_UPDATER_BOOT_FLAG_ROLLED_BACK: u32 = 1 << 1;
+unsafe fn open_boot_manager_c(
+    dir_ptr: *const u8,
+    dir_len: usize,
+    ver_ptr: *const u8,
+    ver_len: usize,
+    fp_ptr: *const u8,
+    fp_len: usize,
+) -> Result<OtaSlotManager, i32> {
+    // SAFETY: Caller upholds C-ABI UTF-8 input slice contract for `dir_ptr..dir_len`.
+    let dir = unsafe { read_utf8(dir_ptr, dir_len) }.map_err(|()| NvModStatus::InvalidArg as i32)?;
+    // SAFETY: Caller upholds C-ABI UTF-8 input slice contract for `ver_ptr..ver_len`.
+    let ver = unsafe { read_utf8(ver_ptr, ver_len) }.map_err(|()| NvModStatus::InvalidArg as i32)?;
+    // SAFETY: Caller upholds C-ABI UTF-8 input slice contract for `fp_ptr..fp_len`.
+    let fp = unsafe { read_utf8(fp_ptr, fp_len) }.map_err(|()| NvModStatus::InvalidArg as i32)?;
+    open_boot_manager(dir, ver, fp).map_err(|_| NvModStatus::IoError as i32)
+}
+
+unsafe fn resolve_into_c_buffers(mgr: &mut OtaSlotManager, out: &BootOutBuffers) -> i32 {
+    // Preflight ALL requested output buffers BEFORE mutating `boot_attempts` or persisting state!
+    let preview: PreviewBootSlot = mgr.preview_boot_slot_full();
+    let p_wasm = preview.wasm_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let p_assets = preview.assets_dir.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let p_slot = preview.slot.map_or("", SlotId::as_str);
+
+    let mut p_flags = 0u32;
+    if preview.slot.is_some() { p_flags |= NV_UPDATER_BOOT_FLAG_OTA_SLOT; }
+    if preview.will_roll_back { p_flags |= NV_UPDATER_BOOT_FLAG_ROLLED_BACK; }
+    if !out.flags.is_null() {
+        // SAFETY: Non-null caller output pointer for a single `u32`.
+        unsafe { *out.flags = p_flags; }
+    }
+    // SAFETY: Each preflight checks null pointers before writing required lengths.
+    let fits_all = unsafe {
+        out.wasm.preflight(p_wasm.as_bytes())
+            & out.assets.preflight(p_assets.as_bytes())
+            & out.release_tag.preflight(preview.release_tag.as_bytes())
+            & out.slot.preflight(p_slot.as_bytes())
+            & out.update_id.preflight(preview.update_id.as_bytes())
+    };
+    if !fits_all {
+        return NvHostStatus::BufferTooSmall as i32;
+    }
+
+    let Ok(resolved) = mgr.resolve_boot_and_bind_process() else {
+        return NvModStatus::IoError as i32;
+    };
+
+    let mut flags = 0u32;
+    if resolved.slot.is_some() { flags |= NV_UPDATER_BOOT_FLAG_OTA_SLOT; }
+    if resolved.rolled_back_reason.is_some() { flags |= NV_UPDATER_BOOT_FLAG_ROLLED_BACK; }
+    if !out.flags.is_null() {
+        // SAFETY: Non-null caller output pointer for a single `u32`.
+        unsafe { *out.flags = flags; }
+    }
+    if !out.generation.is_null() {
+        // SAFETY: Non-null caller output pointer for a single `u64`.
+        unsafe { *out.generation = resolved.boot_token.generation; }
+    }
+
+    let wasm_str = resolved.wasm_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let assets_str = resolved.assets_dir.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let release_tag = resolved
+        .slot
+        .zip(resolved.metadata.as_ref())
+        .map(|(s, m)| format!("{}:{}:{}", s.as_str(), m.update_id, m.sequence))
+        .unwrap_or_default();
+    let slot_str = resolved.boot_token.slot.map_or("", SlotId::as_str);
+
+    // SAFETY: Caller output buffers were validated for capacity above.
+    let write_res = unsafe {
+        out.wasm.write(wasm_str.as_bytes())
+            .and_then(|()| out.assets.write(assets_str.as_bytes()))
+            .and_then(|()| out.release_tag.write(release_tag.as_bytes()))
+            .and_then(|()| out.slot.write(slot_str.as_bytes()))
+            .and_then(|()| out.update_id.write(resolved.boot_token.update_id.as_bytes()))
+    };
+    if write_res.is_err() {
+        return NvHostStatus::BufferTooSmall as i32;
+    }
+    NvModStatus::Ok as i32
+}
+
+/// Resolves the OTA boot slot by discovering `nv_updater_config.json` via
+/// [`UpdaterRuntimeConfig::discover`] and opening the EXACT same [`OtaSlotManager::open_scoped`]
+/// scope as `factory.rs`.
+///
+/// # Safety
+/// All non-null output pointers must be valid for writes up to their declared capacities.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn nv_updater_boot_resolve_from_config(
+    out_wasm_path_buf: *mut u8,
+    out_wasm_path_cap: usize,
+    out_wasm_path_len: *mut usize,
+    out_assets_dir_buf: *mut u8,
+    out_assets_dir_cap: usize,
+    out_assets_dir_len: *mut usize,
+    out_release_tag_buf: *mut u8,
+    out_release_tag_cap: usize,
+    out_release_tag_len: *mut usize,
+    out_slot_buf: *mut u8,
+    out_slot_cap: usize,
+    out_slot_len: *mut usize,
+    out_update_id_buf: *mut u8,
+    out_update_id_cap: usize,
+    out_update_id_len: *mut usize,
+    out_generation: *mut u64,
+    out_flags: *mut u32,
+) -> i32 {
+    let cfg = match UpdaterRuntimeConfig::discover() {
+        Ok(Some(c)) => c,
+        Ok(None) => return NvModStatus::NotFound as i32,
+        Err(ref err) => return updater_error_to_status(err) as i32,
+    };
+    let scope = match resolve_canonical_ota_scope(&cfg) {
+        Ok(s) => s,
+        Err(ref err) => return updater_error_to_status(err) as i32,
+    };
+    let mut mgr = match OtaSlotManager::open_scoped(
+        &scope.data_dir,
+        &scope.app_id,
+        &scope.ota_channel,
+        &scope.native_version,
+        scope.native_sequence,
+        scope.native_artifact_sha256.clone(),
+        &scope.native_fingerprint,
+    ) {
+        Ok(m) => m,
+        Err(ref err) => return updater_error_to_status(err) as i32,
+    };
+    let out = BootOutBuffers {
+        wasm: OutBuf::required(out_wasm_path_buf, out_wasm_path_cap, out_wasm_path_len),
+        assets: OutBuf::required(out_assets_dir_buf, out_assets_dir_cap, out_assets_dir_len),
+        release_tag: OutBuf::optional(out_release_tag_buf, out_release_tag_cap, out_release_tag_len),
+        slot: OutBuf::optional(out_slot_buf, out_slot_cap, out_slot_len),
+        update_id: OutBuf::optional(out_update_id_buf, out_update_id_cap, out_update_id_len),
+        generation: out_generation,
+        flags: out_flags,
+    };
+    // SAFETY: Caller output buffers passed through verbatim.
+    unsafe { resolve_into_c_buffers(&mut mgr, &out) }
+}
 
 /// Resolves the OTA boot slot under `app_data_dir`, incrementing `boot_attempts` before launch
 /// and writing UTF-8 paths to `app.wasm` and `assets/` into caller-owned buffers.
@@ -58,26 +252,11 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_slot(
     // SAFETY: Forwarded C-ABI contract with null optional token output buffers.
     unsafe {
         nv_updater_boot_resolve_slot_token(
-            app_data_dir_ptr,
-            app_data_dir_len,
-            native_version_ptr,
-            native_version_len,
-            native_fingerprint_ptr,
-            native_fingerprint_len,
-            out_wasm_path_buf,
-            out_wasm_path_cap,
-            out_wasm_path_len,
-            out_assets_dir_buf,
-            out_assets_dir_cap,
-            out_assets_dir_len,
-            out_flags,
-            core::ptr::null_mut(),
-            0,
-            core::ptr::null_mut(),
-            core::ptr::null_mut(),
-            0,
-            core::ptr::null_mut(),
-            core::ptr::null_mut(),
+            app_data_dir_ptr, app_data_dir_len, native_version_ptr, native_version_len,
+            native_fingerprint_ptr, native_fingerprint_len, out_wasm_path_buf, out_wasm_path_cap,
+            out_wasm_path_len, out_assets_dir_buf, out_assets_dir_cap, out_assets_dir_len,
+            out_flags, core::ptr::null_mut(), 0, core::ptr::null_mut(),
+            core::ptr::null_mut(), 0, core::ptr::null_mut(), core::ptr::null_mut(),
         )
     }
 }
@@ -112,166 +291,55 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_slot_token(
     out_update_id_len: *mut usize,
     out_generation: *mut u64,
 ) -> i32 {
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
-    let Ok(app_data_dir) = (unsafe { read_utf8(app_data_dir_ptr, app_data_dir_len) }) else {
-        return NvModStatus::InvalidArg as i32;
-    };
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
-    let Ok(native_version) = (unsafe { read_utf8(native_version_ptr, native_version_len) }) else {
-        return NvModStatus::InvalidArg as i32;
-    };
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
-    let Ok(native_fingerprint) =
-        (unsafe { read_utf8(native_fingerprint_ptr, native_fingerprint_len) })
-    else {
-        return NvModStatus::InvalidArg as i32;
-    };
-
-    let Ok(mut mgr) = open_boot_manager(app_data_dir, native_version, native_fingerprint) else {
-        return NvModStatus::IoError as i32;
-    };
-
-    // Dry-run capacity check BEFORE mutating `boot_attempts` or persisting state so C callers
-    // probing required buffer lengths never burn boot attempts.
-    let (preview_slot, preview_wasm, preview_assets, preview_rb) = mgr.preview_boot_slot();
-    let preview_wasm_str = preview_wasm
-        .as_ref()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let preview_assets_str = preview_assets
-        .as_ref()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-
-    let mut preview_flags = 0u32;
-    if preview_slot.is_some() {
-        preview_flags |= NV_UPDATER_BOOT_FLAG_OTA_SLOT;
-    }
-    if preview_rb {
-        preview_flags |= NV_UPDATER_BOOT_FLAG_ROLLED_BACK;
-    }
-    if !out_flags.is_null() {
-        // SAFETY: Non-null caller output pointer for a single `u32`.
-        unsafe {
-            *out_flags = preview_flags;
-        }
-    }
-    if !out_wasm_path_len.is_null() {
-        // SAFETY: Non-null caller output length pointer.
-        unsafe {
-            *out_wasm_path_len = preview_wasm_str.len();
-        }
-    }
-    if !out_assets_dir_len.is_null() {
-        // SAFETY: Non-null caller output length pointer.
-        unsafe {
-            *out_assets_dir_len = preview_assets_str.len();
-        }
-    }
-
-    let wasm_fits = preview_wasm_str.is_empty()
-        || (!out_wasm_path_buf.is_null() && out_wasm_path_cap >= preview_wasm_str.len());
-    let assets_fits = preview_assets_str.is_empty()
-        || (!out_assets_dir_buf.is_null() && out_assets_dir_cap >= preview_assets_str.len());
-    if !wasm_fits || !assets_fits {
-        return NvHostStatus::BufferTooSmall as i32;
-    }
-
-    let Ok(resolved) = mgr.resolve_boot_slot() else {
-        return NvModStatus::IoError as i32;
-    };
-
-    let mut flags = 0u32;
-    if resolved.slot.is_some() {
-        flags |= NV_UPDATER_BOOT_FLAG_OTA_SLOT;
-    }
-    if resolved.rolled_back_reason.is_some() {
-        flags |= NV_UPDATER_BOOT_FLAG_ROLLED_BACK;
-    }
-    if !out_flags.is_null() {
-        // SAFETY: Non-null caller output pointer for a single `u32`.
-        unsafe {
-            *out_flags = flags;
-        }
-    }
-    if !out_generation.is_null() {
-        // SAFETY: Non-null caller output pointer for a single `u64`.
-        unsafe {
-            *out_generation = resolved.boot_token.generation;
-        }
-    }
-
-    let wasm_str = resolved
-        .wasm_path
-        .as_ref()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let assets_str = resolved
-        .assets_dir
-        .as_ref()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-
-    // SAFETY: Caller provided output buffer and length pointer per C-ABI contract.
-    if unsafe {
-        write_out_bytes(
-            wasm_str.as_bytes(),
-            out_wasm_path_buf,
-            out_wasm_path_cap,
-            out_wasm_path_len,
+    // SAFETY: Caller input pointer contract.
+    let mut mgr = match unsafe {
+        open_boot_manager_c(
+            app_data_dir_ptr, app_data_dir_len, native_version_ptr, native_version_len,
+            native_fingerprint_ptr, native_fingerprint_len,
         )
-    }
-    .is_err()
-    {
-        return NvHostStatus::BufferTooSmall as i32;
-    }
-    // SAFETY: Caller provided output buffer and length pointer per C-ABI contract.
-    if unsafe {
-        write_out_bytes(
-            assets_str.as_bytes(),
-            out_assets_dir_buf,
-            out_assets_dir_cap,
-            out_assets_dir_len,
-        )
-    }
-    .is_err()
-    {
-        return NvHostStatus::BufferTooSmall as i32;
-    }
-
-    if !out_slot_buf.is_null() || !out_slot_len.is_null() {
-        let slot_str = resolved.boot_token.slot.map_or("", SlotId::as_str);
-        // SAFETY: Caller provided output buffer and/or length pointer per C-ABI contract.
-        if unsafe {
-            write_out_bytes(slot_str.as_bytes(), out_slot_buf, out_slot_cap, out_slot_len)
-        }
-        .is_err()
-        {
-            return NvHostStatus::BufferTooSmall as i32;
-        }
-    }
-    if !out_update_id_buf.is_null() || !out_update_id_len.is_null() {
-        // SAFETY: Caller provided output buffer and/or length pointer per C-ABI contract.
-        if unsafe {
-            write_out_bytes(
-                resolved.boot_token.update_id.as_bytes(),
-                out_update_id_buf,
-                out_update_id_cap,
-                out_update_id_len,
-            )
-        }
-        .is_err()
-        {
-            return NvHostStatus::BufferTooSmall as i32;
-        }
-    }
-
-    NvModStatus::Ok as i32
+    } {
+        Ok(m) => m,
+        Err(rc) => return rc,
+    };
+    let out = BootOutBuffers {
+        wasm: OutBuf::required(out_wasm_path_buf, out_wasm_path_cap, out_wasm_path_len),
+        assets: OutBuf::required(out_assets_dir_buf, out_assets_dir_cap, out_assets_dir_len),
+        release_tag: OutBuf::optional(core::ptr::null_mut(), 0, core::ptr::null_mut()),
+        slot: OutBuf::optional(out_slot_buf, out_slot_cap, out_slot_len),
+        update_id: OutBuf::optional(out_update_id_buf, out_update_id_cap, out_update_id_len),
+        generation: out_generation,
+        flags: out_flags,
+    };
+    // SAFETY: Caller output buffers passed through verbatim.
+    unsafe { resolve_into_c_buffers(&mut mgr, &out) }
 }
 
-/// Marks the currently booted OTA slot healthy and clears pending crash-rollback counters.
-///
-/// Rejects freshly staged pending slots with `boot_attempts == 0`.
+/// Marks the process's active booted OTA slot healthy using the exact process-bound [`BootToken`]
+/// recorded by [`nv_updater_boot_resolve_from_config`] or [`nv_updater_boot_resolve_slot_token`].
+#[unsafe(no_mangle)]
+pub extern "C" fn nv_updater_boot_mark_healthy() -> i32 {
+    let Some(binding) = latest_process_boot_binding() else {
+        return NvModStatus::InternalError as i32;
+    };
+    let Ok(mut mgr) = OtaSlotManager::open_scoped(
+        &binding.root,
+        &binding.app_id,
+        &binding.channel,
+        &binding.native_version,
+        0,
+        None,
+        &binding.native_fingerprint,
+    ) else {
+        return NvModStatus::IoError as i32;
+    };
+    match mgr.mark_healthy_with_token(&binding.token) {
+        Ok(_) => NvModStatus::Ok as i32,
+        Err(ref err) => updater_error_to_status(err) as i32,
+    }
+}
+
+/// Marks the currently booted OTA slot healthy strictly using the process-bound [`BootToken`]
+/// for `app_data_dir` (refusing tokenless cross-process promotion of unbooted slots).
 ///
 /// # Safety
 /// All input pointers must point to valid UTF-8 byte slices of their respective lengths.
@@ -284,34 +352,27 @@ pub unsafe extern "C" fn nv_updater_mark_healthy(
     native_fingerprint_ptr: *const u8,
     native_fingerprint_len: usize,
 ) -> i32 {
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
-    let Ok(app_data_dir) = (unsafe { read_utf8(app_data_dir_ptr, app_data_dir_len) }) else {
-        return NvModStatus::InvalidArg as i32;
+    // SAFETY: Caller input pointer contract.
+    let mut mgr = match unsafe {
+        open_boot_manager_c(
+            app_data_dir_ptr, app_data_dir_len, native_version_ptr, native_version_len,
+            native_fingerprint_ptr, native_fingerprint_len,
+        )
+    } {
+        Ok(m) => m,
+        Err(rc) => return rc,
     };
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
-    let Ok(native_version) = (unsafe { read_utf8(native_version_ptr, native_version_len) }) else {
-        return NvModStatus::InvalidArg as i32;
+    let Some(token) = active_process_boot_token_for_root(mgr.root_dir()) else {
+        return NvModStatus::InternalError as i32;
     };
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
-    let Ok(native_fingerprint) =
-        (unsafe { read_utf8(native_fingerprint_ptr, native_fingerprint_len) })
-    else {
-        return NvModStatus::InvalidArg as i32;
-    };
-
-    let Ok(mut mgr) = open_boot_manager(app_data_dir, native_version, native_fingerprint) else {
-        return NvModStatus::IoError as i32;
-    };
-    match mgr.mark_healthy() {
+    match mgr.mark_healthy_with_token(&token) {
         Ok(_) => NvModStatus::Ok as i32,
-        Err(err) => updater_error_to_status(&err) as i32,
+        Err(ref err) => updater_error_to_status(err) as i32,
     }
 }
 
 /// Marks the booted OTA slot healthy strictly when `(slot, update_id, generation)` matches the
 /// [`BootToken`] returned by [`nv_updater_boot_resolve_slot_token`] and `boot_attempts >= 1`.
-///
-/// Pass `slot_len == 0` for the embedded bundle slot, or `"a"` / `"b"` for an OTA slot.
 ///
 /// # Safety
 /// All non-null input pointers must point to valid UTF-8 byte slices of their respective lengths.
@@ -330,29 +391,24 @@ pub unsafe extern "C" fn nv_updater_mark_healthy_token(
     update_id_len: usize,
     generation: u64,
 ) -> i32 {
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
-    let Ok(app_data_dir) = (unsafe { read_utf8(app_data_dir_ptr, app_data_dir_len) }) else {
-        return NvModStatus::InvalidArg as i32;
+    // SAFETY: Caller input pointer contract.
+    let mut mgr = match unsafe {
+        open_boot_manager_c(
+            app_data_dir_ptr, app_data_dir_len, native_version_ptr, native_version_len,
+            native_fingerprint_ptr, native_fingerprint_len,
+        )
+    } {
+        Ok(m) => m,
+        Err(rc) => return rc,
     };
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
-    let Ok(native_version) = (unsafe { read_utf8(native_version_ptr, native_version_len) }) else {
-        return NvModStatus::InvalidArg as i32;
-    };
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
-    let Ok(native_fingerprint) =
-        (unsafe { read_utf8(native_fingerprint_ptr, native_fingerprint_len) })
-    else {
-        return NvModStatus::InvalidArg as i32;
-    };
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
+    // SAFETY: Caller upholds UTF-8 input slice contracts.
     let Ok(slot_str) = (unsafe { read_utf8(slot_ptr, slot_len) }) else {
         return NvModStatus::InvalidArg as i32;
     };
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
+    // SAFETY: Caller upholds UTF-8 input slice contracts.
     let Ok(update_id) = (unsafe { read_utf8(update_id_ptr, update_id_len) }) else {
         return NvModStatus::InvalidArg as i32;
     };
-
     let slot = if slot_str.is_empty() {
         None
     } else if let Some(parsed) = SlotId::parse(slot_str) {
@@ -360,18 +416,10 @@ pub unsafe extern "C" fn nv_updater_mark_healthy_token(
     } else {
         return NvModStatus::InvalidArg as i32;
     };
-
-    let Ok(mut mgr) = open_boot_manager(app_data_dir, native_version, native_fingerprint) else {
-        return NvModStatus::IoError as i32;
-    };
-    let token = BootToken {
-        slot,
-        update_id: update_id.to_owned(),
-        generation,
-    };
+    let token = BootToken { slot, update_id: update_id.to_owned(), generation };
     match mgr.mark_healthy_with_token(&token) {
         Ok(_) => NvModStatus::Ok as i32,
-        Err(err) => updater_error_to_status(&err) as i32,
+        Err(ref err) => updater_error_to_status(err) as i32,
     }
 }
 
@@ -393,23 +441,15 @@ pub unsafe extern "C" fn nv_updater_active_ota_release_tag(
     out_cap: usize,
     out_len: *mut usize,
 ) -> i32 {
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
-    let Ok(app_data_dir) = (unsafe { read_utf8(app_data_dir_ptr, app_data_dir_len) }) else {
-        return NvModStatus::InvalidArg as i32;
-    };
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
-    let Ok(native_version) = (unsafe { read_utf8(native_version_ptr, native_version_len) }) else {
-        return NvModStatus::InvalidArg as i32;
-    };
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
-    let Ok(native_fingerprint) =
-        (unsafe { read_utf8(native_fingerprint_ptr, native_fingerprint_len) })
-    else {
-        return NvModStatus::InvalidArg as i32;
-    };
-
-    let Ok(mgr) = open_boot_manager(app_data_dir, native_version, native_fingerprint) else {
-        return NvModStatus::IoError as i32;
+    // SAFETY: Caller input pointer contract.
+    let mgr = match unsafe {
+        open_boot_manager_c(
+            app_data_dir_ptr, app_data_dir_len, native_version_ptr, native_version_len,
+            native_fingerprint_ptr, native_fingerprint_len,
+        )
+    } {
+        Ok(m) => m,
+        Err(rc) => return rc,
     };
     let st = mgr.state();
     let tag = st
@@ -420,8 +460,7 @@ pub unsafe extern "C" fn nv_updater_active_ota_release_tag(
                 .map(|m| format!("{}:{}:{}", slot.as_str(), m.update_id, m.sequence))
         })
         .unwrap_or_default();
-
-    // SAFETY: Caller provided output buffer and length pointer per C-ABI contract.
+    // SAFETY: Caller output buffer and length pointer contract.
     if unsafe { write_out_bytes(tag.as_bytes(), out_buf, out_cap, out_len) }.is_err() {
         return NvHostStatus::BufferTooSmall as i32;
     }
@@ -431,9 +470,6 @@ pub unsafe extern "C" fn nv_updater_active_ota_release_tag(
 /// Registers an activated OTA boot slot's `assets/` directory at the head of
 /// [`AssetSourceChain::global`] via [`OtaSlotAssetSource`].
 ///
-/// Passing an empty slice (`assets_dir_len == 0`) unregisters any previously active OTA asset
-/// source so the embedded bundle's assets take precedence.
-///
 /// # Safety
 /// When `assets_dir_len > 0`, `assets_dir_ptr` must point to `assets_dir_len` valid UTF-8 bytes.
 #[unsafe(no_mangle)]
@@ -441,7 +477,7 @@ pub unsafe extern "C" fn nv_updater_activate_boot_assets(
     assets_dir_ptr: *const u8,
     assets_dir_len: usize,
 ) -> i32 {
-    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
+    // SAFETY: Caller upholds UTF-8 input slice contract.
     let Ok(assets_dir) = (unsafe { read_utf8(assets_dir_ptr, assets_dir_len) }) else {
         return NvModStatus::InvalidArg as i32;
     };
@@ -466,8 +502,7 @@ unsafe fn read_utf8<'a>(ptr: *const u8, len: usize) -> Result<&'a str, ()> {
         return Err(());
     }
     // SAFETY: Caller guarantees `ptr..len` is valid for reads.
-    let bytes = unsafe { slice::from_raw_parts(ptr, len) };
-    core::str::from_utf8(bytes).map_err(|_| ())
+    core::str::from_utf8(unsafe { slice::from_raw_parts(ptr, len) }).map_err(|_| ())
 }
 
 unsafe fn write_out_bytes(
@@ -478,9 +513,7 @@ unsafe fn write_out_bytes(
 ) -> Result<(), ()> {
     if !out_len.is_null() {
         // SAFETY: Non-null caller output pointer.
-        unsafe {
-            *out_len = src.len();
-        }
+        unsafe { *out_len = src.len(); }
     }
     if src.is_empty() {
         return Ok(());
@@ -489,8 +522,6 @@ unsafe fn write_out_bytes(
         return Err(());
     }
     // SAFETY: Caller guarantees `out_buf` has at least `out_cap >= src.len()` writable bytes.
-    unsafe {
-        core::ptr::copy_nonoverlapping(src.as_ptr(), out_buf, src.len());
-    }
+    unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), out_buf, src.len()); }
     Ok(())
 }

@@ -35,11 +35,11 @@ use nativeview_updater::ota::slots::OtaSlotManager;
 use nativeview_updater::providers::{NvManifestMode, NvManifestProvider};
 use nativeview_updater::{
     ActiveSlotInfo, ApplyMode, ApplyOutcome, CheckContext, DirectUpdaterEngine, FeedFetcher,
-    HttpFeedFetcher, InstallOrigin, NativeReleaseIdentity, PayloadStager, ProviderCapabilities,
-    StageProgressFn, StagedPayload, UpdateApplier, UpdateCheckOptions, UpdateInfo, UpdateKind,
-    UpdatePhase, UpdateProvider, UpdaterError, UpdaterHybrid, UpdaterRouter, UpdaterRuntimeConfig,
-    build_production_engine_from_config, build_production_engine_or_failed,
-    default_target_platform,
+    HttpFeedFetcher, InstallOrigin, NativeReleaseIdentity, PayloadFormat, PayloadStager,
+    ProviderCapabilities, StageProgressFn, StagedPayload, UpdateApplier, UpdateCheckOptions,
+    UpdateInfo, UpdateKind, UpdatePhase, UpdateProvider, UpdaterError, UpdaterHybrid,
+    UpdaterRouter, UpdaterRuntimeConfig, build_production_engine_from_config,
+    build_production_engine_or_failed, default_target_platform,
 };
 
 type RouteResponse = (u16, Vec<(String, String)>, Vec<u8>);
@@ -278,7 +278,8 @@ fn production_config_fails_loudly_on_empty_endpoints_or_pubkeys() {
 #[test]
 fn default_payload_stager_delta_reconstruction_corrupt_fallback_and_cancel_over_loopback() {
     let tmp = tempfile::tempdir().unwrap();
-    let base_bytes = vec![0x42u8; 16 * 1024];
+    let mut base_bytes = vec![0x42u8; 16 * 1024];
+    base_bytes[0..4].copy_from_slice(b"\x7fELF");
     let mut target_bytes = base_bytes.clone();
     target_bytes[100..200].fill(0x99);
     let target_sha = sha256_hex_bytes(&target_bytes);
@@ -320,6 +321,7 @@ fn default_payload_stager_delta_reconstruction_corrupt_fallback_and_cancel_over_
         assets_url: None,
         assets_sha256_hex: None,
         provider_id: "nv".into(),
+        format: PayloadFormat::RawBinary,
     };
 
     let cancel = AtomicBool::new(false);
@@ -415,6 +417,7 @@ fn independent_native_vs_ota_release_identity_and_delta_selection() {
         NativeReleaseIdentity {
             app_id: "com.acme.dual".into(),
             channel: "stable".into(),
+            ota_channel: Some("stable".into()),
             native_version: "1.0.0".into(),
             native_sequence: 1,
             native_artifact_sha256: None,
@@ -489,6 +492,7 @@ fn async_hybrid_is_non_blocking_rejects_duplicate_downloads_and_mark_healthy_nev
                 assets_url: None,
                 assets_sha256_hex: None,
                 provider_id: "blocking-provider".into(),
+                format: PayloadFormat::RawBinary,
             }))
         }
     }
@@ -521,6 +525,7 @@ fn async_hybrid_is_non_blocking_rejects_duplicate_downloads_and_mark_healthy_nev
             Ok(StagedPayload {
                 update_id: info.update_id.clone(),
                 kind: info.kind,
+                format: info.format,
                 version: info.version.clone(),
                 sequence: info.sequence,
                 staged_path: p,

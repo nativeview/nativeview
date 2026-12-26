@@ -1,10 +1,12 @@
 //! Production [`UpdateApplier`] wrapping [`OtaSlotManager`] for signed WASM + `NVAM0001` OTA slots.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crate::error::UpdaterError;
+use crate::ota::boot::active_process_boot_token_for_root;
 use crate::ota::slots::OtaSlotManager;
 use crate::spec::{ActiveSlotInfo, ApplyMode, InstallOrigin, UpdateKind, UpdatePhase};
 use crate::spi::{ApplyOutcome, StagedPayload, UpdateApplier};
@@ -48,6 +50,43 @@ impl UpdateApplier for OtaSlotApplier {
         let wasm_bytes = fs::read(&wasm_path)?;
         crate::ota::compliance::validate_ota_wasm(&wasm_bytes)?;
         crate::crypto::verify_sha256_bytes(&wasm_bytes, &staged.sha256_hex)?;
+
+        if staged.staged_path.is_dir() {
+            let expected_manifest_sha = extract_assets_manifest_sha(staged.metadata_json.as_deref());
+            let manifest_path = staged.staged_path.join("assets.nvmanifest");
+            let assets_root = staged.staged_path.join("assets");
+            let mut owned_assets = Vec::new();
+            if assets_root.is_dir() {
+                collect_staged_assets(&assets_root, &assets_root, &mut owned_assets)?;
+            }
+            if !owned_assets.is_empty() || manifest_path.is_file() || expected_manifest_sha.is_some() {
+                let expected_sha = expected_manifest_sha.as_deref().ok_or_else(|| {
+                    UpdaterError::InvalidArg(
+                        "production OTA assets require authenticated `assets_manifest_sha256` (refusing unauthenticated manifest synthesis)".into(),
+                    )
+                })?;
+                if !manifest_path.is_file() {
+                    return Err(UpdaterError::NotFound(format!(
+                        "authenticated `assets.nvmanifest` missing at `{}`",
+                        manifest_path.display()
+                    )));
+                }
+                let manifest_raw = fs::read(&manifest_path)?;
+                crate::crypto::verify_sha256_bytes(&manifest_raw, expected_sha)?;
+                let manifest = nativeview_assets::AssetManifest::decode(&manifest_raw).map_err(
+                    |e| UpdaterError::InvalidArg(format!("invalid NVAM0001 assets.nvmanifest: {e}")),
+                )?;
+                let declared: HashSet<&str> =
+                    manifest.entries().iter().map(|e| e.path.as_str()).collect();
+                for (rel, _) in &owned_assets {
+                    if !declared.contains(rel.as_str()) {
+                        return Err(UpdaterError::InvalidArg(format!(
+                            "undeclared extra OTA asset `{rel}` outside authenticated assets.nvmanifest"
+                        )));
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -78,12 +117,20 @@ impl UpdateApplier for OtaSlotApplier {
             (None, Vec::new())
         };
 
+        let expected_manifest_sha = extract_assets_manifest_sha(staged.metadata_json.as_deref());
+        // Production OTA staging MUST NEVER synthesize an unauthenticated assets.nvmanifest!
+        if !owned_assets.is_empty() && (manifest_bytes.is_none() || expected_manifest_sha.is_none())
+        {
+            return Err(UpdaterError::InvalidArg(
+                "production OTA staging requires authenticated `assets.nvmanifest` and `assets_manifest_sha256`"
+                    .into(),
+            ));
+        }
+
         let asset_refs: Vec<(&str, &[u8])> = owned_assets
             .iter()
             .map(|(rel, bytes)| (rel.as_str(), bytes.as_slice()))
             .collect();
-
-        let expected_manifest_sha = extract_assets_manifest_sha(staged.metadata_json.as_deref());
 
         let slot_info = {
             let mut mgr = self.manager.lock().unwrap_or_else(|e| e.into_inner());
@@ -109,12 +156,20 @@ impl UpdateApplier for OtaSlotApplier {
 
     fn confirm_healthy(&self) -> Result<ActiveSlotInfo, UpdaterError> {
         let mut mgr = self.manager.lock().unwrap_or_else(|e| e.into_inner());
-        mgr.mark_healthy()
+        let token = mgr
+            .bound_boot_token()
+            .cloned()
+            .or_else(|| active_process_boot_token_for_root(mgr.root_dir()));
+        if let Some(tok) = token {
+            mgr.mark_healthy_with_token(&tok)
+        } else {
+            mgr.mark_healthy()
+        }
     }
 
     fn reconcile_on_boot(&self) -> Result<Option<ActiveSlotInfo>, UpdaterError> {
         let mut mgr = self.manager.lock().unwrap_or_else(|e| e.into_inner());
-        let resolved = mgr.resolve_boot_slot()?;
+        let resolved = mgr.resolve_boot_and_bind_process()?;
         Ok(Some(resolved.slot_info))
     }
 }

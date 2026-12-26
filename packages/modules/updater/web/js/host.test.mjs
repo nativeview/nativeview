@@ -514,3 +514,93 @@ test('UpdaterManager returns real WebServiceWorker UpdateInfo and routes apply w
 
   manager.dispose();
 });
+
+test('code_revision distinguishes asset-only live refresh vs WASM-only and JS-only SW updates', async () => {
+  const { swContainer, registration } = makeFakeSwEnv();
+  const assetPayload = new Uint8Array([0x4e, 0x56, 0x41, 0x4d, 0x30, 0x30, 0x30, 0x31]);
+  const assetHash2 = sha256Hex(assetPayload);
+  let refreshedAssets = 0;
+  let reloads = 0;
+
+  const makeResp = (status, body, etag) => ({
+    status,
+    ok: status >= 200 && status < 300,
+    headers: { get: (k) => (k.toLowerCase() === 'etag' ? etag : null) },
+    json: async () => body,
+    arrayBuffer: async () => body.buffer,
+  });
+
+  const plan = [
+    // Baseline
+    makeResp(200, {
+      version: '1.0.0', revision: 'rev-1', code_revision: 'code-v1',
+      sw_hash: 'sw-v1', wasm_hash: 'wasm-v1', js_hash: 'js-v1', html_hash: 'html-v1',
+      assets_hash: 'assets-v1', assets_manifest_url: '/assets-v1.nvmanifest',
+    }, '"e1"'),
+    // Case 1: Asset-only change (overall revision changed, code_revision & sw_hash UNCHANGED)
+    makeResp(200, {
+      version: '1.0.1', revision: 'rev-2', code_revision: 'code-v1',
+      sw_hash: 'sw-v1', wasm_hash: 'wasm-v1', js_hash: 'js-v1', html_hash: 'html-v1',
+      assets_hash: assetHash2, assets_manifest_url: '/assets-v2.nvmanifest',
+    }, '"e2"'),
+    makeResp(200, assetPayload, null),
+    // Case 2: WASM-only change (code_revision + wasm_hash + sw_hash change; assets_hash unchanged)
+    makeResp(200, {
+      version: '1.1.0', revision: 'rev-3', code_revision: 'code-v2-wasm',
+      sw_hash: 'sw-v2', wasm_hash: 'wasm-v2', js_hash: 'js-v1', html_hash: 'html-v1',
+      assets_hash: assetHash2, assets_manifest_url: '/assets-v2.nvmanifest',
+    }, '"e3"'),
+    // Case 3: JS-only change (code_revision + js_hash + sw_hash change; wasm_hash & assets_hash unchanged)
+    makeResp(200, {
+      version: '1.1.1', revision: 'rev-4', code_revision: 'code-v3-js',
+      sw_hash: 'sw-v3', wasm_hash: 'wasm-v2', js_hash: 'js-v2', html_hash: 'html-v1',
+      assets_hash: assetHash2, assets_manifest_url: '/assets-v2.nvmanifest',
+    }, '"e4"'),
+  ];
+
+  const host = createUpdaterWebHost({
+    navigatorObj: { serviceWorker: swContainer },
+    fetchFn: async () => plan.shift(),
+    setWebAssetManifest: async () => { refreshedAssets += 1; },
+    onReload: () => { reloads += 1; },
+  });
+
+  await host.check();
+
+  // Case 1: Asset-only refreshes live without SW activation or reload.
+  const rAsset = await host.check();
+  assert.equal(rAsset.available, true);
+  assert.equal(rAsset.assetsOnly, true);
+  assert.equal(rAsset.kind, 'assets_only');
+  assert.equal(refreshedAssets, 1);
+  assert.equal(reloads, 0);
+
+  // Case 2: WASM-only change reports non-asset-only code/SW update and activates waiting worker.
+  const rWasm = await host.check();
+  assert.equal(rWasm.available, true);
+  assert.equal(rWasm.assetsOnly, false);
+  assert.equal(rWasm.kind, 'service_worker');
+  assert.equal(refreshedAssets, 1);
+
+  // Case 3: JS-only change (same wasm_hash & assets_hash) still changes code_revision -> SW update!
+  const worker = new FakeEventTarget();
+  worker.state = 'installing';
+  worker.posted = [];
+  worker.postMessage = (m) => worker.posted.push(m);
+  registration.installing = worker;
+  registration.dispatch('updatefound');
+  worker.state = 'installed';
+  registration.waiting = worker;
+  worker.dispatch('statechange');
+
+  const rJs = await host.check();
+  assert.equal(rJs.available, true);
+  assert.equal(rJs.assetsOnly, false);
+  assert.equal(rJs.kind, 'service_worker');
+  assert.equal(rJs.waiting, true);
+  assert.equal(host.applyUpdate(), true);
+  assert.deepEqual(worker.posted, [NV_SKIP_WAITING_MESSAGE]);
+  swContainer.dispatch('controllerchange');
+  assert.equal(reloads, 1);
+  host.dispose();
+});

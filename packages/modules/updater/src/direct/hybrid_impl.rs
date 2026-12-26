@@ -13,23 +13,48 @@ use crate::spec::{
 use super::DirectUpdaterEngine;
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn spawn_off_thread_with<T, F, C, S>(name: &'static str, work: F, on_done: C, spawner: S)
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, NvModStatus> + Send + 'static,
+    C: FnOnce(Result<T, NvModStatus>) + Send + 'static,
+    S: FnOnce(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+{
+    let done_slot = std::sync::Arc::new(std::sync::Mutex::new(Some(on_done)));
+    let worker_done = std::sync::Arc::clone(&done_slot);
+    let task: Box<dyn FnOnce() + Send + 'static> = Box::new(move || {
+        let res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+            Ok(r) => r,
+            Err(_) => Err(NvModStatus::InternalError),
+        };
+        if let Some(cb) = worker_done
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            cb(res);
+        }
+    });
+    if spawner(name.to_owned(), task).is_err()
+        && let Some(cb) = done_slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+    {
+        cb(Err(NvModStatus::InternalError));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn spawn_off_thread<T, F, C>(name: &'static str, work: F, on_done: C)
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, NvModStatus> + Send + 'static,
     C: FnOnce(Result<T, NvModStatus>) + Send + 'static,
 {
-    let spawned = std::thread::Builder::new()
-        .name(name.to_owned())
-        .spawn(move || {
-            let res = work();
-            on_done(res);
-        });
-    if spawned.is_err() {
-        // Thread creation failed; avoid blocking or panicking.
-        // Note: `on_done` was moved into the closure only when `spawn` took ownership, so on error
-        // it cannot be invoked twice.
-    }
+    spawn_off_thread_with(name, work, on_done, |thread_name, task| {
+        std::thread::Builder::new()
+            .name(thread_name)
+            .spawn(task)
+            .map(|_| ())
+    });
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -40,6 +65,27 @@ where
     C: FnOnce(Result<T, NvModStatus>) + Send + 'static,
 {
     on_done(work());
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn spawn_failure_always_completes_on_done_with_internal_error() {
+        let got: Arc<Mutex<Option<Result<u32, NvModStatus>>>> = Arc::new(Mutex::new(None));
+        let got_cb = Arc::clone(&got);
+        spawn_off_thread_with(
+            "nv-test-fail",
+            || Ok(42u32),
+            move |res| {
+                *got_cb.lock().unwrap() = Some(res);
+            },
+            |_name, _task| Err(std::io::Error::other("EAGAIN: thread limit")),
+        );
+        assert_eq!(*got.lock().unwrap(), Some(Err(NvModStatus::InternalError)));
+    }
 }
 
 macro_rules! impl_updater_hybrid {

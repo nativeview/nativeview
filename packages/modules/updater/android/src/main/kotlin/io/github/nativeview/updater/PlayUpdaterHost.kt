@@ -53,8 +53,10 @@ class PlayUpdaterHost(
     }
 
     fun startUpdateFlow(activity: Activity, immediate: Boolean, requestCode: Int = DEFAULT_REQUEST_CODE, onResult: ((Boolean) -> Unit)? = null) {
-        manager.appUpdateInfo.addOnSuccessListener { info -> onResult?.invoke(startWithFreshInfo(activity, info, immediate, requestCode)) }
-            .addOnFailureListener { onResult?.invoke(false) }
+        manager.appUpdateInfo.addOnSuccessListener { info ->
+            val started = startWithFreshInfo(activity, info, immediate, requestCode)
+            onResult?.invoke(started)
+        }.addOnFailureListener { onResult?.invoke(false) }
     }
 
     fun resumeIfInProgress(activity: Activity, requestCode: Int = DEFAULT_REQUEST_CODE, onResult: ((Boolean) -> Unit)? = null) {
@@ -133,9 +135,12 @@ object UpdaterNativeBridge {
         try { nativeReportProgress(updateId, bytesDownloaded, totalBytes, hasTotal, false) } catch (err: UnsatisfiedLinkError) { fail(BridgeLinkStatus.MISSING_NATIVE_LIB, "nativeReportProgress unavailable", err) }
     }
 
+    fun setEmbeddedConfigJson(bytes: ByteArray): Boolean = try { nativeSetEmbeddedConfigJson(bytes) == 0 } catch (_: UnsatisfiedLinkError) { false }
+
     @JvmStatic fun onNativeCheckStoreUpdate(): Int = activeHost?.checkStoreUpdateFromNative() ?: -1
     @JvmStatic fun onNativePresentStoreSheet(): Int = activeHost?.triggerStoreSheetFromNative() ?: -1
     private external fun nativeRegisterBridge(): Int
     private external fun nativeUnregisterBridge(): Int
     private external fun nativeReportProgress(id: String, downloaded: Long, total: Long, hasTotal: Boolean, isDelta: Boolean): Int
+    private external fun nativeSetEmbeddedConfigJson(bytes: ByteArray): Int
 }

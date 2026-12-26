@@ -8,21 +8,18 @@ import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.hybrid.UpdaterDirectConstants
 
 /**
- * Registers the lazy `nativeview_updater` module loader via `androidx.startup` and exports the
- * detected Play/sideload installer package into `NV_ANDROID_INSTALLER_PACKAGE` for Rust origin
- * detection.
+ * Registers the lazy `nativeview_updater` module loader via `androidx.startup`, exports the
+ * installer package into `NV_ANDROID_INSTALLER_PACKAGE`, and loads `assets/nv_updater_config.json`
+ * into Rust before engine creation.
  */
 class UpdaterInitializer : Initializer<Unit> {
     override fun create(context: Context) {
         val appCtx = context.applicationContext ?: context
         NvServiceRegistry.registerDefaultModuleLoader(UpdaterDirectConstants.SERVICE_ID) {
-            try {
-                val installer = PlayUpdaterHost.detectInstallerPackage(appCtx) ?: ""
-                Os.setenv("NV_ANDROID_INSTALLER_PACKAGE", installer, true)
-            } catch (_: Throwable) {
-                // Non-Android / Robolectric fallback.
-            }
+            runCatching { Os.setenv("NV_ANDROID_INSTALLER_PACKAGE", PlayUpdaterHost.detectInstallerPackage(appCtx) ?: "", true) }
             NvDefaultTransportFactory.ensureRustModuleLoaded("nativeview_updater", "NV_UPDATER_LIB")
+            runCatching { appCtx.assets.open("nv_updater_config.json").use { it.readBytes() } }
+                .getOrNull()?.let { UpdaterNativeBridge.setEmbeddedConfigJson(it) }
         }
     }
 

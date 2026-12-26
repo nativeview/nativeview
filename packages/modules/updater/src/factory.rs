@@ -1,10 +1,10 @@
 //! Shared production engine factory ([`build_production_engine`]) used by BOTH
 //! `runtime_service.rs` and `cdylib_exports.rs`, plus persistent random UUID `install_id`
-//! generation and real [`HostAbiInfo`] construction.
+//! generation, canonical desktop target resolution, and real [`HostAbiInfo`] construction.
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "ota")]
 use std::sync::Mutex;
@@ -13,19 +13,25 @@ use nativeview_abi::{NV_ABI_VERSION, NV_GUEST_ABI_VERSION};
 use nativeview_tables::tables::core_tables_schema_hash;
 use ring::rand::{SecureRandom, SystemRandom};
 
-use crate::config::{UPDATER_CONFIG_FILENAME, UPDATER_CONFIG_PATH_ENV, UpdaterRuntimeConfig};
+use crate::config::{
+    UPDATER_CONFIG_FILENAME, UPDATER_CONFIG_PATH_ENV, UpdaterRuntimeConfig,
+    publish_runtime_store_hints, resolve_canonical_ota_scope,
+};
 use crate::direct::{DirectUpdaterEngine, NativeReleaseIdentity};
 use crate::error::UpdaterError;
-use crate::native::applier::{DesktopSwapApplier, default_swap_target_kind};
+use crate::native::applier::DesktopSwapApplier;
 use crate::native::bridge::PlatformBridgeApplier;
 use crate::native::origin::{SystemOriginProbe, detect_install_origin};
 use crate::native::stager::DefaultPayloadStager;
-use crate::native::swap::{DesktopSwapper, OsSwapVerifier};
+use crate::native::swap::{DesktopSwapper, OsSwapVerifier, SwapTargetKind};
 #[cfg(feature = "ota")]
 use crate::ota::applier::OtaSlotApplier;
 #[cfg(feature = "ota")]
 use crate::ota::slots::OtaSlotManager;
-use crate::providers::{NvManifestMode, NvManifestProvider, SparkleAppcastProvider};
+use crate::providers::{
+    NvManifestMode, NvManifestProvider, PlatformStoreProvider, SparkleAppcastProvider,
+    is_store_origin,
+};
 use crate::spi::{FeedFetcher, HostAbiInfo, UpdaterRouter};
 use crate::transport::HttpFeedFetcher;
 
@@ -100,6 +106,80 @@ pub fn default_native_build_fingerprint() -> String {
     format!("{}:{size}:{}.{:09}", exe.display(), mtime.0, mtime.1)
 }
 
+/// Resolves the live installed desktop target path and [`SwapTargetKind`] from `explicit_target`
+/// or `std::env::current_exe()`:
+/// - macOS: enclosing `*.app` bundle -> [`SwapTargetKind::MacOsAppBundle`], else [`SwapTargetKind::SingleBinary`]
+/// - Linux: `$APPIMAGE` env (or `.AppImage` file) -> [`SwapTargetKind::LinuxAppImage`], else [`SwapTargetKind::SingleBinary`]
+/// - Windows: directory -> [`SwapTargetKind::WindowsStagedDir`], else [`SwapTargetKind::SingleBinary`]
+#[must_use]
+pub fn resolve_installed_target(explicit_target: Option<&Path>) -> Option<(PathBuf, SwapTargetKind)> {
+    resolve_installed_target_with(
+        explicit_target,
+        std::env::current_exe().ok().as_deref(),
+        std::env::var("APPIMAGE").ok().as_deref(),
+    )
+}
+
+/// Pure testable target resolver behind [`resolve_installed_target`].
+#[must_use]
+pub fn resolve_installed_target_with(
+    explicit_target: Option<&Path>,
+    current_exe: Option<&Path>,
+    appimage_env: Option<&str>,
+) -> Option<(PathBuf, SwapTargetKind)> {
+    if let Some(explicit) = explicit_target {
+        if let Some(app_bundle) = find_enclosing_macos_app_bundle(explicit) {
+            return Some((app_bundle, SwapTargetKind::MacOsAppBundle));
+        }
+        if explicit
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("appimage"))
+        {
+            return Some((explicit.to_path_buf(), SwapTargetKind::LinuxAppImage));
+        }
+        if explicit.is_dir() {
+            return Some((explicit.to_path_buf(), SwapTargetKind::WindowsStagedDir));
+        }
+        return Some((explicit.to_path_buf(), SwapTargetKind::SingleBinary));
+    }
+
+    #[cfg(target_os = "linux")]
+    if let Some(ai) = appimage_env.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some((PathBuf::from(ai), SwapTargetKind::LinuxAppImage));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = appimage_env;
+
+    let exe = current_exe?;
+    if let Some(app_bundle) = find_enclosing_macos_app_bundle(exe) {
+        return Some((app_bundle, SwapTargetKind::MacOsAppBundle));
+    }
+    Some((exe.to_path_buf(), SwapTargetKind::SingleBinary))
+}
+
+fn find_enclosing_macos_app_bundle(path: &Path) -> Option<PathBuf> {
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    {
+        return Some(path.to_path_buf());
+    }
+    let mut cur = path.parent();
+    while let Some(dir) = cur {
+        if dir
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+        {
+            return Some(dir.to_path_buf());
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
 /// Shared production factory used by BOTH `runtime_service.rs` and `cdylib_exports.rs`.
 pub fn build_production_engine() -> Result<Arc<DirectUpdaterEngine>, UpdaterError> {
     let config = UpdaterRuntimeConfig::discover()?.ok_or_else(|| {
@@ -126,19 +206,19 @@ pub fn build_production_engine_from_config_with_fetcher(
     fetcher: Arc<dyn FeedFetcher>,
 ) -> Result<Arc<DirectUpdaterEngine>, UpdaterError> {
     config.validate()?;
+    publish_runtime_store_hints(
+        config.app_store_id.as_deref(),
+        config.msix_appinstaller_uri.as_deref(),
+    );
 
-    let data_dir = config.resolved_data_dir()?;
-    fs::create_dir_all(&data_dir)?;
-    let staging_dir = data_dir.join("staging");
-    let swap_state_dir = data_dir.join("swap");
+    let scope = resolve_canonical_ota_scope(&config)?;
+    fs::create_dir_all(&scope.data_dir)?;
+    let staging_dir = scope.data_dir.join("staging");
+    let swap_state_dir = scope.data_dir.join("swap");
 
-    let install_id = load_or_create_install_id(&data_dir)?;
+    let install_id = load_or_create_install_id(&scope.data_dir)?;
     let origin = detect_install_origin(&SystemOriginProbe);
-    let abi_info = production_host_abi_info(config.installed_modules.clone());
-    let fingerprint = config
-        .native_build_fingerprint
-        .clone()
-        .unwrap_or_else(default_native_build_fingerprint);
+    let abi_info = production_host_abi_info(config.effective_host_modules());
 
     let mut builder = UpdaterRouter::builder()
         .with_origin(origin)
@@ -147,6 +227,12 @@ pub fn build_production_engine_from_config_with_fetcher(
         .with_install_id(install_id);
 
     if config.enabled {
+        if is_store_origin(origin) {
+            builder = builder.with_provider(Arc::new(PlatformStoreProvider::new(
+                config.app_store_id.clone(),
+                config.msix_appinstaller_uri.clone(),
+            )));
+        }
         for (idx, url) in config.ota_endpoints.iter().enumerate() {
             builder = builder.with_provider(Arc::new(NvManifestProvider::new(
                 format!("nv-ota-{idx}"),
@@ -179,39 +265,44 @@ pub fn build_production_engine_from_config_with_fetcher(
         }
     }
 
-    let current_artifact = config
-        .target_path
-        .clone()
+    let resolved_target = resolve_installed_target(config.target_path.as_deref());
+    let current_artifact = resolved_target
+        .as_ref()
+        .map(|(p, _)| p.clone())
         .or_else(|| std::env::current_exe().ok());
     let stager = DefaultPayloadStager::new(Arc::clone(&fetcher), config.pubkeys.clone())
-        .with_current_artifact_path(current_artifact.clone())
+        .with_current_artifact_path(current_artifact)
+        .with_target_kind(resolved_target.as_ref().map(|(_, k)| *k))
         .with_delta_enabled(config.delta);
     builder = builder.with_stager(Arc::new(stager));
 
     #[cfg(feature = "ota")]
     let shared_ota_manager = {
         let mgr = OtaSlotManager::open_scoped(
-            &data_dir,
-            &config.app_id,
-            &config.channel,
-            &config.native_version,
-            config.native_sequence,
-            config.native_artifact_sha256.clone(),
-            &fingerprint,
+            &scope.data_dir,
+            &scope.app_id,
+            &scope.ota_channel,
+            &scope.native_version,
+            scope.native_sequence,
+            scope.native_artifact_sha256.clone(),
+            &scope.native_fingerprint,
         )?;
         let shared = Arc::new(Mutex::new(mgr));
         builder = builder.with_applier(Arc::new(OtaSlotApplier::new(Arc::clone(&shared))));
         shared
     };
 
-    if let Some(target_path) = current_artifact {
+    if let Some((target_path, target_kind)) = resolved_target {
         let swapper = DesktopSwapper::new(swap_state_dir, Box::new(OsSwapVerifier));
-        builder = builder.with_applier(Arc::new(DesktopSwapApplier::new(
+        let desktop_applier = DesktopSwapApplier::new(
             swapper,
             target_path,
-            default_swap_target_kind(),
+            target_kind,
             config.native_version.clone(),
-        )));
+        );
+        // Reconcile any pending native swap journal on startup before new swaps can begin.
+        let _ = desktop_applier.reconcile_startup();
+        builder = builder.with_applier(Arc::new(desktop_applier));
     }
     builder = builder.with_applier(Arc::new(PlatformBridgeApplier));
 
@@ -220,6 +311,7 @@ pub fn build_production_engine_from_config_with_fetcher(
         .with_native_identity(NativeReleaseIdentity {
             app_id: config.app_id,
             channel: config.channel,
+            ota_channel: Some(scope.ota_channel),
             native_version: config.native_version,
             native_sequence: config.native_sequence,
             native_artifact_sha256: config.native_artifact_sha256,

@@ -2,6 +2,34 @@
 
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "updater")]
 pub mod ffi {
+    /// Format of the primary update payload advertised by the manifest or inferred from the URL.
+    #[repr(u8)]
+    #[nv_hybrid_enum]
+    pub enum PayloadFormat {
+        /// Direct native executable binary (ELF, Mach-O, PE) or raw WASM module.
+        RawBinary = 0,
+        /// Zstandard-compressed tar archive (`.tar.zst`).
+        TarZst = 1,
+        /// ZIP archive (`.zip`).
+        Zip = 2,
+        /// Linux standalone AppImage executable (`.AppImage`).
+        AppImage = 3,
+        /// macOS disk image installer (`.dmg`).
+        Dmg = 4,
+        /// macOS installer package (`.pkg`).
+        Pkg = 5,
+        /// Windows MSIX / AppInstaller package (`.msix`, `.msixbundle`, `.appinstaller`).
+        Msix = 6,
+        /// Debian/Ubuntu package (`.deb`).
+        Deb = 7,
+        /// RPM package (`.rpm`).
+        Rpm = 8,
+        /// Windows installer executable (`.msi`, NSIS/Inno setup `.exe`).
+        ExeInstaller = 9,
+        /// Unrecognized or unspecified payload format.
+        Unknown = 10,
+    }
+
     /// Classification of an available update delivery mechanism.
     #[repr(u8)]
     #[nv_hybrid_enum]
@@ -154,6 +182,8 @@ pub mod ffi {
         pub assets_sha256_hex: Option<String>,
         /// Identifier of the `UpdateProvider` that discovered this candidate.
         pub provider_id: String,
+        /// Typed payload format parsed from the manifest `format` field or inferred from `download_url`.
+        pub format: PayloadFormat,
     }
 
     /// Throttled download/verification progress snapshot emitted via `update_progress`.
