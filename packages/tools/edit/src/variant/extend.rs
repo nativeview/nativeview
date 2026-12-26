@@ -77,8 +77,9 @@ pub(crate) fn recipe_arm_at(lex: &Lex<'_>, offset: usize) -> Option<String> {
     None
 }
 
-/// Finds a `recipe!` used inside `comp`'s body (checking `def_path` first, then other tracked
-/// project files).
+/// Finds the `recipe!` owned/applied by `comp`'s body, scoring exact `<Comp>Recipe` name
+/// matches, direct `<Recipe>.<slot>(...)` / `<Recipe>Props` construction, parameter-axis overlap,
+/// and same-file locality over incidental child recipe mentions.
 pub(crate) fn find_component_recipe(
     project: &Project,
     def_path: &Path,
@@ -88,11 +89,55 @@ pub(crate) fn find_component_recipe(
     let body_idents: BTreeSet<&str> = (comp.body_open + 1..comp.body_close)
         .filter_map(|t| def_lex.ident(t))
         .collect();
+    let param_names: BTreeSet<String> = crate::signature::params(def_lex.src, comp.name_span.start)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    let expected_name = format!("{}Recipe", comp.name);
+
+    let score_recipe = |recipe: &ParsedRecipe, same_file: bool| -> Option<u32> {
+        let props_name = format!("{}Props", recipe.name);
+        let mentions_recipe = body_idents.contains(recipe.name.as_str());
+        let mentions_props = body_idents.contains(props_name.as_str());
+        if !mentions_recipe && !mentions_props {
+            return None;
+        }
+        let direct_call = has_recipe_dot_call(def_lex, comp.body_open + 1, comp.body_close, &recipe.name);
+        let mut score = 1u32;
+        if recipe.name == expected_name {
+            score += 100;
+        }
+        if direct_call {
+            score += 60;
+        }
+        if mentions_props {
+            score += 40;
+        }
+        if let Some(ref vs) = recipe.variants_section {
+            for ax in &vs.axes {
+                if param_names.contains(&ax.name) {
+                    score += 20;
+                }
+            }
+        }
+        if same_file {
+            score += 10;
+        }
+        Some(score)
+    };
+
+    let mut best: Option<(u32, FoundRecipe)> = None;
+    let mut consider = |path: PathBuf, recipe: ParsedRecipe, same_file: bool| {
+        if let Some(score) = score_recipe(&recipe, same_file)
+            && best.as_ref().is_none_or(|(best_score, _)| score > *best_score)
+        {
+            best = Some((score, FoundRecipe { path, recipe }));
+        }
+    };
 
     for recipe in parse_recipes(def_lex) {
-        if body_idents.contains(recipe.name.as_str()) {
-            return Some(FoundRecipe { path: def_path.to_path_buf(), recipe });
-        }
+        consider(def_path.to_path_buf(), recipe, true);
     }
 
     for (path, doc) in project.documents() {
@@ -102,12 +147,24 @@ pub(crate) fn find_component_recipe(
         let Ok(tables) = LexTables::tokenize(doc.text()) else { continue };
         let lex = tables.lex(doc.text());
         for recipe in parse_recipes(&lex) {
-            if body_idents.contains(recipe.name.as_str()) {
-                return Some(FoundRecipe { path: path.clone(), recipe });
-            }
+            consider(path.clone(), recipe, false);
         }
     }
-    None
+    best.map(|(_, found)| found)
+}
+
+fn has_recipe_dot_call(lex: &Lex<'_>, start: usize, end: usize, recipe_name: &str) -> bool {
+    let mut i = start;
+    while i + 2 < end {
+        if lex.ident(i) == Some(recipe_name)
+            && lex.is_punct(i + 1, b'.')
+            && lex.ident(i + 2).is_some()
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Plans all file changes needed to add `variant_name` to an existing `recipe!`.

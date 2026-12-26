@@ -225,6 +225,7 @@ impl DevToolsState {
         self.refresh_a11y();
         self.refresh_timeline();
         self.refresh_plugins();
+        self.sync_component_page_status();
     }
 
     /// Refreshes the live reactivity causality graph (`GetReactivityGraph`).
@@ -320,6 +321,7 @@ impl DevToolsState {
             self.overlay_flags.set(f);
         }
         self.fetch_detail(node_id);
+        self.on_selection_changed_for_component_page();
     }
 
     /// Highlights `node_id` (or clears hover on `None`) on the host overlay.
@@ -343,6 +345,7 @@ impl DevToolsState {
         self.selected_id.set(Some(node_id));
         self.editing.set(None);
         self.fetch_detail(node_id);
+        self.on_selection_changed_for_component_page();
     }
 
     /// Performs a protocol [`DevToolsRequest::HitTest`] at logical `(x, y)` on the inspected app

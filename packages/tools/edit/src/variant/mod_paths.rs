@@ -304,6 +304,96 @@ pub(crate) fn module_match_rank(
     }
 }
 
+/// Collects every `use` item inside `[start..end)` returning:
+/// - `named`: `(module_prefix, original_ident, local_alias)` tuples
+/// - `globs`: `module_prefix` lists from `use foo::bar::*;`
+pub(crate) fn collect_all_use_imports(
+    lex: &Lex<'_>,
+    start: usize,
+    end: usize,
+) -> (Vec<(Vec<String>, String, String)>, Vec<Vec<String>>) {
+    let mut named = Vec::new();
+    let mut globs = Vec::new();
+    let mut i = start;
+    while i < end {
+        if let Some(behind) = is_macro_rules_at(lex, i, end) {
+            i = behind;
+            continue;
+        }
+        if lex.is_ident(i, "use") {
+            let mut semi = i + 1;
+            while semi < end && !lex.is_punct(semi, b';') {
+                semi = lex.step_over(semi);
+            }
+            if semi < end {
+                collect_all_use_tree(lex, i + 1, semi, &mut Vec::new(), &mut named, &mut globs);
+            }
+            i = semi + 1;
+            continue;
+        }
+        if matches!(lex.punct_byte(i), Some(b'(' | b'[' | b'{')) {
+            i = lex.close(i) + 1;
+        } else {
+            i += 1;
+        }
+    }
+    (named, globs)
+}
+
+fn collect_all_use_tree(
+    lex: &Lex<'_>,
+    start: usize,
+    end: usize,
+    prefix: &mut Vec<String>,
+    named: &mut Vec<(Vec<String>, String, String)>,
+    globs: &mut Vec<Vec<String>>,
+) {
+    let mut cur = start;
+    while cur < end {
+        let mut item_end = cur;
+        while item_end < end && !lex.is_punct(item_end, b',') {
+            item_end = lex.step_over(item_end);
+        }
+        let saved_len = prefix.len();
+        let mut k = cur;
+        if k + 1 < item_end && lex.is_punct(k, b':') && lex.is_punct(k + 1, b':') {
+            k += 2;
+        }
+        while k < item_end {
+            if lex.is_punct(k, b'{') {
+                let close = lex.close(k);
+                collect_all_use_tree(lex, k + 1, close, prefix, named, globs);
+                break;
+            }
+            if lex.is_punct(k, b'*') {
+                if !prefix.is_empty() {
+                    globs.push(prefix.clone());
+                }
+                break;
+            }
+            if let Some(id) = lex.ident(k) {
+                if k + 2 < item_end && lex.is_punct(k + 1, b':') && lex.is_punct(k + 2, b':') {
+                    prefix.push(id.to_owned());
+                    k += 3;
+                    continue;
+                }
+                let local = if k + 2 < item_end && lex.is_ident(k + 1, "as") {
+                    lex.ident(k + 2).unwrap_or(id)
+                } else {
+                    id
+                };
+                if !prefix.is_empty() {
+                    named.push((prefix.clone(), id.to_owned(), local.to_owned()));
+                }
+                break;
+            }
+            k += 1;
+        }
+        prefix.truncate(saved_len);
+        cur = if item_end < end { item_end + 1 } else { end };
+    }
+}
+
 /// Extracts the normalized Rust crate identifier from the directory directly preceding `src/`.
 pub(crate) fn crate_name_of(path: &Path) -> Option<String> {
     let comps: Vec<&str> = path

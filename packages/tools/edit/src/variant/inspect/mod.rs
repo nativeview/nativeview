@@ -1,22 +1,28 @@
-//! Project-wide structured inspection of `#[component]` definitions, props, `recipe!` metadata,
-//! call sites, and shared styles (`nv_get_component` / `SourceRequest::Component`).
+//! Project-wide structured inspection of `#[component]` definitions, props, `recipe!` metadata
+//! (including `for Target` and `extends Target` inheritance), module-resolved call sites, and
+//! shared styles (`nv_get_component` / `SourceRequest::Component`).
 
-use std::collections::BTreeSet;
+mod uses;
+
 use std::path::{Path, PathBuf};
 
-use nativeview_view_syntax::{is_macro_rules_at, Lex, LexTables, SyntaxError, ViewArg};
+use nativeview_view_syntax::{LexTables, SyntaxError};
 
 use super::component::{find_all_components, locate_component};
 use super::derive::collect_shared_styles;
 use super::enum_resolve::resolve_project_enum;
 use super::extend::find_component_recipe;
-use super::recipe_parse::ParsedRecipe;
+use super::mod_paths::{
+    crate_name_of, file_module_segments, module_match_rank, resolve_qualifier_paths,
+};
+use super::recipe_parse::{parse_recipes, ParsedRecipe};
 use super::{generated_enum_name, SharedStyle};
 use crate::change::display_position;
 use crate::edit::EditError;
 use crate::project::Project;
 use crate::signature::params;
-use crate::source::Source;
+
+pub use uses::ComponentUseSummary;
 
 /// One parameter declared on a `#[component]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,23 +55,10 @@ pub struct ComponentAxisSummary {
 pub struct ComponentRecipeSummary {
     /// Recipe struct name.
     pub name: String,
-    /// Declared (or touched) slot names in order.
+    /// Declared (or inherited/touched) slot names in order.
     pub slots: Vec<String>,
-    /// Variant axes on the recipe.
+    /// Variant axes on the recipe (including inherited `for`/`extends` axes).
     pub axes: Vec<ComponentAxisSummary>,
-}
-
-/// One call site invoking a `#[component]` across the project.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ComponentUseSummary {
-    /// Source file path of the call site.
-    pub path: PathBuf,
-    /// 1-based line number.
-    pub line: u32,
-    /// 1-based display-width column.
-    pub col: u32,
-    /// Passed `(prop_name_or_index, expression)` arguments.
-    pub args: Vec<(String, String)>,
 }
 
 /// Complete structured summary of a `#[component]` across a [`Project`].
@@ -147,11 +140,17 @@ impl Project {
             })
             .collect();
 
-        let recipe = find_component_recipe(self, def_path, &lex, &comp).map(|found| {
-            summarize_recipe(self, &found.path, &found.recipe)
-        });
+        let recipe = find_component_recipe(self, def_path, &lex, &comp)
+            .map(|found| summarize_recipe(self, &found.path, &found.recipe, 0));
 
-        let uses = collect_component_uses(self, &comp.name, &required_names);
+        let uses = uses::collect_component_uses(
+            self,
+            def_path,
+            &lex,
+            comp.name_span.start,
+            &comp.name,
+            &required_names,
+        );
         let shared = collect_shared_styles(&lex, &comp);
 
         Ok(ComponentSummary {
@@ -171,15 +170,30 @@ fn summarize_recipe(
     project: &Project,
     recipe_path: &Path,
     recipe: &ParsedRecipe,
+    depth: u8,
 ) -> ComponentRecipeSummary {
-    let mut slots = recipe.slots.clone();
-    if slots.is_empty() {
-        let mut seen = BTreeSet::new();
-        if let Some(ref base) = recipe.base_section {
-            for (slot, _) in &base.entries {
-                if seen.insert(slot.clone()) {
-                    slots.push(slot.clone());
-                }
+    let mut slots = Vec::new();
+    let mut axes: Vec<ComponentAxisSummary> = Vec::new();
+
+    if depth < 4
+        && let Some(target_path) = recipe.override_for.as_deref().or(recipe.extends.as_deref())
+        && let Some(inherited) = resolve_target_recipe(project, recipe_path, target_path, depth + 1)
+    {
+        slots = inherited.slots;
+        axes = inherited.axes;
+    }
+
+    for slot in &recipe.slots {
+        if !slots.contains(slot) {
+            slots.push(slot.clone());
+        }
+    }
+    if slots.is_empty()
+        && let Some(ref base) = recipe.base_section
+    {
+        for (slot, _) in &base.entries {
+            if !slots.contains(slot) {
+                slots.push(slot.clone());
             }
         }
     }
@@ -188,7 +202,6 @@ fn summarize_recipe(
         .document(recipe_path)
         .and_then(|d| LexTables::tokenize(d.text()).ok().map(|t| (d.text(), t)));
 
-    let mut axes = Vec::new();
     if let Some(ref vs) = recipe.variants_section {
         for ax in &vs.axes {
             let enum_name = if ax.is_bool {
@@ -232,12 +245,21 @@ fn summarize_recipe(
                     }
                 });
 
-            axes.push(ComponentAxisSummary {
+            let summary = ComponentAxisSummary {
                 name: ax.name.clone(),
                 enum_name,
                 cases,
                 default,
-            });
+            };
+            if let Some(existing) = axes.iter_mut().find(|a| a.name == ax.name) {
+                if summary.cases.len() >= existing.cases.len() {
+                    *existing = summary;
+                } else if summary.default.is_some() {
+                    existing.default = summary.default;
+                }
+            } else {
+                axes.push(summary);
+            }
         }
     }
 
@@ -248,175 +270,112 @@ fn summarize_recipe(
     }
 }
 
-fn collect_component_uses(
+fn resolve_target_recipe(
     project: &Project,
-    comp_name: &str,
-    required_names: &[String],
-) -> Vec<ComponentUseSummary> {
-    let mut uses = Vec::new();
+    from_path: &Path,
+    target_path: &str,
+    depth: u8,
+) -> Option<ComponentRecipeSummary> {
+    let segs: Vec<&str> = target_path
+        .trim()
+        .split("::")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let target_name = *segs.last()?;
+    let qualifier = &segs[..segs.len() - 1];
+    let from_crate = crate_name_of(from_path);
+    let from_mods = file_module_segments(from_path);
+
+    let from_tables = project
+        .document(from_path)
+        .and_then(|d| LexTables::tokenize(d.text()).ok().map(|t| (d.text(), t)));
+    let qual_paths: Vec<Vec<String>> = if !qualifier.is_empty() {
+        from_tables
+            .as_ref()
+            .map(|(src, tbl)| resolve_qualifier_paths(&tbl.lex(src), qualifier))
+            .unwrap_or_else(|| vec![qualifier.iter().map(|s| (*s).to_owned()).collect()])
+    } else {
+        Vec::new()
+    };
+
+    let mut best: Option<(u8, PathBuf, ParsedRecipe)> = None;
     for (path, doc) in project.documents() {
-        let src = doc.text();
-        if !src.contains(comp_name) {
+        if !doc.text().contains(target_name) {
             continue;
         }
-        let Ok(tables) = LexTables::tokenize(src) else {
-            continue;
-        };
-        let source = Source::new(tables.lex(src));
-        let mut seen_offsets: BTreeSet<usize> = BTreeSet::new();
-
-        // 1. All `view! { Comp(...) }` / `view! { path::Comp(...) }` elements.
-        for el in &source.elements {
-            if el.tag_name() != comp_name {
+        let Ok(tables) = LexTables::tokenize(doc.text()) else { continue };
+        let lex = tables.lex(doc.text());
+        let cand_crate = crate_name_of(path);
+        let cand_mods = file_module_segments(path);
+        for rec in parse_recipes(&lex) {
+            if rec.name != target_name {
                 continue;
             }
-            let off = el.tag_span.start;
-            if !seen_offsets.insert(off) {
-                continue;
-            }
-            let (line, col) = display_position(src, off);
-            let mut args = Vec::new();
-            let mut pos_idx = 0usize;
-            if let Some(ref el_args) = el.args {
-                for arg in el_args {
-                    match arg {
-                        ViewArg::Named { name, value, .. } => {
-                            args.push((
-                                name.trim().to_owned(),
-                                value.span.slice(src).trim().to_owned(),
-                            ));
-                        }
-                        ViewArg::Positional { value, .. } => {
-                            let label = required_names
-                                .get(pos_idx)
-                                .cloned()
-                                .unwrap_or_else(|| pos_idx.to_string());
-                            pos_idx += 1;
-                            args.push((label, value.span.slice(src).trim().to_owned()));
-                        }
-                    }
-                }
-            }
-            uses.push(ComponentUseSummary {
-                path: path.clone(),
-                line,
-                col,
-                args,
-            });
-        }
-
-        // 2. Direct Rust `Comp::new(...)` and `Comp::builder()...` calls outside `view!`.
-        collect_rust_constructor_uses(&source.lex, path, comp_name, required_names, &mut seen_offsets, &mut uses);
-    }
-
-    uses.sort_by(|a, b| {
-        a.path
-            .cmp(&b.path)
-            .then(a.line.cmp(&b.line))
-            .then(a.col.cmp(&b.col))
-    });
-    uses
-}
-
-fn collect_rust_constructor_uses(
-    lex: &Lex<'_>,
-    path: &Path,
-    comp_name: &str,
-    required_names: &[String],
-    seen_offsets: &mut BTreeSet<usize>,
-    out: &mut Vec<ComponentUseSummary>,
-) {
-    let mut i = 0usize;
-    while i < lex.len() {
-        if let Some(behind) = is_macro_rules_at(lex, i, lex.len()) {
-            i = behind;
-            continue;
-        }
-        if lex.ident(i) == Some(comp_name)
-            && i + 4 < lex.len()
-            && lex.is_punct(i + 1, b':')
-            && lex.is_punct(i + 2, b':')
-            && matches!(lex.ident(i + 3), Some("new" | "builder"))
-            && lex.is_punct(i + 4, b'(')
-        {
-            // Find the start of any module path prefix (e.g. `ui::Card::new(...)`).
-            let mut start_tok = i;
-            while start_tok >= 3
-                && lex.is_punct(start_tok - 1, b':')
-                && lex.is_punct(start_tok - 2, b':')
-                && lex.ident(start_tok - 3).is_some()
-            {
-                start_tok -= 3;
-            }
-            let off = lex.tokens[start_tok].start;
-            if seen_offsets.insert(off) {
-                let (line, col) = display_position(lex.src, off);
-                let mut args = Vec::new();
-                let open = i + 4;
-                let close = lex.close(open);
-                if lex.ident(i + 3) == Some("new") {
-                    for (pos_idx, expr) in split_call_args(lex, open + 1, close).into_iter().enumerate() {
-                        let label = required_names
-                            .get(pos_idx)
-                            .cloned()
-                            .unwrap_or_else(|| pos_idx.to_string());
-                        args.push((label, expr));
-                    }
-                }
-                // Follow chained `.prop(value)` setters after `::new(...)` / `::builder()`.
-                let mut cur = close + 1;
-                while cur + 2 < lex.len()
-                    && lex.is_punct(cur, b'.')
-                    && let Some(method) = lex.ident(cur + 1)
-                    && lex.is_punct(cur + 2, b'(')
+            let rank = if path == from_path && qualifier.is_empty() {
+                4
+            } else if !qual_paths.is_empty() {
+                match qual_paths
+                    .iter()
+                    .filter_map(|p| {
+                        module_match_rank(
+                            from_crate.as_deref(),
+                            &from_mods,
+                            cand_crate.as_deref(),
+                            &cand_mods,
+                            p,
+                        )
+                    })
+                    .max()
                 {
-                    let m_close = lex.close(cur + 2);
-                    if method == "build" {
-                        break;
-                    }
-                    let m_args = split_call_args(lex, cur + 3, m_close);
-                    if let Some(first) = m_args.into_iter().next() {
-                        args.push((method.to_owned(), first));
-                    }
-                    cur = m_close + 1;
+                    Some(r) => r,
+                    None => continue,
                 }
-                out.push(ComponentUseSummary {
-                    path: path.to_path_buf(),
-                    line,
-                    col,
-                    args,
-                });
+            } else {
+                1
+            };
+            if best.as_ref().is_none_or(|(br, _, _)| rank > *br) {
+                best = Some((rank, path.clone(), rec));
             }
-            i = lex.close(i + 4) + 1;
-            continue;
         }
-        i += 1;
     }
+    if let Some((_, path, rec)) = best {
+        return Some(summarize_recipe(project, &path, &rec, depth));
+    }
+    builtin_ui_recipe_summary(target_name)
 }
 
-fn split_call_args(lex: &Lex<'_>, start: usize, end: usize) -> Vec<String> {
-    let mut args = Vec::new();
-    let mut cur = start;
-    let mut seg_start = start;
-    while cur < end {
-        if lex.is_punct(cur, b',') {
-            if cur > seg_start {
-                let text = lex.range_span(seg_start, cur).slice(lex.src).trim();
-                if !text.is_empty() {
-                    args.push(text.to_owned());
-                }
-            }
-            cur += 1;
-            seg_start = cur;
-            continue;
-        }
-        cur = lex.step_over(cur);
+fn builtin_ui_recipe_summary(name: &str) -> Option<ComponentRecipeSummary> {
+    let mk_ax = |n: &str, e: &str, cases: &[&str], def: &str| ComponentAxisSummary {
+        name: n.to_owned(),
+        enum_name: e.to_owned(),
+        cases: cases.iter().map(|&s| s.to_owned()).collect(),
+        default: Some(def.to_owned()),
+    };
+    match name {
+        "ButtonRecipe" => Some(ComponentRecipeSummary {
+            name: name.to_owned(),
+            slots: vec!["root".into(), "label".into(), "icon".into()],
+            axes: vec![
+                mk_ax("variant", "ButtonVariant", &["Primary", "Secondary", "Ghost", "Destructive", "Outline", "Glass"], "Primary"),
+                mk_ax("size", "ButtonSize", &["Sm", "Md", "Lg"], "Md"),
+                mk_ax("disabled", "bool", &["false", "true"], "false"),
+                mk_ax("loading", "bool", &["false", "true"], "false"),
+            ],
+        }),
+        "BadgeRecipe" => Some(ComponentRecipeSummary {
+            name: name.to_owned(),
+            slots: vec!["root".into(), "label".into()],
+            axes: vec![
+                mk_ax("variant", "BadgeVariant", &["Neutral", "Accent", "Success", "Warning", "Danger", "Hairline"], "Neutral"),
+                mk_ax("subtle", "bool", &["false", "true"], "false"),
+            ],
+        }),
+        "CardRecipe" => Some(ComponentRecipeSummary {
+            name: name.to_owned(),
+            slots: vec!["root".into()],
+            axes: vec![mk_ax("variant", "CardVariant", &["Elevated", "Outlined", "Subtle"], "Elevated")],
+        }),
+        _ => None,
     }
-    if end > seg_start {
-        let text = lex.range_span(seg_start, end).slice(lex.src).trim();
-        if !text.is_empty() {
-            args.push(text.to_owned());
-        }
-    }
-    args
 }

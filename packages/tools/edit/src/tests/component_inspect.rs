@@ -169,3 +169,212 @@ pub fn PlainBadge(label: TextProp) -> impl View {
 
     assert!(project.find_component_by_name("DoesNotExist").is_err());
 }
+
+#[test]
+fn inspect_component_picks_owned_recipe_over_earlier_child_recipe_in_same_file() {
+    let path = Path::new("app/src/cards.rs");
+    let src = r#"
+use nativeview_style::recipe;
+use nativeview_view::{component, view, TextProp, View};
+
+recipe! {
+    pub struct BadgeRecipe {
+        slots: { root },
+        base: { root: "px-2" },
+        variants: {
+            tone: {
+                Neutral => { root: "bg-muted" },
+                Accent => { root: "bg-primary" },
+            },
+        },
+    }
+}
+
+recipe! {
+    pub struct CardRecipe {
+        slots: { root, header },
+        base: { root: "p-4", header: "font-bold" },
+        variants: {
+            variant: {
+                Default => { root: "bg-card" },
+                Compact => { root: "p-2" },
+            },
+        },
+    }
+}
+
+#[component]
+pub fn Card(
+    title: TextProp,
+    #[prop(default = CardVariant::Default)] variant: CardVariant,
+) -> impl View {
+    let badge_look = BadgeRecipeProps { tone: BadgeTone::Accent };
+    let look = CardRecipeProps { variant };
+    view! {
+        Node(class: CardRecipe.root(look)) {
+            Node(class: BadgeRecipe.root(badge_look))
+            Text(title, class: CardRecipe.header(look))
+        }
+    }
+}
+"#;
+    let mut project = Project::new();
+    project.insert(path, src);
+    let (p, off) = project.find_component_by_name("Card").unwrap();
+    let info = project.inspect_component(&p, off).unwrap();
+    let recipe = info.recipe.expect("Card should resolve its own recipe");
+    assert_eq!(recipe.name, "CardRecipe", "must pick CardRecipe over earlier BadgeRecipe");
+    assert_eq!(recipe.slots, vec!["root", "header"]);
+}
+
+#[test]
+fn inspect_component_separates_same_name_components_and_captures_aliases_and_nested_calls() {
+    let billing_card = Path::new("app/src/billing/card.rs");
+    let marketing_card = Path::new("app/src/marketing/card.rs");
+    let billing_page = Path::new("app/src/billing/page.rs");
+    let marketing_page = Path::new("app/src/marketing/page.rs");
+
+    let mut project = Project::new();
+    project.insert(
+        billing_card,
+        r#"
+use nativeview_view::{component, view, AnyView, View};
+#[component]
+pub fn Card(children: AnyView) -> impl View {
+    view! { Node { {children} } }
+}
+"#,
+    );
+    project.insert(
+        marketing_card,
+        r#"
+use nativeview_view::{component, view, TextProp, View};
+#[component]
+pub fn Card(headline: TextProp) -> impl View {
+    view! { Node { Text(headline) } }
+}
+"#,
+    );
+    project.insert(
+        billing_page,
+        r#"
+use crate::billing::card::Card as BillingCard;
+use nativeview_view::{view, View};
+pub fn view_billing() -> impl View {
+    let nested = BillingCard::new(BillingCard::new(view! { Node {} }.into_any()));
+    view! {
+        Node {
+            BillingCard {}
+            crate::billing::card::Card {}
+            {nested}
+        }
+    }
+}
+"#,
+    );
+    project.insert(
+        marketing_page,
+        r#"
+use crate::marketing::card::Card;
+use nativeview_view::{view, View};
+pub fn view_marketing() -> impl View {
+    let direct = Card::new("Launch");
+    view! {
+        Node {
+            Card(headline: "Hero")
+            {direct}
+        }
+    }
+}
+"#,
+    );
+
+    let billing_off = project.document(billing_card).unwrap().text().find("fn Card").unwrap() + 3;
+    let info = project.inspect_component(billing_card, billing_off).unwrap();
+    assert!(
+        info.uses.iter().all(|u| u.path == billing_page),
+        "must NOT include marketing::Card uses: {:?}",
+        info.uses
+    );
+    assert_eq!(info.uses.len(), 4, "expected alias + qualified + outer & inner nested uses: {:?}", info.uses);
+}
+
+#[test]
+fn inspect_component_resolves_for_and_extends_target_recipe_slots_and_axes() {
+    let base_path = Path::new("app/src/base.rs");
+    let override_path = Path::new("app/src/flat.rs");
+    let mut project = Project::new();
+    project.insert(
+        base_path,
+        r#"
+use nativeview_style::recipe;
+recipe! {
+    pub struct BasePanelRecipe {
+        slots: { root, title },
+        base: { root: "p-4", title: "text-sm" },
+        variants: {
+            variant: {
+                Default => { root: "bg-card" },
+                Elevated => { root: "shadow-md" },
+            },
+            dense: bool {
+                true => { root: "p-2" },
+            },
+        },
+    }
+}
+"#,
+    );
+    project.insert(
+        override_path,
+        r#"
+use nativeview_style::recipe;
+use nativeview_view::{component, view, View};
+use crate::base::BasePanelRecipe;
+
+recipe! {
+    pub struct FlatPanelRecipe for BasePanelRecipe {
+        base: { root: "p-3 border", title: "font-semibold" },
+        variants: {
+            variant: {
+                Elevated => { root: "border-primary" },
+            },
+        },
+    }
+}
+
+#[component]
+pub fn FlatPanel(#[prop(default)] variant: BasePanelVariant) -> impl View {
+    let look = FlatPanelRecipeProps { variant, dense: false };
+    view! { Node(class: FlatPanelRecipe.root(look)) }
+}
+
+recipe! {
+    pub struct ExtendedPanelRecipe extends BasePanelRecipe {
+        extra_slots: { footer },
+        base: { footer: "pt-2" },
+    }
+}
+
+#[component]
+pub fn ExtendedPanel() -> impl View {
+    let look = ExtendedPanelRecipeProps::default();
+    view! { Node(class: ExtendedPanelRecipe.root(look)) }
+}
+"#,
+    );
+
+    let (p1, off1) = project.find_component_by_name("FlatPanel").unwrap();
+    let flat_info = project.inspect_component(&p1, off1).unwrap();
+    let flat_rec = flat_info.recipe.expect("FlatPanel recipe");
+    assert_eq!(flat_rec.name, "FlatPanelRecipe");
+    assert_eq!(flat_rec.slots, vec!["root", "title"]);
+    assert_eq!(flat_rec.axes.len(), 2, "must inherit both variant and dense axes: {:?}", flat_rec.axes);
+    assert_eq!(flat_rec.axes[0].cases, vec!["Default", "Elevated"]);
+
+    let (p2, off2) = project.find_component_by_name("ExtendedPanel").unwrap();
+    let ext_info = project.inspect_component(&p2, off2).unwrap();
+    let ext_rec = ext_info.recipe.expect("ExtendedPanel recipe");
+    assert_eq!(ext_rec.slots, vec!["root", "title", "footer"]);
+    assert_eq!(ext_rec.axes.len(), 2);
+}
