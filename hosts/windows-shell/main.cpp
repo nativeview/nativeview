@@ -308,6 +308,5 @@ int wmain(int argc, wchar_t* argv[]) {
 #ifdef NV_HAS_UPDATER
   nv::updater::boot_and_log(o.dylib_path, "nv-windows-shell");
 #endif
-  ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-  return o.screenshot_path.empty() ? run_window(o) : screenshot(o);
+  ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); return o.screenshot_path.empty() ? run_window(o) : screenshot(o);
 }

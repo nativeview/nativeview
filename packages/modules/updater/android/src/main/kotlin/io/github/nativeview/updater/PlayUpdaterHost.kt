@@ -5,19 +5,12 @@ import android.content.Context
 import android.os.Build
 import android.os.Looper
 import android.util.Log
-import com.google.android.play.core.appupdate.AppUpdateInfo
-import com.google.android.play.core.appupdate.AppUpdateManager
-import com.google.android.play.core.appupdate.AppUpdateManagerFactory
-import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.appupdate.*
 import com.google.android.play.core.install.InstallStateUpdatedListener
-import com.google.android.play.core.install.model.AppUpdateType
-import com.google.android.play.core.install.model.InstallStatus
-import com.google.android.play.core.install.model.UpdateAvailability
+import com.google.android.play.core.install.model.*
 import java.lang.ref.WeakReference
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.*
+import java.util.concurrent.atomic.*
 
 enum class BridgeLinkStatus { UNREGISTERED, LINKED, MISSING_NATIVE_LIB, REGISTRATION_FAILED }
 
@@ -53,17 +46,15 @@ class PlayUpdaterHost(
 
     fun checkUpdate(onResult: (available: Boolean, info: AppUpdateInfo?, error: Throwable?) -> Unit) {
         manager.appUpdateInfo.addOnSuccessListener { info ->
-            val ok = isActionable(info)
-            if (ok) activeUpdateId = "play-${info.availableVersionCode()}"
+            val ok = isActionable(info); if (ok) activeUpdateId = "play-${info.availableVersionCode()}"
             if (info.installStatus() == InstallStatus.DOWNLOADED) onInstallStatusChanged?.invoke(InstallStatus.DOWNLOADED, 0L, 0L)
             onResult(ok, info, null)
         }.addOnFailureListener { err -> onResult(false, null, err) }
     }
 
     fun startUpdateFlow(activity: Activity, immediate: Boolean, requestCode: Int = DEFAULT_REQUEST_CODE, onResult: ((Boolean) -> Unit)? = null) {
-        manager.appUpdateInfo.addOnSuccessListener { info ->
-            onResult?.invoke(startWithFreshInfo(activity, info, immediate, requestCode))
-        }.addOnFailureListener { onResult?.invoke(false) }
+        manager.appUpdateInfo.addOnSuccessListener { info -> onResult?.invoke(startWithFreshInfo(activity, info, immediate, requestCode)) }
+            .addOnFailureListener { onResult?.invoke(false) }
     }
 
     fun resumeIfInProgress(activity: Activity, requestCode: Int = DEFAULT_REQUEST_CODE, onResult: ((Boolean) -> Unit)? = null) {

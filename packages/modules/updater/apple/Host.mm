@@ -14,9 +14,7 @@
 
 namespace nv::updater_apple {
 namespace {
-std::mutex g_mu;
-std::string g_id;
-std::atomic<uint64_t> g_bridge_gen{0u};
+std::mutex g_mu; std::string g_id; std::atomic<uint64_t> g_bridge_gen{0u};
 int32_t on_check(void*) { const uint8_t o = detect_origin(); return (o == 1u || o == 2u) ? 0 : -1; }
 int32_t on_sheet(void*) { std::lock_guard<std::mutex> l(g_mu); return present_store_sheet(g_id); }
 }  // namespace
@@ -43,15 +41,11 @@ int32_t present_store_sheet(std::string_view app_store_id) noexcept {
   @autoreleasepool {
     NSString* id = [[NSString alloc] initWithBytes:app_store_id.data() length:app_store_id.size() encoding:NSUTF8StringEncoding];
 #if TARGET_OS_IOS
-    NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"itms-apps://itunes.apple.com/app/id%@", id]];
-    if (!url) return -1;
-    dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; });
-    return 0;
+    NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"itms-apps://itunes.apple.com/app/id%@", id]]; if (!url) return -1;
+    dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; }); return 0;
 #elif TARGET_OS_OSX
-    NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"macappstore://itunes.apple.com/app/id%@", id]];
-    if (!url) return -1;
-    dispatch_async(dispatch_get_main_queue(), ^{ [NSWorkspace.sharedWorkspace openURL:url]; });
-    return 0;
+    NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"macappstore://itunes.apple.com/app/id%@", id]]; if (!url) return -1;
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSWorkspace.sharedWorkspace openURL:url]; }); return 0;
 #else
     (void)id; return -1;
 #endif
@@ -63,16 +57,13 @@ int32_t register_bridge(std::string_view app_store_id) noexcept {
   auto* fn = reinterpret_cast<uint64_t (*)(const NvUpdatePlatformBridge*)>(dlsym(RTLD_DEFAULT, "nv_updater_register_platform_bridge"));
   if (!fn) return 0;
   NvUpdatePlatformBridge b{nullptr, &on_check, &on_sheet, nullptr};
-  const uint64_t gen = fn(&b);
-  if (gen == 0u) return -1;
-  g_bridge_gen.store(gen, std::memory_order_release);
-  return 0;
+  const uint64_t gen = fn(&b); if (gen == 0u) return -1;
+  g_bridge_gen.store(gen, std::memory_order_release); return 0;
 }
 
 int32_t unregister_bridge() noexcept {
-  const uint64_t gen = g_bridge_gen.exchange(0u, std::memory_order_acq_rel);
-  if (gen == 0u) return 0;
-  if (auto* fn = reinterpret_cast<bool (*)(uint64_t)>(dlsym(RTLD_DEFAULT, "nv_updater_unregister_platform_bridge_gen"))) (void)fn(gen);
+  if (const uint64_t gen = g_bridge_gen.exchange(0u, std::memory_order_acq_rel); gen != 0u)
+    if (auto* fn = reinterpret_cast<bool (*)(uint64_t)>(dlsym(RTLD_DEFAULT, "nv_updater_unregister_platform_bridge_gen"))) (void)fn(gen);
   return 0;
 }
 }  // namespace nv::updater_apple
