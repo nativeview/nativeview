@@ -13,6 +13,7 @@ mod enum_resolve;
 mod extend;
 mod imports;
 mod match_pats;
+mod mod_paths;
 mod props_wire;
 mod recipe_parse;
 mod tw_import;

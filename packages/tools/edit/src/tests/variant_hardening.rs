@@ -710,6 +710,101 @@ pub fn Badge(tone: {ty}) -> impl View {{
         assert!(project.document(&local_tag).unwrap().text().contains("Warning,"));
         assert_eq!(project.document(&ui_file).unwrap().text(), tone_def);
     }
+
+    // 13. Inline `pub mod prelude { pub use nativeview_ui::*; }` in `lib.rs` must refuse external.
+    {
+        let mut project = Project::new();
+        let lib = p("src/lib.rs");
+        let local_tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use crate::prelude::*;", "Tone");
+        project.insert(&lib, "pub mod prelude { pub use nativeview_ui::*; }\n");
+        project.insert(&local_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        let err = project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .unwrap_err();
+        assert!(
+            matches!(err, EditError::Variant(ref m) if m.contains("external enum")),
+            "inline prelude re-exporting external crate must refuse, got: {err:?}"
+        );
+        assert_eq!(project.document(&local_tag).unwrap().text(), tone_def);
+    }
+
+    // 14. Inline `pub mod ui { pub use nativeview_ui::Tone; }` in `lib.rs` must refuse external.
+    {
+        let mut project = Project::new();
+        let lib = p("src/lib.rs");
+        let local_tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use crate::ui::Tone;", "Tone");
+        project.insert(&lib, "pub mod ui { pub use nativeview_ui::Tone; }\n");
+        project.insert(&local_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        let err = project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .unwrap_err();
+        assert!(
+            matches!(err, EditError::Variant(ref m) if m.contains("external enum")),
+            "inline ui mod re-exporting external Tone must refuse, got: {err:?}"
+        );
+        assert_eq!(project.document(&local_tag).unwrap().text(), tone_def);
+    }
+
+    // 15. `use nativeview_ui::*; use crate::kind::Kind::*;` where `kind.rs` declares `enum Kind`
+    //     must treat `Kind` as tracked (not an untracked module) and refuse external `Tone`.
+    {
+        let mut project = Project::new();
+        let kind = p("src/kind.rs");
+        let local_tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use nativeview_ui::*;\nuse crate::kind::Kind::*;", "Tone");
+        project.insert(&kind, "pub enum Kind { A, B }\n");
+        project.insert(&local_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        let err = project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .unwrap_err();
+        assert!(
+            matches!(err, EditError::Variant(ref m) if m.contains("external enum")),
+            "enum-variant glob in tracked kind.rs must not trigger fallback, got: {err:?}"
+        );
+        assert_eq!(project.document(&local_tag).unwrap().text(), tone_def);
+    }
+
+    // 16. Inline `pub mod prelude { pub use crate::tag::Tone; }` in `lib.rs` with competing
+    //     `src/other.rs` must follow the inline re-export and edit `src/tag.rs` unambiguously.
+    {
+        let mut project = Project::new();
+        let lib = p("src/lib.rs");
+        let local_tag = p("src/tag.rs");
+        let other = p("src/other.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use crate::prelude::*;", "Tone");
+        project.insert(&lib, "pub mod prelude { pub use crate::tag::Tone; }\n");
+        project.insert(&local_tag, tone_def);
+        project.insert(&other, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .expect("inline prelude re-exporting crate::tag::Tone must resolve `src/tag.rs`");
+        assert!(project.document(&local_tag).unwrap().text().contains("Warning,"));
+        assert_eq!(project.document(&other).unwrap().text(), tone_def);
+    }
+
+    // 17. Truly untracked prelude (`prelude.rs` not in `Project`) still falls back to unique app enum.
+    {
+        let mut project = Project::new();
+        let local_tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use crate::prelude::*;", "Tone");
+        project.insert(&local_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .expect("untracked prelude must still fall back to unique local Tone");
+        assert!(project.document(&local_tag).unwrap().text().contains("Warning,"));
+    }
 }
 
 #[test]
