@@ -250,6 +250,11 @@ if(WIN32)
   endif()
 endif()
 nv_set_desktop_warnings(nv_windows_shell_test)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+  # Every suite already includes this header directly or via its test fixture.
+  # Keep the PCH private so the backend consumer check still compiles on its own.
+  target_precompile_headers(nv_windows_shell_test PRIVATE tests/helpers.hpp)
+endif()
 nv_use_app_module_fixtures(nv_windows_shell_test nv_win_fixture)
 nv_use_direct_os_app_fixture(nv_windows_shell_test nv_win_fixture)
 if(NOT TARGET nv::image_cxx)
@@ -317,6 +322,8 @@ if(NOT NV_RUNTIME_NO_DEFAULT_FEATURES)  # the runtime pairs (`wire` feature): li
   target_compile_definitions(nv_windows_shell_test PRIVATE NV_RUNTIME_TEST_HAS_WIRE=1)
 endif()
 add_test(NAME windows_shell_test COMMAND nv_windows_shell_test)
+add_test(NAME windows_shell_selection COMMAND "${CMAKE_COMMAND}"
+  "-DSHELL_TEST=$<TARGET_FILE:nv_windows_shell_test>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/selection.cmake")
 
 # Minimal consumer compile-check: links ONLY `nv::backend_windows` (zero `nv::{svg,canvas}_cxx`).
 add_executable(nv_windows_backend_consumer_check tests/backend_consumer_check.cpp)

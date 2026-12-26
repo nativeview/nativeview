@@ -408,19 +408,7 @@ void test_win_owns_native_pointer_and_top_layer() {
 }
 
 void test_win_live_kitchen_sink_forms_native_controls() {
-  std::string path_str;
-#ifdef _MSC_VER
-  {
-    char* raw = nullptr;
-    size_t len = 0u;
-    if (_dupenv_s(&raw, &len, "NV_TEST_KITCHEN_SINK_DYLIB") == 0 && raw != nullptr) {
-      path_str.assign(raw);
-      std::free(raw);
-    }
-  }
-#else
-  if (const char* raw = std::getenv("NV_TEST_KITCHEN_SINK_DYLIB"); raw != nullptr) path_str.assign(raw);
-#endif
+  const std::string path_str = kitchen_sink_path();
   if (path_str.empty()) return;
 
   const auto host_owner = make_host(WinHostConfig{.width = 1280.0f, .height = 4500.0f});

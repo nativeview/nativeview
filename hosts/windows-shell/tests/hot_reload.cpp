@@ -1,4 +1,6 @@
 // Portable Windows host loopback `--ws` 2-tier hot-reload test (+ Win32 WIC PNG offscreen check).
+#include "check.hpp"
+
 #include <nv/host/shell_session.hpp>
 #include <nv/host/testing/loopback_ws_server.hpp>
 #include <nv/host/testing/scratch_dir.hpp>
@@ -23,14 +25,6 @@
 #include <string>
 #include <thread>
 #include <variant>
-
-#define NV_CHECK(expr)                                                                         \
-  do {                                                                                          \
-    if (!(expr)) {                                                                              \
-      std::cerr << "NV_CHECK failed at " << __FILE__ << ":" << __LINE__ << ": " #expr << "\n"; \
-      std::abort();                                                                             \
-    }                                                                                           \
-  } while (0)
 
 namespace {
 
@@ -157,6 +151,7 @@ void test_offscreen_png_wic() {
 }  // namespace
 
 int main() {
+  nv::win::test::configure_test_process();
   test_loopback_ws_hot_reload();
 #if defined(_WIN32)
   test_offscreen_png_wic();
