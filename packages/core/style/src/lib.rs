@@ -122,7 +122,7 @@ pub use nativeview_store::{SemanticColorBindings, SemanticColorSlot, TokenPalett
 pub use payload::{ConstPackedStyle, ConstStyleBuilder, StylePayload};
 pub use spec::{
     cn, with_thread_style_cache, DynamicStyleFn, IntoStyleSpec, PackedStyle, SlotRecipe,
-    SlotRecipeResolved, StyleList, StyleSpec, ThemeStyleCache,
+    SlotRecipeResolved, StyleList, StyleSpec, ThemeStyleCache, VariantCases,
 };
 pub use tokens::{
     clear_runtime_platform_kind, radii_from_base, scoped_runtime_platform_kind,

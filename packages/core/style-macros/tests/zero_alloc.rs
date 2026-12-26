@@ -38,12 +38,34 @@ recipe! {
             title: "text-sm font-semibold text-card-foreground",
         },
         variants: {
+            tone: {
+                Default => { root: "bg-card" },
+                Muted => { root: "bg-muted" },
+            },
             elevated: bool {
                 true => { root: "bg-popover" },
             },
         },
-        default_variants: { elevated: false },
+        default_variants: { tone: Default, elevated: false },
     }
+}
+
+#[test]
+fn recipe_enum_all_and_as_str_perform_zero_allocations() {
+    use nativeview_style::VariantCases;
+
+    let ((cases, names, label), stats) = measure_allocs(|| {
+        let cases = black_box(ZeroAllocCardTone::ALL);
+        let names = black_box(ZeroAllocCardTone::VARIANT_NAMES);
+        let label = black_box(cases[1].as_str());
+        let trait_label = black_box(<ZeroAllocCardTone as VariantCases>::ALL[0].case_name());
+        assert_eq!(trait_label, "Default");
+        (cases, names, label)
+    });
+    assert_eq!(cases.len(), 2);
+    assert_eq!(names, &["Default", "Muted"]);
+    assert_eq!(label, "Muted");
+    assert_eq!(stats.allocs, 0, "recipe enum ALL/as_str allocated {} times", stats.allocs);
 }
 
 #[test]
@@ -289,7 +311,10 @@ fn recipe_for_override_performs_zero_allocations() {
     let theme = ThemeValues::light();
     let env = StyleEnv::default();
     let cache = ThemeStyleCache::new();
-    let props = ZeroAllocCardProps { elevated: true };
+    let props = ZeroAllocCardProps {
+        elevated: true,
+        ..ZeroAllocCardProps::default()
+    };
     let overrides = ZeroAllocCardSlots::default();
 
     let (specs, specs_stats) =

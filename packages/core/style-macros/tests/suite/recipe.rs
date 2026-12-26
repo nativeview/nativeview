@@ -375,3 +375,36 @@ fn per_slot_methods_and_copy_props_work_across_multiple_move_closures() {
         theme.color(SemanticColor::Destructive)
     );
 }
+
+#[test]
+fn recipe_generated_enums_expose_const_case_list_and_variant_cases_trait() {
+    use nativeview_style::VariantCases;
+
+    assert_eq!(
+        ButtonVariant::ALL,
+        &[ButtonVariant::Primary, ButtonVariant::Destructive, ButtonVariant::Ghost]
+    );
+    assert_eq!(ButtonVariant::VARIANT_NAMES, &["Primary", "Destructive", "Ghost"]);
+    assert_eq!(ButtonVariant::Primary.as_str(), "Primary");
+    assert_eq!(ButtonVariant::Destructive.as_str(), "Destructive");
+    assert_eq!(ButtonVariant::Ghost.as_str(), "Ghost");
+
+    assert_eq!(ButtonSize::ALL, &[ButtonSize::Sm, ButtonSize::Md]);
+    assert_eq!(ButtonSize::VARIANT_NAMES, &["Sm", "Md"]);
+    assert_eq!(ButtonSize::Sm.as_str(), "Sm");
+    assert_eq!(ButtonSize::Md.as_str(), "Md");
+
+    // `VariantCases` trait matches the inherent constants and works with `bool`.
+    assert_eq!(<ButtonVariant as VariantCases>::ALL, ButtonVariant::ALL);
+    assert!(!<ButtonVariant as VariantCases>::IS_BOOL);
+    assert_eq!(ButtonVariant::Ghost.case_name(), "Ghost");
+    assert_eq!(<bool as VariantCases>::ALL, &[false, true]);
+    assert!(<bool as VariantCases>::IS_BOOL);
+    assert_eq!(false.case_name(), "false");
+    assert_eq!(true.case_name(), "true");
+
+    // `recipe! ... for Target` reuses Target's enum and its `ALL` / `as_str` constants.
+    let props: FlatButtonRecipeProps = ButtonRecipeProps::default();
+    assert_eq!(props.variant.as_str(), "Primary");
+    assert!(ButtonVariant::ALL.contains(&props.variant));
+}

@@ -202,6 +202,31 @@ pub(crate) fn build_axis_meta(def: &RecipeDef, vg: &VariantGroup) -> syn::Result
                 Self::#default_ident
             }
         }
+
+        impl #enum_name {
+            /// Every variant case declared on this axis, in declaration order.
+            pub const ALL: &'static [Self] = &[#(Self::#variants,)*];
+
+            /// Canonical identifier names of every variant case, in declaration order.
+            pub const VARIANT_NAMES: &'static [&'static str] = &[#(stringify!(#variants),)*];
+
+            /// Canonical Rust identifier name of this variant case.
+            #[inline]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    #(Self::#variants => stringify!(#variants),)*
+                }
+            }
+        }
+
+        impl ::nativeview_style::VariantCases for #enum_name {
+            const ALL: &'static [Self] = Self::ALL;
+
+            #[inline]
+            fn case_name(self) -> &'static str {
+                self.as_str()
+            }
+        }
     };
 
     Ok(AxisMeta {
