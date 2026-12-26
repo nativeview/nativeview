@@ -8,6 +8,7 @@ use nativeview_tables::tables::{AriaRole, CursorKind};
 use nativeview_ui::Input;
 use nativeview_view::{view, For, Node, Show, Text, View};
 
+use super::component_page::component_page_controls_view;
 use super::link::place_link;
 use super::value::Value;
 use crate::palette::DevToolsPalette;
@@ -35,7 +36,11 @@ pub(crate) fn source_pane_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
 ) -> impl View + use<P> {
     let (shown, state) = (state.clone(), state.clone());
     Show::new(
-        move || shown.source_values().with(|values| !values.is_empty()) || shown.can_add_variant(),
+        move || {
+            shown.source_values().with(|values| !values.is_empty())
+                || shown.can_add_variant()
+                || shown.can_open_component_page()
+        },
         move || {
             Node::new()
                 .test_id("nv-dt-source")
@@ -51,6 +56,7 @@ pub(crate) fn source_pane_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
                         .bg(p.bg_subtle)
                 })
                 .child(header(&state, pal))
+                .child(component_page_controls_view(&state, pal))
                 .child(variant_form(&state, pal))
                 .child(group(&state, pal, ValueGroup::Inputs))
                 .child(group(&state, pal, ValueGroup::Variant))
@@ -302,8 +308,14 @@ fn scope_of(state: &DevToolsState, kind: ValueGroup) -> String {
 }
 
 fn header<P: Fn() -> DevToolsPalette + Copy + 'static>(state: &DevToolsState, pal: P) -> impl View + use<P> {
-    let (undo, redo, new_var) = (state.clone(), state.clone(), state.clone());
-    let (can_undo, can_redo, can_new) = (state.clone(), state.clone(), state.clone());
+    let (undo, redo, new_var, cp_toggle) = (state.clone(), state.clone(), state.clone(), state.clone());
+    let (can_undo, can_redo, can_new, can_cp, cp_is_open) = (
+        state.clone(),
+        state.clone(),
+        state.clone(),
+        state.clone(),
+        state.clone(),
+    );
     Node::new()
         .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0))
         .child(
@@ -313,6 +325,39 @@ fn header<P: Fn() -> DevToolsPalette + Copy + 'static>(state: &DevToolsState, pa
                 })
                 .child(Text("Source")),
         )
+        .child(Show::new(
+            move || can_cp.can_open_component_page() || can_cp.component_page_open(),
+            move || {
+                let is_open_style = cp_is_open.clone();
+                let is_open_lbl = cp_is_open.clone();
+                let toggle = cp_toggle.clone();
+                let button = Node::new()
+                    .test_id("nv-dt-component-page-toggle")
+                    .style(move || {
+                        let p = pal();
+                        let active = is_open_style.component_page_open();
+                        TypedStyle::new()
+                            .cursor(CursorKind::Pointer)
+                            .padding_xy(7.0, 2.0)
+                            .border_radius(4.0)
+                            .border_width(1.0)
+                            .border_color(if active { p.accent } else { p.border })
+                            .bg(if active { p.accent } else { p.bg_elevated })
+                            .font_size(10.5)
+                            .text_color(if active { p.accent_fg } else { p.text })
+                    });
+                pressable(button, AriaRole::Button, "Open Component Page", move || {
+                    toggle.toggle_component_page()
+                })
+                .child(Text(move || {
+                    if is_open_lbl.component_page_open() {
+                        "Close Page"
+                    } else {
+                        "Component Page"
+                    }
+                }))
+            },
+        ))
         .child(step(
             pal,
             "nv-dt-source-new-variant",

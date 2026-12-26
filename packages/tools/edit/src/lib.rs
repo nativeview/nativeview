@@ -61,4 +61,8 @@ pub use live::{live_edits, LiveEdit, NeedsBuild};
 pub use project::{DiskOp, Project, RollbackOutcome, StepId, StepOp};
 pub use read::{read, Asked, Code, Value};
 pub use signature::{component, is_literal, params, Param};
-pub use variant::{component_has_recipe, enclosing_component, shared_styles, SharedStyle, VariantAdded};
+pub use variant::{
+    component_has_recipe, enclosing_component, shared_styles, ComponentAxisSummary,
+    ComponentPropSummary, ComponentRecipeSummary, ComponentSummary, ComponentUseSummary,
+    SharedStyle, VariantAdded,
+};

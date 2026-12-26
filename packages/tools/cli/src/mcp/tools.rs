@@ -1,12 +1,13 @@
 //! MCP tool definitions (JSON Schema) and argument-to-[`DevToolsRequest`] decoding for `nv mcp`.
 
 use nativeview_engine::devtools::{
-    DevToolsRequest, PluginValue, SourceChange, SourceEdit, SourceRequest, WireValue,
+    ComponentQuery, DevToolsRequest, PluginValue, SourceChange, SourceEdit, SourceRequest,
+    WireValue,
 };
 use serde_json::{json, Value};
 
 use crate::debug::parse_pseudo_mask;
-use crate::source::parse_place;
+use crate::source::{parse_component_query, parse_place};
 
 /// Returns the JSON array of MCP `tools/list` descriptors exposed by `nv mcp`.
 pub(crate) fn tool_definitions() -> Value {
@@ -120,6 +121,17 @@ pub(crate) fn tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": { "redo": { "type": "boolean" } }
+            }
+        },
+        {
+            "name": "nv_get_component",
+            "description": "Inspect a #[component] definition: props (name, type, default, required), associated recipe! (name, slots, axes with enum name, cases, default), all call sites across the project, and styles shared across variants.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Component name (e.g. `KpiCard`). Give either `name` or `place`." },
+                    "place": { "type": "string", "description": "FILE:LINE:COLUMN of the component definition, a call site, or a node inside its body. Give either `name` or `place`." }
+                }
             }
         },
         {
@@ -297,6 +309,16 @@ pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCa
             let redo = args.get("redo").and_then(Value::as_bool).unwrap_or(false);
             DevToolsRequest::Source(if redo { SourceRequest::Redo } else { SourceRequest::Undo })
         }
+        "nv_get_component" => {
+            let query = if let Some(place) = args.get("place").and_then(Value::as_str) {
+                ComponentQuery::Place(parse_place(place)?)
+            } else if let Some(name) = args.get("name").and_then(Value::as_str) {
+                parse_component_query(name)?
+            } else {
+                return Err("`nv_get_component` requires either `name` or `place`".to_owned());
+            };
+            DevToolsRequest::Source(SourceRequest::Component(query))
+        }
         "nv_set_forced_pseudo" => DevToolsRequest::SetForcedPseudo {
             node_id: req_u32(args, "node_id")?,
             pseudo_mask: parse_pseudo_mask(req_str(args, "states")?)?,
@@ -466,5 +488,14 @@ mod tests {
         assert_eq!(decode("nv_end_preview", json!({})), Ok(SourceRequest::EndPreview));
         assert_eq!(decode("nv_undo_source_edit", json!({})), Ok(SourceRequest::Undo));
         assert_eq!(decode("nv_undo_source_edit", json!({ "redo": true })), Ok(SourceRequest::Redo));
+        assert_eq!(
+            decode("nv_get_component", json!({ "name": "KpiCard" })),
+            Ok(SourceRequest::Component(ComponentQuery::Name("KpiCard".into())))
+        );
+        assert!(matches!(
+            decode("nv_get_component", json!({ "place": "src/card.rs:10:5" })),
+            Ok(SourceRequest::Component(ComponentQuery::Place(_)))
+        ));
+        assert!(decode("nv_get_component", json!({})).is_err());
     }
 }

@@ -7,6 +7,7 @@ pub(crate) struct ParsedRecipe {
     pub(crate) name: String,
     pub(crate) extends: Option<String>,
     pub(crate) override_for: Option<String>,
+    pub(crate) slots: Vec<String>,
     pub(crate) body_open: usize,
     pub(crate) body_close: usize,
     pub(crate) base_section: Option<BaseSection>,
@@ -124,6 +125,7 @@ fn parse_recipe_body(lex: &Lex<'_>, start: usize, end: usize) -> Option<ParsedRe
     let body_open = cur;
     let body_close = lex.close(body_open);
 
+    let mut slots = Vec::new();
     let mut base_section = None;
     let mut variants_section = None;
     let mut compound_variants = Vec::new();
@@ -151,6 +153,13 @@ fn parse_recipe_body(lex: &Lex<'_>, start: usize, end: usize) -> Option<ParsedRe
             sec_end_tok += 1;
         }
         match sec_name {
+            "slots" | "extra_slots" => {
+                for slot in parse_ident_list(lex, val_open + 1, val_close) {
+                    if !slots.contains(&slot) {
+                        slots.push(slot);
+                    }
+                }
+            }
             "base" => {
                 let tok_start = lex.tokens[s].start;
                 let tok_end = lex.tokens[sec_end_tok].end;
@@ -199,6 +208,7 @@ fn parse_recipe_body(lex: &Lex<'_>, start: usize, end: usize) -> Option<ParsedRe
         name,
         extends,
         override_for,
+        slots,
         body_open,
         body_close,
         base_section,
@@ -207,6 +217,18 @@ fn parse_recipe_body(lex: &Lex<'_>, start: usize, end: usize) -> Option<ParsedRe
         compound_slots,
         default_variants,
     })
+}
+
+fn parse_ident_list(lex: &Lex<'_>, start: usize, end: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = start;
+    while i < end {
+        if let Some(id) = lex.ident(i) {
+            out.push(id.to_owned());
+        }
+        i += 1;
+    }
+    out
 }
 
 fn parse_slot_entries(lex: &Lex<'_>, start: usize, end: usize) -> Vec<(String, String)> {

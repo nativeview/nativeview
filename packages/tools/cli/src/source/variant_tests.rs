@@ -327,3 +327,76 @@ fn low_app_component_with_builtin_name_is_targeted_before_builtin_tags() {
     assert!(updated_page.contains("ImageVariant::Hero"), "{updated_page}");
     assert!(!updated_page.contains("PageRecipe"), "must not fall through to Page:\n{updated_page}");
 }
+
+#[test]
+fn source_request_component_returns_structured_metadata_by_name_and_place() {
+    use nativeview_engine::devtools::ComponentQuery;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let app_dir = tmp.path().join("src");
+    fs::create_dir_all(&app_dir).unwrap();
+    let card_path = app_dir.join("card.rs");
+    let page_path = app_dir.join("page.rs");
+
+    let card_src = r#"recipe! {
+    pub struct StatCardRecipe {
+        slots: { root, title },
+        base: { root: "flex-col", title: "text-sm" },
+        variants: {
+            variant: {
+                Default => { root: "p-4" },
+                Compact => { root: "p-2" },
+            },
+        },
+        default_variants: { variant: Default },
+    }
+}
+
+#[component]
+pub fn StatCard(
+    title: TextProp,
+    #[prop(default = StatCardVariant::Default)] variant: StatCardVariant,
+) -> impl View {
+    let look = StatCardRecipeProps { variant };
+    view! {
+        Node(class: StatCardRecipe.root(look), style: TypedStyle::new().gap(4.0)) {
+            Text(title, class: StatCardRecipe.title(look))
+        }
+    }
+}
+"#;
+    let page_src = r#"pub fn overview() -> impl View {
+    view! {
+        StatCard(title: "MRR", variant: StatCardVariant::Compact)
+    }
+}
+"#;
+    fs::write(&card_path, card_src).unwrap();
+    fs::write(&page_path, page_src).unwrap();
+
+    let sources = SharedSources::new(&[tmp.path().to_path_buf()]);
+    let mut files = std::collections::BTreeMap::new();
+    files.insert(card_path.clone(), card_src.to_owned());
+    files.insert(page_path.clone(), page_src.to_owned());
+    sources.lock().adopt_build(&files);
+
+    let (triggers, _rx) = crossbeam_channel::unbounded();
+    let resp = sources.serve(
+        SourceRequest::Component(ComponentQuery::Name("StatCard".into())),
+        &triggers,
+    );
+    let DevToolsResponse::Component(info) = resp else {
+        panic!("expected DevToolsResponse::Component, got {resp:?}");
+    };
+    assert_eq!(info.name, "StatCard");
+    assert_eq!(info.props.len(), 2);
+    assert!(info.props[0].required);
+    assert!(!info.props[1].required);
+    let recipe = info.recipe.as_ref().expect("recipe");
+    assert_eq!(recipe.name, "StatCardRecipe");
+    assert_eq!(recipe.slots, vec!["root", "title"]);
+    assert_eq!(recipe.axes[0].cases, vec!["Default", "Compact"]);
+    assert_eq!(info.uses.len(), 1);
+    assert_eq!(info.uses[0].args.len(), 2);
+    assert_eq!(info.shared.len(), 1);
+}

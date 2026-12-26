@@ -144,6 +144,7 @@ impl InspectedFixture {
                 origins_of: &|nodes, fields| self.surface.origins_of(nodes, fields),
                 reactivity_graph: &|| self.surface.reactivity_graph_wire(),
                 animations: &Vec::new,
+                component_page: &|r| self.surface.component_page(r),
             };
             let mut ro = nativeview_engine::devtools::ReadOnlyStore(self.surface.store());
             self.agent.handle(req, &mut ro, &ctx)

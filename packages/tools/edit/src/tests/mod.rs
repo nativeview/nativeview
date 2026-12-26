@@ -1,4 +1,5 @@
 mod changes;
+mod component_inspect;
 mod edits;
 mod live;
 mod project;

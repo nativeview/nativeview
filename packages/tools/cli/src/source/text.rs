@@ -49,6 +49,8 @@ impl Sources {
             | DevToolsResponse::PluginData { .. }
             | DevToolsResponse::PluginFrame(_)
             | DevToolsResponse::Source(_)
+            | DevToolsResponse::ComponentPage(_)
+            | DevToolsResponse::Component(_)
             | DevToolsResponse::Ack { .. }
             | DevToolsResponse::Error { .. } => return,
         };
