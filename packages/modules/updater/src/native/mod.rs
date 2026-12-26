@@ -7,6 +7,7 @@ pub mod delta;
 pub mod materialize;
 pub mod origin;
 pub mod stager;
+pub mod state;
 pub mod swap;
 #[cfg(feature = "native")]
 mod tar_extract;
@@ -42,9 +43,19 @@ pub use origin::{
     is_windows_apps_path,
 };
 pub use stager::DefaultPayloadStager;
+pub use state::{
+    DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS, INSTALL_ROOT_MARKER_FILENAME, INSTALLED_ARCHIVE_FILENAME,
+    NATIVE_BASE_SUBDIR, NATIVE_STATE_FILENAME, NativeStateRecord, PENDING_ARCHIVE_FILENAME,
+    active_native_swap_generation, bind_active_native_swap_generation,
+    clear_active_native_swap_generation, clear_all_active_native_swap_generations,
+    encode_native_archive_metadata, extract_native_archive_path, is_shared_or_system_dir,
+    is_verified_app_owned_install_root, load_native_state, next_swap_generation,
+    persist_native_state_atomic, validate_app_owned_install_root,
+};
 pub use swap::{
     DesktopSwapper, MacOsPinnedVerifier, NoopSwapVerifier, OsSwapVerifier, PendingSwapRecord,
     SwapPhase, SwapPlan, SwapReconcileResult, SwapTargetKind, SwapVerifier, UpdatePlatformBridge,
     extract_required_designated_requirement, parse_codesign_designated_requirement,
     parse_codesign_team_id, verify_macos_bundle_pinned,
 };
+pub use verify::{verify_linux_executable_file, verify_linux_install_dir};

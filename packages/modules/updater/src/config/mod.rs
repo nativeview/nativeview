@@ -1,16 +1,26 @@
 //! Production runtime configuration (`nv_updater_config.json`) discovery, parsing, validation,
 //! and OS-standard data directory resolution.
 
+mod c_api;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-use nativeview_abi::{NvHostStatus, NvModStatus};
 use nativeview_codec::json::{JsonLimits, JsonScanner, JsonValueKind};
 
 use crate::crypto::{TrustedPublicKey, validate_update_url};
 use crate::error::UpdaterError;
+use crate::native::origin::{SystemOriginProbe, detect_install_origin};
 use crate::policy::MAX_MANIFEST_BYTES;
+use crate::providers::is_store_origin;
+use crate::spec::InstallOrigin;
+
+pub use c_api::{
+    default_data_dir_override, nv_updater_get_app_store_id, nv_updater_get_msix_appinstaller_uri,
+    nv_updater_set_default_data_dir, nv_updater_set_embedded_config_json,
+    publish_runtime_store_hints, runtime_app_store_id, runtime_msix_appinstaller_uri,
+    set_default_data_dir, set_embedded_config_json,
+};
 
 pub use crate::factory::{
     build_production_engine, build_production_engine_from_config,
@@ -18,10 +28,6 @@ pub use crate::factory::{
     default_native_build_fingerprint, generate_random_uuid_v4, load_or_create_install_id,
     production_host_abi_info, resolve_installed_target,
 };
-
-static EMBEDDED_CONFIG_JSON: Mutex<Option<Vec<u8>>> = Mutex::new(None);
-static RUNTIME_APP_STORE_ID: Mutex<Option<String>> = Mutex::new(None);
-static RUNTIME_MSIX_URI: Mutex<Option<String>> = Mutex::new(None);
 
 /// Canonical OTA slot identity scope shared identically between `factory.rs` and
 /// `nv_updater_boot_resolve_from_config` so boot resolution and runtime staging never diverge.
@@ -61,146 +67,6 @@ pub fn resolve_canonical_ota_scope(
         native_artifact_sha256: cfg.native_artifact_sha256.clone(),
         native_fingerprint,
     })
-}
-
-/// Registers (or clears with `None`) an in-memory embedded `nv_updater_config.json` payload
-/// supplied by mobile/embedded hosts (such as Android `AssetManager`) before engine creation.
-pub fn set_embedded_config_json(raw: Option<&[u8]>) -> Result<(), UpdaterError> {
-    let next = match raw {
-        Some(bytes) if !bytes.is_empty() => {
-            if bytes.len() > MAX_MANIFEST_BYTES as usize {
-                return Err(UpdaterError::PayloadTooLarge {
-                    actual: bytes.len() as u64,
-                    max: u64::from(MAX_MANIFEST_BYTES),
-                });
-            }
-            // Validate JSON parses cleanly before storing.
-            let _ = UpdaterRuntimeConfig::from_json_bytes(bytes)?;
-            Some(bytes.to_vec())
-        }
-        _ => None,
-    };
-    *EMBEDDED_CONFIG_JSON
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = next;
-    Ok(())
-}
-
-/// Publishes store identifiers (`app_store_id`, `msix_appinstaller_uri`) from
-/// [`UpdaterRuntimeConfig`] so thin Apple/Windows platform leaves can query them over C ABI.
-pub fn publish_runtime_store_hints(
-    app_store_id: Option<&str>,
-    msix_appinstaller_uri: Option<&str>,
-) {
-    *RUNTIME_APP_STORE_ID
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = app_store_id.map(str::to_owned);
-    *RUNTIME_MSIX_URI.lock().unwrap_or_else(|e| e.into_inner()) =
-        msix_appinstaller_uri.map(str::to_owned);
-}
-
-/// Returns the currently configured Apple App Store numeric identifier, if any.
-#[must_use]
-pub fn runtime_app_store_id() -> Option<String> {
-    RUNTIME_APP_STORE_ID
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .or_else(|| UpdaterRuntimeConfig::discover().ok().flatten().and_then(|c| c.app_store_id))
-}
-
-/// Returns the currently configured Windows MSIX `.appinstaller` HTTPS URI, if any.
-#[must_use]
-pub fn runtime_msix_appinstaller_uri() -> Option<String> {
-    RUNTIME_MSIX_URI
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .or_else(|| {
-            UpdaterRuntimeConfig::discover()
-                .ok()
-                .flatten()
-                .and_then(|c| c.msix_appinstaller_uri)
-        })
-}
-
-/// C ABI hook invoked by Android `Startup.kt` (or any embedded host) to supply
-/// `assets/nv_updater_config.json` bytes before the updater engine is constructed.
-///
-/// Pass `len == 0` to clear any previously registered embedded config.
-///
-/// # Safety
-/// When `len > 0`, `ptr` must point to `len` readable UTF-8 JSON bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_updater_set_embedded_config_json(ptr: *const u8, len: usize) -> i32 {
-    if len == 0 {
-        let _ = set_embedded_config_json(None);
-        return NvModStatus::Ok as i32;
-    }
-    if ptr.is_null() {
-        return NvModStatus::InvalidArg as i32;
-    }
-    // SAFETY: Caller guarantees `ptr..len` is valid for reads.
-    let bytes = unsafe { core::slice::from_raw_parts(ptr, len) };
-    match set_embedded_config_json(Some(bytes)) {
-        Ok(()) => NvModStatus::Ok as i32,
-        Err(ref err) => crate::error::updater_error_to_status(err) as i32,
-    }
-}
-
-/// C ABI accessor writing the configured `app_store_id` from [`UpdaterRuntimeConfig`] into `out_buf`.
-///
-/// # Safety
-/// Non-null output pointers must be valid for writes up to `out_cap`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_updater_get_app_store_id(
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_len: *mut usize,
-) -> i32 {
-    let val = runtime_app_store_id().unwrap_or_default();
-    // SAFETY: Forwarded C-ABI output buffer contract.
-    unsafe { write_c_str_out(val.as_bytes(), out_buf, out_cap, out_len) }
-}
-
-/// C ABI accessor writing the configured `msix_appinstaller_uri` from [`UpdaterRuntimeConfig`] into `out_buf`.
-///
-/// # Safety
-/// Non-null output pointers must be valid for writes up to `out_cap`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_updater_get_msix_appinstaller_uri(
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_len: *mut usize,
-) -> i32 {
-    let val = runtime_msix_appinstaller_uri().unwrap_or_default();
-    // SAFETY: Forwarded C-ABI output buffer contract.
-    unsafe { write_c_str_out(val.as_bytes(), out_buf, out_cap, out_len) }
-}
-
-unsafe fn write_c_str_out(
-    src: &[u8],
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_len: *mut usize,
-) -> i32 {
-    if !out_len.is_null() {
-        // SAFETY: Non-null caller output pointer.
-        unsafe {
-            *out_len = src.len();
-        }
-    }
-    if src.is_empty() {
-        return NvModStatus::Ok as i32;
-    }
-    if out_buf.is_null() || out_cap < src.len() {
-        return NvHostStatus::BufferTooSmall as i32;
-    }
-    // SAFETY: Caller guarantees `out_buf` has `out_cap >= src.len()` writable bytes.
-    unsafe {
-        core::ptr::copy_nonoverlapping(src.as_ptr(), out_buf, src.len());
-    }
-    NvModStatus::Ok as i32
 }
 
 /// Filename searched for embedded updater runtime configuration.
@@ -312,8 +178,8 @@ impl UpdaterRuntimeConfig {
     }
 
     /// Discovers `nv_updater_config.json` in priority order:
-    /// 1. `NV_UPDATER_CONFIG_PATH` environment variable (fails with `InvalidConfig` if set & unreadable/invalid)
-    /// 2. In-memory embedded config registered via [`nv_updater_set_embedded_config_json`] (Android `AssetManager`)
+    /// 1. `NV_UPDATER_CONFIG_PATH` environment variable
+    /// 2. In-memory embedded config registered via [`nv_updater_set_embedded_config_json`]
     /// 3. `<exe_dir>/nv_updater_config.json`
     /// 4. macOS app bundle `<bundle>.app/Contents/Resources/nv_updater_config.json`
     pub fn discover() -> Result<Option<Self>, UpdaterError> {
@@ -323,11 +189,7 @@ impl UpdaterRuntimeConfig {
                 return Self::from_file(Path::new(trimmed)).map(Some);
             }
         }
-        if let Some(embedded) = EMBEDDED_CONFIG_JSON
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-        {
+        if let Some(embedded) = c_api::embedded_config_bytes() {
             return Self::from_json_bytes(&embedded).map(Some);
         }
         if let Ok(exe) = std::env::current_exe() {
@@ -386,12 +248,8 @@ impl UpdaterRuntimeConfig {
                     cfg.native_version = s.parse_str().map_err(config_json_err)?.into_owned();
                 }
                 "native_sequence" => cfg.native_sequence = s.parse_u64().map_err(config_json_err)?,
-                "native_artifact_sha256" => {
-                    cfg.native_artifact_sha256 = parse_opt_str(&mut s)?;
-                }
-                "native_build_fingerprint" => {
-                    cfg.native_build_fingerprint = parse_opt_str(&mut s)?;
-                }
+                "native_artifact_sha256" => cfg.native_artifact_sha256 = parse_opt_str(&mut s)?,
+                "native_build_fingerprint" => cfg.native_build_fingerprint = parse_opt_str(&mut s)?,
                 "channel" => {
                     if let Some(ch) = parse_opt_str(&mut s)? {
                         cfg.channel = ch;
@@ -409,9 +267,7 @@ impl UpdaterRuntimeConfig {
                         cfg.pubkeys.push(pk);
                     }
                 }
-                "data_dir" => {
-                    cfg.data_dir = parse_opt_str(&mut s)?.map(PathBuf::from);
-                }
+                "data_dir" => cfg.data_dir = parse_opt_str(&mut s)?.map(PathBuf::from),
                 "delta" => cfg.delta = s.parse_bool().map_err(config_json_err)?,
                 "auto_check" => cfg.auto_check = s.parse_bool().map_err(config_json_err)?,
                 "sparkle" => cfg.sparkle = parse_sparkle_config(&mut s)?,
@@ -419,9 +275,7 @@ impl UpdaterRuntimeConfig {
                 "host_modules" => cfg.host_modules = parse_str_array(&mut s)?,
                 "app_store_id" => cfg.app_store_id = parse_opt_str(&mut s)?,
                 "msix_appinstaller_uri" => cfg.msix_appinstaller_uri = parse_opt_str(&mut s)?,
-                "target_path" => {
-                    cfg.target_path = parse_opt_str(&mut s)?.map(PathBuf::from);
-                }
+                "target_path" => cfg.target_path = parse_opt_str(&mut s)?.map(PathBuf::from),
                 _ => s.skip_value().map_err(config_json_err)?,
             }
         }
@@ -429,12 +283,18 @@ impl UpdaterRuntimeConfig {
         Ok(cfg)
     }
 
-    /// Validates configuration invariants.
-    ///
-    /// When `enabled == true`, fails loudly with [`UpdaterError::InvalidConfig`] if `endpoints`
-    /// (across native/OTA/Sparkle) or `pubkeys` are empty, or if any configured URL fails
-    /// [`validate_update_url`].
+    /// Validates configuration invariants against the detected host [`InstallOrigin`].
     pub fn validate(&self) -> Result<(), UpdaterError> {
+        self.validate_for_origin(detect_install_origin(&SystemOriginProbe))
+    }
+
+    /// Validates configuration invariants against an explicit [`InstallOrigin`].
+    ///
+    /// Store-only configurations (empty `endpoints` and `pubkeys` when running under a
+    /// store-managed origin or when `app_store_id` / `msix_appinstaller_uri` is configured) are
+    /// accepted cleanly; any configured self-hosted feed still requires non-empty `pubkeys` and
+    /// valid update URLs.
+    pub fn validate_for_origin(&self, origin: InstallOrigin) -> Result<(), UpdaterError> {
         if self.app_id.trim().is_empty() {
             return Err(UpdaterError::InvalidConfig(
                 "updater config missing non-empty `app_id`".into(),
@@ -445,15 +305,24 @@ impl UpdaterRuntimeConfig {
             return Ok(());
         }
         let has_sparkle = self.sparkle.enabled && self.sparkle.appcast_url.is_some();
-        if self.endpoints.is_empty() && self.ota_endpoints.is_empty() && !has_sparkle {
+        let has_self_hosted_feeds =
+            !self.endpoints.is_empty() || !self.ota_endpoints.is_empty() || has_sparkle;
+        let has_store_config = is_store_origin(origin)
+            || self.app_store_id.as_deref().is_some_and(|s| !s.is_empty())
+            || self
+                .msix_appinstaller_uri
+                .as_deref()
+                .is_some_and(|s| !s.is_empty());
+
+        if !has_self_hosted_feeds && !has_store_config {
             return Err(UpdaterError::InvalidConfig(
-                "updater is enabled but no `endpoints`, `ota_endpoints`, or Sparkle appcast URL configured"
+                "updater is enabled but no `endpoints`, `ota_endpoints`, Sparkle appcast URL, or store configuration is present"
                     .into(),
             ));
         }
-        if self.pubkeys.is_empty() {
+        if has_self_hosted_feeds && self.pubkeys.is_empty() {
             return Err(UpdaterError::InvalidConfig(
-                "updater is enabled but `pubkeys` is empty (refusing unsigned updates)".into(),
+                "updater is enabled with self-hosted endpoints but `pubkeys` is empty (refusing unsigned updates)".into(),
             ));
         }
         for url in &self.endpoints {
@@ -482,10 +351,7 @@ impl UpdaterRuntimeConfig {
         Ok(())
     }
 
-    /// Resolves the updater data directory, defaulting to the OS-standard per-app data location:
-    /// - macOS: `~/Library/Application Support/<app_id>/nv_updater`
-    /// - Linux: `$XDG_DATA_HOME/<app_id>/nv_updater` (fallback `$HOME/.local/share/<app_id>/nv_updater`)
-    /// - Windows: `%LOCALAPPDATA%\<app_id>\nv_updater`
+    /// Resolves the updater data directory, defaulting to [`default_os_data_dir`].
     pub fn resolved_data_dir(&self) -> Result<PathBuf, UpdaterError> {
         if let Some(ref explicit) = self.data_dir {
             return Ok(explicit.clone());
@@ -495,9 +361,16 @@ impl UpdaterRuntimeConfig {
     }
 }
 
-/// Resolves the OS-standard updater data directory for `app_id`.
+/// Resolves the OS-standard updater data directory for `app_id`, honoring any host-supplied
+/// default data directory registered via [`nv_updater_set_default_data_dir`].
 pub fn default_os_data_dir(app_id: &str) -> Result<PathBuf, UpdaterError> {
     validate_safe_app_id(app_id)?;
+    if let Some(base) = default_data_dir_override() {
+        if base.file_name().and_then(|n| n.to_str()) == Some("nv_updater") {
+            return Ok(base);
+        }
+        return Ok(base.join("nv_updater"));
+    }
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var("HOME").map_err(|_| {
@@ -595,13 +468,10 @@ fn parse_sparkle_config(s: &mut JsonScanner<'_>) -> Result<SparkleRuntimeConfig,
             s.parse_null().map_err(config_json_err)?;
             Ok(SparkleRuntimeConfig::default())
         }
-        JsonValueKind::Bool => {
-            let enabled = s.parse_bool().map_err(config_json_err)?;
-            Ok(SparkleRuntimeConfig {
-                enabled,
-                appcast_url: None,
-            })
-        }
+        JsonValueKind::Bool => Ok(SparkleRuntimeConfig {
+            enabled: s.parse_bool().map_err(config_json_err)?,
+            appcast_url: None,
+        }),
         JsonValueKind::String => {
             let url = s.parse_str().map_err(config_json_err)?.into_owned();
             Ok(SparkleRuntimeConfig {

@@ -177,9 +177,15 @@ fn swapper_crash_before_rename_recovers_cleanly_and_restore_failure_preserves_jo
         backup_path: backup_app.clone(),
         from_version: "1.0.0".into(),
         to_version: "2.0.0".into(),
+        target_version: "2.0.0".into(),
+        to_sequence: 2,
+        to_sha256: None,
         kind: SwapTargetKind::MacOsAppBundle,
         phase: SwapPhase::BackingUp,
         healthy_marker_path: swapper.healthy_marker_path(),
+        swap_generation: 10,
+        boot_attempts: 0,
+        max_boot_attempts: 2,
         created_unix_s: 1_750_000_010,
     };
     swapper.write_pending(&pre_rename_rec).unwrap();
@@ -188,15 +194,21 @@ fn swapper_crash_before_rename_recovers_cleanly_and_restore_failure_preserves_jo
     assert_eq!(fs::read_to_string(live_app.join("ver.txt")).unwrap(), "1.0.0");
 
     // 2. Backup restore failure MUST preserve pending.json in RollingBack phase!
-    //    Simulate missing backup during Verifying phase (restore cannot succeed).
+    //    Simulate missing backup after boot_attempts exhausted max_boot_attempts.
     let restore_fail_rec = PendingSwapRecord {
         target_path: live_app.clone(),
         backup_path: backup_app.clone(),
         from_version: "1.0.0".into(),
         to_version: "2.0.0".into(),
+        target_version: "2.0.0".into(),
+        to_sequence: 2,
+        to_sha256: None,
         kind: SwapTargetKind::MacOsAppBundle,
         phase: SwapPhase::Verifying,
         healthy_marker_path: swapper.healthy_marker_path(),
+        swap_generation: 11,
+        boot_attempts: 2,
+        max_boot_attempts: 2,
         created_unix_s: 1_750_000_011,
     };
     swapper.write_pending(&restore_fail_rec).unwrap();

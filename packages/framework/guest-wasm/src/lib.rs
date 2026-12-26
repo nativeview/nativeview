@@ -37,7 +37,10 @@ pub use manifest::{
     WasmAssetSpec, WasmCache,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use ota_host::{OtaBootSession, VerifiedSlotAssetSource, WasmGuestHotSwapHooks};
+pub use ota_host::{
+    NvOtaGetInterfaceFn, OtaAppInterfaceBridge, OtaBootSession, VerifiedSlotAssetSource,
+    WasmGuestHotSwapHooks, nv_ota_guest_open_interface,
+};
 pub use policy::{
     lookup_module_policy, Capability, ClearOriginReport, ModulePolicyEntry, OriginId,
     OriginPolicyConfig, OriginPolicyProxy, PermissionDecision, PermissionStore, PolicyTier,

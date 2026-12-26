@@ -17,7 +17,7 @@ use crate::error::updater_error_to_status;
 use crate::ota::boot::{
     PreviewBootSlot, active_process_boot_token_for_root, latest_process_boot_binding,
 };
-use crate::ota::hot_swap::{OTA_ASSET_SOURCE_NAME, OtaSlotAssetSource};
+use crate::ota::hot_swap::{OTA_ASSET_SOURCE_NAME, VerifiedSlotAssetSource};
 use crate::ota::slots::{BootToken, OtaSlotManager, SlotId};
 
 /// Flag bit set in `out_flags` when the resolved boot slot is an OTA slot (rather than embedded).
@@ -102,33 +102,49 @@ unsafe fn open_boot_manager_c(
 }
 
 unsafe fn resolve_into_c_buffers(mgr: &mut OtaSlotManager, out: &BootOutBuffers) -> i32 {
-    // Preflight ALL requested output buffers BEFORE mutating `boot_attempts` or persisting state!
-    let preview: PreviewBootSlot = mgr.preview_boot_slot_full();
-    let p_wasm = preview.wasm_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let p_assets = preview.assets_dir.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let p_slot = preview.slot.map_or("", SlotId::as_str);
+    // Perform slot selection, ALL 5 output buffer capacity checks, AND `boot_attempts` mutation
+    // atomically inside ONE `StateFileLock` transaction — zero TOCTOU window!
+    let resolved_opt = match mgr.resolve_boot_slot_with_preflight(|preview: &PreviewBootSlot| {
+        let p_wasm = preview
+            .wasm_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let p_assets = preview
+            .assets_dir
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let p_slot = preview.slot.map_or("", SlotId::as_str);
 
-    let mut p_flags = 0u32;
-    if preview.slot.is_some() { p_flags |= NV_UPDATER_BOOT_FLAG_OTA_SLOT; }
-    if preview.will_roll_back { p_flags |= NV_UPDATER_BOOT_FLAG_ROLLED_BACK; }
-    if !out.flags.is_null() {
-        // SAFETY: Non-null caller output pointer for a single `u32`.
-        unsafe { *out.flags = p_flags; }
-    }
-    // SAFETY: Each preflight checks null pointers before writing required lengths.
-    let fits_all = unsafe {
-        out.wasm.preflight(p_wasm.as_bytes())
-            & out.assets.preflight(p_assets.as_bytes())
-            & out.release_tag.preflight(preview.release_tag.as_bytes())
-            & out.slot.preflight(p_slot.as_bytes())
-            & out.update_id.preflight(preview.update_id.as_bytes())
+        let mut p_flags = 0u32;
+        if preview.slot.is_some() {
+            p_flags |= NV_UPDATER_BOOT_FLAG_OTA_SLOT;
+        }
+        if preview.will_roll_back {
+            p_flags |= NV_UPDATER_BOOT_FLAG_ROLLED_BACK;
+        }
+        if !out.flags.is_null() {
+            // SAFETY: Non-null caller output pointer for a single `u32`.
+            unsafe {
+                *out.flags = p_flags;
+            }
+        }
+        // SAFETY: Each preflight checks null pointers before writing required lengths.
+        unsafe {
+            out.wasm.preflight(p_wasm.as_bytes())
+                & out.assets.preflight(p_assets.as_bytes())
+                & out.release_tag.preflight(preview.release_tag.as_bytes())
+                & out.slot.preflight(p_slot.as_bytes())
+                & out.update_id.preflight(preview.update_id.as_bytes())
+        }
+    }) {
+        Ok(opt) => opt,
+        Err(_) => return NvModStatus::IoError as i32,
     };
-    if !fits_all {
-        return NvHostStatus::BufferTooSmall as i32;
-    }
 
-    let Ok(resolved) = mgr.resolve_boot_and_bind_process() else {
-        return NvModStatus::IoError as i32;
+    let Some(resolved) = resolved_opt else {
+        return NvHostStatus::BufferTooSmall as i32;
     };
 
     let mut flags = 0u32;
@@ -314,6 +330,33 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_slot_token(
     unsafe { resolve_into_c_buffers(&mut mgr, &out) }
 }
 
+/// Transactionally rolls back the process's booted OTA slot (e.g. when guest initialization
+/// fails on startup) using the exact generation-bound [`ProcessBootBinding`].
+#[unsafe(no_mangle)]
+pub extern "C" fn nv_updater_boot_rollback() -> i32 {
+    let Some(binding) = latest_process_boot_binding() else {
+        return NvModStatus::NotFound as i32;
+    };
+    let Some(slot) = binding.token.slot else {
+        return NvModStatus::Ok as i32;
+    };
+    let Ok(mut mgr) = OtaSlotManager::open_scoped(
+        &binding.root,
+        &binding.app_id,
+        &binding.channel,
+        &binding.native_version,
+        0,
+        None,
+        &binding.native_fingerprint,
+    ) else {
+        return NvModStatus::IoError as i32;
+    };
+    match mgr.rollback_transaction(slot, &binding.token.update_id, binding.token.generation) {
+        Ok(_) => NvModStatus::Ok as i32,
+        Err(ref err) => updater_error_to_status(err) as i32,
+    }
+}
+
 /// Marks the process's active booted OTA slot healthy using the exact process-bound [`BootToken`]
 /// recorded by [`nv_updater_boot_resolve_from_config`] or [`nv_updater_boot_resolve_slot_token`].
 #[unsafe(no_mangle)]
@@ -467,8 +510,9 @@ pub unsafe extern "C" fn nv_updater_active_ota_release_tag(
     NvModStatus::Ok as i32
 }
 
-/// Registers an activated OTA boot slot's `assets/` directory at the head of
-/// [`AssetSourceChain::global`] via [`OtaSlotAssetSource`].
+/// Registers an activated OTA boot slot's authenticated [`VerifiedSlotAssetSource`] at the head of
+/// [`AssetSourceChain::global`], verifying `assets.nvmanifest` (`NVAM0001`) digest and rejecting
+/// undeclared or tampered files fail-closed.
 ///
 /// # Safety
 /// When `assets_dir_len > 0`, `assets_dir_ptr` must point to `assets_dir_len` valid UTF-8 bytes.
@@ -490,8 +534,56 @@ pub unsafe extern "C" fn nv_updater_activate_boot_assets(
     if !path.is_dir() {
         return NvModStatus::NotFound as i32;
     }
-    chain.register(Arc::new(OtaSlotAssetSource::new(path)));
-    NvModStatus::Ok as i32
+    let slot_dir = if path.file_name().and_then(|n| n.to_str()) == Some("assets") {
+        path.parent().unwrap_or(path)
+    } else {
+        path
+    };
+    let expected_manifest_sha = latest_process_boot_binding().and_then(|b| {
+        let expected_slot_dir = b
+            .token
+            .slot
+            .map(|s| b.root.join("slots").join(s.as_str()))?;
+        let lhs = std::fs::canonicalize(slot_dir).unwrap_or_else(|_| slot_dir.to_path_buf());
+        let rhs = std::fs::canonicalize(&expected_slot_dir).unwrap_or(expected_slot_dir);
+        (lhs == rhs).then_some(b.assets_manifest_sha256).flatten()
+    });
+    let manifest_path = slot_dir.join("assets.nvmanifest");
+    if !manifest_path.is_file() {
+        if expected_manifest_sha.is_some() || dir_has_any_file(path) {
+            chain.unregister(OTA_ASSET_SOURCE_NAME);
+            return NvModStatus::PermissionDenied as i32;
+        }
+        chain.unregister(OTA_ASSET_SOURCE_NAME);
+        return NvModStatus::Ok as i32;
+    }
+    match VerifiedSlotAssetSource::from_slot_dir(slot_dir, expected_manifest_sha.as_deref()) {
+        Ok(src) => {
+            chain.register(Arc::new(src));
+            NvModStatus::Ok as i32
+        }
+        Err(ref err) => {
+            chain.unregister(OTA_ASSET_SOURCE_NAME);
+            updater_error_to_status(err) as i32
+        }
+    }
+}
+
+fn dir_has_any_file(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if dir_has_any_file(&p) {
+                return true;
+            }
+        } else {
+            return true;
+        }
+    }
+    false
 }
 
 unsafe fn read_utf8<'a>(ptr: *const u8, len: usize) -> Result<&'a str, ()> {

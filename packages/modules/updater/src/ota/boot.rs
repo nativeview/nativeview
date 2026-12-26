@@ -24,6 +24,8 @@ pub struct ProcessBootBinding {
     pub native_version: String,
     /// Native host build fingerprint recorded for this boot scope.
     pub native_fingerprint: String,
+    /// Authenticated SHA-256 hex digest of the booted slot's `assets.nvmanifest`, if present.
+    pub assets_manifest_sha256: Option<String>,
     /// Exact generation-bound [`BootToken`] minted for this process boot.
     pub token: BootToken,
 }
@@ -192,17 +194,58 @@ impl OtaSlotManager {
     /// `nv_updater_boot_mark_healthy` can prove this process actually booted the slot.
     pub fn resolve_boot_and_bind_process(&mut self) -> Result<ResolvedBootSlot, UpdaterError> {
         let resolved = self.resolve_boot_slot()?;
-        self.bind_token_to_process(&resolved.boot_token);
+        self.bind_token_to_process(
+            &resolved.boot_token,
+            resolved
+                .metadata
+                .as_ref()
+                .and_then(|m| m.assets_manifest_sha256.clone()),
+        );
         Ok(resolved)
     }
 
-    pub(crate) fn bind_token_to_process(&self, token: &BootToken) {
+    /// Atomically performs slot preview, caller output-buffer preflight, slot selection,
+    /// `boot_attempts` mutation, and process boot-token binding inside ONE `StateFileLock`
+    /// transaction — eliminating any TOCTOU window between buffer preflight and boot mutation.
+    ///
+    /// Returns `Ok(None)` without mutating `boot_attempts` or `state.json` when `preflight`
+    /// returns `false`.
+    pub fn resolve_boot_slot_with_preflight<F>(
+        &mut self,
+        mut preflight: F,
+    ) -> Result<Option<ResolvedBootSlot>, UpdaterError>
+    where
+        F: FnMut(&PreviewBootSlot) -> bool,
+    {
+        let _lock = StateFileLock::acquire(&self.root)?;
+        self.reload_locked()?;
+        let preview = self.preview_boot_slot_full();
+        if !preflight(&preview) {
+            return Ok(None);
+        }
+        let resolved = self.resolve_boot_slot_locked()?;
+        self.bind_token_to_process(
+            &resolved.boot_token,
+            resolved
+                .metadata
+                .as_ref()
+                .and_then(|m| m.assets_manifest_sha256.clone()),
+        );
+        Ok(Some(resolved))
+    }
+
+    pub(crate) fn bind_token_to_process(
+        &self,
+        token: &BootToken,
+        assets_manifest_sha256: Option<String>,
+    ) {
         bind_process_boot_token(ProcessBootBinding {
             root: self.root.clone(),
             app_id: self.state.app_id.clone(),
             channel: self.state.channel.clone(),
             native_version: self.state.native_version.clone(),
             native_fingerprint: self.state.native_build_fingerprint.clone(),
+            assets_manifest_sha256,
             token: token.clone(),
         });
     }
@@ -212,6 +255,10 @@ impl OtaSlotManager {
     pub fn resolve_boot_slot(&mut self) -> Result<ResolvedBootSlot, UpdaterError> {
         let _lock = StateFileLock::acquire(&self.root)?;
         self.reload_locked()?;
+        self.resolve_boot_slot_locked()
+    }
+
+    fn resolve_boot_slot_locked(&mut self) -> Result<ResolvedBootSlot, UpdaterError> {
         let mut rolled_back_reason = None;
 
         if let Some(pending) = self.state.pending_slot {
@@ -367,9 +414,79 @@ impl OtaSlotManager {
             update_id,
             generation: self.state.generation,
         };
+        let assets_sha = self
+            .state
+            .slot_meta(pending)
+            .and_then(|m| m.assets_manifest_sha256.clone());
         self.bound_boot_token = Some(token.clone());
-        self.bind_token_to_process(&token);
+        self.bind_token_to_process(&token, assets_sha);
         Ok(token)
+    }
+
+    /// Transaction-checked rollback under `state.lock`: ONLY rolls back and blacklists `slot`
+    /// when `self.state.generation == expected_generation` AND `slot` still carries
+    /// `expected_update_id`, ensuring a failing hot-swap or guest init NEVER blacklists or
+    /// undoes a concurrent update!
+    pub fn rollback_transaction(
+        &mut self,
+        slot: SlotId,
+        expected_update_id: &str,
+        expected_generation: u64,
+    ) -> Result<ActiveSlotInfo, UpdaterError> {
+        let _lock = StateFileLock::acquire(&self.root)?;
+        self.reload_locked()?;
+
+        if self.state.generation != expected_generation {
+            return Err(UpdaterError::StateError(format!(
+                "concurrent OTA update superseded rollback transaction (expected gen {expected_generation}, actual {})",
+                self.state.generation
+            )));
+        }
+        let actual_id = self
+            .state
+            .slot_meta(slot)
+            .map(|m| m.update_id.as_str())
+            .unwrap_or("");
+        if actual_id != expected_update_id {
+            return Err(UpdaterError::StateError(format!(
+                "slot `{}` update_id changed before rollback transaction (expected `{expected_update_id}`, actual `{actual_id}`)",
+                slot.as_str()
+            )));
+        }
+
+        if self.state.pending_slot == Some(slot) {
+            self.state.pending_slot = None;
+            self.state.record_blacklist(expected_update_id);
+            self.state.boot_attempts = 0;
+            self.state.generation = self.state.generation.saturating_add(1);
+            self.state.sync_ota_version();
+            persist_state_atomic(&self.root, &self.state)?;
+            return Ok(self.state.active_slot_info());
+        }
+
+        if self.state.active_slot == Some(slot) {
+            self.state.record_blacklist(expected_update_id);
+            let fallback = slot.other();
+            let fallback_allowed = self
+                .state
+                .slot_meta(fallback)
+                .is_some_and(|m| !self.state.is_blacklisted(&m.update_id));
+            if fallback_allowed && self.verify_slot_integrity(fallback).is_ok() {
+                self.state.active_slot = Some(fallback);
+            } else {
+                self.state.active_slot = None;
+            }
+            self.state.boot_attempts = 0;
+            self.state.generation = self.state.generation.saturating_add(1);
+            self.state.sync_ota_version();
+            persist_state_atomic(&self.root, &self.state)?;
+            return Ok(self.state.active_slot_info());
+        }
+
+        Err(UpdaterError::StateError(format!(
+            "slot `{}` is neither pending nor active for rollback transaction",
+            slot.as_str()
+        )))
     }
 
     /// Promotes a booted pending slot to `active_slot` strictly using the active [`BootToken`]
@@ -447,8 +564,12 @@ impl OtaSlotManager {
                 update_id: token.update_id.clone(),
                 generation: self.state.generation,
             };
+            let assets_sha = self
+                .state
+                .slot_meta(pending)
+                .and_then(|m| m.assets_manifest_sha256.clone());
             self.bound_boot_token = Some(promoted_token.clone());
-            self.bind_token_to_process(&promoted_token);
+            self.bind_token_to_process(&promoted_token, assets_sha);
             return Ok(self.state.active_slot_info());
         }
 

@@ -291,6 +291,7 @@ int main(int argc, char* argv[]) {
   nv::host::resolve_launch_state(o, "nv-qt-shell-builtin");
 #ifdef NV_HAS_UPDATER
   nv::updater::boot_and_log(o.dylib_path, "nv-qt-shell");
+  nv::host::set_launch_interface_override(&nv::updater::load_ota_app_interface);
 #endif
 #ifndef NV_QT_HAS_QUICK
   if (o.quick) { std::cerr << "[nv-qt-shell] --quick needs a build with Qt6::Quick\n"; return 1; }

@@ -1,24 +1,33 @@
-//! Transactional live in-process WASM + [`AssetSourceChain`] OTA hot-swap coordinator.
+//! Transactional live in-process WASM + [`AssetSourceChain`] OTA hot-swap coordinator and
+//! authenticated [`VerifiedSlotAssetSource`].
 //!
-//! Prepares, restores state into, and validates the replacement guest BEFORE publishing it or
-//! mutating [`AssetSourceChain`], retains the original guest & asset chain alive until commit,
-//! and surfaces any rollback/restore error explicitly instead of swallowing failures.
+//! Guarantees:
+//! - Only files declared in an authenticated `NVAM0001` `assets.nvmanifest` (verified by exact
+//!   size + SHA-256 on every read) are ever served via `asset://`.
+//! - Prepares & verifies [`VerifiedSlotAssetSource`] and the replacement guest BEFORE publishing
+//!   either into live state.
+//! - Uses transaction-checked [`OtaSlotManager::rollback_transaction`] under `state.lock` so a
+//!   failing hot-swap NEVER blacklists or undoes a concurrent update.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use nativeview_assets::AssetManifest;
 use nativeview_resources::{
     AssetError, AssetPayload, AssetSource, AssetSourceChain, decode_relative_asset_path,
     read_contained_file, strip_uri_scheme,
 };
 
+use crate::crypto::verify_sha256_bytes;
 use crate::error::UpdaterError;
+use crate::ota::compliance::validate_ota_rel_path;
 use crate::ota::slots::{BootToken, OtaSlotManager, SlotId};
 use crate::policy::MAX_OTA_ASSET_BYTES;
 use crate::spec::ActiveSlotInfo;
 
-/// Stable source name registered at the head of [`AssetSourceChain`] during OTA hot-swaps.
+/// Stable source name registered at the head of [`AssetSourceChain`] during OTA activation.
 pub const OTA_ASSET_SOURCE_NAME: &str = "nv.updater.ota_slot";
 
 /// Guest runner hooks invoked by [`OtaHotSwapCoordinator`] to snapshot state, prepare/commit a
@@ -66,29 +75,82 @@ pub trait HotSwapGuestHooks {
     }
 }
 
-/// [`AssetSource`] serving static files out of an active OTA slot's `assets/` directory.
+/// Authenticated [`AssetSource`] serving files strictly declared in a verified `NVAM0001`
+/// `assets.nvmanifest` inside an OTA slot directory.
+///
+/// Any `asset://` path not listed in the authenticated manifest is rejected, and every read
+/// verifies exact byte length and SHA-256 digest before returning bytes.
 #[derive(Debug, Clone)]
-pub struct OtaSlotAssetSource {
-    root: PathBuf,
+pub struct VerifiedSlotAssetSource {
+    assets_root: PathBuf,
+    declared: HashMap<String, (u64, String)>,
 }
 
-impl OtaSlotAssetSource {
-    /// Creates an [`OtaSlotAssetSource`] rooted at `assets_dir`.
-    #[must_use]
-    pub fn new(assets_dir: impl Into<PathBuf>) -> Self {
-        Self {
-            root: assets_dir.into(),
+impl VerifiedSlotAssetSource {
+    /// Loads and authenticates `<slot_dir>/assets.nvmanifest` against `expected_manifest_sha256`
+    /// (when provided), building a fail-closed asset lookup table rooted at `<slot_dir>/assets`.
+    pub fn from_slot_dir(
+        slot_dir: impl AsRef<Path>,
+        expected_manifest_sha256: Option<&str>,
+    ) -> Result<Self, UpdaterError> {
+        let slot_dir = slot_dir.as_ref();
+        let manifest_path = slot_dir.join("assets.nvmanifest");
+        let manifest_raw = fs::read(&manifest_path).map_err(|e| {
+            UpdaterError::NotFound(format!(
+                "missing authenticated `assets.nvmanifest` at `{}`: {e}",
+                manifest_path.display()
+            ))
+        })?;
+        if let Some(expected) = expected_manifest_sha256 {
+            verify_sha256_bytes(&manifest_raw, expected)?;
         }
+        let manifest = AssetManifest::decode(&manifest_raw).map_err(|e| {
+            UpdaterError::InvalidArg(format!("invalid NVAM0001 assets.nvmanifest: {e}"))
+        })?;
+        let mut declared = HashMap::with_capacity(manifest.entries().len());
+        let mut total = 0u64;
+        for entry in manifest.entries() {
+            validate_ota_rel_path(&entry.path)?;
+            total = total
+                .checked_add(entry.size)
+                .ok_or(UpdaterError::PayloadTooLarge {
+                    actual: u64::MAX,
+                    max: u64::from(MAX_OTA_ASSET_BYTES),
+                })?;
+            if total > u64::from(MAX_OTA_ASSET_BYTES) {
+                return Err(UpdaterError::PayloadTooLarge {
+                    actual: total,
+                    max: u64::from(MAX_OTA_ASSET_BYTES),
+                });
+            }
+            declared.insert(entry.path.clone(), (entry.size, entry.sha256_hex()));
+        }
+        Ok(Self {
+            assets_root: slot_dir.join("assets"),
+            declared,
+        })
     }
 
-    /// Returns the slot asset directory path.
+    /// Returns the number of authenticated assets declared in `assets.nvmanifest`.
     #[must_use]
-    pub fn root(&self) -> &Path {
-        &self.root
+    pub fn declared_count(&self) -> usize {
+        self.declared.len()
+    }
+
+    /// Returns `true` if `rel_path` is declared in the authenticated `assets.nvmanifest`.
+    #[must_use]
+    pub fn contains_declared(&self, rel_path: &str) -> bool {
+        self.declared.contains_key(rel_path)
+    }
+
+    /// Returns the slot `assets/` directory path.
+    #[must_use]
+    pub fn assets_root(&self) -> &Path {
+        &self.assets_root
     }
 }
 
-impl AssetSource for OtaSlotAssetSource {
+impl AssetSource for VerifiedSlotAssetSource {
     fn name(&self) -> &'static str {
         OTA_ASSET_SOURCE_NAME
     }
@@ -103,14 +165,29 @@ impl AssetSource for OtaSlotAssetSource {
             Ok(p) => p,
             Err(e) => return Some(Err(e)),
         };
-        match read_contained_file(&self.root, &clean, MAX_OTA_ASSET_BYTES as usize) {
+        let Some((expected_size, expected_sha)) = self.declared.get(&clean) else {
+            return Some(Err(AssetError::InvalidUri(format!(
+                "OTA asset `{clean}` is not declared in authenticated assets.nvmanifest"
+            ))));
+        };
+        match read_contained_file(&self.assets_root, &clean, MAX_OTA_ASSET_BYTES as usize) {
             Ok(mut payload) => {
+                if payload.bytes.len() as u64 != *expected_size {
+                    return Some(Err(AssetError::Io(format!(
+                        "OTA asset `{clean}` size mismatch: expected {expected_size}, got {}",
+                        payload.bytes.len()
+                    ))));
+                }
+                if let Err(err) = verify_sha256_bytes(&payload.bytes, expected_sha) {
+                    return Some(Err(AssetError::Io(format!(
+                        "OTA asset `{clean}` digest verification failed: {err}"
+                    ))));
+                }
                 if payload.media_type.is_none() {
                     payload.media_type = Some(mime_hint_for_path(Path::new(&clean)).into());
                 }
                 Some(Ok(payload))
             }
-            Err(AssetError::NotFound) => None,
             Err(e) => Some(Err(e)),
         }
     }
@@ -184,12 +261,10 @@ impl<'a> OtaHotSwapCoordinator<'a> {
 
     /// Executes a transactional live hot-swap into the currently pending OTA slot.
     ///
+    /// - Prepares & verifies [`VerifiedSlotAssetSource`] BEFORE publishing the swapped guest.
     /// - Binds the transition strictly to `(slot, update_id, generation)` under `state.lock`.
-    /// - For non-transactional guests, fails closed up front if neither a previous healthy slot
-    ///   nor `embedded_wasm_fallback` exists to recover on trap.
-    /// - Persists `record_hot_swap_boot_checked` BEFORE publishing the live guest swap (and rolls
-    ///   back state if publish/commit fails), guaranteeing a crash during publish still counts
-    ///   against `MAX_BOOT_ATTEMPTS`!
+    /// - Uses transaction-checked [`OtaSlotManager::rollback_transaction`] on failure so a
+    ///   concurrent update is never blacklisted or undone.
     pub fn perform_hot_swap(
         &mut self,
         hooks: &mut dyn HotSwapGuestHooks,
@@ -198,19 +273,19 @@ impl<'a> OtaHotSwapCoordinator<'a> {
             UpdaterError::StateError("no pending OTA slot available for hot-swap".into())
         })?;
         let expected_generation = self.slots.state().generation;
-        let expected_update_id = self
+        let pending_meta = self
             .slots
             .state()
             .slot_meta(pending)
-            .map(|m| m.update_id.clone())
+            .cloned()
             .ok_or_else(|| {
                 UpdaterError::StateError(format!(
                     "pending OTA slot `{}` missing metadata",
                     pending.as_str()
                 ))
             })?;
+        let expected_update_id = pending_meta.update_id.clone();
         let previous_slot = self.slots.state().active_slot;
-        let previous_assets_dir = previous_slot.map(|prev| self.slots.slot_assets_dir(prev));
 
         // Read previous WASM fallibly up front; for non-transactional guests, fail closed if no
         // recoverable fallback guest exists!
@@ -226,7 +301,25 @@ impl<'a> OtaHotSwapCoordinator<'a> {
 
         self.slots.verify_slot_integrity(pending)?;
         let next_wasm = fs::read(self.slots.slot_wasm_path(pending))?;
-        let next_assets_dir = self.slots.slot_assets_dir(pending);
+
+        // Prepare & verify `VerifiedSlotAssetSource` BEFORE committing or publishing the guest!
+        let prepared_next_assets = match pending_meta.assets_manifest_sha256.as_deref() {
+            Some(sha) => Some(Arc::new(VerifiedSlotAssetSource::from_slot_dir(
+                self.slots.slot_dir(pending),
+                Some(sha),
+            )?)),
+            None => None,
+        };
+        let previous_assets = previous_slot.and_then(|prev| {
+            let sha = self
+                .slots
+                .state()
+                .slot_meta(prev)
+                .and_then(|m| m.assets_manifest_sha256.as_deref())?;
+            VerifiedSlotAssetSource::from_slot_dir(self.slots.slot_dir(prev), Some(sha))
+                .ok()
+                .map(Arc::new)
+        });
 
         let snapshot = hooks.snapshot_state()?;
         let snapshot_len = snapshot.len();
@@ -238,10 +331,11 @@ impl<'a> OtaHotSwapCoordinator<'a> {
                 if let Err(abort_err) = hooks.abort_replacement() {
                     secondary_errs.push(format!("abort_replacement failed: {abort_err}"));
                 }
-                if let Err(rb_err) = self
-                    .slots
-                    .rollback(Some("hot-swap prepare failed prior to commit"))
-                {
+                if let Err(rb_err) = self.slots.rollback_transaction(
+                    pending,
+                    &expected_update_id,
+                    expected_generation,
+                ) {
                     secondary_errs.push(format!("slot rollback failed: {rb_err}"));
                 }
                 return Err(combine_swap_errors(prepare_err, &secondary_errs));
@@ -263,30 +357,25 @@ impl<'a> OtaHotSwapCoordinator<'a> {
                 }
             };
 
-            // Phase 3: Publish replacement guest; roll back persisted boot state on commit error.
+            // Phase 3: Publish replacement guest; transaction-checked rollback on commit error.
             if let Err(commit_err) = hooks.commit_replacement() {
                 let mut secondary_errs = Vec::new();
                 if let Err(abort_err) = hooks.abort_replacement() {
                     secondary_errs.push(format!("abort_replacement failed: {abort_err}"));
                 }
-                if let Err(rb_err) = self
-                    .slots
-                    .rollback(Some("hot-swap commit failed after boot record"))
-                {
+                if let Err(rb_err) = self.slots.rollback_transaction(
+                    pending,
+                    &expected_update_id,
+                    boot_token.generation,
+                ) {
                     secondary_errs.push(format!("slot rollback failed: {rb_err}"));
                 }
                 return Err(combine_swap_errors(commit_err, &secondary_errs));
             }
 
-            if next_assets_dir.is_dir() {
-                self.asset_chain
-                    .register(Arc::new(OtaSlotAssetSource::new(&next_assets_dir)));
-            }
+            apply_verified_asset_source(self.asset_chain, prepared_next_assets);
             boot_token
         } else {
-            // Legacy hooks path: persist boot transition BEFORE mutating the live guest, keep
-            // AssetSourceChain untouched until BOTH load_wasm and restore_state succeed, and
-            // surface any restore or rollback failure explicitly!
             let boot_token = self.slots.record_hot_swap_boot_checked(
                 pending,
                 &expected_update_id,
@@ -306,20 +395,18 @@ impl<'a> OtaHotSwapCoordinator<'a> {
                     secondary_errs
                         .push(format!("restore previous state failed: {restore_err}"));
                 }
-                if let Err(rb_err) = self
-                    .slots
-                    .rollback(Some("hot-swap failed prior to mark_healthy"))
-                {
+                if let Err(rb_err) = self.slots.rollback_transaction(
+                    pending,
+                    &expected_update_id,
+                    boot_token.generation,
+                ) {
                     secondary_errs.push(format!("slot rollback failed: {rb_err}"));
                 }
-                restore_asset_chain(self.asset_chain, previous_assets_dir.as_deref());
+                apply_verified_asset_source(self.asset_chain, previous_assets);
                 return Err(combine_swap_errors(swap_err, &secondary_errs));
             }
 
-            if next_assets_dir.is_dir() {
-                self.asset_chain
-                    .register(Arc::new(OtaSlotAssetSource::new(&next_assets_dir)));
-            }
+            apply_verified_asset_source(self.asset_chain, prepared_next_assets);
             boot_token
         };
 
@@ -332,13 +419,14 @@ impl<'a> OtaHotSwapCoordinator<'a> {
     }
 }
 
-fn restore_asset_chain(chain: &AssetSourceChain, previous_assets_dir: Option<&Path>) {
-    match previous_assets_dir {
-        Some(dir) if dir.is_dir() => {
-            chain.register(Arc::new(OtaSlotAssetSource::new(dir)));
-        }
-        _ => {
-            chain.unregister(OTA_ASSET_SOURCE_NAME);
+fn apply_verified_asset_source(
+    chain: &AssetSourceChain,
+    source: Option<Arc<VerifiedSlotAssetSource>>,
+) {
+    match source {
+        Some(src) => chain.register(src),
+        None => {
+            let _ = chain.unregister(OTA_ASSET_SOURCE_NAME);
         }
     }
 }

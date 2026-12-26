@@ -1,6 +1,7 @@
 //! Shared production engine factory ([`build_production_engine`]) used by BOTH
 //! `runtime_service.rs` and `cdylib_exports.rs`, plus persistent random UUID `install_id`
-//! generation, canonical desktop target resolution, and real [`HostAbiInfo`] construction.
+//! generation, canonical desktop target resolution, native delta-base & sequence state wiring,
+//! and real [`HostAbiInfo`] construction.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -23,6 +24,10 @@ use crate::native::applier::DesktopSwapApplier;
 use crate::native::bridge::PlatformBridgeApplier;
 use crate::native::origin::{SystemOriginProbe, detect_install_origin};
 use crate::native::stager::DefaultPayloadStager;
+use crate::native::state::{
+    INSTALLED_ARCHIVE_FILENAME, NATIVE_BASE_SUBDIR, is_verified_app_owned_install_root,
+    load_native_state,
+};
 use crate::native::swap::{DesktopSwapper, OsSwapVerifier, SwapTargetKind};
 #[cfg(feature = "ota")]
 use crate::ota::applier::OtaSlotApplier;
@@ -32,6 +37,7 @@ use crate::providers::{
     NvManifestMode, NvManifestProvider, PlatformStoreProvider, SparkleAppcastProvider,
     is_store_origin,
 };
+use crate::spec::{InstallOrigin, PayloadFormat};
 use crate::spi::{FeedFetcher, HostAbiInfo, UpdaterRouter};
 use crate::transport::HttpFeedFetcher;
 
@@ -108,15 +114,23 @@ pub fn default_native_build_fingerprint() -> String {
 
 /// Resolves the live installed desktop target path and [`SwapTargetKind`] from `explicit_target`
 /// or `std::env::current_exe()`:
-/// - macOS: enclosing `*.app` bundle -> [`SwapTargetKind::MacOsAppBundle`], else [`SwapTargetKind::SingleBinary`]
-/// - Linux: `$APPIMAGE` env (or `.AppImage` file) -> [`SwapTargetKind::LinuxAppImage`], else [`SwapTargetKind::SingleBinary`]
-/// - Windows: directory -> [`SwapTargetKind::WindowsStagedDir`], else [`SwapTargetKind::SingleBinary`]
+/// - `$APPIMAGE` env var (on Linux) -> [`SwapTargetKind::LinuxAppImage`]
+/// - Enclosing macOS `*.app` bundle -> [`SwapTargetKind::MacOsAppBundle`]
+/// - App-owned directory containing `.nv-install-root` or `nv_updater_config.json` (and NOT a
+///   shared/system directory) -> [`SwapTargetKind::LinuxInstallDir`] (Unix) /
+///   [`SwapTargetKind::WindowsStagedDir`] (Windows)
+/// - Standalone executable file -> [`SwapTargetKind::SingleBinary`]
 #[must_use]
 pub fn resolve_installed_target(explicit_target: Option<&Path>) -> Option<(PathBuf, SwapTargetKind)> {
+    #[cfg(target_os = "linux")]
+    let appimage_env = std::env::var("APPIMAGE").ok();
+    #[cfg(not(target_os = "linux"))]
+    let appimage_env: Option<String> = None;
+
     resolve_installed_target_with(
         explicit_target,
         std::env::current_exe().ok().as_deref(),
-        std::env::var("APPIMAGE").ok().as_deref(),
+        appimage_env.as_deref(),
     )
 }
 
@@ -127,6 +141,29 @@ pub fn resolve_installed_target_with(
     current_exe: Option<&Path>,
     appimage_env: Option<&str>,
 ) -> Option<(PathBuf, SwapTargetKind)> {
+    resolve_installed_target_for_os(
+        explicit_target,
+        current_exe,
+        appimage_env,
+        cfg!(target_os = "windows"),
+    )
+}
+
+/// Pure OS-parameterized target resolver enabling deterministic cross-platform tests for
+/// Windows, Linux, and macOS install layouts.
+#[must_use]
+pub fn resolve_installed_target_for_os(
+    explicit_target: Option<&Path>,
+    current_exe: Option<&Path>,
+    appimage_env: Option<&str>,
+    is_windows: bool,
+) -> Option<(PathBuf, SwapTargetKind)> {
+    let dir_kind = if is_windows {
+        SwapTargetKind::WindowsStagedDir
+    } else {
+        SwapTargetKind::LinuxInstallDir
+    };
+
     if let Some(explicit) = explicit_target {
         if let Some(app_bundle) = find_enclosing_macos_app_bundle(explicit) {
             return Some((app_bundle, SwapTargetKind::MacOsAppBundle));
@@ -139,21 +176,42 @@ pub fn resolve_installed_target_with(
             return Some((explicit.to_path_buf(), SwapTargetKind::LinuxAppImage));
         }
         if explicit.is_dir() {
-            return Some((explicit.to_path_buf(), SwapTargetKind::WindowsStagedDir));
+            return Some((explicit.to_path_buf(), dir_kind));
         }
         return Some((explicit.to_path_buf(), SwapTargetKind::SingleBinary));
     }
 
-    #[cfg(target_os = "linux")]
     if let Some(ai) = appimage_env.map(str::trim).filter(|s| !s.is_empty()) {
         return Some((PathBuf::from(ai), SwapTargetKind::LinuxAppImage));
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = appimage_env;
 
     let exe = current_exe?;
     if let Some(app_bundle) = find_enclosing_macos_app_bundle(exe) {
         return Some((app_bundle, SwapTargetKind::MacOsAppBundle));
+    }
+    if exe
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("appimage"))
+    {
+        return Some((exe.to_path_buf(), SwapTargetKind::LinuxAppImage));
+    }
+    if let Some(parent) = exe.parent()
+        && is_verified_app_owned_install_root(parent)
+    {
+        let inferred_windows = is_windows
+            || exe
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+        return Some((
+            parent.to_path_buf(),
+            if inferred_windows {
+                SwapTargetKind::WindowsStagedDir
+            } else {
+                SwapTargetKind::LinuxInstallDir
+            },
+        ));
     }
     Some((exe.to_path_buf(), SwapTargetKind::SingleBinary))
 }
@@ -178,6 +236,35 @@ fn find_enclosing_macos_app_bundle(path: &Path) -> Option<PathBuf> {
         cur = dir.parent();
     }
     None
+}
+
+/// Resolves the `.nvdelta` base file path for [`DefaultPayloadStager`]:
+/// 1. `<data_dir>/native_base/installed.archive` when present (matches archived `.tar.zst` / `.zip`
+///    releases across `.app`, `LinuxInstallDir`, and `WindowsStagedDir`).
+/// 2. Live target file (or `current_exe()`) ONLY for single-file layouts (`SingleBinary`,
+///    `LinuxAppImage`, `LinuxAppImageOrBinary`).
+/// 3. `None` for directory/bundle layouts lacking an `installed.archive` yet.
+#[must_use]
+pub fn resolve_delta_base_path(
+    data_dir: &Path,
+    resolved_target: Option<&(PathBuf, SwapTargetKind)>,
+) -> Option<PathBuf> {
+    let installed_archive = data_dir
+        .join(NATIVE_BASE_SUBDIR)
+        .join(INSTALLED_ARCHIVE_FILENAME);
+    if installed_archive.is_file() {
+        return Some(installed_archive);
+    }
+    match resolved_target {
+        Some((
+            path,
+            SwapTargetKind::SingleBinary
+            | SwapTargetKind::LinuxAppImage
+            | SwapTargetKind::LinuxAppImageOrBinary,
+        )) => Some(path.clone()),
+        Some(_) => None,
+        None => std::env::current_exe().ok().filter(|p| p.is_file()),
+    }
 }
 
 /// Shared production factory used by BOTH `runtime_service.rs` and `cdylib_exports.rs`.
@@ -205,7 +292,18 @@ pub fn build_production_engine_from_config_with_fetcher(
     config: UpdaterRuntimeConfig,
     fetcher: Arc<dyn FeedFetcher>,
 ) -> Result<Arc<DirectUpdaterEngine>, UpdaterError> {
-    config.validate()?;
+    let origin = detect_install_origin(&SystemOriginProbe);
+    build_production_engine_for_origin(config, fetcher, origin)
+}
+
+/// Builds a production [`DirectUpdaterEngine`] with an explicit [`InstallOrigin`] (enabling
+/// deterministic tests of store-managed vs standalone provider registration).
+pub fn build_production_engine_for_origin(
+    config: UpdaterRuntimeConfig,
+    fetcher: Arc<dyn FeedFetcher>,
+    origin: InstallOrigin,
+) -> Result<Arc<DirectUpdaterEngine>, UpdaterError> {
+    config.validate_for_origin(origin)?;
     publish_runtime_store_hints(
         config.app_store_id.as_deref(),
         config.msix_appinstaller_uri.as_deref(),
@@ -216,9 +314,29 @@ pub fn build_production_engine_from_config_with_fetcher(
     let staging_dir = scope.data_dir.join("staging");
     let swap_state_dir = scope.data_dir.join("swap");
 
+    let mut effective_native_sequence = config.native_sequence;
+    let mut effective_native_sha = config.native_artifact_sha256.clone();
+    if let Some(saved) = load_native_state(&scope.data_dir)?
+        && saved.native_version == config.native_version
+    {
+        if saved.native_sequence > effective_native_sequence {
+            effective_native_sequence = saved.native_sequence;
+        }
+        if effective_native_sha.is_none() {
+            effective_native_sha = saved.native_artifact_sha256;
+        }
+    }
+
     let install_id = load_or_create_install_id(&scope.data_dir)?;
-    let origin = detect_install_origin(&SystemOriginProbe);
     let abi_info = production_host_abi_info(config.effective_host_modules());
+    let resolved_target = resolve_installed_target(config.target_path.as_deref());
+    let preferred_native_format = resolved_target.as_ref().and_then(|(_, kind)| {
+        matches!(
+            kind,
+            SwapTargetKind::LinuxAppImage | SwapTargetKind::LinuxAppImageOrBinary
+        )
+        .then_some(PayloadFormat::AppImage)
+    });
 
     let mut builder = UpdaterRouter::builder()
         .with_origin(origin)
@@ -227,7 +345,8 @@ pub fn build_production_engine_from_config_with_fetcher(
         .with_install_id(install_id);
 
     if config.enabled {
-        if is_store_origin(origin) {
+        let store_managed = is_store_origin(origin);
+        if store_managed {
             builder = builder.with_provider(Arc::new(PlatformStoreProvider::new(
                 config.app_store_id.clone(),
                 config.msix_appinstaller_uri.clone(),
@@ -242,36 +361,38 @@ pub fn build_production_engine_from_config_with_fetcher(
                 Arc::clone(&fetcher),
             )));
         }
-        for (idx, url) in config.endpoints.iter().enumerate() {
-            builder = builder.with_provider(Arc::new(NvManifestProvider::new(
-                format!("nv-native-{idx}"),
-                NvManifestMode::Native,
-                url.clone(),
-                config.pubkeys.clone(),
-                Arc::clone(&fetcher),
-            )));
-        }
-        if config.sparkle.enabled
-            && let Some(ref appcast_url) = config.sparkle.appcast_url
-        {
-            builder = builder.with_provider(Arc::new(
-                SparkleAppcastProvider::new(
-                    "sparkle-appcast",
-                    appcast_url.clone(),
-                    Arc::clone(&fetcher),
-                )
-                .with_trusted_keys(config.pubkeys.clone()),
-            ));
+        // Never register standalone native binary / Sparkle feed providers on store-managed installs.
+        if !store_managed {
+            for (idx, url) in config.endpoints.iter().enumerate() {
+                builder = builder.with_provider(Arc::new(
+                    NvManifestProvider::new(
+                        format!("nv-native-{idx}"),
+                        NvManifestMode::Native,
+                        url.clone(),
+                        config.pubkeys.clone(),
+                        Arc::clone(&fetcher),
+                    )
+                    .with_preferred_format(preferred_native_format),
+                ));
+            }
+            if config.sparkle.enabled
+                && let Some(ref appcast_url) = config.sparkle.appcast_url
+            {
+                builder = builder.with_provider(Arc::new(
+                    SparkleAppcastProvider::new(
+                        "sparkle-appcast",
+                        appcast_url.clone(),
+                        Arc::clone(&fetcher),
+                    )
+                    .with_trusted_keys(config.pubkeys.clone()),
+                ));
+            }
         }
     }
 
-    let resolved_target = resolve_installed_target(config.target_path.as_deref());
-    let current_artifact = resolved_target
-        .as_ref()
-        .map(|(p, _)| p.clone())
-        .or_else(|| std::env::current_exe().ok());
+    let delta_base_path = resolve_delta_base_path(&scope.data_dir, resolved_target.as_ref());
     let stager = DefaultPayloadStager::new(Arc::clone(&fetcher), config.pubkeys.clone())
-        .with_current_artifact_path(current_artifact)
+        .with_delta_base_path(delta_base_path)
         .with_target_kind(resolved_target.as_ref().map(|(_, k)| *k))
         .with_delta_enabled(config.delta);
     builder = builder.with_stager(Arc::new(stager));
@@ -283,8 +404,8 @@ pub fn build_production_engine_from_config_with_fetcher(
             &scope.app_id,
             &scope.ota_channel,
             &scope.native_version,
-            scope.native_sequence,
-            scope.native_artifact_sha256.clone(),
+            effective_native_sequence,
+            effective_native_sha.clone(),
             &scope.native_fingerprint,
         )?;
         let shared = Arc::new(Mutex::new(mgr));
@@ -299,22 +420,24 @@ pub fn build_production_engine_from_config_with_fetcher(
             target_path,
             target_kind,
             config.native_version.clone(),
-        );
-        // Reconcile any pending native swap journal on startup before new swaps can begin.
-        let _ = desktop_applier.reconcile_startup();
+        )
+        .with_data_dir(&scope.data_dir);
+        // Reconcile any pending native swap journal on startup and propagate errors cleanly.
+        let _reconciled = desktop_applier.reconcile_startup()?;
         builder = builder.with_applier(Arc::new(desktop_applier));
     }
     builder = builder.with_applier(Arc::new(PlatformBridgeApplier));
 
     let router = Arc::new(builder.build());
     let engine = DirectUpdaterEngine::new(router, staging_dir, config.native_version.clone())
+        .with_data_dir(&scope.data_dir)
         .with_native_identity(NativeReleaseIdentity {
             app_id: config.app_id,
             channel: config.channel,
             ota_channel: Some(scope.ota_channel),
             native_version: config.native_version,
-            native_sequence: config.native_sequence,
-            native_artifact_sha256: config.native_artifact_sha256,
+            native_sequence: effective_native_sequence,
+            native_artifact_sha256: effective_native_sha,
         });
     #[cfg(feature = "ota")]
     let engine = engine.with_shared_ota_slot_manager(shared_ota_manager);

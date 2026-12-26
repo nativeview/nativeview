@@ -432,6 +432,10 @@ bool NvShouldUseCompanionForLaunch(void) {
       dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         promise->set_value(nv::host::AppModule::load(api, pathCopy));
       });
+#ifdef NV_HAS_UPDATER
+    } else if (NvGetInterfaceFn otaIface = nv::updater::load_ota_app_interface()) {
+      if (auto mod = nv::host::AppModule::from_interface(api, otaIface)) _sharedModule = std::move(*mod);
+#endif
     }
   }
   return YES;

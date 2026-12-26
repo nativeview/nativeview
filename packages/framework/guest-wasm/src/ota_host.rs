@@ -1,145 +1,286 @@
-//! Real WASM guest OTA boot session, authenticated [`VerifiedSlotAssetSource`], and
-//! transactional [`WasmGuestHotSwapHooks`] backed by [`WasmGuestApp`].
+//! Real WASM guest OTA boot session, [`OtaAppInterfaceBridge`] (`nv_ota_guest_open_interface`),
+//! re-exported authenticated [`VerifiedSlotAssetSource`], and transactional
+//! [`WasmGuestHotSwapHooks`] backed by [`WasmGuestApp`].
 
-use std::collections::HashMap;
+use core::ffi::c_void;
+use core::slice;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
-use nativeview_abi::FrameId;
-use nativeview_assets::AssetManifest;
-use nativeview_engine::{AppFrame, RuntimeApp};
-use nativeview_resources::{
-    AssetError, AssetPayload, AssetSource, AssetSourceChain, decode_relative_asset_path,
-    read_contained_file, strip_uri_scheme,
-};
-use nativeview_updater::crypto::verify_sha256_bytes;
+use nativeview_abi::{FrameId, SurfaceId, ValidatedEvents};
+use nativeview_engine::{AppFrame, NvApp, RuntimeApp};
+use nativeview_resources::{AssetError, AssetPayload, AssetSourceChain};
 use nativeview_updater::error::UpdaterError;
 use nativeview_updater::ota::hot_swap::{
     HotSwapGuestHooks, HotSwapResult, OTA_ASSET_SOURCE_NAME, OtaHotSwapCoordinator,
 };
 use nativeview_updater::ota::slots::{BootToken, OtaSlotManager, ResolvedBootSlot};
-use nativeview_updater::policy::MAX_OTA_ASSET_BYTES;
 use nativeview_updater::spec::ActiveSlotInfo;
 
+pub use nativeview_updater::ota::VerifiedSlotAssetSource;
+
+use crate::policy::PermissionStore;
 use crate::runner::{WasmGuestApp, WasmGuestConfig};
 
-/// Authenticated [`AssetSource`] serving files strictly declared in a verified `NVAM0001`
-/// `assets.nvmanifest` inside an OTA slot directory.
+/// C-ABI `NvGetInterfaceFn` signature returned to native host shells (`AppModule::from_interface`).
+pub type NvOtaGetInterfaceFn = unsafe extern "C" fn(u32) -> *const c_void;
+
+struct ActiveOtaGuestBlueprint {
+    wasm_bytes: Vec<u8>,
+    config: WasmGuestConfig,
+    prebuilt: Option<WasmGuestApp>,
+    release_tag: String,
+}
+
+fn active_ota_blueprint() -> &'static Mutex<Option<ActiveOtaGuestBlueprint>> {
+    static BLUEPRINT: OnceLock<Mutex<Option<ActiveOtaGuestBlueprint>>> = OnceLock::new();
+    BLUEPRINT.get_or_init(|| Mutex::new(None))
+}
+
+struct OtaGuestNvApp {
+    guest: Option<WasmGuestApp>,
+    snapshot_buf: Vec<u8>,
+}
+
+impl NvApp for OtaGuestNvApp {
+    fn create(_surface_id: SurfaceId) -> Self {
+        let guest = {
+            let mut guard = active_ota_blueprint()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(ref mut bp) = *guard {
+                if let Some(prebuilt) = bp.prebuilt.take() {
+                    Some(prebuilt)
+                } else {
+                    WasmGuestApp::load(&bp.wasm_bytes, bp.config.clone()).ok()
+                }
+            } else {
+                None
+            }
+        };
+        Self {
+            guest,
+            snapshot_buf: Vec::new(),
+        }
+    }
+
+    fn render(&mut self, frame_id: FrameId) -> &[u8] {
+        let Some(ref mut g) = self.guest else {
+            return &[];
+        };
+        let has_wire = matches!(g.render_frame(frame_id), AppFrame::Wire(_));
+        if g.is_trapped() || !has_wire {
+            return &[];
+        }
+        g.last_render_wire()
+    }
+
+    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+        let Some(ref mut g) = self.guest else {
+            return false;
+        };
+        if g.is_trapped() {
+            return false;
+        }
+        let dirty = g.dispatch_events(events);
+        !g.is_trapped() && dirty
+    }
+
+    fn tick(&mut self, now_ms: u64) -> bool {
+        let Some(ref mut g) = self.guest else {
+            return false;
+        };
+        if g.is_trapped() {
+            return false;
+        }
+        let dirty = g.tick(now_ms);
+        !g.is_trapped() && dirty
+    }
+
+    fn snapshot_state(&mut self) -> &[u8] {
+        self.snapshot_buf.clear();
+        if let Some(ref mut g) = self.guest
+            && !g.is_trapped()
+            && let Ok(snap) = g.snapshot_state()
+        {
+            self.snapshot_buf.extend_from_slice(snap);
+        }
+        &self.snapshot_buf
+    }
+
+    fn restore_state(&mut self, state: &[u8]) {
+        if let Some(ref mut g) = self.guest
+            && !g.is_trapped()
+            && !state.is_empty()
+        {
+            let _ = g.restore_state(state);
+        }
+    }
+}
+
+nativeview_engine::export_nv_app!(OtaGuestNvApp, symbol = nv_ota_guest_get_interface);
+
+unsafe extern "C" {
+    fn nv_ota_guest_get_interface(interface_id: u32) -> *const c_void;
+}
+
+/// Native host shell bridge validating and exposing a booted OTA `app.wasm` bundle as an
+/// `NvGetInterfaceFn` compatible with `nv::host::AppModule::from_interface`.
+pub struct OtaAppInterfaceBridge;
+
+impl OtaAppInterfaceBridge {
+    /// Reads, validates, and instantiates `wasm_path` (plus verifies `assets_dir`'s authenticated
+    /// `assets.nvmanifest` when present), returning [`nv_ota_guest_get_interface`] strictly after
+    /// guest startup and initial frame validation succeed without trapping.
+    pub fn open(
+        wasm_path: &Path,
+        assets_dir: Option<&Path>,
+        release_tag: &str,
+        config: WasmGuestConfig,
+    ) -> Result<NvOtaGetInterfaceFn, UpdaterError> {
+        let wasm_bytes = fs::read(wasm_path)?;
+        nativeview_updater::ota::validate_ota_wasm(&wasm_bytes)?;
+
+        // Fail closed on unverified/tampered OTA assets BEFORE instantiating the guest.
+        if let Some(assets) = assets_dir
+            && !assets.as_os_str().is_empty()
+        {
+            let slot_dir = if assets.file_name().and_then(|n| n.to_str()) == Some("assets") {
+                assets.parent().unwrap_or(assets)
+            } else {
+                assets
+            };
+            let manifest_path = slot_dir.join("assets.nvmanifest");
+            if manifest_path.is_file() {
+                let _ = VerifiedSlotAssetSource::from_slot_dir(slot_dir, None)?;
+            } else if assets.is_dir() && dir_has_any_file(assets) {
+                return Err(UpdaterError::InvalidSignature(format!(
+                    "OTA assets directory `{}` is missing authenticated `assets.nvmanifest`",
+                    assets.display()
+                )));
+            }
+        }
+
+        let mut guest = WasmGuestApp::load(&wasm_bytes, config.clone()).map_err(|e| {
+            UpdaterError::StateError(format!("failed instantiating OTA WASM guest: {e}"))
+        })?;
+        if guest.is_trapped() {
+            return Err(UpdaterError::StateError(
+                "OTA WASM guest trapped during startup".into(),
+            ));
+        }
+        let _ = guest.render_frame(FrameId(1));
+        if guest.is_trapped() {
+            return Err(UpdaterError::StateError(
+                "OTA WASM guest trapped during initial render_frame validation".into(),
+            ));
+        }
+
+        let mut guard = active_ota_blueprint()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = Some(ActiveOtaGuestBlueprint {
+            wasm_bytes,
+            config,
+            prebuilt: Some(guest),
+            release_tag: release_tag.to_owned(),
+        });
+        Ok(nv_ota_guest_get_interface)
+    }
+
+    /// Returns the active OTA release tag currently loaded in the bridge, if any.
+    #[must_use]
+    pub fn active_release_tag() -> Option<String> {
+        active_ota_blueprint()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|bp| bp.release_tag.clone())
+    }
+
+    /// Clears any cached OTA guest blueprint (useful for isolated tests).
+    pub fn clear() {
+        *active_ota_blueprint()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+/// C ABI entry point invoked by native C++/ObjC++ host shells (`nv::updater::load_ota_app_interface`)
+/// to load and validate an OTA slot's `app.wasm` into a real [`WasmGuestApp`] and return an
+/// `NvGetInterfaceFn` (`Option<unsafe extern "C" fn(u32) -> *const c_void>`).
 ///
-/// Any `asset://` path not present in the authenticated manifest is rejected, and every read
-/// verifies exact byte length and SHA-256 digest before returning bytes to the guest/host.
-#[derive(Debug, Clone)]
-pub struct VerifiedSlotAssetSource {
-    assets_root: PathBuf,
-    declared: HashMap<String, (u64, String)>,
+/// Returns `None` (`NULL`) if reading, verification, or startup validation fails so the shell
+/// rolls back and falls back cleanly to the embedded native app.
+///
+/// # Safety
+/// All non-empty input byte slices must point to valid readable UTF-8 memory for the call duration.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_ota_guest_open_interface(
+    wasm_path_ptr: *const u8,
+    wasm_path_len: usize,
+    assets_dir_ptr: *const u8,
+    assets_dir_len: usize,
+    release_tag_ptr: *const u8,
+    release_tag_len: usize,
+) -> Option<NvOtaGetInterfaceFn> {
+    // SAFETY: Caller upholds C-ABI UTF-8 slice contract for all three inputs.
+    let Ok(wasm_path) = (unsafe { read_utf8_slice(wasm_path_ptr, wasm_path_len) }) else {
+        return None;
+    };
+    if wasm_path.is_empty() {
+        return None;
+    }
+    // SAFETY: Caller upholds C-ABI UTF-8 slice contract.
+    let Ok(assets_dir) = (unsafe { read_utf8_slice(assets_dir_ptr, assets_dir_len) }) else {
+        return None;
+    };
+    // SAFETY: Caller upholds C-ABI UTF-8 slice contract.
+    let Ok(release_tag) = (unsafe { read_utf8_slice(release_tag_ptr, release_tag_len) }) else {
+        return None;
+    };
+    let assets_opt = (!assets_dir.is_empty()).then(|| PathBuf::from(assets_dir));
+    let default_cfg = WasmGuestConfig::new(
+        SurfaceId::new(1, 0),
+        "https://ota.nativeview.local",
+        Arc::new(PermissionStore::in_memory()),
+    );
+    OtaAppInterfaceBridge::open(
+        Path::new(wasm_path),
+        assets_opt.as_deref(),
+        release_tag,
+        default_cfg,
+    )
+    .ok()
 }
 
-impl VerifiedSlotAssetSource {
-    /// Loads and authenticates `<slot_dir>/assets.nvmanifest` against `expected_manifest_sha256`
-    /// (when provided), building a fail-closed asset lookup table rooted at `<slot_dir>/assets`.
-    pub fn from_slot_dir(
-        slot_dir: impl AsRef<Path>,
-        expected_manifest_sha256: Option<&str>,
-    ) -> Result<Self, UpdaterError> {
-        let slot_dir = slot_dir.as_ref();
-        let manifest_path = slot_dir.join("assets.nvmanifest");
-        let manifest_raw = fs::read(&manifest_path).map_err(|e| {
-            UpdaterError::NotFound(format!(
-                "missing authenticated `assets.nvmanifest` at `{}`: {e}",
-                manifest_path.display()
-            ))
-        })?;
-        if let Some(expected) = expected_manifest_sha256 {
-            verify_sha256_bytes(&manifest_raw, expected)?;
-        }
-        let manifest = AssetManifest::decode(&manifest_raw).map_err(|e| {
-            UpdaterError::InvalidArg(format!("invalid NVAM0001 assets.nvmanifest: {e}"))
-        })?;
-        let mut declared = HashMap::with_capacity(manifest.entries().len());
-        let mut total = 0u64;
-        for entry in manifest.entries() {
-            nativeview_updater::ota::validate_ota_rel_path(&entry.path)?;
-            total = total
-                .checked_add(entry.size)
-                .ok_or(UpdaterError::PayloadTooLarge {
-                    actual: u64::MAX,
-                    max: u64::from(MAX_OTA_ASSET_BYTES),
-                })?;
-            if total > u64::from(MAX_OTA_ASSET_BYTES) {
-                return Err(UpdaterError::PayloadTooLarge {
-                    actual: total,
-                    max: u64::from(MAX_OTA_ASSET_BYTES),
-                });
-            }
-            declared.insert(entry.path.clone(), (entry.size, entry.sha256_hex()));
-        }
-        Ok(Self {
-            assets_root: slot_dir.join("assets"),
-            declared,
-        })
+unsafe fn read_utf8_slice<'a>(ptr: *const u8, len: usize) -> Result<&'a str, ()> {
+    if len == 0 {
+        return Ok("");
     }
-
-    /// Returns the number of authenticated assets declared in `assets.nvmanifest`.
-    #[must_use]
-    pub fn declared_count(&self) -> usize {
-        self.declared.len()
+    if ptr.is_null() {
+        return Err(());
     }
-
-    /// Returns `true` if `rel_path` is declared in the authenticated `assets.nvmanifest`.
-    #[must_use]
-    pub fn contains_declared(&self, rel_path: &str) -> bool {
-        self.declared.contains_key(rel_path)
-    }
-
-    /// Returns the slot `assets/` directory path.
-    #[must_use]
-    pub fn assets_root(&self) -> &Path {
-        &self.assets_root
-    }
+    // SAFETY: Non-null caller pointer readable for `len` bytes.
+    core::str::from_utf8(unsafe { slice::from_raw_parts(ptr, len) }).map_err(|_| ())
 }
 
-impl AssetSource for VerifiedSlotAssetSource {
-    fn name(&self) -> &'static str {
-        OTA_ASSET_SOURCE_NAME
-    }
-
-    fn can_load(&self, uri: &str) -> bool {
-        strip_uri_scheme(uri, "asset://").is_some()
-    }
-
-    fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {
-        let rel = strip_uri_scheme(uri, "asset://")?;
-        let clean = match decode_relative_asset_path(rel) {
-            Ok(p) => p,
-            Err(e) => return Some(Err(e)),
-        };
-        let Some((expected_size, expected_sha)) = self.declared.get(&clean) else {
-            return Some(Err(AssetError::InvalidUri(format!(
-                "OTA asset `{clean}` is not declared in authenticated assets.nvmanifest"
-            ))));
-        };
-        match read_contained_file(&self.assets_root, &clean, MAX_OTA_ASSET_BYTES as usize) {
-            Ok(mut payload) => {
-                if payload.bytes.len() as u64 != *expected_size {
-                    return Some(Err(AssetError::Io(format!(
-                        "OTA asset `{clean}` size mismatch: expected {expected_size}, got {}",
-                        payload.bytes.len()
-                    ))));
-                }
-                if let Err(err) = verify_sha256_bytes(&payload.bytes, expected_sha) {
-                    return Some(Err(AssetError::Io(format!(
-                        "OTA asset `{clean}` digest verification failed: {err}"
-                    ))));
-                }
-                if payload.media_type.is_none() {
-                    payload.media_type = Some(mime_hint_for_path(Path::new(&clean)).into());
-                }
-                Some(Ok(payload))
+fn dir_has_any_file(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if dir_has_any_file(&p) {
+                return true;
             }
-            Err(e) => Some(Err(e)),
+        } else {
+            return true;
         }
     }
+    false
 }
 
 /// Transactional [`HotSwapGuestHooks`] backed by a live [`WasmGuestApp`].
@@ -166,21 +307,12 @@ impl WasmGuestHotSwapHooks {
     }
 
     /// Borrows the currently live [`WasmGuestApp`].
-    #[must_use]
-    pub fn live(&self) -> Option<&WasmGuestApp> {
-        self.live.as_ref()
-    }
-
+    #[must_use] pub fn live(&self) -> Option<&WasmGuestApp> { self.live.as_ref() }
     /// Mutably borrows the currently live [`WasmGuestApp`].
-    #[must_use]
-    pub fn live_mut(&mut self) -> Option<&mut WasmGuestApp> {
-        self.live.as_mut()
-    }
-
+    #[must_use] pub fn live_mut(&mut self) -> Option<&mut WasmGuestApp> { self.live.as_mut() }
     /// Consumes the hooks and returns the active live [`WasmGuestApp`].
     pub fn into_live(self) -> Result<WasmGuestApp, UpdaterError> {
-        self.live
-            .ok_or_else(|| UpdaterError::StateError("no live WasmGuestApp available".into()))
+        self.live.ok_or_else(|| UpdaterError::StateError("no live WasmGuestApp available".into()))
     }
 }
 
@@ -190,27 +322,11 @@ impl HotSwapGuestHooks for WasmGuestHotSwapHooks {
             .live
             .as_mut()
             .ok_or_else(|| UpdaterError::StateError("no live WasmGuestApp to snapshot".into()))?;
-        let snap = live
-            .snapshot_state()
-            .map_err(|_| UpdaterError::Unsupported("guest does not support state snapshot".into()))?
-            .to_vec();
-        if live.is_trapped() {
-            return Err(UpdaterError::StateError(
-                "live WasmGuestApp trapped while snapshotting state".into(),
-            ));
-        }
-        Ok(snap)
+        guest_snapshot_state(live)
     }
 
     fn load_wasm(&mut self, wasm_bytes: &[u8]) -> Result<(), UpdaterError> {
-        let next = WasmGuestApp::load(wasm_bytes, self.config.clone())
-            .map_err(|e| UpdaterError::StateError(format!("failed loading OTA WASM guest: {e}")))?;
-        if next.is_trapped() {
-            return Err(UpdaterError::StateError(
-                "OTA WASM guest trapped during initial instantiation".into(),
-            ));
-        }
-        self.live = Some(next);
+        self.live = Some(guest_load_wasm(wasm_bytes, &self.config)?);
         Ok(())
     }
 
@@ -219,17 +335,7 @@ impl HotSwapGuestHooks for WasmGuestHotSwapHooks {
             .live
             .as_mut()
             .ok_or_else(|| UpdaterError::StateError("no live WasmGuestApp to restore".into()))?;
-        if !snapshot.is_empty() {
-            live.restore_state(snapshot).map_err(|_| {
-                UpdaterError::Unsupported("guest does not support state restore".into())
-            })?;
-        }
-        if live.is_trapped() {
-            return Err(UpdaterError::StateError(
-                "OTA WASM guest trapped while restoring state".into(),
-            ));
-        }
-        Ok(())
+        guest_restore_state(live, snapshot)
     }
 
     fn supports_transactional_prepare(&self) -> bool {
@@ -242,26 +348,7 @@ impl HotSwapGuestHooks for WasmGuestHotSwapHooks {
         snapshot: &[u8],
     ) -> Result<(), UpdaterError> {
         self.staged = None;
-        let mut candidate = WasmGuestApp::load(wasm_bytes, self.config.clone()).map_err(|e| {
-            UpdaterError::StateError(format!("OTA replacement WASM load failed: {e}"))
-        })?;
-        if !snapshot.is_empty() {
-            candidate.restore_state(snapshot).map_err(|_| {
-                UpdaterError::Unsupported("replacement guest does not support state restore".into())
-            })?;
-        }
-        if candidate.is_trapped() {
-            return Err(UpdaterError::StateError(
-                "OTA replacement guest trapped during restore_state".into(),
-            ));
-        }
-        let _ = candidate.render_frame(FrameId(1));
-        if candidate.is_trapped() {
-            return Err(UpdaterError::StateError(
-                "OTA replacement guest trapped during initial render_frame validation".into(),
-            ));
-        }
-        self.staged = Some(candidate);
+        self.staged = Some(guest_prepare_replacement(wasm_bytes, snapshot, &self.config)?);
         Ok(())
     }
 
@@ -277,6 +364,74 @@ impl HotSwapGuestHooks for WasmGuestHotSwapHooks {
         self.staged = None;
         Ok(())
     }
+}
+
+fn guest_snapshot_state(live: &mut WasmGuestApp) -> Result<Vec<u8>, UpdaterError> {
+    let snap = live
+        .snapshot_state()
+        .map_err(|_| UpdaterError::Unsupported("guest does not support state snapshot".into()))?
+        .to_vec();
+    if live.is_trapped() {
+        return Err(UpdaterError::StateError(
+            "live WasmGuestApp trapped while snapshotting state".into(),
+        ));
+    }
+    Ok(snap)
+}
+
+fn guest_load_wasm(
+    wasm_bytes: &[u8],
+    config: &WasmGuestConfig,
+) -> Result<WasmGuestApp, UpdaterError> {
+    let next = WasmGuestApp::load(wasm_bytes, config.clone())
+        .map_err(|e| UpdaterError::StateError(format!("failed loading OTA WASM guest: {e}")))?;
+    if next.is_trapped() {
+        return Err(UpdaterError::StateError(
+            "OTA WASM guest trapped during initial instantiation".into(),
+        ));
+    }
+    Ok(next)
+}
+
+fn guest_restore_state(live: &mut WasmGuestApp, snapshot: &[u8]) -> Result<(), UpdaterError> {
+    if !snapshot.is_empty() {
+        live.restore_state(snapshot).map_err(|_| {
+            UpdaterError::Unsupported("guest does not support state restore".into())
+        })?;
+    }
+    if live.is_trapped() {
+        return Err(UpdaterError::StateError(
+            "OTA WASM guest trapped while restoring state".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn guest_prepare_replacement(
+    wasm_bytes: &[u8],
+    snapshot: &[u8],
+    config: &WasmGuestConfig,
+) -> Result<WasmGuestApp, UpdaterError> {
+    let mut candidate = WasmGuestApp::load(wasm_bytes, config.clone()).map_err(|e| {
+        UpdaterError::StateError(format!("OTA replacement WASM load failed: {e}"))
+    })?;
+    if !snapshot.is_empty() {
+        candidate.restore_state(snapshot).map_err(|_| {
+            UpdaterError::Unsupported("replacement guest does not support state restore".into())
+        })?;
+    }
+    if candidate.is_trapped() {
+        return Err(UpdaterError::StateError(
+            "OTA replacement guest trapped during restore_state".into(),
+        ));
+    }
+    let _ = candidate.render_frame(FrameId(1));
+    if candidate.is_trapped() {
+        return Err(UpdaterError::StateError(
+            "OTA replacement guest trapped during initial render_frame validation".into(),
+        ));
+    }
+    Ok(candidate)
 }
 
 /// Live OTA guest boot session coordinating [`OtaSlotManager`], [`WasmGuestApp`],
@@ -305,8 +460,6 @@ impl OtaBootSession {
             None => embedded_wasm.to_vec(),
         };
 
-        mount_verified_assets(&slot_manager, &resolved, &asset_chain)?;
-
         let guest = WasmGuestApp::load(&wasm_bytes, guest_config).map_err(|e| {
             UpdaterError::StateError(format!("failed instantiating OTA WASM guest: {e}"))
         })?;
@@ -315,6 +468,9 @@ impl OtaBootSession {
                 "OTA WASM guest trapped during startup".into(),
             ));
         }
+
+        // Only mount verified assets AFTER guest initialization succeeds!
+        mount_verified_assets(&slot_manager, &resolved, &asset_chain)?;
 
         Ok(Self {
             slot_manager,
@@ -326,46 +482,19 @@ impl OtaBootSession {
     }
 
     /// Borrows the resolved [`ResolvedBootSlot`] metadata and [`BootToken`].
-    #[must_use]
-    pub fn resolved(&self) -> &ResolvedBootSlot {
-        &self.resolved
-    }
-
+    #[must_use] pub fn resolved(&self) -> &ResolvedBootSlot { &self.resolved }
     /// Borrows the generation-bound [`BootToken`] minted for this boot.
-    #[must_use]
-    pub fn boot_token(&self) -> &BootToken {
-        &self.resolved.boot_token
-    }
-
+    #[must_use] pub fn boot_token(&self) -> &BootToken { &self.resolved.boot_token }
     /// Borrows the underlying [`OtaSlotManager`].
-    #[must_use]
-    pub fn slot_manager(&self) -> &OtaSlotManager {
-        &self.slot_manager
-    }
-
+    #[must_use] pub fn slot_manager(&self) -> &OtaSlotManager { &self.slot_manager }
     /// Mutably borrows the underlying [`OtaSlotManager`].
-    #[must_use]
-    pub fn slot_manager_mut(&mut self) -> &mut OtaSlotManager {
-        &mut self.slot_manager
-    }
-
+    #[must_use] pub fn slot_manager_mut(&mut self) -> &mut OtaSlotManager { &mut self.slot_manager }
     /// Borrows the running [`WasmGuestApp`].
-    #[must_use]
-    pub fn guest(&self) -> &WasmGuestApp {
-        &self.guest
-    }
-
+    #[must_use] pub fn guest(&self) -> &WasmGuestApp { &self.guest }
     /// Mutably borrows the running [`WasmGuestApp`].
-    #[must_use]
-    pub fn guest_mut(&mut self) -> &mut WasmGuestApp {
-        &mut self.guest
-    }
-
+    #[must_use] pub fn guest_mut(&mut self) -> &mut WasmGuestApp { &mut self.guest }
     /// Borrows the mounted [`AssetSourceChain`].
-    #[must_use]
-    pub fn asset_chain(&self) -> &Arc<AssetSourceChain> {
-        &self.asset_chain
-    }
+    #[must_use] pub fn asset_chain(&self) -> &Arc<AssetSourceChain> { &self.asset_chain }
 
     /// Renders one frame from the booted [`WasmGuestApp`].
     pub fn render_frame(&mut self, frame_id: FrameId) -> Result<AppFrame<'_>, UpdaterError> {
@@ -421,8 +550,8 @@ impl OtaBootSession {
     }
 
     /// Performs a live transactional hot-swap into the currently pending OTA slot using
-    /// transactional [`HotSwapGuestHooks`] and re-mounts [`VerifiedSlotAssetSource`] for the
-    /// swapped slot, keeping the existing live guest intact on any prepare/commit error.
+    /// transactional [`HotSwapGuestHooks`] (which already prepares and mounts
+    /// [`VerifiedSlotAssetSource`] atomically via [`OtaHotSwapCoordinator`]).
     pub fn hot_swap_pending(
         &mut self,
         guest_config: WasmGuestConfig,
@@ -436,18 +565,6 @@ impl OtaBootSession {
             let mut coord = OtaHotSwapCoordinator::new(&mut self.slot_manager, &self.asset_chain);
             coord.perform_hot_swap(&mut hooks)?
         };
-        let slot_dir = self.slot_manager.slot_dir(res.slot);
-        let expected_manifest_sha = self
-            .slot_manager
-            .state()
-            .slot_meta(res.slot)
-            .and_then(|m| m.assets_manifest_sha256.clone());
-        if let Some(sha) = expected_manifest_sha {
-            let src = VerifiedSlotAssetSource::from_slot_dir(&slot_dir, Some(&sha))?;
-            self.asset_chain.register(Arc::new(src));
-        } else {
-            self.asset_chain.unregister(OTA_ASSET_SOURCE_NAME);
-        }
         self.resolved.slot = Some(res.slot);
         self.resolved.boot_token = res.boot_token.clone();
         self.resolved.slot_info = res.slot_info.clone();
@@ -464,43 +581,16 @@ struct BorrowedWasmHotSwapHooks<'a> {
 
 impl HotSwapGuestHooks for BorrowedWasmHotSwapHooks<'_> {
     fn snapshot_state(&mut self) -> Result<Vec<u8>, UpdaterError> {
-        let snap = self
-            .live
-            .snapshot_state()
-            .map_err(|_| UpdaterError::Unsupported("guest does not support state snapshot".into()))?
-            .to_vec();
-        if self.live.is_trapped() {
-            return Err(UpdaterError::StateError(
-                "live WasmGuestApp trapped while snapshotting state".into(),
-            ));
-        }
-        Ok(snap)
+        guest_snapshot_state(self.live)
     }
 
     fn load_wasm(&mut self, wasm_bytes: &[u8]) -> Result<(), UpdaterError> {
-        let next = WasmGuestApp::load(wasm_bytes, self.config.clone())
-            .map_err(|e| UpdaterError::StateError(format!("failed loading OTA WASM guest: {e}")))?;
-        if next.is_trapped() {
-            return Err(UpdaterError::StateError(
-                "OTA WASM guest trapped during initial instantiation".into(),
-            ));
-        }
-        *self.live = next;
+        *self.live = guest_load_wasm(wasm_bytes, &self.config)?;
         Ok(())
     }
 
     fn restore_state(&mut self, snapshot: &[u8]) -> Result<(), UpdaterError> {
-        if !snapshot.is_empty() {
-            self.live.restore_state(snapshot).map_err(|_| {
-                UpdaterError::Unsupported("guest does not support state restore".into())
-            })?;
-        }
-        if self.live.is_trapped() {
-            return Err(UpdaterError::StateError(
-                "OTA WASM guest trapped while restoring state".into(),
-            ));
-        }
-        Ok(())
+        guest_restore_state(self.live, snapshot)
     }
 
     fn supports_transactional_prepare(&self) -> bool {
@@ -513,26 +603,7 @@ impl HotSwapGuestHooks for BorrowedWasmHotSwapHooks<'_> {
         snapshot: &[u8],
     ) -> Result<(), UpdaterError> {
         self.staged = None;
-        let mut candidate = WasmGuestApp::load(wasm_bytes, self.config.clone()).map_err(|e| {
-            UpdaterError::StateError(format!("OTA replacement WASM load failed: {e}"))
-        })?;
-        if !snapshot.is_empty() {
-            candidate.restore_state(snapshot).map_err(|_| {
-                UpdaterError::Unsupported("replacement guest does not support state restore".into())
-            })?;
-        }
-        if candidate.is_trapped() {
-            return Err(UpdaterError::StateError(
-                "OTA replacement guest trapped during restore_state".into(),
-            ));
-        }
-        let _ = candidate.render_frame(FrameId(1));
-        if candidate.is_trapped() {
-            return Err(UpdaterError::StateError(
-                "OTA replacement guest trapped during initial render_frame validation".into(),
-            ));
-        }
-        self.staged = Some(candidate);
+        self.staged = Some(guest_prepare_replacement(wasm_bytes, snapshot, &self.config)?);
         Ok(())
     }
 
@@ -573,31 +644,4 @@ fn mount_verified_assets(
         asset_chain.unregister(OTA_ASSET_SOURCE_NAME);
     }
     Ok(())
-}
-
-fn mime_hint_for_path(path: &Path) -> &'static str {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return "application/octet-stream";
-    };
-    if ext.eq_ignore_ascii_case("png") {
-        "image/png"
-    } else if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
-        "image/jpeg"
-    } else if ext.eq_ignore_ascii_case("webp") {
-        "image/webp"
-    } else if ext.eq_ignore_ascii_case("svg") {
-        "image/svg+xml"
-    } else if ext.eq_ignore_ascii_case("json") {
-        "application/json"
-    } else if ext.eq_ignore_ascii_case("txt") {
-        "text/plain"
-    } else if ext.eq_ignore_ascii_case("ttf") {
-        "font/ttf"
-    } else if ext.eq_ignore_ascii_case("otf") {
-        "font/otf"
-    } else if ext.eq_ignore_ascii_case("woff2") {
-        "font/woff2"
-    } else {
-        "application/octet-stream"
-    }
 }

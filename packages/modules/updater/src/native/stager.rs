@@ -15,6 +15,7 @@ use crate::error::UpdaterError;
 #[cfg(feature = "native")]
 use crate::native::delta::{MAX_DELTA_TARGET_BYTES, apply_delta_files};
 use crate::native::materialize::materialize_native_payload;
+use crate::native::state::encode_native_archive_metadata;
 use crate::native::swap::SwapTargetKind;
 #[cfg(feature = "ota")]
 use crate::ota::compliance::{validate_ota_asset, validate_ota_rel_path, validate_ota_wasm};
@@ -58,6 +59,12 @@ impl DefaultPayloadStager {
     pub fn with_current_artifact_path(mut self, path: Option<PathBuf>) -> Self {
         self.current_artifact_path = path;
         self
+    }
+
+    /// Alias for [`Self::with_current_artifact_path`] naming the `.nvdelta` base file explicitly.
+    #[must_use]
+    pub fn with_delta_base_path(self, path: Option<PathBuf>) -> Self {
+        self.with_current_artifact_path(path)
     }
 
     /// Sets the expected desktop swap layout used when materializing archives.
@@ -278,6 +285,8 @@ impl DefaultPayloadStager {
             actual_sha
         };
 
+        let archive_metadata = Some(encode_native_archive_metadata(&dest_path));
+
         Ok(StagedPayload {
             update_id: info.update_id.clone(),
             kind: info.kind,
@@ -287,7 +296,7 @@ impl DefaultPayloadStager {
             staged_path: materialized.path,
             sha256_hex: staged_sha,
             used_delta: false,
-            metadata_json: None,
+            metadata_json: archive_metadata,
         })
     }
 
@@ -363,6 +372,8 @@ impl DefaultPayloadStager {
                 actual_sha
             };
 
+            let archive_metadata = Some(encode_native_archive_metadata(dest_path));
+
             Ok(StagedPayload {
                 update_id: info.update_id.clone(),
                 kind: info.kind,
@@ -372,7 +383,7 @@ impl DefaultPayloadStager {
                 staged_path: materialized.path,
                 sha256_hex: staged_sha,
                 used_delta: true,
-                metadata_json: None,
+                metadata_json: archive_metadata,
             })
         })();
 

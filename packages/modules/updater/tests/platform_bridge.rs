@@ -379,6 +379,8 @@ fn c_abi_layout_and_policy_header_parity() {
         "typedef struct NvUpdatePlatformBridge",
         "nv_updater_boot_resolve_from_config(",
         "nv_updater_boot_mark_healthy(",
+        "nv_updater_boot_rollback(",
+        "nv_updater_set_default_data_dir(",
         "nv_updater_set_embedded_config_json(",
         "nv_updater_get_app_store_id(",
         "nv_updater_get_msix_appinstaller_uri(",
@@ -403,4 +405,73 @@ fn c_abi_layout_and_policy_header_parity() {
             "policy.h missing expected C ABI declaration `{required}`"
         );
     }
+}
+
+#[test]
+fn c_abi_policy_header_compile_time_conformance_via_c11_static_asserts() {
+    use core::mem::{align_of, offset_of, size_of};
+    use nativeview_updater::native::NvUpdatePlatformBridge;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let fixture = tmp.path().join("policy_conformance.c");
+    let rust_size = size_of::<NvUpdatePlatformBridge>();
+    let rust_align = align_of::<NvUpdatePlatformBridge>();
+    let off_ctx = offset_of!(NvUpdatePlatformBridge, ctx);
+    let off_check = offset_of!(NvUpdatePlatformBridge, check_store_update);
+    let off_sheet = offset_of!(NvUpdatePlatformBridge, present_store_sheet);
+    let off_sig = offset_of!(NvUpdatePlatformBridge, verify_os_signature);
+
+    let c_src = format!(
+        r#"#include <nv/updater/policy.h>
+#include <stdalign.h>
+#include <stddef.h>
+
+_Static_assert(sizeof(NvUpdatePlatformBridge) == {rust_size}u, "NvUpdatePlatformBridge size mismatch");
+_Static_assert(alignof(NvUpdatePlatformBridge) == {rust_align}u, "NvUpdatePlatformBridge align mismatch");
+_Static_assert(offsetof(NvUpdatePlatformBridge, ctx) == {off_ctx}u, "ctx offset mismatch");
+_Static_assert(offsetof(NvUpdatePlatformBridge, check_store_update) == {off_check}u, "check_store_update offset mismatch");
+_Static_assert(offsetof(NvUpdatePlatformBridge, present_store_sheet) == {off_sheet}u, "present_store_sheet offset mismatch");
+_Static_assert(offsetof(NvUpdatePlatformBridge, verify_os_signature) == {off_sig}u, "verify_os_signature offset mismatch");
+_Static_assert(NV_UPDATER_BOOT_FLAG_OTA_SLOT == {ota_flag}u, "NV_UPDATER_BOOT_FLAG_OTA_SLOT mismatch");
+_Static_assert(NV_UPDATER_BOOT_FLAG_ROLLED_BACK == {rb_flag}u, "NV_UPDATER_BOOT_FLAG_ROLLED_BACK mismatch");
+
+typedef int32_t (*fn_boot_mark)(void);
+typedef int32_t (*fn_boot_rb)(void);
+typedef int32_t (*fn_set_dir)(const uint8_t*, size_t);
+typedef int32_t (*fn_set_cfg)(const uint8_t*, size_t);
+typedef int32_t (*fn_act_assets)(const uint8_t*, size_t);
+typedef uint64_t (*fn_reg_bridge)(const NvUpdatePlatformBridge*, NvUpdaterDestroyCtxFn);
+typedef bool (*fn_unreg_gen)(uint64_t);
+
+int nv_updater_abi_conformance_anchor(void) {{
+    fn_boot_mark f1 = &nv_updater_boot_mark_healthy;
+    fn_boot_rb f2 = &nv_updater_boot_rollback;
+    fn_set_dir f3 = &nv_updater_set_default_data_dir;
+    fn_set_cfg f4 = &nv_updater_set_embedded_config_json;
+    fn_act_assets f5 = &nv_updater_activate_boot_assets;
+    fn_reg_bridge f6 = &nv_updater_register_platform_bridge_with_destructor;
+    fn_unreg_gen f7 = &nv_updater_unregister_platform_bridge_gen;
+    return (f1 != 0) + (f2 != 0) + (f3 != 0) + (f4 != 0) + (f5 != 0) + (f6 != 0) + (f7 != 0);
+}}
+"#,
+        ota_flag = NV_UPDATER_BOOT_FLAG_OTA_SLOT,
+        rb_flag = NV_UPDATER_BOOT_FLAG_ROLLED_BACK,
+    );
+    std::fs::write(&fixture, c_src).expect("write C fixture");
+
+    let include_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("cxx/include");
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_owned());
+    let out = std::process::Command::new(&cc)
+        .args(["-std=c11", "-fsyntax-only", "-Wall", "-Wextra", "-Werror"])
+        .arg("-I")
+        .arg(&include_dir)
+        .arg(&fixture)
+        .output()
+        .expect("invoke C11 compiler for policy.h conformance check");
+    assert!(
+        out.status.success(),
+        "C11 policy.h conformance fixture failed to compile:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

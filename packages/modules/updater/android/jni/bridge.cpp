@@ -8,11 +8,9 @@
 #else
 #include <dlfcn.h>
 #endif
-
 namespace {
 struct JniBridgeCtx { JavaVM* vm; jclass cls; jmethodID check_mid; jmethodID present_mid; };
 std::mutex g_reg_mu; std::atomic<uint64_t> g_bridge_gen{0u};
-
 template <typename Fn> Fn resolve_sym(const char* name) noexcept {
 #if defined(_WIN32)
   if (auto* p = reinterpret_cast<Fn>(::GetProcAddress(::GetModuleHandleW(nullptr), name))) return p;
@@ -28,7 +26,6 @@ template <typename Fn> Fn resolve_sym(const char* name) noexcept {
   return nullptr;
 #endif
 }
-
 bool attach_env(JavaVM* vm, JNIEnv*& env, bool& attached) noexcept {
   const jint st = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
   if (st == JNI_OK && env) return true;
@@ -41,29 +38,22 @@ bool attach_env(JavaVM* vm, JNIEnv*& env, bool& attached) noexcept {
   if (rc != JNI_OK || !env) return false;
   attached = true; return true;
 }
-
 void destroy_jni_ctx(void* raw) noexcept {
   auto* ctx = static_cast<JniBridgeCtx*>(raw); if (!ctx) return;
-  if (ctx->vm && ctx->cls) {
-    JNIEnv* env = nullptr; bool attached = false;
-    if (attach_env(ctx->vm, env, attached)) { env->DeleteGlobalRef(ctx->cls); if (attached) ctx->vm->DetachCurrentThread(); }
-  }
+  if (ctx->vm && ctx->cls) { JNIEnv* e = nullptr; bool a = false; if (attach_env(ctx->vm, e, a)) { e->DeleteGlobalRef(ctx->cls); if (a) ctx->vm->DetachCurrentThread(); } }
   delete ctx;
 }
-
 int32_t call_kotlin_int(void* raw, jmethodID JniBridgeCtx::*mid_ptr) noexcept {
   auto* ctx = static_cast<JniBridgeCtx*>(raw); if (!ctx || !ctx->vm || !ctx->cls || !(ctx->*mid_ptr)) return -1;
-  JNIEnv* env = nullptr; bool attached = false; if (!attach_env(ctx->vm, env, attached)) return -1;
-  const jint rc = env->CallStaticIntMethod(ctx->cls, ctx->*mid_ptr);
-  if (env->ExceptionCheck()) env->ExceptionClear();
-  if (attached) ctx->vm->DetachCurrentThread();
+  JNIEnv* e = nullptr; bool a = false; if (!attach_env(ctx->vm, e, a)) return -1;
+  const jint rc = e->CallStaticIntMethod(ctx->cls, ctx->*mid_ptr);
+  if (e->ExceptionCheck()) e->ExceptionClear();
+  if (a) ctx->vm->DetachCurrentThread();
   return static_cast<int32_t>(rc);
 }
-
 int32_t jni_check(void* ctx) { return call_kotlin_int(ctx, &JniBridgeCtx::check_mid); }
 int32_t jni_present(void* ctx) { return call_kotlin_int(ctx, &JniBridgeCtx::present_mid); }
 }  // namespace
-
 extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeRegisterBridge(JNIEnv* env, jobject) {
   std::lock_guard<std::mutex> lk(g_reg_mu);
   auto* reg_fn = resolve_sym<uint64_t (*)(const NvUpdatePlatformBridge*, NvUpdaterDestroyCtxFn)>("nv_updater_register_platform_bridge_with_destructor");
@@ -82,29 +72,28 @@ extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativ
   if (gen == 0u) { env->DeleteGlobalRef(global); delete ctx; return -1; }
   g_bridge_gen.store(gen, std::memory_order_release); return 0;
 }
-
 extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeUnregisterBridge(JNIEnv*, jobject) {
   std::lock_guard<std::mutex> lk(g_reg_mu);
   const uint64_t gen = g_bridge_gen.exchange(0u, std::memory_order_acq_rel); if (gen == 0u) return 0;
   auto* unreg_fn = resolve_sym<bool (*)(uint64_t)>("nv_updater_unregister_platform_bridge_gen");
   return !unreg_fn ? -2 : (unreg_fn(gen) ? 0 : 1);
 }
-
-extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeReportProgress(
-    JNIEnv* env, jobject, jstring update_id, jlong downloaded, jlong total, jboolean has_total, jboolean is_delta) {
-  auto* rep_fn = resolve_sym<int32_t (*)(const uint8_t*, size_t, uint64_t, uint64_t, uint8_t, uint8_t)>("nv_updater_report_platform_progress"); if (!rep_fn) return -2;
-  const char* utf = update_id ? env->GetStringUTFChars(update_id, nullptr) : nullptr;
-  const size_t len = update_id ? static_cast<size_t>(env->GetStringUTFLength(update_id)) : 0u;
-  const int32_t rc = rep_fn(reinterpret_cast<const uint8_t*>(utf), len, static_cast<uint64_t>(downloaded), static_cast<uint64_t>(total), has_total ? 1u : 0u, is_delta ? 1u : 0u);
-  if (utf) env->ReleaseStringUTFChars(update_id, utf); return rc;
+extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeReportProgress(JNIEnv* env, jobject, jstring id, jlong dl, jlong tot, jboolean has_tot, jboolean is_delta) {
+  auto* fn = resolve_sym<int32_t (*)(const uint8_t*, size_t, uint64_t, uint64_t, uint8_t, uint8_t)>("nv_updater_report_platform_progress"); if (!fn) return -2;
+  const char* u = id ? env->GetStringUTFChars(id, nullptr) : nullptr; const size_t n = id ? static_cast<size_t>(env->GetStringUTFLength(id)) : 0u;
+  const int32_t rc = fn(reinterpret_cast<const uint8_t*>(u), n, static_cast<uint64_t>(dl), static_cast<uint64_t>(tot), has_tot ? 1u : 0u, is_delta ? 1u : 0u);
+  if (u) env->ReleaseStringUTFChars(id, u); return rc;
 }
-
-extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeSetEmbeddedConfigJson(
-    JNIEnv* env, jobject, jbyteArray json_bytes) {
-  auto* set_fn = resolve_sym<int32_t (*)(const uint8_t*, size_t)>("nv_updater_set_embedded_config_json"); if (!set_fn) return -2;
-  if (!json_bytes) return set_fn(nullptr, 0u);
-  const jsize len = env->GetArrayLength(json_bytes);
-  jbyte* ptr = len > 0 ? env->GetByteArrayElements(json_bytes, nullptr) : nullptr;
-  const int32_t rc = set_fn(reinterpret_cast<const uint8_t*>(ptr), len > 0 ? static_cast<size_t>(len) : 0u);
-  if (ptr) env->ReleaseByteArrayElements(json_bytes, ptr, JNI_ABORT); return rc;
+extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeSetEmbeddedConfigJson(JNIEnv* env, jobject, jbyteArray b) {
+  auto* fn = resolve_sym<int32_t (*)(const uint8_t*, size_t)>("nv_updater_set_embedded_config_json"); if (!fn) return -2;
+  if (!b) return fn(nullptr, 0u);
+  const jsize n = env->GetArrayLength(b); jbyte* p = n > 0 ? env->GetByteArrayElements(b, nullptr) : nullptr;
+  const int32_t rc = fn(reinterpret_cast<const uint8_t*>(p), n > 0 ? static_cast<size_t>(n) : 0u);
+  if (p) env->ReleaseByteArrayElements(b, p, JNI_ABORT); return rc;
+}
+extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeSetDefaultDataDir(JNIEnv* env, jobject, jstring path) {
+  auto* fn = resolve_sym<int32_t (*)(const uint8_t*, size_t)>("nv_updater_set_default_data_dir"); if (!fn) return -2;
+  const char* u = path ? env->GetStringUTFChars(path, nullptr) : nullptr; const size_t n = path ? static_cast<size_t>(env->GetStringUTFLength(path)) : 0u;
+  const int32_t rc = fn(reinterpret_cast<const uint8_t*>(u), n);
+  if (u) env->ReleaseStringUTFChars(path, u); return rc;
 }

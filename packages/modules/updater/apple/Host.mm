@@ -9,37 +9,65 @@
 #endif
 #include <nv/updater/apple/host.hpp>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <string>
-
 namespace nv::updater_apple {
 namespace {
-std::mutex g_mu; std::string g_id; std::atomic<uint64_t> g_bridge_gen{0u}; std::atomic<StoreCheckHookFn> g_store_check_hook{nullptr};
-std::string resolve_app_store_id() {
+std::mutex g_mu; std::string g_id, g_cached_ver;
+std::atomic<uint64_t> g_bridge_gen{0u}; std::atomic<StoreCheckHookFn> g_store_check_hook{nullptr};
+bool is_num(std::string_view s) noexcept { if (s.empty()) return false; for (unsigned char c : s) if (c < '0' || c > '9') return false; return true; }
+std::string resolve_id() {
   { std::lock_guard<std::mutex> l(g_mu); if (!g_id.empty()) return g_id; }
-  if (auto* fn = reinterpret_cast<int32_t (*)(uint8_t*, size_t, size_t*)>(dlsym(RTLD_DEFAULT, "nv_updater_get_app_store_id"))) {
-    char buf[64]{}; size_t len = 0u;
-    if (fn(reinterpret_cast<uint8_t*>(buf), sizeof(buf), &len) == 0 && len > 0u && len <= sizeof(buf)) return std::string(buf, len);
-  }
+  if (auto* fn = reinterpret_cast<int32_t (*)(uint8_t*, size_t, size_t*)>(dlsym(RTLD_DEFAULT, "nv_updater_get_app_store_id"))) { char b[64]{}; size_t n = 0u; if (fn(reinterpret_cast<uint8_t*>(b), sizeof(b), &n) == 0 && n > 0u && n <= sizeof(b)) return {b, n}; }
   return {};
 }
-int32_t on_check(void*) {
-  if (auto* hook = g_store_check_hook.load(std::memory_order_acquire)) return hook();
-  const uint8_t o = detect_origin(); if (o != 1u && o != 2u) return -1;
-  if (auto* sym = reinterpret_cast<int32_t (*)()>(dlsym(RTLD_DEFAULT, "nv_updater_apple_swift_check_store_update"))) return sym();
-  return -1;
+bool is_newer(NSString* a, NSString* b) {
+  auto split = [](NSString* s, NSString*& pre) -> NSString* {
+    NSString* t = [[s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsSeparatedByString:@"+"].firstObject;
+    if ([t hasPrefix:@"v"] || [t hasPrefix:@"V"]) t = [t substringFromIndex:1];
+    NSRange r = [t rangeOfString:@"-"]; pre = r.location != NSNotFound ? [t substringFromIndex:r.location + 1] : @"";
+    return r.location != NSNotFound ? [t substringToIndex:r.location] : t;
+  };
+  NSString *ap = @"", *bp = @""; NSString *ac = split(a, ap), *bc = split(b, bp);
+  if (NSComparisonResult c = [ac compare:bc options:NSNumericSearch]; c != NSOrderedSame) return c == NSOrderedDescending;
+  return ((ap.length == 0) != (bp.length == 0)) ? (ap.length == 0) : ([ap compare:bp options:NSNumericSearch] == NSOrderedDescending);
 }
-int32_t on_sheet(void*) { return present_store_sheet(resolve_app_store_id()); }
+std::string json_ver(NSData* d) {
+  id o = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil; NSArray* r = [o isKindOfClass:NSDictionary.class] ? o[@"results"] : nil;
+  id f = ([r isKindOfClass:NSArray.class] && r.count > 0) ? r.firstObject : nil; NSString* v = [f isKindOfClass:NSDictionary.class] ? f[@"version"] : nil;
+  return ([v isKindOfClass:NSString.class] && v.UTF8String) ? std::string(v.UTF8String) : std::string{};
+}
+int32_t lookup_itunes(std::string_view id) noexcept {
+  if (!is_num(id)) return -1;
+  @autoreleasepool {
+    NSString* cur = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]; if (![cur isKindOfClass:NSString.class] || cur.length == 0) return -1;
+    { std::lock_guard<std::mutex> l(g_mu); if (!g_cached_ver.empty()) return is_newer([NSString stringWithUTF8String:g_cached_ver.c_str()], cur) ? 1 : 0; }
+    NSURL* u = [NSURL URLWithString:[NSString stringWithFormat:@"https://itunes.apple.com/lookup?id=%.*s", (int)id.size(), id.data()]]; if (!u) return -1;
+    if (NSThread.isMainThread) { [[NSURLSession.sharedSession dataTaskWithURL:u completionHandler:^(NSData* d, NSURLResponse*, NSError*) { if (std::string v = json_ver(d); !v.empty()) { std::lock_guard<std::mutex> l(g_mu); g_cached_ver = std::move(v); } }] resume]; return 0; }
+    struct Box { std::mutex m; bool done = false, ok = false; std::string ver; };
+    auto box = std::make_shared<Box>(); dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    NSURLSessionDataTask* t = [NSURLSession.sharedSession dataTaskWithURL:u completionHandler:^(NSData* d, NSURLResponse* r, NSError* e) {
+      const bool ok = !e && [r isKindOfClass:NSHTTPURLResponse.class] && ((NSHTTPURLResponse*)r).statusCode == 200; std::string v = ok ? json_ver(d) : std::string{};
+      { std::lock_guard<std::mutex> l(box->m); if (!box->done) { box->ok = ok; box->ver = std::move(v); } } dispatch_semaphore_signal(sem);
+    }];
+    [t resume]; const long to = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    bool ok = false; std::string v; { std::lock_guard<std::mutex> l(box->m); box->done = true; ok = box->ok; v = box->ver; }
+    if (to != 0) { [t cancel]; return -1; }
+    if (!ok) return -1;
+    if (!v.empty()) { std::lock_guard<std::mutex> l(g_mu); g_cached_ver = v; }
+    return (!v.empty() && is_newer([NSString stringWithUTF8String:v.c_str()], cur)) ? 1 : 0;
+  }
+}
+int32_t on_check(void*) { if (auto* h = g_store_check_hook.load(std::memory_order_acquire)) return h(); const std::string id = resolve_id(); return id.empty() ? -1 : lookup_itunes(id); }
+int32_t on_sheet(void*) { return present_store_sheet(resolve_id()); }
 }  // namespace
-
 void register_store_check_hook(StoreCheckHookFn fn) noexcept { g_store_check_hook.store(fn, std::memory_order_release); }
-
 uint8_t detect_origin() noexcept {
   @autoreleasepool {
     NSBundle* b = NSBundle.mainBundle; NSString* p = b.bundlePath ?: @"";
 #if TARGET_OS_IOS
-    if ([b.appStoreReceiptURL.lastPathComponent isEqualToString:@"sandboxReceipt"]) return 2u;
-    return [b pathForResource:@"embedded" ofType:@"mobileprovision"].length > 0u ? 0u : 2u;
+    return [b.appStoreReceiptURL.lastPathComponent isEqualToString:@"sandboxReceipt"] ? 2u : ([b pathForResource:@"embedded" ofType:@"mobileprovision"].length > 0u ? 0u : 2u);
 #elif TARGET_OS_OSX
     if ([p containsString:@"/AppTranslocation/"]) return 7u;
     if ([NSFileManager.defaultManager fileExistsAtPath:[p stringByAppendingPathComponent:@"Contents/_MASReceipt/receipt"]]) return 1u;
@@ -49,35 +77,25 @@ uint8_t detect_origin() noexcept {
 #endif
   }
 }
-
-int32_t present_store_sheet(std::string_view app_store_id) noexcept {
-  if (app_store_id.empty()) return -1;
-  for (unsigned char c : app_store_id) if (c < '0' || c > '9') return -1;
+int32_t present_store_sheet(std::string_view id) noexcept {
+  if (!is_num(id)) return -1;
   @autoreleasepool {
-    NSString* id = [[NSString alloc] initWithBytes:app_store_id.data() length:app_store_id.size() encoding:NSUTF8StringEncoding];
 #if TARGET_OS_IOS
-    NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"itms-apps://itunes.apple.com/app/id%@", id]]; if (!url) return -1;
-    dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; }); return 0;
+    NSURL* u = [NSURL URLWithString:[NSString stringWithFormat:@"itms-apps://itunes.apple.com/app/id%.*s", (int)id.size(), id.data()]]; if (!u) return -1; dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication openURL:u options:@{} completionHandler:nil]; }); return 0;
 #elif TARGET_OS_OSX
-    NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"macappstore://itunes.apple.com/app/id%@", id]]; if (!url) return -1;
-    dispatch_async(dispatch_get_main_queue(), ^{ [NSWorkspace.sharedWorkspace openURL:url]; }); return 0;
+    NSURL* u = [NSURL URLWithString:[NSString stringWithFormat:@"macappstore://itunes.apple.com/app/id%.*s", (int)id.size(), id.data()]]; if (!u) return -1; dispatch_async(dispatch_get_main_queue(), ^{ [NSWorkspace.sharedWorkspace openURL:u]; }); return 0;
 #else
-    (void)id; return -1;
+    return -1;
 #endif
   }
 }
-
-int32_t register_bridge(std::string_view app_store_id) noexcept {
-  { std::lock_guard<std::mutex> l(g_mu); g_id.assign(app_store_id); }
+int32_t register_bridge(std::string_view id) noexcept {
+  { std::lock_guard<std::mutex> l(g_mu); g_id.assign(id); g_cached_ver.clear(); }
   auto* fn = reinterpret_cast<uint64_t (*)(const NvUpdatePlatformBridge*)>(dlsym(RTLD_DEFAULT, "nv_updater_register_platform_bridge")); if (!fn) return 0;
-  NvUpdatePlatformBridge b{nullptr, &on_check, &on_sheet, nullptr};
-  const uint64_t gen = fn(&b); if (gen == 0u) return -1;
-  g_bridge_gen.store(gen, std::memory_order_release); return 0;
+  NvUpdatePlatformBridge b{nullptr, &on_check, &on_sheet, nullptr}; const uint64_t gen = fn(&b); if (gen == 0u) return -1; g_bridge_gen.store(gen, std::memory_order_release); return 0;
 }
-
 int32_t unregister_bridge() noexcept {
-  if (const uint64_t gen = g_bridge_gen.exchange(0u, std::memory_order_acq_rel); gen != 0u)
-    if (auto* fn = reinterpret_cast<bool (*)(uint64_t)>(dlsym(RTLD_DEFAULT, "nv_updater_unregister_platform_bridge_gen"))) (void)fn(gen);
+  if (const uint64_t g = g_bridge_gen.exchange(0u, std::memory_order_acq_rel); g != 0u) if (auto* fn = reinterpret_cast<bool (*)(uint64_t)>(dlsym(RTLD_DEFAULT, "nv_updater_unregister_platform_bridge_gen"))) (void)fn(g);
   return 0;
 }
 }  // namespace nv::updater_apple

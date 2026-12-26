@@ -33,6 +33,8 @@ static inline uint32_t nv_updater_min_check_interval_ms(void) { return (uint32_t
 
 int32_t nv_updater_boot_resolve_from_config(uint8_t* out_wasm_path_buf, size_t out_wasm_path_cap, size_t* out_wasm_path_len, uint8_t* out_assets_dir_buf, size_t out_assets_dir_cap, size_t* out_assets_dir_len, uint8_t* out_release_tag_buf, size_t out_release_tag_cap, size_t* out_release_tag_len, uint8_t* out_slot_buf, size_t out_slot_cap, size_t* out_slot_len, uint8_t* out_update_id_buf, size_t out_update_id_cap, size_t* out_update_id_len, uint64_t* out_generation, uint32_t* out_flags);
 int32_t nv_updater_boot_mark_healthy(void);
+int32_t nv_updater_boot_rollback(void);
+int32_t nv_updater_set_default_data_dir(const uint8_t* ptr, size_t len);
 int32_t nv_updater_set_embedded_config_json(const uint8_t* ptr, size_t len);
 int32_t nv_updater_get_app_store_id(uint8_t* out_buf, size_t out_cap, size_t* out_len);
 int32_t nv_updater_get_msix_appinstaller_uri(uint8_t* out_buf, size_t out_cap, size_t* out_len);

@@ -204,6 +204,14 @@ void headless_runtime_wake_cb(void *ctx) {
     if (auto mod = nv::host::AppModule::load(api, self.dylibPath.UTF8String ?: "")) _sharedModule = std::move(*mod);
     else NSLog(@"Failed to load shared NV dylib %@", self.dylibPath);
   }
+#ifdef NV_HAS_UPDATER
+  if (!_sharedModule.valid() && self.dylibPath.length == 0 && self.pairConnect.length == 0) {
+    if (NvGetInterfaceFn otaIface = nv::updater::load_ota_app_interface()) {
+      if (auto mod = nv::host::AppModule::from_interface(api, otaIface)) _sharedModule = std::move(*mod);
+      else NSLog(@"Failed to initialize OTA guest module; falling back to embedded app");
+    }
+  }
+#endif
 #if defined(NV_STATIC_APP) && NV_STATIC_APP
   if (!_sharedModule.valid() && self.dylibPath.length == 0 && self.pairConnect.length == 0) {
     if (auto mod = nv::host::AppModule::from_interface(api, &nv_get_interface)) _sharedModule = std::move(*mod);

@@ -45,6 +45,7 @@ pub(super) struct EngineState {
 pub(super) struct EngineInner {
     pub router: Arc<UpdaterRouter>,
     pub staging_dir: PathBuf,
+    pub data_dir: Option<PathBuf>,
     pub epoch: Instant,
     pub phase: AtomicU8,
     pub last_check_ms: AtomicU64,
@@ -108,6 +109,7 @@ impl DirectUpdaterEngine {
             inner: Arc::new(EngineInner {
                 router,
                 staging_dir: staging_dir.into(),
+                data_dir: None,
                 epoch: Instant::now(),
                 phase: AtomicU8::new(UpdatePhase::Idle as u8),
                 last_check_ms: AtomicU64::new(0),
@@ -159,6 +161,7 @@ impl DirectUpdaterEngine {
             inner: Arc::new(EngineInner {
                 router,
                 staging_dir: std::env::temp_dir().join("nv_updater_staging"),
+                data_dir: None,
                 epoch: Instant::now(),
                 phase: AtomicU8::new(UpdatePhase::Failed as u8),
                 last_check_ms: AtomicU64::new(0),
@@ -180,6 +183,47 @@ impl DirectUpdaterEngine {
                     error_message: Some(msg),
                 }),
             }),
+        }
+    }
+
+    /// Configures `<data_dir>` for independent confirmed native state persistence
+    /// (`<data_dir>/native_state.json`).
+    #[must_use]
+    pub fn with_data_dir(self, data_dir: impl Into<PathBuf>) -> Self {
+        let dir = data_dir.into();
+        let mut inner = Arc::try_unwrap(self.inner).unwrap_or_else(|arc| {
+            let st = arc.state.lock().unwrap_or_else(|e| e.into_inner());
+            EngineInner {
+                router: Arc::clone(&arc.router),
+                staging_dir: arc.staging_dir.clone(),
+                data_dir: arc.data_dir.clone(),
+                epoch: arc.epoch,
+                phase: AtomicU8::new(arc.phase.load(Ordering::Acquire)),
+                last_check_ms: AtomicU64::new(arc.last_check_ms.load(Ordering::Acquire)),
+                has_checked: AtomicBool::new(arc.has_checked.load(Ordering::Acquire)),
+                has_active_downloads: AtomicBool::new(
+                    arc.has_active_downloads.load(Ordering::Acquire),
+                ),
+                next_op_gen: AtomicU64::new(arc.next_op_gen.load(Ordering::Acquire)),
+                latest_phase_gen: AtomicU64::new(arc.latest_phase_gen.load(Ordering::Acquire)),
+                throttle: Mutex::new(ProgressThrottle::new(0)),
+                config_error: arc.config_error.clone(),
+                #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+                slot_manager: arc.slot_manager.clone(),
+                state: Mutex::new(EngineState {
+                    available: st.available.clone(),
+                    staged: st.staged.clone(),
+                    active_downloads: HashMap::new(),
+                    active_slot: st.active_slot.clone(),
+                    ota_version: st.ota_version.clone(),
+                    native_identity: st.native_identity.clone(),
+                    error_message: st.error_message.clone(),
+                }),
+            }
+        });
+        inner.data_dir = Some(dir);
+        Self {
+            inner: Arc::new(inner),
         }
     }
 
@@ -266,6 +310,7 @@ impl DirectUpdaterEngine {
             EngineInner {
                 router: Arc::clone(&arc.router),
                 staging_dir: arc.staging_dir.clone(),
+                data_dir: arc.data_dir.clone(),
                 epoch: arc.epoch,
                 phase: AtomicU8::new(arc.phase.load(Ordering::Acquire)),
                 last_check_ms: AtomicU64::new(arc.last_check_ms.load(Ordering::Acquire)),

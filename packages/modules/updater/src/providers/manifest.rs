@@ -19,8 +19,8 @@ use crate::error::UpdaterError;
 use crate::ota::manifest::{OtaManifest, parse_and_verify_ota_payload};
 use crate::policy::MAX_MANIFEST_BYTES;
 use crate::semver::SemVer;
+use crate::spec::{InstallOrigin, PayloadFormat, UpdateInfo, UpdateKind};
 use crate::spi::{CheckContext, FeedFetcher, ProviderCapabilities, UpdateProvider};
-use crate::spec::{PayloadFormat, UpdateInfo, UpdateKind};
 
 /// Selects whether [`NvManifestProvider`] parses a native release manifest or an OTA manifest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +121,7 @@ pub struct NvManifestProvider {
     endpoint_url: String,
     trusted_keys: Vec<TrustedPublicKey>,
     fetcher: Arc<dyn FeedFetcher>,
+    preferred_format: Option<PayloadFormat>,
 }
 
 impl NvManifestProvider {
@@ -139,7 +140,16 @@ impl NvManifestProvider {
             endpoint_url: endpoint_url.into(),
             trusted_keys,
             fetcher,
+            preferred_format: None,
         }
+    }
+
+    /// Configures a preferred [`PayloadFormat`] (e.g. `Some(PayloadFormat::AppImage)` for
+    /// Linux AppImage installations) when selecting a matching entry from `platforms`.
+    #[must_use]
+    pub fn with_preferred_format(mut self, format: Option<PayloadFormat>) -> Self {
+        self.preferred_format = format;
+        self
     }
 
     /// Evaluates raw manifest bytes directly (useful for offline verification and tests).
@@ -210,15 +220,17 @@ impl NvManifestProvider {
         }
 
         let mut platforms = manifest.platforms;
-        let platform_idx = platforms
-            .iter()
-            .position(|p| p.target == ctx.target_platform)
-            .or_else(|| {
-                ctx.target_platform
-                    .starts_with("macos-")
-                    .then(|| platforms.iter().position(|p| p.target == "macos-universal"))
-                    .flatten()
-            });
+        let prefer_appimage = self.preferred_format == Some(PayloadFormat::AppImage)
+            || ctx.origin == InstallOrigin::AppImage;
+        let platform_idx = select_platform_entry_idx(
+            &platforms,
+            &ctx.target_platform,
+            if prefer_appimage {
+                Some(PayloadFormat::AppImage)
+            } else {
+                self.preferred_format
+            },
+        );
         let Some(idx) = platform_idx else {
             return Ok(None);
         };
@@ -402,6 +414,73 @@ struct NativePlatformEntry {
     deltas: Vec<NativeDeltaEntry>,
 }
 
+impl NativePlatformEntry {
+    fn resolved_format(&self) -> PayloadFormat {
+        PayloadFormat::resolve(self.format.as_deref(), &self.url)
+    }
+}
+
+fn select_platform_entry_idx(
+    platforms: &[NativePlatformEntry],
+    target_platform: &str,
+    preferred_format: Option<PayloadFormat>,
+) -> Option<usize> {
+    if preferred_format == Some(PayloadFormat::AppImage) {
+        // 1. Prefer `<target>-appimage` key explicitly.
+        if let Some(idx) = platforms.iter().position(|p| {
+            p.target.len() == target_platform.len() + "-appimage".len()
+                && p.target.as_bytes()[..target_platform.len()]
+                    .eq_ignore_ascii_case(target_platform.as_bytes())
+                && p.target.as_bytes()[target_platform.len()..].eq_ignore_ascii_case(b"-appimage")
+        }) {
+            return Some(idx);
+        }
+        // 2. Exact `<target>` entry whose format is AppImage.
+        if let Some(idx) = platforms
+            .iter()
+            .position(|p| p.target == target_platform && p.resolved_format() == PayloadFormat::AppImage)
+        {
+            return Some(idx);
+        }
+        // 3. Any `<target>-*` variant whose format is AppImage.
+        if let Some(idx) = platforms.iter().position(|p| {
+            p.target.starts_with(target_platform)
+                && p.target.as_bytes().get(target_platform.len()) == Some(&b'-')
+                && p.resolved_format() == PayloadFormat::AppImage
+        }) {
+            return Some(idx);
+        }
+        // Never silently hand a multi-file tar.zst / installer package to a LinuxAppImage install.
+        return None;
+    }
+
+    if let Some(pref) = preferred_format {
+        if let Some(idx) = platforms
+            .iter()
+            .position(|p| p.target == target_platform && p.resolved_format() == pref)
+        {
+            return Some(idx);
+        }
+        if let Some(idx) = platforms.iter().position(|p| {
+            p.target.starts_with(target_platform)
+                && p.target.as_bytes().get(target_platform.len()) == Some(&b'-')
+                && p.resolved_format() == pref
+        }) {
+            return Some(idx);
+        }
+    }
+
+    platforms
+        .iter()
+        .position(|p| p.target == target_platform)
+        .or_else(|| {
+            target_platform
+                .starts_with("macos-")
+                .then(|| platforms.iter().position(|p| p.target == "macos-universal"))
+                .flatten()
+        })
+}
+
 struct NativeManifestPayload {
     version: String,
     sequence: u64,
@@ -438,27 +517,9 @@ fn parse_native_manifest_payload(bytes: &[u8]) -> Result<NativeManifestPayload, 
             "version" => version = Some(s.parse_str()?.into_owned()),
             "sequence" => sequence = Some(s.parse_u64()?),
             "expires_at" => expires_at = Some(s.parse_u64()?),
-            "published_at" => {
-                if s.peek_kind()? == JsonValueKind::Null {
-                    s.parse_null()?;
-                } else {
-                    published_at = Some(s.parse_u64()?);
-                }
-            }
-            "channel" => {
-                if s.peek_kind()? == JsonValueKind::Null {
-                    s.parse_null()?;
-                } else {
-                    channel = Some(s.parse_str()?.into_owned());
-                }
-            }
-            "notes" => {
-                if s.peek_kind()? == JsonValueKind::Null {
-                    s.parse_null()?;
-                } else {
-                    notes = Some(s.parse_str()?.into_owned());
-                }
-            }
+            "published_at" => published_at = parse_opt_u64(&mut s)?,
+            "channel" => channel = parse_opt_str(&mut s)?,
+            "notes" => notes = parse_opt_str(&mut s)?,
             "mandatory" => mandatory = s.parse_bool()?,
             "rollout_percent" => {
                 let v = s.parse_u64()?;
@@ -513,13 +574,7 @@ fn parse_platform_entry(
             "url" => url = Some(s.parse_str()?.into_owned()),
             "sha256" => sha256 = Some(s.parse_str()?.into_owned()),
             "size_bytes" | "size" => size_bytes = s.parse_u64()?,
-            "format" => {
-                if s.peek_kind()? == JsonValueKind::Null {
-                    s.parse_null()?;
-                } else {
-                    format = Some(s.parse_str()?.into_owned());
-                }
-            }
+            "format" => format = parse_opt_str(s)?,
             "deltas" => {
                 s.begin_object()?;
                 while let Some(from_version) = s.next_key()? {
@@ -573,4 +628,22 @@ fn parse_delta_entry(
             .ok_or_else(|| UpdaterError::InvalidArg("delta entry missing `sha256`".into()))?,
         size_bytes,
     })
+}
+
+fn parse_opt_str(s: &mut JsonScanner<'_>) -> Result<Option<String>, UpdaterError> {
+    if s.peek_kind()? == JsonValueKind::Null {
+        s.parse_null()?;
+        Ok(None)
+    } else {
+        Ok(Some(s.parse_str()?.into_owned()))
+    }
+}
+
+fn parse_opt_u64(s: &mut JsonScanner<'_>) -> Result<Option<u64>, UpdaterError> {
+    if s.peek_kind()? == JsonValueKind::Null {
+        s.parse_null()?;
+        Ok(None)
+    } else {
+        Ok(Some(s.parse_u64()?))
+    }
 }

@@ -20,6 +20,9 @@ pub use compliance::{
     BANNED_NATIVE_EXTENSIONS, detect_native_binary_magic, validate_ota_asset,
     validate_ota_rel_path, validate_ota_wasm,
 };
-pub use hot_swap::{HotSwapGuestHooks, HotSwapResult, OtaHotSwapCoordinator, OtaSlotAssetSource};
+pub use hot_swap::{
+    HotSwapGuestHooks, HotSwapResult, OTA_ASSET_SOURCE_NAME, OtaHotSwapCoordinator,
+    VerifiedSlotAssetSource,
+};
 pub use manifest::{OtaManifest, parse_and_verify_ota_payload, parse_signed_ota_manifest};
 pub use slots::{BootToken, OtaSlotManager, ResolvedBootSlot, SlotId, SlotMetadata, SlotState};

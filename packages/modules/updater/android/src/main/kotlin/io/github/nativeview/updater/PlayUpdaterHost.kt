@@ -118,29 +118,18 @@ object UpdaterNativeBridge {
         linkStatus = status; runCatching { Log.e(TAG, msg, err) }; activeHost?.onBridgeError?.invoke(status, err)
     }
 
-    fun registerHost(host: PlayUpdaterHost): Boolean {
-        activeHost = host
-        return try {
-            val rc = nativeRegisterBridge()
-            if (rc == 0) { linkStatus = BridgeLinkStatus.LINKED; true } else { fail(BridgeLinkStatus.REGISTRATION_FAILED, "nativeRegisterBridge rc=$rc"); false }
-        } catch (err: UnsatisfiedLinkError) { fail(BridgeLinkStatus.MISSING_NATIVE_LIB, "Updater JNI symbols unavailable", err); false }
-    }
+    fun registerHost(host: PlayUpdaterHost): Boolean { activeHost = host; return try { val rc = nativeRegisterBridge(); if (rc == 0) { linkStatus = BridgeLinkStatus.LINKED; true } else { fail(BridgeLinkStatus.REGISTRATION_FAILED, "nativeRegisterBridge rc=$rc"); false } } catch (err: UnsatisfiedLinkError) { fail(BridgeLinkStatus.MISSING_NATIVE_LIB, "Updater JNI symbols unavailable", err); false } }
+    fun unregisterHost() { try { nativeUnregisterBridge() } catch (err: UnsatisfiedLinkError) { fail(BridgeLinkStatus.MISSING_NATIVE_LIB, "nativeUnregisterBridge unavailable", err) }; activeHost = null; if (linkStatus == BridgeLinkStatus.LINKED) linkStatus = BridgeLinkStatus.UNREGISTERED }
+    fun reportProgress(updateId: String, bytesDownloaded: Long, totalBytes: Long, hasTotal: Boolean) { try { nativeReportProgress(updateId, bytesDownloaded, totalBytes, hasTotal, false) } catch (err: UnsatisfiedLinkError) { fail(BridgeLinkStatus.MISSING_NATIVE_LIB, "nativeReportProgress unavailable", err) } }
 
-    fun unregisterHost() {
-        try { nativeUnregisterBridge() } catch (err: UnsatisfiedLinkError) { fail(BridgeLinkStatus.MISSING_NATIVE_LIB, "nativeUnregisterBridge unavailable", err) }
-        activeHost = null; if (linkStatus == BridgeLinkStatus.LINKED) linkStatus = BridgeLinkStatus.UNREGISTERED
-    }
-
-    fun reportProgress(updateId: String, bytesDownloaded: Long, totalBytes: Long, hasTotal: Boolean) {
-        try { nativeReportProgress(updateId, bytesDownloaded, totalBytes, hasTotal, false) } catch (err: UnsatisfiedLinkError) { fail(BridgeLinkStatus.MISSING_NATIVE_LIB, "nativeReportProgress unavailable", err) }
-    }
-
-    fun setEmbeddedConfigJson(bytes: ByteArray): Boolean = try { nativeSetEmbeddedConfigJson(bytes) == 0 } catch (_: UnsatisfiedLinkError) { false }
-
+    private inline fun callConfigHook(name: String, block: () -> Int): Boolean = try {
+        val rc = block(); if (rc != 0) runCatching { Log.e(TAG, "$name failed rc=$rc") }; rc == 0
+    } catch (err: UnsatisfiedLinkError) { fail(BridgeLinkStatus.MISSING_NATIVE_LIB, "$name unavailable", err); false }
+    fun setEmbeddedConfigJson(bytes: ByteArray): Boolean = callConfigHook("nativeSetEmbeddedConfigJson") { nativeSetEmbeddedConfigJson(bytes) }
+    fun setDefaultDataDir(path: String): Boolean = callConfigHook("nativeSetDefaultDataDir") { nativeSetDefaultDataDir(path) }
     @JvmStatic fun onNativeCheckStoreUpdate(): Int = activeHost?.checkStoreUpdateFromNative() ?: -1
     @JvmStatic fun onNativePresentStoreSheet(): Int = activeHost?.triggerStoreSheetFromNative() ?: -1
-    private external fun nativeRegisterBridge(): Int
-    private external fun nativeUnregisterBridge(): Int
+    private external fun nativeRegisterBridge(): Int; private external fun nativeUnregisterBridge(): Int
     private external fun nativeReportProgress(id: String, downloaded: Long, total: Long, hasTotal: Boolean, isDelta: Boolean): Int
-    private external fun nativeSetEmbeddedConfigJson(bytes: ByteArray): Int
+    private external fun nativeSetEmbeddedConfigJson(bytes: ByteArray): Int; private external fun nativeSetDefaultDataDir(path: String): Int
 }

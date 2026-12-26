@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::error::UpdaterError;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::native::state::{NativeStateRecord, persist_native_state_atomic};
 #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
 use crate::ota::slots::BootToken;
 use crate::spec::{
@@ -309,20 +311,40 @@ impl DirectUpdaterEngine {
         match self.inner.router.apply(&staged, mode) {
             Ok(outcome) => {
                 if matches!(staged.kind, UpdateKind::NativeFull | UpdateKind::NativeDelta) {
-                    #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
-                    if let Some(ref mgr) = self.inner.slot_manager {
-                        let mut m = mgr.lock().unwrap_or_else(|e| e.into_inner());
-                        let _ = m.record_native_identity(
-                            &staged.version,
-                            staged.sequence,
-                            (!staged.sha256_hex.is_empty()).then(|| staged.sha256_hex.clone()),
-                        );
-                    }
-                    let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-                    st.native_identity.native_version = staged.version.clone();
-                    st.native_identity.native_sequence = staged.sequence;
-                    if !staged.sha256_hex.is_empty() {
-                        st.native_identity.native_artifact_sha256 = Some(staged.sha256_hex.clone());
+                    // ONLY advance persisted native_version/native_sequence when apply confirmed
+                    // the new native release (NEVER on RolledBack, Failed, or unbooted RestartRequired!).
+                    let confirmed_applied = matches!(
+                        outcome.phase,
+                        UpdatePhase::Idle | UpdatePhase::UpToDate
+                    );
+                    if confirmed_applied {
+                        let sha = (!staged.sha256_hex.is_empty()).then(|| staged.sha256_hex.clone());
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let Some(ref data_dir) = self.inner.data_dir {
+                            let _ = persist_native_state_atomic(
+                                data_dir,
+                                &NativeStateRecord {
+                                    native_version: staged.version.clone(),
+                                    native_sequence: staged.sequence,
+                                    native_artifact_sha256: sha.clone(),
+                                },
+                            );
+                        }
+                        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+                        if let Some(ref mgr) = self.inner.slot_manager {
+                            let mut m = mgr.lock().unwrap_or_else(|e| e.into_inner());
+                            let _ = m.record_native_identity(
+                                &staged.version,
+                                staged.sequence,
+                                sha.clone(),
+                            );
+                        }
+                        let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                        st.native_identity.native_version = staged.version.clone();
+                        st.native_identity.native_sequence = staged.sequence;
+                        if sha.is_some() {
+                            st.native_identity.native_artifact_sha256 = sha;
+                        }
                     }
                     // Never overwrite `active_slot` on native apply: the currently running binary
                     // and any active OTA slot remain unchanged until the new native binary boots.
@@ -389,8 +411,42 @@ impl DirectUpdaterEngine {
             return Err(err);
         }
 
+        if let Some(ref ns) = native_slot {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(ref data_dir) = self.inner.data_dir {
+                let sha = self
+                    .inner
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .native_identity
+                    .native_artifact_sha256
+                    .clone();
+                let _ = persist_native_state_atomic(
+                    data_dir,
+                    &NativeStateRecord {
+                        native_version: ns.native_version.clone(),
+                        native_sequence: ns.sequence,
+                        native_artifact_sha256: sha,
+                    },
+                );
+            }
+            #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+            if let Some(ref mgr) = self.inner.slot_manager {
+                let mut m = mgr.lock().unwrap_or_else(|e| e.into_inner());
+                let sha = m.state().native_artifact_sha256.clone();
+                let _ = m.record_native_identity(&ns.native_version, ns.sequence, sha);
+            }
+        }
+
         let final_slot = {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(ref ns) = native_slot {
+                st.native_identity.native_version = ns.native_version.clone();
+                if ns.sequence > 0 {
+                    st.native_identity.native_sequence = ns.sequence;
+                }
+            }
             if let Some(s) = ota_slot {
                 st.ota_version = if s.slot_name == "embedded" {
                     None
@@ -448,10 +504,18 @@ impl DirectUpdaterEngine {
                 m.rollback(reason)?
             };
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.ota_version = if res.slot_name == "embedded" {
+                None
+            } else {
+                Some(res.version.clone())
+            };
             st.active_slot = res.clone();
             res
         } else {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.ota_version = None;
+            st.active_slot.slot_name = "embedded".to_owned();
+            st.active_slot.sequence = 0;
             st.active_slot.pending_slot = None;
             st.active_slot.boot_attempts = 0;
             st.active_slot.clone()
@@ -460,6 +524,9 @@ impl DirectUpdaterEngine {
         #[cfg(not(all(feature = "ota", not(target_arch = "wasm32"))))]
         let slot = {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.ota_version = None;
+            st.active_slot.slot_name = "embedded".to_owned();
+            st.active_slot.sequence = 0;
             st.active_slot.pending_slot = None;
             st.active_slot.boot_attempts = 0;
             st.active_slot.clone()

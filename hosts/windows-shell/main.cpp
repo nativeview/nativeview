@@ -306,7 +306,7 @@ int wmain(int argc, wchar_t* argv[]) {
   }
   nv::host::apply_launch_theme_env(o); nv::host::resolve_launch_state(o, "nv-windows-shell-builtin");
 #ifdef NV_HAS_UPDATER
-  nv::updater::boot_and_log(o.dylib_path, "nv-windows-shell");
+  nv::updater::boot_and_log(o.dylib_path, "nv-windows-shell"); nv::host::set_launch_interface_override(&nv::updater::load_ota_app_interface);
 #endif
   ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); return o.screenshot_path.empty() ? run_window(o) : screenshot(o);
 }

@@ -12,6 +12,7 @@ use crate::error::UpdaterError;
 use crate::native::swap::SwapTargetKind;
 #[cfg(feature = "native")]
 use crate::native::tar_extract::extract_tar_zst_secure;
+use crate::native::verify::verify_linux_install_dir;
 use crate::native::zip_extract::extract_zip_secure;
 use crate::spec::PayloadFormat;
 
@@ -132,7 +133,7 @@ pub fn materialize_native_payload(
             {
                 let extract_dir = prepare_extract_dir(work_dir)?;
                 extract_tar_zst_secure(downloaded_path, &extract_dir)?;
-                locate_materialized_root(&extract_dir, preferred_target_kind)
+                locate_materialized_root(&extract_dir, PayloadFormat::TarZst, preferred_target_kind)
             }
             #[cfg(not(feature = "native"))]
             {
@@ -145,7 +146,7 @@ pub fn materialize_native_payload(
         PayloadFormat::Zip => {
             let extract_dir = prepare_extract_dir(work_dir)?;
             extract_zip_secure(downloaded_path, &extract_dir)?;
-            locate_materialized_root(&extract_dir, preferred_target_kind)
+            locate_materialized_root(&extract_dir, PayloadFormat::Zip, preferred_target_kind)
         }
         PayloadFormat::Unknown => Err(UpdaterError::InvalidArg(format!(
             "refusing to materialize native payload `{}` with Unknown format",
@@ -211,6 +212,7 @@ pub(crate) fn validate_archive_rel_path(raw: &str) -> Result<PathBuf, UpdaterErr
 
 fn locate_materialized_root(
     extract_dir: &Path,
+    format: PayloadFormat,
     preferred: Option<SwapTargetKind>,
 ) -> Result<MaterializedPayload, UpdaterError> {
     let top_entries = read_sorted_entries(extract_dir)?;
@@ -231,15 +233,27 @@ fn locate_materialized_root(
     }
 
     if preferred == Some(SwapTargetKind::WindowsStagedDir) {
-        if top_entries.len() == 1 && top_entries[0].is_dir() {
-            return Ok(MaterializedPayload {
-                path: top_entries[0].clone(),
-                target_kind_hint: Some(SwapTargetKind::WindowsStagedDir),
-            });
-        }
+        let root = if top_entries.len() == 1 && top_entries[0].is_dir() {
+            top_entries[0].clone()
+        } else {
+            extract_dir.to_path_buf()
+        };
         return Ok(MaterializedPayload {
-            path: extract_dir.to_path_buf(),
+            path: root,
             target_kind_hint: Some(SwapTargetKind::WindowsStagedDir),
+        });
+    }
+
+    if preferred == Some(SwapTargetKind::LinuxInstallDir) {
+        let root = if top_entries.len() == 1 && top_entries[0].is_dir() {
+            top_entries[0].clone()
+        } else {
+            extract_dir.to_path_buf()
+        };
+        verify_linux_install_dir(&root)?;
+        return Ok(MaterializedPayload {
+            path: root,
+            target_kind_hint: Some(SwapTargetKind::LinuxInstallDir),
         });
     }
 
@@ -250,6 +264,7 @@ fn locate_materialized_root(
             target_kind_hint: Some(SwapTargetKind::SingleBinary),
         });
     }
+
     if top_entries.len() == 1 && top_entries[0].is_dir() {
         let nested = read_sorted_entries(&top_entries[0])?;
         if nested.len() == 1
@@ -261,9 +276,25 @@ fn locate_materialized_root(
                 target_kind_hint: Some(SwapTargetKind::SingleBinary),
             });
         }
+        let dir_root = top_entries[0].clone();
+        if format == PayloadFormat::TarZst {
+            verify_linux_install_dir(&dir_root)?;
+            return Ok(MaterializedPayload {
+                path: dir_root,
+                target_kind_hint: Some(SwapTargetKind::LinuxInstallDir),
+            });
+        }
         return Ok(MaterializedPayload {
-            path: top_entries[0].clone(),
+            path: dir_root,
             target_kind_hint: Some(SwapTargetKind::WindowsStagedDir),
+        });
+    }
+
+    if format == PayloadFormat::TarZst {
+        verify_linux_install_dir(extract_dir)?;
+        return Ok(MaterializedPayload {
+            path: extract_dir.to_path_buf(),
+            target_kind_hint: Some(SwapTargetKind::LinuxInstallDir),
         });
     }
 

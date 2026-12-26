@@ -321,6 +321,7 @@ impl SwapVerifier for OsSwapVerifier {
             SwapTargetKind::LinuxAppImage | SwapTargetKind::LinuxAppImageOrBinary => {
                 verify_linux_executable_file(staged_path)
             }
+            SwapTargetKind::LinuxInstallDir => verify_linux_install_dir(staged_path),
             SwapTargetKind::SingleBinary => {
                 if !staged_path.is_file() {
                     return Err(UpdaterError::InvalidArg(format!(
@@ -412,6 +413,61 @@ fn read_file_head(path: &Path) -> Result<Vec<u8>, UpdaterError> {
     let n = f.read(&mut buf)?;
     buf.truncate(n);
     Ok(buf)
+}
+
+/// Validates that a Linux multi-file installation directory is non-empty and contains at least
+/// one regular ELF (`\x7fELF`) executable or `#!` launcher script (never compressed archives).
+pub fn verify_linux_install_dir(staged_path: &Path) -> Result<(), UpdaterError> {
+    if !staged_path.is_dir() {
+        return Err(UpdaterError::InvalidArg(format!(
+            "Linux install directory `{}` must be a directory",
+            staged_path.display()
+        )));
+    }
+    let mut file_count = 0usize;
+    let mut found_exec = false;
+    scan_linux_install_dir(staged_path, 0, &mut file_count, &mut found_exec)?;
+    if file_count == 0 {
+        return Err(UpdaterError::InvalidArg(format!(
+            "Linux install directory `{}` is empty",
+            staged_path.display()
+        )));
+    }
+    if !found_exec {
+        return Err(UpdaterError::InvalidArg(format!(
+            "Linux install directory `{}` contains no valid ELF (`\\x7fELF`) or `#!` executable",
+            staged_path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn scan_linux_install_dir(
+    dir: &Path,
+    depth: usize,
+    file_count: &mut usize,
+    found_exec: &mut bool,
+) -> Result<(), UpdaterError> {
+    if depth > 16 {
+        return Ok(());
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            scan_linux_install_dir(&path, depth + 1, file_count, found_exec)?;
+        } else if meta.is_file() {
+            *file_count = file_count.saturating_add(1);
+            if !*found_exec && verify_linux_executable_file(&path).is_ok() {
+                *found_exec = true;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Validates that a Linux staged artifact is a regular ELF (`\x7fELF`) executable or `#!` script

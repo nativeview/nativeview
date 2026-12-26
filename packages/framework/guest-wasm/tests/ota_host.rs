@@ -14,11 +14,12 @@
 use std::fs;
 use std::sync::Arc;
 
-use nativeview_abi::{FrameId, SurfaceId, NV_GUEST_ABI_VERSION};
+use nativeview_abi::{FrameId, NV_GUEST_ABI_VERSION, NV_IFACE_SURFACE, NvSurfaceApi, SurfaceId};
 use nativeview_assets::{ASSET_FLAG_BUNDLED, AssetManifest, AssetManifestEntry};
 use nativeview_engine::AppFrame;
 use nativeview_guest_wasm::{
-    GuestEngineKind, OtaBootSession, PermissionStore, WasmGuestConfig,
+    GuestEngineKind, OtaAppInterfaceBridge, OtaBootSession, PermissionStore, WasmGuestConfig,
+    nv_ota_guest_open_interface,
 };
 use nativeview_resources::AssetSourceChain;
 use nativeview_store::wire::WireEncoder;
@@ -447,4 +448,74 @@ fn ota_live_transactional_hot_swap_switches_real_wasmi_guests_and_aborts_on_crea
         &*session.load_asset("asset://theme.json").unwrap().unwrap().bytes,
         b"{\"v\":2}"
     );
+}
+
+#[test]
+fn ota_app_interface_bridge_and_c_abi_open_interface_render_real_nv02_and_fail_closed_on_trap() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wasm_ok = build_real_guest_wasm(&make_nv02_text_frame("BRIDGE_OTA_LIVE"), false, false);
+    let wasm_trap = build_real_guest_wasm(&make_nv02_text_frame("BRIDGE_TRAP"), true, false);
+
+    let ok_path = tmp.path().join("ok.wasm");
+    let trap_path = tmp.path().join("trap.wasm");
+    fs::write(&ok_path, &wasm_ok).unwrap();
+    fs::write(&trap_path, &wasm_trap).unwrap();
+
+    // Trapping guest fails closed -> returns None (NULL) so native shell falls back to embedded app.
+    let trap_s = trap_path.to_string_lossy().into_owned();
+    let tag_s = "a:ota-trap:1";
+    // SAFETY: Valid UTF-8 slices for synchronous FFI call.
+    let trap_iface = unsafe {
+        nv_ota_guest_open_interface(
+            trap_s.as_ptr(),
+            trap_s.len(),
+            core::ptr::null(),
+            0,
+            tag_s.as_ptr(),
+            tag_s.len(),
+        )
+    };
+    assert!(trap_iface.is_none());
+
+    // Valid guest opens cleanly and exposes a real NV_IFACE_SURFACE vtable!
+    let ok_s = ok_path.to_string_lossy().into_owned();
+    let ok_tag = "a:ota-ok:2";
+    // SAFETY: Valid UTF-8 slices for synchronous FFI call.
+    let get_iface = unsafe {
+        nv_ota_guest_open_interface(
+            ok_s.as_ptr(),
+            ok_s.len(),
+            core::ptr::null(),
+            0,
+            ok_tag.as_ptr(),
+            ok_tag.len(),
+        )
+    }
+    .expect("valid OTA guest interface");
+    assert_eq!(
+        OtaAppInterfaceBridge::active_release_tag().as_deref(),
+        Some("a:ota-ok:2")
+    );
+
+    // SAFETY: Returned C-ABI interface function provides valid static `NvSurfaceApi`.
+    let surface_ptr = unsafe { get_iface(NV_IFACE_SURFACE.0) } as *const NvSurfaceApi;
+    assert!(!surface_ptr.is_null());
+    // SAFETY: Valid non-null `NvSurfaceApi` vtable returned by `export_nv_app!`.
+    let surface = unsafe { &*surface_ptr };
+    // SAFETY: Calling `create` / `render` / `destroy` on the live OTA guest surface.
+    unsafe {
+        let handle = (surface.create)(SurfaceId::new(1, 0));
+        assert!(!handle.is_null());
+        let slice = (surface.render)(handle, FrameId(1));
+        assert!(!slice.ptr.is_null() && slice.len > 0);
+        let rendered = core::slice::from_raw_parts(slice.ptr, slice.len);
+        assert!(
+            rendered
+                .windows(b"BRIDGE_OTA_LIVE".len())
+                .any(|w| w == b"BRIDGE_OTA_LIVE"),
+            "expected NV02 wire frame from OTA guest bridge"
+        );
+        (surface.destroy)(handle);
+    }
+    OtaAppInterfaceBridge::clear();
 }

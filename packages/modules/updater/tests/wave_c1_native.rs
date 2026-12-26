@@ -315,6 +315,18 @@ fn p0_3_desktop_swap_applier_recovery_lifecycle_and_independent_ota_plus_native_
         SwapTargetKind::SingleBinary,
         "2.0.0",
     ));
+    // Old v1 process (not yet reconciled as booted replacement) MUST NOT confirm v2!
+    assert!(matches!(
+        desktop_applier.confirm_healthy(),
+        Err(UpdaterError::StateError(_))
+    ));
+    // Simulate newly booted v2 process reconciling startup: transitions to AwaitingHealth (NO rollback!).
+    let rec = desktop_applier.reconcile_startup().unwrap();
+    assert!(matches!(
+        rec,
+        nativeview_updater::native::SwapReconcileResult::AwaitingHealth { .. }
+    ));
+
     let router = Arc::new(
         UpdaterRouter::builder()
             .with_applier(Arc::new(OtaSlotApplier::new(Arc::clone(&shared_ota))))

@@ -246,6 +246,7 @@ int main(int argc, char* argv[]) {
   nv::host::resolve_launch_state(s, "nv-gtk-shell-builtin");
 #ifdef NV_HAS_UPDATER
   nv::updater::boot_and_log(s.dylib_path, "nv-gtk-shell");
+  nv::host::set_launch_interface_override(&nv::updater::load_ota_app_interface);
 #endif
   if (!s.screenshot_path.empty()) return run_screenshot(s);
 
