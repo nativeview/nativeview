@@ -16,9 +16,9 @@ pub use wasm_bundle_size::{
 };
 
 use nativeview_abi::{
-    ColorRgba,    EventBatchBuf, EventFlags, EventId, EventSet, FrameId, InteractionEvent, InterfaceId, Key64,
-    NodeId, NvGestureDisposition, NvIntrinsicSize, NvSizeConstraints, SurfaceId, TimestampUs,
-    ValidatedEvents, ROOT_NODE_ID,
+    ColorRgba, EventBatchBuf, EventFlags, EventSet, FrameId, GestureEventInput, GestureEventKind,
+    InteractionEvent, InterfaceId, NodeId, NvGestureDisposition, NvGesturePhase, NvIntrinsicSize,
+    NvSizeConstraints, SurfaceId, TimestampUs, ValidatedEvents, ROOT_NODE_ID,
 };
 use nativeview_tables::tables::{
     register_core_tables, AlignItems, FlexDirection, Interaction, JustifyContent, Layout,
@@ -259,7 +259,6 @@ pub fn build_card_scene_cmd(_frame_id: FrameId) -> Vec<u8> {
 /// Builds a mixed batch of 64-byte [`nativeview_abi::NvEvent`] payloads for EventBatch benchmarks.
 pub fn build_event_batch(count: usize) -> EventBatchBuf {
     let mut batch = EventBatchBuf::with_capacity(count, count * 16);
-    let gesture_table = Key64::of("nv.gesture");
     for i in 0..count {
         let node_id = NodeId::new((i as u32 % 100) + 2, 0);
         let ts = TimestampUs((i as u64 + 1) * 16_000);
@@ -279,14 +278,31 @@ pub fn build_event_batch(count: usize) -> EventBatchBuf {
                 ts,
                 &format!("query-{i}"),
             ),
-            _ => batch.push_table_event(nativeview_abi::TableEventInput { table: gesture_table, surface: SurfaceId::ROOT, node: node_id, timestamp: ts, flags: EventFlags::EMPTY, payload: [0; 6] }, EventId(1), &[1, 2, 3, 4]),
+            _ => batch
+                .try_push_gesture_custom(
+                    GestureEventInput {
+                        surface: SurfaceId::ROOT,
+                        node: node_id,
+                        timestamp: ts,
+                        kind: GestureEventKind::Custom,
+                        slot: 0,
+                        phase: NvGesturePhase::Active,
+                        pointer_count: 1,
+                        x: 0.0,
+                        y: 0.0,
+                        words: [0; 3],
+                        flags: EventFlags::EMPTY,
+                    },
+                    &[1, 2, 3, 4],
+                )
+                .expect("valid custom gesture fixture"),
         }
     }
     batch
 }
 
-/// Interactive `nativeview-view` counter component for initial render,
-/// incremental reactive update, and Tier-1 hot-patch benchmarks on [`nativeview_view::ReactiveSurface`].
+/// Interactive counter for initial render and incremental update benchmarks on
+/// [`nativeview_view::ReactiveSurface`].
 #[nativeview_view::component]
 pub fn BenchReactiveCounterApp() -> impl nativeview_view::View {
     let count = nativeview_reactive::Signal::new(0i32);
@@ -407,7 +423,7 @@ mod tests {
     use nativeview_tables::test_id::TestIdExt;
 
     #[test]
-    fn reactive_counter_surface_mounts_handles_press_and_applies_hot_patch() {
+    fn reactive_counter_surface_mounts_and_handles_press() {
         let mut surface = create_bench_reactive_surface();
         let init_bytes = surface.render_nv02_slice(FrameId(1));
         assert!(!init_bytes.is_empty(), "initial NV02 frame must be non-empty");
