@@ -353,8 +353,8 @@ impl ErrorBoundaryReset {
 }
 
 /// Throws `error` into the current scope: marks the current scope `faulted = true` and records
-/// the error on the nearest **non-tripped** enclosing [`ErrorContext`] (works identically on
-/// `wasm32` with `panic = "abort"` and native!).
+/// the error on the nearest enclosing [`ErrorContext`] that can still absorb errors (works
+/// identically on `wasm32` with `panic = "abort"` and native!).
 pub fn throw_error(error: impl Into<CapturedError>) {
     let captured = error.into();
     with_pinned_runtime(|rt| {
@@ -370,8 +370,8 @@ pub fn throw_ui_error(message: impl Into<String>) {
     throw_error(UiError::new(message));
 }
 
-/// Internal helper marking `scope` faulted and routing `error` to the nearest non-tripped
-/// enclosing [`ErrorContext`] (or `runtime.unhandled_error` if none exists).
+/// Internal helper marking `scope` faulted and routing `error` to the nearest enclosing
+/// [`ErrorContext`] that can still absorb errors (or `runtime.unhandled_error` if none exists).
 pub(crate) fn report_error_in_scope(rt: &Rc<RuntimeInner>, scope: ScopeId, error: CapturedError) {
     let target_ctx = {
         let mut core = rt.core.borrow_mut();

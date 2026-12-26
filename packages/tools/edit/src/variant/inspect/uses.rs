@@ -322,9 +322,15 @@ fn resolve_site_scope(
         }
     }
 
+    let in_def_module = fctx.path == def.path && from_mods == def.mods;
+    let local_comps = &fctx.local_comp_names[mod_idx];
+    let can_glob_bind = |name: &str| {
+        !named_by_local.contains_key(name) && (in_def_module || !local_comps.contains(name))
+    };
+
     for g in &globs {
         for exported in def.matches_glob(from_crate.as_deref(), &from_mods, g) {
-            if !named_by_local.contains_key(&exported) {
+            if can_glob_bind(&exported) {
                 unqualified_targets.insert(exported);
             }
         }
@@ -334,7 +340,7 @@ fn resolve_site_scope(
                 let (p_named, _) = collect_all_use_imports(lex, ptm.start, ptm.end, false);
                 for (prefix, orig, local) in p_named {
                     if def.matches_path(ptm.crate_name.as_deref(), &ptm.mods, &prefix, &orig)
-                        && !named_by_local.contains_key(&local)
+                        && can_glob_bind(&local)
                     {
                         unqualified_targets.insert(local);
                     }
@@ -343,8 +349,7 @@ fn resolve_site_scope(
         }
     }
 
-    let in_def_module = fctx.path == def.path && from_mods == def.mods;
-    let defines_other_local = !in_def_module && fctx.local_comp_names[mod_idx].contains(comp_name);
+    let defines_other_local = !in_def_module && local_comps.contains(comp_name);
     let has_unmatched_glob = globs
         .iter()
         .any(|g| def.matches_glob(from_crate.as_deref(), &from_mods, g).is_empty());
@@ -604,12 +609,7 @@ fn collect_rust_constructor_uses(
                     }
                     cur = m_close + 1;
                 }
-                out.push(ComponentUseSummary {
-                    path: fctx.path.clone(),
-                    line,
-                    col,
-                    args,
-                });
+                out.push(ComponentUseSummary { path: fctx.path.clone(), line, col, args });
             }
             i += 1;
             continue;
@@ -620,27 +620,24 @@ fn collect_rust_constructor_uses(
 
 fn split_call_args(lex: &Lex<'_>, start: usize, end: usize) -> Vec<String> {
     let mut args = Vec::new();
-    let mut cur = start;
-    let mut seg_start = start;
+    let (mut cur, mut seg_start) = (start, start);
+    let mut push = |a: usize, b: usize| {
+        if b > a {
+            let text = lex.range_span(a, b).slice(lex.src).trim();
+            if !text.is_empty() {
+                args.push(text.to_owned());
+            }
+        }
+    };
     while cur < end {
         if lex.is_punct(cur, b',') {
-            if cur > seg_start {
-                let text = lex.range_span(seg_start, cur).slice(lex.src).trim();
-                if !text.is_empty() {
-                    args.push(text.to_owned());
-                }
-            }
+            push(seg_start, cur);
             cur += 1;
             seg_start = cur;
-            continue;
-        }
-        cur = lex.step_over(cur);
-    }
-    if end > seg_start {
-        let text = lex.range_span(seg_start, end).slice(lex.src).trim();
-        if !text.is_empty() {
-            args.push(text.to_owned());
+        } else {
+            cur = lex.step_over(cur);
         }
     }
+    push(seg_start, end);
     args
 }
