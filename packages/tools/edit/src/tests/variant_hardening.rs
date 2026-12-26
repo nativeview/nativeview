@@ -596,10 +596,124 @@ pub fn Badge(tone: {ty}) -> impl View {{
             "external library enum must be refused, got: {err:?}"
         );
     }
+
+    // 7. Named external import + unrelated `crate::theme::*` glob must still refuse as external.
+    {
+        let mut project = Project::new();
+        let local_tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use nativeview_ui::Tone;\nuse crate::theme::*;", "Tone");
+        project.insert(&local_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        let err = project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .unwrap_err();
+        assert!(
+            matches!(err, EditError::Variant(ref m) if m.contains("external enum")),
+            "named external import + crate glob must refuse, got: {err:?}"
+        );
+        assert_eq!(project.document(&local_tag).unwrap().text(), tone_def);
+    }
+
+    // 8. `use crate::prelude::*;` where tracked `prelude.rs` re-exports `nativeview_ui::*` must
+    //    refuse as external rather than editing an unrelated local `src/tag.rs`.
+    {
+        let mut project = Project::new();
+        let prelude = p("src/prelude.rs");
+        let local_tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use crate::prelude::*;", "Tone");
+        project.insert(&prelude, "pub use nativeview_ui::*;\n");
+        project.insert(&local_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        let err = project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .unwrap_err();
+        assert!(
+            matches!(err, EditError::Variant(ref m) if m.contains("external enum")),
+            "prelude re-exporting external crate must refuse, got: {err:?}"
+        );
+        assert_eq!(project.document(&local_tag).unwrap().text(), tone_def);
+    }
+
+    // 9. `use crate::ui::Tone;` where tracked `ui.rs` re-exports `nativeview_ui::Tone` must refuse.
+    {
+        let mut project = Project::new();
+        let ui = p("src/ui.rs");
+        let local_tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use crate::ui::Tone;", "Tone");
+        project.insert(&ui, "pub use nativeview_ui::Tone;\n");
+        project.insert(&local_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        let err = project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .unwrap_err();
+        assert!(
+            matches!(err, EditError::Variant(ref m) if m.contains("external enum")),
+            "ui.rs re-exporting external Tone must refuse, got: {err:?}"
+        );
+        assert_eq!(project.document(&local_tag).unwrap().text(), tone_def);
+    }
+
+    // 10. `use crate::ui::tag;` with `tag::Tone` when both `ui/tag.rs` and `tag.rs` define `Tone`
+    //     must resolve `ui/tag.rs` (not `tag.rs`).
+    {
+        let mut project = Project::new();
+        let ui_tag = p("src/ui/tag.rs");
+        let root_tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use crate::ui::tag;", "tag::Tone");
+        project.insert(&ui_tag, tone_def);
+        project.insert(&root_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .expect("`use crate::ui::tag;` + `tag::Tone` must resolve `src/ui/tag.rs`");
+        assert!(project.document(&ui_tag).unwrap().text().contains("Warning,"));
+        assert_eq!(project.document(&root_tag).unwrap().text(), tone_def);
+    }
+
+    // 11. `use nativeview_ui::Tone; use crate::tag::*;` with `Tone` in `tag.rs` must refuse
+    //     (named external import beats glob).
+    {
+        let mut project = Project::new();
+        let local_tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use nativeview_ui::Tone;\nuse crate::tag::*;", "Tone");
+        project.insert(&local_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        let err = project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .unwrap_err();
+        assert!(
+            matches!(err, EditError::Variant(ref m) if m.contains("external enum")),
+            "named external import must beat `use crate::tag::*`, got: {err:?}"
+        );
+        assert_eq!(project.document(&local_tag).unwrap().text(), tone_def);
+    }
+
+    // 12. `use crate::tag::Tone; use crate::ui::*;` with `Tone` in both must uniquely pick
+    //     `src/tag.rs` without false ambiguity (named import beats glob).
+    {
+        let mut project = Project::new();
+        let local_tag = p("src/tag.rs");
+        let ui_file = p("src/ui.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use crate::tag::Tone;\nuse crate::ui::*;", "Tone");
+        project.insert(&local_tag, tone_def);
+        project.insert(&ui_file, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .expect("named `use crate::tag::Tone;` must beat `use crate::ui::*;`");
+        assert!(project.document(&local_tag).unwrap().text().contains("Warning,"));
+        assert_eq!(project.document(&ui_file).unwrap().text(), tone_def);
+    }
 }
 
 #[test]
-fn props_wire_skips_borrowed_static_return_type() {
+fn props_wire_skips_borrowed_static_return_type_and_updates_for_ref_pattern() {
     let mut project = Project::new();
     let chip = p("src/chip.rs");
     let chip_src = r#"use nativeview_style::recipe;
@@ -629,14 +743,28 @@ static DEFAULT_PROPS: ChipRecipeProps = ChipRecipeProps { active: false };
 fn borrowed_props() -> &'static ChipRecipeProps {
     &DEFAULT_PROPS
 }
+
+fn count_active(list: &[ChipRecipeProps]) -> usize {
+    let mut n = 0;
+    for &ChipRecipeProps { active } in list {
+        if active {
+            n += 1;
+        }
+    }
+    n
+}
 "#;
     project.insert(&chip, chip_src);
     project
         .add_variant(&chip, chip_src.find("Chip(").unwrap(), None, "Soft")
-        .expect("borrowed static return type must not be mistaken for struct literal");
+        .expect("borrowed static return type and `for &Props` pattern must both work");
     let after = project.document(&chip).unwrap().text();
     assert!(
         after.contains("fn borrowed_props() -> &'static ChipRecipeProps {"),
         "return type corrupted:\n{after}"
+    );
+    assert!(
+        after.contains("for &ChipRecipeProps { active, .. } in list {"),
+        "`for &Props` pattern missing `..`:\n{after}"
     );
 }

@@ -112,8 +112,8 @@ pub(crate) fn update_props_usages_in_lex(
                 tstart >= 2 && lex.is_punct(tstart - 2, b'-') && lex.is_punct(tstart - 1, b'>');
             let open = i + 1;
             let close = lex.close(open);
-            let is_for_loop_pat = pstart > 0
-                && lex.is_ident(pstart - 1, "for")
+            let is_for_loop_pat = tstart > 0
+                && lex.is_ident(tstart - 1, "for")
                 && close + 1 < lex.len()
                 && lex.is_ident(close + 1, "in");
             let preceded_by_type_kw = !is_for_loop_pat

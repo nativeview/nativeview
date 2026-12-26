@@ -540,8 +540,6 @@ fn finish_verified_replies(
     }
     let why = outcome.failure_reason();
     let step_ids: Vec<StepId> = verify_replies.iter().map(|(id, _, _)| *id).collect();
-    // Bind outside `match` so the `SharedSources` MutexGuard is dropped BEFORE
-    // `live.mark_rolled_back` acquires `self.sources.lock()` inside `edits_of`.
     let rollback = coord.sources().lock().rollback_steps(&step_ids);
     match rollback {
         Ok(RollbackReport::Reverted(restored)) => {

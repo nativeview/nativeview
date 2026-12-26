@@ -39,12 +39,12 @@ impl EnumLocation {
 ///    mistaken for a library enum).
 /// 2. Same file (`recipe_path`, top-level) when `explicit_ty` has no module qualifier.
 /// 3. Explicit module qualifier (`tag::Tone`, `crate::tag::Tone`, `super::tag::Tone`,
-///    `app_ui::tag::Tone`) or a `use` import of `simple_name` in `recipe_lex`, matched against
-///    tracked project module paths and inline `mod` blocks (preferring exact matches over suffix
-///    matches) and following `pub use` re-exports up to depth 4.
-/// 4. When no direct/re-export path resolved a tracked file, fall back to a unique compatible
-///    in-project candidate only if the import/qualifier points inside the workspace (e.g.
-///    `crate::`/`self::`/`super::`, a glob import, a tracked workspace crate name, or no import).
+///    `app_ui::tag::Tone`) — resolving a bare leading segment through `use` imports first — or
+///    `use` imports of `simple_name` in `recipe_lex` (with named imports strictly taking
+///    precedence over globs). Match against tracked project module paths and inline `mod` blocks
+///    and follow `pub use` re-exports up to depth 4 (again preferring named re-exports over globs).
+/// 4. Fall back to a unique compatible in-project candidate ONLY when the search hit an untracked
+///    in-project module (never when tracked re-exports resolved to an external crate).
 ///
 /// Returns `Ok(None)` when the enum is external (not defined in `project`), and `Err` if multiple
 /// distinct tracked enums match without an unambiguous path.
@@ -88,11 +88,17 @@ pub(crate) fn resolve_project_enum(
         return Ok(Some(candidates.swap_remove(idx)));
     }
 
-    // 2. Determine target module path segments from either an explicit qualifier or a `use` import.
+    let tracked_crates: HashSet<String> = project
+        .documents()
+        .filter_map(|(path, _)| crate_name_of(path))
+        .collect();
+
+    // 2. Determine target module path segments from either an explicit qualifier (resolving its
+    //    leading segment through `use` imports first) or `use` imports of `simple_name`.
     let imported_paths = if qualifier.is_empty() {
-        find_imported_module_paths(recipe_lex, simple_name, false)
+        resolve_imported_paths(recipe_lex, simple_name, false)
     } else {
-        vec![qualifier.iter().map(|s| (*s).to_owned()).collect()]
+        resolve_qualifier_paths(recipe_lex, qualifier)
     };
 
     if !imported_paths.is_empty() {
@@ -101,6 +107,8 @@ pub(crate) fn resolve_project_enum(
         let mut best_indices: Vec<usize> = Vec::new();
         let mut visited: HashSet<(PathBuf, Vec<String>)> = HashSet::new();
         let mut queue: VecDeque<(PathBuf, Vec<String>, u8)> = VecDeque::new();
+        let mut saw_untracked_in_project = false;
+        let mut untracked_crates: HashSet<String> = HashSet::new();
 
         for segs in &imported_paths {
             let key = (recipe_path.to_path_buf(), segs.clone());
@@ -110,8 +118,10 @@ pub(crate) fn resolve_project_enum(
         }
 
         while let Some((from_file, segs, depth)) = queue.pop_front() {
+            let mut matched_candidate = false;
             for (idx, cand) in candidates.iter().enumerate() {
                 if let Some(rank) = candidate_match_rank(&from_file, cand, &segs) {
+                    matched_candidate = true;
                     if rank > best_rank {
                         best_rank = rank;
                         best_indices.clear();
@@ -125,16 +135,28 @@ pub(crate) fn resolve_project_enum(
                 continue;
             }
             // Follow `pub use` re-exports in any tracked file whose module matches `segs`.
+            let mut matched_reexport_file = false;
             for (mod_path, doc) in project.documents() {
                 if file_match_rank(&from_file, mod_path, &segs).is_none() {
                     continue;
                 }
+                matched_reexport_file = true;
                 let Ok(tables) = LexTables::tokenize(doc.text()) else { continue };
                 let mod_lex = tables.lex(doc.text());
-                for next_segs in find_imported_module_paths(&mod_lex, simple_name, true) {
+                for next_segs in resolve_imported_paths(&mod_lex, simple_name, true) {
                     let key = (mod_path.to_path_buf(), next_segs.clone());
                     if visited.insert(key) {
                         queue.push_back((mod_path.to_path_buf(), next_segs, depth + 1));
+                    }
+                }
+            }
+            if !matched_candidate && !matched_reexport_file {
+                if let Some(first) = segs.first().map(String::as_str) {
+                    if matches!(first, "crate" | "self" | "super") {
+                        saw_untracked_in_project = true;
+                    } else if tracked_crates.contains(first) {
+                        saw_untracked_in_project = true;
+                        untracked_crates.insert(first.to_owned());
                     }
                 }
             }
@@ -149,40 +171,32 @@ pub(crate) fn resolve_project_enum(
             return Err(ambiguous_enum_error(explicit_ty, &matched));
         }
 
-        // 4. No direct or `pub use` path resolved (e.g. an untracked re-export/prelude file).
-        //    Check whether the import points at a tracked workspace crate or in-crate path.
-        let tracked_crates: HashSet<String> = candidates
-            .iter()
-            .filter_map(|c| crate_name_of(&c.path))
-            .collect();
-        let crate_scoped: Vec<usize> = candidates
-            .iter()
-            .enumerate()
-            .filter(|(_, cand)| {
-                crate_name_of(&cand.path).is_some_and(|cname| {
-                    imported_paths
-                        .iter()
-                        .any(|segs| segs.first().is_some_and(|s| s == &cname))
-                })
-            })
-            .map(|(idx, _)| idx)
-            .collect();
-        if crate_scoped.len() == 1 {
-            return Ok(Some(candidates.swap_remove(crate_scoped[0])));
-        }
-        if crate_scoped.len() > 1 {
-            let matched: Vec<&EnumLocation> =
-                crate_scoped.iter().map(|&idx| &candidates[idx]).collect();
-            return Err(ambiguous_enum_error(explicit_ty, &matched));
-        }
-
-        let in_project_import = imported_paths.iter().any(|segs| {
-            matches!(segs.first().map(String::as_str), Some("crate" | "self" | "super"))
-                || segs.first().is_some_and(|s| tracked_crates.contains(s))
-        });
-        if !in_project_import {
+        // 4. Only fall back when the search reached an untracked in-project module (never when
+        //    tracked files re-exported from an external crate like `nativeview_ui`).
+        if !saw_untracked_in_project {
             return Ok(None);
         }
+
+        if !untracked_crates.is_empty() {
+            let crate_scoped: Vec<usize> = candidates
+                .iter()
+                .enumerate()
+                .filter(|(_, cand)| {
+                    crate_name_of(&cand.path).is_some_and(|c| untracked_crates.contains(&c))
+                })
+                .map(|(idx, _)| idx)
+                .collect();
+            if crate_scoped.len() == 1 {
+                return Ok(Some(candidates.swap_remove(crate_scoped[0])));
+            }
+            if crate_scoped.len() > 1 {
+                let matched: Vec<&EnumLocation> =
+                    crate_scoped.iter().map(|&idx| &candidates[idx]).collect();
+                return Err(ambiguous_enum_error(explicit_ty, &matched));
+            }
+            return Ok(None);
+        }
+
         if candidates.len() == 1 {
             return Ok(Some(candidates.remove(0)));
         }
@@ -212,11 +226,60 @@ fn ambiguous_enum_error(explicit_ty: &str, matches: &[&EnumLocation]) -> EditErr
     ))
 }
 
-/// Extracts module path segments (excluding the final item name) from `use` statements in `lex`
-/// that import `item_name` directly or via glob (`*`). When `pub_only` is `true`, only `pub use`
-/// (including `pub(...) use`) re-exports are scanned.
-fn find_imported_module_paths(lex: &Lex<'_>, item_name: &str, pub_only: bool) -> Vec<Vec<String>> {
-    let mut out = Vec::new();
+/// Resolves an explicit qualifier (`tag::Tone` -> `["tag"]`, `ui::tag::Tone` -> `["ui", "tag"]`)
+/// by first checking whether its leading segment was imported via `use` (e.g. `use crate::ui::tag;`
+/// or `use crate::ui::tag as t;`).
+fn resolve_qualifier_paths(lex: &Lex<'_>, qualifier: &[&str]) -> Vec<Vec<String>> {
+    let Some(&first) = qualifier.first() else {
+        return Vec::new();
+    };
+    let rest = &qualifier[1..];
+    if matches!(first, "crate" | "self" | "super") {
+        return vec![qualifier.iter().map(|s| (*s).to_owned()).collect()];
+    }
+    let (named, globs) = find_imported_module_paths(lex, first, false);
+    if !named.is_empty() {
+        return named
+            .into_iter()
+            .map(|(mut prefix, orig_ident)| {
+                prefix.push(orig_ident);
+                prefix.extend(rest.iter().map(|s| (*s).to_owned()));
+                prefix
+            })
+            .collect();
+    }
+    let mut out = vec![qualifier.iter().map(|s| (*s).to_owned()).collect()];
+    for mut glob_prefix in globs {
+        glob_prefix.extend(qualifier.iter().map(|s| (*s).to_owned()));
+        out.push(glob_prefix);
+    }
+    out
+}
+
+/// Returns named import module paths if any `use` explicitly names `item_name`, otherwise falls
+/// back to glob import module paths (so a named `use nativeview_ui::Tone;` or
+/// `use crate::tag::Tone;` is never shadowed or made ambiguous by an unrelated `use ...::*;`).
+fn resolve_imported_paths(lex: &Lex<'_>, item_name: &str, pub_only: bool) -> Vec<Vec<String>> {
+    let (named, globs) = find_imported_module_paths(lex, item_name, pub_only);
+    if !named.is_empty() {
+        named.into_iter().map(|(prefix, _)| prefix).collect()
+    } else {
+        globs
+    }
+}
+
+/// Extracts `(named, globs)` module path segments from `use` statements in `lex`:
+/// - `named`: `(prefix_segments, original_item_ident)` for `use a::b::Item;` or `use a::b::Orig as Item;`
+/// - `globs`: `prefix_segments` for `use a::b::*;`
+///
+/// When `pub_only` is `true`, only `pub use` / `pub(...) use` re-exports are scanned.
+fn find_imported_module_paths(
+    lex: &Lex<'_>,
+    item_name: &str,
+    pub_only: bool,
+) -> (Vec<(Vec<String>, String)>, Vec<Vec<String>>) {
+    let mut named = Vec::new();
+    let mut globs = Vec::new();
     let mut i = 0usize;
     while i < lex.len() {
         if let Some(behind) = is_macro_rules_at(lex, i, lex.len()) {
@@ -230,7 +293,15 @@ fn find_imported_module_paths(lex: &Lex<'_>, item_name: &str, pub_only: bool) ->
                 semi = lex.step_over(semi);
             }
             if semi < lex.len() && (!pub_only || is_pub) {
-                collect_use_tree_paths(lex, i + 1, semi, &mut Vec::new(), item_name, &mut out);
+                collect_use_tree_paths(
+                    lex,
+                    i + 1,
+                    semi,
+                    &mut Vec::new(),
+                    item_name,
+                    &mut named,
+                    &mut globs,
+                );
             }
             i = semi + 1;
             continue;
@@ -241,7 +312,7 @@ fn find_imported_module_paths(lex: &Lex<'_>, item_name: &str, pub_only: bool) ->
             i += 1;
         }
     }
-    out
+    (named, globs)
 }
 
 fn is_pub_before(lex: &Lex<'_>, use_tok: usize) -> bool {
@@ -252,7 +323,6 @@ fn is_pub_before(lex: &Lex<'_>, use_tok: usize) -> bool {
         return true;
     }
     if lex.is_punct(use_tok - 1, b')') {
-        // Handle `pub(crate) use`, `pub(super) use`, `pub(in ...) use`.
         let mut depth = 1usize;
         let mut cur = use_tok - 1;
         while cur > 0 {
@@ -278,7 +348,8 @@ fn collect_use_tree_paths(
     end: usize,
     prefix: &mut Vec<String>,
     target: &str,
-    out: &mut Vec<Vec<String>>,
+    named: &mut Vec<(Vec<String>, String)>,
+    globs: &mut Vec<Vec<String>>,
 ) {
     let mut cur = start;
     while cur < end {
@@ -294,12 +365,12 @@ fn collect_use_tree_paths(
         while k < item_end {
             if lex.is_punct(k, b'{') {
                 let close = lex.close(k);
-                collect_use_tree_paths(lex, k + 1, close, prefix, target, out);
+                collect_use_tree_paths(lex, k + 1, close, prefix, target, named, globs);
                 break;
             }
             if lex.is_punct(k, b'*') {
                 if !prefix.is_empty() {
-                    out.push(prefix.clone());
+                    globs.push(prefix.clone());
                 }
                 break;
             }
@@ -315,7 +386,7 @@ fn collect_use_tree_paths(
                     id
                 };
                 if effective == target && !prefix.is_empty() {
-                    out.push(prefix.clone());
+                    named.push((prefix.clone(), id.to_owned()));
                 }
                 break;
             }
@@ -327,7 +398,8 @@ fn collect_use_tree_paths(
 }
 
 /// Ranks how well `cand` (including inline `mod` nesting) matches module `segments` referenced
-/// from `from_file`: `Some(2)` = exact module match, `Some(1)` = suffix match, `None` = no match.
+/// from `from_file`: `Some(3)` = exact module/crate match, `Some(2)` = crate-root match from crate
+/// root, `Some(1)` = suffix match, `None` = no match.
 fn candidate_match_rank(from_file: &Path, cand: &EnumLocation, segments: &[String]) -> Option<u8> {
     let cand_mods = cand.full_module_segments();
     module_match_rank(from_file, &cand.path, &cand_mods, segments)
@@ -384,13 +456,14 @@ fn module_match_rank(
         first => {
             // 1. Exact relative match (e.g. inline `mod tag` or sibling submodule `tag.rs`).
             if same_crate {
-                let mut rel = from_mods;
+                let mut rel = from_mods.clone();
                 rel.extend(segments.iter().cloned());
                 if cand_mods == rel.as_slice() {
                     return Some(3);
                 }
-                // 2. Exact crate-root match (`tag::Tone` or `ui::tag::Tone`).
-                if cand_mods == segments {
+                // 2. Crate-root bare module match only applies when `from_file` IS the crate root
+                //    (Rust 2018+ does not resolve bare crate-root paths from nested submodules).
+                if from_mods.is_empty() && cand_mods == segments {
                     return Some(2);
                 }
             }
@@ -398,10 +471,6 @@ fn module_match_rank(
             //    `app_ui::tag::Tone` -> `app-ui/src/tag.rs`).
             if cand_crate.as_deref() == Some(first) && cand_mods == &segments[1..] {
                 return Some(3);
-            }
-            // 4. Suffix fallback for relative paths without leading `crate::`/`self::`/`super::`.
-            if same_crate && cand_mods.ends_with(segments) {
-                return Some(1);
             }
             None
         }
@@ -477,7 +546,6 @@ fn scan_enums_range(
             i = behind;
             continue;
         }
-        // Recurse into inline `mod name { ... }` blocks while recording the module path.
         if lex.is_ident(i, "mod")
             && i + 2 < end
             && let Some(mod_name) = lex.ident(i + 1)
