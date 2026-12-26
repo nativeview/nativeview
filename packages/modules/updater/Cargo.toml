@@ -16,11 +16,13 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["ota", "native"]
+default = ["ota", "native", "https"]
 # Signed WASM + asset A/B slot OTA engine, hot-swap coordinator, and C boot hook.
 ota = []
 # Desktop install-origin detection, zstd `.nvdelta` binary patcher, and detached bundle swapper.
 native = ["dep:zstd"]
+# TLS/HTTPS transport via `nativeview-http/https`.
+https = ["nativeview-http/https"]
 # Strictly opt-in Android direct APK sideloading capability (`REQUEST_INSTALL_PACKAGES`).
 # Never enabled by default; rejected at build time for Play Store distributions.
 direct-apk = []
@@ -37,6 +39,9 @@ nativeview-hybrid-macros = { workspace = true }
 nativeview-resources = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-assets = { workspace = true }
+nativeview-http = { workspace = true }
+nativeview-tables = { workspace = true }
 ring = { workspace = true }
 sha2 = { workspace = true }
 zstd = { workspace = true, optional = true }

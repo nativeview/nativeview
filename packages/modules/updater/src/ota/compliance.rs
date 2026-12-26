@@ -63,16 +63,21 @@ pub fn validate_ota_rel_path(rel_path: &str) -> Result<(), UpdaterError> {
                 "path traversal segment in OTA asset path `{rel_path}`"
             )));
         }
-        let lower = segment.to_ascii_lowercase();
         for &ext in BANNED_NATIVE_EXTENSIONS {
-            if lower.ends_with(ext) {
+            if segment.len() >= ext.len()
+                && segment[segment.len() - ext.len()..].eq_ignore_ascii_case(ext)
+            {
                 return Err(UpdaterError::ComplianceViolation(format!(
                     "banned native binary extension `{ext}` in OTA path `{rel_path}`"
                 )));
             }
         }
         // Also catch versioned Linux shared libraries such as `libfoo.so.1.2`.
-        if lower.contains(".so.") {
+        if segment
+            .as_bytes()
+            .windows(4)
+            .any(|w| w.eq_ignore_ascii_case(b".so."))
+        {
             return Err(UpdaterError::ComplianceViolation(format!(
                 "banned versioned shared object in OTA path `{rel_path}`"
             )));

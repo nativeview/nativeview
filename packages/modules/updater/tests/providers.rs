@@ -40,7 +40,7 @@ fn sign_envelope(
     payload: &str,
 ) -> (Vec<u8>, TrustedPublicKey) {
     let (sig_b64, pub_bytes) =
-        sign_ed25519_domain_from_seed(seed, domain, payload.as_bytes()).unwrap();
+        sign_ed25519_domain_from_seed(seed, domain, payload.as_bytes()).expect("sign envelope");
     let mut env = String::from("{\"key_id\":");
     push_string(&mut env, key_id);
     env.push_str(",\"signature\":");
@@ -432,4 +432,103 @@ fn sparkle_and_tauri_signature_enforcement_and_url_scheme_validation() {
             "expected disallowed URL `{bad}` to be rejected"
         );
     }
+}
+
+#[test]
+fn minisign_ed_prehashed_blake2b_verification_and_provider_feed_url_validation() {
+    use nativeview_updater::providers::{
+        sign_minisign_prehashed_from_seed, verify_tauri_or_minisign_signature,
+    };
+
+    let seed = [77u8; 32];
+    let key_id = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+    let payload = b"tauri-v2-signed-release-tarball-payload-bytes";
+    let (minisign_ed_b64, pub_bytes) = sign_minisign_prehashed_from_seed(
+        &seed,
+        key_id,
+        payload,
+        "signature from minisign secret key",
+        "timestamp:1750000000\tfile:app.tar.gz\thashed",
+    )
+    .unwrap();
+
+    let trusted = vec![TrustedPublicKey {
+        key_id: "tauri-prod".into(),
+        public_key: pub_bytes,
+    }];
+    let ctx = default_ctx();
+
+    // 1. Real Minisign `ED` prehashed vector passes through TauriJsonProvider.
+    let tauri_json = format!(
+        r#"{{"version":"2.0.0","platforms":{{"darwin-aarch64":{{"url":"https://cdn.example.invalid/app.tar.gz","signature":"{minisign_ed_b64}"}}}}}}"#
+    );
+    let tauri = TauriJsonProvider::new(
+        "tauri-ed",
+        "https://updates.example.invalid/latest.json",
+        Arc::new(StaticFetcher(tauri_json.as_bytes().to_vec())),
+    )
+    .with_trusted_keys(trusted.clone());
+
+    let info = tauri.check(&ctx).unwrap().unwrap();
+    tauri.verify_downloaded_payload(&info, payload).unwrap();
+
+    // 2. Tampered payload fails BLAKE2b-512 prehash check.
+    assert!(matches!(
+        tauri.verify_downloaded_payload(&info, b"tampered-payload"),
+        Err(UpdaterError::InvalidSignature(_))
+    ));
+
+    // 3. Tampered `trusted comment:` fails global signature check even with valid primary sig!
+    let raw_text = String::from_utf8(base64::decode(&minisign_ed_b64).unwrap()).unwrap();
+    let tampered_comment_text = raw_text.replace("app.tar.gz", "evil.tar.gz");
+    let mut tampered_comment_b64 = String::new();
+    base64::encode_into(tampered_comment_text.as_bytes(), &mut tampered_comment_b64);
+    assert!(matches!(
+        verify_tauri_or_minisign_signature(&trusted, payload, &tampered_comment_b64),
+        Err(UpdaterError::InvalidSignature(_))
+    ));
+
+    // 4. Minisign `ED` missing line 3/4 (`trusted comment:` + global signature) fails closed!
+    let truncated_lines: String = raw_text.lines().take(2).collect::<Vec<_>>().join("\n");
+    let mut truncated_b64 = String::new();
+    base64::encode_into(truncated_lines.as_bytes(), &mut truncated_b64);
+    assert!(matches!(
+        verify_tauri_or_minisign_signature(&trusted, payload, &truncated_b64),
+        Err(UpdaterError::InvalidSignature(_))
+    ));
+
+    // 5. Wrong public key fails verification.
+    let wrong_key = vec![TrustedPublicKey {
+        key_id: "wrong".into(),
+        public_key: [3u8; 32],
+    }];
+    assert!(matches!(
+        verify_tauri_or_minisign_signature(&wrong_key, payload, &minisign_ed_b64),
+        Err(UpdaterError::InvalidSignature(_))
+    ));
+
+    // 6. P1-19: Feed endpoint URLs are validated in check() across all 3 built-in providers.
+    let bad_url = "http://insecure.example.com/feed.json";
+    let nv_bad = NvManifestProvider::new(
+        "nv-bad",
+        NvManifestMode::Native,
+        bad_url,
+        trusted.clone(),
+        Arc::new(StaticFetcher(Vec::new())),
+    );
+    assert!(matches!(nv_bad.check(&ctx), Err(UpdaterError::InvalidArg(_))));
+
+    let tauri_bad = TauriJsonProvider::new(
+        "tauri-bad",
+        "file:///etc/passwd",
+        Arc::new(StaticFetcher(Vec::new())),
+    );
+    assert!(matches!(tauri_bad.check(&ctx), Err(UpdaterError::InvalidArg(_))));
+
+    let sparkle_bad = SparkleAppcastProvider::new(
+        "sparkle-bad",
+        bad_url,
+        Arc::new(StaticFetcher(Vec::new())),
+    );
+    assert!(matches!(sparkle_bad.check(&ctx), Err(UpdaterError::InvalidArg(_))));
 }

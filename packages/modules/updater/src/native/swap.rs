@@ -1,5 +1,5 @@
-//! Detached desktop bundle swapper, crash-rollback marker engine (`pending.json` /
-//! `healthy.marker`), and C [`UpdatePlatformBridge`] vtable for Wave 2 thin OS store leaves.
+//! Durable phase-aware desktop bundle swapper, crash-rollback journal (`pending.json` /
+//! `healthy.marker`), and C [`UpdatePlatformBridge`] vtable for OS store leaves.
 
 use core::ffi::c_void;
 use std::fmt::Write as _;
@@ -15,7 +15,7 @@ use crate::policy::{DEFAULT_HEALTH_WATCHDOG_MS, MAX_STATE_FILE_BYTES};
 const PENDING_FILENAME: &str = "pending.json";
 const HEALTHY_MARKER_FILENAME: &str = "healthy.marker";
 
-/// C ABI vtable registered by thin Wave 2 OS store leaves (Apple StoreKit, Google Play
+/// C ABI vtable registered by thin OS store leaves (Apple StoreKit, Google Play
 /// `AppUpdateManager`, Windows WinRT `StoreContext`/MSIX, Web Service Worker).
 #[repr(C)]
 pub struct UpdatePlatformBridge {
@@ -62,6 +62,51 @@ impl SwapTargetKind {
     }
 }
 
+/// Durable journal phase persisted inside `pending.json` for crash recovery across every rename
+/// and launch boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwapPhase {
+    /// Preparing staged bundle prior to moving the live target.
+    Staging,
+    /// About to rename live `target_path` to `backup_path`.
+    BackingUp,
+    /// `target_path` was moved to `backup_path`; promoting `staged_path` to `target_path`.
+    Swapping,
+    /// Swap completed on disk; about to launch the updated binary.
+    Launching,
+    /// Updated binary launched; awaiting `healthy.marker`.
+    Verifying,
+    /// Rollback is actively restoring `backup_path` back to `target_path`.
+    RollingBack,
+}
+
+impl SwapPhase {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Staging => "staging",
+            Self::BackingUp => "backing_up",
+            Self::Swapping => "swapping",
+            Self::Launching => "launching",
+            Self::Verifying => "verifying",
+            Self::RollingBack => "rolling_back",
+        }
+    }
+
+    fn parse(raw: &str) -> Result<Self, UpdaterError> {
+        match raw {
+            "staging" => Ok(Self::Staging),
+            "backing_up" => Ok(Self::BackingUp),
+            "swapping" => Ok(Self::Swapping),
+            "launching" => Ok(Self::Launching),
+            "verifying" => Ok(Self::Verifying),
+            "rolling_back" => Ok(Self::RollingBack),
+            other => Err(UpdaterError::InvalidArg(format!(
+                "unknown swap phase `{other}`"
+            ))),
+        }
+    }
+}
+
 /// Parameters for one atomic desktop bundle swap.
 #[derive(Debug, Clone)]
 pub struct SwapPlan {
@@ -94,6 +139,8 @@ pub struct PendingSwapRecord {
     pub to_version: String,
     /// Platform target layout.
     pub kind: SwapTargetKind,
+    /// Durable swap phase reached before the last sync.
+    pub phase: SwapPhase,
     /// Path to `healthy.marker` expected from the swapped binary.
     pub healthy_marker_path: PathBuf,
     /// Creation timestamp (Unix seconds).
@@ -103,14 +150,15 @@ pub struct PendingSwapRecord {
 /// Outcome of [`DesktopSwapper::reconcile_on_boot`] or [`DesktopSwapper::swap_and_verify`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SwapReconcileResult {
-    /// No pending swap was active.
+    /// No pending swap was active (or a pre-rename crash recovered cleanly with intact live target).
     Clean,
     /// New version created `healthy.marker` and backup was cleaned up.
     ConfirmedHealthy {
         /// Confirmed healthy semantic version.
         version: String,
     },
-    /// New version exited or crashed before creating `healthy.marker`; backup was restored.
+    /// New version exited, failed to launch, or crashed before creating `healthy.marker`; backup
+    /// was restored.
     RolledBack {
         /// Version restored from backup.
         restored_version: String,
@@ -121,10 +169,12 @@ pub enum SwapReconcileResult {
 
 pub use crate::native::verify::{
     MacOsPinnedVerifier, NoopSwapVerifier, OsSwapVerifier, SwapVerifier,
-    parse_codesign_designated_requirement, parse_codesign_team_id, verify_macos_bundle_pinned,
+    extract_required_designated_requirement, parse_codesign_designated_requirement,
+    parse_codesign_team_id, verify_macos_bundle_pinned,
 };
 
-/// Atomic desktop bundle swapper with `pending.json` / `healthy.marker` crash rollback.
+/// Atomic desktop bundle swapper with durable phase-aware `pending.json` / `healthy.marker`
+/// crash rollback.
 pub struct DesktopSwapper {
     state_dir: PathBuf,
     verifier: Box<dyn SwapVerifier>,
@@ -140,6 +190,12 @@ impl DesktopSwapper {
         }
     }
 
+    /// Borrows the configured [`SwapVerifier`].
+    #[must_use]
+    pub fn verifier(&self) -> &dyn SwapVerifier {
+        &*self.verifier
+    }
+
     /// Path to `pending.json`.
     #[must_use]
     pub fn pending_path(&self) -> PathBuf {
@@ -152,8 +208,23 @@ impl DesktopSwapper {
         self.state_dir.join(HEALTHY_MARKER_FILENAME)
     }
 
-    /// Verifies `plan.staged_path`, strips quarantine, ensures permissions, records `pending.json`,
-    /// and atomically swaps `target_path` <-> `backup_path` / `staged_path`.
+    /// Reads the current `pending.json` journal if present.
+    pub fn read_pending(&self) -> Result<Option<PendingSwapRecord>, UpdaterError> {
+        let p = self.pending_path();
+        if !p.is_file() {
+            return Ok(None);
+        }
+        read_pending_record(&p).map(Some)
+    }
+
+    /// Writes an explicit [`PendingSwapRecord`] journal (useful for durable phase recovery tests).
+    pub fn write_pending(&self, record: &PendingSwapRecord) -> Result<(), UpdaterError> {
+        fs::create_dir_all(&self.state_dir)?;
+        write_pending_record(&self.pending_path(), record)
+    }
+
+    /// Verifies `plan.staged_path`, strips quarantine, ensures permissions, writes a phase-aware
+    /// `pending.json` journal, and atomically swaps `target_path` <-> `backup_path` / `staged_path`.
     pub fn perform_swap(&self, plan: &SwapPlan) -> Result<PendingSwapRecord, UpdaterError> {
         fs::create_dir_all(&self.state_dir)?;
         self.verifier.verify_bundle(&plan.staged_path, plan.kind)?;
@@ -179,28 +250,58 @@ impl DesktopSwapper {
         remove_path_if_exists(&plan.backup_path)?;
         remove_path_if_exists(&self.healthy_marker_path())?;
 
-        let record = PendingSwapRecord {
+        let mut record = PendingSwapRecord {
             target_path: plan.target_path.clone(),
             backup_path: plan.backup_path.clone(),
             from_version: plan.from_version.clone(),
             to_version: plan.to_version.clone(),
             kind: plan.kind,
+            phase: SwapPhase::BackingUp,
             healthy_marker_path: self.healthy_marker_path(),
             created_unix_s: plan.created_unix_s,
         };
         write_pending_record(&self.pending_path(), &record)?;
 
-        // Atomic swap window: rename target -> backup, then staged -> target.
-        fs::rename(&plan.target_path, &plan.backup_path)?;
-        if let Err(err) = fs::rename(&plan.staged_path, &plan.target_path) {
-            // Restore backup immediately if placing the staged artifact fails.
-            let _ = fs::rename(&plan.backup_path, &plan.target_path);
-            let _ = remove_path_if_exists(&self.pending_path());
+        // Phase 1: move live target -> backup.
+        if let Err(err) = fs::rename(&plan.target_path, &plan.backup_path) {
+            // Live target was never moved; clean up the pre-rename journal if target is intact.
+            if plan.target_path.exists() && !plan.backup_path.exists() {
+                let _ = remove_path_if_exists(&self.pending_path());
+            }
             return Err(UpdaterError::Io(format!(
-                "failed to promote staged bundle (backup restored): {err}"
+                "failed to move live target `{}` to backup `{}`: {err}",
+                plan.target_path.display(),
+                plan.backup_path.display()
             )));
         }
 
+        record.phase = SwapPhase::Swapping;
+        write_pending_record(&self.pending_path(), &record)?;
+
+        // Phase 2: promote staged -> live target.
+        if let Err(err) = fs::rename(&plan.staged_path, &plan.target_path) {
+            record.phase = SwapPhase::RollingBack;
+            let _ = write_pending_record(&self.pending_path(), &record);
+
+            match fs::rename(&plan.backup_path, &plan.target_path) {
+                Ok(()) => {
+                    remove_path_if_exists(&self.pending_path())?;
+                    return Err(UpdaterError::Io(format!(
+                        "failed to promote staged bundle (backup restored): {err}"
+                    )));
+                }
+                Err(restore_err) => {
+                    // CRITICAL: Keep pending.json intact on disk in RollingBack phase so the next
+                    // boot can still recover the backup!
+                    return Err(UpdaterError::Io(format!(
+                        "failed to promote staged bundle ({err}) AND backup restore failed ({restore_err}); pending.json preserved for recovery"
+                    )));
+                }
+            }
+        }
+
+        record.phase = SwapPhase::Launching;
+        write_pending_record(&self.pending_path(), &record)?;
         Ok(record)
     }
 
@@ -212,17 +313,24 @@ impl DesktopSwapper {
         Ok(())
     }
 
-    /// Checks `pending.json` and `healthy.marker` on boot:
-    /// - If `pending.json` exists AND `healthy.marker` exists: deletes backup + `pending.json`.
-    /// - If `pending.json` exists AND `healthy.marker` is ABSENT: atomically restores
-    ///   `backup_path` -> `target_path` and returns [`SwapReconcileResult::RolledBack`].
+    /// Reconciles `pending.json` and `healthy.marker` on boot or after launch:
+    /// - `Staging`/`BackingUp` with intact live target and no backup: pre-rename crash -> cleans
+    ///   journal and returns [`SwapReconcileResult::Clean`].
+    /// - `Launching`/`Verifying` with `healthy.marker` present: deletes backup + `pending.json`
+    ///   and returns [`SwapReconcileResult::ConfirmedHealthy`].
+    /// - Otherwise: persists `RollingBack`, atomically restores `backup_path` -> `target_path`,
+    ///   and ONLY deletes `pending.json` AFTER restoration succeeds! If restoration fails,
+    ///   preserves `pending.json` on disk and returns `Err`.
     pub fn reconcile_on_boot(&self) -> Result<SwapReconcileResult, UpdaterError> {
         let pending_file = self.pending_path();
         if !pending_file.is_file() {
             return Ok(SwapReconcileResult::Clean);
         }
-        let record = read_pending_record(&pending_file)?;
-        if record.healthy_marker_path.is_file() {
+        let mut record = read_pending_record(&pending_file)?;
+
+        if matches!(record.phase, SwapPhase::Launching | SwapPhase::Verifying)
+            && record.healthy_marker_path.is_file()
+        {
             remove_path_if_exists(&record.backup_path)?;
             remove_path_if_exists(&pending_file)?;
             return Ok(SwapReconcileResult::ConfirmedHealthy {
@@ -230,22 +338,53 @@ impl DesktopSwapper {
             });
         }
 
+        // Crash between journal creation and first rename (`target -> backup` never happened).
+        if matches!(record.phase, SwapPhase::Staging | SwapPhase::BackingUp)
+            && !record.backup_path.exists()
+            && record.target_path.exists()
+        {
+            remove_path_if_exists(&pending_file)?;
+            return Ok(SwapReconcileResult::Clean);
+        }
+
+        // Persist RollingBack phase before touching filesystem targets.
+        if record.phase != SwapPhase::RollingBack {
+            record.phase = SwapPhase::RollingBack;
+            write_pending_record(&pending_file, &record)?;
+        }
+
         // Crash rollback: move broken target aside and atomically restore backup.
         if !record.backup_path.exists() {
+            // Preserve pending.json on disk so operators/tools can diagnose missing backup.
             return Err(UpdaterError::StateError(format!(
-                "cannot roll back `{}`: backup `{}` missing",
+                "cannot roll back `{}`: backup `{}` missing (pending.json preserved)",
                 record.target_path.display(),
                 record.backup_path.display()
             )));
         }
+
         let crashed_path = PathBuf::from(format!("{}.nv_crashed", record.target_path.display()));
         remove_path_if_exists(&crashed_path)?;
         if record.target_path.exists() {
-            fs::rename(&record.target_path, &crashed_path)?;
+            fs::rename(&record.target_path, &crashed_path).map_err(|err| {
+                UpdaterError::Io(format!(
+                    "rollback failed moving broken target `{}` aside (pending.json preserved): {err}",
+                    record.target_path.display()
+                ))
+            })?;
         }
-        fs::rename(&record.backup_path, &record.target_path)?;
+        if let Err(err) = fs::rename(&record.backup_path, &record.target_path) {
+            // Do NOT delete pending.json when restoration fails!
+            return Err(UpdaterError::Io(format!(
+                "rollback failed restoring backup `{}` to `{}` (pending.json preserved): {err}",
+                record.backup_path.display(),
+                record.target_path.display()
+            )));
+        }
+
+        // Restoration succeeded: safe to clean up crashed copy and pending.json.
         let _ = remove_path_if_exists(&crashed_path);
-        let _ = remove_path_if_exists(&pending_file);
+        remove_path_if_exists(&pending_file)?;
 
         Ok(SwapReconcileResult::RolledBack {
             restored_version: record.from_version,
@@ -253,28 +392,39 @@ impl DesktopSwapper {
         })
     }
 
-    /// Executes a complete detached swap, invokes `launch_and_wait(&target_path)` for the newly
-    /// swapped bundle, and immediately reconciles health or rolls back to backup if the new
-    /// process exits non-zero or without creating `healthy.marker`.
+    /// Executes a complete detached swap, transitions the journal to `Verifying`, invokes
+    /// `launch_and_wait(&target_path)`, and immediately reconciles health or rolls back to backup
+    /// if launching returns `Err`, exits non-zero, or finishes without creating `healthy.marker`.
+    ///
+    /// Never propagates a launch error without first executing backup restoration!
     pub fn swap_and_verify(
         &self,
         plan: &SwapPlan,
         launch_and_wait: impl FnOnce(&Path) -> Result<i32, UpdaterError>,
     ) -> Result<SwapReconcileResult, UpdaterError> {
-        let _record = self.perform_swap(plan)?;
-        let exit_code = launch_and_wait(&plan.target_path)?;
-        if exit_code != 0 {
-            // Ensure healthy.marker is absent on crash exit so reconcile triggers rollback.
-            let _ = remove_path_if_exists(&self.healthy_marker_path());
+        let mut record = self.perform_swap(plan)?;
+        record.phase = SwapPhase::Verifying;
+        write_pending_record(&self.pending_path(), &record)?;
+
+        match launch_and_wait(&plan.target_path) {
+            Ok(0) => self.reconcile_on_boot(),
+            Ok(_non_zero) => {
+                let _ = remove_path_if_exists(&self.healthy_marker_path());
+                self.reconcile_on_boot()
+            }
+            Err(_launch_err) => {
+                // Launch itself failed: ensure healthy.marker is absent and roll back immediately.
+                let _ = remove_path_if_exists(&self.healthy_marker_path());
+                self.reconcile_on_boot()
+            }
         }
-        self.reconcile_on_boot()
     }
 
     /// Builds a detached Windows PowerShell PID-wait swapper script that waits for `wait_pid`
-    /// to exit, swaps `target_path` <-> `backup_path` / `staged_path` using `-LiteralPath`,
-    /// relaunches `relaunch_exe`, and automatically restores the backup and relaunches the
-    /// previous version if the new process exits immediately or fails to create `healthy.marker`
-    /// before `DEFAULT_HEALTH_WATCHDOG_MS`.
+    /// to exit, moves `target_path` to `backup_path`, and wraps BOTH `Move-Item` (staged ->
+    /// target) AND `Start-Process` + health-marker watchdog inside a single recovery `try/catch`
+    /// so any swap, launch, crash, or watchdog-timeout failure restores the backup and relaunches
+    /// the previous version.
     pub fn build_windows_detached_swap_script(
         &self,
         plan: &SwapPlan,
@@ -294,25 +444,34 @@ impl DesktopSwapper {
              if (Test-Path -LiteralPath {marker}) {{ Remove-Item -LiteralPath {marker} -Force }}; \
              if (Test-Path -LiteralPath {backup}) {{ Remove-Item -LiteralPath {backup} -Recurse -Force }}; \
              Move-Item -LiteralPath {target} -Destination {backup} -Force; \
-             try {{ Move-Item -LiteralPath {staged} -Destination {target} -Force }} catch {{ Move-Item -LiteralPath {backup} -Destination {target} -Force; throw }}; \
-             $proc = Start-Process -FilePath {relaunch} -PassThru; \
-             $deadline = [DateTime]::UtcNow.AddMilliseconds({watchdog_ms}); \
-             $healthy = $false; \
-             while ([DateTime]::UtcNow -lt $deadline) {{ \
-               if (Test-Path -LiteralPath {marker}) {{ $healthy = $true; break }}; \
-               if ($proc.HasExited) {{ break }}; \
-               Start-Sleep -Milliseconds 100 \
-             }}; \
-             if ($healthy -or (Test-Path -LiteralPath {marker})) {{ \
-               if (Test-Path -LiteralPath {backup}) {{ Remove-Item -LiteralPath {backup} -Recurse -Force }}; \
-               if (Test-Path -LiteralPath {pending}) {{ Remove-Item -LiteralPath {pending} -Force }}; \
-               exit 0 \
-             }}; \
-             if (-not $proc.HasExited) {{ Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Wait-Process -Id $proc.Id -ErrorAction SilentlyContinue }}; \
-             if (Test-Path -LiteralPath {target}) {{ Remove-Item -LiteralPath {target} -Recurse -Force }}; \
-             Move-Item -LiteralPath {backup} -Destination {target} -Force; \
-             if (Test-Path -LiteralPath {pending}) {{ Remove-Item -LiteralPath {pending} -Force }}; \
-             Start-Process -FilePath {relaunch}"
+             $proc = $null; \
+             try {{ \
+               Move-Item -LiteralPath {staged} -Destination {target} -Force; \
+               $proc = Start-Process -FilePath {relaunch} -PassThru; \
+               $deadline = [DateTime]::UtcNow.AddMilliseconds({watchdog_ms}); \
+               $healthy = $false; \
+               while ([DateTime]::UtcNow -lt $deadline) {{ \
+                 if (Test-Path -LiteralPath {marker}) {{ $healthy = $true; break }}; \
+                 if ($proc.HasExited) {{ break }}; \
+                 Start-Sleep -Milliseconds 100 \
+               }}; \
+               if ($healthy -or (Test-Path -LiteralPath {marker})) {{ \
+                 if (Test-Path -LiteralPath {backup}) {{ Remove-Item -LiteralPath {backup} -Recurse -Force }}; \
+                 if (Test-Path -LiteralPath {pending}) {{ Remove-Item -LiteralPath {pending} -Force }}; \
+                 exit 0 \
+               }}; \
+               throw 'updated process failed health verification' \
+             }} catch {{ \
+               if ($null -ne $proc -and -not $proc.HasExited) {{ Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Wait-Process -Id $proc.Id -ErrorAction SilentlyContinue }}; \
+               if (Test-Path -LiteralPath {backup}) {{ \
+                 if (Test-Path -LiteralPath {target}) {{ Remove-Item -LiteralPath {target} -Recurse -Force }}; \
+                 Move-Item -LiteralPath {backup} -Destination {target} -Force; \
+                 if ((Test-Path -LiteralPath {target}) -and -not (Test-Path -LiteralPath {backup})) {{ \
+                   if (Test-Path -LiteralPath {pending}) {{ Remove-Item -LiteralPath {pending} -Force }} \
+                 }}; \
+                 Start-Process -FilePath {relaunch} \
+               }} \
+             }}"
         ))
     }
 }
@@ -358,7 +517,7 @@ fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), UpdaterError> {
 }
 
 fn write_pending_record(path: &Path, rec: &PendingSwapRecord) -> Result<(), UpdaterError> {
-    let mut json = String::with_capacity(256);
+    let mut json = String::with_capacity(320);
     json.push('{');
     json.push_str("\"target_path\":");
     push_string(&mut json, &rec.target_path.to_string_lossy());
@@ -370,6 +529,8 @@ fn write_pending_record(path: &Path, rec: &PendingSwapRecord) -> Result<(), Upda
     push_string(&mut json, &rec.to_version);
     json.push_str(",\"kind\":");
     push_string(&mut json, rec.kind.as_str());
+    json.push_str(",\"phase\":");
+    push_string(&mut json, rec.phase.as_str());
     json.push_str(",\"healthy_marker_path\":");
     push_string(&mut json, &rec.healthy_marker_path.to_string_lossy());
     let _ = write!(json, ",\"created_unix_s\":{}}}", rec.created_unix_s);
@@ -401,6 +562,7 @@ fn read_pending_record(path: &Path) -> Result<PendingSwapRecord, UpdaterError> {
     let mut from_version = None;
     let mut to_version = None;
     let mut kind = None;
+    let mut phase = None;
     let mut healthy_marker_path = None;
     let mut created_unix_s = 0u64;
 
@@ -411,6 +573,7 @@ fn read_pending_record(path: &Path) -> Result<PendingSwapRecord, UpdaterError> {
             "from_version" => from_version = Some(s.parse_str()?.into_owned()),
             "to_version" => to_version = Some(s.parse_str()?.into_owned()),
             "kind" => kind = Some(SwapTargetKind::parse(&s.parse_str()?)?),
+            "phase" => phase = Some(SwapPhase::parse(&s.parse_str()?)?),
             "healthy_marker_path" => {
                 healthy_marker_path = Some(PathBuf::from(s.parse_str()?.into_owned()));
             }
@@ -431,6 +594,7 @@ fn read_pending_record(path: &Path) -> Result<PendingSwapRecord, UpdaterError> {
             .ok_or_else(|| UpdaterError::InvalidArg("pending.json missing `to_version`".into()))?,
         kind: kind
             .ok_or_else(|| UpdaterError::InvalidArg("pending.json missing `kind`".into()))?,
+        phase: phase.unwrap_or(SwapPhase::Swapping),
         healthy_marker_path: healthy_marker_path.ok_or_else(|| {
             UpdaterError::InvalidArg("pending.json missing `healthy_marker_path`".into())
         })?,

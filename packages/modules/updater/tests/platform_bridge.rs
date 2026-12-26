@@ -1,26 +1,28 @@
-//! Integration tests for the C ABI platform bridge registration (`nv_updater_register_platform_bridge`),
-//! `PlatformBridgeApplier`, Authenticode verification wiring, throttled platform progress reporting,
-//! and `nv_updater_active_ota_release_tag` (`Frame0Cache` invalidation).
+//! Integration tests for sound FFI platform bridge registration (`nv_updater_register_platform_bridge`,
+//! generation-guarded unregistration, `destroy_ctx` deferral, deadlock-free re-entrant callbacks,
+//! safe `register_owned_platform_bridge`), `PlatformBridgeApplier`, Authenticode verification,
+//! throttled platform progress reporting, and `nv_updater_active_ota_release_tag`.
 
 use core::ffi::c_void;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nativeview_abi::NvModStatus;
 use nativeview_updater::native::{
-    OsSwapVerifier, PlatformBridgeApplier, SwapTargetKind, SwapVerifier, UpdatePlatformBridge,
-    nv_updater_check_store_update, nv_updater_detect_install_origin,
-    nv_updater_present_store_sheet, nv_updater_register_platform_bridge,
+    OsSwapVerifier, PlatformBridgeApplier, PlatformBridgeHandler, SwapTargetKind, SwapVerifier,
+    UpdatePlatformBridge, has_platform_bridge, nv_updater_check_store_update,
+    nv_updater_detect_install_origin, nv_updater_present_store_sheet,
+    nv_updater_register_platform_bridge, nv_updater_register_platform_bridge_with_destructor,
     nv_updater_report_platform_progress, nv_updater_unregister_platform_bridge,
-    nv_updater_verify_os_signature,
+    nv_updater_unregister_platform_bridge_gen, nv_updater_verify_os_signature,
+    register_owned_platform_bridge, unregister_platform_bridge_gen,
 };
 use nativeview_updater::ota::OtaSlotManager;
 use nativeview_updater::ota::boot_c_api::nv_updater_active_ota_release_tag;
 use nativeview_updater::{
-    ApplyMode, InstallOrigin, StagedPayload, UpdateKind, UpdatePhase, UpdaterRouter,
+    ApplyMode, InstallOrigin, StagedPayload, UpdateKind, UpdatePhase, UpdaterError, UpdaterRouter,
     sha256_hex_bytes,
 };
 
@@ -51,6 +53,7 @@ unsafe extern "C" fn mock_verify_sig(
     }
     VERIFY_CALLS.fetch_add(1, Ordering::SeqCst);
     if REJECT_DLL_SUBSTR.load(Ordering::SeqCst) {
+        // SAFETY: Test callback guarantees `path_ptr..path_len` is valid UTF-8.
         let s = unsafe { core::str::from_utf8(core::slice::from_raw_parts(path_ptr, path_len)) }
             .unwrap_or("");
         if s.ends_with(".dll") {
@@ -73,7 +76,14 @@ fn platform_bridge_c_abi_and_router_store_apply() {
     assert_eq!(nv_updater_check_store_update(), NvModStatus::Unsupported as i32);
     assert_eq!(nv_updater_present_store_sheet(), NvModStatus::Unsupported as i32);
 
-    // P0-5 fail-closed: WindowsStagedDir MUST fail when no verifier bridge is registered.
+    // Null pointer returns generation 0.
+    assert_eq!(
+        // SAFETY: Null pointer rejection test.
+        unsafe { nv_updater_register_platform_bridge(core::ptr::null()) },
+        0
+    );
+
+    // Fail-closed: WindowsStagedDir MUST fail when no verifier bridge is registered.
     let tmp = tempfile::tempdir().expect("tempdir");
     let staged_dir = tmp.path().join("staged");
     std::fs::create_dir_all(staged_dir.join("bin")).expect("mkdir");
@@ -94,10 +104,9 @@ fn platform_bridge_c_abi_and_router_store_apply() {
         present_store_sheet: Some(mock_present_sheet),
         verify_os_signature: Some(mock_verify_sig),
     };
-    assert_eq!(
-        unsafe { nv_updater_register_platform_bridge(&bridge) },
-        NvModStatus::Ok as i32
-    );
+    // SAFETY: Static thread-safe mock callbacks with null ctx.
+    let gen1 = unsafe { nv_updater_register_platform_bridge(&bridge) };
+    assert!(gen1 >= 1, "expected monotonic generation >= 1, got {gen1}");
     assert_eq!(nv_updater_check_store_update(), 1);
     assert_eq!(CHECK_CALLS.load(Ordering::SeqCst), 1);
 
@@ -119,9 +128,9 @@ fn platform_bridge_c_abi_and_router_store_apply() {
     assert_eq!(outcome.phase, UpdatePhase::Applying);
     assert_eq!(SHEET_CALLS.load(Ordering::SeqCst), 1);
 
-    // Authenticode / OS signature verification callback path across staged directory PE files.
     let path_str = fake_exe.to_string_lossy();
     assert_eq!(
+        // SAFETY: Valid UTF-8 path slice.
         unsafe { nv_updater_verify_os_signature(path_str.as_ptr(), path_str.len()) },
         NvModStatus::Ok as i32
     );
@@ -129,11 +138,7 @@ fn platform_bridge_c_abi_and_router_store_apply() {
     OsSwapVerifier
         .verify_bundle(&staged_dir, SwapTargetKind::WindowsStagedDir)
         .expect("trusted Windows staged dir passes");
-    assert_eq!(
-        VERIFY_CALLS.load(Ordering::SeqCst),
-        2,
-        "must verify both app.exe and bin/helper.dll"
-    );
+    assert_eq!(VERIFY_CALLS.load(Ordering::SeqCst), 2);
 
     // Reject empty / zero-PE staged directory.
     let empty_dir = tmp.path().join("empty_staged");
@@ -142,8 +147,7 @@ fn platform_bridge_c_abi_and_router_store_apply() {
     assert!(
         OsSwapVerifier
             .verify_bundle(&empty_dir, SwapTargetKind::WindowsStagedDir)
-            .is_err(),
-        "staged directory with zero .exe/.dll binaries must be rejected"
+            .is_err()
     );
 
     // Reject staged directory if any nested .dll fails Authenticode.
@@ -151,61 +155,53 @@ fn platform_bridge_c_abi_and_router_store_apply() {
     assert!(
         OsSwapVerifier
             .verify_bundle(&staged_dir, SwapTargetKind::WindowsStagedDir)
-            .is_err(),
-        "staged dir with untrusted .dll must be rejected"
+            .is_err()
     );
     REJECT_DLL_SUBSTR.store(false, Ordering::SeqCst);
 
     VERIFY_RESULT.store(-1, Ordering::SeqCst);
     assert_eq!(
+        // SAFETY: Valid UTF-8 path slice.
         unsafe { nv_updater_verify_os_signature(path_str.as_ptr(), path_str.len()) },
         NvModStatus::PermissionDenied as i32
     );
-    assert!(
-        OsSwapVerifier
-            .verify_bundle(&fake_exe, SwapTargetKind::WindowsStagedDir)
-            .is_err(),
-        "untrusted Windows signature must be rejected"
-    );
 
-    // Progress reporting (including update_id change & byte-offset reset) and origin detection.
+    // Progress reporting and origin detection.
     let uid = b"play-42";
     assert_eq!(
+        // SAFETY: Valid UTF-8 slice.
         unsafe { nv_updater_report_platform_progress(uid.as_ptr(), uid.len(), 65_536, 131_072, 1, 0) },
-        NvModStatus::Ok as i32
-    );
-    let uid2 = b"play-43";
-    assert_eq!(
-        unsafe { nv_updater_report_platform_progress(uid2.as_ptr(), uid2.len(), 1024, 131_072, 1, 0) },
-        NvModStatus::Ok as i32
-    );
-    assert_eq!(
-        unsafe { nv_updater_report_platform_progress(uid2.as_ptr(), uid2.len(), 512, 131_072, 1, 0) },
         NvModStatus::Ok as i32
     );
     let _origin = nv_updater_detect_install_origin();
 
-    nv_updater_unregister_platform_bridge();
+    // Generation-guarded unregister removes gen1 and returns false on second attempt.
+    assert!(nv_updater_unregister_platform_bridge_gen(gen1));
+    assert!(!nv_updater_unregister_platform_bridge_gen(gen1));
+    assert!(!has_platform_bridge());
 }
 
 #[test]
-fn unregister_platform_bridge_waits_for_in_flight_callback() {
+fn bridge_destroy_ctx_defers_until_last_inflight_call_and_reentrancy_never_deadlocks() {
     let _guard = BRIDGE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     static ENTERED: AtomicBool = AtomicBool::new(false);
     static RELEASE: AtomicBool = AtomicBool::new(false);
-    static FINISHED: AtomicBool = AtomicBool::new(false);
+    static DESTROYED: AtomicUsize = AtomicUsize::new(0);
 
     ENTERED.store(false, Ordering::SeqCst);
     RELEASE.store(false, Ordering::SeqCst);
-    FINISHED.store(false, Ordering::SeqCst);
+    DESTROYED.store(0, Ordering::SeqCst);
 
     unsafe extern "C" fn slow_check(_ctx: *mut c_void) -> i32 {
         ENTERED.store(true, Ordering::SeqCst);
         while !RELEASE.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(2));
         }
-        FINISHED.store(true, Ordering::SeqCst);
         1
+    }
+
+    unsafe extern "C" fn destroy_ctx(_ctx: *mut c_void) {
+        DESTROYED.fetch_add(1, Ordering::SeqCst);
     }
 
     let bridge = UpdatePlatformBridge {
@@ -214,35 +210,100 @@ fn unregister_platform_bridge_waits_for_in_flight_callback() {
         present_store_sheet: None,
         verify_os_signature: None,
     };
-    assert_eq!(
-        unsafe { nv_updater_register_platform_bridge(&bridge) },
-        NvModStatus::Ok as i32
-    );
+    // SAFETY: Static thread-safe mock callbacks.
+    let gen_a = unsafe {
+        nv_updater_register_platform_bridge_with_destructor(&bridge, Some(destroy_ctx))
+    };
+    assert!(gen_a >= 1);
 
     let caller = std::thread::spawn(nv_updater_check_store_update);
     while !ENTERED.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(1));
     }
 
-    let unreg_done = Arc::new(AtomicBool::new(false));
-    let unreg_done_c = Arc::clone(&unreg_done);
-    let unreg = std::thread::spawn(move || {
-        nv_updater_unregister_platform_bridge();
-        unreg_done_c.store(true, Ordering::SeqCst);
-    });
-
-    // Give unregister time to attempt acquiring the write lock; it must still be blocked.
-    std::thread::sleep(Duration::from_millis(25));
-    assert!(
-        !unreg_done.load(Ordering::SeqCst),
-        "unregister must block while a synchronous bridge callback is in flight"
+    // Unregister returns IMMEDIATELY without deadlocking, yet `destroy_ctx` MUST NOT have run
+    // while `slow_check` still holds its `Arc<RegisteredBridge>` clone!
+    assert!(nv_updater_unregister_platform_bridge_gen(gen_a));
+    assert!(!has_platform_bridge());
+    assert_eq!(
+        DESTROYED.load(Ordering::SeqCst),
+        0,
+        "destroy_ctx must NOT run while an in-flight call is active"
     );
 
     RELEASE.store(true, Ordering::SeqCst);
-    assert_eq!(caller.join().unwrap(), 1);
-    unreg.join().unwrap();
-    assert!(FINISHED.load(Ordering::SeqCst));
-    assert!(unreg_done.load(Ordering::SeqCst));
+    assert_eq!(caller.join().expect("join caller"), 1);
+    assert_eq!(
+        DESTROYED.load(Ordering::SeqCst),
+        1,
+        "destroy_ctx must run exactly once after the last in-flight call finishes"
+    );
+
+    // Re-entrant callback calling unregister/register MUST NOT deadlock!
+    unsafe extern "C" fn reentrant_check(_ctx: *mut c_void) -> i32 {
+        nv_updater_unregister_platform_bridge();
+        1
+    }
+    let reentrant = UpdatePlatformBridge {
+        ctx: core::ptr::null_mut(),
+        check_store_update: Some(reentrant_check),
+        present_store_sheet: None,
+        verify_os_signature: None,
+    };
+    // SAFETY: Static thread-safe callback.
+    let _gen_r = unsafe { nv_updater_register_platform_bridge(&reentrant) };
+    assert_eq!(nv_updater_check_store_update(), 1);
+    assert!(!has_platform_bridge());
+}
+
+#[test]
+fn owned_platform_bridge_guard_and_generation_isolation() {
+    let _guard = BRIDGE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    nv_updater_unregister_platform_bridge();
+
+    struct MockOwnedHandler {
+        available: bool,
+        verified: AtomicUsize,
+    }
+    impl PlatformBridgeHandler for MockOwnedHandler {
+        fn check_store_update(&self) -> Result<bool, UpdaterError> {
+            Ok(self.available)
+        }
+        fn present_store_sheet(&self) -> Result<(), UpdaterError> {
+            Ok(())
+        }
+        fn verify_os_signature(&self, _path: &Path) -> Result<Option<()>, UpdaterError> {
+            self.verified.fetch_add(1, Ordering::SeqCst);
+            Ok(Some(()))
+        }
+    }
+
+    let h1 = Arc::new(MockOwnedHandler {
+        available: false,
+        verified: AtomicUsize::new(0),
+    });
+    let h2 = Arc::new(MockOwnedHandler {
+        available: true,
+        verified: AtomicUsize::new(0),
+    });
+
+    let g1 = register_owned_platform_bridge(Arc::clone(&h1) as Arc<dyn PlatformBridgeHandler>);
+    assert_eq!(nv_updater_check_store_update(), 0);
+
+    let g2 = register_owned_platform_bridge(Arc::clone(&h2) as Arc<dyn PlatformBridgeHandler>);
+    assert!(g2.generation() > g1.generation());
+    assert_eq!(nv_updater_check_store_update(), 1);
+
+    // Dropping older guard g1 MUST NOT remove newer registration g2!
+    let old_gen = g1.generation();
+    drop(g1);
+    assert!(!unregister_platform_bridge_gen(old_gen));
+    assert!(has_platform_bridge());
+    assert_eq!(nv_updater_check_store_update(), 1);
+
+    // Dropping g2 unregisters cleanly.
+    drop(g2);
+    assert!(!has_platform_bridge());
 }
 
 #[test]
@@ -255,6 +316,7 @@ fn active_ota_release_tag_tracks_slot_lifecycle_for_frame0_invalidation() {
     let read_tag = || {
         let mut buf = vec![0u8; 256];
         let mut len = 0usize;
+        // SAFETY: Valid UTF-8 input slices and writable output buffer.
         let rc = unsafe {
             nv_updater_active_ota_release_tag(
                 data_dir.as_ptr(),

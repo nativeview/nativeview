@@ -43,10 +43,14 @@ pub struct HostAbiInfo {
 
 impl Default for HostAbiInfo {
     fn default() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        let table_schema_hash = nativeview_tables::tables::core_tables_schema_hash();
+        #[cfg(target_arch = "wasm32")]
+        let table_schema_hash = 0;
         Self {
             nv_abi_version: nativeview_abi::NV_ABI_VERSION,
-            guest_abi_version: 1,
-            table_schema_hash: 0,
+            guest_abi_version: nativeview_abi::NV_GUEST_ABI_VERSION,
+            table_schema_hash,
             installed_modules: Vec::new(),
         }
     }
@@ -87,10 +91,49 @@ impl CheckContext {
     }
 }
 
-/// Abstract feed fetcher injected into built-in HTTP/file/mock [`UpdateProvider`]s.
+/// Abstract feed fetcher injected into built-in HTTP/file/mock [`UpdateProvider`]s and
+/// [`DefaultPayloadStager`](crate::native::stager::DefaultPayloadStager).
 pub trait FeedFetcher: Send + Sync {
     /// Fetches raw manifest bytes from `url`, refusing responses larger than `max_bytes`.
     fn fetch_bytes(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, UpdaterError>;
+
+    /// Downloads `url` to `dest`, enforcing `max_bytes`, checking `cancel`, and reporting
+    /// `(bytes_downloaded, total_bytes)` progress.
+    ///
+    /// Returns the total number of bytes written to `dest`.
+    fn download_to_file(
+        &self,
+        url: &str,
+        dest: &Path,
+        max_bytes: u64,
+        cancel: &AtomicBool,
+        on_progress: &dyn Fn(u64, Option<u64>),
+    ) -> Result<u64, UpdaterError> {
+        use std::sync::atomic::Ordering;
+
+        crate::crypto::validate_update_url("download_url", url)?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(UpdaterError::Cancelled);
+        }
+        let cap = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+        let bytes = self.fetch_bytes(url, cap)?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(UpdaterError::Cancelled);
+        }
+        let len = bytes.len() as u64;
+        if len > max_bytes {
+            return Err(UpdaterError::PayloadTooLarge {
+                actual: len,
+                max: max_bytes,
+            });
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(dest, &bytes)?;
+        on_progress(len, Some(len));
+        Ok(len)
+    }
 }
 
 /// Progress callback invoked by a [`PayloadStager`]: `(bytes_downloaded, total_bytes, is_delta)`.
@@ -238,10 +281,26 @@ impl UpdaterRouter {
 
     /// Evaluates eligible providers in order and selects the best non-blacklisted candidate.
     pub fn check(&self, ctx: &CheckContext) -> Result<Option<UpdateInfo>, UpdaterError> {
+        self.check_with_native(ctx, ctx)
+    }
+
+    /// Evaluates eligible providers using independent OTA (`ota_ctx`) and native (`native_ctx`)
+    /// release identity contexts so an app running OTA `2.0.0` (seq `100`) on native `1.0.0`
+    /// (seq `1`) evaluates native updates and deltas against its native identity.
+    pub fn check_with_native(
+        &self,
+        ota_ctx: &CheckContext,
+        native_ctx: &CheckContext,
+    ) -> Result<Option<UpdateInfo>, UpdaterError> {
         let mut best: Option<UpdateInfo> = None;
         let mut last_err: Option<UpdaterError> = None;
 
         for provider in &self.providers {
+            let is_ota_provider = provider
+                .supported_kinds()
+                .iter()
+                .any(|k| matches!(k, UpdateKind::Ota | UpdateKind::WebServiceWorker));
+            let ctx = if is_ota_provider { ota_ctx } else { native_ctx };
             if !provider_matches_options(provider.supported_kinds(), &ctx.options) {
                 continue;
             }

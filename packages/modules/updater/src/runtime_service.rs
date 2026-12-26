@@ -8,6 +8,7 @@ use nativeview_abi::{
     dispatch_rust_async_wire, dispatch_rust_sync_wire,
 };
 
+use crate::config::build_production_engine_or_failed;
 use crate::direct::DirectUpdaterEngine;
 use crate::spec::wire::{dispatch_updater_wire, dispatch_updater_wire_async};
 use crate::spec::{
@@ -21,7 +22,14 @@ pub type UpdaterRuntimeServiceOps = RustServiceOps;
 /// Owned [`RustServiceHandle`] for registering a [`DirectUpdaterEngine`] into `libnv_runtime`.
 pub type UpdaterRuntimeServiceHandle = RustServiceHandle;
 
-/// Builds a [`RustServiceHandle`] backed by `engine`.
+/// Builds a [`RustServiceHandle`] backed by the shared production engine factory
+/// ([`build_production_engine_or_failed`]).
+#[must_use]
+pub fn updater_runtime_service() -> RustServiceHandle {
+    updater_runtime_service_with_engine(build_production_engine_or_failed())
+}
+
+/// Builds a [`RustServiceHandle`] backed by an explicit `engine`.
 #[must_use]
 pub fn updater_runtime_service_with_engine(engine: Arc<DirectUpdaterEngine>) -> RustServiceHandle {
     RustServiceHandle::new(
@@ -97,6 +105,12 @@ pub unsafe extern "C" fn wire_to_direct_updater_service(
 }
 
 static UPDATER_SERVICE_SLOT: Mutex<Option<RustServiceHandle>> = Mutex::new(None);
+
+/// Registers the shared production [`DirectUpdaterEngine`] in the process-wide Direct-FFI
+/// registries using [`build_production_engine_or_failed`].
+pub fn register_production_updater_direct_service() -> NvModStatus {
+    register_updater_direct_service(build_production_engine_or_failed())
+}
 
 /// Registers `engine` in the process-wide Direct-FFI registries.
 pub fn register_updater_direct_service(engine: Arc<DirectUpdaterEngine>) -> NvModStatus {

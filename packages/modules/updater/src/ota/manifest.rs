@@ -264,20 +264,20 @@ pub fn parse_and_verify_ota_payload(
         });
     }
 
-    let wasm_sha256 = wasm_sha256
-        .ok_or_else(|| UpdaterError::InvalidArg("ota manifest missing `wasm_sha256`".into()))?
-        .to_ascii_lowercase();
+    let mut wasm_sha256 = wasm_sha256
+        .ok_or_else(|| UpdaterError::InvalidArg("ota manifest missing `wasm_sha256`".into()))?;
+    wasm_sha256.make_ascii_lowercase();
     if !is_sha256_hex(&wasm_sha256) {
         return Err(UpdaterError::InvalidArg(format!(
             "ota manifest invalid `wasm_sha256`: `{wasm_sha256}`"
         )));
     }
     let assets_sha256 = match assets_sha256 {
-        Some(raw) => {
-            let norm = raw.to_ascii_lowercase();
+        Some(mut norm) => {
+            norm.make_ascii_lowercase();
             if !is_sha256_hex(&norm) {
                 return Err(UpdaterError::InvalidArg(format!(
-                    "ota manifest invalid `assets_sha256`: `{raw}`"
+                    "ota manifest invalid `assets_sha256`: `{norm}`"
                 )));
             }
             Some(norm)

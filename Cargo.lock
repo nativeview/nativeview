@@ -9573,12 +9573,15 @@ name = "nativeview-updater"
 version = "0.2.0"
 dependencies = [
  "nativeview-abi",
+ "nativeview-assets",
  "nativeview-codec",
  "nativeview-codegen",
  "nativeview-hash",
+ "nativeview-http",
  "nativeview-hybrid-macros",
  "nativeview-module-build",
  "nativeview-resources",
+ "nativeview-tables",
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "ring",

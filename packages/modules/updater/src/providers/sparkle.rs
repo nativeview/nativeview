@@ -458,6 +458,7 @@ impl UpdateProvider for SparkleAppcastProvider {
     }
 
     fn check(&self, ctx: &CheckContext) -> Result<Option<UpdateInfo>, UpdaterError> {
+        validate_update_url("appcast_url", &self.appcast_url)?;
         let raw = self
             .fetcher
             .fetch_bytes(&self.appcast_url, MAX_MANIFEST_BYTES as usize)?;

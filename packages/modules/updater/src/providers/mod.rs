@@ -9,4 +9,8 @@ pub mod tauri;
 
 pub use manifest::{NvManifestMode, NvManifestProvider, SignedEnvelope, parse_signed_envelope};
 pub use sparkle::{SparkleAppcastProvider, SparkleEnclosure, SparkleItem, parse_appcast_xml};
-pub use tauri::{TauriJsonProvider, TauriManifest, TauriPlatformEntry, parse_tauri_manifest};
+pub use tauri::{
+    ParsedTauriSignature, TauriJsonProvider, TauriManifest, TauriPlatformEntry,
+    parse_tauri_manifest, parse_tauri_or_minisign_signature, sign_minisign_prehashed_from_seed,
+    verify_tauri_or_minisign_signature,
+};

@@ -156,8 +156,9 @@ impl TauriJsonProvider {
         &self.trusted_keys
     }
 
-    /// Verifies downloaded payload bytes against the carried Tauri signature (`Ed25519` raw base64
-    /// or Minisign `Ed` signature envelope) using the configured trusted public key(s).
+    /// Verifies downloaded payload bytes against the carried Tauri signature (`Ed25519` raw base64,
+    /// Minisign legacy `Ed`, or Minisign prehashed `ED` with `BLAKE2b-512` + `trusted comment:`)
+    /// using the configured trusted public key(s).
     pub fn verify_downloaded_payload(
         &self,
         info: &UpdateInfo,
@@ -171,8 +172,7 @@ impl TauriJsonProvider {
         let raw_sig = info.signature.as_deref().ok_or_else(|| {
             UpdaterError::InvalidSignature("tauri update missing `signature`".into())
         })?;
-        let ed_sig_b64 = extract_tauri_ed25519_sig_b64(raw_sig)?;
-        verify_ed25519_raw(&self.trusted_keys, payload, &ed_sig_b64)
+        verify_tauri_or_minisign_signature(&self.trusted_keys, payload, raw_sig)
     }
 
     /// Parses and evaluates raw Tauri `latest.json` bytes against `ctx`.
@@ -207,7 +207,7 @@ impl TauriJsonProvider {
                     "tauri platform entry missing required `signature`".into(),
                 )
             })?;
-            let _ = extract_tauri_ed25519_sig_b64(sig)?;
+            let _ = parse_tauri_or_minisign_signature(sig)?;
         }
 
         let published_at_unix_s = manifest
@@ -257,6 +257,7 @@ impl UpdateProvider for TauriJsonProvider {
     }
 
     fn check(&self, ctx: &CheckContext) -> Result<Option<UpdateInfo>, UpdaterError> {
+        validate_update_url("endpoint_url", &self.endpoint_url)?;
         let raw = self
             .fetcher
             .fetch_bytes(&self.endpoint_url, MAX_MANIFEST_BYTES as usize)?;
@@ -264,36 +265,226 @@ impl UpdateProvider for TauriJsonProvider {
     }
 }
 
-/// Extracts a normalized base64 64-byte raw Ed25519 signature from either:
-/// 1. Direct base64-encoded 64-byte Ed25519 signature, or
-/// 2. Base64-encoded Minisign signature text (`untrusted comment: ...\n<base64(Ed || keyid[8] || sig[64])>`).
-fn extract_tauri_ed25519_sig_b64(raw_sig: &str) -> Result<String, UpdaterError> {
+/// Parsed Tauri/Minisign signature supporting raw 64-byte Ed25519, legacy Minisign `Ed`, and
+/// current Minisign `ED` (prehashed BLAKE2b-512 + required `trusted comment:` global signature).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParsedTauriSignature {
+    /// Raw 64-byte Ed25519 signature over the payload.
+    RawEd25519([u8; 64]),
+    /// Standard Minisign signature (`Ed` legacy or `ED` prehashed BLAKE2b-512).
+    Minisign {
+        /// `true` for `ED` (BLAKE2b-512 prehashed), `false` for legacy `Ed`.
+        prehashed: bool,
+        /// 8-byte Minisign key identifier from the signature packet.
+        key_id: [u8; 8],
+        /// 64-byte primary Ed25519 signature over `payload` (`Ed`) or `BLAKE2b-512(payload)` (`ED`).
+        signature: [u8; 64],
+        /// Optional `(trusted_comment_body, global_signature)` verified over `signature || comment`.
+        /// Mandatory for `ED`.
+        trusted: Option<(String, [u8; 64])>,
+    },
+}
+
+/// Parses a Tauri signature (raw 64-byte base64 Ed25519, base64-wrapped Minisign text, or plain
+/// Minisign 4-line text).
+pub fn parse_tauri_or_minisign_signature(raw_sig: &str) -> Result<ParsedTauriSignature, UpdaterError> {
     let trimmed = raw_sig.trim();
+    if trimmed.starts_with("untrusted comment:") {
+        return parse_minisign_text(trimmed);
+    }
     let decoded = base64::decode(trimmed).map_err(|e| {
         UpdaterError::InvalidSignature(format!("invalid base64 tauri signature: {e}"))
     })?;
     if decoded.len() == 64 {
-        return Ok(trimmed.to_owned());
+        let mut sig = [0u8; 64];
+        sig.copy_from_slice(&decoded);
+        return Ok(ParsedTauriSignature::RawEd25519(sig));
     }
-    if let Ok(text) = core::str::from_utf8(&decoded) {
-        let mut lines = text.lines();
-        let first = lines.next().unwrap_or("");
-        let second = lines.next().unwrap_or("").trim();
-        if first.starts_with("untrusted comment:") && !second.is_empty() {
-            let sig_packet = base64::decode(second).map_err(|e| {
-                UpdaterError::InvalidSignature(format!("invalid minisign signature packet: {e}"))
-            })?;
-            // Standard Minisign pure Ed25519 packet: 2-byte alg ("Ed") + 8-byte keyid + 64-byte sig.
-            if sig_packet.len() == 74 && &sig_packet[0..2] == b"Ed" {
-                let mut b64 = String::new();
-                base64::encode_into(&sig_packet[10..74], &mut b64);
-                return Ok(b64);
-            }
-        }
+    if let Ok(text) = core::str::from_utf8(&decoded)
+        && text.trim_start().starts_with("untrusted comment:")
+    {
+        return parse_minisign_text(text.trim_start());
     }
     Err(UpdaterError::InvalidSignature(
-        "tauri signature must be a 64-byte base64 Ed25519 or Minisign `Ed` signature".into(),
+        "tauri signature must be a 64-byte base64 Ed25519 or Minisign `Ed`/`ED` signature".into(),
     ))
+}
+
+fn parse_minisign_text(text: &str) -> Result<ParsedTauriSignature, UpdaterError> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.len() < 2 || !lines[0].starts_with("untrusted comment:") {
+        return Err(UpdaterError::InvalidSignature(
+            "invalid minisign signature header".into(),
+        ));
+    }
+    let sig_packet = base64::decode(lines[1].trim()).map_err(|e| {
+        UpdaterError::InvalidSignature(format!("invalid minisign signature packet: {e}"))
+    })?;
+    if sig_packet.len() != 74 {
+        return Err(UpdaterError::InvalidSignature(format!(
+            "invalid minisign signature packet length: expected 74, got {}",
+            sig_packet.len()
+        )));
+    }
+    let prehashed = match &sig_packet[0..2] {
+        b"Ed" => false,
+        b"ED" => true,
+        other => {
+            return Err(UpdaterError::InvalidSignature(format!(
+                "unsupported minisign signature algorithm {:02x?}",
+                other
+            )));
+        }
+    };
+    let mut key_id = [0u8; 8];
+    key_id.copy_from_slice(&sig_packet[2..10]);
+    let mut signature = [0u8; 64];
+    signature.copy_from_slice(&sig_packet[10..74]);
+
+    let trusted = if lines.len() >= 3 {
+        let comment = lines[2].strip_prefix("trusted comment: ").ok_or_else(|| {
+            UpdaterError::InvalidSignature(
+                "minisign line 3 must begin with `trusted comment: `".into(),
+            )
+        })?;
+        let global_line = lines.get(3).ok_or_else(|| {
+            UpdaterError::InvalidSignature(
+                "minisign signature missing global signature line 4".into(),
+            )
+        })?;
+        let global_bytes = base64::decode(global_line.trim()).map_err(|e| {
+            UpdaterError::InvalidSignature(format!("invalid minisign global signature: {e}"))
+        })?;
+        let global_sig: [u8; 64] = global_bytes.try_into().map_err(|v: Vec<u8>| {
+            UpdaterError::InvalidSignature(format!(
+                "minisign global signature must be 64 bytes, got {}",
+                v.len()
+            ))
+        })?;
+        Some((comment.to_owned(), global_sig))
+    } else if prehashed {
+        return Err(UpdaterError::InvalidSignature(
+            "minisign `ED` prehashed signature requires `trusted comment:` and global signature"
+                .into(),
+        ));
+    } else {
+        None
+    };
+
+    Ok(ParsedTauriSignature::Minisign {
+        prehashed,
+        key_id,
+        signature,
+        trusted,
+    })
+}
+
+/// Verifies `payload` against a raw Ed25519 or Minisign `Ed`/`ED` signature using `keys`.
+pub fn verify_tauri_or_minisign_signature(
+    keys: &[TrustedPublicKey],
+    payload: &[u8],
+    raw_sig: &str,
+) -> Result<(), UpdaterError> {
+    use ring::signature::{ED25519, UnparsedPublicKey};
+
+    if keys.is_empty() {
+        return Err(UpdaterError::InvalidSignature(
+            "no trusted Ed25519 public keys configured".into(),
+        ));
+    }
+    let parsed = parse_tauri_or_minisign_signature(raw_sig)?;
+    match parsed {
+        ParsedTauriSignature::RawEd25519(sig) => {
+            let mut b64 = String::new();
+            base64::encode_into(&sig, &mut b64);
+            verify_ed25519_raw(keys, payload, &b64)
+        }
+        ParsedTauriSignature::Minisign {
+            prehashed,
+            signature,
+            trusted,
+            ..
+        } => {
+            let prehash_buf;
+            let primary_msg: &[u8] = if prehashed {
+                prehash_buf = crate::blake2b::blake2b_512(payload);
+                &prehash_buf
+            } else {
+                payload
+            };
+            let global_msg = trusted.as_ref().map(|(comment, _)| {
+                let mut msg = Vec::with_capacity(64 + comment.len());
+                msg.extend_from_slice(&signature);
+                msg.extend_from_slice(comment.as_bytes());
+                msg
+            });
+
+            for key in keys {
+                let verifier = UnparsedPublicKey::new(&ED25519, &key.public_key);
+                if verifier.verify(primary_msg, &signature).is_ok() {
+                    if let (Some((_, global_sig)), Some(gmsg)) = (&trusted, &global_msg) {
+                        if verifier.verify(gmsg, global_sig).is_ok() {
+                            return Ok(());
+                        }
+                    } else {
+                        return Ok(());
+                    }
+                }
+            }
+            Err(UpdaterError::InvalidSignature(
+                "minisign signature verification failed".into(),
+            ))
+        }
+    }
+}
+
+/// Signs `payload` in current Minisign `ED` prehashed format (`BLAKE2b-512` + `trusted comment:`
+/// + global signature), returning `(base64_minisign_text, public_key)`.
+pub fn sign_minisign_prehashed_from_seed(
+    seed: &[u8; 32],
+    key_id: [u8; 8],
+    payload: &[u8],
+    untrusted_comment: &str,
+    trusted_comment: &str,
+) -> Result<(String, [u8; 32]), UpdaterError> {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    let kp = Ed25519KeyPair::from_seed_unchecked(seed).map_err(|_| {
+        UpdaterError::InvalidArg("failed to construct Ed25519 keypair from seed".into())
+    })?;
+    let digest = crate::blake2b::blake2b_512(payload);
+    let primary_sig = kp.sign(&digest);
+
+    let mut packet = Vec::with_capacity(74);
+    packet.extend_from_slice(b"ED");
+    packet.extend_from_slice(&key_id);
+    packet.extend_from_slice(primary_sig.as_ref());
+    let mut line2 = String::new();
+    base64::encode_into(&packet, &mut line2);
+
+    let mut global_msg = Vec::with_capacity(64 + trusted_comment.len());
+    global_msg.extend_from_slice(primary_sig.as_ref());
+    global_msg.extend_from_slice(trusted_comment.as_bytes());
+    let global_sig = kp.sign(&global_msg);
+    let mut line4 = String::new();
+    base64::encode_into(global_sig.as_ref(), &mut line4);
+
+    let text = format!(
+        "untrusted comment: {untrusted_comment}\n{line2}\ntrusted comment: {trusted_comment}\n{line4}\n"
+    );
+    let mut encoded = String::new();
+    base64::encode_into(text.as_bytes(), &mut encoded);
+
+    let pub_bytes: [u8; 32] = kp
+        .public_key()
+        .as_ref()
+        .try_into()
+        .map_err(|_| UpdaterError::StateError("unexpected Ed25519 public key length".into()))?;
+    Ok((encoded, pub_bytes))
 }
 
 fn tauri_target_aliases(nve_target: &str) -> &'static [&'static str] {

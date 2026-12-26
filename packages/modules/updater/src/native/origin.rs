@@ -196,10 +196,8 @@ fn find_macos_bundle_contents(exe_path: &Path) -> Option<PathBuf> {
 /// Returns `true` when `path` resides under a Windows `WindowsApps` package directory.
 #[must_use]
 pub fn is_windows_apps_path(path: &Path) -> bool {
-    let normalized = path
-        .to_string_lossy()
-        .replace('/', "\\")
-        .to_ascii_lowercase();
+    let mut normalized = path.to_string_lossy().replace('/', "\\");
+    normalized.make_ascii_lowercase();
     normalized.contains("\\windowsapps\\")
 }
 
@@ -212,7 +210,8 @@ fn detect_windows_origin(probe: &dyn OriginProbe) -> InstallOrigin {
         };
     }
     if let Some(exe_path) = probe.exe_path() {
-        let normalized = exe_path.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+        let mut normalized = exe_path.to_string_lossy().replace('/', "\\");
+        normalized.make_ascii_lowercase();
         if normalized.contains("\\scoop\\apps\\") || normalized.contains("\\scoop\\shims\\") {
             return InstallOrigin::Scoop;
         }

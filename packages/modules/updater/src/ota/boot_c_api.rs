@@ -1,13 +1,15 @@
 //! Minimal C ABI boot-resolution and health-confirmation entry points for native hosts.
 //!
 //! Lets Swift, Kotlin, and C++ hosts resolve the active/pending OTA slot and confirm boot health
-//! in ~5 lines without duplicating any slot logic (`HOST_PROD_LOC`).
+//! (including generation-bound [`BootToken`] verification via `nv_updater_mark_healthy_token`)
+//! without duplicating any slot logic (`HOST_PROD_LOC`).
 
 use core::slice;
 
 use nativeview_abi::{NvHostStatus, NvModStatus};
 
-use crate::ota::slots::OtaSlotManager;
+use crate::error::updater_error_to_status;
+use crate::ota::slots::{BootToken, OtaSlotManager, SlotId};
 
 /// Flag bit set in `out_flags` when the resolved boot slot is an OTA slot (rather than embedded).
 pub const NV_UPDATER_BOOT_FLAG_OTA_SLOT: u32 = 1 << 0;
@@ -35,6 +37,63 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_slot(
     out_assets_dir_cap: usize,
     out_assets_dir_len: *mut usize,
     out_flags: *mut u32,
+) -> i32 {
+    // SAFETY: Forwarded C-ABI contract with null optional token output buffers.
+    unsafe {
+        nv_updater_boot_resolve_slot_token(
+            app_data_dir_ptr,
+            app_data_dir_len,
+            native_version_ptr,
+            native_version_len,
+            native_fingerprint_ptr,
+            native_fingerprint_len,
+            out_wasm_path_buf,
+            out_wasm_path_cap,
+            out_wasm_path_len,
+            out_assets_dir_buf,
+            out_assets_dir_cap,
+            out_assets_dir_len,
+            out_flags,
+            core::ptr::null_mut(),
+            0,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            0,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+        )
+    }
+}
+
+/// Like [`nv_updater_boot_resolve_slot`], additionally returning the generation-bound [`BootToken`]
+/// fields (`out_slot_*`, `out_update_id_*`, `out_generation`) for [`nv_updater_mark_healthy_token`].
+///
+/// # Safety
+/// All non-null input pointers must point to valid UTF-8 byte slices of their respective lengths,
+/// and all non-null output pointers must be valid for writes up to their declared capacities.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn nv_updater_boot_resolve_slot_token(
+    app_data_dir_ptr: *const u8,
+    app_data_dir_len: usize,
+    native_version_ptr: *const u8,
+    native_version_len: usize,
+    native_fingerprint_ptr: *const u8,
+    native_fingerprint_len: usize,
+    out_wasm_path_buf: *mut u8,
+    out_wasm_path_cap: usize,
+    out_wasm_path_len: *mut usize,
+    out_assets_dir_buf: *mut u8,
+    out_assets_dir_cap: usize,
+    out_assets_dir_len: *mut usize,
+    out_flags: *mut u32,
+    out_slot_buf: *mut u8,
+    out_slot_cap: usize,
+    out_slot_len: *mut usize,
+    out_update_id_buf: *mut u8,
+    out_update_id_cap: usize,
+    out_update_id_len: *mut usize,
+    out_generation: *mut u64,
 ) -> i32 {
     // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
     let Ok(app_data_dir) = (unsafe { read_utf8(app_data_dir_ptr, app_data_dir_len) }) else {
@@ -118,6 +177,12 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_slot(
             *out_flags = flags;
         }
     }
+    if !out_generation.is_null() {
+        // SAFETY: Non-null caller output pointer for a single `u64`.
+        unsafe {
+            *out_generation = resolved.boot_token.generation;
+        }
+    }
 
     let wasm_str = resolved
         .wasm_path
@@ -157,10 +222,39 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_slot(
         return NvHostStatus::BufferTooSmall as i32;
     }
 
+    if !out_slot_buf.is_null() || !out_slot_len.is_null() {
+        let slot_str = resolved.boot_token.slot.map_or("", SlotId::as_str);
+        // SAFETY: Caller provided output buffer and/or length pointer per C-ABI contract.
+        if unsafe {
+            write_out_bytes(slot_str.as_bytes(), out_slot_buf, out_slot_cap, out_slot_len)
+        }
+        .is_err()
+        {
+            return NvHostStatus::BufferTooSmall as i32;
+        }
+    }
+    if !out_update_id_buf.is_null() || !out_update_id_len.is_null() {
+        // SAFETY: Caller provided output buffer and/or length pointer per C-ABI contract.
+        if unsafe {
+            write_out_bytes(
+                resolved.boot_token.update_id.as_bytes(),
+                out_update_id_buf,
+                out_update_id_cap,
+                out_update_id_len,
+            )
+        }
+        .is_err()
+        {
+            return NvHostStatus::BufferTooSmall as i32;
+        }
+    }
+
     NvModStatus::Ok as i32
 }
 
 /// Marks the currently booted OTA slot healthy and clears pending crash-rollback counters.
+///
+/// Rejects freshly staged pending slots with `boot_attempts == 0`.
 ///
 /// # Safety
 /// All input pointers must point to valid UTF-8 byte slices of their respective lengths.
@@ -193,7 +287,74 @@ pub unsafe extern "C" fn nv_updater_mark_healthy(
     };
     match mgr.mark_healthy() {
         Ok(_) => NvModStatus::Ok as i32,
-        Err(_) => NvModStatus::IoError as i32,
+        Err(err) => updater_error_to_status(&err) as i32,
+    }
+}
+
+/// Marks the booted OTA slot healthy strictly when `(slot, update_id, generation)` matches the
+/// [`BootToken`] returned by [`nv_updater_boot_resolve_slot_token`] and `boot_attempts >= 1`.
+///
+/// Pass `slot_len == 0` for the embedded bundle slot, or `"a"` / `"b"` for an OTA slot.
+///
+/// # Safety
+/// All non-null input pointers must point to valid UTF-8 byte slices of their respective lengths.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn nv_updater_mark_healthy_token(
+    app_data_dir_ptr: *const u8,
+    app_data_dir_len: usize,
+    native_version_ptr: *const u8,
+    native_version_len: usize,
+    native_fingerprint_ptr: *const u8,
+    native_fingerprint_len: usize,
+    slot_ptr: *const u8,
+    slot_len: usize,
+    update_id_ptr: *const u8,
+    update_id_len: usize,
+    generation: u64,
+) -> i32 {
+    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
+    let Ok(app_data_dir) = (unsafe { read_utf8(app_data_dir_ptr, app_data_dir_len) }) else {
+        return NvModStatus::InvalidArg as i32;
+    };
+    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
+    let Ok(native_version) = (unsafe { read_utf8(native_version_ptr, native_version_len) }) else {
+        return NvModStatus::InvalidArg as i32;
+    };
+    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
+    let Ok(native_fingerprint) =
+        (unsafe { read_utf8(native_fingerprint_ptr, native_fingerprint_len) })
+    else {
+        return NvModStatus::InvalidArg as i32;
+    };
+    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
+    let Ok(slot_str) = (unsafe { read_utf8(slot_ptr, slot_len) }) else {
+        return NvModStatus::InvalidArg as i32;
+    };
+    // SAFETY: Caller upholds the C-ABI pointer/length contract documented above.
+    let Ok(update_id) = (unsafe { read_utf8(update_id_ptr, update_id_len) }) else {
+        return NvModStatus::InvalidArg as i32;
+    };
+
+    let slot = if slot_str.is_empty() {
+        None
+    } else if let Some(parsed) = SlotId::parse(slot_str) {
+        Some(parsed)
+    } else {
+        return NvModStatus::InvalidArg as i32;
+    };
+
+    let Ok(mut mgr) = OtaSlotManager::open(app_data_dir, native_version, native_fingerprint) else {
+        return NvModStatus::IoError as i32;
+    };
+    let token = BootToken {
+        slot,
+        update_id: update_id.to_owned(),
+        generation,
+    };
+    match mgr.mark_healthy_with_token(&token) {
+        Ok(_) => NvModStatus::Ok as i32,
+        Err(err) => updater_error_to_status(&err) as i32,
     }
 }
 
@@ -237,7 +398,10 @@ pub unsafe extern "C" fn nv_updater_active_ota_release_tag(
     let tag = st
         .pending_slot
         .or(st.active_slot)
-        .and_then(|slot| st.slot_meta(slot).map(|m| format!("{}:{}:{}", slot.as_str(), m.update_id, m.sequence)))
+        .and_then(|slot| {
+            st.slot_meta(slot)
+                .map(|m| format!("{}:{}:{}", slot.as_str(), m.update_id, m.sequence))
+        })
         .unwrap_or_default();
 
     // SAFETY: Caller provided output buffer and length pointer per C-ABI contract.

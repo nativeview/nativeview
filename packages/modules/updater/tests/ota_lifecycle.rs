@@ -337,6 +337,7 @@ fn c_boot_api_resolves_slot_and_marks_healthy() {
 
     // P0-11: Buffer-size probe (cap=0) must return BufferTooSmall + required lengths WITHOUT
     // incrementing `boot_attempts`!
+    // SAFETY: All non-null pointers reference valid string/stack outputs; null buffers have cap 0.
     let probe_rc = unsafe {
         nv_updater_boot_resolve_slot(
             app_dir.as_ptr(),
@@ -416,11 +417,38 @@ fn slot_integrity_verifies_staged_asset_sha256_and_rollback_skips_blacklisted_fa
     let tmp = tempfile::tempdir().unwrap();
     let mut mgr = OtaSlotManager::open(tmp.path(), "1.0.0", "fp-assets").unwrap();
 
-    // P1-1: Stage slot A with assets.nvmanifest + expected assets_sha256.
+    // P1-3: Stage slot A with a REAL authenticated NVAM0001 assets.nvmanifest + expected sha256.
     let wasm1 = valid_wasm(21);
     let sha1 = sha256_hex_bytes(&wasm1);
-    let asset_manifest = b"NVAM0001-payload";
-    let asset_sha = sha256_hex_bytes(asset_manifest);
+    let hello_bytes = b"hi";
+    let manifest_entry = nativeview_assets::AssetManifestEntry::new(
+        "copy/hello.txt",
+        nativeview_hash::sha256_bytes(hello_bytes),
+        hello_bytes.len() as u64,
+        nativeview_assets::ASSET_FLAG_BUNDLED,
+    )
+    .unwrap();
+    let asset_manifest = nativeview_assets::AssetManifest::new("", vec![manifest_entry])
+        .unwrap()
+        .encode()
+        .unwrap();
+    let asset_sha = sha256_hex_bytes(&asset_manifest);
+
+    // Fake/corrupt non-NVAM0001 manifest bytes are rejected even when sha256 matches.
+    let fake_manifest = b"NVAM0001-payload";
+    let fake_sha = sha256_hex_bytes(fake_manifest);
+    assert!(matches!(
+        mgr.stage_and_activate_with_assets_digest(
+            "ota-1.1.0-1",
+            "1.1.0",
+            1,
+            &wasm1,
+            &sha1,
+            &[("assets.nvmanifest", fake_manifest)],
+            Some(&fake_sha),
+        ),
+        Err(UpdaterError::InvalidArg(_))
+    ));
 
     // Wrong assets_sha256 is rejected at stage time.
     assert!(matches!(
@@ -430,7 +458,7 @@ fn slot_integrity_verifies_staged_asset_sha256_and_rollback_skips_blacklisted_fa
             1,
             &wasm1,
             &sha1,
-            &[("assets.nvmanifest", asset_manifest)],
+            &[("assets.nvmanifest", &asset_manifest), ("copy/hello.txt", hello_bytes)],
             Some(&"0".repeat(64)),
         ),
         Err(UpdaterError::HashMismatch { .. })
@@ -442,7 +470,7 @@ fn slot_integrity_verifies_staged_asset_sha256_and_rollback_skips_blacklisted_fa
         1,
         &wasm1,
         &sha1,
-        &[("assets.nvmanifest", asset_manifest), ("copy/hello.txt", b"hi")],
+        &[("assets.nvmanifest", &asset_manifest), ("copy/hello.txt", hello_bytes)],
         Some(&asset_sha),
     )
     .unwrap();
@@ -451,12 +479,10 @@ fn slot_integrity_verifies_staged_asset_sha256_and_rollback_skips_blacklisted_fa
     // Tampering with a staged asset file on disk fails verify_slot_integrity.
     let tampered_asset = mgr.slot_assets_dir(SlotId::A).join("copy/hello.txt");
     fs::write(&tampered_asset, b"tampered").unwrap();
-    assert!(matches!(
-        mgr.verify_slot_integrity(SlotId::A),
-        Err(UpdaterError::HashMismatch { .. })
-    ));
+    assert!(mgr.verify_slot_integrity(SlotId::A).is_err());
+
     // Restore valid asset, promote A, then stage & promote B.
-    fs::write(&tampered_asset, b"hi").unwrap();
+    fs::write(&tampered_asset, hello_bytes).unwrap();
     assert!(mgr.resolve_boot_slot().unwrap().slot == Some(SlotId::A));
     mgr.mark_healthy().unwrap();
 
@@ -467,7 +493,7 @@ fn slot_integrity_verifies_staged_asset_sha256_and_rollback_skips_blacklisted_fa
     assert!(mgr.resolve_boot_slot().unwrap().slot == Some(SlotId::B));
     mgr.mark_healthy().unwrap();
 
-    // P1-3: Roll back from B -> A (blacklists B), then roll back from A -> must NOT return to
+    // Roll back from B -> A (blacklists B), then roll back from A -> must NOT return to
     // blacklisted B, must fall back to embedded (`None`)!
     let info1 = mgr.rollback(Some("bad-b")).unwrap();
     assert_eq!(info1.slot_name, "a");

@@ -9,6 +9,8 @@ use nativeview_abi::NvModStatus;
 pub enum UpdaterError {
     /// Input argument, URL, version, or manifest structure is invalid.
     InvalidArg(String),
+    /// Runtime updater configuration (`nv_updater_config.json`) is missing required fields or invalid.
+    InvalidConfig(String),
     /// Manifest or payload exceeds configured `UPDATER_POLICY` byte limits.
     PayloadTooLarge {
         /// Actual byte length encountered.
@@ -63,6 +65,7 @@ impl fmt::Display for UpdaterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidArg(msg) => write!(f, "invalid argument: {msg}"),
+            Self::InvalidConfig(msg) => write!(f, "invalid updater configuration: {msg}"),
             Self::PayloadTooLarge { actual, max } => {
                 write!(f, "payload size {actual} exceeds policy limit {max}")
             }
@@ -107,7 +110,9 @@ impl From<nativeview_codec::json::JsonError> for UpdaterError {
 #[must_use]
 pub const fn updater_error_to_status(err: &UpdaterError) -> NvModStatus {
     match err {
-        UpdaterError::InvalidArg(_) | UpdaterError::PayloadTooLarge { .. } => {
+        UpdaterError::InvalidArg(_)
+        | UpdaterError::InvalidConfig(_)
+        | UpdaterError::PayloadTooLarge { .. } => {
             NvModStatus::InvalidArg
         }
         UpdaterError::InvalidSignature(_)

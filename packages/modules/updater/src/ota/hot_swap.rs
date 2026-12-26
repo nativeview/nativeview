@@ -1,5 +1,8 @@
-//! Live in-process WASM + [`AssetSourceChain`] OTA hot-swap coordinator with state snapshot /
-//! restore and automatic rollback on trap before `mark_healthy()`.
+//! Transactional live in-process WASM + [`AssetSourceChain`] OTA hot-swap coordinator.
+//!
+//! Prepares, restores state into, and validates the replacement guest BEFORE publishing it or
+//! mutating [`AssetSourceChain`], retains the original guest & asset chain alive until commit,
+//! and surfaces any rollback/restore error explicitly instead of swallowing failures.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,16 +14,16 @@ use nativeview_resources::{
 };
 
 use crate::error::UpdaterError;
-use crate::ota::slots::{OtaSlotManager, SlotId};
+use crate::ota::slots::{BootToken, OtaSlotManager, SlotId};
 use crate::policy::MAX_OTA_ASSET_BYTES;
 use crate::spec::ActiveSlotInfo;
 
 /// Stable source name registered at the head of [`AssetSourceChain`] during OTA hot-swaps.
 pub const OTA_ASSET_SOURCE_NAME: &str = "nv.updater.ota_slot";
 
-/// Guest runner hooks invoked by [`OtaHotSwapCoordinator`] to snapshot state, swap the WASM
-/// guest module, and restore state without coupling `nativeview-updater` directly to a specific
-/// WASM runtime backend.
+/// Guest runner hooks invoked by [`OtaHotSwapCoordinator`] to snapshot state, prepare/commit a
+/// replacement WASM guest module, and restore state without coupling `nativeview-updater` directly
+/// to a specific WASM runtime backend.
 pub trait HotSwapGuestHooks {
     /// Captures serializable UI/app state from the currently running guest before swap.
     fn snapshot_state(&mut self) -> Result<Vec<u8>, UpdaterError>;
@@ -30,6 +33,37 @@ pub trait HotSwapGuestHooks {
 
     /// Restores previously snapshotted state into the newly loaded guest.
     fn restore_state(&mut self, snapshot: &[u8]) -> Result<(), UpdaterError>;
+
+    /// Returns `true` when this guest runner implements two-phase transactional
+    /// [`Self::prepare_replacement`] / [`Self::commit_replacement`] / [`Self::abort_replacement`]
+    /// so the original live guest stays untouched until commit.
+    fn supports_transactional_prepare(&self) -> bool {
+        false
+    }
+
+    /// Prepares, restores `snapshot`, and validates the replacement guest WITHOUT publishing it
+    /// or replacing the currently live guest.
+    fn prepare_replacement(
+        &mut self,
+        _wasm_bytes: &[u8],
+        _snapshot: &[u8],
+    ) -> Result<(), UpdaterError> {
+        Err(UpdaterError::Unsupported(
+            "guest does not implement transactional prepare_replacement".into(),
+        ))
+    }
+
+    /// Atomically publishes the previously prepared replacement guest as the live guest.
+    fn commit_replacement(&mut self) -> Result<(), UpdaterError> {
+        Err(UpdaterError::Unsupported(
+            "guest does not implement transactional commit_replacement".into(),
+        ))
+    }
+
+    /// Discards any prepared replacement guest while leaving the original live guest intact.
+    fn abort_replacement(&mut self) -> Result<(), UpdaterError> {
+        Ok(())
+    }
 }
 
 /// [`AssetSource`] serving static files out of an active OTA slot's `assets/` directory.
@@ -83,22 +117,29 @@ impl AssetSource for OtaSlotAssetSource {
 }
 
 fn mime_hint_for_path(path: &Path) -> &'static str {
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("png") => "image/png",
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("webp") => "image/webp",
-        Some("svg") => "image/svg+xml",
-        Some("json") => "application/json",
-        Some("txt") => "text/plain",
-        Some("ttf") => "font/ttf",
-        Some("otf") => "font/otf",
-        Some("woff2") => "font/woff2",
-        _ => "application/octet-stream",
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return "application/octet-stream";
+    };
+    if ext.eq_ignore_ascii_case("png") {
+        "image/png"
+    } else if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
+        "image/jpeg"
+    } else if ext.eq_ignore_ascii_case("webp") {
+        "image/webp"
+    } else if ext.eq_ignore_ascii_case("svg") {
+        "image/svg+xml"
+    } else if ext.eq_ignore_ascii_case("json") {
+        "application/json"
+    } else if ext.eq_ignore_ascii_case("txt") {
+        "text/plain"
+    } else if ext.eq_ignore_ascii_case("ttf") {
+        "font/ttf"
+    } else if ext.eq_ignore_ascii_case("otf") {
+        "font/otf"
+    } else if ext.eq_ignore_ascii_case("woff2") {
+        "font/woff2"
+    } else {
+        "application/octet-stream"
     }
 }
 
@@ -111,9 +152,11 @@ pub struct HotSwapResult {
     pub slot_info: ActiveSlotInfo,
     /// Byte size of the preserved guest state snapshot.
     pub restored_state_bytes: usize,
+    /// Generation-bound [`BootToken`] for confirming health via `mark_healthy_with_token`.
+    pub boot_token: BootToken,
 }
 
-/// Coordinates live WASM + [`AssetSourceChain`] swapping over an [`OtaSlotManager`].
+/// Coordinates transactional live WASM + [`AssetSourceChain`] swapping over an [`OtaSlotManager`].
 pub struct OtaHotSwapCoordinator<'a> {
     slots: &'a mut OtaSlotManager,
     asset_chain: &'a AssetSourceChain,
@@ -131,19 +174,21 @@ impl<'a> OtaHotSwapCoordinator<'a> {
         }
     }
 
-    /// Supplies embedded WASM bytes used to recover the guest if hot-swap traps when no previous
-    /// healthy OTA slot exists.
+    /// Supplies embedded WASM bytes used to recover the guest if a non-transactional hot-swap
+    /// traps when no previous healthy OTA slot exists.
     #[must_use]
     pub fn with_embedded_wasm_fallback(mut self, wasm: &'a [u8]) -> Self {
         self.embedded_wasm_fallback = Some(wasm);
         self
     }
 
-    /// Executes an atomic live hot-swap into the currently pending OTA slot.
+    /// Executes a transactional live hot-swap into the currently pending OTA slot.
     ///
-    /// If `load_wasm` or `restore_state` returns an error (e.g. WASM trap during initialization or
-    /// state migration), this automatically restores the previous asset source and WASM module,
-    /// rolls back + blacklists the pending slot, and returns the failure.
+    /// - When `hooks.supports_transactional_prepare()` is `true`, prepares, restores state, and
+    ///   validates the replacement guest BEFORE publishing it or touching `asset_chain`.
+    /// - For legacy non-transactional guests, keeps `asset_chain` untouched until BOTH `load_wasm`
+    ///   and `restore_state` succeed, and surfaces any guest restore or slot rollback errors
+    ///   explicitly instead of swallowing them.
     pub fn perform_hot_swap(
         &mut self,
         hooks: &mut dyn HotSwapGuestHooks,
@@ -152,11 +197,14 @@ impl<'a> OtaHotSwapCoordinator<'a> {
             UpdaterError::StateError("no pending OTA slot available for hot-swap".into())
         })?;
         let previous_slot = self.slots.state().active_slot;
+        let previous_assets_dir = previous_slot.map(|prev| self.slots.slot_assets_dir(prev));
+
+        // Read previous WASM fallibly up front so a non-transactional rollback can never fail
+        // silently because the previous slot bytes were missing.
         let previous_wasm = match previous_slot {
-            Some(prev) => fs::read(self.slots.slot_wasm_path(prev)).ok(),
+            Some(prev) => Some(fs::read(self.slots.slot_wasm_path(prev))?),
             None => self.embedded_wasm_fallback.map(|b| b.to_vec()),
         };
-        let previous_assets_dir = previous_slot.map(|prev| self.slots.slot_assets_dir(prev));
 
         self.slots.verify_slot_integrity(pending)?;
         let next_wasm = fs::read(self.slots.slot_wasm_path(pending))?;
@@ -165,39 +213,108 @@ impl<'a> OtaHotSwapCoordinator<'a> {
         let snapshot = hooks.snapshot_state()?;
         let snapshot_len = snapshot.len();
 
-        // Install the new OTA slot assets at the head of AssetSourceChain before booting new WASM.
-        if next_assets_dir.is_dir() {
-            self.asset_chain
-                .register(Arc::new(OtaSlotAssetSource::new(&next_assets_dir)));
+        if hooks.supports_transactional_prepare() {
+            // Phase 1: Prepare & validate replacement while original guest & AssetSourceChain stay alive.
+            if let Err(prepare_err) = hooks.prepare_replacement(&next_wasm, &snapshot) {
+                let mut secondary_errs = Vec::new();
+                if let Err(abort_err) = hooks.abort_replacement() {
+                    secondary_errs.push(format!("abort_replacement failed: {abort_err}"));
+                }
+                if let Err(rb_err) = self
+                    .slots
+                    .rollback(Some("hot-swap prepare failed prior to commit"))
+                {
+                    secondary_errs.push(format!("slot rollback failed: {rb_err}"));
+                }
+                return Err(combine_swap_errors(prepare_err, &secondary_errs));
+            }
+
+            // Phase 2: Commit replacement guest, then publish new AssetSourceChain (or revert on commit error).
+            if let Err(commit_err) = hooks.commit_replacement() {
+                let mut secondary_errs = Vec::new();
+                if let Err(abort_err) = hooks.abort_replacement() {
+                    secondary_errs.push(format!("abort_replacement failed: {abort_err}"));
+                }
+                if let Err(rb_err) = self
+                    .slots
+                    .rollback(Some("hot-swap commit failed prior to mark_healthy"))
+                {
+                    secondary_errs.push(format!("slot rollback failed: {rb_err}"));
+                }
+                return Err(combine_swap_errors(commit_err, &secondary_errs));
+            }
+
+            if next_assets_dir.is_dir() {
+                self.asset_chain
+                    .register(Arc::new(OtaSlotAssetSource::new(&next_assets_dir)));
+            }
+        } else {
+            // Legacy hooks path: keep AssetSourceChain untouched until BOTH load_wasm and
+            // restore_state succeed; surface any restore or rollback failure explicitly!
+            let swap_outcome = hooks
+                .load_wasm(&next_wasm)
+                .and_then(|()| hooks.restore_state(&snapshot));
+
+            if let Err(swap_err) = swap_outcome {
+                let mut secondary_errs = Vec::new();
+                if let Some(prev_bytes) = previous_wasm {
+                    if let Err(load_err) = hooks.load_wasm(&prev_bytes) {
+                        secondary_errs.push(format!("restore previous wasm failed: {load_err}"));
+                    } else if let Err(restore_err) = hooks.restore_state(&snapshot) {
+                        secondary_errs
+                            .push(format!("restore previous state failed: {restore_err}"));
+                    }
+                } else {
+                    secondary_errs.push(
+                        "no previous slot or embedded_wasm_fallback available to restore guest"
+                            .to_owned(),
+                    );
+                }
+                if let Err(rb_err) = self
+                    .slots
+                    .rollback(Some("hot-swap failed prior to mark_healthy"))
+                {
+                    secondary_errs.push(format!("slot rollback failed: {rb_err}"));
+                }
+                // AssetSourceChain was never mutated, but ensure previous slot assets stay intact.
+                restore_asset_chain(self.asset_chain, previous_assets_dir.as_deref());
+                return Err(combine_swap_errors(swap_err, &secondary_errs));
+            }
+
+            // Replacement guest is validated & live: now publish the new slot assets.
+            if next_assets_dir.is_dir() {
+                self.asset_chain
+                    .register(Arc::new(OtaSlotAssetSource::new(&next_assets_dir)));
+            }
         }
 
-        let swap_outcome = hooks
-            .load_wasm(&next_wasm)
-            .and_then(|()| hooks.restore_state(&snapshot));
-
-        if let Err(err) = swap_outcome {
-            // Automatic rollback on trap/error prior to mark_healthy().
-            match previous_assets_dir {
-                Some(ref dir) if dir.is_dir() => {
-                    self.asset_chain
-                        .register(Arc::new(OtaSlotAssetSource::new(dir)));
-                }
-                _ => {
-                    self.asset_chain.unregister(OTA_ASSET_SOURCE_NAME);
-                }
-            }
-            if let Some(prev_bytes) = previous_wasm {
-                let _ = hooks.load_wasm(&prev_bytes);
-                let _ = hooks.restore_state(&snapshot);
-            }
-            let _ = self.slots.rollback(Some("hot-swap failed prior to mark_healthy"));
-            return Err(err);
-        }
-
+        let boot_token = self.slots.record_hot_swap_boot(pending)?;
         Ok(HotSwapResult {
             slot: pending,
             slot_info: self.slots.active_slot_info(),
             restored_state_bytes: snapshot_len,
+            boot_token,
         })
     }
+}
+
+fn restore_asset_chain(chain: &AssetSourceChain, previous_assets_dir: Option<&Path>) {
+    match previous_assets_dir {
+        Some(dir) if dir.is_dir() => {
+            chain.register(Arc::new(OtaSlotAssetSource::new(dir)));
+        }
+        _ => {
+            chain.unregister(OTA_ASSET_SOURCE_NAME);
+        }
+    }
+}
+
+fn combine_swap_errors(primary: UpdaterError, secondary: &[String]) -> UpdaterError {
+    if secondary.is_empty() {
+        return primary;
+    }
+    UpdaterError::StateError(format!(
+        "hot-swap failed ({primary}); recovery errors: {}",
+        secondary.join("; ")
+    ))
 }

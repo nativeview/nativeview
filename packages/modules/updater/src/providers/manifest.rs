@@ -364,6 +364,7 @@ impl UpdateProvider for NvManifestProvider {
     }
 
     fn check(&self, ctx: &CheckContext) -> Result<Option<UpdateInfo>, UpdaterError> {
+        validate_update_url("endpoint_url", &self.endpoint_url)?;
         let raw = self
             .fetcher
             .fetch_bytes(&self.endpoint_url, MAX_MANIFEST_BYTES as usize)?;

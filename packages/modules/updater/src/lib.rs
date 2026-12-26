@@ -2,12 +2,17 @@
 //!
 //! Provides:
 //! - Single-source Direct-FFI schema ([`spec`]) and [`UPDATER_POLICY`](policy::UPDATER_POLICY).
+//! - Embedded production configuration ([`config`]), HTTP/HTTPS transport ([`transport`]), and
+//!   shared [`build_production_engine`] factory.
 //! - Pluggable Provider / Stager / Applier SPI ([`spi`]) with built-in NativeView signed manifests,
-//!   Tauri `latest.json`, and Sparkle 2 `appcast.xml` providers ([`providers`]).
-//! - Signed WASM + static asset OTA engine ([`ota`]) with Ed25519 verification, store-compliance
-//!   scanning, atomic A/B crash-rollback slots, live hot-swap coordination, and C boot hooks.
+//!   Tauri `latest.json` (raw Ed25519 + Minisign `Ed`/`ED`), and Sparkle 2 `appcast.xml` providers
+//!   ([`providers`]).
+//! - Signed WASM + static `NVAM0001` asset OTA engine ([`ota`]) with Ed25519 verification,
+//!   store-compliance scanning, atomic A/B crash-rollback slots with `BootToken` and `state.lock`,
+//!   transactional live hot-swap coordination, and C boot hooks.
 //! - Desktop native update engine ([`native`]) with deterministic [`InstallOrigin`] detection,
-//!   `.nvdelta` (`NVDELTA1`) zstd binary patching, and detached atomic bundle swapping.
+//!   `.nvdelta` (`NVDELTA1`) zstd binary patching, streaming [`DefaultPayloadStager`], and durable
+//!   phase-aware desktop bundle swapping.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -18,15 +23,24 @@
 #[macro_use]
 pub mod spec;
 
+/// Compact zero-dependency RFC 7693 BLAKE2b-512 hasher (used by Minisign `ED` verification).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod blake2b;
 #[cfg(all(feature = "cdylib", nv_runtime_module))]
 mod cdylib_exports;
+/// Embedded `nv_updater_config.json` parser and OS data dir resolution.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod config;
+/// Shared production engine factory (`build_production_engine`) and install UUID persistence.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod factory;
 /// Ed25519 multi-key verification, SHA-256 helpers, and deterministic `xxh64` rollout bucketing.
 pub mod crypto;
 /// Direct-FFI [`DirectUpdaterEngine`] and zero-allocation [`ProgressThrottle`].
 pub mod direct;
 /// Typed [`UpdaterError`] and [`NvModStatus`](nativeview_abi::NvModStatus) mapping.
 pub mod error;
-/// Desktop native origin detection, `.nvdelta` zstd reconstruction, and detached swapper.
+/// Desktop native origin detection, `.nvdelta` zstd reconstruction, stager, bridge, and swapper.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;
 /// Signed WASM + asset OTA manifests, compliance verifier, atomic A/B slots, hot-swap, and C boot API.
@@ -44,7 +58,18 @@ pub mod runtime_service;
 pub mod semver;
 /// Pluggable Provider / Stager / Applier SPI and [`UpdaterRouter`] / [`UpdaterBuilder`].
 pub mod spi;
+/// Production HTTP/HTTPS [`HttpFeedFetcher`] backed by `nativeview_http::HttpClient`.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod transport;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use config::{
+    SparkleRuntimeConfig, UPDATER_CONFIG_FILENAME, UPDATER_CONFIG_PATH_ENV, UpdaterRuntimeConfig,
+    build_production_engine, build_production_engine_from_config,
+    build_production_engine_from_config_with_fetcher, build_production_engine_or_failed,
+    default_native_build_fingerprint, default_os_data_dir, generate_random_uuid_v4,
+    load_or_create_install_id, production_host_abi_info,
+};
 pub use crypto::{
     NATIVE_MANIFEST_DOMAIN, OTA_MANIFEST_DOMAIN, TrustedPublicKey, in_rollout, rollout_bucket,
     sha256_hex_bytes, stable_id_hex, validate_update_url, verify_ed25519_domain,
@@ -54,13 +79,18 @@ pub use crypto::{
 pub use crypto::{
     sha256_hex_file, sign_ed25519_domain_from_seed, sign_ed25519_raw_from_seed, verify_sha256_file,
 };
-pub use direct::{DirectUpdaterEngine, ProgressThrottle};
+pub use direct::{DirectUpdaterEngine, NativeReleaseIdentity, ProgressThrottle};
 pub use error::{UpdaterError, updater_error_to_status};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{
-    PlatformBridgeApplier, has_platform_bridge, register_platform_bridge,
-    unregister_platform_bridge,
+    BridgeRegistrationGuard, DefaultPayloadStager, DesktopSwapApplier, NvUpdatePlatformBridge,
+    PlatformBridgeApplier, PlatformBridgeHandler, has_platform_bridge,
+    register_owned_platform_bridge, register_platform_bridge,
+    register_platform_bridge_with_destructor, unregister_platform_bridge,
+    unregister_platform_bridge_gen,
 };
+#[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+pub use ota::{BootToken, OtaSlotApplier};
 pub use policy::{
     DEFAULT_HEALTH_WATCHDOG_MS, MAX_BLACKLIST_ENTRIES, MAX_BOOT_ATTEMPTS, MAX_MANIFEST_BYTES,
     MAX_OTA_ASSET_BYTES, MAX_STATE_FILE_BYTES, MAX_WASM_BYTES, MIN_CHECK_INTERVAL_MS,
@@ -68,9 +98,10 @@ pub use policy::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime_service::{
-    UpdaterRuntimeServiceHandle, UpdaterRuntimeServiceOps, register_updater_direct_service,
-    unregister_updater_direct_service, updater_runtime_service_with_engine,
-    wire_to_direct_updater_service,
+    UpdaterRuntimeServiceHandle, UpdaterRuntimeServiceOps,
+    register_production_updater_direct_service, register_updater_direct_service,
+    unregister_updater_direct_service, updater_runtime_service,
+    updater_runtime_service_with_engine, wire_to_direct_updater_service,
 };
 pub use semver::SemVer;
 pub use spec::{
@@ -88,3 +119,5 @@ pub use spi::{
     StageProgressFn, StagedPayload, UpdateApplier, UpdateProvider, UpdaterBuilder, UpdaterRouter,
     default_target_platform,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use transport::HttpFeedFetcher;

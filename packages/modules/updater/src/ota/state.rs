@@ -1,7 +1,8 @@
-//! Persistent A/B slot state model and atomic `state.json` / `state.json.bak` JSON codec.
+//! Persistent O(1) A/B slot state model, process-wide `state.lock`, [`BootToken`], independent
+//! native release identity, and atomic `state.json` / `state.json.bak` JSON codec.
 
 use std::fmt::Write as _;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
@@ -11,7 +12,8 @@ use crate::error::UpdaterError;
 use crate::policy::{MAX_BLACKLIST_ENTRIES, MAX_STATE_FILE_BYTES};
 use crate::spec::ActiveSlotInfo;
 
-const STATE_SCHEMA_VERSION: u32 = 1;
+const STATE_SCHEMA_VERSION: u32 = 2;
+const LOCK_FILENAME: &str = "state.lock";
 
 /// One of the two on-disk A/B OTA slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +54,23 @@ impl SlotId {
     }
 }
 
-/// Metadata recorded for one populated A/B slot.
+/// Token returned by [`OtaSlotManager::resolve_boot_slot`](crate::ota::slots::OtaSlotManager::resolve_boot_slot)
+/// and required by [`OtaSlotManager::mark_healthy_with_token`](crate::ota::slots::OtaSlotManager::mark_healthy_with_token)
+/// to bind health confirmation strictly to the exact booted `(slot, update_id, generation)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BootToken {
+    /// Booted OTA slot (`None` when booted on the embedded bundle).
+    pub slot: Option<SlotId>,
+    /// Update identifier active for the booted slot (empty string for embedded).
+    pub update_id: String,
+    /// Monotonic `SlotState::generation` captured when the boot was recorded.
+    pub generation: u64,
+}
+
+/// O(1) metadata recorded for one populated A/B slot inside `state.json`.
+///
+/// Per-file asset digests are NEVER stored in `state.json`; they live inside the immutable
+/// `slots/{a,b}/assets.nvmanifest` (`NVAM0001`) authenticated by `assets_manifest_sha256`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotMetadata {
     /// Stable update identifier (e.g. `"ota-1.2.0-5"`).
@@ -63,22 +81,30 @@ pub struct SlotMetadata {
     pub sequence: u64,
     /// Verified lowercase hex SHA-256 of `app.wasm`.
     pub wasm_sha256: String,
-    /// Optional expected lowercase hex SHA-256 of the staged asset manifest (`assets.nvmanifest` or
-    /// the sole staged asset bundle file) preserved from `OtaManifest::assets_sha256`.
-    pub assets_sha256: Option<String>,
-    /// Verified `(relative_path, sha256_hex)` pairs for every staged file under `assets/`.
-    pub asset_digests: Vec<(String, String)>,
+    /// Optional verified 64-char lowercase hex SHA-256 of `slots/{a,b}/assets.nvmanifest`.
+    pub assets_manifest_sha256: Option<String>,
 }
 
-/// Persistent A/B slot state written atomically to `state.json` (with `state.json.bak`).
+/// Persistent A/B slot and native release identity state written atomically to `state.json`
+/// (with `state.json.bak` recovery and `state.lock` serialization).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotState {
-    /// Persisted state schema version (`1`).
+    /// Persisted state schema version (`2`).
     pub schema_version: u32,
+    /// Application identifier scoping this state file.
+    pub app_id: String,
+    /// Release channel scoping this state file (e.g. `"stable"`).
+    pub channel: String,
     /// Native host build fingerprint; mismatch triggers full OTA cache invalidation on upgrade.
     pub native_build_fingerprint: String,
-    /// Native host semantic version string.
+    /// Native host binary semantic version string (tracked independently from OTA version).
     pub native_version: String,
+    /// Native host monotonic release sequence number (tracked independently from OTA sequence).
+    pub native_sequence: u64,
+    /// Optional verified SHA-256 of the installed native binary/artifact (for native deltas).
+    pub native_artifact_sha256: Option<String>,
+    /// Monotonic state mutation generation counter bound into [`BootToken`].
+    pub generation: u64,
     /// Currently promoted healthy OTA slot (`None` means the embedded host bundle is active).
     pub active_slot: Option<SlotId>,
     /// Newly staged slot awaiting `mark_healthy()`.
@@ -94,11 +120,23 @@ pub struct SlotState {
 }
 
 impl SlotState {
-    pub(crate) fn fresh(native_version: &str, native_build_fingerprint: &str) -> Self {
+    pub(crate) fn fresh(
+        app_id: &str,
+        channel: &str,
+        native_version: &str,
+        native_sequence: u64,
+        native_artifact_sha256: Option<String>,
+        native_build_fingerprint: &str,
+    ) -> Self {
         Self {
             schema_version: STATE_SCHEMA_VERSION,
+            app_id: app_id.to_owned(),
+            channel: channel.to_owned(),
             native_build_fingerprint: native_build_fingerprint.to_owned(),
             native_version: native_version.to_owned(),
+            native_sequence,
+            native_artifact_sha256,
+            generation: 1,
             active_slot: None,
             pending_slot: None,
             boot_attempts: 0,
@@ -176,6 +214,32 @@ impl SlotState {
     }
 }
 
+/// Exclusive cross-process / cross-instance advisory lock on `<root>/state.lock`.
+pub(crate) struct StateFileLock {
+    file: File,
+}
+
+impl StateFileLock {
+    pub(crate) fn acquire(root: &Path) -> Result<Self, UpdaterError> {
+        fs::create_dir_all(root)?;
+        let lock_path = root.join(LOCK_FILENAME);
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        file.lock()?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for StateFileLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
 pub(crate) fn write_file_synced(path: &Path, bytes: &[u8]) -> Result<(), UpdaterError> {
     let mut file = File::create(path)?;
     file.write_all(bytes)?;
@@ -183,7 +247,8 @@ pub(crate) fn write_file_synced(path: &Path, bytes: &[u8]) -> Result<(), Updater
     Ok(())
 }
 
-pub(crate) fn persist_state_atomic(root: &Path, state: &SlotState) -> Result<(), UpdaterError> {
+/// Serializes `state` and verifies it fits within `MAX_STATE_FILE_BYTES`.
+pub(crate) fn serialize_state_json_checked(state: &SlotState) -> Result<String, UpdaterError> {
     let json = serialize_state_json(state);
     if json.len() > MAX_STATE_FILE_BYTES as usize {
         return Err(UpdaterError::PayloadTooLarge {
@@ -191,6 +256,11 @@ pub(crate) fn persist_state_atomic(root: &Path, state: &SlotState) -> Result<(),
             max: u64::from(MAX_STATE_FILE_BYTES),
         });
     }
+    Ok(json)
+}
+
+pub(crate) fn persist_state_atomic(root: &Path, state: &SlotState) -> Result<(), UpdaterError> {
+    let json = serialize_state_json_checked(state)?;
     let state_path = root.join("state.json");
     let bak_path = root.join("state.json.bak");
     let tmp_path = root.join("state.json.tmp");
@@ -228,10 +298,20 @@ fn serialize_state_json(state: &SlotState) -> String {
     let mut out = String::with_capacity(512);
     out.push('{');
     let _ = write!(out, "\"schema_version\":{},", state.schema_version);
-    out.push_str("\"native_build_fingerprint\":");
+    out.push_str("\"app_id\":");
+    push_string(&mut out, &state.app_id);
+    out.push_str(",\"channel\":");
+    push_string(&mut out, &state.channel);
+    out.push_str(",\"native_build_fingerprint\":");
     push_string(&mut out, &state.native_build_fingerprint);
     out.push_str(",\"native_version\":");
     push_string(&mut out, &state.native_version);
+    let _ = write!(out, ",\"native_sequence\":{}", state.native_sequence);
+    if let Some(ref native_sha) = state.native_artifact_sha256 {
+        out.push_str(",\"native_artifact_sha256\":");
+        push_string(&mut out, native_sha);
+    }
+    let _ = write!(out, ",\"generation\":{}", state.generation);
     out.push_str(",\"active_slot\":");
     push_opt_slot(&mut out, state.active_slot);
     out.push_str(",\"pending_slot\":");
@@ -271,21 +351,9 @@ fn push_opt_meta(out: &mut String, meta: Option<&SlotMetadata>) {
     let _ = write!(out, ",\"sequence\":{}", m.sequence);
     out.push_str(",\"wasm_sha256\":");
     push_string(out, &m.wasm_sha256);
-    if let Some(ref assets_sha) = m.assets_sha256 {
-        out.push_str(",\"assets_sha256\":");
+    if let Some(ref assets_sha) = m.assets_manifest_sha256 {
+        out.push_str(",\"assets_manifest_sha256\":");
         push_string(out, assets_sha);
-    }
-    if !m.asset_digests.is_empty() {
-        out.push_str(",\"asset_digests\":{");
-        for (idx, (rel, sha)) in m.asset_digests.iter().enumerate() {
-            if idx > 0 {
-                out.push(',');
-            }
-            push_string(out, rel);
-            out.push(':');
-            push_string(out, sha);
-        }
-        out.push('}');
     }
     out.push('}');
 }
@@ -306,8 +374,13 @@ fn parse_state_json(raw: &[u8]) -> Result<SlotState, UpdaterError> {
     s.begin_object()?;
 
     let mut schema_version = STATE_SCHEMA_VERSION;
+    let mut app_id = String::new();
+    let mut channel = "stable".to_owned();
     let mut native_build_fingerprint = None;
     let mut native_version = None;
+    let mut native_sequence = 0u64;
+    let mut native_artifact_sha256 = None;
+    let mut generation = 1u64;
     let mut active_slot = None;
     let mut pending_slot = None;
     let mut boot_attempts = 0u32;
@@ -322,10 +395,21 @@ fn parse_state_json(raw: &[u8]) -> Result<SlotState, UpdaterError> {
                     UpdaterError::InvalidArg("schema_version overflows u32".into())
                 })?;
             }
+            "app_id" => app_id = s.parse_str()?.into_owned(),
+            "channel" => channel = s.parse_str()?.into_owned(),
             "native_build_fingerprint" => {
                 native_build_fingerprint = Some(s.parse_str()?.into_owned());
             }
             "native_version" => native_version = Some(s.parse_str()?.into_owned()),
+            "native_sequence" => native_sequence = s.parse_u64()?,
+            "native_artifact_sha256" => {
+                if s.peek_kind()? == JsonValueKind::Null {
+                    s.parse_null()?;
+                } else {
+                    native_artifact_sha256 = Some(s.parse_str()?.into_owned());
+                }
+            }
+            "generation" => generation = s.parse_u64()?,
             "active_slot" => active_slot = parse_opt_slot(&mut s)?,
             "pending_slot" => pending_slot = parse_opt_slot(&mut s)?,
             "boot_attempts" => {
@@ -351,11 +435,16 @@ fn parse_state_json(raw: &[u8]) -> Result<SlotState, UpdaterError> {
 
     Ok(SlotState {
         schema_version,
+        app_id,
+        channel,
         native_build_fingerprint: native_build_fingerprint.ok_or_else(|| {
             UpdaterError::InvalidArg("state.json missing `native_build_fingerprint`".into())
         })?,
         native_version: native_version
             .ok_or_else(|| UpdaterError::InvalidArg("state.json missing `native_version`".into()))?,
+        native_sequence,
+        native_artifact_sha256,
+        generation,
         active_slot,
         pending_slot,
         boot_attempts,
@@ -387,30 +476,18 @@ fn parse_opt_meta(s: &mut JsonScanner<'_>) -> Result<Option<SlotMetadata>, Updat
     let mut version = None;
     let mut sequence = None;
     let mut wasm_sha256 = None;
-    let mut assets_sha256 = None;
-    let mut asset_digests = Vec::new();
+    let mut assets_manifest_sha256 = None;
     while let Some(key) = s.next_key()? {
         match &*key {
             "update_id" => update_id = Some(s.parse_str()?.into_owned()),
             "version" => version = Some(s.parse_str()?.into_owned()),
             "sequence" => sequence = Some(s.parse_u64()?),
             "wasm_sha256" => wasm_sha256 = Some(s.parse_str()?.into_owned()),
-            "assets_sha256" => {
+            "assets_manifest_sha256" | "assets_sha256" => {
                 if s.peek_kind()? == JsonValueKind::Null {
                     s.parse_null()?;
                 } else {
-                    assets_sha256 = Some(s.parse_str()?.into_owned());
-                }
-            }
-            "asset_digests" => {
-                if s.peek_kind()? == JsonValueKind::Null {
-                    s.parse_null()?;
-                } else {
-                    s.begin_object()?;
-                    while let Some(rel) = s.next_key()? {
-                        let sha = s.parse_str()?.into_owned();
-                        asset_digests.push((rel.into_owned(), sha));
-                    }
+                    assets_manifest_sha256 = Some(s.parse_str()?.into_owned());
                 }
             }
             _ => s.skip_value()?,
@@ -425,7 +502,6 @@ fn parse_opt_meta(s: &mut JsonScanner<'_>) -> Result<Option<SlotMetadata>, Updat
             .ok_or_else(|| UpdaterError::InvalidArg("slot meta missing `sequence`".into()))?,
         wasm_sha256: wasm_sha256
             .ok_or_else(|| UpdaterError::InvalidArg("slot meta missing `wasm_sha256`".into()))?,
-        assets_sha256,
-        asset_digests,
+        assets_manifest_sha256,
     }))
 }

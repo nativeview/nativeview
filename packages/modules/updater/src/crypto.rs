@@ -4,7 +4,7 @@
 //! `nativeview-codec::base64` with zero external JSON or legacy hash crates.
 
 use nativeview_codec::base64;
-use nativeview_hash::{is_sha256_hex, sha256_hex, xxh64};
+use nativeview_hash::{sha256_hex, xxh64};
 
 use crate::error::UpdaterError;
 
@@ -148,18 +148,29 @@ pub fn sha256_hex_bytes(bytes: &[u8]) -> String {
     sha256_hex(bytes)
 }
 
+/// Normalizes a trimmed hex string into lowercase ASCII in-place without an extra allocation.
+pub(crate) fn normalize_hex_lower(raw: &str) -> String {
+    let mut s = raw.trim().to_owned();
+    s.make_ascii_lowercase();
+    s
+}
+
+fn is_ascii_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Verifies that `bytes` matches `expected_hex` (strict 64-char lowercase/case-insensitive hex).
 pub fn verify_sha256_bytes(bytes: &[u8], expected_hex: &str) -> Result<(), UpdaterError> {
-    let normalized = expected_hex.trim().to_ascii_lowercase();
-    if !is_sha256_hex(&normalized) {
+    let trimmed = expected_hex.trim();
+    if !is_ascii_sha256_hex(trimmed) {
         return Err(UpdaterError::InvalidArg(format!(
             "invalid sha256 hex digest `{expected_hex}`"
         )));
     }
     let actual = sha256_hex(bytes);
-    if actual != normalized {
+    if !actual.eq_ignore_ascii_case(trimmed) {
         return Err(UpdaterError::HashMismatch {
-            expected: normalized,
+            expected: normalize_hex_lower(trimmed),
             actual,
         });
     }
@@ -189,16 +200,16 @@ pub fn sha256_hex_file(path: &std::path::Path) -> Result<String, UpdaterError> {
 /// Verifies a file on disk against `expected_hex`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn verify_sha256_file(path: &std::path::Path, expected_hex: &str) -> Result<(), UpdaterError> {
-    let normalized = expected_hex.trim().to_ascii_lowercase();
-    if !is_sha256_hex(&normalized) {
+    let trimmed = expected_hex.trim();
+    if !is_ascii_sha256_hex(trimmed) {
         return Err(UpdaterError::InvalidArg(format!(
             "invalid sha256 hex digest `{expected_hex}`"
         )));
     }
     let actual = sha256_hex_file(path)?;
-    if actual != normalized {
+    if !actual.eq_ignore_ascii_case(trimmed) {
         return Err(UpdaterError::HashMismatch {
-            expected: normalized,
+            expected: normalize_hex_lower(trimmed),
             actual,
         });
     }

@@ -84,6 +84,36 @@ pub fn parse_codesign_designated_requirement(stdout: &str) -> Option<String> {
     None
 }
 
+/// Fail-closed designated requirement extractor for [`MacOsPinnedVerifier`].
+///
+/// Rejects non-zero `codesign -d -r -` exit status, missing/unparseable designated requirements,
+/// or `cdhash`-only requirements instead of silently falling back to Team-ID-only verification.
+pub fn extract_required_designated_requirement(
+    status_success: bool,
+    stdout: &str,
+    stderr: &str,
+) -> Result<String, UpdaterError> {
+    if !status_success {
+        return Err(UpdaterError::InvalidSignature(format!(
+            "codesign designated requirement extraction failed: {}",
+            stderr.trim()
+        )));
+    }
+    let req = parse_codesign_designated_requirement(stdout)
+        .or_else(|| parse_codesign_designated_requirement(stderr))
+        .ok_or_else(|| {
+            UpdaterError::InvalidSignature(
+                "codesign designated requirement missing or unparseable; failing closed".into(),
+            )
+        })?;
+    if req.contains("cdhash") {
+        return Err(UpdaterError::InvalidSignature(
+            "codesign designated requirement pins cdhash; refusing unportable requirement".into(),
+        ));
+    }
+    Ok(req)
+}
+
 /// Configurable macOS `codesign` verifier supporting explicit reference bundles and opt-in
 /// ad-hoc verification for unsigned/ad-hoc test environments without weakening production pinning.
 #[derive(Debug, Clone)]
@@ -211,30 +241,31 @@ pub fn verify_macos_bundle_pinned(
                     staged_team.as_deref().unwrap_or("not set")
                 )));
             }
-            if let Some(cur) = current_bundle {
-                let req_out = std::process::Command::new("codesign")
-                    .args(["-d", "-r", "-"])
-                    .arg(cur)
-                    .output()?;
-                if req_out.status.success()
-                    && let Some(req) = parse_codesign_designated_requirement(
-                        &String::from_utf8_lossy(&req_out.stdout),
-                    )
-                    && !req.contains("cdhash")
-                {
-                    let req_arg = format!("={req}");
-                    let check_req = std::process::Command::new("codesign")
-                        .args(["--verify", "--deep", "--strict", "-R", &req_arg])
-                        .arg(staged_path)
-                        .output()?;
-                    if !check_req.status.success() {
-                        let stderr = String::from_utf8_lossy(&check_req.stderr);
-                        return Err(UpdaterError::InvalidSignature(format!(
-                            "codesign designated requirement check failed: {}",
-                            stderr.trim()
-                        )));
-                    }
-                }
+            let cur = current_bundle.ok_or_else(|| {
+                UpdaterError::InvalidSignature(
+                    "missing reference bundle for codesign designated requirement check".into(),
+                )
+            })?;
+            let req_out = std::process::Command::new("codesign")
+                .args(["-d", "-r", "-"])
+                .arg(cur)
+                .output()?;
+            let req = extract_required_designated_requirement(
+                req_out.status.success(),
+                &String::from_utf8_lossy(&req_out.stdout),
+                &String::from_utf8_lossy(&req_out.stderr),
+            )?;
+            let req_arg = format!("={req}");
+            let check_req = std::process::Command::new("codesign")
+                .args(["--verify", "--deep", "--strict", "-R", &req_arg])
+                .arg(staged_path)
+                .output()?;
+            if !check_req.status.success() {
+                let stderr = String::from_utf8_lossy(&check_req.stderr);
+                return Err(UpdaterError::InvalidSignature(format!(
+                    "codesign designated requirement check failed: {}",
+                    stderr.trim()
+                )));
             }
             Ok(())
         } else if allow_adhoc_without_team_id {

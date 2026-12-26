@@ -23,8 +23,27 @@ pub const NVDELTA_HEADER_LEN: usize = 96;
 const MIN_WINDOW_LOG: u32 = 10;
 /// Maximum zstd windowLog (`30` = 1 GiB).
 const MAX_WINDOW_LOG: u32 = 30;
-/// Maximum reconstructed target size guarded against malicious delta headers (`512 MiB`).
-const MAX_RECONSTRUCTED_BYTES: u64 = 512 * 1024 * 1024;
+/// Maximum reconstructed target size shared by both encoder and decoder (`512 MiB`).
+pub const MAX_DELTA_TARGET_BYTES: u64 = 512 * 1024 * 1024;
+/// Maximum base artifact size shared by both encoder and decoder (`512 MiB`).
+pub const MAX_DELTA_BASE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Validates `base_len` and `target_len` against the shared `NVDELTA1` safety caps.
+pub fn validate_delta_sizes(base_len: u64, target_len: u64) -> Result<(), UpdaterError> {
+    if base_len > MAX_DELTA_BASE_BYTES {
+        return Err(UpdaterError::PayloadTooLarge {
+            actual: base_len,
+            max: MAX_DELTA_BASE_BYTES,
+        });
+    }
+    if target_len > MAX_DELTA_TARGET_BYTES {
+        return Err(UpdaterError::PayloadTooLarge {
+            actual: target_len,
+            max: MAX_DELTA_TARGET_BYTES,
+        });
+    }
+    Ok(())
+}
 
 /// Parsed 96-byte `NVDELTA1` header.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,9 +94,14 @@ pub fn parse_delta_header(delta: &[u8]) -> Result<DeltaHeader, UpdaterError> {
     let target_len = u64::from_le_bytes([
         delta[24], delta[25], delta[26], delta[27], delta[28], delta[29], delta[30], delta[31],
     ]);
-    if target_len > MAX_RECONSTRUCTED_BYTES {
+    if base_len > MAX_DELTA_BASE_BYTES {
         return Err(UpdaterError::DeltaApplyFailed(format!(
-            "delta target_len {target_len} exceeds safety cap {MAX_RECONSTRUCTED_BYTES}"
+            "delta base_len {base_len} exceeds safety cap {MAX_DELTA_BASE_BYTES}"
+        )));
+    }
+    if target_len > MAX_DELTA_TARGET_BYTES {
+        return Err(UpdaterError::DeltaApplyFailed(format!(
+            "delta target_len {target_len} exceeds safety cap {MAX_DELTA_TARGET_BYTES}"
         )));
     }
     let mut base_sha256 = [0u8; 32];
@@ -105,7 +129,11 @@ pub fn compute_window_log(base_len: usize, target_len: usize) -> u32 {
 
 /// Generates a verifiable `NVDELTA1` binary patch transforming `base` into `target` using zstd
 /// `CCtx::ref_prefix` + Long Distance Matching (`level` defaults cleanly to `9`).
-pub fn generate_delta(base: &[u8], target: &[u8], level: i32) -> Result<Vec<u8>, UpdaterError> {
+///
+/// Enforces [`MAX_DELTA_BASE_BYTES`] and [`MAX_DELTA_TARGET_BYTES`] identically to [`apply_delta`]
+/// so the encoder can never emit a delta its decoder rejects.
+pub fn create_delta(base: &[u8], target: &[u8], level: i32) -> Result<Vec<u8>, UpdaterError> {
+    validate_delta_sizes(base.len() as u64, target.len() as u64)?;
     let window_log = compute_window_log(base.len(), target.len());
     let base_sha256 = sha256_bytes(base);
     let target_sha256 = sha256_bytes(target);
@@ -136,6 +164,11 @@ pub fn generate_delta(base: &[u8], target: &[u8], level: i32) -> Result<Vec<u8>,
         .map_err(|code| zstd_err("CCtx::compress2", code))?;
     out.extend_from_slice(&compressed[..written]);
     Ok(out)
+}
+
+/// Alias for [`create_delta`] preserving backwards-compatible call sites.
+pub fn generate_delta(base: &[u8], target: &[u8], level: i32) -> Result<Vec<u8>, UpdaterError> {
+    create_delta(base, target, level)
 }
 
 /// Reconstructs the target bytes from `base` and an `NVDELTA1` `delta` buffer, verifying both
