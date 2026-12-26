@@ -32,23 +32,29 @@ use nativeview_updater::ota::slots::{BootToken, OtaSlotManager, SlotId};
 use nativeview_updater::{UpdateCheckOptions, UpdateKind, MAX_BOOT_ATTEMPTS};
 
 use helpers::{
-    compile_test_executable, find_file_with_ext, make_synthetic_payload, read_tar_zst_file,
-    run_nv, write_app_scaffold, write_build_inventory, LoopbackServer, CANONICAL_MANIFEST_TOML,
+    compile_test_executable, extract_getting_started_updater_toml, find_file_with_ext,
+    make_synthetic_payload, read_tar_zst_file, run_nv, write_app_scaffold, write_build_inventory,
+    LoopbackServer, CANONICAL_MANIFEST_TOML,
 };
 
 #[test]
-fn canonical_updater_package_and_deploy_manifest_parses_cleanly() {
-    let parsed =
-        NvManifest::parse_toml(CANONICAL_MANIFEST_TOML).expect("canonical updater+package+deploy manifest");
-    assert!(parsed.updater.enabled);
-    assert_eq!(parsed.updater.channel, "stable");
-    assert!(parsed.updater.delta);
-    assert_eq!(parsed.updater.pubkeys.len(), 2);
-    assert!(parsed.updater.sparkle);
-    assert!(parsed.updater.appinstaller);
-    assert!(parsed.updater.ota.enabled);
-    assert_eq!(parsed.updater.ota.max_boot_attempts, 2);
-    assert_eq!(parsed.deploy.channels.len(), 2);
+fn canonical_and_documented_updater_manifests_parse_cleanly() {
+    let canonical = NvManifest::parse_toml(CANONICAL_MANIFEST_TOML)
+        .expect("canonical updater+package+deploy manifest");
+    let docs_toml = extract_getting_started_updater_toml();
+    let docs = NvManifest::parse_toml(&docs_toml)
+        .unwrap_or_else(|e| panic!("getting-started.mdx TOML failed to parse: {e}\n{docs_toml}"));
+    for parsed in [&canonical, &docs] {
+        assert!(parsed.updater.enabled);
+        assert_eq!(parsed.updater.channel, "stable");
+        assert!(parsed.updater.delta);
+        assert_eq!(parsed.updater.pubkeys.len(), 2);
+        assert!(parsed.updater.sparkle);
+        assert!(parsed.updater.appinstaller);
+        assert!(parsed.updater.ota.enabled);
+        assert_eq!(parsed.updater.ota.max_boot_attempts, 2);
+    }
+    assert_eq!(canonical.deploy.channels.len(), 2);
 }
 
 #[test]
@@ -356,9 +362,11 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     fs::create_dir_all(&ota_assets_dir).unwrap();
     let greeting_bytes = b"hello-ota-v2-verified".to_vec();
     fs::write(ota_assets_dir.join("greeting.txt"), &greeting_bytes).unwrap();
-    // Stage the asset under `<pub_dir>/2.0.0/assets/greeting.txt` matching base_url `<server>/2.0.0/assets`.
-    fs::create_dir_all(version_dir.join("assets")).unwrap();
-    fs::write(version_dir.join("assets/greeting.txt"), &greeting_bytes).unwrap();
+    let greeting_sha = sha256_hex(&greeting_bytes);
+    // Stage content-addressed asset at `<pub_dir>/2.0.0/assets/<sha256>/greeting.txt`.
+    let content_addr_dir = version_dir.join("assets").join(&greeting_sha);
+    fs::create_dir_all(&content_addr_dir).unwrap();
+    fs::write(content_addr_dir.join("greeting.txt"), &greeting_bytes).unwrap();
     let asset_entry = AssetManifestEntry::new(
         "greeting.txt",
         nativeview_hash::sha256_bytes(&greeting_bytes),

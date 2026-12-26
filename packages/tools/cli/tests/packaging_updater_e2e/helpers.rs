@@ -161,6 +161,23 @@ pub fn compile_test_executable(work_dir: &Path, name: &str, rust_main_src: &str)
     bin_path
 }
 
+/// Extracts the first ```toml title="nativeview.toml"``` code block from `getting-started.mdx`.
+pub fn extract_getting_started_updater_toml() -> String {
+    let mdx_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/updater/docs/getting-started.mdx");
+    let text = fs::read_to_string(&mdx_path).expect("failed to read getting-started.mdx");
+    let marker = "```toml title=\"nativeview.toml\"\n";
+    let start = text
+        .find(marker)
+        .expect("getting-started.mdx must contain a ```toml title=\"nativeview.toml\"``` block")
+        + marker.len();
+    let rest = &text[start..];
+    let end = rest
+        .find("\n```")
+        .expect("unterminated nativeview.toml fenced block in getting-started.mdx");
+    rest[..end].to_owned()
+}
+
 pub const CANONICAL_MANIFEST_TOML: &str = r#"
 [app]
 name = "Acme Studio"
