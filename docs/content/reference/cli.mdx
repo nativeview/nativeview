@@ -426,12 +426,12 @@ cargo nv run packages/modules/app-scene/example -t web --http-port 8091
 
 ## `cargo nv add`
 
-Installs editable, copy-in Rust UI components, reactive hooks, OKLCH theme packs, multi-component starter blocks, and motion effects from the 43-item built-in catalog or external open registries (`schema_version = 1`). Resolves transitive `registry_dependencies` in topological order with cycle detection, prints required Cargo crate hints (`crate_dependencies`), and updates `mod.rs` (including subdirectory `mod.rs` and `pub const UI_PRESET`) without duplicating declarations.
+Installs editable, copy-in Rust UI components, reactive hooks, OKLCH theme packs, multi-component starter blocks, and motion effects from the 44-item built-in catalog or external open registries (`schema_version = 1`). Resolves transitive `registry_dependencies` in topological order with cycle detection, prints required Cargo crate hints (`crate_dependencies`), and updates `mod.rs` (including subdirectory `mod.rs` and `pub const UI_PRESET`) without duplicating declarations.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `[ITEM]...` | *(none)* | Built-in names (`button`, `auth-card`), `@namespace/item` aliases, local `.json` paths, or `http(s)://` registry item URLs |
-| `--list` | `false` | Print all 43 built-in components, hooks, theme packs, starter blocks, and motion effects |
+| `--list` | `false` | Print all 44 built-in components, hooks, theme packs, starter blocks, and motion effects |
 | `--dir <DIR>` | `[ui].dir` or `src/ui` | Override target directory where files and `mod.rs` are written |
 | `--diff` | `false` | Print line diffs against existing local files without writing to disk |
 | `--dry-run` | `false` | Print planned file writes and `mod.rs` updates without modifying disk |
@@ -466,14 +466,14 @@ headers = { Authorization = "Bearer ${ACME_REGISTRY_TOKEN}" }
 - **`[ui].preset`** accepts `"precision"`, `"shadcn"`, `"editorial"`, `"soft"`, `"high-contrast"`, or any validated `nv1:...` `ThemePresetCode`.
 - **`[ui.registries]`** namespaces must start with `@` (`@lowercase-alphanumeric-dash`). Targets support `{name}` URL templates, base URLs (`<base>/<item>.json`), local directories (`<dir>/<item>.json` or `<dir>/registry.json`), and HTTP `headers` with `${ENV_VAR}` placeholders expanded at fetch time.
 
-### Built-In Catalog (43 Items)
+### Built-In Catalog (44 Items)
 
 | Category | Count | Items |
 | :--- | :---: | :--- |
 | **Components** | 24 | `button`, `badge`, `card`, `input`, `separator`, `progress`, `gauge`, `checkbox`, `switch`, `radio_group`, `slider`, `collapsible`, `accordion`, `tabs`, `navbar`, `toolbar`, `dialog`, `popover`, `sheet`, `select`, `dropdown_menu`, `tooltip`, `hover_card`, `toast` |
 | **Hooks** | 2 | `use-debounce`, `use-media-query` |
 | **Theme Packs** | 3 | `theme-shadcn-zinc`, `theme-rose`, `theme-emerald` |
-| **Starter Blocks** | 8 | `auth-card`, `sidebar-shell`, `settings-panel`, `dashboard-shell`, `data-table-view`, `ai-chat-thread`, `file-dropzone`, `command-dialog` |
+| **Starter Blocks** | 9 | `auth-card`, `sidebar-shell`, `settings-panel`, `dashboard-shell`, `data-table-view`, `ai-chat-thread`, `file-dropzone`, `command-dialog`, `pricing-card` |
 | **Motion & Visual Effects** | 6 | `number-ticker`, `animated-tabs-pill`, `marquee`, `bento-grid`, `shimmer-button`, `spotlight-card` |
 
 ## `cargo nv xcframework`

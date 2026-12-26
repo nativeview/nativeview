@@ -2,9 +2,38 @@
 
 use nativeview_motion::{SpringSpec, SpringState};
 use nativeview_reactive::{create_effect, on_cleanup, untrack, LocalSignal, StoredValue, Task};
-use nativeview_style::tw;
+use nativeview_style::{tw, StyleSpec, TypedStyle};
+use nativeview_tables::tables::AriaRole;
 use nativeview_ui::parts::{now_ms, sleep_ms};
-use nativeview_view::{component, use_style_env, Node, Prop, Text, View};
+use nativeview_view::{
+    component, use_style_env, AriaProps, Node, OptProp, OptTextProp, Prop, Text, View,
+};
+
+#[inline]
+fn sanitize_f32(value: f64) -> f32 {
+    if value.is_finite() {
+        let v = value as f32;
+        if v.is_finite() { v } else { 0.0 }
+    } else {
+        0.0
+    }
+}
+
+/// Formats an interpolated ticker value with `decimals` fractional digits, normalizing non-finite
+/// values and negative zero (`-0` / `-0.00`) to `0` without truncating small non-zero values at
+/// high precision.
+#[must_use]
+pub fn format_ticker_value(value: f64, decimals: usize) -> String {
+    let finite = if value.is_finite() { value } else { 0.0 };
+    let formatted = format!("{:.*}", decimals, finite);
+    if let Some(rest) = formatted.strip_prefix('-')
+        && rest.bytes().all(|b| b == b'0' || b == b'.')
+    {
+        rest.to_owned()
+    } else {
+        formatted
+    }
+}
 
 /// Analytical damped harmonic oscillator state backing [`NumberTicker`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,18 +51,22 @@ impl Default for NumberTickerSpring {
 }
 
 impl NumberTickerSpring {
-    /// Creates a settled spring initialized at `initial`.
+    /// Creates a settled spring initialized at `initial` (sanitizing non-finite inputs to `0.0`).
     #[must_use]
     pub fn new(initial: f64, spec: SpringSpec) -> Self {
         Self {
             spec,
-            state: SpringState::settled(initial as f32),
+            state: SpringState::settled(sanitize_f32(initial)),
         }
     }
 
-    /// Retargets the spring mid-flight while preserving live velocity.
+    /// Retargets the spring mid-flight while preserving live velocity (sanitizing non-finite
+    /// targets or corrupted state to `0.0`).
     pub fn retarget(&mut self, target: f64) {
-        self.state.retarget(target as f32);
+        if !self.state.value.is_finite() || !self.state.velocity.is_finite() {
+            self.state = SpringState::settled(0.0);
+        }
+        self.state.retarget(sanitize_f32(target));
     }
 
     /// Advances the spring by `dt_s` seconds (or snaps immediately when `reduced_motion` is true).
@@ -113,19 +146,27 @@ impl NumberTickerController {
     }
 }
 
-/// Spring-driven numeric counter that respects `prefers-reduced-motion`.
+/// Spring-driven numeric counter that respects `prefers-reduced-motion`, uses `tabular-nums`, and
+/// exposes only the settled target value to assistive technology (avoiding 60 Hz live-region
+/// stutter).
 ///
-/// When `tick_dt_s` is `None`, target updates spawn a self-stopping spring timer loop via
-/// [`nativeview_ui::parts::sleep_ms`] (falling back to immediate snap on runtimes without an
-/// active async executor or when `reduced_motion` is enabled).
+/// When `tick_dt_s` is `None`, target updates reuse an active spring timer loop (spawning only
+/// when idle) via [`nativeview_ui::parts::sleep_ms`], falling back to immediate snap on runtimes
+/// without an active async executor or when `reduced_motion` is enabled.
 #[component]
 pub fn NumberTicker(
     target: Prop<f64>,
-    #[prop(default = 0)] decimals: usize,
+    #[prop(default = 0usize)] decimals: Prop<usize>,
     #[prop(default = SpringSpec::snappy())] spring: SpringSpec,
     #[prop(optional)] tick_dt_s: Option<LocalSignal<f32>>,
+    #[prop(default)] class: Prop<StyleSpec>,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] test_id: OptTextProp,
 ) -> impl View {
     let target = target.into_copy();
+    let decimals = decimals.into_copy();
+    let class = class.into_copy();
+    let nv_style = nv_style.into_copy();
     let initial = untrack(|| target.get());
     let controller = NumberTickerController::new(initial, spring);
     let anim_task: StoredValue<Option<Task>> = StoredValue::new(None);
@@ -154,30 +195,29 @@ pub fn NumberTicker(
             return;
         }
         if tick_dt_s.is_none() && !untrack(|| controller.is_settled()) {
-            let _ = anim_task.try_write(|slot| {
-                if let Some(t) = slot.take() {
-                    t.cancel();
-                }
-            });
-            let spawned = nativeview_reactive::spawn(async move {
-                let mut last_ms = now_ms();
-                loop {
-                    sleep_ms(16).await;
-                    let now = now_ms();
-                    let dt_s = ((now - last_ms) / 1000.0).clamp(0.001, 0.1) as f32;
-                    last_ms = now;
-                    let r = reduced_sig.try_with_untracked(|v| *v).unwrap_or(true);
-                    if controller.tick(dt_s, r) {
-                        break;
+            // Reuse any active spring loop so rapid mid-flight retargets never stall or reallocate.
+            let already_running = anim_task.try_with(Option::is_some).unwrap_or(false);
+            if !already_running {
+                let spawned = nativeview_reactive::spawn(async move {
+                    let mut last_ms = now_ms();
+                    loop {
+                        sleep_ms(16).await;
+                        let now = now_ms();
+                        let dt_s = ((now - last_ms) / 1000.0).clamp(0.001, 0.1) as f32;
+                        last_ms = now;
+                        let r = reduced_sig.try_with_untracked(|v| *v).unwrap_or(true);
+                        if controller.tick(dt_s, r) {
+                            break;
+                        }
                     }
+                    let _ = anim_task.try_write(|slot| slot.take());
+                });
+                if spawned.is_some() {
+                    let _ = anim_task.try_write(|slot| *slot = spawned);
+                } else {
+                    // Synchronous/headless runtime without an async executor: converge cleanly.
+                    controller.tick(0.0, true);
                 }
-                let _ = anim_task.try_write(|slot| slot.take());
-            });
-            if spawned.is_some() {
-                let _ = anim_task.try_write(|slot| *slot = spawned);
-            } else {
-                // Synchronous/headless runtime without an async executor: converge cleanly.
-                controller.tick(0.0, true);
             }
         }
     });
@@ -193,10 +233,22 @@ pub fn NumberTicker(
     }
 
     Node::new()
+        .test_id(test_id)
         .data_slot("number-ticker")
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Text)
+                .label(move || format_ticker_value(target.get(), decimals.get())),
+        )
         .class(tw!("flex-row items-center"))
         .child(
-            Text(move || format!("{:.*}", decimals, controller.value()))
-                .class(tw!("text-2xl font-bold text-foreground")),
+            Text(move || format_ticker_value(controller.value(), decimals.get()))
+                .aria(AriaProps::new().hidden(true))
+                .class(move || tw!("text-2xl font-bold text-foreground").merge(class.get()))
+                .style(move || {
+                    TypedStyle::new()
+                        .tabular_nums()
+                        .merge_opt(nv_style.get().as_ref())
+                }),
         )
 }

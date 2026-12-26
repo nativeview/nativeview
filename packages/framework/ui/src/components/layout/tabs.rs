@@ -31,6 +31,7 @@ pub fn TabsRoot(
     #[prop(default)] value: OptTextProp,
     #[prop(default, into)] default_value: String,
     #[prop(default)] orientation: Orientation,
+    #[prop(default = true)] has_panels: bool,
     #[prop(optional, strip_option, into)] id_prefix: Option<String>,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<String>>,
     #[prop(default)] test_id: OptTextProp,
@@ -62,7 +63,8 @@ pub fn TabsRoot(
 
     let root_slot = slots.root.clone();
     let root_node = use_node_ref();
-    let _ctx = TabsContext::provide(active, root_node, orientation, prefix, slots);
+    let ctx = TabsContext::provide(active, root_node, orientation, prefix, slots);
+    ctx.set_has_panels(has_panels);
 
     let class = class.into_copy();
     let recipe_theme = try_use_recipe_theme();
@@ -201,10 +203,15 @@ pub fn TabTrigger(
         })
     });
 
-    let controls_id = ctx
-        .as_ref()
-        .map(|c| c.panel_id(&value))
-        .unwrap_or_else(|| format!("tabs-panel-{value}"));
+    let controls_id = if ctx.as_ref().is_none_or(TabsContext::has_panels) {
+        Some(
+            ctx.as_ref()
+                .map(|c| c.panel_id(&value))
+                .unwrap_or_else(|| format!("tabs-panel-{value}")),
+        )
+    } else {
+        None
+    };
     let tab_id_default = ctx
         .as_ref()
         .map(|c| c.tab_id(&value))
@@ -351,7 +358,6 @@ pub fn TabTrigger(
                 AriaTriState::False
             })
         })))
-        .aria_controls(controls_id)
         .disabled(disabled)
         .tab_index(OptProp::Derived(Box::new(move || {
             Some(if is_sel_tab() && !disabled.get() {
@@ -364,6 +370,10 @@ pub fn TabTrigger(
         .nv_style(trigger_style)
         .with(mods)
         .children(inner);
+
+    if let Some(cid) = controls_id {
+        pressable = pressable.aria_controls(cid);
+    }
 
     if let Some(c) = ctx_press {
         pressable = pressable.on_press(move |()| {

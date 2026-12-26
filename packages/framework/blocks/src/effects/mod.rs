@@ -7,9 +7,13 @@ pub mod number_ticker;
 pub mod shimmer_button;
 pub mod spotlight_card;
 
-pub use animated_tabs_pill::{tabs_pill_spring, AnimatedTabsPill};
+pub use animated_tabs_pill::{
+    pill_indicator_bounds, tabs_pill_spring, AnimatedTabsPill, PillTab,
+};
 pub use bento_grid::{BentoGrid, BentoTile};
 pub use marquee::{Marquee, MarqueeController};
-pub use number_ticker::{NumberTicker, NumberTickerController, NumberTickerSpring};
+pub use number_ticker::{
+    format_ticker_value, NumberTicker, NumberTickerController, NumberTickerSpring,
+};
 pub use shimmer_button::ShimmerButton;
 pub use spotlight_card::SpotlightCard;

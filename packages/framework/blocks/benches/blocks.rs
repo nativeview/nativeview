@@ -5,9 +5,10 @@ use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_blocks::blocks::{
-    filter_and_sort_rows, DataTableRow, DataTableSortColumn, SortDirection,
+    filter_and_sort_rows, partition_features, resolve_active_cycle, BillingCycle, DataTableRow,
+    DataTableSortColumn, PricingFeature, SortDirection,
 };
-use nativeview_blocks::effects::NumberTickerSpring;
+use nativeview_blocks::effects::{pill_indicator_bounds, NumberTickerSpring};
 use nativeview_blocks::hooks::MediaBreakpoint;
 use nativeview_motion::SpringSpec;
 
@@ -47,6 +48,20 @@ fn bench_blocks(c: &mut Criterion) {
                 DataTableSortColumn::Name,
                 SortDirection::Descending,
             ))
+        });
+    });
+
+    let cycles = vec![
+        BillingCycle::new("monthly", "Monthly", 24.0, "per month", "$24 billed monthly"),
+        BillingCycle::new("yearly", "Yearly", 19.0, "per month", "$228 billed yearly"),
+    ];
+    let features: Vec<PricingFeature> = (0..10).map(|i| format!("Feature {i}").into()).collect();
+    c.bench_function("pricing_cycle_lookup_partition_and_pill", |b| {
+        b.iter(|| {
+            let active = resolve_active_cycle(&cycles, black_box("yearly"));
+            let (vis, more) = partition_features(&features, black_box(4));
+            let bounds = pill_indicator_bounds(black_box(1), cycles.len(), black_box(false));
+            black_box((active.map(|c| c.amount), vis.len(), more.len(), bounds))
         });
     });
 }

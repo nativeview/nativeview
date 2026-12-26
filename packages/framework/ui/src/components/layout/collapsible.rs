@@ -13,6 +13,7 @@ use nativeview_view::{
 
 use crate::components::actions::is_activation_key;
 use crate::components::interactive::{use_instance_id, InteractionProps};
+pub use crate::parts::CollapsibleTriggerPlacement;
 use crate::recipes::{
     merge_slot_and_class, try_use_recipe_theme, CollapsibleRecipe, CollapsibleRecipeProps,
     CollapsibleSlots,
@@ -33,6 +34,7 @@ pub fn Collapsible(
     #[prop(default = false)] disabled: Prop<bool>,
     #[prop(default = false)] keep_mounted: bool,
     #[prop(default = true)] show_chevron: Prop<bool>,
+    #[prop(default)] trigger_placement: CollapsibleTriggerPlacement,
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
@@ -165,7 +167,7 @@ pub fn Collapsible(
     });
     header = header.child(chevron_view);
 
-    Node::new()
+    let root = Node::new()
         .test_id(base_id)
         .data_slot("collapsible")
         .with(data_mod)
@@ -173,7 +175,10 @@ pub fn Collapsible(
         .class(move || {
             merge_slot_and_class(resolve_col().root, slot_root.clone(), class_copy.get())
         })
-        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
-        .child(header)
-        .child(content_view)
+        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()));
+
+    match trigger_placement {
+        CollapsibleTriggerPlacement::Start => root.child(header).child(content_view),
+        CollapsibleTriggerPlacement::End => root.child(content_view).child(header),
+    }
 }

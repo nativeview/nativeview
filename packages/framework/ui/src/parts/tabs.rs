@@ -4,7 +4,7 @@
 //! enclosing library `TabsRoot` (and a copied `TabsRoot` provides context to library triggers and
 //! panels) using the exact same [`core::any::TypeId`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::hash::HashMap;
@@ -27,6 +27,9 @@ pub enum TabListVariant {
     Surface,
     /// Translucent Liquid Glass tab bar (`nv.glass`) over backdrop content.
     Glass,
+    /// Unadorned surface that never auto-upgrades to Liquid Glass, allowing custom sliding-pill
+    /// indicators to own the sole active highlight across all OS themes.
+    Plain,
 }
 
 /// Reactive context provided by [`crate::TabsRoot`] to [`crate::TabList`], [`crate::TabTrigger`],
@@ -40,6 +43,7 @@ pub struct TabsContext {
     id_prefix: String,
     slots: TabsSlots,
     glass_list: LocalSignal<bool>,
+    has_panels: Rc<Cell<bool>>,
 }
 
 impl TabsContext {
@@ -59,9 +63,23 @@ impl TabsContext {
             id_prefix,
             slots,
             glass_list: LocalSignal::new(false),
+            has_panels: Rc::new(Cell::new(true)),
         };
         provide_context(ctx.clone());
         ctx
+    }
+
+    /// Configures whether this tab root renders matching [`crate::TabPanel`] elements (and should
+    /// therefore emit `aria-controls` on each [`crate::TabTrigger`]).
+    #[inline]
+    pub fn set_has_panels(&self, has_panels: bool) {
+        self.has_panels.set(has_panels);
+    }
+
+    /// Returns `true` when matching [`crate::TabPanel`] elements are expected for this tab root.
+    #[inline]
+    pub fn has_panels(&self) -> bool {
+        self.has_panels.get()
     }
 
     /// Reads the enclosing [`TabsContext`] from the current reactive scope, if present.

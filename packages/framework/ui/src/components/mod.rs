@@ -167,7 +167,7 @@ pub use date_picker::{
 };
 #[cfg(feature = "motion")]
 pub use disclosure::{Accordion, AccordionItem, Disclosure, DisclosureSpring};
-pub use collapsible::Collapsible;
+pub use collapsible::{Collapsible, CollapsibleTriggerPlacement};
 pub use navbar::{Navbar, Toolbar, ToolbarGroup, ToolbarVariant};
 pub use drag_drop::{Draggable, DropZone};
 #[cfg(feature = "overlays")]

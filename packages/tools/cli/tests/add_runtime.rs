@@ -92,15 +92,15 @@ fn nv_add_blocks_import_local_components_and_slider_preserves_native_parts() {
     let tmp = TempDir::new().expect("tempdir");
     let ui_dir = tmp.path().join("src/ui");
 
-    // H4: `nv add auth-card` rewrites imports to point at installed local card/input/button.
+    // H4: `nv add auth-card pricing-card` rewrites imports to point at installed local components.
     let report = run_add(&make_args(
-        vec!["auth-card".into(), "slider".into()],
+        vec!["auth-card".into(), "pricing-card".into(), "slider".into()],
         ui_dir.clone(),
     ))
-    .expect("nv add auth-card slider succeeds");
+    .expect("nv add auth-card pricing-card slider succeeds");
     assert!(
         report.ui_features.is_empty(),
-        "auth-card + slider must compile under default nativeview-ui features, got: {:?}",
+        "auth-card + pricing-card + slider must compile under default nativeview-ui features, got: {:?}",
         report.ui_features
     );
 
@@ -112,6 +112,17 @@ fn nv_add_blocks_import_local_components_and_slider_preserves_native_parts() {
         !auth_src.contains("use nativeview_ui::"),
         "auth_card should import all installed UI deps locally:\n{auth_src}"
     );
+
+    let pricing_src =
+        fs::read_to_string(ui_dir.join("blocks/pricing_card.rs")).expect("pricing_card.rs");
+    assert!(pricing_src.contains("use super::super::badge::Badge;"), "{pricing_src}");
+    assert!(pricing_src.contains("use super::super::button::Button;"), "{pricing_src}");
+    assert!(pricing_src.contains("use super::super::card::{"), "{pricing_src}");
+    assert!(pricing_src.contains("use super::super::collapsible::Collapsible;"), "{pricing_src}");
+    let pill_src = fs::read_to_string(ui_dir.join("effects/animated_tabs_pill.rs"))
+        .expect("animated_tabs_pill.rs");
+    assert!(pill_src.contains("use super::super::badge::Badge;"), "{pill_src}");
+    assert!(pill_src.contains("use super::super::tabs::{"), "{pill_src}");
 
     // H3: `nv add slider` preserves full native presentation and tick quantization via `parts`.
     let slider_src = fs::read_to_string(ui_dir.join("slider/mod.rs")).expect("slider/mod.rs");
@@ -184,9 +195,18 @@ fn nv_add_default_controls_and_standalone_items_compile_with_reported_deps_only(
         vec![
             "slider".into(),
             "auth-card".into(),
+            "pricing-card".into(),
             "tabs".into(),
             "collapsible".into(),
         ],
+        &[],
+    );
+    // Standalone `pricing-card` must resolve all transitive deps (`card`, `badge`, `button`,
+    // `collapsible`, `tabs`, `animated-tabs-pill`, `number-ticker`) and compile cleanly alone.
+    check_generated_crate(
+        &ws_root,
+        "nv-add-pricing-card-standalone",
+        vec!["pricing-card".into()],
         &[],
     );
     // Standalone `use-media-query` must compile with zero extra feature flags (no interop/reactive).
@@ -543,10 +563,10 @@ fn every_nv_add_recipe_compiles_with_cargo_check() {
     let tmp = TempDir::new().expect("tempdir");
     let ui_dir = tmp.path().join("src/ui");
     let all_names: Vec<String> = BUILTIN_RECIPES.iter().map(|r| r.name.to_owned()).collect();
-    assert_eq!(all_names.len(), 43);
+    assert_eq!(all_names.len(), 44);
 
-    let report = run_add(&make_args(all_names, ui_dir)).expect("add all 43 recipes succeeds");
-    assert!(report.component_files.len() >= 43);
+    let report = run_add(&make_args(all_names, ui_dir)).expect("add all 44 recipes succeeds");
+    assert!(report.component_files.len() >= 44);
 
     // Build Cargo.toml using ONLY the exact crate_dependencies + ui_features reported by `nv add`.
     let deps = report

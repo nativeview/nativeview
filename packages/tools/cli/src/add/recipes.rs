@@ -104,8 +104,8 @@ fn ui_component_features(name: &str) -> &'static [&'static str] {
     }
 }
 
-/// All 43 built-in copy-in components (24 from `nativeview-ui`), hooks (2), theme packs (3),
-/// starter blocks (8), and motion/visual effects (6 from `nativeview-blocks`).
+/// All 44 built-in copy-in components (24 from `nativeview-ui`), hooks (2), theme packs (3),
+/// starter blocks (9), and motion/visual effects (6 from `nativeview-blocks`).
 pub static BUILTIN_RECIPES: LazyLock<Vec<ComponentRecipe>> = LazyLock::new(|| {
     let mut recipes = Vec::with_capacity(COMPONENT_SOURCES.len() + BLOCK_SOURCES.len());
     for comp in COMPONENT_SOURCES {

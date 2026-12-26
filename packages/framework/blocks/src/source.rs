@@ -19,10 +19,10 @@ pub struct BlockSource {
     pub content: &'static str,
 }
 
-/// All 19 compiled starter blocks (8), hooks (2), OKLCH theme packs (3), and motion/visual
+/// All 20 compiled starter blocks (9), hooks (2), OKLCH theme packs (3), and motion/visual
 /// effects (6).
 pub const BLOCK_SOURCES: &[BlockSource] = &[
-    // Starter blocks (8)
+    // Starter blocks (9)
     BlockSource {
         name: "auth-card",
         kind: "block",
@@ -87,6 +87,21 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
         registry_deps: &["dialog", "input", "badge", "button"],
         content: include_str!("blocks/command_dialog.rs"),
     },
+    BlockSource {
+        name: "pricing-card",
+        kind: "block",
+        description: "Conversion-focused pricing card block composing card, animated-tabs-pill, number-ticker, collapsible, badge, and button.",
+        rel_path: "blocks/pricing_card.rs",
+        registry_deps: &[
+            "card",
+            "badge",
+            "button",
+            "collapsible",
+            "animated-tabs-pill",
+            "number-ticker",
+        ],
+        content: include_str!("blocks/pricing_card.rs"),
+    },
     // Reactive hooks (2)
     BlockSource {
         name: "use-debounce",
@@ -141,9 +156,9 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
     BlockSource {
         name: "animated-tabs-pill",
         kind: "effect",
-        description: "Sliding-pill tabs indicator over TabsRoot and nativeview-motion.",
+        description: "Sliding-pill tabs indicator over TabsRoot, Badge, and nativeview-motion.",
         rel_path: "effects/animated_tabs_pill.rs",
-        registry_deps: &["tabs"],
+        registry_deps: &["tabs", "badge"],
         content: include_str!("effects/animated_tabs_pill.rs"),
     },
     BlockSource {

@@ -503,7 +503,7 @@ Each control also accepts `class:` (for the root element), `slots:` (for inner p
 
 ### Copy-In Ownership & Open Registries (`nv add` v2)
 
-If your team prefers editable local source files over runtime `RecipeTheme` overrides, install components, hooks, OKLCH theme packs, multi-component starter blocks, and motion effects into your crate with `nv add` (43 built-in items plus `@namespace/item` open registries configured under `[ui]` / `[ui.registries]` in `nativeview.toml`):
+If your team prefers editable local source files over runtime `RecipeTheme` overrides, install components, hooks, OKLCH theme packs, multi-component starter blocks, and motion effects into your crate with `nv add` (44 built-in items plus `@namespace/item` open registries configured under `[ui]` / `[ui.registries]` in `nativeview.toml`):
 
 ```bash
 nv add --list
@@ -511,7 +511,7 @@ nv add button card input auth-card theme-rose --dir src/ui
 nv add @acme/billing-card --diff
 ```
 
-`nv add` resolves transitive `registry_dependencies` in topological order, rewrites `nativeview_primitives::` imports when `[ui].primitives` is customized, maintains `mod.rs` (including `pub const UI_PRESET`), and supports `--diff`, `--dry-run`, and `--force`. See the [`cargo nv add` CLI reference](/reference/cli#cargo-nv-add) for the full `[ui.registries]` schema (`${ENV_VAR}` auth headers, `{name}` URL templates, local directories) and complete 43-item catalog.
+`nv add` resolves transitive `registry_dependencies` in topological order, rewrites `nativeview_primitives::` imports when `[ui].primitives` is customized, maintains `mod.rs` (including `pub const UI_PRESET`), and supports `--diff`, `--dry-run`, and `--force`. See the [`cargo nv add` CLI reference](/reference/cli#cargo-nv-add) for the full `[ui.registries]` schema (`${ENV_VAR}` auth headers, `{name}` URL templates, local directories) and complete 44-item catalog.
 
 ## How Theme Updates Work
 

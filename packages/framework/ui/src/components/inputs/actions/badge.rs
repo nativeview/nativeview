@@ -18,6 +18,7 @@ pub fn Badge(
     label: TextProp,
     #[prop(default)] variant: Prop<BadgeVariant>,
     #[prop(default = false)] subtle: Prop<bool>,
+    #[prop(default = AriaRole::Status)] role: AriaRole,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
@@ -61,7 +62,7 @@ pub fn Badge(
         .with(with)
         .aria(
             AriaProps::new()
-                .role(AriaRole::Status)
+                .role(role)
                 .label(accessibility_label),
         )
         .class(root_class)

@@ -20,7 +20,7 @@ serving as both a directly importable crate and the single source of truth for `
 ## Catalog
 
 - **Blocks** (`blocks::*`): `AuthCard`, `SidebarShell`, `SettingsPanel`, `DashboardShell`,
-  `DataTableView`, `AiChatThread`, `FileDropzone`, `CommandDialog`.
+  `DataTableView`, `AiChatThread`, `FileDropzone`, `CommandDialog`, `PricingCard`.
 - **Hooks** (`hooks::*`): `use_debounce` (`DebouncedState`), `use_media_query`
   (`MediaBreakpoint`, `use_size_class`, `use_prefers_reduced_motion`,
   `use_media_query_for_width`).

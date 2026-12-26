@@ -281,6 +281,7 @@ pub use components::{
     wrap_text_lines, is_accessory_visible, keyboard_sticky_bottom_offset, AccessoryVisibility,
     AppShell, AttributedText, Avatar, AvatarGroup, Badge, BadgeVariant, Card, CardContent,
     CardDescription, CardFooter, CardHeader, CardTitle, CardVariant, Col, Collapsible,
+    CollapsibleTriggerPlacement,
     ComponentWorkbench, ControlAction, DiffSpan, DiffSpanKind, DisplayCutout, DisplayCutoutEdge,
     DisplayCutoutFlags, DisplayCutoutKind, DisplayFeature, DockAction,
     DockGroupId, DockHandle, DockLayout, DockNode, DockPanel, DockPanelRenderer, DockSplitId,

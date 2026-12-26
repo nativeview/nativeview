@@ -103,6 +103,20 @@ pub enum CardVariant {
     Subtle,
 }
 
+/// Placement of a [`crate::Collapsible`] trigger relative to its expandable content region.
+///
+/// Defined in [`crate::parts`] so copied `Collapsible` components share the exact same type as
+/// `nativeview-ui`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CollapsibleTriggerPlacement {
+    /// Trigger renders above the expandable content region (default disclosure / accordion header).
+    #[default]
+    Start,
+    /// Trigger renders below the expandable content region (progressive "See all / Show fewer"
+    /// disclosure at the bottom of a list).
+    End,
+}
+
 /// Visual surface style for [`crate::Toolbar`].
 ///
 /// Defined in [`crate::parts`] so copied `Toolbar` components and library `ToolbarRecipeProps`

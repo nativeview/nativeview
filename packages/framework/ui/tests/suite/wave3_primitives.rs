@@ -205,6 +205,92 @@ fn collapsible_uncontrolled_controlled_keyboard_disabled_and_keep_mounted() {
 }
 
 #[test]
+fn collapsible_trigger_placement_orders_content_before_trigger_for_end() {
+    let mut h = UiHarness::new(|| {
+        let start_trig = AnyView::new(Text("Top trigger"));
+        let end_trig = AnyView::new(Text("See all 10 features"));
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                Col(gap: 8.0) {
+                    Collapsible(
+                        test_id: "col-start",
+                        default_open: true,
+                        trigger_placement: CollapsibleTriggerPlacement::Start,
+                        trigger: start_trig,
+                    ) {
+                        {Text("Start body")}
+                    }
+                    Collapsible(
+                        test_id: "col-end",
+                        default_open: true,
+                        trigger_placement: CollapsibleTriggerPlacement::End,
+                        trigger: end_trig,
+                    ) {
+                        {Text("End body")}
+                    }
+                    Collapsible(
+                        test_id: "col-end-mounted",
+                        default_open: false,
+                        keep_mounted: true,
+                        trigger_placement: CollapsibleTriggerPlacement::End,
+                        trigger: AnyView::new(Text("Mounted end")),
+                    ) {
+                        {Text("Mounted end body")}
+                    }
+                }
+            }
+        }
+    });
+
+    let start_root = h.find("col-start");
+    assert_eq!(
+        h.surface.store().children(start_root),
+        &[h.find("col-start-trigger"), h.find("col-start-content")]
+    );
+
+    let end_root = h.find("col-end");
+    assert_eq!(
+        h.surface.store().children(end_root),
+        &[h.find("col-end-content"), h.find("col-end-trigger")]
+    );
+    assert_eq!(
+        h.raw_str(h.find("col-end-trigger"), "ariaExpanded"),
+        Some("true")
+    );
+    h.press("col-end-trigger");
+    assert_eq!(
+        h.raw_str(h.find("col-end-trigger"), "ariaExpanded"),
+        Some("false")
+    );
+    assert!(h.maybe_find("col-end-content").is_none());
+
+    // End placement with keep_mounted preserves content-before-trigger ordering while hidden.
+    let end_mounted_root = h.find("col-end-mounted");
+    assert_eq!(
+        h.surface.store().children(end_mounted_root),
+        &[
+            h.find("col-end-mounted-content"),
+            h.find("col-end-mounted-trigger")
+        ]
+    );
+    assert_eq!(
+        h.surface
+            .store()
+            .try_row::<Layout>(h.find("col-end-mounted-content"))
+            .map(|l| l.display()),
+        Some(Display::None)
+    );
+    h.press("col-end-mounted-trigger");
+    assert_ne!(
+        h.surface
+            .store()
+            .try_row::<Layout>(h.find("col-end-mounted-content"))
+            .map(|l| l.display()),
+        Some(Display::None)
+    );
+}
+
+#[test]
 fn hover_card_opens_on_hover_bridges_grace_and_handles_inner_actions_and_escape() {
     let clicks = Rc::new(Cell::new(0u32));
     let clicks_cb = Rc::clone(&clicks);
