@@ -15,7 +15,7 @@
 
 include_guard(GLOBAL)
 
-option(NV_SKIP_CODEGEN "Skip automatic nativeview-xtask ABI codegen during CMake configure" OFF)
+option(NV_SKIP_CODEGEN "Skip automatic ABI/spec codegen during CMake configure" OFF)
 option(NV_CODEGEN_CHECK "Verify generated ABI/spec files instead of rewriting (fails on drift)" OFF)
 
 function(_nv_detect_prebuilt_codegen_sdk repo_root out_is_prebuilt out_sdk_root)
@@ -183,6 +183,7 @@ function(nv_ensure_abi_codegen)
       "${_nv_repo_root}/packages/core/hybrid-spec/src/*.rs"
       "${_nv_repo_root}/packages/core/codegen/src/*.rs"
       "${_nv_repo_root}/packages/core/codegen/templates/*"
+      "${_nv_repo_root}/packages/tools/abi-codegen/Cargo.toml"
       "${_nv_repo_root}/packages/tools/abi-codegen/build.rs"
       "${_nv_repo_root}/packages/tools/abi-codegen/src/*.rs"
       "${_nv_repo_root}/packages/tools/xtask/build.rs"
@@ -199,15 +200,18 @@ function(nv_ensure_abi_codegen)
   endif()
 
   find_program(_nv_cargo_bin cargo
-    HINTS
+    PATHS
       "$ENV{CARGO_HOME}/bin"
       "$ENV{HOME}/.cargo/bin"
       "$ENV{USERPROFILE}/.cargo/bin"
   )
 
-  set(_nv_check_mode FALSE)
+  # The standalone generator owns both passes. Keep configure and the explicit
+  # target identical, including check mode in the spec crates' own build scripts.
+  set(_nv_codegen_cmd "${_nv_cargo_bin}" run --locked -p nativeview-abi-codegen -- --with-specs --quiet)
   if(NV_CODEGEN_CHECK OR "$ENV{NV_CODEGEN_CHECK}" STREQUAL "1" OR "$ENV{NV_CODEGEN_CHECK}" STREQUAL "true")
-    set(_nv_check_mode TRUE)
+    list(PREPEND _nv_codegen_cmd "${CMAKE_COMMAND}" -E env NV_CODEGEN_CHECK=1)
+    list(APPEND _nv_codegen_cmd --check)
     set(_nv_needs_codegen TRUE)
     set(_nv_reason "NV_CODEGEN_CHECK enabled")
   endif()
@@ -216,40 +220,22 @@ function(nv_ensure_abi_codegen)
     if(NOT _nv_cargo_bin)
       message(FATAL_ERROR
         "NV generated host ABI/spec headers need regeneration (${_nv_reason}), "
-        "but 'cargo' was not found. Run 'cargo run --locked -p nativeview-xtask -- codegen abi && "
-        "cargo run --locked -p nativeview-xtask -- codegen specs' "
+        "but 'cargo' was not found. Run 'cargo run --locked -p nativeview-abi-codegen -- --with-specs' "
         "from ${_nv_repo_root} or pass -DNV_SKIP_CODEGEN=ON."
       )
     endif()
 
-    set(_nv_check_arg "")
-    if(_nv_check_mode)
-      set(_nv_check_arg "--check")
-    endif()
-
-    message(STATUS "NV codegen: running 'cargo run --locked -p nativeview-xtask -- codegen abi ${_nv_check_arg}' (${_nv_reason})")
+    string(JOIN " " _nv_codegen_display ${_nv_codegen_cmd})
+    message(STATUS "NV codegen: ${_nv_codegen_display} (${_nv_reason})")
     execute_process(
-      COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-xtask -- codegen abi ${_nv_check_arg}
+      COMMAND ${_nv_codegen_cmd}
       WORKING_DIRECTORY "${_nv_repo_root}"
       RESULT_VARIABLE _nv_codegen_rc
     )
-    if(NOT _nv_codegen_rc EQUAL 0)
+    if(NOT "${_nv_codegen_rc}" STREQUAL "0")
       message(FATAL_ERROR
-        "Automatic NV ABI codegen failed with exit code ${_nv_codegen_rc}. "
-        "Run 'cargo run --locked -p nativeview-xtask -- codegen abi' manually to inspect."
-      )
-    endif()
-
-    message(STATUS "NV codegen: running 'cargo run --locked -p nativeview-xtask -- codegen specs ${_nv_check_arg}' (${_nv_reason})")
-    execute_process(
-      COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-xtask -- codegen specs ${_nv_check_arg}
-      WORKING_DIRECTORY "${_nv_repo_root}"
-      RESULT_VARIABLE _nv_specs_rc
-    )
-    if(NOT _nv_specs_rc EQUAL 0)
-      message(FATAL_ERROR
-        "Automatic NV per-crate spec codegen failed with exit code ${_nv_specs_rc}. "
-        "Run 'cargo run --locked -p nativeview-xtask -- codegen specs' manually to inspect."
+        "Automatic NV ABI/spec codegen failed (${_nv_codegen_rc}). "
+        "Run '${_nv_codegen_display}' in ${_nv_repo_root} to inspect."
       )
     endif()
     file(TOUCH "${_nv_stamp}")
@@ -257,11 +243,10 @@ function(nv_ensure_abi_codegen)
 
   if(_nv_cargo_bin AND NOT TARGET nv_codegen_abi)
     add_custom_target(nv_codegen_abi
-      COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-xtask -- codegen abi
-      COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-xtask -- codegen specs
+      COMMAND ${_nv_codegen_cmd}
       COMMAND "${CMAKE_COMMAND}" -E touch "${_nv_stamp}"
       WORKING_DIRECTORY "${_nv_repo_root}"
-      COMMENT "Regenerating NV host ABI / table / per-crate spec bindings"
+      COMMENT "Running NV host ABI / table / per-crate spec codegen"
       VERBATIM
     )
   endif()
