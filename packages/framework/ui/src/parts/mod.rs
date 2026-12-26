@@ -103,6 +103,8 @@ pub enum CardVariant {
     Subtle,
 }
 
+nativeview_abi::impl_variant_cases!(CardVariant => Elevated, Outlined, Subtle);
+
 /// Visual surface style for [`crate::Toolbar`].
 ///
 /// Defined in [`crate::parts`] so copied `Toolbar` components and library `ToolbarRecipeProps`
@@ -120,6 +122,8 @@ pub enum ToolbarVariant {
     /// Translucent Liquid Glass bar (`nv.glass`) over backdrop content.
     Glass,
 }
+
+nativeview_abi::impl_variant_cases!(ToolbarVariant => Surface, Subtle, Transparent, Glass);
 
 /// Item entry rendered inside [`crate::DropdownMenu`] and [`crate::ContextMenu`].
 ///

@@ -41,6 +41,8 @@ pub enum RotaryDialVariant {
     Glass,
 }
 
+nativeview_abi::impl_variant_cases!(RotaryDialVariant => Surface, Glass);
+
 /// Accessible, tactile rotary dial / circular slider / inertial spinner.
 ///
 /// Supports both **bounded** rotary dials (`min..=max`, arc sweep, optional detents, and

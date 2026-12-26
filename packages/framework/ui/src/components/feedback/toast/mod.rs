@@ -30,6 +30,8 @@ pub enum ToastVariant {
     Danger,
 }
 
+nativeview_abi::impl_variant_cases!(ToastVariant => Info, Success, Warning, Danger);
+
 /// Visual material surface for a toast item (especially [`IslandToastViewport`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToastSurface {

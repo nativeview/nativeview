@@ -86,6 +86,10 @@ pub enum GaugeStyle {
     LinearCapacity = 3,
 }
 
+nativeview_store::impl_variant_cases!(
+    GaugeStyle => Circular, CircularCapacity, Linear, LinearCapacity
+);
+
 impl GaugeStyle {
     /// Returns `true` for circular variants (`Circular`, `CircularCapacity`).
     #[inline]

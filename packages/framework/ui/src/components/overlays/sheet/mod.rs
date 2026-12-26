@@ -64,6 +64,8 @@ pub enum SheetVariant {
     Glass,
 }
 
+nativeview_abi::impl_variant_cases!(SheetVariant => Surface, Glass);
+
 /// Unified edge-anchored modal sheet (`Bottom`, `Top`, `Leading`, `Trailing`) with spring physics,
 /// multi-detent / `FitContent` / `Px` / `Fraction` sizing, drag-to-dismiss with rubber-banding &
 /// scroll handoff, 1:1 [`SheetPresenter`] scale/corner-rounding/dim/blur scrubbing,

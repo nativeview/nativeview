@@ -150,7 +150,7 @@ pub use table::{
     desc, slot_of, tables_schema_hash, try_desc, HasEvents, NvTable, Prop, RegistryError, Res, ResProp,
     ScalarField, Str, StrProp, TableField, TableSlot, TableValue, MAX_STATIC_TABLE_SLOTS,
 };
-pub use nativeview_abi::CssPropertySyntax;
+pub use nativeview_abi::{impl_variant_cases, CssPropertySyntax, VariantCases};
 pub use tokens::{
     sanitize_css_property_initial, sanitize_css_property_name, sanitize_theme_attr_id,
     CssPropertyRecord, SemanticColorBindings, SemanticColorSlot, TokenPalette, TokenPaletteId,

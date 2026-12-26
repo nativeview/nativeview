@@ -30,6 +30,8 @@ pub enum GlassVariant {
     Container = 3,
 }
 
+nativeview_abi::impl_variant_cases!(GlassVariant => Regular, Clear, Tinted, Container);
+
 /// Bitflag on `Glass::glass_flags`: enables interactive pointer/touch shimmer and lens response
 /// (`UIGlassEffect.interactive`, `NSGlassEffectView.effectIsInteractive`, SwiftUI `.interactive()`).
 pub const GLASS_FLAG_INTERACTIVE: u8 = 1 << 0;

@@ -25,6 +25,8 @@ pub enum SliderStyle {
     Fluid = 1,
 }
 
+nativeview_abi::impl_variant_cases!(SliderStyle => Default, Fluid);
+
 /// Events emitted by the [`crate::Slider`] table (`nv.slider`).
 ///
 /// Inline payload word `payload[0]` carries the IEEE-754 `f32` bits encoded via

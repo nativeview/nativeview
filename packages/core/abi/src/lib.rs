@@ -423,6 +423,49 @@ pub use value::{
     NvValueData, NvValueMap, NvValueRef, NvValueTag, NV_BIN_VALUE_MAX_DEPTH,
 };
 
+/// Compile-time enumerable variant axis (`recipe!`-generated enums, module value enums, UI
+/// library variant/size enums, and `bool`).
+///
+/// Used by Studio's Component Page and runtime variant inspectors to iterate every case of a
+/// component prop without runtime reflection or allocations.
+pub trait VariantCases: Copy + PartialEq + 'static {
+    /// All cases of this axis in declaration order.
+    const ALL: &'static [Self];
+
+    /// `true` when this axis is a boolean flag (`false`, `true`).
+    const IS_BOOL: bool = false;
+
+    /// Canonical case identifier (e.g. `"Primary"`, `"Sm"`, `"true"`).
+    fn case_name(self) -> &'static str;
+}
+
+impl VariantCases for bool {
+    const ALL: &'static [Self] = &[false, true];
+    const IS_BOOL: bool = true;
+
+    #[inline]
+    fn case_name(self) -> &'static str {
+        if self { "true" } else { "false" }
+    }
+}
+
+/// Implements [`VariantCases`] for a unit-variant `Copy + PartialEq + 'static` enum.
+#[macro_export]
+macro_rules! impl_variant_cases {
+    ($ty:ty => $($variant:ident),+ $(,)?) => {
+        impl $crate::VariantCases for $ty {
+            const ALL: &'static [Self] = &[$(Self::$variant),+];
+
+            #[inline]
+            fn case_name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => stringify!($variant)),+
+                }
+            }
+        }
+    };
+}
+
 pub use id::{
     compute_hybrid_interface_id, hybrid_module_interface_id, ArenaOffset, ByteLen, DurationMs,
     DurationUs, EventFlags, EventId, FrameId, InterfaceId, NodeId, NodeIndex, PrimarySlot,

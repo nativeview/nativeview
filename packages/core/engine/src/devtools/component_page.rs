@@ -7,47 +7,56 @@ use super::origin::SourcePlace;
 
 /// Surroundings environment applied to the in-app Component Page overlay without remounting it.
 ///
-/// Mirrors `ComponentWorkbench` (`WorkbenchPreset`): color scheme polarity, high contrast,
-/// Dynamic Type text scale, and preview container width.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, NvCodec)]
+/// Every override field defaults to `None` so the Component Page inherits the app's active
+/// theme, brand tokens, contrast, text scale, and layout width until the user explicitly changes
+/// a control in DevTools. Preview cells are inert by default (`interactive: false`) so clicking
+/// a preview never mutates app state unless opted in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, NvCodec)]
 pub struct ComponentPageSurroundings {
-    /// `true` for dark color scheme, `false` for light.
-    pub dark: bool,
-    /// Enables WCAG high-contrast theme tokens.
-    pub high_contrast: bool,
-    /// Dynamic Type text scale multiplier (clamped to `[0.75, 2.5]`).
-    pub text_scale: f32,
-    /// Preview container width in logical dp (clamped to `[240.0, 3840.0]`).
-    pub preview_width: f32,
-}
-
-impl Default for ComponentPageSurroundings {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            dark: false,
-            high_contrast: false,
-            text_scale: 1.0,
-            preview_width: 960.0,
-        }
-    }
+    /// `None` inherits app polarity; `Some(true)` forces dark, `Some(false)` forces light.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark: Option<bool>,
+    /// `None` inherits app contrast; `Some(true)` forces WCAG high contrast.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high_contrast: Option<bool>,
+    /// `None` inherits app Dynamic Type text scale; `Some(v)` clamps to `[0.75, 2.5]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_scale: Option<f32>,
+    /// `None` inherits/auto-fits sheet width; `Some(v)` clamps to `[240.0, 3840.0]` dp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_width: Option<f32>,
+    /// `false` (default) makes preview cells pointer-inert; `true` allows interacting with them.
+    #[serde(default)]
+    pub interactive: bool,
 }
 
 impl ComponentPageSurroundings {
+    /// Maximum sheet width cap in logical dp.
+    pub const MAX_SHEET_WIDTH: f32 = 1280.0;
+
     /// Returns a sanitized copy with finite clamped `text_scale` and `preview_width`.
     #[inline]
     pub fn sanitized(mut self) -> Self {
-        self.text_scale = if self.text_scale.is_finite() {
-            self.text_scale.clamp(0.75, 2.5)
-        } else {
-            1.0
-        };
-        self.preview_width = if self.preview_width.is_finite() {
-            self.preview_width.clamp(240.0, 3840.0)
-        } else {
-            960.0
-        };
+        self.text_scale = self
+            .text_scale
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.75, 2.5));
+        self.preview_width = self
+            .preview_width
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(240.0, 3840.0));
         self
+    }
+
+    /// Returns the effective visible preview width clamped to `sheet_cap`, if overridden.
+    #[inline]
+    pub fn effective_preview_width(self, sheet_cap: f32) -> Option<f32> {
+        let cap = if sheet_cap.is_finite() && sheet_cap > 0.0 {
+            sheet_cap.clamp(240.0, Self::MAX_SHEET_WIDTH)
+        } else {
+            Self::MAX_SHEET_WIDTH
+        };
+        self.sanitized().preview_width.map(|w| w.min(cap))
     }
 }
 
@@ -165,8 +174,9 @@ pub struct ComponentPageAxisInfo {
     pub is_bool: bool,
     /// Case names in declaration order.
     pub cases: Vec<String>,
-    /// Active case index on the selected use.
-    pub active_case: u32,
+    /// Active case index on the selected use (`None` for an unset optional prop).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_case: Option<u32>,
 }
 
 /// Live status snapshot of the in-app Component Page overlay.
