@@ -96,6 +96,11 @@ struct Shared {
     /// Every driving hook's waker, tagged with that hook's [`MotionValueTickHook`] id (one per
     /// surface runtime driving this arena; a single entry in a single-surface app).
     wakers: Mutex<Vec<(u64, DriverWaker)>>,
+    /// Lock-free mirror of `arena.time_scale` (`f32::to_bits`) for fast reads from
+    /// [`MotionValues::time_scale`] and linked declarative drivers.
+    time_scale: AtomicU32,
+    /// Wakers of linked declarative drivers notified only when `time_scale` changes.
+    time_scale_wakers: Mutex<Vec<(u64, DriverWaker)>>,
 }
 
 /// `Copy` handle to a motion value arena shared by app code and the frame driver
@@ -140,6 +145,8 @@ impl MotionValues {
         let shared: &'static Shared = Box::leak(Box::new(Shared {
             arena: Mutex::new(MotionValueArena::new()),
             wakers: Mutex::new(Vec::new()),
+            time_scale: AtomicU32::new(1.0_f32.to_bits()),
+            time_scale_wakers: Mutex::new(Vec::new()),
         }));
         Self { shared }
     }
@@ -159,6 +166,10 @@ impl MotionValues {
             let pending = |a: &MotionValueArena| a.needs_frame() || a.publish_dirty;
             let before = pending(&arena);
             let result = f(&mut arena);
+            let scale_bits = arena.time_scale().to_bits();
+            if self.shared.time_scale.load(Ordering::Relaxed) != scale_bits {
+                self.shared.time_scale.store(scale_bits, Ordering::Release);
+            }
             let wake = !before && pending(&arena);
             let done = if arena.completions.is_empty() { Vec::new() } else { std::mem::take(&mut arena.completions) };
             (result, wake, done)
@@ -248,9 +259,52 @@ impl MotionValues {
         }
     }
 
+    /// Registers a linked declarative driver's waker to be woken on `time_scale` changes.
+    pub(crate) fn bind_time_scale_waker(&self, owner: u64, waker: DriverWaker) {
+        let mut wakers = lock(&self.shared.time_scale_wakers);
+        match wakers.iter_mut().find(|(o, _)| *o == owner) {
+            Some(entry) => entry.1 = waker,
+            None => wakers.push((owner, waker)),
+        }
+    }
+
+    /// Removes a linked declarative driver's `time_scale` waker.
+    pub(crate) fn unbind_time_scale_waker(&self, owner: u64) {
+        lock(&self.shared.time_scale_wakers).retain(|(o, _)| *o != owner);
+    }
+
     /// Applies the user's motion preference to running and future animations.
     pub fn set_preference(&self, preference: MotionPreference) {
         self.with_arena(|a| a.set_preference(preference));
+    }
+
+    /// Returns the active playback speed multiplier (defaults to `1.0`).
+    ///
+    /// Lock-free and zero-allocation; applies uniformly to all [`MotionValue`] animations on this
+    /// arena and any [`DeclarativeMotionTickHook`](crate::DeclarativeMotionTickHook) or
+    /// `MotionDriver` linked to it (such as via [`install_tick_hooks`](crate::install_tick_hooks)).
+    #[inline]
+    pub fn time_scale(&self) -> f32 {
+        f32::from_bits(self.shared.time_scale.load(Ordering::Acquire))
+    }
+
+    /// Sets the playback speed multiplier (`0.05..=8.0`) applied to animation ticks.
+    ///
+    /// Finite positive values are clamped to `0.05..=8.0`; non-finite and non-positive values are
+    /// ignored. Also applies uniformly to any linked declarative motion drivers on the same
+    /// surface.
+    pub fn set_time_scale(&self, scale: f32) {
+        let Some(clamped) = crate::clamp_time_scale(scale) else {
+            return;
+        };
+        let prev = self.shared.time_scale.swap(clamped.to_bits(), Ordering::AcqRel);
+        if prev == clamped.to_bits() {
+            return;
+        }
+        self.with_arena(|a| a.set_time_scale(clamped));
+        for (_, waker) in lock(&self.shared.time_scale_wakers).iter() {
+            waker.wake();
+        }
     }
 
     #[inline]

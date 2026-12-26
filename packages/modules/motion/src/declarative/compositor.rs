@@ -568,7 +568,7 @@ impl DeclarativeMotionTickHook {
         if self.active_slots.is_empty() {
             return TickDemand::Idle;
         }
-        let caps = self.compositor_anim_caps;
+        let caps = self.effective_compositor_anim_caps();
         if caps == 0 {
             return TickDemand::NextFrame;
         }
@@ -589,7 +589,7 @@ impl DeclarativeMotionTickHook {
         &mut self,
         mut emit: impl FnMut(&NvCompositorAnimation, &[NvAnimKeyframe]),
     ) {
-        let caps = self.compositor_anim_caps;
+        let caps = self.effective_compositor_anim_caps();
         if caps == 0 {
             return;
         }

@@ -20,7 +20,7 @@ use nativeview_tables::transform::Transform2D;
 use crate::declarative::direct::{push_channel_dirty, register_motion_table_slot};
 use crate::engine::ChannelMask;
 use crate::projection::ProjectionHandle;
-use crate::{DeclarativeMotionTickHook, Motion, MotionPreference};
+use crate::{DeclarativeMotionTickHook, Motion, MotionPreference, MotionValues};
 
 mod commit;
 mod rect_descendants;
@@ -129,10 +129,30 @@ impl MotionDriver {
         Self::default()
     }
 
+    /// Creates a [`MotionDriver`] whose `time_scale` follows `values`.
+    pub fn with_motion_values(values: MotionValues) -> Self {
+        crate::register_motion_style_hook();
+        Self {
+            inner: DeclarativeMotionTickHook::new_direct_with_values(values),
+            ..Self::default()
+        }
+    }
+
     /// Returns the active [`MotionPreference`] (`Full` or `Reduce`).
     #[inline]
     pub fn preference(&self) -> MotionPreference {
         self.inner.preference()
+    }
+
+    /// Returns the active playback speed multiplier (defaults to `1.0`).
+    #[inline]
+    pub fn time_scale(&self) -> f32 {
+        self.inner.time_scale()
+    }
+
+    /// Sets the playback speed multiplier (`0.05..=8.0`; non-finite/non-positive values ignored).
+    pub fn set_time_scale(&self, scale: f32) {
+        self.inner.set_time_scale(scale);
     }
 
     /// Queue for scrubbing / releasing shared-element flights from gesture code; commands apply
@@ -393,8 +413,15 @@ impl CompositorFrameHook for MotionDriver {
 
     fn reset(&mut self) {
         let handle = self.projection_handle.clone();
+        let linked = self.inner.linked_motion_values();
+        let time_scale = self.inner.time_scale();
         let next_epoch = self.override_epoch.wrapping_add(1);
         *self = Self::default();
+        if let Some(values) = linked {
+            self.inner = DeclarativeMotionTickHook::new_direct_with_values(values);
+        } else {
+            self.inner.set_time_scale(time_scale);
+        }
         self.projection_handle = handle;
         self.override_epoch = next_epoch;
     }

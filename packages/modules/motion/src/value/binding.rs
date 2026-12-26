@@ -148,6 +148,16 @@ impl MotionValueArena {
         self.notify_binding(node, channel, false);
     }
 
+    /// Notifies the observer of a binding change.
+    pub(super) fn notify_binding(&mut self, node: NodeId, channel: MotionChannel, bound: bool) {
+        self.publish_dirty = true;
+        self.override_epoch = self.override_epoch.wrapping_add(1);
+        if let Some(mut observer) = self.observer.take() {
+            observer.binding_changed(self, node, channel, bound);
+            self.observer = Some(observer);
+        }
+    }
+
     /// All bindings, sorted by `(node, channel)`.
     #[inline]
     pub fn bindings(&self) -> &[Binding] {

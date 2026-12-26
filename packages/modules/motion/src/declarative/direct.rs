@@ -49,10 +49,24 @@ impl DeclarativeMotionTickHook {
         s
     }
 
+    /// Creates a direct compositor instance whose `time_scale` follows `values`.
+    pub(crate) fn new_direct_with_values(values: crate::value::MotionValues) -> Self {
+        let mut s = Self::with_motion_values(values);
+        s.record_settled = false;
+        s
+    }
+
     /// Deep-clones all motion state with an independent `SharedMotionControl`.
     pub(crate) fn clone_direct(&self) -> Self {
+        let shared = Arc::new(SharedMotionControl::new(
+            self.shared.preference(),
+            self.shared.linked_values,
+        ));
+        if self.shared.linked_values.is_none() {
+            shared.set_time_scale(self.shared.time_scale());
+        }
         Self {
-            shared: Arc::new(SharedMotionControl::new(self.shared.preference())),
+            shared,
             slots: self.slots.clone(),
             tracked_slots: self.tracked_slots.clone(),
             active_slots: self.active_slots.clone(),
@@ -70,6 +84,7 @@ impl DeclarativeMotionTickHook {
             scroll_eval_layout_epoch: self.scroll_eval_layout_epoch,
             scroll_specs_dirty: self.scroll_specs_dirty,
             last_applied_reduced: self.last_applied_reduced,
+            last_applied_time_scale: self.last_applied_time_scale,
             compositor_anim_caps: self.compositor_anim_caps,
             current_now_ms: self.current_now_ms,
             last_step_now_ms: self.last_step_now_ms,

@@ -320,8 +320,8 @@ impl MotionClock {
     /// Sets the playback speed multiplier (`0.05..=8.0`) applied to normal ticks.
     #[inline]
     pub fn set_time_scale(&mut self, scale: f32) {
-        if scale.is_finite() && scale > 0.0 {
-            self.time_scale = scale.clamp(0.05, 8.0);
+        if let Some(clamped) = crate::clamp_time_scale(scale) {
+            self.time_scale = clamped;
         }
     }
 
@@ -514,7 +514,7 @@ impl MotionClock {
         if self.active_count == 0 || self.paused {
             return;
         }
-        let dt_s = dt_s * self.time_scale;
+        let dt_s = crate::scale_dt(dt_s, self.time_scale);
         let pref = self.preference;
         // Stop scanning once every track that was active at the start has been stepped.
         let mut remaining = self.active_count;
@@ -549,6 +549,8 @@ impl MotionClock {
             return;
         }
         let pref = self.preference;
+        let step_dt = crate::scale_dt(dt_s, self.time_scale);
+        let paused = self.paused;
         let len = self.keys.len();
         let mut write = 0usize;
         for read in 0..len {
@@ -561,8 +563,8 @@ impl MotionClock {
             }
             let mut track = self.tracks[read];
             let mut is_active = self.active[read];
-            if is_active {
-                let settled = track.step(dt_s, pref);
+            if is_active && !paused {
+                let settled = track.step(step_dt, pref);
                 if settled {
                     is_active = false;
                     self.active_count -= 1;

@@ -269,6 +269,7 @@ impl MotionDriver {
         mut composite_dirty: Option<&mut Vec<NodeId>>,
         mut paint_dirty: Option<&mut Vec<NodeId>>,
     ) -> bool {
+        let dt_s = self.inner.scale_dt(dt_s);
         let mut rect_events = core::mem::take(&mut self.scratch);
         let mut settled_rects = core::mem::take(&mut self.settled_scratch);
         rect_events.clear();

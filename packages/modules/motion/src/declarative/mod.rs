@@ -65,6 +65,7 @@ pub struct DeclarativeMotionTickHook {
     scroll_eval_layout_epoch: u64,
     scroll_specs_dirty: bool,
     last_applied_reduced: bool,
+    last_applied_time_scale: f32,
     compositor_anim_caps: u32,
     current_now_ms: Option<u64>,
     last_step_now_ms: Option<u64>,
@@ -102,11 +103,25 @@ impl DeclarativeMotionTickHook {
 
     /// Creates a declarative motion driver initialized with `preference`.
     pub fn with_preference(preference: MotionPreference) -> Self {
+        Self::new_inner(preference, None)
+    }
+
+    /// Creates a declarative motion driver whose `time_scale` follows `values`.
+    pub fn with_motion_values(values: crate::value::MotionValues) -> Self {
+        Self::new_inner(MotionPreference::Full, Some(values))
+    }
+
+    pub(super) fn new_inner(
+        preference: MotionPreference,
+        linked_values: Option<crate::value::MotionValues>,
+    ) -> Self {
         let _ = Motion::slot();
         #[cfg(feature = "style")]
         crate::register_motion_style_hook();
+        let shared = Arc::new(SharedMotionControl::new(preference, linked_values));
+        let last_applied_time_scale = shared.time_scale();
         Self {
-            shared: Arc::new(SharedMotionControl::new(preference)),
+            shared,
             slots: Vec::new(),
             tracked_slots: Vec::new(),
             active_slots: Vec::new(),
@@ -124,6 +139,7 @@ impl DeclarativeMotionTickHook {
             scroll_eval_layout_epoch: 0,
             scroll_specs_dirty: false,
             last_applied_reduced: preference.is_reduced(),
+            last_applied_time_scale,
             compositor_anim_caps: 0,
             current_now_ms: None,
             last_step_now_ms: None,
@@ -163,58 +179,6 @@ impl DeclarativeMotionTickHook {
         if self.slots.len() <= idx {
             self.slots.resize_with(idx + 1, || None);
         }
-    }
-
-    pub(super) fn mark_active_slot(&mut self, idx: usize) {
-        if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
-            && !state.in_active_list
-        {
-            state.in_active_list = true;
-            self.active_slots.push(idx);
-        }
-    }
-
-    pub(super) fn mark_exit_hold_slot(&mut self, idx: usize) {
-        if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
-            && !state.in_exit_hold_list
-        {
-            state.in_exit_hold_list = true;
-            self.exit_hold_slots.push(idx);
-        }
-    }
-
-    pub(super) fn clear_active_slot(&mut self, idx: usize) {
-        if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
-            && state.in_active_list
-        {
-            state.in_active_list = false;
-            if let Some(pos) = self.active_slots.iter().position(|&s| s == idx) {
-                self.active_slots.swap_remove(pos);
-            }
-        }
-    }
-
-    pub(super) fn take_exit_hold(&mut self, idx: usize) -> Option<record::MotionOverride> {
-        let state = self.slots.get_mut(idx).and_then(Option::as_mut)?;
-        state.pending_exit_hold = None;
-        let hold = state.exit_hold.take()?;
-        if state.in_exit_hold_list {
-            state.in_exit_hold_list = false;
-            if let Some(pos) = self.exit_hold_slots.iter().position(|&s| s == idx) {
-                self.exit_hold_slots.swap_remove(pos);
-            }
-        }
-        Some(hold)
-    }
-
-    pub(super) fn emit_settled(&mut self, id: NodeId, groups: SettledGroups, rect: bool) {
-        if !self.record_settled {
-            return;
-        }
-        if groups.visual { self.settled_visual.push(id); self.publish_dirty = true; }
-        if groups.text { self.settled_typography.push(id); self.publish_dirty = true; }
-        if groups.transform { self.settled_transform.push(id); self.publish_dirty = true; }
-        if rect { self.settled_rect.push(id); self.publish_dirty = true; }
     }
 
     fn untrack_slot(&mut self, idx: usize, emit_settled: bool) {
@@ -379,6 +343,7 @@ impl DeclarativeMotionTickHook {
         delta: CommitChangeSlices<'_>,
     ) -> TickDemand {
         self.catch_up_offloaded_slots(|id| src.is_live(id));
+        self.sync_pending_time_scale(|id| src.is_live(id));
         if !delta.removed.is_empty() {
             self.retain_live(src);
         }
@@ -474,6 +439,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
             || !self.pending_projection.is_empty()
             || self.shared.has_commands.load(Ordering::Acquire)
             || self.shared.preference().is_reduced() != self.last_applied_reduced
+            || self.needs_time_scale_sync()
         {
             TickDemand::NextFrame
         } else {
@@ -567,8 +533,10 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         let store = tx.store();
         self.drain_commands(store);
         self.sync_pending_reduced_motion();
-        self.projection_tick(dt_s);
-        self.step_active_slots(dt_s, now_ms, |id| store.is_live(id))
+        self.sync_pending_time_scale(|id| store.is_live(id));
+        let scaled_dt = self.scale_dt(dt_s);
+        self.projection_tick(scaled_dt);
+        self.step_active_slots(scaled_dt, now_ms, |id| store.is_live(id))
             .merge(FrameTickHook::demand(self))
     }
 

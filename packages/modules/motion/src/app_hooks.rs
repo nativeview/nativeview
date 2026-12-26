@@ -29,7 +29,7 @@ pub fn install_tick_hooks(
     hooks: &mut TickHookRegistrar<'_>,
     values: MotionValues,
 ) -> Result<DeclarativeMotionHandle, NvRuntimeStatus> {
-    let declarative = Box::new(DeclarativeMotionTickHook::new());
+    let declarative = Box::new(DeclarativeMotionTickHook::with_motion_values(values));
     let handle = declarative.handle();
     hooks.add(declarative)?;
     hooks.add(Box::new(MotionValueTickHook::new(values)))?;

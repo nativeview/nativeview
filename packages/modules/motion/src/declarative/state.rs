@@ -1,7 +1,7 @@
 //! Per-node declarative motion state (`NodeMotionState`), pose specification (`MotionPose`), and
 //! lock-free/atomic off-tick control handle (`DeclarativeMotionHandle`).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{Key64, NodeId, NvLayoutRect};
@@ -13,6 +13,7 @@ use nativeview_engine::{
 };
 
 use crate::scroll_anim::ScrollDrivenValues;
+use crate::value::MotionValues;
 use crate::waker::DriverWaker;
 use crate::spring::MotionPreference;
 use crate::table::TransitionSpec;
@@ -43,22 +44,35 @@ impl MotionCommand {
     }
 }
 
-#[derive(Default)]
 pub(super) struct SharedMotionControl {
+    pub(super) owner_id: u64,
     pub(super) reduced_motion: AtomicBool,
+    pub(super) time_scale: AtomicU32,
+    pub(super) linked_values: Option<MotionValues>,
     pub(super) has_commands: AtomicBool,
     pub(super) waker: Mutex<Option<DriverWaker>>,
     pub(super) commands: Mutex<Vec<MotionCommand>>,
 }
 
+impl Default for SharedMotionControl {
+    fn default() -> Self {
+        Self::new(MotionPreference::Full, None)
+    }
+}
+
 impl SharedMotionControl {
-    pub(super) fn new(pref: MotionPreference) -> Self {
+    pub(super) fn new(pref: MotionPreference, linked_values: Option<MotionValues>) -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let waker = Mutex::new(None);
         let commands = Mutex::new(Vec::new());
         drop(waker.lock());
         drop(commands.lock());
+        let initial_scale = linked_values.map_or(1.0, |v| v.time_scale());
         Self {
+            owner_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             reduced_motion: AtomicBool::new(pref.is_reduced()),
+            time_scale: AtomicU32::new(initial_scale.to_bits()),
+            linked_values,
             has_commands: AtomicBool::new(false),
             waker,
             commands,
@@ -70,6 +84,28 @@ impl SharedMotionControl {
         MotionPreference::from_reduced_motion(self.reduced_motion.load(Ordering::Acquire))
     }
 
+    #[inline]
+    pub(super) fn time_scale(&self) -> f32 {
+        match self.linked_values {
+            Some(values) => values.time_scale(),
+            None => f32::from_bits(self.time_scale.load(Ordering::Acquire)),
+        }
+    }
+
+    pub(super) fn set_time_scale(&self, scale: f32) {
+        if let Some(values) = self.linked_values {
+            values.set_time_scale(scale);
+            return;
+        }
+        let Some(clamped) = crate::clamp_time_scale(scale) else {
+            return;
+        };
+        let prev = self.time_scale.swap(clamped.to_bits(), Ordering::AcqRel);
+        if prev != clamped.to_bits() {
+            self.wake();
+        }
+    }
+
     /// Wakes the bound driver under the waker lock, so unbinding waits for an in-flight wake.
     pub(super) fn wake(&self) {
         if let Some(w) = self.waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -79,6 +115,9 @@ impl SharedMotionControl {
 
     /// Clears the bound driver waker (the hook that owns it is going away).
     pub(super) fn unbind_waker(&self) {
+        if let Some(values) = self.linked_values {
+            values.unbind_time_scale_waker(self.owner_id);
+        }
         *self.waker.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
@@ -94,7 +133,11 @@ impl DeclarativeMotionHandle {
     /// Binds the driver's waker, so queued commands wake it (the runtime binds the hook's own
     /// slot on registration; see `FrameTickHook::bind_waker`).
     pub fn bind_waker(&self, waker: impl Into<DriverWaker>) {
-        *self.shared.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker.into());
+        let waker = waker.into();
+        if let Some(values) = self.shared.linked_values {
+            values.bind_time_scale_waker(self.shared.owner_id, waker.clone());
+        }
+        *self.shared.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker);
         if self.shared.has_commands.load(Ordering::Acquire) {
             self.shared.wake();
         }
@@ -112,6 +155,24 @@ impl DeclarativeMotionHandle {
     #[inline]
     pub fn preference(&self) -> MotionPreference {
         self.shared.preference()
+    }
+
+    /// Returns the active playback speed multiplier (defaults to `1.0`).
+    ///
+    /// When the hook is linked to a [`MotionValues`] arena (such as via
+    /// [`crate::install_tick_hooks`]), reads that arena's shared `time_scale`.
+    #[inline]
+    pub fn time_scale(&self) -> f32 {
+        self.shared.time_scale()
+    }
+
+    /// Sets the playback speed multiplier (`0.05..=8.0`) applied to declarative transitions,
+    /// keyframes, `Presence` enter/exit, and `ProjectionEngine` flights.
+    ///
+    /// Finite positive values are clamped to `0.05..=8.0`; non-finite and non-positive values are
+    /// ignored. When linked to a [`MotionValues`] arena, updates its shared `time_scale` too.
+    pub fn set_time_scale(&self, scale: f32) {
+        self.shared.set_time_scale(scale);
     }
 
     /// Triggers an enter transition on `node` starting from `from` toward `node`'s authored

@@ -26,6 +26,7 @@ mod runtime_waker;
 mod scroll_driven;
 #[cfg(feature = "style")]
 mod style_ext;
+mod time_scale;
 #[cfg(feature = "view")]
 mod view_ext;
 mod zero_alloc;

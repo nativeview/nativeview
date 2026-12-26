@@ -47,6 +47,9 @@ pub trait MotionValueObserver: Send {
     fn presentation_elapsed_s(&mut self, _arena: &MotionValueArena, _id: MotionValueId) -> Option<f32> {
         None
     }
+
+    /// The arena's playback speed multiplier changed.
+    fn time_scale_changed(&mut self, _arena: &MotionValueArena, _time_scale: f32) {}
 }
 
 /// One motion value.
@@ -85,6 +88,7 @@ pub struct MotionValueArena {
     notify: Vec<u32>,
     next_serial: u32,
     preference: MotionPreference,
+    time_scale: f32,
     clock: fn() -> f64,
     clocked: bool,
     /// Arena time in seconds: accumulated frame time, or the clock in clocked mode.
@@ -92,7 +96,7 @@ pub struct MotionValueArena {
     needs_frame: bool,
     pub(super) publish_dirty: bool,
     pub(super) override_epoch: u64,
-    observer: Option<Box<dyn MotionValueObserver>>,
+    pub(super) observer: Option<Box<dyn MotionValueObserver>>,
 }
 
 impl std::fmt::Debug for MotionValueArena {
@@ -139,6 +143,7 @@ impl MotionValueArena {
             notify: Vec::with_capacity(16),
             next_serial: 0,
             preference: MotionPreference::Full,
+            time_scale: 1.0,
             clock: monotonic_s,
             clocked: false,
             time_s: 0.0,
@@ -181,6 +186,24 @@ impl MotionValueArena {
     #[inline]
     pub const fn preference(&self) -> MotionPreference {
         self.preference
+    }
+
+    /// Returns the active playback speed multiplier (defaults to `1.0`).
+    #[inline]
+    pub const fn time_scale(&self) -> f32 {
+        self.time_scale
+    }
+
+    /// Sets the playback speed multiplier (`0.05..=8.0`); ignores non-finite/non-positive values.
+    pub fn set_time_scale(&mut self, scale: f32) {
+        let Some(clamped) = crate::clamp_time_scale(scale) else { return };
+        if self.time_scale.to_bits() == clamped.to_bits() { return }
+        self.sync_clock();
+        self.time_scale = clamped;
+        if let Some(mut observer) = self.observer.take() {
+            observer.time_scale_changed(self, clamped);
+            self.observer = Some(observer);
+        }
     }
 
     /// Whether any animation, unsettled follower, or decaying drag velocity needs another frame.
@@ -515,6 +538,7 @@ impl MotionValueArena {
     /// values; then notifies the observer of changed trajectories.
     fn refresh(&mut self, dt: f32) {
         self.time_s += f64::from(dt);
+        let anim_dt = crate::scale_dt(dt, self.time_scale);
         let pause_s = VelocityTrackerConfig::DRAG.pause_reset_ms.as_u64() as f64 / 1000.0;
         let preference = self.preference;
         let mut active = false;
@@ -535,7 +559,7 @@ impl MotionValueArena {
             match (kind, upstream) {
                 (ValueKind::Source, _) => {
                     if let Some(anim) = slot.anim.as_mut() {
-                        let done = anim.step(dt, preference);
+                        let done = anim.step(anim_dt, preference);
                         (slot.value, slot.velocity) = (anim.value(), anim.velocity());
                         if done {
                             slot.anim = None;
@@ -565,7 +589,7 @@ impl MotionValueArena {
                         self.notify.push(idx as u32);
                     }
                     if let Some(anim) = slot.anim.as_mut() {
-                        let done = anim.step(dt, preference);
+                        let done = anim.step(anim_dt, preference);
                         (slot.value, slot.velocity) = (anim.value(), anim.velocity());
                         if done {
                             slot.anim = None;
@@ -610,16 +634,6 @@ impl MotionValueArena {
             self.observer = Some(observer);
         }
         self.notify.clear();
-    }
-
-    /// Notifies the observer of a binding change.
-    pub(super) fn notify_binding(&mut self, node: NodeId, channel: MotionChannel, bound: bool) {
-        self.publish_dirty = true;
-        self.override_epoch = self.override_epoch.wrapping_add(1);
-        if let Some(mut observer) = self.observer.take() {
-            observer.binding_changed(self, node, channel, bound);
-            self.observer = Some(observer);
-        }
     }
 
     /// Ids of all live values in topological order.

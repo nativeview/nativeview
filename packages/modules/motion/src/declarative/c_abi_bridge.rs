@@ -73,10 +73,13 @@ impl AppTickHook for DeclarativeMotionTickHook {
 
     /// Advances active animation slots without a `NodeStore`.
     fn tick(&mut self, dt_s: f32, now_ms: u64) -> TickDemand {
+        self.current_now_ms = Some(now_ms);
         self.drain_storeless_commands();
         self.sync_pending_reduced_motion();
-        self.projection_tick(dt_s);
-        self.step_active_slots(dt_s, now_ms, |_| true)
+        self.sync_pending_time_scale(|_| true);
+        let scaled_dt = self.scale_dt(dt_s);
+        self.projection_tick(scaled_dt);
+        self.step_active_slots(scaled_dt, now_ms, |_| true)
             .merge(FrameTickHook::demand(self))
     }
 

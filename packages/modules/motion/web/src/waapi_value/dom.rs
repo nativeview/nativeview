@@ -195,6 +195,17 @@ impl MotionValueObserver for WebObserver {
         })
         .flatten()
     }
+
+    fn time_scale_changed(&mut self, _arena: &MotionValueArena, time_scale: f32) {
+        let rate = JsValue::from_f64(f64::from(time_scale));
+        with_driver(self.values, |d| {
+            for running in d.running.values() {
+                for anim in &running.tracks {
+                    set(anim.unchecked_ref(), "playbackRate", &rate);
+                }
+            }
+        });
+    }
 }
 
 impl Driver {
@@ -298,8 +309,12 @@ impl Driver {
         }
         if let (Some(active), Some(plan)) = (active, plan) {
             let elapsed_ms = f64::from(active.elapsed_s()) * 1000.0;
+            let time_scale = arena.time_scale();
             for track in &plan.tracks {
                 if let Some(anim) = self.launch(&el, channel, track) {
+                    if time_scale != 1.0 {
+                        set(anim.unchecked_ref(), "playbackRate", &JsValue::from_f64(f64::from(time_scale)));
+                    }
                     anim.set_current_time(Some(elapsed_ms));
                     running.tracks.push(anim);
                 }

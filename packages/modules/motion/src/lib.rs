@@ -103,6 +103,25 @@ pub mod view_ext;
 
 pub use app_hooks::install_tick_hooks;
 pub use clock::{MotionClock, MotionCompletion, MotionKey, MotionTrack, TimedTransition};
+
+/// Minimum supported animation playback speed multiplier (`0.05x`).
+pub const MIN_TIME_SCALE: f32 = 0.05;
+
+/// Maximum supported animation playback speed multiplier (`8.0x`).
+pub const MAX_TIME_SCALE: f32 = 8.0;
+
+/// Sanitizes a playback speed multiplier to [`MIN_TIME_SCALE`]`..=`[`MAX_TIME_SCALE`], returning
+/// `None` for non-finite or non-positive values.
+#[inline]
+pub(crate) fn clamp_time_scale(scale: f32) -> Option<f32> {
+    (scale.is_finite() && scale > 0.0).then(|| scale.clamp(MIN_TIME_SCALE, MAX_TIME_SCALE))
+}
+
+/// Scales `dt_s` by `time_scale` with zero arithmetic overhead when `time_scale == 1.0`.
+#[inline]
+pub(crate) fn scale_dt(dt_s: f32, time_scale: f32) -> f32 {
+    if time_scale == 1.0 { dt_s } else { dt_s * time_scale }
+}
 #[cfg(feature = "compositor")]
 pub use compositor::{MotionDriver, MotionValueHook};
 pub use interpolate::{

@@ -12,6 +12,116 @@ use super::state::StepReport;
 use super::DeclarativeMotionTickHook;
 
 impl DeclarativeMotionTickHook {
+    /// Returns the active playback speed multiplier (defaults to `1.0`).
+    #[inline]
+    pub fn time_scale(&self) -> f32 {
+        self.shared.time_scale()
+    }
+
+    /// Sets the playback speed multiplier (`0.05..=8.0`; non-finite/non-positive values ignored).
+    pub fn set_time_scale(&self, scale: f32) {
+        self.shared.set_time_scale(scale);
+    }
+
+    #[cfg(feature = "compositor")]
+    #[inline]
+    pub(crate) fn linked_motion_values(&self) -> Option<crate::value::MotionValues> {
+        self.shared.linked_values
+    }
+
+    /// Scales `dt_s` by the active `time_scale` with zero overhead when `time_scale == 1.0`.
+    #[inline]
+    pub(crate) fn scale_dt(&self, dt_s: f32) -> f32 {
+        crate::scale_dt(dt_s, self.time_scale())
+    }
+
+    /// Active compositor offload capabilities (`0` whenever `time_scale != 1.0` so slow-motion
+    /// and speed-up step on CPU in lockstep with `MotionValue` and `ProjectionEngine`).
+    #[inline]
+    pub(super) fn effective_compositor_anim_caps(&self) -> u32 {
+        if self.time_scale() == 1.0 { self.compositor_anim_caps } else { 0 }
+    }
+
+    #[inline]
+    pub(super) fn needs_time_scale_sync(&self) -> bool {
+        self.compositor_anim_caps != 0
+            && (!self.active_slots.is_empty() || !self.keyframe_slots.is_empty())
+            && self.time_scale().to_bits() != self.last_applied_time_scale.to_bits()
+    }
+
+    /// Synchronizes `last_applied_time_scale`, catching up sleeping compositor-offloaded tracks
+    /// when leaving `1.0x` and marking `publish_dirty` when switching between offload and CPU.
+    pub(super) fn sync_pending_time_scale(&mut self, is_live: impl Fn(NodeId) -> bool) {
+        let cur = self.time_scale();
+        if cur.to_bits() == self.last_applied_time_scale.to_bits() {
+            return;
+        }
+        let was_unity = self.last_applied_time_scale == 1.0;
+        let is_unity = cur == 1.0;
+        if was_unity && self.compositor_anim_caps != 0 && !self.active_slots.is_empty() {
+            self.catch_up_offloaded_slots(is_live);
+        }
+        self.last_applied_time_scale = cur;
+        if was_unity != is_unity
+            && self.compositor_anim_caps != 0
+            && (!self.active_slots.is_empty() || !self.keyframe_slots.is_empty())
+        {
+            self.publish_dirty = true;
+        }
+    }
+
+    pub(super) fn mark_active_slot(&mut self, idx: usize) {
+        if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
+            && !state.in_active_list
+        {
+            state.in_active_list = true;
+            self.active_slots.push(idx);
+        }
+    }
+
+    pub(super) fn mark_exit_hold_slot(&mut self, idx: usize) {
+        if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
+            && !state.in_exit_hold_list
+        {
+            state.in_exit_hold_list = true;
+            self.exit_hold_slots.push(idx);
+        }
+    }
+
+    pub(super) fn clear_active_slot(&mut self, idx: usize) {
+        if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
+            && state.in_active_list
+        {
+            state.in_active_list = false;
+            if let Some(pos) = self.active_slots.iter().position(|&s| s == idx) {
+                self.active_slots.swap_remove(pos);
+            }
+        }
+    }
+
+    pub(super) fn take_exit_hold(&mut self, idx: usize) -> Option<super::record::MotionOverride> {
+        let state = self.slots.get_mut(idx).and_then(Option::as_mut)?;
+        state.pending_exit_hold = None;
+        let hold = state.exit_hold.take()?;
+        if state.in_exit_hold_list {
+            state.in_exit_hold_list = false;
+            if let Some(pos) = self.exit_hold_slots.iter().position(|&s| s == idx) {
+                self.exit_hold_slots.swap_remove(pos);
+            }
+        }
+        Some(hold)
+    }
+
+    pub(super) fn emit_settled(&mut self, id: NodeId, groups: crate::engine::SettledGroups, rect: bool) {
+        if !self.record_settled {
+            return;
+        }
+        if groups.visual { self.settled_visual.push(id); self.publish_dirty = true; }
+        if groups.text { self.settled_typography.push(id); self.publish_dirty = true; }
+        if groups.transform { self.settled_transform.push(id); self.publish_dirty = true; }
+        if rect { self.settled_rect.push(id); self.publish_dirty = true; }
+    }
+
     fn step_slot_at(
         &mut self,
         i: &mut usize,
@@ -71,7 +181,7 @@ impl DeclarativeMotionTickHook {
         };
         let prev = self.last_step_now_ms;
         self.last_step_now_ms = Some(now_ms);
-        let caps = self.compositor_anim_caps;
+        let caps = if self.last_applied_time_scale == 1.0 { self.compositor_anim_caps } else { 0 };
         if caps == 0 || self.active_slots.is_empty() {
             return;
         }
@@ -131,7 +241,7 @@ impl DeclarativeMotionTickHook {
         if self.active_slots.is_empty() {
             return TickDemand::Idle;
         }
-        let caps = self.compositor_anim_caps;
+        let caps = self.effective_compositor_anim_caps();
         let pref = self.shared.preference();
         let mut i = 0usize;
         while i < self.active_slots.len() {
@@ -165,7 +275,7 @@ impl DeclarativeMotionTickHook {
     /// values, and held keyframe poses of idle slots) and clears active slots' start deferral.
     pub(super) fn for_each_override(&mut self, mut emit: impl FnMut(super::record::MotionOverride)) {
         self.publish_dirty = false;
-        let caps = self.compositor_anim_caps;
+        let caps = self.effective_compositor_anim_caps();
         for i in 0..self.active_slots.len() {
             let idx = self.active_slots[i];
             let size = self.box_size(idx);
