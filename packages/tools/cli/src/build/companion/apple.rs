@@ -100,6 +100,7 @@ pub(crate) fn build_macos_companion(
         shell_binary: &shell_bin,
         universal_inputs: None,
         app_dylib: None,
+        universal_dylib_inputs: None,
         build_number: None,
         strip_symbols: plan.release,
         formats: &[PackageFormat::App, PackageFormat::Dmg],

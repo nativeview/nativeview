@@ -561,12 +561,13 @@ fn build_android_compose_apk(
     copy_if_changed(&libs.libcxx_shared, &proj.jni_arm64_dir.join("libc++_shared.so"))?;
     let compose_assets_dir = proj.project_dir.join("src/main/assets");
     crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
-        manifest_dir: &app.manifest_dir,
-        bundle_root: &compose_assets_dir,
-        cdn_out_dir: out_dir,
-        assets: &manifest.assets,
-        bundle_is_assets_dir: true,
+        manifest_dir: &app.manifest_dir, bundle_root: &compose_assets_dir,
+        cdn_out_dir: out_dir, assets: &manifest.assets, bundle_is_assets_dir: true,
     })?;
+    let abi = manifest.android.abis.first().map(String::as_str).or(Some("arm64-v8a"));
+    crate::build::package::updater_config::stage_updater_config_if_needed(
+        manifest, &info, Some("android"), abi, &compose_assets_dir,
+    )?;
 
     let (task, variant_dir) = if release { ("assembleRelease", "release") } else { ("assembleDebug", "debug") };
     println!("==> Assembling Android Compose APK via gradlew ({task}, signing: {})...", signing.mode_summary());

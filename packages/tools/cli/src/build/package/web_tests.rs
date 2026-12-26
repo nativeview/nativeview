@@ -142,15 +142,17 @@ fn web_packager_emits_sw_manifest_sw_js_pwa_tar_zst_and_mv3_extension_zip() {
     assert!(!urls.contains(&"/sw.js"));
     assert!(!urls.contains(&"/sw-manifest.json"));
 
-    // 2. Verify `sw.js` supports precache, strategy, and `NV_SKIP_WAITING`.
+    // 2. Verify `sw.js` dynamically loads `./sw-manifest.json`, supports strategies, and `NV_SKIP_WAITING`.
     let sw_js = fs::read_to_string(&packaged.sw_script_path).expect("read sw.js");
     assert!(sw_js.contains("NV_SKIP_WAITING"));
     assert!(sw_js.contains("self.skipWaiting()"));
     assert!(sw_js.contains("stale-while-revalidate"));
     assert!(sw_js.contains("cache-first"));
     assert!(sw_js.contains("network-first"));
-    assert!(sw_js.contains("/assets/app.abcd1234.js"));
+    assert!(sw_js.contains("./sw-manifest.json"));
     assert!(sw_js.contains("acme-cache"));
+    assert!(!sw_js.contains("/assets/app.abcd1234.js"), "sw.js must not bake per-asset precache URLs");
+    assert!(!sw_js.contains(&parsed_sw.revision), "sw.js must not bake per-asset revision hash");
 
     // 3. Verify distributable PWA `.tar.zst` includes `sw-manifest.json` and `sw.js`.
     let tar_art = packaged
@@ -191,4 +193,60 @@ fn web_packager_emits_sw_manifest_sw_js_pwa_tar_zst_and_mv3_extension_zip() {
     assert!(plan.contains("cache_prefix  acme-cache"));
     assert!(plan.contains("acme-web-v3.2.1-web-pwa.tar.zst"));
     assert!(plan.contains("acme-web-v3.2.1-web-extension.zip"));
+}
+
+#[test]
+fn web_asset_only_change_preserves_sw_hash_and_wasm_hash_while_updating_assets_hash() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let manifest = NvManifest::parse_toml(
+        r#"
+[app]
+name = "Acme Web"
+id = "com.acme.web"
+executable = "acme-web"
+
+[updater]
+enabled = true
+channel = "stable"
+endpoints = ["https://updates.acme.invalid/{{channel}}/latest.json"]
+
+[updater.pubkeys]
+prod = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+[package.web]
+formats = ["sw-manifest", "tar.zst"]
+sw_strategy = "stale-while-revalidate"
+sw_cache_prefix = "acme-cache"
+"#,
+    )
+    .expect("parse web manifest");
+    let info = ManifestAppInfo::new("acme-web", "1.0.0", "acme_web");
+
+    let build_variant = |name: &str, asset_body: &[u8]| {
+        let pwa = tmp.path().join(name).join("pwa");
+        let out = tmp.path().join(name).join("dist");
+        fs::create_dir_all(pwa.join("assets")).unwrap();
+        fs::write(pwa.join("index.html"), b"<!doctype html><h1>Acme</h1>").unwrap();
+        fs::write(pwa.join("assets/app.js"), b"export default () => 42;\n").unwrap();
+        fs::write(pwa.join("assets/app.wasm"), b"\x00asm\x01\x00\x00\x00").unwrap();
+        fs::write(pwa.join("assets/banner.png"), asset_body).unwrap();
+        let pkg = package_web_app(&WebPackageSpec {
+            bundle: &BuiltWebBundle { pwa_dir: pwa.clone(), extension_dir: None },
+            out_dir: &out,
+            manifest: &manifest,
+            info: &info,
+            formats: &[],
+        })
+        .expect("package web variant");
+        assert!(pwa.join("nv_updater_config.json").is_file());
+        pkg.sw_manifest
+    };
+
+    let m1 = build_variant("v1", b"png-bytes-v1");
+    let m2 = build_variant("v2", b"png-bytes-v2-updated");
+
+    assert_eq!(m1.sw_hash, m2.sw_hash, "sw_hash must stay identical on asset-only change");
+    assert_eq!(m1.wasm_hash, m2.wasm_hash, "wasm_hash must stay identical on asset-only change");
+    assert_ne!(m1.assets_hash, m2.assets_hash, "assets_hash must change when a static asset changes");
+    assert_ne!(m1.revision, m2.revision, "overall manifest revision must change");
 }

@@ -172,6 +172,7 @@ fn macos_dry_run_plan_error_guards_and_deterministic_tar_zst() {
         shell_binary: Path::new("/tmp/bin"),
         universal_inputs: Some(&slices),
         app_dylib: None,
+        universal_dylib_inputs: None,
         build_number: None,
         strip_symbols: true,
         formats: &formats,
@@ -417,6 +418,14 @@ executable = \"AcmeDemo\"
 [apple]
 min_macos = \"14.2\"
 
+[updater]
+enabled = true
+channel = \"stable\"
+endpoints = [\"https://updates.acme.invalid/{{channel}}/latest.json\"]
+
+[updater.pubkeys]
+prod = \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"
+
 [package.macos]
 formats = [\"app\", \"pkg\", \"tar.zst\"]
 pkg_install_location = \"/Applications\"
@@ -433,15 +442,31 @@ pkg_scripts_dir = \"pkg-scripts\"
         entitlements_file: None,
         notarize: None,
     };
+    // Compile real arm64 + x86_64 app dylib slices to verify universal lipo for BOTH binary & dylib.
+    let dylib_src = tmp.path().join("app_lib.c");
+    fs::write(&dylib_src, "int nv_app_ping(void) { return 7; }\n").unwrap();
+    let arm64_dylib = tmp.path().join("libacme-arm64.dylib");
+    let x64_dylib = tmp.path().join("libacme-x86_64.dylib");
+    for (arch, out) in [("arm64", &arm64_dylib), ("x86_64", &x64_dylib)] {
+        let st = std::process::Command::new("/usr/bin/clang")
+            .args(["-dynamiclib", "-arch", arch, "-o", out.to_str().unwrap(), dylib_src.to_str().unwrap()])
+            .status()
+            .expect("clang dynamiclib");
+        assert!(st.success(), "clang -dynamiclib -arch {arch} failed");
+    }
+    let bin_slices = [arm64_bin.clone(), x64_bin.clone()];
+    let dylib_slices = [arm64_dylib, x64_dylib];
+
     let result = package_macos(&MacosPackageSpec {
         out_dir: &out_dir,
         manifest_dir: tmp.path(),
         manifest: &manifest,
         info: &info,
         shell: HostShell::Macos,
-        shell_binary: &fat_bin,
-        universal_inputs: None,
+        shell_binary: &arm64_bin,
+        universal_inputs: Some(&bin_slices),
         app_dylib: None,
+        universal_dylib_inputs: Some(&dylib_slices),
         build_number: None,
         strip_symbols: false,
         formats: &[PackageFormat::App, PackageFormat::Pkg, PackageFormat::TarZst],
@@ -449,7 +474,12 @@ pkg_scripts_dir = \"pkg-scripts\"
         pkg_installer_identity: None,
         channel: "stable",
     })
-    .expect("package macos app + pkg + tar.zst");
+    .expect("package macos universal app + dylib + pkg + tar.zst");
+
+    // Verify embedded nv_updater_config.json inside signed .app/Contents/Resources/ and universal dylib.
+    assert!(result.app_bundle.join("Contents/Resources/nv_updater_config.json").is_file());
+    let bundled_dylib = result.app_bundle.join("Contents/Frameworks/libnv_app.dylib");
+    assert!(is_macho_universal_binary(&bundled_dylib), "bundled dylib must be universal");
 
     let pkg = result.pkg_path.expect("pkg output");
     assert!(pkg.is_file());

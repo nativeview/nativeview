@@ -17,6 +17,9 @@ use super::{
 use crate::build::apple::macos_bundle::set_mode;
 use crate::build::artwork::linux_icon_png;
 use crate::build::assets_stage::{stage_assets, AssetStageSpec};
+use crate::build::package::updater_config::{
+    stage_updater_config_if_needed, UPDATER_CONFIG_FILENAME,
+};
 use crate::build::package::{resolved_artifact_stem, PackageArtifact, PackageFormat};
 use crate::build::signing::{find_tool_on_path, run_resolved_command, ResolvedCommand};
 use crate::build::web_bundle::copy_file_ensuring_parent;
@@ -280,7 +283,14 @@ pub(crate) fn package_linux_rpm(
             .map_err(|e| format!("failed to create rpmbuild subdir '{sub}': {e}"))?;
     }
 
-    let has_wrapped_binary = spec.app_dylib.is_some();
+    let staged_updater_cfg = stage_updater_config_if_needed(
+        spec.manifest,
+        spec.info,
+        Some("linux"),
+        Some(spec.arch),
+        &stage_root.join(format!("usr/lib/{pkg}")),
+    )?;
+    let has_wrapped_binary = spec.app_dylib.is_some() || staged_updater_cfg.is_some();
     let usr_bin_path = stage_root.join("usr/bin").join(&executable);
     if has_wrapped_binary {
         let real_bin_path = stage_root.join(format!("usr/lib/{pkg}/{executable}"));
@@ -319,6 +329,9 @@ pub(crate) fn package_linux_rpm(
         .map_err(|e| format!("failed to write '{}': {e}", icon_dst.display()))?;
 
     let mut lib_filenames = Vec::new();
+    if staged_updater_cfg.is_some() {
+        lib_filenames.push(UPDATER_CONFIG_FILENAME.to_owned());
+    }
     for extra in spec.app_dylib.into_iter().chain(spec.extra_files.iter().map(PathBuf::as_path)) {
         if let Some(name) = extra.file_name().and_then(|n| n.to_str()) {
             validate_linux_filename_segment("library", name)?;

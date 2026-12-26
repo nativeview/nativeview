@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
@@ -14,12 +13,16 @@ use super::archive::{
     collect_dir_entries_recursive, write_tar_zst_entries, ArchiveEntry, ArchiveEntryKind,
     DEFAULT_ZSTD_LEVEL,
 };
+pub(crate) use super::macos_universal::{
+    assemble_universal_binary, build_lipo_create_command, is_macho_universal_binary,
+    verify_app_bundle_universal_machos, verify_macho_universal_arm64_x86_64,
+};
 use super::{
     resolved_artifact_stem, PackageArtifact, PackageFormat, PackageManifest,
     PACKAGE_ARTIFACTS_FILENAME,
 };
 use crate::build::apple::macos_bundle::{
-    macos_bundle_id, package_macos_app_bundle, run_checked, set_mode, MacosBundleSpec,
+    macos_bundle_id, package_macos_app_bundle, run_checked, MacosBundleSpec,
 };
 use crate::build::apple::macos_dmg::{
     build_macos_dmg_convert_command, build_macos_dmg_create_command, package_macos_dmg,
@@ -36,20 +39,6 @@ pub(crate) const DEFAULT_MACOS_PKG_IDENTITY_ENV: &str = "NV_SIGN_APPLE_INSTALLER
 /// Default macOS `.pkg` installation directory when `[package.macos].pkg_install_location` is unset.
 pub(crate) const DEFAULT_MACOS_PKG_INSTALL_LOCATION: &str = "/Applications";
 
-/// Returns `true` when `path` begins with a Mach-O universal ("fat") binary header magic.
-pub(crate) fn is_macho_universal_binary(path: &Path) -> bool {
-    let Ok(mut file) = fs::File::open(path) else { return false };
-    let mut magic = [0u8; 4];
-    file.read_exact(&mut magic).is_ok()
-        && matches!(
-            magic,
-            [0xCA, 0xFE, 0xBA, 0xBE]
-                | [0xBE, 0xBA, 0xFE, 0xCA]
-                | [0xCA, 0xFE, 0xBA, 0xBF]
-                | [0xBF, 0xBA, 0xFE, 0xCA]
-        )
-}
-
 /// Resolves the macOS artifact architecture label (`"universal"` when a universal binary or
 /// not-yet-materialized prebuilt universal path is supplied, otherwise `std::env::consts::ARCH`).
 pub(crate) fn macos_arch_label(binary: Option<&Path>) -> &'static str {
@@ -59,44 +48,6 @@ pub(crate) fn macos_arch_label(binary: Option<&Path>) -> &'static str {
         return "universal";
     }
     std::env::consts::ARCH
-}
-
-/// Builds the `lipo -create` command combining two or more single-arch Mach-O binaries.
-pub(crate) fn build_lipo_create_command(
-    inputs: &[PathBuf],
-    output: &Path,
-) -> Result<ResolvedCommand, String> {
-    if inputs.len() < 2 {
-        return Err(format!("lipo universal assembly requires at least 2 Mach-O slice binaries (got {})", inputs.len()));
-    }
-    let mut cmd = ResolvedCommand::new("lipo");
-    cmd.arg("-create");
-    for input in inputs {
-        cmd.arg(input.display().to_string());
-    }
-    cmd.args(["-output", &output.display().to_string()]);
-    Ok(cmd)
-}
-
-/// Assembles a universal Mach-O binary from `inputs` via `lipo -create`, sets mode `0755`, and
-/// verifies the resulting file has a Mach-O fat header.
-pub(crate) fn assemble_universal_binary(inputs: &[PathBuf], output: &Path) -> Result<PathBuf, String> {
-    for input in inputs {
-        if !input.is_file() {
-            return Err(format!("lipo input binary does not exist: '{}'", input.display()));
-        }
-    }
-    if let Some(parent) = output.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent).map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-    }
-    run_resolved_command(&build_lipo_create_command(inputs, output)?, &BTreeMap::new())?;
-    set_mode(output, 0o755)?;
-    if !is_macho_universal_binary(output) {
-        return Err(format!("lipo produced '{}' without a Mach-O universal header", output.display()));
-    }
-    Ok(output.to_path_buf())
 }
 
 /// Resolves the `Developer ID Installer` signing identity for `.pkg` from
@@ -440,9 +391,11 @@ pub(crate) struct MacosPackageSpec<'a> {
     pub info: &'a ManifestAppInfo,
     pub shell: HostShell,
     pub shell_binary: &'a Path,
-    /// Optional multi-arch Mach-O slice binaries assembled via `lipo` before bundling.
+    /// Optional multi-arch Mach-O host shell slice binaries assembled via `lipo` before bundling.
     pub universal_inputs: Option<&'a [PathBuf]>,
     pub app_dylib: Option<&'a Path>,
+    /// Optional multi-arch Mach-O app `cdylib` slices assembled via `lipo` before bundling/signing.
+    pub universal_dylib_inputs: Option<&'a [PathBuf]>,
     pub build_number: Option<&'a str>,
     pub strip_symbols: bool,
     pub formats: &'a [PackageFormat],
@@ -485,6 +438,12 @@ pub(crate) fn format_macos_package_plan(spec: &MacosPackageSpec<'_>) -> String {
         && let Ok(cmd) = build_lipo_create_command(slices, &spec.out_dir.join(".lipo").join(&exe))
     {
         out.push_str(&format!("  lipo      {}\n", cmd.format_redacted()));
+    }
+    if let Some(dylib_slices) = spec.universal_dylib_inputs
+        && let Ok(cmd) =
+            build_lipo_create_command(dylib_slices, &spec.out_dir.join(".lipo/libnv_app.dylib"))
+    {
+        out.push_str(&format!("  lipo_lib  {}\n", cmd.format_redacted()));
     }
     if spec.formats.contains(&PackageFormat::Dmg) {
         let dmg = macos_dmg_path(spec.out_dir, &stem, &spec.info.package_version, arch, !app_signed);
@@ -545,13 +504,31 @@ pub(crate) fn package_macos(spec: &MacosPackageSpec<'_>) -> Result<MacosPackageO
         .map_err(|e| format!("failed to create '{}': {e}", spec.out_dir.display()))?;
     let exe = spec.manifest.resolved_executable(spec.info);
     let stem = resolved_artifact_stem(spec.manifest, spec.info);
+    let lipo_work = spec.out_dir.join(format!(".lipo-{}", std::process::id()));
     let assembled_universal;
     let effective_binary: &Path = if let Some(slices) = spec.universal_inputs {
-        let fat_path = spec.out_dir.join(format!(".lipo-{}", std::process::id())).join(&exe);
+        let fat_path = lipo_work.join(&exe);
         assembled_universal = assemble_universal_binary(slices, &fat_path)?;
         &assembled_universal
     } else {
         spec.shell_binary
+    };
+    let assembled_dylib;
+    let effective_dylib: Option<&Path> = if let Some(dylib_slices) = spec.universal_dylib_inputs {
+        let fat_dylib = lipo_work.join("libnv_app.dylib");
+        assembled_dylib = assemble_universal_binary(dylib_slices, &fat_dylib)?;
+        Some(assembled_dylib.as_path())
+    } else {
+        if spec.universal_inputs.is_some()
+            && let Some(single_dylib) = spec.app_dylib
+        {
+            verify_macho_universal_arm64_x86_64(single_dylib).map_err(|e| {
+                format!(
+                    "--universal macOS packaging requires a universal app dylib (both arm64 and x86_64): {e}"
+                )
+            })?;
+        }
+        spec.app_dylib
     };
     let arch = macos_arch_label(Some(effective_binary));
     let app_signed = matches!(spec.signing.mode, ResolvedAppleMode::Certificate { .. });
@@ -562,17 +539,19 @@ pub(crate) fn package_macos(spec: &MacosPackageSpec<'_>) -> Result<MacosPackageO
     );
     let auto_install = has_dmg && should_enable_dmg_auto_install(spec.manifest);
 
+    // `package_macos_app_bundle` runs `codesign` ONLY after universal assembly completes above.
     let bundle = package_macos_app_bundle(&MacosBundleSpec {
         out_dir: spec.out_dir, manifest_dir: spec.manifest_dir, manifest: spec.manifest,
         info: spec.info, shell: spec.shell, shell_binary: effective_binary,
-        app_dylib: spec.app_dylib, build_number: spec.build_number,
+        app_dylib: effective_dylib, build_number: spec.build_number,
         strip_symbols: spec.strip_symbols, signing: spec.signing,
         auto_install_from_dmg: auto_install, skip_notarize: has_dmg || has_pkg,
     })?;
-    if spec.universal_inputs.is_some()
-        && let Some(parent) = effective_binary.parent()
-    {
-        let _ = fs::remove_dir_all(parent);
+    if lipo_work.exists() {
+        let _ = fs::remove_dir_all(&lipo_work);
+    }
+    if spec.universal_inputs.is_some() || spec.universal_dylib_inputs.is_some() {
+        verify_app_bundle_universal_machos(&bundle.app_bundle)?;
     }
 
     let mut artifacts = Vec::new();

@@ -1,0 +1,305 @@
+//! Typed `nv-build-inventory.json` emitted by `nv build` and consumed by
+//! `nv package --from-build` so CI packaging runners receive exact version, target triple,
+//! architecture, executable, app dylib, runtime libraries (including `a11y_dll`), and assets.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
+use serde::{Deserialize, Serialize};
+
+use crate::build::target::{BuildTarget, BuiltAppArtifact};
+use crate::cargo_env::host_target_triple;
+
+/// Canonical filename of the build inventory emitted into every `nv build` output directory.
+pub(crate) const BUILD_INVENTORY_FILENAME: &str = "nv-build-inventory.json";
+/// Current schema version of [`BuildInventory`].
+pub(crate) const BUILD_INVENTORY_SCHEMA_VERSION: u32 = 1;
+
+/// Typed build inventory emitted by `nv build` and read by `nv package --from-build`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct BuildInventory {
+    /// Inventory format version (always [`BUILD_INVENTORY_SCHEMA_VERSION`]).
+    pub schema_version: u32,
+    /// Target platform token (`"macos"`, `"linux"`, `"windows"`, `"web"`, `"ios-sim"`, `"android"`).
+    pub target: String,
+    /// Rust target triple used for compilation, when known (e.g. `"aarch64-apple-darwin"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_triple: Option<String>,
+    /// Target architecture token (e.g. `"aarch64"`, `"x86_64"`, `"universal"`, `"wasm32"`).
+    pub arch: String,
+    /// Application reverse-DNS identifier.
+    pub app_id: String,
+    /// Application display name.
+    pub app_name: String,
+    /// Resolved application SemVer version (including workspace-inherited versions).
+    pub version: String,
+    /// Resolved application executable stem.
+    pub executable_name: String,
+    /// Path to the built executable or primary bundle artifact (relative to inventory dir when possible).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executable_path: Option<PathBuf>,
+    /// Path to the built app `cdylib`, if dynamically linked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_dylib_path: Option<PathBuf>,
+    /// Additional runtime shared libraries (including Windows accessibility DLL) staged alongside the app.
+    #[serde(default)]
+    pub runtime_libs: Vec<PathBuf>,
+    /// Explicit Windows accessibility DLL path when staged (also recorded in `runtime_libs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub a11y_dll: Option<PathBuf>,
+    /// Optional staged assets directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assets_dir: Option<PathBuf>,
+}
+
+fn relativize_to(base_dir: &Path, path: &Path) -> PathBuf {
+    path.strip_prefix(base_dir).map(Path::to_path_buf).unwrap_or_else(|_| path.to_path_buf())
+}
+
+impl BuildInventory {
+    /// Reads and validates `<path>` (either a directory containing `nv-build-inventory.json` or
+    /// the JSON file itself). Returns `Ok(None)` when the inventory file does not exist.
+    pub(crate) fn read_optional(from_build: &Path) -> Result<Option<(PathBuf, Self)>, String> {
+        let (base_dir, path) = if from_build.is_dir() {
+            (from_build.to_path_buf(), from_build.join(BUILD_INVENTORY_FILENAME))
+        } else if from_build.file_name().and_then(|n| n.to_str()) == Some(BUILD_INVENTORY_FILENAME) {
+            (
+                from_build.parent().unwrap_or(from_build).to_path_buf(),
+                from_build.to_path_buf(),
+            )
+        } else {
+            return Ok(None);
+        };
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let inv = Self::read_file(&path)?;
+        Ok(Some((base_dir, inv)))
+    }
+
+    /// Reads and validates a `nv-build-inventory.json` file.
+    pub(crate) fn read_file(path: &Path) -> Result<Self, String> {
+        let raw = fs::read_to_string(path)
+            .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+        let inv: Self = serde_json::from_str(&raw)
+            .map_err(|e| format!("invalid build inventory '{}': {e}", path.display()))?;
+        if inv.schema_version != BUILD_INVENTORY_SCHEMA_VERSION {
+            return Err(format!(
+                "unsupported {BUILD_INVENTORY_FILENAME} schema_version {} (expected {})",
+                inv.schema_version, BUILD_INVENTORY_SCHEMA_VERSION
+            ));
+        }
+        if inv.version.trim().is_empty() {
+            return Err(format!("{BUILD_INVENTORY_FILENAME} missing non-empty `version`"));
+        }
+        if inv.arch.trim().is_empty() {
+            return Err(format!("{BUILD_INVENTORY_FILENAME} missing non-empty `arch`"));
+        }
+        Ok(inv)
+    }
+
+    /// Writes `nv-build-inventory.json` atomically into `out_dir`.
+    pub(crate) fn write_to_dir(&self, out_dir: &Path) -> Result<PathBuf, String> {
+        fs::create_dir_all(out_dir)
+            .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
+        let dest = out_dir.join(BUILD_INVENTORY_FILENAME);
+        let mut json = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("failed to serialize {BUILD_INVENTORY_FILENAME}: {e}"))?;
+        json.push('\n');
+        let tmp = out_dir.join(format!(".{BUILD_INVENTORY_FILENAME}.tmp"));
+        fs::write(&tmp, json.as_bytes())
+            .map_err(|e| format!("failed to write '{}': {e}", tmp.display()))?;
+        fs::rename(&tmp, &dest)
+            .map_err(|e| format!("failed to move '{}' to '{}': {e}", tmp.display(), dest.display()))?;
+        Ok(dest)
+    }
+
+    /// Resolves a stored inventory path against `base_dir` when relative.
+    #[must_use]
+    pub(crate) fn resolve_path(base_dir: &Path, stored: &Path) -> PathBuf {
+        if stored.is_absolute() {
+            stored.to_path_buf()
+        } else {
+            base_dir.join(stored)
+        }
+    }
+
+    /// Resolves the Windows accessibility DLL path from `a11y_dll` or `runtime_libs`.
+    #[must_use]
+    pub(crate) fn resolved_a11y_dll(&self, base_dir: &Path) -> Option<PathBuf> {
+        if let Some(ref p) = self.a11y_dll {
+            return Some(Self::resolve_path(base_dir, p));
+        }
+        self.runtime_libs
+            .iter()
+            .find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| {
+                        let b = n.as_bytes();
+                        b.len() >= 4
+                            && b[b.len() - 4..].eq_ignore_ascii_case(b".dll")
+                            && b.windows(13).any(|w| w.eq_ignore_ascii_case(b"accessibility"))
+                    })
+            })
+            .map(|p| Self::resolve_path(base_dir, p))
+    }
+
+    /// Resolves all non-a11y runtime shared libraries recorded in `runtime_libs`.
+    #[must_use]
+    pub(crate) fn resolved_extra_runtime_libs(&self, base_dir: &Path) -> Vec<PathBuf> {
+        let a11y = self.resolved_a11y_dll(base_dir);
+        self.runtime_libs
+            .iter()
+            .map(|p| Self::resolve_path(base_dir, p))
+            .filter(|p| a11y.as_ref() != Some(p))
+            .collect()
+    }
+}
+
+/// Emits `<out_dir>/nv-build-inventory.json` for a completed `nv build` output.
+pub(crate) fn emit_build_inventory(
+    out_dir: &Path,
+    target: BuildTarget,
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+    built: &BuiltAppArtifact,
+    runtime_libs: &[PathBuf],
+    a11y_dll: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    let app_name = manifest.resolved_name(info);
+    let executable_name = manifest.resolved_executable(info);
+    let mut app_id = manifest.resolved_id(info);
+    let version = info.package_version.clone();
+
+    let (target_triple, arch, executable_path, app_dylib_path, assets_dir) = match built {
+        BuiltAppArtifact::MacosApp { executable, dylib, bundle_id, app_bundle, .. } => {
+            app_id = bundle_id.clone();
+            let arch = super::macos::macos_arch_label(Some(executable)).to_owned();
+            let res_assets = app_bundle.join("Contents/Resources/assets");
+            (
+                host_target_triple().map(str::to_owned),
+                arch,
+                Some(relativize_to(out_dir, executable)),
+                dylib.as_deref().map(|p| relativize_to(out_dir, p)),
+                res_assets.is_dir().then(|| relativize_to(out_dir, &res_assets)),
+            )
+        }
+        BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {
+            let assets = out_dir.join("assets");
+            (
+                host_target_triple().map(str::to_owned),
+                env::consts::ARCH.to_owned(),
+                Some(relativize_to(out_dir, shell_binary)),
+                app_dylib.as_deref().map(|p| relativize_to(out_dir, p)),
+                assets.is_dir().then(|| relativize_to(out_dir, &assets)),
+            )
+        }
+        BuiltAppArtifact::WebBundle { pwa_dir, .. } => {
+            let assets = pwa_dir.join("assets");
+            (
+                Some(crate::build::target::WASM_TARGET.to_owned()),
+                "wasm32".to_owned(),
+                Some(relativize_to(out_dir, pwa_dir)),
+                None,
+                assets.is_dir().then(|| relativize_to(out_dir, &assets)),
+            )
+        }
+        BuiltAppArtifact::IosSimApp { app_bundle, dylib, bundle_id, .. } => {
+            app_id = bundle_id.clone();
+            (
+                Some("aarch64-apple-ios-sim".to_owned()),
+                "aarch64".to_owned(),
+                Some(relativize_to(out_dir, app_bundle)),
+                dylib.as_deref().map(|p| relativize_to(out_dir, p)),
+                None,
+            )
+        }
+        BuiltAppArtifact::AndroidApk { apk_path, app_id: android_id, .. } => {
+            app_id = android_id.clone();
+            let arch = manifest
+                .android
+                .abis
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "arm64-v8a".to_owned());
+            (
+                Some("aarch64-linux-android".to_owned()),
+                arch,
+                Some(relativize_to(out_dir, apk_path)),
+                None,
+                None,
+            )
+        }
+        BuiltAppArtifact::IosDeviceApp { .. }
+        | BuiltAppArtifact::WasmGuest { .. }
+        | BuiltAppArtifact::CompanionPackage { .. } => return Ok(None),
+    };
+
+    let rel_runtime_libs: Vec<PathBuf> =
+        runtime_libs.iter().map(|p| relativize_to(out_dir, p)).collect();
+    let rel_a11y = a11y_dll.map(|p| relativize_to(out_dir, p));
+
+    let inv = BuildInventory {
+        schema_version: BUILD_INVENTORY_SCHEMA_VERSION,
+        target: target.as_str().to_owned(),
+        target_triple,
+        arch,
+        app_id,
+        app_name,
+        version,
+        executable_name,
+        executable_path,
+        app_dylib_path,
+        runtime_libs: rel_runtime_libs,
+        a11y_dll: rel_a11y,
+        assets_dir,
+    };
+    inv.write_to_dir(out_dir).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_inventory_round_trips_and_resolves_a11y_dll() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let inv = BuildInventory {
+            schema_version: BUILD_INVENTORY_SCHEMA_VERSION,
+            target: "windows".to_owned(),
+            target_triple: Some("x86_64-pc-windows-msvc".to_owned()),
+            arch: "x86_64".to_owned(),
+            app_id: "com.acme.studio".to_owned(),
+            app_name: "Acme Studio".to_owned(),
+            version: "2.4.0".to_owned(),
+            executable_name: "acme-studio".to_owned(),
+            executable_path: Some(PathBuf::from("nv_windows_shell.exe")),
+            app_dylib_path: Some(PathBuf::from("acme_studio.dll")),
+            runtime_libs: vec![
+                PathBuf::from("nativeview_accessibility_windows.dll"),
+                PathBuf::from("extra_runtime.dll"),
+            ],
+            a11y_dll: Some(PathBuf::from("nativeview_accessibility_windows.dll")),
+            assets_dir: Some(PathBuf::from("assets")),
+        };
+        let path = inv.write_to_dir(tmp.path()).expect("write inventory");
+        assert_eq!(path, tmp.path().join(BUILD_INVENTORY_FILENAME));
+
+        let (base, loaded) = BuildInventory::read_optional(tmp.path())
+            .expect("read optional")
+            .expect("inventory present");
+        assert_eq!(base, tmp.path());
+        assert_eq!(loaded, inv);
+        assert_eq!(
+            loaded.resolved_a11y_dll(&base),
+            Some(tmp.path().join("nativeview_accessibility_windows.dll"))
+        );
+        assert_eq!(
+            loaded.resolved_extra_runtime_libs(&base),
+            vec![tmp.path().join("extra_runtime.dll")]
+        );
+    }
+}

@@ -114,84 +114,59 @@ fn execute_build(
     plan: &ResolvedBuildPlan,
     ios_opts: &IosDeviceBuildOptions,
 ) -> Result<BuiltAppArtifact, String> {
-    match plan.target {
+    let built = match plan.target {
         BuildTarget::IosSim => {
             ensure_matching_host_os(BuildTarget::IosSim)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
-            let bundle = build_ios_sim_app(
+            let b = build_ios_sim_app(
                 app, sdk, manifest, &plan.out_dir, plan.profile, plan.wire_enabled,
                 plan.static_link, plan.feature_selection(), plan.clip_crate.as_ref(),
                 ios_opts.pair_only, ios_opts.app_clip, ios_opts.build_number.as_deref(),
                 &plan.signing,
             )?;
-            Ok(BuiltAppArtifact::IosSimApp {
-                app_bundle: bundle.app_bundle, executable: bundle.executable_path,
-                dylib: bundle.dylib_path, bundle_id: bundle.bundle_id,
-            })
+            BuiltAppArtifact::IosSimApp {
+                app_bundle: b.app_bundle, executable: b.executable_path,
+                dylib: b.dylib_path, bundle_id: b.bundle_id,
+            }
         }
         BuildTarget::Ios => {
             ensure_matching_host_os(BuildTarget::Ios)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
-            let out = build_ios_device_app(
+            let o = build_ios_device_app(
                 app, sdk, manifest, &plan.out_dir, plan.profile, plan.clip_profile,
                 plan.wire_enabled, plan.static_link, plan.feature_selection(),
                 plan.clip_crate.as_ref(), ios_opts,
             )?;
-            Ok(BuiltAppArtifact::IosDeviceApp {
-                xcodeproj_dir: out.xcodeproj_dir, app_bundle: out.app_bundle,
-                archive_path: out.archive_path, export_dir: out.export_dir,
-                ipa_path: out.ipa_path, uploaded: out.uploaded,
-                submission_id: out.submission_id, framework_dir: out.framework_dir,
-                bundle_id: out.bundle_id, team_id: out.team_id,
-            })
+            BuiltAppArtifact::IosDeviceApp {
+                xcodeproj_dir: o.xcodeproj_dir, app_bundle: o.app_bundle,
+                archive_path: o.archive_path, export_dir: o.export_dir, ipa_path: o.ipa_path,
+                uploaded: o.uploaded, submission_id: o.submission_id,
+                framework_dir: o.framework_dir, bundle_id: o.bundle_id, team_id: o.team_id,
+            }
         }
         BuildTarget::Android | BuildTarget::AndroidSim => {
             let sdk = require_sdk(sdk_root, plan.target)?;
-            let shell = match plan.shell {
-                Some(HostShell::Compose) => AndroidShell::Compose,
-                _ => AndroidShell::View,
-            };
-            let built = build_android_apk(
+            let shell = if plan.shell == Some(HostShell::Compose) { AndroidShell::Compose } else { AndroidShell::View };
+            let b = build_android_apk(
                 app, sdk, manifest, shell, &plan.out_dir, plan.profile, plan.wire_enabled,
                 plan.static_link, plan.feature_selection(), ios_opts.pair_only, &plan.signing,
             )?;
-            Ok(BuiltAppArtifact::AndroidApk { apk_path: built.apk_path, app_id: built.app_id, shell: built.shell })
+            BuiltAppArtifact::AndroidApk { apk_path: b.apk_path, app_id: b.app_id, shell: b.shell }
         }
         BuildTarget::WebPkg | BuildTarget::RnPkg | BuildTarget::NitroUiPkg => {
-            Err("export package targets are dispatched directly by run_build_command".to_owned())
+            return Err("export package targets are dispatched directly by run_build_command".to_owned());
         }
         BuildTarget::Web => {
-            let web = build_web_app(
-                app,
-                sdk_root,
-                manifest,
-                &plan.out_dir,
-                plan.profile,
-                plan.web_engine,
-                &plan.features,
-            )?;
-            Ok(BuiltAppArtifact::WebBundle {
-                pwa_dir: web.pwa_dir,
-                extension_dir: web.extension_dir,
-            })
+            let web = build_web_app(app, sdk_root, manifest, &plan.out_dir, plan.profile, plan.web_engine, &plan.features)?;
+            BuiltAppArtifact::WebBundle { pwa_dir: web.pwa_dir, extension_dir: web.extension_dir }
         }
         BuildTarget::WasmGuest => {
-            let guest = build_wasm_guest(
-                app,
-                manifest,
-                &plan.out_dir,
-                plan.profile,
-                &plan.features,
-            )?;
-            Ok(BuiltAppArtifact::WasmGuest {
-                wasm_path: guest.wasm_path,
-                brotli_path: guest.brotli_path,
-                meta_path: guest.meta_path,
-                sha256: guest.metadata.sha256,
-                size_bytes: guest.metadata.size_bytes,
-                brotli_size_bytes: guest.metadata.brotli_size_bytes,
-                optimized: guest.metadata.optimized,
-            })
+            let g = build_wasm_guest(app, manifest, &plan.out_dir, plan.profile, &plan.features)?;
+            BuiltAppArtifact::WasmGuest {
+                wasm_path: g.wasm_path, brotli_path: g.brotli_path, meta_path: g.meta_path,
+                sha256: g.metadata.sha256, size_bytes: g.metadata.size_bytes,
+                brotli_size_bytes: g.metadata.brotli_size_bytes, optimized: g.metadata.optimized,
+            }
         }
         BuildTarget::Macos => {
             ensure_matching_host_os(BuildTarget::Macos)?;
@@ -201,75 +176,50 @@ fn execute_build(
                 return stage_desktop_shell_bundle(app, sdk, manifest, plan, shell, ios_opts.team_id.as_deref());
             }
             let apple_signing = resolve_apple_signing(
-                manifest,
-                &plan.signing,
-                ios_opts.team_id.as_deref(),
-                ApplePlatform::Macos,
-                plan.release,
-                &app.manifest_dir,
-                &OsEnv,
+                manifest, &plan.signing, ios_opts.team_id.as_deref(), ApplePlatform::Macos,
+                plan.release, &app.manifest_dir, &OsEnv,
             )?;
             let (dylib, static_app_lib) = build_desktop_app_artifact(app, sdk, plan, false)?;
             let host = ensure_host_shell(
-                sdk,
-                &app.target_directory,
-                shell,
-                plan.profile,
-                plan.wire_enabled,
-                &app.host_modules,
-                static_app_lib.as_ref().map(BuiltStaticAppLib::as_cache_input),
+                sdk, &app.target_directory, shell, plan.profile, plan.wire_enabled,
+                &app.host_modules, static_app_lib.as_ref().map(BuiltStaticAppLib::as_cache_input),
             )?;
             let info = app.manifest_app_info();
-            println!(
-                "==> Packaging macOS .app bundle (signing: {})...",
-                apple_signing.mode_summary()
-            );
+            println!("==> Packaging macOS .app bundle (signing: {})...", apple_signing.mode_summary());
             let auto_install_from_dmg = plan.dmg && should_enable_dmg_auto_install(manifest);
             let bundle = package_macos_app_bundle(&MacosBundleSpec {
-                out_dir: &plan.out_dir,
-                manifest_dir: &app.manifest_dir,
-                manifest,
-                info: &info,
-                shell,
-                shell_binary: &host.binary_path,
-                app_dylib: dylib.as_deref(),
-                build_number: ios_opts.build_number.as_deref(),
-                strip_symbols: plan.release,
-                signing: &apple_signing,
-                auto_install_from_dmg,
-                skip_notarize: plan.dmg,
+                out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest, info: &info,
+                shell, shell_binary: &host.binary_path, app_dylib: dylib.as_deref(),
+                build_number: ios_opts.build_number.as_deref(), strip_symbols: plan.release,
+                signing: &apple_signing, auto_install_from_dmg, skip_notarize: plan.dmg,
             })?;
             let dmg_path = if plan.dmg {
                 println!("==> Packaging macOS .dmg disk image...");
-                let dmg = package_macos_dmg(&MacosDmgSpec {
-                    out_dir: &plan.out_dir,
-                    manifest_dir: &app.manifest_dir,
-                    manifest,
-                    info: &info,
-                    app_bundle: &bundle.app_bundle,
-                    signing: &apple_signing,
-                    dmg_path: None,
+                Some(package_macos_dmg(&MacosDmgSpec {
+                    out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest, info: &info,
+                    app_bundle: &bundle.app_bundle, signing: &apple_signing, dmg_path: None,
                     auto_install: auto_install_from_dmg,
-                })?;
-                Some(dmg.dmg_path)
+                })?.dmg_path)
             } else {
                 None
             };
-            Ok(BuiltAppArtifact::MacosApp {
-                app_bundle: bundle.app_bundle,
-                executable: bundle.executable_path,
-                dylib: bundle.dylib_path,
-                bundle_id: bundle.bundle_id,
-                dmg_path,
-            })
+            BuiltAppArtifact::MacosApp {
+                app_bundle: bundle.app_bundle, executable: bundle.executable_path,
+                dylib: bundle.dylib_path, bundle_id: bundle.bundle_id, dmg_path,
+            }
         }
         BuildTarget::Linux | BuildTarget::Windows => {
             ensure_matching_host_os(plan.target)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
             let shell = plan.shell.ok_or_else(|| "missing desktop host shell".to_owned())?;
-            stage_desktop_shell_bundle(app, sdk, manifest, plan, shell, None)
+            return stage_desktop_shell_bundle(app, sdk, manifest, plan, shell, None);
         }
-    }
+    };
+    let info = app.manifest_app_info();
+    super::package::inventory::emit_build_inventory(
+        &plan.out_dir, plan.target, manifest, &info, &built, &[], None,
+    )?;
+    Ok(built)
 }
 
 fn stage_desktop_shell_bundle(
@@ -321,16 +271,21 @@ fn stage_desktop_shell_bundle(
         remove_stale_staged_app_libs(&plan.out_dir, &app.lib_name);
         None
     };
+    let mut runtime_libs = Vec::new();
+    let mut staged_a11y_dll = None;
     if let Some(a11y_dll) = &host.a11y_dll_path
         && let Some(name) = a11y_dll.file_name()
     {
         let staged_a11y = plan.out_dir.join(name);
         copy_file_ensuring_parent(a11y_dll, &staged_a11y)?;
-        staged_binaries.push(staged_a11y);
+        staged_binaries.push(staged_a11y.clone());
+        runtime_libs.push(staged_a11y.clone());
+        staged_a11y_dll = Some(staged_a11y);
     }
     if plan.target == BuildTarget::Windows && shell != HostShell::Tui {
         stage_windows_package_manifest(manifest, app, shell_name, &plan.out_dir)?;
     }
+    let info = app.manifest_app_info();
     super::assets_stage::stage_assets(&super::assets_stage::AssetStageSpec {
         manifest_dir: &app.manifest_dir,
         bundle_root: &plan.out_dir,
@@ -338,6 +293,13 @@ fn stage_desktop_shell_bundle(
         assets: &manifest.assets,
         bundle_is_assets_dir: false,
     })?;
+    super::package::updater_config::stage_updater_config_if_needed(
+        manifest,
+        &info,
+        Some(plan.target.as_str()),
+        Some(env::consts::ARCH),
+        &plan.out_dir,
+    )?;
     if let Some(ref cfg) = apple_signing {
         for note in &sign_apple_staged_binaries(cfg, &staged_binaries)?.notes {
             println!("==> macOS signing: {note}");
@@ -351,7 +313,17 @@ fn stage_desktop_shell_bundle(
             println!("==> Linux signing: {note}");
         }
     }
-    Ok(BuiltAppArtifact::DesktopStaged { shell_binary: staged_shell, app_dylib: staged_dylib, shell })
+    let built = BuiltAppArtifact::DesktopStaged { shell_binary: staged_shell, app_dylib: staged_dylib, shell };
+    super::package::inventory::emit_build_inventory(
+        &plan.out_dir,
+        plan.target,
+        manifest,
+        &info,
+        &built,
+        &runtime_libs,
+        staged_a11y_dll.as_deref(),
+    )?;
+    Ok(built)
 }
 
 pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<String, String> {

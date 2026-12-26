@@ -19,6 +19,9 @@ use crate::build::artwork::linux_icon_png;
 use crate::build::assets_stage::{stage_assets, AssetStageSpec};
 use crate::build::package::archive::{ArchiveEntry, ArchiveEntryKind, DEFAULT_ZSTD_LEVEL};
 use crate::build::package::delta::{write_unix_ar, ArEntry};
+use crate::build::package::updater_config::{
+    render_updater_config_json_if_needed, UPDATER_CONFIG_FILENAME,
+};
 use crate::build::package::{resolved_artifact_stem, PackageArtifact, PackageFormat};
 
 /// Output `.deb` path for Linux packaging.
@@ -358,7 +361,13 @@ pub(crate) fn package_linux_deb(
         },
     ];
 
-    if spec.app_dylib.is_some() {
+    let updater_cfg_bytes = render_updater_config_json_if_needed(
+        spec.manifest,
+        spec.info,
+        Some("linux"),
+        Some(spec.arch),
+    )?;
+    if spec.app_dylib.is_some() || updater_cfg_bytes.is_some() {
         let wrapper = render_linux_bin_wrapper(&deb_pkg, &executable)?;
         files.push(ArchiveEntry {
             path: format!("usr/bin/{executable}"),
@@ -375,6 +384,13 @@ pub(crate) fn package_linux_deb(
             path: format!("usr/bin/{executable}"),
             mode: 0o755,
             kind: ArchiveEntryKind::File(bin_bytes),
+        });
+    }
+    if let Some(cfg_bytes) = updater_cfg_bytes {
+        files.push(ArchiveEntry {
+            path: format!("usr/lib/{deb_pkg}/{UPDATER_CONFIG_FILENAME}"),
+            mode: 0o644,
+            kind: ArchiveEntryKind::File(cfg_bytes),
         });
     }
 

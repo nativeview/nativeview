@@ -1,235 +1,74 @@
-//! Live cross-crate end-to-end verification exercising the compiled `nv` CLI binary
-//! (`nv package`, `nv release`, `nv deploy`) together with `nativeview-updater` over a real
-//! loopback HTTP/1.1 server.
+//! Full cross-crate end-to-end acceptance test exercising the compiled `nv` CLI binary
+//! (`nv package`, `nv release`, `nv deploy`) together with `nativeview-updater`'s public
+//! production factory (`build_production_engine_from_config`), real `HttpFeedFetcher`, real
+//! `DefaultPayloadStager`, real `NVDELTA1` delta reconstruction, real compiled child-process
+//! desktop swap & crash rollback, real `NVAM0001` OTA staging + `BootToken` confirmation, and
+//! `ReleasePublicationLayout` 1:1 URL-to-S3-object-key parity over a real loopback HTTP server.
+
+#[path = "packaging_updater_e2e/helpers.rs"]
+mod helpers;
 
 use std::fs;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use nativeview_abi::{NV_ABI_VERSION, NV_GUEST_ABI_VERSION};
+use nativeview_abi::NV_GUEST_ABI_VERSION;
 use nativeview_assets::{AssetManifest, AssetManifestEntry, ASSET_FLAG_BUNDLED};
 use nativeview_cli::manifest::NvManifest;
 use nativeview_cli::release::{
-    parse_nvdelta_header, WasmGuestMeta, NVDELTA_HEADER_LEN, NVDELTA_MAGIC,
+    parse_nvdelta_header, ReleasePublicationLayout, WasmGuestMeta, NVDELTA_HEADER_LEN,
+    NVDELTA_MAGIC,
 };
 use nativeview_hash::sha256_hex;
-use nativeview_updater::native::delta::apply_delta;
+use nativeview_tables::tables::core_tables_schema_hash;
+use nativeview_updater::config::{
+    build_production_engine_from_config, UpdaterRuntimeConfig, UPDATER_CONFIG_FILENAME,
+};
 use nativeview_updater::native::swap::{
     DesktopSwapper, NoopSwapVerifier, SwapPlan, SwapReconcileResult, SwapTargetKind,
 };
-use nativeview_updater::ota::manifest::parse_signed_ota_manifest;
-use nativeview_updater::ota::slots::{OtaSlotManager, SlotId};
-use nativeview_updater::providers::manifest::{NvManifestMode, NvManifestProvider};
-use nativeview_updater::providers::sparkle::SparkleAppcastProvider;
-use nativeview_updater::spi::{CheckContext, FeedFetcher, HostAbiInfo, UpdateProvider};
-use nativeview_updater::{
-    InstallOrigin, TrustedPublicKey, UpdateCheckOptions, UpdateKind, UpdaterError,
-    MAX_BOOT_ATTEMPTS,
+use nativeview_updater::ota::slots::{BootToken, OtaSlotManager, SlotId};
+use nativeview_updater::{UpdateCheckOptions, UpdateKind, MAX_BOOT_ATTEMPTS};
+
+use helpers::{
+    compile_test_executable, find_file_with_ext, make_synthetic_payload, read_tar_zst_file,
+    run_nv, write_app_scaffold, write_build_inventory, LoopbackServer, CANONICAL_MANIFEST_TOML,
 };
 
-fn run_nv(cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nv"));
-    cmd.current_dir(cwd).args(args);
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    let out = cmd.output().expect("spawn nv binary");
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(
-        out.status.success(),
-        "nv {args:?} failed ({})\nstdout:\n{stdout}\nstderr:\n{stderr}",
-        out.status
-    );
-    stdout
-}
-
-fn write_app_scaffold(app_dir: &Path, version: &str) {
-    fs::create_dir_all(app_dir).expect("mkdir app");
-    fs::write(
-        app_dir.join("Cargo.toml"),
-        format!("[package]\nname = \"acme-studio\"\nversion = \"{version}\"\nedition = \"2024\"\n"),
-    )
-    .expect("write Cargo.toml");
-    let manifest_toml = r#"[app]
-name = "Acme Studio"
-id = "com.acme.studio"
-executable = "acme-studio"
-
-[package]
-artifact_name = "acme-studio"
-
-[package.windows]
-appinstaller_uri = "https://releases.acme.invalid/acme-studio.appinstaller"
-appinstaller_msix_uri = "https://releases.acme.invalid/acme-studio.msix"
-
-[updater]
-enabled = true
-channel = "stable"
-
-[deploy]
-channels = ["github", "s3"]
-
-[deploy.github]
-repo = "acme/studio"
-token_env = "GITHUB_TOKEN"
-
-[deploy.s3]
-bucket_env = "NV_S3_BUCKET"
-endpoint_env = "NV_S3_ENDPOINT"
-region = "auto"
-prefix = "releases/acme"
-access_key_id_env = "NV_S3_ACCESS_KEY_ID"
-secret_access_key_env = "NV_S3_SECRET_ACCESS_KEY"
-"#;
-    fs::write(app_dir.join("nativeview.toml"), manifest_toml).expect("write nativeview.toml");
-}
-
-fn make_synthetic_payload(seed: u32, len: usize, edits: &[(usize, u8)]) -> Vec<u8> {
-    let mut buf = vec![0u8; len];
-    for (i, slot) in buf.iter_mut().enumerate() {
-        let x = (i as u32).wrapping_mul(2_654_435_761).wrapping_add(seed);
-        *slot = ((x >> 24) ^ (x >> 11) ^ (i as u32)) as u8;
-    }
-    for &(idx, val) in edits {
-        if idx < buf.len() {
-            buf[idx] = val;
-        }
-    }
-    buf
-}
-
-struct LoopbackServer {
-    base_url: String,
-    stop: Arc<AtomicBool>,
-    handle: Option<thread::JoinHandle<()>>,
-}
-
-impl LoopbackServer {
-    fn start(root: PathBuf) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-        listener.set_nonblocking(true).expect("set nonblocking");
-        let addr = listener.local_addr().expect("local addr");
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_bg = Arc::clone(&stop);
-
-        let handle = thread::spawn(move || {
-            while !stop_bg.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                        let mut req_buf = [0u8; 4096];
-                        let n = stream.read(&mut req_buf).unwrap_or(0);
-                        let rel = String::from_utf8_lossy(&req_buf[..n])
-                            .lines()
-                            .next()
-                            .and_then(|l| l.split_whitespace().nth(1))
-                            .unwrap_or("/")
-                            .trim_start_matches('/')
-                            .split('?')
-                            .next()
-                            .unwrap_or("")
-                            .to_owned();
-                        let file_path = root.join(&rel);
-                        if !rel.contains("..") && file_path.is_file() {
-                            let body = fs::read(&file_path).unwrap_or_default();
-                            let hdr = format!(
-                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                                body.len()
-                            );
-                            let _ = stream.write_all(hdr.as_bytes());
-                            let _ = stream.write_all(&body);
-                        } else {
-                            let _ = stream.write_all(
-                                b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found",
-                            );
-                        }
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        Self { base_url: format!("http://127.0.0.1:{}", addr.port()), stop, handle: Some(handle) }
-    }
-}
-
-impl Drop for LoopbackServer {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
-    }
-}
-
-struct LoopbackHttpFetcher;
-
-impl FeedFetcher for LoopbackHttpFetcher {
-    fn fetch_bytes(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, UpdaterError> {
-        let rest = url
-            .strip_prefix("http://")
-            .ok_or_else(|| UpdaterError::Io(format!("expected http:// url, got {url}")))?;
-        let (host_port, path) = rest.split_once('/').unwrap_or((rest, ""));
-        let mut stream = TcpStream::connect(host_port)
-            .map_err(|e| UpdaterError::Io(format!("connect {host_port}: {e}")))?;
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .map_err(|e| UpdaterError::Io(e.to_string()))?;
-        let req = format!("GET /{path} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n\r\n");
-        stream.write_all(req.as_bytes()).map_err(|e| UpdaterError::Io(e.to_string()))?;
-        let mut raw = Vec::new();
-        stream.read_to_end(&mut raw).map_err(|e| UpdaterError::Io(e.to_string()))?;
-        let split = raw
-            .windows(4)
-            .position(|w| w == b"\r\n\r\n")
-            .ok_or_else(|| UpdaterError::Io("malformed HTTP response".into()))?;
-        let status_line = std::str::from_utf8(&raw[..split]).unwrap_or("").lines().next().unwrap_or("");
-        if !status_line.contains("200") {
-            return Err(UpdaterError::Io(format!("HTTP error for {url}: {status_line}")));
-        }
-        let body = raw[split + 4..].to_vec();
-        if body.len() > max_bytes {
-            return Err(UpdaterError::PayloadTooLarge {
-                actual: body.len() as u64,
-                max: max_bytes as u64,
-            });
-        }
-        Ok(body)
-    }
-}
-
-fn find_file_with_ext(dir: &Path, suffix: &str) -> PathBuf {
-    let mut matches: Vec<PathBuf> = fs::read_dir(dir)
-        .expect("read dir")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(suffix)))
-        .collect();
-    matches.sort();
-    matches
-        .into_iter()
-        .next()
-        .expect("expected matching packaged artifact in output directory")
+#[test]
+fn canonical_updater_package_and_deploy_manifest_parses_cleanly() {
+    let parsed =
+        NvManifest::parse_toml(CANONICAL_MANIFEST_TOML).expect("canonical updater+package+deploy manifest");
+    assert!(parsed.updater.enabled);
+    assert_eq!(parsed.updater.channel, "stable");
+    assert!(parsed.updater.delta);
+    assert_eq!(parsed.updater.pubkeys.len(), 2);
+    assert!(parsed.updater.sparkle);
+    assert!(parsed.updater.appinstaller);
+    assert!(parsed.updater.ota.enabled);
+    assert_eq!(parsed.updater.ota.max_boot_attempts, 2);
+    assert_eq!(parsed.deploy.channels.len(), 2);
 }
 
 #[test]
 fn live_packaging_release_updater_and_deploy_end_to_end() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path();
-    let (app_v1, app_v2) = (root.join("app-v1"), root.join("app-v2"));
-    write_app_scaffold(&app_v1, "1.0.0");
-    write_app_scaffold(&app_v2, "2.0.0");
 
-    // 1. `nv release keygen --write-manifest`
+    // Start real loopback HTTP/1.1 server serving the ReleasePublicationLayout root.
+    let pub_dir = root.join("published");
+    let server = LoopbackServer::start(pub_dir.clone());
+    let layout = ReleasePublicationLayout::from_base_url(&server.base_url, "stable", "2.0.0")
+        .expect("publication layout");
+    let version_dir = pub_dir.join("2.0.0");
+    fs::create_dir_all(&version_dir).unwrap();
+
+    // 1. Keygen + `--write-manifest` + canonical `[updater]` / `[package]` / `[deploy]` manifest.
+    let (app_v1, app_v2) = (root.join("app-v1"), root.join("app-v2"));
+    let feed_endpoints = vec![layout.feed_url("latest.json")];
+    write_app_scaffold(&app_v2, "2.0.0", &feed_endpoints, None);
+
     let (priv_key, pub_key) = (root.join("keys/release.pem"), root.join("keys/release.pub"));
     run_nv(
         &app_v2,
@@ -242,10 +81,18 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
         &[],
     );
     let pub_b64 = fs::read_to_string(&pub_key).expect("read pub").trim().to_owned();
-    let parsed_app = NvManifest::load_for_dir(&app_v2).expect("valid nativeview.toml");
-    assert_eq!(parsed_app.updater.pubkeys.get("prod-e2e").map(String::as_str), Some(pub_b64.as_str()));
+    let parsed_v2 = NvManifest::load_for_dir(&app_v2).expect("valid v2 nativeview.toml");
+    assert_eq!(parsed_v2.updater.pubkeys.get("prod-e2e").map(String::as_str), Some(pub_b64.as_str()));
 
-    // 2. Stage synthetic v1.0.0 and v2.0.0 builds and invoke REAL `nv package --from-build`
+    write_app_scaffold(&app_v1, "1.0.0", &feed_endpoints, Some(("prod-e2e", &pub_b64)));
+
+    // 2. Real `nv package --from-build` with typed `nv-build-inventory.json` across targets.
+    let host_linux_arch = std::env::consts::ARCH;
+    let host_linux_triple = if host_linux_arch == "aarch64" {
+        "aarch64-unknown-linux-gnu"
+    } else {
+        "x86_64-unknown-linux-gnu"
+    };
     let (stage_lin_v1, stage_lin_v2) = (root.join("stage/linux-v1"), root.join("stage/linux-v2"));
     fs::create_dir_all(&stage_lin_v1).unwrap();
     fs::create_dir_all(&stage_lin_v2).unwrap();
@@ -253,6 +100,8 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     let bin_v2 = make_synthetic_payload(7, 256 * 1024, &[(1024, 0xAA), (8192, 0xBB), (65_536, 0xCC)]);
     fs::write(stage_lin_v1.join("acme-studio"), &bin_v1).unwrap();
     fs::write(stage_lin_v2.join("acme-studio"), &bin_v2).unwrap();
+    write_build_inventory(&stage_lin_v1, "linux", host_linux_triple, host_linux_arch, "1.0.0", "acme-studio", None);
+    write_build_inventory(&stage_lin_v2, "linux", host_linux_triple, host_linux_arch, "2.0.0", "acme-studio", None);
 
     let (dist_v1_lin, dist_v2_lin) = (root.join("dist-v1/linux"), root.join("dist-v2/linux"));
     run_nv(
@@ -273,25 +122,74 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     );
     let deb_v2 = find_file_with_ext(&dist_v2_lin, ".deb");
     assert!(fs::read(&deb_v2).unwrap().starts_with(b"!<arch>\n"));
-    assert!(dist_v2_lin.join("package-artifacts.json").is_file());
+    let lin_v1_tar = find_file_with_ext(&dist_v1_lin, ".tar.zst");
+    let lin_embedded_cfg = read_tar_zst_file(&lin_v1_tar, UPDATER_CONFIG_FILENAME)
+        .expect("Linux .tar.zst must embed nv_updater_config.json");
+    let lin_cfg_text = String::from_utf8(lin_embedded_cfg.clone()).unwrap();
+    assert!(!lin_cfg_text.contains("PRIVATE KEY") && !lin_cfg_text.contains("private_key"));
 
-    // Windows .appinstaller + portable .zip
+    // Windows packaging with inventory + a11y_dll + real persisted `MsixPackageIdentity`.
     let stage_win_v2 = root.join("stage/windows-v2");
     fs::create_dir_all(&stage_win_v2).unwrap();
     fs::write(stage_win_v2.join("acme-studio.exe"), &bin_v2[..64 * 1024]).unwrap();
+    fs::write(stage_win_v2.join("nativeview_accessibility_windows.dll"), b"MZ-a11y").unwrap();
+    write_build_inventory(
+        &stage_win_v2, "windows", "x86_64-pc-windows-msvc", "x86_64", "2.0.0",
+        "acme-studio.exe", Some("nativeview_accessibility_windows.dll"),
+    );
     let dist_v2_win = root.join("dist-v2/windows");
+    let mut win_envs: Vec<(&str, String)> = Vec::new();
+    let win_formats = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let fake_bin = root.join("fake-tools");
+            fs::create_dir_all(&fake_bin).unwrap();
+            let makeappx = fake_bin.join("MakeAppx");
+            fs::write(
+                &makeappx,
+                "#!/bin/sh\nset -eu\nout=\"\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"/p\" ]; then out=\"$2\"; shift 2; else shift; fi\ndone\nprintf 'PK\\003\\004synthetic-msix' > \"$out\"\n",
+            )
+            .unwrap();
+            fs::set_permissions(&makeappx, fs::Permissions::from_mode(0o755)).unwrap();
+            let cur_path = std::env::var("PATH").unwrap_or_default();
+            win_envs.push(("PATH", format!("{}:{cur_path}", fake_bin.display())));
+            "msix,appinstaller,zip"
+        }
+        #[cfg(not(unix))]
+        {
+            "appinstaller,zip"
+        }
+    };
+    let win_env_refs: Vec<(&str, &str)> = win_envs.iter().map(|(k, v)| (*k, v.as_str())).collect();
     run_nv(
         &app_v2,
         &[
-            "package", app_v2.to_str().unwrap(), "-t", "windows", "--format", "appinstaller,zip",
+            "package", app_v2.to_str().unwrap(), "-t", "windows", "--format", win_formats,
             "--from-build", stage_win_v2.to_str().unwrap(), "--out", dist_v2_win.to_str().unwrap(),
         ],
-        &[],
+        &win_env_refs,
     );
-    let ai_file = find_file_with_ext(&dist_v2_win, ".appinstaller");
-    assert!(fs::read_to_string(&ai_file).unwrap().contains("<AppInstaller"));
+    assert!(fs::read_to_string(find_file_with_ext(&dist_v2_win, ".appinstaller")).unwrap().contains("<AppInstaller"));
+    let win_pkg_json: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dist_v2_win.join("package-artifacts.json")).unwrap(),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        let msix_entry = win_pkg_json["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["format"] == "msix")
+            .expect("msix artifact persisted");
+        assert_eq!(msix_entry["msix_identity"]["name"], "com.acme.studio");
+        assert_eq!(msix_entry["msix_identity"]["publisher"], "CN=Acme Studio Inc, O=Acme, C=US");
+        assert_eq!(msix_entry["msix_identity"]["version"], "2.0.0.0");
+        assert_eq!(msix_entry["msix_identity"]["processor_arch"], "x64");
+    }
 
-    // Web sw-manifest.json + sw.js + PWA .tar.zst
+    // Web `sw-manifest.json` + decoupled `sw.js` + embedded `nv_updater_config.json`.
     let stage_web_v2 = root.join("stage/web-v2/pwa");
     fs::create_dir_all(&stage_web_v2).unwrap();
     fs::write(stage_web_v2.join("index.html"), b"<!doctype html><h1>Acme v2</h1>").unwrap();
@@ -306,11 +204,13 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
         ],
         &[],
     );
-    assert!(stage_web_v2.join("sw-manifest.json").is_file());
-    assert!(fs::read_to_string(stage_web_v2.join("sw.js")).unwrap().contains("NV_SKIP_WAITING"));
+    assert!(stage_web_v2.join(UPDATER_CONFIG_FILENAME).is_file());
+    let sw_js = fs::read_to_string(stage_web_v2.join("sw.js")).unwrap();
+    assert!(sw_js.contains("NV_SKIP_WAITING") && sw_js.contains("./sw-manifest.json"));
+    assert!(!sw_js.contains("/app.wasm"), "sw.js must load precache dynamically from sw-manifest.json");
 
-    // macOS real .app + .pkg (pkgbuild/productbuild) + .tar.zst
-    let (v1_delta_src, v2_delta_dst, target_platform_key, manifest_artifact_dirs) = {
+    // macOS real `.app` + `.pkg` (XAR) + `.tar.zst` (or Linux on non-macOS) + embedded config path.
+    let (v1_delta_src, v2_delta_dst, embedded_v1_cfg_path, manifest_artifact_dirs) = {
         #[cfg(target_os = "macos")]
         {
             let (stage_mac_v1, stage_mac_v2) = (root.join("stage/macos-v1"), root.join("stage/macos-v2"));
@@ -318,6 +218,13 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
             fs::create_dir_all(&stage_mac_v2).unwrap();
             fs::copy("/usr/bin/true", stage_mac_v1.join("acme-studio")).expect("copy mach-o v1");
             fs::copy("/usr/bin/true", stage_mac_v2.join("acme-studio")).expect("copy mach-o v2");
+            let mac_triple = if std::env::consts::ARCH == "aarch64" {
+                "aarch64-apple-darwin"
+            } else {
+                "x86_64-apple-darwin"
+            };
+            write_build_inventory(&stage_mac_v1, "macos", mac_triple, std::env::consts::ARCH, "1.0.0", "acme-studio", None);
+            write_build_inventory(&stage_mac_v2, "macos", mac_triple, std::env::consts::ARCH, "2.0.0", "acme-studio", None);
             let (dist_v1_mac, dist_v2_mac) = (root.join("dist-v1/macos"), root.join("dist-v2/macos"));
             run_nv(
                 &app_v1,
@@ -337,29 +244,39 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
             );
             let pkg_v2 = find_file_with_ext(&dist_v2_mac, ".pkg");
             assert!(fs::read(&pkg_v2).unwrap().starts_with(b"xar!"), "real macOS .pkg XAR magic");
-            let arch_key = if std::env::consts::ARCH == "aarch64" { "macos-arm64" } else { "macos-x86_64" };
+            let cfg_in_app = dist_v1_mac.join("acme-studio.app/Contents/Resources").join(UPDATER_CONFIG_FILENAME);
+            assert!(cfg_in_app.is_file(), "macOS .app must embed Contents/Resources/nv_updater_config.json");
             (
                 find_file_with_ext(&dist_v1_mac, ".tar.zst"),
                 find_file_with_ext(&dist_v2_mac, ".tar.zst"),
-                arch_key,
+                cfg_in_app,
                 vec![dist_v2_mac, dist_v2_lin.clone(), dist_v2_win.clone()],
             )
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let arch_key = if std::env::consts::ARCH == "aarch64" { "linux-arm64" } else { "linux-x86_64" };
+            let extracted_cfg = root.join("extracted-v1").join(UPDATER_CONFIG_FILENAME);
+            fs::create_dir_all(extracted_cfg.parent().unwrap()).unwrap();
+            fs::write(&extracted_cfg, &lin_embedded_cfg).unwrap();
             (
-                find_file_with_ext(&dist_v1_lin, ".tar.zst"),
+                lin_v1_tar.clone(),
                 find_file_with_ext(&dist_v2_lin, ".tar.zst"),
-                arch_key,
+                extracted_cfg,
                 vec![dist_v2_lin.clone(), dist_v2_win.clone()],
             )
         }
     };
 
-    // 3. `nv release delta` (96-byte NVDELTA1) + `nv release sign` + `--verify`
-    let serve_dir = root.join("serve");
-    fs::create_dir_all(&serve_dir).unwrap();
+    // Verify embedded v1.0.0 `nv_updater_config.json` has ZERO private keys and parses via UpdaterRuntimeConfig.
+    let embedded_raw = fs::read_to_string(&embedded_v1_cfg_path).expect("read embedded config");
+    assert!(!embedded_raw.contains("PRIVATE KEY") && !embedded_raw.contains("private_key"));
+    let mut runtime_cfg = UpdaterRuntimeConfig::from_file(&embedded_v1_cfg_path)
+        .expect("UpdaterRuntimeConfig parses embedded nv_updater_config.json");
+    assert_eq!(runtime_cfg.app_id, "com.acme.studio");
+    assert_eq!(runtime_cfg.native_version, "1.0.0");
+    assert_eq!(runtime_cfg.endpoints, vec![layout.feed_url("latest.json")]);
+
+    // 3. `nv release delta` (96-byte NVDELTA1) + `nv release sign` + `--verify` into ReleasePublicationLayout.
     let delta_dir = root.join("deltas");
     run_nv(
         &app_v2,
@@ -379,27 +296,29 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     assert!(delta_bytes.len() > NVDELTA_HEADER_LEN);
     let parsed_delta_hdr = parse_nvdelta_header(&delta_bytes).expect("96-byte NVDELTA1 header");
     assert_eq!(parsed_delta_hdr.target_len, fs::metadata(&v2_delta_dst).unwrap().len());
-    assert!(delta_dir.join("delta-index.json").is_file());
 
-    fs::copy(&v2_delta_dst, serve_dir.join(v2_delta_dst.file_name().unwrap())).unwrap();
-    fs::copy(&delta_file, serve_dir.join(delta_file.file_name().unwrap())).unwrap();
-    fs::copy(&deb_v2, serve_dir.join(deb_v2.file_name().unwrap())).unwrap();
+    // Stage immutable v2.0.0 artifacts under `<pub_dir>/2.0.0/` matching `ReleasePublicationLayout`.
+    for src in [&v2_delta_dst, &delta_file, &deb_v2] {
+        fs::copy(src, version_dir.join(src.file_name().unwrap())).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        let msix_file = find_file_with_ext(&dist_v2_win, ".msix");
+        fs::copy(&msix_file, version_dir.join(msix_file.file_name().unwrap())).unwrap();
+    }
 
     run_nv(
         &app_v2,
-        &["release", "sign", serve_dir.to_str().unwrap(), "--private-key", priv_key.to_str().unwrap(), "--force"],
+        &["release", "sign", version_dir.to_str().unwrap(), "--private-key", priv_key.to_str().unwrap(), "--force"],
         &[],
     );
-    assert!(serve_dir.join("SHA256SUMS.txt").is_file());
-    assert!(serve_dir.join("SHA256SUMS.txt.sig").is_file());
     run_nv(
         &app_v2,
-        &["release", "sign", serve_dir.to_str().unwrap(), "--verify", pub_key.to_str().unwrap()],
+        &["release", "sign", version_dir.to_str().unwrap(), "--verify", pub_key.to_str().unwrap()],
         &[],
     );
 
-    // 4. Loopback HTTP server + `nv release manifest` + `nv release ota`
-    let server = LoopbackServer::start(serve_dir.clone());
+    // 4. `nv release manifest` (including `--appinstaller` consuming persisted `MsixPackageIdentity`!) + `nv release ota` with REAL non-zero `core_tables_schema_hash()`.
     let mut manifest_cmd: Vec<String> = vec!["release".into(), "manifest".into()];
     for d in &manifest_artifact_dirs {
         manifest_cmd.extend(["--artifacts".into(), d.to_str().unwrap().to_owned()]);
@@ -411,21 +330,35 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
         "--private-key".into(), priv_key.to_str().unwrap().to_owned(),
         "--delta-dir".into(), delta_dir.to_str().unwrap().to_owned(),
         "--sparkle".into(), "--sw-manifest".into(), stage_web_v2.to_str().unwrap().to_owned(),
-        "--out-dir".into(), serve_dir.to_str().unwrap().to_owned(),
+        "--out-dir".into(), pub_dir.to_str().unwrap().to_owned(),
     ]);
+    #[cfg(unix)]
+    manifest_cmd.push("--appinstaller".into());
     let manifest_refs: Vec<&str> = manifest_cmd.iter().map(String::as_str).collect();
     run_nv(&app_v2, &manifest_refs, &[]);
-    assert!(serve_dir.join("latest.json").is_file());
-    assert!(serve_dir.join("sw-manifest.json").is_file());
+    assert!(pub_dir.join("latest.json").is_file());
+    #[cfg(unix)]
+    {
+        let emitted_ai = fs::read_to_string(find_file_with_ext(&pub_dir, ".appinstaller")).unwrap();
+        assert!(emitted_ai.contains("Publisher=\"CN=Acme Studio Inc, O=Acme, C=US\""));
+        assert!(emitted_ai.contains("Name=\"com.acme.studio\""));
+    }
 
+    // Real non-zero `core_tables_schema_hash()` for OTA manifest + NVAM0001 asset manifest!
+    let schema_hash = core_tables_schema_hash();
+    assert_ne!(schema_hash, 0, "core_tables_schema_hash() must be non-zero");
     let wasm_bytes = b"\0asm\x01\x00\x00\x00\x00\x08\x04name\x01\x02v2".to_vec();
-    let wasm_path = serve_dir.join("acme-guest.wasm");
+    let wasm_path = version_dir.join("acme-guest.wasm");
     fs::write(&wasm_path, &wasm_bytes).unwrap();
     let wasm_sha = sha256_hex(&wasm_bytes);
+
     let ota_assets_dir = root.join("ota-assets");
     fs::create_dir_all(&ota_assets_dir).unwrap();
-    let greeting_bytes = b"hello-ota-v2".to_vec();
+    let greeting_bytes = b"hello-ota-v2-verified".to_vec();
     fs::write(ota_assets_dir.join("greeting.txt"), &greeting_bytes).unwrap();
+    // Stage the asset under `<pub_dir>/2.0.0/assets/greeting.txt` matching base_url `<server>/2.0.0/assets`.
+    fs::create_dir_all(version_dir.join("assets")).unwrap();
+    fs::write(version_dir.join("assets/greeting.txt"), &greeting_bytes).unwrap();
     let asset_entry = AssetManifestEntry::new(
         "greeting.txt",
         nativeview_hash::sha256_bytes(&greeting_bytes),
@@ -433,19 +366,29 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
         ASSET_FLAG_BUNDLED,
     )
     .expect("valid asset entry");
-    let asset_manifest = AssetManifest::new(&server.base_url, vec![asset_entry]).expect("asset manifest");
-    let assets_manifest_path = serve_dir.join("assets.nvmanifest");
+    let asset_manifest = AssetManifest::new(
+        format!("{}/2.0.0/assets", server.base_url),
+        vec![asset_entry],
+    )
+    .expect("asset manifest");
+    let assets_manifest_path = version_dir.join("assets.nvmanifest");
     fs::write(&assets_manifest_path, asset_manifest.encode().expect("encode NVAM0001")).unwrap();
-    let guest_meta_path = serve_dir.join("wasm-guest-meta.json");
+
+    let guest_meta_path = root.join("wasm-guest-meta.json");
     let guest_meta = WasmGuestMeta {
-        schema_version: 1, guest_abi_version: NV_GUEST_ABI_VERSION,
-        table_schema_hash: "0x0".to_owned(), wasm: "acme-guest.wasm".to_owned(),
-        sha256: wasm_sha.clone(), size_bytes: wasm_bytes.len() as u64,
-        wasm_br: None, brotli_size_bytes: None, required_modules: vec!["updater".to_owned()],
+        schema_version: 1,
+        guest_abi_version: NV_GUEST_ABI_VERSION,
+        table_schema_hash: format!("0x{schema_hash:016x}"),
+        wasm: "acme-guest.wasm".to_owned(),
+        sha256: wasm_sha.clone(),
+        size_bytes: wasm_bytes.len() as u64,
+        wasm_br: None,
+        brotli_size_bytes: None,
+        required_modules: vec!["updater".to_owned()],
     };
     fs::write(&guest_meta_path, serde_json::to_vec_pretty(&guest_meta).unwrap()).unwrap();
 
-    let ota_manifest_path = serve_dir.join("ota-manifest.json");
+    let ota_manifest_path = pub_dir.join("ota-manifest.json");
     run_nv(
         &app_v2,
         &[
@@ -462,120 +405,182 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     );
     assert!(ota_manifest_path.is_file());
 
-    // 5. Drive REAL `nativeview-updater` over the loopback HTTP server
+    // 5. Boot REAL `build_production_engine_from_config` directly from the embedded `nv_updater_config.json`!
+    runtime_cfg.data_dir = Some(root.join("engine-native-data"));
+    runtime_cfg.target_path = Some(v1_delta_src.clone());
+    let native_engine = build_production_engine_from_config(runtime_cfg.clone())
+        .expect("build_production_engine_from_config from embedded nv_updater_config.json");
+    let check_opts = UpdateCheckOptions {
+        force: true,
+        include_native: true,
+        include_ota: true,
+        ..UpdateCheckOptions::default()
+    };
+    let native_info = native_engine
+        .check_sync(&check_opts)
+        .expect("public production engine check")
+        .expect("v2.0.0 native update available");
+    assert_eq!(native_info.kind, UpdateKind::NativeDelta);
+    assert_eq!(native_info.version, "2.0.0");
+    let expected_delta_url = layout.artifact_url(delta_file.file_name().unwrap().to_str().unwrap());
+    assert_eq!(native_info.delta_url.as_deref(), Some(expected_delta_url.as_str()));
+
+    let staged_native_path = native_engine
+        .download_sync(&native_info.update_id)
+        .expect("production engine download + NVDELTA1 reconstruction over loopback HTTP");
+    let reconstructed_bytes = fs::read(&staged_native_path).expect("read reconstructed v2.0.0");
+    let expected_v2_bytes = fs::read(&v2_delta_dst).expect("read expected v2.0.0");
+    assert_eq!(reconstructed_bytes, expected_v2_bytes, "reconstructed v2.0.0 must match bit-for-bit");
+
+    // 6. Real compiled child-process DesktopSwapper swap (1.0.0 -> 2.0.0) & crash rollback (2.0.0 -> 2.0.1-bad).
+    let swap_dir = root.join("real-process-swap");
+    let compile_dir = swap_dir.join("compiled");
+    let exe_v1 = compile_test_executable(
+        &compile_dir,
+        "child_v1",
+        "fn main() { println!(\"v1.0.0\"); }\n",
+    );
+    let exe_v2_good = compile_test_executable(
+        &compile_dir,
+        "child_v2_good",
+        "fn main() {\n\
+         \x20 if let Ok(p) = std::env::var(\"NV_HEALTHY_MARKER\") { std::fs::write(p, \"healthy\\n\").unwrap(); }\n\
+         \x20 println!(\"v2.0.0\");\n\
+         }\n",
+    );
+    let exe_v2_bad = compile_test_executable(
+        &compile_dir,
+        "child_v2_bad",
+        "fn main() { eprintln!(\"simulated startup crash\"); std::process::exit(42); }\n",
+    );
+    let v2_good_bytes = fs::read(&exe_v2_good).unwrap();
+    let live_bin = swap_dir.join(format!("AcmeApp{}", std::env::consts::EXE_SUFFIX));
+    let backup_bin = swap_dir.join(format!("AcmeApp{}.bak", std::env::consts::EXE_SUFFIX));
+    fs::copy(&exe_v1, &live_bin).unwrap();
+
     let now_s = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let trusted_key = TrustedPublicKey::from_base64("prod-e2e", &pub_b64).expect("trusted key");
-    let fetcher: Arc<dyn FeedFetcher> = Arc::new(LoopbackHttpFetcher);
-    let check_ctx = CheckContext {
-        current_version: "1.0.0".to_owned(), current_sequence: 1, native_version: "1.0.0".to_owned(),
-        target_platform: target_platform_key.to_owned(), channel: "stable".to_owned(),
-        install_id: "e2e-install-001".to_owned(), origin: InstallOrigin::Standalone,
-        now_unix_s: now_s,
-        abi_info: HostAbiInfo {
-            nv_abi_version: NV_ABI_VERSION, guest_abi_version: NV_GUEST_ABI_VERSION,
-            table_schema_hash: 0, installed_modules: vec!["updater".to_owned()],
-        },
-        options: UpdateCheckOptions::default(), blacklisted_ids: Vec::new(),
+    let swapper = DesktopSwapper::new(swap_dir.join("state"), Box::new(NoopSwapVerifier));
+    let marker_path = swapper.healthy_marker_path();
+
+    let spawn_real_child = |target: &Path| {
+        let status = Command::new(target)
+            .env("NV_HEALTHY_MARKER", &marker_path)
+            .status()
+            .expect("spawn compiled swap target");
+        Ok(status.code().unwrap_or(-1))
     };
 
-    let native_provider = NvManifestProvider::new(
-        "e2e-native", NvManifestMode::Native, format!("{}/latest.json", server.base_url),
-        vec![trusted_key.clone()], Arc::clone(&fetcher),
-    );
-    let native_info = native_provider.check(&check_ctx).expect("native check").expect("v2.0.0 available");
-    assert!(
-        matches!(native_info.kind, UpdateKind::NativeDelta | UpdateKind::NativeFull),
-        "expected native update kind, got {:?}",
-        native_info.kind
-    );
-    assert_eq!(native_info.version, "2.0.0");
-    let delta_url = native_info.delta_url.as_deref().expect("delta_url present");
-
-    if serve_dir.join("appcast.xml").is_file() {
-        let sparkle = SparkleAppcastProvider::new(
-            "e2e-sparkle", format!("{}/appcast.xml", server.base_url), Arc::clone(&fetcher),
-        );
-        let sp = sparkle.check(&check_ctx).expect("sparkle check").expect("sparkle v2.0.0");
-        assert_eq!(sp.version, "2.0.0");
-    }
-
-    let fetched_delta = fetcher.fetch_bytes(delta_url, 64 * 1024 * 1024).expect("fetch delta");
-    let reconstructed = apply_delta(&fs::read(&v1_delta_src).unwrap(), &fetched_delta)
-        .expect("nativeview-updater apply_delta");
-    assert_eq!(reconstructed, fs::read(&v2_delta_dst).unwrap());
-    assert_eq!(sha256_hex(&reconstructed), native_info.sha256_hex);
-
-    // DesktopSwapper atomic swap (v1 -> v2) + crash rollback (v2 -> v2.0.1-bad)
-    let swap_dir = root.join("swap-test");
-    fs::create_dir_all(&swap_dir).unwrap();
-    let (live_bin, staged_v2, backup_bin) = (
-        swap_dir.join("Acme.bin"), swap_dir.join("Acme-v2.bin"), swap_dir.join("Acme.bin.bak"),
-    );
-    fs::write(&live_bin, b"v1-binary").unwrap();
-    fs::write(&staged_v2, b"v2-binary-good").unwrap();
-    let swapper = DesktopSwapper::new(swap_dir.join("state"), Box::new(NoopSwapVerifier));
-    swapper.perform_swap(&SwapPlan {
-        target_path: live_bin.clone(), staged_path: staged_v2, backup_path: backup_bin.clone(),
-        from_version: "1.0.0".into(), to_version: "2.0.0".into(),
-        kind: SwapTargetKind::LinuxAppImageOrBinary, created_unix_s: now_s,
-    }).expect("swap v1 -> v2");
-    swapper.mark_healthy().expect("mark v2 healthy");
+    let staged_good = swap_dir.join("staged-v2-good");
+    fs::copy(&exe_v2_good, &staged_good).unwrap();
+    let promote = swapper
+        .swap_and_verify(
+            &SwapPlan {
+                target_path: live_bin.clone(),
+                staged_path: staged_good,
+                backup_path: backup_bin.clone(),
+                from_version: "1.0.0".into(),
+                to_version: "2.0.0".into(),
+                kind: SwapTargetKind::LinuxAppImageOrBinary,
+                created_unix_s: now_s,
+            },
+            spawn_real_child,
+        )
+        .expect("real child swap 1.0.0 -> 2.0.0");
+    assert_eq!(promote, SwapReconcileResult::ConfirmedHealthy { version: "2.0.0".into() });
     assert!(!backup_bin.exists());
+    let live_out = Command::new(&live_bin).output().expect("exec live v2.0.0");
+    assert_eq!(String::from_utf8_lossy(&live_out.stdout).trim(), "v2.0.0");
 
-    let staged_bad = swap_dir.join("Acme-v2.0.1-bad.bin");
-    fs::write(&staged_bad, b"v2.0.1-crashing").unwrap();
-    let outcome = swapper.swap_and_verify(&SwapPlan {
-        target_path: live_bin.clone(), staged_path: staged_bad, backup_path: backup_bin,
-        from_version: "2.0.0".into(), to_version: "2.0.1".into(),
-        kind: SwapTargetKind::LinuxAppImageOrBinary, created_unix_s: now_s,
-    }, |_| Ok(42)).expect("crash rollback");
+    let staged_bad = swap_dir.join("staged-v2-bad");
+    fs::copy(&exe_v2_bad, &staged_bad).unwrap();
+    let rolled_back = swapper
+        .swap_and_verify(
+            &SwapPlan {
+                target_path: live_bin.clone(),
+                staged_path: staged_bad,
+                backup_path: backup_bin,
+                from_version: "2.0.0".into(),
+                to_version: "2.0.1".into(),
+                kind: SwapTargetKind::LinuxAppImageOrBinary,
+                created_unix_s: now_s,
+            },
+            spawn_real_child,
+        )
+        .expect("real crashing child rollback");
     assert_eq!(
-        outcome,
-        SwapReconcileResult::RolledBack { restored_version: "2.0.0".into(), failed_version: "2.0.1".into() }
+        rolled_back,
+        SwapReconcileResult::RolledBack {
+            restored_version: "2.0.0".into(),
+            failed_version: "2.0.1".into(),
+        }
     );
-    assert_eq!(fs::read(&live_bin).unwrap(), b"v2-binary-good");
+    assert_eq!(fs::read(&live_bin).unwrap(), v2_good_bytes, "restored binary must match v2.0.0");
 
-    // OTA manifest verify + OtaSlotManager A/B promotion + crash rollback after MAX_BOOT_ATTEMPTS
-    let ota_raw = fetcher.fetch_bytes(&format!("{}/ota-manifest.json", server.base_url), 256 * 1024).unwrap();
-    let ota_manifest = parse_signed_ota_manifest(&ota_raw, std::slice::from_ref(&trusted_key), now_s)
-        .expect("verify signed ota-manifest.json");
-    assert_eq!(ota_manifest.version, "2.0.0");
-    assert_eq!(ota_manifest.wasm_sha256, wasm_sha);
-
-    let ota_provider = NvManifestProvider::new(
-        "e2e-ota", NvManifestMode::Ota, format!("{}/ota-manifest.json", server.base_url),
-        vec![trusted_key], Arc::clone(&fetcher),
-    );
-    let ota_info = ota_provider.check(&check_ctx).expect("ota check").expect("ota v2.0.0");
+    // 7. Real OTA `NVAM0001` download via `build_production_engine_from_config` + `BootToken` confirmation.
+    let mut ota_cfg = runtime_cfg;
+    ota_cfg.data_dir = Some(root.join("engine-ota-data"));
+    ota_cfg.endpoints = Vec::new();
+    ota_cfg.ota_endpoints = vec![layout.feed_url("ota-manifest.json")];
+    let ota_engine = build_production_engine_from_config(ota_cfg)
+        .expect("production OTA engine with real core_tables_schema_hash()");
+    let ota_info = ota_engine
+        .check_sync(&check_opts)
+        .expect("OTA check with non-zero schema hash")
+        .expect("v2.0.0 OTA available");
     assert_eq!(ota_info.kind, UpdateKind::Ota);
-    let fetched_wasm = fetcher.fetch_bytes(&ota_manifest.wasm_url, 16 * 1024 * 1024).unwrap();
+    let staged_ota_dir = PathBuf::from(
+        ota_engine.download_sync(&ota_info.update_id).expect("OTA download + NVAM0001 verification"),
+    );
+    assert_eq!(fs::read(staged_ota_dir.join("app.wasm")).unwrap(), wasm_bytes);
+    assert_eq!(fs::read(staged_ota_dir.join("assets/greeting.txt")).unwrap(), greeting_bytes);
 
-    let mut slots = OtaSlotManager::open(root.join("app-data"), "1.0.0", "fp-e2e-1").unwrap();
+    let mut slots = OtaSlotManager::open_scoped(
+        root.join("ota-slot-test"), "com.acme.studio", "stable", "1.0.0", 1, None, "fp-e2e-1",
+    )
+    .expect("open scoped OtaSlotManager");
     let slot_a = slots
         .stage_and_activate(
-            &ota_info.update_id, "2.0.0", 2, &fetched_wasm, &ota_manifest.wasm_sha256,
+            &ota_info.update_id, "2.0.0", 2, &wasm_bytes, &wasm_sha,
             &[("greeting.txt", &greeting_bytes)],
         )
         .expect("stage slot A");
     assert_eq!(slot_a, SlotId::A);
-    assert_eq!(slots.resolve_boot_slot().unwrap().slot, Some(SlotId::A));
-    slots.mark_healthy().expect("promote slot A");
+    let boot_a = slots.resolve_boot_slot().expect("resolve boot slot A");
+    assert_eq!(boot_a.slot, Some(SlotId::A));
+    let forged_token = BootToken {
+        slot: boot_a.boot_token.slot,
+        update_id: boot_a.boot_token.update_id.clone(),
+        generation: boot_a.boot_token.generation.wrapping_add(99),
+    };
+    assert!(slots.mark_healthy_with_token(&forged_token).is_err(), "forged BootToken must fail");
+    slots.mark_healthy_with_token(&boot_a.boot_token).expect("valid BootToken promotes slot A");
     assert_eq!(slots.state().active_slot, Some(SlotId::A));
 
     let bad_wasm = b"\0asm\x01\x00\x00\x00\x00\x09\x04name\x01\x03bad".to_vec();
-    let slot_b = slots
+    slots
         .stage_and_activate("ota-2.0.1-bad", "2.0.1", 3, &bad_wasm, &sha256_hex(&bad_wasm), &[])
         .expect("stage bad slot B");
-    assert_eq!(slot_b, SlotId::B);
     for _ in 0..MAX_BOOT_ATTEMPTS {
         assert_eq!(slots.resolve_boot_slot().unwrap().slot, Some(SlotId::B));
     }
     let rollback = slots.resolve_boot_slot().expect("rollback after crash budget");
     assert_eq!(rollback.slot, Some(SlotId::A));
-    assert!(rollback.rolled_back_reason.is_some());
     assert!(slots.state().is_blacklisted("ota-2.0.1-bad"));
 
-    // 6. `nv deploy init` + `nv deploy all --dry-run` verifying workflow YAML & zero leaked secrets
+    // 8. 1:1 `ReleasePublicationLayout` URL <-> S3 object key parity + `nv deploy init` + zero leaked secrets.
+    let s3_layout = layout.clone().with_prefix(Some("releases/acme")).expect("s3 layout");
+    let expected_s3_delta_key = s3_layout
+        .url_to_object_key(&expected_delta_url)
+        .expect("delta URL maps to S3 key");
+    let expected_s3_feed_key = s3_layout
+        .url_to_object_key(&layout.feed_url("latest.json"))
+        .expect("latest.json URL maps to S3 key");
+    assert_eq!(
+        expected_s3_delta_key,
+        format!("releases/acme/2.0.0/{}", delta_file.file_name().unwrap().to_str().unwrap())
+    );
+    assert_eq!(expected_s3_feed_key, "releases/acme/latest.json");
+
     let wf_path = app_v2.join(".github/workflows/release.yml");
     run_nv(
         &app_v2,
@@ -596,9 +601,13 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
         "AKIA_E2E_SECRET_ACCESS_KEY_ID_12345",
         "SUPER_SECRET_S3_KEY_VALUE_ABCDEF98765",
     );
+    let s3_stage_dir = root.join("s3-deploy-stage");
+    fs::create_dir_all(&s3_stage_dir).unwrap();
+    fs::copy(&delta_file, s3_stage_dir.join(delta_file.file_name().unwrap())).unwrap();
+    fs::copy(pub_dir.join("latest.json"), s3_stage_dir.join("latest.json")).unwrap();
     let deploy_out = run_nv(
         &app_v2,
-        &["deploy", "all", "--artifacts", serve_dir.to_str().unwrap(), "--version", "2.0.0", "--dry-run"],
+        &["deploy", "all", "--artifacts", s3_stage_dir.to_str().unwrap(), "--version", "2.0.0", "--dry-run"],
         &[
             ("GITHUB_TOKEN", gh_secret),
             ("NV_S3_BUCKET", "acme-releases-bucket"),
@@ -609,8 +618,8 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     );
     assert!(deploy_out.contains("[deploy:github (dry-run)]"));
     assert!(deploy_out.contains("[deploy:s3 (dry-run)]"));
-    assert!(!deploy_out.contains(gh_secret));
-    assert!(!deploy_out.contains(s3_ak));
-    assert!(!deploy_out.contains(s3_sk));
+    assert!(deploy_out.contains(&expected_s3_delta_key), "S3 plan missing delta key:\n{deploy_out}");
+    assert!(deploy_out.contains(&expected_s3_feed_key), "S3 plan missing feed key:\n{deploy_out}");
+    assert!(!deploy_out.contains(gh_secret) && !deploy_out.contains(s3_ak) && !deploy_out.contains(s3_sk));
     assert!(!wf_yaml.contains(gh_secret));
 }

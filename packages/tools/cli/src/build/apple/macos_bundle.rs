@@ -377,6 +377,14 @@ fn package_macos_app_bundle_inner(
         assets: &manifest.assets,
         bundle_is_assets_dir: false,
     })?;
+    let arch = crate::build::package::macos::macos_arch_label(Some(&executable_path));
+    crate::build::package::updater_config::stage_updater_config_if_needed(
+        manifest,
+        info,
+        Some("macos"),
+        Some(arch),
+        &resources_dir,
+    )?;
 
     // 4. Strip non-global symbols on release builds before code signing so `__LINKEDIT` shrinks
     //    while external symbols (`nv_get_interface`, ObjC metadata) stay intact.

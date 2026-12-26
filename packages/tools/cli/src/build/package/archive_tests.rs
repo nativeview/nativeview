@@ -1,5 +1,6 @@
 use std::fs;
 
+use super::super::zip::{read_zip_entries_with_limits, ZipReadLimits};
 use super::super::{
     PackageArtifact, PackageFormat, PackageManifest, PACKAGE_ARTIFACTS_FILENAME,
     PACKAGE_MANIFEST_SCHEMA_VERSION,
@@ -274,6 +275,28 @@ fn pure_rust_zip_is_deterministic_preserves_unix_modes_and_detects_crc_tamper() 
     assert_eq!(decoded64.len(), 1);
     assert_eq!(decoded64[0].path, "hello.txt");
     assert_eq!(decoded64[0].data, payload);
+
+    // Independent max_entries, max_entry_bytes, and max_total_bytes reader budgets.
+    let err_entries = read_zip_entries_with_limits(
+        &z1,
+        ZipReadLimits { max_entries: 1, max_entry_bytes: 1024, max_total_bytes: 2048 },
+    )
+    .unwrap_err();
+    assert!(err_entries.contains("max_entries"), "{err_entries}");
+
+    let err_entry = read_zip_entries_with_limits(
+        &z1,
+        ZipReadLimits { max_entries: 16, max_entry_bytes: 16, max_total_bytes: 2048 },
+    )
+    .unwrap_err();
+    assert!(err_entry.contains("max_entry_bytes"), "{err_entry}");
+
+    let err_total = read_zip_entries_with_limits(
+        &z1,
+        ZipReadLimits { max_entries: 16, max_entry_bytes: 1024, max_total_bytes: 30 },
+    )
+    .unwrap_err();
+    assert!(err_total.contains("max_total_bytes"), "{err_total}");
 }
 
 #[test]

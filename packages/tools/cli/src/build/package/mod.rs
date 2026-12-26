@@ -6,9 +6,12 @@
 pub(crate) mod android;
 pub(crate) mod archive;
 pub(crate) mod delta;
+pub(crate) mod inventory;
 pub(crate) mod ios;
 pub(crate) mod linux;
 pub(crate) mod macos;
+pub(crate) mod macos_universal;
+pub(crate) mod updater_config;
 pub(crate) mod web;
 pub(crate) mod windows;
 pub(crate) mod zip;

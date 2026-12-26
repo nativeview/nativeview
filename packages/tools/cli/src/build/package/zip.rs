@@ -1,6 +1,7 @@
 //! Deterministic pure-Rust `.zip` writer (Store + Deflate, CRC-32, Unix external attributes,
 //! ZIP64-safe) and verifier/reader.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{BufWriter, Cursor, Read, Write};
@@ -17,6 +18,32 @@ use super::archive::{
 const DETERMINISTIC_DOS_TIME: u16 = 0x0000;
 const DETERMINISTIC_DOS_DATE: u16 = 0x0021;
 const ZIP_UTF8_FLAG: u16 = 0x0800;
+
+/// Default maximum entry count accepted by [`read_zip_entries`].
+pub(crate) const DEFAULT_MAX_ZIP_ENTRIES: usize = 65_536;
+/// Default maximum uncompressed size of any single ZIP entry (256 MiB).
+pub(crate) const DEFAULT_MAX_ZIP_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
+/// Default maximum cumulative uncompressed bytes across an entire ZIP archive (512 MiB).
+pub(crate) const DEFAULT_MAX_ZIP_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Independent safety budgets enforced by [`read_zip_entries_with_limits`] without trusting
+/// archive-declared sizes blindly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ZipReadLimits {
+    pub max_entries: usize,
+    pub max_entry_bytes: u64,
+    pub max_total_bytes: u64,
+}
+
+impl Default for ZipReadLimits {
+    fn default() -> Self {
+        Self {
+            max_entries: DEFAULT_MAX_ZIP_ENTRIES,
+            max_entry_bytes: DEFAULT_MAX_ZIP_ENTRY_BYTES,
+            max_total_bytes: DEFAULT_MAX_ZIP_TOTAL_BYTES,
+        }
+    }
+}
 
 /// Compression method for pure-Rust `.zip` entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,17 +190,18 @@ pub(crate) fn write_zip_entries_to_writer<W: Write>(
     for (name, is_dir, entry) in prepared {
         let crc32 = compute_crc32(&entry.data);
         let uncomp_size = entry.data.len() as u64;
-        let (method, payload): (u16, Vec<u8>) = if is_dir || entry.compression == ZipCompression::Store {
-            (ZipCompression::Store.method_id(), entry.data.clone())
-        } else {
-            let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
-            enc.write_all(&entry.data)
-                .map_err(|e| format!("deflate failed for '{name}': {e}"))?;
-            let deflated = enc
-                .finish()
-                .map_err(|e| format!("deflate finish failed for '{name}': {e}"))?;
-            (ZipCompression::Deflate.method_id(), deflated)
-        };
+        let (method, payload): (u16, Cow<'_, [u8]>) =
+            if is_dir || entry.compression == ZipCompression::Store {
+                (ZipCompression::Store.method_id(), Cow::Borrowed(entry.data.as_slice()))
+            } else {
+                let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+                enc.write_all(&entry.data)
+                    .map_err(|e| format!("deflate failed for '{name}': {e}"))?;
+                let deflated = enc
+                    .finish()
+                    .map_err(|e| format!("deflate finish failed for '{name}': {e}"))?;
+                (ZipCompression::Deflate.method_id(), Cow::Owned(deflated))
+            };
         let comp_size = payload.len() as u64;
         let name_bytes = name.into_bytes();
 
@@ -208,7 +236,7 @@ pub(crate) fn write_zip_entries_to_writer<W: Write>(
         lfh.extend_from_slice(&local_extra);
 
         out.write_all(&lfh).map_err(|e| format!("failed writing zip local header: {e}"))?;
-        out.write_all(&payload).map_err(|e| format!("failed writing zip payload: {e}"))?;
+        out.write_all(payload.as_ref()).map_err(|e| format!("failed writing zip payload: {e}"))?;
         offset = offset
             .checked_add(lfh.len() as u64 + comp_size)
             .ok_or_else(|| "zip offset overflow".to_owned())?;
@@ -416,9 +444,17 @@ fn parse_zip64_extra(
     Err("zip entry uses ZIP64 0xFFFFFFFF sentinel without a 0x0001 extra field".to_owned())
 }
 
-/// Reads and verifies a `.zip` archive (central directory, ZIP64 `0x0001` extra fields, local
-/// headers, bounded Store/Deflate payloads, CRC-32 checksums, and Unix permissions).
+/// Reads and verifies a `.zip` archive with default safety budgets ([`ZipReadLimits::default`]).
 pub(crate) fn read_zip_entries(archive: &Path) -> Result<Vec<ReadZipEntry>, String> {
+    read_zip_entries_with_limits(archive, ZipReadLimits::default())
+}
+
+/// Reads and verifies a `.zip` archive enforcing independent `max_entries`, `max_entry_bytes`,
+/// and `max_total_bytes` budgets (never trusting archive-declared sizes blindly).
+pub(crate) fn read_zip_entries_with_limits(
+    archive: &Path,
+    limits: ZipReadLimits,
+) -> Result<Vec<ReadZipEntry>, String> {
     let bytes =
         fs::read(archive).map_err(|e| format!("failed to read '{}': {e}", archive.display()))?;
     if bytes.len() < 22 {
@@ -445,6 +481,13 @@ pub(crate) fn read_zip_entries(archive: &Path) -> Result<Vec<ReadZipEntry>, Stri
         cd_offset = read_u64_le(&bytes, eocd64_off + 48)?;
     }
 
+    if total_entries > limits.max_entries as u64 {
+        return Err(format!(
+            "zip entry count {total_entries} exceeds max_entries budget ({})",
+            limits.max_entries
+        ));
+    }
+
     let cd_end = usize::try_from(
         cd_offset
             .checked_add(cd_size)
@@ -458,7 +501,12 @@ pub(crate) fn read_zip_entries(archive: &Path) -> Result<Vec<ReadZipEntry>, Stri
     let mut pos = usize::try_from(cd_offset)
         .map_err(|_| "zip central directory offset overflow".to_owned())?;
     let mut out = Vec::with_capacity(total_entries.min(4096) as usize);
+    let mut total_decoded_bytes: u64 = 0;
+
     for _ in 0..total_entries {
+        if out.len() >= limits.max_entries {
+            return Err(format!("zip entry count exceeds max_entries budget ({})", limits.max_entries));
+        }
         if bytes.get(pos..pos + 4) != Some(b"PK\x01\x02") {
             return Err(format!("invalid central directory signature at offset {pos}"));
         }
@@ -504,6 +552,20 @@ pub(crate) fn read_zip_entries(archive: &Path) -> Result<Vec<ReadZipEntry>, Stri
                 (u64::from(uncomp32), u64::from(comp32), u64::from(local_off32))
             };
 
+        if uncomp_size > limits.max_entry_bytes {
+            return Err(format!(
+                "zip entry '{path}' declared size {uncomp_size} exceeds max_entry_bytes budget ({})",
+                limits.max_entry_bytes
+            ));
+        }
+        let rem_total = limits.max_total_bytes.saturating_sub(total_decoded_bytes);
+        if uncomp_size > rem_total {
+            return Err(format!(
+                "zip entry '{path}' would exceed max_total_bytes budget ({})",
+                limits.max_total_bytes
+            ));
+        }
+
         let local_off = usize::try_from(local_off_u64)
             .map_err(|_| format!("zip local header offset overflow for '{path}'"))?;
         let comp_len = usize::try_from(comp_size)
@@ -522,15 +584,32 @@ pub(crate) fn read_zip_entries(archive: &Path) -> Result<Vec<ReadZipEntry>, Stri
             .get(data_start..data_end)
             .ok_or_else(|| format!("truncated zip payload for '{path}'"))?;
 
+        let effective_cap = uncomp_size.min(limits.max_entry_bytes).min(rem_total);
         let (compression, data) = match method_id {
-            0 => (ZipCompression::Store, comp_slice.to_vec()),
+            0 => {
+                let sz = comp_slice.len() as u64;
+                if sz > limits.max_entry_bytes || sz > rem_total {
+                    return Err(format!(
+                        "zip stored entry '{path}' size {sz} exceeds budget (max_entry_bytes={}, max_total_bytes={})",
+                        limits.max_entry_bytes, limits.max_total_bytes
+                    ));
+                }
+                (ZipCompression::Store, comp_slice.to_vec())
+            }
             8 => {
-                let mut dec =
-                    DeflateDecoder::new(Cursor::new(comp_slice)).take(uncomp_size.saturating_add(1));
-                let mut inflated = Vec::with_capacity(uncomp_size.min(64 * 1024 * 1024) as usize);
+                let mut dec = DeflateDecoder::new(Cursor::new(comp_slice))
+                    .take(effective_cap.saturating_add(1));
+                let mut inflated = Vec::with_capacity(effective_cap.min(16 * 1024 * 1024) as usize);
                 dec.read_to_end(&mut inflated)
                     .map_err(|e| format!("failed to inflate zip entry '{path}': {e}"))?;
-                if inflated.len() as u64 > uncomp_size {
+                let actual = inflated.len() as u64;
+                if actual > limits.max_entry_bytes || actual > rem_total {
+                    return Err(format!(
+                        "zip entry '{path}' decompressed beyond budget (max_entry_bytes={}, max_total_bytes={})",
+                        limits.max_entry_bytes, limits.max_total_bytes
+                    ));
+                }
+                if actual > uncomp_size {
                     return Err(format!(
                         "zip entry '{path}' decompressed beyond declared size ({uncomp_size} bytes; possible zip bomb)"
                     ));
@@ -546,6 +625,12 @@ pub(crate) fn read_zip_entries(archive: &Path) -> Result<Vec<ReadZipEntry>, Stri
                 data.len()
             ));
         }
+        total_decoded_bytes = total_decoded_bytes
+            .checked_add(data.len() as u64)
+            .filter(|&sum| sum <= limits.max_total_bytes)
+            .ok_or_else(|| {
+                format!("zip archive exceeds max_total_bytes budget ({})", limits.max_total_bytes)
+            })?;
         let actual_crc = compute_crc32(&data);
         if actual_crc != expected_crc {
             return Err(format!(

@@ -14,7 +14,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest, WindowsArch};
-use nativeview_cli::release::{render_appinstaller_xml, AppInstallerXmlOptions};
+use nativeview_cli::release::{
+    render_appinstaller_xml, AppInstallerXmlOptions, MsixPackageIdentity,
+};
 
 #[cfg(test)]
 pub(crate) use installer::{render_inno_script, render_nsis_script};
@@ -47,6 +49,20 @@ pub(crate) struct WindowsPackageIdentity {
     pub publisher: String,
     pub version: String,
     pub arch: WindowsArch,
+}
+
+impl WindowsPackageIdentity {
+    /// Converts this resolved `AppxManifest.xml` identity into the persisted
+    /// `package-artifacts.json` [`MsixPackageIdentity`] record.
+    #[must_use]
+    pub(crate) fn into_msix_identity(self) -> MsixPackageIdentity {
+        MsixPackageIdentity {
+            name: self.name,
+            publisher: self.publisher,
+            version: self.version,
+            processor_arch: self.arch.as_str().to_owned(),
+        }
+    }
 }
 
 /// Validated inputs for `.appinstaller` XML generation.
@@ -318,6 +334,13 @@ pub(crate) fn stage_windows_app_dir(
             bundle_is_assets_dir: false,
         })?;
     }
+    crate::build::package::updater_config::stage_updater_config_if_needed(
+        spec.manifest,
+        spec.info,
+        Some("windows"),
+        Some(spec.arch.as_str()),
+        stage_dir,
+    )?;
     Ok((exe_filename, to_sign))
 }
 
@@ -369,15 +392,20 @@ pub(crate) fn package_windows_app(
             if signed {
                 sign_windows_artifacts(spec.signing, std::slice::from_ref(&msix_path), spec.out_dir)?;
             }
-            artifacts.push(PackageArtifact::from_file(
-                PackageFormat::Msix,
-                "windows",
-                spec.arch.as_str(),
-                &msix_path,
-                signed,
-                None,
-                Some("application/msix"),
-            )?);
+            let msix_identity =
+                resolve_windows_identity(spec.manifest, spec.info, spec.arch)?.into_msix_identity();
+            artifacts.push(
+                PackageArtifact::from_file(
+                    PackageFormat::Msix,
+                    "windows",
+                    spec.arch.as_str(),
+                    &msix_path,
+                    signed,
+                    None,
+                    Some("application/msix"),
+                )?
+                .with_msix_identity(msix_identity),
+            );
         } else if wants_zip || wants_exe {
             eprintln!(
                 "warning: MakeAppx not found on PATH; skipped .msix packaging and emitted remaining Windows formats"

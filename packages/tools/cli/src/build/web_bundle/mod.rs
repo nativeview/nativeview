@@ -386,16 +386,16 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
         stage_web_icons(pwa_guard.path(), artwork.image(rel)?, &WebSection::PWA_ICON_SIZES)?;
     }
     super::assets_stage::stage_assets(&super::assets_stage::AssetStageSpec {
-        manifest_dir: &app.manifest_dir,
-        bundle_root: pwa_guard.path(),
-        cdn_out_dir: out_dir,
-        assets: &manifest.assets,
-        bundle_is_assets_dir: false,
+        manifest_dir: &app.manifest_dir, bundle_root: pwa_guard.path(),
+        cdn_out_dir: out_dir, assets: &manifest.assets, bundle_is_assets_dir: false,
     })?;
     if let Some(splash) = &manifest.app.splash {
         stage_web_splash(&mut artwork, pwa_guard.path(), &manifest.web.index, splash)?;
     }
     let info = app.manifest_app_info();
+    crate::build::package::updater_config::stage_updater_config_if_needed(
+        manifest, &info, Some("web"), Some("wasm32"), pwa_guard.path(),
+    )?;
     if manifest.app.has_package_artwork() {
         stage_web_pwa_manifest(pwa_guard.path(), &manifest.web.index, manifest, &info)?;
     }

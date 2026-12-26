@@ -1,0 +1,313 @@
+//! Public `nv_updater_config.json` generator and multi-target resource stager.
+//!
+//! Serializes only public updater configuration from `NvManifest` (`[app]`, `[updater]`,
+//! `[updater.ota]`, and `[android.updater]`) matching
+//! `nativeview_updater::config::UpdaterRuntimeConfig` byte-for-byte. Strictly refuses any
+//! private key material or secret environment variable names.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use base64::Engine as _;
+use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
+use nativeview_cli::release::{expand_layout_template, LayoutVars};
+use nativeview_hash::sha256_hex;
+use serde::{Deserialize, Serialize};
+
+/// Canonical embedded updater configuration filename read by `UpdaterRuntimeConfig::discover()`.
+pub(crate) const UPDATER_CONFIG_FILENAME: &str = "nv_updater_config.json";
+
+/// Sparkle 2 feed configuration inside `nv_updater_config.json`, matching
+/// `nativeview_updater::config::SparkleRuntimeConfig`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct EmbeddedSparkleConfig {
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appcast_url: Option<String>,
+}
+
+/// Public embedded runtime configuration matching
+/// `nativeview_updater::config::UpdaterRuntimeConfig` byte-for-byte (zero private keys/secrets).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct EmbeddedUpdaterConfig {
+    pub enabled: bool,
+    pub app_id: String,
+    pub native_version: String,
+    pub channel: String,
+    pub endpoints: Vec<String>,
+    pub ota_endpoints: Vec<String>,
+    pub pubkeys: BTreeMap<String, String>,
+    pub delta: bool,
+    pub sparkle: EmbeddedSparkleConfig,
+    pub auto_check: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android_distribution: Option<String>,
+}
+
+/// Returns `true` when `manifest` enables the updater or configures any public updater endpoints,
+/// keys, OTA endpoints, or Sparkle feed URL.
+#[must_use]
+pub(crate) fn should_embed_updater_config(manifest: &NvManifest) -> bool {
+    manifest.updater.enabled
+        || manifest.updater.pubkey.is_some()
+        || !manifest.updater.pubkeys.is_empty()
+        || manifest.updater.pubkey_env.is_some()
+        || !manifest.updater.endpoints.is_empty()
+        || manifest.updater.ota.enabled
+        || !manifest.updater.ota.endpoints.is_empty()
+        || (manifest.updater.sparkle && manifest.updater.sparkle_feed_url.is_some())
+}
+
+fn derive_pubkey_fingerprint_id(pubkey_b64: &str) -> Result<String, String> {
+    let trimmed = pubkey_b64.trim();
+    if trimmed.contains("PRIVATE KEY") {
+        return Err(
+            "refusing to embed private key material inside nv_updater_config.json".to_owned(),
+        );
+    }
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(trimmed)
+        .map_err(|e| format!("invalid base64 Ed25519 public key in updater config: {e}"))?;
+    if decoded.len() != 32 {
+        return Err(format!(
+            "Ed25519 public key in updater config must decode to 32 raw bytes (got {})",
+            decoded.len()
+        ));
+    }
+    Ok(sha256_hex(&decoded)[..16].to_owned())
+}
+
+fn expand_endpoint(
+    raw: &str,
+    channel: &str,
+    version: &str,
+    target: Option<&str>,
+    arch: Option<&str>,
+) -> Result<String, String> {
+    if !raw.contains("{{") {
+        return Ok(raw.trim().to_owned());
+    }
+    expand_layout_template(raw.trim(), &LayoutVars { channel, version, target, arch })
+}
+
+/// Builds a strictly public [`EmbeddedUpdaterConfig`] from `manifest` and `info`.
+///
+/// Expands `{{channel}}`, `{{version}}`, `{{target}}`, and `{{arch}}` placeholders in endpoint
+/// templates using `ReleasePublicationLayout`'s shared template expander and strictly omits any
+/// private key env vars or secret material.
+pub(crate) fn build_embedded_updater_config(
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+    target: Option<&str>,
+    arch: Option<&str>,
+) -> Result<EmbeddedUpdaterConfig, String> {
+    let channel = manifest.updater.channel.clone();
+    let version = info.package_version.clone();
+    let app_id = if target == Some("android") {
+        manifest.resolved_android_id(info).map_err(|e| e.to_string())?
+    } else {
+        manifest.resolved_id(info)
+    };
+
+    let mut pubkeys = BTreeMap::new();
+    for (key_id, b64) in &manifest.updater.pubkeys {
+        let _ = derive_pubkey_fingerprint_id(b64)?;
+        pubkeys.insert(key_id.clone(), b64.trim().to_owned());
+    }
+    if let Some(ref single) = manifest.updater.pubkey {
+        let fp = derive_pubkey_fingerprint_id(single)?;
+        let clean = single.trim().to_owned();
+        if !pubkeys.values().any(|v| v == &clean) {
+            pubkeys.entry(fp).or_insert(clean);
+        }
+    }
+    if let Some(ref env_var) = manifest.updater.pubkey_env
+        && let Ok(val) = env::var(env_var)
+        && !val.trim().is_empty()
+    {
+        let fp = derive_pubkey_fingerprint_id(&val)?;
+        let clean = val.trim().to_owned();
+        if !pubkeys.values().any(|v| v == &clean) {
+            pubkeys.entry(fp).or_insert(clean);
+        }
+    }
+
+    let mut endpoints = Vec::with_capacity(manifest.updater.endpoints.len());
+    for raw in &manifest.updater.endpoints {
+        endpoints.push(expand_endpoint(raw, &channel, &version, target, arch)?);
+    }
+
+    let ota_channel = manifest.updater.ota.channel.as_deref().unwrap_or(&channel);
+    let mut ota_endpoints = Vec::with_capacity(manifest.updater.ota.endpoints.len());
+    if manifest.updater.ota.enabled || !manifest.updater.ota.endpoints.is_empty() {
+        for raw in &manifest.updater.ota.endpoints {
+            ota_endpoints.push(expand_endpoint(raw, ota_channel, &version, target, arch)?);
+        }
+    }
+
+    let appcast_url = manifest
+        .updater
+        .sparkle_feed_url
+        .as_deref()
+        .map(|raw| expand_endpoint(raw, &channel, &version, target, arch))
+        .transpose()?;
+
+    let android_distribution = (target == Some("android"))
+        .then(|| manifest.android.updater.distribution.as_str().to_owned());
+
+    Ok(EmbeddedUpdaterConfig {
+        enabled: manifest.updater.enabled,
+        app_id,
+        native_version: version,
+        channel,
+        endpoints,
+        ota_endpoints,
+        pubkeys,
+        delta: manifest.updater.delta,
+        sparkle: EmbeddedSparkleConfig {
+            enabled: manifest.updater.sparkle,
+            appcast_url,
+        },
+        auto_check: true,
+        android_distribution,
+    })
+}
+
+/// Serializes `nv_updater_config.json` bytes when [`should_embed_updater_config`] is `true`.
+pub(crate) fn render_updater_config_json_if_needed(
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+    target: Option<&str>,
+    arch: Option<&str>,
+) -> Result<Option<Vec<u8>>, String> {
+    if !should_embed_updater_config(manifest) {
+        return Ok(None);
+    }
+    let cfg = build_embedded_updater_config(manifest, info, target, arch)?;
+    let mut json = serde_json::to_string_pretty(&cfg)
+        .map_err(|e| format!("failed to serialize {UPDATER_CONFIG_FILENAME}: {e}"))?;
+    json.push('\n');
+    if json.contains("PRIVATE KEY") || json.contains("private_key") {
+        return Err(format!(
+            "internal safety check failed: {UPDATER_CONFIG_FILENAME} must never contain private keys"
+        ));
+    }
+    Ok(Some(json.into_bytes()))
+}
+
+/// Writes `<dest_dir>/nv_updater_config.json` when updater configuration is active, or removes
+/// any stale embedded config file when updater configuration is absent.
+pub(crate) fn stage_updater_config_if_needed(
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+    target: Option<&str>,
+    arch: Option<&str>,
+    dest_dir: &Path,
+) -> Result<Option<PathBuf>, String> {
+    let dest = dest_dir.join(UPDATER_CONFIG_FILENAME);
+    let Some(bytes) = render_updater_config_json_if_needed(manifest, info, target, arch)? else {
+        if dest.is_file() {
+            let _ = fs::remove_file(&dest);
+        }
+        return Ok(None);
+    };
+    fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("failed to create '{}': {e}", dest_dir.display()))?;
+    let tmp = dest_dir.join(format!(".{UPDATER_CONFIG_FILENAME}.tmp"));
+    fs::write(&tmp, &bytes)
+        .map_err(|e| format!("failed to write '{}': {e}", tmp.display()))?;
+    fs::rename(&tmp, &dest)
+        .map_err(|e| format!("failed to publish '{}': {e}", dest.display()))?;
+    Ok(Some(dest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_config_matches_updater_runtime_config_and_omits_secrets() {
+        let toml = r#"
+[app]
+name = "Acme Studio"
+id = "com.acme.studio"
+executable = "acme-studio"
+
+[updater]
+enabled = true
+channel = "beta"
+delta = true
+endpoints = ["https://updates.acme.invalid/{{channel}}/latest.json"]
+private_key_env = "NV_RELEASE_SIGNING_KEY"
+private_key_password_env = "NV_RELEASE_SIGNING_PASS"
+sparkle = true
+sparkle_feed_url = "https://updates.acme.invalid/{{channel}}/appcast.xml"
+
+[updater.pubkeys]
+key-2026 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+[updater.ota]
+enabled = true
+endpoints = ["https://updates.acme.invalid/ota/{{channel}}/{{target}}/{{arch}}/ota-manifest.json"]
+
+[android.updater]
+distribution = "play"
+"#;
+        let manifest = NvManifest::parse_toml(toml).expect("parse manifest");
+        let info = ManifestAppInfo::new("acme-studio", "1.2.3", "acme_studio");
+        let raw = render_updater_config_json_if_needed(
+            &manifest,
+            &info,
+            Some("macos"),
+            Some("arm64"),
+        )
+        .expect("render config")
+        .expect("config should be emitted");
+        let text = String::from_utf8(raw.clone()).expect("utf-8 json");
+        assert!(!text.contains("PRIVATE KEY"));
+        assert!(!text.contains("private_key"));
+        assert!(!text.contains("NV_RELEASE_SIGNING_KEY"));
+
+        // Verify byte-for-byte compatibility with `nativeview_updater::config::UpdaterRuntimeConfig`.
+        let parsed = nativeview_updater::config::UpdaterRuntimeConfig::from_json_bytes(&raw)
+            .expect("UpdaterRuntimeConfig parses embedded json");
+        parsed.validate().expect("embedded config validates cleanly");
+        assert!(parsed.enabled);
+        assert_eq!(parsed.app_id, "com.acme.studio");
+        assert_eq!(parsed.native_version, "1.2.3");
+        assert_eq!(parsed.channel, "beta");
+        assert_eq!(parsed.endpoints, vec!["https://updates.acme.invalid/beta/latest.json"]);
+        assert_eq!(
+            parsed.ota_endpoints,
+            vec!["https://updates.acme.invalid/ota/beta/macos/arm64/ota-manifest.json"]
+        );
+        assert_eq!(parsed.pubkeys.len(), 1);
+        assert_eq!(parsed.pubkeys[0].key_id, "key-2026");
+        assert!(parsed.delta);
+        assert!(parsed.auto_check);
+        assert!(parsed.sparkle.enabled);
+        assert_eq!(
+            parsed.sparkle.appcast_url.as_deref(),
+            Some("https://updates.acme.invalid/beta/appcast.xml")
+        );
+
+        // Android target includes `[android.updater].distribution`.
+        let android_cfg = build_embedded_updater_config(
+            &manifest,
+            &info,
+            Some("android"),
+            Some("arm64-v8a"),
+        )
+        .expect("android embedded config");
+        assert_eq!(android_cfg.android_distribution.as_deref(), Some("play"));
+
+        // Disabled manifest without keys or endpoints emits nothing.
+        let bare = NvManifest::parse_toml("[app]\nname = \"Bare\"\n").unwrap();
+        assert!(!should_embed_updater_config(&bare));
+        assert!(render_updater_config_json_if_needed(&bare, &info, Some("linux"), Some("x86_64"))
+            .unwrap()
+            .is_none());
+    }
+}

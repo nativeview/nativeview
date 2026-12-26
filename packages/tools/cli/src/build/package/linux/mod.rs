@@ -233,6 +233,13 @@ pub(crate) fn stage_linux_appdir_with_extras(
             bundle_is_assets_dir: false,
         })?;
     }
+    crate::build::package::updater_config::stage_updater_config_if_needed(
+        manifest,
+        info,
+        Some("linux"),
+        Some(std::env::consts::ARCH),
+        &bin_dir,
+    )?;
 
     let apprun_path = appdir.join("AppRun");
     let exe_single_quoted = format!("'{}'", executable.replace('\'', "'\\''"));
@@ -330,6 +337,13 @@ pub(crate) fn package_linux_tar_zst(
             bundle_is_assets_dir: false,
         })?;
     }
+    crate::build::package::updater_config::stage_updater_config_if_needed(
+        spec.manifest,
+        spec.info,
+        Some("linux"),
+        Some(spec.arch),
+        &stage,
+    )?;
     fs::write(
         stage.join(format!("{app_id}.desktop")),
         spec.manifest.emit_linux_desktop_entry(spec.info, &executable, &app_id),

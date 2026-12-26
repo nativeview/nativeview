@@ -250,6 +250,15 @@ fn pure_rust_windows_portable_zip_and_appinstaller_package_cross_platform() {
     assert!(paths.contains(&"nativeview_accessibility_windows.dll"), "paths: {paths:?}");
     assert!(paths.contains(&"AppxManifest.xml"), "paths: {paths:?}");
 
+    // Verify MsixPackageIdentity maps 1:1 from resolved AppxManifest.xml identity.
+    let msix_id = resolve_windows_identity(&manifest, &info, WindowsArch::X64)
+        .expect("resolve identity")
+        .into_msix_identity();
+    assert_eq!(msix_id.name, "com.acme.studio");
+    assert_eq!(msix_id.publisher, "CN=Acme & Sons Ltd, O=Acme, C=US");
+    assert_eq!(msix_id.version, "1.4.0.0");
+    assert_eq!(msix_id.processor_arch, "x64");
+
     let plan = format_windows_package_plan(
         Path::new("/tmp/win-out"),
         &manifest,

@@ -365,6 +365,13 @@ pub(crate) fn build_android_view_apk(
         assets: &manifest.assets,
         bundle_is_assets_dir: true,
     })?;
+    crate::build::package::updater_config::stage_updater_config_if_needed(
+        manifest,
+        &info,
+        Some("android"),
+        Some("arm64-v8a"),
+        &apk_assets_dir,
+    )?;
     let staged_asset_entries =
         crate::build::assets_stage::collect_apk_asset_zip_entries(&apk_assets_dir)?;
 

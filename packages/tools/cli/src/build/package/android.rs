@@ -375,6 +375,13 @@ pub(crate) fn package_android_app(
                 assets: &effective_manifest.assets,
                 bundle_is_assets_dir: true,
             })?;
+            crate::build::package::updater_config::stage_updater_config_if_needed(
+                &effective_manifest,
+                &info,
+                Some("android"),
+                abis.first().map(String::as_str),
+                &proj.project_dir.join("src/main/assets"),
+            )?;
             execute_compose_gradle_packaging(
                 spec.sdk_root,
                 &proj.project_dir,
