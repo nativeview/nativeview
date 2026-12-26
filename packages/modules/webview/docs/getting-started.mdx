@@ -6,7 +6,7 @@ order: 1
 
 # Installation & First WebView
 
-The WebView module splits control-plane navigation and script evaluation (`WebViewClient`) from presentation layout (`WebViewTable`) so page loads and JS messaging never dirty the UI tree.
+The WebView module splits control-plane navigation and script evaluation (`WebViewClient`) from presentation layout (`WebView`) so page loads and JS messaging never dirty the UI tree.
 
 ## Adding the Dependency
 
@@ -116,14 +116,14 @@ Only `https://`, `http://`, and `about:blank` URLs are accepted by `create_sessi
 
 ## Building a WebView Component in `view!`
 
-Resolve `DirectWebViewClient` from `use_direct_host()`, subscribe to navigation and message events with `use_direct_event`, and attach `WebViewTable` via `table_effect`:
+Resolve `DirectWebViewClient` from `use_direct_host()`, subscribe to navigation and message events with `use_direct_event`, and attach the `WebView` table via `table_effect`:
 
 ```rust,ignore
 use nativeview_app::{use_direct_event, use_direct_host};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_webview::{
-    DirectWebViewClient, WebViewConfig, WebViewEvent, WebViewTable,
+    DirectWebViewClient, WebView, WebViewConfig, WebViewDirectEvent,
     EVENT_LOAD_END, EVENT_LOAD_START, EVENT_MESSAGE, NV_MOD_WEB_VIEW_SERVICE_ID,
 };
 use nativeview_view::{component, table_effect, view, View};
@@ -134,8 +134,8 @@ pub fn EmbeddedDocs(url: String) -> impl View {
     let session_id = LocalSignal::new(0u32);
 
     use_direct_event(NV_MOD_WEB_VIEW_SERVICE_ID, EVENT_LOAD_END, move |payload| {
-        if let Some(WebViewEvent::LoadEnd { url, .. }) =
-            WebViewEvent::read_direct(EVENT_LOAD_END, payload)
+        if let Some(WebViewDirectEvent::LoadEnd { url, .. }) =
+            WebViewDirectEvent::read_direct(EVENT_LOAD_END, payload)
         {
             let _ = url;
         }
@@ -145,7 +145,7 @@ pub fn EmbeddedDocs(url: String) -> impl View {
     let webview_table = table_effect(
         move || session_id.get(),
         move |tx, node, &sid| {
-            tx.edit::<WebViewTable>(node)
+            tx.edit::<WebView>(node)
                 .session_id(sid)
                 .initial_url(&initial)
                 .scrollable(true);
