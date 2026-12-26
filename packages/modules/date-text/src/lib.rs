@@ -49,7 +49,7 @@
 
 mod tick_hook;
 
-pub use tick_hook::DateTextTickHook;
+pub use tick_hook::{DateTextTickHook, next_date_text_change_ms};
 
 use nativeview_store::{NvTable, Str, WordEnum};
 

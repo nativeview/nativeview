@@ -17,7 +17,7 @@ Standalone interactive showcase colocated inside `packages/modules/date-text/exa
   - Live comparison strip mounting all 6 `DateTextMode` nodes side by side alongside the primary display and ISO-8601 UTC metadata badges.
 - **Desktop Skia, Web `<time>`, macOS SwiftUI, Flutter, Qt 6 Widgets, and GTK4 targets**:
   - Desktop Skia binary (`date-text-showcase`): opens an interactive desktop window with `DateTextSkiaSystem` + `DateTextTickHook` at `TickPriority::TIMER`, or runs deterministic CPU-Skia verification via `--headless-smoke` (with optional `--screenshot <path>`).
-  - Web WASM (`--features web`): mounts `WebBackend` + `DateTextWebSystem` + `DateTextTickHook` into [`web/index.html`](./web/index.html) via `start_date_text_showcase("app")` and exposes `start_date_text_showcase_pinned` for deterministic browser tests.
+  - Web WASM (`--features web`): mounts `WebBackend` + `DateTextWebSystem` into [`web/index.html`](./web/index.html) via `start_date_text_showcase("app")` and exposes `start_date_text_showcase_pinned` for deterministic browser tests.
   - macOS SwiftUI (`macos/`): standalone SwiftPM package rendering live `nv.date_text` nodes via `NvDateTextPaintComponent` (`NativeViewDateTextSwiftUI`) inside `NvSceneCanvasView` and `NvDateTextView` (`NativeViewDateTextApple`).
   - Flutter (`flutter/`): standalone web-safe Flutter package rendering live `nv.date_text` nodes via `NvDateTextTablePainter` (`nativeview_date_text_flutter`) inside `NvScenePainter`.
   - Qt 6 Widgets (`qt/`): standalone CMake C++20 app rendering the primary `DateText` stage and 6-mode comparison strip via `nv::date_text_qt::paint_date_text` (`QPainter`) and shared [`scenes.hpp`](./scenes.hpp).

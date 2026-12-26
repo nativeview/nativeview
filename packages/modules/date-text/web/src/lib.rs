@@ -5,47 +5,82 @@ use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_date_text::{write_iso8601_utc, DateText, StackTextBuf};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod live;
+#[cfg(target_arch = "wasm32")]
+mod ticker;
+
+#[cfg(target_arch = "wasm32")]
+static NEXT_SYSTEM_ID: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
 /// `WebTableSystem` plugin for [`DateText`] (`nv.date_text`), rendering semantic
 /// `<time datetime="...">` elements across SSR and live DOM.
-#[derive(Debug, Default, Clone, Copy)]
+///
+/// In the browser the text follows the clock on its own: one timer for the page wakes when the
+/// next text changes and stops once none can change anymore.
+#[derive(Debug, Clone)]
 pub struct DateTextWebSystem {
     pinned_epoch_s: Option<i64>,
+    /// Node IDs repeat between surfaces; this tells their live texts apart.
+    #[cfg(target_arch = "wasm32")]
+    id: u64,
+}
+
+impl Default for DateTextWebSystem {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DateTextWebSystem {
-    /// Creates a plugin reading the platform wall clock at render/commit time.
-    #[inline]
-    pub const fn new() -> Self {
+    /// Creates a plugin that shows and follows the wall clock.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::at(None)
+    }
+
+    /// Creates a plugin pinned to `epoch_s` for deterministic SSR and tests: its text does not tick.
+    #[must_use]
+    pub fn with_fixed_now(epoch_s: i64) -> Self {
+        Self::at(Some(epoch_s))
+    }
+
+    fn at(pinned_epoch_s: Option<i64>) -> Self {
         Self {
-            pinned_epoch_s: None,
+            pinned_epoch_s,
+            #[cfg(target_arch = "wasm32")]
+            id: NEXT_SYSTEM_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed),
         }
     }
 
-    /// Creates a plugin pinned to `epoch_s` for deterministic SSR and tests.
-    #[inline]
-    pub const fn with_fixed_now(epoch_s: i64) -> Self {
-        Self {
-            pinned_epoch_s: Some(epoch_s),
-        }
-    }
-
-    #[inline]
     fn sample_clock(&self) -> i64 {
-        match self.pinned_epoch_s {
-            Some(ts) => ts,
-            None => {
-                #[cfg(target_arch = "wasm32")]
-                {
-                    (js_sys::Date::now() * 0.001) as i64
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |dur| dur.as_secs() as i64)
-                }
+        self.pinned_epoch_s.unwrap_or_else(|| {
+            #[cfg(target_arch = "wasm32")]
+            {
+                ticker::now_ms().div_euclid(1_000)
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |dur| dur.as_secs() as i64)
+            }
+        })
+    }
+
+    /// Shows the current text on `el` and keeps it current. The commit compares with the text it
+    /// wrote last, not with what the timer wrote since, so the text is written here again.
+    #[cfg(target_arch = "wasm32")]
+    fn follow(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        let Some(row) = store.try_row::<DateText>(node) else {
+            return ticker::forget(self.id, node);
+        };
+        if self.pinned_epoch_s.is_some() {
+            return;
         }
+        let now_ms = ticker::now_ms();
+        el.set_text_content(Some(row.resolve_str(now_ms.div_euclid(1_000), &mut StackTextBuf::new())));
+        ticker::follow(self.id, node, el, row, now_ms);
     }
 }
 
@@ -59,7 +94,7 @@ impl WebTableSystem for DateTextWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::SSR_INNER
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::SSR_INNER | WebTableCaps::REMOVE_NODE
     }
 
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
@@ -110,6 +145,27 @@ impl WebTableSystem for DateTextWebSystem {
         let mut escaped = String::with_capacity(text.len());
         push_text_escaped(text, &mut escaped);
         ctx.set_inner_html(node, escaped);
+        ctx.request_connected_sync(node);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        self.follow(store, node, el);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, _tag: &str, el: &web_sys::Element) {
+        self.follow(store, node, el);
+    }
+
+    fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, _node: NodeId) {
+        #[cfg(target_arch = "wasm32")]
+        ticker::forget(self.id, _node);
+    }
+
+    fn reset(&self) {
+        #[cfg(target_arch = "wasm32")]
+        ticker::forget_all(self.id);
     }
 }
 

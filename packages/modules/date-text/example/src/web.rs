@@ -1,20 +1,14 @@
-//! Browser `wasm32` mount entrypoints wiring `WebBackend`, [`DateTextWebSystem`], and
-//! [`DateTextTickHook`] for explicit mounting from `web/index.html` and deterministic headless
+//! Browser `wasm32` mount entrypoints wiring `WebBackend` and [`DateTextWebSystem`]
+//! for explicit mounting from `web/index.html` and deterministic headless
 //! Chrome tests.
 
 use nativeview_backend_web::WebTableRegistry;
 use nativeview_backend_web_runtime::{WebSurfaceController, mount_reactive_app_with};
-use nativeview_date_text::DateTextTickHook;
 use nativeview_date_text_web::DateTextWebSystem;
-use nativeview_engine::{TickPriority, WallClock};
 use wasm_bindgen::prelude::*;
 
 use crate::app::ShowcaseApp;
 use crate::state::REFERENCE_EPOCH_S;
-
-fn browser_now_epoch_ms(_monotonic_ms: u64) -> i64 {
-    js_sys::Date::now() as i64
-}
 
 fn register_live_date_text_web(reg: &mut WebTableRegistry) {
     reg.register(DateTextWebSystem::new());
@@ -44,8 +38,7 @@ impl WebDateTextShowcaseHandle {
     }
 }
 
-/// Mounts [`ShowcaseApp`] into `#<container_id>` using live wall-clock [`DateTextWebSystem`] and
-/// [`DateTextTickHook`].
+/// Mounts [`ShowcaseApp`] into `#<container_id>` with a [`DateTextWebSystem`] that follows the clock.
 #[wasm_bindgen]
 pub fn start_date_text_showcase(container_id: &str) -> Result<WebDateTextShowcaseHandle, JsValue> {
     let now_s = (js_sys::Date::now() * 0.001) as i64;
@@ -54,10 +47,6 @@ pub fn start_date_text_showcase(container_id: &str) -> Result<WebDateTextShowcas
         container_id,
         register_live_date_text_web,
     )?;
-    if let Ok(mut session) = controller.session().try_borrow_mut() {
-        let hook = DateTextTickHook::with_wall_clock(WallClock::custom(browser_now_epoch_ms));
-        let _ = session.add_tick_hook_with_priority(TickPriority::TIMER, Box::new(hook));
-    }
     Ok(WebDateTextShowcaseHandle { controller })
 }
 

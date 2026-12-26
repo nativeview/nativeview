@@ -165,7 +165,7 @@ fn web_date_text_showcase_renders_time_elements_datetime_modes_presets_and_updat
     assert_eq!(container.child_element_count(), 0);
 
     // 9. Live-clock entrypoint (`start_date_text_showcase`) also mounts real `<time>` elements
-    //    with `DateTextTickHook` and tears down cleanly.
+    //    and tears down cleanly.
     let live_handle = start_date_text_showcase(mount_id).expect("start_date_text_showcase");
     let live_time = container
         .query_selector("time[data-testid='showcase-date-text']")
@@ -183,5 +183,58 @@ fn web_date_text_showcase_renders_time_elements_datetime_modes_presets_and_updat
     );
     drop(live_handle);
     assert_eq!(container.child_element_count(), 0);
+    container.remove();
+}
+
+async fn sleep(ms: i32) {
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        let window = web_sys::window().expect("browser window");
+        window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms)
+            .expect("setTimeout");
+    });
+    wasm_bindgen_futures::JsFuture::from(promise).await.expect("timer");
+}
+
+#[wasm_bindgen_test]
+async fn the_text_follows_the_clock_until_the_surface_is_gone() {
+    let document = web_sys::window().and_then(|w| w.document()).expect("browser document");
+    let mount_id = "nv-date-text-live-test";
+    let container = document.create_element("div").expect("create div");
+    container.set_id(mount_id);
+    document.body().expect("body").append_child(&container).expect("append mount div");
+
+    let handle = start_date_text_showcase(mount_id).expect("start_date_text_showcase");
+    let time = container
+        .query_selector("time[data-testid='showcase-date-text']")
+        .expect("query time")
+        .expect("mounted <time>");
+    let text = || time.text_content().unwrap_or_default();
+
+    let first = text();
+    sleep(1_100).await;
+    let second = text();
+    assert_ne!(first, second, "a countdown changes every second");
+    sleep(1_100).await;
+    assert_ne!(second, text(), "and keeps changing");
+
+    // A row that no longer depends on the clock shows its own text at once and stays.
+    click_test_id(&container, TimestampPreset::UnsetFallback.test_id());
+    handle.flush();
+    assert_eq!(text(), "<no deadline>");
+    sleep(1_100).await;
+    assert_eq!(text(), "<no deadline>");
+
+    click_test_id(&container, mode_test_id(DateTextMode::Timer));
+    click_test_id(&container, TimestampPreset::ElapsedStopwatch.test_id());
+    handle.flush();
+    let running = text();
+    sleep(1_100).await;
+    assert_ne!(running, text(), "ticks again after a static text");
+
+    drop(handle);
+    let last = text();
+    sleep(1_100).await;
+    assert_eq!(last, text(), "an unmounted element is left alone");
     container.remove();
 }

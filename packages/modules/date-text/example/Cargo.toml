@@ -48,6 +48,7 @@ nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
 nativeview-date-text-skia = { path = "../skia" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-futures = "0.4.80"
 wasm-bindgen-test = "0.3.80"
 web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "Node", "Window"] }
 
