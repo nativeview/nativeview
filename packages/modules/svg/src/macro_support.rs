@@ -117,13 +117,13 @@ pub enum PictureBinding {
 /// rustc's evaluation budget for large pictures.
 #[must_use]
 pub fn svg_picture_block(
-    source_path: &str,
+    sources: &[String],
     words: &[u32],
     binding: PictureBinding,
     tail: Vec<TokenTree>,
 ) -> TokenStream {
     let Some(meta) = validate_svg_words_const(words) else {
-        return compile_error(&format!("{source_path}: invalid canonical SVG picture"));
+        return compile_error(&format!("{}: invalid canonical SVG picture", sources.join(", ")));
     };
     let hash = compute_svg_resource_hash_const(words);
     // SAFETY: emit the proof and its WORDS together. The validator enforces the resource
@@ -158,28 +158,31 @@ pub fn svg_picture_block(
     out.push(group(Delimiter::Parenthesis, args.into_iter().collect()));
     out.push(punct(';'));
     out.extend(tail);
-    static_words_block(source_path, words, out)
+    static_words_block(sources, words, out)
 }
 
-/// Emits `{ const _: &[u8] = ::core::include_bytes!(path); const WORDS: [u32; N] = [...]; <tail> }`.
+/// Emits `{ const _: &[u8] = ::core::include_bytes!(source); const WORDS: [u32; N] = [...]; <tail> }`,
+/// with one constant for each of the `sources` whose change rebuilds the caller.
 #[must_use]
-pub fn static_words_block(source_path: &str, words: &[u32], tail: Vec<TokenTree>) -> TokenStream {
+pub fn static_words_block(sources: &[String], words: &[u32], tail: Vec<TokenTree>) -> TokenStream {
     let mut body = Vec::with_capacity(32 + tail.len());
 
-    // `const _: &[u8] = ::core::include_bytes!(<source_path>);`
-    body.push(ident("const"));
-    body.push(ident("_"));
-    body.push(punct(':'));
-    body.push(punct('&'));
-    body.push(group(Delimiter::Bracket, TokenStream::from(ident("u8"))));
-    body.push(punct('='));
-    body.extend(path(&["core", "include_bytes"]));
-    body.push(punct('!'));
-    body.push(group(
-        Delimiter::Parenthesis,
-        TokenStream::from(TokenTree::Literal(Literal::string(source_path))),
-    ));
-    body.push(punct(';'));
+    // `const _: &[u8] = ::core::include_bytes!(<source>);`
+    for source in sources {
+        body.push(ident("const"));
+        body.push(ident("_"));
+        body.push(punct(':'));
+        body.push(punct('&'));
+        body.push(group(Delimiter::Bracket, TokenStream::from(ident("u8"))));
+        body.push(punct('='));
+        body.extend(path(&["core", "include_bytes"]));
+        body.push(punct('!'));
+        body.push(group(
+            Delimiter::Parenthesis,
+            TokenStream::from(TokenTree::Literal(Literal::string(source))),
+        ));
+        body.push(punct(';'));
+    }
 
     // `const WORDS: [u32; <N>] = [<w0>, <w1>, ...];`
     body.push(ident("const"));

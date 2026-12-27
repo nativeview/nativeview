@@ -1,6 +1,6 @@
 //! Exercise file intake and host lowering with generated artwork, without storing large assets.
 
-use super::{SvgMarkupError, SvgPicture, bake_source};
+use super::{AppFonts, SvgMarkupError, SvgPicture, bake_source};
 use nativeview_store::FlatResource;
 use nativeview_svg::macro_support::{MAX_SVG_FILE_BYTES, MAX_XML_DEPTH, MAX_XML_NODES};
 use nativeview_svg::{
@@ -178,7 +178,7 @@ fn invalid_large_documents_report_the_file_and_the_reason() {
         assert!(e.contains("invalid-large.svg"), "{e}");
         if matches!(reason, "nodes" | "nesting" | "shape" | "command") {
             assert!(e.contains("limit"), "{e}");
-            let fallback = crate::lower::lower_via_usvg(&large).expect_err(reason);
+            let fallback = crate::lower::lower_via_usvg(&large, &AppFonts::of("".as_ref())).expect_err(reason);
             assert!(fallback.contains(reason), "{reason}: {fallback}");
         } else {
             assert!(e.contains(reason), "{e}");

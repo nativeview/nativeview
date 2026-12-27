@@ -16,6 +16,7 @@ use usvg::{
 };
 
 use crate::filter::lower_group_filters;
+use crate::fonts::AppFonts;
 use crate::paint::{
     build_shape, lower_fill, lower_stroke, to_affine, transform_ts_path,
 };
@@ -24,9 +25,9 @@ pub(crate) const SVG_NS: &str = "http://www.w3.org/2000/svg";
 const SENTINEL_A_HEX: &str = "#01fe02";
 const SENTINEL_B_HEX: &str = "#fe01fd";
 
-/// Parses `markup` with `usvg` (offline, zero system fonts) and lowers the simplified scene tree
-/// into an [`SvgPicture`].
-pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
+/// Parses `markup` with `usvg` (offline, only with the `fonts` of the app) and lowers the simplified
+/// scene tree into an [`SvgPicture`].
+pub(crate) fn lower_via_usvg(markup: &str, fonts: &AppFonts) -> Result<SvgPicture, String> {
     let parsed = parse_xml(markup)?;
     let normalized = crate::css_paint::normalize(&parsed);
     let markup = normalized.rewritten.as_deref().unwrap_or(markup);
@@ -57,11 +58,11 @@ pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
         let probe = |color| {
             let (before, after) = markup.split_at(start + offset);
             let input = format!("{before} color=\"{color}\"{after}");
-            parse_usvg(&parse_xml(&input)?)
+            parse_usvg(&parse_xml(&input)?, fonts)
         };
         (probe(SENTINEL_A_HEX)?, Some(probe(SENTINEL_B_HEX)?))
     } else {
-        (parse_usvg(&doc)?, None)
+        (parse_usvg(&doc, fonts)?, None)
     };
 
     let size = tree.size();
@@ -127,9 +128,11 @@ pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
     }
 }
 
-fn parse_usvg(doc: &Document<'_>) -> Result<Tree, String> {
+fn parse_usvg(doc: &Document<'_>, fonts: &AppFonts) -> Result<Tree, String> {
     let opt = Options {
         resources_dir: None,
+        // No name: text without a `font-family` uses the first font of the app.
+        font_family: String::new(),
         max_depth: MAX_XML_DEPTH as u32,
         ..Options::default()
     };
@@ -138,8 +141,11 @@ fn parse_usvg(doc: &Document<'_>) -> Result<Tree, String> {
             resolve_data: Box::new(|_, _, _, _| None),
             resolve_string: Box::new(|_, _, _| None),
         },
+        font: fonts,
     };
-    Tree::from_xmltree(doc, &opt, &resolvers).map_err(|e| format!("usvg parse error: {e}"))
+    let tree = Tree::from_xmltree(doc, &opt, &resolvers).map_err(|e| format!("usvg parse error: {e}"))?;
+    fonts.check()?;
+    Ok(tree)
 }
 
 fn parse_xml(markup: &str) -> Result<Document<'_>, String> {
@@ -151,8 +157,8 @@ fn parse_xml(markup: &str) -> Result<Document<'_>, String> {
     Document::parse_with_options(markup, options).map_err(|e| format!("malformed SVG markup: {e}"))
 }
 
-/// Scans the raw XML for elements `usvg` would silently discard when built without `text` or
-/// external image loaders (`<text>`, `<image>`, `<foreignObject>`, `<script>`, SMIL animations).
+/// Scans the raw XML for elements `usvg` would silently discard without external image loaders
+/// (`<image>`, `<foreignObject>`, `<script>`, SMIL animations).
 fn prescan_node(node: usvg::roxmltree::Node<'_, '_>, depth: usize) -> Result<(), String> {
     if depth > MAX_XML_DEPTH {
         return Err(format!("SVG element nesting exceeds {MAX_XML_DEPTH}"));
@@ -165,13 +171,13 @@ fn prescan_node(node: usvg::roxmltree::Node<'_, '_>, depth: usize) -> Result<(),
     }
     let tag = node.tag_name().name();
     match tag {
-        "text" | "tspan" | "textPath" | "image" | "feImage" | "foreignObject" | "script" | "animate"
-        | "animateTransform" | "animateMotion" | "set" | "audio" | "video" | "iframe" => {
+        "image" | "feImage" | "foreignObject" | "script" | "animate" | "animateTransform"
+        | "animateMotion" | "set" | "audio" | "video" | "iframe" => {
             return Err(format!("unsupported SVG element <{tag}>"));
         }
         _ => {}
     }
-    if matches!(tag, "use" | "linearGradient" | "radialGradient")
+    if matches!(tag, "use" | "linearGradient" | "radialGradient" | "textPath")
         && node.attributes().any(|a| a.name() == "href" && !a.value().trim().starts_with('#'))
     {
         return Err(format!("external SVG reference on <{tag}>"));
@@ -271,7 +277,15 @@ impl LowerCtx {
                     self.lower_path(p, pb, &mut items)?;
                 }
                 Node::Image(_) => return Err("unsupported SVG element <image>".to_owned()),
-                Node::Text(_) => return Err("unsupported SVG element <text>".to_owned()),
+                Node::Text(text) => {
+                    let glyphs_b = match child_b {
+                        Some(Node::Text(tb)) => glyph_paths(tb)?,
+                        _ => Vec::new(),
+                    };
+                    for (i, glyphs) in glyph_paths(text)?.into_iter().enumerate() {
+                        self.lower_path(glyphs, glyphs_b.get(i).copied(), &mut items)?;
+                    }
+                }
             }
         }
 
@@ -367,6 +381,22 @@ impl LowerCtx {
     }
 }
 
+/// The outlines of a text: one path for each run of glyphs with the same paint, and its decorations.
+fn glyph_paths(text: &usvg::Text) -> Result<Vec<&UsvgPath>, String> {
+    text.flattened()
+        .children()
+        .iter()
+        .map(|node| match node {
+            Node::Path(path) => Ok(path.as_ref()),
+            _ => Err(format!("unsupported color glyph in <text> `{}`", text_content(text))),
+        })
+        .collect()
+}
+
+fn text_content(text: &usvg::Text) -> String {
+    text.chunks().iter().map(usvg::TextChunk::text).collect()
+}
+
 /// Lowers a `<clipPath>` (and any chained `clip-path` intersection on the `<clipPath>` itself)
 /// into a list of `(cmds, fill_rule)` clip scopes in viewBox coordinates.
 fn lower_clip_chain(
@@ -411,37 +441,49 @@ fn collect_clip_group(
     for child in group.children() {
         match child {
             Node::Group(g) => collect_clip_group(g, base_tr, out, fill_rule)?,
-            Node::Path(p) => {
-                if !p.is_visible() {
-                    continue;
-                }
-                let tr = base_tr * to_affine(p.abs_transform());
-                let cmds = transform_ts_path(p.data(), tr)?;
-                if cmds.is_empty() {
-                    continue;
-                }
-                let rule = p.fill().map_or(FillRule::NonZero, |f| match f.rule() {
-                    usvg::FillRule::NonZero => FillRule::NonZero,
-                    usvg::FillRule::EvenOdd => FillRule::EvenOdd,
-                });
-                match *fill_rule {
-                    None => *fill_rule = Some(rule),
-                    Some(prev) if prev == rule => {}
-                    Some(_) => {
-                        return Err(
-                            "unsupported mixed clip-rule (nonzero + evenodd) inside one <clipPath>"
-                                .to_owned(),
-                        );
-                    }
-                }
-                if out.len() + cmds.len() > MAX_SVG_CMDS {
-                    return Err(format!("<clipPath> command count exceeds {MAX_SVG_CMDS}"));
-                }
-                out.extend(cmds);
-            }
+            Node::Path(p) => collect_clip_path(p, base_tr, out, fill_rule)?,
             Node::Image(_) => return Err("unsupported <image> inside <clipPath>".to_owned()),
-            Node::Text(_) => return Err("unsupported <text> inside <clipPath>".to_owned()),
+            Node::Text(text) => {
+                for glyphs in glyph_paths(text)? {
+                    collect_clip_path(glyphs, base_tr, out, fill_rule)?;
+                }
+            }
         }
     }
+    Ok(())
+}
+
+fn collect_clip_path(
+    p: &UsvgPath,
+    base_tr: Affine2D,
+    out: &mut Vec<VectorPathCmd>,
+    fill_rule: &mut Option<FillRule>,
+) -> Result<(), String> {
+    if !p.is_visible() {
+        return Ok(());
+    }
+    let tr = base_tr * to_affine(p.abs_transform());
+    let cmds = transform_ts_path(p.data(), tr)?;
+    if cmds.is_empty() {
+        return Ok(());
+    }
+    let rule = p.fill().map_or(FillRule::NonZero, |f| match f.rule() {
+        usvg::FillRule::NonZero => FillRule::NonZero,
+        usvg::FillRule::EvenOdd => FillRule::EvenOdd,
+    });
+    match *fill_rule {
+        None => *fill_rule = Some(rule),
+        Some(prev) if prev == rule => {}
+        Some(_) => {
+            return Err(
+                "unsupported mixed clip-rule (nonzero + evenodd) inside one <clipPath>"
+                    .to_owned(),
+            );
+        }
+    }
+    if out.len() + cmds.len() > MAX_SVG_CMDS {
+        return Err(format!("<clipPath> command count exceeds {MAX_SVG_CMDS}"));
+    }
+    out.extend(cmds);
     Ok(())
 }

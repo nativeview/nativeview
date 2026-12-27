@@ -25,6 +25,7 @@ base64 = { version = "0.23" }
 brotli-decompressor = { version = "6" }
 bumpalo = { version = "3", features = ["allocator-api2"] }
 bytemuck = { version = "1", default-features = false, features = ["aarch64_simd", "derive", "extern_crate_alloc", "min_const_generics"] }
+bytes = { version = "1" }
 cc = { version = "1", default-features = false, features = ["parallel"] }
 chacha20 = { version = "0.10", default-features = false, features = ["rng", "xchacha"] }
 clap = { version = "4", features = ["derive"] }
@@ -84,6 +85,7 @@ subtle = { version = "2" }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-traits", "full", "visit", "visit-mut"] }
 target-lexicon = { version = "0.13", features = ["std"] }
 thiserror = { version = "2" }
+tiny-skia = { version = "0.12", default-features = false, features = ["png-format", "simd"] }
 tiny-skia-path = { version = "0.12" }
 tinystr = { version = "0.8", default-features = false, features = ["alloc", "zerovec"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
@@ -91,13 +93,15 @@ toml = { version = "1" }
 toml_datetime = { version = "1", features = ["serde"] }
 toml_parser = { version = "1" }
 tracing = { version = "0.1" }
+ttf-parser = { version = "0.25", default-features = false, features = ["apple-layout", "glyph-names", "no-std-float", "opentype-layout", "std", "variable-fonts"] }
 tungstenite = { version = "0.30" }
 unicode-bidi = { version = "0.3" }
+usvg = { version = "0.51", default-features = false, features = ["text"] }
 wasmparser = { version = "0.228", default-features = false, features = ["features", "simd", "std", "validate"] }
 wasmtime-internal-core = { version = "51", default-features = false, features = ["serde", "std"] }
 winnow = { version = "1", features = ["simd"] }
 writeable = { version = "0.6", default-features = false, features = ["alloc"] }
-yoke = { version = "0.8", default-features = false, features = ["alloc", "derive"] }
+yoke = { version = "0.8", features = ["derive"] }
 zerocopy = { version = "0.8", default-features = false, features = ["derive", "simd"] }
 zerofrom = { version = "0.1", default-features = false, features = ["alloc", "derive"] }
 zeroize = { version = "1", features = ["zeroize_derive"] }
@@ -107,8 +111,11 @@ zerovec = { version = "0.11", default-features = false, features = ["alloc", "de
 [build-dependencies]
 aho-corasick = { version = "1", default-features = false, features = ["perf-literal", "std"] }
 allocator-api2 = { version = "0.2" }
+base64 = { version = "0.23" }
+brotli-decompressor = { version = "6" }
 bumpalo = { version = "3", features = ["allocator-api2"] }
 bytemuck = { version = "1", default-features = false, features = ["aarch64_simd", "derive", "extern_crate_alloc", "min_const_generics"] }
+bytes = { version = "1" }
 cc = { version = "1", default-features = false, features = ["parallel"] }
 cranelift-bitset = { version = "0.138", default-features = false, features = ["enable-serde"] }
 crc32fast = { version = "1" }
@@ -154,10 +161,13 @@ tinystr = { version = "0.8", default-features = false, features = ["alloc", "zer
 toml = { version = "1" }
 toml_datetime = { version = "1", features = ["serde"] }
 toml_parser = { version = "1" }
+ttf-parser = { version = "0.25", default-features = false, features = ["apple-layout", "glyph-names", "no-std-float", "opentype-layout", "std", "variable-fonts"] }
+unicode-bidi = { version = "0.3" }
+usvg = { version = "0.51", default-features = false, features = ["text"] }
 wasmtime-internal-core = { version = "51", default-features = false, features = ["serde", "std"] }
 winnow = { version = "1", features = ["simd"] }
 writeable = { version = "0.6", default-features = false, features = ["alloc"] }
-yoke = { version = "0.8", default-features = false, features = ["alloc", "derive"] }
+yoke = { version = "0.8", features = ["derive"] }
 zerocopy = { version = "0.8", default-features = false, features = ["derive", "simd"] }
 zerofrom = { version = "0.1", default-features = false, features = ["alloc", "derive"] }
 zerotrie = { version = "0.2", default-features = false, features = ["alloc", "yoke", "zerofrom"] }
@@ -191,14 +201,13 @@ tiny-skia = { version = "0.12" }
 tokio = { version = "1", default-features = false, features = ["fs", "io-std", "test-util"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "tls12"] }
 tower = { version = "0.5", default-features = false, features = ["make", "retry", "timeout"] }
-ttf-parser = { version = "0.25", default-features = false, features = ["apple-layout", "glyph-names", "gvar-alloc", "no-std-float", "opentype-layout", "variable-fonts"] }
+ttf-parser = { version = "0.25", default-features = false, features = ["gvar-alloc"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 wayland-sys = { version = "0.31", default-features = false, features = ["dlopen", "egl"] }
 x11rb = { version = "0.13", default-features = false, features = ["dl-libxcb", "randr", "resource_manager", "shm", "xinput", "xkb"] }
 x11rb-protocol = { version = "0.13", default-features = false, features = ["randr", "resource_manager", "shm", "xinput", "xkb"] }
 
 [target.x86_64-unknown-linux-gnu.build-dependencies]
-base64 = { version = "0.23" }
 bitflags = { version = "2", default-features = false, features = ["std"] }
 codespan-reporting = { version = "0.13" }
 derive_more = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
@@ -213,8 +222,7 @@ rustix = { version = "1", features = ["event", "mm", "net", "param", "pipe", "pr
 serde = { version = "1", default-features = false, features = ["rc"] }
 serde_core = { version = "1", default-features = false, features = ["rc"] }
 simdutf8 = { version = "0.1", features = ["aarch64_neon", "public_imp"] }
-ttf-parser = { version = "0.25", default-features = false, features = ["apple-layout", "glyph-names", "gvar-alloc", "no-std-float", "opentype-layout", "variable-fonts"] }
-unicode-bidi = { version = "0.3" }
+ttf-parser = { version = "0.25", default-features = false, features = ["gvar-alloc"] }
 
 [target.x86_64-apple-darwin.dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
@@ -239,7 +247,7 @@ objc2-foundation-468e82937335b1c9 = { package = "objc2-foundation", version = "0
 objc2-foundation-6f8ce4dd05d13bba = { package = "objc2-foundation", version = "0.2", features = ["NSArray", "NSAttributedString", "NSBundle", "NSCoder", "NSData", "NSDate", "NSDictionary", "NSDistributedNotificationCenter", "NSEnumerator", "NSError", "NSException", "NSFileWrapper", "NSFormatter", "NSGeometry", "NSItemProvider", "NSKeyValueObserving", "NSLocale", "NSNotification", "NSObjCRuntime", "NSObject", "NSPathUtilities", "NSProcessInfo", "NSRange", "NSRunLoop", "NSScriptCommand", "NSScriptStandardSuiteCommands", "NSSet", "NSString", "NSThread", "NSURL", "NSUndoManager", "NSUserActivity", "NSValue", "NSZone", "block2", "dispatch"] }
 objc2-metal = { version = "0.3", default-features = false, features = ["MTLAccelerationStructureCommandEncoder", "MTLAccelerationStructureTypes", "MTLArgumentEncoder", "MTLBlitCommandEncoder", "MTLBlitPass", "MTLBuffer", "MTLCaptureManager", "MTLCaptureScope", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePass", "MTLComputePipeline", "MTLCounters", "MTLDepthStencil", "MTLDevice", "MTLDrawable", "MTLEvent", "MTLIndirectCommandBuffer", "MTLIndirectCommandEncoder", "MTLLogState", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline", "MTLResidencySet", "MTLSampler", "MTLStageInputOutputDescriptor", "MTLTexture", "MTLTypes", "MTLVertexDescriptor", "block2", "objc2-io-surface", "std"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["CADisplayLink", "CAFrameRateRange", "CALayer", "CAMediaTiming", "CAMediaTimingFunction", "CAMetalLayer", "CAOpenGLLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal", "std"] }
-rustix = { version = "1", features = ["event", "fs", "mm", "param", "pipe", "stdio", "termios"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "param", "pipe", "stdio", "system", "termios"] }
 rustls = { version = "0.23", default-features = false, features = ["logging", "prefer-post-quantum", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 security-framework-sys = { version = "2" }
@@ -254,7 +262,6 @@ tower = { version = "0.5", default-features = false, features = ["make", "retry"
 uuid = { version = "1", features = ["v4"] }
 
 [target.x86_64-apple-darwin.build-dependencies]
-base64 = { version = "0.23" }
 bitflags = { version = "2", default-features = false, features = ["std"] }
 codespan-reporting = { version = "0.13" }
 derive_more = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
@@ -264,11 +271,10 @@ foldhash = { version = "0.2", default-features = false, features = ["std"] }
 naga = { version = "31", features = ["hlsl-out", "msl-out", "spv-out", "wgsl-in", "wgsl-out"] }
 num-integer = { version = "0.1", default-features = false, features = ["i128", "std"] }
 raw-window-handle = { version = "0.6", default-features = false, features = ["std"] }
-rustix = { version = "1", features = ["event", "fs", "mm", "param", "pipe", "stdio", "termios"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "param", "pipe", "stdio", "system", "termios"] }
 serde = { version = "1", default-features = false, features = ["rc"] }
 serde_core = { version = "1", default-features = false, features = ["rc"] }
 simdutf8 = { version = "0.1", features = ["aarch64_neon", "public_imp"] }
-unicode-bidi = { version = "0.3" }
 
 [target.aarch64-apple-darwin.dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
@@ -293,7 +299,7 @@ objc2-foundation-468e82937335b1c9 = { package = "objc2-foundation", version = "0
 objc2-foundation-6f8ce4dd05d13bba = { package = "objc2-foundation", version = "0.2", features = ["NSArray", "NSAttributedString", "NSBundle", "NSCoder", "NSData", "NSDate", "NSDictionary", "NSDistributedNotificationCenter", "NSEnumerator", "NSError", "NSException", "NSFileWrapper", "NSFormatter", "NSGeometry", "NSItemProvider", "NSKeyValueObserving", "NSLocale", "NSNotification", "NSObjCRuntime", "NSObject", "NSPathUtilities", "NSProcessInfo", "NSRange", "NSRunLoop", "NSScriptCommand", "NSScriptStandardSuiteCommands", "NSSet", "NSString", "NSThread", "NSURL", "NSUndoManager", "NSUserActivity", "NSValue", "NSZone", "block2", "dispatch"] }
 objc2-metal = { version = "0.3", default-features = false, features = ["MTLAccelerationStructureCommandEncoder", "MTLAccelerationStructureTypes", "MTLArgumentEncoder", "MTLBlitCommandEncoder", "MTLBlitPass", "MTLBuffer", "MTLCaptureManager", "MTLCaptureScope", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePass", "MTLComputePipeline", "MTLCounters", "MTLDepthStencil", "MTLDevice", "MTLDrawable", "MTLEvent", "MTLIndirectCommandBuffer", "MTLIndirectCommandEncoder", "MTLLogState", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline", "MTLResidencySet", "MTLSampler", "MTLStageInputOutputDescriptor", "MTLTexture", "MTLTypes", "MTLVertexDescriptor", "block2", "objc2-io-surface", "std"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["CADisplayLink", "CAFrameRateRange", "CALayer", "CAMediaTiming", "CAMediaTimingFunction", "CAMetalLayer", "CAOpenGLLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal", "std"] }
-rustix = { version = "1", features = ["event", "fs", "mm", "param", "pipe", "stdio", "termios"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "param", "pipe", "stdio", "system", "termios"] }
 rustls = { version = "0.23", default-features = false, features = ["logging", "prefer-post-quantum", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 security-framework-sys = { version = "2" }
@@ -308,7 +314,6 @@ tower = { version = "0.5", default-features = false, features = ["make", "retry"
 uuid = { version = "1", features = ["v4"] }
 
 [target.aarch64-apple-darwin.build-dependencies]
-base64 = { version = "0.23" }
 bitflags = { version = "2", default-features = false, features = ["std"] }
 codespan-reporting = { version = "0.13" }
 derive_more = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
@@ -318,11 +323,10 @@ foldhash = { version = "0.2", default-features = false, features = ["std"] }
 naga = { version = "31", features = ["hlsl-out", "msl-out", "spv-out", "wgsl-in", "wgsl-out"] }
 num-integer = { version = "0.1", default-features = false, features = ["i128", "std"] }
 raw-window-handle = { version = "0.6", default-features = false, features = ["std"] }
-rustix = { version = "1", features = ["event", "fs", "mm", "param", "pipe", "stdio", "termios"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "param", "pipe", "stdio", "system", "termios"] }
 serde = { version = "1", default-features = false, features = ["rc"] }
 serde_core = { version = "1", default-features = false, features = ["rc"] }
 simdutf8 = { version = "0.1", features = ["aarch64_neon", "public_imp"] }
-unicode-bidi = { version = "0.3" }
 
 [target.x86_64-pc-windows-msvc.dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
@@ -345,12 +349,14 @@ tokio = { version = "1", default-features = false, features = ["fs", "io-std", "
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "logging", "tls12"] }
 tower = { version = "0.5", default-features = false, features = ["make", "retry", "timeout"] }
 uuid = { version = "1", features = ["v4"] }
-windows = { version = "0.62", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Display", "Win32_Globalization", "Win32_Graphics_Direct3D12", "Win32_Graphics_Direct3D_Dxc", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_Security", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Performance", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["ApplicationModel", "Foundation_Collections", "Networking_BackgroundTransfer", "Storage_Search", "Storage_Streams", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Display", "Win32_Globalization", "Win32_Graphics_Direct3D12", "Win32_Graphics_Direct3D_Dxc", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_Security", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Performance", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-collections = { version = "0.3", default-features = false, features = ["std"] }
 windows-core = { version = "0.62" }
+windows-future = { version = "0.3" }
+windows-numerics = { version = "0.3", default-features = false, features = ["std"] }
 windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_IO", "Win32_Graphics_Gdi", "Win32_Networking_WinSock", "Win32_Security_Authentication_Identity", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.x86_64-pc-windows-msvc.build-dependencies]
-base64 = { version = "0.23" }
 codespan-reporting = { version = "0.13" }
 derive_more = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
 derive_more-impl = { version = "2", features = ["as_ref", "constructor", "deref", "deref_mut", "display", "from", "is_variant", "try_unwrap", "unwrap"] }
@@ -362,9 +368,11 @@ raw-window-handle = { version = "0.6", default-features = false, features = ["st
 serde = { version = "1", default-features = false, features = ["rc"] }
 serde_core = { version = "1", default-features = false, features = ["rc"] }
 simdutf8 = { version = "0.1", features = ["aarch64_neon", "public_imp"] }
-unicode-bidi = { version = "0.3" }
-windows = { version = "0.62", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Display", "Win32_Globalization", "Win32_Graphics_Direct3D12", "Win32_Graphics_Direct3D_Dxc", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_Security", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Performance", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["ApplicationModel", "Foundation_Collections", "Networking_BackgroundTransfer", "Storage_Search", "Storage_Streams", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Display", "Win32_Globalization", "Win32_Graphics_Direct3D12", "Win32_Graphics_Direct3D_Dxc", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_Security", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Performance", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-collections = { version = "0.3", default-features = false, features = ["std"] }
 windows-core = { version = "0.62" }
+windows-future = { version = "0.3" }
+windows-numerics = { version = "0.3", default-features = false, features = ["std"] }
 windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_IO", "Win32_Graphics_Gdi", "Win32_Networking_WinSock", "Win32_Security_Authentication_Identity", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 ### END HAKARI SECTION
