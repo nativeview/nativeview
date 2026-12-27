@@ -29,8 +29,6 @@ nativeview-abi = { workspace = true }
 nativeview-ai = { workspace = true }
 nativeview-app-scene = { workspace = true }
 nativeview-assets = { workspace = true }
-nativeview-audio = { workspace = true, default-features = false }
-nativeview-biometrics = { workspace = true, default-features = false }
 nativeview-camera = { workspace = true }
 nativeview-charts = { workspace = true }
 nativeview-clipboard = { workspace = true }
@@ -39,13 +37,11 @@ nativeview-desktop-menu = { workspace = true }
 nativeview-document-extract = { workspace = true }
 nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false }
 nativeview-filesystem = { workspace = true }
-nativeview-fonts = { workspace = true, default-features = false }
 nativeview-gestures = { workspace = true }
 nativeview-gpu-canvas = { workspace = true }
 nativeview-graph-layout = { workspace = true }
 nativeview-haptics = { workspace = true }
 nativeview-http = { workspace = true, features = ["https"] }
-nativeview-websocket = { workspace = true, default-features = false }
 nativeview-i18n = { workspace = true }
 nativeview-icons = { workspace = true }
 nativeview-interop = { workspace = true }
@@ -56,9 +52,7 @@ nativeview-mdx = { workspace = true }
 nativeview-media-fit = { workspace = true }
 nativeview-media-picker = { workspace = true }
 nativeview-motion = { workspace = true }
-nativeview-network = { workspace = true, default-features = false }
 nativeview-notifications = { workspace = true }
-nativeview-permissions = { workspace = true, default-features = false }
 nativeview-query = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-router = { workspace = true }
