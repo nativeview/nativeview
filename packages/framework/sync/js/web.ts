@@ -3,16 +3,24 @@ import {
   SyncClient,
   SyncMethods,
   SyncRoomHandle,
+  decodeSyncAnchorBiasWire,
   decodeSyncOpIdWire,
+  decodeSyncTextAnchorWire,
+  decodeSyncTextOpWire,
   decodeSyncValueWire,
   encodePeerPresenceWire,
   encodeRoomRefusalWire,
   encodeSetAsideTextWire,
+  encodeSyncAnchorPositionWire,
   encodeSyncListItemWire,
   encodeSyncOpIdWire,
   encodeSyncPersonWire,
+  encodeSyncTextAnchorWire,
+  encodeSyncTextDeltaWire,
+  encodeSyncTextMarkSpanWire,
   encodeSyncValueWire,
   type SyncDirectWasmExports,
+  type SyncTextOp,
 } from './sync_hybrid.generated.ts';
 
 export * from './sync_hybrid.generated.ts';
@@ -65,9 +73,7 @@ export async function loadSyncWasm(
       invokeSync(methodId: number, request: Uint8Array): Uint8Array {
         switch (methodId) {
           case SyncMethods.createRoom: {
-            const r = new _nv.WireReader(request);
-            const roomName = r.readStr();
-            r.requireEnd();
+            const roomName = _nv.decodeRawStr(request);
             const h = client.createRoom(roomName);
             const w = new _nv.WireWriter();
             w.putU64(h.requireRawValue());
@@ -255,6 +261,124 @@ export async function loadSyncWasm(
             const total = client.counterValue(new SyncRoomHandle(raw), key);
             const w = new _nv.WireWriter();
             w.putI64(total);
+            return w.toBytes();
+          }
+          case SyncMethods.textEdit: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            const count = r.readU32();
+            if (count > _nv.MAX_WIRE_VEC_ITEMS) {
+              throw new _nv.WireCodecError('lenOverflow', String(count));
+            }
+            const ops: SyncTextOp[] = [];
+            for (let i = 0; i < count; i += 1) {
+              ops.push(decodeSyncTextOpWire(r));
+            }
+            const join = r.readBool();
+            const nowMs = r.readU64();
+            r.requireEnd();
+            const rev = client.textEdit(new SyncRoomHandle(raw), key, ops, join, nowMs);
+            const w = new _nv.WireWriter();
+            w.putU64(rev);
+            return w.toBytes();
+          }
+          case SyncMethods.textRead: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            r.requireEnd();
+            const text = client.textRead(new SyncRoomHandle(raw), key);
+            return new TextEncoder().encode(text);
+          }
+          case SyncMethods.textMarks: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            const start = r.readU32();
+            const end = r.readU32();
+            r.requireEnd();
+            const marks = client.textMarks(new SyncRoomHandle(raw), key, start, end);
+            const w = new _nv.WireWriter();
+            w.putU32(marks.length);
+            for (const m of marks) encodeSyncTextMarkSpanWire(w, m);
+            return w.toBytes();
+          }
+          case SyncMethods.textChangesSince: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            const sinceRev = r.readU64();
+            r.requireEnd();
+            const delta = client.textChangesSince(new SyncRoomHandle(raw), key, sinceRev);
+            const w = new _nv.WireWriter();
+            encodeSyncTextDeltaWire(w, delta);
+            return w.toBytes();
+          }
+          case SyncMethods.textAnchor: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            const offset = r.readU32();
+            const bias = decodeSyncAnchorBiasWire(r);
+            r.requireEnd();
+            const anchor = client.textAnchor(new SyncRoomHandle(raw), key, offset, bias);
+            const w = new _nv.WireWriter();
+            encodeSyncTextAnchorWire(w, anchor);
+            return w.toBytes();
+          }
+          case SyncMethods.textResolveAnchor: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            const anchor = decodeSyncTextAnchorWire(r);
+            r.requireEnd();
+            const pos = client.textResolveAnchor(new SyncRoomHandle(raw), key, anchor);
+            const w = new _nv.WireWriter();
+            if (pos === null) {
+              w.putBool(false);
+            } else {
+              w.putBool(true);
+              encodeSyncAnchorPositionWire(w, pos);
+            }
+            return w.toBytes();
+          }
+          case SyncMethods.textUndo: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const nowMs = r.readU64();
+            r.requireEnd();
+            const acted = client.textUndo(new SyncRoomHandle(raw), nowMs);
+            const w = new _nv.WireWriter();
+            w.putBool(acted);
+            return w.toBytes();
+          }
+          case SyncMethods.textRedo: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const nowMs = r.readU64();
+            r.requireEnd();
+            const acted = client.textRedo(new SyncRoomHandle(raw), nowMs);
+            const w = new _nv.WireWriter();
+            w.putBool(acted);
+            return w.toBytes();
+          }
+          case SyncMethods.textCanUndo: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            const can = client.textCanUndo(new SyncRoomHandle(raw));
+            const w = new _nv.WireWriter();
+            w.putBool(can);
+            return w.toBytes();
+          }
+          case SyncMethods.textCanRedo: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            const can = client.textCanRedo(new SyncRoomHandle(raw));
+            const w = new _nv.WireWriter();
+            w.putBool(can);
             return w.toBytes();
           }
           case SyncMethods.setCursor: {

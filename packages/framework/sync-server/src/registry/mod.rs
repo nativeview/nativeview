@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use nativeview_crdt::{CrdtRecord, PeerId, VersionVector};
 use nativeview_sync::{
-    AllowAllPolicy, Connection, DocCompactionStats, OutboundPacket, PeerRole, Person, PersonId,
+    AllowAllPolicy, Connection, DocCompactionStats, OutboundPacket, PersonId,
     RESERVED_SERVER_PEER_MIN, Room, RoomConfig, RoomId, RoomPolicy, SessionId, SyncDoc, SyncError,
     SystemSyncRandom,
 };
@@ -61,6 +61,9 @@ pub(crate) struct RoomEntry<P: RoomPolicy> {
     pub(crate) member_epochs: HashMap<SessionId, u64>,
     /// Deterministic hosted peer IDs reused per authenticated `PersonId` for no-JS form actions.
     pub(crate) form_peers: HashMap<PersonId, PeerId>,
+    /// Dedicated per-room hosted peer ID reused for anonymous form actions so repeated anonymous
+    /// writes never exhaust the shared UI host-peer pool.
+    pub(crate) anonymous_form_peer: Option<PeerId>,
     pub(crate) last_resync_snapshot: Option<(u64, u64)>,
     pub(crate) last_resync_request_ms: Option<u64>,
     pub(crate) needs_broker_resync: bool,
@@ -77,6 +80,7 @@ impl<P: RoomPolicy> RoomEntry<P> {
             ui_subs: Vec::new(),
             member_epochs: HashMap::new(),
             form_peers: HashMap::new(),
+            anonymous_form_peer: None,
             last_resync_snapshot: None,
             last_resync_request_ms: None,
             needs_broker_resync: false,
@@ -164,8 +168,10 @@ impl<P: RoomPolicy + Send + 'static> RegistryShared<P> {
                 PeerId::new(RESERVED_SERVER_PEER_MIN | (self.host_peer_prefix << 16) | slot)
             })
             .find(|&peer| {
-                let taken = entry.ui_subs.iter().any(|s| s.principal.peer_id == peer);
-                !taken && entry.room.is_unused_peer(peer)
+                let taken = entry.ui_subs.iter().any(|s| s.principal.peer_id == peer)
+                    || entry.form_peers.values().any(|&p| p == peer)
+                    || entry.anonymous_form_peer == Some(peer);
+                !taken && !entry.room.is_peer_retired(peer) && entry.room.is_unused_peer(peer)
             })
             .ok_or(SyncServerError::PoolOverloaded)
     }
@@ -381,95 +387,6 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
             self.publish_broker_packet(RoomBrokerKind::CrdtDelta, room_id, &bytes);
         }
         Ok(count)
-    }
-
-    /// Applies mutations on behalf of an authenticated `person` (e.g. from a no-JS HTTP `POST`
-    /// `FormRoute` action), enforcing [`RoomPolicy::admit`] and per-record judgment via
-    /// [`Room::commit_hosted_records`], attributing records to a peer owned by `person`,
-    /// announcing `People`, broadcasting accepted deltas to all CRDT peers & UI subscribers,
-    /// and publishing to any attached [`RoomBroker`].
-    pub fn mutate_room_doc_as(
-        &self,
-        room_id: RoomId,
-        person: &Person,
-        now_ms: u64,
-        f: impl FnOnce(&mut SyncDoc) -> Result<Vec<CrdtRecord>, SyncError>,
-        outbound: &mut Vec<(SessionId, OutboundPacket)>,
-    ) -> Result<usize, SyncServerError> {
-        let has_broker = self.has_broker();
-        let room = self
-            .shared
-            .get_room(room_id)
-            .ok_or(SyncServerError::RoomNotFound(room_id))?;
-        let mut frames = Vec::new();
-        let (accepted, people) = {
-            let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
-            let host_peer = if let Some(&existing) = entry.form_peers.get(person.id()) {
-                existing
-            } else {
-                let allocated = self.shared.allocate_host_peer(&entry)?;
-                entry.form_peers.insert(person.id().clone(), allocated);
-                allocated
-            };
-            let principal = entry
-                .room
-                .admit_hosted(person, host_peer, PeerRole::ThinClient)?;
-
-            let mut staging = entry.room.doc().clone_as_peer(host_peer);
-            let records = f(&mut staging)?;
-            let count = records.len();
-            if count == 0 {
-                return Ok(0);
-            }
-            let refused = entry.room.commit_hosted_records(
-                &principal,
-                records,
-                Vec::new(),
-                now_ms,
-                &mut frames,
-            )?;
-            let people = entry.announce_people(room_id, has_broker);
-            let _ = entry.room.drain_all_outbound(outbound);
-            for bytes in &frames {
-                notify_ui_sync(&mut entry.ui_subs, bytes.clone(), None);
-            }
-            (count.saturating_sub(refused.len()), people)
-        };
-        if has_broker {
-            for bytes in people.into_iter().chain(frames) {
-                self.publish_broker_packet(RoomBrokerKind::CrdtDelta, room_id, &bytes);
-            }
-        }
-        Ok(accepted)
-    }
-
-    /// Permanently retires a departed `peer` in `room_id`, closing any causal gaps so subsequent
-    /// operations never stall waiting on lost sequences.
-    pub fn retire_room_peer(
-        &self,
-        room_id: RoomId,
-        peer: PeerId,
-        now_ms: u64,
-        outbound: &mut Vec<(SessionId, OutboundPacket)>,
-    ) -> Result<usize, SyncServerError> {
-        let room = self
-            .shared
-            .get_room(room_id)
-            .ok_or(SyncServerError::RoomNotFound(room_id))?;
-        let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
-        let active_sid = entry
-            .room
-            .joined_sessions()
-            .find(|&sid| entry.room.peer_for_session(sid) == Some(peer));
-        let closed = entry.room.retire_peer(peer, now_ms)?;
-        if let Some(sid) = active_sid {
-            entry.member_epochs.remove(&sid);
-            entry.notify_ui_left(room_id, peer, now_ms);
-            self.shared
-                .drop_session_routes_locked(room_id, entry.room_gen, &[(sid, peer)]);
-        }
-        let _ = entry.room.drain_all_outbound(outbound);
-        Ok(closed.len())
     }
 
     /// Compacts causally stable tombstones and delete logs inside `room_id` up to

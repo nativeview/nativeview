@@ -191,12 +191,12 @@ impl SyncRoomBackend {
     }
 
     /// Everything that counts as a change of status.
-    fn standing(&self) -> (RoomStatus, PeerRole, usize) {
-        let set_aside = match self {
-            Self::Client(c) => c.set_aside().len(),
-            Self::InProcess(_) => 0,
+    fn standing(&self) -> (RoomStatus, PeerRole, usize, usize) {
+        let (set_aside, orphaned) = match self {
+            Self::Client(c) => (c.set_aside().len(), c.orphaned_texts().len()),
+            Self::InProcess(_) => (0, 0),
         };
-        (self.status(), self.role(), set_aside)
+        (self.status(), self.role(), set_aside, orphaned)
     }
 
     fn role(&self) -> PeerRole {
@@ -226,8 +226,8 @@ impl SyncRoomBackend {
 pub(crate) struct RuntimeState {
     pub(crate) backend: SyncRoomBackend,
     pub(crate) clock: Shared<dyn SyncClock>,
-    /// Status, role, and how much was set aside.
-    pub(crate) last_status: (RoomStatus, PeerRole, usize),
+    /// Status, role, set-aside count, and orphaned-text count.
+    pub(crate) last_status: (RoomStatus, PeerRole, usize, usize),
     pub(crate) last_people: u64,
     pub(crate) last_peer_id: PeerId,
     pub(crate) status_version: u32,

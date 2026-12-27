@@ -191,6 +191,43 @@ int main() {
               "bob converged on LWW text");
       require(client.counter_value(bob, "likes").value() == 7, "bob converged on counter");
 
+      // 3b. Collaborative text: edits, marks, range diffs, anchors, undo/redo, convergence.
+      auto rev1 = client.text_edit(
+          alice, "notes.body",
+          {SyncTextOp{SyncTextOp::Insert{0u, "hello world"}}}, false, 2600u);
+      require(rev1.has_value(), "text_edit insert");
+      require(client.text_read(alice, "notes.body").value() == "hello world", "text_read");
+      auto anchor = client.text_anchor(alice, "notes.body", 6u, SyncAnchorBias::After);
+      require(anchor.has_value(), "text_anchor");
+      auto rev2 = client.text_edit(
+          alice, "notes.body",
+          {SyncTextOp{SyncTextOp::Insert{0u, "say "}},
+           SyncTextOp{SyncTextOp::Mark{4u, 9u, 1u, SyncMarkExpand::After, SyncValue{SyncValue::Bool{true}}}}},
+          false, 2610u);
+      require(rev2.has_value(), "text_edit prefix+mark");
+      require(client.text_read(alice, "notes.body").value() == "say hello world", "text_read prefix");
+      auto resolved = client.text_resolve_anchor(alice, "notes.body", anchor.value());
+      require(resolved.has_value() && resolved.value().has_value() &&
+                  resolved.value()->offset == 10u && !resolved.value()->gone,
+              "anchor survived prefix insert");
+      auto marks = client.text_marks(alice, "notes.body", 0u, 15u);
+      require(marks.has_value() && marks.value().size() == 1u &&
+                  marks.value()[0].expand == SyncMarkExpand::After,
+              "text_marks");
+      auto tdelta = client.text_changes_since(alice, "notes.body", rev1.value());
+      require(tdelta.has_value() && tdelta.value().changes.size() >= 2u, "text_changes_since");
+      require(client.text_can_undo(alice).value(), "text_can_undo");
+      require(client.text_undo(alice, 2620u).value(), "text_undo");
+      require(client.text_read(alice, "notes.body").value() == "hello world", "after undo");
+      require(client.text_can_redo(alice).value(), "text_can_redo");
+      require(client.text_redo(alice, 2630u).value(), "text_redo");
+      require(client.text_read(alice, "notes.body").value() == "say hello world", "after redo");
+      auto tsnap = client.export_snapshot(alice);
+      require(tsnap.has_value() && client.ingest_sync_frame(bob, tsnap.value(), 2640u).has_value(),
+              "sync text snapshot");
+      require(client.text_read(bob, "notes.body").value() == "say hello world",
+              "bob converged on collaborative text");
+
       // 4. Presence push event + 40-event stress burst.
       std::atomic<int> presence_count{0};
       auto sub_p = client.on_presence_changed([&](const SyncPresenceChangedEvent& ev) {

@@ -143,6 +143,50 @@ final class SyncClientTests: XCTestCase {
         XCTAssertEqual(try client.getLww(room: bob, key: "v.text"), .text("Launch Plan"))
         XCTAssertEqual(try client.counterValue(room: bob, key: "likes"), 7)
 
+        // 3b. Collaborative text: edits, marks, range diffs, anchors, undo/redo, convergence.
+        let rev1 = try client.textEdit(
+            room: alice,
+            key: "notes.body",
+            ops: [.insert(at: 0, text: "hello world")],
+            join: false,
+            nowMs: 2_100
+        )
+        XCTAssertEqual(try client.textRead(room: alice, key: "notes.body"), "hello world")
+        let anchor = try client.textAnchor(room: alice, key: "notes.body", offset: 6, bias: .after)
+        _ = try client.textEdit(
+            room: alice,
+            key: "notes.body",
+            ops: [
+                .insert(at: 0, text: "say "),
+                .mark(start: 4, end: 9, kind: 1, expand: .after, value: .bool(true)),
+            ],
+            join: false,
+            nowMs: 2_110
+        )
+        XCTAssertEqual(try client.textRead(room: alice, key: "notes.body"), "say hello world")
+        let resolved = try XCTUnwrap(
+            try client.textResolveAnchor(room: alice, key: "notes.body", anchor: anchor)
+        )
+        XCTAssertEqual(resolved.offset, 10)
+        XCTAssertFalse(resolved.gone)
+        let marks = try client.textMarks(room: alice, key: "notes.body", start: 0, end: 15)
+        XCTAssertEqual(marks.count, 1)
+        XCTAssertEqual(marks[0].expand, .after)
+        let tdelta = try client.textChangesSince(
+            room: alice,
+            key: "notes.body",
+            sinceRevision: rev1
+        )
+        XCTAssertGreaterThanOrEqual(tdelta.changes.count, 2)
+        XCTAssertTrue(try client.textCanUndo(alice))
+        XCTAssertTrue(try client.textUndo(room: alice, nowMs: 2_120))
+        XCTAssertEqual(try client.textRead(room: alice, key: "notes.body"), "hello world")
+        XCTAssertTrue(try client.textCanRedo(alice))
+        XCTAssertTrue(try client.textRedo(room: alice, nowMs: 2_130))
+        XCTAssertEqual(try client.textRead(room: alice, key: "notes.body"), "say hello world")
+        try client.ingestSyncFrame(room: bob, bytes: try client.exportSnapshot(alice), nowMs: 2_140)
+        XCTAssertEqual(try client.textRead(room: bob, key: "notes.body"), "say hello world")
+
         // 4. Presence push event + burst stress.
         let presenceEvs = NvLockedState<[SyncPresenceChangedEvent]>([])
         let pt = Task {

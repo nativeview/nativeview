@@ -8,7 +8,8 @@ use nativeview_crdt::{CrdtRecord, NvCrdtDelta, PeerId, VersionVector};
 use super::{Room, RoomPolicy};
 use crate::doc::DocCompactionStats;
 use crate::error::SyncError;
-use crate::wire::{SyncBody, SyncFrame};
+use crate::wire::frame::SNAPSHOT_CHUNK_HEADER_OVERHEAD;
+use crate::wire::{SYNC_FLAG_PEER_RETIRED, SyncBody, SyncFrame, SyncRejectReason};
 
 impl<P: RoomPolicy> Room<P> {
     /// Returns `true` if `peer` has been permanently retired via [`Self::retire_peer`].
@@ -21,14 +22,35 @@ impl<P: RoomPolicy> Room<P> {
     /// document, bumping the room save revision, and broadcasting `CrdtRecord::Skipped` records
     /// to all connected peers so no replica stalls waiting forever for lost frames from `peer`.
     pub fn retire_peer(&mut self, peer: PeerId, now_ms: u64) -> Result<Vec<IdSpan>, SyncError> {
-        self.retired_peers.insert(peer);
+        Ok(self.retire_peer_with_frame(peer, now_ms)?.0)
+    }
+
+    /// Same as [`Self::retire_peer`], also returning the encoded `CrdtRecord::Skipped` `SyncDelta`
+    /// frame (if any gaps were closed) for forwarding to hosted UI sessions and horizontal brokers.
+    pub fn retire_peer_with_frame(
+        &mut self,
+        peer: PeerId,
+        now_ms: u64,
+    ) -> Result<(Vec<IdSpan>, Option<Bytes>), SyncError> {
+        if peer == self.config.server_peer_id || peer == PeerId::SEED {
+            return Err(SyncError::InvalidValue("cannot retire reserved server peer"));
+        }
+        let newly_retired = self.retired_peers.insert(peer);
         self.peer_frontiers.remove(&peer);
-        self.state_epoch_bump = self.state_epoch_bump.wrapping_add(1);
         if let Some(sid) = self.peer_id_to_session.get(&peer).copied() {
-            let _ = self.on_peer_disconnected(sid, now_ms);
+            self.remove(
+                sid,
+                SyncRejectReason::AccessRevoked,
+                "peer permanently retired",
+                now_ms,
+            );
         }
         let lost = self.doc.retire_peer(peer);
-        if !lost.is_empty() && !self.peers.is_empty() {
+        if newly_retired || !lost.is_empty() {
+            self.state_epoch_bump = self.state_epoch_bump.wrapping_add(1);
+        }
+        let mut broadcast_frame = None;
+        if !lost.is_empty() {
             let records: Vec<CrdtRecord> = lost
                 .iter()
                 .copied()
@@ -45,13 +67,15 @@ impl<P: RoomPolicy> Room<P> {
                     delta: NvCrdtDelta::new(self.config.server_peer_id, vv, records),
                 },
             )
+            .with_flags(SYNC_FLAG_PEER_RETIRED)
             .encode_bytes()?;
             let cap = self.config.per_peer_outbox_cap;
             for session in self.peers.values_mut() {
                 session.push_reliable_delta(frame.clone(), cap);
             }
+            broadcast_frame = Some(frame);
         }
-        Ok(lost)
+        Ok((lost, broadcast_frame))
     }
 
     /// Returns the highest causal frontier known to have been observed by every currently
@@ -124,10 +148,13 @@ impl<P: RoomPolicy> Room<P> {
         .as_catch_up(since)
         .with_proofs(proofs);
         let encoded = frame.encode_snapshot(self.config.max_snapshot_bytes)?;
+        let max_payload = nativeview_crdt::MAX_WIRE_BYTES
+            .saturating_sub(SNAPSHOT_CHUNK_HEADER_OVERHEAD);
         let chunk_limit = self
             .config
             .snapshot_chunk_bytes
             .min(self.config.max_delta_bytes)
+            .min(max_payload)
             .max(256);
         if encoded.len() <= chunk_limit {
             return Ok((vec![Bytes::from(encoded)], false));

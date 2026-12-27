@@ -1,14 +1,24 @@
 //! Incoming `SyncFrame` and `PresenceFrame` handlers for [`SyncClient`].
 
-use nativeview_crdt::OpId;
 use nativeview_crdt::text::{IdSpan, TextError};
+use nativeview_crdt::{CrdtRecord, OpId};
 
 use crate::error::SyncError;
+use crate::room::OpProof;
 use crate::wire::{
-    PresenceFrameView, PresenceOp, SnapshotReassembler, SyncBody, SyncFrame, SyncRejectReason,
+    PresenceFrameView, PresenceOp, SYNC_FLAG_PEER_RETIRED, SnapshotReassembler, SyncBody,
+    SyncFrame, SyncRejectReason,
 };
 
-use super::{OrphanedText, RejectedOp, RoomStatus, SyncClient};
+use super::{RejectedOp, RoomStatus, SyncClient};
+
+const OP_PROOF_ENTRY_BYTES: usize = 64;
+const SIGNED_RECORD_FIXED_BYTES: usize = 128;
+
+#[inline]
+fn signed_record_bytes(rec: &CrdtRecord) -> usize {
+    SIGNED_RECORD_FIXED_BYTES.saturating_add(rec.heap_bytes())
+}
 
 impl SyncClient {
     /// The room does not take this client, or not any more. What it wrote and the room has not
@@ -139,18 +149,7 @@ impl SyncClient {
                         actual: room_epoch,
                     });
                 }
-                for proof in frame.proofs {
-                    self.op_proofs.insert(proof.ops, proof);
-                }
-                if !self.op_proofs.is_empty() {
-                    for rec in &delta.records {
-                        let ops = rec.op_ids();
-                        if let Some(&proof) = self.op_proofs.get(&ops) {
-                            self.signed_records
-                                .insert((ops.id.peer.0, ops.id.seq, ops.len), (rec.clone(), proof));
-                        }
-                    }
-                }
+                self.retain_frame_proofs(frame.proofs, &delta.records);
                 if is_whole && self.behind.as_ref().is_some_and(|b| b.is_settled) {
                     return self.adopt_room_state(&delta, now_ms);
                 }
@@ -178,6 +177,17 @@ impl SyncClient {
                         return Ok(());
                     }
                     Err(err) => return Err(err),
+                }
+                if (frame.flags & SYNC_FLAG_PEER_RETIRED) != 0 {
+                    let lost: Vec<IdSpan> = delta
+                        .records
+                        .iter()
+                        .filter_map(|rec| match rec {
+                            nativeview_crdt::CrdtRecord::Skipped { ids } => Some(*ids),
+                            _ => None,
+                        })
+                        .collect();
+                    let _ = self.doc.close_lost_peer_gaps(&lost);
                 }
                 if !self.optimistic_backups.is_empty() {
                     for rec in &delta.records {
@@ -216,8 +226,6 @@ impl SyncClient {
             SyncBody::SyncAck { peer_id, acked_seq } => {
                 if peer_id == self.peer_id {
                     self.confirm_ops_through(acked_seq);
-                    self.watched_block_texts
-                        .retain(|op, _| op.seq > acked_seq);
                 }
             }
             SyncBody::SyncReject {
@@ -271,13 +279,7 @@ impl SyncClient {
                 }
                 for (block_op, text_key, text) in pre_rollback_orphans {
                     self.watched_block_texts.remove(&block_op);
-                    self.rejected_block_texts.insert(text_key, (block_op, reason));
-                    self.orphaned_texts.push(OrphanedText {
-                        block_op,
-                        text_key,
-                        text,
-                        reason,
-                    });
+                    self.note_rejected_block_text(block_op, text_key, text, reason);
                 }
                 self.rejections.push(RejectedOp {
                     ops: rejected,
@@ -294,6 +296,94 @@ impl SyncClient {
             SyncBody::JoinRoom { .. } | SyncBody::LeaveRoom { .. } | SyncBody::Offer(_) => {}
         }
         Ok(())
+    }
+
+    /// Evicts the oldest retained provenance proof and its paired signed record in FIFO receive
+    /// order, returning `true` when an entry was removed.
+    fn evict_oldest_proof(&mut self, protect: Option<IdSpan>) -> bool {
+        while let Some(&front) = self.op_proof_order.front() {
+            if protect == Some(front) {
+                return false;
+            }
+            self.op_proof_order.pop_front();
+            let removed_proof = self.op_proofs.remove(&front).is_some();
+            let k = (front.id.peer.0, front.id.seq, front.len);
+            let removed_rec = self.signed_records.remove(&k);
+            if removed_proof {
+                self.op_proof_bytes = self.op_proof_bytes.saturating_sub(OP_PROOF_ENTRY_BYTES);
+            }
+            if let Some((ref rec, _)) = removed_rec {
+                self.op_proof_bytes = self
+                    .op_proof_bytes
+                    .saturating_sub(signed_record_bytes(rec));
+            }
+            if removed_proof || removed_rec.is_some() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Retains incoming server provenance proofs and matching signed records in lockstep FIFO
+    /// receive order, bounding both entry count and retained bytes.
+    fn retain_frame_proofs(&mut self, proofs: Vec<OpProof>, records: &[CrdtRecord]) {
+        if self.max_op_proofs == 0 || self.max_op_proof_bytes < OP_PROOF_ENTRY_BYTES {
+            return;
+        }
+        for proof in proofs {
+            if self.op_proofs.contains_key(&proof.ops) {
+                self.op_proofs.insert(proof.ops, proof);
+                continue;
+            }
+            while self.op_proofs.len() >= self.max_op_proofs
+                || self.op_proof_bytes.saturating_add(OP_PROOF_ENTRY_BYTES)
+                    > self.max_op_proof_bytes
+            {
+                if !self.evict_oldest_proof(None) {
+                    break;
+                }
+            }
+            if self.op_proofs.len() < self.max_op_proofs
+                && self.op_proof_bytes.saturating_add(OP_PROOF_ENTRY_BYTES)
+                    <= self.max_op_proof_bytes
+            {
+                self.op_proofs.insert(proof.ops, proof);
+                self.op_proof_order.push_back(proof.ops);
+                self.op_proof_bytes = self.op_proof_bytes.saturating_add(OP_PROOF_ENTRY_BYTES);
+            }
+        }
+        if self.op_proofs.is_empty() {
+            return;
+        }
+        for rec in records {
+            let ops = rec.op_ids();
+            let Some(&proof) = self.op_proofs.get(&ops) else {
+                continue;
+            };
+            let rec_bytes = signed_record_bytes(rec);
+            if rec_bytes.saturating_add(OP_PROOF_ENTRY_BYTES) > self.max_op_proof_bytes {
+                continue;
+            }
+            let k = (ops.id.peer.0, ops.id.seq, ops.len);
+            if let Some((old_rec, _)) = self.signed_records.remove(&k) {
+                self.op_proof_bytes = self
+                    .op_proof_bytes
+                    .saturating_sub(signed_record_bytes(&old_rec));
+            }
+            while self.signed_records.len() >= self.max_op_proofs
+                || self.op_proof_bytes.saturating_add(rec_bytes) > self.max_op_proof_bytes
+            {
+                if !self.evict_oldest_proof(Some(ops)) {
+                    break;
+                }
+            }
+            if self.signed_records.len() < self.max_op_proofs
+                && self.op_proof_bytes.saturating_add(rec_bytes) <= self.max_op_proof_bytes
+            {
+                self.signed_records.insert(k, (rec.clone(), proof));
+                self.op_proof_bytes = self.op_proof_bytes.saturating_add(rec_bytes);
+            }
+        }
     }
 
     /// Handles an incoming `PresenceFrame` payload (`Update`, `BatchSnapshot`, or `PeerLeft`).

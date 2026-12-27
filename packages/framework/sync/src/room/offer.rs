@@ -44,74 +44,135 @@ impl<P: RoomPolicy> Room<P> {
                 budget: self.config.max_frame_work_units,
             });
         }
-        let proof_map: HashMap<IdSpan, OpProof> =
-            proofs.into_iter().map(|p| (p.ops, p)).collect();
-
-        let mut accepted: Vec<CrdtRecord> = Vec::new();
-        let mut units: Vec<Unit> = Vec::new();
-        for group in group(offer.records, &offer.units) {
-            let parts = group.records.into_iter();
-            let parts: Vec<CrdtRecord> = parts.flat_map(|rec| self.unjudged_parts(rec)).collect();
-            if parts.is_empty() {
-                continue;
-            }
-            match self.judge_offered(&principal, &parts, &proof_map) {
-                Ok(placeholders) => {
-                    for placeholder in placeholders {
-                        if self.doc.apply_record_data(&placeholder, now_ms)? {
-                            accepted.push(placeholder);
-                        }
-                    }
-                    for part in &parts {
-                        self.doc.apply_record_data(part, now_ms)?;
-                        self.doc.observe_ops(part.op_ids());
-                    }
-                    if let Some(unit) = group.unit {
-                        self.doc.units.insert(unit);
-                        self.doc.observe_ops(unit.ids);
-                        units.push(unit);
-                    }
-                    accepted.extend(parts);
-                }
-                Err((reason, detail, _)) => {
-                    for part in parts {
-                        self.enqueue_reject_to_session(session_id, part.op_ids(), reason, detail)?;
-                    }
-                }
-            }
-        }
-        if accepted.is_empty() {
+        if offer.records.is_empty() {
             return Ok(());
         }
-        let mut version = VersionVector::new();
-        for record in &accepted {
-            version.observe(record.op_ids().last());
-        }
-        let returned = self.doc.take_returned_text();
-        let outgoing = self.outgoing(&accepted, returned);
-        let room_id = self.config.room_id;
-        let signing_key = self.config.signing_key;
-        let encode = |records: Vec<CrdtRecord>| -> Result<Bytes, SyncError> {
-            let signed_proofs = if let Some(key) = signing_key {
-                let mut out = Vec::with_capacity(records.len());
-                for rec in &records {
-                    out.push(sign_record(&key, room_id, rec)?);
+        let proof_map: HashMap<IdSpan, OpProof> =
+            proofs.into_iter().map(|p| (p.ops, p)).collect();
+        let pre_doc = self.doc.clone_exact();
+        let apply_res: Result<Option<(Bytes, Bytes)>, SyncError> = (|| {
+            let mut accepted: Vec<CrdtRecord> = Vec::new();
+            let mut units: Vec<Unit> = Vec::new();
+            for group in group(offer.records, &offer.units) {
+                // Verify proofs against each original offered record BEFORE slicing via
+                // `unjudged_parts`, so partial-overlap text slices of a server-signed record keep
+                // their verified cryptographic provenance.
+                let mut parts: Vec<CrdtRecord> = Vec::new();
+                let mut verified_flags: Vec<bool> = Vec::new();
+                for rec in group.records {
+                    let orig_verified = self.config.signing_key.is_some_and(|key| {
+                        proof_map.get(&rec.op_ids()).is_some_and(|proof| {
+                            verify_record(&key, self.config.room_id, &rec, proof).unwrap_or(false)
+                        })
+                    });
+                    for part in self.unjudged_parts(rec) {
+                        let part_verified = orig_verified
+                            || self.config.signing_key.is_some_and(|key| {
+                                proof_map.get(&part.op_ids()).is_some_and(|proof| {
+                                    verify_record(&key, self.config.room_id, &part, proof)
+                                        .unwrap_or(false)
+                                })
+                            });
+                        parts.push(part);
+                        verified_flags.push(part_verified);
+                    }
                 }
-                out
-            } else {
-                Vec::new()
+                if parts.is_empty() {
+                    continue;
+                }
+                match self.judge_offered(&principal, &parts, &verified_flags) {
+                    Ok(placeholders) => {
+                        for placeholder in placeholders {
+                            if self.doc.apply_record_data(&placeholder, now_ms)? {
+                                accepted.push(placeholder);
+                            }
+                        }
+                        for part in &parts {
+                            self.doc.apply_record_data(part, now_ms)?;
+                            self.doc.observe_ops(part.op_ids());
+                        }
+                        if let Some(unit) = group.unit {
+                            self.doc.units.insert(unit);
+                            self.doc.observe_ops(unit.ids);
+                            units.push(unit);
+                        }
+                        accepted.extend(parts);
+                    }
+                    Err((reason, detail, _)) => {
+                        for part in parts {
+                            self.enqueue_reject_to_session(
+                                session_id,
+                                part.op_ids(),
+                                reason,
+                                detail,
+                            )?;
+                        }
+                    }
+                }
+            }
+            if accepted.is_empty() {
+                return Ok(None);
+            }
+            if let Some(max_doc) = self.config.max_doc_bytes {
+                let mut post_buf = Vec::new();
+                let post_delta = self.doc.full_delta_since(&VersionVector::new());
+                let post_res = nativeview_codec::ByteWriter::with_buf(&mut post_buf, |w| {
+                    post_delta.encode_into_writer_with_limit(w, max_doc)
+                });
+                if post_res.is_err() || post_buf.len() > max_doc {
+                    for rec in &accepted {
+                        self.enqueue_reject_to_session(
+                            session_id,
+                            rec.op_ids(),
+                            SyncRejectReason::RateLimited,
+                            "room size limit exceeded",
+                        )?;
+                    }
+                    return Err(SyncError::SnapshotTooLarge {
+                        bytes: post_buf.len().max(max_doc.saturating_add(1)),
+                        max_bytes: max_doc,
+                    });
+                }
+            }
+            let mut version = VersionVector::new();
+            for record in &accepted {
+                version.observe(record.op_ids().last());
+            }
+            let returned = self.doc.take_returned_text();
+            let outgoing = self.outgoing(&accepted, returned);
+            let room_id = self.config.room_id;
+            let signing_key = self.config.signing_key;
+            let encode = |records: Vec<CrdtRecord>| -> Result<Bytes, SyncError> {
+                let signed_proofs = if let Some(key) = signing_key {
+                    let mut out = Vec::with_capacity(records.len());
+                    for rec in &records {
+                        out.push(sign_record(&key, room_id, rec)?);
+                    }
+                    out
+                } else {
+                    Vec::new()
+                };
+                let body = SyncBody::SyncDelta {
+                    room_epoch: self.room_epoch,
+                    delta: NvCrdtDelta::new(principal.peer_id, version.clone(), records)
+                        .with_units(units.clone()),
+                };
+                SyncFrame::new(room_id, body)
+                    .with_proofs(signed_proofs)
+                    .encode_bytes()
             };
-            let body = SyncBody::SyncDelta {
-                room_epoch: self.room_epoch,
-                delta: NvCrdtDelta::new(principal.peer_id, version.clone(), records)
-                    .with_units(units.clone()),
-            };
-            SyncFrame::new(room_id, body)
-                .with_proofs(signed_proofs)
-                .encode_bytes()
+            let full = encode(accepted)?;
+            let frame = outgoing.map_or_else(|| Ok(full.clone()), encode)?;
+            Ok(Some((full, frame)))
+        })();
+        let (full, frame) = match apply_res {
+            Ok(Some(frames)) => frames,
+            Ok(None) => return Ok(()),
+            Err(err) => {
+                self.doc = pre_doc;
+                return Err(err);
+            }
         };
-        let full = encode(accepted)?;
-        let frame = outgoing.map_or_else(|| Ok(full.clone()), encode)?;
         let cap = self.config.per_peer_outbox_cap;
         for session in self.peers.values_mut() {
             session.push_reliable_delta(frame.clone(), cap);
@@ -127,15 +188,22 @@ impl<P: RoomPolicy> Room<P> {
         &self,
         principal: &PeerPrincipal,
         records: &[CrdtRecord],
-        proof_map: &HashMap<IdSpan, OpProof>,
+        verified_flags: &[bool],
     ) -> Result<Vec<CrdtRecord>, Refused> {
-        for record in records {
+        for (record, &is_verified) in records.iter().zip(verified_flags.iter()) {
             let author: PeerId = record.op_ids().id.peer;
             // Own work goes the normal way, and the server does not forget what it wrote itself.
             let is_foreign = author != principal.peer_id && !is_reserved_server_peer(author);
             let is_consistent = validate_author(author, record).is_ok();
             if !is_foreign || !is_consistent || principal.role == PeerRole::ReadOnly {
                 return Err((SyncRejectReason::Unauthorized, "cannot be offered", false));
+            }
+            if self.retired_peers.contains(&author) {
+                return Err((
+                    SyncRejectReason::Unauthorized,
+                    "author peer has been permanently retired",
+                    false,
+                ));
             }
             if self.people.of_peer(author).is_none() {
                 return Err((
@@ -144,13 +212,8 @@ impl<P: RoomPolicy> Room<P> {
                     false,
                 ));
             }
-            if let Some(key) = self.config.signing_key {
-                let verified = proof_map
-                    .get(&record.op_ids())
-                    .is_some_and(|proof| {
-                        verify_record(&key, self.config.room_id, record, proof).unwrap_or(false)
-                    });
-                if !verified {
+            if self.config.signing_key.is_some() {
+                if !is_verified {
                     return Err((
                         SyncRejectReason::Unauthorized,
                         "invalid or missing operation signature",

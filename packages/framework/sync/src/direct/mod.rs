@@ -30,8 +30,10 @@ use convert::{from_crdt_value, map_op_id, map_reason, map_status, map_sync_error
 use entry::RoomEntry;
 use random::HostRandom;
 
-/// Maximum sync frame payload bytes accepted when decoding inbound sync frames (`4 MiB`).
-const MAX_INBOUND_SYNC_FRAME_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum single sync frame payload bytes accepted when decoding inbound sync frames (`16 MiB`,
+/// matching `nativeview_crdt::MAX_WIRE_BYTES` so default 4 MiB `SnapshotChunk` frames + header
+/// envelope are accepted cleanly).
+const MAX_INBOUND_SYNC_FRAME_BYTES: usize = nativeview_crdt::MAX_WIRE_BYTES;
 
 struct SyncEngineInner {
     next_id: u64,
@@ -413,6 +415,9 @@ impl SyncHybrid for DirectSyncEngine {
             let res = entry
                 .client
                 .handle_sync_bytes(bytes, MAX_INBOUND_SYNC_FRAME_BYTES, now_ms);
+            for ids in entry.client.take_refused() {
+                entry.text_history.forget(ids);
+            }
             let keys = entry.drain_dirty_key_names();
             let after = entry.standing();
             let has_out = !entry.client.sync_outbox.is_empty();

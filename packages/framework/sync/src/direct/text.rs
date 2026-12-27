@@ -30,13 +30,24 @@ impl DirectSyncEngine {
         if key.is_empty() {
             return Err(NvModStatus::InvalidArg);
         }
-        let (rev, status) = {
+        let (rev, status, mutated) = {
             let mut st = self.lock_inner();
             let entry = st
                 .rooms
                 .get_mut(&room.raw())
                 .ok_or(NvModStatus::NullHandle)?;
+            for ids in entry.client.take_refused() {
+                entry.text_history.forget(ids);
+            }
             let state_key = entry.record_key_name(key);
+            if ops.is_empty() {
+                let rev = entry
+                    .client
+                    .doc()
+                    .slot_for_key(state_key)
+                    .map_or(0, |slot| entry.client.doc().text_revision(slot).raw());
+                return Ok(rev);
+            }
             let mut step = Step::default();
             entry
                 .client
@@ -68,9 +79,7 @@ impl DirectSyncEngine {
                     Ok::<(), SyncError>(())
                 })
                 .map_err(map_sync_error)?;
-            if !ops.is_empty() {
-                entry.text_history.record(step, join);
-            }
+            entry.text_history.record(step, join);
             entry
                 .client
                 .doc_mut()
@@ -80,15 +89,17 @@ impl DirectSyncEngine {
                 .doc()
                 .slot_for_key(state_key)
                 .map_or(0, |slot| entry.client.doc().text_revision(slot).raw());
-            (rev, map_status(entry.client.status()))
+            (rev, map_status(entry.client.status()), true)
         };
-        let _ = push_sync_doc_changed(RoomDirtyEvent {
-            room_id: room.raw(),
-            changed_keys: vec![key.to_owned()],
-            status,
-        });
-        if matches!(status, RoomStatus::Connected | RoomStatus::Syncing) {
-            let _ = push_sync_outbound_ready(room.raw(), false);
+        if mutated {
+            let _ = push_sync_doc_changed(RoomDirtyEvent {
+                room_id: room.raw(),
+                changed_keys: vec![key.to_owned()],
+                status,
+            });
+            if matches!(status, RoomStatus::Connected | RoomStatus::Syncing) {
+                let _ = push_sync_outbound_ready(room.raw(), false);
+            }
         }
         Ok(rev)
     }
@@ -205,20 +216,15 @@ impl DirectSyncEngine {
         }
         let st = self.lock_inner();
         let entry = st.rooms.get(&room.raw()).ok_or(NvModStatus::NullHandle)?;
-        let Some(text) = entry.client.doc().read_text(StateKey::of(key)) else {
-            return Ok(SyncTextAnchor {
-                peer_id: 0,
-                seq: 0,
-                side: 0,
-            });
-        };
         let bias = match bias {
             SyncAnchorBias::Before => AnchorBias::Left,
             SyncAnchorBias::After => AnchorBias::Right,
         };
-        let anchor = text
-            .anchor(offset as usize, bias)
-            .map_err(|e| map_sync_error(SyncError::Text(e)))?;
+        let anchor = entry
+            .client
+            .doc()
+            .text_anchor(StateKey::of(key), offset as usize, bias)
+            .map_err(map_sync_error)?;
         Ok(to_sync_anchor(anchor))
     }
 
@@ -255,6 +261,9 @@ impl DirectSyncEngine {
                 .rooms
                 .get_mut(&room.raw())
                 .ok_or(NvModStatus::NullHandle)?;
+            for ids in entry.client.take_refused() {
+                entry.text_history.forget(ids);
+            }
             let acted = if redo {
                 entry.client.redo(&mut entry.text_history, now_ms)
             } else {
@@ -278,14 +287,26 @@ impl DirectSyncEngine {
     }
 
     pub(super) fn text_can_undo_impl(&self, room: SyncRoomHandle) -> Result<bool, NvModStatus> {
-        let st = self.lock_inner();
-        let entry = st.rooms.get(&room.raw()).ok_or(NvModStatus::NullHandle)?;
+        let mut st = self.lock_inner();
+        let entry = st
+            .rooms
+            .get_mut(&room.raw())
+            .ok_or(NvModStatus::NullHandle)?;
+        for ids in entry.client.take_refused() {
+            entry.text_history.forget(ids);
+        }
         Ok(entry.text_history.can_undo())
     }
 
     pub(super) fn text_can_redo_impl(&self, room: SyncRoomHandle) -> Result<bool, NvModStatus> {
-        let st = self.lock_inner();
-        let entry = st.rooms.get(&room.raw()).ok_or(NvModStatus::NullHandle)?;
+        let mut st = self.lock_inner();
+        let entry = st
+            .rooms
+            .get_mut(&room.raw())
+            .ok_or(NvModStatus::NullHandle)?;
+        for ids in entry.client.take_refused() {
+            entry.text_history.forget(ids);
+        }
         Ok(entry.text_history.can_redo())
     }
 }

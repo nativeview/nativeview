@@ -12,7 +12,7 @@ use crate::error::SyncError;
 use crate::presence::{PresenceIngestOutcome, seq_is_newer};
 use crate::wire::{
     PresenceFrameView, PresenceOp, SYNC_FLAG_AUTHORITATIVE_OVERRIDE, SYNC_FLAG_HAS_PROOFS,
-    SnapshotReassembler, SyncBody, SyncFrame,
+    SYNC_FLAG_PEER_RETIRED, SnapshotReassembler, SyncBody, SyncFrame,
 };
 
 /// Maximum concurrent in-flight broker chunked snapshot transfers tracked per room.
@@ -105,12 +105,45 @@ impl<P: RoomPolicy> Room<P> {
             _ => return Ok(None),
         };
         self.announce_new(delta.records.iter().map(|rec| rec.op_ids().id.peer));
+        let vv_before = (flags & SYNC_FLAG_PEER_RETIRED != 0)
+            .then(|| self.doc.version_vector_digest());
         // The origin node names operations it did not pass on (`CrdtRecord::Skipped`), so a gap here
         // means that a packet between the nodes got lost, which the next resync has to repair.
         let applied = self
             .doc
             .apply_delta_with_frontier(&delta, now_ms, is_catchup)?;
-        if applied == 0 {
+        let mut retired_changed = false;
+        if (flags & SYNC_FLAG_PEER_RETIRED) != 0 {
+            let lost: Vec<nativeview_crdt::text::IdSpan> = delta
+                .records
+                .iter()
+                .filter_map(|rec| match rec {
+                    nativeview_crdt::CrdtRecord::Skipped { ids }
+                        if ids.id.peer != self.config.server_peer_id
+                            && ids.id.peer != nativeview_crdt::PeerId::SEED
+                            && ids.id.peer.as_u64() < super::RESERVED_SERVER_NODE_PEER_MIN =>
+                    {
+                        Some(*ids)
+                    }
+                    _ => None,
+                })
+                .collect();
+            for span in &lost {
+                if self.retired_peers.insert(span.id.peer) {
+                    retired_changed = true;
+                }
+            }
+            if self.doc.close_lost_peer_gaps(&lost) > 0 {
+                retired_changed = true;
+            }
+            if vv_before.is_some_and(|before| before != self.doc.version_vector_digest()) {
+                retired_changed = true;
+            }
+            if retired_changed {
+                self.state_epoch_bump = self.state_epoch_bump.wrapping_add(1);
+            }
+        }
+        if applied == 0 && !retired_changed {
             return Ok(None);
         }
         // Every node has an epoch of its own, and everyone here goes by this one's.
@@ -150,10 +183,13 @@ impl<P: RoomPolicy> Room<P> {
             };
             bytes = Bytes::from(outgoing.encode_snapshot(self.config.max_snapshot_bytes)?);
         }
+        let max_payload = nativeview_crdt::MAX_WIRE_BYTES
+            .saturating_sub(crate::wire::frame::SNAPSHOT_CHUNK_HEADER_OVERHEAD);
         let chunk_limit = self
             .config
             .snapshot_chunk_bytes
             .min(self.config.max_delta_bytes)
+            .min(max_payload)
             .max(256);
         let is_override = (flags & SYNC_FLAG_AUTHORITATIVE_OVERRIDE) != 0;
         let cap = self.config.per_peer_outbox_cap;

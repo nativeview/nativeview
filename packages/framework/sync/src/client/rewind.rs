@@ -205,6 +205,31 @@ impl SyncClient {
             }
         }
 
+        // Before resetting local state for takeover, surface any watched optimistic block whose
+        // creation op was skipped/refused in the takeover snapshot (`judged` but not `kept`) and
+        // has non-empty text in its slot so the author never loses words silently across takeover.
+        let takeover_orphans: Vec<(OpId, StateKey, String)> = self
+            .watched_block_texts
+            .iter()
+            .filter(|&(&op, _)| judged.outside(IdSpan::new(op, 1)).is_empty() && !kept.has_id(op))
+            .map(|(&op, &key)| {
+                let text = self
+                    .doc
+                    .read_text(key)
+                    .map_or_else(String::new, |t| t.as_str().to_owned());
+                (op, key, text)
+            })
+            .collect();
+        for (block_op, text_key, text) in takeover_orphans {
+            self.watched_block_texts.remove(&block_op);
+            self.note_rejected_block_text(
+                block_op,
+                text_key,
+                text,
+                crate::wire::SyncRejectReason::ConflictRejected,
+            );
+        }
+
         self.doc.reset_all_slots_keep_clock();
         self.optimistic_backups.clear();
         self.pending_records.clear();
@@ -412,7 +437,50 @@ impl SyncClient {
                     proofs.push(*sub_proof);
                 }
             } else {
-                records.push(rec);
+                // Fallback for partial-overlap sliced records (e.g. backup already had `1..=2` of
+                // a server-signed `1..=5` text insert, so `set_aside` holds `3..=5`): find one or
+                // more original server-signed records covering `start_seq..end_excl` and send them
+                // intact with their proofs; `Room::handle_offer` verifies the original HMAC before
+                // slicing via `unjudged_parts`.
+                let mut covering: Vec<&(CrdtRecord, crate::room::OpProof)> = Vec::new();
+                let mut covered_until = start_seq;
+                if let Some((k, val)) = self
+                    .signed_records
+                    .range(..=(peer, start_seq, u32::MAX))
+                    .next_back()
+                    && k.0 == peer
+                    && let Some(end) = k.1.checked_add(u64::from(k.2))
+                    && end > start_seq
+                {
+                    covering.push(val);
+                    covered_until = end;
+                }
+                if covered_until < end_excl {
+                    for (k, val) in self
+                        .signed_records
+                        .range((peer, start_seq.saturating_add(1), 0)..)
+                        .take_while(|(k, _)| k.0 == peer && k.1 < end_excl)
+                    {
+                        if k.1 <= covered_until
+                            && let Some(end) = k.1.checked_add(u64::from(k.2))
+                            && end > covered_until
+                        {
+                            covering.push(val);
+                            covered_until = end;
+                            if covered_until >= end_excl {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if covered_until >= end_excl && !covering.is_empty() {
+                    for (orig_rec, orig_proof) in covering {
+                        records.push(orig_rec.clone());
+                        proofs.push(*orig_proof);
+                    }
+                } else {
+                    records.push(rec);
+                }
             }
         }
         let offer = NvCrdtDelta::new(self.peer_id, VersionVector::new(), records).with_units(units);

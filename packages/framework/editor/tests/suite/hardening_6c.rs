@@ -169,3 +169,38 @@ fn rejected_block_creation_surfaces_orphaned_text_notification() {
     assert_eq!(orphans[0].text, "optimistic draft");
     assert_eq!(orphans[0].reason, SyncRejectReason::Unauthorized);
 }
+
+#[test]
+fn typing_into_newly_created_block_before_refusal_arrives_surfaces_orphaned_words() {
+    let mut desk = Desk::with_policy(1, 1, RefuseNewBlocks);
+    // Unit 1: create empty block (refused by `RefuseNewBlocks` because it's an RgaInsert).
+    let block = desk.act(0, |e, c, now| e.insert_block(c, now, None, TEXT, ""));
+    // Units 2 & 3: before hearing refusal, author types into that new block (Text ops are accepted!).
+    let p1 = desk.act(0, |e, c, now| {
+        e.insert_text(c, now, Position::new(block, 0), "words typed ", true)
+    });
+    let _p2 = desk.act(0, |e, c, now| {
+        e.insert_text(c, now, p1, "before refusal", true)
+    });
+    desk.sync();
+
+    // Document has no visible block, yet the author is notified of the exact orphaned words.
+    assert!(desk.texts(0).is_empty());
+    let sid = desk.people[0].sid;
+    let orphans = desk.hub.client_mut(sid).expect("client").take_orphaned_texts();
+    assert_eq!(orphans.len(), 1);
+    assert_eq!(orphans[0].text_key, StateKey(block.text));
+    assert_eq!(orphans[0].text, "words typed before refusal");
+    assert_eq!(orphans[0].reason, SyncRejectReason::Unauthorized);
+
+    // An empty refused block with nothing typed emits ZERO false-positive notifications.
+    let _empty = desk.act(0, |e, c, now| e.insert_block(c, now, None, TEXT, ""));
+    desk.sync();
+    assert!(
+        desk.hub
+            .client_mut(sid)
+            .expect("client")
+            .take_orphaned_texts()
+            .is_empty()
+    );
+}
