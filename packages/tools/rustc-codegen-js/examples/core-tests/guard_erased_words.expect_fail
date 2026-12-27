@@ -1,0 +1,9 @@
+guard_erased_words.rs:16:
+guard_erased_words.rs:24:
+guard_erased_words.rs:25:
+JavaScript-resident
+String
+Rc<u32>
+Payload
+Box::into_raw
+*mut ()

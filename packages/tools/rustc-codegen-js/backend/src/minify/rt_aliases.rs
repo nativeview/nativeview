@@ -103,6 +103,7 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "overwrite",
     "b64",
     "b64a",
+    "utf8",
     "lin_alloc",
     "lin_alloc_zeroed",
     "lin_dealloc",

@@ -5,7 +5,7 @@ use rustc_middle::mir::interpret::Allocation;
 use rustc_middle::ty::{self, Ty};
 use rustc_span::Span;
 
-use super::{HOIST_STRING_BYTES, maybe_hoist_b64_str, maybe_hoist_const, read_alloc, zombie};
+use super::{HOIST_STRING_BYTES, maybe_hoist_const, read_alloc, zombie};
 use crate::cgu::CguCx;
 use crate::item::ZombieLog;
 use crate::jsast::{self, Expr};
@@ -84,8 +84,7 @@ pub(super) fn slice_expr<'tcx>(
         );
     }
     let can_hoist = immutable && element_ty.is_freeze(tcx, typing_env());
-    if let Some(encoded) = super::raw::encode_u8_slice_b64(tcx, alloc, offset, element_ty, length) {
-        let buf = jsast::rt_call("b64a", vec![maybe_hoist_b64_str(cgu, encoded)]);
+    if let Some(buf) = super::bytes::array(cgu, alloc, offset, element_ty, length) {
         let fat = crate::ptr::fat_slice(buf, jsast::num(0), jsast::num(length as f64));
         return if can_hoist { maybe_hoist_const(cgu, fat, "const byte slice") } else { fat };
     }

@@ -57,6 +57,9 @@ stored inside byte-backed structs. Unhandled byte-reinterpretation patterns in O
 refused at run time with a message naming the operation, never miscompiled. `docs/CONTRACT.md`
 describes the value model, the pointer model, the backend options and each design decision.
 
+See [JavaScript storage and startup](docs/STATIC-STORAGE.md) for type-erased boxes and the
+repeatable Node `--jitless` startup benchmark.
+
 Known defects:
 
 - The emitted-JavaScript goldens in `examples/emit/` predate the move to the
