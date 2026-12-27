@@ -38,6 +38,8 @@ pub(crate) struct SourceEditing {
     answers: LocalSignal<u32>,
     /// Styles in the component that remain shared across variants.
     shared: LocalSignal<Vec<SourcePlace>>,
+    /// Customized library-copy origin badge for the selected component/recipe, if any.
+    customized: LocalSignal<Option<String>>,
     /// Inline "New variant" form visibility, draft name, in-flight lock, inline error, and input generation.
     adding_variant: LocalSignal<bool>,
     variant_submitting: LocalSignal<bool>,
@@ -60,6 +62,7 @@ impl SourceEditing {
             can_redo: LocalSignal::new(false),
             answers: LocalSignal::new(0),
             shared: LocalSignal::new(Vec::new()),
+            customized: LocalSignal::new(None),
             adding_variant: LocalSignal::new(false),
             variant_submitting: LocalSignal::new(false),
             variant_draft: LocalSignal::new(String::new()),
@@ -135,6 +138,11 @@ impl DevToolsState {
     /// Styles in the selected component that remain shared across variants.
     pub(crate) fn source_shared(&self) -> ReadSignal<Vec<SourcePlace>> {
         self.source.shared.read_only()
+    }
+
+    /// Origin label when the selected component/recipe is a customized library copy.
+    pub(crate) fn source_customized(&self) -> Option<String> {
+        self.source.customized.get()
     }
 
     /// Whether a new variant can be created for the selected node's component.
@@ -298,6 +306,9 @@ impl DevToolsState {
         self.steps_changed(&answer);
         self.status_error.set(None);
         self.source.shared.set(answer.shared.clone());
+        if answer.customized.is_some() {
+            self.source.customized.set(answer.customized.clone());
+        }
         self.source.is_building.set(answer.needs_build.is_some());
         let note = format_saved_note(&answer.saved, answer.needs_build.as_deref());
         self.status_note.set(note);
@@ -371,6 +382,7 @@ impl DevToolsState {
             self.source.of.set(Some(node));
             self.source.values.set(Vec::new());
             self.source.shared.set(Vec::new());
+            self.source.customized.set(None);
         }
         if self.source_fn().is_none() {
             self.source.values.set(source_values(&detail));
@@ -397,6 +409,7 @@ impl DevToolsState {
             if untrack(|| state.detail.with(|d| d.as_ref().map(|d| d.node_id))) == Some(node) {
                 state.source.values.set(source_values(&detail));
                 state.source.shared.set(answer.shared);
+                state.source.customized.set(answer.customized);
                 state.detail.set(Some(detail));
             }
         });

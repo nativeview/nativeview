@@ -123,7 +123,9 @@ pub(crate) fn resolve_imported_paths(
     }
 }
 
-fn find_imported_module_paths(
+/// Returns named import `(module_prefix, original_ident)` pairs and glob import module prefixes
+/// directly inside `[start..end)`.
+pub(crate) fn find_imported_module_paths(
     lex: &Lex<'_>,
     start: usize,
     end: usize,

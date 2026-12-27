@@ -202,6 +202,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             can_undo: true,
             can_redo: false,
             shared: vec![place(12, Some("TypedStyle::new().gap(4.0)"))],
+            customized: Some("Customized · nativeview-ui v0.1.0".into()),
         }),
         DevToolsResponse::ComponentPage(ComponentPageStatus {
             open: true,

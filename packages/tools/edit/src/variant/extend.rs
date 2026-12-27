@@ -2,7 +2,8 @@
 //! literal belongs to.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 
 use nativeview_view_syntax::{ByteSpan, Lex, LexTables, SyntaxError};
 
@@ -32,14 +33,29 @@ pub(crate) struct ExtendRecipePlan {
     pub(crate) file_changes: BTreeMap<PathBuf, Vec<Change>>,
 }
 
-/// Picks the primary non-boolean variant axis of `recipe` (`variant`, then `look`, then first).
+/// Returns `true` when `path` is an editable app Rust source file (`.rs` extension and not inside
+/// a `.nativeview/` metadata/base-snapshot directory).
+pub(crate) fn is_app_rust_path(path: &Path) -> bool {
+    path.extension() == Some(OsStr::new("rs"))
+        && !path
+            .components()
+            .any(|c| matches!(c, Component::Normal(s) if s == OsStr::new(".nativeview")))
+}
+
+/// Picks the primary non-boolean variant axis of `recipe` (`variant`, then `look`, then first
+/// non-`skin`/non-`size` axis). `skin` is an internal theme-tuning axis and `size` is a dimension
+/// axis, never a visual style variant axis.
 pub(crate) fn choose_primary_enum_axis(recipe: &ParsedRecipe) -> Option<&ParsedAxis> {
     recipe.variants_section.as_ref().and_then(|vs| {
         vs.axes
             .iter()
             .find(|a| !a.is_bool && a.name == "variant")
             .or_else(|| vs.axes.iter().find(|a| !a.is_bool && a.name == "look"))
-            .or_else(|| vs.axes.iter().find(|a| !a.is_bool))
+            .or_else(|| {
+                vs.axes
+                    .iter()
+                    .find(|a| !a.is_bool && a.name != "skin" && a.name != "size")
+            })
     })
 }
 
@@ -141,7 +157,7 @@ pub(crate) fn find_component_recipe(
     }
 
     for (path, doc) in project.documents() {
-        if path == def_path {
+        if path == def_path || !is_app_rust_path(path) {
             continue;
         }
         let Ok(tables) = LexTables::tokenize(doc.text()) else { continue };
@@ -203,30 +219,44 @@ pub(crate) fn plan_extend_recipe(
     let recipe_lex = recipe_tables.lex(&recipe_text);
 
     if let Some(axis) = choose_primary_enum_axis(recipe) {
-        extend_existing_axis(
-            project,
-            def_lex,
-            comp,
-            &found.path,
-            &recipe_lex,
-            recipe,
-            axis,
-            variant_name,
-            active_at_call,
-            call_site_present,
-        )
-    } else {
-        add_first_enum_axis_to_recipe(
-            project,
-            def_path,
-            def_lex,
-            comp,
-            &found.path,
-            &recipe_lex,
-            recipe,
-            variant_name,
-        )
+        // When the recipe's only non-bool axis uses an external library enum that the component
+        // does NOT accept as a prop (e.g. `ToastRecipe`'s `variant: ToastVariant` coming from
+        // `ToastItem` rather than a `ToastViewport` prop), add a fresh component-owned enum axis
+        // (such as `look`) instead of refusing on the external data enum.
+        let non_prop_external_axis = if let Some(ref explicit_ty) = axis.explicit_ty {
+            let simple_name = explicit_ty.rsplit("::").next().unwrap_or(explicit_ty).trim();
+            let required_arms: Vec<&str> = axis.arms.iter().map(|arm| arm.key.as_str()).collect();
+            resolve_project_enum(project, &found.path, &recipe_lex, explicit_ty, &required_arms)?
+                .is_none()
+                && resolve_component_axis_prop(def_lex, comp, recipe, axis, simple_name).is_none()
+        } else {
+            false
+        };
+        if !non_prop_external_axis {
+            return extend_existing_axis(
+                project,
+                def_lex,
+                comp,
+                &found.path,
+                &recipe_lex,
+                recipe,
+                axis,
+                variant_name,
+                active_at_call,
+                call_site_present,
+            );
+        }
     }
+    add_first_enum_axis_to_recipe(
+        project,
+        def_path,
+        def_lex,
+        comp,
+        &found.path,
+        &recipe_lex,
+        recipe,
+        variant_name,
+    )
 }
 
 /// Case B1 & B3: recipe already has an enum axis (generated or app-defined).
@@ -548,7 +578,10 @@ fn add_first_enum_axis_to_recipe(
 
     // Also update `<Recipe>Props { ... }` struct literals in every OTHER tracked project file.
     for (other_path, other_doc) in project.documents() {
-        if other_path == def_path || !other_doc.text().contains(&props_struct_name) {
+        if other_path == def_path
+            || !is_app_rust_path(other_path)
+            || !other_doc.text().contains(&props_struct_name)
+        {
             continue;
         }
         let Ok(other_tables) = LexTables::tokenize(other_doc.text()) else { continue };

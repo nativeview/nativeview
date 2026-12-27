@@ -143,6 +143,10 @@ pub struct SourceAnswer {
     /// (`TypedStyle` chains, helper functions, `const` styles, or dynamic `class:` / `style:`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared: Vec<SourcePlace>,
+    /// When the inspected component or recipe is a local copy from a library recorded under
+    /// `[ui.copied.*]` in `nativeview.toml`, describes its origin (e.g. `"Customized · nativeview-ui v0.1.0"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub customized: Option<String>,
 }
 
 /// Answer of an app that is asked itself.

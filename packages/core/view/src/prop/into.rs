@@ -126,6 +126,24 @@ pub mod markers {
     pub struct FnTextMarker<S>(PhantomData<fn() -> S>);
     /// Marker for closures returning `Option<S>`.
     pub struct FnOptTextMarker<S>(PhantomData<fn() -> S>);
+    /// Marker for static values converted via [`super::PropConvertFrom`].
+    pub struct ConvertStaticMarker<S>(PhantomData<fn() -> S>);
+    /// Marker for `Prop<S>` converted via [`super::PropConvertFrom`].
+    pub struct ConvertPropMarker<S>(PhantomData<fn() -> S>);
+    /// Marker for `Signal<S>` converted via [`super::PropConvertFrom`].
+    pub struct ConvertSignalMarker<S>(PhantomData<fn() -> S>);
+    /// Marker for `LocalSignal<S>` converted via [`super::PropConvertFrom`].
+    pub struct ConvertLocalSignalMarker<S>(PhantomData<fn() -> S>);
+    /// Marker for `ReadSignal<S>` converted via [`super::PropConvertFrom`].
+    pub struct ConvertReadSignalMarker<S>(PhantomData<fn() -> S>);
+    /// Marker for `Memo<S>` converted via [`super::PropConvertFrom`].
+    pub struct ConvertMemoMarker<S>(PhantomData<fn() -> S>);
+    /// Marker for `FieldSignal<S>` converted via [`super::PropConvertFrom`].
+    pub struct ConvertFieldSignalMarker<S>(PhantomData<fn() -> S>);
+    /// Marker for `CopyProp<S>` converted via [`super::PropConvertFrom`].
+    pub struct ConvertCopyPropMarker<S>(PhantomData<fn() -> S>);
+    /// Marker for `Fn() -> S` closures converted via [`super::PropConvertFrom`].
+    pub struct ConvertFnMarker<S>(PhantomData<fn() -> S>);
 }
 
 use markers::*;
@@ -359,5 +377,118 @@ impl<T: 'static, F: Fn() -> T + 'static> IntoProp<T, FnMarker> for F {
         T: Copy,
     {
         FastOp::fn_copy(self, write)
+    }
+}
+
+/// Opt-in value conversion enabling a downstream type `Self` (such as an app-owned opened variant
+/// enum) to accept static values, reactive handles (`Signal`, `LocalSignal`, `ReadSignal`, `Memo`,
+/// `FieldSignal`, `CopyProp`, `Prop`), and `Fn() -> S` closures of another type `S` anywhere a
+/// `Prop<Self>` is expected — without running afoul of Rust's orphan rules.
+///
+/// Implement this trait only between distinct types (`Self != S`).
+pub trait PropConvertFrom<S: 'static>: Sized + 'static {
+    /// Converts `src` into `Self`.
+    fn prop_convert_from(src: S) -> Self;
+}
+
+impl<T: PropConvertFrom<S>, S: 'static> IntoProp<T, ConvertStaticMarker<S>> for S {
+    const IS_STATIC: bool = true;
+
+    #[inline]
+    fn into_prop(self) -> Prop<T> {
+        Prop::Static(T::prop_convert_from(self))
+    }
+
+    #[inline]
+    fn into_static_or_prop(self) -> Result<T, Prop<T>> {
+        Ok(T::prop_convert_from(self))
+    }
+
+    #[inline]
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        T: Copy,
+    {
+        FastOp::static_copy(T::prop_convert_from(self), write)
+    }
+}
+
+impl<T: PropConvertFrom<S>, S: Clone + 'static> IntoProp<T, ConvertPropMarker<S>> for Prop<S> {
+    #[inline]
+    fn into_prop(self) -> Prop<T> {
+        match self {
+            Prop::Static(v) => Prop::Static(T::prop_convert_from(v)),
+            Prop::Signal(sig) => Prop::Derived(Box::new(move || T::prop_convert_from(sig.get()))),
+            Prop::Derived(func) => Prop::Derived(Box::new(move || T::prop_convert_from(func()))),
+        }
+    }
+}
+
+impl<T: PropConvertFrom<S>, S: FlatStateOwned + Clone> IntoProp<T, ConvertSignalMarker<S>>
+    for Signal<S>
+{
+    #[inline]
+    fn into_prop(self) -> Prop<T> {
+        let sig = self.read_only();
+        Prop::Derived(Box::new(move || T::prop_convert_from(sig.get())))
+    }
+}
+
+impl<T: PropConvertFrom<S>, S: Clone + 'static> IntoProp<T, ConvertLocalSignalMarker<S>>
+    for LocalSignal<S>
+{
+    #[inline]
+    fn into_prop(self) -> Prop<T> {
+        let sig = self.read_only();
+        Prop::Derived(Box::new(move || T::prop_convert_from(sig.get())))
+    }
+}
+
+impl<T: PropConvertFrom<S>, S: Clone + 'static> IntoProp<T, ConvertReadSignalMarker<S>>
+    for ReadSignal<S>
+{
+    #[inline]
+    fn into_prop(self) -> Prop<T> {
+        Prop::Derived(Box::new(move || T::prop_convert_from(self.get())))
+    }
+}
+
+impl<T: PropConvertFrom<S>, S: Clone + 'static> IntoProp<T, ConvertMemoMarker<S>> for Memo<S> {
+    #[inline]
+    fn into_prop(self) -> Prop<T> {
+        let sig = self.read_only();
+        Prop::Derived(Box::new(move || T::prop_convert_from(sig.get())))
+    }
+}
+
+impl<T: PropConvertFrom<S>, S: Clone + 'static> IntoProp<T, ConvertFieldSignalMarker<S>>
+    for FieldSignal<S>
+{
+    #[inline]
+    fn into_prop(self) -> Prop<T> {
+        let sig = self.read_only();
+        Prop::Derived(Box::new(move || T::prop_convert_from(sig.get())))
+    }
+}
+
+impl<T: PropConvertFrom<S>, S: Clone + 'static> IntoProp<T, ConvertCopyPropMarker<S>>
+    for CopyProp<S>
+{
+    #[inline]
+    fn into_prop(self) -> Prop<T> {
+        if self.is_reactive() {
+            Prop::Derived(Box::new(move || T::prop_convert_from(self.get())))
+        } else {
+            Prop::Static(T::prop_convert_from(self.get()))
+        }
+    }
+}
+
+impl<T: PropConvertFrom<S>, S: 'static, F: Fn() -> S + 'static> IntoProp<T, ConvertFnMarker<S>>
+    for F
+{
+    #[inline]
+    fn into_prop(self) -> Prop<T> {
+        Prop::Derived(Box::new(move || T::prop_convert_from(self())))
     }
 }
