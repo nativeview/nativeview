@@ -8,5 +8,6 @@ mod common;
 
 mod action;
 mod form_and_lifecycle;
+mod infinite;
 mod suspense;
 mod zero_alloc;

@@ -4,7 +4,11 @@
 
 mod adversarial;
 mod cache;
+mod infinite_entity_outbox;
 mod persist_sync;
+#[cfg(nv_workspace_snippets)]
+#[path = "../../../../../examples/nativeview-docs-site/snippets/query.rs"]
+mod quickstart_snippet;
 mod regression;
 mod ssr_stream;
 mod stream_pending;
