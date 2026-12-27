@@ -11,9 +11,11 @@
 //!    app boilerplate and 0 steady-state heap allocations.
 
 use std::cell::Cell;
+use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use nativeview_abi::{xxh64, InteractionEvent, NvDirectHostEnv, ValidatedEvent};
+use nativeview_abi::{xxh64, InteractionEvent, NvDirectHostEnv, SurfaceToken, ValidatedEvent};
 use nativeview_app::{try_use_direct_host, DirectHostHandle};
 use nativeview_engine::ext::input::{Disposition, InputInterceptor, InputPriority};
 use nativeview_store::{NodeId, Transaction};
@@ -25,6 +27,9 @@ use nativeview_view::{
 use crate::press::{
     consume_runtime_haptic_handled, dispatch_haptic_event, HAPTICS_INPUT_KINDS,
     HAPTICS_SCROLL_KINDS,
+};
+use crate::spec::{
+    HapticsService, ImpactStyle, InteractionHaptic, NotificationHaptic,
 };
 use crate::table::{
     node_haptic_packed, pack_haptic_trigger, Haptic, HapticTrigger, PressHaptic, PressPhase,
@@ -308,5 +313,113 @@ impl NodeHapticExt for LeafNode {
     #[inline]
     fn haptic_for<M>(self, trigger: HapticTrigger, style: impl IntoProp<PressHaptic, M>) -> Self {
         self.with(haptic_modifier(trigger, style))
+    }
+}
+
+/// Scope-owned imperative haptics handle returned by [`use_haptics`].
+///
+/// Dispatches through the active surface's [`DirectHostHandle`] (`DirectHapticsClient`) on every
+/// native and Web host, falling back to a scoped `Arc<HapticsService>` context (used in headless
+/// unit tests with [`crate::MemoryHaptics`]) and finally to the process-wide
+/// `DirectHapticsClient::for_surface(SurfaceToken::NULL)` for standalone native apps without an
+/// explicit `DirectHostHandle` binding.
+#[derive(Clone)]
+pub struct ViewHaptics {
+    host: Option<DirectHostHandle>,
+    service: Option<Arc<HapticsService>>,
+}
+
+impl fmt::Debug for ViewHaptics {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ViewHaptics")
+            .field("has_host", &self.host.is_some())
+            .field("has_service", &self.service.is_some())
+            .finish()
+    }
+}
+
+impl ViewHaptics {
+    #[inline]
+    fn dispatch<F, G>(&self, direct_op: F, service_op: G)
+    where
+        F: FnOnce(&DirectHapticsClient),
+        G: FnOnce(&HapticsService),
+    {
+        if let Some(host) = &self.host
+            && host.peek_env().is_some()
+            && let Some(client) = host.client::<DirectHapticsClient>()
+        {
+            direct_op(&client);
+            return;
+        }
+        if let Some(svc) = &self.service {
+            service_op(svc);
+            return;
+        }
+        if let Some(client) = DirectHapticsClient::for_surface(SurfaceToken::NULL) {
+            direct_op(&client);
+        }
+    }
+
+    /// Fires a physical impact haptic pulse (`Light`, `Medium`, `Heavy`, `Soft`, `Rigid`).
+    #[inline]
+    pub fn impact(&self, style: ImpactStyle) {
+        self.dispatch(
+            |c| {
+                let _ = c.impact(style);
+            },
+            |s| {
+                let _ = s.impact(style);
+            },
+        );
+    }
+
+    /// Fires a subtle selection-change tick haptic.
+    #[inline]
+    pub fn selection(&self) {
+        self.dispatch(
+            |c| {
+                let _ = c.selection();
+            },
+            |s| {
+                let _ = s.selection();
+            },
+        );
+    }
+
+    /// Fires a semantic notification haptic (`Success`, `Warning`, `Error`).
+    #[inline]
+    pub fn notification(&self, kind: NotificationHaptic) {
+        self.dispatch(
+            |c| {
+                let _ = c.notification(kind);
+            },
+            |s| {
+                let _ = s.notification(kind);
+            },
+        );
+    }
+
+    /// Fires a semantic UI interaction haptic.
+    #[inline]
+    pub fn interaction(&self, kind: InteractionHaptic) {
+        self.dispatch(
+            |c| {
+                let _ = c.interaction(kind);
+            },
+            |s| {
+                let _ = s.interaction(kind);
+            },
+        );
+    }
+}
+
+/// Captures a [`ViewHaptics`] handle for imperative haptic pulses inside gesture, animation, or
+/// keyboard callbacks across Web, native hosts, and headless tests.
+#[must_use]
+pub fn use_haptics() -> ViewHaptics {
+    ViewHaptics {
+        host: try_use_direct_host(),
+        service: nativeview_reactive::try_use_context::<Arc<HapticsService>>(),
     }
 }

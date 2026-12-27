@@ -92,8 +92,8 @@ pub use table::{
 };
 #[cfg(feature = "view")]
 pub use view_ext::{
-    haptic_modifier, opt_press_haptic_modifier, press_haptic_modifier, HapticModifier,
-    NodeHapticExt,
+    haptic_modifier, opt_press_haptic_modifier, press_haptic_modifier, use_haptics, HapticModifier,
+    NodeHapticExt, ViewHaptics,
 };
 use nativeview_abi::{BatchError, NvModStatus};
 use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_HAPTICS};

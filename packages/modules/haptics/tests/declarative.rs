@@ -16,11 +16,12 @@ use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::{AppFrame, RuntimeApp, Viewport};
 use nativeview_haptics::{
     box_haptics_host_ops, install_haptics_runtime, node_haptic_for, pack_haptic_trigger,
-    unpack_haptic_trigger, Haptic, HapticStyle, HapticTrigger, HapticValue, HapticsBackend,
-    ImpactStyle, InteractionHaptic, MemoryHaptics, NodeHapticExt, NotificationHaptic, PressHaptic,
-    RecordedHaptic, NV_MOD_HAPTICS_SCHEMA_HASH, NV_MOD_HAPTICS_SERVICE_ID,
+    unpack_haptic_trigger, use_haptics, Haptic, HapticStyle, HapticTrigger, HapticValue,
+    HapticsBackend, HapticsService, ImpactStyle, InteractionHaptic, MemoryHaptics, NodeHapticExt,
+    NotificationHaptic, PressHaptic, RecordedHaptic, NV_MOD_HAPTICS_SCHEMA_HASH,
+    NV_MOD_HAPTICS_SERVICE_ID,
 };
-use nativeview_reactive::Signal;
+use nativeview_reactive::{provide_context, Signal};
 use nativeview_store::{ChangeSet, Length, NodeStore, NvTable};
 use nativeview_tables::tables::{Interaction, Layout};
 use nativeview_test_support::count_allocs;
@@ -571,4 +572,73 @@ fn warm_declarative_press_and_prepare_are_zero_alloc_and_scale_to_10k_nodes() {
     });
     assert_eq!(view_allocs, 0, "steady-state ViewHapticInterceptor press + prepare must allocate 0 bytes");
     rapp.bind_direct_host(None);
+}
+
+#[test]
+fn use_haptics_dispatches_via_direct_host_context_fallback_and_zero_alloc() {
+    // 1. No host or service context -> safe no-op.
+    let noop = use_haptics();
+    noop.impact(ImpactStyle::Light);
+    noop.selection();
+    noop.notification(NotificationHaptic::Success);
+    noop.interaction(InteractionHaptic::ToggleOn);
+
+    // 2. DirectHostHandle takes precedence; unbinding falls back to scoped HapticsService context.
+    let host_mem = Arc::new(MemoryHaptics::new());
+    let ctx_mem = Arc::new(MemoryHaptics::new());
+    let env = MockDirectEnv::new(Arc::clone(&host_mem) as Arc<dyn HapticsBackend>);
+    let ctx_svc = Arc::new(HapticsService::new(Arc::clone(&ctx_mem)));
+    let handle_slot = Rc::new(std::cell::RefCell::new(None));
+    let handle_out = Rc::clone(&handle_slot);
+
+    let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        provide_context(Arc::clone(&ctx_svc));
+        *handle_slot.borrow_mut() = Some(use_haptics());
+        Node::new()
+    });
+    let mut app = ReactiveRuntimeApp::new(surface);
+    app.bind_direct_host(Some(env.env(1)));
+    let _ = app.render_frame(FrameId(1));
+
+    let h = handle_out.borrow().clone().expect("use_haptics captured in view");
+    h.impact(ImpactStyle::Medium);
+    h.selection();
+    h.notification(NotificationHaptic::Warning);
+    h.interaction(InteractionHaptic::ToggleOn);
+    assert_eq!(
+        host_mem.log(),
+        vec![
+            RecordedHaptic::Impact(ImpactStyle::Medium),
+            RecordedHaptic::Selection,
+            RecordedHaptic::Notification(NotificationHaptic::Warning),
+            RecordedHaptic::Interaction(InteractionHaptic::ToggleOn),
+        ]
+    );
+    assert!(ctx_mem.log().is_empty());
+
+    // Unbind direct host -> same handle transparently falls back to scoped HapticsService context.
+    app.bind_direct_host(None);
+    h.impact(ImpactStyle::Soft);
+    h.interaction(InteractionHaptic::ToggleOff);
+    assert_eq!(
+        ctx_mem.log(),
+        vec![
+            RecordedHaptic::Impact(ImpactStyle::Soft),
+            RecordedHaptic::Interaction(InteractionHaptic::ToggleOff),
+        ]
+    );
+
+    // 3. Steady-state direct-host dispatch allocates zero heap bytes.
+    let no_alloc = Arc::new(CountingNoAllocHaptics::default());
+    let env_na = MockDirectEnv::new(Arc::clone(&no_alloc) as Arc<dyn HapticsBackend>);
+    app.bind_direct_host(Some(env_na.env(2)));
+    h.impact(ImpactStyle::Light);
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..100 {
+            h.impact(ImpactStyle::Light);
+        }
+    });
+    assert_eq!(allocs, 0, "steady-state ViewHaptics::impact must allocate 0 bytes");
+    assert_eq!(no_alloc.plays.load(Ordering::Relaxed), 101);
+    app.bind_direct_host(None);
 }

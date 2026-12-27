@@ -26,7 +26,7 @@ native = []
 runtime = ["dep:nativeview-runtime"]
 # Opt-in `nativeview-view` node builder extension (`NodeHapticExt`, `haptic_modifier`) and
 # automatic once-per-`ReactiveSurface` Direct-FFI pre-dispatch interceptor.
-view = ["dep:nativeview-view", "dep:nativeview-app"]
+view = ["dep:nativeview-view", "dep:nativeview-app", "dep:nativeview-reactive"]
 # Opt-in NativeView DevTools haptics recorder/simulator plugin (`ViewDevToolsPlugin` + `NV02`).
 devtools = [
     "nativeview-engine/devtools",
