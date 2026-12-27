@@ -1,10 +1,11 @@
 //! Who is behind a transport session, and access that changes while people are connected.
 
 use bytes::Bytes;
+use nativeview_crdt::CrdtRecord;
 use nativeview_sync::{
-    Connection, OutboundChannel, OutboundPacket, PeerId, PeopleUpdate, Person, PersonId,
-    PresenceFrameView, RoomId, RoomPolicy, SaveMark, SavedRoom, SessionId, SyncBody, SyncFrame,
-    SyncOp,
+    Connection, OutboundChannel, OutboundPacket, PeerId, PeerRole, PeopleUpdate, Person, PersonId,
+    PresenceFrameView, RoomId, RoomPolicy, SaveMark, SavedRoom, SessionId, SyncBody, SyncDoc,
+    SyncError, SyncFrame, SyncOp, SyncRejectReason,
 };
 
 use super::encode::{encode_peer_left_bytes, notify_ui_presence, notify_ui_sync};
@@ -307,6 +308,151 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
             }
         }
         out
+    }
+
+    /// Applies mutations on behalf of an authenticated `person` (e.g. from a no-JS HTTP `POST`
+    /// `FormRoute` action), enforcing [`RoomPolicy::authorize`] and per-record judgment via
+    /// [`nativeview_sync::Room::commit_hosted_records`], attributing records to a peer owned by
+    /// `person`, announcing `People`, broadcasting accepted deltas to all CRDT peers & UI
+    /// subscribers, and publishing to any attached [`crate::broker::RoomBroker`].
+    ///
+    /// Peer slots are allocated and cached in `form_peers` ONLY after policy authorization
+    /// succeeds and at least one record is produced, so denied callers cannot exhaust peer slots.
+    pub fn mutate_room_doc_as(
+        &self,
+        room_id: RoomId,
+        person: &Person,
+        now_ms: u64,
+        f: impl FnOnce(&mut SyncDoc) -> Result<Vec<CrdtRecord>, SyncError>,
+        outbound: &mut Vec<(SessionId, OutboundPacket)>,
+    ) -> Result<usize, SyncServerError> {
+        let has_broker = self.has_broker();
+        let room = self
+            .shared
+            .get_room(room_id)
+            .ok_or(SyncServerError::RoomNotFound(room_id))?;
+        let mut frames = Vec::new();
+        let (accepted, people) = {
+            let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
+            let cached_peer = if person.is_anonymous() {
+                entry
+                    .anonymous_form_peer
+                    .filter(|&p| !entry.room.is_peer_retired(p))
+            } else {
+                entry
+                    .form_peers
+                    .get(person.id())
+                    .copied()
+                    .filter(|&p| !entry.room.is_peer_retired(p))
+            };
+            // Authorize BEFORE allocating a peer slot so denied or ReadOnly callers never
+            // consume host-peer offsets or slots.
+            let probe_peer = cached_peer.unwrap_or_else(|| entry.room.config().server_peer_id);
+            let probe_principal = entry
+                .room
+                .admit_hosted(person, probe_peer, PeerRole::ThinClient)?;
+            if probe_principal.role == PeerRole::ReadOnly {
+                return Err(SyncServerError::Sync(SyncError::Unauthorized(
+                    SyncRejectReason::Unauthorized,
+                )));
+            }
+            let (host_peer, principal) = match cached_peer {
+                Some(existing) => (existing, probe_principal),
+                None => {
+                    let allocated = self.shared.allocate_host_peer(&entry)?;
+                    let principal = entry
+                        .room
+                        .admit_hosted(person, allocated, PeerRole::ThinClient)?;
+                    if principal.role == PeerRole::ReadOnly {
+                        return Err(SyncServerError::Sync(SyncError::Unauthorized(
+                            SyncRejectReason::Unauthorized,
+                        )));
+                    }
+                    (allocated, principal)
+                }
+            };
+
+            let mut staging = entry.room.doc().clone_as_peer(host_peer);
+            let records = f(&mut staging)?;
+            let count = records.len();
+            if count == 0 {
+                return Ok(0);
+            }
+            let refused = entry.room.commit_hosted_records(
+                &principal,
+                records,
+                Vec::new(),
+                now_ms,
+                &mut frames,
+            )?;
+            if person.is_anonymous() {
+                entry.anonymous_form_peer = Some(host_peer);
+            } else {
+                entry.form_peers.insert(person.id().clone(), host_peer);
+            }
+            let people = entry.announce_people(room_id, has_broker);
+            let _ = entry.room.drain_all_outbound(outbound);
+            for bytes in &frames {
+                notify_ui_sync(&mut entry.ui_subs, bytes.clone(), None);
+            }
+            (count.saturating_sub(refused.len()), people)
+        };
+        if has_broker {
+            for bytes in people.into_iter().chain(frames) {
+                self.publish_broker_packet(RoomBrokerKind::CrdtDelta, room_id, &bytes);
+            }
+        }
+        Ok(accepted)
+    }
+
+    /// Permanently retires a departed `peer` in `room_id`, closing any causal gaps so subsequent
+    /// operations never stall waiting on lost sequences, forwarding the gap-closure delta to
+    /// hosted UI subscribers and any attached [`crate::broker::RoomBroker`], and cleaning any
+    /// cached form-action peer binding.
+    pub fn retire_room_peer(
+        &self,
+        room_id: RoomId,
+        peer: PeerId,
+        now_ms: u64,
+        outbound: &mut Vec<(SessionId, OutboundPacket)>,
+    ) -> Result<usize, SyncServerError> {
+        let has_broker = self.has_broker();
+        let room = self
+            .shared
+            .get_room(room_id)
+            .ok_or(SyncServerError::RoomNotFound(room_id))?;
+        let (closed_count, skipped_frame, had_active) = {
+            let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
+            let active_sid = entry
+                .room
+                .joined_sessions()
+                .find(|&sid| entry.room.peer_for_session(sid) == Some(peer));
+            let (closed, skipped_frame) = entry.room.retire_peer_with_frame(peer, now_ms)?;
+            entry.form_peers.retain(|_, &mut p| p != peer);
+            if entry.anonymous_form_peer == Some(peer) {
+                entry.anonymous_form_peer = None;
+            }
+            if let Some(sid) = active_sid {
+                entry.member_epochs.remove(&sid);
+                entry.notify_ui_left(room_id, peer, now_ms);
+                self.shared
+                    .drop_session_routes_locked(room_id, entry.room_gen, &[(sid, peer)]);
+            }
+            if let Some(ref frame) = skipped_frame {
+                notify_ui_sync(&mut entry.ui_subs, frame.clone(), None);
+            }
+            let _ = entry.room.drain_all_outbound(outbound);
+            (closed.len(), skipped_frame, active_sid.is_some())
+        };
+        if has_broker {
+            if let Some(frame) = skipped_frame {
+                self.publish_broker_packet(RoomBrokerKind::CrdtDelta, room_id, &frame);
+            }
+            if had_active {
+                self.publish_broker_peer_left(room_id, peer, now_ms);
+            }
+        }
+        Ok(closed_count)
     }
 
     /// Decides what happens to outgoing packets, for all at the same moment.

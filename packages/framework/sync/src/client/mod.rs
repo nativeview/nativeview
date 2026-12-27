@@ -70,6 +70,15 @@ pub struct OrphanedText {
     pub reason: SyncRejectReason,
 }
 
+/// Maximum server provenance proofs retained per [`SyncClient`] before evicting oldest entries.
+pub(crate) const MAX_CLIENT_OP_PROOFS: usize = 65_536;
+
+/// Maximum retained bytes for server provenance proofs and signed record copies per [`SyncClient`].
+pub(crate) const MAX_CLIENT_OP_PROOF_BYTES: usize = 8 * 1024 * 1024;
+
+/// Maximum optimistic block-text watches / rejected block records retained per [`SyncClient`].
+pub(crate) const MAX_WATCHED_BLOCK_TEXTS: usize = 1_024;
+
 /// Sans-I/O local-first multiplayer client state machine.
 pub struct SyncClient {
     pub(crate) room_id: RoomId,
@@ -101,6 +110,14 @@ pub struct SyncClient {
     /// Original server-signed records indexed by `(peer, seq, len)` so coalesced rewind offers
     /// preserve verifiable HMAC provenance.
     pub(crate) signed_records: BTreeMap<(u64, u64, u32), (CrdtRecord, OpProof)>,
+    /// Receive/insertion order for FIFO lockstep eviction of `op_proofs` and `signed_records`.
+    pub(crate) op_proof_order: VecDeque<IdSpan>,
+    /// Tracked retained bytes across `op_proofs` and `signed_records`.
+    pub(crate) op_proof_bytes: usize,
+    /// Maximum proof entries retained before oldest-first eviction.
+    pub(crate) max_op_proofs: usize,
+    /// Maximum retained bytes across `op_proofs` and `signed_records`.
+    pub(crate) max_op_proof_bytes: usize,
     /// In-flight reassembly buffer for chunked catch-up snapshots.
     pub(crate) pending_snapshot: Option<SnapshotReassembler>,
     /// Maximum total snapshot bytes this client will reassemble across chunks.
@@ -181,6 +198,10 @@ impl SyncClient {
             set_aside_units: Vec::new(),
             op_proofs: HashMap::new(),
             signed_records: BTreeMap::new(),
+            op_proof_order: VecDeque::new(),
+            op_proof_bytes: 0,
+            max_op_proofs: MAX_CLIENT_OP_PROOFS,
+            max_op_proof_bytes: MAX_CLIENT_OP_PROOF_BYTES,
             pending_snapshot: None,
             max_snapshot_bytes: DEFAULT_MAX_SNAPSHOT_BYTES,
             watched_block_texts: HashMap::new(),
@@ -224,12 +245,84 @@ impl SyncClient {
         self
     }
 
+    /// Configures maximum count and retained byte budget for server provenance proofs and signed
+    /// record copies (oldest entries are evicted first in FIFO receive order).
+    #[must_use]
+    pub fn with_op_proof_limits(mut self, max_proofs: usize, max_bytes: usize) -> Self {
+        self.max_op_proofs = max_proofs;
+        self.max_op_proof_bytes = max_bytes;
+        self
+    }
+
     /// Registers an optimistic block-creation operation (`block_op`) with the text slot key
     /// (`text_key`) where text for that block is written. If the room later refuses `block_op`,
     /// any text typed into `text_key` is surfaced via [`Self::orphaned_texts`] instead of being
     /// silently lost.
     pub fn watch_block_text(&mut self, block_op: OpId, text_key: StateKey) {
+        if !self.watched_block_texts.contains_key(&block_op)
+            && self.watched_block_texts.len() >= MAX_WATCHED_BLOCK_TEXTS
+            && let Some(&oldest) = self
+                .watched_block_texts
+                .keys()
+                .min_by_key(|op| (op.seq, op.peer.0))
+        {
+            self.watched_block_texts.remove(&oldest);
+        }
         self.watched_block_texts.insert(block_op, text_key);
+    }
+
+    /// Records a rejected block's text key (bounded) and emits an [`OrphanedText`] notification
+    /// when `text` is non-empty, updating any existing entry for `(block_op, text_key)`.
+    pub(crate) fn note_rejected_block_text(
+        &mut self,
+        block_op: OpId,
+        text_key: StateKey,
+        text: String,
+        reason: SyncRejectReason,
+    ) {
+        if !self.rejected_block_texts.contains_key(&text_key)
+            && self.rejected_block_texts.len() >= MAX_WATCHED_BLOCK_TEXTS
+            && let Some(&oldest_key) = self
+                .rejected_block_texts
+                .iter()
+                .min_by_key(|(_, (op, _))| (op.seq, op.peer.0))
+                .map(|(k, _)| k)
+        {
+            self.rejected_block_texts.remove(&oldest_key);
+        }
+        self.rejected_block_texts
+            .insert(text_key, (block_op, reason));
+        if text.is_empty() {
+            return;
+        }
+        self.push_orphaned_text(block_op, text_key, text, reason);
+    }
+
+    fn push_orphaned_text(
+        &mut self,
+        block_op: OpId,
+        text_key: StateKey,
+        text: String,
+        reason: SyncRejectReason,
+    ) {
+        if let Some(existing) = self
+            .orphaned_texts
+            .iter_mut()
+            .find(|o| o.block_op == block_op && o.text_key == text_key)
+        {
+            existing.text = text;
+            existing.reason = reason;
+            return;
+        }
+        if self.orphaned_texts.len() >= MAX_WATCHED_BLOCK_TEXTS {
+            self.orphaned_texts.remove(0);
+        }
+        self.orphaned_texts.push(OrphanedText {
+            block_op,
+            text_key,
+            text,
+            reason,
+        });
     }
 
     /// Explicit notifications for text orphaned when an optimistic block creation was refused.
@@ -247,6 +340,12 @@ impl SyncClient {
     #[inline]
     pub fn op_proof_count(&self) -> usize {
         self.op_proofs.len()
+    }
+
+    /// Returns tracked retained bytes across stored provenance proofs and signed record copies.
+    #[inline]
+    pub fn op_proof_bytes(&self) -> usize {
+        self.op_proof_bytes
     }
 
     /// Mutably accesses stored server provenance proofs (e.g. for adversarial tamper testing).
@@ -267,20 +366,7 @@ impl SyncClient {
         if text.is_empty() {
             return;
         }
-        if let Some(existing) = self
-            .orphaned_texts
-            .iter_mut()
-            .find(|o| o.block_op == block_op && o.text_key == text_key)
-        {
-            existing.text = text;
-        } else {
-            self.orphaned_texts.push(OrphanedText {
-                block_op,
-                text_key,
-                text,
-                reason,
-            });
-        }
+        self.push_orphaned_text(block_op, text_key, text, reason);
     }
 
     /// Returns the target [`RoomId`].
@@ -454,6 +540,7 @@ impl SyncClient {
     pub fn disconnect(&mut self) {
         self.flush_local_deltas();
         self.throttler.mark_leaving();
+        self.pending_snapshot = None;
         self.presence.clear();
         if self.status != RoomStatus::Offline {
             self.sync_outbox.push_back(SyncFrame::new(
@@ -473,6 +560,7 @@ impl SyncClient {
     pub fn on_transport_lost(&mut self) {
         self.status = RoomStatus::Offline;
         self.behind = None;
+        self.pending_snapshot = None;
         self.presence.clear();
         self.pending_records.clear();
         self.sync_outbox.clear();
@@ -482,6 +570,7 @@ impl SyncClient {
     /// the current local frontier so anti-entropy catches up both local offline edits and missed
     /// remote mutations.
     pub fn on_reconnect(&mut self) {
+        self.pending_snapshot = None;
         self.pending_records.clear();
         self.presence.clear();
         self.connect();

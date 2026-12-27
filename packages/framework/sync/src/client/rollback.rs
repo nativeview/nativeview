@@ -76,6 +76,7 @@ impl SyncClient {
     /// `is_pending_ack` observers wake cleanly, and frees backups no longer in flight.
     pub(crate) fn confirm_ops_through(&mut self, acked_seq: u64) {
         self.judged_through = self.judged_through.max(acked_seq);
+        self.watched_block_texts.retain(|op, _| op.seq > acked_seq);
         let (confirmed, waiting): (Vec<_>, Vec<_>) = core::mem::take(&mut self.unacked_records)
             .into_iter()
             .partition(|rec| rec.op_ids().last().seq <= acked_seq);

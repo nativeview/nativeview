@@ -483,7 +483,9 @@ fn build_room_snapshot_bytes<P: RoomPolicy>(
             frame = frame.with_proofs(proofs);
         }
         let encoded = frame.encode_snapshot(cfg.max_snapshot_bytes)?;
-        let chunk_limit = cfg.snapshot_chunk_bytes.min(MAX_WIRE_BYTES).max(256);
+        let max_payload =
+            MAX_WIRE_BYTES.saturating_sub(nativeview_sync::wire::frame::SNAPSHOT_CHUNK_HEADER_OVERHEAD);
+        let chunk_limit = cfg.snapshot_chunk_bytes.min(max_payload).max(256);
         if encoded.len() <= chunk_limit {
             sync_frames.push(Bytes::from(encoded));
         } else {

@@ -523,6 +523,13 @@ impl<P: RoomPolicy> Room<P> {
         if records.is_empty() || self.peers.is_empty() {
             return Ok(());
         }
+        let proofs = match self.config.signing_key {
+            Some(key) => records
+                .iter()
+                .map(|r| auth::sign_record(&key, self.config.room_id, r))
+                .collect::<Result<Vec<_>, _>>()?,
+            None => Vec::new(),
+        };
         let delta = NvCrdtDelta::new(sender, self.doc.version_vector().clone(), records);
         let frame = SyncFrame::new(
             self.config.room_id,
@@ -530,7 +537,8 @@ impl<P: RoomPolicy> Room<P> {
                 room_epoch: self.room_epoch,
                 delta,
             },
-        );
+        )
+        .with_proofs(proofs);
         let bytes = frame.encode_bytes()?;
         let cap = self.config.per_peer_outbox_cap;
         for session in self.peers.values_mut() {

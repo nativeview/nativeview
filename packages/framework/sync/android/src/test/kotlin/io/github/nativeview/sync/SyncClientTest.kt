@@ -10,11 +10,14 @@ import io.github.nativeview.hybrid.RefusalReason
 import io.github.nativeview.hybrid.RoomAccess
 import io.github.nativeview.hybrid.RoomDirtyEvent
 import io.github.nativeview.hybrid.RoomStatus
+import io.github.nativeview.hybrid.SyncAnchorBias
 import io.github.nativeview.hybrid.SyncClient
 import io.github.nativeview.hybrid.SyncDirectConstants
 import io.github.nativeview.hybrid.SyncDocChangedEvent
+import io.github.nativeview.hybrid.SyncMarkExpand
 import io.github.nativeview.hybrid.SyncOpId
 import io.github.nativeview.hybrid.SyncPerson
+import io.github.nativeview.hybrid.SyncTextOp
 import io.github.nativeview.hybrid.SyncValue
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -246,6 +249,45 @@ class SyncClientTest {
                         val snap = client.exportSnapshot(alice)
                         client.ingestSyncFrame(bob, snap, 2_000L)
                         assertEquals(7L, client.counterValue(bob, "likes"))
+
+                        // Collaborative text: edits, marks, range diffs, anchors, undo/redo, convergence.
+                        val rev1 = client.textEdit(
+                            alice,
+                            "notes.body",
+                            listOf(SyncTextOp.Insert(0, "hello world")),
+                            false,
+                            2_100L,
+                        )
+                        assertEquals("hello world", client.textRead(alice, "notes.body"))
+                        val anchor = client.textAnchor(alice, "notes.body", 6, SyncAnchorBias.After)
+                        client.textEdit(
+                            alice,
+                            "notes.body",
+                            listOf(
+                                SyncTextOp.Insert(0, "say "),
+                                SyncTextOp.Mark(4, 9, 1, SyncMarkExpand.After, SyncValue.Bool(true)),
+                            ),
+                            false,
+                            2_110L,
+                        )
+                        assertEquals("say hello world", client.textRead(alice, "notes.body"))
+                        val resolved = client.textResolveAnchor(alice, "notes.body", anchor)
+                        assertNotNull(resolved)
+                        assertEquals(10, resolved!!.offset)
+                        assertEquals(false, resolved.gone)
+                        val marks = client.textMarks(alice, "notes.body", 0, 15)
+                        assertEquals(1, marks.size)
+                        assertEquals(SyncMarkExpand.After, marks[0].expand)
+                        val tdelta = client.textChangesSince(alice, "notes.body", rev1)
+                        assertTrue(tdelta.changes.size >= 2)
+                        assertTrue(client.textCanUndo(alice))
+                        assertTrue(client.textUndo(alice, 2_120L))
+                        assertEquals("hello world", client.textRead(alice, "notes.body"))
+                        assertTrue(client.textCanRedo(alice))
+                        assertTrue(client.textRedo(alice, 2_130L))
+                        assertEquals("say hello world", client.textRead(alice, "notes.body"))
+                        client.ingestSyncFrame(bob, client.exportSnapshot(alice), 2_140L)
+                        assertEquals("say hello world", client.textRead(bob, "notes.body"))
 
                         val meta = "alice".toByteArray(Charsets.UTF_8)
                         client.setPresenceMeta(alice, meta)

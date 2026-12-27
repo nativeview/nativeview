@@ -376,4 +376,42 @@ impl RoomHandle {
         };
         Some((at(&selection.anchor)?, at(&selection.head)?))
     }
+
+    /// Registers an optimistic block-creation op with its associated text slot key so that if the
+    /// room refuses the block, words typed into `text_key` surface via [`Self::orphaned_texts`].
+    pub fn watch_block_text(&self, block_op: OpId, text_key: StateKey) {
+        self.0.state.with(|st| {
+            if let SyncRoomBackend::Client(c) = &mut st.backend {
+                c.watch_block_text(block_op, text_key);
+            }
+        });
+    }
+
+    /// Returns pending orphaned-block text diagnostics captured when optimistic block creation
+    /// was refused by room policy.
+    pub fn orphaned_texts(&self) -> Vec<crate::client::OrphanedText> {
+        self.0.state.with(|st| match &st.backend {
+            SyncRoomBackend::Client(c) => c.orphaned_texts().to_vec(),
+            SyncRoomBackend::InProcess(_) => Vec::new(),
+        })
+    }
+
+    /// Drains and returns all pending orphaned-block text diagnostics, waking UI observers if any
+    /// were drained.
+    pub fn take_orphaned_texts(&self) -> Vec<crate::client::OrphanedText> {
+        let (out, wake) = self.0.state.with(|st| {
+            let out = match &mut st.backend {
+                SyncRoomBackend::Client(c) => c.take_orphaned_texts(),
+                SyncRoomBackend::InProcess(_) => Vec::new(),
+            };
+            let wake = (!out.is_empty())
+                .then(|| st.sync_versions_and_pick_wake(false))
+                .flatten();
+            (out, wake)
+        });
+        if let Some(cb) = wake {
+            cb();
+        }
+        out
+    }
 }

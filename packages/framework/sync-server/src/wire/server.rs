@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use nativeview_crdt::CrdtRecord;
+use nativeview_crdt::{CrdtRecord, PeerId, VersionVector};
 use nativeview_sync::{
-    AllowAllPolicy, OutboundPacket, Person, PersonId, RoomId, RoomPolicy, SaveMark, SessionId,
-    SyncDoc, SyncError,
+    AllowAllPolicy, DocCompactionStats, OutboundPacket, Person, PersonId, RoomId, RoomPolicy,
+    SaveMark, SessionId, SyncDoc, SyncError,
 };
 use nativeview_wire::{NvWireServer, NvWireServerEvent, NvWireTransportKind};
 use nativeview_wire_core::NvWireKind;
@@ -294,6 +294,21 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
             self.ctx.flush_outbound(&mut outbound);
         }
         Ok(count)
+    }
+
+    /// Permanently retires a departed `peer` in `room_id` and flushes outbound packets.
+    pub fn retire_room_peer(&self, room_id: RoomId, peer: PeerId) -> Result<usize, SyncServerError> {
+        let mut outbound = Vec::new();
+        let closed = self.ctx.registry.retire_room_peer(room_id, peer, current_epoch_ms(), &mut outbound)?;
+        if !outbound.is_empty() {
+            self.ctx.flush_outbound(&mut outbound);
+        }
+        Ok(closed)
+    }
+
+    /// Compacts causally stable tombstones and delete logs inside `room_id`.
+    pub fn compact_room(&self, room_id: RoomId, undo_safe_frontier: &VersionVector) -> Result<DocCompactionStats, SyncServerError> {
+        self.ctx.registry.compact_room(room_id, undo_safe_frontier)
     }
 
     /// Asks the room policy again what people may do, after rights have changed, and tells them.

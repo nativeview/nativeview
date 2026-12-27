@@ -40,14 +40,26 @@ pub const SYNC_FLAG_HAS_PROOFS: u16 = 1 << 2;
 /// Flag bit 3: client `SyncDigest` explicitly confirms adoption of a full-snapshot takeover.
 pub const SYNC_FLAG_TAKEOVER_ADOPTED: u16 = 1 << 3;
 
+/// Flag bit 4: `Skipped` records in this `SyncDelta` close permanent causal gaps of a retired
+/// peer, authorizing replicas to drop `TextSeq` waiting operations blocked on those sequences.
+pub const SYNC_FLAG_PEER_RETIRED: u16 = 1 << 4;
+
 /// Bitmask of all defined `SyncFrame` flags.
 pub const SYNC_FLAGS_KNOWN_MASK: u16 = SYNC_FLAG_FULL_SNAPSHOT
     | SYNC_FLAG_AUTHORITATIVE_OVERRIDE
     | SYNC_FLAG_HAS_PROOFS
-    | SYNC_FLAG_TAKEOVER_ADOPTED;
+    | SYNC_FLAG_TAKEOVER_ADOPTED
+    | SYNC_FLAG_PEER_RETIRED;
 
 /// Maximum number of operation provenance proofs carried in one frame.
 pub const MAX_FRAME_PROOFS: usize = 65_536;
+
+/// Maximum number of chunks allowed in a single multi-frame snapshot transfer.
+pub const MAX_SNAPSHOT_CHUNKS: u32 = 4_096;
+
+/// Wire framing headroom reserved for a [`SyncBody::SnapshotChunk`] envelope so chunk payloads
+/// never push an encoded chunk frame above `MAX_WIRE_BYTES`.
+pub const SNAPSHOT_CHUNK_HEADER_OVERHEAD: usize = 64;
 
 /// Maximum UTF-8 byte length of a `SyncReject` detail message.
 pub const MAX_REJECT_DETAIL_BYTES: usize = 256;
@@ -420,8 +432,16 @@ impl SyncFrame {
             bytes: encoded.len(),
             max_bytes: max_snapshot_bytes,
         })?;
-        let limit = chunk_limit.clamp(256, MAX_WIRE_BYTES);
-        let total_chunks = encoded.len().div_ceil(limit) as u32;
+        let max_payload = MAX_WIRE_BYTES.saturating_sub(SNAPSHOT_CHUNK_HEADER_OVERHEAD);
+        let limit = chunk_limit.clamp(256, max_payload);
+        let total_chunks_usize = encoded.len().div_ceil(limit);
+        let total_chunks = u32::try_from(total_chunks_usize)
+            .ok()
+            .filter(|&n| n > 0 && n <= MAX_SNAPSHOT_CHUNKS)
+            .ok_or(SyncError::SnapshotTooLarge {
+                bytes: encoded.len(),
+                max_bytes: (MAX_SNAPSHOT_CHUNKS as usize).saturating_mul(limit),
+            })?;
         let mut out = Vec::with_capacity(total_chunks as usize);
         for (idx, slice) in encoded.chunks(limit).enumerate() {
             out.push(Self::encode_snapshot_chunk_slice(

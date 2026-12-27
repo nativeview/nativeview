@@ -89,16 +89,26 @@ impl SyncDoc {
             lost.extend(self.unobserved(span));
             cursor = cursor.saturating_add(u64::from(len));
         }
-        if !lost.is_empty() {
-            for payload in &mut self.payloads {
-                if let SyncSlotData::Text(slot) = &mut payload.data {
-                    slot.seq.close_lost_peer_gaps(&lost);
-                }
-            }
-        }
+        let _ = self.close_lost_peer_gaps(&lost);
         self.advance_causal_peer(peer, last_known);
         self.note_doc_reset();
         lost
+    }
+
+    /// Drops `TextSeq` waiting operations blocked on permanently lost `lost` spans across all
+    /// text slots. Only called for permanently retired peers (`SYNC_FLAG_PEER_RETIRED`), never
+    /// for ordinary refused-op `Skipped` records whose placeholders may arrive out of order.
+    pub(crate) fn close_lost_peer_gaps(&mut self, lost: &[IdSpan]) -> usize {
+        if lost.is_empty() {
+            return 0;
+        }
+        let mut dropped = 0usize;
+        for payload in &mut self.payloads {
+            if let SyncSlotData::Text(slot) = &mut payload.data {
+                dropped += slot.seq.close_lost_peer_gaps(lost);
+            }
+        }
+        dropped
     }
 
     /// Estimates the expansion work units of `records` in O(records), stopping early as soon as

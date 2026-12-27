@@ -9,7 +9,9 @@ import {
   RefusalReason,
   RoomAccess,
   RoomStatus,
+  SyncAnchorBias,
   SyncClient,
+  SyncMarkExpand,
   SyncMethods,
   decodeSyncValueWire,
   loadSyncWasm,
@@ -105,6 +107,50 @@ test('SyncClient.fromWasm + WasmServiceRouter run live CRDT, SyncValue tagged un
       client.ingestSyncFrame(bob, snap, 2_000n);
       assert.deepEqual(client.getLww(bob, 'v.text'), { tag: 'Text', value: 'Launch Plan' });
       assert.equal(client.counterValue(bob, 'likes'), 7n);
+
+      // 3b. Collaborative text: edits, marks, range diffs, anchors, undo/redo, convergence.
+      const rev1 = client.textEdit(
+        alice,
+        'notes.body',
+        [{ tag: 'Insert', at: 0, text: 'hello world' }],
+        false,
+        2_100n,
+      );
+      assert.equal(client.textRead(alice, 'notes.body'), 'hello world');
+      const anchor = client.textAnchor(alice, 'notes.body', 6, SyncAnchorBias.After);
+      client.textEdit(
+        alice,
+        'notes.body',
+        [
+          { tag: 'Insert', at: 0, text: 'say ' },
+          {
+            tag: 'Mark',
+            start: 4,
+            end: 9,
+            kind: 1,
+            expand: SyncMarkExpand.After,
+            value: { tag: 'Bool', value: true },
+          },
+        ],
+        false,
+        2_110n,
+      );
+      assert.equal(client.textRead(alice, 'notes.body'), 'say hello world');
+      const resolved = client.textResolveAnchor(alice, 'notes.body', anchor);
+      assert.deepEqual(resolved, { offset: 10, gone: false });
+      const marks = client.textMarks(alice, 'notes.body', 0, 15);
+      assert.equal(marks.length, 1);
+      assert.equal(marks[0]?.expand, SyncMarkExpand.After);
+      const delta = client.textChangesSince(alice, 'notes.body', rev1);
+      assert.ok(delta.changes.length >= 2);
+      assert.equal(client.textCanUndo(alice), true);
+      assert.equal(client.textUndo(alice, 2_120n), true);
+      assert.equal(client.textRead(alice, 'notes.body'), 'hello world');
+      assert.equal(client.textCanRedo(alice), true);
+      assert.equal(client.textRedo(alice, 2_130n), true);
+      assert.equal(client.textRead(alice, 'notes.body'), 'say hello world');
+      client.ingestSyncFrame(bob, client.exportSnapshot(alice), 2_140n);
+      assert.equal(client.textRead(bob, 'notes.body'), 'say hello world');
 
       // 4. Presence push events + burst stress (40 cursor updates).
       const pCtrl = new AbortController();

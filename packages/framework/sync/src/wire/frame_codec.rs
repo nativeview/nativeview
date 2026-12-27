@@ -6,9 +6,9 @@ use nativeview_crdt::{MAX_VV_ENTRIES, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId,
 use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireFrameRef, NvWireKind};
 
 use super::frame::{
-    AuthorityMode, MAX_FRAME_PROOFS, MAX_REJECT_DETAIL_BYTES, PeerRole, SYNC_FLAG_FULL_SNAPSHOT,
-    SYNC_FLAG_HAS_PROOFS, SYNC_FRAME_HEADER_LEN, SYNC_FRAME_VERSION, SyncBody, SyncFrame,
-    SyncFrameHeader, SyncOp,
+    AuthorityMode, MAX_FRAME_PROOFS, MAX_REJECT_DETAIL_BYTES, MAX_SNAPSHOT_CHUNKS, PeerRole,
+    SYNC_FLAG_FULL_SNAPSHOT, SYNC_FLAG_HAS_PROOFS, SYNC_FRAME_HEADER_LEN, SYNC_FRAME_VERSION,
+    SyncBody, SyncFrame, SyncFrameHeader, SyncOp,
 };
 use super::{SyncRejectReason, decode_people};
 use crate::error::SyncError;
@@ -41,11 +41,18 @@ impl SnapshotReassembler {
         payload: Vec<u8>,
         max_snapshot_bytes: usize,
     ) -> Result<Option<Vec<u8>>, SyncError> {
-        if total_chunks == 0 {
+        if total_chunks == 0 || total_chunks > MAX_SNAPSHOT_CHUNKS || chunk_index >= total_chunks {
             *slot = None;
-            return Err(SyncError::InvalidValue("snapshot total_chunks cannot be zero"));
+            return Err(SyncError::InvalidValue("invalid snapshot chunk header"));
         }
         let total_bytes_usize = total_bytes as usize;
+        if total_bytes_usize < SYNC_FRAME_HEADER_LEN
+            || (total_chunks as usize) > total_bytes_usize
+            || payload.is_empty()
+        {
+            *slot = None;
+            return Err(SyncError::InvalidValue("invalid snapshot chunk metadata"));
+        }
         if total_bytes_usize > max_snapshot_bytes {
             *slot = None;
             return Err(SyncError::SnapshotTooLarge {
@@ -53,12 +60,19 @@ impl SnapshotReassembler {
                 max_bytes: max_snapshot_bytes,
             });
         }
-        let reset = slot.as_ref().is_none_or(|p| {
-            p.transfer_id != transfer_id
-                || p.room_epoch != room_epoch
-                || p.total_chunks != total_chunks
-                || p.total_bytes != total_bytes
-        });
+        if let Some(p) = slot.as_ref()
+            && p.transfer_id == transfer_id
+            && p.room_epoch == room_epoch
+            && (p.total_chunks != total_chunks || p.total_bytes != total_bytes)
+        {
+            *slot = None;
+            return Err(SyncError::InvalidValue(
+                "conflicting snapshot transfer metadata",
+            ));
+        }
+        let reset = slot
+            .as_ref()
+            .is_none_or(|p| p.transfer_id != transfer_id || p.room_epoch != room_epoch);
         if reset {
             *slot = Some(Self {
                 room_epoch,
@@ -72,13 +86,22 @@ impl SnapshotReassembler {
         }
         let complete = {
             let Some(pending) = slot.as_mut() else {
-                unreachable!();
+                return Err(SyncError::InvalidValue(
+                    "missing snapshot reassembler state",
+                ));
             };
             let entry = pending
                 .chunks
                 .get_mut(chunk_index as usize)
                 .ok_or(SyncError::InvalidValue("snapshot chunk index out of range"))?;
-            if entry.is_none() {
+            if let Some(existing) = entry.as_ref() {
+                if existing.as_slice() != payload.as_slice() {
+                    *slot = None;
+                    return Err(SyncError::InvalidValue(
+                        "conflicting duplicate snapshot chunk",
+                    ));
+                }
+            } else {
                 let new_bytes = pending.received_bytes.saturating_add(payload.len());
                 if new_bytes > total_bytes_usize {
                     *slot = None;
@@ -241,7 +264,13 @@ impl SyncFrame {
                 let total_chunks = r.read_u32()?;
                 let total_bytes = r.read_u32()?;
                 let payload = r.read_bytes(max_delta_bytes.min(MAX_WIRE_BYTES))?.to_vec();
-                if total_chunks == 0 || chunk_index >= total_chunks {
+                if total_chunks == 0
+                    || total_chunks > MAX_SNAPSHOT_CHUNKS
+                    || chunk_index >= total_chunks
+                    || (total_bytes as usize) < SYNC_FRAME_HEADER_LEN
+                    || (total_chunks as usize) > (total_bytes as usize)
+                    || payload.is_empty()
+                {
                     return Err(SyncError::InvalidValue("invalid snapshot chunk indices"));
                 }
                 SyncBody::SnapshotChunk {

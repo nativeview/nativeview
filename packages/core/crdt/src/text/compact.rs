@@ -474,26 +474,34 @@ impl TextSeq {
         stats
     }
 
-    /// Drops waiting operations blocked on permanently lost operations `lost` of a departed peer.
+    /// Drops waiting operations blocked on permanently lost operations `lost` of a departed peer,
+    /// cascading transitively to operations waiting on any dropped waiting inserts.
     pub fn close_lost_peer_gaps(&mut self, lost: &[IdSpan]) -> usize {
         if self.waiting.is_empty() || lost.is_empty() { return 0; }
-        let mut dropped = 0usize;
+        let mut dead = crate::ranges::IdSet::default();
         for &span in lost {
-            let keys: Vec<IdKey> = self
-                .waiting
-                .range(key(span.id)..=key(span.last()))
-                .map(|(&k, _)| k)
-                .collect();
-            for k in keys {
-                if let Some(entries) = self.waiting.remove(&k) {
-                    for w in entries {
+            let live: crate::ranges::IdSet = self.store.surviving_subspans(span).into_iter().collect();
+            for gap in live.outside(span) { dead.insert(gap); }
+        }
+        let mut dropped = 0usize;
+        loop {
+            let mut next = Vec::new();
+            for queue in self.waiting.values_mut() {
+                queue.retain(|w| {
+                    let blocked = w.op.references().any(|r| dead.within(r).next().is_some());
+                    if blocked {
                         self.waiting_ops = self.waiting_ops.saturating_sub(1);
                         self.waiting_bytes = self.waiting_bytes.saturating_sub(w.op.heap_bytes());
                         dropped += 1;
+                        next.push(w.op.op_ids());
                     }
-                }
+                    !blocked
+                });
             }
+            if next.is_empty() { break; }
+            for span in next { dead.insert(span); }
         }
+        self.waiting.retain(|_, q| !q.is_empty());
         dropped
     }
 

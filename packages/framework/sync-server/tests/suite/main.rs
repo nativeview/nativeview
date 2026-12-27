@@ -7,6 +7,7 @@ mod broker_e2e;
 mod dsd_stream_boundary_registration;
 mod hardening_6c;
 mod join_refusal;
+mod p1_sync_edge_cases;
 mod people;
 mod review_regressions;
 mod three_tier_e2e;

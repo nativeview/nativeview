@@ -111,6 +111,50 @@ void main() {
         expect(client.getLww(bob, 'v.text'), const SyncValueText('Launch Plan'));
         expect(client.counterValue(bob, 'likes'), 7);
 
+        // 3b. Collaborative text: edits, marks, range diffs, anchors, undo/redo, convergence.
+        final rev1 = client.textEdit(
+          alice,
+          'notes.body',
+          const [SyncTextOpInsert(at: 0, text: 'hello world')],
+          false,
+          2100,
+        );
+        expect(client.textRead(alice, 'notes.body'), 'hello world');
+        final anchor = client.textAnchor(alice, 'notes.body', 6, SyncAnchorBias.after);
+        client.textEdit(
+          alice,
+          'notes.body',
+          const [
+            SyncTextOpInsert(at: 0, text: 'say '),
+            SyncTextOpMark(
+              start: 4,
+              end: 9,
+              kind: 1,
+              expand: SyncMarkExpand.after,
+              value: SyncValueBool(true),
+            ),
+          ],
+          false,
+          2110,
+        );
+        expect(client.textRead(alice, 'notes.body'), 'say hello world');
+        final resolved = client.textResolveAnchor(alice, 'notes.body', anchor);
+        expect(resolved, isNotNull);
+        expect((resolved!.offset, resolved.gone), (10, false));
+        final marks = client.textMarks(alice, 'notes.body', 0, 15);
+        expect(marks.length, 1);
+        expect(marks[0].expand, SyncMarkExpand.after);
+        final tdelta = client.textChangesSince(alice, 'notes.body', rev1);
+        expect(tdelta.changes.length, greaterThanOrEqualTo(2));
+        expect(client.textCanUndo(alice), isTrue);
+        expect(client.textUndo(alice, 2120), isTrue);
+        expect(client.textRead(alice, 'notes.body'), 'hello world');
+        expect(client.textCanRedo(alice), isTrue);
+        expect(client.textRedo(alice, 2130), isTrue);
+        expect(client.textRead(alice, 'notes.body'), 'say hello world');
+        client.ingestSyncFrame(bob, client.exportSnapshot(alice), 2140);
+        expect(client.textRead(bob, 'notes.body'), 'say hello world');
+
         // 4. Presence push event + 30-update stress burst.
         final presenceFuture = client.presenceChanged.first.timeout(const Duration(seconds: 5));
         var outboundCount = 0;

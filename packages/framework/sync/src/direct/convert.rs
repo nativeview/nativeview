@@ -73,9 +73,11 @@ pub(super) fn from_crdt_value(v: &CrdtValue) -> SyncValue {
 #[inline]
 pub(super) fn map_sync_error(err: SyncError) -> NvModStatus {
     match err {
-        SyncError::Unauthorized(_) => NvModStatus::PermissionDenied,
+        SyncError::Unauthorized(_) | SyncError::PeerRetired(_) => NvModStatus::PermissionDenied,
         SyncError::Codec(_) | SyncError::CrdtWire(_) | SyncError::Wire(_) => NvModStatus::Codec,
         SyncError::PayloadTooLarge { .. }
+        | SyncError::SnapshotTooLarge { .. }
+        | SyncError::FrameWorkBudgetExceeded { .. }
         | SyncError::SlotLimitExceeded { .. }
         | SyncError::OutOfOrderGapLimitExceeded { .. }
         | SyncError::InvalidValue(_)
@@ -91,6 +93,7 @@ pub(super) fn map_sync_error(err: SyncError) -> NvModStatus {
         | SyncError::NonZeroReserved(_)
         | SyncError::UnknownFlags(_)
         | SyncError::InvalidEntryCount { .. }
+        | SyncError::Text(_)
         | SyncError::CborDecode(_)
         | SyncError::CborEncode(_) => NvModStatus::InvalidArg,
         _ => NvModStatus::InternalError,

@@ -49,6 +49,7 @@ fn p1_6_impl_sync_value_cbor_macro_hygiene_with_shadowed_result() {
     assert_eq!(decoded, val);
 }
 
+mod p1_sync_edge_cases;
 mod policy_and_caps;
 mod presence_and_cbor;
 mod round2;
