@@ -27,6 +27,7 @@ native = []
 devtools = ["dep:nativeview-engine", "dep:nativeview-interop", "dep:nativeview-view"]
 
 [dependencies]
+nativeview-tables = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
@@ -50,7 +51,6 @@ harness = false
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-system-env = { path = ".", features = ["native"] }
-nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [lints]
