@@ -704,6 +704,7 @@ fn web_bundle_errors_without_web_feature_or_missing_assets() {
         host_modules: Vec::new(),
         module_permissions: Vec::new(),
         path_deps: Vec::new(),
+        library_roots: Vec::new(),
     };
     let err = build_web_app(
         &app,

@@ -96,9 +96,21 @@ pub(crate) struct DevCoordinator {
 }
 
 impl DevCoordinator {
+    #[cfg(test)]
     pub(crate) fn new(
         package: String,
         watched_roots: Vec<PathBuf>,
+        files: Arc<DevSessionFiles>,
+        trigger_tx: Sender<WatchTrigger>,
+    ) -> Arc<Self> {
+        Self::with_library_roots(package, watched_roots, Vec::new(), None, files, trigger_tx)
+    }
+
+    pub(crate) fn with_library_roots(
+        package: String,
+        watched_roots: Vec<PathBuf>,
+        library_roots: Vec<PathBuf>,
+        app_root: Option<PathBuf>,
         files: Arc<DevSessionFiles>,
         trigger_tx: Sender<WatchTrigger>,
     ) -> Arc<Self> {
@@ -106,7 +118,7 @@ impl DevCoordinator {
             .into_iter()
             .map(|p| nativeview_cargo::canonicalize_preserving_missing(&p))
             .collect();
-        let debug_rpc = DebugRpcState::new(&canon_roots);
+        let debug_rpc = DebugRpcState::with_library_roots(&canon_roots, &library_roots, app_root);
         Arc::new(Self {
             inner: Mutex::new(CoordinatorState {
                 pid: std::process::id(),

@@ -161,7 +161,7 @@ pub use node::{
 };
 pub use prop::{
     markers, style_markers, IntoOptProp, IntoOptTextProp, IntoProp, IntoStyleSpecProp,
-    IntoTextProp, OptProp, OptTextProp, Prop, TextProp,
+    IntoTextProp, OptProp, OptTextProp, Prop, PropConvertFrom, TextProp,
 };
 pub use region::{ChildGroupTree, Region, RegionChild, RegionId};
 pub use safe_area::{
@@ -243,7 +243,7 @@ pub mod prelude {
     };
     pub use crate::prop::{
         IntoOptProp, IntoOptTextProp, IntoProp, IntoStyleSpecProp, IntoTextProp, OptProp,
-        OptTextProp, Prop, TextProp,
+        OptTextProp, Prop, PropConvertFrom, TextProp,
     };
     pub use crate::safe_area::{
         use_display_cutout, use_safe_area_insets, use_window_display_cutout,

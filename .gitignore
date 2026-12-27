@@ -36,6 +36,7 @@ nv_web_auth_vendor/
 
 # Prebuilt caches, local traces & harness session logs
 /.nv-cache
+.nativeview/
 *.perfetto.json
 *.trace.json
 .agents/improvements.md

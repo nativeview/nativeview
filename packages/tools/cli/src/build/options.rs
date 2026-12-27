@@ -592,7 +592,7 @@ mod tests {
             has_lockfile: true,
             host_modules: Vec::new(),
             module_permissions: Vec::new(),
-            path_deps: Vec::new(),
+            path_deps: Vec::new(), library_roots: Vec::new(),
         }
     }
 

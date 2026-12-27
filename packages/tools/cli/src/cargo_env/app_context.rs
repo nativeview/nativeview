@@ -90,6 +90,10 @@ pub struct AppContext {
     pub module_permissions: Vec<crate::manifest::ModulePermission>,
     /// Transitive non-dev path-dependency crate directories watched during `nv dev`.
     pub path_deps: Vec<PathBuf>,
+    /// Read-only `nativeview-ui` dependency source root(s) resolved from `cargo metadata` so
+    /// DevTools can read library `SourcePlace`s and trigger Level-2/3 copy-on-first-edit even
+    /// when `nativeview-ui` is not watched.
+    pub library_roots: Vec<PathBuf>,
 }
 
 impl AppContext {
@@ -177,6 +181,23 @@ pub fn collect_transitive_path_deps(
         }
     }
     deps
+}
+
+/// Collects resolved `nativeview-ui` package root(s) from `meta.packages` for read-only DevTools
+/// library-source inspection and Studio Level-2/3 copy-on-first-edit.
+pub fn collect_ui_library_roots(meta: &CargoMetadata) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for pkg in &meta.packages {
+        if pkg.name == "nativeview-ui"
+            && let Some(dir) = pkg.manifest_dir()
+        {
+            let canon = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+            if !roots.contains(&canon) {
+                roots.push(canon);
+            }
+        }
+    }
+    roots
 }
 
 /// Returns `true` when `dir` looks like a valid NV SDK root (either a packaged SDK containing
@@ -498,6 +519,7 @@ pub fn resolve_app_and_optional_sdk_with_features(
     let host_modules = collect_host_modules(&meta, &pkg.id);
     let module_permissions = collect_module_permissions(&meta, &pkg.id);
     let path_deps = collect_transitive_path_deps(&meta, &manifest_dir);
+    let library_roots = collect_ui_library_roots(&meta);
     let has_lockfile = had_lockfile;
 
     let ctx = AppContext {
@@ -517,6 +539,7 @@ pub fn resolve_app_and_optional_sdk_with_features(
         host_modules,
         module_permissions,
         path_deps,
+        library_roots,
     };
     Ok((ctx, sdk_root))
 }

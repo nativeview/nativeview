@@ -190,6 +190,7 @@ fn synthetic_app(
         host_modules: Vec::new(),
         module_permissions: Vec::new(),
         path_deps: Vec::new(),
+        library_roots: Vec::new(),
     }
 }
 

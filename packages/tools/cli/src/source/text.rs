@@ -7,9 +7,9 @@ use std::collections::HashMap;
 use std::fs;
 
 use nativeview_cargo::canonicalize_preserving_missing;
-use nativeview_edit::{read, Asked, Document};
+use nativeview_edit::{params, read, Asked, Document, Edit, Input};
 use nativeview_engine::devtools::{
-    ComponentUse, DevToolsResponse, SourcePlace, SourceQuestion, SourceValue,
+    ComponentUse, DevToolsResponse, SourceChange, SourcePlace, SourceQuestion, SourceValue,
 };
 
 use super::Sources;
@@ -96,7 +96,7 @@ impl Sources {
                 let value = code
                     .value
                     .map(|v| SourceValue { name: v.name, text: v.text, variant: v.variant });
-                place.value = value.filter(|_| file.is_watched());
+                place.value = value.filter(|_| file.is_editable());
             }
         }
     }
@@ -106,16 +106,24 @@ impl Sources {
         if let Some(document) = self.project.document(&canonicalize_preserving_missing(&path)) {
             return Some(File::Watched(document));
         }
+        let is_editable_ui_library =
+            super::library::resolve_library_file(self, &place.file).is_some();
         let mut document = Document::new(fs::read_to_string(path).ok()?);
         document.built(0);
-        Some(File::Other(document))
+        if is_editable_ui_library {
+            Some(File::Library(document))
+        } else {
+            Some(File::Other(document))
+        }
     }
 }
 
 /// A file that places are in.
 enum File<'a> {
     Watched(&'a Document),
-    /// Of a library. It is the one the app was built from.
+    /// Non-watched `nativeview-ui` recipe or component source editable via Level-2/3 copy-on-save.
+    Library(Document),
+    /// Any other unwatched file (read-only code inspection only).
     Other(Document),
 }
 
@@ -123,18 +131,18 @@ impl File<'_> {
     fn document(&self) -> &Document {
         match self {
             Self::Watched(document) => document,
-            Self::Other(document) => document,
+            Self::Library(document) | Self::Other(document) => document,
         }
     }
 
-    fn is_watched(&self) -> bool {
-        matches!(self, Self::Watched(_))
+    fn is_editable(&self) -> bool {
+        matches!(self, Self::Watched(_) | Self::Library(_))
     }
 
     fn find(&self, sources: &Sources, place: &SourcePlace) -> Option<usize> {
         match self {
             Self::Watched(_) => sources.find(place).ok().map(|found| found.offset),
-            Self::Other(document) => document.find(0, place.line, place.col),
+            Self::Library(document) | Self::Other(document) => document.find(0, place.line, place.col),
         }
     }
 }
@@ -147,6 +155,69 @@ pub(super) fn code_at(document: &Document, offset: usize) -> Option<String> {
 
 fn shortened(code: &str) -> String {
     code.chars().take(MAX_CODE_CHARS).collect()
+}
+
+/// Built-in `view!` primitive/control tags that belong to their enclosing `#[component]` rather
+/// than an external library component.
+pub(crate) fn is_builtin_view_tag(name: &str) -> bool {
+    matches!(
+        name,
+        "Node"
+            | "Text"
+            | "LeafNode"
+            | "ScrollView"
+            | "Image"
+            | "Svg"
+            | "Canvas"
+            | "For"
+            | "Show"
+            | "Match"
+            | "Switch"
+            | "Fragment"
+            | "Slot"
+            | "Dynamic"
+            | "Portal"
+            | "LazyView"
+    )
+}
+
+pub(crate) fn component_name_at_call(text: &str, offset: usize) -> Option<String> {
+    let tables = nativeview_view_syntax::LexTables::tokenize(text).ok()?;
+    let lex = tables.lex(text);
+    let at = lex.tokens.binary_search_by_key(&offset, |t| t.start).ok()?;
+    let call = nativeview_view_syntax::parse_call(&lex, at).ok()?;
+    let name = match call.path_segments.as_slice() {
+        [.., comp, ctor] if ctor == "new" || ctor == "builder" => comp,
+        [.., comp] => comp,
+        _ => return None,
+    };
+    name.starts_with(|c: char| c.is_ascii_uppercase()).then(|| name.clone())
+}
+
+/// The inputs that every use has to give of the component whose name starts at `offset`.
+pub(crate) fn required(text: &str, offset: usize) -> Vec<String> {
+    params(text, offset).into_iter().flatten().filter(|p| !p.optional).map(|p| p.name).collect()
+}
+
+/// The edit, and the name of the input it is about.
+pub(crate) fn change_of(change: &SourceChange) -> Option<(Edit, Option<&str>)> {
+    Some(match change {
+        SourceChange::Classes { remove, add } => {
+            (Edit::Classes { remove: remove.clone(), add: add.clone() }, None)
+        }
+        SourceChange::Text(text) => (Edit::Text(text.clone()), None),
+        SourceChange::Type { input, text } => {
+            (Edit::Type { input: input.clone(), text: text.clone() }, input.as_deref())
+        }
+        SourceChange::Input { name, value } => {
+            (Edit::Set { input: Input::Named(name.clone()), value: value.clone() }, Some(name))
+        }
+        SourceChange::Argument { index, value } => {
+            (Edit::Set { input: Input::At(*index as usize), value: value.clone() }, None)
+        }
+        SourceChange::RemoveInput(name) => (Edit::Unset(name.clone()), Some(name)),
+        SourceChange::AddVariant { .. } => return None,
+    })
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 # Studio: designing and editing an app in its own source
 
-> **Status:** Direction approved (2026-12-24). Slices 1, 2, and 3A–3C are shipped (§ 12); Slices 3D/3E are in flight. The prototype for slice 4 is on the branch `feat/design-studio` (§ 5.3).
+> **Status:** Direction approved (2026-12-24). Slices 1, 2, and 3 (3A–3E) are shipped (§ 12). The prototype for slice 4 is on the branch `feat/design-studio` (§ 5.3).
 > **Scope:** `packages/core/{style,view,view-macros,style-macros,reactive}` (origins, live structure), new `packages/tools/edit` (edit engine), new `packages/tools/studio` (the app), `packages/tools/cli` (project service, MCP), new `packages/modules/graphic` (drawing)
 > **Backlog:** Studio
 
@@ -54,7 +54,7 @@ Of 240 components in four example apps, 1 has a prop that selects a variant and 
 
 `nativeview-ui` belongs to a dependency, and its variants are closed enums (`ButtonVariant`). The first edit inside such a component copies it into the app, as `nv add` does, and points the app's uses to the copy. The copy is marked as customized, and a new library version is offered as a diff against the version it was copied from. Theme and recipe changes need no copy.
 
-`nv add` templates and the library components have different props today. They become one source, or the copy breaks its callers.
+`nv add` and `nativeview-ui` share one compiled source (`nativeview_ui::source`), so copied components preserve identical props, skins, and three-way Myers updates (`nv add --update`).
 
 ## 3. From the screen to the source
 
@@ -312,7 +312,7 @@ Content that comes from a store was written in the store. The same selection and
 | `AnchorKey` as address of an element | the recorded place, looked up in the source of the build. Done |
 | `PlaygroundMeta`, workbench samples | examples |
 | `ThemeStudio` export as text to paste | edits of the theme |
-| `nv add` templates beside `nativeview-ui` | one source for both |
+| `nv add` templates beside `nativeview-ui` | one source for both. Done |
 
 ## 12. Slices
 
@@ -322,7 +322,7 @@ Each one is a complete path from a click to the source, with an agent able to do
 | --: | :-- | :-- |
 | 1 | **Origins.** § 3 for elements, components, styles, props. Shipped | in the two example apps that use most of the engine, each value that differs from its default has a place, checked by a test; release builds contain nothing of it; its price in development builds is known |
 | 2 | **Change a component.** Edit engine for values, class patches, identity, undo, values of the source in DevTools, MCP tools. Shipped | random edits keep all other bytes; undo restores the file; a change shows in all uses before the pointer is released |
-| 3 | **Variants.** Derive the first and further variants, component page, copy from the library | a derived variant changes no pixel elsewhere, on every example |
+| 3 | **Variants.** Derive the first and further variants, component page, copy from the library. Shipped | a derived variant changes no pixel elsewhere, on every example |
 | 4 | **Structure.** Live templates, stable state, insert, move, wrap, extract | no compiler for any of them; state survives all of them |
 | 5 | **Examples and checks.** `#[story]`, contexts, break ruler | planted faults are found at the exact pixel; the documentation uses examples |
 | 6 | **Studio.** The app: canvas pages, properties, drafts, publishing | a designer makes and publishes a change without seeing code |

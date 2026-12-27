@@ -29,13 +29,20 @@ pub(crate) const BUILD_VERIFY_CLIENT_TIMEOUT_MS: u64 = 135_000;
 
 /// Returns `true` when `request` waits for a Tier-2 rebuild on the dev daemon.
 pub(crate) fn request_awaits_build_verify(request: &DevToolsRequest) -> bool {
-    matches!(
-        request,
+    match request {
         DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
             change: SourceChange::AddVariant { .. },
             ..
-        }))
-    )
+        })) => true,
+        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit { place, .. })) => {
+            let f = place.file.replace('\\', "/");
+            f.contains("/nativeview-ui")
+                || f.starts_with("nativeview-ui")
+                || f.contains("/packages/framework/ui/")
+                || f.starts_with("packages/framework/ui/")
+        }
+        _ => false,
+    }
 }
 
 /// Computes the effective client-side timeout for `request`, raising short interactive defaults
@@ -89,6 +96,7 @@ pub(crate) enum Started {
         sources: SharedSources,
         saved: Vec<PathBuf>,
         shared: Vec<SourcePlace>,
+        customized: Option<String>,
         shown: Receiver<Result<Option<String>, String>>,
         is_too_late: Arc<AtomicBool>,
         timeout: Duration,
@@ -108,18 +116,28 @@ impl Started {
     }
 
     pub(crate) fn finish_within(self, timeout: Duration) -> DevToolsResponse {
-        let (sources, saved, shared, shown, is_too_late, await_verified_build) = match self {
-            Self::Answered(response) => return response,
-            Self::Showing {
-                sources,
-                saved,
-                shared,
-                shown,
-                is_too_late,
-                await_verified_build,
-                ..
-            } => (sources, saved, shared, shown, is_too_late, await_verified_build),
-        };
+        let (sources, saved, shared, customized, shown, is_too_late, await_verified_build) =
+            match self {
+                Self::Answered(response) => return response,
+                Self::Showing {
+                    sources,
+                    saved,
+                    shared,
+                    customized,
+                    shown,
+                    is_too_late,
+                    await_verified_build,
+                    ..
+                } => (
+                    sources,
+                    saved,
+                    shared,
+                    customized,
+                    shown,
+                    is_too_late,
+                    await_verified_build,
+                ),
+            };
         let needs_build = match shown.recv_timeout(timeout) {
             Ok(Ok(needs)) => needs,
             Ok(Err(message)) => return DevToolsResponse::Error { code: 422, message },
@@ -137,7 +155,9 @@ impl Started {
                 Some("a build is running".to_owned())
             }
         };
-        DevToolsResponse::Source(sources.lock().answer_with_shared(&saved, needs_build, shared))
+        let mut answer = sources.lock().answer_with_shared(&saved, needs_build, shared);
+        answer.customized = customized;
+        DevToolsResponse::Source(answer)
     }
 }
 
@@ -159,14 +179,17 @@ impl SharedSources {
         let is_too_late = Arc::new(AtomicBool::new(false));
         let mut sources = self.lock();
         let mut shared = Vec::new();
+        let mut customized = None;
         let mut timeout = SHOW_WITHIN;
         let mut await_verified_build = false;
         let show = match request {
             SourceRequest::Read(asked) => {
                 let shared_places = sources.shared_styles_for(&asked);
+                let customized_label = sources.customized_for(&asked);
                 let places = sources.read_places(asked);
                 let answer = SourceAnswer {
                     places,
+                    customized: customized_label,
                     ..sources.answer_with_shared(&[], None, shared_places)
                 };
                 return Ok(Started::Answered(DevToolsResponse::Source(answer)));
@@ -184,28 +207,43 @@ impl SharedSources {
                 let (path, text) = sources.preview(&edit)?;
                 Some(Show::Preview { path, text, reply: reply.clone(), is_too_late: is_too_late.clone() })
             }
-            SourceRequest::Edit(edit) => match &edit.change {
-                SourceChange::AddVariant { name } => {
-                    let name = name.clone();
-                    let (step_id, paths, shared_places) = sources.add_variant(&edit, &name)?;
-                    shared = shared_places;
+            SourceRequest::Edit(edit) => {
+                if let Some(lib_res) = super::library::try_library_edit(&mut sources, &edit) {
+                    let lib = lib_res?;
+                    shared = lib.shared;
+                    customized = lib.customized;
                     timeout = BUILD_VERIFY_WITHIN;
-                    await_verified_build = !paths.is_empty();
-                    (!paths.is_empty()).then(|| Show::Saved {
-                        paths,
+                    await_verified_build = !lib.paths.is_empty();
+                    (!lib.paths.is_empty()).then(|| Show::Saved {
+                        paths: lib.paths,
                         reply: reply.clone(),
-                        rollback_on_failure: Some((step_id, format!("new variant `{name}`"))),
+                        rollback_on_failure: Some((lib.step_id, lib.label)),
                     })
+                } else {
+                    match &edit.change {
+                        SourceChange::AddVariant { name } => {
+                            let name = name.clone();
+                            let (step_id, paths, shared_places) = sources.add_variant(&edit, &name)?;
+                            shared = shared_places;
+                            timeout = BUILD_VERIFY_WITHIN;
+                            await_verified_build = !paths.is_empty();
+                            (!paths.is_empty()).then(|| Show::Saved {
+                                paths,
+                                reply: reply.clone(),
+                                rollback_on_failure: Some((step_id, format!("new variant `{name}`"))),
+                            })
+                        }
+                        _ => {
+                            let paths = sources.edit(&edit)?;
+                            (!paths.is_empty()).then(|| Show::Saved {
+                                paths,
+                                reply: reply.clone(),
+                                rollback_on_failure: None,
+                            })
+                        }
+                    }
                 }
-                _ => {
-                    let paths = sources.edit(&edit)?;
-                    (!paths.is_empty()).then(|| Show::Saved {
-                        paths,
-                        reply: reply.clone(),
-                        rollback_on_failure: None,
-                    })
-                }
-            },
+            }
             SourceRequest::Undo => Some(Show::Saved {
                 paths: sources.step_back(false)?,
                 reply: reply.clone(),
@@ -226,6 +264,7 @@ impl SharedSources {
             sources: self.clone(),
             saved,
             shared,
+            customized,
             shown,
             is_too_late,
             timeout,

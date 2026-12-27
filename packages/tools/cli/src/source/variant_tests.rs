@@ -151,18 +151,18 @@ fn h2_client_timeout_scales_for_add_variant_and_server_timeout_returns_504_never
 }
 
 #[test]
-fn h7_refuses_library_or_aliased_component_instead_of_deriving_on_enclosing_page() {
+fn h7_refuses_unknown_or_aliased_external_component_instead_of_deriving_on_enclosing_page() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("src")).unwrap();
     fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n[workspace]\n").unwrap();
-    let page_src = r#"use nativeview_ui::Button;
+    let page_src = r#"use other_ui::FancyButton;
 use nativeview_view::{component, view, View};
 
 #[component]
 pub fn SettingsPage() -> impl View {
     view! {
         Node(class: "p-6") {
-            Button("Save")
+            FancyButton("Save")
         }
     }
 }
@@ -178,7 +178,7 @@ pub fn SettingsPage() -> impl View {
             file: "src/page.rs".into(),
             line: 0,
             col: 0,
-            now: Some((8, 13)), // `Button("Save")` inside `SettingsPage`
+            now: Some((8, 13)), // `FancyButton("Save")` inside `SettingsPage`
             ..SourcePlace::default()
         },
         change: SourceChange::AddVariant { name: "Compact".into() },
@@ -187,10 +187,10 @@ pub fn SettingsPage() -> impl View {
     let resp = sources.serve(SourceRequest::Edit(edit), &triggers);
     match resp {
         DevToolsResponse::Error { message, .. } => {
-            assert!(message.contains("Button"), "{message}");
+            assert!(message.contains("FancyButton"), "{message}");
             assert!(message.contains("not defined in this app"), "{message}");
         }
-        other => panic!("must refuse external Button instead of deriving on SettingsPage, got {other:?}"),
+        other => panic!("must refuse external FancyButton instead of deriving on SettingsPage, got {other:?}"),
     }
     assert_eq!(fs::read_to_string(&page_p).unwrap(), page_src);
 }

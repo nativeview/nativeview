@@ -12,12 +12,14 @@ use syn::spanned::Spanned;
 use super::registry::RegistryFile;
 
 /// Maps 1-based `(line, column)` `proc_macro2::LineColumn` coordinates to UTF-8 byte offsets.
-pub(crate) struct LineIndex {
+#[doc(hidden)]
+pub struct LineIndex {
     line_starts: Vec<usize>,
 }
 
 impl LineIndex {
-    pub(crate) fn new(src: &str) -> Self {
+    /// Builds a line-start offset index for `src`.
+    pub fn new(src: &str) -> Self {
         let mut line_starts = vec![0usize];
         for (idx, b) in src.bytes().enumerate() {
             if b == b'\n' {
@@ -27,7 +29,8 @@ impl LineIndex {
         Self { line_starts }
     }
 
-    pub(crate) fn offset(&self, src: &str, lc: LineColumn) -> usize {
+    /// Maps `lc` to a UTF-8 byte offset in `src`.
+    pub fn offset(&self, src: &str, lc: LineColumn) -> usize {
         let line_idx = lc.line.saturating_sub(1);
         let Some(&start) = self.line_starts.get(line_idx) else {
             return src.len();
@@ -57,11 +60,13 @@ impl LineIndex {
         }
     }
 
-    pub(crate) fn span_range(&self, src: &str, span: Span) -> (usize, usize) {
+    /// Returns `(start, end)` byte offsets for `span` in `src`.
+    pub fn span_range(&self, src: &str, span: Span) -> (usize, usize) {
         (self.offset(src, span.start()), self.offset(src, span.end()))
     }
 
-    pub(crate) fn spanned_range<T: Spanned>(&self, src: &str, node: &T) -> (usize, usize) {
+    /// Returns `(start, end)` byte offsets for `node` in `src`.
+    pub fn spanned_range<T: Spanned>(&self, src: &str, node: &T) -> (usize, usize) {
         self.span_range(src, node.span())
     }
 }
@@ -69,7 +74,8 @@ impl LineIndex {
 /// Applies non-overlapping byte-span replacements to `src` in a single linear pass.
 ///
 /// If an edit is strictly nested inside an already-selected outer edit, the inner edit is skipped.
-pub(crate) fn apply_edits(src: &str, mut edits: Vec<(usize, usize, String)>) -> String {
+#[doc(hidden)]
+pub fn apply_edits(src: &str, mut edits: Vec<(usize, usize, String)>) -> String {
     if edits.is_empty() {
         return src.to_owned();
     }
@@ -91,7 +97,8 @@ pub(crate) fn apply_edits(src: &str, mut edits: Vec<(usize, usize, String)>) -> 
 
 /// Expands a deletion span `(start, end)` to include leading indentation on its first line and the
 /// single trailing newline when the span occupies whole lines.
-pub(crate) fn expand_whole_line_span(src: &str, start: usize, end: usize) -> (usize, usize) {
+#[doc(hidden)]
+pub fn expand_whole_line_span(src: &str, start: usize, end: usize) -> (usize, usize) {
     let line_start = src[..start].rfind('\n').map_or(0, |i| i + 1);
     let leading_only_ws = src[line_start..start]
         .bytes()
@@ -155,6 +162,24 @@ pub fn rewrite_ident_path(source: &str, from_ident: &str, to_path: &str) -> Stri
     })
 }
 
+/// Returns `true` if `trees[i]` is immediately preceded by a path-continuation separator (`::`,
+/// single `.`, or `$`), while returning `false` for a single `:` (named argument, type ascription,
+/// or struct field initializer) and for `..` (struct update / range syntax).
+#[doc(hidden)]
+pub fn is_preceded_by_path_sep(trees: &[TokenTree], i: usize) -> bool {
+    let dollar = i > 0 && matches!(trees.get(i - 1), Some(TokenTree::Punct(p)) if p.as_char() == '$');
+    let single_dot = i > 0
+        && matches!(trees.get(i - 1), Some(TokenTree::Punct(p)) if p.as_char() == '.')
+        && !(i >= 2 && matches!(trees.get(i - 2), Some(TokenTree::Punct(p)) if p.as_char() == '.'));
+    let double_colon = i >= 2
+        && matches!(
+            (trees.get(i - 2), trees.get(i - 1)),
+            (Some(TokenTree::Punct(p1)), Some(TokenTree::Punct(p2)))
+                if p1.as_char() == ':' && p2.as_char() == ':'
+        );
+    dollar || single_dot || double_colon
+}
+
 fn collect_ident_path_edits(
     src: &str,
     index: &LineIndex,
@@ -175,18 +200,7 @@ fn collect_ident_path_edits(
                     (Some(TokenTree::Punct(p1)), Some(TokenTree::Punct(p2)))
                         if p1.as_char() == ':' && p2.as_char() == ':'
                 );
-                let preceded_by_dollar_or_dot = i > 0
-                    && matches!(
-                        trees.get(i - 1),
-                        Some(TokenTree::Punct(p)) if matches!(p.as_char(), '$' | '.')
-                    );
-                let preceded_by_path_sep = i >= 2
-                    && matches!(
-                        (trees.get(i - 2), trees.get(i - 1)),
-                        (Some(TokenTree::Punct(p1)), Some(TokenTree::Punct(p2)))
-                            if p1.as_char() == ':' && p2.as_char() == ':'
-                    );
-                if followed_by_colons && !preceded_by_dollar_or_dot && !preceded_by_path_sep {
+                if followed_by_colons && !is_preceded_by_path_sep(&trees, i) {
                     let (s, e) = index.span_range(src, id.span());
                     edits.push((s, e, to_path.to_owned()));
                 }
@@ -229,12 +243,7 @@ fn collect_nativeview_crates(stream: TokenStream, out: &mut BTreeSet<String>) {
                         trees.get(i + 1),
                         Some(TokenTree::Punct(p)) if p.as_char() == ';'
                     );
-                let preceded_by_colon_or_dot = i > 0
-                    && matches!(
-                        trees.get(i - 1),
-                        Some(TokenTree::Punct(p)) if matches!(p.as_char(), ':' | '.')
-                    );
-                if (followed_by_colons || is_bare_use) && !preceded_by_colon_or_dot {
+                if (followed_by_colons || is_bare_use) && !is_preceded_by_path_sep(&trees, i) {
                     out.insert(name.replace('_', "-"));
                 }
             }
@@ -245,7 +254,8 @@ fn collect_nativeview_crates(stream: TokenStream, out: &mut BTreeSet<String>) {
 
 /// Maps a built-in component registry name to the public component functions exported from its
 /// copied local module.
-fn local_component_exports(dep: &str) -> (&'static str, &'static [&'static str]) {
+#[doc(hidden)]
+pub fn local_component_exports(dep: &str) -> (&'static str, &'static [&'static str]) {
     match dep {
         "button" => ("button", &["Button"]),
         "badge" => ("badge", &["Badge"]),
@@ -272,16 +282,45 @@ fn local_component_exports(dep: &str) -> (&'static str, &'static [&'static str])
         "collapsible" => ("collapsible", &["Collapsible"]),
         "accordion" => ("accordion", &["Accordion", "AccordionItem", "Disclosure"]),
         "tabs" => ("tabs", &["TabsRoot", "TabList", "TabTrigger", "TabPanel"]),
+        "sidebar" => (
+            "sidebar",
+            &[
+                "SidebarLayout",
+                "Sidebar",
+                "SidebarHeader",
+                "SidebarBody",
+                "SidebarFooter",
+                "SidebarGroup",
+                "SidebarGroupLabel",
+                "SidebarItem",
+                "SidebarSubgroup",
+                "SidebarTrigger",
+                "SidebarContent",
+                "SidebarSearchTrigger",
+            ],
+        ),
         "navbar" => ("navbar", &["Navbar"]),
         "toolbar" => ("toolbar", &["Toolbar", "ToolbarGroup"]),
         "dialog" => ("dialog", &["Dialog", "Modal"]),
+        "alert_dialog" | "alert-dialog" => ("alert_dialog", &["AlertDialog"]),
         "popover" => ("popover", &["Popover"]),
         "sheet" => ("sheet", &["Sheet", "SheetDock"]),
+        "drawer" => ("drawer", &["Drawer"]),
+        "rounded_screen" | "rounded-screen" => ("rounded_screen", &["RoundedScreen"]),
         "select" => ("select", &["Select"]),
         "dropdown_menu" | "dropdown-menu" => ("dropdown_menu", &["DropdownMenu"]),
         "tooltip" => ("tooltip", &["Tooltip", "TooltipTrigger"]),
         "hover_card" | "hover-card" => ("hover_card", &["HoverCard"]),
         "toast" => ("toast", &["ToastViewport"]),
+        "skeleton" => ("skeleton", &["Skeleton"]),
+        "spinner" => ("spinner", &["Spinner"]),
+        "empty_state" | "empty-state" => ("empty_state", &["EmptyState"]),
+        "toggle" => ("toggle", &["Toggle", "ToggleGroup", "ToggleGroupItem"]),
+        "password_input" | "password-input" => ("password_input", &["PasswordInput"]),
+        "hold_to_confirm" | "hold-to-confirm" => ("hold_to_confirm", &["HoldToConfirm"]),
+        "breadcrumb" => ("breadcrumb", &["Breadcrumb"]),
+        "skip_link" | "skip-link" => ("skip_link", &["SkipLink"]),
+        "linkified_text" | "linkified-text" => ("linkified_text", &["LinkifiedText"]),
         _ => ("", &[]),
     }
 }
@@ -383,7 +422,9 @@ pub fn rewrite_block_local_deps(
     apply_edits(source, edits)
 }
 
-fn collect_flat_use_leaves(
+/// Flattens a `syn::UseTree` into `(path_segments, display_text)` leaf entries.
+#[doc(hidden)]
+pub fn collect_flat_use_leaves(
     tree: &syn::UseTree,
     prefix: &mut Vec<String>,
     out: &mut Vec<(Vec<String>, String)>,

@@ -40,6 +40,7 @@ fn sample_app() -> AppContext {
         host_modules: vec!["camera".into(), "linking".into()],
         module_permissions: Vec::new(),
         path_deps: Vec::new(),
+        library_roots: Vec::new(),
     }
 }
 

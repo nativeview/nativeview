@@ -39,6 +39,7 @@ socket2 = { workspace = true }
 syn = { workspace = true }
 tar = { workspace = true }
 toml = { workspace = true }
+toml_edit = { workspace = true }
 tokio = { workspace = true }
 tungstenite = { workspace = true }
 zstd = { workspace = true }

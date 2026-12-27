@@ -48,6 +48,7 @@ pub(super) fn sample_app(has_wasm_guest_feature: bool) -> AppContext {
         host_modules: vec!["camera".into(), "haptics".into()],
         module_permissions: Vec::new(),
         path_deps: Vec::new(),
+        library_roots: Vec::new(),
     }
 }
 

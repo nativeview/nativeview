@@ -182,6 +182,7 @@ service_worker = "background.js"
         host_modules: Vec::new(),
         module_permissions: Vec::new(),
         path_deps: Vec::new(),
+        library_roots: Vec::new(),
     };
     let topo = DevWebTopology::StandaloneApp {
         out_dir: app_dir.join("target/nv-apps/demo/web"),

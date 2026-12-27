@@ -225,9 +225,11 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     );
 
     let (trigger_tx, trigger_rx) = unbounded::<WatchTrigger>();
-    let coord = DevCoordinator::new(
+    let coord = DevCoordinator::with_library_roots(
         app.package_name.clone(),
         watch_roots.clone(),
+        app.library_roots.clone(),
+        Some(app.manifest_dir.clone()),
         Arc::clone(&session_files),
         trigger_tx.clone(),
     );
