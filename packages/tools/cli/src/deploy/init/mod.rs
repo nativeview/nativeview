@@ -413,7 +413,12 @@ pub(crate) fn render_release_workflow(opts: &DeployInitOptions) -> Result<String
     let _ = writeln!(out, "          GITHUB_RUN_NUMBER: ${{{{ github.run_number }}}}");
     let _ = writeln!(out, "        run: |");
     let _ = writeln!(out, "          set -euo pipefail");
-    let _ = writeln!(out, "          nv release sign --dir dist/publish");
+    let _ = writeln!(
+        out,
+        "          if [ -n \"$(find dist/publish -maxdepth 1 -type f ! -name 'SHA256SUMS.txt*' ! -name '*.sig' ! -name 'release-plan.json' -print -quit)\" ]; then"
+    );
+    let _ = writeln!(out, "            nv release sign --dir dist/publish");
+    let _ = writeln!(out, "          fi");
     let sw_flag = if platforms.contains(&"web") {
         " --sw-manifest dist/web/pwa"
     } else {

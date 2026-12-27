@@ -245,12 +245,13 @@ pub(crate) fn stage_linux_appdir_with_extras(
             bundle_is_assets_dir: false,
         })?;
     }
-    crate::build::package::updater_config::stage_updater_config_if_needed(
+    crate::build::package::updater_config::stage_updater_config_for_binary_if_needed(
         manifest,
         info,
         Some("linux"),
         Some(arch),
         host_modules,
+        Some(&binary_path),
         &bin_dir,
     )?;
 
@@ -361,12 +362,13 @@ pub(crate) fn package_linux_tar_zst(
             bundle_is_assets_dir: false,
         })?;
     }
-    crate::build::package::updater_config::stage_updater_config_if_needed(
+    crate::build::package::updater_config::stage_updater_config_for_binary_if_needed(
         spec.manifest,
         spec.info,
         Some("linux"),
         Some(spec.arch),
         spec.host_modules,
+        Some(&staged_bin),
         &stage,
     )?;
     let install_root_desc = crate::build::package::updater_config::InstallRootDescriptor::new(

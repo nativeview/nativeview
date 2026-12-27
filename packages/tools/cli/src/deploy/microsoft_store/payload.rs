@@ -8,10 +8,64 @@ use std::collections::BTreeSet;
 use serde_json::{json, Map, Value};
 
 use super::super::{ends_with_ignore_ascii_case, DeployArtifact};
-#[cfg(test)]
-pub(crate) use super::manifest::classify_msix_arch;
 pub(crate) use super::manifest::{inspect_msix_package, MsixArchKey, MsixPackageDescriptor};
 use super::manifest::{parse_arch_token, CiName, MsixPackageUnit};
+
+#[cfg(test)]
+fn contains_delimited_ci(haystack: &str, needle: &str) -> bool {
+    let hb = haystack.as_bytes();
+    let nb = needle.as_bytes();
+    if nb.is_empty() || hb.len() < nb.len() {
+        return false;
+    }
+    let is_sep = |b: u8| matches!(b, b'_' | b'-' | b'.' | b'/' | b' ');
+    for start in 0..=hb.len() - nb.len() {
+        if !hb[start..start + nb.len()].eq_ignore_ascii_case(nb) {
+            continue;
+        }
+        let left_ok = start == 0 || is_sep(hb[start - 1]);
+        let right_ok = start + nb.len() == hb.len() || is_sep(hb[start + nb.len()]);
+        if left_ok && right_ok {
+            return true;
+        }
+    }
+    false
+}
+
+/// Classifies an MSIX/APPX architecture from explicit architecture metadata or filename conventions.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn classify_msix_arch(arch: Option<&str>, filename: &str) -> MsixArchKey {
+    if ends_with_ignore_ascii_case(filename, ".msixbundle")
+        || ends_with_ignore_ascii_case(filename, ".appxbundle")
+    {
+        return MsixArchKey::Bundle;
+    }
+    if let Some(raw) = arch.map(str::trim).filter(|s| !s.is_empty()) {
+        return parse_arch_token(raw).unwrap_or(MsixArchKey::Unknown);
+    }
+    let stem = filename.rsplit_once('.').map(|(s, _)| s).unwrap_or(filename);
+    if contains_delimited_ci(stem, "x86_64")
+        || contains_delimited_ci(stem, "amd64")
+        || contains_delimited_ci(stem, "win64")
+        || contains_delimited_ci(stem, "x64")
+    {
+        return MsixArchKey::X64;
+    }
+    if contains_delimited_ci(stem, "aarch64") || contains_delimited_ci(stem, "arm64") {
+        return MsixArchKey::Arm64;
+    }
+    if contains_delimited_ci(stem, "x86")
+        || contains_delimited_ci(stem, "i686")
+        || contains_delimited_ci(stem, "win32")
+    {
+        return MsixArchKey::X86;
+    }
+    if contains_delimited_ci(stem, "neutral") {
+        return MsixArchKey::Neutral;
+    }
+    MsixArchKey::Unknown
+}
 
 /// Read-only and credential-bearing top-level Partner Center submission fields that must NEVER
 /// be echoed back on `PUT .../submissions/{id}`.
@@ -27,20 +81,68 @@ pub(crate) const READ_ONLY_SUBMISSION_FIELDS: &[&str] = &[
     "publishedDate",
 ];
 
-fn extract_existing_identity(pkg_obj: &Map<String, Value>) -> Option<CiName> {
+enum ExistingIdentity {
+    Present(CiName),
+    Absent,
+    Invalid,
+}
+
+fn extract_existing_identity(pkg_obj: &Map<String, Value>) -> ExistingIdentity {
     for key in ["packageIdentityName", "identityName"] {
         if let Some(val) = pkg_obj.get(key) {
-            return val.as_str().and_then(CiName::parse);
+            return match val.as_str().and_then(CiName::parse) {
+                Some(id) => ExistingIdentity::Present(id),
+                None => ExistingIdentity::Invalid,
+            };
         }
     }
     for key in ["packageFullName", "packageFamilyName"] {
         if let Some(val) = pkg_obj.get(key) {
-            let raw = val.as_str()?.trim();
-            let prefix = raw.split('_').next()?;
-            return CiName::parse(prefix);
+            let parsed = val
+                .as_str()
+                .map(str::trim)
+                .and_then(|raw| raw.split('_').next())
+                .and_then(CiName::parse);
+            return match parsed {
+                Some(id) => ExistingIdentity::Present(id),
+                None => ExistingIdentity::Invalid,
+            };
         }
     }
-    None
+    ExistingIdentity::Absent
+}
+
+fn is_valid_dotted_version(v: &str) -> bool {
+    !v.is_empty()
+        && !v.starts_with('.')
+        && !v.ends_with('.')
+        && !v.contains("..")
+        && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+}
+
+/// Parses a Partner Center `targetDeviceFamilies` entry accepting both bare family names
+/// (`"Windows.Desktop"`) and live Submission API formatted strings
+/// (`"Windows.Desktop min version 10.0.17763.0"`), rejecting malformed or unexpected tokens.
+pub(crate) fn parse_partner_center_tdf(raw: &str) -> Option<CiName> {
+    let mut tokens = raw.split_whitespace();
+    let family = tokens.next()?;
+    match tokens.next() {
+        None => CiName::parse(family),
+        Some(tok_min) => {
+            if !tok_min.eq_ignore_ascii_case("min") {
+                return None;
+            }
+            let tok_ver = tokens.next()?;
+            if !tok_ver.eq_ignore_ascii_case("version") {
+                return None;
+            }
+            let ver_num = tokens.next()?;
+            if !is_valid_dotted_version(ver_num) || tokens.next().is_some() {
+                return None;
+            }
+            CiName::parse(family)
+        }
+    }
 }
 
 fn extract_existing_tdfs(pkg_obj: &Map<String, Value>) -> Option<BTreeSet<CiName>> {
@@ -59,10 +161,39 @@ fn extract_existing_tdfs(pkg_obj: &Map<String, Value>) -> Option<BTreeSet<CiName
         } else {
             return None;
         };
-        let parsed = CiName::parse(name_str)?;
+        let parsed = parse_partner_center_tdf(name_str)?;
         set.insert(parsed);
     }
     (!set.is_empty()).then_some(set)
+}
+
+/// Validates that every incoming `.msix`/`.msixbundle` unit's `Identity/@Name` matches the
+/// Partner Center application resource's `packageIdentityName` when known (fail-closed).
+pub(crate) fn validate_incoming_against_app_identity(
+    incoming: &[(MsixPackageDescriptor, &DeployArtifact)],
+    app_package_identity_name: Option<&str>,
+) -> Result<Option<CiName>, String> {
+    let Some(raw_app_id) = app_package_identity_name else {
+        return Ok(None);
+    };
+    let expected = CiName::parse(raw_app_id).ok_or_else(|| {
+        format!(
+            "Partner Center application packageIdentityName '{raw_app_id}' is invalid (fail-closed)"
+        )
+    })?;
+    for (desc, art) in incoming {
+        for unit in &desc.units {
+            if unit.identity_name != expected {
+                return Err(format!(
+                    "uploaded Microsoft Store package '{}' Identity/@Name '{}' disagrees with Partner Center application packageIdentityName '{}' (fail-closed)",
+                    art.filename,
+                    unit.identity_name.as_str(),
+                    expected.as_str()
+                ));
+            }
+        }
+    }
+    Ok(Some(expected))
 }
 
 fn extract_existing_arches(
@@ -200,6 +331,7 @@ pub(crate) fn update_submission_packages(
     is_flight: bool,
     artifacts: &[&DeployArtifact],
     rollout_bps: Option<u16>,
+    app_package_identity_name: Option<&str>,
 ) -> Result<StorePackageDiff, String> {
     let packages_key = if is_flight { "flightPackages" } else { "applicationPackages" };
     let obj = submission
@@ -211,6 +343,7 @@ pub(crate) fn update_submission_packages(
     for &art in artifacts {
         incoming.push((inspect_msix_package(art)?, art));
     }
+    let app_identity = validate_incoming_against_app_identity(&incoming, app_package_identity_name)?;
     let incoming_units: Vec<&MsixPackageUnit> =
         incoming.iter().flat_map(|(desc, _)| desc.units.iter()).collect();
     if incoming_units.is_empty() {
@@ -239,7 +372,11 @@ pub(crate) fn update_submission_packages(
             .and_then(Value::as_str)
             .unwrap_or("<unnamed>")
             .to_owned();
-        let existing_id = extract_existing_identity(pkg_obj);
+        let existing_id = match extract_existing_identity(pkg_obj) {
+            ExistingIdentity::Present(id) => Some(id),
+            ExistingIdentity::Absent => app_identity.clone(),
+            ExistingIdentity::Invalid => None,
+        };
         let existing_tdfs = extract_existing_tdfs(pkg_obj);
         let (existing_arch_label, existing_arches) = extract_existing_arches(pkg_obj, &existing_name);
 

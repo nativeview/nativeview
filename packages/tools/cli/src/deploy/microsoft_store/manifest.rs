@@ -6,6 +6,10 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Read;
+use std::path::Path;
+
+use flate2::read::DeflateDecoder;
+use flate2::Crc;
 
 use crate::build::package::zip::read_zip_entry_bytes;
 
@@ -13,6 +17,10 @@ use super::super::{ends_with_ignore_ascii_case, DeployArtifact};
 
 /// Maximum XML manifest size read from an `.msix`/`.msixbundle` archive (4 MiB).
 const MAX_APPX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
+/// Maximum nested `.msix`/`.appx` archive size read from an `.msixbundle` for TDF fallback (64 MiB).
+const MAX_NESTED_MSIX_BYTES: u64 = 64 * 1024 * 1024;
+/// Maximum central directory entry count inspected inside a nested `.msix`/`.appx` archive.
+const MAX_NESTED_MSIX_ENTRIES: usize = 65_536;
 
 /// ASCII case-insensitive non-empty identifier preserving its original display spelling
 /// with zero heap allocation during comparisons.
@@ -170,71 +178,6 @@ pub(crate) fn parse_arch_token(raw: &str) -> Option<MsixArchKey> {
     }
 }
 
-#[cfg(test)]
-fn contains_delimited_ci(haystack: &str, needle: &str) -> bool {
-    let hb = haystack.as_bytes();
-    let nb = needle.as_bytes();
-    if nb.is_empty() || hb.len() < nb.len() {
-        return false;
-    }
-    let is_sep = |b: u8| matches!(b, b'_' | b'-' | b'.' | b'/' | b' ');
-    for start in 0..=hb.len() - nb.len() {
-        if !hb[start..start + nb.len()].eq_ignore_ascii_case(nb) {
-            continue;
-        }
-        let left_ok = start == 0 || is_sep(hb[start - 1]);
-        let right_ok = start + nb.len() == hb.len() || is_sep(hb[start + nb.len()]);
-        if left_ok && right_ok {
-            return true;
-        }
-    }
-    false
-}
-
-/// Classifies an MSIX/APPX architecture from explicit architecture metadata or (only when no
-/// explicit architecture metadata was provided) filename conventions.
-///
-/// When an explicit non-empty `arch` token is provided and unrecognized, returns
-/// [`MsixArchKey::Unknown`] immediately without falling back to filename conventions.
-#[cfg(test)]
-#[must_use]
-pub(crate) fn classify_msix_arch(arch: Option<&str>, filename: &str) -> MsixArchKey {
-    if ends_with_ignore_ascii_case(filename, ".msixbundle")
-        || ends_with_ignore_ascii_case(filename, ".appxbundle")
-    {
-        return MsixArchKey::Bundle;
-    }
-    if let Some(raw) = arch.map(str::trim).filter(|s| !s.is_empty()) {
-        return parse_arch_token(raw).unwrap_or(MsixArchKey::Unknown);
-    }
-
-    let stem = filename
-        .rsplit_once('.')
-        .map(|(s, _)| s)
-        .unwrap_or(filename);
-
-    if contains_delimited_ci(stem, "x86_64")
-        || contains_delimited_ci(stem, "amd64")
-        || contains_delimited_ci(stem, "win64")
-        || contains_delimited_ci(stem, "x64")
-    {
-        return MsixArchKey::X64;
-    }
-    if contains_delimited_ci(stem, "aarch64") || contains_delimited_ci(stem, "arm64") {
-        return MsixArchKey::Arm64;
-    }
-    if contains_delimited_ci(stem, "x86")
-        || contains_delimited_ci(stem, "i686")
-        || contains_delimited_ci(stem, "win32")
-    {
-        return MsixArchKey::X86;
-    }
-    if contains_delimited_ci(stem, "neutral") {
-        return MsixArchKey::Neutral;
-    }
-    MsixArchKey::Unknown
-}
-
 fn extract_xml_attr_ci<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
     let bytes = tag.as_bytes();
     let needle = attr.as_bytes();
@@ -345,11 +288,155 @@ fn parse_appx_manifest_unit(xml: &str, filename: &str) -> Result<MsixPackageUnit
 
 struct BundlePkgDecl {
     arch: MsixArchKey,
+    file_name: Option<String>,
     tdfs: BTreeSet<CiName>,
+}
+
+fn validate_nested_pkg_filename(raw: &str) -> Result<String, String> {
+    let norm = raw.trim().replace('\\', "/");
+    if norm.is_empty()
+        || norm.starts_with('/')
+        || norm.ends_with('/')
+        || norm.contains(':')
+        || norm.chars().any(char::is_control)
+        || norm.split('/').any(|s| s.is_empty() || s == "." || s == "..")
+    {
+        return Err(format!("unsafe nested package FileName '{raw}' (fail-closed)"));
+    }
+    if !(ends_with_ignore_ascii_case(&norm, ".msix") || ends_with_ignore_ascii_case(&norm, ".appx")) {
+        return Err(format!("nested bundle package FileName '{raw}' is not an .msix/.appx archive (fail-closed)"));
+    }
+    Ok(norm)
+}
+
+fn le_u16(b: &[u8], off: usize) -> Option<u16> {
+    b.get(off..off.checked_add(2)?).map(|s| u16::from_le_bytes([s[0], s[1]]))
+}
+
+fn le_u32(b: &[u8], off: usize) -> Option<u32> {
+    b.get(off..off.checked_add(4)?).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+}
+
+fn read_zip_entry_from_bytes(bytes: &[u8], wanted_name: &str, max_entry_bytes: u64) -> Result<Option<Vec<u8>>, String> {
+    if bytes.len() < 22 {
+        return Err("nested MSIX archive too short for ZIP EOCD".to_owned());
+    }
+    let tail_start = bytes.len().saturating_sub(65_557);
+    let eocd = (tail_start..=bytes.len() - 22)
+        .rev()
+        .find(|&p| &bytes[p..p + 4] == b"PK\x05\x06")
+        .ok_or_else(|| "nested MSIX archive missing ZIP EOCD".to_owned())?;
+    let total_entries = usize::from(le_u16(bytes, eocd + 10).ok_or("truncated EOCD")?);
+    let cd_size = le_u32(bytes, eocd + 12).ok_or("truncated EOCD")? as usize;
+    let cd_off = le_u32(bytes, eocd + 16).ok_or("truncated EOCD")? as usize;
+    if total_entries > MAX_NESTED_MSIX_ENTRIES {
+        return Err(format!("nested MSIX entry count {total_entries} exceeds limit"));
+    }
+    let cd = bytes
+        .get(cd_off..cd_off.checked_add(cd_size).ok_or("nested MSIX CD overflow")?)
+        .ok_or("nested MSIX CD exceeds archive")?;
+
+    let mut pos = 0usize;
+    for _ in 0..total_entries {
+        if cd.get(pos..pos + 4) != Some(b"PK\x01\x02") || pos + 46 > cd.len() {
+            return Err("invalid central directory entry in nested MSIX".to_owned());
+        }
+        let method = le_u16(cd, pos + 10).ok_or("truncated CD")?;
+        let expected_crc = le_u32(cd, pos + 16).ok_or("truncated CD")?;
+        let comp32 = le_u32(cd, pos + 20).ok_or("truncated CD")?;
+        let uncomp32 = le_u32(cd, pos + 24).ok_or("truncated CD")?;
+        let name_len = usize::from(le_u16(cd, pos + 28).ok_or("truncated CD")?);
+        let extra_len = usize::from(le_u16(cd, pos + 30).ok_or("truncated CD")?);
+        let comment_len = usize::from(le_u16(cd, pos + 32).ok_or("truncated CD")?);
+        let local_off32 = le_u32(cd, pos + 42).ok_or("truncated CD")?;
+        let name_end = pos + 46 + name_len;
+        let name_raw = std::str::from_utf8(cd.get(pos + 46..name_end).ok_or("truncated CD name")?)
+            .map_err(|_| "non-UTF-8 entry name in nested MSIX".to_owned())?;
+        pos = name_end.checked_add(extra_len).and_then(|v| v.checked_add(comment_len)).ok_or("nested MSIX CD overflow")?;
+        if !name_raw.trim_start_matches("./").eq_ignore_ascii_case(wanted_name) {
+            continue;
+        }
+        if comp32 == u32::MAX || uncomp32 == u32::MAX || local_off32 == u32::MAX {
+            return Err("nested MSIX manifest uses unsupported ZIP64 entry size".to_owned());
+        }
+        let (comp, uncomp, local_off) = (comp32 as usize, u64::from(uncomp32), local_off32 as usize);
+        if uncomp > max_entry_bytes {
+            return Err(format!("nested MSIX '{wanted_name}' exceeds {max_entry_bytes}-byte limit"));
+        }
+        let lfh = bytes.get(local_off..local_off + 30).ok_or("truncated nested MSIX LFH")?;
+        if &lfh[0..4] != b"PK\x03\x04" {
+            return Err("invalid nested MSIX LFH signature".to_owned());
+        }
+        let data_start = local_off
+            .checked_add(30)
+            .and_then(|v| v.checked_add(usize::from(le_u16(lfh, 26).unwrap_or(0))))
+            .and_then(|v| v.checked_add(usize::from(le_u16(lfh, 28).unwrap_or(0))))
+            .ok_or("nested MSIX LFH overflow")?;
+        let payload = bytes
+            .get(data_start..data_start.checked_add(comp).ok_or("nested payload overflow")?)
+            .ok_or("truncated nested MSIX payload")?;
+        let out = match method {
+            0 if payload.len() as u64 == uncomp => payload.to_vec(),
+            0 => return Err("nested MSIX stored entry size mismatch".to_owned()),
+            8 => {
+                let mut inflated = Vec::with_capacity(uncomp.min(max_entry_bytes) as usize);
+                DeflateDecoder::new(payload)
+                    .take(max_entry_bytes.saturating_add(1))
+                    .read_to_end(&mut inflated)
+                    .map_err(|e| format!("failed inflating nested MSIX '{wanted_name}': {e}"))?;
+                if inflated.len() as u64 > max_entry_bytes || inflated.len() as u64 != uncomp {
+                    return Err(format!("nested MSIX '{wanted_name}' size/budget mismatch"));
+                }
+                inflated
+            }
+            other => return Err(format!("unsupported nested MSIX compression method {other}")),
+        };
+        let mut crc = Crc::new();
+        crc.update(&out);
+        if crc.sum() != expected_crc {
+            return Err(format!("nested MSIX '{wanted_name}' CRC-32 mismatch"));
+        }
+        return Ok(Some(out));
+    }
+    Ok(None)
+}
+
+fn inspect_nested_bundle_pkg_tdfs(
+    bundle_path: &Path, bundle_filename: &str, bundle_identity: &CiName,
+    expected_arch: MsixArchKey, raw_nested_name: Option<&str>,
+) -> Result<BTreeSet<CiName>, String> {
+    let raw_name = raw_nested_name.ok_or_else(|| format!(
+        "MSIX bundle '{bundle_filename}' application package ({}) declares no TargetDeviceFamily/@Name and no Package/@FileName (fail-closed)",
+        expected_arch.as_str()
+    ))?;
+    let norm_name = validate_nested_pkg_filename(raw_name)?;
+    let nested_bytes = read_zip_entry_bytes(bundle_path, &norm_name, MAX_NESTED_MSIX_BYTES)
+        .map_err(|e| format!("failed reading nested package '{norm_name}' from '{bundle_filename}': {e}"))?
+        .ok_or_else(|| format!("MSIX bundle '{bundle_filename}' references missing nested package '{norm_name}' (fail-closed)"))?;
+    let inner_manifest = read_zip_entry_from_bytes(&nested_bytes, "AppxManifest.xml", MAX_APPX_MANIFEST_BYTES)
+        .map_err(|e| format!("failed reading AppxManifest.xml from nested '{norm_name}': {e}"))?
+        .ok_or_else(|| format!("nested MSIX package '{norm_name}' is missing AppxManifest.xml (fail-closed)"))?;
+    let inner_xml = std::str::from_utf8(&inner_manifest)
+        .map_err(|e| format!("nested MSIX package '{norm_name}' has non-UTF-8 AppxManifest.xml: {e}"))?;
+    let unit = parse_appx_manifest_unit(inner_xml, &norm_name)?;
+    if unit.identity_name != *bundle_identity {
+        return Err(format!(
+            "nested MSIX package '{norm_name}' identity '{}' disagrees with bundle identity '{}' (fail-closed)",
+            unit.identity_name.as_str(), bundle_identity.as_str()
+        ));
+    }
+    if unit.arch != expected_arch {
+        return Err(format!(
+            "nested MSIX package '{norm_name}' architecture '{}' disagrees with bundle package architecture '{}' (fail-closed)",
+            unit.arch.as_str(), expected_arch.as_str()
+        ));
+    }
+    Ok(unit.target_device_families)
 }
 
 fn parse_appx_bundle_manifest(
     xml: &str,
+    bundle_path: &Path,
     filename: &str,
 ) -> Result<MsixPackageDescriptor, String> {
     let mut bundle_identity: Option<CiName> = None;
@@ -400,7 +487,8 @@ fn parse_appx_bundle_manifest(
                         "AppxBundleManifest.xml declares unsupported application package Architecture '{raw_arch}' (fail-closed)"
                     ));
                 }
-                pkgs.push(BundlePkgDecl { arch: parsed, tdfs: BTreeSet::new() });
+                let file_name = extract_xml_attr_ci(tag, "FileName").map(str::to_owned);
+                pkgs.push(BundlePkgDecl { arch: parsed, file_name, tdfs: BTreeSet::new() });
                 active_pkg_idx = if self_closing { None } else { Some(pkgs.len() - 1) };
             } else if pkg_type.is_some_and(|t| t.eq_ignore_ascii_case("application")) {
                 return Err(
@@ -438,10 +526,13 @@ fn parse_appx_bundle_manifest(
             tdfs = bundle_tdfs.clone();
         }
         if tdfs.is_empty() {
-            return Err(format!(
-                "MSIX bundle '{filename}' application package ({}) declares no TargetDeviceFamily/@Name (fail-closed)",
-                pkg.arch.as_str()
-            ));
+            tdfs = inspect_nested_bundle_pkg_tdfs(
+                bundle_path,
+                filename,
+                &identity_name,
+                pkg.arch,
+                pkg.file_name.as_deref(),
+            )?;
         }
         units.push(MsixPackageUnit {
             identity_name: identity_name.clone(),
@@ -522,7 +613,7 @@ pub(crate) fn inspect_msix_package(
                 artifact.filename
             )
         })?;
-        return parse_appx_bundle_manifest(xml, &artifact.filename)
+        return parse_appx_bundle_manifest(xml, &artifact.path, &artifact.filename)
             .map_err(|e| format!("MSIX bundle '{}' manifest rejected: {e}", artifact.filename));
     }
 

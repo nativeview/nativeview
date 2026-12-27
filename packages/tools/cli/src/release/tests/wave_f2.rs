@@ -380,3 +380,157 @@ fn web_only_manifest_aligns_cache_prefix_with_sw_js_and_omits_bogus_latest_json(
     .unwrap_err();
     assert!(mismatch_err.contains("cache prefix mismatch"), "{mismatch_err}");
 }
+
+#[test]
+fn web_and_mobile_only_manifests_allow_omitted_base_url_while_desktop_feeds_still_require_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = MapEnv::default();
+
+    // 1. Web-only manifest with empty base_url -> emits relative sw-manifest.json & release-plan.json!
+    let web_dir = tmp.path().join("web/pwa");
+    let web_out = tmp.path().join("pub-web");
+    fs::create_dir_all(&web_dir).unwrap();
+    fs::write(web_dir.join("index.html"), b"<!doctype html><h1>WebOnly</h1>").unwrap();
+    fs::write(web_dir.join("app.wasm"), b"\0asm\x01\x00\x00\x00").unwrap();
+
+    let web_rep = run_manifest(
+        &ManifestOptions {
+            package_manifests: Vec::new(),
+            artifact_dirs: Vec::new(),
+            version: Some("1.0.0".to_owned()),
+            app_id: Some("com.acme.webonly".to_owned()),
+            sequence: 1,
+            channel: Some("stable".to_owned()),
+            base_url: String::new(),
+            notes: None,
+            rollout_percent: 100,
+            mandatory: false,
+            expires_hours: 24,
+            published_at: Some(1_750_000_000),
+            key_id: None,
+            delta_dir: None,
+            private_key: None,
+            out: web_out.join("latest.json"),
+            sparkle: None,
+            appinstaller: None,
+            sw_manifest: Some(SwManifestEmitConfig {
+                out: web_out.join("sw-manifest.json"),
+                web_dir: web_dir.clone(),
+                base_url: None,
+                cache_prefix: None,
+            }),
+            dry_run: false,
+        },
+        &env,
+    )
+    .unwrap();
+    assert!(web_rep.manifest_json.is_empty());
+    assert!(!web_out.join("latest.json").exists());
+    let sw_doc: SwManifest =
+        serde_json::from_str(&fs::read_to_string(web_out.join("pwa/sw-manifest.json")).unwrap())
+            .unwrap();
+    assert!(
+        sw_doc.precache.iter().all(|e| e.url.starts_with("/pwa/")),
+        "expected relative /pwa/ URLs when base_url is omitted: {:?}",
+        sw_doc.precache
+    );
+    let web_plan = ReleasePublicationPlan::read_file(&web_out.join(RELEASE_PLAN_FILENAME)).unwrap();
+    assert!(web_plan.base_url.is_empty());
+    assert!(web_plan.files.iter().any(|f| f.relative_path == "pwa/index.html" && f.public_url == "/pwa/index.html"));
+
+    // 2. Mobile-only (iOS + Android) manifest with empty base_url -> emits release-plan.json without latest.json!
+    let mob_in = tmp.path().join("mobile-in");
+    let mob_out = tmp.path().join("pub-mobile");
+    let ipa = write_artifact(&mob_in, "Acme-1.0.0.ipa", "ipa", "ios", "arm64", b"ipa-payload");
+    let aab = write_artifact(&mob_in, "Acme-1.0.0.aab", "aab", "android", "universal", b"aab-payload");
+    let mob_pm = mob_in.join("package-artifacts.json");
+    fs::write(
+        &mob_pm,
+        serde_json::to_string_pretty(&ReleasePackageManifest {
+            schema_version: 1,
+            app_name: "AcmeMobile".to_owned(),
+            app_id: "com.acme.mobile".to_owned(),
+            version: "1.0.0".to_owned(),
+            channel: "stable".to_owned(),
+            artifacts: vec![ipa, aab],
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let mob_rep = run_manifest(
+        &ManifestOptions {
+            package_manifests: vec![mob_pm],
+            artifact_dirs: Vec::new(),
+            version: None,
+            app_id: None,
+            sequence: 2,
+            channel: None,
+            base_url: String::new(),
+            notes: None,
+            rollout_percent: 100,
+            mandatory: false,
+            expires_hours: 24,
+            published_at: Some(1_750_000_000),
+            key_id: None,
+            delta_dir: None,
+            private_key: None,
+            out: mob_out.join("latest.json"),
+            sparkle: None,
+            appinstaller: None,
+            sw_manifest: None,
+            dry_run: false,
+        },
+        &env,
+    )
+    .unwrap();
+    assert!(mob_rep.manifest_json.is_empty());
+    assert!(!mob_out.join("latest.json").exists());
+    let mob_plan = ReleasePublicationPlan::read_file(&mob_out.join(RELEASE_PLAN_FILENAME)).unwrap();
+    assert_eq!(mob_plan.files.len(), 2);
+    assert!(mob_plan.files.iter().all(|f| f.role == ReleaseArtifactRole::StorePackage && f.public_url.starts_with("/1.0.0/")));
+
+    // 3. Desktop native updater artifact with empty base_url MUST STILL fail clearly!
+    let desk_in = tmp.path().join("desktop-in");
+    let tar = write_artifact(&desk_in, "Acme-1.0.0-linux-x86_64.tar.zst", "tar-zst", "linux", "x86_64", b"tar-bytes");
+    let desk_pm = desk_in.join("package-artifacts.json");
+    fs::write(
+        &desk_pm,
+        serde_json::to_string_pretty(&ReleasePackageManifest {
+            schema_version: 1,
+            app_name: "AcmeDesk".to_owned(),
+            app_id: "com.acme.desk".to_owned(),
+            version: "1.0.0".to_owned(),
+            channel: "stable".to_owned(),
+            artifacts: vec![tar],
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let desk_err = run_manifest(
+        &ManifestOptions {
+            package_manifests: vec![desk_pm],
+            artifact_dirs: Vec::new(),
+            version: None,
+            app_id: None,
+            sequence: 3,
+            channel: None,
+            base_url: String::new(),
+            notes: None,
+            rollout_percent: 100,
+            mandatory: false,
+            expires_hours: 24,
+            published_at: Some(1_750_000_000),
+            key_id: None,
+            delta_dir: None,
+            private_key: None,
+            out: tmp.path().join("pub-desk/latest.json"),
+            sparkle: None,
+            appinstaller: None,
+            sw_manifest: None,
+            dry_run: false,
+        },
+        &env,
+    )
+    .unwrap_err();
+    assert!(desk_err.contains("--base-url") && desk_err.contains("[updater].endpoints"), "{desk_err}");
+}

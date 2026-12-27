@@ -248,7 +248,22 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         ReleasePublicationPlan::validate_dir_compatible(plan_dir, &resolved_app_id, &channel, &version)?;
     }
 
-    let layout = ReleasePublicationLayout::from_base_url(&opts.base_url, &channel, &version)?;
+    let selected_artifacts = discover::select_native_platform_artifacts(&all_artifacts);
+    let needs_absolute_base_url = !selected_artifacts.is_empty()
+        || opts.sparkle.is_some()
+        || opts.appinstaller.is_some()
+        || opts.delta_dir.is_some();
+    let layout = if opts.base_url.trim().is_empty() {
+        if needs_absolute_base_url {
+            return Err(
+                "`nv release manifest` requires `--base-url <HTTPS_URL>` (or `[updater].endpoints` in nativeview.toml) when emitting desktop updater feeds (`latest.json`, `appcast.xml`, `.appinstaller`, or deltas)"
+                    .to_owned(),
+            );
+        }
+        ReleasePublicationLayout::for_s3(None, &channel, &version, false)?
+    } else {
+        ReleasePublicationLayout::from_base_url(&opts.base_url, &channel, &version)?
+    };
     let mut plan = ReleasePublicationPlan::new(&resolved_app_id, &channel, &version, &layout);
 
     let discovered_deltas = match &opts.delta_dir {
@@ -271,7 +286,6 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
     )?;
 
     let mut platforms: BTreeMap<String, NativePlatformEntry> = BTreeMap::new();
-    let selected_artifacts = discover::select_native_platform_artifacts(&all_artifacts);
 
     for (platform_key, art) in &selected_artifacts {
         let mut deltas = BTreeMap::new();

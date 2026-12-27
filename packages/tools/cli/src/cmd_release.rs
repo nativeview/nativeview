@@ -338,11 +338,14 @@ pub(crate) fn run_release_command(
             }
             let defaults = infer_manifest_defaults(cwd)?;
             let resolved_base_url = match base_url {
+                Some(u) if u.trim().is_empty() => {
+                    return Err(
+                        "`--base-url` must not be empty; omit it for web/mobile-only publication plans or pass an https:// URL"
+                            .to_owned(),
+                    );
+                }
                 Some(u) => u,
-                None => defaults.base_url.ok_or_else(|| {
-                    "`nv release manifest` requires `--base-url <HTTPS_URL>` (or `[updater].endpoints` in nativeview.toml)"
-                        .to_owned()
-                })?,
+                None => defaults.base_url.unwrap_or_default(),
             };
             // When `package-artifacts.json` inputs are present, keep `channel` and `app_id` as
             // `None` unless explicitly passed so `run_manifest` inherits the inventory values and

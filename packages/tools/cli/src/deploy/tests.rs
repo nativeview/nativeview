@@ -644,3 +644,149 @@ fn collect_deploy_artifacts_treats_release_plan_as_closed_and_preserves_nested_a
     assert_eq!(infer_content_type("pwa/sw.js"), "application/javascript; charset=utf-8");
     assert_eq!(infer_content_type("pwa/index.html"), "text/html; charset=utf-8");
 }
+
+#[test]
+fn deploy_init_and_cmd_release_manifest_succeed_without_updater_endpoints_for_web_and_mobile() {
+    use crate::args_release::{ReleaseAction, ReleaseManifestArgs};
+    use crate::cmd_release::run_release_command;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let env = MapEnv::default();
+    // Project manifest with ZERO `[updater].endpoints`!
+    fs::write(
+        tmp.path().join("nativeview.toml"),
+        "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n",
+    )
+    .unwrap();
+
+    // 1. Web-only workflow + `nv release manifest --artifacts dist/web --sw-manifest dist/web/pwa`
+    let web_yaml = render_release_workflow(&DeployInitOptions {
+        platforms: vec!["web".to_owned()],
+        channels: vec![DeployChannel::S3],
+        force: false,
+        app_name: Some("Acme".to_owned()),
+        output_path: None,
+    })
+    .unwrap();
+    assert!(web_yaml.contains("--artifacts dist/web --sw-manifest dist/web/pwa"), "{web_yaml}");
+
+    let dist_web = tmp.path().join("dist/web");
+    let dist_web_pwa = dist_web.join("pwa");
+    fs::create_dir_all(&dist_web_pwa).unwrap();
+    fs::write(dist_web_pwa.join("index.html"), b"<h1>Acme</h1>").unwrap();
+    fs::write(dist_web_pwa.join("app.wasm"), b"\0asm\x01\x00\x00\x00").unwrap();
+    let web_pub = tmp.path().join("dist/publish-web");
+    let web_out = run_release_command(
+        ReleaseAction::Manifest(ReleaseManifestArgs {
+            artifacts: vec![dist_web],
+            version: Some("1.0.0".to_owned()),
+            app_id: None,
+            sequence: 1,
+            build_number: None,
+            channel: None,
+            base_url: None,
+            notes: None,
+            rollout_percent: 100,
+            mandatory: false,
+            expires_hours: 24,
+            key_id: None,
+            private_key: None,
+            delta_dir: None,
+            sparkle: None,
+            appinstaller: None,
+            appinstaller_arch: None,
+            sw_manifest: Some(dist_web_pwa),
+            out_dir: web_pub.clone(),
+            dry_run: false,
+        }),
+        tmp.path(),
+        &env,
+    )
+    .unwrap();
+    assert!(web_out.contains("sw_manifest"), "{web_out}");
+    assert!(web_pub.join("release-plan.json").is_file());
+    assert!(web_pub.join("pwa/sw-manifest.json").is_file());
+    assert!(!web_pub.join("latest.json").exists());
+
+    // 2. Mobile-only workflow + `nv release manifest --artifacts dist/ios --artifacts dist/android`
+    let mob_yaml = render_release_workflow(&DeployInitOptions {
+        platforms: vec!["ios".to_owned(), "android".to_owned()],
+        channels: vec![DeployChannel::Apple, DeployChannel::GooglePlay],
+        force: false,
+        app_name: Some("Acme".to_owned()),
+        output_path: None,
+    })
+    .unwrap();
+    assert!(mob_yaml.contains("--artifacts dist/ios --artifacts dist/android"), "{mob_yaml}");
+
+    let dist_ios = tmp.path().join("dist/ios");
+    let dist_android = tmp.path().join("dist/android");
+    fs::create_dir_all(&dist_ios).unwrap();
+    fs::create_dir_all(&dist_android).unwrap();
+    fs::write(dist_ios.join("Acme-1.0.0.ipa"), b"ipa").unwrap();
+    fs::write(dist_android.join("Acme-1.0.0.aab"), b"aab").unwrap();
+    let mob_pub = tmp.path().join("dist/publish-mobile");
+    let mob_out = run_release_command(
+        ReleaseAction::Manifest(ReleaseManifestArgs {
+            artifacts: vec![dist_ios, dist_android],
+            version: Some("1.0.0".to_owned()),
+            app_id: None,
+            sequence: 1,
+            build_number: None,
+            channel: None,
+            base_url: None,
+            notes: None,
+            rollout_percent: 100,
+            mandatory: false,
+            expires_hours: 24,
+            key_id: None,
+            private_key: None,
+            delta_dir: None,
+            sparkle: None,
+            appinstaller: None,
+            appinstaller_arch: None,
+            sw_manifest: None,
+            out_dir: mob_pub.clone(),
+            dry_run: false,
+        }),
+        tmp.path(),
+        &env,
+    )
+    .unwrap();
+    assert!(mob_out.contains("publication plan"), "{mob_out}");
+    assert!(mob_pub.join("release-plan.json").is_file());
+    assert!(!mob_pub.join("latest.json").exists());
+
+    // 3. Desktop artifacts with ZERO `[updater].endpoints` and NO `--base-url` MUST fail clearly!
+    let dist_linux = tmp.path().join("dist/linux");
+    fs::create_dir_all(&dist_linux).unwrap();
+    fs::write(dist_linux.join("Acme-1.0.0-linux-x86_64.tar.zst"), b"zstd").unwrap();
+    let desk_err = run_release_command(
+        ReleaseAction::Manifest(ReleaseManifestArgs {
+            artifacts: vec![dist_linux],
+            version: Some("1.0.0".to_owned()),
+            app_id: None,
+            sequence: 1,
+            build_number: None,
+            channel: None,
+            base_url: None,
+            notes: None,
+            rollout_percent: 100,
+            mandatory: false,
+            expires_hours: 24,
+            key_id: None,
+            private_key: None,
+            delta_dir: None,
+            sparkle: None,
+            appinstaller: None,
+            appinstaller_arch: None,
+            sw_manifest: None,
+            out_dir: tmp.path().join("dist/publish-linux"),
+            dry_run: false,
+        }),
+        tmp.path(),
+        &env,
+    )
+    .unwrap_err();
+    assert!(desk_err.contains("--base-url") && desk_err.contains("[updater].endpoints"), "{desk_err}");
+}

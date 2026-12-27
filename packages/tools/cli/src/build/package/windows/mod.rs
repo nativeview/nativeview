@@ -347,12 +347,13 @@ pub(crate) fn stage_windows_app_dir(
             bundle_is_assets_dir: false,
         })?;
     }
-    crate::build::package::updater_config::stage_updater_config_if_needed(
+    crate::build::package::updater_config::stage_updater_config_for_binary_if_needed(
         spec.manifest,
         spec.info,
         Some("windows"),
         Some(spec.arch.as_str()),
         spec.host_modules,
+        to_sign.first().map(PathBuf::as_path),
         stage_dir,
     )?;
     Ok((exe_filename, to_sign))
