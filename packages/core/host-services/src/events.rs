@@ -94,7 +94,7 @@ impl TypedHostEvent {
     }
 }
 
-type SubscriberFn = Arc<dyn Fn(&dyn Any) + Send + Sync>;
+type SubscriberFn = Arc<dyn Fn(&TypedEventBus, &dyn Any) + Send + Sync>;
 
 struct SubscriberEntry {
     id: TypedEventSubscription,
@@ -235,10 +235,10 @@ impl TypedEventBus {
             }
         }
         for cb in inline_cbs.iter().take(inline_len).flatten() {
-            cb(any_arc.as_ref());
+            cb(self, any_arc.as_ref());
         }
         for cb in &overflow_cbs {
-            cb(any_arc.as_ref());
+            cb(self, any_arc.as_ref());
         }
         inline_len + overflow_cbs.len()
     }
@@ -252,15 +252,30 @@ impl TypedEventBus {
         E: Send + Sync + 'static,
         F: Fn(&E) + Send + Sync + 'static,
     {
+        self.subscribe_with_bus::<E, _>(replay_retained, move |_, event| handler(event))
+    }
+
+    /// Like [`Self::subscribe`], also borrowing the publishing bus for each callback.
+    /// Both retained replay and live delivery run outside the bus lock, so listeners
+    /// can read other snapshots without retaining the bus or creating a reference cycle.
+    pub fn subscribe_with_bus<E, F>(
+        &self,
+        replay_retained: bool,
+        handler: F,
+    ) -> TypedEventSubscription
+    where
+        E: Send + Sync + 'static,
+        F: Fn(&Self, &E) + Send + Sync + 'static,
+    {
         let tid = TypeId::of::<E>();
         let sub_id = TypedEventSubscription(self.next_sub_id.fetch_add(1, Ordering::Relaxed));
-        let callback: SubscriberFn = Arc::new(move |any: &dyn Any| {
+        let callback: SubscriberFn = Arc::new(move |bus, any: &dyn Any| {
             #[expect(
                 clippy::disallowed_methods,
                 reason = "TypedEventBus subscriber dispatch downcasts per TypeId bucket"
             )]
             if let Some(ev) = any.downcast_ref::<E>() {
-                handler(ev);
+                handler(bus, ev);
             }
         });
         let retained_snapshot = {
@@ -280,7 +295,7 @@ impl TypedEventBus {
             }
         };
         if let Some(snap) = retained_snapshot {
-            callback(snap.as_ref());
+            callback(self, snap.as_ref());
         }
         sub_id
     }
@@ -565,5 +580,31 @@ impl TypedAsyncTable {
             .values()
             .filter(|s| matches!(s, TypedAsyncSlot::Pending { .. }))
             .count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subscribers_can_consult_the_publishing_bus_during_replay_and_fanout() {
+        let bus = TypedEventBus::new();
+        bus.publish_retained_notify(1u32);
+        let mut ids = Vec::new();
+        for _ in 0..10 {
+            ids.push(bus.subscribe_with_bus::<u32, _>(true, |source, value| {
+                assert_eq!(source.retained::<u32>().as_deref(), Some(value));
+                source.publish_retained_notify(u64::from(*value));
+            }));
+        }
+        assert_eq!(bus.retained::<u64>().as_deref(), Some(&1));
+        assert_eq!(bus.publish_retained_notify(2u32), ids.len());
+        assert_eq!(bus.retained::<u64>().as_deref(), Some(&2));
+        for id in ids {
+            assert!(bus.unsubscribe(id));
+        }
+        assert_eq!(bus.publish_retained_notify(3u32), 0);
+        assert_eq!(bus.retained::<u64>().as_deref(), Some(&2));
     }
 }
