@@ -65,13 +65,14 @@ pub mod transport;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use config::{
-    CanonicalOtaScope, SparkleRuntimeConfig, UPDATER_CONFIG_FILENAME, UPDATER_CONFIG_PATH_ENV,
-    UpdaterRuntimeConfig, build_production_engine, build_production_engine_from_config,
-    build_production_engine_from_config_with_fetcher, build_production_engine_or_failed,
-    default_data_dir_override, default_native_build_fingerprint, default_os_data_dir,
-    generate_random_uuid_v4, load_or_create_install_id, nv_updater_get_app_store_id,
-    nv_updater_get_msix_appinstaller_uri, nv_updater_set_default_data_dir,
-    nv_updater_set_embedded_config_json, production_host_abi_info, publish_runtime_store_hints,
+    CanonicalOtaScope, NativeBootRecovery, SparkleRuntimeConfig, UPDATER_CONFIG_FILENAME,
+    UPDATER_CONFIG_PATH_ENV, UpdaterRuntimeConfig, build_production_engine,
+    build_production_engine_from_config, build_production_engine_from_config_with_fetcher,
+    build_production_engine_or_failed, default_data_dir_override, default_native_build_fingerprint,
+    default_os_data_dir, generate_random_uuid_v4, load_or_create_install_id,
+    nv_updater_get_app_store_id, nv_updater_get_msix_appinstaller_uri,
+    nv_updater_set_default_data_dir, nv_updater_set_embedded_config_json,
+    production_host_abi_info, publish_runtime_store_hints, reconcile_native_boot_before_ota,
     resolve_canonical_ota_scope, resolve_installed_target, runtime_app_store_id,
     runtime_msix_appinstaller_uri, set_default_data_dir, set_embedded_config_json,
 };
@@ -88,8 +89,10 @@ pub use direct::{DirectUpdaterEngine, NativeReleaseIdentity, ProgressThrottle};
 pub use error::{UpdaterError, updater_error_to_status};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{
-    BridgeRegistrationGuard, DefaultPayloadStager, DesktopSwapApplier, NvUpdatePlatformBridge,
-    PlatformBridgeApplier, PlatformBridgeHandler, has_platform_bridge,
+    BridgeRegistrationGuard, DefaultPayloadStager, DesktopSwapApplier,
+    INSTALL_ROOT_MARKER_FILENAME, INSTALL_ROOT_SCHEMA_VERSION, INSTALL_ROOT_TARGET_LINUX_DIR,
+    INSTALL_ROOT_TARGET_WINDOWS_DIR, InstallRootDescriptor, InstallRootTargetKind,
+    NvUpdatePlatformBridge, PlatformBridgeApplier, PlatformBridgeHandler, has_platform_bridge,
     register_owned_platform_bridge, register_platform_bridge,
     register_platform_bridge_with_destructor, unregister_platform_bridge,
     unregister_platform_bridge_gen,

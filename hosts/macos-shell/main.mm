@@ -200,8 +200,8 @@ void headless_runtime_wake_cb(void *ctx) {
 #ifdef NV_HAS_UPDATER
   if (!_sharedModule.valid() && self.pairConnect.length == 0) {
     if (NvGetInterfaceFn otaIface = nv::updater::load_ota_app_interface()) {
-      if (auto mod = nv::host::AppModule::from_interface(api, otaIface)) _sharedModule = std::move(*mod);
-      else NSLog(@"Failed to initialize OTA guest module; falling back to bundled app");
+      if (auto mod = nv::host::AppModule::from_interface(api, otaIface); mod && mod->valid() && nv::updater::commit_prepared_ota_boot()) _sharedModule = std::move(*mod);
+      else { nv::updater::abort_prepared_ota_boot(); NSLog(@"Failed to initialize OTA guest module; falling back to bundled app"); }
     }
   }
 #endif

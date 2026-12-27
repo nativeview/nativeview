@@ -3,12 +3,11 @@
 //! Enforces:
 //! - Installer-only formats (`Dmg`, `Pkg`, `Deb`, `Rpm`, `Msix`, `ExeInstaller`) fail closed.
 //! - App-owned install-root verification (`validate_app_owned_install_root`) for whole-directory
-//!   targets (`WindowsStagedDir`, `LinuxInstallDir`) — never blindly replacing `current_exe().parent()`
-//!   or shared/system directories.
-//! - Generation-bound health confirmation (`confirm_health`) so the old v1 process cannot confirm
-//!   an unbooted v2 replacement.
-//! - Preserving verified release archives at `<data_dir>/native_base/installed.archive` and
-//!   persisting `<data_dir>/native_state.json` strictly on confirmed native updates.
+//!   targets (`WindowsStagedDir`, `LinuxInstallDir`).
+//! - Generation-bound health confirmation (`confirm_health_with_commit`) with a recoverable
+//!   [`SwapPhase::Confirming`] transaction that promotes `pending.archive` -> `installed.archive`
+//!   and persists `<data_dir>/native_state.json` BEFORE deleting backup or `pending.json`.
+//! - Serves as the SOLE persistent writer of `<data_dir>/native_state.json`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,20 +17,31 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::crypto::{sha256_hex_file, verify_sha256_file};
+use crate::direct::NativeReleaseIdentity;
 use crate::error::UpdaterError;
+use crate::native::identity::{ProcessBootIdentity, process_boot_identity};
 #[cfg(target_os = "windows")]
-use crate::native::launch::{compute_expected_exe_sha256, resolve_windows_relaunch_exe};
+use crate::native::identity::compute_staged_config_sha256;
 use crate::native::launch::default_launch_and_verify;
+#[cfg(target_os = "windows")]
+use crate::native::launch::{
+    compute_expected_identities, resolve_relaunch_entrypoint_after_swap,
+    resolve_windows_relaunch_exe,
+};
 use crate::native::materialize::validate_raw_executable_file;
 use crate::native::state::{
     INSTALLED_ARCHIVE_FILENAME, NATIVE_BASE_SUBDIR, NativeStateRecord, PENDING_ARCHIVE_FILENAME,
     extract_native_archive_path, persist_native_state_atomic, validate_app_owned_install_root,
 };
-use crate::native::swap::{DesktopSwapper, SwapPlan, SwapReconcileResult, SwapTargetKind};
 #[cfg(target_os = "windows")]
-use crate::native::state::{DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS, next_swap_generation};
+use crate::native::state::{
+    DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS, SwapFileLock, next_swap_generation_locked,
+};
+use crate::native::swap::{
+    DesktopSwapper, PendingSwapRecord, SwapPlan, SwapReconcileResult, SwapTargetKind,
+};
 #[cfg(target_os = "windows")]
-use crate::native::swap::{PendingSwapRecord, SwapPhase};
+use crate::native::swap::SwapPhase;
 use crate::spec::{
     ActiveSlotInfo, ApplyMode, InstallOrigin, PayloadFormat, UpdateKind, UpdatePhase,
 };
@@ -48,6 +58,7 @@ pub struct DesktopSwapApplier {
     target_path: PathBuf,
     kind: SwapTargetKind,
     current_version: Mutex<String>,
+    last_confirmed_identity: Mutex<Option<NativeReleaseIdentity>>,
     launcher: SwapLauncherFn,
     has_custom_launcher: bool,
     data_dir: Option<PathBuf>,
@@ -68,6 +79,7 @@ impl DesktopSwapApplier {
             target_path: target_path.into(),
             kind,
             current_version: Mutex::new(current_version.into()),
+            last_confirmed_identity: Mutex::new(None),
             launcher: Arc::new(default_launch_and_verify),
             has_custom_launcher: false,
             data_dir: None,
@@ -113,10 +125,9 @@ impl DesktopSwapApplier {
 
     /// Reconciles any pending swap journal on startup before accepting new swaps.
     ///
-    /// Propagates journal/restoration/promotion errors directly to callers (never silently swallowed).
+    /// Propagates journal/restoration/promotion/persistence errors directly to callers.
     pub fn reconcile_startup(&self) -> Result<SwapReconcileResult, UpdaterError> {
-        let cur = std::env::current_exe().ok();
-        self.reconcile_startup_for_exe(cur.as_deref())
+        self.reconcile_startup_with_identity(process_boot_identity())
     }
 
     /// Reconciles any pending swap journal on startup for an explicit `running_exe_path`.
@@ -124,11 +135,21 @@ impl DesktopSwapApplier {
         &self,
         running_exe_path: Option<&Path>,
     ) -> Result<SwapReconcileResult, UpdaterError> {
-        let res = self.swapper.reconcile_on_boot_for_exe(running_exe_path)?;
+        let id = ProcessBootIdentity::for_executable(0, running_exe_path, None, None, None);
+        self.reconcile_startup_with_identity(&id)
+    }
+
+    /// Reconciles any pending swap journal on startup using an explicit [`ProcessBootIdentity`].
+    pub fn reconcile_startup_with_identity(
+        &self,
+        identity: &ProcessBootIdentity,
+    ) -> Result<SwapReconcileResult, UpdaterError> {
+        let res = self
+            .swapper
+            .reconcile_on_boot_with_commit(identity, |rec| self.commit_confirmed_record(rec))?;
         match &res {
             SwapReconcileResult::ConfirmedHealthy { version } => {
                 self.set_current_version(version.clone());
-                self.promote_pending_archive()?;
             }
             SwapReconcileResult::RolledBack {
                 restored_version, ..
@@ -190,16 +211,19 @@ impl DesktopSwapApplier {
         Ok((self.target_path.clone(), self.kind))
     }
 
-    fn stage_pending_archive(&self, staged: &StagedPayload) -> Result<Option<String>, UpdaterError> {
+    fn stage_pending_archive(
+        &self,
+        staged: &StagedPayload,
+    ) -> Result<(Option<String>, Option<PathBuf>), UpdaterError> {
         let fallback_sha = (!staged.sha256_hex.is_empty()).then(|| staged.sha256_hex.clone());
         let Some(ref data_dir) = self.data_dir else {
-            return Ok(fallback_sha);
+            return Ok((fallback_sha, None));
         };
         let src = extract_native_archive_path(staged.metadata_json.as_deref())
             .filter(|p| p.is_file())
             .or_else(|| staged.staged_path.is_file().then(|| staged.staged_path.clone()));
         let Some(src) = src else {
-            return Ok(fallback_sha);
+            return Ok((fallback_sha, None));
         };
         let base_dir = data_dir.join(NATIVE_BASE_SUBDIR);
         fs::create_dir_all(&base_dir)?;
@@ -209,45 +233,66 @@ impl DesktopSwapApplier {
             f.sync_all()?;
         }
         let archive_sha = sha256_hex_file(&tmp)?;
-        fs::rename(&tmp, base_dir.join(PENDING_ARCHIVE_FILENAME))?;
-        Ok(Some(archive_sha))
+        let pending_archive = base_dir.join(PENDING_ARCHIVE_FILENAME);
+        fs::rename(&tmp, &pending_archive)?;
+        Ok((Some(archive_sha), Some(pending_archive)))
     }
 
-    fn promote_pending_archive(&self) -> Result<(), UpdaterError> {
-        let Some(ref data_dir) = self.data_dir else {
-            return Ok(());
-        };
-        let base = data_dir.join(NATIVE_BASE_SUBDIR);
-        let pending = base.join(PENDING_ARCHIVE_FILENAME);
-        if pending.is_file() {
-            fs::rename(&pending, base.join(INSTALLED_ARCHIVE_FILENAME))?;
+    /// Replayable, idempotent confirmation commit invoked BEFORE backup and `pending.json` are
+    /// removed: promotes/verifies `pending.archive` -> `installed.archive`, persists
+    /// `native_state.json`, and stores the exact confirmed [`NativeReleaseIdentity`].
+    fn commit_confirmed_record(&self, rec: &PendingSwapRecord) -> Result<(), UpdaterError> {
+        if let Some(ref data_dir) = self.data_dir {
+            let base = data_dir.join(NATIVE_BASE_SUBDIR);
+            let pending = rec
+                .archive_path
+                .clone()
+                .unwrap_or_else(|| base.join(PENDING_ARCHIVE_FILENAME));
+            let installed = base.join(INSTALLED_ARCHIVE_FILENAME);
+            if pending.is_file() {
+                if let Some(ref expected_sha) = rec.to_sha256 {
+                    verify_sha256_file(&pending, expected_sha)?;
+                }
+                fs::create_dir_all(&base)?;
+                fs::rename(&pending, &installed)?;
+            } else if installed.is_file()
+                && let Some(ref expected_sha) = rec.to_sha256
+                && rec.archive_path.is_some()
+            {
+                verify_sha256_file(&installed, expected_sha)?;
+            }
+            persist_native_state_atomic(
+                data_dir,
+                &NativeStateRecord {
+                    native_version: rec.to_version.clone(),
+                    native_sequence: rec.to_sequence,
+                    native_artifact_sha256: rec.to_sha256.clone(),
+                },
+            )?;
         }
+        let confirmed = NativeReleaseIdentity {
+            app_id: self.expected_app_id.clone().unwrap_or_default(),
+            channel: String::new(),
+            ota_channel: None,
+            native_version: rec.to_version.clone(),
+            native_sequence: rec.to_sequence,
+            native_artifact_sha256: rec.to_sha256.clone(),
+        };
+        *self
+            .last_confirmed_identity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(confirmed);
         Ok(())
     }
 
     fn discard_pending_archive(&self) {
         if let Some(ref data_dir) = self.data_dir {
-            let _ = fs::remove_file(data_dir.join(NATIVE_BASE_SUBDIR).join(PENDING_ARCHIVE_FILENAME));
+            let _ = fs::remove_file(
+                data_dir
+                    .join(NATIVE_BASE_SUBDIR)
+                    .join(PENDING_ARCHIVE_FILENAME),
+            );
         }
-    }
-
-    fn persist_confirmed_native_state(
-        &self,
-        version: &str,
-        sequence: u64,
-        sha256: Option<String>,
-    ) -> Result<(), UpdaterError> {
-        if let Some(ref data_dir) = self.data_dir {
-            persist_native_state_atomic(
-                data_dir,
-                &NativeStateRecord {
-                    native_version: version.to_owned(),
-                    native_sequence: sequence,
-                    native_artifact_sha256: sha256,
-                },
-            )?;
-        }
-        Ok(())
     }
 
     #[cfg(target_os = "windows")]
@@ -256,12 +301,25 @@ impl DesktopSwapApplier {
         plan: &SwapPlan,
         staged: &StagedPayload,
         archive_sha: Option<String>,
+        archive_path: Option<PathBuf>,
         mode: ApplyMode,
     ) -> Result<ApplyOutcome, UpdaterError> {
         self.swapper.verifier().verify_bundle(&plan.staged_path, plan.kind)?;
-        let relaunch_exe = resolve_windows_relaunch_exe(&plan.target_path, plan.kind)?;
-        let expected_exe_sha256 = compute_expected_exe_sha256(&plan.staged_path, plan.kind)?;
-        let record = PendingSwapRecord {
+        let old_exe = resolve_windows_relaunch_exe(&plan.target_path, plan.kind)?;
+        let new_exe = resolve_relaunch_entrypoint_after_swap(
+            &plan.staged_path,
+            &plan.target_path,
+            plan.kind,
+        )
+        .unwrap_or_else(|| old_exe.clone());
+        let (expected_exe_sha256, expected_appimage_sha256) =
+            compute_expected_identities(&plan.staged_path, plan.kind)?;
+        let expected_config_sha256 = compute_staged_config_sha256(&plan.staged_path, plan.kind);
+        let launcher_pid = std::process::id();
+
+        let _lock = SwapFileLock::acquire(self.swapper.state_dir())?;
+        let swap_generation = next_swap_generation_locked(self.swapper.state_dir())?;
+        let mut record = PendingSwapRecord {
             target_path: plan.target_path.clone(),
             backup_path: plan.backup_path.clone(),
             from_version: plan.from_version.clone(),
@@ -270,23 +328,32 @@ impl DesktopSwapApplier {
             to_sequence: staged.sequence,
             to_sha256: archive_sha,
             expected_exe_sha256,
+            expected_appimage_sha256,
+            expected_config_sha256,
+            launcher_pid: Some(launcher_pid),
+            helper_pid: None,
+            old_entrypoint: Some(old_exe.clone()),
+            new_entrypoint: Some(new_exe.clone()),
+            archive_path,
             kind: plan.kind,
             phase: SwapPhase::Staged,
             healthy_marker_path: self.swapper.healthy_marker_path(),
-            swap_generation: next_swap_generation(self.swapper.state_dir())?,
+            swap_generation,
             boot_attempts: 0,
             max_boot_attempts: DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS,
             created_unix_s: plan.created_unix_s,
         };
         self.swapper.write_pending(&record)?;
         let no_relaunch = mode == ApplyMode::OnNextRestart;
-        let script = self.swapper.build_windows_detached_swap_script_with_mode(
+        let script = self.swapper.build_windows_detached_swap_script_for_handoff(
             plan,
-            std::process::id(),
-            &relaunch_exe,
+            launcher_pid,
+            &old_exe,
+            &new_exe,
+            swap_generation,
             no_relaunch,
         )?;
-        let spawn_res = Command::new("powershell.exe")
+        match Command::new("powershell.exe")
             .args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -297,13 +364,20 @@ impl DesktopSwapApplier {
                 "-Command",
             ])
             .arg(&script)
-            .spawn();
-        if let Err(err) = spawn_res {
-            let _ = fs::remove_file(self.swapper.pending_path());
-            self.discard_pending_archive();
-            return Err(UpdaterError::Io(format!(
-                "failed to launch detached Windows swap script: {err}"
-            )));
+            .spawn()
+        {
+            Ok(child) => {
+                record.helper_pid = Some(child.id());
+                record.phase = SwapPhase::HandedOff;
+                self.swapper.write_pending(&record)?;
+            }
+            Err(err) => {
+                let _ = fs::remove_file(self.swapper.pending_path());
+                self.discard_pending_archive();
+                return Err(UpdaterError::Io(format!(
+                    "failed to launch detached Windows swap script: {err}"
+                )));
+            }
         }
         Ok(ApplyOutcome {
             phase: UpdatePhase::RestartRequired,
@@ -397,29 +471,29 @@ impl UpdateApplier for DesktopSwapApplier {
             created_unix_s: now_s,
         };
 
-        let archive_sha = self.stage_pending_archive(staged)?;
+        let (archive_sha, archive_path) = self.stage_pending_archive(staged)?;
 
         #[cfg(target_os = "windows")]
         if matches!(mode, ApplyMode::Immediate | ApplyMode::OnNextRestart)
             && !self.has_custom_launcher
         {
-            return self.apply_windows_detached(&plan, staged, archive_sha, mode);
+            return self.apply_windows_detached(&plan, staged, archive_sha, archive_path, mode);
         }
 
         if mode == ApplyMode::Immediate {
             let marker = self.swapper.healthy_marker_path();
             let launcher = Arc::clone(&self.launcher);
-            let outcome = self.swapper.swap_and_verify_with_metadata(
+            let outcome = self.swapper.swap_and_verify_with_commit(
                 &plan,
                 staged.sequence,
-                archive_sha.clone(),
+                archive_sha,
+                archive_path,
                 |target| launcher(target, eff_kind, &marker),
+                |rec| self.commit_confirmed_record(rec),
             )?;
             return match outcome {
                 SwapReconcileResult::ConfirmedHealthy { version } => {
                     self.set_current_version(version.clone());
-                    self.promote_pending_archive()?;
-                    self.persist_confirmed_native_state(&version, staged.sequence, archive_sha)?;
                     Ok(ApplyOutcome {
                         phase: UpdatePhase::Idle,
                         active_slot: Some(ActiveSlotInfo {
@@ -466,9 +540,12 @@ impl UpdateApplier for DesktopSwapApplier {
             };
         }
 
-        let _record =
-            self.swapper
-                .perform_swap_with_metadata(&plan, staged.sequence, archive_sha)?;
+        let _record = self.swapper.perform_swap_with_archive(
+            &plan,
+            staged.sequence,
+            archive_sha,
+            archive_path,
+        )?;
 
         Ok(ApplyOutcome {
             phase: UpdatePhase::RestartRequired,
@@ -486,10 +563,10 @@ impl UpdateApplier for DesktopSwapApplier {
     }
 
     fn confirm_healthy(&self) -> Result<ActiveSlotInfo, UpdaterError> {
-        let rec = self.swapper.confirm_health()?;
+        let rec = self
+            .swapper
+            .confirm_health_with_commit(|r| self.commit_confirmed_record(r))?;
         self.set_current_version(rec.to_version.clone());
-        self.promote_pending_archive()?;
-        self.persist_confirmed_native_state(&rec.to_version, rec.to_sequence, rec.to_sha256)?;
         Ok(ActiveSlotInfo {
             slot_name: "embedded".to_owned(),
             version: rec.to_version.clone(),
@@ -499,6 +576,13 @@ impl UpdateApplier for DesktopSwapApplier {
             pending_slot: None,
             native_version: rec.to_version,
         })
+    }
+
+    fn last_confirmed_native_identity(&self) -> Option<NativeReleaseIdentity> {
+        self.last_confirmed_identity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn reconcile_on_boot(&self) -> Result<Option<ActiveSlotInfo>, UpdaterError> {

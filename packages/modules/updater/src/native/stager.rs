@@ -215,6 +215,7 @@ impl DefaultPayloadStager {
 
     #[cfg(feature = "native")]
     fn resolve_delta_base_for_stage(&self) -> Option<PathBuf> {
+        let mut rejected_archive: Option<PathBuf> = None;
         if let Some(ref data_dir) = self.data_dir {
             let archive = data_dir
                 .join(NATIVE_BASE_SUBDIR)
@@ -228,17 +229,34 @@ impl DefaultPayloadStager {
                             return Some(archive);
                         }
                         None => return Some(archive),
-                        Some(_) => {}
+                        Some(_) => {
+                            rejected_archive = Some(archive);
+                        }
                     },
                     Ok(None) => return Some(archive),
-                    Err(_) => {}
+                    Err(_) => {
+                        rejected_archive = Some(archive);
+                    }
                 }
             }
         }
-        self.current_artifact_path
-            .as_ref()
-            .filter(|p| p.is_file())
-            .cloned()
+        let fallback = self.current_artifact_path.as_ref().filter(|p| p.is_file())?;
+        // Never fall back to `installed.archive` (especially one just rejected above!).
+        if fallback
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == INSTALLED_ARCHIVE_FILENAME)
+        {
+            return None;
+        }
+        if let Some(ref rejected) = rejected_archive {
+            let canon_fb = fs::canonicalize(fallback).unwrap_or_else(|_| fallback.clone());
+            let canon_rej = fs::canonicalize(rejected).unwrap_or_else(|_| rejected.clone());
+            if canon_fb == canon_rej {
+                return None;
+            }
+        }
+        Some(fallback.clone())
     }
 
     fn stage_native(

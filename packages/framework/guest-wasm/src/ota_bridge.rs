@@ -81,6 +81,30 @@ impl NvApp for OtaGuestNvApp {
         !g.is_trapped() && dirty
     }
 
+    fn take_close_request(&mut self) -> bool {
+        self.guest
+            .as_mut()
+            .is_some_and(|g| !g.is_trapped() && g.take_close_request())
+    }
+
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        self.guest
+            .as_mut()
+            .filter(|g| !g.is_trapped())
+            .map_or(nativeview_abi::KeyOutcome::Consumed, |g| g.take_key_outcome())
+    }
+
+    fn drain_pointer_capture_requests(
+        &mut self,
+        sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
+    ) {
+        if let Some(ref mut g) = self.guest
+            && !g.is_trapped()
+        {
+            g.drain_pointer_capture_requests(sink);
+        }
+    }
+
     fn tick(&mut self, now_ms: u64) -> bool {
         let Some(ref mut g) = self.guest else {
             return false;
@@ -177,10 +201,12 @@ impl OtaAppInterfaceBridge {
                 "OTA WASM guest trapped during startup".into(),
             ));
         }
-        let _ = guest.render_frame(FrameId(1));
+        // Prime & preserve the initial keyframe so the first real host surface render receives it
+        // intact instead of discarding a one-shot initial keyframe (P0.6)!
+        guest.prime_initial_frame(None);
         if guest.is_trapped() {
             return Err(UpdaterError::StateError(
-                "OTA WASM guest trapped during initial render_frame validation".into(),
+                "OTA WASM guest trapped during initial frame priming".into(),
             ));
         }
 
@@ -273,9 +299,8 @@ pub unsafe extern "C" fn nv_ota_guest_open_interface(
     };
     let assets_opt = (!assets_dir.is_empty()).then(|| PathBuf::from(assets_dir));
     let assets_sha_opt = (!expected_assets_sha.is_empty()).then_some(expected_assets_sha);
-    let default_cfg = WasmGuestConfig::new(
+    let default_cfg = WasmGuestConfig::for_ota(
         SurfaceId::new(1, 0),
-        "https://ota.nativeview.local",
         Arc::new(PermissionStore::in_memory()),
     );
     OtaAppInterfaceBridge::open(

@@ -23,10 +23,10 @@ pub use c_api::{
 };
 
 pub use crate::factory::{
-    build_production_engine, build_production_engine_from_config,
+    NativeBootRecovery, build_production_engine, build_production_engine_from_config,
     build_production_engine_from_config_with_fetcher, build_production_engine_or_failed,
     default_native_build_fingerprint, generate_random_uuid_v4, load_or_create_install_id,
-    production_host_abi_info, resolve_installed_target,
+    production_host_abi_info, reconcile_native_boot_before_ota, resolve_installed_target,
 };
 
 /// Canonical OTA slot identity scope shared identically between `factory.rs` and

@@ -1,34 +1,38 @@
 //! Sound, deadlock-free global registration for OS platform store/signature bridges
-//! ([`UpdatePlatformBridge`] / [`NvUpdatePlatformBridge`] and safe [`PlatformBridgeHandler`])
-//! plus throttled progress reporting into Rust `update_progress`.
-//!
-//! Registrations are reference-counted (`Arc<RegisteredBridge>`) with monotonic `u64` generation
-//! IDs. Every foreign dispatch clones the `Arc` under the registry lock and **drops the lock
-//! before invoking any foreign callback**, eliminating callback-reentrancy and UI-thread
-//! deadlocks while deferring any `destroy_ctx` callback strictly until the last in-flight call
-//! completes.
+//! ([`UpdatePlatformBridge`] / [`NvUpdatePlatformBridge`] and safe [`PlatformBridgeHandler`]),
+//! store cache invalidation hooks, throttled progress reporting, and terminal completion reporting.
+
+mod c_api;
 
 use core::ffi::c_void;
-use core::slice;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use std::time::Instant;
 
-use nativeview_abi::NvModStatus;
-
-use crate::direct::ProgressThrottle;
 use crate::error::UpdaterError;
-use crate::native::origin::detect_current_origin;
 use crate::native::swap::UpdatePlatformBridge;
 use crate::spec::{
-    ActiveSlotInfo, ApplyMode, InstallOrigin, UpdateKind, UpdatePhase, UpdateProgress,
-    push_updater_update_progress,
+    ActiveSlotInfo, ApplyMode, InstallOrigin, UpdateKind, UpdatePhase,
 };
 use crate::spi::{ApplyOutcome, StagedPayload, UpdateApplier};
 
+pub use c_api::{
+    NV_UPDATER_PLATFORM_COMPLETION_CANCELLED, NV_UPDATER_PLATFORM_COMPLETION_FAILED,
+    NV_UPDATER_PLATFORM_COMPLETION_OK, PlatformCompletionRecord, last_platform_completion,
+    nv_updater_check_store_update, nv_updater_check_store_update_ex,
+    nv_updater_detect_install_origin, nv_updater_invalidate_store_cache,
+    nv_updater_present_store_sheet, nv_updater_register_platform_bridge,
+    nv_updater_register_platform_bridge_with_destructor,
+    nv_updater_register_store_cache_invalidator, nv_updater_report_platform_completion,
+    nv_updater_report_platform_progress, nv_updater_unregister_platform_bridge,
+    nv_updater_unregister_platform_bridge_gen, nv_updater_verify_os_signature,
+};
+
 /// C-ABI alias for [`UpdatePlatformBridge`].
 pub type NvUpdatePlatformBridge = UpdatePlatformBridge;
+
+/// Optional C-ABI callback invalidating a platform store leaf's version lookup cache.
+pub type StoreCacheInvalidateFn = unsafe extern "C" fn(ctx: *mut c_void);
 
 /// Safe Rust trait for registering an owned platform bridge without raw pointers or `unsafe`.
 pub trait PlatformBridgeHandler: Send + Sync {
@@ -38,6 +42,9 @@ pub trait PlatformBridgeHandler: Send + Sync {
             "platform bridge does not implement check_store_update".into(),
         ))
     }
+
+    /// Invalidates any cached store lookup result prior to a forced check.
+    fn invalidate_store_cache(&self) {}
 
     /// Presents the native platform store update UI sheet.
     fn present_store_sheet(&self) -> Result<(), UpdaterError> {
@@ -93,8 +100,19 @@ unsafe impl Send for RegisteredBridge {}
 // SAFETY: Same thread-safety contract as `Send` above.
 unsafe impl Sync for RegisteredBridge {}
 
+#[derive(Clone, Copy)]
+pub(super) struct RawCacheInvalidator {
+    pub ctx: *mut c_void,
+    pub invalidate: StoreCacheInvalidateFn,
+}
+// SAFETY: Registered C callback and context pointer follow the same thread-safety contract as `UpdatePlatformBridge`.
+unsafe impl Send for RawCacheInvalidator {}
+// SAFETY: Same thread-safety contract as `Send` above.
+unsafe impl Sync for RawCacheInvalidator {}
+
 static NEXT_BRIDGE_GEN: AtomicU64 = AtomicU64::new(1);
 static PLATFORM_BRIDGE: RwLock<Option<Arc<RegisteredBridge>>> = RwLock::new(None);
+pub(super) static STORE_CACHE_INVALIDATOR: RwLock<Option<RawCacheInvalidator>> = RwLock::new(None);
 
 fn next_generation() -> u64 {
     NEXT_BRIDGE_GEN.fetch_add(1, Ordering::Relaxed)
@@ -138,34 +156,13 @@ impl Drop for BridgeRegistrationGuard {
     }
 }
 
-fn progress_epoch() -> &'static Instant {
-    static EPOCH: OnceLock<Instant> = OnceLock::new();
-    EPOCH.get_or_init(Instant::now)
-}
-
-struct PlatformProgressState {
-    last_update_id: String,
-    throttle: ProgressThrottle,
-}
-
-fn platform_progress_throttle() -> &'static Mutex<PlatformProgressState> {
-    static THROTTLE: OnceLock<Mutex<PlatformProgressState>> = OnceLock::new();
-    THROTTLE.get_or_init(|| {
-        Mutex::new(PlatformProgressState {
-            last_update_id: String::new(),
-            throttle: ProgressThrottle::new(0),
-        })
-    })
-}
-
 /// Registers an OS-native raw [`NvUpdatePlatformBridge`] vtable, returning its monotonic
 /// generation ID (`>= 1`).
 ///
 /// # Safety
 /// - Every non-`None` function pointer in `bridge` must be safe to invoke concurrently from any
 ///   thread with `bridge.ctx` until unregistered and all in-flight calls have returned.
-/// - `bridge.ctx` must remain valid for the entire duration of every in-flight callback (use
-///   [`register_platform_bridge_with_destructor`] to tie `ctx` cleanup to the final `Arc` drop).
+/// - `bridge.ctx` must remain valid for the entire duration of every in-flight callback.
 pub unsafe fn register_platform_bridge(bridge: NvUpdatePlatformBridge) -> u64 {
     // SAFETY: Caller upholds the safety contract of `register_platform_bridge`.
     unsafe { register_platform_bridge_with_destructor(bridge, None) }
@@ -197,8 +194,6 @@ pub unsafe fn register_platform_bridge_with_destructor(
         let mut guard = PLATFORM_BRIDGE.write().unwrap_or_else(|e| e.into_inner());
         guard.replace(entry)
     };
-    // Drop any previous registration outside the registry lock so `destroy_ctx` never re-enters
-    // while holding `PLATFORM_BRIDGE`.
     drop(old);
     generation
 }
@@ -225,10 +220,7 @@ pub fn register_owned_platform_bridge(
     }
 }
 
-/// Unregisters the active platform bridge ONLY if its generation matches `generation`, preventing an
-/// older instance from removing a newer registration.
-///
-/// Returns `true` if the matching bridge was removed, `false` otherwise.
+/// Unregisters the active platform bridge ONLY if its generation matches `generation`.
 #[must_use]
 pub fn unregister_platform_bridge_gen(generation: u64) -> bool {
     let removed = {
@@ -244,12 +236,15 @@ pub fn unregister_platform_bridge_gen(generation: u64) -> bool {
     did_remove
 }
 
-/// Unconditionally clears any registered platform bridge.
+/// Unconditionally clears any registered platform bridge and store cache invalidator.
 pub fn unregister_platform_bridge() {
     let old = {
         let mut guard = PLATFORM_BRIDGE.write().unwrap_or_else(|e| e.into_inner());
         guard.take()
     };
+    *STORE_CACHE_INVALIDATOR
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = None;
     drop(old);
 }
 
@@ -262,9 +257,34 @@ pub fn has_platform_bridge() -> bool {
         .is_some()
 }
 
+/// Invalidates any platform store leaf lookup cache (used before forced update checks).
+pub fn platform_bridge_invalidate_store_cache() {
+    if let Some(bridge) = clone_active_bridge()
+        && let BridgeBackend::Owned(ref handler) = bridge.backend
+    {
+        handler.invalidate_store_cache();
+    }
+    let inv = *STORE_CACHE_INVALIDATOR
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(raw) = inv {
+        // SAFETY: Registered thread-safe C callback invoked outside the registry lock.
+        unsafe {
+            (raw.invalidate)(raw.ctx);
+        }
+    }
+}
+
+/// Queries the registered platform bridge for a store update, invalidating any platform store
+/// cache first when `force == true`.
+pub fn platform_bridge_check_store_update_with_force(force: bool) -> Result<bool, UpdaterError> {
+    if force {
+        platform_bridge_invalidate_store_cache();
+    }
+    platform_bridge_check_store_update()
+}
+
 /// Queries the registered platform bridge for a store update (`Ok(true)` = available).
-///
-/// Clones the bridge `Arc` and releases the registry lock before invoking any callback.
 pub fn platform_bridge_check_store_update() -> Result<bool, UpdaterError> {
     let Some(bridge) = clone_active_bridge() else {
         return Err(UpdaterError::Unsupported("no platform bridge registered".into()));
@@ -281,8 +301,7 @@ pub fn platform_bridge_check_store_update() -> Result<bool, UpdaterError> {
                     "platform bridge does not implement check_store_update".into(),
                 ));
             };
-            // SAFETY: Caller registered a valid thread-safe callback + `ctx`; `bridge` `Arc` keeps
-            // `ctx` alive (deferring `destroy_ctx`) until this call returns.
+            // SAFETY: Caller registered a valid thread-safe callback + `ctx`.
             let rc = unsafe { f(*ctx) };
             if rc < 0 {
                 Err(UpdaterError::Io(format!("platform store check failed ({rc})")))
@@ -294,8 +313,6 @@ pub fn platform_bridge_check_store_update() -> Result<bool, UpdaterError> {
 }
 
 /// Presents the native platform store update sheet via the registered bridge.
-///
-/// Clones the bridge `Arc` and releases the registry lock before invoking any callback.
 pub fn platform_bridge_present_store_sheet() -> Result<(), UpdaterError> {
     let Some(bridge) = clone_active_bridge() else {
         return Err(UpdaterError::Unsupported("no platform bridge registered".into()));
@@ -312,8 +329,7 @@ pub fn platform_bridge_present_store_sheet() -> Result<(), UpdaterError> {
                     "platform bridge does not implement present_store_sheet".into(),
                 ));
             };
-            // SAFETY: Caller registered a valid thread-safe callback + `ctx`; `bridge` `Arc` keeps
-            // `ctx` alive (deferring `destroy_ctx`) until this call returns.
+            // SAFETY: Caller registered a valid thread-safe callback + `ctx`.
             let rc = unsafe { f(*ctx) };
             if rc == 0 {
                 Ok(())
@@ -325,8 +341,6 @@ pub fn platform_bridge_present_store_sheet() -> Result<(), UpdaterError> {
 }
 
 /// Invokes the registered OS signature verifier (e.g. Windows Authenticode `WinVerifyTrust`) on `path`.
-///
-/// Returns `Ok(None)` when no platform verifier is registered.
 pub fn platform_bridge_verify_os_signature(path: &Path) -> Result<Option<()>, UpdaterError> {
     let Some(bridge) = clone_active_bridge() else {
         return Ok(None);
@@ -343,8 +357,7 @@ pub fn platform_bridge_verify_os_signature(path: &Path) -> Result<Option<()>, Up
             };
             let path_utf8 = path.to_string_lossy();
             let bytes = path_utf8.as_bytes();
-            // SAFETY: Valid UTF-8 slice for the duration of the synchronous call; `bridge` `Arc`
-            // keeps `ctx` alive (deferring `destroy_ctx`) until this call returns.
+            // SAFETY: Valid UTF-8 slice for the duration of the synchronous call.
             let rc = unsafe { f(*ctx, bytes.as_ptr(), bytes.len()) };
             if rc == 0 {
                 Ok(Some(()))
@@ -410,162 +423,7 @@ impl UpdateApplier for PlatformBridgeApplier {
     }
 }
 
-/// C ABI entry point registering an OS leaf's [`NvUpdatePlatformBridge`] vtable, returning a
-/// monotonic generation ID (`>= 1`) or `0` on null pointer.
-///
-/// # Safety
-/// `bridge` must be a valid pointer to an initialized [`NvUpdatePlatformBridge`] whose callbacks
-/// and `ctx` uphold the thread-safety and lifetime contract of [`register_platform_bridge`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_updater_register_platform_bridge(
-    bridge: *const NvUpdatePlatformBridge,
-) -> u64 {
-    if bridge.is_null() {
-        return 0;
-    }
-    // SAFETY: Non-null caller-provided vtable copied by value into Rust global state.
-    let copy = unsafe { core::ptr::read(bridge) };
-    // SAFETY: Caller upholds the `register_platform_bridge` C-ABI contract.
-    unsafe { register_platform_bridge(copy) }
-}
-
-/// C ABI entry point registering an OS leaf's [`NvUpdatePlatformBridge`] vtable with a
-/// `destroy_ctx` destructor invoked strictly after the last in-flight call finishes.
-///
-/// Returns a monotonic generation ID (`>= 1`) or `0` on null `bridge`.
-///
-/// # Safety
-/// Same safety contract as [`register_platform_bridge_with_destructor`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_updater_register_platform_bridge_with_destructor(
-    bridge: *const NvUpdatePlatformBridge,
-    destroy_ctx: Option<unsafe extern "C" fn(ctx: *mut c_void)>,
-) -> u64 {
-    if bridge.is_null() {
-        return 0;
-    }
-    // SAFETY: Non-null caller-provided vtable copied by value.
-    let copy = unsafe { core::ptr::read(bridge) };
-    // SAFETY: Caller upholds `register_platform_bridge_with_destructor`.
-    unsafe { register_platform_bridge_with_destructor(copy, destroy_ctx) }
-}
-
-/// C ABI entry point unregistering the active platform bridge only if its generation matches
-/// `generation`.
-#[unsafe(no_mangle)]
-pub extern "C" fn nv_updater_unregister_platform_bridge_gen(generation: u64) -> bool {
-    unregister_platform_bridge_gen(generation)
-}
-
-/// C ABI entry point unconditionally clearing any registered platform bridge.
-#[unsafe(no_mangle)]
-pub extern "C" fn nv_updater_unregister_platform_bridge() -> i32 {
-    unregister_platform_bridge();
-    NvModStatus::Ok as i32
-}
-
-/// C ABI entry point returning the detected [`InstallOrigin`] discriminant (`u8`).
-#[unsafe(no_mangle)]
-pub extern "C" fn nv_updater_detect_install_origin() -> u8 {
-    detect_current_origin() as u8
-}
-
-/// C ABI entry point probing the registered platform store (`0` = none, `1` = available, `< 0` = error).
-#[unsafe(no_mangle)]
-pub extern "C" fn nv_updater_check_store_update() -> i32 {
-    match platform_bridge_check_store_update() {
-        Ok(true) => 1,
-        Ok(false) => 0,
-        Err(UpdaterError::Unsupported(_)) => NvModStatus::Unsupported as i32,
-        Err(_) => NvModStatus::IoError as i32,
-    }
-}
-
-/// C ABI entry point presenting the registered platform store update sheet (`0` = ok, `< 0` = error).
-#[unsafe(no_mangle)]
-pub extern "C" fn nv_updater_present_store_sheet() -> i32 {
-    match platform_bridge_present_store_sheet() {
-        Ok(()) => NvModStatus::Ok as i32,
-        Err(UpdaterError::Unsupported(_)) => NvModStatus::Unsupported as i32,
-        Err(_) => NvModStatus::IoError as i32,
-    }
-}
-
-/// C ABI entry point verifying an OS-native signature at `path_ptr..path_len` (`0` = ok, `< 0` = error).
-///
-/// # Safety
-/// When `path_len > 0`, `path_ptr` must point to `path_len` readable UTF-8 bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_updater_verify_os_signature(
-    path_ptr: *const u8,
-    path_len: usize,
-) -> i32 {
-    if path_len == 0 || path_ptr.is_null() {
-        return NvModStatus::InvalidArg as i32;
-    }
-    // SAFETY: Caller guarantees `path_ptr..path_len` is valid for reads.
-    let bytes = unsafe { slice::from_raw_parts(path_ptr, path_len) };
-    let Ok(path_str) = core::str::from_utf8(bytes) else {
-        return NvModStatus::InvalidArg as i32;
-    };
-    match platform_bridge_verify_os_signature(Path::new(path_str)) {
-        Ok(Some(())) => NvModStatus::Ok as i32,
-        Ok(None) => NvModStatus::Unsupported as i32,
-        Err(_) => NvModStatus::PermissionDenied as i32,
-    }
-}
-
-/// C ABI entry point streaming download progress from a native store leaf (e.g. Google Play
-/// `InstallStateUpdatedListener`) through [`ProgressThrottle`] into `update_progress`.
-///
-/// # Safety
-/// When `update_id_len > 0`, `update_id_ptr` must point to `update_id_len` valid UTF-8 bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_updater_report_platform_progress(
-    update_id_ptr: *const u8,
-    update_id_len: usize,
-    bytes_downloaded: u64,
-    total_bytes: u64,
-    has_total: u8,
-    is_delta: u8,
-) -> i32 {
-    let update_id = if update_id_len == 0 {
-        ""
-    } else if update_id_ptr.is_null() {
-        return NvModStatus::InvalidArg as i32;
-    } else {
-        // SAFETY: Caller guarantees `update_id_ptr..update_id_len` is readable UTF-8.
-        let raw = unsafe { slice::from_raw_parts(update_id_ptr, update_id_len) };
-        let Ok(s) = core::str::from_utf8(raw) else {
-            return NvModStatus::InvalidArg as i32;
-        };
-        s
-    };
-
-    let now_ms = u64::try_from(progress_epoch().elapsed().as_millis()).unwrap_or(u64::MAX);
-    let total = (has_total != 0).then_some(total_bytes);
-    let force = total.is_some_and(|t| t > 0 && bytes_downloaded >= t);
-    let emit = {
-        let mut state = platform_progress_throttle()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if state.last_update_id != update_id
-            || bytes_downloaded < state.throttle.last_emit_bytes()
-        {
-            state.last_update_id.clear();
-            state.last_update_id.push_str(update_id);
-            state.throttle.reset(0);
-        }
-        state.throttle.should_emit_at(now_ms, bytes_downloaded, force)
-    };
-    if emit {
-        let _ = push_updater_update_progress(UpdateProgress {
-            update_id: update_id.to_owned(),
-            phase: UpdatePhase::Downloading,
-            bytes_downloaded,
-            total_bytes: total,
-            is_delta: is_delta != 0,
-        });
-    }
-    NvModStatus::Ok as i32
+pub(super) fn progress_throttle_state() -> &'static Mutex<(String, crate::direct::ProgressThrottle)> {
+    static THROTTLE: OnceLock<Mutex<(String, crate::direct::ProgressThrottle)>> = OnceLock::new();
+    THROTTLE.get_or_init(|| Mutex::new((String::new(), crate::direct::ProgressThrottle::new(0))))
 }

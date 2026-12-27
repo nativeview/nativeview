@@ -16,6 +16,43 @@ pub const INSTALL_ROOT_MARKER_FILENAME: &str = ".nv-install-root";
 /// Current schema version required in `.nv-install-root`.
 pub const INSTALL_ROOT_SCHEMA_VERSION: u32 = 1;
 
+/// Canonical `target_kind` value for Linux app-owned installation directories.
+pub const INSTALL_ROOT_TARGET_LINUX_DIR: &str = "linux_install_dir";
+
+/// Canonical `target_kind` value for Windows app-owned staged directories.
+pub const INSTALL_ROOT_TARGET_WINDOWS_DIR: &str = "windows_staged_dir";
+
+/// Typed whole-directory installation target kind persisted inside `.nv-install-root`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallRootTargetKind {
+    /// Linux app-owned multi-file installation directory (`"linux_install_dir"`).
+    LinuxInstallDir,
+    /// Windows app-owned staged installation directory (`"windows_staged_dir"`).
+    WindowsStagedDir,
+}
+
+impl InstallRootTargetKind {
+    /// Returns the canonical wire string for this installation target kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LinuxInstallDir => INSTALL_ROOT_TARGET_LINUX_DIR,
+            Self::WindowsStagedDir => INSTALL_ROOT_TARGET_WINDOWS_DIR,
+        }
+    }
+
+    /// Parses a canonical wire string into [`InstallRootTargetKind`].
+    pub fn parse(raw: &str) -> Result<Self, UpdaterError> {
+        match raw {
+            INSTALL_ROOT_TARGET_LINUX_DIR => Ok(Self::LinuxInstallDir),
+            INSTALL_ROOT_TARGET_WINDOWS_DIR => Ok(Self::WindowsStagedDir),
+            other => Err(UpdaterError::Unsupported(format!(
+                "`{INSTALL_ROOT_MARKER_FILENAME}` has invalid `target_kind` `{other}` (expected `{INSTALL_ROOT_TARGET_LINUX_DIR}` or `{INSTALL_ROOT_TARGET_WINDOWS_DIR}`)"
+            ))),
+        }
+    }
+}
+
 /// Typed installation ownership descriptor persisted at `<install_root>/.nv-install-root`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallRootDescriptor {
@@ -23,17 +60,55 @@ pub struct InstallRootDescriptor {
     pub schema_version: u32,
     /// Reverse-DNS application identifier owning this installation root.
     pub app_id: String,
-    /// Installed native semantic version string.
+    /// Non-empty installed native semantic version string.
     pub version: String,
     /// Forward-slash relative path (zero traversal) to the primary executable inside the root.
     pub executable: String,
     /// Optional forward-slash relative path to bundled shared libraries (e.g. `"usr/lib"`).
     pub lib_dir: Option<String>,
-    /// Optional target kind label (e.g. `"linux_dir"`, `"windows_dir"`).
-    pub target_kind: Option<String>,
+    /// Mandatory typed installation target kind (`linux_install_dir` or `windows_staged_dir`).
+    pub target_kind: InstallRootTargetKind,
 }
 
 impl InstallRootDescriptor {
+    /// Constructs and validates a canonical [`InstallRootDescriptor`] with
+    /// `schema_version == INSTALL_ROOT_SCHEMA_VERSION`.
+    pub fn new(
+        app_id: impl Into<String>,
+        version: impl Into<String>,
+        executable: impl Into<String>,
+        lib_dir: Option<String>,
+        target_kind: InstallRootTargetKind,
+    ) -> Result<Self, UpdaterError> {
+        let desc = Self {
+            schema_version: INSTALL_ROOT_SCHEMA_VERSION,
+            app_id: app_id.into(),
+            version: version.into(),
+            executable: executable.into(),
+            lib_dir,
+            target_kind,
+        };
+        desc.validate()?;
+        Ok(desc)
+    }
+
+    /// Validates all schema, identifier, version, and relative-path invariants on this descriptor.
+    pub fn validate(&self) -> Result<(), UpdaterError> {
+        if self.schema_version != INSTALL_ROOT_SCHEMA_VERSION {
+            return Err(UpdaterError::Unsupported(format!(
+                "unsupported `{INSTALL_ROOT_MARKER_FILENAME}` schema_version {} (expected {INSTALL_ROOT_SCHEMA_VERSION})",
+                self.schema_version
+            )));
+        }
+        validate_descriptor_app_id(&self.app_id)?;
+        validate_descriptor_version(&self.version)?;
+        let _ = validate_safe_rel_path("executable", &self.executable)?;
+        if let Some(ref lib) = self.lib_dir {
+            let _ = validate_safe_rel_path("lib_dir", lib)?;
+        }
+        Ok(())
+    }
+
     /// Serializes this descriptor to deterministic JSON for writing `.nv-install-root`.
     #[must_use]
     pub fn to_json(&self) -> String {
@@ -48,16 +123,16 @@ impl InstallRootDescriptor {
             out.push_str(",\"lib_dir\":");
             push_string(&mut out, lib_dir);
         }
-        if let Some(ref target_kind) = self.target_kind {
-            out.push_str(",\"target_kind\":");
-            push_string(&mut out, target_kind);
-        }
+        out.push_str(",\"target_kind\":");
+        push_string(&mut out, self.target_kind.as_str());
         out.push('}');
         out
     }
 
-    /// Parses and validates an `.nv-install-root` JSON document.
+    /// Parses and validates an `.nv-install-root` JSON document, requiring `schema_version == 1`,
+    /// non-empty `version`, safe `executable`, and mandatory typed `target_kind`.
     pub fn from_json_bytes(raw: &[u8]) -> Result<Self, UpdaterError> {
+        let raw = raw.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(raw);
         if raw.len() > MAX_STATE_FILE_BYTES as usize {
             return Err(UpdaterError::PayloadTooLarge {
                 actual: raw.len() as u64,
@@ -82,10 +157,10 @@ impl InstallRootDescriptor {
 
         let mut schema_version: Option<u32> = None;
         let mut app_id: Option<String> = None;
-        let mut version = String::new();
+        let mut version: Option<String> = None;
         let mut executable: Option<String> = None;
         let mut lib_dir: Option<String> = None;
-        let mut target_kind: Option<String> = None;
+        let mut target_kind: Option<InstallRootTargetKind> = None;
 
         while let Some(key) = s.next_key().map_err(desc_json_err)? {
             match &*key {
@@ -96,12 +171,15 @@ impl InstallRootDescriptor {
                     })?);
                 }
                 "app_id" => app_id = Some(s.parse_str().map_err(desc_json_err)?.into_owned()),
-                "version" => version = s.parse_str().map_err(desc_json_err)?.into_owned(),
+                "version" => version = Some(s.parse_str().map_err(desc_json_err)?.into_owned()),
                 "executable" => {
                     executable = Some(s.parse_str().map_err(desc_json_err)?.into_owned());
                 }
                 "lib_dir" => lib_dir = parse_opt_desc_str(&mut s)?,
-                "target_kind" => target_kind = parse_opt_desc_str(&mut s)?,
+                "target_kind" => {
+                    let raw_kind = s.parse_str().map_err(desc_json_err)?;
+                    target_kind = Some(InstallRootTargetKind::parse(&raw_kind)?);
+                }
                 _ => s.skip_value().map_err(desc_json_err)?,
             }
         }
@@ -112,27 +190,21 @@ impl InstallRootDescriptor {
                 "`{INSTALL_ROOT_MARKER_FILENAME}` missing `schema_version`"
             ))
         })?;
-        if schema_version != INSTALL_ROOT_SCHEMA_VERSION {
-            return Err(UpdaterError::Unsupported(format!(
-                "unsupported `{INSTALL_ROOT_MARKER_FILENAME}` schema_version {schema_version} (expected {INSTALL_ROOT_SCHEMA_VERSION})"
-            )));
-        }
-        let app_id = app_id.unwrap_or_default();
-        validate_descriptor_app_id(&app_id)?;
-        let executable = executable.unwrap_or_default();
-        validate_safe_rel_path("executable", &executable)?;
-        if let Some(ref lib) = lib_dir {
-            validate_safe_rel_path("lib_dir", lib)?;
-        }
-
-        Ok(Self {
+        let target_kind = target_kind.ok_or_else(|| {
+            UpdaterError::Unsupported(format!(
+                "`{INSTALL_ROOT_MARKER_FILENAME}` missing required `target_kind`"
+            ))
+        })?;
+        let desc = Self {
             schema_version,
-            app_id,
-            version,
-            executable,
+            app_id: app_id.unwrap_or_default(),
+            version: version.unwrap_or_default(),
+            executable: executable.unwrap_or_default(),
             lib_dir,
             target_kind,
-        })
+        };
+        desc.validate()?;
+        Ok(desc)
     }
 }
 
@@ -160,6 +232,15 @@ fn validate_descriptor_app_id(app_id: &str) -> Result<(), UpdaterError> {
     {
         return Err(UpdaterError::Unsupported(format!(
             "`{INSTALL_ROOT_MARKER_FILENAME}` contains missing or unsafe `app_id` `{app_id}`"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_descriptor_version(version: &str) -> Result<(), UpdaterError> {
+    if version.trim().is_empty() || version.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err(UpdaterError::Unsupported(format!(
+            "`{INSTALL_ROOT_MARKER_FILENAME}` requires a non-empty `version` without control characters"
         )));
     }
     Ok(())
@@ -243,6 +324,27 @@ pub fn load_install_root_descriptor(dir: &Path) -> Result<InstallRootDescriptor,
         )));
     }
     Ok(desc)
+}
+
+/// Single canonical multi-file install-root entrypoint resolver shared across verification,
+/// digest calculation, and launch.
+///
+/// Requires a valid `.nv-install-root` matching `expected_kind` and returns both the parsed
+/// [`InstallRootDescriptor`] and the verified contained path to `<dir>/<executable>`.
+pub fn resolve_install_root_entrypoint(
+    dir: &Path,
+    expected_kind: InstallRootTargetKind,
+) -> Result<(InstallRootDescriptor, PathBuf), UpdaterError> {
+    let desc = load_install_root_descriptor(dir)?;
+    if desc.target_kind != expected_kind {
+        return Err(UpdaterError::Unsupported(format!(
+            "`{INSTALL_ROOT_MARKER_FILENAME}` target_kind `{}` does not match expected `{}`",
+            desc.target_kind.as_str(),
+            expected_kind.as_str()
+        )));
+    }
+    let exe_path = dir.join(&desc.executable);
+    Ok((desc, exe_path))
 }
 
 /// Returns `true` when `dir` is a shared/system path that MUST NEVER be swapped as a whole
@@ -342,7 +444,8 @@ pub fn is_verified_app_owned_install_root(dir: &Path, expected_app_id: Option<&s
 /// (`WindowsStagedDir` / `LinuxInstallDir`).
 ///
 /// Requires a valid typed `.nv-install-root` [`InstallRootDescriptor`] with `schema_version == 1`,
-/// `app_id == expected_app_id` (when provided), and an existing regular `executable` inside `dir`.
+/// non-empty `version`, typed `target_kind`, `app_id == expected_app_id` (when provided), and an
+/// existing regular `executable` inside `dir`.
 /// NEVER accepts a bare `nv_updater_config.json` alone as directory-ownership authorization.
 pub fn validate_app_owned_install_root(
     dir: &Path,

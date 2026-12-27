@@ -89,6 +89,35 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   return NvPairConfigFromCpp(nv::apple::resolve_launch_pair_config(allowSaved));
 }
 
+NSDictionary<NSString *, id> * _Nullable NvResolveLaunchProps(void) {
+  NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
+  NSMutableDictionary<NSString *, id> *props = [NSMutableDictionary dictionary];
+  auto putKv = ^(NSString *kv) {
+    NSRange eq = [kv rangeOfString:@"="];
+    if (eq.location == NSNotFound || eq.location == 0) return;
+    NSString *k = [kv substringToIndex:eq.location];
+    NSString *v = [kv substringFromIndex:eq.location + 1];
+    if (k.length > 0) props[k] = v;
+  };
+  for (NSUInteger i = 1; i < args.count; ++i) {
+    NSString *arg = args[i];
+    if ([arg isEqualToString:@"--prop"] && i + 1 < args.count) {
+      putKv(args[++i]);
+    } else if ([arg hasPrefix:@"--prop="]) {
+      putKv([arg substringFromIndex:7]);
+    } else if ([arg isEqualToString:@"--route"] && i + 1 < args.count) {
+      NSString *val = args[++i];
+      if (val.length > 0) props[@"route"] = val;
+    } else if ([arg hasPrefix:@"--route="]) {
+      NSString *val = [arg substringFromIndex:8];
+      if (val.length > 0) props[@"route"] = val;
+    }
+  }
+  NSString *envRoute = NSProcessInfo.processInfo.environment[@"NV_ROUTE"];
+  if (envRoute.length > 0 && props[@"route"] == nil) props[@"route"] = envRoute;
+  return props.count > 0 ? props : nil;
+}
+
 }  // namespace
 
 uint32_t NvAllocateIosSurfaceId(void) {
@@ -203,8 +232,9 @@ bool NvShouldUseCompanionForLaunch(void) {
   return {.size = self.componentView.bounds.size, .scale = scale, .text_scale = [UIFontMetrics.defaultMetrics scaledValueForValue:1000.0 compatibleWithTraitCollection:size] / 1000.0, .dark = dark == YES, .right_to_left = self.componentView.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft};
 }
 
-- (void)_bootFrame0IfAvailableForDylibPath:(nullable NSString *)dylibPath {
-  _frame0 = nv::apple::Frame0Cache(nv::apple::default_frame0_path(NSBundle.mainBundle.bundleIdentifier), dylibPath, nil);
+- (void)_bootFrame0IfAvailableForDylibPath:(nullable NSString *)dylibPath
+                               launchProps:(nullable NSDictionary<NSString *, id> *)launchProps {
+  _frame0 = nv::apple::Frame0Cache(nv::apple::default_frame0_path(NSBundle.mainBundle.bundleIdentifier), dylibPath, launchProps);
   const CGFloat scale = self.initialDisplayScale > 0.0 ? self.initialDisplayScale : [self.componentView nvCurrentDisplayScale];
   NSString *textSize = self.initialContentSizeCategory ?: self.traitCollection.preferredContentSizeCategory;
   (void)_frame0.boot(self.componentView.nvHost, [self _lookWithScale:scale textSize:textSize dark:self.initialDarkMode]);
@@ -280,6 +310,10 @@ bool NvShouldUseCompanionForLaunch(void) {
   }
 
   NSString *dylibPath = NvResolveAppDylibPath();
+  NSDictionary<NSString *, id> *launchProps = NvResolveLaunchProps();
+  if (launchProps.count > 0) {
+    [self.componentView setPendingInitialProps:launchProps];
+  }
   id<UIApplicationDelegate> appDelegate = UIApplication.sharedApplication.delegate;
   NvModuleHandle sharedHandle = [appDelegate isKindOfClass:[NvIosAppDelegate class]]
                                     ? [(NvIosAppDelegate *)appDelegate resolvePreloadedModule]
@@ -288,18 +322,18 @@ bool NvShouldUseCompanionForLaunch(void) {
   BOOL loaded = NO;
   NSString *loadedLabel = nil;
   if (sharedHandle != nullptr && self.componentView.nvHost != nil) {
-    [self _bootFrame0IfAvailableForDylibPath:dylibPath.length > 0 ? dylibPath : nil];
+    [self _bootFrame0IfAvailableForDylibPath:dylibPath.length > 0 ? dylibPath : nil launchProps:launchProps];
     NvAppleComponentHost *host = self.componentView.nvHost;
     if (!host.hasReplayedFrame0) [self.componentView propagateBoundsToNvHost];
     loaded = [host attachModule:sharedHandle surfaceId:self.surfaceId surfaceKey:@"main" initialProps:nil error:&err];
     loadedLabel = dylibPath.length > 0 ? [NSString stringWithFormat:@"app module (%@)", dylibPath] : @"OTA/shared module";
   } else if (dylibPath.length > 0) {
-    [self _bootFrame0IfAvailableForDylibPath:dylibPath];
+    [self _bootFrame0IfAvailableForDylibPath:dylibPath launchProps:launchProps];
     loaded = [self.componentView loadNvDylibAtPath:dylibPath surfaceId:self.surfaceId error:&err];
     loadedLabel = [NSString stringWithFormat:@"app dylib %@", dylibPath];
 #if defined(NV_STATIC_APP) && NV_STATIC_APP
   } else {
-    [self _bootFrame0IfAvailableForDylibPath:nil];
+    [self _bootFrame0IfAvailableForDylibPath:nil launchProps:launchProps];
     NvAppleComponentHost *host = self.componentView.nvHost;
     if (host != nil) {
       if (!host.hasReplayedFrame0) [self.componentView propagateBoundsToNvHost];
@@ -311,7 +345,7 @@ bool NvShouldUseCompanionForLaunch(void) {
   }
 #elif defined(NV_STATIC_APP_LINKED) && NV_STATIC_APP_LINKED
   } else {
-    [self _bootFrame0IfAvailableForDylibPath:nil];
+    [self _bootFrame0IfAvailableForDylibPath:nil launchProps:launchProps];
     NvAppleComponentHost *host = self.componentView.nvHost;
     if (host != nil) {
       if (!host.hasReplayedFrame0) [self.componentView propagateBoundsToNvHost];
@@ -426,7 +460,7 @@ bool NvShouldUseCompanionForLaunch(void) {
   if (!NvIsE2EProbeEnabled() && NvResolveLaunchPairConfig().endpoint.length == 0) {
 #ifdef NV_HAS_UPDATER
     if (NvGetInterfaceFn otaIface = nv::updater::load_ota_app_interface()) {
-      if (auto mod = nv::host::AppModule::from_interface(api, otaIface)) _sharedModule = std::move(*mod);
+      if (auto mod = nv::host::AppModule::from_interface(api, otaIface); mod && mod->valid() && nv::updater::commit_prepared_ota_boot()) _sharedModule = std::move(*mod); else nv::updater::abort_prepared_ota_boot();
     }
 #endif
     NSString *dylibPath = NvResolveAppDylibPath();

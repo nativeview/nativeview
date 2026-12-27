@@ -14,16 +14,19 @@
 use std::fs;
 use std::sync::Arc;
 
-use nativeview_abi::{FrameId, NV_GUEST_ABI_VERSION, NV_IFACE_SURFACE, NvSurfaceApi, SurfaceId};
+use nativeview_abi::{
+    FrameId, Key64, NV_GUEST_ABI_VERSION, NV_IFACE_SURFACE, NvSurfaceApi, SurfaceId,
+};
 use nativeview_assets::{ASSET_FLAG_BUNDLED, AssetManifest, AssetManifestEntry};
 use nativeview_engine::AppFrame;
 use nativeview_guest_wasm::{
-    GuestEngineKind, OtaAppInterfaceBridge, OtaBootSession, PermissionStore, WasmGuestConfig,
+    GuestEngineKind, NvOtaGetInterfaceFn, OTA_VERIFIED_ASSET_BASE, OtaAppInterfaceBridge,
+    OtaBootSession, PermissionStore, VerifiedSlotAssetSource, WasmGuestConfig,
     nv_ota_guest_open_interface,
 };
 use nativeview_resources::AssetSourceChain;
 use nativeview_store::wire::WireEncoder;
-use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_store::{ChangeSet, FlatResource, NodeStore, NvTable, Res, ValidatedWords};
 use nativeview_tables::tables::{TextContent, core_tables_schema_hash};
 use nativeview_updater::crypto::sha256_hex_bytes;
 use nativeview_updater::ota::slots::{OtaSlotManager, SlotId};
@@ -607,4 +610,366 @@ fn ota_app_interface_bridge_and_c_abi_open_interface_render_real_nv02_and_fail_c
     let mgr_after = OtaSlotManager::open(&rb_dir, "1.0.0", "fp-rb").unwrap();
     assert_eq!(mgr_after.state().pending_slot, None);
     assert!(mgr_after.state().is_blacklisted("ota-create-trap"));
+}
+
+// Rust-side compile-time FFI signature assertion for `nv_ota_guest_open_interface` (P2.1).
+const _: unsafe extern "C" fn(
+    *const u8,
+    usize,
+    *const u8,
+    usize,
+    *const u8,
+    usize,
+    *const u8,
+    usize,
+    *const u8,
+    usize,
+) -> Option<NvOtaGetInterfaceFn> = nv_ota_guest_open_interface;
+
+struct OtaTestImageSrc {
+    bytes: Vec<u8>,
+}
+
+impl FlatResource for OtaTestImageSrc {
+    const KIND: Key64 = Key64::of("nv.res.image_src");
+    type View<'a> = &'a [u32];
+
+    fn write_words(&self, out: &mut Vec<u32>) -> bool {
+        out.push(0); // URL tag
+        out.push(self.bytes.len() as u32);
+        for chunk in self.bytes.chunks(4) {
+            let mut buf = [0u8; 4];
+            buf[..chunk.len()].copy_from_slice(chunk);
+            out.push(u32::from_le_bytes(buf));
+        }
+        true
+    }
+
+    fn validate(words: &[u32]) -> bool {
+        words.len() >= 2
+    }
+
+    fn view(words: ValidatedWords<'_, Self>) -> Self::View<'_> {
+        words.as_slice()
+    }
+}
+
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.ota_image_host", storage = "sparse", flags = "publish")]
+struct OtaTestImageTable {
+    #[effect(paint)]
+    #[allow(dead_code)]
+    src: Res<OtaTestImageSrc>,
+}
+
+fn make_nv02_image_frame(uri: &str) -> Vec<u8> {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let root = tx.create();
+    let img = OtaTestImageSrc {
+        bytes: uri.as_bytes().to_vec(),
+    };
+    tx.edit::<OtaTestImageTable>(root).src(Some(&img));
+    tx.edit::<TextContent>(root).text("OTA_IMG");
+    tx.commit_into(&mut changes);
+    let mut enc = WireEncoder::default();
+    let mut wire = Vec::new();
+    enc.encode(&store, &changes, &mut wire);
+    wire
+}
+
+/// Builds a reactive WASM guest that emits `frame1` on render call #1, returns `0` (`Clean`) on
+/// render call #2, and emits `frame3` on render call #3+ using a linear-memory counter at offset 64.
+fn build_one_shot_keyframe_guest_wasm(frame1: &[u8], frame3: &[u8]) -> Vec<u8> {
+    let mut wasm = vec![0x00, b'a', b's', b'm', 0x01, 0x00, 0x00, 0x00];
+    let p1: u32 = 512;
+    let p3: u32 = 2048;
+    let packed1: i64 = (((frame1.len() as u64) << 32) | (p1 as u64)) as i64;
+    let packed3: i64 = (((frame3.len() as u64) << 32) | (p3 as u64)) as i64;
+
+    let types: &[(&[u8], &[u8])] = &[
+        (&[0x7F], &[0x7F]),
+        (&[0x7F, 0x7F], &[]),
+        (&[0x7F, 0x7F, 0x7F, 0x7F, 0x7F], &[0x7F]),
+        (&[0x7F], &[]),
+        (&[0x7F, 0x7E], &[0x7E]),
+        (&[0x7F, 0x7F, 0x7F], &[0x7F]),
+        (&[0x7F], &[0x7E]),
+        (&[0x7F, 0x7E, 0x7F], &[0x7E]),
+        (&[0x7F, 0x7F, 0x7F, 0x7F], &[0x7F]),
+        (&[0x7F, 0x7F, 0x7E, 0x7F, 0x7F, 0x7F, 0x7F], &[0x7F]),
+    ];
+    let mut ts = Vec::new();
+    leb_u32(types.len() as u32, &mut ts);
+    for (p, r) in types {
+        ts.push(0x60);
+        leb_u32(p.len() as u32, &mut ts);
+        ts.extend_from_slice(p);
+        leb_u32(r.len() as u32, &mut ts);
+        ts.extend_from_slice(r);
+    }
+    wasm_section(1, &ts, &mut wasm);
+
+    let fn_types: &[u32] = &[0, 0, 1, 2, 3, 4, 5, 6, 7, 4, 8, 6, 5, 9];
+    let mut fs_sec = Vec::new();
+    leb_u32(fn_types.len() as u32, &mut fs_sec);
+    for &t in fn_types {
+        leb_u32(t, &mut fs_sec);
+    }
+    wasm_section(3, &fs_sec, &mut wasm);
+    wasm_section(5, &[0x01, 0x00, 0x02], &mut wasm);
+
+    let exports: &[(&str, u8, u32)] = &[
+        ("memory", 2, 0),
+        ("nv_guest_abi_info", 0, 0),
+        ("nv_hybrid_alloc", 0, 1),
+        ("nv_hybrid_free", 0, 2),
+        ("nv_guest_create", 0, 3),
+        ("nv_guest_destroy", 0, 4),
+        ("nv_guest_render", 0, 5),
+        ("nv_guest_dispatch", 0, 6),
+        ("nv_guest_drain_captures", 0, 7),
+        ("nv_guest_tick", 0, 8),
+        ("nv_guest_collect_overrides", 0, 9),
+        ("nv_guest_set_props", 0, 10),
+        ("nv_guest_snapshot", 0, 11),
+        ("nv_guest_restore", 0, 12),
+        ("nv_guest_direct_msg", 0, 13),
+    ];
+    let mut es = Vec::new();
+    leb_u32(exports.len() as u32, &mut es);
+    for &(name, kind, idx) in exports {
+        leb_u32(name.len() as u32, &mut es);
+        es.extend_from_slice(name.as_bytes());
+        es.push(kind);
+        leb_u32(idx, &mut es);
+    }
+    wasm_section(7, &es, &mut wasm);
+
+    let mut b_abi = vec![0x00, 0x20, 0x00, 0x41];
+    leb_i64(NV_GUEST_ABI_VERSION as i64, &mut b_abi);
+    b_abi.extend_from_slice(&[
+        0x36, 0x00, 0x00, 0x20, 0x00, 0x41, 0x00, 0x36, 0x00, 0x04, 0x20, 0x00, 0x42,
+    ]);
+    leb_i64(core_tables_schema_hash() as i64, &mut b_abi);
+    b_abi.extend_from_slice(&[0x37, 0x00, 0x08, 0x41, 0x10, 0x0B]);
+
+    let mut b_alloc = vec![0x00, 0x41];
+    leb_i64(4096, &mut b_alloc);
+    b_alloc.push(0x0B);
+
+    // 5: nv_guest_render:
+    //   local 2 (i32) = mem[32] + 1; mem[32] = local 2;
+    //   if local 2 == 1 -> return packed1
+    //   if local 2 == 2 -> return 0 (Clean)
+    //   else -> return packed3
+    let mut b_render = vec![
+        0x01, 0x01, 0x7F, // 1 local of type i32 (index 2)
+        0x41, 0x20, // i32.const 32 (positive 1-byte signed LEB128)
+        0x28, 0x02, 0x00, // i32.load
+        0x41, 0x01, // i32.const 1
+        0x6A, // i32.add
+        0x22, 0x02, // local.tee 2
+        0x41, 0x20, // i32.const 32
+        0x20, 0x02, // local.get 2
+        0x36, 0x02, 0x00, // i32.store (addr=32, val=local 2)
+        0x1A, // drop tee'd copy
+        0x20, 0x02, 0x41, 0x01, 0x46, // local 2 == 1
+        0x04, 0x7E, // if -> i64
+        0x42,
+    ];
+    leb_i64(packed1, &mut b_render);
+    b_render.extend_from_slice(&[
+        0x05, // else
+        0x20, 0x02, 0x41, 0x02, 0x46, // local 2 == 2
+        0x04, 0x7E, // if -> i64
+        0x42, 0x00, // i64.const 0 (Clean)
+        0x05, // else
+        0x42,
+    ]);
+    leb_i64(packed3, &mut b_render);
+    b_render.extend_from_slice(&[0x0B, 0x0B, 0x0B]);
+
+    let bodies = vec![
+        b_abi,
+        b_alloc,
+        vec![0x00, 0x0B],
+        vec![0x00, 0x41, 0x01, 0x0B],
+        vec![0x00, 0x0B],
+        b_render,
+        vec![0x00, 0x41, 0x00, 0x0B],
+        vec![0x00, 0x42, 0x00, 0x0B],
+        vec![0x00, 0x42, 0x00, 0x0B],
+        vec![0x00, 0x42, 0x00, 0x0B],
+        vec![0x00, 0x41, 0x00, 0x0B],
+        vec![0x00, 0x42, 0x00, 0x0B],
+        vec![0x00, 0x41, 0x00, 0x0B],
+        vec![0x00, 0x41, 0x00, 0x0B],
+    ];
+    let mut cs = Vec::new();
+    leb_u32(bodies.len() as u32, &mut cs);
+    for b in bodies {
+        leb_u32(b.len() as u32, &mut cs);
+        cs.extend_from_slice(&b);
+    }
+    wasm_section(10, &cs, &mut wasm);
+
+    let mut ds = Vec::new();
+    leb_u32(2, &mut ds);
+    ds.push(0x00);
+    ds.push(0x41);
+    leb_i64(p1 as i64, &mut ds);
+    ds.push(0x0B);
+    leb_u32(frame1.len() as u32, &mut ds);
+    ds.extend_from_slice(frame1);
+    ds.push(0x00);
+    ds.push(0x41);
+    leb_i64(p3 as i64, &mut ds);
+    ds.push(0x0B);
+    leb_u32(frame3.len() as u32, &mut ds);
+    ds.extend_from_slice(frame3);
+    wasm_section(11, &ds, &mut wasm);
+
+    wasm
+}
+
+#[test]
+fn p0_6_p0_7_and_p2_1_primed_one_shot_keyframe_verified_asset_uri_and_c11_header() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    // P0.6: One-shot keyframe on frame 1 -> Clean on frame 2 -> incremental update on frame 3!
+    let f1 = make_nv02_text_frame("ONE_SHOT_KEYFRAME_1");
+    let f3 = make_nv02_text_frame("INCREMENTAL_FRAME_3");
+    let wasm = build_one_shot_keyframe_guest_wasm(&f1, &f3);
+    let wasm_path = tmp.path().join("reactive.wasm");
+    fs::write(&wasm_path, &wasm).unwrap();
+    let wasm_sha = sha256_hex_bytes(&wasm);
+    let wasm_s = wasm_path.to_string_lossy().into_owned();
+    let tag_s = "a:reactive:1";
+
+    // SAFETY: Valid UTF-8 slices for synchronous FFI call.
+    let get_iface = unsafe {
+        nv_ota_guest_open_interface(
+            wasm_s.as_ptr(), wasm_s.len(),
+            core::ptr::null(), 0,
+            tag_s.as_ptr(), tag_s.len(),
+            wasm_sha.as_ptr(), wasm_sha.len(),
+            core::ptr::null(), 0,
+        )
+    }
+    .expect("open reactive OTA guest");
+    // SAFETY: Valid `NvSurfaceApi` returned by `export_nv_app!`.
+    let surface = unsafe { &*(get_iface(NV_IFACE_SURFACE.0) as *const NvSurfaceApi) };
+    // SAFETY: Calling `create` / `render` x3 / `destroy` on the live OTA guest surface.
+    unsafe {
+        let h = (surface.create)(SurfaceId::new(1, 0));
+        assert!(!h.is_null());
+        // Render 1 MUST receive the primed initial keyframe intact (NOT discarded during open!).
+        let s1 = (surface.render)(h, FrameId(1));
+        let b1 = core::slice::from_raw_parts(s1.ptr, s1.len);
+        assert!(b1.windows(b"ONE_SHOT_KEYFRAME_1".len()).any(|w| w == b"ONE_SHOT_KEYFRAME_1"));
+        // Render 2 MUST receive Clean (len == 0).
+        let s2 = (surface.render)(h, FrameId(2));
+        assert_eq!(s2.len, 0);
+        // Render 3 MUST receive incremental update!
+        let s3 = (surface.render)(h, FrameId(3));
+        let b3 = core::slice::from_raw_parts(s3.ptr, s3.len);
+        assert!(b3.windows(b"INCREMENTAL_FRAME_3".len()).any(|w| w == b"INCREMENTAL_FRAME_3"));
+        (surface.destroy)(h);
+    }
+    OtaAppInterfaceBridge::clear();
+
+    // P0.7: Guest rendering `asset://nested/icon.png` keeps `asset://nested/icon.png` intact
+    // (NOT rewritten to `https://ota.nativeview.local/...`) and loads exact bytes from
+    // VerifiedSlotAssetSource with ZERO network access!
+    let slot_dir = tmp.path().join("ota_slot_img");
+    let assets_dir = slot_dir.join("assets");
+    fs::create_dir_all(assets_dir.join("nested")).unwrap();
+    let icon_bytes = b"\x89PNG\r\n\x1a\n-VERIFIED-NESTED-ICON";
+    fs::write(assets_dir.join("nested/icon.png"), icon_bytes).unwrap();
+    let (m_bytes, m_sha) = build_nvam_manifest(&[("nested/icon.png", icon_bytes)]);
+    fs::write(slot_dir.join("assets.nvmanifest"), &m_bytes).unwrap();
+
+    let img_frame = make_nv02_image_frame("asset://nested/icon.png");
+    let img_wasm = build_real_guest_wasm(&img_frame, false, false);
+    let img_wasm_path = tmp.path().join("img_guest.wasm");
+    fs::write(&img_wasm_path, &img_wasm).unwrap();
+    let img_wasm_sha = sha256_hex_bytes(&img_wasm);
+    let img_wasm_s = img_wasm_path.to_string_lossy().into_owned();
+    let assets_s = assets_dir.to_string_lossy().into_owned();
+    let cfg = WasmGuestConfig::for_ota(SurfaceId::new(1, 0), Arc::new(PermissionStore::in_memory()));
+    assert_eq!(cfg.sanitizer.asset_base.as_deref(), Some(OTA_VERIFIED_ASSET_BASE));
+
+    // SAFETY: Valid UTF-8 slices for synchronous FFI call.
+    let img_iface = unsafe {
+        nv_ota_guest_open_interface(
+            img_wasm_s.as_ptr(), img_wasm_s.len(),
+            assets_s.as_ptr(), assets_s.len(),
+            tag_s.as_ptr(), tag_s.len(),
+            img_wasm_sha.as_ptr(), img_wasm_sha.len(),
+            m_sha.as_ptr(), m_sha.len(),
+        )
+    }
+    .expect("open asset-rendering OTA guest");
+    // SAFETY: Valid `NvSurfaceApi` returned by `export_nv_app!`.
+    let img_surface = unsafe { &*(img_iface(NV_IFACE_SURFACE.0) as *const NvSurfaceApi) };
+    let rendered_wire = unsafe {
+        let h = (img_surface.create)(SurfaceId::new(1, 0));
+        let s = (img_surface.render)(h, FrameId(1));
+        let bytes = core::slice::from_raw_parts(s.ptr, s.len).to_vec();
+        (img_surface.destroy)(h);
+        bytes
+    };
+    assert!(
+        rendered_wire
+            .windows(b"asset://nested/icon.png".len())
+            .any(|w| w == b"asset://nested/icon.png"),
+        "OTA guest sanitizer must preserve verified `asset://nested/icon.png` URI"
+    );
+    assert!(
+        !rendered_wire
+            .windows(b"ota.nativeview.local".len())
+            .any(|w| w == b"ota.nativeview.local"),
+        "OTA guest sanitizer must NOT rewrite `asset://` to synthetic https://ota.nativeview.local"
+    );
+    let verified_src = VerifiedSlotAssetSource::from_slot_dir(&slot_dir, Some(&m_sha)).unwrap();
+    let chain = AssetSourceChain::new();
+    chain.register(Arc::new(verified_src));
+    let payload = chain
+        .load("asset://nested/icon.png")
+        .expect("asset:// matched")
+        .expect("verified slot bytes");
+    assert_eq!(&*payload.bytes, icon_bytes);
+    OtaAppInterfaceBridge::clear();
+
+    // P2.1: C11 conformance check for shared `nv/guest_wasm/ota_bridge.h`.
+    let c_fix = tmp.path().join("ota_bridge_conformance.c");
+    fs::write(
+        &c_fix,
+        r#"#include <nv/guest_wasm/ota_bridge.h>
+typedef NvOtaGetInterfaceFn (*fn_open_t)(
+    const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*, size_t,
+    const uint8_t*, size_t, const uint8_t*, size_t);
+int nv_ota_bridge_anchor(void) {
+    fn_open_t f = &nv_ota_guest_open_interface;
+    return f != 0;
+}
+"#,
+    )
+    .unwrap();
+    let include_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("cxx/include");
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_owned());
+    let out = std::process::Command::new(&cc)
+        .args(["-std=c11", "-fsyntax-only", "-Wall", "-Wextra", "-Werror"])
+        .arg("-I")
+        .arg(&include_dir)
+        .arg(&c_fix)
+        .output()
+        .expect("invoke C11 compiler for ota_bridge.h conformance check");
+    assert!(
+        out.status.success(),
+        "C11 ota_bridge.h conformance failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

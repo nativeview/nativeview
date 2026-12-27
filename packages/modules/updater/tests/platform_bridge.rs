@@ -10,19 +10,35 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nativeview_abi::NvModStatus;
+use nativeview_updater::config::{
+    nv_updater_get_app_store_id, nv_updater_get_msix_appinstaller_uri,
+    nv_updater_set_default_data_dir, nv_updater_set_embedded_config_json,
+};
 use nativeview_updater::native::{
-    OsSwapVerifier, PlatformBridgeApplier, PlatformBridgeHandler, SwapTargetKind, SwapVerifier,
-    UpdatePlatformBridge, has_platform_bridge, nv_updater_check_store_update,
-    nv_updater_detect_install_origin, nv_updater_present_store_sheet,
-    nv_updater_register_platform_bridge, nv_updater_register_platform_bridge_with_destructor,
+    NV_UPDATER_PLATFORM_COMPLETION_CANCELLED, NV_UPDATER_PLATFORM_COMPLETION_FAILED,
+    NV_UPDATER_PLATFORM_COMPLETION_OK, NvUpdatePlatformBridge, OsSwapVerifier,
+    PlatformBridgeApplier, PlatformBridgeHandler, StoreCacheInvalidateFn, SwapTargetKind,
+    SwapVerifier, UpdatePlatformBridge, has_platform_bridge, last_platform_completion,
+    nv_updater_check_store_update, nv_updater_check_store_update_ex,
+    nv_updater_detect_install_origin, nv_updater_invalidate_store_cache,
+    nv_updater_present_store_sheet, nv_updater_register_platform_bridge,
+    nv_updater_register_platform_bridge_with_destructor,
+    nv_updater_register_store_cache_invalidator, nv_updater_report_platform_completion,
     nv_updater_report_platform_progress, nv_updater_unregister_platform_bridge,
     nv_updater_unregister_platform_bridge_gen, nv_updater_verify_os_signature,
-    register_owned_platform_bridge, unregister_platform_bridge_gen,
+    register_owned_platform_bridge, unregister_platform_bridge, unregister_platform_bridge_gen,
 };
 use nativeview_updater::ota::OtaSlotManager;
 use nativeview_updater::ota::boot_c_api::{
     NV_UPDATER_BOOT_FLAG_OTA_SLOT, NV_UPDATER_BOOT_FLAG_ROLLED_BACK,
-    nv_updater_active_ota_release_tag,
+    NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH, NV_UPDATER_NATIVE_BOOT_CLEAN,
+    NV_UPDATER_NATIVE_BOOT_CONFIRMED, NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT,
+    NV_UPDATER_NATIVE_BOOT_ROLLED_BACK, nv_updater_abort_ota_boot, nv_updater_activate_boot_assets,
+    nv_updater_active_ota_release_tag, nv_updater_boot_expected_digests,
+    nv_updater_boot_mark_healthy, nv_updater_boot_resolve_from_config,
+    nv_updater_boot_resolve_slot, nv_updater_boot_resolve_slot_token, nv_updater_boot_rollback,
+    nv_updater_commit_ota_boot, nv_updater_mark_healthy, nv_updater_mark_healthy_token,
+    nv_updater_mark_ota_boot_healthy, nv_updater_prepare_ota_boot, nv_updater_reconcile_native_boot,
 };
 use nativeview_updater::{
     ApplyMode, InstallOrigin, PayloadFormat, StagedPayload, UpdateKind, UpdatePhase, UpdaterError,
@@ -377,6 +393,11 @@ fn c_abi_layout_and_policy_header_parity() {
         "NV_UPDATER_BOOT_FLAG_OTA_SLOT    (1u << 0)",
         "NV_UPDATER_BOOT_FLAG_ROLLED_BACK (1u << 1)",
         "typedef struct NvUpdatePlatformBridge",
+        "nv_updater_reconcile_native_boot(",
+        "nv_updater_prepare_ota_boot(",
+        "nv_updater_commit_ota_boot(",
+        "nv_updater_abort_ota_boot(",
+        "nv_updater_mark_ota_boot_healthy(",
         "nv_updater_boot_resolve_from_config(",
         "nv_updater_boot_expected_digests(",
         "nv_updater_boot_mark_healthy(",
@@ -397,9 +418,13 @@ fn c_abi_layout_and_policy_header_parity() {
         "nv_updater_unregister_platform_bridge(",
         "nv_updater_detect_install_origin(",
         "nv_updater_check_store_update(",
+        "nv_updater_check_store_update_ex(",
+        "nv_updater_invalidate_store_cache(",
+        "nv_updater_register_store_cache_invalidator(",
         "nv_updater_present_store_sheet(",
         "nv_updater_verify_os_signature(",
         "nv_updater_report_platform_progress(",
+        "nv_updater_report_platform_completion(",
     ] {
         assert!(
             header.contains(required),
@@ -408,10 +433,82 @@ fn c_abi_layout_and_policy_header_parity() {
     }
 }
 
+// Rust-side compile-time FFI signature assertions (P2.1): any drift in an exported Rust signature
+// fails compilation immediately alongside the C11 header check!
+const _: extern "C" fn() -> i32 = nv_updater_reconcile_native_boot;
+const _: unsafe extern "C" fn(
+    *mut u64,
+    *mut u8, usize, *mut usize,
+    *mut u8, usize, *mut usize,
+    *mut u8, usize, *mut usize,
+    *mut u8, usize, *mut usize,
+    *mut u8, usize, *mut usize,
+    *mut u32,
+) -> i32 = nv_updater_prepare_ota_boot;
+const _: extern "C" fn(u64) -> i32 = nv_updater_commit_ota_boot;
+const _: extern "C" fn(u64) -> i32 = nv_updater_abort_ota_boot;
+const _: extern "C" fn(u64) -> i32 = nv_updater_mark_ota_boot_healthy;
+const _: unsafe extern "C" fn(
+    *mut u8, usize, *mut usize,
+    *mut u8, usize, *mut usize,
+    *mut u8, usize, *mut usize,
+    *mut u8, usize, *mut usize,
+    *mut u8, usize, *mut usize,
+    *mut u64, *mut u32,
+) -> i32 = nv_updater_boot_resolve_from_config;
+const _: unsafe extern "C" fn(*mut u8, usize, *mut usize, *mut u8, usize, *mut usize) -> i32 =
+    nv_updater_boot_expected_digests;
+const _: extern "C" fn() -> i32 = nv_updater_boot_mark_healthy;
+const _: extern "C" fn() -> i32 = nv_updater_boot_rollback;
+const _: unsafe extern "C" fn(*const u8, usize) -> i32 = nv_updater_set_default_data_dir;
+const _: unsafe extern "C" fn(*const u8, usize) -> i32 = nv_updater_set_embedded_config_json;
+const _: unsafe extern "C" fn(*mut u8, usize, *mut usize) -> i32 = nv_updater_get_app_store_id;
+const _: unsafe extern "C" fn(*mut u8, usize, *mut usize) -> i32 =
+    nv_updater_get_msix_appinstaller_uri;
+const _: unsafe extern "C" fn(
+    *const u8, usize, *const u8, usize, *const u8, usize,
+    *mut u8, usize, *mut usize, *mut u8, usize, *mut usize, *mut u32,
+) -> i32 = nv_updater_boot_resolve_slot;
+const _: unsafe extern "C" fn(
+    *const u8, usize, *const u8, usize, *const u8, usize,
+    *mut u8, usize, *mut usize, *mut u8, usize, *mut usize, *mut u32,
+    *mut u8, usize, *mut usize, *mut u8, usize, *mut usize, *mut u64,
+) -> i32 = nv_updater_boot_resolve_slot_token;
+const _: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const u8, usize) -> i32 =
+    nv_updater_mark_healthy;
+const _: unsafe extern "C" fn(
+    *const u8, usize, *const u8, usize, *const u8, usize,
+    *const u8, usize, *const u8, usize, u64,
+) -> i32 = nv_updater_mark_healthy_token;
+const _: unsafe extern "C" fn(
+    *const u8, usize, *const u8, usize, *const u8, usize,
+    *mut u8, usize, *mut usize,
+) -> i32 = nv_updater_active_ota_release_tag;
+const _: unsafe extern "C" fn(*const u8, usize) -> i32 = nv_updater_activate_boot_assets;
+const _: unsafe extern "C" fn(*const NvUpdatePlatformBridge) -> u64 =
+    nv_updater_register_platform_bridge;
+const _: unsafe extern "C" fn(
+    *const NvUpdatePlatformBridge,
+    Option<unsafe extern "C" fn(*mut c_void)>,
+) -> u64 = nv_updater_register_platform_bridge_with_destructor;
+const _: extern "C" fn(u64) -> bool = nv_updater_unregister_platform_bridge_gen;
+const _: extern "C" fn() -> i32 = nv_updater_unregister_platform_bridge;
+const _: extern "C" fn() -> u8 = nv_updater_detect_install_origin;
+const _: extern "C" fn() -> i32 = nv_updater_check_store_update;
+const _: extern "C" fn(u8) -> i32 = nv_updater_check_store_update_ex;
+const _: extern "C" fn() -> i32 = nv_updater_invalidate_store_cache;
+const _: unsafe extern "C" fn(*mut c_void, Option<StoreCacheInvalidateFn>) -> i32 =
+    nv_updater_register_store_cache_invalidator;
+const _: extern "C" fn() -> i32 = nv_updater_present_store_sheet;
+const _: unsafe extern "C" fn(*const u8, usize) -> i32 = nv_updater_verify_os_signature;
+const _: unsafe extern "C" fn(*const u8, usize, u64, u64, u8, u8) -> i32 =
+    nv_updater_report_platform_progress;
+const _: unsafe extern "C" fn(*const u8, usize, i32, *const u8, usize) -> i32 =
+    nv_updater_report_platform_completion;
+
 #[test]
 fn c_abi_policy_header_compile_time_conformance_via_c11_static_asserts() {
     use core::mem::{align_of, offset_of, size_of};
-    use nativeview_updater::native::NvUpdatePlatformBridge;
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let fixture = tmp.path().join("policy_conformance.c");
@@ -435,7 +532,18 @@ _Static_assert(offsetof(NvUpdatePlatformBridge, present_store_sheet) == {off_she
 _Static_assert(offsetof(NvUpdatePlatformBridge, verify_os_signature) == {off_sig}u, "verify_os_signature offset mismatch");
 _Static_assert(NV_UPDATER_BOOT_FLAG_OTA_SLOT == {ota_flag}u, "NV_UPDATER_BOOT_FLAG_OTA_SLOT mismatch");
 _Static_assert(NV_UPDATER_BOOT_FLAG_ROLLED_BACK == {rb_flag}u, "NV_UPDATER_BOOT_FLAG_ROLLED_BACK mismatch");
+_Static_assert(NV_UPDATER_NATIVE_BOOT_CLEAN == {nb_clean}, "NV_UPDATER_NATIVE_BOOT_CLEAN mismatch");
+_Static_assert(NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH == {nb_await}, "NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH mismatch");
+_Static_assert(NV_UPDATER_NATIVE_BOOT_CONFIRMED == {nb_conf}, "NV_UPDATER_NATIVE_BOOT_CONFIRMED mismatch");
+_Static_assert(NV_UPDATER_NATIVE_BOOT_ROLLED_BACK == {nb_rb}, "NV_UPDATER_NATIVE_BOOT_ROLLED_BACK mismatch");
+_Static_assert(NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT == {nb_notrep}, "NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT mismatch");
+_Static_assert(NV_UPDATER_PLATFORM_COMPLETION_OK == {pc_ok}, "NV_UPDATER_PLATFORM_COMPLETION_OK mismatch");
+_Static_assert(NV_UPDATER_PLATFORM_COMPLETION_CANCELLED == {pc_cancel}, "NV_UPDATER_PLATFORM_COMPLETION_CANCELLED mismatch");
+_Static_assert(NV_UPDATER_PLATFORM_COMPLETION_FAILED == {pc_fail}, "NV_UPDATER_PLATFORM_COMPLETION_FAILED mismatch");
 
+typedef int32_t (*fn_reconcile_native)(void);
+typedef int32_t (*fn_prepare_ota)(uint64_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint32_t*);
+typedef int32_t (*fn_tx_op)(uint64_t);
 typedef int32_t (*fn_boot_resolve_cfg)(uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint64_t*, uint32_t*);
 typedef int32_t (*fn_boot_digests)(uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*);
 typedef int32_t (*fn_boot_mark)(void);
@@ -455,8 +563,11 @@ typedef bool (*fn_unreg_gen)(uint64_t);
 typedef int32_t (*fn_unreg_all)(void);
 typedef uint8_t (*fn_detect_origin)(void);
 typedef int32_t (*fn_store_probe)(void);
+typedef int32_t (*fn_store_probe_ex)(uint8_t);
+typedef int32_t (*fn_reg_inv)(void*, NvUpdaterCacheInvalidateFn);
 typedef int32_t (*fn_verify_sig)(const uint8_t*, size_t);
 typedef int32_t (*fn_report_prog)(const uint8_t*, size_t, uint64_t, uint64_t, uint8_t, uint8_t);
+typedef int32_t (*fn_report_comp)(const uint8_t*, size_t, int32_t, const uint8_t*, size_t);
 
 typedef int32_t (*cb_store_fn)(void*);
 typedef int32_t (*cb_verify_fn)(void*, const uint8_t*, size_t);
@@ -468,6 +579,11 @@ int nv_updater_abi_conformance_anchor(void) {{
     cb_store_fn f_cb2 = b.present_store_sheet;
     cb_verify_fn f_cb3 = b.verify_os_signature;
 
+    fn_reconcile_native f0 = &nv_updater_reconcile_native_boot;
+    fn_prepare_ota f0a = &nv_updater_prepare_ota_boot;
+    fn_tx_op f0b = &nv_updater_commit_ota_boot;
+    fn_tx_op f0c = &nv_updater_abort_ota_boot;
+    fn_tx_op f0d = &nv_updater_mark_ota_boot_healthy;
     fn_boot_resolve_cfg f1 = &nv_updater_boot_resolve_from_config;
     fn_boot_digests f2 = &nv_updater_boot_expected_digests;
     fn_boot_mark f3 = &nv_updater_boot_mark_healthy;
@@ -488,20 +604,34 @@ int nv_updater_abi_conformance_anchor(void) {{
     fn_unreg_all f18 = &nv_updater_unregister_platform_bridge;
     fn_detect_origin f19 = &nv_updater_detect_install_origin;
     fn_store_probe f20 = &nv_updater_check_store_update;
+    fn_store_probe_ex f20b = &nv_updater_check_store_update_ex;
+    fn_store_probe f20c = &nv_updater_invalidate_store_cache;
+    fn_reg_inv f20d = &nv_updater_register_store_cache_invalidator;
     fn_store_probe f21 = &nv_updater_present_store_sheet;
     fn_verify_sig f22 = &nv_updater_verify_os_signature;
     fn_report_prog f23 = &nv_updater_report_platform_progress;
+    fn_report_comp f24 = &nv_updater_report_platform_completion;
 
     return (f_ctx == 0) + (f_cb1 == 0) + (f_cb2 == 0) + (f_cb3 == 0)
+        + (f0 != 0) + (f0a != 0) + (f0b != 0) + (f0c != 0) + (f0d != 0)
         + (f1 != 0) + (f2 != 0) + (f3 != 0) + (f4 != 0) + (f5 != 0)
         + (f6 != 0) + (f7 != 0) + (f8 != 0) + (f9 != 0) + (f10 != 0)
         + (f11 != 0) + (f12 != 0) + (f13 != 0) + (f14 != 0) + (f15 != 0)
         + (f16 != 0) + (f17 != 0) + (f18 != 0) + (f19 != 0) + (f20 != 0)
-        + (f21 != 0) + (f22 != 0) + (f23 != 0);
+        + (f20b != 0) + (f20c != 0) + (f20d != 0) + (f21 != 0) + (f22 != 0)
+        + (f23 != 0) + (f24 != 0);
 }}
 "#,
         ota_flag = NV_UPDATER_BOOT_FLAG_OTA_SLOT,
         rb_flag = NV_UPDATER_BOOT_FLAG_ROLLED_BACK,
+        nb_clean = NV_UPDATER_NATIVE_BOOT_CLEAN,
+        nb_await = NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH,
+        nb_conf = NV_UPDATER_NATIVE_BOOT_CONFIRMED,
+        nb_rb = NV_UPDATER_NATIVE_BOOT_ROLLED_BACK,
+        nb_notrep = NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT,
+        pc_ok = NV_UPDATER_PLATFORM_COMPLETION_OK,
+        pc_cancel = NV_UPDATER_PLATFORM_COMPLETION_CANCELLED,
+        pc_fail = NV_UPDATER_PLATFORM_COMPLETION_FAILED,
     );
     std::fs::write(&fixture, c_src).expect("write C fixture");
 
@@ -520,4 +650,79 @@ int nv_updater_abi_conformance_anchor(void) {{
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn p1_3_and_p1_4_force_cache_invalidation_and_platform_terminal_completion() {
+    let _guard = BRIDGE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    unregister_platform_bridge();
+
+    let invalidated = Arc::new(AtomicUsize::new(0));
+    let inv_clone = Arc::clone(&invalidated);
+    struct ForceBridge {
+        invalidated: Arc<AtomicUsize>,
+    }
+    impl PlatformBridgeHandler for ForceBridge {
+        fn check_store_update(&self) -> Result<bool, UpdaterError> {
+            Ok(self.invalidated.load(Ordering::Acquire) > 0)
+        }
+        fn invalidate_store_cache(&self) {
+            self.invalidated.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+    let _reg = register_owned_platform_bridge(Arc::new(ForceBridge {
+        invalidated: inv_clone,
+    }));
+    assert_eq!(nv_updater_check_store_update_ex(0), 0);
+    assert_eq!(invalidated.load(Ordering::Acquire), 0);
+    assert_eq!(nv_updater_check_store_update_ex(1), 1);
+    assert_eq!(invalidated.load(Ordering::Acquire), 1);
+
+    let id = b"ms-store";
+    let err = b"store install failed";
+    // SAFETY: Valid UTF-8 slices for synchronous FFI call.
+    let rc_fail = unsafe {
+        nv_updater_report_platform_completion(
+            id.as_ptr(),
+            id.len(),
+            NV_UPDATER_PLATFORM_COMPLETION_FAILED,
+            err.as_ptr(),
+            err.len(),
+        )
+    };
+    assert_eq!(rc_fail, NvModStatus::Ok as i32);
+    let rec = last_platform_completion().expect("completion record");
+    assert_eq!(rec.update_id, "ms-store");
+    assert_eq!(rec.phase, UpdatePhase::Failed);
+    assert_eq!(rec.error_message.as_deref(), Some("store install failed"));
+
+    // SAFETY: Valid UTF-8 slices for synchronous FFI call.
+    let rc_cancel = unsafe {
+        nv_updater_report_platform_completion(
+            id.as_ptr(),
+            id.len(),
+            NV_UPDATER_PLATFORM_COMPLETION_CANCELLED,
+            core::ptr::null(),
+            0,
+        )
+    };
+    assert_eq!(rc_cancel, NvModStatus::Ok as i32);
+    let rec_c = last_platform_completion().expect("cancel record");
+    assert_eq!(rec_c.phase, UpdatePhase::Idle);
+    assert_eq!(rec_c.status, NV_UPDATER_PLATFORM_COMPLETION_CANCELLED);
+
+    // SAFETY: Valid UTF-8 slices for synchronous FFI call.
+    let rc_ok = unsafe {
+        nv_updater_report_platform_completion(
+            id.as_ptr(),
+            id.len(),
+            NV_UPDATER_PLATFORM_COMPLETION_OK,
+            core::ptr::null(),
+            0,
+        )
+    };
+    assert_eq!(rc_ok, NvModStatus::Ok as i32);
+    let rec_ok = last_platform_completion().expect("ok record");
+    assert_eq!(rec_ok.phase, UpdatePhase::Idle);
+    assert_eq!(rec_ok.error_message, None);
 }

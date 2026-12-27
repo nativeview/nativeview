@@ -1,6 +1,6 @@
-//! Native desktop executable resolution, replacement executable SHA-256 computation,
+//! Native desktop executable resolution, replacement executable/AppImage SHA-256 computation,
 //! macOS `.app` / Linux install-dir / Windows staged-dir launching, and Windows detached
-//! PowerShell PID-wait swap script generation.
+//! BOM-less UTF-8 locked PowerShell PID-wait swap script generation.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use crate::crypto::sha256_hex_file;
 use crate::error::UpdaterError;
-use crate::native::state::load_install_root_descriptor;
+use crate::native::identity::{ENV_REPLACED_FROM_PID, ENV_SWAP_GENERATION};
+use crate::native::install_root::{InstallRootTargetKind, resolve_install_root_entrypoint};
 use crate::native::swap::{SwapPlan, SwapTargetKind};
 use crate::native::verify::verify_linux_executable_file;
 use crate::policy::DEFAULT_HEALTH_WATCHDOG_MS;
@@ -75,27 +76,27 @@ fn parse_xml_plist_string_value(xml: &str, key: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-/// Resolves the executable inside an install root from `.nv-install-root` if present,
-/// falling back to layout-specific discovery.
+/// Resolves the single canonical executable entrypoint inside `target` shared across verification,
+/// digest calculation, and launch.
+///
+/// For `LinuxInstallDir`, strictly requires `.nv-install-root` and verifies the declared
+/// executable via [`verify_linux_executable_file`].
 #[must_use]
 pub fn resolve_target_executable(target: &Path, kind: SwapTargetKind) -> Option<PathBuf> {
     match kind {
         SwapTargetKind::MacOsAppBundle => resolve_macos_bundle_executable(target),
         SwapTargetKind::LinuxInstallDir => {
-            if let Ok(desc) = load_install_root_descriptor(target) {
-                let declared = target.join(&desc.executable);
-                if verify_linux_executable_file(&declared).is_ok() {
-                    return Some(declared);
-                }
-            }
-            find_linux_entrypoint(target)
+            let (_desc, exe) =
+                resolve_install_root_entrypoint(target, InstallRootTargetKind::LinuxInstallDir)
+                    .ok()?;
+            verify_linux_executable_file(&exe).ok()?;
+            Some(exe)
         }
         SwapTargetKind::WindowsStagedDir => {
-            if let Ok(desc) = load_install_root_descriptor(target) {
-                let declared = target.join(&desc.executable);
-                if declared.is_file() {
-                    return Some(declared);
-                }
+            if let Ok((_desc, exe)) =
+                resolve_install_root_entrypoint(target, InstallRootTargetKind::WindowsStagedDir)
+            {
+                return Some(exe);
             }
             find_first_exe(target)
         }
@@ -103,6 +104,61 @@ pub fn resolve_target_executable(target: &Path, kind: SwapTargetKind) -> Option<
         | SwapTargetKind::LinuxAppImageOrBinary
         | SwapTargetKind::SingleBinary => target.is_file().then(|| target.to_path_buf()),
     }
+}
+
+/// Resolves the relative entrypoint path inside `dir` mapped onto `final_target_root` (used when
+/// computing `new_entrypoint` from `staged_path` before promotion onto `target_path`).
+#[must_use]
+pub fn resolve_relaunch_entrypoint_after_swap(
+    source_root: &Path,
+    final_target_root: &Path,
+    kind: SwapTargetKind,
+) -> Option<PathBuf> {
+    match kind {
+        SwapTargetKind::SingleBinary
+        | SwapTargetKind::LinuxAppImage
+        | SwapTargetKind::LinuxAppImageOrBinary => Some(final_target_root.to_path_buf()),
+        SwapTargetKind::WindowsStagedDir => {
+            if let Ok((desc, _)) = resolve_install_root_entrypoint(
+                source_root,
+                InstallRootTargetKind::WindowsStagedDir,
+            ) {
+                return Some(final_target_root.join(desc.executable));
+            }
+            find_first_exe(source_root)
+                .and_then(|p| p.strip_prefix(source_root).ok().map(|r| final_target_root.join(r)))
+        }
+        SwapTargetKind::LinuxInstallDir => resolve_install_root_entrypoint(
+            source_root,
+            InstallRootTargetKind::LinuxInstallDir,
+        )
+        .ok()
+        .map(|(desc, _)| final_target_root.join(desc.executable)),
+        SwapTargetKind::MacOsAppBundle => resolve_macos_bundle_executable(source_root)
+            .and_then(|p| p.strip_prefix(source_root).ok().map(|r| final_target_root.join(r))),
+    }
+}
+
+/// Computes `(expected_exe_sha256, expected_appimage_sha256)` for `staged_path`:
+/// - For `LinuxAppImage` / `LinuxAppImageOrBinary`, records `expected_appimage_sha256` over the
+///   outer `.AppImage` file (distinct from the inner `usr/bin/` binary launched by `AppRun`).
+/// - For all other targets, computes `expected_exe_sha256` over [`resolve_target_executable`].
+pub fn compute_expected_identities(
+    staged_path: &Path,
+    kind: SwapTargetKind,
+) -> Result<(Option<String>, Option<String>), UpdaterError> {
+    if matches!(
+        kind,
+        SwapTargetKind::LinuxAppImage | SwapTargetKind::LinuxAppImageOrBinary
+    ) {
+        if staged_path.is_file() {
+            let ai_sha = sha256_hex_file(staged_path)?;
+            return Ok((None, Some(ai_sha)));
+        }
+        return Ok((None, None));
+    }
+    let exe_sha = compute_expected_exe_sha256(staged_path, kind)?;
+    Ok((exe_sha, None))
 }
 
 /// Computes the lowercase hex SHA-256 of the replacement executable inside `staged_path`,
@@ -123,7 +179,20 @@ pub(crate) fn default_launch_and_verify(
     kind: SwapTargetKind,
     healthy_marker: &Path,
 ) -> Result<i32, UpdaterError> {
+    default_launch_and_verify_with_generation(target, kind, healthy_marker, None)
+}
+
+pub(crate) fn default_launch_and_verify_with_generation(
+    target: &Path,
+    kind: SwapTargetKind,
+    healthy_marker: &Path,
+    swap_generation: Option<u64>,
+) -> Result<i32, UpdaterError> {
     let mut cmd = build_launch_command(target, kind)?;
+    if let Some(generation) = swap_generation {
+        cmd.env(ENV_SWAP_GENERATION, generation.to_string());
+        cmd.env(ENV_REPLACED_FROM_PID, std::process::id().to_string());
+    }
 
     let mut child = cmd.spawn().map_err(|e| {
         UpdaterError::Io(format!(
@@ -194,22 +263,13 @@ pub fn build_launch_command(target: &Path, kind: SwapTargetKind) -> Result<Comma
             Ok(Command::new(exe))
         }
         SwapTargetKind::LinuxInstallDir => {
-            let desc = load_install_root_descriptor(target).ok();
-            let exe = desc
-                .as_ref()
-                .map(|d| target.join(&d.executable))
-                .filter(|p| verify_linux_executable_file(p).is_ok())
-                .or_else(|| find_linux_entrypoint(target))
-                .ok_or_else(|| {
-                    UpdaterError::NotFound(format!(
-                        "no ELF executable found inside swapped Linux install directory `{}`",
-                        target.display()
-                    ))
-                })?;
+            let (desc, exe) =
+                resolve_install_root_entrypoint(target, InstallRootTargetKind::LinuxInstallDir)?;
+            verify_linux_executable_file(&exe)?;
             let mut cmd = Command::new(exe);
             let lib_dir = desc
-                .as_ref()
-                .and_then(|d| d.lib_dir.as_deref())
+                .lib_dir
+                .as_deref()
                 .map(|rel| target.join(rel))
                 .filter(|p| p.is_dir())
                 .or_else(|| {
@@ -242,11 +302,10 @@ pub(crate) fn resolve_windows_relaunch_exe(
     if kind == SwapTargetKind::SingleBinary {
         return Ok(target.to_path_buf());
     }
-    if let Ok(desc) = load_install_root_descriptor(target) {
-        let declared = target.join(&desc.executable);
-        if declared.is_file() {
-            return Ok(declared);
-        }
+    if let Ok((_desc, declared)) =
+        resolve_install_root_entrypoint(target, InstallRootTargetKind::WindowsStagedDir)
+    {
+        return Ok(declared);
     }
     if let Ok(cur) = std::env::current_exe()
         && let Ok(rel) = cur.strip_prefix(target)
@@ -277,75 +336,89 @@ pub(crate) fn find_first_exe(dir: &Path) -> Option<PathBuf> {
     paths.into_iter().next()
 }
 
-pub(crate) fn find_linux_entrypoint(dir: &Path) -> Option<PathBuf> {
-    if let Ok(cur) = std::env::current_exe()
-        && let Ok(rel) = cur.strip_prefix(dir)
-    {
-        let candidate = dir.join(rel);
-        if verify_linux_executable_file(&candidate).is_ok() {
-            return Some(candidate);
-        }
-    }
-    for sub in [dir.to_path_buf(), dir.join("usr/bin"), dir.join("bin")] {
-        let Ok(entries) = fs::read_dir(&sub) else {
-            continue;
-        };
-        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-        paths.sort();
-        for p in paths {
-            if verify_linux_executable_file(&p).is_ok() {
-                return Some(p);
-            }
-        }
-    }
-    None
-}
-
-/// Builds a detached Windows PowerShell PID-wait swapper script that waits for `wait_pid` to
-/// exit, updates `pending.json` phases (`backing_up`, `swapping`, `launching`, `rolling_back`)
-/// as each filesystem rename executes, and supports BOTH immediate relaunch + health-marker
-/// watchdog (`no_relaunch == false`) AND `OnNextRestart` (`-NoRelaunch`, `no_relaunch == true`).
+/// Builds a detached Windows PowerShell PID-wait swapper script that:
+/// - Acquires exclusive `swap.lock` around every journal transition.
+/// - Reads UTF-8 via `[System.IO.File]::ReadAllText(..., UTF8)` and writes STRICT BOM-less UTF-8
+///   via `[System.IO.File]::WriteAllText(..., New-Object System.Text.UTF8Encoding($false))`.
+/// - Validates expected predecessor phase and `swap_generation` before every mutation (aborting
+///   cleanly if the journal disappeared or generation mismatched).
+/// - Launches `new_entrypoint` after promotion (with `NV_UPDATER_SWAP_GENERATION` &
+///   `NV_UPDATER_REPLACED_FROM_PID`) and `old_entrypoint` after rollback restoration.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_windows_detached_swap_script_impl(
     plan: &SwapPlan,
     wait_pid: u32,
-    relaunch_exe: &Path,
+    old_entrypoint: &Path,
+    new_entrypoint: &Path,
+    expected_generation: u64,
     healthy_marker_path: &Path,
     pending_path: &Path,
+    lock_path: &Path,
     no_relaunch: bool,
 ) -> Result<String, UpdaterError> {
     let target = ps_quote(&plan.target_path.to_string_lossy())?;
     let staged = ps_quote(&plan.staged_path.to_string_lossy())?;
     let backup = ps_quote(&plan.backup_path.to_string_lossy())?;
-    let relaunch = ps_quote(&relaunch_exe.to_string_lossy())?;
+    let old_exe = ps_quote(&old_entrypoint.to_string_lossy())?;
+    let new_exe = ps_quote(&new_entrypoint.to_string_lossy())?;
     let marker = ps_quote(&healthy_marker_path.to_string_lossy())?;
     let pending = ps_quote(&pending_path.to_string_lossy())?;
     let pending_tmp = ps_quote(&pending_path.with_extension("json.tmp").to_string_lossy())?;
+    let lock = ps_quote(&lock_path.to_string_lossy())?;
     let watchdog_ms = DEFAULT_HEALTH_WATCHDOG_MS;
     let switch_arg = if no_relaunch { " -NoRelaunch" } else { "" };
 
     Ok(format!(
         "& {{ param([switch]$NoRelaunch); \
          $ErrorActionPreference = 'Stop'; \
-         function Set-NvPhase([string]$p) {{ \
-           if (Test-Path -LiteralPath {pending}) {{ \
-             $j = Get-Content -LiteralPath {pending} -Raw | ConvertFrom-Json; \
+         $utf8NoBom = New-Object System.Text.UTF8Encoding($false); \
+         function Invoke-NvLocked([scriptblock]$Body) {{ \
+           $fs = $null; \
+           for ($i = 0; $i -lt 200; $i++) {{ \
+             try {{ \
+               $fs = [System.IO.File]::Open({lock}, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); \
+               break \
+             }} catch {{ Start-Sleep -Milliseconds 50 }} \
+           }}; \
+           if ($null -eq $fs) {{ throw 'failed acquiring swap.lock' }}; \
+           try {{ & $Body }} finally {{ $fs.Close(); $fs.Dispose() }} \
+         }}; \
+         function Set-NvPhase([string]$p, [string[]]$expected) {{ \
+           Invoke-NvLocked {{ \
+             if (-not (Test-Path -LiteralPath {pending})) {{ throw 'pending.json missing before phase transition' }}; \
+             $raw = [System.IO.File]::ReadAllText({pending}, [System.Text.Encoding]::UTF8); \
+             $j = $raw | ConvertFrom-Json; \
+             if ({expected_generation} -gt 0 -and [uint64]$j.swap_generation -ne [uint64]{expected_generation}) {{ throw 'pending.json swap_generation mismatch' }}; \
+             if ($expected.Count -gt 0 -and ($expected -notcontains [string]$j.phase)) {{ throw ('unexpected pending.json phase: ' + [string]$j.phase) }}; \
              $j.phase = $p; \
-             Set-Content -LiteralPath {pending_tmp} -Value ($j | ConvertTo-Json -Compress -Depth 8) -Encoding UTF8; \
+             $txt = $j | ConvertTo-Json -Compress -Depth 8; \
+             [System.IO.File]::WriteAllText({pending_tmp}, $txt, $utf8NoBom); \
              Move-Item -LiteralPath {pending_tmp} -Destination {pending} -Force \
+           }} \
+         }}; \
+         function Remove-NvPendingLocked {{ \
+           Invoke-NvLocked {{ \
+             if (Test-Path -LiteralPath {pending}) {{ \
+               $raw = [System.IO.File]::ReadAllText({pending}, [System.Text.Encoding]::UTF8); \
+               $j = $raw | ConvertFrom-Json; \
+               if ({expected_generation} -eq 0 -or [uint64]$j.swap_generation -eq [uint64]{expected_generation}) {{ Remove-Item -LiteralPath {pending} -Force }} \
+             }} \
            }} \
          }}; \
          Wait-Process -Id {wait_pid} -ErrorAction SilentlyContinue; \
          if (Test-Path -LiteralPath {marker}) {{ Remove-Item -LiteralPath {marker} -Force }}; \
          if (Test-Path -LiteralPath {backup}) {{ Remove-Item -LiteralPath {backup} -Recurse -Force }}; \
-         Set-NvPhase 'backing_up'; \
+         Set-NvPhase 'backing_up' @('handed_off','staged'); \
          Move-Item -LiteralPath {target} -Destination {backup} -Force; \
          $proc = $null; \
          try {{ \
-           Set-NvPhase 'swapping'; \
+           Set-NvPhase 'swapping' @('backing_up'); \
            Move-Item -LiteralPath {staged} -Destination {target} -Force; \
-           Set-NvPhase 'launching'; \
+           Set-NvPhase 'launching' @('swapping'); \
            if ($NoRelaunch) {{ exit 0 }}; \
-           $proc = Start-Process -FilePath {relaunch} -PassThru; \
+           $env:{ENV_SWAP_GENERATION} = '{expected_generation}'; \
+           $env:{ENV_REPLACED_FROM_PID} = '{wait_pid}'; \
+           $proc = Start-Process -FilePath {new_exe} -PassThru; \
            $deadline = [DateTime]::UtcNow.AddMilliseconds({watchdog_ms}); \
            $healthy = $false; \
            while ([DateTime]::UtcNow -lt $deadline) {{ \
@@ -355,20 +428,18 @@ pub(crate) fn build_windows_detached_swap_script_impl(
            }}; \
            if ($healthy -or (Test-Path -LiteralPath {marker})) {{ \
              if (Test-Path -LiteralPath {backup}) {{ Remove-Item -LiteralPath {backup} -Recurse -Force }}; \
-             if (Test-Path -LiteralPath {pending}) {{ Remove-Item -LiteralPath {pending} -Force }}; \
+             Remove-NvPendingLocked; \
              exit 0 \
            }}; \
            throw 'updated process failed health verification' \
          }} catch {{ \
            if ($null -ne $proc -and -not $proc.HasExited) {{ Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Wait-Process -Id $proc.Id -ErrorAction SilentlyContinue }}; \
-           Set-NvPhase 'rolling_back'; \
+           try {{ Set-NvPhase 'rolling_back' @('backing_up','swapping','launching','verifying','handed_off') }} catch {{ }}; \
            if (Test-Path -LiteralPath {backup}) {{ \
              if (Test-Path -LiteralPath {target}) {{ Remove-Item -LiteralPath {target} -Recurse -Force }}; \
              Move-Item -LiteralPath {backup} -Destination {target} -Force; \
-             if ((Test-Path -LiteralPath {target}) -and -not (Test-Path -LiteralPath {backup})) {{ \
-               if (Test-Path -LiteralPath {pending}) {{ Remove-Item -LiteralPath {pending} -Force }} \
-             }}; \
-             if (-not $NoRelaunch) {{ Start-Process -FilePath {relaunch} }} \
+             if ((Test-Path -LiteralPath {target}) -and -not (Test-Path -LiteralPath {backup})) {{ Remove-NvPendingLocked }}; \
+             if (-not $NoRelaunch) {{ Start-Process -FilePath {old_exe} }} \
            }} \
          }} }}{switch_arg}"
     ))

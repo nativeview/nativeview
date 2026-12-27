@@ -350,7 +350,8 @@ impl DirectUpdaterEngine {
     #[must_use]
     #[inline]
     pub fn current_phase(&self) -> UpdatePhase {
-        phase_from_u8(self.inner.phase.load(Ordering::Acquire))
+        UpdatePhase::try_from_u8(self.inner.phase.load(Ordering::Acquire))
+            .unwrap_or(UpdatePhase::Idle)
     }
 
     /// Returns elapsed monotonic milliseconds since engine creation (zero allocations).
@@ -486,21 +487,5 @@ impl DirectUpdaterEngine {
 
     pub(super) fn map_result<T>(res: Result<T, UpdaterError>) -> Result<T, NvModStatus> {
         res.map_err(|e| updater_error_to_status(&e))
-    }
-}
-
-fn phase_from_u8(raw: u8) -> UpdatePhase {
-    match raw {
-        1 => UpdatePhase::Checking,
-        2 => UpdatePhase::Available,
-        3 => UpdatePhase::Downloading,
-        4 => UpdatePhase::Verifying,
-        5 => UpdatePhase::ReadyToApply,
-        6 => UpdatePhase::Applying,
-        7 => UpdatePhase::RestartRequired,
-        8 => UpdatePhase::UpToDate,
-        9 => UpdatePhase::RolledBack,
-        10 => UpdatePhase::Failed,
-        _ => UpdatePhase::Idle,
     }
 }

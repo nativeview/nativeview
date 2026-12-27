@@ -165,10 +165,12 @@ fn p1_delta_base_native_state_store_config_applier_filtering_and_default_data_di
     let tmp = tempfile::tempdir().unwrap();
     let data_dir = tmp.path().join("app_data");
 
-    // 1. Delta base path uses installed.archive when present, else falls back ONLY for single-file targets.
+    // 1. Delta base fallback returns ONLY genuine existing single-file live executable targets
+    //    (installed.archive is resolved & verified dynamically inside DefaultPayloadStager::with_data_dir).
     let app_bundle = (tmp.path().join("Studio.app"), SwapTargetKind::MacOsAppBundle);
     assert_eq!(resolve_delta_base_path(&data_dir, Some(&app_bundle)), None);
     let single = (tmp.path().join("studio"), SwapTargetKind::SingleBinary);
+    fs::write(&single.0, b"single-binary").unwrap();
     assert_eq!(
         resolve_delta_base_path(&data_dir, Some(&single)),
         Some(tmp.path().join("studio"))
@@ -178,10 +180,7 @@ fn p1_delta_base_native_state_store_config_applier_filtering_and_default_data_di
         .join(INSTALLED_ARCHIVE_FILENAME);
     fs::create_dir_all(archive_path.parent().unwrap()).unwrap();
     fs::write(&archive_path, b"archive-bytes").unwrap();
-    assert_eq!(
-        resolve_delta_base_path(&data_dir, Some(&app_bundle)),
-        Some(archive_path.clone())
-    );
+    assert_eq!(resolve_delta_base_path(&data_dir, Some(&app_bundle)), None);
 
     // 2. Independent native_state.json persistence survives OTA invalidation and feeds factory sequence floor.
     persist_native_state_atomic(

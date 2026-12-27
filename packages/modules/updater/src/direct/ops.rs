@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::error::UpdaterError;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::native::state::{NativeStateRecord, load_native_state, persist_native_state_atomic};
+use crate::native::state::load_native_state;
 #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
 use crate::ota::slots::BootToken;
 use crate::spec::{
@@ -311,39 +311,58 @@ impl DirectUpdaterEngine {
         match self.inner.router.apply(&staged, mode) {
             Ok(outcome) => {
                 if matches!(staged.kind, UpdateKind::NativeFull | UpdateKind::NativeDelta) {
-                    // ONLY advance persisted native_version/native_sequence when apply confirmed
-                    // the new native release (NEVER on RolledBack, Failed, or unbooted RestartRequired!).
+                    // ONLY advance in-memory / OTA native identity when apply confirmed the new
+                    // native release. DesktopSwapApplier is the SOLE persistent writer of
+                    // `native_state.json` (P1.2) — never overwrite its confirmed archive digest!
                     let confirmed_applied = matches!(
                         outcome.phase,
                         UpdatePhase::Idle | UpdatePhase::UpToDate
                     );
                     if confirmed_applied {
-                        let sha = (!staged.sha256_hex.is_empty()).then(|| staged.sha256_hex.clone());
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if let Some(ref data_dir) = self.inner.data_dir {
-                            let _ = persist_native_state_atomic(
-                                data_dir,
-                                &NativeStateRecord {
-                                    native_version: staged.version.clone(),
-                                    native_sequence: staged.sequence,
-                                    native_artifact_sha256: sha.clone(),
-                                },
-                            );
-                        }
+                        let confirmed_id = self.inner.router.last_confirmed_native_identity();
+                        let (next_ver, next_seq, next_sha) = if let Some(ref cid) = confirmed_id {
+                            (
+                                cid.native_version.clone(),
+                                cid.native_sequence,
+                                cid.native_artifact_sha256.clone(),
+                            )
+                        } else {
+                            let saved_sha = {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                {
+                                    self.inner
+                                        .data_dir
+                                        .as_deref()
+                                        .map(load_native_state)
+                                        .transpose()?
+                                        .flatten()
+                                        .filter(|s| s.native_version == staged.version)
+                                        .and_then(|s| s.native_artifact_sha256)
+                                }
+                                #[cfg(target_arch = "wasm32")]
+                                {
+                                    None
+                                }
+                            };
+                            (
+                                staged.version.clone(),
+                                staged.sequence,
+                                saved_sha.or_else(|| {
+                                    (!staged.sha256_hex.is_empty())
+                                        .then(|| staged.sha256_hex.clone())
+                                }),
+                            )
+                        };
                         #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
                         if let Some(ref mgr) = self.inner.slot_manager {
                             let mut m = mgr.lock().unwrap_or_else(|e| e.into_inner());
-                            let _ = m.record_native_identity(
-                                &staged.version,
-                                staged.sequence,
-                                sha.clone(),
-                            );
+                            m.record_native_identity(&next_ver, next_seq, next_sha.clone())?;
                         }
                         let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-                        st.native_identity.native_version = staged.version.clone();
-                        st.native_identity.native_sequence = staged.sequence;
-                        if sha.is_some() {
-                            st.native_identity.native_artifact_sha256 = sha;
+                        st.native_identity.native_version = next_ver;
+                        st.native_identity.native_sequence = next_seq;
+                        if next_sha.is_some() {
+                            st.native_identity.native_artifact_sha256 = next_sha;
                         }
                     }
                     // Never overwrite `active_slot` on native apply: the currently running binary
@@ -412,51 +431,51 @@ impl DirectUpdaterEngine {
         }
 
         let mut confirmed_native_sha: Option<String> = None;
+        let mut confirmed_native_seq: u64 = 0;
+        let mut confirmed_native_ver: Option<String> = None;
         if let Some(ref ns) = native_slot {
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some(ref data_dir) = self.inner.data_dir {
-                // Preserve the confirmed `to_sha256` already persisted by `DesktopSwapApplier::confirm_healthy`
-                // instead of overwriting it with the old engine's `native_artifact_sha256`!
-                let preserved_sha = load_native_state(data_dir)
-                    .ok()
-                    .flatten()
-                    .filter(|saved| saved.native_version == ns.native_version)
-                    .and_then(|saved| saved.native_artifact_sha256);
-                let sha = preserved_sha.or_else(|| {
-                    self.inner
-                        .state
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .native_identity
-                        .native_artifact_sha256
-                        .clone()
-                });
-                confirmed_native_sha = sha.clone();
-                let _ = persist_native_state_atomic(
-                    data_dir,
-                    &NativeStateRecord {
-                        native_version: ns.native_version.clone(),
-                        native_sequence: ns.sequence,
-                        native_artifact_sha256: sha,
-                    },
-                );
-            }
+            // DesktopSwapApplier::confirm_healthy is the SOLE persistent writer of
+            // `native_state.json`; read its returned NativeReleaseIdentity (or propagated disk
+            // record) without writing a second time or swallowing errors!
+            let confirmed_id = self.inner.router.last_confirmed_native_identity();
+            let (ver, seq, sha) = if let Some(cid) = confirmed_id {
+                (cid.native_version, cid.native_sequence, cid.native_artifact_sha256)
+            } else {
+                #[cfg(not(target_arch = "wasm32"))]
+                let saved = self
+                    .inner
+                    .data_dir
+                    .as_deref()
+                    .map(load_native_state)
+                    .transpose()?
+                    .flatten();
+                #[cfg(target_arch = "wasm32")]
+                let saved: Option<crate::native::state::NativeStateRecord> = None;
+                match saved {
+                    Some(rec) if rec.native_version == ns.native_version => (
+                        rec.native_version,
+                        rec.native_sequence.max(ns.sequence),
+                        rec.native_artifact_sha256,
+                    ),
+                    _ => (ns.native_version.clone(), ns.sequence, None),
+                }
+            };
             #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
             if let Some(ref mgr) = self.inner.slot_manager {
                 let mut m = mgr.lock().unwrap_or_else(|e| e.into_inner());
-                let sha = confirmed_native_sha
-                    .clone()
-                    .or_else(|| m.state().native_artifact_sha256.clone());
-                let _ = m.record_native_identity(&ns.native_version, ns.sequence, sha);
+                m.record_native_identity(&ver, seq, sha.clone())?;
             }
+            confirmed_native_ver = Some(ver);
+            confirmed_native_seq = seq;
+            confirmed_native_sha = sha;
         }
 
         let final_slot = {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(ref ns) = native_slot {
-                st.native_identity.native_version = ns.native_version.clone();
-                if ns.sequence > 0 {
-                    st.native_identity.native_sequence = ns.sequence;
+            if let Some(ver) = confirmed_native_ver {
+                st.native_identity.native_version = ver;
+                if confirmed_native_seq > 0 {
+                    st.native_identity.native_sequence = confirmed_native_seq;
                 }
                 if confirmed_native_sha.is_some() {
                     st.native_identity.native_artifact_sha256 = confirmed_native_sha;
