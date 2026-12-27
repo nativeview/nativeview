@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use nativeview_hash::Xxh64Hasher;
 use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{OpId, PeerId, SeqRanges, VersionVector};
 
@@ -87,6 +88,37 @@ impl SyncDoc {
         let ahead = self.out_of_order_seqs.get(&peer);
         let last = ahead.and_then(|pending| pending.iter().last());
         last.map_or(self.version_vector.get(peer), |(_, end)| end - 1)
+    }
+
+    /// Returns `true` if `peer` currently has any tracked out-of-order ranges ahead of a gap.
+    #[inline]
+    pub(crate) fn has_ahead_gaps(&self, peer: PeerId) -> bool {
+        self.out_of_order_seqs.contains_key(&peer)
+    }
+
+    /// Tracked out-of-order ranges `(start, end)` (exclusive `end`) ahead of a gap for `peer`.
+    pub(crate) fn ahead_of_gaps_for(&self, peer: PeerId) -> Vec<(u64, u64)> {
+        self.out_of_order_seqs
+            .get(&peer)
+            .map(|r| r.iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// Deterministic `XXH64` digest of `out_of_order_seqs` (`0` when empty; zero allocations).
+    pub(crate) fn ahead_gaps_digest(&self) -> u64 {
+        if self.out_of_order_seqs.is_empty() {
+            return 0;
+        }
+        let mut h = Xxh64Hasher::new(0x4148_4541_4447_0001);
+        h.update_u64(self.out_of_order_seqs.len() as u64);
+        for (&peer, ranges) in &self.out_of_order_seqs {
+            h.update_u64(peer.as_u64());
+            for (start, end) in ranges.iter() {
+                h.update_u64(start);
+                h.update_u64(end);
+            }
+        }
+        std::hash::Hasher::finish(&h)
     }
 
     /// Operations known behind a gap, as `(peer, start, end)` with exclusive `end`.
@@ -228,24 +260,39 @@ impl SyncDoc {
                 .or_default()
                 .insert(ids.id.seq, end(ids));
         }
-        // First close gaps, which frees tracked peers, then store what is still ahead.
-        let mut ahead: Vec<(PeerId, SeqRanges)> = Vec::new();
+        // First close gaps, which frees tracked peers, then store what is still ahead without
+        // ever discarding previously tracked ranges on per-peer or tracked-peer cap overflow.
+        let mut existing_ahead: Vec<(PeerId, SeqRanges)> = Vec::new();
+        let mut new_ahead: Vec<(PeerId, SeqRanges)> = Vec::new();
         for (peer, mut ranges) in grouped {
-            for (start, end) in self
-                .out_of_order_seqs
-                .remove(&peer)
-                .iter()
-                .flat_map(SeqRanges::iter)
-            {
-                ranges.insert(start, end);
+            let prev = self.out_of_order_seqs.remove(&peer);
+            let had_prev = prev.is_some();
+            if let Some(ref old) = prev {
+                for (start, end) in old.iter() {
+                    ranges.insert(start, end);
+                }
             }
             let frontier = ranges.advance(self.version_vector.get(peer));
             self.version_vector.set_max(peer, frontier);
-            if !ranges.is_empty() && ranges.range_count() <= self.max_out_of_order_gaps_per_peer {
-                ahead.push((peer, ranges));
+            let keep = if ranges.is_empty() {
+                None
+            } else if ranges.range_count() <= self.max_out_of_order_gaps_per_peer {
+                Some(ranges)
+            } else if let Some(mut old) = prev {
+                let _ = old.advance(frontier);
+                (!old.is_empty()).then_some(old)
+            } else {
+                None
+            };
+            if let Some(kept) = keep {
+                if had_prev {
+                    existing_ahead.push((peer, kept));
+                } else {
+                    new_ahead.push((peer, kept));
+                }
             }
         }
-        for (peer, ranges) in ahead {
+        for (peer, ranges) in existing_ahead.into_iter().chain(new_ahead) {
             if self.out_of_order_seqs.len() < MAX_TRACKED_OUT_OF_ORDER_PEERS {
                 self.out_of_order_seqs.insert(peer, ranges);
             }

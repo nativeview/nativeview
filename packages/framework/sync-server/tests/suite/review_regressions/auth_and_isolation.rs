@@ -48,7 +48,7 @@ async fn p0_2_live_path_auth_async_resolver_and_bearer_strips_cookie() {
 
     let room_id = RoomId::of("reg-auth-room");
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id));
+    registry.create_default_room(RoomConfig::new(room_id)).expect("create room");
     let pool = UiHostPool::with_config(UiHostPoolConfig {
         worker_count: 1,
         max_sessions_per_worker: 2,
@@ -136,7 +136,7 @@ async fn p0_2_live_path_auth_async_resolver_and_bearer_strips_cookie() {
 async fn p0_4_and_p1_9_multi_user_live_isolation_body_drop_and_full_control_shutdown() {
     let room_id = RoomId::of("reg-multi-user");
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id));
+    registry.create_default_room(RoomConfig::new(room_id)).expect("create room");
     let pool = UiHostPool::with_config(UiHostPoolConfig {
         worker_count: 1,
         max_sessions_per_worker: 4,
@@ -398,7 +398,7 @@ async fn p0_4_and_p1_9_multi_user_live_isolation_body_drop_and_full_control_shut
 async fn p0_5_and_p1_10_thin_client_backpressure_evicts_and_pool_overload_does_not_block_crdt() {
     let room_id = RoomId::of("reg-thin-bp");
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id));
+    registry.create_default_room(RoomConfig::new(room_id)).expect("create room");
 
     let pool = UiHostPool::with_config(UiHostPoolConfig {
         worker_count: 1,

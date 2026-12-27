@@ -12,8 +12,8 @@ fn ui_host_peer_ids_disjoint_across_nodes_and_commit_host_records_converges() {
     let node2 = RoomRegistry::new();
     let s1 = PeerId::new(RESERVED_SERVER_NODE_PEER_MIN + 1);
     let s2 = PeerId::new(RESERVED_SERVER_NODE_PEER_MIN + 2);
-    node1.create_default_room(RoomConfig::new(room_id).with_server_peer_id(s1));
-    node2.create_default_room(RoomConfig::new(room_id).with_server_peer_id(s2));
+    node1.create_default_room(RoomConfig::new(room_id).with_server_peer_id(s1)).expect("create room");
+    node2.create_default_room(RoomConfig::new(room_id).with_server_peer_id(s2)).expect("create room");
     let _g1 = node1.attach_broker(Arc::clone(&broker) as Arc<dyn RoomBroker>);
     let _g2 = node2.attach_broker(Arc::clone(&broker) as Arc<dyn RoomBroker>);
 
@@ -102,7 +102,7 @@ fn superseded_guard_ignores_stale_broker_and_drop_preserves_new_attachment() {
     let broker_old = Arc::new(MemoryRoomBroker::new());
     let broker_new = Arc::new(MemoryRoomBroker::new());
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id));
+    registry.create_default_room(RoomConfig::new(room_id)).expect("create room");
 
     let guard_old = registry
         .attach_broker_with_node_id(10, Arc::clone(&broker_old) as Arc<dyn RoomBroker>)
@@ -117,7 +117,7 @@ fn superseded_guard_ignores_stale_broker_and_drop_preserves_new_attachment() {
     sender_node.create_default_room(
         RoomConfig::new(room_id)
             .with_server_peer_id(PeerId::new(RESERVED_SERVER_NODE_PEER_MIN + 9)),
-    );
+    ).expect("create room");
     let _g_sender = sender_node
         .attach_broker_with_node_id(99, Arc::clone(&broker_old) as Arc<dyn RoomBroker>)
         .expect("attach sender");
@@ -153,7 +153,7 @@ fn superseded_guard_ignores_stale_broker_and_drop_preserves_new_attachment() {
     peer_new.create_default_room(
         RoomConfig::new(room_id)
             .with_server_peer_id(PeerId::new(RESERVED_SERVER_NODE_PEER_MIN + 8)),
-    );
+    ).expect("create room");
     let _g_peer = peer_new
         .attach_broker_with_node_id(21, Arc::clone(&broker_new) as Arc<dyn RoomBroker>)
         .expect("attach peer_new");
@@ -215,8 +215,8 @@ fn skipped_and_rejected_ops_on_node1_do_not_stall_node2_gap_limit() {
 
     // Very small gap cap (2) so any unclosed causal gap would stall after 3 skipped ops.
     let cfg = RoomConfig::new(room_id).with_max_out_of_order_gaps(2);
-    node1.create_room(cfg, RejectOddSeqPolicy);
-    node2.create_room(cfg, RejectOddSeqPolicy);
+    node1.create_room(cfg, RejectOddSeqPolicy).expect("create room");
+    node2.create_room(cfg, RejectOddSeqPolicy).expect("create room");
 
     let _g1 = node1.attach_broker(Arc::clone(&broker) as Arc<dyn RoomBroker>);
     let _g2 = node2.attach_broker(Arc::clone(&broker) as Arc<dyn RoomBroker>);
@@ -275,8 +275,8 @@ fn stale_remote_peer_left_delayed_snapshot_seq_rejoin_and_ttl_ownership() {
     let broker = Arc::new(MemoryRoomBroker::new());
     let node1 = RoomRegistry::new();
     let node2 = RoomRegistry::new();
-    node1.create_default_room(RoomConfig::new(room_id).with_presence_ttl_ms(100));
-    node2.create_default_room(RoomConfig::new(room_id).with_presence_ttl_ms(100));
+    node1.create_default_room(RoomConfig::new(room_id).with_presence_ttl_ms(100)).expect("create room");
+    node2.create_default_room(RoomConfig::new(room_id).with_presence_ttl_ms(100)).expect("create room");
     let _g1 = node1
         .attach_broker_with_node_id(1, Arc::clone(&broker) as Arc<dyn RoomBroker>)
         .unwrap();
@@ -468,10 +468,10 @@ fn multi_room_isolation_unknown_room_and_corrupted_mismatched_payloads() {
 
     let node1 = RoomRegistry::new();
     let node2 = RoomRegistry::new();
-    node1.create_default_room(RoomConfig::new(room_a));
-    node1.create_default_room(RoomConfig::new(room_b));
-    node2.create_default_room(RoomConfig::new(room_a));
-    node2.create_default_room(RoomConfig::new(room_b));
+    node1.create_default_room(RoomConfig::new(room_a)).expect("create room");
+    node1.create_default_room(RoomConfig::new(room_b)).expect("create room");
+    node2.create_default_room(RoomConfig::new(room_a)).expect("create room");
+    node2.create_default_room(RoomConfig::new(room_b)).expect("create room");
     let _g1 = node1
         .attach_broker_with_node_id(1, Arc::clone(&broker) as Arc<dyn RoomBroker>)
         .unwrap();

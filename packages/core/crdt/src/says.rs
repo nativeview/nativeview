@@ -173,12 +173,24 @@ pub struct Says {
     taken: BTreeMap<IdKey, Vec<(u64, bool)>>,
     /// Statements by what they are about. Parts of one slot never overlap.
     parts: BTreeMap<(Slot, IdKey), Part>,
+    /// Monotonic counter incremented on every mutation for O(1) cache invalidation.
+    revision: u64,
 }
 
 impl Says {
     /// Forgets everything.
     pub fn clear(&mut self) {
-        *self = Self::default();
+        let next = self.revision.wrapping_add(1);
+        *self = Self {
+            revision: next,
+            ..Self::default()
+        };
+    }
+
+    /// Monotonic mutation revision of all statements in this table.
+    #[inline]
+    pub const fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Whether nobody has said anything.
@@ -220,6 +232,7 @@ impl Says {
             }
         }
         self.said.insert(at, say);
+        self.revision = self.revision.wrapping_add(1);
         true
     }
 
@@ -275,6 +288,7 @@ impl Says {
             return false;
         }
         all.push((unsay.op.seq, unsay.taken));
+        self.revision = self.revision.wrapping_add(1);
         true
     }
 
@@ -282,6 +296,7 @@ impl Says {
     pub fn remove(&mut self, op: OpId) -> Option<Say> {
         let at = key(op);
         let say = self.said.remove(&at)?;
+        self.revision = self.revision.wrapping_add(1);
         for (slot, ops) in say.about.iter().flat_map(|a| a.ops.iter().map(|o| (a.slot, *o))) {
             let (from, to) = (key(ops.id), key(ops.last()));
             for (_, part) in self.parts.range_mut((slot, from)..=(slot, to)) {
@@ -299,6 +314,7 @@ impl Says {
             if all.is_empty() {
                 self.taken.remove(&key(unsay.say));
             }
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 

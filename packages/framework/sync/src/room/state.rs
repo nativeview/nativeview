@@ -7,11 +7,15 @@
 //! Layout: magic, version `u8`, room id `u64`, document as an `NvCrdtDelta` with a
 //! length in front, operations known ahead of a gap, refusals, places of refused inserts, people.
 
+use std::collections::BTreeMap;
+
 use nativeview_codec::{ByteReader, ByteWriter, NvDecode, NvEncode};
 use nativeview_crdt::text::IdSpan;
-use nativeview_crdt::{MAX_VV_ENTRIES, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId, VersionVector};
+use nativeview_crdt::{
+    CrdtRecord, MAX_VV_ENTRIES, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId, VersionVector,
+};
 
-use super::refusals::{MAX_REFUSALS_PER_PEER, MAX_REFUSED_PEERS, Refusal};
+use super::refusals::{MAX_OVERFLOWED_PEERS, MAX_REFUSALS_PER_PEER, MAX_REFUSED_PEERS, Refusal};
 use super::{Room, RoomConfig, RoomPolicy, RoomStorage};
 use crate::error::SyncError;
 use crate::handles::RoomId;
@@ -19,7 +23,7 @@ use crate::random::SyncRandom;
 use crate::wire::{SyncRejectReason, decode_people, encode_people};
 
 const MAGIC: [u8; 4] = *b"NVRM";
-const VERSION: u8 = 1;
+const VERSION: u8 = 3;
 /// Ranges of one kind in a saved room.
 const MAX_RANGES: usize = 1 << 20;
 
@@ -61,14 +65,14 @@ fn encode_refusal(w: &mut ByteWriter, refusal: &Refusal) -> Result<(), SyncError
     Ok(())
 }
 
-fn decode_refusal(r: &mut ByteReader<'_>) -> Result<Refusal, SyncError> {
+fn decode_refusal(r: &mut ByteReader<'_>) -> Result<(IdSpan, SyncRejectReason), SyncError> {
     let ids = IdSpan::new(OpId::decode(r)?, r.read_u32()?);
     if ids.len == 0 || ids.id.seq.checked_add(u64::from(ids.len)).is_none() {
         return Err(SyncError::InvalidValue("saved refusal is invalid"));
     }
     let raw = r.read_u8()?;
     let reason = SyncRejectReason::from_repr(raw).ok_or(SyncError::InvalidRejectReason(raw))?;
-    Ok(Refusal { ids, reason })
+    Ok((ids, reason))
 }
 
 /// Which state of a room was saved, for [`Room::confirm_saved`].
@@ -113,7 +117,11 @@ impl<P: RoomPolicy> Room<P> {
     /// Changes whenever [`Self::save`] would give something else, so a server knows when to save.
     /// Not comparable between rooms or across a restart.
     pub fn revision(&self) -> u64 {
-        self.doc.version_vector_digest() ^ self.people.revision().rotate_left(32)
+        self.doc.version_vector_digest()
+            ^ self.doc.ahead_gaps_digest().rotate_left(9)
+            ^ self.refusals.state_rev().rotate_left(23)
+            ^ self.people.revision().rotate_left(32)
+            ^ self.state_epoch_bump.rotate_left(17)
     }
 
     /// Whether the app keeps this room and has to save it again.
@@ -132,7 +140,11 @@ impl<P: RoomPolicy> Room<P> {
                 "a room can be saved if it is configured with RoomStorage::App",
             ));
         }
-        let document = self.doc.full_delta_since(&VersionVector::new()).encode()?;
+        let mut document = Vec::new();
+        let doc_delta = self.doc.full_delta_since(&VersionVector::new());
+        ByteWriter::with_buf(&mut document, |w| {
+            doc_delta.encode_into_writer_with_limit(w, self.config.max_snapshot_bytes)
+        })?;
         let places = self.refusals.all_places().cloned().collect();
         let places = NvCrdtDelta::new(PeerId::SEED, VersionVector::new(), places).encode()?;
         let mut out = Vec::with_capacity(document.len() + places.len() + 256);
@@ -140,7 +152,7 @@ impl<P: RoomPolicy> Room<P> {
             w.write_raw(&MAGIC);
             w.write_u8(VERSION);
             self.config.room_id.encode(w)?;
-            w.write_bytes_max(&document, MAX_WIRE_BYTES)?;
+            w.write_bytes_max(&document, self.config.max_snapshot_bytes)?;
             encode_ranges(w, &self.doc.ahead_of_gaps())?;
             encode_ranges(w, &self.refusals.all_skipped())?;
             let refused: Vec<&Refusal> = self.refusals.all().collect();
@@ -149,7 +161,24 @@ impl<P: RoomPolicy> Room<P> {
                 encode_refusal(w, refusal)?;
             }
             w.write_bytes_max(&places, MAX_WIRE_BYTES)?;
-            encode_people(w, &self.people.update_since(0, |_| true))
+            encode_people(w, &self.people.update_since(0, |_| true))?;
+            w.write_len_max(self.retired_peers.len(), MAX_VV_ENTRIES)?;
+            for &peer in &self.retired_peers {
+                peer.encode(w)?;
+            }
+            let (peer_ov, global_ov, adopted_ov) = self.refusals.overflow_state();
+            w.write_u64(global_ov);
+            w.write_len_max(peer_ov.len(), MAX_OVERFLOWED_PEERS)?;
+            for (&peer, &generation) in peer_ov {
+                peer.encode(w)?;
+                w.write_u64(generation);
+            }
+            w.write_len_max(adopted_ov.len(), MAX_OVERFLOWED_PEERS)?;
+            for (&peer, &generation) in adopted_ov {
+                peer.encode(w)?;
+                w.write_u64(generation);
+            }
+            Ok::<(), SyncError>(())
         })?;
         Ok(SavedRoom {
             bytes: out,
@@ -188,26 +217,49 @@ impl<P: RoomPolicy> Room<P> {
             });
         }
         let mut room = Self::with_policy(config.with_storage(RoomStorage::App), policy, random)?;
-        let document = NvCrdtDelta::decode(r.read_bytes(MAX_WIRE_BYTES)?)?;
+        let max_snap = room.config.max_snapshot_bytes;
+        let mut document = NvCrdtDelta::decode_with_limit(r.read_bytes(max_snap)?, max_snap)?;
         if document.version_vector.len() > MAX_VV_ENTRIES {
             return Err(SyncError::InvalidValue("saved room has too many authors"));
+        }
+        // Decode persisted ahead-of-gap ranges BEFORE applying `document` and merge them as
+        // `Skipped` records in one atomic pass so gaps bridged by refused ops (e.g. accepted 2 & 4
+        // with refused 3 under `max_out_of_order_gaps = 1`) never trip the gap budget on restore.
+        for ids in decode_ranges(&mut r)? {
+            document.records.push(CrdtRecord::Skipped { ids });
         }
         room.doc
             .apply_delta_with_frontier(&document, now_ms, true)?;
         for ids in decode_ranges(&mut r)? {
-            room.doc.observe_ops(ids);
-        }
-        for ids in decode_ranges(&mut r)? {
             room.refusals.skip(ids);
         }
         for _ in 0..r.read_len(MAX_REFUSED_PEERS * MAX_REFUSALS_PER_PEER, 21)? {
-            let refusal = decode_refusal(&mut r)?;
-            room.refusals.refuse(refusal.ids, refusal.reason);
+            let (ids, reason) = decode_refusal(&mut r)?;
+            room.refusals.refuse(ids, reason);
         }
         for place in NvCrdtDelta::decode(r.read_bytes(MAX_WIRE_BYTES)?)?.records {
             room.refusals.keep_place(place);
         }
         room.people.merge(&decode_people(&mut r)?, |_| true);
+        let retired_count = r.read_len(MAX_VV_ENTRIES, 8)?;
+        for _ in 0..retired_count {
+            room.retired_peers.insert(PeerId::decode(&mut r)?);
+        }
+        let global_ov = r.read_u64()?;
+        let peer_ov_count = r.read_len(MAX_OVERFLOWED_PEERS, 16)?;
+        let mut peer_ov = BTreeMap::new();
+        for _ in 0..peer_ov_count {
+            let peer = PeerId::decode(&mut r)?;
+            peer_ov.insert(peer, r.read_u64()?);
+        }
+        let adopted_ov_count = r.read_len(MAX_OVERFLOWED_PEERS, 16)?;
+        let mut adopted_ov = BTreeMap::new();
+        for _ in 0..adopted_ov_count {
+            let peer = PeerId::decode(&mut r)?;
+            adopted_ov.insert(peer, r.read_u64()?);
+        }
+        room.refusals
+            .restore_overflow_state(peer_ov, global_ov, adopted_ov);
         r.finish()?;
         // The server goes on writing under the same peer id.
         let own = room.doc.last_known_seq(room.config.server_peer_id);

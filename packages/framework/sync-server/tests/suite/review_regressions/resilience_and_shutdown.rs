@@ -77,7 +77,7 @@ async fn p2_16_and_p2_17_dsd_resync_guard_slot_style_parity_and_wire_transport_r
     // 3. P2 #17: WireSyncTransport survives malformed inbound CrdtDelta and flushes LeaveRoom gracefully.
     let room_id = RoomId::of("reg-wire-resilience");
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id));
+    registry.create_default_room(RoomConfig::new(room_id)).expect("create room");
     let token = generate_bearer_token();
     let wire = Arc::new(
         NvWireServer::bind_async(NvWireServerConfig::new(
@@ -179,7 +179,7 @@ async fn p2_16_and_p2_17_dsd_resync_guard_slot_style_parity_and_wire_transport_r
 async fn r2_p1_1_disconnect_graceful_flushes_queued_sync_delta_and_leave_room_in_fifo_order() {
     let room_id = RoomId::of("r2-flush-and-close");
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id));
+    registry.create_default_room(RoomConfig::new(room_id)).expect("create room");
     let token = generate_bearer_token();
     let wire = Arc::new(
         NvWireServer::bind_async(NvWireServerConfig::new(
@@ -288,7 +288,7 @@ async fn r2_p1_2_close_unblocks_saturated_output_tx_and_stalled_http2_stream_imm
 
     let room_id = RoomId::of("r2-saturated-close");
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id));
+    registry.create_default_room(RoomConfig::new(room_id)).expect("create room");
 
     // Part A: UiHostSessionHandle::close() while `output_tx` is 100% saturated and receiver is held.
     let pool = UiHostPool::with_config(UiHostPoolConfig {
@@ -412,7 +412,7 @@ async fn r2_p1_2_close_unblocks_saturated_output_tx_and_stalled_http2_stream_imm
 async fn r2_p2_1_empty_live_cookie_name_omits_set_cookie_header() {
     let room_id = RoomId::of("r2-empty-cookie-name");
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id));
+    registry.create_default_room(RoomConfig::new(room_id)).expect("create room");
     let pool = UiHostPool::with_config(UiHostPoolConfig {
         worker_count: 1,
         max_sessions_per_worker: 4,

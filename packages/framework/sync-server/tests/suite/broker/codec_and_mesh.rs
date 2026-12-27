@@ -206,15 +206,15 @@ fn memory_broker_three_node_crdt_presence_peer_left_and_raii_detach() {
     node1.create_default_room(
         RoomConfig::new(room_id)
             .with_server_peer_id(PeerId::new(RESERVED_SERVER_NODE_PEER_MIN + 1)),
-    );
+    ).expect("create room");
     node2.create_default_room(
         RoomConfig::new(room_id)
             .with_server_peer_id(PeerId::new(RESERVED_SERVER_NODE_PEER_MIN + 2)),
-    );
+    ).expect("create room");
     node3.create_default_room(
         RoomConfig::new(room_id)
             .with_server_peer_id(PeerId::new(RESERVED_SERVER_NODE_PEER_MIN + 3)),
-    );
+    ).expect("create room");
 
     assert!(
         node1

@@ -40,7 +40,7 @@
 //!
 //! let room_id = RoomId::of("roadmap");
 //! let registry = RoomRegistry::new();
-//! registry.create_default_room(RoomConfig::new(room_id));
+//! registry.create_default_room(RoomConfig::new(room_id))?;
 //!
 //! let mut outbound = Vec::new();
 //! registry
@@ -58,6 +58,7 @@
 //! let mut scratch = SyncPresenceTickScratch::with_capacity(64);
 //! let (frames, _expired) = registry.tick_presence_into(1_033, &mut scratch, |_, _, _| {}).unwrap();
 //! assert_eq!(frames, 0);
+//! # Ok::<(), nativeview_sync_server::SyncServerError>(())
 //! ```
 //!
 //! ## Key Types & Architecture

@@ -53,6 +53,7 @@
 
 mod anchor;
 mod apply;
+mod compact;
 mod delta;
 mod hidden;
 mod local;
@@ -74,6 +75,7 @@ pub use anchor::{
     AnchorBias, AnchorPosition, AnchorSide, TextAnchor, TextOccurrence, TextPosition,
 };
 pub use apply::TextApply;
+pub use compact::TextCompactionStats;
 pub use marks::{MarkExpand, MarkKind, TextMark, TextMarkSpan};
 pub use op::{
     DeleteSteps, IdSpan, TextBody, TextChange, TextFill, TextInsert, TextOp, TextSide,

@@ -200,7 +200,9 @@ fn bench_projections_500_nodes(c: &mut Criterion) {
 fn bench_presence_tick_64_peers(c: &mut Criterion) {
     let room_id = RoomId::of("bench-presence-64");
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id).with_max_peers(128));
+    registry
+        .create_default_room(RoomConfig::new(room_id).with_max_peers(128))
+        .expect("create room");
 
     let mut outbound = Vec::with_capacity(256);
     let mut stack = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];

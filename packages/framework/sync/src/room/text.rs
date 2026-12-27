@@ -231,10 +231,24 @@ impl<P: RoomPolicy> Room<P> {
         now_ms: u64,
         placeholders: &mut Vec<CrdtRecord>,
     ) -> Result<(), SyncError> {
-        let (Some(key), Some(place)) = (record_state_key(rec), placeholder(rec)) else {
+        let Some(place) = placeholder(rec) else {
             return Ok(());
         };
-        let ids = rec.op_ids();
+        self.keep_placeholder(place, now_ms, placeholders)
+    }
+
+    /// Stores a pre-built compact placeholder skeleton in `self.refusals` and unblocks any
+    /// already-waiting dependent text/RGA operations in `self.doc`.
+    pub(super) fn keep_placeholder(
+        &mut self,
+        place: CrdtRecord,
+        now_ms: u64,
+        placeholders: &mut Vec<CrdtRecord>,
+    ) -> Result<(), SyncError> {
+        let Some(key) = record_state_key(&place) else {
+            return Ok(());
+        };
+        let ids = place.op_ids();
         let text = self.doc.read_text(key);
         let list = self.doc.read_rga(key);
         let is_awaited = text.is_some_and(|text| !text.awaited(ids).is_empty())

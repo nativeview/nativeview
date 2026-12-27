@@ -9,7 +9,7 @@
 use core::ops::Range;
 use std::collections::{BTreeMap, BinaryHeap};
 
-use super::{TextAnchor, TextSeq};
+use super::{AnchorSide, TextAnchor, TextSeq};
 use crate::hlc::{HlcTimestamp, OpId};
 use crate::records::CrdtValue;
 
@@ -108,31 +108,55 @@ impl TextSeq {
 
     /// Effective formatting inside a byte range, cut at its edges.
     pub fn mark_spans_in(&self, within: Range<usize>) -> Vec<TextMarkSpan> {
+        self.mark_spans_with_expand(within)
+            .into_iter()
+            .map(|(span, _)| span)
+            .collect()
+    }
+
+    /// Effective formatting inside a byte range together with each winning mark's [`MarkExpand`]
+    /// rule, derived directly from the winning [`TextMark`]'s boundary anchors.
+    pub fn mark_spans_with_expand(&self, within: Range<usize>) -> Vec<(TextMarkSpan, MarkExpand)> {
         let mut kinds: BTreeMap<u16, Vec<&TextMark>> = BTreeMap::new();
         for mark in self.marks() {
             kinds.entry(mark.kind).or_default().push(mark);
         }
-        let mut out: Vec<TextMarkSpan> = Vec::new();
+        let mut out: Vec<(TextMarkSpan, MarkExpand)> = Vec::new();
         for (kind, marks) in kinds {
             let first = out.len();
             for (range, mark) in self.winners(within.clone(), marks.into_iter()) {
                 let Some(value) = &mark.value else {
                     continue;
                 };
+                let before = mark.start.is_edge() || mark.start.side == AnchorSide::After;
+                let after = mark.end.is_edge() || mark.end.side == AnchorSide::Before;
+                let expand = match (before, after) {
+                    (false, false) => MarkExpand::None,
+                    (true, false) => MarkExpand::Before,
+                    (false, true) => MarkExpand::After,
+                    (true, true) => MarkExpand::Both,
+                };
                 match out[first..].last_mut() {
-                    Some(last) if last.end == range.start && last.value == *value => {
+                    Some((last, last_exp))
+                        if last.end == range.start
+                            && last.value == *value
+                            && *last_exp == expand =>
+                    {
                         last.end = range.end;
                     }
-                    _ => out.push(TextMarkSpan {
-                        start: range.start,
-                        end: range.end,
-                        kind,
-                        value: value.clone(),
-                    }),
+                    _ => out.push((
+                        TextMarkSpan {
+                            start: range.start,
+                            end: range.end,
+                            kind,
+                            value: value.clone(),
+                        },
+                        expand,
+                    )),
                 }
             }
         }
-        out.sort_by_key(|span| (span.start, span.kind));
+        out.sort_by_key(|(span, _)| (span.start, span.kind));
         out
     }
 

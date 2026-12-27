@@ -62,6 +62,7 @@ mod fragment;
 mod html;
 mod log;
 mod parts;
+mod parts_cut;
 mod replace;
 mod rewrite;
 mod rich;
@@ -71,7 +72,7 @@ mod structure;
 mod suggest;
 mod transaction;
 
-pub use editor::{Editor, Position};
+pub use editor::{Editor, EditorCompactionStats, Position};
 pub use error::EditorError;
 pub use fragment::{Fragment, FragmentBlock};
 pub use html::{HtmlBlock, HtmlMark, HtmlRules, Pasted};

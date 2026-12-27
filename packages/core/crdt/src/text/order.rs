@@ -116,15 +116,15 @@ struct Chunk {
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct RunStore {
-    runs: Vec<Run>,
+    pub(super) runs: Vec<Run>,
     free_runs: Vec<RunIx>,
     chunks: Vec<Chunk>,
     free_chunks: Vec<u32>,
     dir: Vec<u32>,
     dir_bytes: Vec<usize>,
-    by_id: BTreeMap<IdKey, RunIx>,
+    pub(super) by_id: BTreeMap<IdKey, RunIx>,
     /// `(parent, side, child)` for the first character of every run.
-    kids: BTreeSet<(IdKey, TextSide, OpId)>,
+    pub(super) kids: BTreeSet<(IdKey, TextSide, OpId)>,
 }
 
 impl RunStore {

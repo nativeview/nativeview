@@ -17,7 +17,9 @@ impl<P: RoomPolicy> Room<P> {
                 s.role_changed
                     || s.people_sent != self.people.revision()
                     || !s.control_outbox.is_empty()
+                    || !s.snapshot_outbox.is_empty()
                     || !s.delta_outbox.is_empty()
+                    || !s.presence_snapshot_outbox.is_empty()
                     || !s.presence_outbox.is_empty()
                     || s.latest_ack_seq.is_some()
                     || s.needs_digest
@@ -70,11 +72,41 @@ impl<P: RoomPolicy> Room<P> {
             if let Some(acked_seq) = session.latest_ack_seq.take() {
                 emit_ack = Some((session.principal.peer_id, acked_seq));
             }
-            while let Some(payload) = session.delta_outbox.pop_front() {
+            // Pace chunked snapshot delivery so huge multi-chunk catch-up streams don't saturate
+            // one transport burst; `has_pending_outbound()` stays true until every chunk drains.
+            const MAX_SNAPSHOT_CHUNKS_PER_DRAIN: usize = 32;
+            let mut drained_chunks = 0usize;
+            while drained_chunks < MAX_SNAPSHOT_CHUNKS_PER_DRAIN
+                && let Some(chunk) = session.snapshot_outbox.pop_front()
+            {
                 out.push(OutboundPacket {
                     channel: OutboundChannel::ReliableSync,
+                    payload: chunk,
+                });
+                drained_chunks += 1;
+            }
+            // Never let live deltas overtake a pending chunked replacement snapshot: drain
+            // `delta_outbox` ONLY once `snapshot_outbox` is empty, and clear
+            // `takeover_snapshot_pending` only once the replacement (chunked OR single-frame) has
+            // actually drained to the transport.
+            if session.snapshot_outbox.is_empty() {
+                while let Some(payload) = session.delta_outbox.pop_front() {
+                    out.push(OutboundPacket {
+                        channel: OutboundChannel::ReliableSync,
+                        payload,
+                    });
+                }
+                session.takeover_snapshot_pending = false;
+            }
+            let mut drained_pres = 0usize;
+            while drained_pres < MAX_SNAPSHOT_CHUNKS_PER_DRAIN
+                && let Some(payload) = session.presence_snapshot_outbox.pop_front()
+            {
+                out.push(OutboundPacket {
+                    channel: OutboundChannel::ReliablePresence,
                     payload,
                 });
+                drained_pres += 1;
             }
             while let Some(dgram) = session.presence_outbox.pop_front() {
                 out.push(OutboundPacket {

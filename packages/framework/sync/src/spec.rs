@@ -156,6 +156,131 @@ pub mod ffi {
         pub status: RoomStatus,
     }
 
+    /// How a formatting mark expands when text is typed at its edges.
+    #[nv_hybrid_enum]
+    pub enum SyncMarkExpand {
+        /// Neither edge grows (e.g. links, comments).
+        None = 0,
+        /// Grows when typing at the start edge.
+        Before = 1,
+        /// Grows when typing at the end edge (e.g. bold, italic).
+        After = 2,
+        /// Grows at both edges.
+        Both = 3,
+    }
+
+    /// Which side of a character an anchor sticks to.
+    #[nv_hybrid_enum]
+    pub enum SyncAnchorBias {
+        /// Sticks to the character before the offset.
+        Before = 0,
+        /// Sticks to the character after the offset.
+        After = 1,
+    }
+
+    /// Stable position anchor inside a collaborative text that survives concurrent edits.
+    #[nv_hybrid_struct]
+    pub struct SyncTextAnchor {
+        /// Author peer id of the anchored character (`0` for start/end sentinels).
+        pub peer_id: u64,
+        /// Sequence number of the anchored character (`0` for start/end sentinels).
+        pub seq: u64,
+        /// Edge side (`0` = start, `1` = before char, `2` = after char, `3` = end).
+        pub side: u8,
+    }
+
+    /// Resolved byte offset of a [`SyncTextAnchor`] in the current visible text.
+    #[nv_hybrid_struct]
+    pub struct SyncAnchorPosition {
+        /// UTF-8 byte offset in the current visible text.
+        pub offset: u32,
+        /// `true` when the anchored character was deleted.
+        pub gone: bool,
+    }
+
+    /// Active formatting mark range in a collaborative text.
+    #[nv_hybrid_struct]
+    pub struct SyncTextMarkSpan {
+        /// UTF-8 start byte offset.
+        pub start: u32,
+        /// UTF-8 end byte offset.
+        pub end: u32,
+        /// Application-defined mark kind identifier.
+        pub kind: u16,
+        /// Mark expansion rule.
+        pub expand: SyncMarkExpand,
+        /// Formatting mark value.
+        pub value: SyncValue,
+    }
+
+    /// One atomic operation inside a [`SyncSpec::text_edit`] batch.
+    #[nv_hybrid_tagged_enum]
+    pub enum SyncTextOp {
+        /// Insert UTF-8 `text` at byte offset `at`.
+        Insert {
+            /// UTF-8 byte offset.
+            at: u32,
+            /// Text to insert.
+            text: String,
+        },
+        /// Delete byte range `start..end`.
+        Delete {
+            /// UTF-8 start byte offset.
+            start: u32,
+            /// UTF-8 end byte offset.
+            end: u32,
+        },
+        /// Set or clear a formatting mark across `start..end`.
+        Mark {
+            /// UTF-8 start byte offset.
+            start: u32,
+            /// UTF-8 end byte offset.
+            end: u32,
+            /// Application-defined mark kind identifier.
+            kind: u16,
+            /// Edge expansion rule.
+            expand: SyncMarkExpand,
+            /// Mark value (`None` clears the mark).
+            value: Option<SyncValue>,
+        },
+    }
+
+    /// Incremental range change reported by [`SyncSpec::text_changes_since`].
+    #[nv_hybrid_tagged_enum]
+    pub enum SyncTextChange {
+        /// Text splice at byte offset `at`, replacing `removed` bytes with `inserted` bytes.
+        Splice {
+            /// UTF-8 byte offset before the splice.
+            at: u32,
+            /// Number of bytes removed.
+            removed: u32,
+            /// Number of bytes inserted.
+            inserted: u32,
+            /// `true` for edits made by this replica (including undo).
+            local: bool,
+        },
+        /// Formatting marks changed across `start..end`.
+        Format {
+            /// UTF-8 start byte offset.
+            start: u32,
+            /// UTF-8 end byte offset.
+            end: u32,
+            /// `true` for edits made by this replica (including undo).
+            local: bool,
+        },
+        /// Observer fell more than 256 changes behind; re-read full text with `text_read`.
+        Reset,
+    }
+
+    /// Result of querying incremental range diffs on a collaborative text slot.
+    #[nv_hybrid_struct]
+    pub struct SyncTextDelta {
+        /// New opaque revision token to pass into the next `text_changes_since` call.
+        pub revision: u64,
+        /// Ordered range changes since the caller's previous revision.
+        pub changes: Vec<SyncTextChange>,
+    }
+
     /// Offline-first CRDT multiplayer and ephemeral presence engine.
     #[nv_hybrid_module(name = "Sync", binding = "direct", impl = "rust")]
     pub trait SyncSpec {
@@ -260,6 +385,67 @@ pub mod ffi {
 
         /// Reads the current signed total of the PN-Counter for the given key (zero when uninitialized).
         fn counter_value(&self, room: SyncRoomHandle, key: String) -> Result<i64, NvModStatus>;
+
+        /// Applies a batch of collaborative text edits as one atomic unit and undo step.
+        /// When `join` is `true`, merges with the previous undo step (e.g. continuous typing).
+        /// Returns the new text revision token.
+        fn text_edit(
+            &self,
+            room: SyncRoomHandle,
+            key: String,
+            ops: Vec<SyncTextOp>,
+            join: bool,
+            now_ms: u64,
+        ) -> Result<u64, NvModStatus>;
+
+        /// Reads the current visible UTF-8 text of a collaborative text slot (empty if absent).
+        fn text_read(&self, room: SyncRoomHandle, key: String) -> Result<String, NvModStatus>;
+
+        /// Reads active formatting marks overlapping `start..end` in a collaborative text slot.
+        fn text_marks(
+            &self,
+            room: SyncRoomHandle,
+            key: String,
+            start: u32,
+            end: u32,
+        ) -> Result<Vec<SyncTextMarkSpan>, NvModStatus>;
+
+        /// Returns incremental range diffs on a collaborative text slot since `since_revision`.
+        fn text_changes_since(
+            &self,
+            room: SyncRoomHandle,
+            key: String,
+            since_revision: u64,
+        ) -> Result<SyncTextDelta, NvModStatus>;
+
+        /// Creates a stable anchor at UTF-8 byte `offset` with `bias` that survives concurrent edits.
+        fn text_anchor(
+            &self,
+            room: SyncRoomHandle,
+            key: String,
+            offset: u32,
+            bias: SyncAnchorBias,
+        ) -> Result<SyncTextAnchor, NvModStatus>;
+
+        /// Resolves a [`SyncTextAnchor`] back to its current UTF-8 byte offset and deletion flag.
+        fn text_resolve_anchor(
+            &self,
+            room: SyncRoomHandle,
+            key: String,
+            anchor: SyncTextAnchor,
+        ) -> Result<Option<SyncAnchorPosition>, NvModStatus>;
+
+        /// Undoes the most recent local collaborative text step in the room.
+        fn text_undo(&self, room: SyncRoomHandle, now_ms: u64) -> Result<bool, NvModStatus>;
+
+        /// Redoes the most recently undone local collaborative text step in the room.
+        fn text_redo(&self, room: SyncRoomHandle, now_ms: u64) -> Result<bool, NvModStatus>;
+
+        /// Returns whether `text_undo` has a step to revert.
+        fn text_can_undo(&self, room: SyncRoomHandle) -> Result<bool, NvModStatus>;
+
+        /// Returns whether `text_redo` has a step to reapply.
+        fn text_can_redo(&self, room: SyncRoomHandle) -> Result<bool, NvModStatus>;
 
         /// Updates the local peer cursor coordinates and marks presence ready to flush.
         fn set_cursor(&self, room: SyncRoomHandle, x: f32, y: f32) -> Result<(), NvModStatus>;

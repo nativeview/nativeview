@@ -6,9 +6,11 @@ use core::time::Duration;
 
 use bytes::Bytes;
 use nativeview_abi::{EventBatchBuf, FrameId};
-use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES};
+use nativeview_crdt::CrdtRecord;
 use nativeview_store::ChangeSet;
-use nativeview_sync::{OutboundPacket, PeerRole, RoomPolicy, SessionId, SyncFrame};
+use nativeview_sync::{
+    DEFAULT_MAX_SNAPSHOT_BYTES, OutboundPacket, PeerRole, RoomPolicy, SessionId, SyncFrame,
+};
 use nativeview_view::ReactiveSurface;
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 
@@ -52,7 +54,7 @@ fn ingest_ui_event<P: RoomPolicy + Send + 'static>(
 ) {
     match ev {
         RoomUiEvent::SyncDelta(bytes) => {
-            if let Ok(frame) = SyncFrame::decode(&bytes, MAX_WIRE_BYTES) {
+            if let Ok(frame) = SyncFrame::decode_snapshot(&bytes, DEFAULT_MAX_SNAPSHOT_BYTES) {
                 let _ = sub.room_handle.ingest_sync_frame(frame, now_ms);
             }
         }

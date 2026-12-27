@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 use nativeview_crdt::text::IdSpan;
-use nativeview_crdt::{OpId, PeerId, VersionVector};
+use nativeview_crdt::{CrdtRecord, OpId, PeerId, VersionVector};
 
 use super::{
     OutboundChannel, PeerPrincipal, PeerSession, Room, RoomPolicy, is_reserved_server_peer,
@@ -52,6 +52,70 @@ impl<P: RoomPolicy> Room<P> {
                 });
             }
         };
+        // Prepare & validate the initial catch-up snapshot BEFORE mutating any existing session,
+        // `peer_id_to_session`, presence, or people binding so an oversized snapshot fails cleanly.
+        let behind: Vec<(PeerId, u64)> = client_vv
+            .iter()
+            .filter(|&(peer, _)| peer != peer_id)
+            .filter_map(|(peer, seq)| {
+                let known = self.doc.version_vector().get(peer);
+                (known < seq).then_some((peer, known))
+            })
+            .collect();
+        let behind_compaction = !client_vv.is_empty()
+            && !client_vv.dominates(self.doc.compacted_through());
+        let refusal_overflowed = self.refusals.has_overflowed(peer_id);
+        let is_from_before = room_epoch != 0 && room_epoch != self.room_epoch;
+        let takes_over = if behind_compaction || refusal_overflowed {
+            true
+        } else if behind.is_empty() {
+            is_from_before && !self.has_siblings
+        } else {
+            accept_less || !self.has_siblings
+        };
+        let orig_dominates_doc = client_vv.dominates(self.doc.version_vector());
+        if takes_over {
+            client_vv = VersionVector::new();
+        }
+        let mut catchup = self.doc.delta_since(&client_vv);
+        if takes_over {
+            // Propagate every above-gap observed range for `peer_id` as `Skipped` on any takeover
+            // (including post-restart restores) so refused above-gap ops never survive takeover.
+            for (start, end) in self.doc.ahead_of_gaps_for(peer_id) {
+                let mut at = start;
+                while at < end {
+                    let len = u32::try_from(end - at).unwrap_or(u32::MAX);
+                    catchup.records.push(CrdtRecord::Skipped {
+                        ids: IdSpan::new(OpId::new(peer_id, at), len),
+                    });
+                    at += u64::from(len);
+                }
+            }
+        }
+        let catchup_frames = if takes_over
+            || !catchup.records.is_empty()
+            || !client_vv.dominates(self.doc.version_vector())
+        {
+            match self.encode_catchup_frames(catchup, client_vv.clone()) {
+                Ok(frames) => Some(frames),
+                Err(err @ SyncError::SnapshotTooLarge { .. }) => {
+                    self.enqueue_unjoined_reject(
+                        session_id,
+                        IdSpan::new(OpId::new(peer_id, 0), 1),
+                        SyncRejectReason::RateLimited,
+                        "room snapshot exceeds max_snapshot_bytes",
+                    )?;
+                    return Err(err);
+                }
+                Err(err) => return Err(err),
+            }
+        } else {
+            None
+        };
+
+        if !takes_over && !behind.is_empty() {
+            self.wants_siblings = true;
+        }
         if let Some(old) = replaced {
             let detail = "another connection uses this peer id now";
             self.remove(old, SyncRejectReason::PeerIdTaken, detail, now_ms);
@@ -90,30 +154,7 @@ impl<P: RoomPolicy> Room<P> {
         let cap = self.config.per_peer_outbox_cap;
         let mut session = PeerSession::new(principal, cap);
 
-        // Clients only learn from the room, so one that knows more met it before it lost something.
-        let behind: Vec<(PeerId, u64)> = client_vv
-            .iter()
-            .filter(|&(peer, _)| peer != peer_id)
-            .filter_map(|(peer, seq)| {
-                let known = self.doc.version_vector().get(peer);
-                (known < seq).then_some((peer, known))
-            })
-            .collect();
-        // Work that hung below something lost was moved by its author. So whoever comes from before
-        // the room was loaded may have it in another place, and takes over the whole state, also
-        // when there is nothing in it. Other nodes have epochs of their own; that says nothing.
-        let is_from_before = room_epoch != 0 && room_epoch != self.room_epoch;
-        let takes_over = if behind.is_empty() {
-            is_from_before && !self.has_siblings
-        } else {
-            accept_less || !self.has_siblings
-        };
-        if takes_over {
-            client_vv = VersionVector::new();
-        } else if !behind.is_empty() {
-            self.wants_siblings = true;
-        }
-
+        self.peer_frontiers.insert(peer_id, client_vv);
         let ack = SyncFrame::new(
             self.config.room_id,
             SyncBody::JoinAck {
@@ -129,26 +170,37 @@ impl<P: RoomPolicy> Room<P> {
             },
         );
         // Refusals go first: the acknowledgement would tell the author that everything the room
-        // has seen was accepted.
-        for frame in self.repeated_refusals(peer_id)? {
-            session.push_reliable_control(OutboundChannel::ReliableSync, frame);
+        // has seen was accepted. When `takes_over` is forced by refusal-history overflow, bind
+        // confirmation to the replacement snapshot's `(overflow_gen, peer_seq, vv)` watermark so
+        // pre-adoption traffic cannot clear it and newer refusals `> watermark` are never wiped.
+        if takes_over && refusal_overflowed {
+            let (peer_overflow_gen, global_overflow_gen) = self.refusals.overflow_gens(peer_id);
+            let refusal_gen = self.refusals.current_refusal_gen();
+            let watermark_seq = self.doc.last_known_seq(peer_id);
+            session.awaiting_takeover = Some(super::config::TakeoverMarker {
+                peer_overflow_gen,
+                global_overflow_gen,
+                refusal_gen,
+                watermark_seq,
+                orig_dominated_doc: orig_dominates_doc,
+                snapshot_vv: self.doc.version_vector().clone(),
+            });
+            session.takeover_snapshot_pending = catchup_frames.is_some();
+        } else {
+            for frame in self.repeated_refusals(peer_id)? {
+                session.push_reliable_control(OutboundChannel::ReliableSync, frame);
+            }
         }
         session.push_reliable_control(OutboundChannel::ReliableSync, ack.encode_bytes()?);
 
-        let catchup = self.doc.delta_since(&client_vv);
-        if takes_over
-            || !catchup.records.is_empty()
-            || !client_vv.dominates(self.doc.version_vector())
-        {
-            let delta_frame = SyncFrame::new(
-                self.config.room_id,
-                SyncBody::SyncDelta {
-                    room_epoch: self.room_epoch,
-                    delta: catchup,
-                },
-            )
-            .as_catch_up(client_vv.clone());
-            session.push_reliable_delta(delta_frame.encode_bytes()?, cap);
+        if let Some((frames, is_chunked)) = catchup_frames {
+            if is_chunked {
+                session.replace_snapshot_chunks(frames);
+            } else {
+                for bytes in frames {
+                    session.push_reliable_delta(bytes, cap);
+                }
+            }
         }
 
         if self.presence.active_count() > 0 {
@@ -158,14 +210,14 @@ impl<P: RoomPolicy> Room<P> {
                 now_ms as u32,
                 &mut snap_scratch,
             )?;
+            let mut pres_frames = Vec::with_capacity(count);
             for i in 0..count {
                 if let Some(slice) = snap_scratch.frame_slice(i) {
-                    session.push_reliable_control(
-                        OutboundChannel::ReliablePresence,
-                        Bytes::copy_from_slice(slice),
-                    );
+                    pres_frames.push(Bytes::copy_from_slice(slice));
                 }
             }
+            // Deliver initial presence snapshots reliably and paced without touching `control_outbox`.
+            session.replace_presence_snapshots(pres_frames);
         }
 
         self.peer_id_to_session.insert(peer_id, session_id);
@@ -186,6 +238,12 @@ impl<P: RoomPolicy> Room<P> {
             || is_reserved_server_peer(peer_id)
         {
             return Err((SyncRejectReason::Unauthorized, "reserved peer_id rejected"));
+        }
+        if self.retired_peers.contains(&peer_id) {
+            return Err((
+                SyncRejectReason::Unauthorized,
+                "peer has been permanently retired",
+            ));
         }
         let role = self
             .policy

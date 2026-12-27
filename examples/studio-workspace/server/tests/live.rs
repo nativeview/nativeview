@@ -148,7 +148,9 @@ async fn read_chunk_timeout(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn studio_live_room_three_tier_quic_and_http2_dsd_convergence() {
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(STUDIO_ROOM_ID).with_max_peers(32));
+    registry
+        .create_default_room(RoomConfig::new(STUDIO_ROOM_ID).with_max_peers(32))
+        .expect("create room");
 
     let ui_pool = UiHostPool::with_config(UiHostPoolConfig {
         worker_count: 2,

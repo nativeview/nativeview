@@ -49,9 +49,8 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
     /// Dropping the returned [`RoomBrokerBridgeGuard`] cleanly detaches both the outbound publish
     /// hook and the inbound broker subscription without forming any reference cycle.
     pub fn attach_broker(&self, broker: Arc<dyn RoomBroker>) -> RoomBrokerBridgeGuard {
-        let node_id = next_broker_node_id();
-        self.attach_broker_with_node_id(node_id, broker)
-            .expect("next_broker_node_id always returns non-zero")
+        let node_id = next_broker_node_id().max(1);
+        self.attach_broker_nonzero(node_id, broker)
     }
 
     /// Attaches a horizontal multi-node [`RoomBroker`] using an explicit non-zero `node_id` for
@@ -66,7 +65,14 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
                 "room broker node_id must be non-zero",
             ));
         }
+        Ok(self.attach_broker_nonzero(node_id, broker))
+    }
 
+    fn attach_broker_nonzero(
+        &self,
+        node_id: u64,
+        broker: Arc<dyn RoomBroker>,
+    ) -> RoomBrokerBridgeGuard {
         let attachment_id = self
             .shared
             .next_attachment_id
@@ -87,22 +93,18 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         }));
 
         let weak_detach = Arc::downgrade(&self.shared);
-        Ok(RoomBrokerBridgeGuard::new(
-            node_id,
-            subscription,
-            move || {
-                if let Some(shared) = weak_detach.upgrade() {
-                    let mut guard = shared.broker.lock().unwrap_or_else(|e| e.into_inner());
-                    if guard
-                        .as_ref()
-                        .is_some_and(|a| a.attachment_id == attachment_id)
-                    {
-                        *guard = None;
-                        shared.broker_attached.store(false, Ordering::Release);
-                    }
+        RoomBrokerBridgeGuard::new(node_id, subscription, move || {
+            if let Some(shared) = weak_detach.upgrade() {
+                let mut guard = shared.broker.lock().unwrap_or_else(|e| e.into_inner());
+                if guard
+                    .as_ref()
+                    .is_some_and(|a| a.attachment_id == attachment_id)
+                {
+                    *guard = None;
+                    shared.broker_attached.store(false, Ordering::Release);
                 }
-            },
-        ))
+            }
+        })
     }
 
     /// Returns `true` if a [`RoomBroker`] is currently attached to this registry.
@@ -209,11 +211,12 @@ fn publish_packet_for_shared<P: RoomPolicy + Send + 'static>(
     room_id: RoomId,
     payload: &[u8],
 ) {
-    if !try_publish_packet_for_shared(shared, kind, room_id, payload) {
-        let mut guard = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = guard.rooms.get_mut(&room_id) {
-            entry.needs_broker_resync = true;
-        }
+    if !try_publish_packet_for_shared(shared, kind, room_id, payload)
+        && let Some(room) = shared.get_room(room_id)
+    {
+        room.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .needs_broker_resync = true;
     }
 }
 
@@ -330,11 +333,11 @@ fn apply_remote_sync_packet<P: RoomPolicy + Send + 'static>(
     let wire_hook = clone_wire_hook(shared);
     let mut outbound: Vec<(SessionId, OutboundPacket)> = Vec::new();
     let mut request_resync = false;
+    let Some(room) = shared.get_room(view.room_id) else {
+        return;
+    };
     {
-        let mut guard = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(entry) = guard.rooms.get_mut(&view.room_id) else {
-            return;
-        };
+        let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
         match entry
             .room
             .apply_remote_sync_frame(frame, view.payload, now_ms)
@@ -379,20 +382,24 @@ fn apply_remote_people<P: RoomPolicy + Send + 'static>(
     let now_ms = current_epoch_ms();
     let wire_hook = clone_wire_hook(shared);
     let mut outbound = Vec::new();
+    for record in &update.persons {
+        shared.refresh_connections(&record.person, record.as_of_ms);
+    }
+    let Some(room) = shared.get_room(room_id) else {
+        return;
+    };
     let gone = {
-        let mut guard = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        for record in &update.persons {
-            guard.refresh_connections(&record.person, record.as_of_ms);
-        }
-        let Some(entry) = guard.rooms.get_mut(&room_id) else {
-            return;
-        };
+        let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
         let gone = entry.room.merge_people(update, now_ms);
         let _ = entry.announce_people(room_id, false);
         if wire_hook.is_some() {
             entry.room.drain_all_outbound(&mut outbound);
         }
-        guard.drop_sessions(room_id, &gone, now_ms);
+        for &(sid, peer) in &gone {
+            entry.member_epochs.remove(&sid);
+            entry.notify_ui_left(room_id, peer, now_ms);
+        }
+        shared.drop_session_routes_locked(room_id, entry.room_gen, &gone);
         gone
     };
     for (_, peer) in gone {
@@ -416,11 +423,11 @@ fn apply_remote_presence_packet<P: RoomPolicy + Send + 'static>(
     let now_ms = current_epoch_ms();
     let wire_hook = clone_wire_hook(shared);
     let mut outbound: Vec<(SessionId, OutboundPacket)> = Vec::new();
+    let Some(room) = shared.get_room(view.room_id) else {
+        return;
+    };
     {
-        let mut guard = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(entry) = guard.rooms.get_mut(&view.room_id) else {
-            return;
-        };
+        let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(accepted) = entry.room.apply_remote_presence_bytes(view.payload, now_ms) else {
             return;
         };
@@ -449,30 +456,51 @@ fn build_room_snapshot_bytes<P: RoomPolicy>(
     room_id: RoomId,
     room: &nativeview_sync::Room<P>,
     now_ms: u64,
-) -> (Vec<Bytes>, Vec<Bytes>) {
+) -> Result<(Vec<Bytes>, Vec<Bytes>), SyncError> {
     let people = encode_people(room_id, room.people().update_since(0, |_| true));
-    let sync_snap = if !room.doc().version_vector().is_empty() {
+    let mut sync_frames: Vec<Bytes> = people.into_iter().collect();
+    if !room.doc().version_vector().is_empty() {
+        let cfg = room.config();
         let delta = room.doc().full_delta_since(&VersionVector::new());
-        SyncFrame::new(
+        let proofs = if let Some(key) = cfg.signing_key {
+            let mut out = Vec::with_capacity(delta.records.len());
+            for rec in &delta.records {
+                out.push(nativeview_sync::room::auth::sign_record(&key, room_id, rec)?);
+            }
+            out
+        } else {
+            Vec::new()
+        };
+        let mut frame = SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {
                 room_epoch: room.room_epoch(),
                 delta,
             },
         )
-        .as_catch_up(VersionVector::new())
-        .encode_bytes()
-        .ok()
-    } else {
-        None
-    };
+        .as_catch_up(VersionVector::new());
+        if !proofs.is_empty() {
+            frame = frame.with_proofs(proofs);
+        }
+        let encoded = frame.encode_snapshot(cfg.max_snapshot_bytes)?;
+        let chunk_limit = cfg.snapshot_chunk_bytes.min(MAX_WIRE_BYTES).max(256);
+        if encoded.len() <= chunk_limit {
+            sync_frames.push(Bytes::from(encoded));
+        } else {
+            let chunks = SyncFrame::chunk_snapshot_bytes(
+                room_id,
+                room.room_epoch(),
+                now_ms.max(1),
+                &encoded,
+                chunk_limit,
+                cfg.max_snapshot_bytes,
+            )?;
+            sync_frames.extend(chunks);
+        }
+    }
     let presence_snaps =
         encode_local_presence_snapshot_bytes(room_id, room.presence(), now_ms).unwrap_or_default();
-    // People first: they own what follows.
-    (
-        people.into_iter().chain(sync_snap).collect(),
-        presence_snaps,
-    )
+    Ok((sync_frames, presence_snaps))
 }
 
 fn respond_to_resync_request<P: RoomPolicy + Send + 'static>(
@@ -480,19 +508,27 @@ fn respond_to_resync_request<P: RoomPolicy + Send + 'static>(
     room_id: RoomId,
 ) {
     let now_ms = current_epoch_ms();
+    let Some(room) = shared.get_room(room_id) else {
+        return;
+    };
     let snapshots = {
-        let mut guard = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.rooms.get_mut(&room_id).and_then(|entry| {
-            let vv_digest = entry.room.revision();
-            if let Some((last_ms, last_digest)) = entry.last_resync_snapshot
-                && last_digest == vv_digest
-                && now_ms.saturating_sub(last_ms) < RESYNC_SNAPSHOT_DEBOUNCE_MS
-            {
-                return None;
-            }
+        let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
+        let vv_digest = entry.room.revision();
+        if let Some((last_ms, last_digest)) = entry.last_resync_snapshot
+            && last_digest == vv_digest
+            && now_ms.saturating_sub(last_ms) < RESYNC_SNAPSHOT_DEBOUNCE_MS
+        {
+            None
+        } else {
             entry.last_resync_snapshot = Some((now_ms, vv_digest));
-            Some(build_room_snapshot_bytes(room_id, &entry.room, now_ms))
-        })
+            match build_room_snapshot_bytes(room_id, &entry.room, now_ms) {
+                Ok(snaps) => Some(snaps),
+                Err(_) => {
+                    entry.needs_broker_resync = true;
+                    None
+                }
+            }
+        }
     };
     if let Some((sync_snap, presence_snaps)) = snapshots {
         for bytes in sync_snap {
@@ -506,25 +542,24 @@ fn respond_to_resync_request<P: RoomPolicy + Send + 'static>(
 
 fn emit_all_rooms_resync<P: RoomPolicy + Send + 'static>(shared: &RegistryShared<P>) {
     let now_ms = current_epoch_ms();
-    let per_room: Vec<(RoomId, Vec<Bytes>, Vec<Bytes>)> = {
-        let mut guard = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let any_dirty = guard.rooms.values().any(|e| e.needs_broker_resync);
+    let room_list = shared.snapshot_rooms();
+    let any_dirty = room_list
+        .iter()
+        .any(|(_, r)| r.lock().unwrap_or_else(|e| e.into_inner()).needs_broker_resync);
+    let mut per_room: Vec<(RoomId, Vec<Bytes>, Vec<Bytes>)> = Vec::new();
+    for (room_id, room_arc) in &room_list {
+        let mut entry = room_arc.lock().unwrap_or_else(|e| e.into_inner());
         if !any_dirty {
-            for entry in guard.rooms.values_mut() {
-                entry.needs_broker_resync = true;
+            entry.needs_broker_resync = true;
+        }
+        if entry.needs_broker_resync {
+            if let Ok((sync_snap, presence_snaps)) =
+                build_room_snapshot_bytes(*room_id, &entry.room, now_ms)
+            {
+                per_room.push((*room_id, sync_snap, presence_snaps));
             }
         }
-        guard
-            .rooms
-            .iter()
-            .filter(|(_, entry)| entry.needs_broker_resync)
-            .map(|(&room_id, entry)| {
-                let (sync_snap, presence_snaps) =
-                    build_room_snapshot_bytes(room_id, &entry.room, now_ms);
-                (room_id, sync_snap, presence_snaps)
-            })
-            .collect()
-    };
+    }
 
     let mut completed: Vec<RoomId> = Vec::with_capacity(per_room.len());
     'rooms: for (room_id, sync_snap, presence_snaps) in per_room {
@@ -550,12 +585,12 @@ fn emit_all_rooms_resync<P: RoomPolicy + Send + 'static>(shared: &RegistryShared
         completed.push(room_id);
     }
 
-    if !completed.is_empty() {
-        let mut guard = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        for room_id in completed {
-            if let Some(entry) = guard.rooms.get_mut(&room_id) {
-                entry.needs_broker_resync = false;
-            }
+    for room_id in completed {
+        if let Some(room_arc) = shared.get_room(room_id) {
+            room_arc
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .needs_broker_resync = false;
         }
     }
 }

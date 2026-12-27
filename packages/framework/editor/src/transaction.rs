@@ -18,8 +18,12 @@ pub(crate) struct Transaction<'a> {
 }
 
 impl<'a> Transaction<'a> {
-    pub(crate) fn new(client: &'a mut SyncClient, key: StateKey, now_ms: u64) -> Self {
-        let structure = Structure::read(client.doc(), key);
+    pub(crate) fn new(
+        client: &'a mut SyncClient,
+        key: StateKey,
+        now_ms: u64,
+        structure: Structure,
+    ) -> Self {
         Self {
             client,
             key,
@@ -59,6 +63,10 @@ impl<'a> Transaction<'a> {
         let id = self.append(change, None)?;
         if let Some(segment) = slot_of {
             let own = || SegmentId::start(text_of_entry(self.key, id));
+            if segment.is_none() {
+                self.client
+                    .watch_block_text(id.into(), StateKey(text_of_entry(self.key, id)));
+            }
             self.structure.slots.insert(segment.unwrap_or_else(own), id);
         }
         Ok(id)

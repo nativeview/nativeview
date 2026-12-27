@@ -493,16 +493,14 @@ fn r2_p0_2_server_validated_reject_rga_orset_wrong_slot_and_full_room() {
 
     let mut user_out = Vec::new();
     room.drain_peer_outbound(s_user, &mut user_out);
-    let reject_count = user_out
+    let rejected_ops: u32 = user_out
         .iter()
-        .filter(|p| {
-            matches!(
-                SyncFrame::decode(&p.payload, 1024 * 1024).unwrap().body,
-                SyncBody::SyncReject { .. }
-            )
+        .filter_map(|p| match SyncFrame::decode(&p.payload, 1024 * 1024).unwrap().body {
+            SyncBody::SyncReject { rejected, .. } => Some(rejected.len),
+            _ => None,
         })
-        .count();
-    assert_eq!(reject_count, 4);
+        .sum();
+    assert_eq!(rejected_ops, 4);
 }
 
 #[test]

@@ -4,10 +4,12 @@
 //! outbound queues with `SyncDigest` anti-entropy recovery, and reliable `PeerLeft` cleanup.
 
 mod access;
+pub mod auth;
 mod config;
 mod handlers;
 mod join;
 mod judge;
+mod maintenance;
 mod offer;
 mod outbound;
 mod refusals;
@@ -16,15 +18,17 @@ mod security;
 mod state;
 mod text;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use bytes::Bytes;
 use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId, VersionVector};
 
+pub use auth::{OfferProof, OpProof};
 pub(crate) use config::PeerSession;
 pub use config::{
-    AllowAllPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP,
+    AllowAllPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_MAX_FRAME_WORK_UNITS,
+    DEFAULT_MAX_SNAPSHOT_BYTES, DEFAULT_PER_PEER_OUTBOX_CAP, DEFAULT_SNAPSHOT_CHUNK_BYTES,
     MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX, OutboundChannel,
     OutboundPacket, PeerPrincipal, RESERVED_SERVER_NODE_PEER_MIN, RESERVED_SERVER_PEER_MIN,
     RoomConfig, RoomPolicy, RoomStorage, is_reserved_server_peer,
@@ -43,7 +47,7 @@ use crate::random::{SyncRandom, random_epoch};
 use crate::wire::{
     MAX_PRESENCE_PAYLOAD_BYTES, PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN,
     PresenceEntryHeader, PresenceEntryRef, PresenceFrameView, PresenceOp, SYNC_FLAG_FULL_SNAPSHOT,
-    SyncBody, SyncFrame, SyncRejectReason, encode_single_presence_into,
+    SYNC_FLAG_TAKEOVER_ADOPTED, SyncBody, SyncFrame, SyncRejectReason, encode_single_presence_into,
 };
 
 /// Sans-I/O room engine coordinating CRDT state synchronization and bounded presence across peers.
@@ -66,6 +70,19 @@ pub struct Room<P: RoomPolicy = AllowAllPolicy> {
     /// Latest encoded people frame, `(since, revision, frame)`: all peers need the same one.
     people_frame: Option<(u64, u64, Bytes)>,
     refusals: refusals::Refusals,
+    /// Permanently departed peers whose causal gaps have been closed and that may not rejoin.
+    pub(crate) retired_peers: BTreeSet<PeerId>,
+    /// Monotonic transfer ID for multi-frame [`SyncBody::SnapshotChunk`] catch-up streams.
+    pub(crate) next_transfer_id: u64,
+    /// Latest causal frontier reported by each connected peer (for safe tombstone compaction).
+    pub(crate) peer_frontiers: HashMap<PeerId, VersionVector, SeededKeyBuildHasher>,
+    /// Monotonic counter bumped on non-VV state mutations (peer retirement, compaction) so
+    /// [`Self::has_unsaved_changes`] always triggers a fresh save.
+    pub(crate) state_epoch_bump: u64,
+    /// In-flight reassembly buffers for concurrent multi-chunk broker `StateSnapshot` transfers,
+    /// keyed by `(origin_room_epoch, transfer_id)` so interleaved sibling resyncs never clobber
+    /// each other.
+    pub(crate) remote_pending_snapshots: HashMap<(u32, u64), crate::wire::SnapshotReassembler>,
 }
 
 impl Room<AllowAllPolicy> {
@@ -101,6 +118,12 @@ impl<P: RoomPolicy> Room<P> {
             .min(MAX_PRESENCE_PAYLOAD_BYTES as u16);
         config.max_delta_bytes = config.max_delta_bytes.min(MAX_WIRE_BYTES);
         config.per_peer_outbox_cap = config.per_peer_outbox_cap.max(1);
+        config.max_frame_work_units = config.max_frame_work_units.max(1);
+        config.max_snapshot_bytes = config.max_snapshot_bytes.max(256);
+        config.snapshot_chunk_bytes = config
+            .snapshot_chunk_bytes
+            .clamp(256, MAX_WIRE_BYTES)
+            .min(config.max_snapshot_bytes);
 
         let cap = config.max_peers;
         let mut doc = SyncDoc::with_limits(
@@ -128,6 +151,14 @@ impl<P: RoomPolicy> Room<P> {
             people: People::default(),
             people_frame: None,
             refusals: refusals::Refusals::default(),
+            retired_peers: BTreeSet::new(),
+            next_transfer_id: 1,
+            peer_frontiers: HashMap::with_capacity_and_hasher(
+                cap,
+                SeededKeyBuildHasher::new_random(),
+            ),
+            state_epoch_bump: 0,
+            remote_pending_snapshots: HashMap::new(),
         }
     }
 
@@ -306,7 +337,14 @@ impl<P: RoomPolicy> Room<P> {
                 room_epoch,
                 version_vector,
                 people,
-            } => self.handle_digest(session_id, sender, room_epoch, version_vector, people),
+            } => self.handle_digest(
+                session_id,
+                sender,
+                room_epoch,
+                version_vector,
+                people,
+                (frame.flags & SYNC_FLAG_TAKEOVER_ADOPTED) != 0,
+            ),
             SyncBody::SyncDelta { room_epoch, delta } => self.handle_delta(
                 session_id,
                 is_catchup,
@@ -315,13 +353,16 @@ impl<P: RoomPolicy> Room<P> {
                 now_ms,
                 applied_out,
             ),
-            SyncBody::Offer(delta) => self.handle_offer(session_id, delta, now_ms, applied_out),
+            SyncBody::Offer(delta) => {
+                self.handle_offer(session_id, delta, frame.proofs, now_ms, applied_out)
+            }
             // Only the room says these.
             SyncBody::SyncAck { .. }
             | SyncBody::JoinAck { .. }
             | SyncBody::SyncReject { .. }
             | SyncBody::People(_)
-            | SyncBody::AccessChanged { .. } => Ok(()),
+            | SyncBody::AccessChanged { .. }
+            | SyncBody::SnapshotChunk { .. } => Ok(()),
         }
     }
 
@@ -563,7 +604,7 @@ impl<P: RoomPolicy> Room<P> {
         let payload = Bytes::copy_from_slice(&stack_buf[..written]);
         for (&sid, session) in &mut self.peers {
             if Some(sid) != exclude_session {
-                session.push_reliable_control(OutboundChannel::ReliablePresence, payload.clone());
+                session.push_reliable_presence(payload.clone());
             }
         }
     }

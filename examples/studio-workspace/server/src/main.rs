@@ -188,7 +188,9 @@ async fn run() -> Result<(), String> {
     }
 
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id).with_max_peers(64));
+    registry
+        .create_default_room(RoomConfig::new(room_id).with_max_peers(64))
+        .map_err(|e| format!("failed to create room: {e}"))?;
 
     let ui_pool = UiHostPool::with_config(UiHostPoolConfig {
         worker_count: 2,

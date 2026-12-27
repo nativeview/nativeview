@@ -31,6 +31,20 @@ pub struct SyncedTextChange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TextRevision(u64);
 
+impl TextRevision {
+    /// Raw monotonic revision counter.
+    #[inline]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    /// Reconstructs a [`TextRevision`] from a raw monotonic counter.
+    #[inline]
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+}
+
 /// What happened to a text since a [`TextRevision`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextUpdate {

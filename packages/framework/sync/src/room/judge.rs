@@ -7,7 +7,7 @@ use bytes::Bytes;
 use nativeview_crdt::text::{IdSpan, TextOp};
 use nativeview_crdt::{CrdtRecord, IdSet, NvCrdtDelta, OpId, Unit, VersionVector};
 
-use super::handlers::{Refused, slot_refusal};
+use super::handlers::{Refused, coalesce_spans, prefix_cover, push_coalesced_reject, slot_refusal};
 use super::security::{is_clock_ahead, validate_author};
 use super::{OutboundChannel, PeerPrincipal, RefusedRecord, Room, RoomPolicy};
 use crate::doc::{Group, SyncSlotKind, group, record_state_key};
@@ -22,13 +22,29 @@ use crate::wire::{
 #[derive(Default)]
 struct Outcome {
     refused: Vec<RefusedRecord>,
-    /// Records of accepted units, and whether others need them.
     accepted: Vec<(CrdtRecord, bool)>,
     units: Vec<Unit>,
     placeholders: Vec<CrdtRecord>,
-    /// List operations, applied together at the end: indices into `accepted`.
     lists: BTreeMap<SyncSlotId, Vec<usize>>,
     compensating: Vec<CrdtRecord>,
+    author_rejects: Vec<(IdSpan, SyncRejectReason, &'static str)>,
+    deferred_policy_tail: bool,
+    deferred_gap_rollback: bool,
+    deferred_min_seq: Option<u64>,
+    judged_ops: Vec<IdSpan>,
+    unjudged_spans: Vec<IdSpan>,
+    unjudged_places: Vec<CrdtRecord>,
+}
+
+impl Outcome {
+    fn note_unjudged(&mut self, records: &[CrdtRecord]) {
+        for rec in records {
+            self.unjudged_spans.push(rec.op_ids());
+            if let Some(p) = super::refusals::placeholder(rec) {
+                self.unjudged_places.push(p);
+            }
+        }
+    }
 }
 
 impl<P: RoomPolicy> Room<P> {
@@ -42,8 +58,47 @@ impl<P: RoomPolicy> Room<P> {
         now_ms: u64,
         applied_out: Option<&mut Vec<Bytes>>,
     ) -> Result<Vec<RefusedRecord>, SyncError> {
+        Ok(self
+            .judge_with_accept(principal, is_catchup, delta, now_ms, applied_out)?
+            .0)
+    }
+
+    /// Same as [`Self::judge`], also returning the highest op sequence genuinely accepted in this
+    /// batch (so policy-only refusal batches never falsely confirm a pending overflow takeover).
+    pub(super) fn judge_with_accept(
+        &mut self,
+        principal: &PeerPrincipal,
+        is_catchup: bool,
+        delta: NvCrdtDelta,
+        now_ms: u64,
+        applied_out: Option<&mut Vec<Bytes>>,
+    ) -> Result<(Vec<RefusedRecord>, Option<u64>), SyncError> {
         let author = principal.session_id;
         let peer = principal.peer_id;
+        if self.retired_peers.contains(&peer) {
+            self.reject_to_author(
+                author,
+                IdSpan::new(OpId::new(peer, 0), 1),
+                SyncRejectReason::Unauthorized,
+                "peer has been permanently retired",
+            )?;
+            return Err(SyncError::PeerRetired(peer));
+        }
+        let work = self
+            .doc
+            .estimate_frame_work(&delta.records, self.config.max_frame_work_units);
+        if work > self.config.max_frame_work_units {
+            self.reject_to_author(
+                author,
+                IdSpan::new(OpId::new(peer, 0), 1),
+                SyncRejectReason::RateLimited,
+                "frame work budget exceeded",
+            )?;
+            return Err(SyncError::FrameWorkBudgetExceeded {
+                work,
+                budget: self.config.max_frame_work_units,
+            });
+        }
         let mut batch_ops = Vec::with_capacity(delta.records.len() + delta.units.len());
         for rec in &delta.records {
             if let Err((reason, err)) = validate_author(peer, rec) {
@@ -88,105 +143,325 @@ impl<P: RoomPolicy> Room<P> {
             return Err(err);
         }
 
-        let mut outcome = Outcome::default();
-        for group in group(delta.records, &delta.units) {
-            self.judge_group(principal, group, now_ms, &mut outcome)?;
-        }
+        let avail_control = author.and_then(|sid| self.peers.get(&sid)).map_or(usize::MAX, |s| {
+            super::config::MAX_PER_PEER_CONTROL_QUEUE
+                .saturating_sub(s.control_outbox.len())
+                .saturating_sub(1)
+        });
+        let refusal_budget = avail_control.min(super::refusals::MAX_REFUSALS_PER_PEER);
+        // Arm rollback whenever `max_doc_bytes` is set OR the peer already has ahead-of-gap
+        // ranges (even a single coalesced text record can expand via `unjudged_parts` into many
+        // disjoint spans and defer mid-batch), keeping doc/refusals/gap tracking atomic.
+        let rollback_guard = (self.config.max_doc_bytes.is_some()
+            || (author.is_some() && self.doc.has_ahead_gaps(peer)))
+        .then(|| (self.config.max_doc_bytes, self.doc.clone_exact(), self.refusals.clone()));
 
-        // What a unit counts but does not bring was replaced before anyone saw it.
-        let brought: IdSet = batch_ops[..count].iter().collect();
-        for unit in &delta.units {
-            for hole in brought.outside(unit.ids) {
-                for ids in self.doc.unobserved(hole) {
-                    self.refusals.skip(ids);
+        let mut outcome = Outcome::default();
+        let mut groups = group(delta.records, &delta.units);
+        groups.sort_by_key(|g| {
+            g.unit.map_or_else(
+                || g.records.iter().map(|r| r.op_ids().id.seq).min().unwrap_or(0),
+                |u| u.ids.id.seq,
+            )
+        });
+        let judge_res: Result<(), SyncError> = (|| {
+            for group in groups {
+                if let Some(def_min) = self.judge_group(principal, group, now_ms, refusal_budget, &mut outcome)? {
+                    outcome.deferred_min_seq = Some(def_min);
+                    outcome.deferred_policy_tail = true;
+                    break;
                 }
             }
+
+            if !outcome.deferred_policy_tail {
+                let brought: IdSet = batch_ops[..count].iter().collect();
+                for unit in &delta.units {
+                    for hole in brought.outside(unit.ids) {
+                        for ids in self.doc.unobserved(hole) {
+                            self.refusals.skip(ids);
+                        }
+                    }
+                }
+            }
+
+            if !outcome.lists.is_empty() {
+                let mut all_changed = Vec::new();
+                {
+                    let records: Vec<&CrdtRecord> = outcome.accepted.iter().map(|(rec, _)| rec).collect();
+                    for (slot, indices) in core::mem::take(&mut outcome.lists) {
+                        self.doc.apply_rga_batch_slot_data(slot, &records, &indices, |ix| all_changed.push(ix));
+                    }
+                }
+                for ix in all_changed {
+                    outcome.accepted[ix].1 = true;
+                }
+            }
+
+            if outcome.deferred_policy_tail {
+                let pcover = prefix_cover(peer, session_cover.as_ref(), outcome.deferred_min_seq);
+                if self.doc.validate_gap_budget(&outcome.judged_ops, pcover.as_ref()).is_err() {
+                    outcome.deferred_gap_rollback = true;
+                    return Ok(());
+                }
+                self.doc.observe_ops_batch(&outcome.judged_ops, pcover.as_ref());
+            } else {
+                self.doc.observe_ops_batch(&batch_ops, session_cover.as_ref());
+            }
+            Ok(())
+        })();
+
+        if let Err(err) = judge_res {
+            if let Some((_, pre_doc, pre_refusals)) = rollback_guard {
+                self.doc = pre_doc;
+                self.refusals = pre_refusals;
+            }
+            return Err(err);
         }
 
-        // Batch multi-record RGA bursts into one `RgaList::apply_batch` per slot (`O(N log N)`).
-        for (slot, indices) in core::mem::take(&mut outcome.lists) {
-            let records: Vec<&CrdtRecord> = outcome.accepted.iter().map(|(rec, _)| rec).collect();
-            let mut changed = Vec::new();
-            self.doc
-                .apply_rga_batch_slot_data(slot, &records, &indices, |ix| changed.push(ix));
-            for ix in changed {
-                outcome.accepted[ix].1 = true;
+        if outcome.deferred_gap_rollback {
+            if let Some((_, pre_doc, pre_refusals)) = rollback_guard {
+                self.doc = pre_doc;
+                self.refusals = pre_refusals;
+            }
+            if let Some(session) = author.and_then(|sid| self.peers.get_mut(&sid)) {
+                session.needs_digest = true;
+            }
+            return Ok((Vec::new(), None));
+        }
+
+        if let Some((Some(max_doc), pre_doc, pre_refusals)) = rollback_guard {
+            let mut post_buf = Vec::new();
+            let post_delta = self.doc.full_delta_since(&VersionVector::new());
+            let post_res = nativeview_codec::ByteWriter::with_buf(&mut post_buf, |w| {
+                post_delta.encode_into_writer_with_limit(w, max_doc)
+            });
+            if post_res.is_err() || post_buf.len() > max_doc {
+                self.doc = pre_doc;
+                self.refusals = pre_refusals;
+                let coalesced = coalesce_spans(&outcome.unjudged_spans);
+                let budget = refusal_budget;
+                if coalesced.is_empty() {
+                    if avail_control > 0 {
+                        self.reject_to_author(
+                            author,
+                            IdSpan::new(OpId::new(peer, 0), 1),
+                            SyncRejectReason::RateLimited,
+                            "room size limit exceeded",
+                        )?;
+                    }
+                    if outcome.deferred_policy_tail
+                        && let Some(session) = author.and_then(|sid| self.peers.get_mut(&sid))
+                    {
+                        session.needs_digest = true;
+                    }
+                } else if budget > 0 {
+                    let mut admit_len = coalesced.len().min(budget);
+                    let mut partial = admit_len < coalesced.len() || outcome.deferred_policy_tail;
+                    let mut pcover = None;
+                    if partial {
+                        while admit_len > 0 {
+                            let next_unjudged = match (
+                                coalesced.get(admit_len).map(|s| s.id.seq),
+                                outcome.deferred_min_seq,
+                            ) {
+                                (Some(a), Some(b)) => Some(a.min(b)),
+                                (a, b) => a.or(b),
+                            };
+                            let cand = prefix_cover(peer, session_cover.as_ref(), next_unjudged);
+                            if self
+                                .doc
+                                .validate_gap_budget(&coalesced[..admit_len], cand.as_ref())
+                                .is_ok()
+                            {
+                                pcover = cand;
+                                break;
+                            }
+                            admit_len -= 1;
+                            partial = true;
+                        }
+                    }
+                    let any_unadmitted = admit_len < coalesced.len();
+                    let admitted = &coalesced[..admit_len];
+                    let cutoff_seq = admitted.last().map_or(0, |s| s.last().seq);
+                    for &span in admitted {
+                        self.refusals.refuse(span, SyncRejectReason::RateLimited);
+                        self.refusals.skip(span);
+                        self.reject_to_author(
+                            author,
+                            span,
+                            SyncRejectReason::RateLimited,
+                            "room size limit exceeded",
+                        )?;
+                    }
+                    let mut unblocked_placeholders = Vec::new();
+                    for place in outcome.unjudged_places {
+                        if admit_len > 0 && (!any_unadmitted || place.op_ids().last().seq <= cutoff_seq) {
+                            self.keep_placeholder(place, now_ms, &mut unblocked_placeholders)?;
+                        }
+                    }
+                    if !unblocked_placeholders.is_empty() {
+                        let mut ph_outcome = Outcome::default();
+                        ph_outcome.placeholders = unblocked_placeholders;
+                        let _ = self.pass_on(principal, ph_outcome, applied_out)?;
+                    }
+                    if partial {
+                        if !admitted.is_empty() {
+                            self.doc.observe_ops_batch(admitted, pcover.as_ref());
+                        }
+                    } else {
+                        self.doc
+                            .observe_ops_batch(&outcome.unjudged_spans, session_cover.as_ref());
+                    }
+                    let acked = self.safe_seq(peer);
+                    if let Some(session) = author.and_then(|sid| self.peers.get_mut(&sid)) {
+                        session.note_ack(acked);
+                        if partial {
+                            session.needs_digest = true;
+                        }
+                    }
+                } else if let Some(session) = author.and_then(|sid| self.peers.get_mut(&sid)) {
+                    session.needs_digest = true;
+                }
+                return Err(SyncError::SnapshotTooLarge {
+                    bytes: post_buf.len().max(max_doc.saturating_add(1)),
+                    max_bytes: max_doc,
+                });
             }
         }
 
-        // Commit all judged ops (accepted and refused) + single-peer catch-up cover in one unified
-        // pass so reverse-ordered batches and policy rejections never freeze the peer.
-        self.doc
-            .observe_ops_batch(&batch_ops, session_cover.as_ref());
+        for (part, reason, detail) in core::mem::take(&mut outcome.author_rejects) {
+            self.reject_to_author(author, part, reason, detail)?;
+        }
 
-        // The acknowledgement covers only the gapless prefix: an operation that is still missing
-        // must stay with its author until it is judged.
+        let accepted_max_seq = outcome
+            .accepted
+            .iter()
+            .map(|(rec, _)| rec.op_ids().last().seq)
+            .max();
         let acked = self.safe_seq(peer);
         if let Some(session) = author.and_then(|sid| self.peers.get_mut(&sid)) {
             session.note_ack(acked);
+            if outcome.deferred_policy_tail {
+                session.needs_digest = true;
+            }
         }
-        self.pass_on(principal, outcome, applied_out)
+        Ok((self.pass_on(principal, outcome, applied_out)?, accepted_max_seq))
     }
 
     /// Decides about one unit, or one record that stands for itself, and merges it or remembers the
-    /// refusal. Nothing of a refused unit reaches the document.
+    /// refusal. Returns `Ok(None)` when the entire group was judged, or `Ok(Some(deferred_min_seq))`
+    /// when `refusal_budget` deferred either a whole atomic unit or remaining non-unit slices.
     fn judge_group(
         &mut self,
         principal: &PeerPrincipal,
         group: Group,
         now_ms: u64,
+        refusal_budget: usize,
         out: &mut Outcome,
-    ) -> Result<(), SyncError> {
+    ) -> Result<Option<u64>, SyncError> {
         let author = principal.session_id;
         let ids = match group.unit {
             Some(unit) => unit.ids,
             None => group.records[0].op_ids(),
         };
-        // Every operation is judged once. A record that arrives again, alone or as part of a
-        // coalesced catch-up record, could get another verdict than the one its author knows.
         let records: Vec<CrdtRecord> = group
             .records
             .into_iter()
             .flat_map(|rec| self.unjudged_parts(rec))
             .collect();
         if records.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let is_whole = group.unit.is_none() || self.doc.unobserved(ids) == [ids];
         let verdict = if is_whole {
             self.examine(principal, &records, now_ms)
         } else {
-            Err((
-                SyncRejectReason::ConflictRejected,
-                "part of this unit was judged before",
-                false,
-            ))
+            Err((SyncRejectReason::ConflictRejected, "part of this unit was judged before", false))
         };
         let (reason, detail, by_policy) = match verdict {
             Ok(placeholders) => {
+                if self.config.max_doc_bytes.is_some() {
+                    out.note_unjudged(&records);
+                }
                 for placeholder in placeholders {
                     if self.doc.apply_record_data(&placeholder, now_ms)? {
                         out.placeholders.push(placeholder);
                     }
+                }
+                match group.unit {
+                    Some(unit) => out.judged_ops.push(unit.ids),
+                    None => out.judged_ops.extend(records.iter().map(CrdtRecord::op_ids)),
                 }
                 self.merge(records, now_ms, out)?;
                 if let Some(unit) = group.unit {
                     self.doc.units.insert(unit);
                     out.units.push(unit);
                 }
-                return Ok(());
+                return Ok(None);
             }
             Err(refused) => refused,
         };
-        let parts = match group.unit {
-            Some(_) if is_whole => vec![ids],
-            _ => records.iter().map(CrdtRecord::op_ids).collect(),
-        };
-        for part in parts {
-            self.reject_to_author(author, part, reason, detail)?;
-            self.refusals.refuse(part, reason);
+        let atomic_unit = group.unit.is_some() && is_whole;
+        let mut admit_count = records.len();
+        if author.is_some() {
+            let mut probe = out.author_rejects.len();
+            let mut prev = out.author_rejects.last().copied();
+            if atomic_unit {
+                let coalesces = prev.as_mut().is_some_and(|(ls, lr, ld)| {
+                    *lr == reason
+                        && *ld == detail
+                        && ls.id.peer == ids.id.peer
+                        && ls.id.seq.saturating_add(u64::from(ls.len)) == ids.id.seq
+                        && ls.len.checked_add(ids.len).is_some()
+                });
+                if !coalesces && probe + 1 > refusal_budget {
+                    return Ok(Some(ids.id.seq));
+                }
+            } else {
+                admit_count = 0;
+                for rec in &records {
+                    let part = rec.op_ids();
+                    if let Some((ls, lr, ld)) = prev.as_mut()
+                        && *lr == reason
+                        && *ld == detail
+                        && ls.id.peer == part.id.peer
+                        && ls.id.seq.saturating_add(u64::from(ls.len)) == part.id.seq
+                        && let Some(merged) = ls.len.checked_add(part.len)
+                    {
+                        ls.len = merged;
+                    } else if probe + 1 > refusal_budget {
+                        break;
+                    } else {
+                        probe += 1;
+                        prev = Some((part, reason, detail));
+                    }
+                    admit_count += 1;
+                }
+                if admit_count == 0 {
+                    return Ok(Some(records[0].op_ids().id.seq));
+                }
+            }
         }
-        for rec in &records {
+        let deferred_min = (admit_count < records.len()).then(|| records[admit_count].op_ids().id.seq);
+        let admitted = &records[..admit_count];
+        if self.config.max_doc_bytes.is_some() {
+            out.note_unjudged(admitted);
+        }
+        if atomic_unit {
+            push_coalesced_reject(&mut out.author_rejects, ids, reason, detail);
+            self.refusals.refuse(ids, reason);
+            self.refusals.skip(ids);
+            out.judged_ops.push(ids);
+        } else {
+            for rec in admitted {
+                let part = rec.op_ids();
+                push_coalesced_reject(&mut out.author_rejects, part, reason, detail);
+                self.refusals.refuse(part, reason);
+                self.refusals.skip(part);
+                out.judged_ops.push(part);
+            }
+        }
+        for rec in admitted {
             self.keep_place(rec, now_ms, &mut out.placeholders)?;
             if by_policy
                 && self.config.authority_mode == AuthorityMode::ServerValidated
@@ -196,18 +471,13 @@ impl<P: RoomPolicy> Room<P> {
                 out.compensating.push(comp);
             }
         }
-        self.refusals.skip(ids);
         if author.is_none() {
-            let refused = records
-                .into_iter()
-                .map(|record| RefusedRecord { record, reason });
+            let refused = records.into_iter().take(admit_count).map(|record| RefusedRecord { record, reason });
             out.refused.extend(refused);
         }
-        Ok(())
+        Ok(deferred_min)
     }
 
-    /// Asks everything that could speak against `records`, and changes nothing. Returns the
-    /// placeholders of refused operations they refer to, in the order in which they are needed.
     fn examine(
         &self,
         principal: &PeerPrincipal,
@@ -217,25 +487,14 @@ impl<P: RoomPolicy> Room<P> {
         if let [CrdtRecord::Skipped { .. }] = records {
             return Ok(Vec::new());
         }
-        // A hosted session runs on the clock of the server.
         let max_drift = self.config.max_clock_drift_ms;
         if principal.session_id.is_some()
-            && records
-                .iter()
-                .any(|rec| is_clock_ahead(rec, now_ms, max_drift))
+            && records.iter().any(|rec| is_clock_ahead(rec, now_ms, max_drift))
         {
-            return Err((
-                SyncRejectReason::ClockDriftExceeded,
-                "clock is too far ahead",
-                true,
-            ));
+            return Err((SyncRejectReason::ClockDriftExceeded, "clock is too far ahead", true));
         }
         if principal.role == PeerRole::ReadOnly {
-            return Err((
-                SyncRejectReason::Unauthorized,
-                "read-only peer cannot mutate room",
-                true,
-            ));
+            return Err((SyncRejectReason::Unauthorized, "read-only peer cannot mutate room", true));
         }
         self.policy
             .validate_unit(principal, &self.doc, records, &self.people)
@@ -264,7 +523,6 @@ impl<P: RoomPolicy> Room<P> {
         Ok(placeholders)
     }
 
-    /// Merges records that [`Self::check_records`] found nothing against.
     fn merge(
         &mut self,
         records: Vec<CrdtRecord>,
@@ -273,22 +531,11 @@ impl<P: RoomPolicy> Room<P> {
     ) -> Result<(), SyncError> {
         for rec in records {
             let forward = match &rec {
-                CrdtRecord::RgaInsert {
-                    namespace, list_id, ..
-                }
-                | CrdtRecord::RgaDelete {
-                    namespace, list_id, ..
-                } => {
+                CrdtRecord::RgaInsert { namespace, list_id, .. }
+                | CrdtRecord::RgaDelete { namespace, list_id, .. } => {
                     let key = StateKey::scoped(*namespace, *list_id, 0);
-                    let slot = self.doc.ensure_slot(
-                        key,
-                        SyncSlotKind::RgaList,
-                        *namespace,
-                        *list_id,
-                        0,
-                    )?;
-                    let at = out.accepted.len();
-                    out.lists.entry(slot).or_default().push(at);
+                    let slot = self.doc.ensure_slot(key, SyncSlotKind::RgaList, *namespace, *list_id, 0)?;
+                    out.lists.entry(slot).or_default().push(out.accepted.len());
                     false
                 }
                 _ => self.doc.apply_record_data(&rec, now_ms)?,
@@ -339,14 +586,19 @@ impl<P: RoomPolicy> Room<P> {
                 }
                 let mut units = outcome.units;
                 units.sort_unstable_by_key(|unit| unit.ids.id.seq);
+                let proofs = match self.config.signing_key {
+                    Some(key) => accepted
+                        .iter()
+                        .map(|r| super::auth::sign_record(&key, self.config.room_id, r))
+                        .collect::<Result<Vec<_>, _>>()?,
+                    None => Vec::new(),
+                };
                 let delta = NvCrdtDelta::new(peer, fanout_vv, accepted).with_units(units);
                 let mut fanout = SyncFrame::new(
                     self.config.room_id,
-                    SyncBody::SyncDelta {
-                        room_epoch: self.room_epoch,
-                        delta,
-                    },
-                );
+                    SyncBody::SyncDelta { room_epoch: self.room_epoch, delta },
+                )
+                .with_proofs(proofs);
                 let mut bytes = fanout.encode_bytes()?;
                 if let Some(out) = applied_out.as_deref_mut() {
                     out.push(bytes.clone());
@@ -354,6 +606,12 @@ impl<P: RoomPolicy> Room<P> {
                 if let (Some(records), SyncBody::SyncDelta { delta, .. }) =
                     (outgoing, &mut fanout.body)
                 {
+                    if let Some(key) = self.config.signing_key {
+                        fanout.proofs = records
+                            .iter()
+                            .map(|r| super::auth::sign_record(&key, self.config.room_id, r))
+                            .collect::<Result<Vec<_>, _>>()?;
+                    }
                     delta.records = records;
                     bytes = fanout.encode_bytes()?;
                 }

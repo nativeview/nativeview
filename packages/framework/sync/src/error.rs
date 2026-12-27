@@ -115,6 +115,22 @@ pub enum SyncError {
     NoRandom,
     /// A text operation or offset was refused by [`nativeview_crdt::TextSeq`].
     Text(TextError),
+    /// Incoming frame exceeded the room's per-frame operation/expansion work budget.
+    FrameWorkBudgetExceeded {
+        /// Estimated work units required by the frame.
+        work: u64,
+        /// Configured per-frame work budget.
+        budget: u64,
+    },
+    /// Room document or snapshot exceeded the configured maximum byte size.
+    SnapshotTooLarge {
+        /// Encoded snapshot size in bytes.
+        bytes: usize,
+        /// Configured maximum snapshot size in bytes.
+        max_bytes: usize,
+    },
+    /// Peer was permanently retired and may no longer join or submit operations.
+    PeerRetired(PeerId),
 }
 
 impl From<CodecError> for SyncError {
@@ -201,6 +217,13 @@ impl fmt::Display for SyncError {
             Self::InvalidValue(msg) => write!(f, "invalid sync value: {msg}"),
             Self::NoRandom => f.write_str("there is no source of random numbers"),
             Self::Text(e) => write!(f, "sync text error: {e}"),
+            Self::FrameWorkBudgetExceeded { work, budget } => {
+                write!(f, "sync frame work {work} exceeds budget {budget}")
+            }
+            Self::SnapshotTooLarge { bytes, max_bytes } => {
+                write!(f, "sync snapshot {bytes}B exceeds max {max_bytes}B")
+            }
+            Self::PeerRetired(peer) => write!(f, "peer {peer} has been permanently retired"),
         }
     }
 }

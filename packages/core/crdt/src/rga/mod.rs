@@ -246,6 +246,87 @@ impl<T> RgaList<T> {
         after_id
     }
 
+    /// Removes causally stable tombstones from the list once all peers have observed `stable`.
+    ///
+    /// Preserves exact `visible_order` by only removing deleted nodes (not in `refused`) that are
+    /// causally covered by `stable` and either have no children or have a single chain of children
+    /// that can be reparented without violating RGA descending-`OpId` sibling ordering.
+    /// Returns the number of compacted tombstones.
+    pub fn compact(&mut self, stable: &VersionVector) -> usize {
+        if self.tombstones.is_empty() {
+            return 0;
+        }
+        let mut children_of: BTreeMap<Option<OpId>, Vec<OpId>> = BTreeMap::new();
+        for (&id, node) in &self.nodes {
+            children_of.entry(node.after_id).or_default().push(id);
+        }
+
+        let mut removed = 0usize;
+        let mut changed = true;
+        while changed {
+            changed = false;
+            let candidates: Vec<OpId> = self
+                .tombstones
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    if self.refused.contains(&id) || !stable.contains(id) {
+                        return false;
+                    }
+                    let del_ok = self
+                        .tombstone_ops
+                        .get(&id)
+                        .copied()
+                        .is_none_or(|op| op == OpId::ZERO || stable.contains(op));
+                    del_ok && self.nodes.contains_key(&id)
+                })
+                .collect();
+
+            for id in candidates {
+                let Some(node_after) = self.nodes.get(&id).map(|n| n.after_id) else {
+                    continue;
+                };
+                let kids = children_of.get(&Some(id)).cloned().unwrap_or_default();
+                if !kids.is_empty() {
+                    // Only reparent when no sibling on `node_after` lies between `id` and any
+                    // child's `OpId` (preserving RGA descending-OpId order).
+                    let (Some(&min_kid), Some(&max_kid)) = (kids.iter().min(), kids.iter().max())
+                    else {
+                        continue;
+                    };
+                    let lo = id.min(min_kid);
+                    let hi = id.max(max_kid);
+                    let siblings = children_of.get(&node_after).map_or(&[][..], Vec::as_slice);
+                    if siblings.iter().any(|&s| s != id && s >= lo && s <= hi) {
+                        continue;
+                    }
+                    for &kid in &kids {
+                        if let Some(knode) = self.nodes.get_mut(&kid) {
+                            knode.after_id = node_after;
+                        }
+                    }
+                    if let Some(parent_kids) = children_of.get_mut(&node_after) {
+                        parent_kids.extend(kids);
+                    }
+                    children_of.remove(&Some(id));
+                }
+                if let Some(parent_kids) = children_of.get_mut(&node_after) {
+                    parent_kids.retain(|&x| x != id);
+                }
+                self.nodes.remove(&id);
+                self.tombstones.remove(&id);
+                self.tombstone_ops.remove(&id);
+                removed += 1;
+                changed = true;
+            }
+        }
+
+        if removed > 0 {
+            self.rebuild_order();
+        }
+        removed
+    }
+
     /// Marks `target_id` as tombstoned (supports delete-before-insert arrival).
     /// Returns `true` if `target_id` was not already tombstoned.
     pub fn delete(&mut self, target_id: OpId) -> bool {

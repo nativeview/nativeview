@@ -189,6 +189,12 @@ pub struct Structure {
     covered: Vec<(Segment, Vec<Id>)>,
     /// Block of every segment that is in one.
     homes: HashMap<SegmentId, usize>,
+    /// Text keys that participate in any replacement or suggestion (excluded from O(1) text-only
+    /// incremental updates).
+    replacement_texts: std::collections::HashSet<u64>,
+    /// Segments marked hidden (`gone[s]`) that currently remain visible only because they still
+    /// contain text; if any such text becomes empty, full rebuild removes the block.
+    hidden_segments: std::collections::HashSet<SegmentId>,
 }
 
 impl Structure {
@@ -210,9 +216,17 @@ impl Structure {
         let builder = Builder::new(doc, parts, &effects, &latest, own);
         let order = builder.walk();
         let gone = builder.hidden(&latest);
+        let mut replacement_texts = std::collections::HashSet::new();
+        for r in &replacements {
+            replacement_texts.insert(log::text_of_entry(key, r.id));
+            for stretch in &r.stretches {
+                replacement_texts.insert(stretch.text);
+            }
+        }
         let mut out = Self {
             unknown_entries,
             slots: builder.standing(),
+            replacement_texts,
             ..Self::default()
         };
         out.replacements.clone_from(&replacements);
@@ -221,20 +235,68 @@ impl Structure {
         out
     }
 
+    /// Incrementally updates `self` in place when the structure log and statements are unchanged
+    /// and only the text slots in `changed_texts` were mutated. Returns `true` if updated in
+    /// O(`changed_texts.len()`), or `false` when a full [`Self::read`] is required (e.g. a
+    /// separator, replacement, or hidden/removed block was touched).
+    pub(crate) fn try_update_texts(&mut self, doc: &SyncDoc, changed_texts: &[StateKey]) -> bool {
+        for &tk in changed_texts {
+            let raw = tk.raw();
+            if self.replacement_texts.contains(&raw) {
+                return false;
+            }
+            let Some(&block_ix) = self.homes.get(&SegmentId::start(raw)) else {
+                // Text might belong to a removed block becoming visible again, or a new block.
+                return false;
+            };
+            let Some(block) = self.blocks.get_mut(block_ix) else {
+                return false;
+            };
+            let Some(seg) = block
+                .segments
+                .iter_mut()
+                .find(|s| s.id == SegmentId::start(raw))
+            else {
+                return false;
+            };
+            // Multi-segment (split) texts fall back to full read so separator offsets stay exact.
+            if seg.next.is_some() {
+                return false;
+            }
+            let text_str = doc.read_text(tk).map_or("", |t| t.as_str());
+            if text_str.contains(crate::SEPARATOR) {
+                return false;
+            }
+            if text_str.is_empty() && self.hidden_segments.contains(&seg.id) {
+                return false;
+            }
+            seg.range = 0..text_str.len();
+        }
+        true
+    }
+
     fn fill(&mut self, builder: &Builder<'_>, latest: &Latest<'_>, order: &[usize], gone: &[bool]) {
         let parts = &builder.parts.all;
         let children = builder.children();
+        let mut open_by_behind: HashMap<usize, Vec<OpenPassage>> = HashMap::new();
+        for (behind, open) in &builder.parts.open {
+            open_by_behind.entry(*behind).or_default().push(open.clone());
+        }
         for &head in order {
             let segments = builder.content(head, &children);
-            let open: Vec<OpenPassage> = builder
-                .parts
-                .open
-                .iter()
-                .filter_map(|(behind, open)| {
-                    let at = segments.iter().position(|s| s == behind)? + 1;
-                    Some(OpenPassage { at, ..open.clone() })
-                })
-                .collect();
+            let mut open: Vec<OpenPassage> = Vec::new();
+            if !open_by_behind.is_empty() {
+                for (pos, seg_ix) in segments.iter().enumerate() {
+                    if let Some(list) = open_by_behind.get(seg_ix) {
+                        for p in list {
+                            open.push(OpenPassage {
+                                at: pos + 1,
+                                ..p.clone()
+                            });
+                        }
+                    }
+                }
+            }
             let is_gone = |&s: &usize| gone[s] && parts[s].range.is_empty();
             if open.is_empty() && segments.iter().all(is_gone) {
                 self.removed.extend(segments.iter().map(|&s| parts[s].id));
@@ -242,6 +304,9 @@ impl Structure {
             }
             for &s in &segments {
                 self.homes.insert(parts[s].id, self.blocks.len());
+                if gone[s] {
+                    self.hidden_segments.insert(parts[s].id);
+                }
             }
             let id = parts[head].id;
             let attributes = latest.attributes.get(&id).into_iter().flatten();
@@ -284,6 +349,12 @@ impl Structure {
     ) {
         let mut at: HashMap<Id, usize> = HashMap::new();
         let mut at_part: HashMap<Id, u32> = HashMap::new();
+        let replacement_by_id: HashMap<Id, usize> = source
+            .replacements
+            .iter()
+            .enumerate()
+            .map(|(ix, r)| (r.id, ix))
+            .collect();
         for Logged {
             order: (_, id),
             entry,
@@ -327,7 +398,7 @@ impl Structure {
                     kind: kind.clone(),
                 },
                 Change::Replace { .. } => {
-                    let own = source.replacements.iter().position(|r| r.id == *id);
+                    let own = replacement_by_id.get(id).copied();
                     let is_joined = |id| latest.is_joined(id);
                     passage =
                         own.map_or(PassageState::Changed, |r| parts.state(source, r, is_joined));

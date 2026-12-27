@@ -8,6 +8,7 @@
 mod convert;
 mod entry;
 mod random;
+mod text;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -19,9 +20,10 @@ use crate::client::SyncClient;
 use crate::error::SyncError;
 use crate::handles::StateKey;
 use crate::spec::{
-    PeerPresence, RoomAccess, RoomDirtyEvent, RoomRefusal, RoomStatus, SetAsideText, SyncHybrid,
-    SyncListItem, SyncOpId, SyncPerson, SyncRoomHandle, SyncValue, push_sync_doc_changed,
-    push_sync_outbound_ready, push_sync_presence_changed,
+    PeerPresence, RoomAccess, RoomDirtyEvent, RoomRefusal, RoomStatus, SetAsideText,
+    SyncAnchorBias, SyncAnchorPosition, SyncHybrid, SyncListItem, SyncOpId, SyncPerson,
+    SyncRoomHandle, SyncTextAnchor, SyncTextDelta, SyncTextMarkSpan, SyncTextOp, SyncValue,
+    push_sync_doc_changed, push_sync_outbound_ready, push_sync_presence_changed,
 };
 use crate::wire::{MAX_PRESENCE_FRAME_BYTES, SyncBody, SyncFrame};
 use convert::{from_crdt_value, map_op_id, map_reason, map_status, map_sync_error, to_crdt_value};
@@ -506,5 +508,74 @@ impl SyncHybrid for DirectSyncEngine {
     fn live_room_count(&mut self) -> u32 {
         let st = self.lock_inner();
         u32::try_from(st.rooms.len()).unwrap_or(u32::MAX)
+    }
+
+    fn text_edit(
+        &mut self,
+        room: SyncRoomHandle,
+        key: &str,
+        ops: Vec<SyncTextOp>,
+        join: bool,
+        now_ms: u64,
+    ) -> Result<u64, NvModStatus> {
+        self.text_edit_impl(room, key, ops, join, now_ms)
+    }
+
+    fn text_read(&mut self, room: SyncRoomHandle, key: &str) -> Result<String, NvModStatus> {
+        self.text_read_impl(room, key)
+    }
+
+    fn text_marks(
+        &mut self,
+        room: SyncRoomHandle,
+        key: &str,
+        start: u32,
+        end: u32,
+    ) -> Result<Vec<SyncTextMarkSpan>, NvModStatus> {
+        self.text_marks_impl(room, key, start, end)
+    }
+
+    fn text_changes_since(
+        &mut self,
+        room: SyncRoomHandle,
+        key: &str,
+        since_revision: u64,
+    ) -> Result<SyncTextDelta, NvModStatus> {
+        self.text_changes_since_impl(room, key, since_revision)
+    }
+
+    fn text_anchor(
+        &mut self,
+        room: SyncRoomHandle,
+        key: &str,
+        offset: u32,
+        bias: SyncAnchorBias,
+    ) -> Result<SyncTextAnchor, NvModStatus> {
+        self.text_anchor_impl(room, key, offset, bias)
+    }
+
+    fn text_resolve_anchor(
+        &mut self,
+        room: SyncRoomHandle,
+        key: &str,
+        anchor: SyncTextAnchor,
+    ) -> Result<Option<SyncAnchorPosition>, NvModStatus> {
+        self.text_resolve_anchor_impl(room, key, anchor)
+    }
+
+    fn text_undo(&mut self, room: SyncRoomHandle, now_ms: u64) -> Result<bool, NvModStatus> {
+        self.shift_text_history(room, false, now_ms)
+    }
+
+    fn text_redo(&mut self, room: SyncRoomHandle, now_ms: u64) -> Result<bool, NvModStatus> {
+        self.shift_text_history(room, true, now_ms)
+    }
+
+    fn text_can_undo(&mut self, room: SyncRoomHandle) -> Result<bool, NvModStatus> {
+        self.text_can_undo_impl(room)
+    }
+
+    fn text_can_redo(&mut self, room: SyncRoomHandle) -> Result<bool, NvModStatus> {
+        self.text_can_redo_impl(room)
     }
 }

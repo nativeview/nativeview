@@ -12,7 +12,13 @@ mod native_bench {
     use nativeview_sync::{PeerId, RoomId, StateKey, SyncClient};
 
     /// Blocks, and how many of them have a replaced word.
-    const DOCUMENTS: [(usize, usize); 4] = [(300, 0), (300, 100), (2_000, 0), (2_000, 500)];
+    const DOCUMENTS: [(usize, usize); 5] = [
+        (300, 0),
+        (300, 100),
+        (2_000, 0),
+        (2_000, 500),
+        (3_000, 0),
+    ];
 
     /// A document where the first `rewrites` blocks have a replaced word, and as many again a
     /// suggested one.

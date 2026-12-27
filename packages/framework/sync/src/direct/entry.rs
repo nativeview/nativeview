@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use nativeview_crdt::PeerId;
+use nativeview_crdt::{History, PeerId};
 
 use super::convert::map_status;
 use crate::client::SyncClient;
@@ -16,6 +16,7 @@ pub(super) struct RoomEntry {
     pub(super) client: SyncClient,
     pub(super) key_names: HashMap<StateKey, String, SeededKeyBuildHasher>,
     pub(super) dirty_scratch: Vec<SyncSlotId>,
+    pub(super) text_history: History,
 }
 
 impl RoomEntry {
@@ -25,6 +26,7 @@ impl RoomEntry {
             client: SyncClient::new(room_id, random)?,
             key_names: HashMap::with_hasher(SeededKeyBuildHasher::new_random()),
             dirty_scratch: Vec::with_capacity(16),
+            text_history: History::new(),
         })
     }
 
