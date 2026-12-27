@@ -28,7 +28,11 @@ use super::manifest::{
     build_signed_envelope_json, normalize_base_url, resolve_notes_input,
     verify_signed_envelope_bytes, DEFAULT_EXPIRES_HOURS, MAX_MANIFEST_BYTES,
 };
-use super::sign::{resolve_private_key_der, PrivateKeySource};
+use super::sign::{resolve_private_key_der, sig_path_for, PrivateKeySource};
+use super::staging::{
+    publish_staged_generation, resolve_staged_local_rel, PublishTier, StagedFileSource,
+    StagedGeneration, StagedPublicationFile,
+};
 
 pub use compliance::{
     detect_native_binary_magic, validate_ota_asset, validate_ota_rel_path, validate_ota_wasm,
@@ -303,7 +307,11 @@ pub fn run_ota_manifest(
     validate_ota_wasm(&wasm_bytes)?;
     let (actual_wasm_sha, actual_wasm_size) =
         sha256_file_hex(&wasm_path).map_err(|e| e.to_string())?;
-    let meta_sha: String = meta.sha256.chars().map(|c| c.to_ascii_lowercase()).collect();
+    let meta_sha: String = meta
+        .sha256
+        .bytes()
+        .map(|b| if b.is_ascii_uppercase() { (b + 32) as char } else { b as char })
+        .collect();
     if !is_sha256_hex(&meta_sha)
         || actual_wasm_sha != meta_sha
         || actual_wasm_size != meta.size_bytes
@@ -326,10 +334,17 @@ pub fn run_ota_manifest(
         });
 
     let mut plan = ReleasePublicationPlan::new(app_id, &channel, &opts.version, &layout);
+    let mut staged_files: Vec<StagedPublicationFile> = Vec::new();
     let wasm_url = layout.artifact_url(wasm_filename);
+    let default_wasm_rel = if layout.versioned_artifact_dir {
+        format!("{}/{wasm_filename}", opts.version)
+    } else {
+        wasm_filename.to_owned()
+    };
+    let wasm_local_rel = resolve_staged_local_rel(plan_dir, &wasm_path, &default_wasm_rel);
     plan.upsert_entry(ReleasePublicationEntry {
         relative_path: wasm_filename.to_owned(),
-        local_path: Some(wasm_filename.to_owned()),
+        local_path: Some(wasm_local_rel.clone()),
         object_key: layout.plan_artifact_object_key(wasm_filename),
         public_url: wasm_url.clone(),
         sha256: actual_wasm_sha.clone(),
@@ -339,12 +354,51 @@ pub fn run_ota_manifest(
         arch: None,
         role: ReleaseArtifactRole::ReleaseAsset,
     })?;
+    staged_files.push(StagedPublicationFile {
+        dest_path: plan_dir.join(&wasm_local_rel),
+        source: StagedFileSource::CopyFrom(wasm_path.clone()),
+        expected_sha: actual_wasm_sha.clone(),
+        expected_size: actual_wasm_size,
+        tier: PublishTier::Immutable,
+    });
 
-    let planned_assets = assets::plan_ota_assets(opts, &layout, &mut plan)?;
+    let wasm_sig = sig_path_for(&wasm_path);
+    if wasm_sig.is_file() {
+        let sig_name = format!("{wasm_filename}.sig");
+        let default_sig_rel = if layout.versioned_artifact_dir {
+            format!("{}/{sig_name}", opts.version)
+        } else {
+            sig_name.clone()
+        };
+        let sig_local_rel = resolve_staged_local_rel(plan_dir, &wasm_sig, &default_sig_rel);
+        let (sig_sha, sig_size) = sha256_file_hex(&wasm_sig).map_err(|e| e.to_string())?;
+        plan.upsert_entry(ReleasePublicationEntry {
+            relative_path: sig_name.clone(),
+            local_path: Some(sig_local_rel.clone()),
+            object_key: layout.plan_artifact_object_key(&sig_name),
+            public_url: layout.artifact_url(&sig_name),
+            sha256: sig_sha.clone(),
+            size_bytes: sig_size,
+            immutable: true,
+            target: None,
+            arch: None,
+            role: ReleaseArtifactRole::ReleaseAsset,
+        })?;
+        staged_files.push(StagedPublicationFile {
+            dest_path: plan_dir.join(&sig_local_rel),
+            source: StagedFileSource::CopyFrom(wasm_sig),
+            expected_sha: sig_sha,
+            expected_size: sig_size,
+            tier: PublishTier::Immutable,
+        });
+    }
+
+    let planned_assets = assets::plan_ota_assets(opts, plan_dir, &layout, &mut plan)?;
     let audited_asset_count = planned_assets.audited_asset_count;
     let assets_url = planned_assets.assets_url;
     let assets_sha256 = planned_assets.assets_sha256;
     let assets_size_bytes = planned_assets.assets_size_bytes;
+    staged_files.extend(planned_assets.staged_files);
 
     let mut modules: BTreeSet<String> = meta.required_modules.into_iter().collect();
     for m in &opts.extra_required_modules {
@@ -420,27 +474,35 @@ pub fn run_ota_manifest(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("ota-manifest.json");
+    let ota_sha = sha256_bytes_hex(manifest_json.as_bytes());
+    let ota_size = manifest_json.len() as u64;
     plan.upsert_entry(ReleasePublicationEntry {
         relative_path: ota_fname.to_owned(),
         local_path: Some(ota_fname.to_owned()),
         object_key: layout.plan_feed_object_key(ota_fname),
         public_url: layout.feed_url(ota_fname),
-        sha256: sha256_bytes_hex(manifest_json.as_bytes()),
-        size_bytes: manifest_json.len() as u64,
+        sha256: ota_sha.clone(),
+        size_bytes: ota_size,
         immutable: false,
         target: None,
         arch: None,
         role: ReleaseArtifactRole::ReleaseAsset,
     })?;
+    staged_files.push(StagedPublicationFile {
+        dest_path: opts.out.clone(),
+        source: StagedFileSource::Bytes(manifest_json.as_bytes().to_vec()),
+        expected_sha: ota_sha,
+        expected_size: ota_size,
+        tier: PublishTier::FinalFeed,
+    });
 
     if !opts.dry_run {
-        ReleasePublicationPlan::validate_dir_compatible(plan_dir, app_id, &channel, &opts.version)?;
-        fs::create_dir_all(plan_dir)
-            .map_err(|e| format!("failed to create '{}': {e}", plan_dir.display()))?;
-        assets::stage_planned_ota_assets(plan_dir, &planned_assets.staged_copies)?;
-        plan.upsert_and_write(plan_dir)?;
-        fs::write(&opts.out, manifest_json.as_bytes())
-            .map_err(|e| format!("failed to write '{}': {e}", opts.out.display()))?;
+        publish_staged_generation(StagedGeneration {
+            plan_dir,
+            candidate_plan: &plan,
+            files: staged_files,
+            verify_all_candidate_entries_staged: true,
+        })?;
     }
 
     Ok(OtaManifestReport {

@@ -9,6 +9,7 @@
 //! 3. Read-only and credential-bearing fields (`fileUploadUrl`, `status`, `statusDetails`, `id`,
 //!    etc.) are stripped via [`payload::WritableStoreSubmission`] before `PUT .../submissions/{id}`.
 
+pub(crate) mod manifest;
 pub(crate) mod payload;
 
 #[cfg(test)]
@@ -33,7 +34,7 @@ use super::{
 };
 
 use payload::{
-    inspect_msix_arch_coverage, update_submission_packages, MsixArchCoverage,
+    inspect_msix_package, update_submission_packages, MsixPackageDescriptor,
     WritableStoreSubmission,
 };
 
@@ -313,9 +314,9 @@ fn deploy_microsoft_store_inner(
     let cfg = resolve_ms_store_config(opts, env)?;
     let artifacts = select_msix_artifacts(&opts.artifacts)?;
     // Fail closed BEFORE making any Partner Center API call if any package/bundle cannot be
-    // inspected for exact architecture coverage.
+    // inspected for exact identity, architecture, and target device family coverage.
     for art in &artifacts {
-        let _ = inspect_msix_arch_coverage(art)?;
+        let _ = inspect_msix_package(art)?;
     }
     let access_token = fetch_entra_access_token(&provider.login_base, &cfg, opts, transport)?;
     let secrets = [&cfg.client_secret, &access_token];
@@ -509,30 +510,24 @@ impl DeployProvider for MicrosoftStoreDeployProvider {
             "preserve existing pending submission and abort if one exists (--replace-pending=false)"
         };
 
-        let mut incoming: Vec<(MsixArchCoverage, &DeployArtifact)> = Vec::with_capacity(artifacts.len());
+        let mut incoming: Vec<(MsixPackageDescriptor, &DeployArtifact)> =
+            Vec::with_capacity(artifacts.len());
         for &a in &artifacts {
-            incoming.push((inspect_msix_arch_coverage(a)?, a));
+            incoming.push((inspect_msix_package(a)?, a));
         }
         let added_desc: Vec<String> = incoming
             .iter()
-            .map(|(cov, a)| format!("{} ({})", a.filename, cov.describe()))
+            .map(|(desc, a)| format!("{} ({})", a.filename, desc.describe()))
             .collect();
         let mut arches = std::collections::BTreeSet::new();
-        for (cov, _) in &incoming {
-            match cov {
-                MsixArchCoverage::Single(k) => {
-                    arches.insert(k.as_str());
-                }
-                MsixArchCoverage::Bundle(set) => {
-                    for k in set {
-                        arches.insert(k.as_str());
-                    }
-                }
+        for (desc, _) in &incoming {
+            for k in desc.arches() {
+                arches.insert(k.as_str());
             }
         }
         let arch_list: Vec<&str> = arches.into_iter().collect();
         let replace_scope = format!(
-            "replace only existing packages matching arch [{}]; keep all other architectures and bundles",
+            "replace only existing packages matching compatible identity, target device family, and arch [{}]; keep all other architectures, families, and bundles",
             arch_list.join(", ")
         );
 

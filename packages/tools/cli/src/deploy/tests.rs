@@ -467,8 +467,12 @@ fn invalid_nativeview_toml_surfaces_parse_error_in_deploy_and_release_commands()
 }
 
 #[test]
-fn deploy_init_web_only_and_mobile_only_omit_native_manifest_and_export_path_immediately() {
-    for platforms in [vec!["web".to_owned()], vec!["ios".to_owned(), "android".to_owned()]] {
+fn deploy_init_web_only_and_web_mobile_emit_publication_plan_and_export_path_immediately() {
+    for (platforms, expect_sw) in [
+        (vec!["web".to_owned()], true),
+        (vec!["web".to_owned(), "ios".to_owned()], true),
+        (vec!["ios".to_owned(), "android".to_owned()], false),
+    ] {
         let yaml = render_release_workflow(&DeployInitOptions {
             platforms,
             channels: vec![DeployChannel::Github],
@@ -477,16 +481,11 @@ fn deploy_init_web_only_and_mobile_only_omit_native_manifest_and_export_path_imm
             output_path: None,
         })
         .unwrap();
-        // Bootstrap step must export PATH in the SAME step BEFORE invoking `nv --version`!
-        let export_idx = yaml
-            .find("export PATH=\"$(pwd)/target/release:$PATH\"")
-            .expect("bootstrap must export PATH immediately");
-        let ver_idx = yaml.find("nv --version").expect("bootstrap must invoke nv --version");
+        let export_idx = yaml.find("export PATH=\"$(pwd)/target/release:$PATH\"").unwrap();
+        let ver_idx = yaml.find("nv --version").unwrap();
         assert!(export_idx < ver_idx, "PATH export must precede nv --version");
-        assert!(
-            !yaml.contains("nv release manifest"),
-            "Web-only / mobile-only workflow must NOT invoke `nv release manifest`:\n{yaml}"
-        );
+        assert!(yaml.contains("nv release manifest"), "every workflow must generate publication plan:\n{yaml}");
+        assert_eq!(yaml.contains("--sw-manifest dist/web/pwa"), expect_sw, "{yaml}");
         assert!(yaml.contains("duplicate artifact filename"), "staging must detect filename collisions");
     }
 }

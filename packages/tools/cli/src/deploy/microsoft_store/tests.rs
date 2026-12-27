@@ -12,15 +12,19 @@ use crate::build::package::zip::{write_zip_entries, ZipCompression, ZipEntryInpu
 use crate::net::{HttpBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
 
 use super::payload::{
-    classify_msix_arch, inspect_msix_arch_coverage, update_submission_packages, MsixArchKey,
+    classify_msix_arch, inspect_msix_package, update_submission_packages, MsixArchKey,
     WritableStoreSubmission, READ_ONLY_SUBMISSION_FIELDS,
 };
 use super::MicrosoftStoreDeployProvider;
 use super::super::{DeployArtifact, DeployOptions, DeployProvider};
 
-fn write_test_msix(path: &Path, arch: &str) {
+fn write_test_msix_with_meta(path: &Path, identity: &str, arch: &str, tdfs: &[&str]) {
+    let deps: String = tdfs
+        .iter()
+        .map(|t| format!(r#"<TargetDeviceFamily Name="{t}" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0"/>"#))
+        .collect();
     let xml = format!(
-        r#"<?xml version="1.0"?><Package><Identity Name="Acme.App" Publisher="CN=Acme" Version="2.0.0.0" ProcessorArchitecture="{arch}"/></Package>"#
+        r#"<?xml version="1.0"?><Package><Identity Name="{identity}" Publisher="CN=Acme" Version="2.0.0.0" ProcessorArchitecture="{arch}"/><Dependencies>{deps}</Dependencies></Package>"#
     );
     write_zip_entries(
         &[ZipEntryInput {
@@ -34,12 +38,22 @@ fn write_test_msix(path: &Path, arch: &str) {
     .expect("write test msix zip");
 }
 
-fn write_test_msixbundle(path: &Path, arches: &[&str]) {
+fn write_test_msix(path: &Path, arch: &str) {
+    write_test_msix_with_meta(path, "Acme.App", arch, &["Windows.Desktop"]);
+}
+
+fn write_test_msixbundle_with_meta(path: &Path, identity: &str, arches: &[&str], tdfs: &[&str]) {
+    let deps: String = tdfs
+        .iter()
+        .map(|t| format!(r#"<TargetDeviceFamily Name="{t}" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0"/>"#))
+        .collect();
     let pkgs: String = arches
         .iter()
         .map(|a| format!(r#"<Package Type="application" Architecture="{a}" FileName="app_{a}.msix"/>"#))
         .collect();
-    let xml = format!(r#"<?xml version="1.0"?><Bundle><Packages>{pkgs}</Packages></Bundle>"#);
+    let xml = format!(
+        r#"<?xml version="1.0"?><Bundle><Identity Name="{identity}" Publisher="CN=Acme" Version="2.0.0.0"/><Dependencies>{deps}</Dependencies><Packages>{pkgs}</Packages></Bundle>"#
+    );
     write_zip_entries(
         &[ZipEntryInput {
             path: "AppxMetadata/AppxBundleManifest.xml".to_owned(),
@@ -50,6 +64,10 @@ fn write_test_msixbundle(path: &Path, arches: &[&str]) {
         path,
     )
     .expect("write test msixbundle zip");
+}
+
+fn write_test_msixbundle(path: &Path, arches: &[&str]) {
+    write_test_msixbundle_with_meta(path, "Acme.App", arches, &["Windows.Desktop"]);
 }
 
 fn ms_env() -> MapEnv {
@@ -108,7 +126,7 @@ fn microsoft_store_preserves_pending_submission_by_default_and_replaces_only_wit
     assert!(plan_txt.contains("replace_pending=false"), "{plan_txt}");
     assert!(plan_txt.contains("preserve existing pending submission"), "{plan_txt}");
     assert!(plan_txt.contains("Acme_2.0.0_x64.msix (x64)"), "{plan_txt}");
-    assert!(plan_txt.contains("replace only existing packages matching arch [x64]"), "{plan_txt}");
+    assert!(plan_txt.contains("arch [x64]"), "{plan_txt}");
     assert!(plan_txt.contains("keep all other architectures"), "{plan_txt}");
 }
 
@@ -145,8 +163,8 @@ fn microsoft_store_replaces_only_matching_arch_and_strips_readonly_fields_on_put
                 "pricing": {"priceId": "Free"},
                 "listings": {"en-us": {"baseListing": {"title": "Acme"}}},
                 "applicationPackages": [
-                    {"fileName": "Acme_1.0.0_x64.msix", "architecture": "x64", "fileStatus": "Uploaded"},
-                    {"fileName": "Acme_1.0.0_arm64.msix", "architecture": "arm64", "fileStatus": "Uploaded"}
+                    {"fileName": "Acme_1.0.0_x64.msix", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "architecture": "x64", "fileStatus": "Uploaded"},
+                    {"fileName": "Acme_1.0.0_arm64.msix", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "architecture": "arm64", "fileStatus": "Uploaded"}
                 ]
             }),
             vec![],
@@ -200,8 +218,8 @@ fn msixbundle_replaces_only_provably_covered_packages_and_writable_wrapper_strip
         "fileUploadUrl": "https://blob.core.windows.net/x.zip?sig=TOPSECRET",
         "status": "PendingCommit",
         "applicationPackages": [
-            {"fileName": "Acme_1.0.0_x64.msix", "architecture": "x64", "fileStatus": "Uploaded"},
-            {"fileName": "Acme_1.0.0_arm64.msix", "architecture": "arm64", "fileStatus": "Uploaded"}
+            {"fileName": "Acme_1.0.0_x64.msix", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "architecture": "x64", "fileStatus": "Uploaded"},
+            {"fileName": "Acme_1.0.0_arm64.msix", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "architecture": "arm64", "fileStatus": "Uploaded"}
         ]
     });
     let diff = update_submission_packages(&mut sub, false, &[&art], None).unwrap();
@@ -271,7 +289,7 @@ fn microsoft_store_fails_closed_on_corrupt_bundle_and_never_deletes_uncovered_ar
     let corrupt_bundle = dir.path().join("Acme-corrupt.msixbundle");
     fs::write(&corrupt_bundle, b"NOT-A-ZIP-CORRUPT-BUNDLE").unwrap();
     let corrupt_art = DeployArtifact::from_path(&corrupt_bundle).unwrap();
-    let corrupt_err = inspect_msix_arch_coverage(&corrupt_art).unwrap_err();
+    let corrupt_err = inspect_msix_package(&corrupt_art).unwrap_err();
     assert!(corrupt_err.contains("fail-closed") || corrupt_err.contains("valid ZIP"), "{corrupt_err}");
 
     let mut corrupt_opts = DeployOptions::new(NvManifest::default(), "com.acme.app", "Acme", "2.0.0");
@@ -299,7 +317,7 @@ fn microsoft_store_fails_closed_on_corrupt_bundle_and_never_deletes_uncovered_ar
     )
     .unwrap();
     let missing_err =
-        inspect_msix_arch_coverage(&DeployArtifact::from_path(&empty_manifest_bundle).unwrap())
+        inspect_msix_package(&DeployArtifact::from_path(&empty_manifest_bundle).unwrap())
             .unwrap_err();
     assert!(missing_err.contains("AppxBundleManifest.xml"), "{missing_err}");
 
@@ -328,9 +346,9 @@ fn microsoft_store_fails_closed_on_corrupt_bundle_and_never_deletes_uncovered_ar
     let mut sub2 = json!({
         "id": "sub-partial-bundle",
         "applicationPackages": [
-            {"fileName": "Acme_1.0.0_x64.msix", "architecture": "x64", "fileStatus": "Uploaded"},
-            {"fileName": "Acme_1.0.0_arm64.msix", "architecture": "arm64", "fileStatus": "Uploaded"},
-            {"fileName": "Acme_1.0.0.msixbundle", "architectures": ["x64", "arm64"], "fileStatus": "Uploaded"}
+            {"fileName": "Acme_1.0.0_x64.msix", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "architecture": "x64", "fileStatus": "Uploaded"},
+            {"fileName": "Acme_1.0.0_arm64.msix", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "architecture": "arm64", "fileStatus": "Uploaded"},
+            {"fileName": "Acme_1.0.0.msixbundle", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "architectures": ["x64", "arm64"], "fileStatus": "Uploaded"}
         ]
     });
     let diff2 = update_submission_packages(&mut sub2, false, &[&bundle_art], None).unwrap();
@@ -359,7 +377,7 @@ fn microsoft_store_refuses_same_filename_partial_arch_bundle_and_unrecognized_bu
     let mut sub = json!({
         "id": "sub-same-name-partial",
         "applicationPackages": [
-            {"fileName": "Acme.msixbundle", "architectures": ["x64", "arm64"], "fileStatus": "Uploaded"}
+            {"fileName": "Acme.msixbundle", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "architectures": ["x64", "arm64"], "fileStatus": "Uploaded"}
         ]
     });
     let err = update_submission_packages(&mut sub, false, &[&x64_art], None).unwrap_err();
@@ -374,7 +392,7 @@ fn microsoft_store_refuses_same_filename_partial_arch_bundle_and_unrecognized_bu
     let mut opaque_sub = json!({
         "id": "sub-same-name-opaque",
         "applicationPackages": [
-            {"fileName": "Acme.msixbundle", "fileStatus": "Uploaded"}
+            {"fileName": "Acme.msixbundle", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "fileStatus": "Uploaded"}
         ]
     });
     let opaque_err =
@@ -390,7 +408,7 @@ fn microsoft_store_refuses_same_filename_partial_arch_bundle_and_unrecognized_bu
     let mut full_sub = json!({
         "id": "sub-same-name-full",
         "applicationPackages": [
-            {"fileName": "Acme.msixbundle", "architectures": ["x64", "arm64"], "fileStatus": "Uploaded"}
+            {"fileName": "Acme.msixbundle", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "architectures": ["x64", "arm64"], "fileStatus": "Uploaded"}
         ]
     });
     let diff = update_submission_packages(&mut full_sub, false, &[&full_art], None).unwrap();
@@ -401,7 +419,92 @@ fn microsoft_store_refuses_same_filename_partial_arch_bundle_and_unrecognized_bu
     let bad_arch_bundle = dir.path().join("Acme-unknown-arch.msixbundle");
     write_test_msixbundle(&bad_arch_bundle, &["x64", "riscv64"]);
     let bad_err =
-        inspect_msix_arch_coverage(&DeployArtifact::from_path(&bad_arch_bundle).unwrap())
+        inspect_msix_package(&DeployArtifact::from_path(&bad_arch_bundle).unwrap())
             .unwrap_err();
     assert!(bad_err.contains("riscv64") && bad_err.contains("fail-closed"), "{bad_err}");
+}
+
+#[test]
+fn microsoft_store_scopes_replacement_by_package_identity_target_family_and_strict_metadata() {
+    // Unrecognized explicit architecture token MUST return Unknown (never fall back to filename `_x64`).
+    assert_eq!(
+        classify_msix_arch(Some("mips64"), "Acme_1.0.0_x64.msix"),
+        MsixArchKey::Unknown
+    );
+    assert_eq!(
+        classify_msix_arch(Some("riscv64"), "Acme_1.0.0_arm64.msix"),
+        MsixArchKey::Unknown
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let app_x64_desktop = dir.path().join("AcmeApp_2.0.0_x64.msix");
+    let companion_arm64_desktop = dir.path().join("AcmeCompanion_2.0.0_arm64.msix");
+    let app_x64_xbox = dir.path().join("AcmeApp_2.0.0_xbox_x64.msix");
+    write_test_msix_with_meta(&app_x64_desktop, "Acme.App", "x64", &["Windows.Desktop"]);
+    write_test_msix_with_meta(&companion_arm64_desktop, "Acme.Companion", "arm64", &["Windows.Desktop"]);
+    write_test_msix_with_meta(&app_x64_xbox, "Acme.App", "x64", &["Windows.Xbox"]);
+
+    let art_app_x64 = DeployArtifact::from_path(&app_x64_desktop).unwrap();
+    let art_comp_arm64 = DeployArtifact::from_path(&companion_arm64_desktop).unwrap();
+    let art_app_xbox = DeployArtifact::from_path(&app_x64_xbox).unwrap();
+
+    let mut sub = json!({
+        "id": "sub-p0-11",
+        "applicationPackages": [
+            {"fileName": "OldApp_x64_desktop.msix", "packageFullName": "Acme.App_1.0.0.0_x64__8wekyb3d8bbwe", "targetDeviceFamilies": [{"name": "Windows.Desktop", "minVersion": "10.0.17763.0"}], "architecture": "x64", "fileStatus": "Uploaded"},
+            {"fileName": "OldCompanion_x64_desktop.msix", "packageIdentityName": "Acme.Companion", "targetDeviceFamilies": ["Windows.Desktop"], "architecture": "x64", "fileStatus": "Uploaded"},
+            {"fileName": "OldApp_dual.msixbundle", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "architectures": ["x64", "arm64"], "fileStatus": "Uploaded"},
+            {"fileName": "OldApp_x64_universal.msix", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Universal"], "architecture": "x64", "fileStatus": "Uploaded"},
+            {"fileName": "OldApp_x64_desktop_and_xbox.msix", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop", "Windows.Xbox"], "architecture": "x64", "fileStatus": "Uploaded"},
+            {"fileName": "OldApp_bad_arch_x64.msix", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "architecture": "mips64", "fileStatus": "Uploaded"},
+            {"fileName": "OldApp_no_tdf_x64.msix", "packageIdentityName": "Acme.App", "architecture": "x64", "fileStatus": "Uploaded"},
+            {"fileName": "OldApp_no_id_x64.msix", "targetDeviceFamilies": ["Windows.Desktop"], "architecture": "x64", "fileStatus": "Uploaded"},
+            {"fileName": "OldApp_no_arch_x64.msix", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop"], "fileStatus": "Uploaded"}
+        ]
+    });
+
+    let diff = update_submission_packages(
+        &mut sub,
+        false,
+        &[&art_app_x64, &art_comp_arm64, &art_app_xbox],
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        diff.replaced,
+        vec![
+            "OldApp_x64_desktop.msix (x64)",
+            "OldApp_x64_desktop_and_xbox.msix (x64)",
+        ]
+    );
+    assert_eq!(diff.kept.len(), 7, "expected 7 incompatible/incomplete packages kept: {diff:?}");
+    let pkgs = sub["applicationPackages"].as_array().unwrap();
+    assert_eq!(pkgs[0]["fileStatus"], json!("PendingDelete"));
+    assert_eq!(pkgs[1]["fileStatus"], json!("Uploaded"));
+    assert_eq!(pkgs[2]["fileStatus"], json!("Uploaded"));
+    assert_eq!(pkgs[3]["fileStatus"], json!("Uploaded"));
+    assert_eq!(pkgs[4]["fileStatus"], json!("PendingDelete"));
+    assert_eq!(pkgs[5]["fileStatus"], json!("Uploaded"));
+    assert_eq!(pkgs[6]["fileStatus"], json!("Uploaded"));
+    assert_eq!(pkgs[7]["fileStatus"], json!("Uploaded"));
+    assert_eq!(pkgs[8]["fileStatus"], json!("Uploaded"));
+
+    // Without incoming Xbox package, existing [Desktop+Xbox] MUST be kept!
+    let mut sub_partial_tdf = json!({
+        "id": "sub-partial-tdf",
+        "applicationPackages": [
+            {"fileName": "OldApp_x64_desktop_and_xbox.msix", "packageIdentityName": "Acme.App", "targetDeviceFamilies": ["Windows.Desktop", "Windows.Xbox"], "architecture": "x64", "fileStatus": "Uploaded"}
+        ]
+    });
+    let diff_partial =
+        update_submission_packages(&mut sub_partial_tdf, false, &[&art_app_x64], None).unwrap();
+    assert!(diff_partial.replaced.is_empty());
+    assert_eq!(sub_partial_tdf["applicationPackages"][0]["fileStatus"], json!("Uploaded"));
+
+    // Incoming MSIX without TargetDeviceFamily MUST fail closed!
+    let no_tdf_msix = dir.path().join("NoTdf_x64.msix");
+    write_test_msix_with_meta(&no_tdf_msix, "Acme.App", "x64", &[]);
+    let no_tdf_err =
+        inspect_msix_package(&DeployArtifact::from_path(&no_tdf_msix).unwrap()).unwrap_err();
+    assert!(no_tdf_err.contains("TargetDeviceFamily") && no_tdf_err.contains("fail-closed"), "{no_tdf_err}");
 }

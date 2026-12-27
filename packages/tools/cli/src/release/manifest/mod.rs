@@ -27,6 +27,10 @@ use super::layout::{
     ReleaseArtifactRole, ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
 };
 use super::sign::{resolve_private_key_der, sig_path_for, SHA256SUMS_FILENAME};
+use super::staging::{
+    publish_staged_generation, PublishTier, StagedFileSource, StagedGeneration,
+    StagedPublicationFile,
+};
 
 pub use discover::canonical_target_platform;
 pub use types::{
@@ -332,10 +336,7 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         );
     }
 
-    if platforms.is_empty() {
-        return Err("no native update artifacts found to include in latest.json".to_owned());
-    }
-
+    let has_native_platforms = !platforms.is_empty();
     let payload = NativeManifestPayload {
         version: version.clone(),
         sequence: opts.sequence,
@@ -348,52 +349,67 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         platforms,
     };
 
-    let payload_compact = serde_json::to_string(&payload)
-        .map_err(|e| format!("failed to serialize native manifest payload: {e}"))?;
-    let (manifest_json, signed, key_id) = if let Some(ref der) = key_der {
-        let (env_json, kid) = build_signed_envelope_json(
-            NATIVE_MANIFEST_DOMAIN,
-            &payload_compact,
-            der,
-            opts.key_id.as_deref(),
-        )?;
-        (env_json, true, Some(kid))
+    let mut staged: Vec<StagedPublicationFile> = Vec::new();
+    let (manifest_json, signed, key_id) = if has_native_platforms {
+        let payload_compact = serde_json::to_string(&payload)
+            .map_err(|e| format!("failed to serialize native manifest payload: {e}"))?;
+        let (json, is_signed, kid) = if let Some(ref der) = key_der {
+            let (env_json, kid) = build_signed_envelope_json(
+                NATIVE_MANIFEST_DOMAIN,
+                &payload_compact,
+                der,
+                opts.key_id.as_deref(),
+            )?;
+            (env_json, true, Some(kid))
+        } else {
+            let mut pretty = serde_json::to_string_pretty(&payload)
+                .map_err(|e| format!("failed to serialize native manifest: {e}"))?;
+            pretty.push('\n');
+            if pretty.len() > MAX_MANIFEST_BYTES {
+                return Err(format!(
+                    "manifest ({} bytes) exceeds MAX_MANIFEST_BYTES ({MAX_MANIFEST_BYTES} bytes)",
+                    pretty.len()
+                ));
+            }
+            (pretty, false, None)
+        };
+        let latest_filename = opts
+            .out
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("latest.json");
+        let latest_sha = sha256_bytes_hex(json.as_bytes());
+        let latest_size = json.len() as u64;
+        plan.upsert_entry(ReleasePublicationEntry {
+            relative_path: latest_filename.to_owned(),
+            local_path: Some(latest_filename.to_owned()),
+            object_key: layout.plan_feed_object_key(latest_filename),
+            public_url: layout.feed_url(latest_filename),
+            sha256: latest_sha.clone(),
+            size_bytes: latest_size,
+            immutable: false,
+            target: None,
+            arch: None,
+            role: ReleaseArtifactRole::ReleaseAsset,
+        })?;
+        staged.push(StagedPublicationFile {
+            dest_path: opts.out.clone(),
+            source: StagedFileSource::Bytes(json.as_bytes().to_vec()),
+            expected_sha: latest_sha,
+            expected_size: latest_size,
+            tier: PublishTier::FinalFeed,
+        });
+        (json, is_signed, kid)
     } else {
-        let mut pretty = serde_json::to_string_pretty(&payload)
-            .map_err(|e| format!("failed to serialize native manifest: {e}"))?;
-        pretty.push('\n');
-        if pretty.len() > MAX_MANIFEST_BYTES {
-            return Err(format!(
-                "manifest ({} bytes) exceeds MAX_MANIFEST_BYTES ({MAX_MANIFEST_BYTES} bytes)",
-                pretty.len()
-            ));
-        }
-        (pretty, false, None)
+        (String::new(), false, None)
     };
-
-    let latest_filename = opts
-        .out
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("latest.json");
-    plan.upsert_entry(ReleasePublicationEntry {
-        relative_path: latest_filename.to_owned(),
-        local_path: Some(latest_filename.to_owned()),
-        object_key: layout.plan_feed_object_key(latest_filename),
-        public_url: layout.feed_url(latest_filename),
-        sha256: sha256_bytes_hex(manifest_json.as_bytes()),
-        size_bytes: manifest_json.len() as u64,
-        immutable: false,
-        target: None,
-        arch: None,
-        role: ReleaseArtifactRole::ReleaseAsset,
-    })?;
 
     let sparkle_path = feeds::emit_sparkle_feed(
         opts,
         &all_artifacts,
         &layout,
         &mut plan,
+        &mut staged,
         app_name.as_deref(),
         &version,
         published_at,
@@ -407,20 +423,36 @@ pub fn run_manifest(opts: &ManifestOptions, env: &dyn EnvLookup) -> Result<Manif
         &all_artifacts,
         &layout,
         &mut plan,
+        &mut staged,
         Some(resolved_app_id.as_str()),
         &version,
     )?;
 
     let sw_manifest_path = match &opts.sw_manifest {
         Some(sw) => Some(feeds::emit_sw_manifest_feed(
-            opts, sw, &layout, &mut plan, &channel, &version,
+            opts,
+            sw,
+            &layout,
+            &mut plan,
+            &mut staged,
+            &resolved_app_id,
+            &channel,
+            &version,
         )?),
         None => None,
     };
 
+    if !has_native_platforms && plan.files.is_empty() && sw_manifest_path.is_none() {
+        return Err("no native update artifacts or publication deliverables found to publish".to_owned());
+    }
+
     if !opts.dry_run {
-        plan.upsert_and_write(plan_dir)?;
-        feeds::write_text_file(&opts.out, &manifest_json)?;
+        publish_staged_generation(StagedGeneration {
+            plan_dir,
+            candidate_plan: &plan,
+            files: staged,
+            verify_all_candidate_entries_staged: false,
+        })?;
     }
 
     Ok(ManifestReport {

@@ -2,7 +2,7 @@
 //! `nv release ota`.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use nativeview_assets::AssetManifest;
 use nativeview_hash::hex_lower;
@@ -11,23 +11,20 @@ use crate::release::crypto::sha256_file_hex;
 use crate::release::layout::{
     ReleaseArtifactRole, ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
 };
+use crate::release::sign::sig_path_for;
+use crate::release::staging::{
+    resolve_staged_local_rel, PublishTier, StagedFileSource, StagedPublicationFile,
+};
 
 use super::compliance::{self, validate_ota_rel_path, MAX_OTA_ASSET_BYTES};
 use super::OtaManifestOptions;
-
-pub(super) struct StagedOtaAssetCopy {
-    pub source_path: PathBuf,
-    pub local_rel: String,
-    pub expected_sha: String,
-    pub expected_size: u64,
-}
 
 pub(super) struct PlannedOtaAssets {
     pub assets_url: Option<String>,
     pub assets_sha256: Option<String>,
     pub assets_size_bytes: u64,
     pub audited_asset_count: usize,
-    pub staged_copies: Vec<StagedOtaAssetCopy>,
+    pub staged_files: Vec<StagedPublicationFile>,
 }
 
 struct PlannedOtaAssetDest {
@@ -112,6 +109,7 @@ fn resolve_ota_asset_destination(
 
 pub(super) fn plan_ota_assets(
     opts: &OtaManifestOptions,
+    plan_dir: &Path,
     layout: &ReleasePublicationLayout,
     plan: &mut ReleasePublicationPlan,
 ) -> Result<PlannedOtaAssets, String> {
@@ -125,7 +123,7 @@ pub(super) fn plan_ota_assets(
             assets_sha256: None,
             assets_size_bytes: 0,
             audited_asset_count,
-            staged_copies: Vec::new(),
+            staged_files: Vec::new(),
         });
     };
 
@@ -176,7 +174,7 @@ pub(super) fn plan_ota_assets(
         .unwrap_or("assets.nvmanifest");
     let a_url = layout.artifact_url(fname);
 
-    let mut staged_copies = Vec::new();
+    let mut staged_files = Vec::new();
     let audited_asset_count = if let Some(assets_dir) = &opts.assets_dir {
         let audited = compliance::audit_ota_assets_dir_against_manifest(assets_dir, &decoded)?;
         let count = audited.len();
@@ -202,11 +200,12 @@ pub(super) fn plan_ota_assets(
                     arch: None,
                     role: ReleaseArtifactRole::ReleaseAsset,
                 })?;
-                staged_copies.push(StagedOtaAssetCopy {
-                    source_path: asset.source_path,
-                    local_rel: dest.local_rel,
+                staged_files.push(StagedPublicationFile {
+                    dest_path: plan_dir.join(&dest.local_rel),
+                    source: StagedFileSource::CopyFrom(asset.source_path),
                     expected_sha: asset.sha256,
                     expected_size: asset.size_bytes,
+                    tier: PublishTier::Immutable,
                 });
             }
         }
@@ -246,9 +245,16 @@ pub(super) fn plan_ota_assets(
         decoded.entries().len()
     };
 
+    let default_manifest_rel = if layout.versioned_artifact_dir {
+        format!("{}/{fname}", opts.version)
+    } else {
+        fname.to_owned()
+    };
+    let manifest_local_rel =
+        resolve_staged_local_rel(plan_dir, assets_manifest_path, &default_manifest_rel);
     plan.upsert_entry(ReleasePublicationEntry {
         relative_path: fname.to_owned(),
-        local_path: None,
+        local_path: Some(manifest_local_rel.clone()),
         object_key: layout.plan_artifact_object_key(fname),
         public_url: a_url.clone(),
         sha256: sha.clone(),
@@ -258,52 +264,50 @@ pub(super) fn plan_ota_assets(
         arch: None,
         role: ReleaseArtifactRole::ReleaseAsset,
     })?;
+    staged_files.push(StagedPublicationFile {
+        dest_path: plan_dir.join(&manifest_local_rel),
+        source: StagedFileSource::CopyFrom(assets_manifest_path.clone()),
+        expected_sha: sha.clone(),
+        expected_size: manifest_file_size,
+        tier: PublishTier::Immutable,
+    });
+
+    let manifest_sig = sig_path_for(assets_manifest_path);
+    if manifest_sig.is_file() {
+        let sig_name = format!("{fname}.sig");
+        let default_sig_rel = if layout.versioned_artifact_dir {
+            format!("{}/{sig_name}", opts.version)
+        } else {
+            sig_name.clone()
+        };
+        let sig_local_rel = resolve_staged_local_rel(plan_dir, &manifest_sig, &default_sig_rel);
+        let (sig_sha, sig_size) = sha256_file_hex(&manifest_sig).map_err(|e| e.to_string())?;
+        plan.upsert_entry(ReleasePublicationEntry {
+            relative_path: sig_name.clone(),
+            local_path: Some(sig_local_rel.clone()),
+            object_key: layout.plan_artifact_object_key(&sig_name),
+            public_url: layout.artifact_url(&sig_name),
+            sha256: sig_sha.clone(),
+            size_bytes: sig_size,
+            immutable: true,
+            target: None,
+            arch: None,
+            role: ReleaseArtifactRole::ReleaseAsset,
+        })?;
+        staged_files.push(StagedPublicationFile {
+            dest_path: plan_dir.join(&sig_local_rel),
+            source: StagedFileSource::CopyFrom(manifest_sig),
+            expected_sha: sig_sha,
+            expected_size: sig_size,
+            tier: PublishTier::Immutable,
+        });
+    }
 
     Ok(PlannedOtaAssets {
         assets_url: Some(a_url),
         assets_sha256: Some(sha),
         assets_size_bytes: total_asset_bytes,
         audited_asset_count,
-        staged_copies,
+        staged_files,
     })
-}
-
-pub(super) fn stage_planned_ota_assets(
-    plan_dir: &Path,
-    copies: &[StagedOtaAssetCopy],
-) -> Result<(), String> {
-    for copy in copies {
-        let dst_path = plan_dir.join(&copy.local_rel);
-        if let Some(parent) = dst_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-        }
-        let same_file = matches!(
-            (fs::canonicalize(&copy.source_path), fs::canonicalize(&dst_path)),
-            (Ok(a), Ok(b)) if a == b
-        );
-        if !same_file {
-            fs::copy(&copy.source_path, &dst_path).map_err(|e| {
-                format!(
-                    "failed to stage OTA asset '{}' -> '{}': {e}",
-                    copy.source_path.display(),
-                    dst_path.display()
-                )
-            })?;
-        }
-        let (actual_sha, actual_size) = sha256_file_hex(&dst_path).map_err(|e| {
-            format!("failed verifying staged OTA asset '{}': {e}", dst_path.display())
-        })?;
-        if actual_sha != copy.expected_sha || actual_size != copy.expected_size {
-            return Err(format!(
-                "staged OTA asset '{}' verification failed (expected size={} sha256={}, actual size={} sha256={})",
-                dst_path.display(),
-                copy.expected_size,
-                copy.expected_sha,
-                actual_size,
-                actual_sha
-            ));
-        }
-    }
-    Ok(())
 }

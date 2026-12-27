@@ -346,7 +346,7 @@ impl HttpTransport for ZipInspectingTransport {
 
 fn write_minimal_msix_zip(path: &Path, arch: &str) -> Vec<u8> {
     let xml = format!(
-        r#"<?xml version="1.0"?><Package><Identity Name="Acme.App" Publisher="CN=Acme" Version="1.0.0.0" ProcessorArchitecture="{arch}"/></Package>"#
+        r#"<?xml version="1.0"?><Package><Identity Name="Acme.App" Publisher="CN=Acme" Version="1.0.0.0" ProcessorArchitecture="{arch}"/><Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.22621.0"/></Dependencies></Package>"#
     );
     write_zip_entries(
         &[ZipEntryInput {
@@ -411,7 +411,13 @@ fn microsoft_store_public_submission_bundles_msix_preserves_pricing_and_commits(
                     "en-us": {"baseListing": {"title": "Acme"}}
                 },
                 "applicationPackages": [
-                    {"fileName": "Acme_0.9.0_x64.msix", "fileStatus": "Uploaded"}
+                    {
+                        "fileName": "Acme_0.9.0_x64.msix",
+                        "fileStatus": "Uploaded",
+                        "packageIdentityName": "Acme.App",
+                        "architecture": "x64",
+                        "targetDeviceFamilies": ["Windows.Desktop"]
+                    }
                 ]
             }),
             vec![],

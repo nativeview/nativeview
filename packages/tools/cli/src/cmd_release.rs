@@ -54,16 +54,27 @@ fn resolve_key_source(
     None
 }
 
-type InferredManifestDefaults = (Option<String>, Option<String>, Option<String>, Option<String>);
+struct InferredManifestDefaults {
+    base_url: Option<String>,
+    channel: Option<String>,
+    ota_channel: Option<String>,
+    app_id: Option<String>,
+    sw_cache_prefix: Option<String>,
+}
 
 fn infer_manifest_defaults(cwd: &Path) -> Result<InferredManifestDefaults, String> {
     let manifest = NvManifest::load_for_dir(cwd)
         .map_err(|e| format!("failed to parse nativeview.toml: {e}"))?;
-    let base_url = manifest.updater.endpoints.first().and_then(|endpoint| {
-        let (parent, _) = endpoint.rsplit_once('/')?;
-        (parent.starts_with("https://") || parent.starts_with("http://"))
-            .then(|| parent.to_owned())
-    });
+    let base_url = manifest
+        .updater
+        .endpoints
+        .first()
+        .or_else(|| manifest.updater.ota.endpoints.first())
+        .and_then(|endpoint| {
+            let (parent, _) = endpoint.rsplit_once('/')?;
+            (parent.starts_with("https://") || parent.starts_with("http://"))
+                .then(|| parent.to_owned())
+        });
     let has_manifest_file = cwd.join("nativeview.toml").is_file();
     let app_id = manifest
         .app
@@ -73,9 +84,23 @@ fn infer_manifest_defaults(cwd: &Path) -> Result<InferredManifestDefaults, Strin
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
     let channel = has_manifest_file.then(|| manifest.updater.channel.clone());
-    let ota_channel = has_manifest_file
-        .then(|| manifest.updater.ota.channel.clone().unwrap_or_else(|| manifest.updater.channel.clone()));
-    Ok((base_url, channel, ota_channel, app_id))
+    let ota_channel = has_manifest_file.then(|| {
+        manifest
+            .updater
+            .ota
+            .channel
+            .clone()
+            .unwrap_or_else(|| manifest.updater.channel.clone())
+    });
+    let sw_cache_prefix = manifest
+        .package
+        .web
+        .sw_cache_prefix
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Ok(InferredManifestDefaults { base_url, channel, ota_channel, app_id, sw_cache_prefix })
 }
 
 fn find_web_pwa_dir(inputs: &[PathBuf]) -> Option<PathBuf> {
@@ -311,11 +336,10 @@ pub(crate) fn run_release_command(
                     return Err(format!("artifact input does not exist: '{}'", item.display()));
                 }
             }
-            let (inferred_base_url, manifest_channel, _, manifest_app_id) =
-                infer_manifest_defaults(cwd)?;
+            let defaults = infer_manifest_defaults(cwd)?;
             let resolved_base_url = match base_url {
                 Some(u) => u,
-                None => inferred_base_url.ok_or_else(|| {
+                None => defaults.base_url.ok_or_else(|| {
                     "`nv release manifest` requires `--base-url <HTTPS_URL>` (or `[updater].endpoints` in nativeview.toml)"
                         .to_owned()
                 })?,
@@ -325,12 +349,12 @@ pub(crate) fn run_release_command(
             // rejects any explicit flag contradiction.
             let resolved_channel = match channel {
                 Some(explicit) => Some(explicit),
-                None if package_manifests.is_empty() => manifest_channel,
+                None if package_manifests.is_empty() => defaults.channel,
                 None => None,
             };
             let resolved_app_id = match app_id {
                 Some(explicit) => Some(explicit),
-                None if package_manifests.is_empty() => manifest_app_id,
+                None if package_manifests.is_empty() => defaults.app_id,
                 None => None,
             };
             let key_source = resolve_key_source(private_key.as_deref(), env, true);
@@ -375,7 +399,7 @@ pub(crate) fn run_release_command(
                         out: out_dir.join("sw-manifest.json"),
                         web_dir,
                         base_url: None,
-                        cache_prefix: None,
+                        cache_prefix: defaults.sw_cache_prefix,
                     })
                 }
                 None => None,
@@ -407,14 +431,21 @@ pub(crate) fn run_release_command(
                 env,
             )?;
 
-            let mut out = format!(
-                "Emitted release manifest v{} (seq={}, signed={}, platforms={})\n  latest       {}\n",
-                report.payload.version,
-                report.payload.sequence,
-                report.signed,
-                report.payload.platforms.len(),
-                report.manifest_path.display(),
-            );
+            let mut out = if report.manifest_json.is_empty() {
+                format!(
+                    "Emitted release publication plan v{} (seq={}, platforms=0)\n",
+                    report.payload.version, report.payload.sequence,
+                )
+            } else {
+                format!(
+                    "Emitted release manifest v{} (seq={}, signed={}, platforms={})\n  latest       {}\n",
+                    report.payload.version,
+                    report.payload.sequence,
+                    report.signed,
+                    report.payload.platforms.len(),
+                    report.manifest_path.display(),
+                )
+            };
             if let Some(ref sp) = report.sparkle_path {
                 out.push_str(&format!("  sparkle      {}\n", sp.display()));
             }
@@ -448,10 +479,10 @@ pub(crate) fn run_release_command(
             out,
             dry_run,
         }) => {
-            let (_, _, manifest_ota_channel, manifest_app_id) = infer_manifest_defaults(cwd)?;
-            let resolved_ota_channel = channel.or(manifest_ota_channel);
+            let defaults = infer_manifest_defaults(cwd)?;
+            let resolved_ota_channel = channel.or(defaults.ota_channel);
             let resolved_app_id = app_id
-                .or(manifest_app_id)
+                .or(defaults.app_id)
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
