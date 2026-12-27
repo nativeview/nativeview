@@ -1,0 +1,26 @@
+[package]
+name = "nativeview-search"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "In-memory full-text search and faceted filters for lists and documents: typo-tolerant, accent-folding, with highlight ranges and counts."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "search", "full-text", "facets", "fuzzy"]
+categories = ["text-processing", "gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

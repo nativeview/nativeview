@@ -4,6 +4,7 @@ members = [
     "packages/nativeview",
     "packages/core/hash",
     "packages/framework/hybrid-web",
+    "packages/framework/search",
     "packages/framework/timer",
     "packages/framework/tui-app",
     "packages/core/codec",
