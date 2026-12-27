@@ -436,11 +436,15 @@ Installs editable, copy-in Rust UI components, reactive hooks, OKLCH theme packs
 | `--diff` | `false` | Print line diffs against existing local files without writing to disk |
 | `--dry-run` | `false` | Print planned file writes and `mod.rs` updates without modifying disk |
 | `--force` | `false` | Overwrite existing local files instead of refusing with a conflict error |
+| `--update` | `false` | Three-way merge specified copied item(s) (or all copied items when none are named) against the latest upstream version using `[ui.copied.*]` and `.nativeview/bases/` |
+| `--update-all` | `false` | Three-way merge every copied item recorded under `[ui.copied.*]` in `nativeview.toml` |
 
-```bash title="Install built-in components, blocks, and namespaced registry items"
+```bash title="Install, diff, and three-way update built-in components, blocks, and namespaced registry items"
 cargo nv add --list
 cargo nv add button card dialog auth-card theme-shadcn-zinc
 cargo nv add @acme/billing-card --diff
+cargo nv add button --update
+cargo nv add --update-all --diff
 cargo nv add https://registry.example.com/items/invoice-table.json --dry-run
 ```
 
@@ -465,6 +469,7 @@ headers = { Authorization = "Bearer ${ACME_REGISTRY_TOKEN}" }
 
 - **`[ui].preset`** accepts `"precision"`, `"shadcn"`, `"editorial"`, `"soft"`, `"high-contrast"`, or any validated `nv1:...` `ThemePresetCode`.
 - **`[ui.registries]`** namespaces must start with `@` (`@lowercase-alphanumeric-dash`). Targets support `{name}` URL templates, base URLs (`<base>/<item>.json`), local directories (`<dir>/<item>.json` or `<dir>/registry.json`), and HTTP `headers` with `${ENV_VAR}` placeholders expanded at fetch time.
+- **`[ui.copied.<key>]`** is maintained automatically by `nv add` and Studio copy-on-first-edit (`crate`, `version`, `item`, `kind`, `base_hash`, `files`, optional `source` for third-party registries, optional `ui_crate` for umbrella-crate apps, and optional `file_hashes` for multi-file items), paired with content-addressed base snapshots under `.nativeview/bases/<hash>.rs`. Commit `.nativeview/bases/` if teammates need offline three-way merges on fresh clones; if a snapshot is absent, `nv add --update-all` continues processing remaining items, reports every missing base, and exits non-zero so you can inspect with `nv add <item> --diff` or re-baseline with `nv add <item> --force`. Running `nv add --update` (or `nv add --update --diff` to preview without writing) performs a three-way Myers merge `(base, local, upstream)`, updating `version` and `base_hash` on clean merges or writing `<<<<<<< local` / `=======` / `>>>>>>> upstream` conflict markers and exiting non-zero on overlapping changes (refusing re-runs until markers are resolved).
 
 ### Built-In Catalog (44 Items)
 
