@@ -12,7 +12,14 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use nativeview_store::NodeId;
+use nativeview_abi::num::write_f32;
+use nativeview_store::{Length, NodeId, NodeStore};
+use nativeview_tables::tables::{CalcTable, Layout, LayoutRef, Position};
+
+use crate::ResolvedNodeStyle;
+use crate::css::{
+    CalcTables, canonical_f32, write_compact_length_with_calc, write_pct, write_px,
+};
 
 /// Live CSS property-value pairs keyed by `(system_id, node_id)`.
 type InlineDeclMap = HashMap<(u64, NodeId), Vec<(&'static str, String)>>;
@@ -174,6 +181,129 @@ pub fn format_usize_ascii(mut v: usize, buf: &mut [u8; 20]) -> &str {
     core::str::from_utf8(&buf[pos..]).unwrap_or("0")
 }
 
+/// Returns `(width_stretched, height_stretched)` when `layout` uses `position: absolute | fixed`
+/// with opposing insets (`left`+`right` / `top`+`bottom`), non-auto margins, and an `auto` axis
+/// size. HTML replaced elements (`<canvas>`) otherwise collapse to their intrinsic `300x150` size
+/// under CSS 2.1 §10.3.8 / §10.6.5 instead of stretching across the inset rect like native layout.
+#[inline]
+#[must_use]
+pub fn inset_stretched_axes(layout: LayoutRef<'_>) -> (bool, bool) {
+    if !matches!(layout.position(), Position::Absolute | Position::Fixed) {
+        return (false, false);
+    }
+    let w = layout.width().is_auto()
+        && !layout.inset_left().is_auto()
+        && !layout.inset_right().is_auto()
+        && !layout.margin_left().is_auto()
+        && !layout.margin_right().is_auto();
+    let h = layout.height().is_auto()
+        && !layout.inset_top().is_auto()
+        && !layout.inset_bottom().is_auto()
+        && !layout.margin_top().is_auto()
+        && !layout.margin_bottom().is_auto();
+    (w, h)
+}
+
+fn write_signed_inset_term(len: Length, calc_table: CalcTables<'_>, out: &mut String) -> bool {
+    if len.is_auto() || len.is_intrinsic_keyword() {
+        return false;
+    }
+    if len.is_calc() {
+        out.push_str(" - ");
+        write_compact_length_with_calc(len, calc_table, out);
+        return true;
+    }
+    let v = canonical_f32(len.value());
+    if v == 0.0 {
+        return false;
+    }
+    if v < 0.0 {
+        out.push_str(" + ");
+        let mag = -v;
+        if len.is_points() {
+            write_px(mag, out);
+        } else if len.is_percent() {
+            write_pct(mag, out);
+        } else if let Some(unit) = len.container_unit() {
+            write_f32(out, mag);
+            out.push_str(unit.css_suffix());
+        } else if let Some(unit) = len.viewport_unit() {
+            write_f32(out, mag);
+            out.push_str(unit.css_suffix());
+        } else {
+            return false;
+        }
+    } else {
+        out.push_str(" - ");
+        write_compact_length_with_calc(len, calc_table, out);
+    }
+    true
+}
+
+fn write_inset_axis_size_decl(
+    prop: &str,
+    terms: [Length; 4],
+    calc_table: CalcTables<'_>,
+    out: &mut String,
+) {
+    let mut sub = String::new();
+    for len in terms {
+        write_signed_inset_term(len, calc_table, &mut sub);
+    }
+    out.push_str(prop);
+    if sub.is_empty() {
+        out.push_str("100%;");
+    } else {
+        out.push_str("calc(100%");
+        out.push_str(&sub);
+        out.push_str(");");
+    }
+}
+
+/// Emits a `@layer nv-base` sizing rule (`width:100%` / `calc(100% - ...)`, same for `height`)
+/// when a replaced `<canvas>` node relies on `position: absolute | fixed` opposing insets with
+/// `auto` width/height, matching native Yoga/Taffy layout without overriding higher-layer rules.
+pub fn push_replaced_inset_size_rule(
+    store: &NodeStore,
+    node: NodeId,
+    out: &mut ResolvedNodeStyle,
+) {
+    let Some(l) = store.try_row::<Layout>(node) else {
+        return;
+    };
+    let (stretch_w, stretch_h) = inset_stretched_axes(l);
+    if !stretch_w && !stretch_h {
+        return;
+    }
+    let calc_table = CalcTables::single(
+        if !nativeview_tables::usage::calc_exprs_used() || l.calc_exprs().is_none() {
+            None
+        } else {
+            store.resource::<CalcTable>(l.calc_exprs())
+        },
+    );
+    let mut decls = String::with_capacity(48);
+    if stretch_w {
+        write_inset_axis_size_decl(
+            "width:",
+            [l.inset_left(), l.inset_right(), l.margin_left(), l.margin_right()],
+            calc_table,
+            &mut decls,
+        );
+    }
+    if stretch_h {
+        write_inset_axis_size_decl(
+            "height:",
+            [l.inset_top(), l.inset_bottom(), l.margin_top(), l.margin_bottom()],
+            calc_table,
+            &mut decls,
+        );
+    }
+    if !decls.is_empty() {
+        out.push_hashed_base_class_rule("nv-rbox-", decls);
+    }
+}
+
 /// Returns the browser window's `devicePixelRatio` clamped to `[1.0, 4.0]`.
 #[cfg(target_arch = "wasm32")]
 #[inline]
@@ -184,4 +314,98 @@ pub fn current_clamped_dpr() -> f64 {
         .filter(|d| d.is_finite() && *d > 0.0)
         .unwrap_or(1.0)
         .clamp(1.0, 4.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_store::ChangeSet;
+
+    fn resolve_rule(edit: impl FnOnce(&mut nativeview_store::Transaction<'_>, NodeId)) -> Option<String> {
+        let mut store = NodeStore::new();
+        let node = {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            edit(&mut tx, n);
+            tx.commit_into(&mut ChangeSet::default());
+            n
+        };
+        let mut style = ResolvedNodeStyle::default();
+        push_replaced_inset_size_rule(&store, node, &mut style);
+        style.base_class_rules.pop().map(|(_, decls)| decls.into_owned())
+    }
+
+    #[test]
+    fn replaced_inset_size_rule_covers_zero_asymmetric_negative_margins_and_opt_outs() {
+        assert_eq!(
+            resolve_rule(|tx, n| {
+                tx.edit::<Layout>(n)
+                    .position(Position::Absolute)
+                    .inset_top(Length::points(0.0))
+                    .inset_right(Length::points(0.0))
+                    .inset_bottom(Length::points(0.0))
+                    .inset_left(Length::points(0.0));
+            })
+            .as_deref(),
+            Some("width:100%;height:100%;")
+        );
+
+        assert_eq!(
+            resolve_rule(|tx, n| {
+                tx.edit::<Layout>(n)
+                    .position(Position::Absolute)
+                    .inset_top(Length::points(-12.0))
+                    .inset_right(Length::points(8.0))
+                    .inset_bottom(Length::points(-12.0))
+                    .inset_left(Length::percent(10.0))
+                    .margin_left(Length::points(4.0));
+            })
+            .as_deref(),
+            Some("width:calc(100% - 10% - 8px - 4px);height:calc(100% + 12px + 12px);")
+        );
+
+        // Explicit width stretches height only; margin:auto opts out so CSS centering still works.
+        assert_eq!(
+            resolve_rule(|tx, n| {
+                tx.edit::<Layout>(n)
+                    .position(Position::Fixed)
+                    .width(Length::points(200.0))
+                    .inset_top(Length::points(0.0))
+                    .inset_bottom(Length::points(0.0))
+                    .inset_left(Length::points(0.0))
+                    .inset_right(Length::points(0.0));
+            })
+            .as_deref(),
+            Some("height:100%;")
+        );
+
+        assert_eq!(
+            resolve_rule(|tx, n| {
+                tx.edit::<Layout>(n)
+                    .position(Position::Absolute)
+                    .inset_top(Length::points(0.0))
+                    .inset_right(Length::points(0.0))
+                    .inset_bottom(Length::points(0.0))
+                    .inset_left(Length::points(0.0))
+                    .margin_left(Length::AUTO)
+                    .margin_right(Length::AUTO)
+                    .margin_top(Length::AUTO)
+                    .margin_bottom(Length::AUTO);
+            }),
+            None
+        );
+
+        assert_eq!(
+            resolve_rule(|tx, n| {
+                tx.edit::<Layout>(n)
+                    .position(Position::Relative)
+                    .inset_top(Length::points(0.0))
+                    .inset_right(Length::points(0.0))
+                    .inset_bottom(Length::points(0.0))
+                    .inset_left(Length::points(0.0));
+            }),
+            None
+        );
+    }
 }

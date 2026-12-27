@@ -22,7 +22,7 @@ use crate::gl_context::{
 };
 use nativeview_backend_web::table_system::reduced_motion::prefers_reduced_motion;
 use nativeview_backend_web::table_system::css_lock::{
-    current_clamped_dpr, resolve_logical_size, should_skip_hidden_resize,
+    current_clamped_dpr, inset_stretched_axes, resolve_logical_size, should_skip_hidden_resize,
 };
 use crate::watcher::{
     nv_web_shader_arm_raf, nv_web_shader_disarm_raf,
@@ -491,9 +491,13 @@ pub(crate) fn render_shader_dom(system_id: u64, el: &Element, store: &NodeStore,
         if l.height().is_points() && l.height().value().is_finite() && l.height().value() > 0.0 {
             explicit_h = Some(f64::from(l.height().value()));
         }
+        let (w_stretched, h_stretched) = inset_stretched_axes(l);
         crate::SHADER_LOCKS.with(|locks| {
-            for (prop, auto) in [("width", l.width().is_auto()), ("height", l.height().is_auto())] {
-                if !auto && locks.has(system_id, node, prop) {
+            for (prop, constrained) in [
+                ("width", !l.width().is_auto() || w_stretched),
+                ("height", !l.height().is_auto() || h_stretched),
+            ] {
+                if constrained && locks.has(system_id, node, prop) {
                     locks.remove(system_id, node, &canvas, prop);
                 }
             }

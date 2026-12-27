@@ -8,8 +8,10 @@
 use core::fmt::Write as _;
 use std::sync::Arc;
 
-use nativeview_backend_web::table_system::css_lock::format_usize_ascii;
-use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_backend_web::table_system::css_lock::{
+    format_usize_ascii, push_replaced_inset_size_rule,
+};
+use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_gpu_canvas::{GpuSurface, GpuSurfaceFrameHub};
 use nativeview_media_fit::{compute_placement, ImageFit, ImagePlacement};
 use nativeview_resources::external_frame::FramePixelFormat;
@@ -163,7 +165,10 @@ impl WebTableSystem for GpuSurfaceWebSystem {
 
     #[inline]
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::STRUCTURAL_CSS
+        WebTableCaps::TAG
+            | WebTableCaps::STYLE
+            | WebTableCaps::SSR_ATTRS
+            | WebTableCaps::STRUCTURAL_CSS
     }
 
     #[inline]
@@ -174,6 +179,18 @@ impl WebTableSystem for GpuSurfaceWebSystem {
     #[inline]
     fn watched_slots(&self) -> TableSet {
         TableSet(Layout::slot().bit())
+    }
+
+    fn resolve_style(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        _id_scope: Option<&str>,
+        out: &mut ResolvedNodeStyle,
+    ) {
+        if store.try_row::<GpuSurface>(node).is_some() {
+            push_replaced_inset_size_rule(store, node, out);
+        }
     }
 
     fn write_structural_css(

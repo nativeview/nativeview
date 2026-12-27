@@ -266,3 +266,41 @@ fn hidpi_css_lock_prevents_auto_axis_growth_loop_and_declares_inline_css_cap() {
     assert!(!css_lock::should_skip_hidden_resize(true, 0.0, 0.0));
     assert_eq!(css_lock::resolve_logical_size(0.0, 0.0, Some(120.0), None), (120.0, 150.0));
 }
+
+#[test]
+fn absolute_inset_shader_canvas_emits_base_layer_stretch_size() {
+    use nativeview_store::Length;
+    use nativeview_tables::tables::{Layout, Position};
+
+    let mut web = WebBackend::new();
+    web.register_table_system(ShaderWebSystem::new());
+
+    let mut store = NodeStore::new();
+    {
+        let mut tx = store.tx();
+        let n = ShaderView::custom(ShaderSource::glsl_es300(
+            "#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main() { fragColor = vec4(0.0); }",
+        ))
+        .clip_to_bounds(false)
+        .create(&mut tx);
+        tx.edit::<Layout>(n)
+            .position(Position::Absolute)
+            .inset_top(Length::points(0.0))
+            .inset_right(Length::points(0.0))
+            .inset_bottom(Length::points(0.0))
+            .inset_left(Length::points(0.0));
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut ChangeSet::default());
+    }
+    let ssr = web.render_ssr(&store);
+    assert!(
+        ssr.style_css.contains("@layer nv-base{") && ssr.style_css.contains("width:100%;height:100%;"),
+        "absolute inset:0 shader <canvas> must stretch via @layer nv-base instead of HTML 300x150 default: {}",
+        ssr.style_css
+    );
+    assert!(
+        !ssr.style_css.contains("background:"),
+        "custom shader must remain transparent: {}",
+        ssr.style_css
+    );
+}

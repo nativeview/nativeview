@@ -13,7 +13,9 @@ use core::fmt::Write as _;
 #[cfg(target_arch = "wasm32")]
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use nativeview_backend_web::table_system::css_lock::format_usize_ascii;
+use nativeview_backend_web::table_system::css_lock::{
+    format_usize_ascii, push_replaced_inset_size_rule,
+};
 #[cfg(any(target_arch = "wasm32", test))]
 use nativeview_backend_web::table_system::css_lock::LiveInlineCss;
 use nativeview_backend_web::{
@@ -115,6 +117,7 @@ impl WebTableSystem for ShaderWebSystem {
         let Some(row) = store.try_row::<Shader>(node) else {
             return;
         };
+        push_replaced_inset_size_rule(store, node, out);
         let mut decls = String::with_capacity(128);
         if row.preset().is_builtin() {
             let uniforms = store.resource::<ShaderUniforms>(row.uniforms());
