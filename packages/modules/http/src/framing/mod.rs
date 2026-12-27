@@ -16,9 +16,7 @@ use crate::streaming::body::PreparedBody;
 use crate::url::{ParsedUrl, validate_header_name, validate_header_value};
 
 pub(crate) use decode::{ContentEncoding, Decoder};
-pub(crate) use response::{
-    classify_response_body, exchange_http1_buffered, read_body, read_response_head,
-};
+pub(crate) use response::{classify_response_body, read_body, read_response_head};
 pub(crate) use wire::{
     BodyFraming, BodyState, COMPRESSED_BODY_SLACK_BYTES, GuardedWriter, IoGuard, RawCap, WireRead,
     clamp_len, downcast_http_io_err, into_http_err, wrap_http_io_err,

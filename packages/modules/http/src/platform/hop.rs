@@ -15,11 +15,9 @@ use crate::spec::{AuthChallenge, HttpAuthChallengeKind, HttpClientIdentity};
 use crate::ssrf::SchemePolicy;
 use crate::url::ParsedUrl;
 
-use super::challenges::{Answer, Credential, strongest};
+use super::challenges::{Answer, Credential, MAX_AUTH_ATTEMPTS, strongest};
 use super::{Asker, Connection, Exchange, Fault, Hop, Platform, PlatformBody, Upload};
 
-/// Attempts to authenticate to one side before the caller gets its refusal.
-const MAX_AUTH_ATTEMPTS: u32 = 5;
 /// Repetitions the platform may ask for before the connection counts as lost.
 const MAX_RESENDS: u32 = 3;
 
@@ -100,7 +98,7 @@ impl Platform {
         connect_timeout: Duration,
         metrics: &mut MetricsTracker,
         mut on_progress: Option<&mut UploadProgress<'_>>,
-    ) -> Result<(ParsedResponseHead, PlatformBody), HttpError> {
+    ) -> Result<(ParsedResponseHead, PlatformBody, bool), HttpError> {
         let guard = params.guard;
         guard.check()?;
         let target = params.parsed;
@@ -228,7 +226,10 @@ impl Platform {
                 return Err(refused(format_args!("HTTP {}", head.status)));
             }
             metrics.add_connection(&connection, proxy.is_some());
-            return Ok((head, PlatformBody(exchange)));
+            let authenticated = logins.origin.current.is_some()
+                || logins.proxy.current.is_some()
+                || matches!(identity, Some(Some(_)));
+            return Ok((head, PlatformBody(exchange), authenticated));
         }
     }
 

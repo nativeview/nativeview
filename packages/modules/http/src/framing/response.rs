@@ -1,10 +1,9 @@
 //! HTTP/1.1 response head parser, body framing classifier, and buffered exchange driver.
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, Read};
 
 use crate::error::HttpError;
 use crate::policy::{MAX_HEADER_LINE_BYTES, MAX_RESPONSE_HEADERS};
-use crate::pool::TransportStream;
 use crate::session::metrics::MetricsTracker;
 use crate::spec::{HttpHeader, HttpProtocol};
 
@@ -12,7 +11,7 @@ use super::decode::{ContentEncoding, Decoder, parse_content_encoding};
 use super::wire::{
     BodyFraming, BodyRead, BodyState, COMPRESSED_BODY_SLACK_BYTES, RawCap, WireRead,
 };
-use super::{ExchangeParams, ParsedResponseHead, RawResponse, send_and_read_head, trim_crlf};
+use super::{ExchangeParams, ParsedResponseHead, RawResponse, trim_crlf};
 
 /// Maximum number of interim `1xx` responses tolerated before the final `>= 200` status.
 const MAX_INTERIM_RESPONSES: usize = 8;
@@ -249,17 +248,6 @@ pub(crate) fn classify_response_body(
         BodyFraming::UntilEof
     };
     Ok((framing, encoding))
-}
-
-/// Executes one buffered HTTP/1.1 exchange on a pooled `BufReader<TransportStream>`.
-pub(crate) fn exchange_http1_buffered(
-    reader: &mut BufReader<TransportStream>,
-    params: &ExchangeParams<'_>,
-    metrics: &mut MetricsTracker,
-    on_upload_progress: Option<&mut dyn FnMut(u64, Option<u64>)>,
-) -> Result<RawResponse, HttpError> {
-    let head = send_and_read_head(reader, params, metrics, on_upload_progress)?;
-    read_body(reader, head, params, metrics)
 }
 
 /// Reads the body that belongs to `head` into memory.

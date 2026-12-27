@@ -141,7 +141,7 @@ impl HttpClient {
                 guard,
             };
 
-            let raw = self.hop_buffered(
+            let (raw, authenticated) = self.hop_buffered(
                 &params,
                 timeouts.connect,
                 &mut metrics,
@@ -189,7 +189,8 @@ impl HttpClient {
                 continue;
             }
 
-            if raw.status == 304
+            if !authenticated
+                && raw.status == 304
                 && let (Some(stale), Some(cache)) = (revalidation_stale.take(), self.cache.as_ref())
             {
                 let not_mod = HttpResponse {
@@ -225,6 +226,7 @@ impl HttpClient {
             };
             // A redirected response describes the redirect target, not the requested URL.
             if let Some(ref cache) = self.cache
+                && !authenticated
                 && (hop == 0 || !is_cacheable_method(req))
             {
                 cache.store_with_headers(
@@ -357,8 +359,8 @@ impl HttpClient {
                 guard,
             };
 
-            let (mut parsed_head, carrier) =
-                self.hop_head(&params, timeouts.connect, &mut metrics)?;
+            let (mut parsed_head, carrier, _) =
+                self.hop_head(&params, timeouts.connect, &mut metrics, None)?;
 
             if let Some(ref jar) = self.cookies {
                 jar.store_response_headers(&current, &parsed_head.headers);

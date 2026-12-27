@@ -5,6 +5,14 @@
 //! disk downloads/uploads, pure-Rust `SseStream` (`EventSource`) and `NdjsonStream` adapters,
 //! RFC 9111 HTTP caching, RFC 6265 cookie jar management, W3C trace propagation, and per-phase
 //! [`HttpTransactionMetrics`] wired into `http::devtools`.
+//!
+//! ## Authentication and shared cookies
+//!
+//! Use `HttpClient::with_auth_handler` to answer a Basic challenge on the request worker. Check the challenge kind, host, port and realm before returning `AuthResponse::Basic`. Return `Decline` to read the refusal or `Cancel` to end the request. Each hop allows up to five replies per side. One-shot uploads are never repeated. Use HTTPS for origin credentials.
+//!
+//! Sessions created through the Rust Direct service emit `auth_challenge` and accept `respond_auth_challenge`. Session zero stays noninteractive by default. With the `https` feature, the Rust client can also check a host's leaf SPKI digest after normal certificate validation and use an unencrypted PKCS#8 client identity with a PEM certificate chain.
+//!
+//! A host can pass the WebView's shared `Arc<CookieJar>` to `DirectHttpEngine::with_webview_cookie_jar`. Only sessions explicitly requesting `SharedWithWebView` participate. Without a host jar, the Rust engine refuses that mode. Ephemeral and persistent sessions keep their own jars.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -76,7 +84,7 @@ pub use cache::{CacheLookup, CookieJar, HttpCacheStore, parse_http_date_ms};
 #[cfg(all(feature = "https", not(target_arch = "wasm32")))]
 pub use client::tls_config_with_roots;
 #[cfg(not(target_arch = "wasm32"))]
-pub use client::{HttpClient, HttpClientConfig};
+pub use client::{AuthResponse, HttpClient, HttpClientConfig};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     DevToolsHttpClient, HttpDevToolsRecorder, HttpFaultConfig, HttpTraceEntry, HttpTraceInput,

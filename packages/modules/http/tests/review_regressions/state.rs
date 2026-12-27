@@ -2,7 +2,7 @@
 //! P0 #4 (HTTP-date UTF-8 panic), P1 #7 (transfer atomicity, 206 Content-Range, 416, duplicate ID,
 //! nonced temps, quiet-socket pause, paused cancel cleanup, upload payload bytes),
 //! P1 #8 (RFC 9111 cache 206/Range/effective Vary/cross-origin redirect/disk cap & zero-mem Vary),
-//! P1 #9 (create_session fail-closed, Manual redirect, auth_challenges=false),
+//! P1 #9 (create_session fail-closed, Manual redirect, auth challenges),
 //! P1 #10 (close_session(0) no side effects & buffered inflight cancel),
 //! and P1 #12 (RFC 6265 Secure enforcement, token/octet validation, host_only key, creation_seq).
 
@@ -330,7 +330,7 @@ fn p1_7_transfer_atomicity_206_range_416_dup_id_quiet_pause_cancel_and_upload_by
 
 #[test]
 fn p1_9_and_p1_10_session_fail_closed_manual_redirect_and_close_session_isolation() {
-    assert!(!rust_engine_capabilities().auth_challenges);
+    assert!(rust_engine_capabilities().auth_challenges);
 
     let mut engine = DirectHttpEngine::new();
 
@@ -341,7 +341,11 @@ fn p1_9_and_p1_10_session_fail_closed_manual_redirect_and_close_session_isolatio
         spki_sha256_pins: vec![vec![0u8; 32]],
         include_subdomains: false,
     });
-    assert_eq!(engine.create_session(c_pin), Err(NvModStatus::Unsupported));
+    if cfg!(feature = "https") {
+        assert!(engine.create_session(c_pin).is_ok());
+    } else {
+        assert_eq!(engine.create_session(c_pin), Err(NvModStatus::Unsupported));
+    }
 
     let mut c_mtls = default_session_config();
     c_mtls.tls.client_identity = Some(HttpClientIdentity::OsKeystoreAlias("id".into()));

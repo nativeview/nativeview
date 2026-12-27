@@ -16,6 +16,9 @@ use crate::spec::{
 
 use super::Asker;
 
+/// Maximum retries for each protection space on one hop.
+pub(crate) const MAX_AUTH_ATTEMPTS: u32 = 5;
+
 /// Longest wait for an answer of the app.
 const MAX_PATIENCE: Duration = Duration::from_secs(30);
 
@@ -102,7 +105,10 @@ impl Challenges {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         challenge.challenge_id = id;
         self.open().insert(id, None);
-        let _ = push_http_auth_challenge(challenge);
+        if push_http_auth_challenge(challenge) != NvModStatus::Ok {
+            self.open().remove(&id);
+            return Ok(Answer::Decline);
+        }
         let decision = self.wait(id, Instant::now() + patience, guard);
         self.open().remove(&id);
         let Some(decision) = decision? else {
@@ -136,8 +142,8 @@ impl Challenges {
         let mut open = self.open();
         loop {
             guard.check()?;
-            if let Some(decision) = open.get_mut(&id).and_then(Option::take) {
-                return Ok(Some(decision));
+            if open.get(&id).is_some_and(Option::is_some) {
+                return Ok(open.remove(&id).flatten());
             }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -179,20 +185,30 @@ impl Challenges {
     }
 }
 
+/// A supported Basic offer, even when the server also advertises other schemes.
+pub(crate) fn basic_realm(headers: &[HttpHeader], asker: Asker) -> Option<Option<String>> {
+    offered(headers, asker)
+        .find(|(scheme, _)| scheme.eq_ignore_ascii_case("basic"))
+        .map(|(_, realm)| realm)
+}
+
+fn offered(headers: &[HttpHeader], asker: Asker) -> impl Iterator<Item = (String, Option<String>)> {
+    let name = match asker {
+        Asker::Origin => "www-authenticate",
+        Asker::Proxy => "proxy-authenticate",
+    };
+    headers
+        .iter()
+        .filter(move |h| h.name.eq_ignore_ascii_case(name))
+        .flat_map(|h| offers(&h.value))
+}
+
 /// The strongest scheme `asker` offers in a `401` or `407` and its realm.
 pub(crate) fn strongest(
     headers: &[HttpHeader],
     asker: Asker,
 ) -> Option<(HttpAuthChallengeKind, Option<String>)> {
-    let name = match asker {
-        Asker::Origin => "www-authenticate",
-        Asker::Proxy => "proxy-authenticate",
-    };
-    let offers: Vec<(String, Option<String>)> = headers
-        .iter()
-        .filter(|h| h.name.eq_ignore_ascii_case(name))
-        .flat_map(|h| offers(&h.value))
-        .collect();
+    let offers: Vec<_> = offered(headers, asker).collect();
     [
         ("negotiate", HttpAuthChallengeKind::Negotiate),
         ("ntlm", HttpAuthChallengeKind::Ntlm),

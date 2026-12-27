@@ -39,19 +39,37 @@ impl HttpClient {
                 guard,
                 metrics,
             )?,
-            Some(proxy) => {
-                let (mut tcp, addr) = self.connect_to(
-                    &proxy.host,
-                    proxy.port,
-                    None,
-                    connect_timeout,
-                    guard,
-                    metrics,
-                )?;
-                if parsed.is_https || proxy.protocol == ProxyProtocol::Socks5 {
-                    open_tunnel(&mut tcp, proxy, parsed, handshake())?;
+            Some(original) => {
+                let mut proxy = std::borrow::Cow::Borrowed(original);
+                let mut attempts = 0;
+                loop {
+                    let (mut tcp, addr) = self.connect_to(
+                        &proxy.host,
+                        proxy.port,
+                        None,
+                        connect_timeout,
+                        guard,
+                        metrics,
+                    )?;
+                    if (parsed.is_https || proxy.protocol == ProxyProtocol::Socks5)
+                        && let Some(headers) = open_tunnel(&mut tcp, &proxy, parsed, handshake())?
+                    {
+                        drop(tcp);
+                        let Some(c) = self.auth.answer(
+                            crate::platform::Asker::Proxy,
+                            (&proxy.host, proxy.port),
+                            &headers,
+                            &mut attempts,
+                            guard,
+                        )?
+                        else {
+                            return Err(crate::proxy::refused("HTTP 407"));
+                        };
+                        proxy.to_mut().credentials = Some((c.username, c.password));
+                        continue;
+                    }
+                    break (tcp, addr);
                 }
-                (tcp, addr)
             }
         };
         let transport = if parsed.is_https {
@@ -166,6 +184,11 @@ impl HttpClient {
                     other => other,
                 })?;
         }
+        super::tls::check_pins(
+            &self.pins,
+            host,
+            conn.peer_certificates().unwrap_or_default(),
+        )?;
         metrics.add_tls_ms(elapsed_u32(tls_start));
         Ok(TransportStream::Tls(Box::new(rustls::StreamOwned::new(
             conn, tcp,
