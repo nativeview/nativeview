@@ -142,15 +142,33 @@ Add `nativeview-notifications-web` (or `@nativeview/notifications` for browser J
 
 ```rust,ignore
 use nativeview_backend_web_runtime::DirectOpsEntry;
-use nativeview_notifications_web::{web_notifications, web_notifications_host_ops};
+use nativeview_notifications_web::{
+    DEFAULT_SERVICE_WORKER_PATH, register_notifications_service_worker, web_notifications,
+    web_notifications_host_ops,
+};
 
+register_notifications_service_worker(DEFAULT_SERVICE_WORKER_PATH);
 let ops: Vec<Box<dyn DirectOpsEntry>> =
     vec![Box::new(web_notifications_host_ops(web_notifications()))];
 ```
 
+Call `register_notifications_service_worker` at startup when showing notifications without push. Serve `SERVICE_WORKER_JS` at `/nv-notifications-sw.js`.
+
 </LangOnly>
 
-Browsers only allow notifications in a secure context (`https://` or `http://localhost`). For action buttons, images, notifications that outlive the tab, and Web Push, serve the drop-in Service Worker (`nativeview_notifications_web::SERVICE_WORKER_JS`) at `/nv-notifications-sw.js`. Android Chrome only shows notifications through a Service Worker.
+<LangOnly lang="typescript">
+
+```typescript
+import { registerNotificationsServiceWorker } from '@nativeview/notifications/web';
+
+registerNotificationsServiceWorker();
+```
+
+Importing `@nativeview/notifications/web` registers the browser host. Call `registerNotificationsServiceWorker()` at startup when showing notifications without push, or pass a custom path if you host the worker elsewhere.
+
+</LangOnly>
+
+Browsers only allow notifications in a secure context (`https://` or `http://localhost`). For action buttons, images, notifications that outlive the tab, and Web Push, serve the drop-in Service Worker at `/nv-notifications-sw.js`. Registering for Web Push registers the worker automatically. Android Chrome only shows notifications through a Service Worker.
   </Tab>
   <Tab label="Windows">
 The Windows host starts with tray balloons (one at a time, no actions, no schedules). Call `configure_windows_toasts` once at startup to switch to toasts with actions, inline replies, schedules, and Action Center history. See [Remote Push → Windows](/modules/notifications/remote-push#windows-toasts-and-wns).

@@ -213,7 +213,12 @@ class FakePushManager {
 }
 
 /** Page <-> worker wiring: one registration, its page container, and window clients. */
-export function installServiceWorker({ active = true, scope = 'https://app.example.test/', controller = true } = {}) {
+export function installServiceWorker({
+  active = true,
+  scope = 'https://app.example.test/',
+  controller = true,
+  scriptURL = new URL('/nv-notifications-sw.js', scope).href,
+} = {}) {
   const page = new EventTarget();
   const notifications = [];
   /** Delivers `msg` to the page's `navigator.serviceWorker` `message` listeners (async clone). */
@@ -240,6 +245,7 @@ export function installServiceWorker({ active = true, scope = 'https://app.examp
   };
   const workerHandle = {
     state: 'activated',
+    scriptURL,
     postMessage(msg) {
       env.pageMessagesToWorker.push(structuredClone(msg));
       env.worker?.dispatch('message', { data: structuredClone(msg), source: pageClient });
@@ -281,16 +287,25 @@ export function installServiceWorker({ active = true, scope = 'https://app.examp
     },
     async register(path) {
       env.registered.push(path);
+      if (env.registerError) throw env.registerError;
       env.hasRegistration = true;
+      workerHandle.scriptURL = new URL(path, scope).href;
       if (!registration.active) {
         const listeners = new Set();
         const installing = {
           state: 'installing',
+          scriptURL: workerHandle.scriptURL,
           addEventListener: (type, fn) => listeners.add(fn),
           removeEventListener: (type, fn) => listeners.delete(fn),
         };
         registration.installing = installing;
         setImmediate(() => {
+          if (env.failInstall) {
+            installing.state = 'redundant';
+            registration.installing = null;
+            listeners.forEach((fn) => fn());
+            return;
+          }
           installing.state = 'activated';
           registration.installing = null;
           registration.active = workerHandle;

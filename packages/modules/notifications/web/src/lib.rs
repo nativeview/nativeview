@@ -41,6 +41,31 @@ pub const SERVICE_WORKER_JS: &str = include_str!("../js/service-worker.js");
 /// `PushRegisterConfig::service_worker_path` is `None`.
 pub const DEFAULT_SERVICE_WORKER_PATH: &str = "/nv-notifications-sw.js";
 
+#[cfg(target_arch = "wasm32")]
+mod worker_binding {
+    use ::nativeview_hybrid_web::wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen(wasm_bindgen = ::nativeview_hybrid_web::wasm_bindgen, module = "/js/host.js")]
+    extern "C" {
+        #[wasm_bindgen(js_name = registerNotificationsServiceWorker)]
+        pub(super) fn register_worker(path: &str);
+    }
+}
+
+/// Registers the Service Worker at `path` (e.g. [`DEFAULT_SERVICE_WORKER_PATH`]), which
+/// [`web_notifications`] adopts as soon as it activates.
+///
+/// Call it at startup when the app shows notifications without push: Android Chrome shows none
+/// without a worker, and action buttons and images need one in every browser. `register_push`
+/// registers the worker itself. On non-`wasm32` targets this is a no-op so shared app crates
+/// compile cleanly for SSR and host tests.
+pub fn register_notifications_service_worker(path: &str) {
+    #[cfg(target_arch = "wasm32")]
+    worker_binding::register_worker(path);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = path;
+}
+
 /// The browser notifications backend for `wasm32`, enforcing [`nativeview_notifications::NotificationsRules`]
 /// on direct backend calls in addition to service/Direct-FFI dispatch.
 #[cfg(target_arch = "wasm32")]
@@ -260,5 +285,10 @@ mod tests {
         assert!(!super::SERVICE_WORKER_JS.contains("\nimport "), "importScripts-able: no ES imports");
         assert!(super::SERVICE_WORKER_JS.contains("const CHANNEL = 'nv.notifications.v2';"));
         assert!(include_str!("../js/sw_bridge.js").contains("export const CHANNEL = 'nv.notifications.v2';"));
+    }
+
+    #[test]
+    fn register_notifications_service_worker_is_callable_on_native_targets() {
+        super::register_notifications_service_worker(super::DEFAULT_SERVICE_WORKER_PATH);
     }
 }

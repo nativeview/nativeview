@@ -7,12 +7,8 @@
 
 import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
 import {
-  PushTransport,
-  decodeVapidKey,
-  ensureRegistration,
-  pushRegistrationOf,
-  subscribe,
-  subscriptionWire,
+  PushTransport, decodeVapidKey, ensureRegistration, pendingWorkerFor,
+  pushRegistrationOf, registerWorkerOnce, subscribe, subscriptionWire, whenActive,
 } from './push.js';
 import {
   PERM_DENIED,
@@ -58,6 +54,9 @@ const PRESENT_ALL = Object.freeze({ showBanner: true, playSound: true, updateBad
 
 const SYNC_QUIET_MS = 2000;
 
+/** @type {Set<WebNotificationsHost>} */
+const activeHosts = new Set();
+
 /** @param {PushRegistration | null} a @param {PushRegistration} b */
 function samePush(a, b) {
   return a !== null && a.token === b.token && a.webPushP256dh === b.webPushP256dh && a.webPushAuth === b.webPushAuth;
@@ -89,11 +88,14 @@ class WebNotificationsHost {
     this.presentation = PRESENT_ALL;
     /** @type {ServiceWorkerRegistration | null} */
     this.registration = null;
+    /** @type {Promise<ServiceWorkerRegistration | null> | null} */
+    this.pendingRegistration = null;
     /** @type {PushRegistration | null} */
     this.push = null;
     /** Bumped by every push state change, so a slower async result never overwrites a newer one. */
     this.pushEpoch = 0;
     this.scheduler = new Scheduler((request) => this.fireScheduled(request), NvNotificationsPolicy.maxNotificationPendingList);
+    activeHosts.add(this);
     const container = serviceWorkerContainer();
     /** @type {SwBridge | null} */
     this.bridge = null;
@@ -110,7 +112,22 @@ class WebNotificationsHost {
         },
         container,
       );
-      container.getRegistration().then((reg) => reg && this.adopt(reg), () => {});
+      container.getRegistration().then((reg) => {
+        if (!reg || this.disposed) return;
+        if (reg.active) return this.adopt(reg);
+        const pending = whenActive(reg).then(
+          (active) => {
+            if (this.pendingRegistration === pending) this.pendingRegistration = null;
+            this.adopt(active);
+            return active;
+          },
+          () => {
+            if (this.pendingRegistration === pending) this.pendingRegistration = null;
+            return null;
+          },
+        );
+        this.pendingRegistration = pending;
+      }, () => {});
       container.ready.then((reg) => this.adopt(reg), () => {});
     }
   }
@@ -118,6 +135,7 @@ class WebNotificationsHost {
   /** @param {ServiceWorkerRegistration} reg @param {{ restorePush?: boolean }} [options] */
   adopt(reg, { restorePush = true } = {}) {
     if (this.disposed || !reg.active || this.registration === reg) return;
+    this.pendingRegistration = null;
     this.registration = reg;
     this.bridge?.attach(reg, this.presentation);
     this.syncDelivered();
@@ -349,20 +367,24 @@ class WebNotificationsHost {
       if (!Ctor) throw new TypeError('Notification API is unavailable');
       this.showInPage(Ctor, request, silent, isLiveUpdate);
     } catch (err) {
-      if (!container?.controller) {
+      /** @type {Promise<ServiceWorkerRegistration | null> | null} */
+      const workerWait =
+        (container?.controller ? container.ready : null) ??
+        pendingWorkerFor(container) ??
+        this.pendingRegistration;
+      if (!workerWait) {
         throw err instanceof TypeError
           ? this.rt.fail(this.rt.Unsupported, `Page notifications are unavailable here; register a Service Worker (${err.message})`)
           : this.rt.fromDomError(err, this.rt.IoError);
       }
       const generation = this.beginShow(request.id);
-      container.ready.then(
-        (r) => {
-          if (this.disposed || this.showing.get(request.id) !== generation) return;
-          this.adopt(r);
-          this.showViaWorker(r, request, silent, generation, isLiveUpdate);
-        },
-        () => this.endShow(request.id, generation, false),
-      );
+      workerWait.then((r) => {
+        if (this.disposed || this.showing.get(request.id) !== generation) return;
+        const target = this.registration?.active ? this.registration : r;
+        if (!target?.active) return this.endShow(request.id, generation, false);
+        if (target !== this.registration) this.adopt(target);
+        this.showViaWorker(target, request, silent, generation, isLiveUpdate);
+      }, () => this.endShow(request.id, generation, false));
     }
   }
 
@@ -590,6 +612,8 @@ class WebNotificationsHost {
    */
   dispose() {
     this.disposed = true;
+    this.pendingRegistration = null;
+    activeHosts.delete(this);
     this.pushEpoch += 1;
     this.showing.clear();
     this.liveRevs.clear();
@@ -611,6 +635,12 @@ class WebNotificationsHost {
     return out;
   }
 }
+
+/** @param {string} [path] @returns {Promise<ServiceWorkerRegistration | null>} */
+export const registerNotificationsServiceWorker = (path) =>
+  registerWorkerOnce(serviceWorkerContainer(), path, (reg) => {
+    for (const host of activeHosts) host.adopt(reg);
+  });
 
 /** @type {import('../ts/notifications_hybrid.generated.js').CreateNotificationsHost} */
 export const createNotificationsHost = (events, rt) => new WebNotificationsHost(events, rt);

@@ -16,11 +16,11 @@ import {
   type HybridNotificationsEvents,
   type NotificationsProvider,
 } from '../web/ts/notifications_hybrid.generated.ts';
-import { createNotificationsHost } from '../web/js/host.js';
+import { createNotificationsHost, registerNotificationsServiceWorker } from '../web/js/host.js';
 
 export * from '../web/ts/notifications_hybrid.generated.ts';
-/** The browser `NotificationsProvider` the Rust web leaf installs; JS embedders can install it too. */
-export { createNotificationsHost };
+/** The browser `NotificationsProvider` and Service Worker helper the Rust web leaf installs; JS embedders can call them too. */
+export { createNotificationsHost, registerNotificationsServiceWorker };
 
 const RETAINED_EVENT_FLAG = 1;
 

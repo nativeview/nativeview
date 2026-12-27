@@ -157,5 +157,80 @@ export async function subscribe(reg, applicationServerKey) {
   return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
 }
 
+/** @type {ServiceWorkerContainer | null} */
+let registeredWorkerContainer = null;
+/** @type {string | null} */
+let registeredWorkerUrl = null;
+/** @type {Promise<ServiceWorkerRegistration | null> | null} */
+let pendingWorkerRegistration = null;
+let workerRegistrationGeneration = 0;
+
+/**
+ * Resolves `path` against `location.href` when available so repeated registrations compare the
+ * same canonical URL as `ServiceWorker.scriptURL`.
+ * @param {string} path
+ */
+function resolveWorkerUrl(path, base = globalThis.location?.href) {
+  try {
+    return base ? new URL(path, base).href : path;
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * Registers the notifications Service Worker at `path` (reusing a matching existing registration
+ * or an identical in-flight registration) and invokes `onActive` once the worker activates.
+ * @param {ServiceWorkerContainer | null | undefined} container
+ * @param {string} [path]
+ * @param {(reg: ServiceWorkerRegistration) => void} [onActive]
+ * @returns {Promise<ServiceWorkerRegistration | null>}
+ */
+export function registerWorkerOnce(container, path = DEFAULT_SERVICE_WORKER_PATH, onActive = () => {}) {
+  if (!container || typeof container.register !== 'function') return Promise.resolve(null);
+  const targetUrl = resolveWorkerUrl(path);
+  if (
+    pendingWorkerRegistration &&
+    registeredWorkerContainer === container &&
+    registeredWorkerUrl === targetUrl
+  ) {
+    return pendingWorkerRegistration;
+  }
+  registeredWorkerContainer = container;
+  registeredWorkerUrl = targetUrl;
+  const generation = ++workerRegistrationGeneration;
+  /** @type {Promise<ServiceWorkerRegistration | null>} */
+  const task = (async () => {
+    const existing =
+      typeof container.getRegistration === 'function' ? await container.getRegistration() : undefined;
+    const script =
+      existing?.active?.scriptURL ?? existing?.installing?.scriptURL ?? existing?.waiting?.scriptURL;
+    const matchUrl = resolveWorkerUrl(path, globalThis.location?.href ?? existing?.scope);
+    const reg = existing && script === matchUrl ? existing : await container.register(path);
+    const active = await whenActive(reg);
+    if (workerRegistrationGeneration === generation) onActive(active);
+    return active;
+  })().catch(() => {
+    if (workerRegistrationGeneration === generation) {
+      registeredWorkerContainer = null;
+      registeredWorkerUrl = null;
+      pendingWorkerRegistration = null;
+    }
+    return null;
+  });
+  pendingWorkerRegistration = task;
+  return task;
+}
+
+/**
+ * Returns the active/in-flight registration promise started by `registerWorkerOnce` for
+ * `container`, or `null` if none belongs to this container.
+ * @param {ServiceWorkerContainer | null | undefined} container
+ * @returns {Promise<ServiceWorkerRegistration | null> | null}
+ */
+export function pendingWorkerFor(container) {
+  return container && registeredWorkerContainer === container ? pendingWorkerRegistration : null;
+}
+
 /** Marker the generated glue calls so `wasm-bindgen` ships this module beside `host.js`. */
 export function nvHostModule() {}
